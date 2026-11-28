@@ -1167,17 +1167,20 @@ const vault_menu_rows = (shown, lines, bare) =>
 // by its number says (the run's status while it runs, else the mark's words; both are html on the
 // record, read as text in an inert template, the first line that has any). The target first and
 // said to be the target, the others in the page's order, `max` rows at most and then one that
-// counts the rest. From arguments alone: `items` are the page's records, each { id, name, running,
-// status, acting, target }, and `text` reads html as text. An item without a name of its own (the
-// app names it by its id) is "an unnamed item", and its row goes nowhere
-const VAULT_STATUS = { max: 6, cut: 80, ms: 1000 }
+// counts the rest. From arguments alone: `items` are the page's records, each { id, name, text,
+// running, status, acting, target }, and `text` reads html as text. An item without a name of its
+// own (the app names it by its id) is said by the beginning of its own text, its first line that
+// has any, `own` characters at most (the owner, of "an unnamed item": "can we do better"), and
+// only an item with no text at all is "an unnamed item"
+const VAULT_STATUS = { max: 6, cut: 80, own: 32, ms: 1000 }
 const vault_status_text = html => {
   const template = document.createElement('template')
   template.innerHTML = String(html ?? '').replace(/(?:[<]br\s*\/?>|[<]\/(?:div|p|li|pre|h[1-6]|blockquote)>)/gi, '$&\n')
   const lines = template.content.textContent.split('\n').map(line => line.replace(/\s+/g, ' ').trim())
   return lines.find(line => line) ?? ''
 }
-function vault_status_rows(items, max = VAULT_STATUS.max, text = vault_status_text, cut = VAULT_STATUS.cut) {
+const vault_status_cut = (words, at) => (words.length > at ? words.slice(0, at - 1) + '…' : words)
+function vault_status_rows(items, max = VAULT_STATUS.max, text = vault_status_text, cut = VAULT_STATUS.cut, own = VAULT_STATUS.own) {
   const busy = []
   for (const item of items ?? []) if (item && (item.running || item.acting)) busy.push(item)
   const at = busy.findIndex(item => item.target)
@@ -1185,9 +1188,11 @@ function vault_status_rows(items, max = VAULT_STATUS.max, text = vault_status_te
   const rows = busy.slice(0, max).map(item => {
     const said = (item.running ? text(item.status) : '') || text(item.acting) || 'running'
     const named = typeof item.name == 'string' && !item.name.startsWith('id:')
-    return { id: item.id, name: named ? item.name : null, target: !!item.target, text: `${named ? item.name : 'an unnamed item'}: ${said.length > cut ? said.slice(0, cut - 1) + '…' : said}` }
+    const first = named ? '' : (String(item.text ?? '').split('\n').map(line => line.replace(/\s+/g, ' ').trim()).find(line => line) ?? '')
+    const name = named ? item.name : first ? vault_status_cut(first, own) : 'an unnamed item'
+    return { id: item.id, target: !!item.target, text: `${name}: ${vault_status_cut(said, cut)}` }
   })
-  if (busy.length > max) rows.push({ id: null, name: null, target: false, text: `and ${busy.length - max} more` })
+  if (busy.length > max) rows.push({ id: null, target: false, text: `and ${busy.length - max} more` })
   return rows
 }
 // the page's records for those rows: the app's own live array, read as it is (no item is wrapped
@@ -1499,8 +1504,9 @@ function vault_sparkle_create() {
     // the status rows (vault_status_rows), between the entries and the lines: written at the
     // opening and again every second while this menu is open, in place, by a task of the item
     // that ends with the menu (a status changes every few seconds, and the menu does not close
-    // for that: the rows are in no key). A click or a tap on the row of an item that has a name
-    // closes the menu and names that item in the box
+    // for that: the rows are in no key). A click or a tap on an item's row closes the menu and
+    // selects that item, as a click on its number does where the number is not green (the app's
+    // own select: the box names it by its name or its id, and the page scrolls to it)
     const told = []
     let said = null
     const tell = () => {
@@ -1509,16 +1515,16 @@ function vault_sparkle_create() {
       if (key === said) return
       said = key
       for (const row of told.splice(0)) row.remove()
-      for (const { id, name, target: named, text } of now) {
+      for (const { id, target: named, text } of now) {
         const row = document.createElement('div')
         row.dataset.vaultStatus = id === null ? 'more' : named ? 'target' : 'item'
         row.textContent = text
-        if (name)
+        if (id !== null)
           row.addEventListener('click', e => {
             e.preventDefault()
             e.stopPropagation()
             self.close()
-            window.MindBox?.set?.(name, { scroll: true })
+            _item(id, { silent: true })?.select?.()
           })
         told.push(menu.insertBefore(row, rows[0] ?? null))
       }
