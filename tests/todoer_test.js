@@ -1344,7 +1344,7 @@ check('item hook: stamped #todo with app label #todo notifies [item] stamped tod
   const vault_marks_code =
     ['VAULT_FOLLOW_ID', 'VAULT_AGENT_MARKS', 'VAULT_MARK_WHAT', 'VAULT_MARK_NAME'].map(name => vault_part(new RegExp(`\\nconst ${name} = [^\\n]*\\n`))).join('') +
     vault_part(/\nconst vault_agent_marks = [\s\S]*?\n\}\n/) +
-    ['vault_record', 'vault_markable', 'vault_mark_acting', 'vault_unmark_acting', 'vault_say', 'vault_apply_marks', 'vault_marks_applied'].map(name => vault_part(new RegExp(`\\nfunction ${name}\\([^\\n]*\\) \\{[\\s\\S]*?\\n\\}\\n`))).join('')
+    ['vault_mark_acting', 'vault_apply_marks', 'vault_marks_applied'].map(name => vault_part(new RegExp(`\\nfunction ${name}\\([^\\n]*\\) \\{[\\s\\S]*?\\n\\}\\n`))).join('')
   // the page's window: this item's welcome registers its listener there, and the #vault item's word arrives on it
   const bus = new EventTarget()
   const saved_window = { add: context.window.addEventListener, notifier: context.window._todoer_notifier }
@@ -1357,7 +1357,6 @@ check('item hook: stamped #todo with app label #todo notifies [item] stamped tod
   const turn = (...hooks) => { for (const hook of hooks) hook(); while (micro.length) micro.shift()() }
   _start_notifier() // (a welcome: every stamp there is counts as seen)
   context.window.addEventListener = saved_window.add
-  context.window.__item = id => context.__todos[id]?.record ?? null // the app's own lookup of an item's record, by its own id
   const vault_ctx = vm.createContext({ _item: ref => context._item(ref), keys: Object.keys, entries: Object.entries, _: { escape: text => String(text).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`) }, window: context.window, Event, console })
   vm.runInContext(vault_marks_code, vault_ctx)
   const acting = Object.create(null) // this tab's record of the references (the #vault item's store keeps it across its controllers)
@@ -1369,13 +1368,14 @@ check('item hook: stamped #todo with app label #todo notifies [item] stamped tod
   // an update of the #vault item's code, as its vault_sparkle_reconcile replaces a controller: the
   // earlier one ends (no mark is its, and it says so), the next one looks at the same listing
   const replaced = () => { apply(self, '[]'); self = controller(); applied(listing) }
-  // an item of the page with the app's running count, which the #vault item's references go to
+  // an item of the page with the app's acting state (and running count, untouched by marks)
   const live = (id, text, hash, options) => {
     const item = make_item(id, text, hash, options)
     let count = 0
+    let act = ''
     Object.defineProperty(item, 'running', { get: () => count > 0, set: on => void (count += on ? 1 : -1) })
-    const record = { get status() { return item.status }, get running() { return count }, runnable: null }
-    return Object.assign(item, { status: '', progress: 0, dependencies: [], rings: () => count, record })
+    Object.defineProperty(item, 'acting', { get: () => act, set: v => void (act = v == null || v === '' ? '' : String(v)) })
+    return Object.assign(item, { status: '', progress: 0, dependencies: [], rings: () => (act ? 1 : 0) })
   }
   const marked_base = notified.length
   const alerts = () => notified.length - marked_base
@@ -1459,7 +1459,7 @@ check('item hook: stamped #todo with app label #todo notifies [item] stamped tod
   notified.push = plain_push
   for (const k of ['mk0a', 'mk0b', 'mk1a', 'mk1b', 'mk_stale', 'tmpm', 'mk_gone', 'mk_runs']) delete context.__todos[k]
   delete context._todoer.store.item_marked
-  for (const k of ['dispatchEvent', '__item']) delete context.window[k]
+  delete context.window.dispatchEvent
   delete context.queueMicrotask
   context.window._todoer_notifier = saved_window.notifier
 }
