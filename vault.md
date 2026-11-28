@@ -1283,7 +1283,7 @@ const VAULT_SPARKLE_CSS = `
 .vault-sparkle-menu > div { max-width: min(340px, calc(100vw - 54px)); padding: 3px 12px; color: #999; font: 12px/1.3 sans-serif; overflow-wrap: anywhere; cursor: default; user-select: none; -webkit-user-select: none }
 .vault-sparkle-menu > button + div { margin-top: 4px; padding-top: 7px; border-top: 1px solid #333 }
 .vault-sparkle-menu > div[data-vault-tip="sparkle"] { color: #bbb }
-.vault-sparkle-menu > div[data-vault-status] { color: #bbb; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.vault-sparkle-menu > div[data-vault-status] { max-width: min(330px, calc(100vw - 64px)); padding-left: 22px; text-indent: -10px; color: #bbb }
 .vault-sparkle-menu > div[data-vault-status="item"], .vault-sparkle-menu > div[data-vault-status="target"] { cursor: pointer }
 .vault-sparkle-menu > div[data-vault-status="target"] { color: #fff; font-weight: 600 }
 .vault-sparkle-menu > div[data-vault-status="more"] { color: #999 }
@@ -1505,7 +1505,9 @@ function vault_sparkle_create() {
     // that ends with the menu (a status changes every few seconds, and the menu does not close
     // for that: the rows are in no key). A click or a tap on an item's row closes the menu and
     // selects that item, as a click on its number does where the number is not green (the app's
-    // own select: the box names it by its name or its id, and the page scrolls to it)
+    // own select: the box names it by its name or its id, and the page scrolls to it). A row
+    // longer than the menu is wide takes a second line, set in (the stylesheet): the status is
+    // at a row's end, and a row cut there would hide it
     const told = []
     let said = null
     const tell = () => {
