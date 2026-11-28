@@ -1264,7 +1264,11 @@ const vault_watched_changed = () => {
 // did nothing "except for some accidental text selection"). That is all the item does about
 // a selection: any other is the reader's, and nothing here listens for one or takes one away
 // (a guard that did, after a touch of the sparkle, erased selections made elsewhere, and went
-// at its review, 2026-11-19). What an iPhone does with a long press there is in no lane
+// at its review, 2026-11-19). What an iPhone does with a long press there is in no lane.
+// THE PULSE GOES IN STEPS, six each way (ten a second): a pulse that fades is drawn at every
+// screen frame, 120 a second on a fast screen, in the tab and in the browser's own processes,
+// for as long as an agent answers or works, which can be all day (2026-11-28, the vault's
+// issues/Focused olcan.com Windows Burn High CPU While Idle And Editing.md)
 const VAULT_SPARKLE_CSS = `
 .vault-sparkle { position: fixed; right: 14px; bottom: 10px; z-index: 90; display: flex; align-items: center; justify-content: center; width: 24px; height: 24px; margin: 0; padding: 0; border: 0; border-radius: 50%; background: #222; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5); color: #f5e389; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: manipulation; -webkit-tap-highlight-color: transparent }
 .vault-sparkle[hidden] { display: none }
@@ -1273,7 +1277,7 @@ const VAULT_SPARKLE_CSS = `
 .vault-sparkle.idle { color: rgba(245, 227, 137, 0.45) }
 @media (hover: hover) { .vault-sparkle.idle:hover { color: rgba(245, 227, 137, 0.9) } }
 .vault-sparkle > svg { display: block; width: 16px; height: 16px }
-.vault-sparkle.answering > svg { animation: vault-sparkle-pulse 1.2s ease-in-out infinite }
+.vault-sparkle.answering > svg { animation: vault-sparkle-pulse 1.2s steps(6) infinite }
 @keyframes vault-sparkle-pulse { 50% { opacity: 0.3 } }
 .vault-sparkle-backdrop { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 89; background: rgba(0, 0, 0, 0.4); backdrop-filter: blur(2px); -webkit-backdrop-filter: blur(2px); animation: vault-sparkle-fade 0.12s ease-out }
 @keyframes vault-sparkle-fade { from { opacity: 0 } }
