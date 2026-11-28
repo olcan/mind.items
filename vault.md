@@ -3,7 +3,7 @@
 - **approve** merges a proposal's worktree into main once its gates pass; **reject** removes it; a delegated todo's worktree (its **state** is the todo's marker, `chat` for a chat's) takes them only while the todo is owner-held, and a row the bridge admits nothing on says why. A worktree an agent made itself is listed for its review alone: the bridge neither merges nor removes it, so tell the agent on its todo what to do with it.
 - the **sparkle** at the page's lower right is an agent session watching this account in the bridge's place (solid while it watches, pulsing while it answers); dim, nobody watches and it offers to start one. Its menu (a click or a tap, or a right click) has **Stop Watching** and **Close Agent Session**, or the starts, **Resume Last Watcher** and **Cancel Start**.
 - a little **sparkle by an item's number**, and left of its buttons while it is edited, marks an item an agent follows: an edit or a deletion of it wakes that agent. The menu's **watched:** lines say what each agent follows and how many items that is, each of which carries the mark; while an agent follows all items, every item is marked. The bottom-right sparkle's tooltip says the same on its second line.
-- a **turning ring by an item's number** on an item that nothing runs is an agent's mark: the agent is about to answer, write, edit or delete that item, and the ring's tooltip (a tap on a phone) says who and what. It goes when the change is made or the agent changes its mind, and the sparkle pulses while one is there. It is a sign, not a lock: the item can be edited or run meanwhile.
+- a **turning ring by an item's number** on an item that nothing runs is an agent's mark: the agent is about to answer, write, edit or delete that item, and the ring's tooltip (a tap on a phone) says who and what. It goes when the change is made or the agent changes its mind, and the sparkle pulses while one is there. It is a sign, not a lock: the item can be edited or run meanwhile. The sparkle's menu lists the items that run or carry such a mark, six at most and then a count of the rest, each with its status, the item the box names first; a click or a tap on an item's line selects that item.
 - a proposal's **worktree** link opens its changes against main, submodules included, in VS Code; **dir** opens its folder in a new window (both on the editor's host, a remote one included); a todo row's marker word opens the same review for a listed worktree.
 ---
 #### Runs
@@ -1160,6 +1160,46 @@ const vault_menu_rows = (shown, lines, bare) =>
     ? [{ text: shown, tip: 'sparkle' }, ...lines.flatMap(({ text, title }) => [{ text }, ...(title ? [{ text: title, tip: 'line' }] : [])])]
     : lines.map(({ text, title }) => ({ text, title }))
 
+// THE STATUS ROWS of the sparkle's menu (the owner, 2026-11-28: "let's have sparkle provide running
+// status information. if it is going to list all items (there can be many for restructuring
+// operations) it should at least distinguish the current target so it is easy to glance at its
+// status"): one row for each item that runs or carries an agent's mark, its name and what the ring
+// by its number says (the run's status while it runs, `running` where the run says nothing, also
+// on an item that carries a mark; else the mark's words; both are html on the record, read as
+// text in an inert template, the first line that has any). The target first and
+// said to be the target, the others in the page's order, `max` rows at most and then one that
+// counts the rest. From arguments alone: `items` are the page's records, each { id, name, text,
+// running, status, acting, target }, and `text` reads html as text. An item without a name of its
+// own (the app names it by its id) is said by the beginning of its own text, its first line that
+// has any, `own` characters at most (the owner, of "an unnamed item": "can we do better"), and
+// only an item with no text at all is "an unnamed item"
+const VAULT_STATUS = { max: 6, cut: 80, own: 32, ms: 1000 }
+const vault_status_text = html => {
+  const template = document.createElement('template')
+  template.innerHTML = String(html ?? '').replace(/(?:[<]br\s*\/?>|[<]\/(?:div|p|li|pre|h[1-6]|blockquote)>)/gi, '$&\n')
+  const lines = template.content.textContent.split('\n').map(line => line.replace(/\s+/g, ' ').trim())
+  return lines.find(line => line) ?? ''
+}
+const vault_status_cut = (words, at) => (words.length > at ? words.slice(0, at - 1) + '…' : words)
+function vault_status_rows(items, max = VAULT_STATUS.max, text = vault_status_text, cut = VAULT_STATUS.cut, own = VAULT_STATUS.own) {
+  const busy = []
+  for (const item of items ?? []) if (item && (item.running || item.acting)) busy.push(item)
+  const at = busy.findIndex(item => item.target)
+  if (at > 0) busy.unshift(...busy.splice(at, 1))
+  const rows = busy.slice(0, max).map(item => {
+    const said = text(item.running ? item.status : item.acting) || 'running'
+    const named = typeof item.name == 'string' && !item.name.startsWith('id:')
+    const first = named ? '' : (String(item.text ?? '').match(/\S[^\n]*/)?.[0] ?? '').replace(/\s+/g, ' ').trim()
+    const name = named ? item.name : first ? vault_status_cut(first, own) : 'an unnamed item'
+    return { id: item.id, target: !!item.target, text: `${name}: ${vault_status_cut(said, cut)}` }
+  })
+  if (busy.length > max) rows.push({ id: null, target: false, text: `and ${busy.length - max} more` })
+  return rows
+}
+// the page's records for those rows: the app's own live array, read as it is (no item is wrapped
+// or sorted for it, and without the array there are no rows)
+const vault_status_items = () => (Array.isArray(window.__items) ? window.__items : [])
+
 // the mark itself, the owner's look (2026-11-16): ONE stylesheet whose rules name the items by
 // the id their box carries (data-item-id), so nothing is attached to an item and the app's
 // search, toggles, hiding and column layout cannot lose it: a little sparkle, with no
@@ -1244,6 +1284,11 @@ const VAULT_SPARKLE_CSS = `
 .vault-sparkle-menu > div { max-width: min(340px, calc(100vw - 54px)); padding: 3px 12px; color: #999; font: 12px/1.3 sans-serif; overflow-wrap: anywhere; cursor: default; user-select: none; -webkit-user-select: none }
 .vault-sparkle-menu > button + div { margin-top: 4px; padding-top: 7px; border-top: 1px solid #333 }
 .vault-sparkle-menu > div[data-vault-tip="sparkle"] { color: #bbb }
+.vault-sparkle-menu > div[data-vault-status] { max-width: min(330px, calc(100vw - 64px)); padding-left: 22px; text-indent: -10px; color: #bbb }
+.vault-sparkle-menu > div[data-vault-status="item"], .vault-sparkle-menu > div[data-vault-status="target"] { cursor: pointer }
+.vault-sparkle-menu > div[data-vault-status="target"] { color: #fff; font-weight: 600 }
+.vault-sparkle-menu > div[data-vault-status="more"] { color: #999 }
+.vault-sparkle-menu > div[data-vault-status] + div:not([data-vault-status]) { margin-top: 4px; padding-top: 7px; border-top: 1px solid #333 }
 .vault-sparkle-menu > div[data-vault-tip="line"] { max-width: min(330px, calc(100vw - 64px)); padding: 0 12px 3px 22px }
 @media (hover: none) { .vault-sparkle-menu, .vault-sparkle-menu > button, .vault-sparkle-backdrop { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none } }
 @media (pointer: coarse) { .vault-sparkle { right: 10px; bottom: 6px; width: 32px; height: 32px } .vault-sparkle-menu { bottom: 46px } }
@@ -1456,6 +1501,44 @@ function vault_sparkle_create() {
       if (tip) row.dataset.vaultTip = tip
       return menu.appendChild(row)
     })
+    // the status rows (vault_status_rows), between the entries and the lines: written at the
+    // opening and again every second while this menu is open, by a task of the item
+    // that ends with the menu (a status changes every few seconds, and the menu does not close
+    // for that: the rows are in no key). A click or a tap on an item's row closes the menu and
+    // selects that item, as a click on its number does where the number is not green (the app's
+    // own select: the box names it by its name or its id, and the page scrolls to it). A row
+    // longer than the menu is wide takes a second line, set in (the stylesheet): the status is
+    // at a row's end, and a row cut there would hide it
+    // A ROW KEEPS ITS ELEMENT WHILE ITS ITEM KEEPS ITS PLACE: other words, or the target's look,
+    // are written onto it, so a press on one row is not lost to another row's update between
+    // the press and its release (a click needs both on the same element). Only a place that
+    // another item takes gets a new element, with that item's own click
+    const told = []
+    const tell = () => {
+      const now = vault_status_rows(vault_status_items())
+      now.forEach(({ id, target: named, text }, at) => {
+        const kind = id === null ? 'more' : named ? 'target' : 'item'
+        let row = told[at]
+        if (!row || row.id !== id) {
+          const node = document.createElement('div')
+          if (id !== null)
+            node.addEventListener('click', e => {
+              e.preventDefault()
+              e.stopPropagation()
+              self.close()
+              _item(id, { silent: true })?.select?.()
+            })
+          menu.insertBefore(node, row?.node ?? rows[0] ?? null)
+          row?.node.remove()
+          row = told[at] = { id, node, kind: null, text: null }
+        }
+        if (row.kind !== kind) row.node.dataset.vaultStatus = row.kind = kind
+        if (row.text !== text) row.node.textContent = row.text = text
+      })
+      for (const row of told.splice(now.length)) row.node.remove()
+    }
+    tell()
+    _this.dispatch_task('status', () => (self.menu?.element === menu ? void tell() : null), VAULT_STATUS.ms, VAULT_STATUS.ms)
     menu.addEventListener('pointerleave', e => {
       if (e.pointerType == 'mouse' && buttons.includes(document.activeElement)) menu.focus({ preventScroll: true })
     })
