@@ -46,11 +46,12 @@
   /* a row's own box is as wide as its text and paints nothing: beside an item's number it does not
      give way to the app's placeholder there (it is no formatting context, and one of this width
      would be moved below the float where it does not fit), so its border and its background are its
-     .list-item's (below). It is shifted 3 px to the left, which its width limit allows for: a long
-     row runs to the list's right edge */
+     .list-item's (below). It is shifted 3 px to the left, and its .list-item has 4 px of room at
+     its right (below): its width limit allows for both, so that a long row's text still runs to
+     the list's right edge, its box ending 4 px beyond it as it begins 3 px before the left one */
   #widget .list > .list-item-container {
     width: fit-content;
-    max-width: calc(100% + 3px);
+    max-width: calc(100% + 3px + 4px);
     min-width: 260px;
     box-sizing: border-box;
     margin-left: -3px;
@@ -217,6 +218,12 @@
   #widget .list-item {
     cursor: pointer;
     padding-left: 4px;
+    /* the same room at the right as at the left, so that a short row's last word does not touch
+       its frame (the owner, 2026-11-28). A long row gives no text up for it (the limit above),
+       but for one: the row beside an item's number, whose box ends at the placeholder there and
+       cannot grow, shows 4 px less of its text. A width that a full row gives up (calc-size) was
+       tried and kept that row whole, in Chrome and Edge alone: the owner's phone showed no room */
+    padding-right: 4px;
     -webkit-touch-callout: none;
     -webkit-user-select: none;
     user-select: none;
@@ -274,32 +281,24 @@
     background: #171717;
     border: 1px solid #666;
   }
-  /* the selected item's row, A TRIAL ON THE PREVIEW (the owner, 2026-11-24: "can we try some other
-     selection styles", then of this one: "no rounding on left side, and maintain background and
-     border on drag (except on a bin)"): a green bar inside the row's left edge, which moves
-     nothing, over a faint green tint, the row's two left corners square so that the bar is
-     straight. The same look while the row is grabbed and on the clone a drag carries: no grey
-     outline, and the tint as the one colour it makes on the item's own background (1a241a),
-     opaque, since a dragged row passes over other rows. Where the marked item is shown in the
-     linked other window (or its handoff is pending), .selected.other shifts the bar, tint and
+  /* the selected item's row: a one-pixel frame in the row's own colour over a faint tint of it,
+     its four corners round. The owner's own look, tried in their style item from 2026-11-26 and
+     taken in here on 2026-11-28 ("let's also incorporate the relevant changes from my style
+     item"); before it the row had a thick bar outside its left edge, drawn as a shadow, and
+     square left corners. The frame takes the place of the row's own transparent border, so
+     selecting a row moves nothing. Green; where the marked item is shown in the linked other
+     window (or its handoff is pending), .selected.other shifts the frame, the tint and the
      opaque drag colour to the link's cyan (rgb(102, 255, 255), rgba(102, 255, 255, 0.1), and
-     1a2929 on the item's own background) via custom properties so the ghost and bin rules keep
-     applying unchanged. Not on the dashed place a dragged row
-     leaves in the list, and not on a bin, where the row is as any other row there (the rules
-     at the end). The bar stands OUTSIDE the row's own left edge, 4 px wide and flush with it, so
-     that there are 5 px of the tint between it and the row's text (the owner: "shift that thick
-     border outward a bit, maybe 2px, and add inner padding in its place", then "a bit too
-     subtle, let's add another 3px"). It is a shadow of the row's box, so that selecting a row
-     changes nothing of its layout: a first version moved the box itself out by a negative
-     margin with more padding, and the owner saw the FIRST row's text shift inward when it was
-     selected (not reproduced in a mock-up; suspected: the margin is not applied to the row
-     beside the item's number, a box that gives way to a float). The look before this trial: a
-     border of 1px solid 6c6 with a ring of the same */
+     1a2929 on the item's own background) through custom properties, so that the rules below
+     apply unchanged. While the row is grabbed, and on the clone a drag carries: no frame, and
+     the tint as the one colour it makes on the item's own background (1a241a), opaque, since a
+     dragged row passes over other rows. Not on the dashed place a dragged row leaves in the
+     list, and not on a bin, where the row is as any other row there (the rules at the end) */
   #widget .list > .list-item-container.selected > .list-item {
-    box-shadow: -4px 0 0 0 var(--sel-bar, #6c6);
     background: var(--sel-tint, rgba(102, 204, 102, 0.1));
-    border-top-left-radius: 0;
-    border-bottom-left-radius: 0;
+  }
+  #widget .list > .list-item-container.selected:not(.sortable-drag, .sortable-chosen, .sortable-ghost) > .list-item {
+    border: 1px solid var(--sel-bar, #6c6);
   }
   #widget .list > .list-item-container.selected:is(.sortable-drag, .sortable-chosen) > .list-item {
     background: var(--sel-drag, #1a241a);
@@ -311,9 +310,7 @@
     --sel-drag: #1a2929;
   }
   #widget .list > .list-item-container.selected.sortable-ghost > .list-item {
-    box-shadow: none;
     background: none;
-    border-radius: 4px;
   }
   #widget.dragging .list > .list-item-container {
     margin-left: -3px; /* eliminates horizontal shifting of dragged item */
@@ -359,10 +356,15 @@
   }
   #widget:has(.bin:not(:empty)) .list > .list-item-container.selected.sortable-drag > .list-item {
     /* (a selected row on a bin: the bin's one-pixel border on the grabbed row's own background,
-       all four corners round, as any row there) */
-    box-shadow: none;
+       as any row there) */
     background: #171717;
-    border-radius: 4px;
+  }
+  /* in a window without the focus the app dims every item, a target least of all: an item whose
+     list has a selected row is dimmed as little as a target (the owner's own rule in their style
+     item, 2026-11-26, taken in here on 2026-11-28). The one rule here that reaches out of the
+     widget, to the box of the item it stands in */
+  .items:not(.focused) .super-container:has(#widget .list-item-container.selected) {
+    opacity: 0.95 !important;
   }
   /* __styles__ */
 </style>

@@ -18435,16 +18435,23 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       const otherRule = block('#widget .list > .list-item-container.selected.other {')
       const ghostRule = block('#widget .list > .list-item-container.selected.sortable-ghost > .list-item')
       const binRule = block('#widget:has(.bin:not(:empty)) .list > .list-item-container.selected.sortable-drag > .list-item')
+      const frameRule = block('#widget .list > .list-item-container.selected:not(.sortable-drag, .sortable-chosen, .sortable-ghost) > .list-item')
       check(
         'list cue: todoer-widget.html defines cyan selection rules and preserves ghost and bin resets',
         {
-          selUsesVars: /box-shadow:\s*-4px 0 0 0 var\(--sel-bar,\s*#6c6\)/.test(selRule) && /background:\s*var\(--sel-tint,\s*rgba\(102,\s*204,\s*102,\s*0\.1\)\)/.test(selRule),
+          // (the row's frame in its own colour where it is not dragged, over its tint; no bar drawn as a shadow any more)
+          selUsesVars: /border:\s*1px solid var\(--sel-bar,\s*#6c6\)/.test(frameRule) && /background:\s*var\(--sel-tint,\s*rgba\(102,\s*204,\s*102,\s*0\.1\)\)/.test(selRule) && !/box-shadow/.test(selRule + frameRule),
           dragUsesVar: /background:\s*var\(--sel-drag,\s*#1a241a\)/.test(dragRule) && /border-color:\s*transparent/.test(dragRule),
           otherVars: /--sel-bar:\s*#6ff\b/.test(otherRule) && /--sel-tint:\s*rgba\(102,\s*255,\s*255,\s*0\.1\)/.test(otherRule) && /--sel-drag:\s*#1a2929\b/.test(otherRule),
-          ghostReset: /box-shadow:\s*none/.test(ghostRule) && /background:\s*none/.test(ghostRule) && /border-radius:\s*4px/.test(ghostRule),
-          binReset: /box-shadow:\s*none/.test(binRule) && /background:\s*#171717/.test(binRule) && /border-radius:\s*4px/.test(binRule),
+          ghostReset: /background:\s*none/.test(ghostRule),
+          binReset: /background:\s*#171717/.test(binRule),
+          // (the room at a row's right: 4 px of padding in the box that paints, and the row's own box allowed 4 px more, so
+          // that a long row's text gives nothing up for it)
+          room: /padding-right:\s*4px;/.test(block('#widget .list-item {')) && /max-width:\s*calc\(100% \+ 3px \+ 4px\);/.test(block('#widget .list > .list-item-container {')),
+          // (an item whose list has a selected row, in a window without the focus: this widget's own rule, by its id)
+          dim: /opacity:\s*0\.95 !important/.test(block('.items:not(.focused) .super-container:has(#widget .list-item-container.selected)')),
         },
-        { selUsesVars: true, dragUsesVar: true, otherVars: true, ghostReset: true, binReset: true }
+        { selUsesVars: true, dragUsesVar: true, otherVars: true, ghostReset: true, binReset: true, room: true, dim: true }
       )
     }
   })())
