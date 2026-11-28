@@ -790,11 +790,12 @@ delete env.window._grammar // a stale app without the capability
 change('chat-id')
 check('without the app\'s grammar capability no mark is taken (the listing alone marks)', [counts(), marks()], [[0, 0, 0], {}])
 env.window._grammar = grammar
-// the running marks, the statuses and the welcome come from the store alone. The item enumerates
-// the items in ONE place, the watched mark's tag pass (vault_watched: there is no index of
-// tags), and still parses no tag anywhere
+// the running marks, the statuses and the welcome come from the store alone. The item calls
+// `_items()`, which wraps and sorts every item of the account, in ONE place, the watched mark's
+// tag pass (vault_watched: there is no index of tags), and still parses no tag anywhere. (The
+// sparkle menu's status rows read the app's raw records instead, and wrap none.)
 const enumerations = block[1].split('\n').filter(line => /\b_items\(/.test(line))
-check('the item enumerates items in one place alone, the tag pass of the watched mark, and parses no tag itself',
+check('the item calls _items() in one place alone, the tag pass of the watched mark, and parses no tag itself',
   [enumerations.map(line => line.trim()), pick_fn(block[1], 'vault_watched').includes(enumerations[0] + '\n'), block[1].includes('_parse_tags')], [['for (const item of _items()) {'], true, false])
 // a remote change (another tab's save arriving by sync) that leaves the item a pending request
 // marks it in this tab too (design section 13); the reply, a remote change ending with an agent
@@ -1276,7 +1277,7 @@ if (realMarked) {
     [status_rows([]), status_rows(null), status_rows(undefined),
       status_rows([rec('a', '#a'), rec('t', '#idle', { target: true })])],
     [[], [], [], []])
-  check('status rows: a run with a status, a run without one, a mark alone, and a run that is also marked (status wins; empty running status falls back to mark, then running)',
+  check('status rows: a run with a status, a run without one, a mark alone, and a run that is also marked (as on the ring: the run\'s status, and `running` where the run says nothing, mark or not)',
     status_rows([
       rec('r1', '#a', { running: true, status: '<b>step 1</b>' }),
       rec('r2', '#b', { running: true, status: '' }),
@@ -1289,7 +1290,7 @@ if (realMarked) {
       { id: 'r2', target: false, text: '#b: running' },
       { id: 'r3', target: false, text: '#c: agent: editing' },
       { id: 'r4', target: false, text: '#d: reading x' },
-      { id: 'r5', target: false, text: '#e: agent: editing' },
+      { id: 'r5', target: false, text: '#e: running' },
     ])
   const own32 = 'a'.repeat(32)
   const own33 = '123456789012345678901234567890123'
@@ -2095,6 +2096,16 @@ if (realMarked) {
     log.length = 0
     const idleTick = firstTask?.fn()
     const unchanged = [idleTick, [...log], firstMenu.children.filter(c => c.dataset.vaultStatus).every((n, i) => n === initialStatusNodes[i])]
+    // one row's words change: that row and every other keep their elements (a press on a row is
+    // not lost to another row's update between the press and its release)
+    const steady = rA.status
+    rA.status = 'step 1b'
+    firstTask?.fn()
+    const kept = firstMenu.children.filter(c => c.dataset.vaultStatus)
+    check('status rows controller: a row whose words change keeps its element, as does every other row, and nothing is added to the menu or taken from it',
+      [kept.length, kept.every((n, i) => n === initialStatusNodes[i]), kept.map(n => n.textContent).slice(0, 2), [...log]],
+      [7, true, ['#b: claude: editing', '#a: step 1b'], []])
+    rA.status = steady
     rB.acting = 'claude: writing reply'
     win.__items = [rA, rB]
     log.length = 0

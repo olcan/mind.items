@@ -3,7 +3,7 @@
 - **approve** merges a proposal's worktree into main once its gates pass; **reject** removes it; a delegated todo's worktree (its **state** is the todo's marker, `chat` for a chat's) takes them only while the todo is owner-held, and a row the bridge admits nothing on says why. A worktree an agent made itself is listed for its review alone: the bridge neither merges nor removes it, so tell the agent on its todo what to do with it.
 - the **sparkle** at the page's lower right is an agent session watching this account in the bridge's place (solid while it watches, pulsing while it answers); dim, nobody watches and it offers to start one. Its menu (a click or a tap, or a right click) has **Stop Watching** and **Close Agent Session**, or the starts, **Resume Last Watcher** and **Cancel Start**.
 - a little **sparkle by an item's number**, and left of its buttons while it is edited, marks an item an agent follows: an edit or a deletion of it wakes that agent. The menu's **watched:** lines say what each agent follows and how many items that is, each of which carries the mark; while an agent follows all items, every item is marked. The bottom-right sparkle's tooltip says the same on its second line.
-- a **turning ring by an item's number** on an item that nothing runs is an agent's mark: the agent is about to answer, write, edit or delete that item, and the ring's tooltip (a tap on a phone) says who and what. It goes when the change is made or the agent changes its mind, and the sparkle pulses while one is there. It is a sign, not a lock: the item can be edited or run meanwhile. The sparkle's menu lists every item that runs or carries such a mark, each with its status, the item the box names first; a click or a tap on a line goes to that item.
+- a **turning ring by an item's number** on an item that nothing runs is an agent's mark: the agent is about to answer, write, edit or delete that item, and the ring's tooltip (a tap on a phone) says who and what. It goes when the change is made or the agent changes its mind, and the sparkle pulses while one is there. It is a sign, not a lock: the item can be edited or run meanwhile. The sparkle's menu lists the items that run or carry such a mark, six at most and then a count of the rest, each with its status, the item the box names first; a click or a tap on an item's line selects that item.
 - a proposal's **worktree** link opens its changes against main, submodules included, in VS Code; **dir** opens its folder in a new window (both on the editor's host, a remote one included); a todo row's marker word opens the same review for a listed worktree.
 ---
 #### Runs
@@ -1164,8 +1164,9 @@ const vault_menu_rows = (shown, lines, bare) =>
 // status information. if it is going to list all items (there can be many for restructuring
 // operations) it should at least distinguish the current target so it is easy to glance at its
 // status"): one row for each item that runs or carries an agent's mark, its name and what the ring
-// by its number says (the run's status while it runs, else the mark's words; both are html on the
-// record, read as text in an inert template, the first line that has any). The target first and
+// by its number says (the run's status while it runs, `running` where the run says nothing, also
+// on an item that carries a mark; else the mark's words; both are html on the record, read as
+// text in an inert template, the first line that has any). The target first and
 // said to be the target, the others in the page's order, `max` rows at most and then one that
 // counts the rest. From arguments alone: `items` are the page's records, each { id, name, text,
 // running, status, acting, target }, and `text` reads html as text. An item without a name of its
@@ -1186,9 +1187,9 @@ function vault_status_rows(items, max = VAULT_STATUS.max, text = vault_status_te
   const at = busy.findIndex(item => item.target)
   if (at > 0) busy.unshift(...busy.splice(at, 1))
   const rows = busy.slice(0, max).map(item => {
-    const said = (item.running ? text(item.status) : '') || text(item.acting) || 'running'
+    const said = text(item.running ? item.status : item.acting) || 'running'
     const named = typeof item.name == 'string' && !item.name.startsWith('id:')
-    const first = named ? '' : (String(item.text ?? '').split('\n').map(line => line.replace(/\s+/g, ' ').trim()).find(line => line) ?? '')
+    const first = named ? '' : (String(item.text ?? '').match(/\S[^\n]*/)?.[0] ?? '').replace(/\s+/g, ' ').trim()
     const name = named ? item.name : first ? vault_status_cut(first, own) : 'an unnamed item'
     return { id: item.id, target: !!item.target, text: `${name}: ${vault_status_cut(said, cut)}` }
   })
@@ -1501,34 +1502,40 @@ function vault_sparkle_create() {
       return menu.appendChild(row)
     })
     // the status rows (vault_status_rows), between the entries and the lines: written at the
-    // opening and again every second while this menu is open, in place, by a task of the item
+    // opening and again every second while this menu is open, by a task of the item
     // that ends with the menu (a status changes every few seconds, and the menu does not close
     // for that: the rows are in no key). A click or a tap on an item's row closes the menu and
     // selects that item, as a click on its number does where the number is not green (the app's
     // own select: the box names it by its name or its id, and the page scrolls to it). A row
     // longer than the menu is wide takes a second line, set in (the stylesheet): the status is
     // at a row's end, and a row cut there would hide it
+    // A ROW KEEPS ITS ELEMENT WHILE ITS ITEM KEEPS ITS PLACE: other words, or the target's look,
+    // are written onto it, so a press on one row is not lost to another row's update between
+    // the press and its release (a click needs both on the same element). Only a place that
+    // another item takes gets a new element, with that item's own click
     const told = []
-    let said = null
     const tell = () => {
       const now = vault_status_rows(vault_status_items())
-      const key = JSON.stringify(now.map(row => [row.id, row.target, row.text]))
-      if (key === said) return
-      said = key
-      for (const row of told.splice(0)) row.remove()
-      for (const { id, target: named, text } of now) {
-        const row = document.createElement('div')
-        row.dataset.vaultStatus = id === null ? 'more' : named ? 'target' : 'item'
-        row.textContent = text
-        if (id !== null)
-          row.addEventListener('click', e => {
-            e.preventDefault()
-            e.stopPropagation()
-            self.close()
-            _item(id, { silent: true })?.select?.()
-          })
-        told.push(menu.insertBefore(row, rows[0] ?? null))
-      }
+      now.forEach(({ id, target: named, text }, at) => {
+        const kind = id === null ? 'more' : named ? 'target' : 'item'
+        let row = told[at]
+        if (!row || row.id !== id) {
+          const node = document.createElement('div')
+          if (id !== null)
+            node.addEventListener('click', e => {
+              e.preventDefault()
+              e.stopPropagation()
+              self.close()
+              _item(id, { silent: true })?.select?.()
+            })
+          menu.insertBefore(node, row?.node ?? rows[0] ?? null)
+          row?.node.remove()
+          row = told[at] = { id, node, kind: null, text: null }
+        }
+        if (row.kind !== kind) row.node.dataset.vaultStatus = row.kind = kind
+        if (row.text !== text) row.node.textContent = row.text = text
+      })
+      for (const row of told.splice(now.length)) row.node.remove()
     }
     tell()
     _this.dispatch_task('status', () => (self.menu?.element === menu ? void tell() : null), VAULT_STATUS.ms, VAULT_STATUS.ms)
