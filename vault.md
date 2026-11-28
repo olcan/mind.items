@@ -1286,7 +1286,6 @@ const VAULT_SPARKLE_CSS = `
 .vault-sparkle-menu > div[data-vault-status] { color: #bbb; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .vault-sparkle-menu > div[data-vault-status="item"], .vault-sparkle-menu > div[data-vault-status="target"] { cursor: pointer }
 .vault-sparkle-menu > div[data-vault-status="target"] { color: #fff; font-weight: 600 }
-.vault-sparkle-menu > div[data-vault-status="target"]::before { content: '▸ ' }
 .vault-sparkle-menu > div[data-vault-status="more"] { color: #999 }
 .vault-sparkle-menu > div[data-vault-status] + div:not([data-vault-status]) { margin-top: 4px; padding-top: 7px; border-top: 1px solid #333 }
 .vault-sparkle-menu > div[data-vault-tip="line"] { max-width: min(330px, calc(100vw - 64px)); padding: 0 12px 3px 22px }
