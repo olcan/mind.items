@@ -44,6 +44,12 @@ const KEY_BUTTONS_PARTS = {
 // the key a press sends; `title` says what the app does at that key (the button's name for a
 // screen reader, and its tooltip); `icon` is one path in a 16 by 16 box, drawn as a line
 const KEY_BUTTONS = [
+  // a bin: the item the box names is deleted, by the app's own key, after this button's question
+  // (`ask`: the key deletes at once, which a thumb does too easily; see self.ask). The owner,
+  // 2026-11-28: "i think i need a delete button on mobile". First in the row, away from the arrows;
+  // dim while the box names no one item (the key would do nothing then). Not in the strip of a
+  // device with a keyboard, which has the key
+  { name: 'delete', key: 'Backspace', ctrl: true, ask: true, title: 'Delete the named item (Ctrl+Backspace)', icon: 'M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5M6.8 7v3.5M9.2 7v3.5' },
   // a bar and an arrow up to it: the page scrolls to its top (Back returns to the position)
   { name: 'top', key: 'ArrowUp', ctrl: true, alt: true, title: 'Scroll to the top (Ctrl+Alt+Up)', icon: 'M3 2.5h10M8 14V6.5M4.5 10L8 6.5l3.5 3.5' },
   // an arrow down to a ring, the item: the undo of the scroll to the top, else the named item
@@ -96,7 +102,7 @@ const KEY_BUTTONS_RELOAD_QUESTION = 'Reload and discard any unsaved changes?'
 // sparkle's circle and shadow, white where the sparkle is yellow, and a size a thumb can hit
 const KEY_BUTTONS_LOOK = {
   size: 32, // a button's width and height (the sparkle's is 24)
-  gap: 6, // between two buttons: seven buttons take 7 * 32 + 6 * 6 = 260
+  gap: 6, // between two buttons: eight buttons take 8 * 32 + 7 * 6 = 298
   group: 18, // between the groups of the strip on a device with a keyboard, and beside its reload button
   right: 46, // the row's right edge from the window's: past the sparkle (14 + 24) and a gap of 8
   bottom: 6, // the row's bottom edge from the window's: 10 + (24 - 32) / 2, the sparkle's centre line
@@ -469,6 +475,18 @@ function key_buttons_css(look, guests = 0, strip = 0, split = false) {
 const key_buttons_box_label = box => {
   const text = typeof box == 'string' ? box.trim().toLowerCase() : ''
   return text && text != '#log' && /^#[^#\s]+$/.test(text) ? text : null
+}
+
+// what the app's delete key would delete, as the box says it: the box's trimmed text where it names
+// exactly one item (the app's own test, `_exists` without duplicates: a unique label, or an id), else
+// null. The app decides what is deleted; this only tells whether its key would act, and names it
+const key_buttons_named = box => {
+  const text = typeof box == 'string' ? box.trim() : ''
+  try {
+    return text && typeof _exists == 'function' && _exists(text, false) ? text : null
+  } catch (e) {
+    return null
+  }
 }
 
 // textual ancestor labels above a label, nearest first (#map/a/0 -> ['#map/a', '#map']):
@@ -1005,7 +1023,8 @@ function key_buttons_create() {
         e.stopPropagation()
         if (self.disposed || bar.hidden) return
         if (!own_click_ok(button, e)) return key_buttons_dropped(spec.name, 'it did not start on this button')
-        if (kind == 'bar' || key_buttons_editor(document.activeElement)) key_buttons_timed(spec.name, e, key_buttons_down_taken(button), () => void key_buttons_press(spec, document))
+        if (kind == 'bar' || key_buttons_editor(document.activeElement))
+          key_buttons_timed(spec.name, e, key_buttons_down_taken(button), () => void (spec.ask ? self.ask(spec) : key_buttons_press(spec, document)))
       })
       // a press on a button is not the app's and takes no focus (the sparkle's rule, and the
       // way the app's own create button keeps the box's focus on a phone): the key goes to
@@ -1027,6 +1046,24 @@ function key_buttons_create() {
   }
   const bar = (self.bar = row('bar', KEY_BUTTONS, 'Keys'))
   const keys = (self.keys = row('keyboard', KEY_BUTTONS_PARTS.keyboard_row ? KEY_BUTTONS_KEYBOARD_ROW : [], 'Keys above the keyboard'))
+  // a key that its button asks about first (delete): the question in the app's own modal names what
+  // the box names, and the key is sent at a yes. Where the box names no one item the app's key would
+  // do nothing, and nothing is asked. An item with items under it gets the app's own question after
+  // the key (what would be left behind, with its subtree button). One question at a time
+  self.ask = async spec => {
+    const named = key_buttons_named(self.box())
+    if (!named || self.asking || typeof window._modal != 'function') return false
+    self.asking = true
+    let sure = false
+    try {
+      sure = (await window._modal(`Delete ${named}?`, { confirm: 'Delete', cancel: 'Cancel' })) === true
+    } finally {
+      self.asking = false
+    }
+    if (!sure || self.disposed || key_buttons_named(self.box()) !== named) return false
+    key_buttons_press(spec, document)
+    return true
+  }
   // the reload button: a press reloads the page, through self.reload. It can take the focus, as
   // the sparkle can, so Enter and Space are its own while it has it (the app's window handlers
   // take them otherwise, and its keyup handler cancels a button's own activation): the press
@@ -1218,6 +1255,7 @@ function key_buttons_create() {
     const nav = self.nav
     for (const button of bar.children) {
       if (KEY_BUTTONS_ARROW_NAMES.has(button.dataset.key)) button.className = nav[button.dataset.key] ? 'valid' : 'dim'
+      else if (button.dataset.key == 'delete') button.className = self.named ? '' : 'dim'
     }
     const desktop = key_buttons_desktop_shown(window, { up: self.keyboard_up })
     nav_strip.hidden = !desktop
@@ -1307,6 +1345,7 @@ function key_buttons_create() {
   self.refresh = () => {
     if (self.disposed) return self.nav
     self.nav = key_buttons_read_nav(self.box())
+    self.named = key_buttons_named(self.box())
     self.apply_nav()
     return self.nav
   }
