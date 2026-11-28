@@ -59,6 +59,8 @@ class FakeItem {
   set progress(v) { if (v < 0 || v > 1) throw new Error('invalid progress ' + v); this._progress = v }
   get running() { return !!this.count }
   set running(v) { this.count += v ? 1 : -1; if (this.count < 0) throw new Error('running below zero') }
+  get acting() { return this._acting ?? '' }
+  set acting(v) { this._acting = v == null || v === '' ? '' : String(v) }
 }
 // the chat items' raw texts carry a vault route (the stubbed routing predicate below reads them)
 // and open a user turn (a request): the item parses no request grammar for its marks, it checks
@@ -1846,6 +1848,175 @@ if (realMarked) {
     own.tasks.sparkle._on_cancel?.() // the item is deleted: the app cancels its task
     own.tasks.watched.fn()
     check('watched: the controller\'s end removes the marks, and a look still due does nothing', [parts('watched').length, parts('node').length, '_vault_sparkle' in win], [0, 0, false])
+  }
+  // ---- an agent's marks (vault lib/mindpage_marks.py): what the bridge lists as
+  // `_bridge.watcher.marks`, read by shape; which items show a mark; this tab's running
+  // references and whose words the items' rings say; the sparkle's pulse and words while a
+  // mark stands; and the controller applying them at a store change, while the bridge is
+  // fresh, for the page's #vault alone, saying so on the window after each application, and
+  // giving every reference back at its end, its item deleted or not
+  {
+    const A = watching.name
+    const acts = watcher => { ctx.__watcher = watcher; return vm.runInContext('vault_agent_marks(__watcher)', ctx) }
+    const act = (id, what = 'writing', name = A) => ({ id, name, what })
+    check('marks: the entries of the bridge\'s shapes are read, an item once, within the bound; anything else is none',
+      [acts({ marks: [act('a1'), { ...act('b1', 'splitting it'), more: 1 }, act('a1', 'editing'), act('no id!'), act('c1', 'WRITING'), act('d1', 'writing', ''), act('e1', 'x'.repeat(49)), act('f1', 'writing', 'né'), act('g1', 'writing', 'the "agent"'), { id: 'h1' }, null, 'i1'] }),
+        acts({ marks: Array.from({ length: 40 }, (_, n) => act('i' + n)) }).length, acts(null), acts({}), acts({ marks: 'a1' })],
+      [[act('a1'), act('b1', 'splitting it')], 32, [], [], []])
+    // the page's items: an item's own id, and the saved id a mark names (the app's lookup finds
+    // an item held under a temporary id by its saved one). Marks write `item.acting` and leave
+    // `running`, `status` and `progress` untouched
+    const made = (id, saved = id, deps = []) => {
+      const item = new FakeItem('#m/' + id, 0, '', [], deps)
+      Object.assign(item, { id, saved_id: saved })
+      items[saved] = item
+      return (items[id] = item)
+    }
+    const [m1, m2, m3] = [made('m1'), made('m2'), made('tmp-9', 'm3')]
+    const held = Object.create(null)
+    // one look at the marks listed
+    const apply = listed => {
+      Object.assign(ctx, { __listed: listed, __held: held })
+      vm.runInContext('vault_mark_acting(__listed, __held)', ctx)
+      return [[m1.acting, m2.acting, m3.acting], [m1.count, m2.count, m3.count], Object.keys(held)]
+    }
+    const words = what => `${A}: ${what}`
+    const first = [act('m1', 'answering'), act('m3', "it's"), act('zz'), act('tmp-9')]
+    check('marks: a listed mark sets acting to its escaped words by the saved id alone and takes no running reference (an item this tab holds under a temporary id is reached, the temporary id names nothing, an item that is not here takes nothing)',
+      [apply(first), apply(first)[0], [m1.status, m3.status]], [[[words('answering'), '', words('it&#39;s')], [0, 0, 0], ['m1', 'tmp-9']], [words('answering'), '', words('it&#39;s')], [null, null]])
+    const both = [act('m1', 'editing'), act('m2')]
+    check('marks: other words replace acting in place; a mark that ended clears acting and leaves held',
+      apply(both), [[words('editing'), words('writing'), ''], [0, 0, 0], ['m1', 'm2']])
+    // every item shows its mark now: runnable items and chats alike, without touching `running`
+    const [runs, chat] = [made('r1'), made('c1', 'c1', ['chat-root'])]
+    runs.runs = ['```js_input\n1\n```']
+    const all_marked = apply([...both, act('r1', 'editing'), act('c1', 'answering')])
+    check('marks: runnable items and chats show acting marks too, with running false',
+      [[runs.acting, chat.acting], [runs.count, chat.count], all_marked[2], apply(both)[2], [runs.acting, chat.acting]],
+      [[words('editing'), words('answering')], [0, 0], ['m1', 'm2', 'r1', 'c1'], ['m1', 'm2'], ['', '']])
+    // a running item keeps its running count, status and progress untouched under a mark and after it
+    m2.running = true
+    Object.assign(m2, { status: 'Reading file x', progress: 0.4 })
+    apply(both)
+    const beside_own_run = [m2.acting, m2.count, m2.status, m2.progress]
+    apply([both[0]])
+    check('marks: a running item keeps its running count, status and progress untouched while marked and when unmarked',
+      [beside_own_run, [m2.acting, m2.count, m2.status, m2.progress]],
+      [[words('writing'), 1, 'Reading file x', 0.4], ['', 1, 'Reading file x', 0.4]])
+    m2.running = false
+    Object.assign(m2, { status: '', progress: 0 })
+    // an older app build without `_Item.acting` (frozen item, no acting accessor): shows no ring and breaks nothing
+    const legacy = Object.freeze({ id: 'old1', saved_id: 'old1', running: false, status: null })
+    items.old1 = legacy
+    const legacy_held = Object.create(null)
+    Object.assign(ctx, { __listed: [act('old1', 'editing')], __held: legacy_held })
+    vm.runInContext('vault_mark_acting(__listed, __held)', ctx)
+    check('marks: an app without the acting accessor shows no ring, records nothing, and does not throw',
+      ['acting' in legacy, Object.keys(legacy_held)], [false, []])
+    delete items.old1
+    // an id that names a property every object inherits, with a record that HAS a prototype (the
+    // code's own has none, below): membership is by the record's own keys
+    const named = made('constructor')
+    const proto = {}
+    const again = listed => { Object.assign(ctx, { __listed: listed, __held: proto }); vm.runInContext('vault_mark_acting(__listed, __held)', ctx); return named.acting }
+    check('marks: an item whose id every object carries as a property is an item like any other: acting is set and cleared',
+      [again([act('constructor')]), again([act('constructor')]), Object.keys(proto), again([])], [words('writing'), words('writing'), ['constructor'], ''])
+    delete items.m1
+    check('marks: a marked item that was deleted is forgotten cleanly', apply([])[2], [])
+    const marked = (marks, more = {}) => state(listed({ ...watching, ...more, marks }), fresh)
+    check('marks: the sparkle pulses under its watcher while a mark stands and says who is at work on how many items; an answer\'s words come first; with no mark of those shapes it is as it was',
+      [marked([act('a1')]), marked([act('a1'), act('b1', 'editing', 'codex'), act('c1')]).title, marked([act('a1')], { state: 'answering' }).title, marked([]), marked([act('no id!')])],
+      [{ ...shown, busy: true, title: A + ' is working on 1 item' }, A + ' and codex are working on 3 items', A + ' is answering', shown, shown])
+    check('marks: with nobody watching the offer is as it was', state(listed({ state: 'none', marks: [act('a1')] }), fresh), offer)
+    // the controller: the page's #vault with a store of its own; `said` is its word on the window
+    // after an application of the marks (for the #todoer item, which holds an alert by its list)
+    const said = []
+    win.dispatchEvent = event => void said.push(event.type)
+    const page_event = { Event: class { constructor(type) { this.type = type } } }
+    const acting = { store: { _bridge: { host: 'test-host', watcher: { ...watching, marks: [act('m2', 'answering')] } } }, tasks: {} }
+    const a1 = evaluation(1, 'vault2-id', acting, page_event)
+    const kept = code => JSON.parse(JSON.stringify(a1(code)))
+    const applied = () => JSON.parse(JSON.stringify(win._vault_sparkle?.acts ?? null))
+    a1('_on_welcome()')
+    const spark = parts('node')[0]
+    check('marks: the page\'s welcome puts acting on the marked item (without running) and the sparkle pulses; the controller keeps the list it applied and says so once; this tab\'s record has no prototype',
+      [m2.count, m2.acting, spark.classes.has('answering'), spark.title, kept('Object.keys(_this.store._vault_acting)'), applied(), said, a1('Object.getPrototypeOf(_this.store._vault_acting)')],
+      [0, words('answering'), true, A + ' is working on 1 item', ['m2'], [act('m2', 'answering')], ['vault-agent-marks'], null])
+    acting.store._bridge.watcher.marks = [act('m2', 'answering'), act('n9')]
+    a1('_on_global_store_change(_this.id)')
+    const before = [m2.acting, kept('Object.keys(_this.store._vault_acting)'), applied().map(mark => mark.id), said.length]
+    const n9 = made('n9')
+    a1("_on_item_change('n9', '#m/n9', '', false, true, false)")
+    check('marks: an item marked before it is created is in the controller\'s list from the listing\'s delivery, and takes its acting mark when it arrives (nothing ended, so no word)', [before, n9.count, n9.acting, spark.title, said.length],
+      [[words('answering'), ['m2'], ['m2', 'n9'], 2], 0, words('writing'), A + ' is working on 2 items', 2])
+    // listed run and agent mark are independent at store deliveries: delisting the run clears its
+    // status without waiting on the mark, and ending both in one delivery leaves nothing behind
+    const listing = acting.store._bridge
+    const [marks_then, ended_marks] = [listing.watcher.marks, [act('n9')]]
+    const shown_for = () => kept('Object.keys(_this.store._vault_shown ?? {})')
+    listing.runs = { r1: { item: 'm2', persona: 'p', started: T, status: 'Reading file x' } }
+    a1('_on_global_store_change(_this.id)')
+    const listed_run = [m2.count, m2.status, m2.acting, shown_for()]
+    delete listing.runs
+    a1('_on_global_store_change(_this.id)')
+    const run_delisted = [m2.count, m2.status, m2.acting, shown_for()]
+    listing.runs = { r1: { item: 'm2', persona: 'p', started: T, status: 'Reading file y' } }
+    a1('_on_global_store_change(_this.id)')
+    delete listing.runs
+    listing.watcher.marks = ended_marks
+    a1('_on_global_store_change(_this.id)')
+    const both_ended = [m2.count, m2.status, m2.progress, m2.acting, shown_for()]
+    Object.assign(listing, { runs: { r1: { item: 'm2', persona: 'p', started: T, status: 'Reading file z' } } }).watcher.marks = marks_then
+    a1('_on_global_store_change(_this.id)')
+    m2.running = true
+    Object.assign(m2, { status: 'independent step', progress: 0.74 })
+    delete listing.runs
+    listing.watcher.marks = ended_marks
+    a1('_on_global_store_change(_this.id)')
+    check('marks: listed runs and agent marks do not interfere: delisting a run clears its status while acting stays, ending both in one delivery clears both, and an independent writer keeps its status and progress',
+      [listed_run, run_delisted, both_ended, [m2.count, m2.status, m2.progress, m2.acting]],
+      [[1, 'Reading file x', words('answering'), ['m2']], [0, '', words('answering'), []], [0, '', 0, '', []], [1, 'independent step', 0.74, '']])
+    m2.running = false
+    Object.assign(m2, { status: '', progress: 0 })
+    listing.watcher.marks = marks_then
+    a1('_on_global_store_change(_this.id)')
+    const words_at_stale = said.length
+    status._global_store._status.hosts = at(T - 4 * 60000)
+    a1("_on_global_store_change('status-id')")
+    const stale = [m2.acting, n9.acting, kept('Object.keys(_this.store._vault_acting)'), applied(), said.length - words_at_stale]
+    status._global_store._status.hosts = fresh
+    a1("_on_global_store_change('status-id')")
+    check('marks: a bridge that is not fresh shows none, acting cleared and the list empty, with the controller\'s word; fresh again, they are there again', [stale, m2.acting, n9.acting],
+      [['', '', [], [], 1], words('answering'), words('writing')])
+    delete acting.store._bridge.watcher.marks
+    const words_before = said.length
+    a1('_on_global_store_change(_this.id)')
+    check('marks: a listing without them clears acting, says so, and the sparkle is the watcher\'s again', [m2.acting, n9.acting, said.length - words_before, spark.classes.has('answering'), spark.title], ['', '', 1, false, shown.title])
+    acting.store._bridge.watcher.marks = [act('m2')]
+    a1('_on_global_store_change(_this.id)')
+    items['vault2-id'].name = '#vault_gone'
+    a1('_on_focus()')
+    check('marks: an item that is no longer the page\'s #vault clears its acting marks with its sparkle', [m2.acting, parts('node').length, kept('Object.keys(_this.store._vault_acting)')], ['', 0, []])
+    items['vault2-id'].name = '#vault'
+    // the controller's end with marks standing: an update of the item's code, then its deletion
+    acting.store._bridge.watcher.marks = [act('m2'), act('n9')]
+    a1('_on_focus()')
+    const a2 = evaluation(2, 'vault2-id', acting, page_event)
+    const words_at_update = said.length
+    a2("_on_item_change('vault2-id', '#vault', '#vault', false, true, false)")
+    check('marks: a controller that replaces another (an update of the item\'s code) clears and re-sets acting in one turn: the earlier one says so at its end, and when that hook returns the list is the marks again',
+      [m2.acting, n9.acting, m2.count, n9.count, kept('Object.keys(_this.store._vault_acting)'), said.length - words_at_update, applied().map(mark => mark.id)], [words('writing'), words('writing'), 0, 0, [], 2, ['m2', 'n9']])
+    n9.running = true // an independent run on that item
+    n9.status = 'own run'
+    const words_at_end = said.length
+    acting.tasks.sparkle._on_cancel() // the item is deleted: the app cancels its task, and no hook of the item runs again
+    const ended = [m2.acting, n9.acting, n9.count, n9.status, parts('node').length, JSON.parse(JSON.stringify(a2('Object.keys(_this.store._vault_acting)'))), said.length - words_at_end]
+    acting.tasks.sparkle._on_cancel()
+    check('marks: the end of a controller whose item was deleted clears every acting mark, once, and says so: another holder\'s run and status stay untouched',
+      [ended, m2.acting, n9.acting, n9.count], [['', '', 1, 'own run', 0, [], 1], '', '', 1])
+    n9.running = false
+    n9.status = ''
+    delete win.dispatchEvent
   }
   // the command's transport: one retry at the same document id, then said
   ;(async () => {

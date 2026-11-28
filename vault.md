@@ -3,6 +3,7 @@
 - **approve** merges a proposal's worktree into main once its gates pass; **reject** removes it; a delegated todo's worktree (its **state** is the todo's marker, `chat` for a chat's) takes them only while the todo is owner-held, and a row the bridge admits nothing on says why. A worktree an agent made itself is listed for its review alone: the bridge neither merges nor removes it, so tell the agent on its todo what to do with it.
 - the **sparkle** at the page's lower right is an agent session watching this account in the bridge's place (solid while it watches, pulsing while it answers); dim, nobody watches and it offers to start one. Its menu (a click or a tap, or a right click) has **Stop Watching** and **Close Agent Session**, or the starts, **Resume Last Watcher** and **Cancel Start**.
 - a little **sparkle by an item's number**, and left of its buttons while it is edited, marks an item an agent follows: an edit or a deletion of it wakes that agent. The menu's **watched:** lines say what each agent follows and how many items that is, each of which carries the mark; while an agent follows all items, every item is marked. The bottom-right sparkle's tooltip says the same on its second line.
+- a **turning ring by an item's number** on an item that nothing runs is an agent's mark: the agent is about to answer, write, edit or delete that item, and the ring's tooltip (a tap on a phone) says who and what. It goes when the change is made or the agent changes its mind, and the sparkle pulses while one is there. It is a sign, not a lock: the item can be edited or run meanwhile.
 - a proposal's **worktree** link opens its changes against main, submodules included, in VS Code; **dir** opens its folder in a new window (both on the editor's host, a remote one included); a todo row's marker word opens the same review for a listed worktree.
 ---
 #### Runs
@@ -403,7 +404,7 @@ function vault_expire_pending() {
 // delivery (fresh empty elements, painted before this script refilled them: the item collapsed
 // for a frame and everything below it shifted; design 2026-09-19)
 function _on_global_store_change(id) {
-  // the sparkle reads this store (who watches) and the #status item's (the bridge's freshness)
+  // the sparkle reads this store (who watches) and the status item's (the bridge's freshness)
   if (id == _this.id || id == vault_status_item()?.id) vault_sparkle_reconcile()
   if (id != _this.id) return // another item's store (this item listens to item changes below)
   vault_reconcile_running()
@@ -703,6 +704,7 @@ function _on_item_change(id, label, prev_label, deleted, remote, dependency) {
   if (id == _this.id) vault_sparkle_reconcile()
   if (dependency) return // a dependency of the changed item, not the item itself
   vault_watched_changed() // a tag or a label put or taken, an item created or deleted (the watched mark)
+  vault_acting_changed() // an item created or deleted (an agent's mark)
   const [marked, pending] = vault_marks()
   // a change, local or remote, that leaves the item a pending request marks it: a save in this
   // tab, or another tab's save arriving by sync (its reply arrives as a remote change too, and
@@ -747,7 +749,8 @@ function _on_focus() {
 // 'answering', by?, tab?}), or with nobody watching what is on offer ({state: 'none', start?,
 // last?}): the start the owner asked for ({id, agent, state: 'starting' | 'failed' | 'unknown',
 // note?, resume?, tab?}) and the last watcher that can be resumed ({name, agent, key}). Beside
-// either it lists what the item watcher follows (`follows`: the watched mark, further down). The
+// either it lists what the item watcher follows (`follows`: the watched mark, further down) and
+// the items an agent says it is about to act on (`marks`: an agent's marks, further down). The
 // element is drawn from this item's hooks and a task, never from its render, so it shows with
 // #vault off screen. What the owner asks goes to the bridge as a hidden command document under
 // a name of its own, `watch_command_<id>` ({id, kind, ..., at}). A stop names the take of the
@@ -794,7 +797,8 @@ const vault_last_watcher = last =>
 // the listing is fresh: its own #status entry, written by the bridge, within the stale interval
 // (it fails closed: no entry for the listing's host, another publisher such as the one-shot
 // `cli`, or a time that is no number shows nothing). `seen` is that entry's time, which a
-// command carries. A watcher is shown solid; with nobody watching the sparkle is dim: the offer
+// command carries. A watcher is shown solid, and pulsing while it answers or while an agent's
+// mark stands on an item (vault_agent_marks); with nobody watching the sparkle is dim: the offer
 // to start one, a start under way, or what became of the last one. `marks` are commands this
 // tab sent, each shown for VAULT_MARK_MS at most: `stopping` and `closing` ({took, at}) for the
 // watch listed, `cancelling` ({id, at}) for the start shown, and `started` ({id, at}), a start
@@ -814,8 +818,13 @@ function vault_sparkle_state(bridge, hosts, now, marks = {}) {
     const stopping = live(marks.stopping) && marks.stopping.took === took
     const answering = state == 'answering'
     const who = typeof by == 'string' && by ? by : name
-    const title = closing ? `Closing ${name}'s session` : stopping ? `Stopping ${name}'s watch` : answering ? `${who} is answering` : `${name} is watching`
-    return { kind: 'watching', key: 'watching:' + took, name, took, tab: watcher.tab === true, jump: vault_jump(watcher.jump), busy: closing || stopping || answering, dim: false, title, seen }
+    // an agent's marks (vault_agent_marks): while one stands and nothing above is to be said,
+    // the sparkle pulses and says who is at work on how many items
+    const acts = vault_agent_marks(watcher)
+    const actors = [...new Set(acts.map(act => act.name))]
+    const acting = `${actors.join(' and ')} ${actors.length == 1 ? 'is' : 'are'} working on ${vault_count(acts.length)}`
+    const title = closing ? `Closing ${name}'s session` : stopping ? `Stopping ${name}'s watch` : answering ? `${who} is answering` : acts.length ? acting : `${name} is watching`
+    return { kind: 'watching', key: 'watching:' + took, name, took, tab: watcher.tab === true, jump: vault_jump(watcher.jump), busy: closing || stopping || answering || acts.length > 0, dim: false, title, seen }
   }
   const last = vault_last_watcher(watcher.last)
   const start = vault_start(watcher.start)
@@ -931,6 +940,104 @@ const vault_follow = told => {
 }
 const vault_follows = watcher =>
   watcher && typeof watcher == 'object' && Array.isArray(watcher.follows) ? watcher.follows.slice(0, VAULT_FOLLOWS).map(vault_follow).filter(rule => rule) : []
+
+// AN AGENT'S MARKS (vault lib/mindpage_marks.py, docs/mind_marks.md): the items an agent says
+// it is ABOUT TO ACT ON, before it acts (the note it answers, an item it will write, edit or
+// delete), which the bridge publishes as `_bridge.watcher.marks`: up to 32 entries, each
+// `{id, name, what}`, the item's saved id, the agent, and its word for what is coming. The
+// page shows the app's running ring on each through the item's `acting` state (apart from
+// `running`, so every item shows its mark without taking its run), with `<name>: <what>` as
+// the tooltip while nothing runs the item. The sparkle pulses while a mark stands under a
+// watcher (vault_sparkle_state). A mark is a sign: nothing of the item is locked, the agent's
+// tools end it when the item is final or deleted, and the bridge ends it at its deadline, so
+// none outlasts an agent that left. Like the rules, the marks are read only while the bridge
+// is fresh. The todoer holds an agent's alert for a marked item back until its mark has ended
+// (todoer.js, _agent_marked: it reads the controller's list)
+const VAULT_AGENT_MARKS = 32 // the bridge's bound (MAX_MARKS in vault lib/mindpage_marks.py)
+const VAULT_MARK_WHAT = /^[a-z][a-z0-9 ,.'-]{0,47}$/ // WHAT there: an agent's word, shown as text
+const VAULT_MARK_NAME = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$/ // NAME there
+// the published marks as this code can use them, like the rules above: entries of those shapes
+// within the bridge's bound, an item once (its first entry), and nothing else
+const vault_agent_marks = watcher => {
+  const told = watcher && typeof watcher == 'object' && Array.isArray(watcher.marks) ? watcher.marks.slice(0, VAULT_AGENT_MARKS) : []
+  const seen = new Set()
+  const read = mark => {
+    if (!mark || typeof mark != 'object') return null
+    const { id, name, what } = mark
+    if (typeof id != 'string' || !VAULT_FOLLOW_ID.test(id) || seen.has(id)) return null
+    if (typeof name != 'string' || !VAULT_MARK_NAME.test(name) || typeof what != 'string' || !VAULT_MARK_WHAT.test(what)) return null
+    seen.add(id)
+    return { id, name, what }
+  }
+  return told.map(read).filter(mark => mark)
+}
+// THIS TAB'S ACTING MARKS for the marks listed. `held` maps an item's OWN id (the listing
+// names an item by its SAVED id) to the escaped words this tab set on it: in-tab state under
+// _this.store, which outlives this code's evaluations and its updates, and an object with no
+// prototype, so an item whose id is a name every object carries is an item like any other.
+// Every listed mark whose item this page has (by its saved id) sets `item.acting = words`; a
+// held item that is listed no longer clears it (`item.acting = ''`), skipping deleted items.
+// An item that is not on this page yet is looked for again when an item changes
+// (vault_acting_changed). The accessor is tested once: an older app without it shows no ring
+// and touches nothing
+function vault_mark_acting(listed, held) {
+  const wanted = new Map()
+  let supported = null
+  for (const { id, name, what } of listed) {
+    const item = _item(id, { silent: true })
+    if (item?.saved_id !== id) continue
+    if (supported === null && !(supported = 'acting' in item)) return
+    wanted.set(item.id, [item, _.escape(`${name}: ${what}`)])
+  }
+  for (const id of keys(held)) {
+    if (wanted.has(id)) continue
+    delete held[id]
+    const item = _item(id, { silent: true })
+    if (item && (supported ??= 'acting' in item)) item.acting = ''
+  }
+  for (const [id, [item, words]] of wanted) {
+    if (Object.hasOwn(held, id) && held[id] === words && item.acting) continue
+    held[id] = words
+    item.acting = words
+  }
+}
+// this tab's record of the acting marks it set, made once: the sparkle's controller keeps it
+// too, so that its end can clear every one after the item itself is gone
+function vault_acting_held() {
+  return (_this.store._vault_acting ??= Object.create(null))
+}
+// ONE APPLICATION of the marks listed, for a controller: its list (`acts`: the marks this tab
+// shows or is about to show, by saved id, an item that has not arrived yet among them), this
+// tab's acting marks by it, and the word that they are applied (vault_marks_applied), said
+// when the list is another. The todoer holds an agent's alert for an item while the item is in
+// the list of the page's controller, and decides it again after that word, when the turn has
+// settled: so the alert comes after the ring has gone, whichever item's hook the app calls
+// first at a delivery, and not at all when a controller only makes way for the next one, which
+// shows the same marks (todoer.js, _agent_marked)
+function vault_apply_marks(self, listed) {
+  const before = JSON.stringify(self.acts)
+  self.acts = listed
+  vault_mark_acting(listed, self.acting)
+  if (JSON.stringify(listed) !== before) vault_marks_applied()
+}
+// an event on the window, for whoever waits for a mark's end; nothing where a page has none
+function vault_marks_applied() {
+  if (typeof window.dispatchEvent != 'function' || typeof Event != 'function') return
+  try {
+    window.dispatchEvent(new Event('vault-agent-marks'))
+  } catch (e) {
+    console.warn(`#vault: the marks' change was not said: ${e}`)
+  }
+}
+// an item changed: a marked item may have arrived on this page (an agent marks an item it is
+// about to create) or left it. The marks the controller of THIS item last applied are applied
+// again, when there is one listed or held: with neither nothing is looked up (and a
+// controller drawn by this item's earlier code, which applied none, has none to apply)
+function vault_acting_changed() {
+  const held = window._vault_sparkle
+  const acts = held?.item === _this.id ? held.acts : null
+  if (acts && (acts.length || keys(held.acting).length)) vault_apply_marks(held, acts)
+}
 
 // whether the glob names the label, as the watcher's fnmatch reads the two: `*` is any run of
 // characters (`/` included), `?` one character, and the whole label must match. The label comes
@@ -1158,7 +1265,7 @@ function vault_sparkle_reconcile() {
   if (typeof document == 'undefined') return // no page
   let held = window._vault_sparkle
   if (!vault_is_current()) {
-    if (held?.item === _this.id) held.dispose()
+    if (held?.item === _this.id) held.dispose() // (its end clears this tab's acting marks too)
     return
   }
   if (held && (held.code !== vault_code || held.item !== _this.id)) {
@@ -1173,7 +1280,9 @@ function vault_sparkle_create() {
   // all items, `checks` whether they hold anything this page checks, `found` what the last
   // look at the items found for them (null: no look), `took` how long that look took (ms),
   // and `warned` whether a slow look was warned of
-  const self = { code: vault_code, item: _this.id, shown: null, marks: {}, menu: null, disposed: false, rule: '[]', follows: [], all: false, checks: false, found: null, took: 0, warned: false }
+  // `acts` are the agent's marks last applied (vault_agent_marks), for a change of the items,
+  // and `acting` this tab's acting marks (vault_mark_acting's record), for the end
+  const self = { code: vault_code, item: _this.id, shown: null, marks: {}, menu: null, disposed: false, rule: '[]', follows: [], all: false, checks: false, found: null, took: 0, warned: false, acts: [], acting: vault_acting_held() }
   const style = (self.style = document.createElement('style'))
   style.dataset.vaultSparkle = 'style'
   style.textContent = VAULT_SPARKLE_CSS
@@ -1218,6 +1327,9 @@ function vault_sparkle_create() {
       if (checks) self.look()
       else self.mark()
     }
+    // the items an agent says it is about to act on, read like the rules only while the
+    // bridge is fresh: this tab's acting marks follow what is listed
+    vault_apply_marks(self, state ? vault_agent_marks(bridge.watcher) : [])
     const keyboard = vault_keyboard_open(window)
     if (self.menu && (!state || keyboard || state.key !== self.menu.key || self.lines().key !== self.menu.lines)) self.close()
     self.shown = state
@@ -1512,6 +1624,12 @@ function vault_sparkle_create() {
     if (self.disposed) return
     self.close()
     self.disposed = true
+    // an agent's marks go with the controller that showed them: its list is empty, and every
+    // acting mark this tab set is cleared by the record alone. This item may be gone (a
+    // deleted item's task ends its controller, and no hook of the item runs again), so nothing
+    // of it is asked. A controller that replaces this one sets the marks again at its first
+    // look, in the same turn (vault_sparkle_reconcile)
+    vault_apply_marks(self, [])
     viewport?.removeEventListener('resize', on_viewport)
     node.remove()
     style.remove()

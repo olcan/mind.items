@@ -10,6 +10,7 @@
 // run: node external/mind.items/tests/todoer_test.js
 const fs = require('fs')
 const path = require('path')
+const { pathToFileURL } = require('url')
 const vm = require('vm')
 
 const src = fs.readFileSync(path.join(__dirname, '..', 'todoer.js'), 'utf8')
@@ -21,7 +22,7 @@ const pick = names => names.map(name => {
   if (!m) throw new Error(`function ${name} not found in todoer.js`)
   return m[0]
 })
-const consts = ['_LIST_BINS', '_pending_commands', 'TODOER_VERSION', 'HGRAB_RADIUS', 'HGRAB_RATIO', 'SAVE_WAIT_MS', 'SAVE_POLL_MS', 'RESUME_GAP_MS', 'RESUME_HOLD_MS', 'SWEEP_PERIOD_MS', 'SWEEP_HIDDEN_MS', '_url_char', 'SNOOZE_LAST_KEY', 'NOTIFY_ATTENTION', 'NOTIFY_REASONS', 'NOTIFIER_KEY', 'NOTIFIER_STALE_MS', 'NOTIFIER_REFRESH_MS', '_notify_text', '_notify_permission', '_notifier_id', '_seen_record', 'CHAT_DELIMITER', 'REPLY_FOOTER', 'UNSNOOZE_SKEW_MS', 'ITEM_STAMP_MAX_AGE_MS', '_snooze_record', '_wait_key', '_item_wait_key', '_wait_key_of', 'NOTIFY_CLICK_TYPE', 'NOTIFY_CLICK_RELAY', 'NOTIFY_CLICK_READY', 'NOTIFY_CLICK_RECEIVED', 'NOTIFY_SW_WAIT_MS', '_notify_tag', 'NOTIFY_TEST_DELAY_MS', '_BIN_DRAFT', '_BIN_REFUSAL', 'SEND_KEY', 'SEND_CHANNEL', 'SEND_LIST_QUERY', 'SEND_ACK_MS', 'SEND_TAKE_MS', 'SEND_SAVE_MS', 'SEND_HELLO_MS', 'SEND_STALE_MS', '_send_account', '_send_beats', '_send_target_id', '_send_linked', 'SEND_HOLD_MS', 'SEND_HOLD_STEP_MS', 'SEND_ROW_EDGE', 'SEND_ROW_FOOT', 'SEND_ROW_DEPTH', '_ROW_STRIP_SEL'].map(name => src.match(new RegExp(`\\nconst ${name} = [^\\n]*\\n`))[0]).join('')
+const consts = ['_LIST_BINS', '_pending_commands', 'TODOER_VERSION', 'HGRAB_RADIUS', 'HGRAB_RATIO', 'SAVE_WAIT_MS', 'SAVE_POLL_MS', 'RESUME_GAP_MS', 'RESUME_HOLD_MS', 'SWEEP_PERIOD_MS', 'SWEEP_HIDDEN_MS', '_url_char', 'SNOOZE_LAST_KEY', 'NOTIFY_ATTENTION', 'NOTIFY_REASONS', 'NOTIFIER_KEY', 'NOTIFIER_STALE_MS', 'NOTIFIER_REFRESH_MS', '_notify_text', '_notify_permission', '_notifier_id', '_seen_record', 'CHAT_DELIMITER', 'REPLY_FOOTER', 'UNSNOOZE_SKEW_MS', 'ITEM_STAMP_MAX_AGE_MS', '_snooze_record', '_wait_key', '_item_wait_key', '_wait_key_of', 'NOTIFY_CLICK_TYPE', 'NOTIFY_CLICK_QUERY', 'NOTIFY_CLICK_STATUS', 'NOTIFY_CLICK_RELAY', 'NOTIFY_CLICK_READY', 'NOTIFY_CLICK_RECEIVED', 'NOTIFY_SW_WAIT_MS', '_notify_tag', 'NOTIFY_TEST_DELAY_MS', '_BIN_DRAFT', '_BIN_REFUSAL', 'SEND_KEY', 'SEND_CHANNEL', 'SEND_LIST_QUERY', 'SEND_ACK_MS', 'SEND_TAKE_MS', 'SEND_SAVE_MS', 'SEND_HELLO_MS', 'SEND_STALE_MS', '_send_account', '_send_beats', '_send_target_id', '_send_linked', 'SEND_HOLD_MS', 'SEND_HOLD_STEP_MS', 'SEND_ROW_EDGE', 'SEND_ROW_FOOT', 'SEND_ROW_DEPTH', '_ROW_STRIP_SEL'].map(name => src.match(new RegExp(`\\nconst ${name} = [^\\n]*\\n`))[0]).join('')
 const delimiter = '[\\s<>&?!,.;:"\'`(){}\\[\\]]'
 // the clock the evaluated source reads: live, or frozen at __now by the callback rows below
 const RealDate = Date
@@ -167,7 +168,9 @@ const picked =
     '_item_visible',
     '_item_preview',
     '_item_notify_step',
+    '_agent_marked',
     '_notify_item',
+    '_notify_unmarked',
     '_notify_items',
     '_on_item_change',
     '_state_key',
@@ -188,9 +191,12 @@ const picked =
     '_notify_confirmed_worker',
     '_notify_relayed',
     '_notify_show',
+    '_notify_post',
     '_notify_ack',
     '_notify_click',
     '_notify_fixed_view',
+    '_notify_is_target',
+    '_notify_show_here',
     '_on_notify_message',
     '_notify_ready',
     '_select_item',
@@ -1320,6 +1326,143 @@ context.__todos.ni5 = make_item('ni5', '#todo stamped todo\nSecond line', 'h_ni5
 context._todoer._global_store._agent.wrote.ni5 = { by: 'claude', at: ITEM_NOW - 10, hash: 'h_ni5' }
 _on_global_store_change('todoer', true)
 check('item hook: stamped #todo with app label #todo notifies [item] stamped todo and second line', [notified.length - item_notified_before, notified[notified.length - 1].title, notified[notified.length - 1].options.body], [8, '[item] stamped todo', 'Second line'])
+// 12. an agent's mark on the item (the ring the #vault item puts on an item an agent is about to
+// act on; the vault's docs/mind_marks.md): an alert that is due waits while the item is in the
+// list of marks the #vault item's controller has applied, and comes ONCE, after the ring has
+// gone. COMPOSED: the #vault item's own code for the marks (vault.md: its reading of the
+// listing, its references on the items, its one application and its word on the window) beside
+// this item's hooks and the listener its welcome registers, in BOTH orders in which the app can
+// call the two items' hooks at one delivery (one turn: its microtasks run when the hooks have
+// returned). The sink records whether the item had its ring when an alert was shown
+{
+  const vault_code = fs.readFileSync(path.join(__dirname, '..', 'vault.md'), 'utf8').match(/```js:js_removed\n([\s\S]*?)\n```/)[1]
+  const vault_part = pattern => {
+    const found = vault_code.match(pattern)
+    if (!found) throw new Error(`vault.md: no ${pattern}`)
+    return found[0]
+  }
+  const vault_marks_code =
+    ['VAULT_FOLLOW_ID', 'VAULT_AGENT_MARKS', 'VAULT_MARK_WHAT', 'VAULT_MARK_NAME'].map(name => vault_part(new RegExp(`\\nconst ${name} = [^\\n]*\\n`))).join('') +
+    vault_part(/\nconst vault_agent_marks = [\s\S]*?\n\}\n/) +
+    ['vault_mark_acting', 'vault_apply_marks', 'vault_marks_applied'].map(name => vault_part(new RegExp(`\\nfunction ${name}\\([^\\n]*\\) \\{[\\s\\S]*?\\n\\}\\n`))).join('')
+  // the page's window: this item's welcome registers its listener there, and the #vault item's word arrives on it
+  const bus = new EventTarget()
+  const saved_window = { add: context.window.addEventListener, notifier: context.window._todoer_notifier }
+  context.window._todoer_notifier = false
+  context.window.addEventListener = (type, fn) => void (type == 'vault-agent-marks' && bus.addEventListener(type, fn))
+  context.window.dispatchEvent = event => bus.dispatchEvent(event)
+  // the page's microtasks, run at the end of a turn
+  const micro = []
+  context.queueMicrotask = fn => void micro.push(fn)
+  const turn = (...hooks) => { for (const hook of hooks) hook(); while (micro.length) micro.shift()() }
+  _start_notifier() // (a welcome: every stamp there is counts as seen)
+  context.window.addEventListener = saved_window.add
+  const vault_ctx = vm.createContext({ _item: ref => context._item(ref), keys: Object.keys, entries: Object.entries, _: { escape: text => String(text).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`) }, window: context.window, Event, console })
+  vm.runInContext(vault_marks_code, vault_ctx)
+  const acting = Object.create(null) // this tab's record of the references (the #vault item's store keeps it across its controllers)
+  const controller = () => (context.window._vault_sparkle = { item: 'vault-x', acts: [], acting }) // a controller, as far as the marks go
+  let [self, listing] = [controller(), null]
+  const apply = (to, code) => { vault_ctx.__self = to; vm.runInContext(`vault_apply_marks(__self, ${code})`, vault_ctx) }
+  const applied = watcher => { Object.assign(vault_ctx, { __watcher: (listing = watcher) }); apply(self, 'vault_agent_marks(__watcher)') }
+  const reapplied = () => apply(self, '__self.acts') // an item changed: the same list again
+  // an update of the #vault item's code, as its vault_sparkle_reconcile replaces a controller: the
+  // earlier one ends (no mark is its, and it says so), the next one looks at the same listing
+  const replaced = () => { apply(self, '[]'); self = controller(); applied(listing) }
+  // an item of the page with the app's acting state (and running count, untouched by marks)
+  const live = (id, text, hash, options) => {
+    const item = make_item(id, text, hash, options)
+    let count = 0
+    let act = ''
+    Object.defineProperty(item, 'running', { get: () => count > 0, set: on => void (count += on ? 1 : -1) })
+    Object.defineProperty(item, 'acting', { get: () => act, set: v => void (act = v == null || v === '' ? '' : String(v)) })
+    return Object.assign(item, { status: '', progress: 0, dependencies: [], rings: () => (act ? 1 : 0) })
+  }
+  const marked_base = notified.length
+  const alerts = () => notified.length - marked_base
+  const waits = () => [...(context._todoer.store.item_marked ?? [])]
+  const rung = [] // at each alert: the alerted item's running count then
+  const plain_push = notified.push
+  notified.push = function (note) { rung.push(context.__todos[String(note.options.tag).replace('todoer:', '')]?.rings?.() ?? context._item(String(note.options.tag).replace('todoer:', ''))?.rings?.() ?? null); return plain_push.call(this, note) }
+  const stamp = (id, hash, at) => (context._todoer._global_store._agent.wrote[id] = { by: 'claude', at, hash })
+  const mark = id => ({ id, name: 'claude', what: 'writing' })
+  // one delivery to both items, in the order given: the app calls the hooks of the items that listen in item order, in one turn
+  const both = (order, todoer_hook, vault_hook) => turn(...(order == 'todoer first' ? [todoer_hook, vault_hook] : [vault_hook, todoer_hook]))
+  for (const [n, order] of ['todoer first', 'vault first'].entries()) {
+    const [here, made] = [`mk${n}a`, `mk${n}b`]
+    // an item that is there, marked; its final text and stamp arrive; the #vault item's code is updated; then the listing without the mark
+    context.__todos[here] = live(here, '#marked\nFinal text.', 'h_' + here, { label: '#marked_' + n })
+    turn(() => applied({ marks: [mark(here)] }))
+    const before = [alerts(), context.__todos[here].rings()]
+    stamp(here, 'h_' + here, ITEM_NOW - 9)
+    turn(() => _on_global_store_change('todoer', true))
+    turn(() => _on_item_change(here, '#marked', '#marked', false, true, false))
+    turn(_scan_notify)
+    const held_alert = [alerts(), context._todoer.store.item_seen[here], waits()]
+    turn(replaced)
+    const updated = [alerts(), context.__todos[here].rings(), context._todoer.store.item_seen[here], waits()]
+    both(order, () => _on_global_store_change('vault-x', true), () => applied({ marks: [] }))
+    const ended = [alerts(), rung.at(-1), context.__todos[here].rings(), context._todoer.store.item_seen[here], waits()]
+    turn(() => _on_global_store_change('todoer', true))
+    turn(() => _on_item_change(here, '#marked', '#marked', false, true, false), reapplied)
+    turn(_scan_notify)
+    check(`item mark (${order}): the stamp of a marked item alerts nothing while its ring stands, at every trigger, is not seen, and waits; the delivery that ends the mark alerts ONCE, after the ring has gone; no trigger alerts again`,
+      [before, held_alert, ended, alerts()], [[2 * n, 1], [2 * n, undefined, [here]], [2 * n + 1, 0, 0, ITEM_NOW - 9, []], 2 * n + 1])
+    check(`item mark (${order}): an update of the #vault item's code while the mark stands (its controller ends and the next one shows the same marks, in one turn) alerts nothing: the ring is there, the stamp unseen and waiting`,
+      updated, [2 * n, 1, undefined, [here]])
+    // an item marked before it exists: the listing names its id, the stamp arrives, then the item, then the listing without the mark
+    turn(() => applied({ marks: [mark(made)] }))
+    stamp(made, 'h_' + made, ITEM_NOW - 8)
+    turn(() => _on_global_store_change('todoer', true))
+    context.__todos[made] = live(made, '#made\nFinal text.', 'h_' + made, { label: '#made_' + n })
+    both(order, () => _on_item_change(made, '#made', '', false, true, false), reapplied)
+    const arrived = [alerts(), context.__todos[made].rings(), waits()]
+    both(order, () => _on_global_store_change('vault-x', true), () => applied({ marks: [] }))
+    check(`item mark (${order}): an item marked before it exists alerts nothing through its arrival, where it takes its ring, and ONCE after the ring has gone`,
+      [arrived, alerts(), rung.at(-1), context.__todos[made].rings()], [[2 * n + 1, 1, [made]], 2 * n + 2, 0, 0])
+  }
+  // a bridge that is not fresh: the #vault item applies an empty list at its own look, with no delivery to this item
+  context.__todos.mk_stale = live('mk_stale', '#marked_stale\nFinal text.', 'h_stale', { label: '#marked_stale' })
+  turn(() => applied({ marks: [mark('mk_stale')] }))
+  stamp('mk_stale', 'h_stale', ITEM_NOW - 7)
+  turn(() => _on_global_store_change('todoer', true))
+  const stale_held = alerts()
+  turn(() => applied(null))
+  check('item mark: marks that the #vault item shows no longer (a bridge that is not fresh) hold nothing: its word alone brings the alert, after the ring', [stale_held, alerts(), rung.at(-1)], [4, 5, 0])
+  // an item this tab created: the list and the stamp name its saved id
+  context.__todos.tmpm = live('tmpm', '#marked_local\nFinal text.', 'h_local', { saved_id: 'savedm', label: '#marked_local' })
+  turn(() => applied({ marks: [mark('savedm')] }))
+  stamp('savedm', 'h_local', ITEM_NOW - 6)
+  turn(() => _on_item_change('tmpm', '#marked_local', '#marked_local', false, true, false))
+  const local_held = [alerts(), context.__todos.tmpm.rings(), waits()]
+  turn(() => applied({ marks: [] }))
+  check('item mark: a marked item this tab holds under a temporary id waits and alerts the same way', [local_held, alerts(), rung.at(-1), notified.at(-1).options.tag], [[5, 1, ['savedm']], 6, 0, 'todoer:savedm'])
+  // a stamp that waits and is in the map no longer (newer writes took its place there): it waits no more
+  context.__todos.mk_gone = live('mk_gone', '#marked_gone\nFinal text.', 'h_gone', { label: '#marked_gone' })
+  turn(() => applied({ marks: [mark('mk_gone')] }))
+  stamp('mk_gone', 'h_gone', ITEM_NOW - 5)
+  turn(() => _on_global_store_change('todoer', true))
+  const gone_held = waits()
+  delete context._todoer._global_store._agent.wrote.mk_gone
+  turn(() => applied({ marks: [] }))
+  check('item mark: a stamp that waited and is in the map no longer is forgotten at the next decision, with no alert', [gone_held, waits(), alerts()], [['mk_gone'], [], 6])
+  // no mark: an item that merely runs, while another item is marked, alerts at once; and so does every item on a page whose #vault item applies no marks
+  context.__todos.mk_runs = live('mk_runs', '#unmarked\nFinal text.', 'h_runs', { label: '#unmarked' })
+  context.__todos.mk_runs.running = true
+  turn(() => applied({ marks: [mark('mk0a')] }))
+  stamp('mk_runs', 'h_runs', ITEM_NOW - 5)
+  turn(() => _on_global_store_change('todoer', true))
+  const unmarked = [alerts(), notified.at(-1).title]
+  delete context.window._vault_sparkle
+  stamp('mk0a', 'h_mk0a', ITEM_NOW - 4)
+  turn(() => _on_global_store_change('todoer', true))
+  check('item mark: an item that carries no mark alerts at once, though it runs and another item is marked; so does a marked item on a page whose #vault item keeps no list', [unmarked, alerts()], [[7, '[item] #unmarked'], 8])
+  notified.push = plain_push
+  for (const k of ['mk0a', 'mk0b', 'mk1a', 'mk1b', 'mk_stale', 'tmpm', 'mk_gone', 'mk_runs']) delete context.__todos[k]
+  delete context._todoer.store.item_marked
+  delete context.window.dispatchEvent
+  delete context.queueMicrotask
+  context.window._todoer_notifier = saved_window.notifier
+}
 for (const k of ['pre1', 'c1', 'c2', 'e1', 'e2', 'tmp9', 'm1', 'del1', 's_old', 's_fut', 'o1', 'off1', 'ni5']) delete context.__todos[k]
 ;[context._todoer.store.notify_seen, context._todoer.store.snooze_seen, context._todoer.store.reply_seen] = saved_seen_tables
 context.__items = saved_items_for_welcome
@@ -1371,7 +1514,7 @@ const A = window_of('tab-a', shared)
 const B = window_of('tab-b', shared)
 A.start()
 B.start()
-check('two windows: the listeners installed once each (focus, pointerdown, keydown, pagehide, the minute task)', [Object.keys(A.listeners).sort(), Object.keys(B.listeners).sort()], [['focus', 'keydown', 'notifier', 'pagehide', 'pointerdown'], ['focus', 'keydown', 'notifier', 'pagehide', 'pointerdown']])
+check('two windows: the listeners installed once each (focus, pointerdown, keydown, pagehide, the #vault item\'s word on its marks, the minute task)', [Object.keys(A.listeners).sort(), Object.keys(B.listeners).sort()], [['focus', 'keydown', 'notifier', 'pagehide', 'pointerdown', 'vault-agent-marks'], ['focus', 'keydown', 'notifier', 'pagehide', 'pointerdown', 'vault-agent-marks']])
 context.__now = 100_000
 A.listeners.focus()
 check('two windows: the focused window claims', JSON.parse(storage.get(NOTIFIER_KEY)).id, 'tab-a')
@@ -5593,6 +5736,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
   // ---- SERVICE-WORKER NOTIFICATIONS (protocol v2: listener guard, eligibility-gated ack, worker replacement, show results) ----
   async_rows.push((async () => {
     const NOTIFY_CLICK_TYPE = vm.runInContext('NOTIFY_CLICK_TYPE', context)
+    const NOTIFY_CLICK_QUERY = vm.runInContext('NOTIFY_CLICK_QUERY', context)
+    const NOTIFY_CLICK_STATUS = vm.runInContext('NOTIFY_CLICK_STATUS', context)
     const NOTIFY_CLICK_RELAY = vm.runInContext('NOTIFY_CLICK_RELAY', context)
     const NOTIFY_CLICK_READY = vm.runInContext('NOTIFY_CLICK_READY', context)
     const NOTIFY_CLICK_RECEIVED = vm.runInContext('NOTIFY_CLICK_RECEIVED', context)
@@ -6040,6 +6185,123 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       check('sw click: foreign and unrelated messages are left alone and NOT answered',
         [ignored, combined, f.postedToWorker.length - postedBefore, order.length >= 0 && focused() >= 2],
         [[false, false, false], [], 0, true])
+
+      // Discovery (`NOTIFY_CLICK_QUERY`) and showing-target ordinary click branches:
+      // discovery answers `{ type: NOTIFY_CLICK_STATUS, id, showing, canHandle }` from `item.elem`
+      // with ZERO side effects (no mark, scroll, selection, focus, or handled-id memory)
+      let boxNow = ''
+      let scrollCalls = 0
+      env.MindBox.get = () => boxNow
+      env.MindBox.scroll_to_target = () => { scrollCalls++ }
+      const qReplies = []
+      const qSource = { postMessage: m => qReplies.push(m) }
+      const elemWith = (...classes) => ({ classList: { contains: c => classes.includes(c) } })
+
+      // Not showing (item.elem lacks target) -> status { showing: false, canHandle: true }, zero side effects
+      selects.length = 0; marks.length = 0; scrollCalls = 0
+      const focusBeforeQ = focused()
+      t1.elem = elemWith('super-container')
+      const qNotShow = f.listeners[0]({
+        source: qSource,
+        data: { type: NOTIFY_CLICK_QUERY, id: 'q-not-showing', tag: 'todoer:s-t1', data: { source: 'todoer', item: 's-t1' } },
+      })
+      check('sw click query: non-showing window answers status {showing:false, canHandle:true} with zero side effects',
+        [qNotShow, qReplies.splice(0), selects, marks, scrollCalls, focused() - focusBeforeQ, env._todoer.store.notify_handled.has('q-not-showing')],
+        [true, [{ type: NOTIFY_CLICK_STATUS, id: 'q-not-showing', showing: false, canHandle: true }], [], [], 0, 0, false])
+
+      // Showing (item.elem has target, even when MindBox holds an unrelated or compound query) ->
+      // discovery answers { showing: true, canHandle: true } with ZERO side effects!
+      boxNow = '#unrelated extra'
+      t1.elem = elemWith('super-container', 'target')
+      const qShow = f.listeners[0]({
+        source: qSource,
+        data: { type: NOTIFY_CLICK_QUERY, id: 'q-showing', tag: 'todoer:s-t1', data: { source: 'todoer', item: 's-t1' } },
+      })
+      check('sw click query: showing window answers status {showing:true, canHandle:true} from item.elem with zero side effects',
+        [qShow, qReplies.splice(0), selects, marks, scrollCalls, focused() - focusBeforeQ, env._todoer.store.notify_handled.has('q-showing')],
+        [true, [{ type: NOTIFY_CLICK_STATUS, id: 'q-showing', showing: true, canHandle: true }], [], [], 0, 0, false])
+
+      // Hidden target (super-container has both target and hidden) -> showing: false, canHandle: true
+      t1.elem = elemWith('super-container', 'target', 'hidden')
+      const qHidden = f.listeners[0]({
+        source: qSource,
+        data: { type: NOTIFY_CLICK_QUERY, id: 'q-hidden', tag: 'todoer:s-t1', data: { source: 'todoer', item: 's-t1' } },
+      })
+      check('sw click query: hidden super-container reports showing:false, canHandle:true',
+        [qHidden, qReplies.splice(0)],
+        [true, [{ type: NOTIFY_CLICK_STATUS, id: 'q-hidden', showing: false, canHandle: true }]])
+
+      // Ordinary click on already-showing target (`item.elem` has target): marks and scrolls without item.select()
+      t1.elem = elemWith('super-container', 'target')
+      scrollCalls = 0
+      const clickShow = f.listeners[0]({
+        source: qSource,
+        data: { type: NOTIFY_CLICK_TYPE, id: 'q-showing', tag: 'todoer:s-t1', data: { source: 'todoer', item: 's-t1' } },
+      })
+      check('sw click ordinary: already-showing target skips item.select(), keeps box untouched, marks/scrolls, and answers received',
+        [clickShow, qReplies.splice(0), selects, marks.splice(0), scrollCalls, boxNow, env._todoer.store.notify_handled.has('q-showing')],
+        [true, [{ type: NOTIFY_CLICK_RECEIVED, id: 'q-showing' }], [], ['#todo answer me'], 1, '#unrelated extra', true])
+
+      // Test notification (!data.item) on query -> { showing: false, canHandle: true } without acting
+      const focusBeforeTestQ = focused()
+      const qTest = f.listeners[0]({
+        source: qSource,
+        data: { type: NOTIFY_CLICK_QUERY, id: 'q-test', tag: 'todoer:test', data: { source: 'todoer', item: null } },
+      })
+      check('sw click query: /notify test answers {showing:false, canHandle:true} without focusing or remembering',
+        [qTest, qReplies.splice(0), focused() - focusBeforeTestQ, env._todoer.store.notify_handled.has('q-test')],
+        [true, [{ type: NOTIFY_CLICK_STATUS, id: 'q-test', showing: false, canHandle: true }], 0, false])
+
+      // Missing item on query -> { showing: false, canHandle: false }; foreign message -> silent
+      const qMissing = f.listeners[0]({
+        source: qSource,
+        data: { type: NOTIFY_CLICK_QUERY, id: 'q-missing', tag: 'todoer:gone', data: { source: 'todoer', item: 'gone' } },
+      })
+      const qForeign = f.listeners[0]({
+        source: qSource,
+        data: { type: NOTIFY_CLICK_QUERY, id: 'q-foreign', tag: 'cal:1', data: { source: 'calendar', item: 's-t1' } },
+      })
+      check('sw click query: missing item answers {showing:false, canHandle:false}; foreign message stays silent',
+        [qMissing, qForeign, qReplies.splice(0)],
+        [true, false, [{ type: NOTIFY_CLICK_STATUS, id: 'q-missing', showing: false, canHandle: false }]])
+
+      // Fixed shared view (?shared=1): answers { showing: false, canHandle: false } on query even when targeting item,
+      // and refuses ordinary click silently without acting
+      env.location.search = '?shared=1'
+      scrollCalls = 0
+      const qFixed = f.listeners[0]({
+        source: qSource,
+        data: { type: NOTIFY_CLICK_QUERY, id: 'q-fixed', tag: 'todoer:s-t1', data: { source: 'todoer', item: 's-t1' } },
+      })
+      const clickFixed = f.listeners[0]({
+        source: qSource,
+        data: { type: NOTIFY_CLICK_TYPE, id: 'q-fixed', tag: 'todoer:s-t1', data: { source: 'todoer', item: 's-t1' } },
+      })
+      env.location.search = ''
+      check('sw click query/ordinary: fixed shared view answers {showing:false, canHandle:false} on query and stays silent on ordinary click',
+        [qFixed, clickFixed, qReplies.splice(0), selects, marks, scrollCalls],
+        [true, false, [{ type: NOTIFY_CLICK_STATUS, id: 'q-fixed', showing: false, canHandle: false }], [], [], 0])
+
+      // Left account on query -> stays completely silent
+      env.window._notification_account_left = true
+      const qLeft = f.listeners[0]({
+        source: qSource,
+        data: { type: NOTIFY_CLICK_QUERY, id: 'q-left', tag: 'todoer:s-t1', data: { source: 'todoer', item: 's-t1' } },
+      })
+      env.window._notification_account_left = false
+      check('sw click query: left account stays silent',
+        [qLeft, qReplies.splice(0)],
+        [false, []])
+
+      // Discovery reply without event.source falls back to controller via _notify_post (same order as _notify_ack)
+      const beforeCtrl = f.postedToWorker.length
+      const qNoSource = f.listeners[0]({
+        source: null,
+        data: { type: NOTIFY_CLICK_QUERY, id: 'q-ctrl-fallback', tag: 'todoer:s-t1', data: { source: 'todoer', item: 's-t1' } },
+      })
+      check('sw click query: reply uses same worker-handle fallback as _notify_ack (controller when source absent)',
+        [qNoSource, f.postedToWorker.slice(beforeCtrl)],
+        [true, [{ type: NOTIFY_CLICK_STATUS, id: 'q-ctrl-fallback', showing: true, canHandle: true }]])
     }
 
     // 4. `_notify_ready` across worker replacement (old active -> new confirmed, and across fresh evaluations)
@@ -10185,6 +10447,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               '_notify_setting', '_notify_gate', '_state_key', '_checked_in', '_notify_todo', '_notify_show',
               '_notify_show_page', '_notify_result', '_notification_of', '_notify_reply', '_vault_replies',
               '_reply_raw', '_reply_line', '_item_writes', '_notify_items', '_notify_item', '_item_stamp', '_notify_line',
+              '_agent_marked', '_notify_unmarked',
             ]).join('\n')
           const root = new DomNode('html')
           const head = root.appendChild(new DomNode('head'))
@@ -10952,7 +11215,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       src.match(/\nconst _ROW_SAVED = [^\n]*\n/)[0],
       src.match(/\nconst _row_has = [^\n]*\n/)[0],
       src.match(/\nconst _ROW_SHORTCUTS = \[[\s\S]*?\n\]\n/)[0],
-      ...['SEND_KEY', 'SEND_CHANNEL', 'SEND_LIST_QUERY', 'SEND_ACK_MS', 'SEND_TAKE_MS', 'SEND_SAVE_MS', 'SEND_HELLO_MS', 'SEND_STALE_MS', '_send_account', '_send_beats', '_send_target_id', '_send_linked', 'SEND_HOLD_MS', 'SEND_HOLD_STEP_MS', 'SEND_ROW_EDGE', 'SEND_ROW_FOOT', 'SEND_ROW_DEPTH', '_ROW_STRIP_SEL', '_notifier_id'].map(name => src.match(new RegExp(`\\nconst ${name} = [^\\n]*\\n`))[0]),
+      ...['SEND_KEY', 'SEND_CHANNEL', 'SEND_LIST_QUERY', 'SEND_ACK_MS', 'SEND_TAKE_MS', 'SEND_SAVE_MS', 'SEND_HELLO_MS', 'SEND_STALE_MS', '_send_account', '_send_beats', '_send_target_id', '_send_linked', 'SEND_HOLD_MS', 'SEND_HOLD_STEP_MS', 'SEND_ROW_EDGE', 'SEND_ROW_FOOT', 'SEND_ROW_DEPTH', '_ROW_STRIP_SEL', '_notifier_id', 'NOTIFY_CLICK_TYPE', 'NOTIFY_CLICK_QUERY', 'NOTIFY_CLICK_STATUS', 'NOTIFY_CLICK_RELAY', 'NOTIFY_CLICK_READY', 'NOTIFY_CLICK_RECEIVED'].map(name => src.match(new RegExp(`\\nconst ${name} = [^\\n]*\\n`))[0]),
     ].join('\n')
     const winCode =
       winConsts +
@@ -10964,7 +11227,12 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         '_delete_refusal',
         '_draft',
         '_draft_word',
+        '_notify_post',
+        '_notify_ack',
         '_notify_fixed_view',
+        '_notify_is_target',
+        '_notify_show_here',
+        '_on_notify_message',
         '_send_on',
         '_send_since',
         '_send_partner',
@@ -11345,6 +11613,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       }
       const makeItem = (itemId, { saved_id = 's_' + itemId, name = '#' + itemId, text = '#todo ' + itemId, tags = ['#todo'], tags_visible = ['#todo'], scrollY = 1600, offsetTop = null, refuseSelect = false } = {}) => {
         const sup = body.appendChild(new WinDomNode('div', { id: 'super-container-' + itemId, className: 'super-container' }))
+        const cont = sup.appendChild(new WinDomNode('div', { className: 'container', 'data-item-id': itemId }))
         sup.offsetTop = offsetTop ?? scrollY + innerHeight / 4
         superNodes.set(itemId, sup)
         const it = {
@@ -11356,6 +11625,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           tags,
           tags_visible,
           _global_store: {},
+          get elem() { return doc.getElementById('super-container-' + itemId) },
           get global_store() { return this._global_store },
           read: () => it.text,
           scrollY,
@@ -11363,8 +11633,12 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             if (refuseSelect) return false
             selects.push({ id: it.id, scrollBefore: body.scrollTop })
             apply(it.name)
-            for (const s of superNodes.values()) s.classList.remove('target')
+            for (const s of superNodes.values()) {
+              s.classList.remove('target')
+              s.querySelector('.container')?.classList.remove('target')
+            }
             sup.classList.add('target')
+            cont.classList.add('target')
             targetContainer.setAttribute('data-item-id', it.id)
             const doScroll = () => {
               const y = scrollToTargetPos()
@@ -11407,6 +11681,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         return { widget: w, list, rowNodes }
       }
 
+      let focusCalls = 0
       const win = {
         innerWidth: 1100,
         innerHeight,
@@ -11415,6 +11690,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         _mindboxDebounced: false,
         ...(hasMindboxApplied ? { _mindboxApplied: '' } : {}),
         _key_buttons: { guest: () => binButtonDraws.push((win._key_buttons_guests?.buttons ?? []).map(b => [b.name, b.title, b.color])) },
+        focus: () => { focusCalls++ },
         addEventListener: (type, fn, opts) => addL(winListeners, type, fn, opts),
         removeEventListener: (type, fn, opts) => remL(winListeners, type, fn, opts),
       }
@@ -11553,6 +11829,11 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       const setTargetItems = ids => {
         for (const el of extraTargets.splice(0)) el.remove()
         const list = (ids ?? []).filter(Boolean)
+        for (const [itemId, s] of superNodes) {
+          const on = list.includes(itemId)
+          s.classList[on ? 'add' : 'remove']('target')
+          s.querySelector('.container')?.classList[on ? 'add' : 'remove']('target')
+        }
         if (!list.length) return void targetContainer.removeAttribute('data-item-id')
         targetContainer.setAttribute('data-item-id', list[0])
         for (const itemId of list.slice(1)) {
@@ -11593,6 +11874,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         setInnerHeight: h => { env.innerHeight = win.innerHeight = env.visualViewport.height = body.offsetHeight = h },
         setTargetItem: itemId => setTargetItems(itemId == null ? [] : [itemId]),
         setTargetItems,
+        focusCalls: () => focusCalls,
       }
     }
 
@@ -16822,6 +17104,1116 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       }
     }
 
+    // 71. Notification click window routing: drive the REAL `createNotificationClickRelay` from
+    //     `external/mind.page/src/notification_click.ts` with `makeWindow`, ONE shared controllable
+    //     clock (no real sleeps or wall-time ceilings), and controllable async delivery queues
+    //     (worker->window and window->worker), covering discovery, choice, turn rule, budget,
+    //     multi-target/case-varied `item.elem` detection, and all review regressions.
+    {
+      const {
+        createNotificationClickRelay,
+        NOTIFICATION_CLICK_TYPE,
+        NOTIFICATION_CLICK_QUERY,
+        NOTIFICATION_CLICK_READY,
+        PENDING_TTL_MS,
+      } = await import(pathToFileURL(path.join(app, 'src', 'notification_click.ts')).href)
+      const flushMicrotasks = async (n = 10) => {
+        for (let i = 0; i < n; i++) await Promise.resolve()
+      }
+      const itemSel = (w, itemId) => w.items.get(itemId)?.elem?.querySelector('.container')?.getAttribute('data-selection') ?? null
+
+      const makeRelayHarness = ({ windows, ackTimeoutMs = 250, totalAckBudgetMs = 1500, failPut = false, startNow = 50_000 } = {}) => {
+        let clockMs = startNow
+        const trackedWins = [...windows]
+        const syncClocks = () => { for (const w of trackedWins) w.clock.now = clockMs }
+        syncClocks()
+
+        let nextTimerId = 1
+        const relayTimers = new Map()
+        const setRelayTimer = (fn, ms) => {
+          const tid = nextTimerId++
+          relayTimers.set(tid, { tid, at: clockMs + Math.max(0, Number(ms) || 0), fn })
+          return tid
+        }
+        const clearRelayTimer = tid => void relayTimers.delete(tid)
+
+        let seq = 1
+        const rows = []
+        const prune = t => { for (let i = rows.length - 1; i >= 0; i--) if (t - rows[i].at >= PENDING_TTL_MS) rows.splice(i, 1) }
+        const store = {
+          rows,
+          async put(rec, t) { if (failPut) throw new Error('IDB blocked'); prune(t); rows.push({ ...rec, seq: seq++ }) },
+          async assignUnassigned(cid, t) { prune(t); for (const r of rows) if (r.clientId === null) r.clientId = cid },
+          async remove(id, t) { prune(t); for (let i = rows.length - 1; i >= 0; i--) if (rows[i].id === id) rows.splice(i, 1) },
+          async listEligible(cid, live, t) {
+            prune(t)
+            return rows.filter(r => r.clientId === cid || r.clientId === null || (live !== null && !live.has(r.clientId))).map(r => r.message)
+          },
+          async clear() { rows.length = 0 },
+        }
+
+        const focused = []
+        const focusedAt = []
+        const probed = []
+        const stateById = new Map()
+        const clients = []
+        let relay = null
+        let sw = null
+
+        const registerWindow = w => {
+          if (!trackedWins.includes(w)) trackedWins.push(w)
+          w.clock.now = clockMs
+          const st = { win: w, inQ: [], outQ: [], holdIn: false, holdOut: false, silent: false, clickDelayMs: 0, queryDelayMs: 0 }
+          stateById.set(w.id, st)
+          const sourceForWin = {
+            postMessage: reply => {
+              const copy = JSON.parse(JSON.stringify(reply))
+              const send = () => void relay.onMessage({ data: copy, source: client }, sw)
+              if (st.holdOut) st.outQ.push(send)
+              else queueMicrotask(send)
+            },
+          }
+          const client = {
+            id: w.id,
+            get focused() { return w.doc.hasFocus() },
+            frameType: 'top-level',
+            async focus() {
+              focused.push(w.id)
+              focusedAt.push({ id: w.id, at: clockMs - startNow })
+              return client
+            },
+            postMessage(msg) {
+              const copy = JSON.parse(JSON.stringify(msg))
+              probed.push({ id: w.id, clickId: copy.id, type: copy.type, at: clockMs - startNow })
+              if (st.silent) return
+              const deliver = () => { w.env._on_notify_message({ source: sourceForWin, data: copy }) }
+              const delayMs = copy.type === NOTIFICATION_CLICK_QUERY ? st.queryDelayMs : st.clickDelayMs
+              if (st.holdIn) st.inQ.push(deliver)
+              else if (delayMs > 0) setRelayTimer(deliver, delayMs)
+              else queueMicrotask(deliver)
+            },
+          }
+          st.client = client
+          clients.push(client)
+          return client
+        }
+        for (const w of windows) registerWindow(w)
+
+        sw = {
+          registration: { scope: 'https://mind.page/' },
+          clients: {
+            async matchAll() { return [...clients] },
+            async openWindow() { return null },
+          },
+        }
+        let cidSeq = 0
+        relay = createNotificationClickRelay(store, {
+          now: () => clockMs,
+          setTimeout: setRelayTimer,
+          clearTimeout: clearRelayTimer,
+          makeId: () => `clk-${++cidSeq}`,
+          ackTimeoutMs,
+          totalAckBudgetMs,
+        })
+
+        const nextRelayDue = target => {
+          let best = null
+          for (const t of relayTimers.values()) {
+            if (t.at <= target && (!best || t.at < best.at || (t.at === best.at && t.tid < best.tid))) best = t
+          }
+          return best
+        }
+        const advance = async ms => {
+          const target = clockMs + ms
+          await flushMicrotasks()
+          while (true) {
+            const t = nextRelayDue(target)
+            if (!t) break
+            clockMs = t.at
+            syncClocks()
+            relayTimers.delete(t.tid)
+            t.fn()
+            await flushMicrotasks()
+          }
+          clockMs = target
+          syncClocks()
+          await flushMicrotasks()
+        }
+        const runUntilIdle = async (maxSteps = 50) => {
+          await flushMicrotasks()
+          for (let i = 0; i < maxSteps; i++) {
+            const t = nextRelayDue(Infinity)
+            if (!t) break
+            clockMs = t.at
+            syncClocks()
+            relayTimers.delete(t.tid)
+            t.fn()
+            await flushMicrotasks()
+          }
+        }
+
+        const click = itemSavedId =>
+          relay.onNotificationClick(
+            { notification: { tag: `todoer:${itemSavedId}`, data: { source: 'todoer', item: itemSavedId }, close() {} } },
+            sw
+          )
+        const sendReady = id => relay.onMessage({ data: { type: NOTIFICATION_CLICK_READY }, source: stateById.get(id).client }, sw)
+        const setHoldIn = (id, v) => { stateById.get(id).holdIn = v }
+        const setHoldOut = (id, v) => { stateById.get(id).holdOut = v }
+        const setSilent = (id, v) => { stateById.get(id).silent = v }
+        const setDelay = (id, clickDelayMs, queryDelayMs = 0) => {
+          const st = stateById.get(id)
+          st.clickDelayMs = clickDelayMs
+          st.queryDelayMs = queryDelayMs
+        }
+        const deliverIn = (id, count = Infinity) => {
+          const q = stateById.get(id).inQ
+          let n = 0
+          while (q.length && n < count) { q.shift()(); n++ }
+          return n
+        }
+        const deliverOut = (id, count = Infinity) => {
+          const q = stateById.get(id).outQ
+          let n = 0
+          while (q.length && n < count) { q.shift()(); n++ }
+          return n
+        }
+        const inQueueLen = id => stateById.get(id).inQ.length
+        const outQueueLen = id => stateById.get(id).outQ.length
+        const queries = () => probed.filter(p => p.type === NOTIFICATION_CLICK_QUERY).map(p => p.id)
+        const clicks = () => probed.filter(p => p.type === NOTIFICATION_CLICK_TYPE).map(p => p.id)
+        const clickTimes = id => probed.filter(p => p.type === NOTIFICATION_CLICK_TYPE && p.id === id).map(p => p.at)
+        const actedWindows = () =>
+          trackedWins
+            .filter(
+              w =>
+                w.selects.length > 0 ||
+                w.marks.length > 0 ||
+                w.itemList.some(it => it.elem?.querySelector('.container')?.getAttribute('data-selection') !== null) ||
+                w.body._scrollToCalls.length > 0 ||
+                w.focusCalls() > 0
+            )
+            .map(w => w.id)
+
+        return {
+          relay, sw, store, focused, focusedAt, probed, click, sendReady, addWindow: registerWindow,
+          now: () => clockMs, advance, runUntilIdle,
+          setHoldIn, setHoldOut, setSilent, setDelay, deliverIn, deliverOut, inQueueLen, outQueueLen,
+          queries, clicks, clickTimes, actedWindows,
+        }
+      }
+
+      // 71a. Showing window asked second wins via discovery at t=0, only B receives the ordinary click,
+      //      preserves compound query (`#t1 status`), scrolls into view, marks todo line, no item.select()
+      {
+        const bus = makeBus()
+        const a = makeWindow(bus, { id: 'A', focused: true, scrollTop: 500, headerTop: 100 })
+        const b = makeWindow(bus, { id: 'B', focused: false, scrollTop: 0, headerTop: 100 })
+        a.makeItem('t1', { saved_id: 's_t1', name: '#t1', text: '#todo fix bug\ndetails', offsetTop: 1850 })
+        a.makeItem('other', { saved_id: 's_other', name: '#other', text: '#todo other', offsetTop: 600 })
+        b.makeItem('t1', { saved_id: 's_t1', name: '#t1', text: '#todo fix bug\ndetails', offsetTop: 1850 })
+        a.applyQuery('#other', { targets: ['other'] })
+        b.applyQuery('#t1 status', { targets: ['t1'] })
+
+        const h = makeRelayHarness({ windows: [a, b], ackTimeoutMs: 250, totalAckBudgetMs: 1500 })
+        const start = h.now()
+        const done = h.click('s_t1')
+        await h.runUntilIdle()
+        await done
+
+        check(
+          'notify discovery 71a: showing window asked second wins at t=0, receives ordinary click alone, keeps compound box without item.select()',
+          [
+            h.now() - start,
+            h.focused,
+            h.queries(),
+            h.clicks(),
+            h.actedWindows(),
+            a.selects.length,
+            a.getBox(),
+            a.getScrollTop(),
+            b.selects.length,
+            b.getBox(),
+            b.getScrollTop(),
+            itemSel(b, 't1'),
+            h.store.rows.length,
+          ],
+          [
+            0,
+            ['B'],
+            ['A', 'B'],
+            ['B'],
+            ['B'],
+            0,
+            '#other',
+            500,
+            0,
+            '#t1 status',
+            1675,
+            '0,13',
+            0,
+          ]
+        )
+      }
+
+      // 71b. Showing window asked first wins via discovery at t=0 (early finish), only B gets the
+      //      ordinary click, and labeled item targeted by `id:` keeps its `id:` query intact
+      {
+        const bus = makeBus()
+        const b = makeWindow(bus, { id: 'B', focused: true, scrollTop: 0, headerTop: 100 })
+        const a = makeWindow(bus, { id: 'A', focused: false, scrollTop: 500, headerTop: 100 })
+        b.makeItem('t1', { saved_id: 's_t1', name: '#t1', text: '#todo fix bug\nmore', offsetTop: 1850 })
+        a.makeItem('t1', { saved_id: 's_t1', name: '#t1', text: '#todo fix bug\nmore', offsetTop: 1850 })
+        a.makeItem('other', { saved_id: 's_other', name: '#other', text: '#todo other', offsetTop: 600 })
+        b.applyQuery('id:s_t1', { targets: ['t1'] })
+        a.applyQuery('#other', { targets: ['other'] })
+
+        const h = makeRelayHarness({ windows: [b, a], ackTimeoutMs: 250, totalAckBudgetMs: 1500 })
+        const start = h.now()
+        const done = h.click('s_t1')
+        await h.runUntilIdle()
+        await done
+
+        check(
+          'notify discovery 71b: showing window asked first wins at t=0, receives ordinary click alone, preserves id: query on labeled item',
+          [h.now() - start, h.focused, h.clicks(), h.actedWindows(), b.selects.length, b.getBox(), b.getScrollTop(), itemSel(b, 't1'), a.getBox()],
+          [0, ['B'], ['B'], ['B'], 0, 'id:s_t1', 1675, '0,13', '#other']
+        )
+      }
+
+      // 71c. REGRESSION 1 (review 1 finding 1): late answer of a showing window (BOTH held outgoing
+      //      discovery reply AND held incoming discovery query) adds NO second actor — discovery
+      //      changes nothing in B, fallback A selects and is focused, B stays completely untouched
+      {
+        // Subcase 1: B handles discovery inside wait, but its outgoing reply is held past the wait
+        const bus1 = makeBus()
+        const a1 = makeWindow(bus1, { id: 'A', focused: true, scrollTop: 500, headerTop: 100 })
+        const b1 = makeWindow(bus1, { id: 'B', focused: false, scrollTop: 595, headerTop: 100 })
+        a1.makeItem('t1', { saved_id: 's_t1', name: '#t1', text: '#todo fix bug', offsetTop: 1850 })
+        a1.makeItem('other', { saved_id: 's_other', name: '#other', text: '#todo other', offsetTop: 600 })
+        b1.makeItem('t1', { saved_id: 's_t1', name: '#t1', text: '#todo fix bug', offsetTop: 1850 })
+        a1.applyQuery('#other', { targets: ['other'] })
+        b1.applyQuery('#t1', { targets: ['t1'] })
+
+        const h1 = makeRelayHarness({ windows: [a1, b1], ackTimeoutMs: 250, totalAckBudgetMs: 1500 })
+        h1.setHoldOut('B', true)
+        const done1 = h1.click('s_t1')
+        await flushMicrotasks()
+        const bOutHeld = h1.outQueueLen('B')
+        // Advance past discovery wait: worker falls back to A, A selects and is focused
+        await h1.runUntilIdle()
+        await done1
+        // Now B's late discovery status arrives after worker already focused A
+        const bOutDrained = h1.deliverOut('B')
+        await flushMicrotasks()
+
+        // Subcase 2: B's incoming discovery query is held until +600 ms
+        const bus2 = makeBus()
+        const a2 = makeWindow(bus2, { id: 'A', focused: true, scrollTop: 500, headerTop: 100 })
+        const b2 = makeWindow(bus2, { id: 'B', focused: false, scrollTop: 595, headerTop: 100 })
+        a2.makeItem('t1', { saved_id: 's_t1', name: '#t1', text: '#todo fix bug', offsetTop: 1850 })
+        a2.makeItem('other', { saved_id: 's_other', name: '#other', text: '#todo other', offsetTop: 600 })
+        b2.makeItem('t1', { saved_id: 's_t1', name: '#t1', text: '#todo fix bug', offsetTop: 1850 })
+        a2.applyQuery('#other', { targets: ['other'] })
+        b2.applyQuery('#t1', { targets: ['t1'] })
+
+        const h2 = makeRelayHarness({ windows: [a2, b2], ackTimeoutMs: 250, totalAckBudgetMs: 1500 })
+        h2.setHoldIn('B', true)
+        const done2 = h2.click('s_t1')
+        await flushMicrotasks()
+        const bInHeld = h2.inQueueLen('B')
+        await h2.runUntilIdle()
+        await done2
+        await h2.advance(350)
+        const bInDrained = h2.deliverIn('B')
+        await flushMicrotasks()
+
+        check(
+          'notify regression 71c (finding 1): late discovery reply or late query in showing B adds no second actor — only focused A acts, B scroll/marks untouched',
+          [
+            [bOutHeld, bOutDrained, h1.focused, h1.clicks(), h1.actedWindows(), a1.selects.map(s => s.id), b1.selects.length, itemSel(b1, 't1'), b1.getScrollTop(), b1.focusCalls(), h1.store.rows.length],
+            [bInHeld, bInDrained, h2.focused, h2.clicks(), h2.actedWindows(), a2.selects.map(s => s.id), b2.selects.length, itemSel(b2, 't1'), b2.getScrollTop(), b2.focusCalls(), h2.store.rows.length],
+          ],
+          [
+            [1, 1, ['A'], ['A'], ['A'], ['t1'], 0, null, 595, 0, 0],
+            [1, 1, ['A'], ['A'], ['A'], ['t1'], 0, null, 595, 0, 0],
+          ]
+        )
+      }
+
+      // 71d. Slow showing window B behind a silent reloading window A: B misses discovery, wakes before
+      //      fallback reaches B, ignores late query with zero side effects, takes ordinary fallback click
+      //      without rewriting its compound box, and is focused by the worker
+      {
+        const bus = makeBus()
+        const a = makeWindow(bus, { id: 'A', focused: true, scrollTop: 0, headerTop: 100 })
+        const b = makeWindow(bus, { id: 'B', focused: false, scrollTop: 0, headerTop: 100 })
+        b.makeItem('t1', { saved_id: 's_t1', name: '#t1', text: '#todo fix bug', offsetTop: 1850 })
+        b.applyQuery('#t1 extra', { targets: ['t1'] })
+
+        const h = makeRelayHarness({ windows: [a, b], ackTimeoutMs: 250, totalAckBudgetMs: 1500 })
+        h.setSilent('A', true)
+        h.setHoldIn('B', true)
+        const done = h.click('s_t1')
+        // Advance past discovery (250 ms) into fallback waiting on silent A (at +300 ms)
+        await h.advance(300)
+        const drained = h.deliverIn('B')
+        const actedAfterLateQuery = h.actedWindows()
+        h.setHoldIn('B', false)
+        await h.runUntilIdle()
+        await done
+
+        check(
+          'notify discovery 71d: slow showing window behind silent window stays untouched on late query and takes ordinary fallback without rewriting box',
+          [drained, actedAfterLateQuery, h.focused, h.actedWindows(), b.selects.length, b.getBox(), b.getScrollTop(), itemSel(b, 't1'), h.store.rows.length],
+          [1, [], ['B'], ['B'], 0, '#t1 extra', 1675, '0,13', 0]
+        )
+      }
+
+      // 71e. No window shows the item: both answer discovery showing:false, fallback sends ordinary click
+      //      only to focused A and selects as released
+      {
+        const bus = makeBus()
+        const a = makeWindow(bus, { id: 'A', focused: true, scrollTop: 0, headerTop: 100 })
+        const b = makeWindow(bus, { id: 'B', focused: false, scrollTop: 0, headerTop: 100 })
+        a.makeItem('t1', { saved_id: 's_t1', name: '#t1', text: '#todo fix bug', offsetTop: 1850 })
+        a.makeItem('o1', { saved_id: 's_o1', name: '#o1', text: '#todo o1', offsetTop: 400 })
+        b.makeItem('t1', { saved_id: 's_t1', name: '#t1', text: '#todo fix bug', offsetTop: 1850 })
+        b.makeItem('o2', { saved_id: 's_o2', name: '#o2', text: '#todo o2', offsetTop: 400 })
+        a.applyQuery('#o1', { targets: ['o1'] })
+        b.applyQuery('#o2', { targets: ['o2'] })
+
+        const h = makeRelayHarness({ windows: [a, b], ackTimeoutMs: 250, totalAckBudgetMs: 1500 })
+        const start = h.now()
+        const done = h.click('s_t1')
+        await h.runUntilIdle()
+        await done
+
+        check(
+          'notify discovery 71e: no window shows item -> discovery finishes at t=0, fallback sends ordinary click only to focused A',
+          [h.now() - start, h.focused, h.queries(), h.clicks(), h.actedWindows(), a.selects.map(s => s.id), a.marks, a.getBox(), b.selects.length, b.getBox(), h.store.rows.length],
+          [0, ['A'], ['A', 'B'], ['A'], ['A'], ['t1'], ['#todo fix bug'], '#t1', 0, '#o2', 0]
+        )
+      }
+
+      // 71f. Failed initial IndexedDB write (`failPut: true`) with two windows: click is delivered in-memory
+      //      both when a showing window wins discovery and when fallback selects in A
+      {
+        const bus1 = makeBus()
+        const a1 = makeWindow(bus1, { id: 'A', focused: true, scrollTop: 0, headerTop: 100 })
+        const b1 = makeWindow(bus1, { id: 'B', focused: false, scrollTop: 0, headerTop: 100 })
+        a1.makeItem('t1', { saved_id: 's_t1', name: '#t1', text: '#todo fix bug', offsetTop: 1850 })
+        b1.makeItem('t1', { saved_id: 's_t1', name: '#t1', text: '#todo fix bug', offsetTop: 1850 })
+        b1.applyQuery('#t1', { targets: ['t1'] })
+        const h1 = makeRelayHarness({ windows: [a1, b1], failPut: true })
+        const done1 = h1.click('s_t1')
+        await h1.runUntilIdle()
+        await done1
+
+        const bus2 = makeBus()
+        const a2 = makeWindow(bus2, { id: 'A', focused: true, scrollTop: 0, headerTop: 100 })
+        const b2 = makeWindow(bus2, { id: 'B', focused: false, scrollTop: 0, headerTop: 100 })
+        a2.makeItem('t1', { saved_id: 's_t1', name: '#t1', text: '#todo fix bug', offsetTop: 1850 })
+        b2.makeItem('t1', { saved_id: 's_t1', name: '#t1', text: '#todo fix bug', offsetTop: 1850 })
+        const h2 = makeRelayHarness({ windows: [a2, b2], failPut: true })
+        const done2 = h2.click('s_t1')
+        await h2.runUntilIdle()
+        await done2
+
+        check(
+          'notify discovery 71f: failed initial IDB write never loses a click in discovery winner B or fallback A',
+          [h1.focused, h1.actedWindows(), b1.selects.length, h2.focused, h2.actedWindows(), a2.selects.map(s => s.id)],
+          [['B'], ['B'], 0, ['A'], ['A'], ['t1']]
+        )
+      }
+
+      // 71g. Two clicks in flight concurrently with interleaved delivery queues: each goes to its own window
+      {
+        // Case 1: A shows t2, B shows t1; click 1 (t1) and click 2 (t2) interleaved
+        const bus1 = makeBus()
+        const a1 = makeWindow(bus1, { id: 'A', focused: true, scrollTop: 0, headerTop: 100 })
+        const b1 = makeWindow(bus1, { id: 'B', focused: false, scrollTop: 0, headerTop: 100 })
+        a1.makeItem('t1', { saved_id: 's_t1', name: '#t1', text: '#todo one', offsetTop: 1850 })
+        a1.makeItem('t2', { saved_id: 's_t2', name: '#t2', text: '#todo two', offsetTop: 1850 })
+        b1.makeItem('t1', { saved_id: 's_t1', name: '#t1', text: '#todo one', offsetTop: 1850 })
+        b1.makeItem('t2', { saved_id: 's_t2', name: '#t2', text: '#todo two', offsetTop: 1850 })
+        a1.applyQuery('#t2 extra', { targets: ['t2'] })
+        b1.applyQuery('#t1 extra', { targets: ['t1'] })
+
+        const h1 = makeRelayHarness({ windows: [a1, b1], ackTimeoutMs: 250, totalAckBudgetMs: 1500 })
+        h1.setHoldIn('A', true)
+        h1.setHoldIn('B', true)
+        const c1 = h1.click('s_t1')
+        const c2 = h1.click('s_t2')
+        await flushMicrotasks()
+        // Deliver discovery queries to A (shows t2, not t1) and B (shows t1, not t2)
+        h1.deliverIn('A')
+        await flushMicrotasks()
+        h1.deliverIn('B')
+        await flushMicrotasks()
+        // Now ordinary click 2 is queued for A and ordinary click 1 is queued for B
+        h1.deliverIn('A')
+        h1.deliverIn('B')
+        await h1.runUntilIdle()
+        await Promise.all([c1, c2])
+
+        // Case 2: B shows t1, neither shows t3 (A focused); click 1 (t1) and click 2 (t3) interleaved
+        const bus2 = makeBus()
+        const a2 = makeWindow(bus2, { id: 'A', focused: true, scrollTop: 0, headerTop: 100 })
+        const b2 = makeWindow(bus2, { id: 'B', focused: false, scrollTop: 0, headerTop: 100 })
+        a2.makeItem('t1', { saved_id: 's_t1', name: '#t1', text: '#todo one', offsetTop: 1850 })
+        a2.makeItem('t3', { saved_id: 's_t3', name: '#t3', text: '#todo three', offsetTop: 1850 })
+        b2.makeItem('t1', { saved_id: 's_t1', name: '#t1', text: '#todo one', offsetTop: 1850 })
+        b2.makeItem('t3', { saved_id: 's_t3', name: '#t3', text: '#todo three', offsetTop: 1850 })
+        b2.applyQuery('#t1', { targets: ['t1'] })
+
+        const h2 = makeRelayHarness({ windows: [a2, b2], ackTimeoutMs: 250, totalAckBudgetMs: 1500 })
+        h2.setHoldIn('A', true)
+        h2.setHoldIn('B', true)
+        const c3 = h2.click('s_t1')
+        const c4 = h2.click('s_t3')
+        await flushMicrotasks()
+        // Deliver discovery to A (neither showing) and B (shows t1, not t3)
+        h2.deliverIn('A')
+        h2.deliverIn('B')
+        await flushMicrotasks()
+        // Deliver ordinary click for t1 to B and ordinary click for t3 to A
+        h2.deliverIn('B')
+        h2.deliverIn('A')
+        await h2.runUntilIdle()
+        await Promise.all([c3, c4])
+
+        check(
+          'notify discovery 71g: two concurrent clicks each go to their own window with zero cross-stealing',
+          [
+            h1.focused,
+            [a1.selects.length, a1.getBox(), itemSel(a1, 't2'), a1.getScrollTop()],
+            [b1.selects.length, b1.getBox(), itemSel(b1, 't1'), b1.getScrollTop()],
+            h1.store.rows.length,
+            h2.focused,
+            [a2.selects.map(s => s.id), a2.getBox(), a2.marks],
+            [b2.selects.length, b2.getBox(), itemSel(b2, 't1'), b2.getScrollTop()],
+            h2.store.rows.length,
+          ],
+          [
+            ['A', 'B'],
+            [0, '#t2 extra', '0,9', 1675],
+            [0, '#t1 extra', '0,9', 1675],
+            0,
+            ['B', 'A'],
+            [['t3'], '#t3', ['#todo three']],
+            [0, '#t1', '0,9', 1675],
+            0,
+          ]
+        )
+      }
+
+      // 71h. Showing-window details: unfinished draft kept, already-in-view does not scroll,
+      //      target switch before deferred `_update_dom()` aborts mark & scroll, and fixed shared view
+      //      reports canHandle:false so peer L wins at t=0 without waiting
+      {
+        // Unfinished draft + already-in-view check (single window -> no discovery, ordinary click uses item.elem)
+        const bus1 = makeBus()
+        const wDraft = makeWindow(bus1, { id: 'D', focused: true, scrollTop: 100, headerTop: 50 })
+        wDraft.makeItem('t1', { saved_id: 's_t1', name: '#t1', text: '#todo draft item', offsetTop: 300 }) // in band [100, 600]
+        wDraft.applyQuery('#t1', { targets: ['t1'] })
+        wDraft.typeDraft('#typing_new')
+        const h1 = makeRelayHarness({ windows: [wDraft] })
+        const done1 = h1.click('s_t1')
+        await h1.runUntilIdle()
+        await done1
+
+        // Deferred `_update_dom()` target-identity guard via `item.elem`
+        const bus2 = makeBus()
+        const wDefer = makeWindow(bus2, { id: 'F', focused: true, scrollTop: 0, headerTop: 50, deferDom: true })
+        wDefer.makeItem('t1', { saved_id: 's_t1', name: '#t1', text: '#todo switched', offsetTop: 1850 })
+        wDefer.makeItem('t2', { saved_id: 's_t2', name: '#t2', text: '#todo switched', offsetTop: 1850 })
+        wDefer.applyQuery('#t1', { targets: ['t1'] })
+        const h2 = makeRelayHarness({ windows: [wDefer] })
+        const done2 = h2.click('s_t1')
+        await h2.runUntilIdle()
+        await done2
+        // Before DOM flush runs, target changes to t2
+        wDefer.applyQuery('#t2', { targets: ['t2'] })
+        while (wDefer.domQueue.length) wDefer.domQueue.shift()()
+        await flushMicrotasks()
+
+        // Fixed shared view (?shared=1) even targeting t1 reports canHandle:false so peer L wins at t=0
+        const bus3 = makeBus()
+        const wFixed = makeWindow(bus3, { id: 'S', focused: true, search: '?shared=1', scrollTop: 0, headerTop: 50 })
+        const wLive = makeWindow(bus3, { id: 'L', focused: false, scrollTop: 0, headerTop: 50 })
+        wFixed.makeItem('t1', { saved_id: 's_t1', name: '#t1', text: '#todo shared', offsetTop: 1850 })
+        wLive.makeItem('t1', { saved_id: 's_t1', name: '#t1', text: '#todo shared', offsetTop: 1850 })
+        wFixed.applyQuery('#t1', { targets: ['t1'] })
+        wLive.applyQuery('#t1', { targets: ['t1'] })
+        const h3 = makeRelayHarness({ windows: [wFixed, wLive], ackTimeoutMs: 250, totalAckBudgetMs: 1500 })
+        const tFixed0 = h3.now()
+        const done3 = h3.click('s_t1')
+        await h3.runUntilIdle()
+        await done3
+
+        check(
+          'notify discovery 71h: unfinished draft preserved & in-view stays still; deferred target switch aborts mark/scroll; fixed view yields to showing peer at t=0',
+          [
+            [wDraft.selects.length, wDraft.getBox(), wDraft.win._mindboxDebounced, wDraft.getScrollTop(), wDraft.body._scrollToCalls.length, itemSel(wDraft, 't1')],
+            [wDefer.selects.length, wDefer.getScrollTop(), itemSel(wDefer, 't1'), itemSel(wDefer, 't2')],
+            [h3.now() - tFixed0, h3.focused, h3.clicks(), h3.actedWindows(), wFixed.selects.length, itemSel(wFixed, 't1'), wLive.selects.length, wLive.getScrollTop()],
+          ],
+          [
+            [0, '#typing_new', true, 100, 0, '0,16'],
+            [0, 0, null, null],
+            [0, ['L'], ['L'], ['L'], 0, null, 0, 1675],
+          ]
+        )
+      }
+
+      // 71i. TURN RULE (orders 3 & 7): a `ready` while a loop offer is in flight (from third window C
+      //      OR from first window A) waits its turn and is dropped when B acks; and a `ready` during
+      //      discovery (from C or A, while B's query is pending) takes the turn at once while B's
+      //      later offer waits behind it and is dropped — ALWAYS one actor alone, never two
+      {
+        // Subcase 1 (order 3): third window C says `ready` 3 ms after B was posted the ordinary click
+        const bus1 = makeBus()
+        const a1 = makeWindow(bus1, { id: 'A', focused: true, scrollTop: 500, headerTop: 100 })
+        const b1 = makeWindow(bus1, { id: 'B', focused: false, scrollTop: 595, headerTop: 100 })
+        const c1 = makeWindow(bus1, { id: 'C', focused: false, scrollTop: 0, headerTop: 100 })
+        a1.makeItem('other', { saved_id: 's_other', name: '#other', text: '#todo other', offsetTop: 600 })
+        b1.makeItem('t1', { saved_id: 's_t1', name: '#t1', text: '#todo fix bug', offsetTop: 1850 })
+        c1.makeItem('t1', { saved_id: 's_t1', name: '#t1', text: '#todo fix bug', offsetTop: 1850 })
+        a1.applyQuery('#other', { targets: ['other'] })
+        b1.applyQuery('#t1', { targets: ['t1'] })
+
+        const h1 = makeRelayHarness({ windows: [a1, b1], ackTimeoutMs: 250, totalAckBudgetMs: 1500 })
+        h1.setDelay('A', 8, 8)
+        h1.setDelay('B', 8, 8)
+        const click1 = h1.click('s_t1')
+        await h1.advance(11) // discovery ends at t=8, B posted at t=8; C says ready at t=11
+        h1.addWindow(c1)
+        h1.setDelay('C', 8, 8)
+        const readyC1 = h1.sendReady('C')
+        await h1.runUntilIdle()
+        await Promise.all([click1, readyC1])
+
+        // Subcase 2 (order 3, first window): A itself says `ready` 3 ms after B was posted the click
+        const bus2 = makeBus()
+        const a2 = makeWindow(bus2, { id: 'A', focused: true, scrollTop: 500, headerTop: 100 })
+        const b2 = makeWindow(bus2, { id: 'B', focused: false, scrollTop: 595, headerTop: 100 })
+        for (const w of [a2, b2]) w.makeItem('t1', { saved_id: 's_t1', name: '#t1', text: '#todo fix bug', offsetTop: 1850 })
+        a2.makeItem('other', { saved_id: 's_other', name: '#other', text: '#todo other', offsetTop: 600 })
+        a2.applyQuery('#other', { targets: ['other'] })
+        b2.applyQuery('#t1', { targets: ['t1'] })
+
+        const h2 = makeRelayHarness({ windows: [a2, b2], ackTimeoutMs: 250, totalAckBudgetMs: 1500 })
+        h2.setDelay('A', 8, 8)
+        h2.setDelay('B', 8, 8)
+        const click2 = h2.click('s_t1')
+        await h2.advance(11)
+        const readyA2 = h2.sendReady('A')
+        await h2.runUntilIdle()
+        await Promise.all([click2, readyA2])
+
+        // Subcase 3 (order 7, during discovery): C sends `ready` while B's query is queued, then B answers
+        // discovery at t=1 (before C acks at t=8) -> B waits behind C and is dropped; C alone acts & is focused
+        const bus3 = makeBus()
+        const a3 = makeWindow(bus3, { id: 'A', focused: true, scrollTop: 500, headerTop: 100 })
+        const b3 = makeWindow(bus3, { id: 'B', focused: false, scrollTop: 595, headerTop: 100 })
+        const c3 = makeWindow(bus3, { id: 'C', focused: false, scrollTop: 0, headerTop: 100 })
+        for (const w of [a3, b3, c3]) w.makeItem('t1', { saved_id: 's_t1', name: '#t1', text: '#todo fix bug', offsetTop: 1850 })
+        a3.makeItem('other', { saved_id: 's_other', name: '#other', text: '#todo other', offsetTop: 600 })
+        a3.applyQuery('#other', { targets: ['other'] })
+        b3.applyQuery('#t1', { targets: ['t1'] })
+
+        const h3 = makeRelayHarness({ windows: [a3, b3], ackTimeoutMs: 250, totalAckBudgetMs: 1500 })
+        h3.setHoldIn('B', true)
+        const click3 = h3.click('s_t1')
+        await flushMicrotasks()
+        h3.addWindow(c3)
+        h3.setDelay('C', 8, 8)
+        const readyC3 = h3.sendReady('C')
+        await h3.advance(1)
+        h3.setHoldIn('B', false)
+        h3.deliverIn('B')
+        await h3.runUntilIdle()
+        await Promise.all([click3, readyC3])
+
+        // Subcase 4 (order 7, first window during discovery): A itself sends `ready` while B's query is queued,
+        // then B answers discovery at t=1 (before A acks at t=8) -> B waits behind A and is dropped; A alone acts
+        const bus4 = makeBus()
+        const a4 = makeWindow(bus4, { id: 'A', focused: true, scrollTop: 500, headerTop: 100 })
+        const b4 = makeWindow(bus4, { id: 'B', focused: false, scrollTop: 595, headerTop: 100 })
+        for (const w of [a4, b4]) w.makeItem('t1', { saved_id: 's_t1', name: '#t1', text: '#todo fix bug', offsetTop: 1850 })
+        a4.makeItem('other', { saved_id: 's_other', name: '#other', text: '#todo other', offsetTop: 600 })
+        a4.applyQuery('#other', { targets: ['other'] })
+        b4.applyQuery('#t1', { targets: ['t1'] })
+
+        const h4 = makeRelayHarness({ windows: [a4, b4], ackTimeoutMs: 250, totalAckBudgetMs: 1500 })
+        h4.setDelay('A', 8, 0)
+        h4.setHoldIn('B', true)
+        const click4 = h4.click('s_t1')
+        await flushMicrotasks()
+        const readyA4 = h4.sendReady('A')
+        await h4.advance(1)
+        h4.setHoldIn('B', false)
+        h4.deliverIn('B')
+        await h4.runUntilIdle()
+        await Promise.all([click4, readyA4])
+
+        check(
+          'notify turn rule 71i (orders 3 & 7): ready during loop offer waits behind B and is dropped; ready during discovery yields one actor alone',
+          [
+            [h1.focusedAt, h1.clicks(), h1.actedWindows(), a1.selects.length, c1.selects.length, b1.selects.length, itemSel(b1, 't1'), h1.store.rows.length],
+            [h2.focusedAt, h2.clicks(), h2.actedWindows(), a2.selects.length, b2.selects.length, itemSel(b2, 't1'), h2.store.rows.length],
+            [h3.focusedAt, h3.clicks(), h3.actedWindows(), c3.selects.map(s => s.id), b3.selects.length, itemSel(b3, 't1'), b3.getScrollTop(), h3.store.rows.length],
+            [h4.focusedAt, h4.clicks(), h4.actedWindows(), a4.selects.map(s => s.id), b4.selects.length, itemSel(b4, 't1'), b4.getScrollTop(), h4.store.rows.length],
+          ],
+          [
+            [[{ id: 'B', at: 16 }], ['B'], ['B'], 0, 0, 0, '0,13', 0],
+            [[{ id: 'B', at: 16 }], ['B'], ['B'], 0, 0, '0,13', 0],
+            [[{ id: 'C', at: 8 }], ['C'], ['C'], ['t1'], 0, null, 595, 0],
+            [[{ id: 'A', at: 8 }], ['A'], ['A'], ['t1'], 0, null, 595, 0],
+          ]
+        )
+      }
+
+      // 71j. REGRESSION 3 (review 1 finding 3): three silent windows ahead of the only capable window D
+      //      at production waits (250 / 1500) — D IS reached, acts, and is focused with BOTH a working
+      //      store and a failing store (and likewise 5 silent windows ahead of a 6th capable window F)
+      {
+        const runChain = async ({ silentCount, targetShowing, failPut }) => {
+          const bus = makeBus()
+          const silents = Array.from({ length: silentCount }, (_, i) => makeWindow(bus, { id: `S${i + 1}`, focused: i === 0, scrollTop: 0, headerTop: 100 }))
+          const cap = makeWindow(bus, { id: 'D', focused: false, scrollTop: 0, headerTop: 100 })
+          cap.makeItem('t1', { saved_id: 's_t1', name: '#t1', text: '#todo reach me', offsetTop: 1850 })
+          if (targetShowing) cap.applyQuery('#t1 extra', { targets: ['t1'] })
+          const h = makeRelayHarness({ windows: [...silents, cap], ackTimeoutMs: 250, totalAckBudgetMs: 1500, failPut })
+          for (const s of silents) h.setSilent(s.id, true)
+          const t0 = h.now()
+          const done = h.click('s_t1')
+          await h.runUntilIdle()
+          await done
+          return {
+            elapsed: h.now() - t0,
+            focused: h.focused,
+            acted: h.actedWindows(),
+            selects: cap.selects.map(s => s.id),
+            box: cap.getBox(),
+            rows: h.store.rows.length,
+          }
+        }
+
+        const r3Work = await runChain({ silentCount: 3, targetShowing: false, failPut: false })
+        const r3Fail = await runChain({ silentCount: 3, targetShowing: false, failPut: true })
+        const r3Show = await runChain({ silentCount: 3, targetShowing: true, failPut: false })
+        const r5Work = await runChain({ silentCount: 5, targetShowing: false, failPut: false })
+        const r5Fail = await runChain({ silentCount: 5, targetShowing: false, failPut: true })
+
+        check(
+          'notify regression 71j (finding 3): three silent predecessors (and five at the 1500 ms limit) still reach the capable client under working and failing stores',
+          [r3Work, r3Fail, r3Show, r5Work, r5Fail],
+          [
+            { elapsed: 1000, focused: ['D'], acted: ['D'], selects: ['t1'], box: '#t1', rows: 0 },
+            { elapsed: 1000, focused: ['D'], acted: ['D'], selects: ['t1'], box: '#t1', rows: 0 },
+            { elapsed: 250, focused: ['D'], acted: ['D'], selects: [], box: '#t1 extra', rows: 0 },
+            { elapsed: 1500, focused: ['D'], acted: ['D'], selects: ['t1'], box: '#t1', rows: 0 },
+            { elapsed: 1500, focused: ['D'], acted: ['D'], selects: ['t1'], box: '#t1', rows: 0 },
+          ]
+        )
+      }
+
+      // 71k. REGRESSION 4 (review 1 finding 4): two rendered targets (`id:s_t1 id:s_t2`) with a click
+      //      on the SECOND target (`s_t2`) in both two-window and single-window layouts, AND a
+      //      case-varied id (`id:S_T1`) — `item.elem` identifies the clicked item as a rendered target
+      //      without relying on `_window_target()`, preserves the box, and marks/scrolls the right item
+      {
+        // Subcase 1: two targets in B (`id:s_t1 id:s_t2`), focused A on `#other`, click on SECOND (`s_t2`)
+        const bus1 = makeBus()
+        const a1 = makeWindow(bus1, { id: 'A', focused: true, scrollTop: 500, headerTop: 100 })
+        const b1 = makeWindow(bus1, { id: 'B', focused: false, scrollTop: 0, headerTop: 100 })
+        a1.makeItem('t2', { saved_id: 's_t2', name: '#t2', text: '#todo second target', offsetTop: 2200 })
+        a1.makeItem('other', { saved_id: 's_other', name: '#other', text: '#todo other', offsetTop: 600 })
+        b1.makeItem('t1', { saved_id: 's_t1', name: '#t1', text: '#todo first target', offsetTop: 1200 })
+        b1.makeItem('t2', { saved_id: 's_t2', name: '#t2', text: '#todo second target', offsetTop: 2200 })
+        a1.applyQuery('#other', { targets: ['other'] })
+        b1.applyQuery('id:s_t1 id:s_t2', { targets: ['t1', 't2'] })
+
+        const h1 = makeRelayHarness({ windows: [a1, b1], ackTimeoutMs: 250, totalAckBudgetMs: 1500 })
+        const done1 = h1.click('s_t2')
+        await h1.runUntilIdle()
+        await done1
+
+        // Subcase 2: single window B showing `id:s_t1 id:s_t2`, click on SECOND (`s_t2`) -> no item.select()
+        const bus2 = makeBus()
+        const b2 = makeWindow(bus2, { id: 'B', focused: true, scrollTop: 0, headerTop: 100 })
+        b2.makeItem('t1', { saved_id: 's_t1', name: '#t1', text: '#todo first target', offsetTop: 1200 })
+        b2.makeItem('t2', { saved_id: 's_t2', name: '#t2', text: '#todo second target', offsetTop: 2200 })
+        b2.applyQuery('id:s_t1 id:s_t2', { targets: ['t1', 't2'] })
+
+        const h2 = makeRelayHarness({ windows: [b2], ackTimeoutMs: 250, totalAckBudgetMs: 1500 })
+        const done2 = h2.click('s_t2')
+        await h2.runUntilIdle()
+        await done2
+
+        // Subcase 3: case-varied id (`id:S_T1`) in B (app search folds case -> t1.elem marked `.target`),
+        // focused A on `#other`, click on `s_t1`
+        const bus3 = makeBus()
+        const a3 = makeWindow(bus3, { id: 'A', focused: true, scrollTop: 500, headerTop: 100 })
+        const b3 = makeWindow(bus3, { id: 'B', focused: false, scrollTop: 0, headerTop: 100 })
+        a3.makeItem('t1', { saved_id: 's_t1', name: '#t1', text: '#todo case target', offsetTop: 1850 })
+        a3.makeItem('other', { saved_id: 's_other', name: '#other', text: '#todo other', offsetTop: 600 })
+        b3.makeItem('t1', { saved_id: 's_t1', name: '#t1', text: '#todo case target', offsetTop: 1850 })
+        a3.applyQuery('#other', { targets: ['other'] })
+        b3.applyQuery('id:S_T1', { targets: ['t1'] })
+
+        const h3 = makeRelayHarness({ windows: [a3, b3], ackTimeoutMs: 250, totalAckBudgetMs: 1500 })
+        const done3 = h3.click('s_t1')
+        await h3.runUntilIdle()
+        await done3
+
+        check(
+          'notify regression 71k (finding 4): second target in `id:a id:b` (two-window & solo) and case-varied `id:S_T1` win via item.elem without rewriting box',
+          [
+            [h1.focused, h1.clicks(), h1.actedWindows(), a1.selects.length, a1.getBox(), b1.selects.length, b1.getBox(), b1.getScrollTop(), itemSel(b1, 't1'), itemSel(b1, 't2'), h1.store.rows.length],
+            [h2.focused, h2.actedWindows(), b2.selects.length, b2.getBox(), b2.getScrollTop(), itemSel(b2, 't1'), itemSel(b2, 't2')],
+            [h3.focused, h3.clicks(), h3.actedWindows(), a3.selects.length, a3.getBox(), b3.selects.length, b3.getBox(), b3.getScrollTop(), itemSel(b3, 't1'), h3.store.rows.length],
+          ],
+          [
+            [['B'], ['B'], ['B'], 0, '#other', 0, 'id:s_t1 id:s_t2', 2025, null, '0,19', 0],
+            [['B'], ['B'], 0, 'id:s_t1 id:s_t2', 2025, null, '0,19'],
+            [['B'], ['B'], ['B'], 0, '#other', 0, 'id:S_T1', 1675, '0,17', 0],
+          ]
+        )
+      }
+
+      // 71l. REVIEW 2 REGRESSION 1: B answers discovery canHandle:false (item not yet synced),
+      //      then receives the item by sync while worker waits for reloading A -> B stays in the
+      //      fallback line, selects the item, is focused, and store empties (working and failing stores)
+      {
+        const runChangingNo = async failPut => {
+          const bus = makeBus()
+          const a = makeWindow(bus, { id: 'A', focused: true, scrollTop: 0, headerTop: 100 })
+          const b = makeWindow(bus, { id: 'B', focused: false, scrollTop: 0, headerTop: 100 })
+          const h = makeRelayHarness({ windows: [a, b], ackTimeoutMs: 250, totalAckBudgetMs: 1500, failPut })
+          h.setSilent('A', true)
+          const done = h.click('s_t1')
+          await h.advance(300) // discovery (250) done with B canHandle:false; worker now waits on A
+          b.makeItem('t1', { saved_id: 's_t1', name: '#t1', text: '#todo synced late', offsetTop: 1850 })
+          await h.runUntilIdle()
+          await done
+          return {
+            clicks: h.clicks(),
+            acted: h.actedWindows(),
+            selectsB: b.selects.map(s => s.id),
+            focused: h.focused,
+            rows: h.store.rows.length,
+          }
+        }
+        const work = await runChangingNo(false)
+        const fail = await runChangingNo(true)
+        check(
+          'notify regression 71l (review 2 finding 1): changing canHandle:false stays in fallback and delivers to B (working and failing stores)',
+          [work, fail],
+          [
+            { clicks: ['A', 'B'], acted: ['B'], selectsB: ['t1'], focused: ['B'], rows: 0 },
+            { clicks: ['A', 'B'], acted: ['B'], selectsB: ['t1'], focused: ['B'], rows: 0 },
+          ]
+        )
+      }
+
+      // 71m. ORDER 5 (review 2 finding 2): cache-then-server ready from the same client A (1 window and 2 windows)
+      //      — assert the first replay post actually reached A BEFORE enabling the item and sending ready #2;
+      //      ready #2 posts at once at t=60 (restarting the interval) and A acts & is focused at 68 ms
+      {
+        const runCacheThenServer = async twoWindows => {
+          const bus = makeBus()
+          const a = makeWindow(bus, { id: 'A', focused: true, scrollTop: 0, headerTop: 100 })
+          const wins = [a]
+          let b = null
+          if (twoWindows) {
+            b = makeWindow(bus, { id: 'B', focused: false, scrollTop: 0, headerTop: 100 })
+            wins.push(b)
+          }
+          const h = makeRelayHarness({ windows: wins, ackTimeoutMs: 250, totalAckBudgetMs: 1500 })
+          h.setDelay('A', 8, 8)
+          if (b) h.setSilent('B', true)
+          const done = h.click('s_t1')
+          await h.advance(50)
+          // Cache load complete without item: A sends ready #1 (takes or reuses A's active turn)
+          const r1 = h.sendReady('A')
+          await flushMicrotasks()
+          const timesBeforeEnable = h.clickTimes('A')
+          const actedBeforeEnable = h.actedWindows()
+          await h.advance(10) // t=60: server confirms item while A's turn is still in flight
+          a.makeItem('t1', { saved_id: 's_t1', name: '#t1', text: '#todo confirmed', offsetTop: 1850 })
+          const r2 = h.sendReady('A')
+          await h.runUntilIdle()
+          await Promise.all([done, r1, r2])
+          return {
+            timesBeforeEnable,
+            actedBeforeEnable,
+            timesA: h.clickTimes('A'),
+            clicksB: b ? h.clickTimes('B') : [],
+            acted: h.actedWindows(),
+            selectsA: a.selects.map(s => s.id),
+            focusedAt: h.focusedAt,
+            rows: h.store.rows.length,
+          }
+        }
+        const solo = await runCacheThenServer(false)
+        const pair = await runCacheThenServer(true)
+        check(
+          'notify turn rule 71m (order 5): cache-then-server ready from same client posts at once without waiting behind itself (1-window and 2-window)',
+          [solo, pair],
+          [
+            {
+              timesBeforeEnable: [0, 50],
+              actedBeforeEnable: [],
+              timesA: [0, 50, 60],
+              clicksB: [],
+              acted: ['A'],
+              selectsA: ['t1'],
+              focusedAt: [{ id: 'A', at: 68 }],
+              rows: 0,
+            },
+            {
+              timesBeforeEnable: [50],
+              actedBeforeEnable: [],
+              timesA: [50, 60],
+              clicksB: [],
+              acted: ['A'],
+              selectsA: ['t1'],
+              focusedAt: [{ id: 'A', at: 68 }],
+              rows: 0,
+            },
+          ]
+        )
+      }
+
+      // 71n. REVIEW 2 THIRD TRACE: starting window C sends ready across an empty first matchAll with
+      //      openWindow returning null -> C acts, C is focused, openWindow is not called, store empties
+      {
+        const bus = makeBus()
+        const c = makeWindow(bus, { id: 'C', focused: false, scrollTop: 0, headerTop: 100 })
+        c.makeItem('t1', { saved_id: 's_t1', name: '#t1', text: '#todo cold ready', offsetTop: 1850 })
+        const h = makeRelayHarness({ windows: [], ackTimeoutMs: 250, totalAckBudgetMs: 1500 })
+        let resolveFirst = null
+        const firstSnap = new Promise(r => { resolveFirst = r })
+        let matchCalls = 0
+        let openCalls = 0
+        const origMatch = h.sw.clients.matchAll
+        h.sw.clients.matchAll = async () => (++matchCalls === 1 ? firstSnap : origMatch())
+        h.sw.clients.openWindow = async () => { openCalls++; return null }
+
+        const done = h.click('s_t1')
+        await flushMicrotasks()
+        h.addWindow(c)
+        await h.sendReady('C')
+        await flushMicrotasks()
+        resolveFirst([])
+        await h.runUntilIdle()
+        await done
+
+        check(
+          'notify regression 71n (review 2 third trace): ready from starting window C across empty first matchAll delivers to C and opens nothing',
+          [h.actedWindows(), c.selects.map(s => s.id), h.focused, openCalls, h.store.rows.length],
+          [['C'], ['t1'], ['C'], 0, 0]
+        )
+      }
+
+      // 71o. REVIEW 2 BUDGET (7 windows): A..E silent, F capable, G preferred then silent ->
+      //      G gets its own ackTimeoutMs wait and fallback A..E..F reaches F (working and failing stores)
+      {
+        const runSeven = async failPut => {
+          const bus = makeBus()
+          const silents = ['A', 'B', 'C', 'D', 'E'].map((id, i) =>
+            makeWindow(bus, { id, focused: i === 0, scrollTop: 0, headerTop: 100 })
+          )
+          const f = makeWindow(bus, { id: 'F', focused: false, scrollTop: 0, headerTop: 100 })
+          f.makeItem('t1', { saved_id: 's_t1', name: '#t1', text: '#todo seventh test', offsetTop: 1850 })
+          const g = makeWindow(bus, { id: 'G', focused: false, scrollTop: 0, headerTop: 100 })
+          g.makeItem('t1', { saved_id: 's_t1', name: '#t1', text: '#todo seventh test', offsetTop: 1850 })
+          g.applyQuery('#t1', { targets: ['t1'] })
+          const h = makeRelayHarness({ windows: [...silents, f, g], ackTimeoutMs: 250, totalAckBudgetMs: 1500, failPut })
+          for (const s of silents) h.setSilent(s.id, true)
+          const t0 = h.now()
+          const done = h.click('s_t1')
+          await h.advance(100) // G has answered discovery showing:true; now G goes silent before ordinary click
+          h.setSilent('G', true)
+          await h.runUntilIdle()
+          await done
+          return {
+            elapsed: h.now() - t0,
+            clicks: h.clicks(),
+            acted: h.actedWindows(),
+            selectsF: f.selects.map(s => s.id),
+            focused: h.focused,
+            rows: h.store.rows.length,
+          }
+        }
+        const work = await runSeven(false)
+        const fail = await runSeven(true)
+        check(
+          'notify regression 71o (review 2 budget): seven-window case with silent preferred G still reaches F under working and failing stores',
+          [work, fail],
+          [
+            { elapsed: 1750, clicks: ['G', 'A', 'B', 'C', 'D', 'E', 'F'], acted: ['F'], selectsF: ['t1'], focused: ['F'], rows: 0 },
+            { elapsed: 1750, clicks: ['G', 'A', 'B', 'C', 'D', 'E', 'F'], acted: ['F'], selectsF: ['t1'], focused: ['F'], rows: 0 },
+          ]
+        )
+      }
+
+      // 71p. TURN RULE (orders 1, 2, 4 — review 3 traces):
+      //      Order 1: C says ready while first matchAll is pending; 1 ms later [A, B] returns with showing B ->
+      //               B waits behind C's active turn and is dropped; C alone acts at 8 ms and is focused.
+      //      Order 2: A and B silent; C says ready at 50 ms, D at 500 ms -> C acts & is focused at 58 ms
+      //               (ending discovery early); D gets nothing.
+      //      Order 4: A alone listed and silent; C says ready at 50 ms (and D at 60 ms) -> C posted at 250 ms,
+      //               acts & is focused at 258 ms; D gets nothing.
+      {
+        // Order 1
+        const bus1 = makeBus()
+        const a1 = makeWindow(bus1, { id: 'A', focused: true, scrollTop: 500, headerTop: 100 })
+        const b1 = makeWindow(bus1, { id: 'B', focused: false, scrollTop: 595, headerTop: 100 })
+        const c1 = makeWindow(bus1, { id: 'C', focused: false, scrollTop: 0, headerTop: 100 })
+        a1.makeItem('other', { saved_id: 's_other', name: '#other', text: '#todo other', offsetTop: 600 })
+        b1.makeItem('t1', { saved_id: 's_t1', name: '#t1', text: '#todo fix bug', offsetTop: 1850 })
+        c1.makeItem('t1', { saved_id: 's_t1', name: '#t1', text: '#todo fix bug', offsetTop: 1850 })
+        a1.applyQuery('#other', { targets: ['other'] })
+        b1.applyQuery('#t1', { targets: ['t1'] })
+
+        const h1 = makeRelayHarness({ windows: [a1, b1], ackTimeoutMs: 250, totalAckBudgetMs: 1500 })
+        h1.setDelay('A', 8, 0)
+        h1.setDelay('B', 8, 0)
+        let resolveFirst1 = null
+        const firstSnap1 = new Promise(r => { resolveFirst1 = r })
+        let matchCalls1 = 0
+        const origMatch1 = h1.sw.clients.matchAll
+        h1.sw.clients.matchAll = async () => (++matchCalls1 === 1 ? firstSnap1 : origMatch1())
+        const listed1 = await origMatch1()
+
+        const click1 = h1.click('s_t1')
+        await flushMicrotasks()
+        h1.addWindow(c1)
+        h1.setDelay('C', 8, 0)
+        const readyC1 = h1.sendReady('C')
+        await h1.advance(1)
+        resolveFirst1(listed1)
+        await h1.runUntilIdle()
+        await Promise.all([click1, readyC1])
+
+        // Order 2
+        const bus2 = makeBus()
+        const a2 = makeWindow(bus2, { id: 'A', focused: true, scrollTop: 0, headerTop: 100 })
+        const b2 = makeWindow(bus2, { id: 'B', focused: false, scrollTop: 0, headerTop: 100 })
+        const c2 = makeWindow(bus2, { id: 'C', focused: false, scrollTop: 0, headerTop: 100 })
+        const d2 = makeWindow(bus2, { id: 'D', focused: false, scrollTop: 0, headerTop: 100 })
+        c2.makeItem('t1', { saved_id: 's_t1', name: '#t1', text: '#todo loaded c', offsetTop: 1850 })
+        d2.makeItem('t1', { saved_id: 's_t1', name: '#t1', text: '#todo loaded d', offsetTop: 1850 })
+
+        const h2 = makeRelayHarness({ windows: [a2, b2], ackTimeoutMs: 250, totalAckBudgetMs: 1500 })
+        h2.setSilent('A', true)
+        h2.setSilent('B', true)
+        const click2 = h2.click('s_t1')
+        await h2.advance(50)
+        h2.addWindow(c2)
+        h2.setDelay('C', 8, 8)
+        const readyC2 = h2.sendReady('C')
+        await h2.advance(450) // t=500
+        h2.addWindow(d2)
+        h2.setDelay('D', 8, 8)
+        const readyD2 = h2.sendReady('D')
+        await h2.runUntilIdle()
+        await Promise.all([click2, readyC2, readyD2])
+
+        // Order 4 (with D also saying ready at 60 ms)
+        const bus4 = makeBus()
+        const a4 = makeWindow(bus4, { id: 'A', focused: true, scrollTop: 0, headerTop: 100 })
+        const c4 = makeWindow(bus4, { id: 'C', focused: false, scrollTop: 0, headerTop: 100 })
+        const d4 = makeWindow(bus4, { id: 'D', focused: false, scrollTop: 0, headerTop: 100 })
+        c4.makeItem('t1', { saved_id: 's_t1', name: '#t1', text: '#todo queued c', offsetTop: 1850 })
+        d4.makeItem('t1', { saved_id: 's_t1', name: '#t1', text: '#todo queued d', offsetTop: 1850 })
+
+        const h4 = makeRelayHarness({ windows: [a4], ackTimeoutMs: 250, totalAckBudgetMs: 1500 })
+        h4.setSilent('A', true)
+        const click4 = h4.click('s_t1')
+        await h4.advance(50)
+        h4.addWindow(c4)
+        h4.setDelay('C', 8, 8)
+        const readyC4 = h4.sendReady('C')
+        await h4.advance(10) // t=60
+        h4.addWindow(d4)
+        h4.setDelay('D', 8, 8)
+        const readyD4 = h4.sendReady('D')
+        await h4.runUntilIdle()
+        await Promise.all([click4, readyC4, readyD4])
+
+        check(
+          'notify turn rule 71p (orders 1, 2, 4): ready before list, two readies during silent discovery, and ready behind silent offer each yield one actor and exact focus timing',
+          [
+            [h1.focusedAt, h1.clickTimes('A'), h1.clickTimes('B'), h1.clickTimes('C'), h1.actedWindows(), c1.selects.map(s => s.id), b1.selects.length, itemSel(b1, 't1'), b1.getScrollTop(), h1.store.rows.length],
+            [h2.focusedAt, h2.clickTimes('A'), h2.clickTimes('B'), h2.clickTimes('C'), h2.clickTimes('D'), h2.actedWindows(), c2.selects.map(s => s.id), d2.selects.length, h2.store.rows.length],
+            [h4.focusedAt, h4.clickTimes('A'), h4.clickTimes('C'), h4.clickTimes('D'), h4.actedWindows(), c4.selects.map(s => s.id), d4.selects.length, h4.store.rows.length],
+          ],
+          [
+            [[{ id: 'C', at: 8 }], [], [], [0], ['C'], ['t1'], 0, null, 595, 0],
+            [[{ id: 'C', at: 58 }], [], [], [50], [], ['C'], ['t1'], 0, 0],
+            [[{ id: 'C', at: 258 }], [0], [250], [], ['C'], ['t1'], 0, 0],
+          ]
+        )
+      }
+
+      // 71q. REPLAY ORDER (review 4 trace 1): two overlapping clicks X (older) and Y (newer) with open windows
+      //      A and B lacking both items; C syncs both items and sends ready at 52 ms while X waits behind A's
+      //      turn and Y is still in discovery. Replay preserves X then Y order so C's real todoer handler
+      //      selects X then Y and ends on the newer item Y.
+      {
+        const bus = makeBus()
+        const a = makeWindow(bus, { id: 'A', focused: true, scrollTop: 0, headerTop: 100 })
+        const b = makeWindow(bus, { id: 'B', focused: false, scrollTop: 0, headerTop: 100 })
+        const c = makeWindow(bus, { id: 'C', focused: false, scrollTop: 0, headerTop: 100 })
+        a.makeItem('other', { saved_id: 's_other', name: '#other', text: '#todo other', offsetTop: 600 })
+        b.makeItem('other', { saved_id: 's_other', name: '#other', text: '#todo other', offsetTop: 600 })
+        c.makeItem('t_x', { saved_id: 's_x', name: '#t_x', text: '#todo older x', offsetTop: 1850 })
+        c.makeItem('t_y', { saved_id: 's_y', name: '#t_y', text: '#todo newer y', offsetTop: 1950 })
+
+        const h = makeRelayHarness({ windows: [a, b], ackTimeoutMs: 250, totalAckBudgetMs: 1500 })
+        h.setDelay('A', 8, 8)
+        h.setDelay('B', 8, 8)
+
+        const clickX = h.click('s_x')
+        await h.advance(50)
+        const clickY = h.click('s_y')
+        await h.advance(2) // t=52
+        h.addWindow(c)
+        h.setDelay('C', 8, 8)
+        const readyC = h.sendReady('C')
+        await h.runUntilIdle()
+        await Promise.all([clickX, clickY, readyC])
+
+        const cPosts = h.probed
+          .filter(p => p.type === NOTIFICATION_CLICK_TYPE && p.id === 'C')
+          .map(p => ({ clickId: p.clickId, at: p.at }))
+        check(
+          'notify replay order 71q (review 4 trace 1): single ready replay posts X then Y and real todoer ends on newer item Y',
+          [
+            cPosts,
+            c.selects.map(s => s.id),
+            c.getBox(),
+            c.targetContainer.getAttribute('data-item-id'),
+            h.actedWindows(),
+            h.store.rows.length,
+          ],
+          [
+            [{ clickId: 'clk-1', at: 258 }, { clickId: 'clk-2', at: 308 }],
+            ['t_x', 't_y'],
+            '#t_y',
+            't_y',
+            ['C'],
+            0,
+          ]
+        )
+      }
+    }
+
     // 72. List-window selection cue (.selected vs .selected.other) across every role & transition,
     //     fresh __render (todo + waiting rows), and todoer-widget.html cyan CSS rules
     {
@@ -17043,14 +18435,16 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       const otherRule = block('#widget .list > .list-item-container.selected.other {')
       const ghostRule = block('#widget .list > .list-item-container.selected.sortable-ghost > .list-item')
       const binRule = block('#widget:has(.bin:not(:empty)) .list > .list-item-container.selected.sortable-drag > .list-item')
+      const frameRule = block('#widget .list > .list-item-container.selected:not(.sortable-drag, .sortable-chosen, .sortable-ghost) > .list-item')
       check(
         'list cue: todoer-widget.html defines cyan selection rules and preserves ghost and bin resets',
         {
-          selUsesVars: /box-shadow:\s*-4px 0 0 0 var\(--sel-bar,\s*#6c6\)/.test(selRule) && /background:\s*var\(--sel-tint,\s*rgba\(102,\s*204,\s*102,\s*0\.1\)\)/.test(selRule),
+          // (the row's frame in its own colour where it is not dragged, over its tint; no bar drawn as a shadow any more)
+          selUsesVars: /border:\s*1px solid var\(--sel-bar,\s*#6c6\)/.test(frameRule) && /background:\s*var\(--sel-tint,\s*rgba\(102,\s*204,\s*102,\s*0\.1\)\)/.test(selRule) && !/box-shadow/.test(selRule + frameRule),
           dragUsesVar: /background:\s*var\(--sel-drag,\s*#1a241a\)/.test(dragRule) && /border-color:\s*transparent/.test(dragRule),
           otherVars: /--sel-bar:\s*#6ff\b/.test(otherRule) && /--sel-tint:\s*rgba\(102,\s*255,\s*255,\s*0\.1\)/.test(otherRule) && /--sel-drag:\s*#1a2929\b/.test(otherRule),
-          ghostReset: /box-shadow:\s*none/.test(ghostRule) && /background:\s*none/.test(ghostRule) && /border-radius:\s*4px/.test(ghostRule),
-          binReset: /box-shadow:\s*none/.test(binRule) && /background:\s*#171717/.test(binRule) && /border-radius:\s*4px/.test(binRule),
+          ghostReset: /background:\s*none/.test(ghostRule),
+          binReset: /background:\s*#171717/.test(binRule),
         },
         { selUsesVars: true, dragUsesVar: true, otherVars: true, ghostReset: true, binReset: true }
       )

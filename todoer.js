@@ -33,7 +33,10 @@ const _todoer = _item('$id')
 //   agent's reply (`reply`), and when an agent creates or edits an item with the item tool (`item`,
 //   stamped into the todoer's own store; when a tab opens, it skips writes it already knows about,
 //   and a tab that opens from its cache can still notify you about a recent write that arrives
-//   afterward): one per device, from the window you used last, shown through the app's service
+//   afterward; for an item that carries an agent's mark, the ring the `#vault` item puts on an
+//   item an agent is about to act on, the notification waits until that ring has gone, so it
+//   never comes for an item that is still being written): one per device, from the window you
+//   used last, shown through the app's service
 //   worker so it outlives a page reload (falling back to a page notification when no worker with
 //   click relay is active), kept on screen until you click it (the click focuses the window that
 //   takes it — waiting if a window is reloading — or opens the app and selects the item or chat);
@@ -2799,7 +2802,24 @@ function _bin_buttons_room() {
 // wait for the next point of its minute grid, one gap of about 120 s and a needless hold (the
 // review of 2026-10-23); the listeners once per page (an update of this item re-evaluates the
 // script; the first evaluation's keep working), as _start_notifier's
+// A PAGE-LEVEL RULE of this item's, outside its widgets: in a window without the focus the app
+// dims every item, a target least of all; an item whose list has a selected row is dimmed as
+// little as a target (the owner's own rule in their style item, 2026-11-26, taken in here on
+// 2026-11-28). One style element by its id, its text renewed when this code is another
+const _PAGE_CSS = `.items:not(.focused) .super-container:has(.todoer-widget .list-item-container.selected) { opacity: 0.95 !important }`
+function _page_style() {
+  if (typeof document == 'undefined') return
+  let style = document.getElementById('todoer-page-style')
+  if (!style) {
+    style = document.createElement('style')
+    style.id = 'todoer-page-style'
+    document.head.appendChild(style)
+  }
+  if (style.textContent != _PAGE_CSS) style.textContent = _PAGE_CSS
+}
+
 function _on_welcome() {
+  if (typeof _page_style == 'function') _page_style()
   _start_sweep()
   if (!window._todoer_bin_buttons) {
     window._todoer_bin_buttons = true
@@ -3411,6 +3431,8 @@ const NOTIFIER_REFRESH_MS = 60 * 1000 // the elected window's heartbeat, and its
 const UNSNOOZE_SKEW_MS = 60 * 1000 // a snooze that ended this close before its time ended by it (the devices' clocks differ)
 const ITEM_STAMP_MAX_AGE_MS = 10 * 60 * 1000 // an agent write stamp further than this from this device's clock (either direction) never notifies
 const NOTIFY_CLICK_TYPE = 'mindpage:notificationclick' // app service-worker contract: click relay
+const NOTIFY_CLICK_QUERY = 'mindpage:notificationclick:query' // app service-worker contract: side-effect-free window discovery
+const NOTIFY_CLICK_STATUS = 'mindpage:notificationclick:status' // app service-worker contract: discovery answer (showing, canHandle)
 const NOTIFY_CLICK_RELAY = 'mindpage:notificationclick:relay' // app service-worker contract: confirmed worker event
 const NOTIFY_CLICK_READY = 'mindpage:notificationclick:ready' // app service-worker contract: drain pending clicks
 const NOTIFY_CLICK_RECEIVED = 'mindpage:notificationclick:received' // app service-worker contract: acknowledge click receipt
@@ -3956,10 +3978,31 @@ function _item_notify_step({ at, hash, prev, item_hash, now, setting, permission
   return _notify_gate({ setting, reason: 'item', permission })
 }
 
+// whether an agent's mark is on the item in this tab, or about to be (the vault's
+// docs/mind_marks.md): the ring an agent puts on an item it is about to act on, which the #vault
+// item shows from the bridge's listing. The owner's word on it: "no need to trigger notification
+// for an item until it is finalized and the running indicator is removed". An agent's final
+// write ends the mark and then stamps, but the two reach a tab through two stores, in either
+// order, and the app calls the two items' hooks in an order of its own. So the alert goes by
+// what the #vault item's controller has APPLIED: the list of marks it shows or is about to show
+// (vault.md, vault_apply_marks: `acts`, by saved id, an item that has not arrived on the page
+// yet among them). An alert that waits is decided again after the controller's word that its
+// list is another (_notify_unmarked). An item that merely runs carries no mark, and a page
+// whose #vault item shows no marks (an earlier one, none installed, a bridge that is not
+// fresh) has an empty list or none
+function _agent_marked(item) {
+  const acts = typeof window != 'undefined' ? window._vault_sparkle?.acts : null
+  return Array.isArray(acts) && acts.some(act => !!act && act.id === (item.saved_id ?? item.id))
+}
+
 // one entry in `_todoer._global_store._agent.wrote` compared with what this tab saw and holds:
 // 'pending' records nothing so a later item arrival, store delivery or minute scan decides again;
-// every other decision records `at` as seen by this tab; 'notify' pops an alert from the device's
-// elected window under `item`; returns the step
+// an alert that is due for an item an agent's mark is on (_agent_marked, asked only then) is
+// 'marked': nothing is recorded as seen either, and the id is noted as waiting for its mark's
+// end (`item_marked`, this tab's), which the #vault item's word decides again
+// (_notify_unmarked), as does every trigger of a pending one, and noted no longer once it is
+// decided otherwise, whatever the decision; every other decision records `at` as seen by this
+// tab; 'notify' pops an alert from the device's elected window under `item`; returns the step
 function _notify_item(id, item = null) {
   const seen = _todoer.store.item_seen
   if (!seen) return 'baseline'
@@ -3977,13 +4020,31 @@ function _notify_item(id, item = null) {
     setting: _todoer._global_store?.notify,
     permission: _notify_permission(),
   })
+  // (a stamp that newer writes pushed out of the map while it waited is among those)
+  const held = step == 'notify' && _agent_marked(item)
+  if (held) (_todoer.store.item_marked ??= new Set()).add(id)
+  else _todoer.store.item_marked?.delete(id)
   if (step == 'no stamp' || step == 'seen' || step == 'pending') return step
+  if (held) return 'marked'
   seen[id] = at
   if (step != 'notify') return step
   if (!_notifier_elected()) return 'another window'
   const { shown, body } = _item_preview(item)
   const facts = { reason: 'item', shown, label: null, parent: null, id: item.saved_id ?? item.id, body }
   return _notify_result(_notify_show(facts, () => _notify_click(item.id)))
+}
+
+// the alerts that wait for an agent's mark to end (_notify_item's 'marked'), decided again: the
+// #vault item's controller says so on the window each time the list it applied is another
+// (`vault-agent-marks`, heard since this tab's welcome: _start_notifier). The deciding waits for
+// the end of that turn (a microtask): an update of the #vault item's code ends its controller,
+// which says that it shows no mark, and makes the next, which shows the same marks again, all
+// in one turn; the list is read when the turn has settled. With none waiting nothing is looked
+// up
+function _notify_unmarked() {
+  const waits = _todoer.store.item_marked
+  if (!waits?.size) return
+  for (const id of [...waits]) _notify_item(id)
 }
 
 // every entry in `_todoer._global_store._agent.wrote` decided (the todoer's store hook and the
@@ -5125,22 +5186,19 @@ function _notify_fixed_view() {
   }
 }
 
-// acknowledges receipt of a worker-relayed click synchronously when a worker handle is at hand
-// (event.source, else controller, else active registration) so the worker can focus this window
-// and delete the stored click
-function _notify_ack(id, source = null) {
-  if (typeof id != 'string' || !id) return false
-  const ack = { type: NOTIFY_CLICK_RECEIVED, id }
+// posts a worker-relay message synchronously when a worker handle is at hand (event.source, else
+// controller, else active registration)
+function _notify_post(msg, source = null) {
   if (typeof source?.postMessage == 'function') {
     try {
-      source.postMessage(ack)
+      source.postMessage(msg)
       return true
     } catch (e) {}
   }
   const sw = typeof navigator != 'undefined' ? navigator.serviceWorker : null
   if (typeof sw?.controller?.postMessage == 'function') {
     try {
-      sw.controller.postMessage(ack)
+      sw.controller.postMessage(msg)
       return true
     } catch (e) {}
   }
@@ -5148,7 +5206,7 @@ function _notify_ack(id, source = null) {
     Promise.resolve(sw.getRegistration()).then(
       reg => {
         try {
-          reg?.active?.postMessage?.(ack)
+          reg?.active?.postMessage?.(msg)
         } catch (e) {}
       },
       () => {}
@@ -5159,7 +5217,7 @@ function _notify_ack(id, source = null) {
     Promise.resolve(sw.ready).then(
       reg => {
         try {
-          reg?.active?.postMessage?.(ack)
+          reg?.active?.postMessage?.(msg)
         } catch (e) {}
       },
       () => {}
@@ -5169,22 +5227,96 @@ function _notify_ack(id, source = null) {
   return false
 }
 
-// handles a click relayed by the app's service worker (attached on EVERY window, not only the
-// elected one): leaves unrelated and foreign messages alone without answering; answers `received`
-// ONLY when this window can act on the click — the test notification (no item), a duplicate id
-// this window already handled, or an item that exists in this window and that this window can
-// select (a fixed, shared view refuses selection and stays silent so the worker asks the next
-// window or keeps the click)
+// acknowledges receipt of a worker-relayed click synchronously when a worker handle is at hand
+// (event.source, else controller, else active registration) so the worker can focus this window
+// and delete the stored click
+function _notify_ack(id, source = null) {
+  if (typeof id != 'string' || !id) return false
+  return _notify_post({ type: NOTIFY_CLICK_RECEIVED, id }, source)
+}
+
+// whether the clicked item is currently rendered as a target in this window's applied view, read
+// from the app's own rendered super-container via `item.elem` (which marks every target, including
+// secondary targets in multi-target queries and case-varied id terms)
+function _notify_is_target(item) {
+  const el = item?.elem
+  return !!el?.classList?.contains('target') && !el.classList.contains('hidden')
+}
+
+// marks a todo line and scrolls an already-shown target item into view (outside the app's scroll
+// band) without calling item.select() or MindBox.set(), keeping the box, history, and any
+// unfinished draft intact; rechecks target identity via `item.elem` when the deferred DOM update runs
+function _notify_show_here(item, line) {
+  if (typeof _update_dom != 'function' || typeof document?.querySelector != 'function') {
+    if (line) {
+      try {
+        MindBox.select_in_target(line)
+      } catch (e) {}
+    }
+    try {
+      MindBox.scroll_to_target?.()
+    } catch (e) {}
+    return
+  }
+  _update_dom().then(() => {
+    const live = _item(item.id, { silent: true })
+    const sup = live?.elem
+    if (!sup?.classList?.contains('target') || sup.classList.contains('hidden')) return
+    const target = sup.querySelector?.('.container.target')
+    if (line && target) {
+      try {
+        const pos = typeof live.text == 'string' ? live.text.indexOf(line) : -1
+        if (pos >= 0) {
+          const textarea = target.querySelector('textarea')
+          if (textarea) {
+            textarea.focus()
+            textarea.setSelectionRange(_zwsp_offset(textarea.value, pos), _zwsp_offset(textarea.value, pos + line.length))
+          } else target.setAttribute('data-selection', `${pos},${pos + line.length}`)
+        }
+      } catch (e) {}
+    }
+    const header = document.querySelector('.header')
+    const vh = typeof visualViewport != 'undefined' && visualViewport ? visualViewport.height : typeof innerHeight == 'number' ? innerHeight : 0
+    if (vh > 0 && (sup.offsetTop < document.body.scrollTop || sup.offsetTop > document.body.scrollTop + vh - 200)) {
+      const y = Math.max(header ? header.offsetTop : 0, sup.offsetTop - vh / 4)
+      typeof _scroll_to == 'function' ? _scroll_to(y) : document.body.scrollTo(0, y)
+    }
+  })
+}
+
+// handles a discovery query or click relayed by the app's service worker (attached on EVERY
+// window, not only the elected one): leaves unrelated, foreign, and left-account messages silent.
+// On a discovery query (`query`), answers with `status` ({ showing, canHandle }) from the page as
+// it stands with zero side effects (no mark, scroll, selection, focus, or handled-id memory).
+// On an ordinary click, answers `received` ONLY when this window can act on the click — the test
+// notification (no item), a duplicate id already handled here, or an item present and selectable
+// here (a fixed, shared view refuses selection and stays silent). Where the clicked item is
+// already a rendered target in this view, marks and scrolls alone without calling `item.select()`
 function _on_notify_message(event) {
   if (_notify_account_left()) return false
   const msg = event?.data
-  if (!msg || typeof msg != 'object' || msg.type != NOTIFY_CLICK_TYPE) return false
+  if (!msg || typeof msg != 'object') return false
+  const is_query = msg.type == NOTIFY_CLICK_QUERY
+  if (!is_query && msg.type != NOTIFY_CLICK_TYPE) return false
   const data = msg.data
   if (!data || typeof data != 'object' || data.source != 'todoer') return false
+  const source = event?.source ?? null
   const id = typeof msg.id == 'string' && msg.id ? msg.id : null
   const handled = (_todoer.store.notify_handled ??= new Set())
+  if (is_query) {
+    if (!id) return false
+    if (handled.has(id) || !data.item) {
+      _notify_post({ type: NOTIFY_CLICK_STATUS, id, showing: false, canHandle: true }, source)
+      return true
+    }
+    const item = typeof data.item == 'string' ? _item(data.item, { silent: true }) : null
+    const canHandle = !!item && !_notify_fixed_view()
+    const showing = canHandle && _notify_is_target(item)
+    _notify_post({ type: NOTIFY_CLICK_STATUS, id, showing, canHandle }, source)
+    return true
+  }
   if (id && handled.has(id)) {
-    _notify_ack(id, event?.source ?? null)
+    _notify_ack(id, source)
     return true
   }
   const remember = () => {
@@ -5194,7 +5326,7 @@ function _on_notify_message(event) {
   }
   if (!data.item) {
     remember()
-    _notify_ack(id, event?.source ?? null)
+    _notify_ack(id, source)
     window.focus()
     return true
   }
@@ -5203,7 +5335,11 @@ function _on_notify_message(event) {
   if (!item) return false
   const text = item.tags_visible?.includes('#todo') ? _extract_todo_snippet(item) : null
   const line = text ? _todo_line(text) : null
-  if (typeof item.select == 'function') {
+  if (_notify_is_target(item)) {
+    if (_notify_fixed_view()) return false
+    remember()
+    _notify_show_here(item, line)
+  } else if (typeof item.select == 'function') {
     if (!item.select()) return false
     remember()
     if (line) {
@@ -5216,7 +5352,7 @@ function _on_notify_message(event) {
     MindBox.set(item.name, line ? { scroll: true, select: line } : { scroll: true })
     remember()
   }
-  _notify_ack(id, event?.source ?? null)
+  _notify_ack(id, source)
   window.focus()
   return true
 }
@@ -5369,6 +5505,7 @@ function _start_notifier() {
     document.addEventListener('pointerdown', () => void _claim_notifier(), { capture: true, passive: true })
     document.addEventListener('keydown', () => void _claim_notifier(), true)
     window.addEventListener('pagehide', () => void _release_notifier())
+    window.addEventListener('vault-agent-marks', () => void queueMicrotask(_notify_unmarked)) // an agent's marks were applied: the alerts that waited for one, once the turn has settled
     if (document.hasFocus()) _claim_notifier()
   }
   _start_windows()
