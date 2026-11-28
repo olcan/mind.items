@@ -46,19 +46,12 @@
   /* a row's own box is as wide as its text and paints nothing: beside an item's number it does not
      give way to the app's placeholder there (it is no formatting context, and one of this width
      would be moved below the float where it does not fit), so its border and its background are its
-     .list-item's (below). It is shifted 3 px to the left, which its width limit allows for: a long
-     row runs to the list's right edge. A row that is shorter than its line is 4 px wider than its
-     text: the room at a short row's right, as at its left (the owner, 2026-11-28: "right padding
-     ... on short items without adding right padding to all items"). The second width does that
-     where the browser can add to a width taken from the content (calc-size: Chrome and Edge when
-     this was written; another browser keeps the first width, a row as wide as its text). A row
-     that fills its line gives the room up, since the limit is as it was, and so does a row beside
-     an item's number, whose .list-item ends at the placeholder: padding on the .list-item took
-     that room from the text of both */
+     .list-item's (below). It is shifted 3 px to the left, and its .list-item has 4 px of room at
+     its right (below): its width limit allows for both, so that a long row's text still runs to
+     the list's right edge, its box ending 4 px beyond it as it begins 3 px before the left one */
   #widget .list > .list-item-container {
     width: fit-content;
-    width: calc-size(fit-content, size + 4px);
-    max-width: calc(100% + 3px);
+    max-width: calc(100% + 3px + 4px);
     min-width: 260px;
     box-sizing: border-box;
     margin-left: -3px;
@@ -225,6 +218,12 @@
   #widget .list-item {
     cursor: pointer;
     padding-left: 4px;
+    /* the same room at the right as at the left, so that a short row's last word does not touch
+       its frame (the owner, 2026-11-28). A long row gives no text up for it (the limit above),
+       but for one: the row beside an item's number, whose box ends at the placeholder there and
+       cannot grow, shows 4 px less of its text. A width that a full row gives up (calc-size) was
+       tried and kept that row whole, in Chrome and Edge alone: the owner's phone showed no room */
+    padding-right: 4px;
     -webkit-touch-callout: none;
     -webkit-user-select: none;
     user-select: none;
