@@ -46,12 +46,19 @@
   /* a row's own box is as wide as its text and paints nothing: beside an item's number it does not
      give way to the app's placeholder there (it is no formatting context, and one of this width
      would be moved below the float where it does not fit), so its border and its background are its
-     .list-item's (below). It is shifted 3 px to the left, and its .list-item has 4 px of room at
-     its right (below): its width limit allows for both, so that a long row's text still runs to
-     the list's right edge, its box ending 4 px beyond it as it begins 3 px before the left one */
+     .list-item's (below). It is shifted 3 px to the left, which its width limit allows for: a long
+     row runs to the list's right edge. A row that is shorter than its line is 4 px wider than its
+     text: the room at a short row's right, as at its left (the owner, 2026-11-28: "right padding
+     ... on short items without adding right padding to all items"). The second width does that
+     where the browser can add to a width taken from the content (calc-size: Chrome and Edge when
+     this was written; another browser keeps the first width, a row as wide as its text). A row
+     that fills its line gives the room up, since the limit is as it was, and so does a row beside
+     an item's number, whose .list-item ends at the placeholder: padding on the .list-item took
+     that room from the text of both */
   #widget .list > .list-item-container {
     width: fit-content;
-    max-width: calc(100% + 3px + 4px);
+    width: calc-size(fit-content, size + 4px);
+    max-width: calc(100% + 3px);
     min-width: 260px;
     box-sizing: border-box;
     margin-left: -3px;
@@ -218,9 +225,6 @@
   #widget .list-item {
     cursor: pointer;
     padding-left: 4px;
-    /* the same room at the right as at the left, so that a short row's last word does not touch
-       its frame (the owner, 2026-11-28); a long row gives no text up for it (the limit above) */
-    padding-right: 4px;
     -webkit-touch-callout: none;
     -webkit-user-select: none;
     user-select: none;
@@ -355,6 +359,13 @@
     /* (a selected row on a bin: the bin's one-pixel border on the grabbed row's own background,
        as any row there) */
     background: #171717;
+  }
+  /* in a window without the focus the app dims every item, a target least of all: an item whose
+     list has a selected row is dimmed as little as a target (the owner's own rule in their style
+     item, 2026-11-26, taken in here on 2026-11-28). The one rule here that reaches out of the
+     widget, to the box of the item it stands in */
+  .items:not(.focused) .super-container:has(#widget .list-item-container.selected) {
+    opacity: 0.95 !important;
   }
   /* __styles__ */
 </style>

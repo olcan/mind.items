@@ -18445,8 +18445,13 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           otherVars: /--sel-bar:\s*#6ff\b/.test(otherRule) && /--sel-tint:\s*rgba\(102,\s*255,\s*255,\s*0\.1\)/.test(otherRule) && /--sel-drag:\s*#1a2929\b/.test(otherRule),
           ghostReset: /background:\s*none/.test(ghostRule),
           binReset: /background:\s*#171717/.test(binRule),
+          // (the room at a short row's right: the row's own box 4 px wider than its text where the browser can, after the
+          // width every browser reads, under the width limit as it was; and no padding at the right of the box that paints)
+          room: /width:\s*fit-content;\s*width:\s*calc-size\(fit-content,\s*size \+ 4px\);\s*max-width:\s*calc\(100% \+ 3px\);/.test(block('#widget .list > .list-item-container {')) && !/padding-right/.test(block('#widget .list-item {')),
+          // (an item whose list has a selected row, in a window without the focus: this widget's own rule, by its id)
+          dim: /opacity:\s*0\.95 !important/.test(block('.items:not(.focused) .super-container:has(#widget .list-item-container.selected)')),
         },
-        { selUsesVars: true, dragUsesVar: true, otherVars: true, ghostReset: true, binReset: true }
+        { selUsesVars: true, dragUsesVar: true, otherVars: true, ghostReset: true, binReset: true, room: true, dim: true }
       )
     }
   })())

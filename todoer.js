@@ -2802,24 +2802,7 @@ function _bin_buttons_room() {
 // wait for the next point of its minute grid, one gap of about 120 s and a needless hold (the
 // review of 2026-10-23); the listeners once per page (an update of this item re-evaluates the
 // script; the first evaluation's keep working), as _start_notifier's
-// A PAGE-LEVEL RULE of this item's, outside its widgets: in a window without the focus the app
-// dims every item, a target least of all; an item whose list has a selected row is dimmed as
-// little as a target (the owner's own rule in their style item, 2026-11-26, taken in here on
-// 2026-11-28). One style element by its id, its text renewed when this code is another
-const _PAGE_CSS = `.items:not(.focused) .super-container:has(.todoer-widget .list-item-container.selected) { opacity: 0.95 !important }`
-function _page_style() {
-  if (typeof document == 'undefined') return
-  let style = document.getElementById('todoer-page-style')
-  if (!style) {
-    style = document.createElement('style')
-    style.id = 'todoer-page-style'
-    document.head.appendChild(style)
-  }
-  if (style.textContent != _PAGE_CSS) style.textContent = _PAGE_CSS
-}
-
 function _on_welcome() {
-  if (typeof _page_style == 'function') _page_style()
   _start_sweep()
   if (!window._todoer_bin_buttons) {
     window._todoer_bin_buttons = true
