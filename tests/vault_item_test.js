@@ -1263,6 +1263,114 @@ if (realMarked) {
     [menu_rows('X is watching', TOLD, false), menu_rows('X is watching', TOLD, true), menu_rows('Start a watcher', [], true), menu_rows('Start a watcher', [], false)],
     [TOLD, [{ text: 'X is watching', tip: 'sparkle' }, { text: TOLD[0].text }, { text: TOLD[0].title, tip: 'line' }, { text: TOLD[1].text }, { text: TOLD[2].text }], [{ text: 'Start a watcher', tip: 'sparkle' }], []])
   check('menu rows: without a page nothing is asked of a pointer, and the rows are the hovering ones', vm.runInContext('vault_no_hover()', ctx), false)
+  // status rows of the sparkle menu (vault_status_rows, vault_status_items): pure cases over raw
+  // item records, with a plain html-to-text reader (template-backed vault_status_text is checked
+  // over the fake page below)
+  const plain_status = html => String(html ?? '').replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim()
+  const status_rows = (list, max, cut, own) => {
+    ctx.__args = { list, max, text: plain_status, cut, own }
+    return vm.runInContext('vault_status_rows(__args.list, __args.max, __args.text, __args.cut, __args.own)', ctx)
+  }
+  const rec = (id, name, more = {}) => ({ id, name, text: '', running: false, status: '', acting: '', target: false, ...more })
+  check('status rows: nothing runs or acts (empty, null, undefined, idle records, and an idle target)',
+    [status_rows([]), status_rows(null), status_rows(undefined),
+      status_rows([rec('a', '#a'), rec('t', '#idle', { target: true })])],
+    [[], [], [], []])
+  check('status rows: a run with a status, a run without one, a mark alone, and a run that is also marked (status wins; empty running status falls back to mark, then running)',
+    status_rows([
+      rec('r1', '#a', { running: true, status: '<b>step 1</b>' }),
+      rec('r2', '#b', { running: true, status: '' }),
+      rec('r3', '#c', { running: false, status: 'stale status', acting: 'agent: editing' }),
+      rec('r4', '#d', { running: true, status: 'reading x', acting: 'agent: editing' }),
+      rec('r5', '#e', { running: true, status: '', acting: 'agent: editing' }),
+    ]),
+    [
+      { id: 'r1', target: false, text: '#a: step 1' },
+      { id: 'r2', target: false, text: '#b: running' },
+      { id: 'r3', target: false, text: '#c: agent: editing' },
+      { id: 'r4', target: false, text: '#d: reading x' },
+      { id: 'r5', target: false, text: '#e: agent: editing' },
+    ])
+  const own32 = 'a'.repeat(32)
+  const own33 = '123456789012345678901234567890123'
+  check('status rows: an unnamed record uses its first non-empty line cut at own (32) with ellipsis, or "an unnamed item" when it has no text',
+    status_rows([
+      rec('u1', 'id:u1', { running: true, status: 'ok', text: own33 + '\nsecond line' }),
+      rec('u2', 'id:u2', { running: true, status: 'ok', text: own32 + '\nsecond line' }),
+      rec('u3', 'id:u3', { running: true, status: 'ok', text: '   \n\t  second   line\nthird' }),
+      rec('u4', 'id:u4', { running: true, status: 'ok', text: '' }),
+      rec('u5', 'id:u5', { running: true, status: 'ok', text: ' \n\t  ' }),
+      rec('u6', null, { running: true, status: 'ok', text: null }),
+    ]),
+    [
+      { id: 'u1', target: false, text: own33.slice(0, 31) + '…: ok' },
+      { id: 'u2', target: false, text: own32 + ': ok' },
+      { id: 'u3', target: false, text: 'second line: ok' },
+      { id: 'u4', target: false, text: 'an unnamed item: ok' },
+      { id: 'u5', target: false, text: 'an unnamed item: ok' },
+      { id: 'u6', target: false, text: 'an unnamed item: ok' },
+    ])
+  check('status rows: target comes first, the others keep the given order, and a target that neither runs nor is marked has no row',
+    [
+      status_rows([rec('a', '#a', { acting: 'x: a' }), rec('b', '#b', { acting: 'x: b', target: true }), rec('c', '#c', { acting: 'x: c' })]),
+      status_rows([rec('a', '#a', { acting: 'x: a', target: true }), rec('b', '#b', { acting: 'x: b' })]),
+      status_rows([rec('t', '#idle', { target: true }), rec('a', '#a', { acting: 'x: a' })]),
+    ],
+    [
+      [{ id: 'b', target: true, text: '#b: x: b' }, { id: 'a', target: false, text: '#a: x: a' }, { id: 'c', target: false, text: '#c: x: c' }],
+      [{ id: 'a', target: true, text: '#a: x: a' }, { id: 'b', target: false, text: '#b: x: b' }],
+      [{ id: 'a', target: false, text: '#a: x: a' }],
+    ])
+  const eight = Array.from({ length: 8 }, (_, n) => rec('i' + n, '#i' + n, { acting: 'x: w' + n, target: n == 7 }))
+  check('status rows: max rows (default 6) plus a counting row for the rest, target promoted before slicing, and no counting row at exactly max',
+    [
+      status_rows(eight.slice(0, 6)).length,
+      status_rows(eight.slice(0, 6)).every(r => r.id !== null),
+      status_rows(eight),
+      status_rows(eight.slice(0, 5), 2),
+    ],
+    [
+      6,
+      true,
+      [
+        { id: 'i7', target: true, text: '#i7: x: w7' },
+        { id: 'i0', target: false, text: '#i0: x: w0' },
+        { id: 'i1', target: false, text: '#i1: x: w1' },
+        { id: 'i2', target: false, text: '#i2: x: w2' },
+        { id: 'i3', target: false, text: '#i3: x: w3' },
+        { id: 'i4', target: false, text: '#i4: x: w4' },
+        { id: null, target: false, text: 'and 2 more' },
+      ],
+      [
+        { id: 'i0', target: false, text: '#i0: x: w0' },
+        { id: 'i1', target: false, text: '#i1: x: w1' },
+        { id: null, target: false, text: 'and 3 more' },
+      ],
+    ])
+  const cut80 = 's'.repeat(80)
+  const cut81 = 's'.repeat(81)
+  check('status rows: a long status is cut at cut (default 80) with an ellipsis; exact length is kept',
+    [
+      status_rows([rec('a', '#a', { running: true, status: cut80 }), rec('b', '#b', { running: true, status: cut81 })]),
+      status_rows([rec('c', '#c', { running: true, status: 'abcdefghijk' })], 6, 10),
+    ],
+    [
+      [{ id: 'a', target: false, text: '#a: ' + cut80 }, { id: 'b', target: false, text: '#b: ' + cut81.slice(0, 79) + '…' }],
+      [{ id: 'c', target: false, text: '#c: abcdefghi…' }],
+    ])
+  const sparse = [null, , rec('s1', '#s1', { running: true, status: 'ok' }), undefined] // eslint-disable-line no-sparse-arrays
+  check('status rows: a hole or null or undefined among the records is skipped',
+    [1 in sparse, status_rows(sparse)],
+    [false, [{ id: 's1', target: false, text: '#s1: ok' }]])
+  const raw_arr = [rec('x', '#x')]
+  const items_without = vm.runInContext('vault_status_items()', ctx)
+  env.window.__items = 'not-an-array'
+  const items_non_array = vm.runInContext('vault_status_items()', ctx)
+  env.window.__items = raw_arr
+  const items_live = vm.runInContext('vault_status_items()', ctx) === raw_arr
+  delete env.window.__items
+  check('status rows: vault_status_items returns window.__items when it is an array, else empty',
+    [items_without, items_non_array, items_live], [[], [], true])
   // (review 58, B3) the bridge publishes a rule only for a follow that selects by its own reading, and counts
   // any other in its closing entry: a follow started by the watcher's code before the reading had a version
   const others = [{ ...HEAD, tags: ['#todo'] }, { more: ['1 more watch'] }]
@@ -1296,9 +1404,26 @@ if (realMarked) {
   // dispatch calls the earlier task's _on_cancel at once), and one item code evaluation per
   // deephash (the app evaluates the item's code afresh at every hook)
   const log = []
+  const html_text = html =>
+    String(html ?? '')
+      .replace(/<!--[\s\S]*?-->|<\/?[a-z!][^>]*>/gi, '')
+      .replace(/&(#\d+|#x[0-9a-f]+|[a-z]+);/gi, (m, code) =>
+        code[0] == '#'
+          ? String.fromCodePoint(code[1].toLowerCase() == 'x' ? parseInt(code.slice(2), 16) : parseInt(code.slice(1), 10))
+          : ({ amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00a0' }[code.toLowerCase()] ?? m))
   class FakeNode {
-    constructor(tag) { this.tag = tag; this.children = []; this.parent = null; this.listeners = {}; this.dataset = {}; this.attrs = {}; this.hidden = false; this.title = ''; this.classes = new Set() }
+    constructor(tag) { this.tag = tag; this.children = []; this.parent = null; this.listeners = {}; this.dataset = {}; this.attrs = {}; this.hidden = false; this.title = ''; this.textContent = ''; this.classes = new Set() }
     appendChild(child) { child.parent = this; this.children.push(child); log.push(`+${child.dataset.vaultSparkle ?? child.tag}`); return child }
+    insertBefore(child, before = null) {
+      if (child.parent) child.remove()
+      if (before === null || before === undefined) return this.appendChild(child)
+      const at = this.children.indexOf(before)
+      if (at < 0) throw new Error('insertBefore: reference node is not a child')
+      child.parent = this
+      this.children.splice(at, 0, child)
+      log.push(`+${child.dataset.vaultSparkle ?? child.tag}`)
+      return child
+    }
     remove() { if (!this.parent) return; this.parent.children = this.parent.children.filter(c => c !== this); this.parent = null; log.push(`-${this.dataset.vaultSparkle ?? this.tag}`) }
     contains(node) { for (let n = node; n; n = n.parent) if (n === this) return true; return false }
     addEventListener(type, fn) { (this.listeners[type] ??= []).push(fn) }
@@ -1317,7 +1442,14 @@ if (realMarked) {
   const page = new FakeNode('document')
   Object.assign(page, {
     head: new FakeNode('head'), body: new FakeNode('body'), activeElement: null,
-    createElement: tag => new FakeNode(tag),
+    createElement: tag => {
+      const node = new FakeNode(tag)
+      if (tag == 'template') {
+        node.innerHTML = ''
+        node.content = { get textContent() { return html_text(node.innerHTML) } }
+      }
+      return node
+    },
     all() { const out = []; const walk = n => { out.push(n); n.children.forEach(walk) }; walk(this.head); walk(this.body); return out },
     querySelectorAll(selector) { if (selector != '[data-vault-sparkle]') throw new Error(selector); return this.all().filter(n => 'vaultSparkle' in n.dataset) },
   })
@@ -1848,6 +1980,208 @@ if (realMarked) {
     own.tasks.sparkle._on_cancel?.() // the item is deleted: the app cancels its task
     own.tasks.watched.fn()
     check('watched: the controller\'s end removes the marks, and a look still due does nothing', [parts('watched').length, parts('node').length, '_vault_sparkle' in win], [0, 0, false])
+  }
+  // ---- the status rows in the controller, over the same fake page: placement between entries
+  // and lines (hover and no-hover), click to close and select named/unnamed items, counting row
+  // taking no click, the 1 s status task updating in place and ending with the menu, reopening,
+  // and unchanged menu when window.__items is absent or idle
+  {
+    const own = { store: { _bridge: { host: 'test-host', watcher: { ...watching, follows: [{ ...HEAD, watch: 'sweep', all: true }] } } }, tasks: {} }
+    const device = { bare: false }
+    const selected = []
+    const base_item = env._item
+    const by_id = new Map()
+    const seams = {
+      matchMedia: query => ({ matches: query == '(hover: none)' && device.bare }),
+      _item: (ref, opts) => (by_id.has(ref) ? { select: () => selected.push([ref, opts]) } : base_item(ref, opts)),
+      performance: { now: () => 0 },
+    }
+    const s1 = evaluation(21, 'vault2-id', own, seams)
+    check('status text: reads html through an inert template, splitting block endings and decoding entities to the first non-empty line',
+      [
+        s1("vault_status_text('<div><br></div><p>first &amp; <i>second</i></p><p>third</p>')"),
+        s1("vault_status_text('Searching for &#39;a &lt;b&gt;bold&lt;/b&gt; &amp; c&#39;')"),
+        s1("vault_status_text('<b>a</b><br>b')"),
+        s1("vault_status_text('   <br>  ')"),
+        s1('vault_status_text(null)'),
+      ],
+      ['first & second', "Searching for 'a <b>bold</b> & c'", 'a', '', ''])
+    s1('_on_focus()')
+    const spark = parts('node')[0]
+    const menu = () => parts('menu')[0]
+    const kind = child =>
+      child.dataset.vaultEntry ? 'entry:' + child.dataset.vaultEntry
+        : child.dataset.vaultStatus ? 'status:' + child.dataset.vaultStatus
+          : child.dataset.vaultTip ? 'tip:' + child.dataset.vaultTip
+            : 'line'
+    const menu_view = () => menu().children.map(child => [kind(child), child.textContent])
+    const make_rec = (id, name, more = {}) => {
+      const r = { id, name, text: '', running: false, status: '', acting: '', target: false, ...more }
+      by_id.set(id, r)
+      return r
+    }
+    const rIdle = make_rec('st-idle', '#idle')
+    const rA = make_rec('st-a', '#a', { running: true, status: 'Searching for &lt;b&gt;x&lt;/b&gt; &amp; y' })
+    const rB = make_rec('st-b', '#b', { acting: 'claude: editing', target: true })
+    const rU = make_rec('st-u', 'id:st-u', { text: 'unnamed first words\nsecond line', acting: 'claude: reading' })
+    win.__items = [rIdle, rA, rB, rU]
+    // hover: status rows between entries and watched lines, target first, textContent only (never innerHTML)
+    spark.fire('click')
+    const status_nodes = menu().children.filter(c => c.dataset.vaultStatus)
+    const hover_view = menu_view()
+    const walked = ['ArrowDown', 'ArrowDown'].map(key => { menu().fire('keydown', { key }); return page.activeElement?.dataset.vaultEntry ?? page.activeElement?.tag })
+    check('status rows controller: opened menu places status rows between entries and lines with target first, writes textContent (not innerHTML), and arrows stay on entries',
+      [hover_view, status_nodes.map(n => 'innerHTML' in n), walked],
+      [
+        [
+          ['entry:stop', 'Stop Watching'],
+          ['status:target', '#b: claude: editing'],
+          ['status:item', '#a: Searching for <b>x</b> & y'],
+          ['status:item', 'unnamed first words: claude: reading'],
+          ['line', 'watched: all items'],
+        ],
+        [false, false, false],
+        ['stop', 'stop'],
+      ])
+    spark.fire('click')
+    // no-hover (phone): status rows between entries and the sparkle's own words, followed by lines
+    device.bare = true
+    spark.fire('click')
+    const bare_view = menu_view()
+    spark.fire('click')
+    device.bare = false
+    check('status rows controller: where the pointer does not hover, status rows sit between entries and the sparkle\'s own words',
+      bare_view,
+      [
+        ['entry:stop', 'Stop Watching'],
+        ['status:target', '#b: claude: editing'],
+        ['status:item', '#a: Searching for <b>x</b> & y'],
+        ['status:item', 'unnamed first words: claude: reading'],
+        ['tip:sparkle', shown.title],
+        ['line', 'watched: all items'],
+        ['tip:line', `${watching.name} follows all items since ${new Date(SINCE).toLocaleString()}`],
+      ])
+    // click on named item's row and on unnamed item's row: closes menu and selects by id
+    spark.fire('click')
+    const evNamed = menu().children.find(c => c.textContent.startsWith('#a:'))?.fire('click')
+    const afterNamed = [parts('menu').length, parts('backdrop').length, evNamed?.prevented, evNamed?.stopped, [...selected]]
+    if (parts('menu').length) spark.fire('click')
+    spark.fire('click')
+    const evUnnamed = menu().children.find(c => c.textContent.startsWith('unnamed first words:'))?.fire('click')
+    const afterUnnamed = [parts('menu').length, parts('backdrop').length, evUnnamed?.prevented, evUnnamed?.stopped, [...selected]]
+    if (parts('menu').length) spark.fire('click')
+    check('status rows controller: clicking a named or unnamed item\'s row closes the menu and asks the app to select that item by id',
+      [afterNamed, afterUnnamed],
+      [
+        [0, 0, 1, 1, [['st-a', { silent: true }]]],
+        [0, 0, 1, 1, [['st-a', { silent: true }], ['st-u', { silent: true }]]],
+      ])
+    // counting row takes no click
+    const extra = Array.from({ length: 5 }, (_, n) => make_rec('st-e' + n, '#e' + n, { acting: 'claude: step ' + n }))
+    win.__items = [rA, rB, rU, ...extra]
+    spark.fire('click')
+    const moreRow = menu().children.find(c => c.dataset.vaultStatus == 'more')
+    const beforeMoreSel = selected.length
+    const evMore = moreRow?.fire('click')
+    check('status rows controller: the counting row has data-vault-status="more", takes no click, and leaves the menu open',
+      [moreRow?.textContent, (moreRow?.listeners.click ?? []).length, evMore?.prevented, evMore?.stopped, parts('menu').length, selected.length - beforeMoreSel],
+      ['and 2 more', 0, 0, 0, 1, 0])
+    // status task: 1000/1000, skips DOM writes when unchanged, updates in place leaving entries and lines untouched, returns null after close
+    const firstMenu = menu()
+    const firstTask = own.tasks.status
+    const entryNode = firstMenu.children[0]
+    const lineNode = firstMenu.children.at(-1)
+    const initialStatusNodes = firstMenu.children.filter(c => c.dataset.vaultStatus)
+    log.length = 0
+    const idleTick = firstTask?.fn()
+    const unchanged = [idleTick, [...log], firstMenu.children.filter(c => c.dataset.vaultStatus).every((n, i) => n === initialStatusNodes[i])]
+    rB.acting = 'claude: writing reply'
+    win.__items = [rA, rB]
+    log.length = 0
+    const changedTick = firstTask?.fn()
+    const updated = [changedTick, menu() === firstMenu, firstMenu.children[0] === entryNode, firstMenu.children.at(-1) === lineNode, menu_view()]
+    spark.fire('click')
+    const closedTick = firstTask?.fn()
+    check('status rows controller: status task is dispatched with 1000/1000, skips DOM when unchanged, rewrites in place when changed leaving menu/entries/lines untouched, and returns null once closed',
+      [firstTask?.delay, firstTask?.repeat, unchanged, updated, closedTick],
+      [
+        1000,
+        1000,
+        [undefined, [], true],
+        [
+          undefined,
+          true,
+          true,
+          true,
+          [
+            ['entry:stop', 'Stop Watching'],
+            ['status:target', '#b: claude: writing reply'],
+            ['status:item', '#a: Searching for <b>x</b> & y'],
+            ['line', 'watched: all items'],
+          ],
+        ],
+        null,
+      ])
+    // reopening the menu gets status rows and a fresh status task; old task still returns null
+    spark.fire('click')
+    const reopenedTask = own.tasks.status
+    const reopenedMenu = menu()
+    const oldStillNull = firstTask?.fn()
+    rA.status = 'step 2'
+    reopenedTask?.fn()
+    const reopenedView = menu_view()
+    spark.fire('click')
+    check('status rows controller: reopening the menu draws status rows and dispatches a fresh status task; the prior task returns null and the new task ends on close',
+      [!!reopenedTask && reopenedTask !== firstTask, reopenedTask?.delay, reopenedTask?.repeat, oldStillNull, parts('menu').length, reopenedMenu !== firstMenu, reopenedView, reopenedTask?.fn()],
+      [
+        true,
+        1000,
+        1000,
+        null,
+        0,
+        true,
+        [
+          ['entry:stop', 'Stop Watching'],
+          ['status:target', '#b: claude: writing reply'],
+          ['status:item', '#a: step 2'],
+          ['line', 'watched: all items'],
+        ],
+        null,
+      ])
+    // without window.__items, and with nothing running or marked: menu is exactly as before;
+    // also when a status arrives and then clears while the menu stays open (with no watched lines too)
+    delete win.__items
+    spark.fire('click')
+    const withoutArray = menu_view()
+    spark.fire('click')
+    win.__items = [rIdle, make_rec('st-idle2', '#idle2', { target: true })]
+    spark.fire('click')
+    const nothingBusy = menu_view()
+    win.__items = [rIdle, rA]
+    own.tasks.status?.fn()
+    const arrivedOpen = menu_view()
+    win.__items = [rIdle]
+    own.tasks.status?.fn()
+    const clearedOpen = menu_view()
+    spark.fire('click')
+    own.store._bridge.watcher = { ...watching }
+    s1('_on_global_store_change(_this.id)')
+    win.__items = [rA]
+    spark.fire('click')
+    const noWatchedLines = menu_view()
+    spark.fire('click')
+    delete win.__items
+    check('status rows controller: without window.__items, or with nothing running or marked, the menu has no status row and is exactly as before; status arriving and clearing while open updates in place, and without watched lines status rows append after entries',
+      [withoutArray, nothingBusy, arrivedOpen, clearedOpen, noWatchedLines],
+      [
+        [['entry:stop', 'Stop Watching'], ['line', 'watched: all items']],
+        [['entry:stop', 'Stop Watching'], ['line', 'watched: all items']],
+        [['entry:stop', 'Stop Watching'], ['status:item', '#a: step 2'], ['line', 'watched: all items']],
+        [['entry:stop', 'Stop Watching'], ['line', 'watched: all items']],
+        [['entry:stop', 'Stop Watching'], ['status:item', '#a: step 2']],
+      ])
+    own.tasks.sparkle._on_cancel?.()
+    check('status rows controller: cleanup leaves no sparkle on the page', [parts('node').length, '_vault_sparkle' in win], [0, false])
   }
   // ---- an agent's marks (vault lib/mindpage_marks.py): what the bridge lists as
   // `_bridge.watcher.marks`, read by shape; which items show a mark; this tab's running
