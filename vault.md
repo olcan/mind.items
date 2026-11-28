@@ -1160,6 +1160,40 @@ const vault_menu_rows = (shown, lines, bare) =>
     ? [{ text: shown, tip: 'sparkle' }, ...lines.flatMap(({ text, title }) => [{ text }, ...(title ? [{ text: title, tip: 'line' }] : [])])]
     : lines.map(({ text, title }) => ({ text, title }))
 
+// THE STATUS ROWS of the sparkle's menu (the owner, 2026-11-28: "let's have sparkle provide running
+// status information. if it is going to list all items (there can be many for restructuring
+// operations) it should at least distinguish the current target so it is easy to glance at its
+// status"): one row for each item that runs or carries an agent's mark, its name and what the ring
+// by its number says (the run's status while it runs, else the mark's words; both are html on the
+// record, read as text in an inert template, the first line that has any). The target first and
+// said to be the target, the others in the page's order, `max` rows at most and then one that
+// counts the rest. From arguments alone: `items` are the page's records, each { id, name, running,
+// status, acting, target }, and `text` reads html as text. An item without a name of its own (the
+// app names it by its id) is "an unnamed item", and its row goes nowhere
+const VAULT_STATUS = { max: 6, cut: 80, ms: 1000 }
+const vault_status_text = html => {
+  const template = document.createElement('template')
+  template.innerHTML = String(html ?? '').replace(/(?:[<]br\s*\/?>|[<]\/(?:div|p|li|pre|h[1-6]|blockquote)>)/gi, '$&\n')
+  const lines = template.content.textContent.split('\n').map(line => line.replace(/\s+/g, ' ').trim())
+  return lines.find(line => line) ?? ''
+}
+function vault_status_rows(items, max = VAULT_STATUS.max, text = vault_status_text, cut = VAULT_STATUS.cut) {
+  const busy = []
+  for (const item of items ?? []) if (item && (item.running || item.acting)) busy.push(item)
+  const at = busy.findIndex(item => item.target)
+  if (at > 0) busy.unshift(...busy.splice(at, 1))
+  const rows = busy.slice(0, max).map(item => {
+    const said = (item.running ? text(item.status) : '') || text(item.acting) || 'running'
+    const named = typeof item.name == 'string' && !item.name.startsWith('id:')
+    return { id: item.id, name: named ? item.name : null, target: !!item.target, text: `${named ? item.name : 'an unnamed item'}: ${said.length > cut ? said.slice(0, cut - 1) + '…' : said}` }
+  })
+  if (busy.length > max) rows.push({ id: null, name: null, target: false, text: `and ${busy.length - max} more` })
+  return rows
+}
+// the page's records for those rows: the app's own live array, read as it is (no item is wrapped
+// or sorted for it, and without the array there are no rows)
+const vault_status_items = () => (Array.isArray(window.__items) ? window.__items : [])
+
 // the mark itself, the owner's look (2026-11-16): ONE stylesheet whose rules name the items by
 // the id their box carries (data-item-id), so nothing is attached to an item and the app's
 // search, toggles, hiding and column layout cannot lose it: a little sparkle, with no
@@ -1244,6 +1278,12 @@ const VAULT_SPARKLE_CSS = `
 .vault-sparkle-menu > div { max-width: min(340px, calc(100vw - 54px)); padding: 3px 12px; color: #999; font: 12px/1.3 sans-serif; overflow-wrap: anywhere; cursor: default; user-select: none; -webkit-user-select: none }
 .vault-sparkle-menu > button + div { margin-top: 4px; padding-top: 7px; border-top: 1px solid #333 }
 .vault-sparkle-menu > div[data-vault-tip="sparkle"] { color: #bbb }
+.vault-sparkle-menu > div[data-vault-status] { color: #bbb; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.vault-sparkle-menu > div[data-vault-status="item"], .vault-sparkle-menu > div[data-vault-status="target"] { cursor: pointer }
+.vault-sparkle-menu > div[data-vault-status="target"] { color: #fff; font-weight: 600 }
+.vault-sparkle-menu > div[data-vault-status="target"]::before { content: '▸ ' }
+.vault-sparkle-menu > div[data-vault-status="more"] { color: #999 }
+.vault-sparkle-menu > div[data-vault-status] + div:not([data-vault-status]) { margin-top: 4px; padding-top: 7px; border-top: 1px solid #333 }
 .vault-sparkle-menu > div[data-vault-tip="line"] { max-width: min(330px, calc(100vw - 64px)); padding: 0 12px 3px 22px }
 @media (hover: none) { .vault-sparkle-menu, .vault-sparkle-menu > button, .vault-sparkle-backdrop { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none } }
 @media (pointer: coarse) { .vault-sparkle { right: 10px; bottom: 6px; width: 32px; height: 32px } .vault-sparkle-menu { bottom: 46px } }
@@ -1456,6 +1496,35 @@ function vault_sparkle_create() {
       if (tip) row.dataset.vaultTip = tip
       return menu.appendChild(row)
     })
+    // the status rows (vault_status_rows), between the entries and the lines: written at the
+    // opening and again every second while this menu is open, in place, by a task of the item
+    // that ends with the menu (a status changes every few seconds, and the menu does not close
+    // for that: the rows are in no key). A click or a tap on the row of an item that has a name
+    // closes the menu and names that item in the box
+    const told = []
+    let said = null
+    const tell = () => {
+      const now = vault_status_rows(vault_status_items())
+      const key = JSON.stringify(now.map(row => [row.id, row.target, row.text]))
+      if (key === said) return
+      said = key
+      for (const row of told.splice(0)) row.remove()
+      for (const { id, name, target: named, text } of now) {
+        const row = document.createElement('div')
+        row.dataset.vaultStatus = id === null ? 'more' : named ? 'target' : 'item'
+        row.textContent = text
+        if (name)
+          row.addEventListener('click', e => {
+            e.preventDefault()
+            e.stopPropagation()
+            self.close()
+            window.MindBox?.set?.(name, { scroll: true })
+          })
+        told.push(menu.insertBefore(row, rows[0] ?? null))
+      }
+    }
+    tell()
+    _this.dispatch_task('status', () => (self.menu?.element === menu ? void tell() : null), VAULT_STATUS.ms, VAULT_STATUS.ms)
     menu.addEventListener('pointerleave', e => {
       if (e.pointerType == 'mouse' && buttons.includes(document.activeElement)) menu.focus({ preventScroll: true })
     })
