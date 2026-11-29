@@ -936,6 +936,7 @@ check('controller: an item that only carries the code draws nothing and leaves t
   })
   const tIntervals = []
   let tNow = 10_000 // the page's clock, in the test's hand: tTick and tFrame below move it
+  const tChannels = []
   const tCtx = vm.createContext({
     _this: { id: 'keys-id', deephash: 40, dispatch_task(name, fn, delay, repeat) { return { name, fn, delay, repeat } } },
     _item: label => (label == '#key_buttons' ? { id: 'keys-id' } : null),
@@ -944,6 +945,9 @@ check('controller: an item that only carries the code draws nothing and leaves t
     KeyboardEvent: FakeKey,
     Date: { now: () => clock.now },
     performance: { now: () => tNow },
+    // (the channel on which windows of the app tell each other of the focus: what this page's
+    // controller opened and posted, and its handler, in the test's hand)
+    BroadcastChannel: class { constructor(name) { this.name = name; this.posted = []; tChannels.push(this) } postMessage(message) { this.posted.push(message) } close() { this.closed = true } },
     setInterval: (fn, ms) => { const h = { fn, ms, unref() {} }; tIntervals.push(h); return h },
     clearInterval: () => {},
   })
@@ -959,26 +963,32 @@ check('controller: an item that only carries the code draws nothing and leaves t
   tIntervals[0].fn()
   const dim_ticker_close = tClasses()
   // A WINDOW WITHOUT THE FOCUS SHOWS NO BAR, on this same page (1000 by 800, the desktop's strip;
-  // its glass gap between back and left at x 737, 22 px over the bottom), with the page's clock
-  // and its animation frames in the test's hand (a tick is 200 ms; the bar goes after 250 ms of
-  // frames without the focus, a frame counting for 50 ms at most).
+  // its glass gap between back and left at x 737, 22 px over the bottom), with the page's clock,
+  // its animation frames and its channel to the app's other windows in the test's hand (a tick
+  // comes every 200 ms, between the frames too; with no word of another window the bar goes
+  // after 1000 ms of frames without the focus, a frame counting for 50 ms at most).
   // - With the focus a press in the gap is the glass's: stopped.
-  // - The window's blur moves nothing; of frames 10 ms apart the 25th takes the bar away, and the
-  //   same press is the page's: nothing stopped, nothing prevented.
+  // - The window's blur moves nothing; of frames 10 ms apart the 100th takes the bar away, and
+  //   the same press is the page's: nothing stopped, nothing prevented.
   // - The focus comes back in the middle of that press: the bar stays away over three ticks, since
   //   it would stand under the press; after the release the next tick brings it back, and the
   //   glass takes its presses again.
   // - A WINDOW THAT IS NOT DRAWN KEEPS ITS BAR (a workspace away and back): the focus lost, one
   //   last frame, then two seconds of ticks without a frame; the first frame after them counts
   //   for 50 ms, not for the two seconds, and the focus is back two frames later: nothing moved.
-  // - THE NEXT LOSS IS COUNTED FROM NOTHING: 200 ms of frames without the focus, the focus back
-  //   for one frame (no tick between) or for one tick (no frame between), and lost again: the
-  //   25th frame takes the bar away, not the 5th or the first.
-  // - It is back at a tick, not at the focus. Frames 100 ms apart count 50 each: the 5th.
-  // - A tick notes a change that no blur or focus told: back at the next tick; a loss is counted
-  //   from the tick that notes it (frames before that tick count nothing); three more ticks in a
-  //   steady state write the root's class not once; a disposed controller leaves no class.
-  // - A CONTROLLER THAT STARTS in a window without the focus shows no bar from its start
+  // - EACH LOSS IS COUNTED FROM NOTHING. After 950 ms of frames without the focus: the focus back
+  //   and lost again with no frame and no tick between (the code review of 2026-11-28); and, where
+  //   no event tells (a phone), the focus back for one frame, or for one tick, and gone again by
+  //   the next tick. The 100th frame of the new loss takes the bar away each time, not the 5th
+  //   or the first.
+  // - It is back at a tick, not at the focus. Frames 100 ms apart count 50 each: the 20th.
+  // - ANOTHER WINDOW OF THE APP THAT GOT THE FOCUS takes the bar away at once: its word heard
+  //   without the focus (no frame, no tick); heard 100 ms before this window's own loss, at the
+  //   loss; heard 400 ms before it, not (the count: the 100th frame). And this window says so
+  //   itself at each focus it gets.
+  // - Three ticks in a steady state write the root's class not once, with the focus or without.
+  // - A controller disposed in the middle of a count leaves no class, no frame asked for and a
+  //   closed channel; one that starts in a window without the focus shows no bar from its start
   const tUnder = new FakeNode('div')
   const tPress = (type, more = {}) => (ev => [ev.prevented, ev.stopped])(tDoc.fire(type, { target: tUnder, clientX: 737, clientY: 800 - 22, ...more }))
   const tAway = () => tDoc.documentElement.classList.contains('key-buttons-away')
@@ -987,51 +997,77 @@ check('controller: an item that only carries the code draws nothing and leaves t
   let tFrameId = 0
   tWin.requestAnimationFrame = fn => { tFrames.set(++tFrameId, fn); return tFrameId }
   tWin.cancelAnimationFrame = id => void tFrames.delete(id)
-  const tTick = (times = 1) => { const seen = []; for (let n = 0; n < times; n++) { tNow += 200; tIntervals[0].fn(); seen.push(tAway()) } return seen }
-  // (a frame `after` ms on: what was asked for until then runs, as a browser runs it)
-  const tFrame = (times = 1, after = 10) => { const seen = []; for (let n = 0; n < times; n++) { tNow += after; const run = [...tFrames.values()]; tFrames.clear(); run.forEach(fn => fn(tNow)); seen.push(tAway()) } return seen }
+  let tTicked = tNow
+  const tTick = (times = 1) => { const seen = []; for (let n = 0; n < times; n++) { tTicked = tNow += 200; tIntervals[0].fn(); seen.push(tAway()) } return seen }
+  // (a frame `after` ms on: a tick that is due comes first, then what was asked for until then
+  // runs, as a browser runs it)
+  const tFrame = (times = 1, after = 10) => {
+    const seen = []
+    for (let n = 0; n < times; n++) {
+      tNow += after
+      if (tNow - tTicked >= 200) { tTicked = tNow; tIntervals[0].fn() }
+      const run = [...tFrames.values()]
+      tFrames.clear()
+      run.forEach(fn => fn(tNow))
+      seen.push(tAway())
+    }
+    return seen
+  }
   // (the tick or frame, counted from one, at which the bar was first away: 0 for none of them)
   const tFirst = seen => seen.indexOf(true) + 1
   const tFocus = has => { tWin._focused = has; tWin.fire(has ? 'focus' : 'blur'); return tAway() }
+  // (the app's state changed with no event of the window's, as on a phone)
+  const tQuiet = has => { tWin._focused = has; return tAway() }
+  // (another window's word that it got the focus, `before` ms before what follows)
+  const tChannel = tChannels[tChannels.length - 1]
+  const tTold = (before = 0) => { tChannel.onmessage({ data: { focus: true } }); tNow += before; return tAway() }
   const tRoot = tDoc.documentElement
   let tRootClass = tRoot.className, tRootWrites = 0
   Object.defineProperty(tRoot, 'className', { get: () => tRootClass, set: value => { tRootWrites++; tRootClass = value } })
   const tSteady = () => { const before = tRootWrites; tTick(3); return tRootWrites - before }
   const tClick = () => [tPress('pointerdown', tPointer), tPress('pointerup', tPointer), tPress('click', { detail: 1, pointerType: 'mouse' })]
+  const tBack = () => [tFocus(true), ...tTick(1)]
   const away_run = []
   away_run.push(tAway(), tClick())
-  away_run.push(tFocus(false), tFirst(tFrame(30)), [tPress('pointerdown', tPointer), tPress('mousedown')])
+  away_run.push(tFocus(false), tFirst(tFrame(110)), [tPress('pointerdown', tPointer), tPress('mousedown')])
   away_run.push(tFocus(true), tTick(3), [tPress('pointerup', tPointer), tPress('click', { detail: 1, pointerType: 'mouse' })])
   away_run.push(tTick(1), tClick(), tSteady())
   away_run.push([tFocus(false), ...tFrame(1, 8), ...tTick(10), ...tFrame(3, 8), tFocus(true), ...tFrame(3, 8), ...tTick(1)].includes(true))
-  away_run.push([tFocus(false), tFirst(tFrame(20)), tFocus(true), tFirst(tFrame(1)), tFocus(false), tFirst(tFrame(30))])
-  away_run.push([tFocus(true), ...tTick(1)])
-  away_run.push([tFocus(false), tFirst(tFrame(20)), tFocus(true), ...tTick(1), tFocus(false), tFirst(tFrame(30))])
-  away_run.push([tFocus(true), ...tTick(1)], [tFocus(false), tFirst(tFrame(8, 100))])
-  tWin._focused = true
-  away_run.push(tTick(1))
-  tWin._focused = false
-  away_run.push(tFrame(3), tTick(1), tFirst(tFrame(30)), tSteady())
+  away_run.push([tFocus(false), tFirst(tFrame(95)), tFocus(true), tFocus(false), tFirst(tFrame(110))], tBack())
+  away_run.push([tQuiet(false), ...tTick(1), tFirst(tFrame(95)), tQuiet(true), ...tFrame(1), tQuiet(false), ...tTick(1), tFirst(tFrame(110))], tSteady(), tBack())
+  away_run.push([tQuiet(false), ...tTick(1), tFirst(tFrame(95)), tQuiet(true), ...tTick(1), tQuiet(false), ...tTick(1), tFirst(tFrame(110))], tBack())
+  away_run.push([tFocus(false), tFirst(tFrame(25, 100))], tBack())
+  const tPosted = tChannel.posted.length
+  away_run.push([tFocus(false), ...tFrame(3), tTold()], tBack())
+  away_run.push([tTold(100), tFocus(false)], tBack())
+  away_run.push([tTold(400), tFocus(false), tFirst(tFrame(110))], tBack())
+  away_run.push([tChannel.name, tChannel.posted.length - tPosted, tChannel.posted[0]])
+  away_run.push([tFocus(false), ...tFrame(3)], tFrames.size)
   tWin._key_buttons.dispose()
-  away_run.push(tAway())
+  away_run.push(tAway(), tFrames.size, tChannel.closed === true)
   vm.runInContext('_on_welcome()', tCtx)
-  away_run.push(tAway())
+  away_run.push(tAway(), tChannels.length)
   tWin._key_buttons.dispose()
   away_run.push(tAway(), tFrame(2))
-  check('away: with the focus the glass stops a press in its gap; a blur moves nothing, and the 25th frame without the focus (250 ms) takes the bar away, where the press is the page\'s; the focus back in the middle of a press does not bring the bar under it; after the release a tick does, and the glass stops presses again; a window that is not drawn keeps its bar, the first frame after two seconds without one counting for 50 ms; the next loss is counted from nothing; the bar is back at a tick, not at the focus; frames 100 ms apart count 50 each; a tick notes a change that no blur or focus told; a steady state writes the root\'s class not once; a disposed controller leaves no class; one that starts in a window without the focus has the bar away from its start',
+  check('away: with the focus the glass stops a press in its gap; a blur moves nothing, and the 100th frame without the focus (1000 ms) takes the bar away, where the press is the page\'s; the focus back in the middle of a press does not bring the bar under it; after the release a tick does, and the glass stops presses again; a window that is not drawn keeps its bar, the first frame after two seconds without one counting for 50 ms; each loss is counted from nothing, after a focus that came and went between two frames, or with no event for one frame or for one tick; the bar is back at a tick, not at the focus; frames 100 ms apart count 50 each; another window\'s word that it got the focus takes the bar away at once, also at a loss 100 ms after it and not at one 400 ms after it, and this window says so at its own focus; a steady state writes the root\'s class not once; a controller disposed in the middle of a count leaves no class, no frame and a closed channel; one that starts in a window without the focus has the bar away from its start',
     away_run,
     [false, [[0, 1], [0, 0], [1, 1]],
-      false, 25, [[0, 0], [0, 0]],
+      false, 100, [[0, 0], [0, 0]],
       true, [true, true, true], [[0, 0], [0, 0]],
       [false], [[0, 1], [0, 0], [1, 1]], 0,
       false,
-      [false, 0, false, 0, false, 25],
-      [true, false],
-      [false, 0, false, false, false, 25],
-      [true, false], [false, 5],
-      [false],
-      [false, false, false], [false], 25, 0,
-      false, true, false, [false, false]])
+      [false, 0, false, false, 100], [true, false],
+      [false, false, 0, false, false, false, false, 100], 0, [true, false],
+      [false, false, 0, false, false, false, false, 100], [true, false],
+      [false, 20], [true, false],
+      [false, false, false, false, true], [true, false],
+      [false, true], [true, false],
+      [false, false, 100], [true, false],
+      ['mindpage_key_buttons_focus', 3, { focus: true }],
+      [false, false, false, false], 1,
+      false, 0, true,
+      true, 2,
+      false, [false, false]])
   // phone's main row (`bar`) is untouched by an open edit and still dispatches directly to the focused editor
   pointer.matches = true
   pointer.fire('change')
