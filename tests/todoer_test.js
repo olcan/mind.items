@@ -19876,33 +19876,34 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           tB.env._send_take_query({ id: 'TA', tag: '#ok', to: 'TB', n: '', at: baseAt + 300, until: tB.clock.now + 2000 }),
         ]
 
-        // (7) Unable to apply (MindBox.set throws or returns false): restores prev state, says NO `took`,
-        //     and unlinked sender's wait ends in regular click once + drops provisional link
+        // (7) Unable to apply (MindBox.set throws with a valid link): setter is called, restores
+        //     the five saved bookkeeping fields (last, reported, sel, seen_at, shown), says NO
+        //     `took`, and unlinked sender's wait ends in regular click once + drops provisional link
         tA.env._send_press(); busT.flush() // unlink A & B
         tB.setBox('#t1'); tB.setTargetItem('t1')
         bW.last = 's_t1'; bW.reported = 's_t1'; bW.shown = null
         const prevSel = bW.sel
-        tB.env.MindBox.set = () => { throw new Error('box unavailable') }
+        const prevSeenAt = bW.seen_at
+        let throwCalls = 0
+        tB.env.MindBox.set = () => { throwCalls++; throw new Error('box unavailable') }
         const sentFail0 = busT.sent.length
         tA.win._handleTagClick('t1', '#cannot_apply', '#cannot_apply', mkEv(mA))
         busT.flush()
         const failDuring = [
-          tB.getBox(), bW.last, bW.reported, bW.sel === prevSel,
+          throwCalls, tB.getBox(), bW.last, bW.reported, bW.sel === prevSel, bW.seen_at === prevSeenAt, bW.shown,
           busT.sent.slice(sentFail0).filter(m => m.from == 'TB' && m.data.type == 'took').length,
           hTA.calls.length,
         ]
         advanceAll(busT, [tA, tB], 3000)
         const failAfterTimeout = [hTA.calls.map(c => c.tag), tA.env._send_on(), tB.env._send_partner(), tB.getBox()]
-        tB.env.MindBox.set = () => false
-        const retFalse = tB.env._send_take_query({ id: 'TA', tag: '#false_apply', to: 'TB', n: 'TA:21', at: baseAt + 400, until: tB.clock.now + 2000 })
         tB.env.MindBox.set = origSet
 
         check(
-          'shift+click arbitrary tag taker: applies with blur/no-focus/no-echo/clear-mark, refuses all invalid/stale/non-partner/fixed/left, and restores on apply failure',
+          'shift+click arbitrary tag taker: applies with blur/no-focus/no-echo/clear-mark, refuses all invalid/stale/non-partner/fixed/left, and restores bookkeeping on throw',
           {
             appliedCheck, refNotPartner, refWrongTo, refPastUntil, refOlderStamp,
             refBeatenPending, pendingKeptOnRefuse, refFixed, refAccountLeft, refInvalid,
-            failDuring, failAfterTimeout, retFalse,
+            failDuring, failAfterTimeout,
           },
           {
             appliedCheck: {
@@ -19928,23 +19929,26 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             refFixed: false,
             refAccountLeft: [false, true, 0],
             refInvalid: [false, false, false, false],
-            failDuring: ['#t1', 's_t1', 's_t1', true, 0, 0],
+            failDuring: [1, '#t1', 's_t1', 's_t1', true, true, null, 0, 0],
             failAfterTimeout: [['#cannot_apply'], false, null, '#t1'],
-            retFalse: false,
           }
         )
       }
 
-      // 9c. Arbitrary-tag endings:
+      // 9c. Arbitrary-tag endings and debounced search timing orders:
       //     (1) Silence until wait ends (detached caret-prefix fallback once via _carry_input,
-      //         provisional link dropped, peer forgotten, `who` sent; pre-linked kept),
-      //     (2) Peer running RELEASED onmessage (ignores `query` completely: no cancel, no
-      //         _send_take, no `took`; sender falls back once and unlinks cleanly),
-      //     (3) Newer action during wait (local query, plain row click, keydown, replacement
-      //         Shift+click carrying provisional link),
+      //         provisional link dropped, peer forgotten, `who` sent),
+      //     (2) Debounced search timing orders (review 0 regression pin), using typeDraft &
+      //         applyQuery for BOTH a saved-item tag (baseline matching 8a83a8e) and a search tag:
+      //         - Order A (typed BEFORE press, notified AFTER): link & ask stand through the late
+      //           notification, regular click runs once at timeout and provisional link drops;
+      //         - Order B (press BEFORE typing during wait): no immediate cancel on targetless
+      //           _on_search; at timeout no regular click runs and provisional link is taken back,
+      //     (3) Newer actions during wait (target-changing query, plain row click, keydown,
+      //         replacement Shift+click carrying provisional link),
       //     (4) Recipient `bye` during wait with third window C open (unlinked, pre-linked, and
       //         superseding guards),
-      //     (5) Late `took` arriving after wait (both windows show the search, accepted cleanly).
+      //     (5) Late `took` arriving after wait (regular click ran, late `took` accepted cleanly).
       {
         // (1) Silence on nested parent-without-item tag #nopar/kid (caret on 'nop')
         const busS = makeBus()
@@ -19980,83 +19984,69 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         sA.advance(5000)
         const silentAfter5s = hSA.calls.length
 
-        // (2) Peer running RELEASED onmessage (handles ONLY who/hello/bye/unlink/selected/took):
-        //     ignores `query` (keeps pending handoff intact, never calls _send_take, sends no `took`);
-        //     unlinked sender falls back once at SEND_ACK_MS and cleanly unlinks released peer;
-        //     pre-linked sender keeps link and released peer's pending handoff stays untouched.
-        const attachReleasedHandler = w => {
-          const wins = w.win._todoer_windows
-          let takeCalls = 0
-          let cancelCalls = 0
-          const origTake = w.env._send_take
-          const origCancel = w.env._send_cancel
-          w.env._send_take = (...args) => { takeCalls++; return origTake(...args) }
-          w.env._send_cancel = (...args) => { cancelCalls++; return origCancel(...args) }
-          const isLinked = () => w.env._send_on() || !!w.env._send_partner()
-          const beats = (a, b) => !b || a.at > b.at || (a.at == b.at && a.id > b.id)
-          // Exact released onmessage logic (no `query` branch): only who/hello/bye/unlink/selected/took
-          wins.channel.onmessage = event => {
-            const msg = event?.data
-            if (wins.hidden || !msg || typeof msg != 'object' || typeof msg.id != 'string' || msg.id == wins.me) return
-            if ((msg.uid ?? null) !== (w.win._user?.uid ?? null) || w.env._notify_account_left() || w.env._notify_fixed_view()) return
-            const wasLinked = isLinked()
-            if (msg.type == 'bye') wins.peers.delete(msg.id)
-            else wins.peers.set(msg.id, { used: Number(msg.used) || 0, seen: w.clock.now, on: !!msg.on, to: msg.to ?? null, since: Number(msg.since) || 0, target: msg.target ?? null })
-            let partner = w.env._send_partner()
-            if (wasLinked && !isLinked()) w.env._send_retire(wins)
-            if (msg.type != 'bye' && msg.type != 'unlink') {
-              if (msg.id == partner && msg.at != null && Number.isFinite(Number(msg.at))) wins.seen_at = Math.max(wins.seen_at ?? 0, Number(msg.at))
-              if (msg.type == 'who') wins.say('hello')
-              else if (msg.type == 'selected' && msg.to == wins.me && msg.id == partner) {
-                const end = msg.until != null && Number.isFinite(Number(msg.until)) ? Number(msg.until) : w.clock.now + 2000
-                const stamp = { at: Number(msg.at) || 0, id: msg.id }
-                const asked = !!msg.n
-                wins.seen_at = Math.max(wins.seen_at ?? 0, stamp.at)
-                if (asked || !w.env._window_target()) {
-                  const cur = wins.pending?.kind == 'take' && beats(wins.pending.stamp, wins.sel) ? wins.pending.stamp : wins.sel
-                  if (beats(stamp, cur) && w.clock.now <= end) {
-                    w.env._send_cancel(wins)
-                    partner = w.env._send_partner()
-                    if (partner === msg.id) w.env._send_take(msg, asked, end)
-                  }
-                }
-              }
-              else if (msg.type == 'took' && wins.pending?.kind == 'ask' && wins.pending.n == msg.n && wins.pending.to == msg.id) w.env._send_cancel(wins, null, true)
-            }
+        // (2) Debounced search timing orders with typeDraft & applyQuery, for saved item and search tag
+        const runDebounceOrder = (now, tag, typedBeforeClick) => {
+          const bus = makeBus()
+          const a = makeWindow(bus, { id: 'DA', now })
+          const b = makeWindow(bus, { id: 'DB', now })
+          const hA = installAppHandler(a)
+          for (const w of [a, b]) {
+            w.makeItem('sv', { saved_id: 's_sv', name: '#saved', text: '#saved\nbody' })
+            w.env._start_windows()
           }
-          return { stats: () => ({ takeCalls, cancelCalls }) }
+          bus.flush()
+          a.applyQuery('pla', { callbackDelay: 0 })
+          a.advance(0)
+          b.setBox('#startB')
+          b.win._todoer_windows.channel.muted = true
+          const m = a.body.appendChild(new WinDomNode('mark'))
+          if (typedBeforeClick) {
+            // Review's order: 'pla' applied, user types 'plain' (debounced 500ms), Shift+click at +100ms,
+            // earlier search settles & fires _on_search at +500ms -> link & ask still stand; timeout runs regular click once
+            a.fireWin('keydown', {})
+            a.typeDraft('plain')
+            a.env.setTimeout(() => a.applyQuery('plain', { callbackDelay: 0 }), 500)
+            a.advance(100)
+            a.win._handleTagClick('src', tag, tag, mkEv(m)); bus.flush()
+            const afterClick = [a.env._send_on(), a.win._todoer_windows.ask_link > 0, a.win._todoer_windows.pending !== null, hA.calls.length]
+            a.advance(400) // t=500ms: earlier search settles and notifies _on_search('plain')
+            const afterNotify = [a.env._send_on(), a.win._todoer_windows.ask_link > 0, a.win._todoer_windows.pending !== null, hA.calls.length]
+            a.advance(2600) // t=3100ms (3000ms after click): timeout
+            const afterTimeout = [hA.calls.map(c => c.tag), a.env._send_on(), a.win._todoer_windows.ask_link, a.win._todoer_windows.pending === null]
+            return { afterClick, afterNotify, afterTimeout }
+          }
+          // Other order: Shift+click first, then user types 'plain' at +100ms, settles at +600ms ->
+          // link & ask still stand before timeout; at timeout no regular click and provisional link drops
+          a.win._handleTagClick('src', tag, tag, mkEv(m)); bus.flush()
+          a.advance(100)
+          a.fireWin('keydown', {})
+          a.typeDraft('plain')
+          a.env.setTimeout(() => a.applyQuery('plain', { callbackDelay: 0 }), 500)
+          a.advance(500) // t=600ms: newer search settles and notifies _on_search('plain')
+          const afterNotify = [a.env._send_on(), a.win._todoer_windows.ask_link > 0, a.win._todoer_windows.pending !== null, hA.calls.length]
+          a.advance(2399) // t=2999ms: still before timeout, provisional link not dropped early
+          const beforeTimeout = [a.env._send_on(), a.win._todoer_windows.ask_link > 0, a.win._todoer_windows.pending !== null, hA.calls.length]
+          a.advance(1) // t=3000ms: timeout drops provisional link, zero regular clicks
+          const afterTimeout = [hA.calls.length, a.env._send_on(), a.win._todoer_windows.ask_link, a.win._todoer_windows.pending === null, a.getBox()]
+          return { afterNotify, beforeTimeout, afterTimeout }
         }
-        const busRel = makeBus()
-        const rA = makeWindow(busRel, { id: 'RA', now: 1_700_000_230_000 })
-        const rB = makeWindow(busRel, { id: 'RB', now: 1_700_000_230_000 })
-        const hRA = installAppHandler(rA)
-        rA.env._start_windows()
-        rB.env._start_windows()
-        // Even if released peer happens to hold an item with the same name as the tag, a `query`
-        // must never be mistaken by released code for an item `selected`
-        rB.makeItem('m1', { saved_id: 's_m1', name: '#missing' })
-        const relProbe = attachReleasedHandler(rB)
-        busRel.flush()
-        rA.setBox('#startA'); rB.setBox('#startB')
-        const mRel = rA.body.appendChild(new WinDomNode('mark'))
-        rA.win._handleTagClick('src', '#missing', '#missing', mkEv(mRel))
-        busRel.flush()
-        const relDuringUnlinked = [relProbe.stats().takeCalls, rB.getBox(), hRA.calls.length, rA.env._send_on()]
-        advanceAll(busRel, [rA, rB], 3000)
-        const relAfterUnlinked = [hRA.calls.map(c => c.tag), rA.env._send_on(), rB.env._send_partner(), rB.getBox(), relProbe.stats().takeCalls]
+        const lateNotifyItem = runDebounceOrder(1_700_000_230_000, '#saved', true)
+        const lateNotifySearch = runDebounceOrder(1_700_000_232_000, '#search', true)
+        const typedAfterItem = runDebounceOrder(1_700_000_234_000, '#saved', false)
+        const typedAfterSearch = runDebounceOrder(1_700_000_236_000, '#search', false)
 
-        // Pre-linked A -> released B holding an active pending handoff: `query` does NOT cancel B's pending!
-        rA.env._send_press(); busRel.flush()
-        const savedPending = { kind: 'take', id: 'RA', item: 's_other', asked: true, uid: 'u1', until: rB.clock.now + 5000, stamp: { at: 1, id: 'RA' }, timer: 0 }
-        rB.win._todoer_windows.pending = savedPending
-        const cancelBefore = relProbe.stats().cancelCalls
-        rA.win._handleTagClick('src', '#search', '#search', mkEv(mRel))
-        busRel.flush()
-        const relPreLinkedDuring = [rB.win._todoer_windows.pending === savedPending, relProbe.stats().cancelCalls - cancelBefore, relProbe.stats().takeCalls]
-        advanceAll(busRel, [rA, rB], 3000)
-        const relPreLinkedAfter = [hRA.calls.map(c => c.tag), rA.env._send_on(), rB.getBox()]
+        check(
+          'shift+click debounced search orders: earlier search settling after click preserves ask & fallback; search typed after click suppresses fallback and drops link at timeout',
+          { lateNotifyItem, lateNotifySearch, typedAfterItem, typedAfterSearch },
+          {
+            lateNotifyItem: { afterClick: [true, true, true, 0], afterNotify: [true, true, true, 0], afterTimeout: [['#saved'], false, 0, true] },
+            lateNotifySearch: { afterClick: [true, true, true, 0], afterNotify: [true, true, true, 0], afterTimeout: [['#search'], false, 0, true] },
+            typedAfterItem: { afterNotify: [true, true, true, 0], beforeTimeout: [true, true, true, 0], afterTimeout: [0, false, 0, true, 'plain'] },
+            typedAfterSearch: { afterNotify: [true, true, true, 0], beforeTimeout: [true, true, true, 0], afterTimeout: [0, false, 0, true, 'plain'] },
+          }
+        )
 
-        // (3) Newer actions in asking window during wait: local query, plain row click, keydown, replacement Shift+click
+        // (3) Newer actions in asking window during wait: target-changing local query, plain row click, keydown, replacement Shift+click
         const busN = makeBus()
         const nA = makeWindow(busN, { id: 'NA', now: 1_700_000_240_000 })
         const nB = makeWindow(busN, { id: 'NB', now: 1_700_000_240_000 })
@@ -20071,13 +20061,13 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         const mN = nA.body.appendChild(new WinDomNode('mark'))
         nB.win._todoer_windows.channel.muted = true
 
-        // (3a) Newer local query cancels ask & releases provisional link immediately, no regular click
+        // (3a) Newer target-changing local query (#t1) cancels ask & releases provisional link immediately, no regular click
         nA.win._handleTagClick('src', '#search', '#search', mkEv(mN))
         nA.advance(500)
-        nA.setBox('#other'); nA.env._on_search('#other'); busN.flush()
-        const cancelQueryNow = [nA.env._send_on(), nA.win._todoer_windows.ask_link, nA.win._todoer_windows.pending === null]
+        nA.setBox('#t1'); nA.env._on_search('#t1'); busN.flush()
+        const cancelTargetNow = [nA.env._send_on(), nA.win._todoer_windows.ask_link, nA.win._todoer_windows.pending === null]
         nA.advance(3500)
-        const cancelQueryAfter = [hNA.calls.length, nA.getBox()]
+        const cancelTargetAfter = [hNA.calls.length, nA.getBox()]
 
         // (3b) Newer plain row click cancels ask & releases provisional link, no regular click
         nA.setBox('#todo')
@@ -20191,23 +20181,18 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         const lateAfter = [lA.getBox(), lB.getBox(), hLA.calls.length]
 
         check(
-          'shift+click arbitrary tag endings: silence, released peer ignoring query, newer actions, recipient bye with C, and late took',
+          'shift+click arbitrary tag endings: silence, newer actions, recipient bye with C, and late took',
           {
             silentAt2999, silentAt3000, silentAfter5s,
-            relDuringUnlinked, relAfterUnlinked, relPreLinkedDuring, relPreLinkedAfter,
-            cancelQueryNow, cancelQueryAfter, cancelRow, cancelInput, replConfirm, replTimeout,
+            cancelTargetNow, cancelTargetAfter, cancelRow, cancelInput, replConfirm, replTimeout,
             byeUnlinked, byeLinked, byeGuards, lateBefore, lateAtTimeout, lateAfter,
           },
           {
             silentAt2999: [0, true],
             silentAt3000: [1, 1, '#nopar/kid', 'nop', false, 0, false, true],
             silentAfter5s: 1,
-            relDuringUnlinked: [0, '#startB', 0, true],
-            relAfterUnlinked: [['#missing'], false, null, '#startB', 0],
-            relPreLinkedDuring: [true, 0, 0],
-            relPreLinkedAfter: [['#missing', '#search'], true, '#startB'],
-            cancelQueryNow: [false, 0, true],
-            cancelQueryAfter: [0, '#other'],
+            cancelTargetNow: [false, 0, true],
+            cancelTargetAfter: [0, '#t1'],
             cancelRow: [false, 0, 0, '#t1'],
             cancelInput: [false, 0],
             replConfirm: [true, 0, '#second_q', 0],

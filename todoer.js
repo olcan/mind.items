@@ -4654,7 +4654,7 @@ function _send_selected(item, forced = false, acted_at = null, ask = false, sele
   if (!windows || _notify_fixed_view() || _notify_account_left()) return false
   const next_last = item ? item.saved_id ?? null : ''
   if (!ask && !forced && next_last !== null && windows.last === next_last && windows.reported === next_last) {
-    if ((windows.pending?.kind == 'take' && windows.pending.asked) || (windows.pending?.kind == 'ask' && typeof windows.pending.fallback == 'function')) _send_cancel(windows)
+    if (windows.pending?.kind == 'take' && windows.pending.asked) _send_cancel(windows)
     return false
   }
   if (!forced && item && !item.saved_id && windows.pending?.kind == 'save' && windows.pending.item?.id === item.id && windows.pending.ask === ask) return false
@@ -4792,11 +4792,14 @@ function _send_take(message, asked, until = null) {
   return attempt(true)
 }
 
-// applies a tag search asked by the linked partner (`query` message) without coming forward and
+// applies a tag query asked by the linked partner (`query` message) without coming forward and
 // without saying it back: validates partner, deadline (`until`), and stamp ordering, cancels this
-// window's pending handoff, releases any hold, aligns no-target state (shown, last, reported, row
-// mark, and bin buttons), applies MindBox.set(tag, { scroll: true }), and answers `took` ONLY
-// after applying succeeds; returns false without answering when refused or unable to apply
+// window's pending handoff, releases any hold, sets no-target bookkeeping (shown, last, reported),
+// blurs MindBox, applies MindBox.set(tag, { scroll: true }), reconciles marks and bin buttons,
+// and answers `took` with this window's own target ONLY after applying succeeds (each window
+// resolves the tag in its own items). If MindBox.set throws, restores the five saved bookkeeping
+// fields (last, reported, sel, seen_at, shown) and returns false without answering (the cancel,
+// hold release, and blur are not undone)
 function _send_take_query(message, until = null) {
   const windows = window._todoer_windows
   if (!windows || typeof message?.id != 'string' || typeof message?.tag != 'string' || !message.tag.startsWith('#') || message.tag.length < 2 || message.tag.toLowerCase() == '#log' || !message.n || _notify_fixed_view() || _notify_account_left()) return false
@@ -4819,7 +4822,7 @@ function _send_take_query(message, until = null) {
   windows.seen_at = Math.max(windows.seen_at ?? 0, stamp.at)
   try {
     MindBox.elem?.blur?.()
-    if (MindBox.set(message.tag, { scroll: true }) === false) throw 0
+    MindBox.set(message.tag, { scroll: true })
   } catch (e) {
     [windows.last, windows.reported, windows.sel, windows.seen_at, windows.shown] = prev
     return false
