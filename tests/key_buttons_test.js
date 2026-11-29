@@ -155,10 +155,6 @@ const css = v1('key_buttons_css({ ...KEY_BUTTONS_LOOK, size: 40, gap: 9, right: 
 check('look: the stylesheet is the table\'s numbers: a changed size, gap, place, icon or colour is the rule\'s; the keyboard\'s row takes its place from the code',
   ['right: 50px; bottom: 3px;', 'gap: 9px;', 'width: 40px; height: 40px;', 'color: #eee;', 'width: 20px; height: 20px;', '.key-buttons.keyboard { right: auto; bottom: auto }'].map(rule => css.includes(rule)), [true, true, true, true, true, true])
 
-check('look: in a window without the focus the bar is not visible, piece by piece, nor the sparkle in it, which then has no pulse',
-  ['.key-buttons-away :is(.key-buttons, .key-buttons-reload, .key-buttons-nav, .key-buttons-guests, .key-buttons-bg, .vault-sparkle) { visibility: hidden }', '.key-buttons-away .vault-sparkle.answering > svg { animation: none }'].map(rule => v1('key_buttons_css(KEY_BUTTONS_LOOK)').includes(rule)),
-  [true, true])
-
 // ---- the reload button: the sparkle's mirror, by the sparkle's own rules in vault.md --------------
 const reload = v1('KEY_BUTTONS_RELOAD')
 const [idle, hover, ring, drawing] = [/\n\.vault-sparkle\.idle \{ color: rgba\(\d+, \d+, \d+, ([\d.]+)\) \}/, /\.vault-sparkle\.idle:hover \{ color: rgba\(\d+, \d+, \d+, ([\d.]+)\) \}/, /\n\.vault-sparkle:focus-visible \{ outline: (\d+px solid) /, /\n\.vault-sparkle > svg \{ display: block; width: (\d+)px; height: (\d+)px \}/].map(rule => vault.match(rule))
@@ -922,6 +918,7 @@ check('controller: an item that only carries the code draws nothing and leaves t
   const dim_via_task_close = strip_classes()
   // 200 ms ticker catches editing transitions with no focus/search/item-change events
   const tDoc = Object.assign(new FakeNode('document'), {
+    documentElement: new FakeNode('html'),
     head: new FakeNode('head'),
     body: new FakeNode('body'),
     activeElement: null,
@@ -960,7 +957,41 @@ check('controller: an item that only carries the code draws nothing and leaves t
   tWin.__items = [{ id: 'e1', editing: false }]
   tIntervals[0].fn()
   const dim_ticker_close = tClasses()
+  // A WINDOW WITHOUT THE FOCUS SHOWS NO BAR, on this same page (1000 by 800, the desktop's strip;
+  // its glass gap between back and left at x 737, 22 px over the bottom). With the focus a press
+  // there is the glass's: stopped. At the window's blur the class is on the root at once, and the
+  // same press is the page's: nothing stopped, nothing prevented. The focus comes back in the
+  // middle of that press: the bar stays away at the tick, since it would stand under the press;
+  // after the release the next tick brings it back, and the glass takes its presses again. And a
+  // disposed controller leaves no class
+  const tUnder = new FakeNode('div')
+  const tPress = (type, more = {}) => (ev => [ev.prevented, ev.stopped])(tDoc.fire(type, { target: tUnder, clientX: 737, clientY: 800 - 22, ...more }))
+  const tAway = () => tDoc.documentElement.classList.contains('key-buttons-away')
+  const tPointer = { pointerType: 'mouse', isPrimary: true }
+  const away_run = []
+  away_run.push(tAway(), tPress('pointerdown', tPointer), tPress('pointerup', tPointer), tPress('click', { detail: 1, pointerType: 'mouse' }))
+  tWin._focused = false
+  tWin.fire('blur')
+  away_run.push(tAway(), tPress('pointerdown', tPointer), tPress('mousedown'))
+  tWin._focused = true
+  tWin.fire('focus')
+  tIntervals[0].fn()
+  away_run.push(tAway(), tPress('pointerup', tPointer), tPress('click', { detail: 1, pointerType: 'mouse' }))
+  tIntervals[0].fn()
+  away_run.push(tAway(), tPress('pointerdown', tPointer), tPress('pointerup', tPointer), tPress('click', { detail: 1, pointerType: 'mouse' }))
+  tWin._focused = false
+  tIntervals[0].fn()
+  away_run.push(tAway())
   tWin._key_buttons.dispose()
+  away_run.push(tAway())
+  check('away: with the focus the glass stops a press in its gap; at the blur the bar is away at once and the press is the page\'s; the focus back in the middle of a press does not bring the bar under it; after the release a tick does, and the glass stops presses again; a tick takes the bar away where no blur told; a disposed controller leaves no class',
+    away_run,
+    [false, [0, 1], [0, 0], [1, 1],
+      true, [0, 0], [0, 0],
+      true, [0, 0], [0, 0],
+      false, [0, 1], [0, 0], [1, 1],
+      true,
+      false])
   // phone's main row (`bar`) is untouched by an open edit and still dispatches directly to the focused editor
   pointer.matches = true
   pointer.fire('change')
