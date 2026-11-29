@@ -18705,10 +18705,14 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         const boxesAfterB = [tA.getBox(), tB.getBox(), hB.calls.length]
 
         // (e) Alone while linked (B closed), unlinked with no peer, account left, and hidden -> all pass through
+        //     without computing the caret in the wrapper when no other window is reachable
         tB.fireWin('pagehide', {}); busT.flush()
+        let noPeerCaretCalls = 0
+        tA.doc.caretRangeFromPoint = () => { noPeerCaretCalls++; return null }
         const passAloneOn = checkPass('a1', '#beta', '#beta', {})
         tA.env._send_toggle(false)
         const passNoPeer = checkPass('a1', '#beta', '#beta', {})
+        const noPeerSkipsCaret = noPeerCaretCalls
 
         const busL = makeBus()
         const lA = makeWindow(busL, { id: 'LA', now: 1_700_000_035_000 })
@@ -18732,13 +18736,13 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           'shift+click wrapper decisions: pass-through preserves this/args/return; taken links & opens both ways',
           {
             passPlain, passShiftAlt, passShiftCtrl, passShiftMeta, passRight,
-            passMissing, passDup, passLog, passUnsaved, passAloneOn, passNoPeer,
+            passMissing, passDup, passLog, passUnsaved, passAloneOn, passNoPeer, noPeerSkipsCaret,
             passAccountLeft, passHidden,
             unlinkedTaken, unlinkedState, sentUnlinked, sentLinkedA, linkedReused, sentLinkedB, boxesAfterB,
           },
           {
             passPlain: OK, passShiftAlt: OK, passShiftCtrl: OK, passShiftMeta: OK, passRight: OK,
-            passMissing: OK, passDup: OK, passLog: OK, passUnsaved: OK, passAloneOn: OK, passNoPeer: OK,
+            passMissing: OK, passDup: OK, passLog: OK, passUnsaved: OK, passAloneOn: OK, passNoPeer: OK, noPeerSkipsCaret: 0,
             passAccountLeft: [true, true], passHidden: [true, true],
             unlinkedTaken: [true, true, true],
             unlinkedState: ['#alpha', 720, '#beta', true, 0, 'TA'],
@@ -19240,6 +19244,281 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             emptyRelease: ['', '#t2'],
             afterRowTagShift: [true, '#t2', '#t1'],
             afterRowTodoTagShift: ['#todo', '#t1'],
+          }
+        )
+      }
+
+      // 8a. Review 1 Fix 1: provisional link made by a Shift+click is released whenever its
+      //     gesture ends without a `took` (local query change, plain row click, or peer
+      //     replacement), so the next ordinary click after B returns opens locally; a pre-existing
+      //     link stays intact.
+      {
+        const bus1 = makeBus()
+        const a = makeWindow(bus1, { id: 'R1A', now: 1_700_000_110_000 })
+        const b = makeWindow(bus1, { id: 'R1B', now: 1_700_000_110_000 })
+        const hA = installAppHandler(a)
+        installAppHandler(b)
+        for (const w of [a, b]) {
+          w.makeItem('one', { saved_id: 's_one', name: '#one', text: '#one\n#todo one' })
+          w.makeItem('two', { saved_id: 's_two', name: '#two', text: '#two\n#todo two' })
+          w.env._start_windows()
+        }
+        bus1.flush()
+        a.makeWidget({ rows: [{ id: 'one' }, { id: 'two' }] })
+        a.setBox('#todo')
+        b.setBox('#startB')
+        const m = a.body.appendChild(new WinDomNode('mark'))
+
+        // (a) Unlinked A Shift+clicks #one toward silent B, then applies #two locally during the 3s wait
+        b.win._todoer_windows.channel.muted = true
+        a.win._handleTagClick('src', '#one', '#one', mkEv(m))
+        const duringWait = [a.env._send_on(), a.win._todoer_windows.ask_link > 0, !!a.win._todoer_windows.pending]
+        a.advance(500)
+        a.setBox('#two')
+        a.env._on_search('#two')
+        bus1.flush()
+        const afterCancelNow = [
+          a.getBox(),
+          a.env._send_on(),
+          a.win._todoer_windows.ask_link,
+          a.win._todoer_windows.pending === null,
+          a.win._todoer_windows.linked(),
+        ]
+        a.advance(3500)
+        const afterDeadline = [a.getBox(), hA.calls.length, a.env._send_on(), a.win._todoer_windows.ask_link]
+
+        // B comes back; A returns to #todo list and makes an ordinary row click on #one -> opens HERE in A
+        b.win._todoer_windows.channel.muted = false
+        b.win._todoer_windows.say('hello')
+        bus1.flush()
+        const whenBReturns = [a.win._todoer_windows.linked(), b.win._todoer_windows.linked()]
+        a.setBox('#todo')
+        a.env._on_search('#todo')
+        bus1.flush()
+        a.env._select_item(a.items.get('one'))
+        bus1.flush()
+        const afterOrdinaryClick = [a.getBox(), b.getBox(), a.win._todoer_windows.linked(), b.win._todoer_windows.linked()]
+
+        // (b) Plain row click during provisional Shift wait drops the provisional link and opens locally
+        a.setBox('#todo'); a.env._on_search('#todo'); b.setBox('#startB'); bus1.flush()
+        b.win._todoer_windows.channel.muted = true
+        a.win._handleTagClick('src', '#one', '#one', mkEv(m))
+        a.advance(500)
+        a.env._select_item(a.items.get('two'))
+        bus1.flush()
+        a.advance(3500)
+        const plainRowCancels = [a.getBox(), b.getBox(), a.env._send_on(), a.win._todoer_windows.ask_link, hA.calls.length]
+
+        // (c) Third window C taking over as peer without B's bye cancels provisional ask & drops link without linking C
+        const c = makeWindow(bus1, { id: 'R1C', now: a.clock.now })
+        c.makeItem('one', { saved_id: 's_one', name: '#one', text: '#one\n#todo one' })
+        c.env._start_windows()
+        c.setBox('#startC')
+        bus1.flush()
+        b.win._todoer_windows.channel.muted = false
+        a.setBox('#todo'); a.env._on_search('#todo')
+        b.clock.now = a.clock.now + 2000; c.clock.now = a.clock.now + 1000
+        c.fireWin('focus', {}); bus1.flush()
+        b.fireWin('focus', {}); bus1.flush()
+        a.clock.now = b.clock.now
+        b.win._todoer_windows.channel.muted = true
+        a.win._handleTagClick('src', '#one', '#one', mkEv(m))
+        bus1.flush()
+        c.clock.now = a.clock.now + 500; a.clock.now = c.clock.now
+        c.fireWin('focus', {}); bus1.flush()
+        a.advance(3500)
+        const peerReplaceCancels = [a.env._send_on(), a.win._todoer_windows.ask_link, c.win._todoer_windows.linked(), c.getBox(), hA.calls.length]
+
+        // (d) Pre-existing link (w pressed beforehand) is kept when a Shift+click is cancelled by #two
+        c.fireWin('pagehide', {}); bus1.flush()
+        b.win._todoer_windows.channel.muted = false
+        b.win._todoer_windows.say('hello'); bus1.flush()
+        a.setBox('#todo'); a.env._on_search('#todo'); b.setBox('#startB')
+        a.env._send_press(); bus1.flush()
+        b.win._todoer_windows.channel.muted = true
+        a.win._handleTagClick('src', '#one', '#one', mkEv(m))
+        a.advance(500)
+        a.setBox('#two'); a.env._on_search('#two'); bus1.flush()
+        a.advance(3500)
+        const preLinkedAfterCancel = [a.getBox(), a.env._send_on(), hA.calls.length]
+        b.win._todoer_windows.channel.muted = false
+        b.win._todoer_windows.say('hello'); bus1.flush()
+        a.setBox('#todo'); a.env._on_search('#todo'); bus1.flush()
+        a.env._select_item(a.items.get('one')); bus1.flush()
+        const preLinkedNextClick = [a.getBox(), b.getBox(), a.env._send_on()]
+
+        check(
+          'shift+click review 1 fix 1: cancelled Shift+click releases provisional link, next ordinary click opens here, pre-existing link stays',
+          {
+            duringWait,
+            afterCancelNow,
+            afterDeadline,
+            whenBReturns,
+            afterOrdinaryClick,
+            plainRowCancels,
+            peerReplaceCancels,
+            preLinkedAfterCancel,
+            preLinkedNextClick,
+          },
+          {
+            duringWait: [true, true, true],
+            afterCancelNow: ['#two', false, 0, true, false],
+            afterDeadline: ['#two', 0, false, 0],
+            whenBReturns: [false, false],
+            afterOrdinaryClick: ['#one', '#startB', false, false],
+            plainRowCancels: ['#two', '#startB', false, 0, 0],
+            peerReplaceCancels: [false, 0, false, '#startC', 0],
+            preLinkedAfterCancel: ['#two', true, 0],
+            preLinkedNextClick: ['#todo', '#one', true],
+          }
+        )
+      }
+
+      // 8b. Review 1 Fix 2: paired plain-row vs Shift-row goodbye case with the same three windows
+      //     (A linked to B on #todo, C open on #startC, B closes before handling the ask):
+      //     plain row keeps the released behavior (stays on #todo, turns to C); Shift row keeps
+      //     the local fallback (opens #one at timeout, standing link turns to C).
+      {
+        const run3RowBye = async (now, shift) => {
+          const bus = makeBus()
+          const a = makeWindow(bus, { id: 'R2A', now })
+          const b = makeWindow(bus, { id: 'R2B', now })
+          const c = makeWindow(bus, { id: 'R2C', now })
+          for (const w of [a, b, c]) {
+            w.makeItem('one', { saved_id: 's_one', name: '#one', text: '#one\n#todo first item' })
+            w.env._start_windows()
+          }
+          bus.flush()
+          const widgetEl = a.body.appendChild(new WinDomNode('div', { id: 'w_bye', className: 'todoer-widget' }))
+          const widgetItem = { store: { w_bye: { options: {} } }, _global_store: {} }
+          a.env._waits = () => null
+          a.env._resolve_tag = (l, t) => t
+          a.env._ = { escape: s => s, unescape: unesc }
+          a.env._wire_row_links = () => {}
+          a.env.dispatch_task = () => {}
+          a.env.__render(widgetEl, widgetItem)
+          const rowDiv = widgetEl.querySelectorAll('.list-item-container').find(r => r.getAttribute('data-id') == 'one')?.querySelector('.list-item')
+
+          a.setBox('#todo'); b.setBox('#startB'); c.setBox('#startC')
+          c.advance(1000); c.fireWin('focus', {}); bus.flush()
+          b.advance(2000); b.fireWin('focus', {}); bus.flush()
+          a.advance(2000)
+          a.env._send_press(); bus.flush()
+          b.win._todoer_windows.channel.muted = true
+
+          rowDiv.onclick(mkEv(rowDiv, { type: 'click', shiftKey: shift }))
+          bus.flush()
+          b.win._todoer_windows.channel.muted = false
+          b.fireWin('pagehide', {})
+          bus.flush()
+          const afterByePending = a.win._todoer_windows.pending !== null
+          a.advance(3500)
+          await Promise.resolve()
+          await Promise.resolve()
+          return [afterByePending, a.getBox(), a.env._send_on(), a.env._send_partner(), c.getBox(), c.env._send_partner()]
+        }
+
+        const plainRowBye3 = await run3RowBye(1_700_000_120_000, false)
+        const shiftRowBye3 = await run3RowBye(1_700_000_130_000, true)
+
+        check(
+          'shift+click review 1 fix 2: recipient bye with C open keeps replacement-partner cancel for plain rows and local fallback for Shift rows',
+          { plainRowBye3, shiftRowBye3 },
+          {
+            plainRowBye3: [false, '#todo', true, 'R2C', '#startC', 'R2A'],
+            shiftRowBye3: [true, '#one', true, 'R2C', '#startC', 'R2A'],
+          }
+        )
+      }
+
+      // 8c. Review 1 Fix 3: Shift+click on a row whose item has no saved_id yet acts as a plain
+      //     click (own row edits with todo-line selection; other/waiting row selects locally),
+      //     sends no handoff message, and makes no link.
+      {
+        const bus3 = makeBus()
+        const a = makeWindow(bus3, { id: 'R3A', now: 1_700_000_140_000 })
+        const b = makeWindow(bus3, { id: 'R3B', now: 1_700_000_140_000 })
+        for (const w of [a, b]) {
+          w.makeItem('t1', { saved_id: 's_t1', name: '#t1', text: '#t1\n#todo saved task', tags: ['#todo'], tags_visible: ['#todo'] })
+          w.env._start_windows()
+        }
+        a.makeItem('u1', { saved_id: null, name: '#u1', text: '#u1\n#todo unsaved own task', tags: ['#todo'], tags_visible: ['#todo'] })
+        a.makeItem('u2', { saved_id: null, name: '#u2', text: '#u2\n#todo unsaved other task', tags: ['#todo'], tags_visible: ['#todo'] })
+        a.makeItem('wu', { saved_id: null, name: '#wu', text: 'unsaved waiting', tags: [], tags_visible: [] })
+        bus3.flush()
+
+        const widgetEl = a.body.appendChild(new WinDomNode('div', { id: 'w_unsaved', className: 'todoer-widget' }))
+        const widgetItem = { store: { w_unsaved: { options: {} } }, _global_store: {} }
+        a.env._waits = it => (it.id == 'wu' ? 'reply' : null)
+        a.env._waiting_parts = it => [it.name, 'hello', 'hello']
+        a.env._wait_key_of = () => 'k_wu'
+        a.env._link_waiting_wiki = s => s
+        a.env._mark_tags = s => s
+        a.env._ = { escape: s => s, unescape: unesc }
+        a.env._resolve_tag = (l, t) => t
+        a.env._wire_row_links = () => {}
+        a.env.dispatch_task = () => {}
+        a.env.__render(widgetEl, widgetItem)
+        const rowDiv = id => widgetEl.querySelectorAll('.list-item-container').find(r => r.getAttribute('data-id') == id)?.querySelector('.list-item')
+
+        // (a) A shows its own unsaved row #u1, B available -> Shift+click edits #u1 with todo line selected, sends nothing, makes no link
+        a.setBox('#u1'); a.setTargetItem('u1')
+        b.setBox('#startB')
+        const sent0 = bus3.sent.length
+        const edits0 = a.edits.length
+        rowDiv('u1').onclick(mkEv(rowDiv('u1'), { type: 'click', shiftKey: true }))
+        await Promise.resolve()
+        await Promise.resolve()
+        bus3.flush()
+        const u1Text = a.items.get('u1').text
+        const u1Line = '#todo unsaved own task'
+        const u1Pos = u1Text.indexOf(u1Line)
+        const u1Sel = `${u1Pos},${u1Pos + u1Line.length}`
+        const ownEdit = a.edits[edits0] ?? null
+        const unsavedOwnRow = [
+          a.getBox(),
+          ownEdit?.id ?? null,
+          ownEdit?.selection ?? null,
+          bus3.sent.length - sent0,
+          a.env._send_on(),
+          a.win._todoer_windows.ask_link,
+          a.win._todoer_windows.pending === null,
+          b.getBox(),
+        ]
+
+        // (b) A shows #t1, B available -> Shift+click another unsaved row #u2 opens #u2 locally, sends nothing, makes no link
+        a.setBox('#t1'); a.setTargetItem('t1')
+        const sent1 = bus3.sent.length
+        rowDiv('u2').onclick(mkEv(rowDiv('u2'), { type: 'click', shiftKey: true }))
+        bus3.flush()
+        const unsavedOtherRow = [
+          a.getBox(),
+          bus3.sent.length - sent1,
+          a.env._send_on(),
+          a.win._todoer_windows.pending === null,
+          b.getBox(),
+        ]
+
+        // (c) A shows #t1, B available -> Shift+click unsaved waiting row #wu opens #wu locally, sends nothing, makes no link
+        a.setBox('#t1'); a.setTargetItem('t1')
+        const sent2 = bus3.sent.length
+        rowDiv('wu').onclick(mkEv(rowDiv('wu'), { type: 'click', shiftKey: true }))
+        bus3.flush()
+        const unsavedWaitRow = [
+          a.getBox(),
+          bus3.sent.length - sent2,
+          a.env._send_on(),
+          a.win._todoer_windows.pending === null,
+          b.getBox(),
+        ]
+
+        check(
+          'shift+click review 1 fix 3: Shift+click on unsaved row acts as a plain click (edits own row with selection, sends no handoff, makes no link)',
+          { unsavedOwnRow, unsavedOtherRow, unsavedWaitRow },
+          {
+            unsavedOwnRow: ['#u1', 'u1', u1Sel, 0, false, 0, true, '#startB'],
+            unsavedOtherRow: ['#u2', 0, false, true, '#startB'],
+            unsavedWaitRow: ['#wu', 0, false, true, '#startB'],
           }
         )
       }
