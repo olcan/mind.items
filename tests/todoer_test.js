@@ -19605,6 +19605,9 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           w.makeItem('g1', { saved_id: 's_g1', name: '#gamma', text: '#gamma\nthird' })
           w.makeItem('u1', { saved_id: null, name: '#unsaved', text: '#unsaved\nnot saved' })
           w.makeItem('l1', { saved_id: 's_l1', name: '#log', text: '#log\nentry' })
+          // (this table's lookup compares a name exactly, where the app's lowers it first: an item
+          // under the other spelling stands for the same log entry, found for the tag as pressed)
+          w.makeItem('l2', { saved_id: 's_l2', name: '#LOG', text: '#LOG\nentry' })
           w.makeItem('d1', { saved_id: 's_d1', name: 'id:d1', text: '#dup first' })
           w.makeItem('d2', { saved_id: 's_d2', name: 'id:d2', text: '#dup second' })
           w.makeItem('nk1', { saved_id: 's_nk1', name: '#nopar/kid', text: '#nopar/kid\nchild without parent' })
@@ -19652,9 +19655,9 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           busQ.sent.slice(sentSearch0).map(m => [m.from, m.data.type, m.data.tag ?? null, m.data.to ?? null, !!m.data.n, m.data.target]),
         ]
 
-        // Linked holder A Shift+clicks the log tag (each window holds ONE saved item named so,
-        // which the app never takes as an item's name) -> sends `query` with the tag as pressed,
-        // never `selected` for that item, and B applies it as written
+        // Linked holder A Shift+clicks the log tag (each window holds a saved item named so under
+        // either spelling, which the app never takes as an item's name) -> sends `query` with the
+        // tag as pressed, never `selected` for that item, and B applies it as written
         const askLog = tag => {
           const sent0 = busQ.sent.length
           const calls0 = hQA.calls.length
