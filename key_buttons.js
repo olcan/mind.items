@@ -1512,7 +1512,11 @@ function key_buttons_create() {
   //   says so on a channel (KEY_BUTTONS_AWAY_CHANNEL), and a window without the focus that
   //   hears it takes its bar away at once; one that hears it just before its own loss
   //   (KEY_BUTTONS_AWAY_TOLD) does so at the loss. That is the switch between two windows side
-  //   by side.
+  //   by side. A word heard before this window's own focus counts no more at a later loss (to
+  //   the other window and back, and then away to another workspace, all within that time: the
+  //   bar would go on the workspace just left; the code review of 2026-11-28). And a controller
+  //   that starts in the window with the focus says so as well: a window opened beside another
+  //   has the focus before its controller is there, and the other had heard nothing.
   // - A WINDOW THAT LOSES THE FOCUS TO ANYTHING ELSE KEEPS ITS BAR (the owner's choice,
   //   2026-11-28: "on gen14 switching to another app means i'm leaving the workspace so it is
   //   totally fine to keep the toolbar on"). The bar went at the window's blur at first; the
@@ -1525,9 +1529,9 @@ function key_buttons_create() {
   //   desktop's old picture (bar there), the change that waited (bar gone), the returned focus
   //   (bar back). So nothing may change the bar while the window may be away, and the page
   //   cannot tell whether it is: a count of animation frames told nothing (it ran its full
-  //   second in two of five recorded switches, wherever nothing else on the page had drawn
-  //   first). Two windows of the app on DIFFERENT workspaces still tell each other, and the one
-  //   that is away then changes unseen.
+  //   second in two of five recorded switches; in the other three the frames stopped sooner,
+  //   by inference where something else on the page drew). Two windows of the app on DIFFERENT
+  //   workspaces still tell each other, and the one that is away then changes unseen.
   // - AND WHERE THE APP SAYS THAT A WINDOW WITH THE SYSTEM'S FOCUS IS NOT THE ONE IN USE: on a
   //   phone or a tablet the windows side by side all keep the system's focus, and the app tells
   //   them apart itself, with no blur and no focus (so no word either). There the bar goes at
@@ -1538,8 +1542,10 @@ function key_buttons_create() {
   //   It came back at the next tick, up to a fifth of a second on; the owner, 2026-11-28, of the
   //   switch between two windows, where the one bar goes at once: "a bit more flickery" (in
   //   118 recorded switches the one bar went 8 ms after the blur and the other came back 4 to
-  //   194 ms after its focus, 102 in the middle). A tick still brings it back where no focus
-  //   event told (a phone), or where that moment found a press down.
+  //   194 ms after its focus, about 102 in the middle). Until that time is up nothing else brings it
+  //   back either, not a tick and not another window's word (a tick 1 ms after the focus did,
+  //   under the press that followed: the same review). A tick still brings it back where no
+  //   focus event told (a phone), or where the time's end found a press down.
   // - AND NORMALLY NOT UNDER A PRESS that the item saw begin while it was away (glass_start marks
   //   it): the bar that returned between a press and its release would take the release, and the
   //   click would reach neither the page nor a button. The mark holds until the release is seen,
@@ -1563,7 +1569,7 @@ function key_buttons_create() {
     const out = !self.disposed && away() // (this window is without the focus)
     if (self.away && !out) {
       const pressed = glass_press?.away != null && !glass_press.up && key_buttons_now() - glass_press.away < KEY_BUTTONS_AWAY_PRESS
-      if (self.disposed || at_once === true || !pressed) put(false)
+      if (self.disposed || at_once === true || (back == null && !pressed)) put(false)
     } else if (!self.away && out && (at_once === true || key_buttons_now() - told < KEY_BUTTONS_AWAY_TOLD || document.hasFocus?.() === true)) put(true)
   }
   const lost = () => stand()
@@ -1571,11 +1577,15 @@ function key_buttons_create() {
   let channel = null
   try {
     channel = typeof BroadcastChannel == 'function' ? new BroadcastChannel(KEY_BUTTONS_AWAY_CHANNEL) : null
-  } catch (e) {} // (no channel: the bar stays in every window)
-  const got = () => {
+  } catch (e) {} // (no channel: no window hears another; a start without the focus and the phone's case still take the bar away)
+  const say = () => {
     try {
       channel?.postMessage({ focus: true })
     } catch (e) {}
+  }
+  const got = () => {
+    told = -Infinity
+    say()
     if (back != null) window.clearTimeout?.(back)
     back = window.setTimeout?.(() => void ((back = null), stand()), KEY_BUTTONS_AWAY_BACK) ?? null
   }
@@ -1588,6 +1598,7 @@ function key_buttons_create() {
     }
   self.away = false
   stand(true)
+  if (window._focused === true && document.hasFocus?.() === true) say()
   let tick_at = key_buttons_now()
   let tick_front = in_front()
   const tick_reset = () => void ((tick_at = key_buttons_now()), (tick_front = false)) // the page hidden or shown: no measure across it
