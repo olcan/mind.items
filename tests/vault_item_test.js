@@ -1210,8 +1210,10 @@ if (realMarked) {
   const marked = (rule, list) => looked([{ ...HEAD, ...rule }], list)[0].ids
   // the menu's line for a rule, as a look over the items leaves it
   const lined = (rule, list) => { ctx.__args = { rule: read({ ...HEAD, ...rule })[0], seen: looked([{ ...HEAD, ...rule }], list)[0].rules[0] }; return vm.runInContext('vault_follow_line(__args.rule, __args.seen, false)', ctx) }
+  const byOf = pairs => Object.fromEntries(pairs)
   check('watched: an id names its item by the saved id, which reaches the item this tab holds under a temporary one; a temporary id, another case and an id of no item name nothing; no item is enumerated',
-    [looked([{ ...HEAD, ids: [BANK, 't1', 'T2', 'tmp-1', 'gone'] }]).slice(0, 2), marked({ ids: ['tmp-1'] })], [[{ ids: ['t1', 'tmp-1'], rules: [{ n: 2, name: null }] }, 0], []])
+    [looked([{ ...HEAD, ids: [BANK, 't1', 'T2', 'tmp-1', 'gone'] }]).slice(0, 2), marked({ ids: ['tmp-1'] })],
+    [[{ ids: ['t1', 'tmp-1'], rules: [{ n: 2, name: null }], by: byOf([['tmp-1', [0]], ['t1', [0]]]) }, 0], []])
   check('watched: a rule of one id says its item\'s name when that is a label, not when the label is shared', [looked([{ ...HEAD, ids: [BANK] }])[0].rules, looked([{ ...HEAD, ids: ['t1'] }])[0].rules],
     [[{ n: 1, name: '#bank' }], [{ n: 1, name: null }]])
   // the label index is the app's: a glob is compared with its keys whatever their characters, one character
@@ -1219,22 +1221,26 @@ if (realMarked) {
   check('watched: a label glob names every item under each label it matches, shared labels too, whatever the label\'s case or characters; `?` is one character, outside the basic plane too; never an unlabelled item; no item is read or enumerated',
     [looked([{ ...HEAD, labels: ['#todo'] }]), marked({ labels: ['#markets*'] }), marked({ labels: ['#markets/*'] }), marked({ labels: ['#todo*'] }), marked({ labels: ['#c*'] }), marked({ labels: ['*'] }).includes('u1'),
       ['#caf?', '#caf??', '#x?', '#x??'].map(glob => marked({ labels: [glob] })), ['#c*', '#caf?', '#cafz', '#markets*', '#chat', '#chat*'].map(glob => lined({ labels: [glob] }))],
-    [[{ ids: ['l2', 'l3', 'l4', 't1', 't2'], rules: [{ n: 5, name: null }] }, 0, 0], ['m1', 'm2'], ['m2'], ['l2', 'l3', 'l4', 'n1', 't1', 't2'], ['c1', 'c2', 'e1'], false,
+    [[{ ids: ['l2', 'l3', 'l4', 't1', 't2'], rules: [{ n: 5, name: null }], by: byOf([['t1', [0]], ['t2', [0]], ['l2', [0]], ['l3', [0]], ['l4', [0]]]) }, 0, 0], ['m1', 'm2'], ['m2'], ['l2', 'l3', 'l4', 'n1', 't1', 't2'], ['c1', 'c2', 'e1'], false,
       [['e1'], [], ['e2'], []], ['watched: #c* (3 items)', 'watched: #caf? (1 item)', 'watched: #cafz (0 items)', 'watched: #markets* (2 items)', 'watched: #chat (1 item)', 'watched: #chat* (2 items)']])
   check('watched: a tag is one of the item\'s raw tags as the app holds them, exactly: its label, a tag in its text, a relative tag the app resolved; not the hidden form, not a tag nested under it, not a relative tag as written; ONE pass over the items, whatever the rules',
     [looked([{ ...HEAD, tags: ['#todo'] }]).slice(0, 2), marked({ tags: ['#_todo'] }), marked({ tags: ['#todo/x'] }), marked({ tags: ['#chat/5/1'] }), marked({ tags: ['#_agent/vault'] }), marked({ tags: ['#/1'] }),
       looked([{ ...HEAD, tags: ['#todo', '#work'] }, { ...HEAD, tags: ['#notes'] }])[1]],
-    [[{ ids: ['c2', 'l1', 'l2', 'l3', 'l4', 't1', 't2', 'u1', 'w1'], rules: [{ n: 9, name: null }] }, 1], ['h1'], ['m2'], ['c1'], ['c1'], [], 1])
+    [[{ ids: ['c2', 'l1', 'l2', 'l3', 'l4', 't1', 't2', 'u1', 'w1'], rules: [{ n: 9, name: null }], by: byOf(['t1', 't2', 'w1', 'u1', 'c2', 'l1', 'l2', 'l3', 'l4'].map(id => [id, [0]])) }, 1], ['h1'], ['m2'], ['c1'], ['c1'], [], 1])
   // (the watcher reads these as the app does, vault lib/mindpage_reading.py: nothing here doubts the app's reading)
   const odd = [held('r1', '<span>\r#todo <b>v</b>', '#todo', ['#todo']), held('r2', '<p> #todo <i>y</i>', '#todo', ['#todo']), held('r3', '<p>\n#todo', '#todo', ['#todo'])]
   check('watched: the app\'s reading is taken as it is: a label after html, with a carriage return or a line separator too, and an item with a log block are marked by their label and by their tags',
     [looked([{ ...HEAD, labels: ['#todo'] }], odd)[0], marked({ tags: ['#todo'] }, odd), marked({ labels: ['#work2'] }), marked({ tags: ['#work2'] }), ['l1', 'l2', 'l3', 'l4'].map(id => marked({ tags: ['#todo'] }).includes(id))],
-    [{ ids: ['r1', 'r2', 'r3'], rules: [{ n: 3, name: null }] }, ['r1', 'r2', 'r3'], ['l1'], ['l1'], [true, true, true, true]])
+    [{ ids: ['r1', 'r2', 'r3'], rules: [{ n: 3, name: null }], by: byOf([['r1', [0]], ['r2', [0]], ['r3', [0]]]) }, ['r1', 'r2', 'r3'], ['l1'], ['l1'], [true, true, true, true]])
   check('watched: the marks are the union over the rules, each item once, in a fixed order; a rule of words alone names nothing',
     looked([{ ...HEAD, tags: ['#todo'], ids: ['l1'], labels: ['#work2'] }, { ...HEAD, labels: ['#markets*'], tags: ['#todo'] }, { ...HEAD, more: ['/x/'] }])[0],
-    { ids: ['c2', 'l1', 'l2', 'l3', 'l4', 'm1', 'm2', 't1', 't2', 'u1', 'w1'], rules: [{ n: 9, name: '#work2' }, { n: 11, name: null }, { n: 0, name: null }] })
+    {
+      ids: ['c2', 'l1', 'l2', 'l3', 'l4', 'm1', 'm2', 't1', 't2', 'u1', 'w1'],
+      rules: [{ n: 9, name: '#work2' }, { n: 11, name: null }, { n: 0, name: null }],
+      by: byOf([['l1', [0, 1]], ['t1', [0, 1]], ['t2', [0, 1]], ['w1', [0, 1]], ['u1', [0, 1]], ['c2', [0, 1]], ['l2', [0, 1]], ['l3', [0, 1]], ['l4', [0, 1]], ['m1', [1]], ['m2', [1]]]),
+    })
   check('watched: an item id that is not letters, digits, `_` and `-` alone never enters the stylesheet: its item is counted and not marked', looked([{ ...HEAD, tags: ['#x'] }], [held('a"] *, [x="', '#x', '#x', ['#x']), held('ok_1-2', '#x', '#x', ['#x'])])[0],
-    { ids: ['ok_1-2'], rules: [{ n: 2, name: null }] })
+    { ids: ['ok_1-2'], rules: [{ n: 2, name: null }], by: byOf([['ok_1-2', [0]]]) })
   const line = (rule, seen, all = false) => { ctx.__args = { rule: read({ ...HEAD, ...rule })[0], seen, all }; return vm.runInContext('vault_follow_line(__args.rule, __args.seen, __args.all)', ctx) }
   const seen = (n, name = null) => ({ n, name })
   const BRACKET = 'label #chat/[0-9]*' // words, as the bridge says a glob of the watcher's older code that no page checks
@@ -1378,7 +1384,7 @@ if (realMarked) {
   ctx.__args = { rules: follows({ follows: others }), seen: looked(others)[0].rules }
   check('watched: a follow the bridge publishes no rule for is one more watch: its line says so, nothing is marked or counted for it, and the rule beside it keeps its whole count',
     [looked(others)[0], vm.runInContext('__args.rules.map((rule, at) => vault_follow_line(rule, __args.seen[at], false))', ctx), titled(others[1])],
-    [{ ids: ['c2', 'l1', 'l2', 'l3', 'l4', 't1', 't2', 'u1', 'w1'], rules: [{ n: 9, name: null }, { n: 0, name: null }] }, ['watched: #todo (9 items)', 'watched: 1 more watch'], ''])
+    [{ ids: ['c2', 'l1', 'l2', 'l3', 'l4', 't1', 't2', 'u1', 'w1'], rules: [{ n: 9, name: null }, { n: 0, name: null }], by: byOf(['t1', 't2', 'w1', 'u1', 'c2', 'l1', 'l2', 'l3', 'l4'].map(id => [id, [0]])) }, ['watched: #todo (9 items)', 'watched: 1 more watch'], ''])
   // the owner's approved look, exactly (the preview of 2026-11-16): a 15px sparkle by the number,
   // lowered by two whole pixels, and a 23px one left of the edit menu's buttons, in the sparkle's
   // yellow, from rules that name the items' boxes by id
@@ -2894,6 +2900,659 @@ if (realMarked) {
     check('poke controller: send failure closes Poking modal, alerts, and leaves no pending poke timeout',
       [alerts, modals.length, modals[0]?.open, pokeSpark.classes.has('answering')],
       [['could not poke the watch: offline'], 1, false, false])
+
+    // ---- item marks (window._set_item_marks + window._handleItemMarkClick) ----------------------
+    // Pure helpers: tooltips for single/multiple watchers, with/without delay, same watcher on
+    // several rules, unnamed watcher; and target selection matching the menu's Poke choice.
+    const mark_title = rules => { ctx.__rules = follows({ follows: rules }); return vm.runInContext('vault_item_mark_title(__rules)', ctx) }
+    const mark_target = (rules, active = null) => { ctx.__args = { rules: follows({ follows: rules }), active }; return vm.runInContext('vault_poke_target(__args.rules, __args.active)', ctx) }
+    check('item marks: tooltip words each watcher like the sparkle title, collapses repeats by max delay, and appends click to poke only when pokable',
+      [
+        mark_title([{ ...HEAD, name: 'claude', tags: ['#t'], delay: 3 }]),
+        mark_title([{ ...HEAD, name: 'claude', tags: ['#t'], delay: 120 }]),
+        mark_title([{ ...HEAD, name: 'claude', tags: ['#t'] }]),
+        mark_title([{ ...HEAD, name: '', tags: ['#t'] }]),
+        mark_title([{ ...HEAD, name: '', tags: ['#t'], delay: 5 }]),
+        mark_title([{ ...HEAD, name: 'claude', tags: ['#t'], delay: 3 }, { ...HEAD, watch: 'w2', name: 'claude', ids: ['t1'], delay: 120 }]),
+        mark_title([{ ...HEAD, name: 'claude', tags: ['#t'] }, { ...HEAD, watch: 'w2', name: 'codex', ids: ['t1'], delay: 3 }]),
+        mark_title([{ ...HEAD, name: 'claude', tags: ['#t'] }, { ...HEAD, watch: 'w2', name: 'codex', ids: ['t1'] }]),
+        mark_title([{ ...HEAD, name: 'claude', tags: ['#t'], delay: 120 }, { ...HEAD, watch: 'w2', name: 'codex', ids: ['t1'], delay: 3 }]),
+      ],
+      [
+        'claude is watching (3s delay)\nclick to poke',
+        'claude is watching (2m delay)\nclick to poke',
+        'claude is watching',
+        'An agent is watching',
+        'An agent is watching (5s delay)',
+        'claude is watching (2m delay)\nclick to poke',
+        'claude is watching\ncodex is watching (3s delay)\nclick to poke',
+        'claude is watching\ncodex is watching',
+        'claude is watching (2m delay)\ncodex is watching (3s delay)\nclick to poke',
+      ])
+    check('item marks: poke target picks the active watcher when delayed, else the first delayed named watcher, else null',
+      [
+        mark_target([{ ...HEAD, name: 'claude', tags: ['#t'], delay: 120 }, { ...HEAD, watch: 'w2', name: 'codex', tags: ['#t'], delay: 3 }], 'codex'),
+        mark_target([{ ...HEAD, name: 'claude', tags: ['#t'], delay: 120 }, { ...HEAD, watch: 'w2', name: 'codex', tags: ['#t'], delay: 3 }], 'other'),
+        mark_target([{ ...HEAD, name: 'claude', tags: ['#t'] }, { ...HEAD, watch: 'w2', name: 'codex', tags: ['#t'], delay: 3 }], 'claude'),
+        mark_target([{ ...HEAD, name: 'claude', tags: ['#t'] }, { ...HEAD, watch: 'w2', name: 'codex', tags: ['#t'] }], 'claude'),
+        mark_target([{ ...HEAD, name: '', tags: ['#t'], delay: 3 }], null),
+      ],
+      ['codex', 'claude', 'codex', null, null])
+
+    // Controller integration: compare an older app (no _set_item_marks) vs a new app (with
+    // _set_item_marks and _handleItemMarkClick, including late-mounted Item latch, dedup, clicks,
+    // modals, multi-watcher selection, all-items watch, stale bridge and dispose)
+    const imList = page_items.map(item => ({ ...item, tags_raw: [...item.tags_raw] }))
+    const imFake = corpus(imList)
+    const imRules = [
+      { watch: 'by-id', name: 'agent-id', since: SINCE, ids: [BANK], delay: 3 },
+      { watch: 'by-label', name: 'agent-label', since: SINCE, labels: ['#markets*'] },
+      { watch: 'by-tag', name: 'agent-tag', since: SINCE, tags: ['#todo'], delay: 120 },
+    ]
+    const imRulesAll = [{ watch: 'sweep', name: 'agent-all', since: SINCE, all: true, delay: 60 }]
+
+    // 1) Older app (no window._set_item_marks): stylesheet is character-for-character identical
+    // to the released look for the same rules, and _handleItemMarkClick is untouched
+    const oldStore = { _bridge: { host: 'test-host', watcher: { ...watching, follows: imRules } } }
+    const oldOwn = { store: oldStore, tasks: {} }
+    win._vault_sparkle?.dispose()
+    delete win._set_item_marks
+    delete win._handleItemMarkClick
+    delete win._vault_item_mark_click
+    clock.now = T + 250000
+    status._global_store._status.hosts = at(clock.now - 1000)
+    const oldEval = evaluation(30, 'vault2-id', oldOwn, {
+      _items: imFake._items, _labels: imFake._labels, _item: imFake._item,
+      performance: { now: () => 1000 },
+    })
+    oldEval('_on_focus()')
+    oldOwn.tasks.watched.fn()
+    const oldSheet = parts('watched')[0].textContent
+    const expectedOldIds = ['c2', 'l1', 'l2', 'l3', 'l4', 'm1', 'm2', 't1', 't2', 'tmp-1', 'u1', 'w1']
+    oldStore._bridge.watcher = { ...watching, follows: imRulesAll }
+    oldEval('_on_global_store_change(_this.id)')
+    const oldAllSheet = parts('watched')[0].textContent
+    check('item marks: without window._set_item_marks the stylesheet is character-for-character as before for both rules and all items, and _handleItemMarkClick is untouched',
+      [oldSheet, oldAllSheet, '_handleItemMarkClick' in win],
+      [LOOK(expectedOldIds), SHEET(EVERY), false])
+    win._vault_sparkle?.dispose()
+
+    // 2) New app (with window._set_item_marks): one fixed stylesheet with no item ids, per-item
+    // tooltips for ids/labels/tags and one string for all items, dedup on unchanged looks, and
+    // click-to-poke via window._handleItemMarkClick
+    const markCalls = []
+    win._set_item_marks = marks =>
+      markCalls.push(
+        marks === null || typeof marks == 'string'
+          ? marks
+          : Array.isArray(marks)
+            ? [marks[0], { ...marks[1] }]
+            : { ...marks },
+      )
+    win._enqueue_hidden_document = async (name, item, id = null) => {
+      sent.push({ name, item, id })
+      return { id: id ?? 'doc-' + sent.length, written: Promise.resolve() }
+    }
+    const origCalls = []
+    const appDefaultHandler = (id, e) => origCalls.push([id, e?.tag ?? null])
+    // Normal load order: app route installs window._handleItemMarkClick beside window._set_item_marks
+    // before #vault initializes
+    win._handleItemMarkClick = appDefaultHandler
+    delete win._vault_item_mark_click
+    const newStore = { _bridge: { host: 'test-host', watcher: { ...watching, follows: imRules } } }
+    const newOwn = { store: newStore, tasks: {} }
+    clock.now = T + 260000
+    status._global_store._status.hosts = at(clock.now - 1000)
+    const newEval = evaluation(31, 'vault2-id', newOwn, {
+      _items: imFake._items, _labels: imFake._labels, _item: imFake._item,
+      performance: { now: () => 1000 },
+    })
+    newEval('_on_focus()')
+    const wrappedAfterInit = typeof win._handleItemMarkClick == 'function' && win._handleItemMarkClick !== appDefaultHandler
+    newOwn.tasks.watched.fn()
+    const newSheet = parts('watched')[0].textContent
+    const sentMap = markCalls.at(-1)
+    check('item marks: with window._set_item_marks, sends per-item tooltips for id/label/tag rules and writes one fixed stylesheet with no item ids',
+      [
+        wrappedAfterInit,
+        markCalls.length,
+        Object.keys(sentMap).sort(),
+        sentMap['tmp-1'], // id rule (3s delay) alone
+        sentMap['m1'], // label rule (no delay) alone
+        sentMap['t1'], // tag rule (120s delay) alone
+        /data-item-id/.test(newSheet),
+        newSheet.includes('.container.item-marked { --item-mark-room: 18px }'),
+        newSheet.includes('.item-menu > .button.index > .item-mark'),
+        newSheet.includes('.edit-menu > .item-mark'),
+      ],
+      [
+        true,
+        1,
+        expectedOldIds,
+        'agent-id is watching (3s delay)\nclick to poke',
+        'agent-label is watching',
+        'agent-tag is watching (2m delay)\nclick to poke',
+        false,
+        true,
+        true,
+        true,
+      ])
+
+    // Same look again: does NOT call window._set_item_marks again
+    newEval("_on_item_change('t1', '#todo', '#todo', false, false, false)")
+    newOwn.tasks.watched.fn()
+    check('item marks: a look that finds the same marks does not call window._set_item_marks again', markCalls.length, 1)
+
+    // Multiple watchers on the same item: m1 gains #todo -> watched by agent-label (no delay) and
+    // agent-tag (2m delay); also add a second delayed watcher matching t1 (active watcher wins!)
+    const imM1 = imList.find(item => item.id == 'm1')
+    imM1.tags_raw.push('#todo')
+    newStore._bridge.watcher = {
+      ...watching,
+      name: 'agent-active',
+      follows: [
+        ...imRules,
+        { watch: 'active-todo', name: 'agent-active', since: SINCE, tags: ['#todo'], delay: 15 },
+      ],
+    }
+    newEval('_on_global_store_change(_this.id)')
+    newOwn.tasks.watched.fn()
+    const multiMap = markCalls.at(-1)
+    check('item marks: multiple watchers on one item produce one line each and click to poke when any has a delay',
+      [markCalls.length, multiMap['m1'], multiMap['m2'], multiMap['t1']],
+      [
+        2,
+        'agent-label is watching\nagent-tag is watching (2m delay)\nagent-active is watching (15s delay)\nclick to poke',
+        'agent-label is watching',
+        'agent-tag is watching (2m delay)\nagent-active is watching (15s delay)\nclick to poke',
+      ])
+
+    // Click on item watched ONLY without delay (m2): does nothing (no command, no modal, no orig)
+    modals.length = 0
+    const sentBefore = sent.length
+    win._handleItemMarkClick('m2', { tag: 'click-m2' })
+    await settle()
+    check('item marks: click on an item whose watchers have no delay does nothing',
+      [sent.length - sentBefore, modals.length, origCalls.length], [0, 0, 0])
+
+    // Click on an unmarked item delegates to prior window._handleItemMarkClick
+    win._handleItemMarkClick('h1', { tag: 'unmarked' })
+    check('item marks: click on an unmarked item forwards to the prior handler', origCalls, [['h1', 'unmarked']])
+
+    // Click on item watched by agent-id (3s delay, NOT the active account watcher): pokes agent-id,
+    // opens modal at once, pulses sparkle, and updates the same modal in place when taken
+    const imSpark = parts('node')[0]
+    win._handleItemMarkClick('tmp-1', { tag: 'click-tmp1' })
+    await settle()
+    const pokeIdItem = sent.at(-1).item
+    const openBeforeTake = [
+      sent.length - sentBefore,
+      pokeIdItem.kind,
+      pokeIdItem.name,
+      pokeIdItem.seen,
+      modals.length,
+      modals[0]?.content,
+      modals[0]?.options,
+      imSpark.classes.has('answering'),
+      imSpark.title.split('\n')[0],
+    ]
+    clock.now = T + 261000
+    newStore._bridge.watcher = {
+      ...newStore._bridge.watcher,
+      poke: { id: pokeIdItem.id, written: true, taken: true, by: 'agent-id' },
+    }
+    newEval('_on_global_store_change(_this.id)')
+    check('item marks: click pokes the item watcher with the same command, immediate modal, pulse and in-place outcome update',
+      [openBeforeTake, modals.length, modals[0]?.updates, modals[0]?.content, imSpark.classes.has('answering')],
+      [
+        [1, 'poke', 'agent-id', clock.now - 2000, 1, 'Poking agent-id', { confirm: 'OK', background: 'confirm' }, true, 'Poking agent-id'],
+        1,
+        1,
+        'agent-id took the poke (last reported delay 3s).',
+        false,
+      ])
+    modals[0].dismiss()
+    await settle()
+
+    // Click on item watched by BOTH agent-tag (120s) and agent-active (15s, the active account
+    // watcher): chooses agent-active, matching the menu's Poke choice among those watchers
+    modals.length = 0
+    win._handleItemMarkClick('t1', { tag: 'click-t1' })
+    await settle()
+    check('item marks: with several watchers on an item, click pokes the one the menu Poke chooses among them (active watcher first)',
+      [sent.at(-1).item.name, modals[0]?.content], ['agent-active', 'Poking agent-active'])
+    modals[0].dismiss()
+    await settle()
+
+    // With nobody actively watching the account, click on t1 picks the first delayed watcher (agent-tag)
+    modals.length = 0
+    newStore._bridge.watcher = {
+      state: 'none',
+      follows: [
+        ...imRules,
+        { watch: 'active-todo', name: 'agent-active', since: SINCE, tags: ['#todo'], delay: 15 },
+      ],
+    }
+    newEval('_on_global_store_change(_this.id)')
+    newOwn.tasks.watched.fn()
+    win._handleItemMarkClick('t1', { tag: 'click-t1-none' })
+    await settle()
+    check('item marks: when no account watcher is active, click pokes the first delayed watcher of that item',
+      [sent.at(-1).item.name, modals[0]?.content], ['agent-tag', 'Poking agent-tag'])
+    modals[0].dismiss()
+    await settle()
+
+    // Pure watch of all items alone: passes one string to window._set_item_marks without reading
+    // items, dedups unchanged pure-all rules, and clicking any item pokes that watcher
+    modals.length = 0
+    const itemsBeforeAll = imFake.calls.items
+    newStore._bridge.watcher = { ...watching, follows: imRulesAll }
+    newEval('_on_global_store_change(_this.id)')
+    const allCall = markCalls.at(-1)
+    const callsAtAll = markCalls.length
+    newEval('_on_focus()')
+    win._handleItemMarkClick('any-item-id', { tag: 'click-all' })
+    await settle()
+    check('item marks: pure all-items watch sends one tooltip string without reading items, dedups unchanged pure-all, and click pokes that watcher',
+      [allCall, imFake.calls.items - itemsBeforeAll, markCalls.length - callsAtAll, sent.at(-1).item.name, modals[0]?.content],
+      ['agent-all is watching (1m delay)\nclick to poke', 0, 0, 'agent-all', 'Poking agent-all'])
+    modals[0].dismiss()
+    await settle()
+
+    // Mixed watches (all-items + scoped rules): immediate default on entry from NO marks!
+    // Clear marks first, then publish Alice (all items, no delay) + Bob (#todo, 30s delay).
+    // BEFORE the queued task runs: an unrelated item already has the all-items mark (call value is
+    // that one title + fixed stylesheet is written), and ZERO corpus scan has run. An unrelated
+    // item change reschedules the task (still zero scan, mark still standing); clicking a matching
+    // item resolves the pending look first, refreshes its title to name both watchers, sends
+    // exactly one poke to Bob, and the queued callback afterwards makes no second pass.
+    modals.length = 0
+    newStore._bridge.watcher = { ...watching, follows: [] }
+    newEval('_on_global_store_change(_this.id)')
+    const clearedBeforeMixedEntry = [markCalls.at(-1), parts('watched')[0].textContent]
+    const itemsBeforeMixedEntry = imFake.calls.items
+    const sentBeforeMixedEntry = sent.length
+    newStore._bridge.watcher = {
+      ...watching,
+      name: 'bob',
+      follows: [
+        { watch: 'all-alice', name: 'alice', since: SINCE, all: true },
+        { watch: 'todo-bob', name: 'bob', since: SINCE, tags: ['#todo'], delay: 30 },
+      ],
+    }
+    newEval('_on_global_store_change(_this.id)')
+    // Before queued task runs: immediate all-items default + fixed stylesheet, zero corpus scan
+    const immediateMixedCall = markCalls.at(-1)
+    const immediateMixedSheet = parts('watched')[0].textContent
+    const itemsAfterImmediateMixed = imFake.calls.items - itemsBeforeMixedEntry
+    // Unrelated item change reschedules the task (still zero scan, mark still standing)
+    const taskBeforeReschedule = newOwn.tasks.watched
+    newEval("_on_item_change('h1', 'edit', 'old', false, false, false)")
+    const taskRescheduled = newOwn.tasks.watched !== taskBeforeReschedule
+    const itemsAfterReschedule = imFake.calls.items - itemsBeforeMixedEntry
+    // Click on matching item t1 before queued task runs: resolves look first, refreshes title,
+    // sends exactly one poke to Bob, and queued callback afterwards does no second pass
+    win._handleItemMarkClick('t1', { tag: 'mixed-entry-click-t1' })
+    await settle()
+    const refreshedAfterClick = markCalls.at(-1)
+    const itemsAfterClick = imFake.calls.items - itemsBeforeMixedEntry
+    const sentAfterClick = [sent.length - sentBeforeMixedEntry, sent.at(-1)?.item?.name ?? null, modals[0]?.content ?? null]
+    modals.pop()?.dismiss()
+    await settle()
+    newOwn.tasks.watched.fn()
+    const itemsAfterQueuedCb = imFake.calls.items - itemsBeforeMixedEntry
+    check('item marks (mixed entry from no marks): publishes all-items default and fixed stylesheet at once without scanning; click during burst resolves look, refreshes both watchers, pokes Bob once, and queued callback makes no second pass',
+      [
+        clearedBeforeMixedEntry,
+        immediateMixedCall,
+        immediateMixedSheet.includes('.container.item-marked { --item-mark-room: 18px }'),
+        itemsAfterImmediateMixed,
+        taskRescheduled,
+        itemsAfterReschedule,
+        Array.isArray(refreshedAfterClick) ? refreshedAfterClick[0] : refreshedAfterClick,
+        Array.isArray(refreshedAfterClick) ? refreshedAfterClick[1]['t1'] : null,
+        sentAfterClick,
+        itemsAfterClick,
+        itemsAfterQueuedCb,
+      ],
+      [
+        [null, ''],
+        'alice is watching',
+        true,
+        0,
+        true,
+        0,
+        'alice is watching',
+        'alice is watching\nbob is watching (30s delay)\nclick to poke',
+        [1, 'bob', 'Poking bob'],
+        1,
+        1,
+      ])
+
+    // Transition from one mixed rule set to another mixed rule set: publishes the new default at
+    // once without scanning, clearing the earlier exceptions immediately rather than leaving them
+    // standing beside the new default
+    const itemsBeforeMixedSwap = imFake.calls.items
+    newStore._bridge.watcher = {
+      ...watching,
+      name: 'bob',
+      follows: [
+        { watch: 'all-carol', name: 'carol', since: SINCE, all: true },
+        { watch: 'todo-bob', name: 'bob', since: SINCE, tags: ['#todo'], delay: 15 },
+      ],
+    }
+    newEval('_on_global_store_change(_this.id)')
+    const swapImmediate = [markCalls.at(-1), imFake.calls.items - itemsBeforeMixedSwap]
+    newOwn.tasks.watched.fn()
+    const swapSettled = markCalls.at(-1)
+    check('item marks (mixed -> mixed): publishes new all-items default immediately, dropping earlier exceptions until fresh look completes',
+      [
+        swapImmediate,
+        Array.isArray(swapSettled) ? swapSettled[0] : swapSettled,
+        Array.isArray(swapSettled) ? swapSettled[1]['t1'] : null,
+      ],
+      [
+        ['carol is watching', 0],
+        'carol is watching',
+        'carol is watching\nbob is watching (15s delay)\nclick to poke',
+      ])
+
+    // Mixed watches (all-items + scoped rules): scoped watchers are NOT hidden!
+    // (a) Alice watches all (no delay), Bob watches #todo (30s delay), Bob is active:
+    //     default is Alice alone (not pokable); matching t1 gets Alice + Bob (pokable); unrelated h1
+    //     is not in overrides and clicking h1 sends zero commands while clicking t1 pokes Bob
+    modals.length = 0
+    const sentBeforeMix = sent.length
+    newStore._bridge.watcher = {
+      ...watching,
+      name: 'bob',
+      follows: [
+        { watch: 'all-alice', name: 'alice', since: SINCE, all: true },
+        { watch: 'todo-bob', name: 'bob', since: SINCE, tags: ['#todo'], delay: 30 },
+      ],
+    }
+    newEval('_on_global_store_change(_this.id)')
+    newOwn.tasks.watched.fn()
+    const mixA = markCalls.at(-1)
+    win._handleItemMarkClick('h1', { tag: 'mix-a-h1' })
+    await settle()
+    const afterUnrelated = [sent.length - sentBeforeMix, modals.length]
+    win._handleItemMarkClick('t1', { tag: 'mix-a-t1' })
+    await settle()
+    check('item marks (mixed): undelayed all-items + delayed scoped sends [default, overrides]; unrelated item does not poke, matching item shows both and pokes scoped watcher',
+      [
+        Array.isArray(mixA),
+        Array.isArray(mixA) ? mixA[0] : mixA,
+        Array.isArray(mixA) ? mixA[1]['t1'] : null,
+        Array.isArray(mixA) ? 'h1' in mixA[1] : null,
+        afterUnrelated,
+        sent.length - sentBeforeMix,
+        sent.at(-1)?.item?.name ?? null,
+        modals[0]?.content ?? null,
+      ],
+      [
+        true,
+        'alice is watching',
+        'alice is watching\nbob is watching (30s delay)\nclick to poke',
+        false,
+        [0, 0],
+        1,
+        'bob',
+        'Poking bob',
+      ])
+    modals[0].dismiss()
+    await settle()
+
+    // (b) Both Alice (all, 60s) and Bob (#todo, 15s) have delays:
+    //     - with Bob active: t1 pokes Bob, unrelated h1 pokes Alice
+    //     - with Alice active: t1 pokes Alice, unrelated h1 pokes Alice
+    //     - with scoped rule listed BEFORE all-items rule and nobody active: t1 lists Bob then Alice and pokes Bob
+    modals.length = 0
+    newStore._bridge.watcher = {
+      ...watching,
+      name: 'bob',
+      follows: [
+        { watch: 'all-alice', name: 'alice', since: SINCE, all: true, delay: 60 },
+        { watch: 'todo-bob', name: 'bob', since: SINCE, tags: ['#todo'], delay: 15 },
+      ],
+    }
+    newEval('_on_global_store_change(_this.id)')
+    newOwn.tasks.watched.fn()
+    win._handleItemMarkClick('t1', { tag: 'mix-b-bob-active-t1' })
+    await settle()
+    const bobWinsT1 = sent.at(-1).item.name
+    modals.pop()?.dismiss()
+    win._handleItemMarkClick('h1', { tag: 'mix-b-bob-active-h1' })
+    await settle()
+    const aliceWinsH1 = sent.at(-1).item.name
+    modals.pop()?.dismiss()
+
+    newStore._bridge.watcher = {
+      ...watching,
+      name: 'alice',
+      follows: newStore._bridge.watcher.follows,
+    }
+    newEval('_on_global_store_change(_this.id)')
+    win._handleItemMarkClick('t1', { tag: 'mix-b-alice-active-t1' })
+    await settle()
+    const aliceWinsT1 = sent.at(-1).item.name
+    modals.pop()?.dismiss()
+
+    newStore._bridge.watcher = {
+      state: 'none',
+      follows: [
+        { watch: 'todo-bob', name: 'bob', since: SINCE, tags: ['#todo'], delay: 15 },
+        { watch: 'all-alice', name: 'alice', since: SINCE, all: true, delay: 60 },
+      ],
+    }
+    newEval('_on_global_store_change(_this.id)')
+    newOwn.tasks.watched.fn()
+    const orderCall = markCalls.at(-1)
+    const orderTooltip = Array.isArray(orderCall) ? orderCall[1]['t1'] : orderCall
+    win._handleItemMarkClick('t1', { tag: 'mix-b-rule-order-t1' })
+    await settle()
+    const firstRuleWins = sent.at(-1).item.name
+    modals.pop()?.dismiss()
+    check('item marks (mixed): recipient follows vault_poke_target across active scoped, active all-items, and rule order',
+      [bobWinsT1, aliceWinsH1, aliceWinsT1, orderTooltip, firstRuleWins],
+      ['bob', 'alice', 'alice', 'bob is watching (15s delay)\nalice is watching (1m delay)\nclick to poke', 'bob'])
+
+    // (c) Only all-items watcher has a delay (scoped watcher has none): t1 shows both watchers and pokes Alice
+    modals.length = 0
+    newStore._bridge.watcher = {
+      ...watching,
+      name: 'bob',
+      follows: [
+        { watch: 'all-alice', name: 'alice', since: SINCE, all: true, delay: 60 },
+        { watch: 'todo-bob', name: 'bob', since: SINCE, tags: ['#todo'] },
+      ],
+    }
+    newEval('_on_global_store_change(_this.id)')
+    newOwn.tasks.watched.fn()
+    const onlyAllDelayed = markCalls.at(-1)
+    win._handleItemMarkClick('t1', { tag: 'mix-c-t1' })
+    await settle()
+    check('item marks (mixed): when only all-items has delay, matching item still names both watchers and pokes all-items watcher',
+      [
+        Array.isArray(onlyAllDelayed) ? onlyAllDelayed[0] : onlyAllDelayed,
+        Array.isArray(onlyAllDelayed) ? onlyAllDelayed[1]['t1'] : null,
+        sent.at(-1)?.item?.name ?? null,
+      ],
+      ['alice is watching (1m delay)\nclick to poke', 'alice is watching (1m delay)\nbob is watching\nclick to poke', 'alice'])
+    modals.pop()?.dismiss()
+
+    // (d) Item enters and leaves the scoped tag while mixed rules stay unchanged
+    modals.length = 0
+    newStore._bridge.watcher = {
+      ...watching,
+      name: 'bob',
+      follows: [
+        { watch: 'all-alice', name: 'alice', since: SINCE, all: true },
+        { watch: 'todo-bob', name: 'bob', since: SINCE, tags: ['#todo'], delay: 20 },
+      ],
+    }
+    newEval('_on_global_store_change(_this.id)')
+    newOwn.tasks.watched.fn()
+    const imH1 = imList.find(item => item.id == 'h1')
+    imH1.tags_raw.push('#todo')
+    newEval("_on_item_change('h1', '#todo', '', false, false, false)")
+    newOwn.tasks.watched.fn()
+    const enteredCall = markCalls.at(-1)
+    const entered = Array.isArray(enteredCall) ? enteredCall[1]['h1'] : enteredCall
+    win._handleItemMarkClick('h1', { tag: 'mix-enter-h1' })
+    await settle()
+    const pokedAfterEnter = sent.at(-1)?.item?.name ?? null
+    modals.pop()?.dismiss()
+    imH1.tags_raw.pop()
+    newEval("_on_item_change('h1', '', '#todo', false, false, false)")
+    newOwn.tasks.watched.fn()
+    const leftCall = markCalls.at(-1)
+    const leftHasH1 = Array.isArray(leftCall) ? 'h1' in leftCall[1] : null
+    const sentBeforeLeave = sent.length
+    win._handleItemMarkClick('h1', { tag: 'mix-leave-h1' })
+    await settle()
+    check('item marks (mixed): item entering and leaving scoped tag updates exceptions and poke target under unchanged rules',
+      [entered, pokedAfterEnter, leftHasH1, sent.length - sentBeforeLeave],
+      ['alice is watching\nbob is watching (20s delay)\nclick to poke', 'bob', false, 0])
+
+    // Fix 2: click while a look is pending resolves the fresh look first so display and click agree
+    // (a) Rule delay changes 120s -> 3s; click BEFORE queued task runs refreshes marks and pokes at once;
+    //     when the queued task runs afterward, it does no duplicate scan; a second click after routes without scanning
+    modals.length = 0
+    newStore._bridge.watcher = {
+      ...watching,
+      name: 'agent-tag',
+      follows: [{ watch: 'todo', name: 'agent-tag', since: SINCE, tags: ['#todo'], delay: 120 }],
+    }
+    newEval('_on_global_store_change(_this.id)')
+    newOwn.tasks.watched.fn()
+    const sentBeforePending = sent.length
+    const callsBeforeDelayChange = markCalls.length
+    newStore._bridge.watcher = {
+      ...watching,
+      name: 'agent-tag',
+      follows: [{ watch: 'todo', name: 'agent-tag', since: SINCE, tags: ['#todo'], delay: 3 }],
+    }
+    newEval('_on_global_store_change(_this.id)')
+    // Do NOT run newOwn.tasks.watched.fn() yet! Click immediately while the 250ms look is pending
+    win._handleItemMarkClick('t1', { tag: 'click-while-pending' })
+    await settle()
+    const refreshedTooltip = markCalls.at(-1)['t1']
+    const sentDuringPending = sent.length - sentBeforePending
+    const pokedDuringPending = sent.at(-1).item.name
+    const itemsAfterImmediateClick = imFake.calls.items
+    const marksAfterImmediateClick = markCalls.length
+    modals.pop()?.dismiss()
+    // Queued task fires later: already resolved -> no extra item scan and no extra mark call
+    newOwn.tasks.watched.fn()
+    const extraScanOnQueuedTask = imFake.calls.items - itemsAfterImmediateClick
+    const extraMarksOnQueuedTask = markCalls.length - marksAfterImmediateClick
+    // Click again AFTER queued task ran: routes from fresh look without scanning
+    win._handleItemMarkClick('t1', { tag: 'click-after-task' })
+    await settle()
+    const afterTaskClick = [imFake.calls.items - itemsAfterImmediateClick, sent.length - sentBeforePending, sent.at(-1).item.name]
+    modals.pop()?.dismiss()
+    check('item marks (pending look): click before queued task runs resolves look first, updates marks, and pokes; queued task does not rescan; click after task pokes without rescanning',
+      [
+        marksAfterImmediateClick > callsBeforeDelayChange,
+        refreshedTooltip,
+        sentDuringPending,
+        pokedDuringPending,
+        extraScanOnQueuedTask,
+        extraMarksOnQueuedTask,
+        afterTaskClick,
+      ],
+      [true, 'agent-tag is watching (3s delay)\nclick to poke', 1, 'agent-tag', 0, 0, [0, 2, 'agent-tag']])
+
+    // (b) Rules change so the clicked item's watcher is GONE (replaced by another tag rule), and
+    //     click arrives BEFORE queued task runs: look runs first, stale mark is removed, NO poke goes
+    //     to the watcher the rules no longer name
+    modals.length = 0
+    const sentBeforeDrop = sent.length
+    newStore._bridge.watcher = {
+      ...watching,
+      name: 'agent-other',
+      follows: [{ watch: 'other', name: 'agent-other', since: SINCE, ids: ['w1'], delay: 30 }],
+    }
+    newEval('_on_global_store_change(_this.id)')
+    // Click t1 BEFORE queued task runs (t1's old mark is still visually shown until this click!)
+    const origCountBeforeDrop = origCalls.length
+    win._handleItemMarkClick('t1', { tag: 'click-stale-dropped' })
+    await settle()
+    check('item marks (pending look): click before queued task runs after watcher dropped refreshes marks and sends no poke to removed watcher',
+      [sent.length - sentBeforeDrop, modals.length, 't1' in markCalls.at(-1), 'w1' in markCalls.at(-1), origCalls.length - origCountBeforeDrop],
+      [0, 0, false, true, 1])
+
+    // (c) Rules are reordered while pending: click before queued task runs uses indices of the fresh rules
+    modals.length = 0
+    newStore._bridge.watcher = {
+      state: 'none',
+      follows: [
+        { watch: 'a', name: 'first-w', since: SINCE, tags: ['#todo'], delay: 10 },
+        { watch: 'b', name: 'second-w', since: SINCE, tags: ['#todo'], delay: 20 },
+      ],
+    }
+    newEval('_on_global_store_change(_this.id)')
+    newOwn.tasks.watched.fn()
+    newStore._bridge.watcher = {
+      state: 'none',
+      follows: [
+        { watch: 'b', name: 'second-w', since: SINCE, tags: ['#todo'], delay: 20 },
+        { watch: 'a', name: 'first-w', since: SINCE, tags: ['#todo'], delay: 10 },
+      ],
+    }
+    newEval('_on_global_store_change(_this.id)')
+    win._handleItemMarkClick('t1', { tag: 'click-reordered-pending' })
+    await settle()
+    check('item marks (pending look): click before queued task runs after rule reorder pokes by the fresh rule order',
+      [sent.at(-1).item.name, markCalls.at(-1)['t1']],
+      ['second-w', 'second-w is watching (20s delay)\nfirst-w is watching (10s delay)\nclick to poke'])
+    modals.pop()?.dismiss()
+
+    // Stale bridge clears marks via window._set_item_marks(null) and empties stylesheet; dispose
+    // unbinds the click handler cleanly back to appDefaultHandler
+    status._global_store._status.hosts = at(clock.now - 4 * 60000)
+    newEval("_on_global_store_change('status-id')")
+    const afterStale = [markCalls.at(-1), parts('watched')[0].textContent]
+    const staleCount = markCalls.length
+    newEval('_on_focus()') // still stale -> no extra clear call
+    win._vault_sparkle?.dispose()
+    check('item marks: stale bridge clears marks and stylesheet once; dispose restores the prior click handler',
+      [afterStale, markCalls.length - staleCount, win._handleItemMarkClick === appDefaultHandler],
+      [[null, ''], 0, true])
+
+    // Early load order: #vault initializes BEFORE window._handleItemMarkClick is installed; later
+    // `if (!window._handleItemMarkClick) window._handleItemMarkClick = appDefaultHandler` keeps
+    // #vault's wrapper, watched clicks poke, unmarked clicks do nothing, and dispose cleans up
+    modals.length = 0
+    delete win._handleItemMarkClick
+    delete win._vault_item_mark_click
+    status._global_store._status.hosts = at(clock.now - 1000)
+    newStore._bridge.watcher = {
+      ...watching,
+      name: 'agent-early',
+      follows: [{ watch: 'early', name: 'agent-early', since: SINCE, tags: ['#todo'], delay: 5 }],
+    }
+    newEval('_on_focus()')
+    const earlyWrap = win._handleItemMarkClick
+    if (!win._handleItemMarkClick) win._handleItemMarkClick = appDefaultHandler
+    const earlyKept = win._handleItemMarkClick === earlyWrap && typeof earlyWrap == 'function'
+    newOwn.tasks.watched.fn()
+    const sentBeforeEarly = sent.length
+    win._handleItemMarkClick('t1', { tag: 'early-watched' })
+    await settle()
+    const earlyPoked = [sent.length - sentBeforeEarly, sent.at(-1).item.name]
+    modals.pop()?.dismiss()
+    const origBeforeEarlyUnmarked = origCalls.length
+    win._handleItemMarkClick('h1', { tag: 'early-unmarked' })
+    win._vault_sparkle?.dispose()
+    check('item marks: early load order (#vault before default click handler) keeps wrapper, pokes watched items, ignores unmarked items, and cleans up on dispose',
+      [earlyKept, earlyPoked, origCalls.length - origBeforeEarlyUnmarked, '_handleItemMarkClick' in win],
+      [true, [1, 'agent-early'], 0, false])
+
+    delete win._set_item_marks
+    delete win._handleItemMarkClick
+    delete win._vault_item_mark_click
 
     if (failures) { console.log(`${failures} failure(s)`); process.exit(1) }
     console.log('all checks passed')
