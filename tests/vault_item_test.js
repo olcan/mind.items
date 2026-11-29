@@ -2570,6 +2570,331 @@ if (realMarked) {
     win._enqueue_hidden_document = async () => { throw new Error('enqueueHiddenDocument called on anonymous account') }
     check('sparkle: a command that cannot be prepared is said', [await vm.runInContext('vault_send_watch_command(__command)', ctx), alerts],
       [false, ['could not stop the watch: enqueueHiddenDocument called on anonymous account']])
+
+    // ---- wake delay and poke (title, durations, watched tooltip, menu, feedback endings) ----
+    const dtext = s => { ctx.__s = s; return vm.runInContext('vault_delay_text(__s)', ctx) }
+    check('delay: duration forms are seconds below a minute, whole minutes when exact, seconds otherwise',
+      [1, 3, 45, 59, 60, 61, 90, 120, 300, 600].map(dtext),
+      ['1s', '3s', '45s', '59s', '1m', '61s', '90s', '2m', '5m', '10m'])
+    const dval = v => { ctx.__v = v; return vm.runInContext('vault_delay(__v)', ctx) }
+    check('delay: invalid values are ignored',
+      [0, -1, 601, 3.5, '3', true, null, undefined, NaN].map(dval), Array(9).fill(null))
+
+    const dRule = (delay, extra = {}) => ({ ...HEAD, tags: ['#todo'], ...(delay === undefined ? {} : { delay }), ...extra })
+    check('delay: sparkle title shows watching delay for the watcher and omits it without one',
+      [
+        state(listed({ ...watching, follows: [dRule(3)] }), fresh).title,
+        state(listed({ ...watching, follows: [dRule(120)] }), fresh).title,
+        state(listed({ ...watching, follows: [dRule(15), dRule(90, { watch: 'map' })] }), fresh).title,
+        state(listed({ ...watching, follows: [dRule(undefined)] }), fresh).title,
+        state(listed({ ...watching, follows: [dRule(60, { name: 'other-agent' })] }), fresh).title,
+      ],
+      [
+        'claude-fable-5-2-max is watching (3s delay)',
+        'claude-fable-5-2-max is watching (2m delay)',
+        'claude-fable-5-2-max is watching (90s delay)',
+        'claude-fable-5-2-max is watching',
+        'claude-fable-5-2-max is watching',
+      ])
+    check('delay: Poke entry is shown while any named rule carries a delay and absent otherwise',
+      [
+        entries(state(listed({ ...watching, follows: [dRule(3)] }), fresh)),
+        entries(state(listed({ ...watching, follows: [dRule(undefined)] }), fresh)),
+        entries(state(listed({ ...watching, follows: [dRule(60, { name: '' })] }), fresh)),
+        entries(state(listed({ ...watching, follows: [dRule(60, { name: 'other-agent' })] }), fresh)),
+        state(listed({ ...watching, follows: [dRule(60, { name: 'other-agent' })] }), fresh).poke,
+        entries(state(listed({ state: 'none', follows: [dRule(60)] }), fresh)).slice(0, 2),
+      ],
+      [
+        [['poke', 'Poke'], ['stop', 'Stop Watching']],
+        [['stop', 'Stop Watching']],
+        [['stop', 'Stop Watching']],
+        [['poke', 'Poke'], ['stop', 'Stop Watching']],
+        'other-agent',
+        [['poke', 'Poke'], ['claude', 'Start Claude Watcher']],
+      ])
+    const outcomeOf = (mark, told, rules, atMs) => {
+      ctx.__po = { mark, told, rules, atMs }
+      return vm.runInContext('vault_poke_outcome(__po.mark, __po.told, __po.rules, __po.atMs)', ctx)
+    }
+    check('poke outcome: taken message confirms taker name and reports bridge delay at that moment (never hardcoded 3s)',
+      [
+        outcomeOf({ id: 'p1', who: 'claude-fable-5-2-max', at: T, confirmed: true }, { id: 'p1', written: true, taken: true, by: 'claude-fable-5-2-max' }, [dRule(3)], T + 1000).message,
+        outcomeOf({ id: 'p1', who: 'claude-fable-5-2-max', at: T, confirmed: true }, { id: 'p1', written: true, taken: true, by: 'claude-fable-5-2-max' }, [dRule(120)], T + 1000).message,
+        outcomeOf({ id: 'p1', who: 'claude-fable-5-2-max', at: T, confirmed: true }, { id: 'p1', written: true, taken: true, by: 'claude-fable-5-2-max' }, [dRule(undefined)], T + 1000).message,
+        outcomeOf({ id: 'p1', who: 'claude-fable-5-2-max', at: T, confirmed: true }, { id: 'p1', written: true, taken: true, by: 'actual-taker' }, [dRule(120), dRule(3, { name: 'actual-taker' })], T + 1000).message,
+      ],
+      [
+        'claude-fable-5-2-max took the poke (last reported delay 3s).',
+        'claude-fable-5-2-max took the poke (last reported delay 2m).',
+        'claude-fable-5-2-max took the poke.',
+        'actual-taker took the poke (last reported delay 3s).',
+      ])
+    const sinceStr = new Date(SINCE).toLocaleString()
+    check('delay: watched row tooltip says the delay when told and omits it otherwise',
+      [titled(dRule(3)), titled(dRule(120)), titled(dRule(undefined)), titled({ more: ['1 more watch'], delay: 3 })],
+      [
+        `claude-fable-5-2-max follows #todo since ${sinceStr} (3s delay)`,
+        `claude-fable-5-2-max follows #todo since ${sinceStr} (2m delay)`,
+        `claude-fable-5-2-max follows #todo since ${sinceStr}`,
+        '',
+      ])
+    const mrows = (shownTitle, lines, bare) => {
+      ctx.__args = { shownTitle, lines, bare }
+      return vm.runInContext('vault_menu_rows(__args.shownTitle, __args.lines, __args.bare)', ctx)
+    }
+    check('delay: non-hover menu carries the delay on the watcher row and on each watched detail row',
+      mrows('claude-fable-5-2-max is watching (3s delay)', [{ text: 'watched: #todo (1 item)', title: titled(dRule(3)) }], true),
+      [
+        { text: 'claude-fable-5-2-max is watching (3s delay)', tip: 'sparkle' },
+        { text: 'watched: #todo (1 item)' },
+        { text: `claude-fable-5-2-max follows #todo since ${sinceStr} (3s delay)`, tip: 'line' },
+      ])
+
+    // poke controller: click opens modal at once -> updated in place via _modal_update for all
+    // three endings, or handles early dismissal (silent on taken, new modal on failure) + send error
+    const modalMap = new Map()
+    win._modal = (content, options) => {
+      let resolve
+      const promise = new Promise(r => { resolve = r })
+      const entry = {
+        content, options, open: true, updates: 0, promise,
+        dismiss(val = true) { if (!entry.open) return; entry.open = false; resolve(val) },
+      }
+      modals.push(entry)
+      modalMap.set(promise, entry)
+      return promise
+    }
+    win._modal_update = (promise, content, options) => {
+      const entry = modalMap.get(promise)
+      if (!entry || !entry.open) throw new Error('invalid promise for modal update')
+      entry.content = content
+      entry.options = options
+      entry.updates++
+      return promise
+    }
+    win._modal_close = (promise, output) => {
+      const entry = modalMap.get(promise)
+      if (!entry || !entry.open) throw new Error('invalid promise for modal close')
+      entry.dismiss(output)
+      return promise
+    }
+    win._enqueue_hidden_document = async (name, cmd, retry_id) => {
+      sent.push({ name, item: cmd, id: retry_id })
+      const doc_id = retry_id ?? `doc-${sent.length}`
+      return { id: doc_id, written: Promise.resolve() }
+    }
+    sent.length = 0
+    modals.length = 0
+    alerts.length = 0
+    clock.now = T
+    status._global_store._status.hosts = fresh
+    bridge.watcher = { ...watching, follows: [dRule(120)] }
+    hook()
+    const pokeSpark = parts('node')[0]
+    check('poke controller: sparkle title carries delay before poke',
+      pokeSpark.title.split('\n')[0], 'claude-fable-5-2-max is watching (2m delay)')
+    pokeSpark.fire('click')
+    const pokeMenu = menu()
+    check('poke controller: menu has Poke entry and watched row tooltip carries delay',
+      [pokeMenu.children.filter(c => c.tag == 'button').map(b => b.textContent), pokeMenu.children.find(c => c.tag == 'div')?.title],
+      [['Poke', 'Stop Watching'], `claude-fable-5-2-max follows #todo since ${sinceStr} (2m delay)`])
+
+    // Ending 1: click opens modal immediately, bridge confirms, then wake takes it -> updated in place
+    pokeMenu.children[0].fire('click')
+    await settle()
+    const p1 = sent.at(-1)
+    check('poke controller: click opens modal at once saying Poking, sends named command, and pulses',
+      [p1.name, p1.item.kind, p1.item.name, p1.item.seen, p1.item.at, pokeSpark.title.split('\n')[0], pokeSpark.classes.has('answering'),
+        !!current.tasks.poke, modals.length, modals[0]?.content, modals[0]?.options, modals[0]?.open],
+      ['watch_command_' + p1.item.id, 'poke', 'claude-fable-5-2-max', SEEN, T, 'Poking claude-fable-5-2-max', true,
+        true, 1, 'Poking claude-fable-5-2-max', { confirm: 'OK', background: 'confirm' }, true])
+    clock.now = T + 2000
+    status._global_store._status.hosts = at(clock.now - 1000)
+    bridge.watcher = { ...watching, follows: [dRule(120)], poke: { id: p1.item.id, written: true, taken: false } }
+    hook()
+    check('poke controller: confirmed marker keeps pulsing and leaves Poking modal unchanged',
+      [pokeSpark.title.split('\n')[0], pokeSpark.classes.has('answering'), modals.length, modals[0]?.content, modals[0]?.updates, win._vault_sparkle.marks.poking?.confirmed],
+      ['Poking claude-fable-5-2-max', true, 1, 'Poking claude-fable-5-2-max', 0, true])
+    clock.now = T + 3000
+    bridge.watcher = { ...watching, follows: [dRule(3)], poke: { id: p1.item.id, written: true, taken: true, by: 'claude-fable-5-2-max' } }
+    hook()
+    check('poke controller: taken poke updates the open modal in place, stops pulsing, and ends poke task',
+      [pokeSpark.title.split('\n')[0], pokeSpark.classes.has('answering'), modals.length, modals[0]?.updates, modals[0]?.content, modals[0]?.options, current.tasks.poke.fn()],
+      ['claude-fable-5-2-max is watching (3s delay)', false, 1, 1,
+        'claude-fable-5-2-max took the poke (last reported delay 3s).',
+        { confirm: 'OK', background: 'confirm' }, null])
+    modals[0].dismiss()
+    await settle()
+    hook()
+    check('poke controller: taken modal does not repeat on later ticks', modals.length, 1)
+
+    // Ending 2: no marker confirmed within 10 seconds -> updates open modal in place
+    modals.length = 0
+    clock.now = T + 50000
+    status._global_store._status.hosts = at(clock.now - 1000)
+    bridge.watcher = { ...watching, follows: [dRule(120)] }
+    hook()
+    pokeSpark.fire('click')
+    menu().children[0].fire('click')
+    await settle()
+    clock.now = T + 59999
+    current.tasks.poke.fn()
+    const before10 = [modals.length, modals[0]?.content, modals[0]?.updates, pokeSpark.title.split('\n')[0], pokeSpark.classes.has('answering')]
+    clock.now = T + 60000
+    current.tasks.poke.fn()
+    check('poke controller: unconfirmed poke waits until 10s then updates open modal in place',
+      [before10, modals.length, modals[0]?.updates, modals[0]?.content, modals[0]?.options, pokeSpark.classes.has('answering'), current.tasks.poke.fn()],
+      [[1, 'Poking claude-fable-5-2-max', 0, 'Poking claude-fable-5-2-max', true], 1, 1,
+        'The bridge did not confirm the poke for claude-fable-5-2-max within 10 seconds.',
+        { confirm: 'OK', background: 'confirm' }, false, null])
+    modals[0].dismiss()
+    await settle()
+
+    // Ending 3: marker confirmed, no wake takes it within 20 seconds -> updates open modal with point 2 wording
+    modals.length = 0
+    clock.now = T + 100000
+    status._global_store._status.hosts = at(clock.now - 1000)
+    bridge.watcher = { ...watching, follows: [dRule(120)] }
+    hook()
+    pokeSpark.fire('click')
+    menu().children[0].fire('click')
+    await settle()
+    const p3 = sent.at(-1).item
+    clock.now = T + 101000
+    bridge.watcher = { ...watching, follows: [dRule(120)], poke: { id: p3.id, written: true, taken: false } }
+    hook()
+    clock.now = T + 115000 // past 10s, before 20s: still waiting because bridge confirmed
+    current.tasks.poke.fn()
+    const at15 = [modals.length, modals[0]?.content, modals[0]?.updates, pokeSpark.classes.has('answering')]
+    clock.now = T + 120000
+    current.tasks.poke.fn()
+    const NOT_WAITING = "The bridge recorded the poke for claude-fable-5-2-max. This page has not received a wake's acknowledgement."
+    check('poke controller: confirmed poke waits past 10s until 20s then updates open modal with plain no-acknowledgement message',
+      [at15, modals.length, modals[0]?.updates, modals[0]?.content, modals[0]?.options, pokeSpark.classes.has('answering'), current.tasks.poke.fn()],
+      [[1, 'Poking claude-fable-5-2-max', 0, true], 1, 1, NOT_WAITING,
+        { confirm: 'OK', background: 'confirm' }, false, null])
+    modals[0].dismiss()
+    await settle()
+
+    // Dismissed before outcome: taken poke says nothing more
+    modals.length = 0
+    clock.now = T + 130000
+    status._global_store._status.hosts = at(clock.now - 1000)
+    bridge.watcher = { ...watching, follows: [dRule(120)] }
+    hook()
+    pokeSpark.fire('click')
+    menu().children[0].fire('click')
+    await settle()
+    const p4 = sent.at(-1).item
+    modals[0].dismiss()
+    await settle()
+    clock.now = T + 132000
+    bridge.watcher = { ...watching, follows: [dRule(3)], poke: { id: p4.id, written: true, taken: true, by: 'claude-fable-5-2-max' } }
+    hook()
+    check('poke controller: dismissed before taken poke says nothing more and stops pulsing',
+      [modals.length, modals[0]?.updates, pokeSpark.classes.has('answering'), pokeSpark.title.split('\n')[0]],
+      [1, 0, false, 'claude-fable-5-2-max is watching (3s delay)'])
+
+    // Dismissed before outcome: failure (10s unconfirmed and 20s not-waiting) opens a modal of its own
+    modals.length = 0
+    clock.now = T + 140000
+    status._global_store._status.hosts = at(clock.now - 1000)
+    bridge.watcher = { ...watching, follows: [dRule(120)] }
+    hook()
+    pokeSpark.fire('click')
+    menu().children[0].fire('click')
+    await settle()
+    modals[0].dismiss()
+    await settle()
+    clock.now = T + 150000
+    current.tasks.poke.fn()
+    check('poke controller: dismissed before 10s timeout opens a new modal for the failure',
+      [modals.length, modals[1]?.content, modals[1]?.options],
+      [2, 'The bridge did not confirm the poke for claude-fable-5-2-max within 10 seconds.', { confirm: 'OK', background: 'confirm' }])
+    modals[1].dismiss()
+    await settle()
+
+    modals.length = 0
+    clock.now = T + 160000
+    status._global_store._status.hosts = at(clock.now - 1000)
+    bridge.watcher = { ...watching, follows: [dRule(120)] }
+    hook()
+    pokeSpark.fire('click')
+    menu().children[0].fire('click')
+    await settle()
+    const p6 = sent.at(-1).item
+    modals[0].dismiss()
+    await settle()
+    clock.now = T + 161000
+    bridge.watcher = { ...watching, follows: [dRule(120)], poke: { id: p6.id, written: true, taken: false } }
+    hook()
+    clock.now = T + 180000
+    current.tasks.poke.fn()
+    check('poke controller: dismissed before 20s no-taker opens a new modal for the failure',
+      [modals.length, modals[1]?.content, modals[1]?.options],
+      [2, NOT_WAITING, { confirm: 'OK', background: 'confirm' }])
+    modals[1].dismiss()
+    await settle()
+
+    // Another delayed agent (watcher has no delay): Poke names that agent in command and modal
+    modals.length = 0
+    clock.now = T + 185000
+    status._global_store._status.hosts = at(clock.now - 1000)
+    bridge.watcher = { ...watching, follows: [dRule(undefined), dRule(120, { watch: 'map', name: 'other-agent' })] }
+    hook()
+    pokeSpark.fire('click')
+    menu().children[0].fire('click')
+    await settle()
+    const pOther = sent.at(-1).item
+    const otherOpen = [pOther.name, modals[0]?.content]
+    clock.now = T + 186000
+    bridge.watcher = { ...watching, follows: [dRule(undefined), dRule(3, { watch: 'map', name: 'other-agent' })], poke: { id: pOther.id, written: true, taken: true, by: 'other-agent' } }
+    hook()
+    check('poke controller: Poke targets the named delayed agent in command and taken modal',
+      [otherOpen, modals.length, modals[0]?.updates, modals[0]?.content],
+      [['other-agent', 'Poking other-agent'], 1, 1, 'other-agent took the poke (last reported delay 3s).'])
+    modals[0].dismiss()
+    await settle()
+
+    // A name within the bridge's bound of 64 code points but past 64 UTF-16 units (32 emoji and
+    // a letter) is sent and acknowledged whole: cut at 64 units it would be another watcher's
+    modals.length = 0
+    clock.now = T + 187000
+    status._global_store._status.hosts = at(clock.now - 1000)
+    const LONG = '\u{1F331}'.repeat(32) + 'A'
+    bridge.watcher = { ...watching, follows: [dRule(undefined), dRule(120, { watch: 'map', name: LONG })] }
+    hook()
+    pokeSpark.fire('click')
+    menu().children[0].fire('click')
+    await settle()
+    const pLong = sent.at(-1).item
+    clock.now = T + 188000
+    bridge.watcher = { ...watching, follows: [dRule(undefined), dRule(3, { watch: 'map', name: LONG })], poke: { id: pLong.id, written: true, taken: true, by: LONG } }
+    hook()
+    check('poke controller: a watcher name of 33 code points in 65 UTF-16 units is sent and acknowledged whole',
+      [pLong.name === LONG, pLong.name.length, modals[0]?.content === `${LONG} took the poke (last reported delay 3s).`],
+      [true, 65, true])
+    modals[0].dismiss()
+    await settle()
+
+    // Send failure closes the open Poking modal, alerts, and clears poking so no 10s timeout fires
+    modals.length = 0
+    alerts.length = 0
+    win._enqueue_hidden_document = async () => { throw new Error('offline') }
+    clock.now = T + 200000
+    status._global_store._status.hosts = at(clock.now - 1000)
+    bridge.watcher = { ...watching, follows: [dRule(120)] }
+    hook()
+    pokeSpark.fire('click')
+    menu().children[0].fire('click')
+    await settle()
+    clock.now = T + 215000
+    current.tasks.poke.fn()
+    check('poke controller: send failure closes Poking modal, alerts, and leaves no pending poke timeout',
+      [alerts, modals.length, modals[0]?.open, pokeSpark.classes.has('answering')],
+      [['could not poke the watch: offline'], 1, false, false])
+
     if (failures) { console.log(`${failures} failure(s)`); process.exit(1) }
     console.log('all checks passed')
   })()
