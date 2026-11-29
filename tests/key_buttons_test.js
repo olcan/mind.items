@@ -935,6 +935,7 @@ check('controller: an item that only carries the code draws nothing and leaves t
     __items: [{ id: 'e1', editing: false }],
   })
   const tIntervals = []
+  let tNow = 10_000 // the page's clock, in the test's hand: tTick below moves it by a tick
   const tCtx = vm.createContext({
     _this: { id: 'keys-id', deephash: 40, dispatch_task(name, fn, delay, repeat) { return { name, fn, delay, repeat } } },
     _item: label => (label == '#key_buttons' ? { id: 'keys-id' } : null),
@@ -942,7 +943,7 @@ check('controller: an item that only carries the code draws nothing and leaves t
     window: tWin,
     KeyboardEvent: FakeKey,
     Date: { now: () => clock.now },
-    performance: { now: () => 10_000 },
+    performance: { now: () => tNow },
     setInterval: (fn, ms) => { const h = { fn, ms, unref() {} }; tIntervals.push(h); return h },
     clearInterval: () => {},
   })
@@ -958,40 +959,67 @@ check('controller: an item that only carries the code draws nothing and leaves t
   tIntervals[0].fn()
   const dim_ticker_close = tClasses()
   // A WINDOW WITHOUT THE FOCUS SHOWS NO BAR, on this same page (1000 by 800, the desktop's strip;
-  // its glass gap between back and left at x 737, 22 px over the bottom). With the focus a press
-  // there is the glass's: stopped. At the window's blur the class is on the root at once, and the
-  // same press is the page's: nothing stopped, nothing prevented. The focus comes back in the
-  // middle of that press: the bar stays away at the tick, since it would stand under the press;
-  // after the release the next tick brings it back, and the glass takes its presses again. And a
-  // disposed controller leaves no class
+  // its glass gap between back and left at x 737, 22 px over the bottom), with the page's clock
+  // in the test's hand (a tick is 200 ms; the bar follows a state that has held for 400).
+  // - With the focus a press in the gap is the glass's: stopped.
+  // - The window's blur moves nothing at once, nor does the tick 200 ms on; the next tick takes
+  //   the bar away, and the same press is the page's: nothing stopped, nothing prevented.
+  // - The focus comes back in the middle of that press: the bar stays away over three ticks, since
+  //   it would stand under the press; after the release the next tick brings it back, and the
+  //   glass takes its presses again.
+  // - A BURST of focus changes, the last of them back to where it was, moves nothing: with the
+  //   focus (four changes 200 ms apart, a tick 100 ms after each, then three ticks) the bar
+  //   stays, and without it likewise.
+  // - THE WAIT BEGINS AGAIN AT EACH CHANGE, the ones between two ticks included: the focus lost,
+  //   back for 30 ms after 350, and lost again: the tick 20 ms on (400 after the first loss) moves
+  //   nothing, nor the next; the one after it does (420 after the second loss).
+  // - A tick notes a change that no blur told, and a later one applies it; three more ticks in a
+  //   steady state write the root's class not once; a disposed controller leaves no class.
+  // - A CONTROLLER THAT STARTS in a window without the focus shows no bar from its start (a page
+  //   that loads in the background does not show the bar for the length of the wait)
   const tUnder = new FakeNode('div')
   const tPress = (type, more = {}) => (ev => [ev.prevented, ev.stopped])(tDoc.fire(type, { target: tUnder, clientX: 737, clientY: 800 - 22, ...more }))
   const tAway = () => tDoc.documentElement.classList.contains('key-buttons-away')
   const tPointer = { pointerType: 'mouse', isPrimary: true }
+  const tTick = (times = 1, after = 200) => { const seen = []; for (let n = 0; n < times; n++) { tNow += after; tIntervals[0].fn(); seen.push(tAway()) } return seen }
+  const tFocus = has => { tWin._focused = has; tWin.fire(has ? 'focus' : 'blur'); return tAway() }
+  const tBurst = last => { const seen = []; for (const has of [!last, last, !last, last]) { tNow += 100; seen.push(tFocus(has), ...tTick(1, 100)) } return seen.concat(tTick(3)) }
+  const tAfter = (ms, has) => { tNow += ms; return tFocus(has) }
+  const tRoot = tDoc.documentElement
+  let tRootClass = tRoot.className, tRootWrites = 0
+  Object.defineProperty(tRoot, 'className', { get: () => tRootClass, set: value => { tRootWrites++; tRootClass = value } })
+  const tSteady = () => { const before = tRootWrites; tTick(3); return tRootWrites - before }
+  const tClick = () => [tPress('pointerdown', tPointer), tPress('pointerup', tPointer), tPress('click', { detail: 1, pointerType: 'mouse' })]
   const away_run = []
-  away_run.push(tAway(), tPress('pointerdown', tPointer), tPress('pointerup', tPointer), tPress('click', { detail: 1, pointerType: 'mouse' }))
-  tWin._focused = false
-  tWin.fire('blur')
-  away_run.push(tAway(), tPress('pointerdown', tPointer), tPress('mousedown'))
+  away_run.push(tAway(), tClick())
+  away_run.push(tFocus(false), tTick(2), [tPress('pointerdown', tPointer), tPress('mousedown')])
+  away_run.push(tFocus(true), tTick(3), [tPress('pointerup', tPointer), tPress('click', { detail: 1, pointerType: 'mouse' })])
+  away_run.push(tTick(1), tClick())
+  away_run.push(tBurst(true), tSteady())
+  away_run.push([tFocus(false), ...tTick(1), tAfter(150, true), tAfter(30, false), ...tTick(1, 20), ...tTick(2)])
+  away_run.push(tBurst(false), tSteady())
   tWin._focused = true
-  tWin.fire('focus')
-  tIntervals[0].fn()
-  away_run.push(tAway(), tPress('pointerup', tPointer), tPress('click', { detail: 1, pointerType: 'mouse' }))
-  tIntervals[0].fn()
-  away_run.push(tAway(), tPress('pointerdown', tPointer), tPress('pointerup', tPointer), tPress('click', { detail: 1, pointerType: 'mouse' }))
+  away_run.push(tTick(3))
   tWin._focused = false
-  tIntervals[0].fn()
+  away_run.push(tTick(3))
+  tWin._key_buttons.dispose()
+  away_run.push(tAway())
+  vm.runInContext('_on_welcome()', tCtx)
   away_run.push(tAway())
   tWin._key_buttons.dispose()
   away_run.push(tAway())
-  check('away: with the focus the glass stops a press in its gap; at the blur the bar is away at once and the press is the page\'s; the focus back in the middle of a press does not bring the bar under it; after the release a tick does, and the glass stops presses again; a tick takes the bar away where no blur told; a disposed controller leaves no class',
+  check('away: with the focus the glass stops a press in its gap; a blur moves nothing at once nor 200 ms on, and at 400 ms the bar is away and the press is the page\'s; the focus back in the middle of a press does not bring the bar under it; after the release a tick does, and the glass stops presses again; a burst of focus changes moves nothing, with the focus or without; the wait begins again at a change between two ticks; a tick notes a change that no blur or focus told and a later one applies it, either way; a steady state writes the root\'s class not once; a disposed controller leaves no class; one that starts in a window without the focus has the bar away from its start',
     away_run,
-    [false, [0, 1], [0, 0], [1, 1],
-      true, [0, 0], [0, 0],
-      true, [0, 0], [0, 0],
-      false, [0, 1], [0, 0], [1, 1],
-      true,
-      false])
+    [false, [[0, 1], [0, 0], [1, 1]],
+      false, [false, true], [[0, 0], [0, 0]],
+      true, [true, true, true], [[0, 0], [0, 0]],
+      [false], [[0, 1], [0, 0], [1, 1]],
+      [false, false, false, false, false, false, false, false, false, false, false], 0,
+      [false, false, false, false, false, false, true],
+      [true, true, true, true, true, true, true, true, true, true, true], 0,
+      [true, true, false],
+      [false, false, true],
+      false, true, false])
   // phone's main row (`bar`) is untouched by an open edit and still dispatches directly to the focused editor
   pointer.matches = true
   pointer.fire('change')
