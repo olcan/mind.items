@@ -1526,6 +1526,23 @@ if (realMarked) {
   v1('_on_focus()')
   store._bridge.watcher.state = 'watching'
   check('sparkle: a return to the page looks at once', node.hidden, false)
+  // the pulse: one second in steps (the stylesheet), and put at the zero of the page's clock
+  // whenever it begins, where the app's rings are put, so that the two step together. Another
+  // animation that begins in the sparkle moves nothing, one of another name beside the pulse
+  // stays where it is, and so does a pulse that is held paused (it has no start, and one given
+  // to it would set it going)
+  const pulses = [
+    { animationName: 'vault-sparkle-pulse', playState: 'running', startTime: 4321.5 },
+    { animationName: 'other', playState: 'running', startTime: 77 },
+    { animationName: 'vault-sparkle-pulse', playState: 'paused', startTime: null },
+  ]
+  const pulsing = { getAnimations: () => pulses }
+  node.fire('animationstart', { target: pulsing, animationName: 'other' })
+  const pulse_untold = pulses.map(pulse => pulse.startTime)
+  node.fire('animationstart', { target: pulsing, animationName: 'vault-sparkle-pulse' })
+  check('sparkle: its pulse takes one second in steps, and is put at the zero of the page\'s clock whenever it begins; another animation that begins there moves nothing, one of another name is left where it is, and a paused pulse keeps having no start',
+    [item.includes('.vault-sparkle.answering > svg { animation: vault-sparkle-pulse 1s steps(6) infinite }'), pulse_untold, pulses.map(pulse => pulse.startTime)],
+    [true, [4321.5, 77, null], [0, 77, null]])
   // the menu: it captures the watch it shows
   node.fire('click')
   const menu = () => parts('menu')[0]
