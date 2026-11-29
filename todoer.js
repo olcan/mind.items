@@ -419,7 +419,10 @@ function __render(widget, widget_item) {
         e.preventDefault()
         // ignore clicks too close to an item being let go (as a todo's row does)
         if (Date.now() - last_unchoose_time < 250 && Date.now() - last_choose_time > 500) return
-        _select_item(item, null)
+        // an item deleted while its row was pressed (the row stays until the pointer is up): its
+        // fields throw, and there is nothing to select
+        if (!_item(item.id, { silent: true })) return
+        _select_item(item, null, false, !!item.saved_id && typeof _is_shift_click == 'function' && _is_shift_click(e))
       }
       container.appendChild(div)
       list.appendChild(container)
@@ -602,6 +605,13 @@ function __render(widget, widget_item) {
       elem.onclick = e => {
         e.stopPropagation()
         e.preventDefault()
+        if (
+          typeof _is_shift_click == 'function' &&
+          _is_shift_click(e) &&
+          typeof _send_open_tag == 'function' &&
+          _send_open_tag(tag, () => MindBox.set(tag, { scroll: true }))
+        )
+          return
         MindBox.set(tag, { scroll: true })
       }
     })
@@ -622,6 +632,9 @@ function __render(widget, widget_item) {
         Date.now() - last_choose_time > 500
       )
         return
+      // an item deleted while its row was pressed (the row stays until the pointer is up): its
+      // fields throw, and there is nothing to select or edit
+      if (!_item(item.id, { silent: true })) return
 
       // if clicked item is already target, then edit, otherwise we just target & scroll
       // if we skip edit, then we still select text in case item is clicked directly to edit
@@ -643,9 +656,13 @@ function __render(widget, widget_item) {
       // (_select_item)
       // (linked with another window or not: the row of the item THIS window shows edits it here.
       // the owner, 2026-11-26, of a link under which that click only selected: "is that
-      // intentional"; one rule for a window in either role, since the list's window shows no item)
-      if (edit) _edit_item(item, selection, !!question)
-      else _select_item(item, selection, !!question)
+      // intentional"; one rule for a window in either role, since the list's window shows no item.
+      // Shift+click with another window open instead links if needed, switches this window to the
+      // list, and opens the item in the other window)
+      const shift = !!item.saved_id && typeof _is_shift_click == 'function' && _is_shift_click(e)
+      if (edit && !(shift && typeof _send_can_open_other == 'function' && _send_can_open_other()))
+        _edit_item(item, selection, !!question)
+      else _select_item(item, selection, !!question, shift, edit)
     }
   }
 
@@ -2072,7 +2089,7 @@ function _selected_item(text = undefined, { mounted = true } = {}) {
   const windows = typeof window != 'undefined' ? window._todoer_windows : null
   if (!windows) return null
   const pending = windows.pending
-  const optimistic = (pending?.kind == 'ask' && pending.fallback) || (pending?.kind == 'save' && pending.ask)
+  const optimistic = (pending?.kind == 'ask' && pending.fallback === true) || (pending?.kind == 'save' && pending.ask)
   const partner = typeof _send_partner == 'function' ? _send_partner() : null
   const pt = partner ? windows.peers?.get(partner)?.target : null
   const id = optimistic ? windows.shown : typeof pt == 'string' ? pt : null
@@ -2109,7 +2126,7 @@ function _on_search(text) {
   if (typeof _send_selected == 'function') _send_selected(target_item)
   if (windows) {
     if (target_item) windows.shown = null
-    else if (!((windows.pending?.kind == 'ask' && windows.pending.fallback) || (windows.pending?.kind == 'save' && windows.pending.ask))) {
+    else if (!((windows.pending?.kind == 'ask' && windows.pending.fallback === true) || (windows.pending?.kind == 'save' && windows.pending.ask))) {
       const pt = typeof _send_partner == 'function' ? windows.peers.get(_send_partner())?.target : null
       windows.shown = typeof pt == 'string' ? pt : null
     }
@@ -4384,6 +4401,11 @@ function _notify_show(facts, onclick, wait = NOTIFY_SW_WAIT_MS) {
 //   show an item without changing the caller's query or scroll (updating a list caller's mark and
 //   buttons on `took`, resolving true on `took` else false, leaving the link intact on timeout),
 //   `linked()`, and `toggle()`.
+// - Shift+click on an app tag naming a single saved item (with another window open) links if
+//   needed and asks the partner to show it while keeping this window's query and scroll, falling
+//   back to a regular click after SEND_ACK_MS if no answer arrives; Shift+click on a todoer row
+//   links if needed, forces this window to become the list regardless of the other window's
+//   state, and asks the partner to show the item.
 const SEND_KEY = 'mindpage_todoer_send'
 const SEND_CHANNEL = 'mindpage_todoer_windows'
 const SEND_LIST_QUERY = '#todo' // the one query written when a window with a target becomes the list
@@ -4457,12 +4479,16 @@ function _send_same_link(a, b) {
   return !!a && !!b && a.id === b.id && a.since === b.since
 }
 
-// cancels the window's one pending handoff (save, ask, or take), or only where `match` holds
-function _send_cancel(windows, match = null, took = false) {
+// cancels the window's one pending handoff (save, ask, or take), or only where `match` holds;
+// a provisional ask-opened link (`windows.ask_link`) is confirmed on `took`, kept across a
+// replacement Shift ask (`keep_link`), and released otherwise
+function _send_cancel(windows, match = null, took = false, keep_link = false) {
   const p = windows?.pending
   if (!p || (match && !match(p))) return
   clearTimeout(p.timer)
   windows.pending = null
+  if (took) windows.ask_link = 0
+  else if (!keep_link && windows.ask_link && windows.ask_link === _send_since()) _send_toggle(false)
   p.resolve?.(took)
 }
 
@@ -4476,6 +4502,7 @@ function _set_shown(windows, id) {
 // drops all deferred link work (pending handoff, scroll hold, linked mark, and dedup state)
 function _send_retire(windows) {
   if (!windows) return
+  windows.ask_link = 0
   _send_cancel(windows)
   windows.hold?.()
   windows.last = null
@@ -4489,7 +4516,7 @@ function _send_retire(windows) {
 function _send_sync_shown(windows, partner = _send_partner()) {
   if (!windows || _window_target()) return false
   const pending = windows.pending
-  if ((pending?.kind == 'ask' && pending.fallback) || (pending?.kind == 'save' && pending.ask)) return false
+  if ((pending?.kind == 'ask' && pending.fallback === true) || (pending?.kind == 'save' && pending.ask)) return false
   const pt = partner ? windows.peers.get(partner)?.target : null
   return _set_shown(windows, typeof pt == 'string' ? pt : null)
 }
@@ -4519,6 +4546,7 @@ function _send_toggle(on = !_send_on()) {
     if (on) sessionStorage.setItem(SEND_KEY, JSON.stringify({ uid: _send_account(), since: Date.now() }))
     else sessionStorage.removeItem(SEND_KEY)
   } catch (e) {}
+  if (on && windows) windows.ask_link = 0
   if (!on && windows) _send_retire(windows)
   windows?.say(on ? 'who' : 'hello') // (every message says what this window is now: _start_windows)
   if (on && windows) _send_sync_shown(windows)
@@ -4531,54 +4559,77 @@ function _send_toggle(on = !_send_on()) {
 // id, no answer in time, or settled early by a cancel from either side: a newer request of this
 // window, a newer selection that came in, an unlink, the partner replaced — the other window may
 // still have shown it). A plain `show` (no `fallback`) that times out changes nothing else; with
-// `fallback` (a row's selection in this window), a timeout forgets the peer, asks `who` so a live
-// partner is back at once, and opens `item` locally if nothing else intervened
-function _send_ask(item, { fallback = false, acted_at = null, selection = null, checked = false, acted = null, open = null } = {}) {
+// `fallback: true` (a row's selection in this window), a timeout forgets the peer (dropping an
+// unconfirmed ask-opened link `windows.ask_link`), asks `who` so a live partner is back at once,
+// and opens or edits (`edit: true`) `item` locally if nothing else intervened; with a `fallback`
+// function (a tag's Shift+click), a timeout forgets the peer, drops any unconfirmed ask-opened
+// link, asks `who`, and runs the regular click callback once if nothing intervened
+function _send_ask(item, { fallback = false, acted_at = null, selection = null, checked = false, acted = null, open = null, edit = false, shift = false } = {}) {
   const windows = window._todoer_windows
   const target = typeof item == 'string' ? _item(item, { silent: true }) : item
   if (!windows || !target || _notify_fixed_view() || _notify_account_left()) return Promise.resolve(false)
+  if (!shift && windows.ask_link && windows.ask_link === _send_since()) _send_cancel(windows)
   const to = _send_partner()
   if (!to || !target.saved_id) return Promise.resolve(false)
-  _send_cancel(windows)
+  _send_cancel(windows, null, false, !!shift)
   const at = acted_at ?? Math.max(Date.now(), (windows.seen_at ?? 0) + 1)
   const stamp = { at, id: windows.me }
   windows.seen_at = Math.max(windows.seen_at ?? 0, at)
   windows.sel = stamp
   const id = target.saved_id
-  if (fallback) windows.shown = id
+  const row_fallback = fallback === true
+  const tag_fallback = typeof fallback == 'function'
+  if (row_fallback) windows.shown = id
   const n = `${_notifier_id()}:${++windows.n}`
   const uid = _send_account()
   const base_acted = acted ?? windows.acted
   const was_on = _send_on()
-  const open_raw = live => _open_here(live, selection, checked)
-  const opener = fallback ? (open ?? (typeof window._carry_input == 'function' ? window._carry_input(open_raw) : open_raw)) : null
+  const open_raw = tag_fallback ? fallback : live => (edit ? _edit_item(live, selection, checked) : _open_here(live, selection, checked))
+  const opener = row_fallback || tag_fallback ? (open ?? (typeof window._carry_input == 'function' ? window._carry_input(open_raw) : open_raw)) : null
   windows.say('selected', { item: id, target: _send_target_id(), to, n, at, until: Date.now() + SEND_TAKE_MS })
   return new Promise(resolve => {
     const req = {
-      kind: 'ask', fallback, n, to, uid, stamp, resolve,
+      kind: 'ask', fallback, n, to, uid, stamp, resolve, shift: !!shift, gone: false,
       timer: setTimeout(() => {
         if (windows.pending !== req) return
         windows.pending = null
         resolve(false)
-        if (!fallback) {
+        if (!row_fallback && !tag_fallback) {
           if (_send_sync_shown(windows)) _bin_buttons(_selected_item())
           return
         }
         if (_notify_account_left() || _send_account() !== uid || (was_on && !_send_on())) return
         const cur = _send_partner()
-        if (cur && cur !== to) return
-        const ready = windows.shown === id
+        const drop_link = !!windows.ask_link && windows.ask_link === _send_since()
+        if (!req.gone && cur && cur !== to) {
+          if (drop_link) _send_toggle(false)
+          return
+        }
+        const ready = row_fallback && windows.shown === id
         windows.peers.delete(to)
+        if (drop_link) {
+          windows.ask_link = 0
+          try {
+            sessionStorage.removeItem(SEND_KEY)
+          } catch (e) {}
+          windows.last = null
+        }
+        const keep_on = was_on && !drop_link
         const after = _send_partner()
         windows.say('who')
         const clear = () => { _send_sync_shown(windows); _bin_buttons(_selected_item()) }
+        if (tag_fallback) {
+          clear()
+          if (windows.acted === base_acted && windows.sel === stamp) opener()
+          return
+        }
         const ok = () => ready && windows.acted === base_acted && windows.sel === stamp && !_window_target()
         if (!ok()) return clear()
         _bin_buttons(_selected_item())
         _update_dom().then(() => {
-          if (!ok() || _notify_account_left() || _send_account() !== uid || (was_on && !_send_on())) return clear()
+          if (!ok() || _notify_account_left() || _send_account() !== uid || (keep_on && !_send_on())) return clear()
           const now = _send_partner()
-          if (now && now !== to && now !== after) return
+          if (!req.gone && now && now !== to && now !== after) return
           windows.hold?.()
           windows.shown = null
           const live = _item(target.id, { silent: true })
@@ -4736,19 +4787,168 @@ function _send_take(message, asked, until = null) {
   return attempt(true)
 }
 
+// whether mouse event `e` is a primary-button press with Shift alone (no Ctrl, Meta, or Alt)
+function _is_shift_click(e) {
+  return !!e?.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && (e.button == null || e.button === 0)
+}
+
+// whether another window of this account is open and reachable for an ask
+function _send_can_open_other() {
+  return typeof window != 'undefined' && !!window._todoer_windows && !window._todoer_windows.hidden && !_notify_fixed_view() && !_notify_account_left() && !!(_send_partner() || (!_send_linked() && _send_peer()))
+}
+
+// computes the pressed tag and the mark's text up to the caret by the app's own rule
+// (mind.page src/routes/index.svelte onTagClick lines 4331-4372, src/util.js renderTag line 279):
+// unescapes tag and reltag, matches the common suffix of tag and rendered reltag, reads the
+// caret offset via document.caretRangeFromPoint at pageX/pageY less documentElement scroll, and
+// maps that offset into tag (ignoring any leading underscore on a hidden tag). With an empty
+// reltag (a frame's quiet tag link), suffix is empty and the full tag is kept
+function _tag_click_pressed(tag, reltag, e) {
+  const unesc = s => (typeof _ != 'undefined' && typeof _.unescape == 'function' ? _.unescape(s) : String(s ?? ''))
+  tag = unesc(tag)
+  reltag = unesc(reltag)
+  const rendered = reltag.replace(/^#_?\/*(?=[^/])/, '')
+  let suffix = rendered
+  while (!tag.endsWith(suffix)) suffix = suffix.substring(1)
+  const tagNode = e?.target?.closest?.('mark') ?? e?.target ?? null
+  let text = tagNode?.textContent ?? ''
+  if (suffix && typeof document != 'undefined' && typeof document.caretRangeFromPoint == 'function') {
+    const sx = document.documentElement?.scrollLeft ?? 0
+    const sy = document.documentElement?.scrollTop ?? 0
+    const x = (typeof e?.pageX == 'number' ? e.pageX : (e?.clientX ?? NaN) + sx) - sx
+    const y = (typeof e?.pageY == 'number' ? e.pageY : (e?.clientY ?? NaN) + sy) - sy
+    let range = null
+    if (Number.isFinite(x) && Number.isFinite(y)) {
+      try {
+        range = document.caretRangeFromPoint(x, y)
+      } catch (err) {
+        range = null
+      }
+    }
+    if (range) {
+      let pos = text.length
+      if (tagNode && tagNode.contains?.(range.startContainer)) {
+        const before = document.createRange()
+        before.setStart(tagNode, 0)
+        before.setEnd(range.startContainer, range.startOffset)
+        text = before.toString()
+        pos = text.length
+      }
+      pos = Math.max(pos, rendered.length - suffix.length)
+      pos = tag.length - suffix.length + (pos - (rendered.length - suffix.length))
+      tag = tag.substring(0, pos) + (tag.substring(pos).match(/^[^/]*/) ?? [''])[0]
+    }
+  }
+  return { tag: tag.replace(/^#_/, '#'), text }
+}
+
+// opens the single saved item named by `tag` in the other window, linking first if unlinked and a
+// live peer stands; returns true when the ask was sent (running `fallback` once on timeout if
+// nothing intervened), else false so the caller leaves/runs the regular click untouched
+function _send_open_tag(tag, fallback) {
+  const windows = typeof window != 'undefined' ? window._todoer_windows : null
+  if (!windows || windows.hidden || _notify_fixed_view() || _notify_account_left()) return false
+  if (typeof tag != 'string' || !tag.startsWith('#') || tag.toLowerCase() == '#log') return false
+  const item = _item(tag, { silent: true })
+  if (!item?.saved_id) return false
+  let to = _send_partner()
+  if (!to) {
+    if (_send_linked() || !_send_peer()) return false
+    _send_toggle(true)
+    to = _send_partner()
+    if (!to) return false
+    windows.ask_link = _send_since()
+  }
+  _send_ask(item, { fallback, shift: true })
+  return true
+}
+
+// composes with the app's window._handleTagClick(id, tag, reltag, e): on a Shift-alone primary
+// press naming one saved item (not the log tag) with another window reachable, cancels the
+// event as the app's handler would and asks the other window to show it, keeping a fallback
+// that invokes `orig` with the original tag/reltag and a detached target holding the pressed
+// text up to the caret; every other press calls `orig` directly with the same `this` and args
+function _handle_tag_click(orig, self, id, tag, reltag, e) {
+  if (!_is_shift_click(e) || !_send_can_open_other())
+    return orig.call(self, id, tag, reltag, e)
+  const pressed = _tag_click_pressed(tag, reltag, e)
+  const sx = typeof document != 'undefined' ? (document.documentElement?.scrollLeft ?? 0) : 0
+  const sy = typeof document != 'undefined' ? (document.documentElement?.scrollTop ?? 0) : 0
+  const pageX = typeof e?.pageX == 'number' ? e.pageX : (e?.clientX ?? 0) + sx
+  const pageY = typeof e?.pageY == 'number' ? e.pageY : (e?.clientY ?? 0) + sy
+  const cx = pageX - sx
+  const cy = pageY - sy
+  const altKey = !!e?.altKey
+  const fallback = () => {
+    const fake = typeof document?.createElement == 'function' ? document.createElement('span') : { closest: () => null, contains: () => false, textContent: '' }
+    fake.textContent = pressed.text
+    const csx = typeof document != 'undefined' ? (document.documentElement?.scrollLeft ?? 0) : 0
+    const csy = typeof document != 'undefined' ? (document.documentElement?.scrollTop ?? 0) : 0
+    const ev = { target: fake, pageX: csx + cx, pageY: csy + cy, altKey, shiftKey: false, ctrlKey: false, metaKey: false, button: 0, stopPropagation() {}, preventDefault() {} }
+    orig.call(self, id, tag, reltag, ev)
+  }
+  if (!_send_open_tag(pressed.tag, fallback)) return orig.call(self, id, tag, reltag, e)
+  e?.stopPropagation?.()
+  e?.preventDefault?.()
+}
+
+// wraps window._handleTagClick once, keeping the app's handler on `windows.tag_orig` and
+// refreshing `windows.on_tag` on code updates without wrapping a second time. If the app has
+// not yet mounted its first Item when _start_windows runs, waits via a one-shot property setter
+// so Item.svelte's `if (!window._handleTagClick)` still installs the app's handler first
+function _wrap_tag_click(windows) {
+  if (typeof window == 'undefined' || !windows || _notify_fixed_view()) return false
+  windows.on_tag = function (id, tag, reltag, e) {
+    return _handle_tag_click(windows.tag_orig, this, id, tag, reltag, e)
+  }
+  if (windows.tag_wrap) return true
+  if (typeof window._handleTagClick != 'function') {
+    if (!windows.tag_latch) {
+      windows.tag_latch = true
+      try {
+        Object.defineProperty(window, '_handleTagClick', {
+          configurable: true,
+          get: () => undefined,
+          set: fn => {
+            delete window._handleTagClick
+            window._handleTagClick = fn
+            windows.tag_latch = false
+            if (typeof fn == 'function') windows.wrap_tag?.()
+          },
+        })
+      } catch (e) {
+        windows.tag_latch = false
+      }
+    }
+    return false
+  }
+  windows.tag_orig = window._handleTagClick
+  windows.tag_wrap = function (id, tag, reltag, e) {
+    return windows.on_tag.call(this, id, tag, reltag, e)
+  }
+  window._handleTagClick = windows.tag_wrap
+  return true
+}
+
 // the windows' channel, once per page (skipped on fixed shared views): each window says it is
 // there (start, when asked, every SEND_HELLO_MS, and at a use, at most once a second) with its
 // last use time, and `bye` at pagehide. Another account's message or a left account is ignored
 function _start_windows() {
   if (typeof BroadcastChannel != 'function' || _notify_fixed_view()) return
   const api = { show: item => _send_ask(item), linked: _send_linked, toggle: _send_press }
-  if (window._todoer_windows) return void Object.assign(window._todoer_windows, api)
+  if (window._todoer_windows) {
+    Object.assign(window._todoer_windows, api)
+    window._todoer_windows.wrap_tag = () => typeof _wrap_tag_click == 'function' && _wrap_tag_click(window._todoer_windows)
+    window._todoer_windows.wrap_tag()
+    return
+  }
   const me = _notifier_id()
-  const windows = (window._todoer_windows = { me, channel: new BroadcastChannel(SEND_CHANNEL), peers: new Map(), pending: null, hold: null, n: 0, last: null, reported: null, shown: null, sel: null, seen_at: 0, acted: 0, used: document.hasFocus() ? Date.now() : 0, said: 0, ...api })
+  const windows = (window._todoer_windows = { me, channel: new BroadcastChannel(SEND_CHANNEL), peers: new Map(), pending: null, hold: null, n: 0, last: null, reported: null, shown: null, sel: null, seen_at: 0, acted: 0, used: document.hasFocus() ? Date.now() : 0, said: 0, ask_link: 0, hidden: false, tag_orig: null, tag_wrap: null, tag_latch: false, on_tag: null, wrap_tag: null, ...api })
+  windows.wrap_tag = () => typeof _wrap_tag_click == 'function' && _wrap_tag_click(windows)
+  windows.wrap_tag()
   let replies = 0
-  let hidden = false
   windows.say = (type, more = {}) => {
-    if (hidden || _notify_account_left() || _notify_fixed_view()) return
+    if (windows.hidden || _notify_account_left() || _notify_fixed_view()) return
     try {
       const since = _send_since()
       const ordered = type == 'selected' || type == 'took' || (type == 'hello' && 'at' in more)
@@ -4765,7 +4965,7 @@ function _start_windows() {
   const look = () => `${!!_send_peer()}|${_send_linked()}`
   windows.channel.onmessage = event => {
     const message = event?.data
-    if (hidden || !message || typeof message != 'object' || typeof message.id != 'string' || message.id == me) return
+    if (windows.hidden || !message || typeof message != 'object' || typeof message.id != 'string' || message.id == me) return
     if ((message.uid ?? null) !== _send_account() || _notify_account_left() || _notify_fixed_view()) return
     const before = look()
     const wasLinked = _send_linked()
@@ -4788,11 +4988,15 @@ function _start_windows() {
     // that waits for its saved id (the link's identity changed: retired below), and the fallback
     // of a row's ask that then times out (it was sent as the holder: no local open, no `who`)
     const mine = _send_since()
+    const leaving = message.type == 'bye' && windows.pending?.kind == 'ask' && windows.pending.fallback && windows.pending.to == message.id
+    if (leaving && windows.pending.shift) windows.pending.gone = true
+    const temp_link = !!windows.ask_link && windows.ask_link === mine
     let yielded = false
     if (message.type == 'unlink' && message.to == me && mine > 0) _send_toggle(false)
     else if (message.on && mine > 0 && message.type != 'bye' && message.type != 'unlink') {
       const theirs = Number(message.since) || 0
       if (theirs > mine || (theirs == mine && message.id > me)) {
+        windows.ask_link = 0
         try {
           sessionStorage.removeItem(SEND_KEY)
         } catch (e) {}
@@ -4800,20 +5004,22 @@ function _start_windows() {
       }
       if (message.type != 'who') windows.say('hello')
     }
-    else if (_send_on() && _send_peer() != shows && message.type != 'who') windows.say('hello')
+    else if (_send_on() && _send_peer() != shows && message.type != 'who' && !temp_link) windows.say('hello')
     // retire deferred work if the link ended/changed or the partner was replaced (keeping a
-    // pending row ask when the sole partner left via bye so its local fallback can open the item)
-    const partner = _send_partner()
+    // pending ask when its sole partner left via bye, or a Shift ask when its recipient left via
+    // bye even with another window open, so its local action still runs)
+    let partner = _send_partner()
     if (wasLinked && !_send_linked()) {
-      if (!(message.type == 'bye' && windows.pending?.kind == 'ask' && windows.pending.fallback && windows.pending.to == message.id)) _send_retire(windows)
+      if (!leaving) _send_retire(windows)
     } else {
       _send_cancel(windows, p => {
         if (p.kind == 'save') return !_send_same_link(p.link, _send_link(windows)) || (p.ask && !partner)
         if (p.kind == 'take') return partner !== p.id || (!p.asked && message.id == partner && nextTarget !== p.item)
-        if (p.kind == 'ask') return !!partner && partner !== p.to
+        if (p.kind == 'ask') return !p.gone && !!partner && partner !== p.to
         return false
       })
-      if (!partner && !((windows.pending?.kind == 'ask' && windows.pending.fallback) || (windows.pending?.kind == 'save' && windows.pending.ask))) _set_shown(windows, null)
+      partner = _send_partner()
+      if (!partner && !((windows.pending?.kind == 'ask' && windows.pending.fallback === true) || (windows.pending?.kind == 'save' && windows.pending.ask))) _set_shown(windows, null)
     }
     if (message.type != 'bye' && message.type != 'unlink') {
       if (message.id == partner && message.at != null && Number.isFinite(Number(message.at))) windows.seen_at = Math.max(windows.seen_at ?? 0, Number(message.at))
@@ -4830,16 +5036,20 @@ function _start_windows() {
               if (!asked) windows.sel = stamp
             } else {
               _send_cancel(windows)
-              if (!asked && !message.item) { windows.sel = stamp; _set_shown(windows, null) }
-              else _send_take(message, asked, end)
+              partner = _send_partner()
+              if (partner === message.id) {
+                if (!asked && !message.item) { windows.sel = stamp; _set_shown(windows, null) }
+                else _send_take(message, asked, end)
+              }
             }
           }
         }
       }
       else if (message.type == 'took' && windows.pending?.kind == 'ask' && windows.pending.n == message.n && windows.pending.to == message.id) _send_cancel(windows, null, true)
     }
-    if (partner && partner !== prevPartner && replies === saidBefore) windows.say('hello')
-    if (partner) _send_sync_shown(windows, partner)
+    const still_temp = !!windows.ask_link && windows.ask_link === _send_since()
+    if (partner && partner !== prevPartner && replies === saidBefore && !still_temp) windows.say('hello')
+    if (partner && !still_temp) _send_sync_shown(windows, partner)
     if (yielded || look() != before || windows.shown !== prevShown) _bin_buttons(_selected_item())
   }
   const acted = () => { windows.acted++ }
@@ -4856,11 +5066,11 @@ function _start_windows() {
   document.addEventListener('keydown', used, true)
   window.addEventListener('pagehide', () => {
     windows.say('bye')
-    hidden = true
+    windows.hidden = true
   })
   window.addEventListener('pageshow', e => {
-    if (!hidden) return
-    hidden = false
+    if (!windows.hidden) return
+    windows.hidden = false
     if (e?.persisted) windows.say('who')
   })
   let drawn = look()
@@ -5010,21 +5220,32 @@ function _open_here(item, selection, checked = false) {
 
 // selects a row's item: if linked with a live partner and listed (waiting for its first save if
 // unsaved), keeps/becomes the list window when this window has no target or both have targets
-// (giving our target up to SEND_LIST_QUERY or '' if it names a target, with a short hold against
-// no-target scroll-up) and asks the partner to show it; otherwise opens locally (and tells a
-// no-target partner unasked, or asks `who` when alone & on)
-function _select_item(item, selection, checked = false) {
+// (or when `force_other` is true from a Shift+click, which also links if unlinked and forces
+// this window to become the list regardless of the other window's state), giving our target up
+// to SEND_LIST_QUERY or '' if it names a target with a short hold against no-target scroll-up,
+// and asks the partner to show it; otherwise opens locally (and tells a no-target partner
+// unasked, or asks `who` when alone & on)
+function _select_item(item, selection, checked = false, force_other = false, edit_fallback = false) {
   const windows = typeof window != 'undefined' ? window._todoer_windows : null
-  const to = windows && typeof _send_partner == 'function' && !_notify_fixed_view() && !_notify_account_left() ? _send_partner() : null
+  const can_link = !!windows && !windows.hidden && !_notify_fixed_view() && !_notify_account_left()
   const listed = !!item && typeof _bin_row == 'function' && !!_bin_row(item)
+  const shift = !!force_other && !!item?.saved_id
+  if (!shift && windows && windows.ask_link && typeof _send_since == 'function' && windows.ask_link === _send_since() && typeof _send_cancel == 'function')
+    _send_cancel(windows)
+  let to = can_link && typeof _send_partner == 'function' ? _send_partner() : null
+  if (shift && !to && listed && can_link && typeof _send_linked == 'function' && !_send_linked() && typeof _send_peer == 'function' && _send_peer() && typeof _send_toggle == 'function') {
+    _send_toggle(true)
+    to = _send_partner()
+    if (to) windows.ask_link = _send_since()
+  }
   const mine = typeof _window_target == 'function' && !!_window_target()
-  if (to && listed && (!mine || windows.peers.get(to)?.target)) {
+  if (to && listed && (shift || !mine || windows.peers.get(to)?.target)) {
     const acted = windows.acted
     const top = document.body.scrollTop
     const uid = _send_account()
     const hold = mine ? _hold_scroll(top) : null
     if (mine) { MindBox.elem?.blur?.(); MindBox.set(_window_target(SEND_LIST_QUERY) ? '' : SEND_LIST_QUERY) }
-    if (item.saved_id) _send_ask(item, { fallback: true, selection, checked })
+    if (item.saved_id) _send_ask(item, { fallback: true, selection, checked, edit: shift && edit_fallback, shift })
     else _send_selected(item, false, null, true, selection, checked)
     _sync_marks(item, true)
     _bin_buttons(_selected_item())
@@ -5044,7 +5265,9 @@ function _select_item(item, selection, checked = false) {
   }
   windows?.hold?.()
   if (windows) windows.shown = null
-  if (!_open_here(item, selection, checked)) return false
+  if (edit_fallback) {
+    if (!_edit_item(item, selection, checked)) return false
+  } else if (!_open_here(item, selection, checked)) return false
   if (to && typeof _send_selected == 'function') _send_selected(item)
   return true
 }
@@ -5107,10 +5330,10 @@ function _select_range(item, range, edit = false) {
 function _edit_item(item, selection, checked = false) {
   const ranged = Array.isArray(selection)
   const text = ranged ? item.text.slice(...selection) : selection
-  if (typeof item.select != 'function') return MindBox.set(item.name, { edit: text })
-  if (!item.select()) return
-  if (checked) return _select_range(item, ranged ? selection : null, true)
-  if (typeof document == 'undefined' || typeof _update_dom != 'function' || !item.id) return MindBox.edit_target(text)
+  if (typeof item.select != 'function') return MindBox.set(item.name, { edit: text }), true
+  if (!item.select()) return false
+  if (checked) return _select_range(item, ranged ? selection : null, true), true
+  if (typeof document == 'undefined' || typeof _update_dom != 'function' || !item.id) return MindBox.edit_target(text), true
   if (typeof navigator != 'undefined' && navigator.maxTouchPoints) MindBox.elem?.focus?.()
   _update_dom().then(() => {
     const target = document.querySelector('.container.target')
@@ -5143,6 +5366,7 @@ function _edit_item(item, selection, checked = false) {
       target.dispatchEvent(new Event('click'))
     }
   })
+  return true
 }
 
 // a notification's click: this window forward (the browser grants the click's activation to the
