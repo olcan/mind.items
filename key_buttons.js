@@ -396,9 +396,9 @@ function key_buttons_backdrop_frame(look, guests = 0, strip = 0, split = false) 
 // the window has room for the whole piece; in a narrower window they shrink to a button's gap, so
 // that the strip's first button is not cut off at the window's left edge (with today's sizes the
 // seven buttons, the reload button and the sparkle then fit down to 292 px).
-// A WINDOW BESIDE THE ONE WITH THE FOCUS SHOWS NO BAR (the owner, 2026-11-28: "the rest of the
-// bar is also not useful unless window is focused"): under the class that key_buttons_create keeps on the
-// document's root the bar's pieces are not displayed, and neither is the vault item's sparkle,
+// A WINDOW BESIDE THE ONE WITH THE FOCUS SHOWS NO BAR (the owner, 2026-11-28: "the rest of the bar
+// is also not useful unless window is focused"): under the class that key_buttons_create keeps on
+// the document's root the bar's pieces are not displayed, and neither is the vault item's sparkle,
 // which stands in the bar and has no pulse there. NOT DISPLAYED, not merely invisible: a piece
 // without a box is in nobody's way (the todoer keeps a selected row clear of the strip by the
 // strip's box, and an invisible strip still had one: the code review of 2026-11-28)
@@ -1536,10 +1536,10 @@ function key_buttons_create() {
   //   window without the focus gives it the focus and is then delivered, and a bar that returned
   //   at the focus would stand under that press, which was aimed at the page that showed there.
   //   It came back at the next tick, up to a fifth of a second on; the owner, 2026-11-28, of the
-  //   switch between two windows, where the one bar goes at once: "a bit more flickery" (in 94
-  //   recorded switches neither window showed a bar for 95 ms in the middle, 194 at most). A
-  //   tick still brings it back where no focus event told (a phone), or where that moment found
-  //   a press down.
+  //   switch between two windows, where the one bar goes at once: "a bit more flickery" (in
+  //   118 recorded switches the one bar went 8 ms after the blur and the other came back 4 to
+  //   194 ms after its focus, 102 in the middle). A tick still brings it back where no focus
+  //   event told (a phone), or where that moment found a press down.
   // - AND NORMALLY NOT UNDER A PRESS that the item saw begin while it was away (glass_start marks
   //   it): the bar that returned between a press and its release would take the release, and the
   //   click would reach neither the page nor a button. The mark holds until the release is seen,
