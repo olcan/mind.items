@@ -19522,6 +19522,71 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           }
         )
       }
+
+      // 8d. Review 2: an item deleted while its row is pressed. The widget defers its rebuild while
+      //     a row is pressed, so the click still reaches the attached row. The app's item then
+      //     throws on a read of its fields and refuses a select: the click must end quietly, as on
+      //     the released item, with and without Shift, on a todo row and on a waiting row: the
+      //     query as it was, nothing sent, no link.
+      {
+        const bus4 = makeBus()
+        const a = makeWindow(bus4, { id: 'R4A', now: 1_700_000_150_000 })
+        const b = makeWindow(bus4, { id: 'R4B', now: 1_700_000_150_000 })
+        for (const w of [a, b]) {
+          w.makeItem('t1', { saved_id: 's_t1', name: '#t1', text: '#t1\n#todo saved task', tags: ['#todo'], tags_visible: ['#todo'] })
+          w.env._start_windows()
+        }
+        a.makeItem('d1', { saved_id: 's_d1', name: '#d1', text: '#d1\n#todo doomed task', tags: ['#todo'], tags_visible: ['#todo'] })
+        a.makeItem('wd', { saved_id: 's_wd', name: '#wd', text: 'doomed waiting', tags: [], tags_visible: [] })
+        bus4.flush()
+
+        const widgetEl = a.body.appendChild(new WinDomNode('div', { id: 'w_deleted', className: 'todoer-widget' }))
+        const widgetItem = { store: { w_deleted: { options: {} } }, _global_store: {} }
+        a.env._waits = it => (it.id == 'wd' ? 'reply' : null)
+        a.env._waiting_parts = it => [it.name, 'hello', 'hello']
+        a.env._wait_key_of = () => 'k_wd'
+        a.env._link_waiting_wiki = s => s
+        a.env._mark_tags = s => s
+        a.env._ = { escape: s => s, unescape: unesc }
+        a.env._resolve_tag = (l, t) => t
+        a.env._wire_row_links = () => {}
+        a.env.dispatch_task = () => {}
+        a.env.__render(widgetEl, widgetItem)
+        const rowDiv = id => widgetEl.querySelectorAll('.list-item-container').find(r => r.getAttribute('data-id') == id)?.querySelector('.list-item')
+        const rows = { d1: rowDiv('d1'), wd: rowDiv('wd') }
+
+        // the app's deleted item: gone from the lookup, its fields throw, its select refuses
+        const doom = id => {
+          const it = a.items.get(id)
+          for (const key of [id, it.name, it.saved_id]) a.items.delete(key)
+          a.itemList.splice(a.itemList.indexOf(it), 1)
+          for (const field of ['saved_id', 'name', 'label', 'text', 'tags'])
+            Object.defineProperty(it, field, { get() { throw new Error(`item ${id} deleted`) } })
+          it.select = () => false
+        }
+        a.setBox('#todo')
+        b.setBox('#startB')
+        doom('d1')
+        doom('wd')
+        const click = (id, shiftKey) => {
+          const sent0 = bus4.sent.length
+          let threw = null
+          try {
+            rows[id].onclick(mkEv(rows[id], { type: 'click', shiftKey }))
+          } catch (e) {
+            threw = String(e?.message ?? e)
+          }
+          bus4.flush()
+          return [threw, a.getBox(), bus4.sent.length - sent0, a.env._send_on(), a.win._todoer_windows.pending === null, b.getBox()]
+        }
+        const deletedRows = { todoPlain: click('d1', false), todoShift: click('d1', true), waitPlain: click('wd', false), waitShift: click('wd', true) }
+        const quiet = [null, '#todo', 0, false, true, '#startB']
+        check(
+          'shift+click review 2: a click on a row whose item was deleted while the row was pressed ends quietly, with and without Shift (the query kept, nothing sent, no link)',
+          { rendered: [!!rows.d1, !!rows.wd], ...deletedRows },
+          { rendered: [true, true], todoPlain: quiet, todoShift: quiet, waitPlain: quiet, waitShift: quiet }
+        )
+      }
     }
   })())
 

@@ -419,6 +419,9 @@ function __render(widget, widget_item) {
         e.preventDefault()
         // ignore clicks too close to an item being let go (as a todo's row does)
         if (Date.now() - last_unchoose_time < 250 && Date.now() - last_choose_time > 500) return
+        // an item deleted while its row was pressed (the row stays until the pointer is up): its
+        // fields throw, and there is nothing to select
+        if (!_item(item.id, { silent: true })) return
         _select_item(item, null, false, !!item.saved_id && typeof _is_shift_click == 'function' && _is_shift_click(e))
       }
       container.appendChild(div)
@@ -629,6 +632,9 @@ function __render(widget, widget_item) {
         Date.now() - last_choose_time > 500
       )
         return
+      // an item deleted while its row was pressed (the row stays until the pointer is up): its
+      // fields throw, and there is nothing to select or edit
+      if (!_item(item.id, { silent: true })) return
 
       // if clicked item is already target, then edit, otherwise we just target & scroll
       // if we skip edit, then we still select text in case item is clicked directly to edit
