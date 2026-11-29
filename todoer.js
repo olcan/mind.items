@@ -4401,13 +4401,13 @@ function _notify_show(facts, onclick, wait = NOTIFY_SW_WAIT_MS) {
 //   show an item without changing the caller's query or scroll (updating a list caller's mark and
 //   buttons on `took`, resolving true on `took` else false, leaving the link intact on timeout),
 //   `linked()`, and `toggle()`.
-// - Shift+click on an app tag (except the log tag or one naming a single unsaved item) with
-//   another window open links if needed and asks the partner to show it — as an item (`selected`)
-//   when the tag names one saved item, or as a search (`query`) when it names none or several —
-//   while keeping this window's query and scroll, falling back to a regular click after
-//   SEND_ACK_MS if no answer arrives; Shift+click on a todoer row links if needed, forces this
-//   window to become the list regardless of the other window's state, and asks the partner to
-//   show the item.
+// - Shift+click on an app tag (except one naming a single unsaved item) with another window
+//   open links if needed and asks the partner to show it — as an item (`selected`) when the tag
+//   names one saved item, or as a search (`query`) when it names none or several or is the log
+//   tag (never an item's name) — while keeping this window's query and scroll, falling back to
+//   a regular click after SEND_ACK_MS if no answer arrives; Shift+click on a todoer row links
+//   if needed, forces this window to become the list regardless of the other window's state,
+//   and asks the partner to show the item.
 const SEND_KEY = 'mindpage_todoer_send'
 const SEND_CHANNEL = 'mindpage_todoer_windows'
 const SEND_LIST_QUERY = '#todo' // the one query written when a window with a target becomes the list
@@ -4569,7 +4569,7 @@ function _send_toggle(on = !_send_on()) {
 // runs the regular click callback once if nothing intervened
 function _send_ask(item, { fallback = false, acted_at = null, selection = null, checked = false, acted = null, open = null, edit = false, shift = false, query = null } = {}) {
   const windows = window._todoer_windows
-  const ask_query = typeof query == 'string' && query.startsWith('#') && query.length > 1 && query.toLowerCase() != '#log' ? query : null
+  const ask_query = typeof query == 'string' && query.startsWith('#') && query.length > 1 ? query : null
   const target = ask_query ? null : typeof item == 'string' ? _item(item, { silent: true }) : item
   if (!windows || (!ask_query && !target) || _notify_fixed_view() || _notify_account_left()) return Promise.resolve(false)
   if (!shift && windows.ask_link && windows.ask_link === _send_since()) _send_cancel(windows)
@@ -4802,7 +4802,7 @@ function _send_take(message, asked, until = null) {
 // hold release, and blur are not undone)
 function _send_take_query(message, until = null) {
   const windows = window._todoer_windows
-  if (!windows || typeof message?.id != 'string' || typeof message?.tag != 'string' || !message.tag.startsWith('#') || message.tag.length < 2 || message.tag.toLowerCase() == '#log' || !message.n || _notify_fixed_view() || _notify_account_left()) return false
+  if (!windows || typeof message?.id != 'string' || typeof message?.tag != 'string' || !message.tag.startsWith('#') || message.tag.length < 2 || !message.n || _notify_fixed_view() || _notify_account_left()) return false
   if (message.to != null && message.to !== windows.me) return false
   if (typeof MindBox == 'undefined' || typeof MindBox.set != 'function') return false
   const end = until ?? (message.until != null && Number.isFinite(Number(message.until)) ? Number(message.until) : Date.now() + SEND_TAKE_MS)
@@ -4890,14 +4890,15 @@ function _tag_click_pressed(tag, reltag, e) {
 
 // opens `tag` in the other window, linking first if unlinked and a live peer stands: as an item
 // (`selected`) when `tag` names one saved item, or as a search (`query`) when it names none or
-// several; the log tag and a tag naming one unsaved item stay regular clicks. Returns true when
-// the ask was sent (running `fallback` once on timeout if nothing intervened), else false so the
-// caller leaves/runs the regular click untouched
+// several or is the log tag (which the app reserves for log entries and never takes as an item's
+// name, so it is not looked up); a tag naming one unsaved item stays a regular click. Returns
+// true when the ask was sent (running `fallback` once on timeout if nothing intervened), else
+// false so the caller leaves/runs the regular click untouched
 function _send_open_tag(tag, fallback) {
   const windows = typeof window != 'undefined' ? window._todoer_windows : null
   if (!windows || windows.hidden || _notify_fixed_view() || _notify_account_left()) return false
-  if (typeof tag != 'string' || !tag.startsWith('#') || tag.length < 2 || tag.toLowerCase() == '#log') return false
-  const item = _item(tag, { silent: true })
+  if (typeof tag != 'string' || !tag.startsWith('#') || tag.length < 2) return false
+  const item = tag.toLowerCase() == '#log' ? null : _item(tag, { silent: true })
   if (item && !item.saved_id) return false
   let to = _send_partner()
   if (!to) {
@@ -4912,7 +4913,7 @@ function _send_open_tag(tag, fallback) {
 }
 
 // composes with the app's window._handleTagClick(id, tag, reltag, e): on a Shift-alone primary
-// press (except the log tag or one naming a single unsaved item) with another window reachable,
+// press (except on a tag naming a single unsaved item) with another window reachable,
 // cancels the event as the app's handler would and asks the other window to show the item or
 // search, keeping a fallback that invokes `orig` with the original tag/reltag and a detached
 // target holding the pressed text up to the caret; every other press calls `orig` directly with

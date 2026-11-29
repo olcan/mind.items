@@ -18640,7 +18640,6 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           w.makeItem('b1', { saved_id: 's_b1', name: '#beta', text: '#beta\nsecond' })
           w.makeItem('g1', { saved_id: 's_g1', name: '#gamma', text: '#gamma\nthird' })
           w.makeItem('u1', { saved_id: null, name: '#unsaved', text: '#unsaved\nnot saved' })
-          w.makeItem('l1', { saved_id: 's_l1', name: '#log', text: '#log\nentry' })
           w.makeItem('d1', { saved_id: 's_d1', name: 'id:d1', text: '#dup first' })
           w.makeItem('d2', { saved_id: 's_d2', name: 'id:d2', text: '#dup second' })
         }
@@ -18677,7 +18676,6 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         const passShiftCtrl = checkPass('a1', '#beta', '#beta', { ctrlKey: true })
         const passShiftMeta = checkPass('a1', '#beta', '#beta', { metaKey: true })
         const passRight = checkPass('a1', '#beta', '#beta', { button: 2 })
-        const passLog = checkPass('a1', '#log', '#log', {})
         const passUnsaved = checkPass('a1', '#unsaved', '#unsaved', {})
 
         // (b) Unlinked A & B: Shift+click #beta in A -> cancels event, links, asks B, orig NOT called
@@ -18737,13 +18735,13 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           'shift+click wrapper decisions: pass-through preserves this/args/return; taken links & opens both ways',
           {
             passPlain, passShiftAlt, passShiftCtrl, passShiftMeta, passRight,
-            passLog, passUnsaved, passAloneOn, passNoPeer, noPeerSkipsCaret,
+            passUnsaved, passAloneOn, passNoPeer, noPeerSkipsCaret,
             passAccountLeft, passHidden,
             unlinkedTaken, unlinkedState, sentUnlinked, sentLinkedA, linkedReused, sentLinkedB, boxesAfterB,
           },
           {
             passPlain: OK, passShiftAlt: OK, passShiftCtrl: OK, passShiftMeta: OK, passRight: OK,
-            passLog: OK, passUnsaved: OK, passAloneOn: OK, passNoPeer: OK, noPeerSkipsCaret: 0,
+            passUnsaved: OK, passAloneOn: OK, passNoPeer: OK, noPeerSkipsCaret: 0,
             passAccountLeft: [true, true], passHidden: [true, true],
             unlinkedTaken: [true, true, true],
             unlinkedState: ['#alpha', 720, '#beta', true, 0, 'TA'],
@@ -19592,8 +19590,9 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       // 9a. Arbitrary-tag Shift+click sender decisions and wire messages:
       //     one saved item (`selected`), one unsaved item (regular click), missing / search /
       //     ambiguous / parent-prefix-without-item (`query` with tag/to/n/at/until/target),
-      //     #log / #LOG (regular click), no reachable window (regular click), both linked
-      //     directions, and public show('#missing') still refusing without sending `query`.
+      //     #log / #LOG (`query` with the tag as pressed, never `selected` for the one item
+      //     named so, and the other window applies it), no reachable window (regular click),
+      //     both linked directions, and public show('#missing') still refusing without `query`.
       {
         const busQ = makeBus()
         const qA = makeWindow(busQ, { id: 'QA', now: 1_700_000_200_000, scrollTop: 740, headerTop: 595 })
@@ -19626,8 +19625,6 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           return [hQA.calls.length - calls0 === 1, ret === `orig:a1:${tag}`, !ev.stopped && !ev.prevented, busQ.sent.length === sent0, qA.env._send_on(), qB.getBox()]
         }
         const unsavedRegular = checkRegular('#unsaved')
-        const logRegular = checkRegular('#log')
-        const logUpperRegular = checkRegular('#LOG')
 
         // Unlinked A Shift+clicks missing tag #missing -> links, sends `query` (not `selected`), B applies, link confirmed
         const sentMissing0 = busQ.sent.length
@@ -19654,6 +19651,24 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           qA.getBox(), qA.getScrollTop(), qB.getBox(),
           busQ.sent.slice(sentSearch0).map(m => [m.from, m.data.type, m.data.tag ?? null, m.data.to ?? null, !!m.data.n, m.data.target]),
         ]
+
+        // Linked holder A Shift+clicks the log tag (each window holds ONE saved item named so,
+        // which the app never takes as an item's name) -> sends `query` with the tag as pressed,
+        // never `selected` for that item, and B applies it as written
+        const askLog = tag => {
+          const sent0 = busQ.sent.length
+          const calls0 = hQA.calls.length
+          const ev = mkEv(mA)
+          qA.win._handleTagClick('a1', tag, tag, ev)
+          busQ.flush()
+          return [
+            ev.stopped, ev.prevented, hQA.calls.length - calls0,
+            qA.getBox(), qA.getScrollTop(), qB.getBox(),
+            busQ.sent.slice(sent0).map(m => [m.from, m.data.type, m.data.tag ?? null, m.data.item ?? null, m.data.to ?? null, !!m.data.n, m.data.target]),
+          ]
+        }
+        const linkedLog = askLog('#log')
+        const linkedLogUpper = askLog('#LOG')
 
         // Linked holder A Shift+clicks saved item #beta -> still sends `selected` (no `tag`)
         const sentItem0 = busQ.sent.length
@@ -19705,15 +19720,13 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         check(
           'shift+click arbitrary tag sender: item/unsaved/log/missing/search/dup/nested/alone decisions and query wire shape',
           {
-            unsavedRegular, logRegular, logUpperRegular, unlinkedMissing, linkedSearch,
+            unsavedRegular, unlinkedMissing, linkedSearch, linkedLog, linkedLogUpper,
             linkedItem, nonHolderDup, nestedQuery, showMissing, aloneLinkedMissing, aloneUnlinkedDup,
           },
           {
             unsavedRegular: [true, true, true, true, false, '#gamma'],
-            logRegular: [true, true, true, true, false, '#gamma'],
-            logUpperRegular: [true, true, true, true, false, '#gamma'],
             unlinkedMissing: [
-              true, true, 3,
+              true, true, 1,
               '#alpha', 740, null,
               '#missing', true, 0, 'QA',
               [
@@ -19729,6 +19742,20 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               [
                 ['QA', 'query', '#search', 'QB', true, 's_a1'],
                 ['QB', 'took', null, null, true, null],
+              ],
+            ],
+            linkedLog: [
+              true, true, 0, '#alpha', 740, '#log',
+              [
+                ['QA', 'query', '#log', null, 'QB', true, 's_a1'],
+                ['QB', 'took', null, null, null, true, null],
+              ],
+            ],
+            linkedLogUpper: [
+              true, true, 0, '#alpha', 740, '#LOG',
+              [
+                ['QA', 'query', '#LOG', null, 'QB', true, 's_a1'],
+                ['QB', 'took', null, null, null, true, null],
               ],
             ],
             linkedItem: ['#beta', ['s_b1', false, 'QB', true, 's_a1']],
@@ -19753,8 +19780,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       //     (last/reported/shown/row mark/bin buttons), answers `took` only after apply succeeds,
       //     never echoes `selected` back on _on_search; refuses non-partner, wrong `to`, past
       //     `until`, beaten stamp (vs sel and vs pending take), fixed view, account left, invalid
-      //     tag/#log/missing n, and unable-to-apply (throws or returns false, restoring state and
-      //     letting sender fall back once).
+      //     tag/missing n, and unable-to-apply (the setter throws: the five bookkeeping fields
+      //     are restored, nothing is answered, and the sender falls back once).
       {
         const busT = makeBus()
         const tA = makeWindow(busT, { id: 'TA', now: 1_700_000_210_000 })
@@ -19868,9 +19895,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           return tB.env._send_take_query({ id: 'TA', tag: '#left', to: 'TB', n: 'TA:17', at: baseAt + 200, until: tB.clock.now + 2000 })
         })
         tB.win._notification_account_left = false
-        // (6) Invalid tag / #log / missing n
+        // (6) Invalid tag / missing n
         const refInvalid = [
-          tB.env._send_take_query({ id: 'TA', tag: '#log', to: 'TB', n: 'TA:18', at: baseAt + 300, until: tB.clock.now + 2000 }),
           tB.env._send_take_query({ id: 'TA', tag: '#', to: 'TB', n: 'TA:19', at: baseAt + 300, until: tB.clock.now + 2000 }),
           tB.env._send_take_query({ id: 'TA', tag: 'plain', to: 'TB', n: 'TA:20', at: baseAt + 300, until: tB.clock.now + 2000 }),
           tB.env._send_take_query({ id: 'TA', tag: '#ok', to: 'TB', n: '', at: baseAt + 300, until: tB.clock.now + 2000 }),
@@ -19928,7 +19954,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             pendingKeptOnRefuse: true,
             refFixed: false,
             refAccountLeft: [false, true, 0],
-            refInvalid: [false, false, false, false],
+            refInvalid: [false, false, false],
             failDuring: [1, '#t1', 's_t1', 's_t1', true, true, null, 0, 0],
             failAfterTimeout: [['#cannot_apply'], false, null, '#t1'],
           }
