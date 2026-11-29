@@ -250,6 +250,7 @@ const picked =
     '_send_selected',
     '_send_when_saved',
     '_send_take',
+    '_send_take_query',
     '_is_shift_click',
     '_send_can_open_other',
     '_tag_click_pressed',
@@ -6932,6 +6933,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         '_send_selected',
         '_send_when_saved',
         '_send_take',
+        '_send_take_query',
         '_is_shift_click',
         '_send_can_open_other',
         '_tag_click_pressed',
@@ -11265,6 +11267,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         '_send_selected',
         '_send_when_saved',
         '_send_take',
+        '_send_take_query',
         '_is_shift_click',
         '_send_can_open_other',
         '_tag_click_pressed',
@@ -18674,8 +18677,6 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         const passShiftCtrl = checkPass('a1', '#beta', '#beta', { ctrlKey: true })
         const passShiftMeta = checkPass('a1', '#beta', '#beta', { metaKey: true })
         const passRight = checkPass('a1', '#beta', '#beta', { button: 2 })
-        const passMissing = checkPass('a1', '#missing', '#missing', {})
-        const passDup = checkPass('a1', '#dup', '#dup', {})
         const passLog = checkPass('a1', '#log', '#log', {})
         const passUnsaved = checkPass('a1', '#unsaved', '#unsaved', {})
 
@@ -18736,13 +18737,13 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           'shift+click wrapper decisions: pass-through preserves this/args/return; taken links & opens both ways',
           {
             passPlain, passShiftAlt, passShiftCtrl, passShiftMeta, passRight,
-            passMissing, passDup, passLog, passUnsaved, passAloneOn, passNoPeer, noPeerSkipsCaret,
+            passLog, passUnsaved, passAloneOn, passNoPeer, noPeerSkipsCaret,
             passAccountLeft, passHidden,
             unlinkedTaken, unlinkedState, sentUnlinked, sentLinkedA, linkedReused, sentLinkedB, boxesAfterB,
           },
           {
             passPlain: OK, passShiftAlt: OK, passShiftCtrl: OK, passShiftMeta: OK, passRight: OK,
-            passMissing: OK, passDup: OK, passLog: OK, passUnsaved: OK, passAloneOn: OK, passNoPeer: OK, noPeerSkipsCaret: 0,
+            passLog: OK, passUnsaved: OK, passAloneOn: OK, passNoPeer: OK, noPeerSkipsCaret: 0,
             passAccountLeft: [true, true], passHidden: [true, true],
             unlinkedTaken: [true, true, true],
             unlinkedState: ['#alpha', 720, '#beta', true, 0, 'TA'],
@@ -19165,7 +19166,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         busEmpty.flush()
         const emptyRelease = [emA.getBox(), emB.getBox()]
 
-        // (i) Row inline tag (elem.onclick): Shift+click #t1 opens in B keeping A's query; #todo stays regular click
+        // (i) Row inline tag (elem.onclick): Shift+click #t1 opens item in B keeping A's query; #todo opens search in B keeping A's query
         const busTag = makeBus()
         const aT = makeWindow(busTag, { id: 'RT_A', now: 1_700_000_098_000 })
         const bT = makeWindow(busTag, { id: 'RT_B', now: 1_700_000_098_000 })
@@ -19243,7 +19244,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             aloneOtherSelect: '#t2',
             emptyRelease: ['', '#t2'],
             afterRowTagShift: [true, '#t2', '#t1'],
-            afterRowTodoTagShift: ['#todo', '#t1'],
+            afterRowTodoTagShift: ['#t2', '#todo'],
           }
         )
       }
@@ -19585,6 +19586,688 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           'shift+click review 2: a click on a row whose item was deleted while the row was pressed ends quietly, with and without Shift (the query kept, nothing sent, no link)',
           { rendered: [!!rows.d1, !!rows.wd], ...deletedRows },
           { rendered: [true, true], todoPlain: quiet, todoShift: quiet, waitPlain: quiet, waitShift: quiet }
+        )
+      }
+
+      // 9a. Arbitrary-tag Shift+click sender decisions and wire messages:
+      //     one saved item (`selected`), one unsaved item (regular click), missing / search /
+      //     ambiguous / parent-prefix-without-item (`query` with tag/to/n/at/until/target),
+      //     #log / #LOG (regular click), no reachable window (regular click), both linked
+      //     directions, and public show('#missing') still refusing without sending `query`.
+      {
+        const busQ = makeBus()
+        const qA = makeWindow(busQ, { id: 'QA', now: 1_700_000_200_000, scrollTop: 740, headerTop: 595 })
+        const qB = makeWindow(busQ, { id: 'QB', now: 1_700_000_200_000, scrollTop: 595, headerTop: 595 })
+        const hQA = installAppHandler(qA)
+        const hQB = installAppHandler(qB)
+        for (const w of [qA, qB]) {
+          w.makeItem('a1', { saved_id: 's_a1', name: '#alpha', text: '#alpha\nbody #beta #search' })
+          w.makeItem('b1', { saved_id: 's_b1', name: '#beta', text: '#beta\nref #search' })
+          w.makeItem('g1', { saved_id: 's_g1', name: '#gamma', text: '#gamma\nthird' })
+          w.makeItem('u1', { saved_id: null, name: '#unsaved', text: '#unsaved\nnot saved' })
+          w.makeItem('l1', { saved_id: 's_l1', name: '#log', text: '#log\nentry' })
+          w.makeItem('d1', { saved_id: 's_d1', name: 'id:d1', text: '#dup first' })
+          w.makeItem('d2', { saved_id: 's_d2', name: 'id:d2', text: '#dup second' })
+          w.makeItem('nk1', { saved_id: 's_nk1', name: '#nopar/kid', text: '#nopar/kid\nchild without parent' })
+          w.env._start_windows()
+        }
+        busQ.flush()
+        qA.setBox('#alpha'); qA.setScrollTop(740)
+        qB.setBox('#gamma')
+        const mA = qA.body.appendChild(new WinDomNode('mark'))
+        const mB = qB.body.appendChild(new WinDomNode('mark'))
+
+        const checkRegular = (tag, rel = tag) => {
+          const sent0 = busQ.sent.length
+          const calls0 = hQA.calls.length
+          const ev = mkEv(mA)
+          const ret = qA.win._handleTagClick('a1', tag, rel, ev)
+          busQ.flush()
+          return [hQA.calls.length - calls0 === 1, ret === `orig:a1:${tag}`, !ev.stopped && !ev.prevented, busQ.sent.length === sent0, qA.env._send_on(), qB.getBox()]
+        }
+        const unsavedRegular = checkRegular('#unsaved')
+        const logRegular = checkRegular('#log')
+        const logUpperRegular = checkRegular('#LOG')
+
+        // Unlinked A Shift+clicks missing tag #missing -> links, sends `query` (not `selected`), B applies, link confirmed
+        const sentMissing0 = busQ.sent.length
+        const evMiss = mkEv(mA)
+        qA.win._handleTagClick('a1', '#missing', '#missing', evMiss)
+        busQ.flush()
+        const missMsgs = busQ.sent.slice(sentMissing0)
+        const missAsk = missMsgs.find(m => m.from == 'QA' && m.data.type == 'query')?.data ?? null
+        const unlinkedMissing = [
+          evMiss.stopped, evMiss.prevented, hQA.calls.length,
+          qA.getBox(), qA.getScrollTop(), qA.win._todoer_windows.shown,
+          qB.getBox(), qA.env._send_on(), qA.win._todoer_windows.ask_link, qB.env._send_partner(),
+          missMsgs.map(m => [m.from, m.data.type, m.data.tag ?? null, m.data.item ?? null, m.data.to ?? null, !!m.data.n]),
+          missAsk ? [missAsk.tag, 'item' in missAsk, missAsk.to, typeof missAsk.n == 'string' && missAsk.n.length > 0, typeof missAsk.at == 'number', missAsk.until - qA.clock.now, missAsk.target] : null,
+        ]
+
+        // Linked holder A Shift+clicks search tag #search -> reuses link (no `who`), sends `query`
+        const keptRec = qA.storage.get('mindpage_todoer_send')
+        const sentSearch0 = busQ.sent.length
+        qA.win._handleTagClick('a1', '#search', '#search', mkEv(mA))
+        busQ.flush()
+        const linkedSearch = [
+          qA.storage.get('mindpage_todoer_send') === keptRec,
+          qA.getBox(), qA.getScrollTop(), qB.getBox(),
+          busQ.sent.slice(sentSearch0).map(m => [m.from, m.data.type, m.data.tag ?? null, m.data.to ?? null, !!m.data.n, m.data.target]),
+        ]
+
+        // Linked holder A Shift+clicks saved item #beta -> still sends `selected` (no `tag`)
+        const sentItem0 = busQ.sent.length
+        qA.win._handleTagClick('a1', '#beta', '#beta', mkEv(mA))
+        busQ.flush()
+        const itemAsk = busQ.sent.slice(sentItem0).find(m => m.from == 'QA' && m.data.type == 'selected')?.data ?? null
+        const linkedItem = [
+          qB.getBox(),
+          itemAsk ? [itemAsk.item, 'tag' in itemAsk, itemAsk.to, !!itemAsk.n, itemAsk.target] : null,
+        ]
+
+        // Linked non-holder B Shift+clicks ambiguous tag #dup -> sends `query` to A, A shows #dup, B stays on #beta, A stays holder
+        const sentDup0 = busQ.sent.length
+        qB.win._handleTagClick('b1', '#dup', '#dup', mkEv(mB))
+        busQ.flush()
+        const nonHolderDup = [
+          qA.getBox(), qB.getBox(), qA.env._send_on(), qB.env._send_on(), hQB.calls.length,
+          busQ.sent.slice(sentDup0).map(m => [m.from, m.data.type, m.data.tag ?? null, m.data.to ?? null, !!m.data.n]),
+        ]
+
+        // Nested tag #nopar/kid pressed on parent half (#nopar, which names no item) -> sends `query` for #nopar
+        qA.setBox('#alpha')
+        const mNest = qA.body.appendChild(new WinDomNode('mark'))
+        mNest.textContent = 'nopar/kid'
+        mNest.contains = n => n === mNest
+        qA.doc.documentElement = { scrollLeft: 0, scrollTop: 0 }
+        qA.doc.caretRangeFromPoint = () => ({ startContainer: mNest, startOffset: 3 })
+        qA.doc.createRange = () => ({ _end: 0, setStart() {}, setEnd(n, off) { this._end = off }, toString() { return mNest.textContent.slice(0, this._end) } })
+        const sentNest0 = busQ.sent.length
+        qA.win._handleTagClick('a1', '#nopar/kid', '#nopar/kid', mkEv(mNest))
+        busQ.flush()
+        const nestedQuery = [
+          qA.getBox(), qB.getBox(),
+          busQ.sent.slice(sentNest0).map(m => [m.from, m.data.type, m.data.tag ?? null]),
+        ]
+
+        // Public show('#missing') still resolves false and sends nothing (item API only)
+        const sentShow0 = busQ.sent.length
+        const showMissingRes = await qA.win._todoer_windows.show('#missing')
+        busQ.flush()
+        const showMissing = [showMissingRes, busQ.sent.length - sentShow0]
+
+        // No reachable window: B closes -> alone while linked and alone while unlinked both fall through to orig
+        qB.fireWin('pagehide', {}); busQ.flush()
+        const aloneLinkedMissing = checkRegular('#missing')
+        qA.env._send_toggle(false)
+        const aloneUnlinkedDup = checkRegular('#dup')
+
+        check(
+          'shift+click arbitrary tag sender: item/unsaved/log/missing/search/dup/nested/alone decisions and query wire shape',
+          {
+            unsavedRegular, logRegular, logUpperRegular, unlinkedMissing, linkedSearch,
+            linkedItem, nonHolderDup, nestedQuery, showMissing, aloneLinkedMissing, aloneUnlinkedDup,
+          },
+          {
+            unsavedRegular: [true, true, true, true, false, '#gamma'],
+            logRegular: [true, true, true, true, false, '#gamma'],
+            logUpperRegular: [true, true, true, true, false, '#gamma'],
+            unlinkedMissing: [
+              true, true, 3,
+              '#alpha', 740, null,
+              '#missing', true, 0, 'QA',
+              [
+                ['QA', 'who', null, null, 'QB', false],
+                ['QA', 'query', '#missing', null, 'QB', true],
+                ['QB', 'hello', null, null, null, false],
+                ['QB', 'took', null, null, null, true],
+              ],
+              ['#missing', false, 'QB', true, true, 2000, 's_a1'],
+            ],
+            linkedSearch: [
+              true, '#alpha', 740, '#search',
+              [
+                ['QA', 'query', '#search', 'QB', true, 's_a1'],
+                ['QB', 'took', null, null, true, null],
+              ],
+            ],
+            linkedItem: ['#beta', ['s_b1', false, 'QB', true, 's_a1']],
+            nonHolderDup: [
+              '#dup', '#beta', true, false, 0,
+              [
+                ['QB', 'query', '#dup', 'QA', true],
+                ['QA', 'took', null, 'QB', true],
+              ],
+            ],
+            nestedQuery: ['#alpha', '#nopar', [['QA', 'query', '#nopar'], ['QB', 'took', null]]],
+            showMissing: [false, 0],
+            aloneLinkedMissing: [true, true, true, true, true, '#nopar'],
+            aloneUnlinkedDup: [true, true, true, true, false, '#nopar'],
+          }
+        )
+      }
+
+      // 9b. Arbitrary-tag taker (_send_take_query & onmessage):
+      //     applies MindBox.set(tag, { scroll: true }), blurs MindBox.elem, never focuses window,
+      //     cancels own pending handoff, releases scroll hold, adopts stamps, clears target state
+      //     (last/reported/shown/row mark/bin buttons), answers `took` only after apply succeeds,
+      //     never echoes `selected` back on _on_search; refuses non-partner, wrong `to`, past
+      //     `until`, beaten stamp (vs sel and vs pending take), fixed view, account left, invalid
+      //     tag/#log/missing n, and unable-to-apply (the setter throws: the five bookkeeping fields
+      //     are restored, nothing is answered, and the sender falls back once).
+      {
+        const busT = makeBus()
+        const tA = makeWindow(busT, { id: 'TA', now: 1_700_000_210_000 })
+        const tB = makeWindow(busT, { id: 'TB', now: 1_700_000_210_000 })
+        const tC = makeWindow(busT, { id: 'TC', now: 1_700_000_210_000 })
+        const hTA = installAppHandler(tA)
+        for (const w of [tA, tB, tC]) {
+          w.makeItem('t1', { saved_id: 's_t1', name: '#t1', text: '#t1\n#todo first' })
+          w.makeItem('t2', { saved_id: 's_t2', name: '#t2', text: '#t2\n#todo second' })
+          w.env._start_windows()
+        }
+        busT.flush()
+        const wB = tB.makeWidget({ rows: [{ id: 't1', pageY: 600 }, { id: 't2', pageY: 640 }] })
+        tC.advance(500); tC.fireWin('focus', {}); busT.flush()
+        tB.advance(1000); tB.fireWin('focus', {}); busT.flush()
+        tA.advance(1000)
+        tA.env._send_press(); busT.flush() // A linked to B; C is non-partner
+        tA.setBox('#todo'); tA.env._on_search('#todo'); busT.flush()
+        tB.setBox('#t1'); tB.setTargetItem('t1'); tB.env._on_search('#t1'); busT.flush()
+        const markBefore = [wB.rowNodes.get('t1').classList.contains('selected'), wB.rowNodes.get('t1').classList.contains('other')]
+
+        // Instrument B: hold, pending ask (resolves false when cancelled), MindBox.elem.blur,
+        // order log proving MindBox.set runs BEFORE `took` is posted, and _on_search echo check
+        let holdReleased = 0
+        tB.win._todoer_windows.hold = () => { holdReleased++; tB.win._todoer_windows.hold = null }
+        let cancelledPending = null
+        tB.win._todoer_windows.pending = { kind: 'ask', n: 'TB:old', to: 'TA', timer: 0, resolve: v => { cancelledPending = v } }
+        let blurred = 0
+        const order = []
+        const origSet = tB.env.MindBox.set
+        tB.env.MindBox.elem = { blur: () => { blurred++; order.push('blur') } }
+        tB.env.MindBox.set = (tag, opts) => {
+          order.push(['set', tag, opts])
+          origSet(tag, opts)
+          tB.env._on_search(tag) // even synchronous _on_search must not echo `selected` back
+        }
+        const origPost = tB.win._todoer_windows.channel.postMessage.bind(tB.win._todoer_windows.channel)
+        tB.win._todoer_windows.channel.postMessage = msg => {
+          if (msg.type == 'took' || msg.type == 'selected') order.push(['post', msg.type, msg.n ?? null, msg.target])
+          return origPost(msg)
+        }
+        tB.binCalls.length = 0
+        const sentApply0 = busT.sent.length
+        const mA = tA.body.appendChild(new WinDomNode('mark'))
+        tA.win._handleTagClick('t1', '#search', '#search', mkEv(mA))
+        busT.flush()
+        tB.env._on_search('#search') // deferred _on_search after took also echoes nothing
+        busT.flush()
+        const bW = tB.win._todoer_windows
+        const appliedCheck = {
+          markBefore,
+          boxB: tB.getBox(),
+          focusCalls: tB.focusCalls(),
+          blurred,
+          holdReleased,
+          cancelledPending,
+          pendingAfter: bW.pending,
+          state: [bW.last, bW.reported, bW.shown, bW.sel?.id, bW.seen_at === bW.sel?.at],
+          markAfter: [wB.rowNodes.get('t1').classList.contains('selected'), wB.rowNodes.get('t1').classList.contains('other')],
+          lastBinCall: tB.binCalls[tB.binCalls.length - 1],
+          order: order.slice(),
+          echoSelected: busT.sent.slice(sentApply0).filter(m => m.from == 'TB' && m.data.type == 'selected').length,
+        }
+
+        // Refusals on B (keep current box '#search', no `took` sent)
+        tB.env.MindBox.set = origSet
+        delete tB.env.MindBox.elem
+        tB.win._todoer_windows.channel.postMessage = origPost
+        const baseAt = bW.sel.at
+        const checkRefuse = (label, fn) => {
+          const sent0 = busT.sent.length
+          const box0 = tB.getBox()
+          const ret = fn()
+          busT.flush()
+          const tooks = busT.sent.slice(sent0).filter(m => m.from == 'TB' && m.data.type == 'took').length
+          return [ret, tB.getBox() === box0, tooks]
+        }
+        // (1) Not partner: C sends query to B; unlinked window refuses; wrong `to` refuses
+        const refNotPartner = checkRefuse('non-partner', () => {
+          busT.inject(tB.win._todoer_windows.channel, { type: 'query', id: 'TC', uid: 'u1', tag: '#evil', to: 'TB', n: 'TC:1', at: baseAt + 100, until: tB.clock.now + 2000 })
+          return tB.env._send_take_query({ id: 'TC', tag: '#evil', to: 'TB', n: 'TC:2', at: baseAt + 100, until: tB.clock.now + 2000 })
+        })
+        const refWrongTo = checkRefuse('wrong-to', () =>
+          tB.env._send_take_query({ id: 'TA', tag: '#wrong', to: 'TC', n: 'TA:9', at: baseAt + 100, until: tB.clock.now + 2000 })
+        )
+        // (2) Past `until`
+        const refPastUntil = checkRefuse('past-until', () => {
+          busT.inject(tB.win._todoer_windows.channel, { type: 'query', id: 'TA', uid: 'u1', tag: '#late', to: 'TB', n: 'TA:10', at: baseAt + 100, until: tB.clock.now - 1, on: true, since: tA.env._send_since() })
+          return tB.env._send_take_query({ id: 'TA', tag: '#late', to: 'TB', n: 'TA:11', at: baseAt + 100, until: tB.clock.now - 1 })
+        })
+        // (3) Beaten stamp: older at, equal at with smaller id ('A0' < 'TA'), and beaten by pending take stamp
+        const refOlderStamp = checkRefuse('older-at', () => {
+          busT.inject(tB.win._todoer_windows.channel, { type: 'query', id: 'TA', uid: 'u1', tag: '#old', to: 'TB', n: 'TA:12', at: baseAt - 1, until: tB.clock.now + 2000, on: true, since: tA.env._send_since() })
+          return tB.env._send_take_query({ id: 'TA', tag: '#old', to: 'TB', n: 'TA:13', at: baseAt, until: tB.clock.now + 2000 })
+        })
+        bW.pending = { kind: 'take', id: 'TA', item: 's_t2', asked: true, uid: 'u1', until: tB.clock.now + 2000, stamp: { at: baseAt + 50, id: 'TA' }, timer: 0 }
+        const refBeatenPending = checkRefuse('beaten-pending', () =>
+          tB.env._send_take_query({ id: 'TA', tag: '#beaten', to: 'TB', n: 'TA:14', at: baseAt + 20, until: tB.clock.now + 2000 })
+        )
+        const pendingKeptOnRefuse = bW.pending?.item === 's_t2'
+        bW.pending = null
+        // (4) Fixed view
+        const busFx = makeBus()
+        const wFx = makeWindow(busFx, { id: 'FX', now: 1_700_000_210_000, search: '?shared=abc' })
+        wFx.win._todoer_windows = { me: 'FX', peers: new Map(), pending: null, sel: null, say: () => {} }
+        const refFixed = wFx.env._send_take_query({ id: 'TA', tag: '#fixed', to: 'FX', n: 'TA:15', at: baseAt + 200, until: wFx.clock.now + 2000 })
+        // (5) Account left
+        tB.win._notification_account_left = true
+        const refAccountLeft = checkRefuse('account-left', () => {
+          busT.inject(tB.win._todoer_windows.channel, { type: 'query', id: 'TA', uid: 'u1', tag: '#left', to: 'TB', n: 'TA:16', at: baseAt + 200, until: tB.clock.now + 2000, on: true, since: tA.env._send_since() })
+          return tB.env._send_take_query({ id: 'TA', tag: '#left', to: 'TB', n: 'TA:17', at: baseAt + 200, until: tB.clock.now + 2000 })
+        })
+        tB.win._notification_account_left = false
+        // (6) Invalid tag / #log / missing n
+        const refInvalid = [
+          tB.env._send_take_query({ id: 'TA', tag: '#log', to: 'TB', n: 'TA:18', at: baseAt + 300, until: tB.clock.now + 2000 }),
+          tB.env._send_take_query({ id: 'TA', tag: '#', to: 'TB', n: 'TA:19', at: baseAt + 300, until: tB.clock.now + 2000 }),
+          tB.env._send_take_query({ id: 'TA', tag: 'plain', to: 'TB', n: 'TA:20', at: baseAt + 300, until: tB.clock.now + 2000 }),
+          tB.env._send_take_query({ id: 'TA', tag: '#ok', to: 'TB', n: '', at: baseAt + 300, until: tB.clock.now + 2000 }),
+        ]
+
+        // (7) Unable to apply (MindBox.set throws with a valid link): setter is called, restores
+        //     the five saved bookkeeping fields (last, reported, sel, seen_at, shown), says NO
+        //     `took`, and unlinked sender's wait ends in regular click once + drops provisional link
+        tA.env._send_press(); busT.flush() // unlink A & B
+        tB.setBox('#t1'); tB.setTargetItem('t1')
+        bW.last = 's_t1'; bW.reported = 's_t1'; bW.shown = null
+        const prevSel = bW.sel
+        const prevSeenAt = bW.seen_at
+        let throwCalls = 0
+        tB.env.MindBox.set = () => { throwCalls++; throw new Error('box unavailable') }
+        const sentFail0 = busT.sent.length
+        tA.win._handleTagClick('t1', '#cannot_apply', '#cannot_apply', mkEv(mA))
+        busT.flush()
+        const failDuring = [
+          throwCalls, tB.getBox(), bW.last, bW.reported, bW.sel === prevSel, bW.seen_at === prevSeenAt, bW.shown,
+          busT.sent.slice(sentFail0).filter(m => m.from == 'TB' && m.data.type == 'took').length,
+          hTA.calls.length,
+        ]
+        advanceAll(busT, [tA, tB], 3000)
+        const failAfterTimeout = [hTA.calls.map(c => c.tag), tA.env._send_on(), tB.env._send_partner(), tB.getBox()]
+        tB.env.MindBox.set = origSet
+
+        check(
+          'shift+click arbitrary tag taker: applies with blur/no-focus/no-echo/clear-mark, refuses all invalid/stale/non-partner/fixed/left, and restores bookkeeping on throw',
+          {
+            appliedCheck, refNotPartner, refWrongTo, refPastUntil, refOlderStamp,
+            refBeatenPending, pendingKeptOnRefuse, refFixed, refAccountLeft, refInvalid,
+            failDuring, failAfterTimeout,
+          },
+          {
+            appliedCheck: {
+              markBefore: [true, false],
+              boxB: '#search',
+              focusCalls: 0,
+              blurred: 1,
+              holdReleased: 1,
+              cancelledPending: false,
+              pendingAfter: null,
+              state: ['', '', null, 'TA', true],
+              markAfter: [false, false],
+              lastBinCall: null,
+              order: ['blur', ['set', '#search', { scroll: true }], ['post', 'took', 'TA:1', null]],
+              echoSelected: 0,
+            },
+            refNotPartner: [false, true, 0],
+            refWrongTo: [false, true, 0],
+            refPastUntil: [false, true, 0],
+            refOlderStamp: [false, true, 0],
+            refBeatenPending: [false, true, 0],
+            pendingKeptOnRefuse: true,
+            refFixed: false,
+            refAccountLeft: [false, true, 0],
+            refInvalid: [false, false, false, false],
+            failDuring: [1, '#t1', 's_t1', 's_t1', true, true, null, 0, 0],
+            failAfterTimeout: [['#cannot_apply'], false, null, '#t1'],
+          }
+        )
+      }
+
+      // 9c. Arbitrary-tag endings and debounced search timing orders:
+      //     (1) Silence until wait ends (detached caret-prefix fallback once via _carry_input,
+      //         provisional link dropped, peer forgotten, `who` sent),
+      //     (2) Debounced search timing orders (review 0 regression pin), using typeDraft &
+      //         applyQuery for BOTH a saved-item tag (baseline matching 8a83a8e) and a search tag:
+      //         - Order A (typed BEFORE press, notified AFTER): link & ask stand through the late
+      //           notification, regular click runs once at timeout and provisional link drops;
+      //         - Order B (press BEFORE typing during wait): no immediate cancel on targetless
+      //           _on_search; at timeout no regular click runs and provisional link is taken back,
+      //     (3) Newer actions during wait (target-changing query, plain row click, keydown,
+      //         replacement Shift+click carrying provisional link),
+      //     (4) Recipient `bye` during wait with third window C open (unlinked, pre-linked, and
+      //         superseding guards),
+      //     (5) Late `took` arriving after wait (regular click ran, late `took` accepted cleanly).
+      {
+        // (1) Silence on nested parent-without-item tag #nopar/kid (caret on 'nop')
+        const busS = makeBus()
+        const sA = makeWindow(busS, { id: 'SA', now: 1_700_000_220_000 })
+        const sB = makeWindow(busS, { id: 'SB', now: 1_700_000_220_000 })
+        const hSA = installAppHandler(sA)
+        let carried = 0
+        sA.win._carry_input = fn => (...args) => { carried++; return fn(...args) }
+        for (const w of [sA, sB]) {
+          w.makeItem('nk', { saved_id: 's_nk', name: '#nopar/kid' })
+          w.env._start_windows()
+        }
+        busS.flush()
+        sA.setBox('#startA'); sB.setBox('#startB')
+        sB.win._todoer_windows.channel.muted = true
+        const mNest = sA.body.appendChild(new WinDomNode('mark'))
+        mNest.textContent = 'nopar/kid'
+        mNest.contains = n => n === mNest
+        sA.doc.documentElement = { scrollLeft: 0, scrollTop: 0 }
+        sA.doc.caretRangeFromPoint = () => ({ startContainer: mNest, startOffset: 3 })
+        sA.doc.createRange = () => ({ _end: 0, setStart() {}, setEnd(n, off) { this._end = off }, toString() { return mNest.textContent.slice(0, this._end) } })
+        sA.win._handleTagClick('src', '#nopar/kid', '#nopar/kid', mkEv(mNest))
+        busS.flush()
+        sA.advance(2999)
+        const silentAt2999 = [hSA.calls.length, sA.env._send_on()]
+        const sentBeforeTimeout = busS.sent.length
+        sA.advance(1)
+        const silentAt3000 = [
+          hSA.calls.length, carried, hSA.calls[0]?.tag, hSA.calls[0]?.e?.target?.textContent,
+          sA.env._send_on(), sA.win._todoer_windows.ask_link, sA.win._todoer_windows.peers.has('SB'),
+          busS.sent.slice(sentBeforeTimeout).some(m => m.from == 'SA' && m.data.type == 'who' && m.data.on === false),
+        ]
+        sA.advance(5000)
+        const silentAfter5s = hSA.calls.length
+
+        // (2) Debounced search timing orders with typeDraft & applyQuery, for saved item and search tag
+        const runDebounceOrder = (now, tag, typedBeforeClick) => {
+          const bus = makeBus()
+          const a = makeWindow(bus, { id: 'DA', now })
+          const b = makeWindow(bus, { id: 'DB', now })
+          const hA = installAppHandler(a)
+          for (const w of [a, b]) {
+            w.makeItem('sv', { saved_id: 's_sv', name: '#saved', text: '#saved\nbody' })
+            w.env._start_windows()
+          }
+          bus.flush()
+          a.applyQuery('pla', { callbackDelay: 0 })
+          a.advance(0)
+          b.setBox('#startB')
+          b.win._todoer_windows.channel.muted = true
+          const m = a.body.appendChild(new WinDomNode('mark'))
+          if (typedBeforeClick) {
+            // Review's order: 'pla' applied, user types 'plain' (debounced 500ms), Shift+click at +100ms,
+            // earlier search settles & fires _on_search at +500ms -> link & ask still stand; timeout runs regular click once
+            a.fireWin('keydown', {})
+            a.typeDraft('plain')
+            a.env.setTimeout(() => a.applyQuery('plain', { callbackDelay: 0 }), 500)
+            a.advance(100)
+            a.win._handleTagClick('src', tag, tag, mkEv(m)); bus.flush()
+            const afterClick = [a.env._send_on(), a.win._todoer_windows.ask_link > 0, a.win._todoer_windows.pending !== null, hA.calls.length]
+            a.advance(400) // t=500ms: earlier search settles and notifies _on_search('plain')
+            const afterNotify = [a.env._send_on(), a.win._todoer_windows.ask_link > 0, a.win._todoer_windows.pending !== null, hA.calls.length]
+            a.advance(2600) // t=3100ms (3000ms after click): timeout
+            const afterTimeout = [hA.calls.map(c => c.tag), a.env._send_on(), a.win._todoer_windows.ask_link, a.win._todoer_windows.pending === null]
+            return { afterClick, afterNotify, afterTimeout }
+          }
+          // Other order: Shift+click first, then user types 'plain' at +100ms, settles at +600ms ->
+          // link & ask still stand before timeout; at timeout no regular click and provisional link drops
+          a.win._handleTagClick('src', tag, tag, mkEv(m)); bus.flush()
+          a.advance(100)
+          a.fireWin('keydown', {})
+          a.typeDraft('plain')
+          a.env.setTimeout(() => a.applyQuery('plain', { callbackDelay: 0 }), 500)
+          a.advance(500) // t=600ms: newer search settles and notifies _on_search('plain')
+          const afterNotify = [a.env._send_on(), a.win._todoer_windows.ask_link > 0, a.win._todoer_windows.pending !== null, hA.calls.length]
+          a.advance(2399) // t=2999ms: still before timeout, provisional link not dropped early
+          const beforeTimeout = [a.env._send_on(), a.win._todoer_windows.ask_link > 0, a.win._todoer_windows.pending !== null, hA.calls.length]
+          a.advance(1) // t=3000ms: timeout drops provisional link, zero regular clicks
+          const afterTimeout = [hA.calls.length, a.env._send_on(), a.win._todoer_windows.ask_link, a.win._todoer_windows.pending === null, a.getBox()]
+          return { afterNotify, beforeTimeout, afterTimeout }
+        }
+        const lateNotifyItem = runDebounceOrder(1_700_000_230_000, '#saved', true)
+        const lateNotifySearch = runDebounceOrder(1_700_000_232_000, '#search', true)
+        const typedAfterItem = runDebounceOrder(1_700_000_234_000, '#saved', false)
+        const typedAfterSearch = runDebounceOrder(1_700_000_236_000, '#search', false)
+
+        check(
+          'shift+click debounced search orders: earlier search settling after click preserves ask & fallback; search typed after click suppresses fallback and drops link at timeout',
+          { lateNotifyItem, lateNotifySearch, typedAfterItem, typedAfterSearch },
+          {
+            lateNotifyItem: { afterClick: [true, true, true, 0], afterNotify: [true, true, true, 0], afterTimeout: [['#saved'], false, 0, true] },
+            lateNotifySearch: { afterClick: [true, true, true, 0], afterNotify: [true, true, true, 0], afterTimeout: [['#search'], false, 0, true] },
+            typedAfterItem: { afterNotify: [true, true, true, 0], beforeTimeout: [true, true, true, 0], afterTimeout: [0, false, 0, true, 'plain'] },
+            typedAfterSearch: { afterNotify: [true, true, true, 0], beforeTimeout: [true, true, true, 0], afterTimeout: [0, false, 0, true, 'plain'] },
+          }
+        )
+
+        // (3) Newer actions in asking window during wait: target-changing local query, plain row click, keydown, replacement Shift+click
+        const busN = makeBus()
+        const nA = makeWindow(busN, { id: 'NA', now: 1_700_000_240_000 })
+        const nB = makeWindow(busN, { id: 'NB', now: 1_700_000_240_000 })
+        const hNA = installAppHandler(nA)
+        for (const w of [nA, nB]) {
+          w.makeItem('t1', { saved_id: 's_t1', name: '#t1', text: '#t1\n#todo one' })
+          w.env._start_windows()
+        }
+        busN.flush()
+        nA.makeWidget({ rows: [{ id: 't1' }] })
+        nA.setBox('#todo'); nB.setBox('#startB')
+        const mN = nA.body.appendChild(new WinDomNode('mark'))
+        nB.win._todoer_windows.channel.muted = true
+
+        // (3a) Newer target-changing local query (#t1) cancels ask & releases provisional link immediately, no regular click
+        nA.win._handleTagClick('src', '#search', '#search', mkEv(mN))
+        nA.advance(500)
+        nA.setBox('#t1'); nA.env._on_search('#t1'); busN.flush()
+        const cancelTargetNow = [nA.env._send_on(), nA.win._todoer_windows.ask_link, nA.win._todoer_windows.pending === null]
+        nA.advance(3500)
+        const cancelTargetAfter = [hNA.calls.length, nA.getBox()]
+
+        // (3b) Newer plain row click cancels ask & releases provisional link, no regular click
+        nA.setBox('#todo')
+        nA.win._handleTagClick('src', '#search', '#search', mkEv(mN))
+        nA.advance(500)
+        nA.env._select_item(nA.items.get('t1')); busN.flush()
+        nA.advance(3500)
+        const cancelRow = [nA.env._send_on(), nA.win._todoer_windows.ask_link, hNA.calls.length, nA.getBox()]
+
+        // (3c) Newer keydown cancels fallback & drops provisional link at timeout
+        nA.setBox('#todo')
+        nA.win._handleTagClick('src', '#search', '#search', mkEv(mN))
+        nA.advance(500)
+        nA.fireWin('keydown', {})
+        nA.advance(3500)
+        const cancelInput = [nA.env._send_on(), hNA.calls.length]
+
+        // (3d) Replacement Shift+click carries provisional link across query -> query (confirmed when B answers; dropped on silence with only final tag fallback)
+        nB.win._todoer_windows.channel.muted = false
+        nB.win._todoer_windows.say('hello'); busN.flush()
+        nB.win._todoer_windows.channel.muted = true
+        nA.win._handleTagClick('src', '#first_q', '#first_q', mkEv(mN)); busN.flush()
+        nA.advance(1000)
+        nB.win._todoer_windows.channel.muted = false
+        nA.win._handleTagClick('src', '#second_q', '#second_q', mkEv(mN)); busN.flush()
+        const replConfirm = [nA.env._send_on(), nA.win._todoer_windows.ask_link, nB.getBox(), hNA.calls.length]
+        nA.env._send_press(); busN.flush() // unlink
+        nB.win._todoer_windows.channel.muted = true
+        nA.win._handleTagClick('src', '#third_q', '#third_q', mkEv(mN)); busN.flush()
+        nA.advance(1000)
+        nA.win._handleTagClick('src', '#fourth_q', '#fourth_q', mkEv(mN)); busN.flush()
+        nA.advance(3000)
+        const replTimeout = [nA.env._send_on(), nA.win._todoer_windows.ask_link, hNA.calls.map(c => c.tag)]
+
+        // (4) Recipient says goodbye (`bye`) during wait with third window C open (unlinked & pre-linked)
+        const runQueryBye = (now, preLinked) => {
+          const bus = makeBus()
+          const a = makeWindow(bus, { id: 'QA3', now })
+          const b = makeWindow(bus, { id: 'QB3', now })
+          const c = makeWindow(bus, { id: 'QC3', now })
+          const hA = installAppHandler(a)
+          for (const w of [a, b, c]) w.env._start_windows()
+          bus.flush()
+          a.setBox('#startA'); b.setBox('#startB'); c.setBox('#startC')
+          c.advance(1000); c.fireWin('focus', {}); bus.flush()
+          b.advance(2000); b.fireWin('focus', {}); bus.flush()
+          a.advance(2000)
+          if (preLinked) { a.env._send_press(); bus.flush() }
+          b.win._todoer_windows.channel.muted = true
+          const m = a.body.appendChild(new WinDomNode('mark'))
+          a.win._handleTagClick('src', '#search', '#search', mkEv(m)); bus.flush()
+          b.win._todoer_windows.channel.muted = false
+          b.fireWin('pagehide', {}); bus.flush()
+          const cPartnerDuring = c.env._send_partner()
+          a.advance(3500)
+          return [hA.calls.map(x => x.tag), a.env._send_on(), a.env._send_partner(), cPartnerDuring, c.getBox(), c.env._send_partner()]
+        }
+        const byeUnlinked = runQueryBye(1_700_000_250_000, false)
+        const byeLinked = runQueryBye(1_700_000_260_000, true)
+        const runQueryByeGuard = (now, guard) => {
+          const bus = makeBus()
+          const a = makeWindow(bus, { id: 'QG_A', now })
+          const b = makeWindow(bus, { id: 'QG_B', now })
+          const c = makeWindow(bus, { id: 'QG_C', now })
+          const hA = installAppHandler(a)
+          for (const w of [a, b, c]) w.env._start_windows()
+          bus.flush()
+          c.advance(1000); c.fireWin('focus', {}); bus.flush()
+          b.advance(2000); b.fireWin('focus', {}); bus.flush()
+          a.advance(2000)
+          a.env._send_press(); bus.flush()
+          b.win._todoer_windows.channel.muted = true
+          a.win._handleTagClick('src', '#search', '#search', mkEv(a.body.appendChild(new WinDomNode('mark')))); bus.flush()
+          b.win._todoer_windows.channel.muted = false
+          b.fireWin('pagehide', {}); bus.flush()
+          guard(a, bus)
+          a.advance(3500)
+          return hA.calls.length
+        }
+        const byeGuards = [
+          runQueryByeGuard(1_700_000_262_000, a => a.fireWin('keydown', {})),
+          runQueryByeGuard(1_700_000_264_000, (a, bus) => { a.env._send_press(); bus.flush() }),
+          runQueryByeGuard(1_700_000_266_000, a => { a.win._notification_account_left = true }),
+        ]
+
+        // (5) Answer (`took`) arrives AFTER SEND_ACK_MS wait: both windows show the search, accepted cleanly
+        const busLate = makeBus()
+        const lA = makeWindow(busLate, { id: 'LA', now: 1_700_000_270_000 })
+        const lB = makeWindow(busLate, { id: 'LB', now: 1_700_000_270_000 })
+        const hLA = installAppHandler(lA)
+        lA.win._handleTagClick = function (id, tag) {
+          hLA.calls.push({ id, tag })
+          lA.setBox(`${tag} `)
+        }
+        lA.env._start_windows()
+        lB.env._start_windows()
+        busLate.flush()
+        lA.setBox('#startA'); lB.setBox('#startB')
+        lA.env._send_press(); busLate.flush()
+        // Pause A's incoming delivery (hold B's `took`), let B receive & apply query before `until`, then deliver `took` at 3100ms
+        lA.win._todoer_windows.channel.paused = true
+        lA.win._handleTagClick('src', '#search', '#search', mkEv(lA.body.appendChild(new WinDomNode('mark'))))
+        busLate.flush() // B receives query, applies '#search', posts `took` (held at A)
+        const lateBefore = [lA.getBox(), lB.getBox(), hLA.calls.length]
+        lA.advance(3000) // A times out and runs regular click -> '#search '
+        lB.advance(3000)
+        const lateAtTimeout = [lA.getBox(), lB.getBox(), hLA.calls.length]
+        lA.advance(100); lB.advance(100)
+        lA.win._todoer_windows.channel.unpause()
+        busLate.flush() // late `took` arrives at A -> accepted quietly
+        const lateAfter = [lA.getBox(), lB.getBox(), hLA.calls.length]
+
+        check(
+          'shift+click arbitrary tag endings: silence, newer actions, recipient bye with C, and late took',
+          {
+            silentAt2999, silentAt3000, silentAfter5s,
+            cancelTargetNow, cancelTargetAfter, cancelRow, cancelInput, replConfirm, replTimeout,
+            byeUnlinked, byeLinked, byeGuards, lateBefore, lateAtTimeout, lateAfter,
+          },
+          {
+            silentAt2999: [0, true],
+            silentAt3000: [1, 1, '#nopar/kid', 'nop', false, 0, false, true],
+            silentAfter5s: 1,
+            cancelTargetNow: [false, 0, true],
+            cancelTargetAfter: [0, '#t1'],
+            cancelRow: [false, 0, 0, '#t1'],
+            cancelInput: [false, 0],
+            replConfirm: [true, 0, '#second_q', 0],
+            replTimeout: [false, 0, ['#fourth_q']],
+            byeUnlinked: [['#search'], false, null, null, '#startC', null],
+            byeLinked: [['#search'], true, 'QC3', 'QA3', '#startC', 'QA3'],
+            byeGuards: [0, 0, 0],
+            lateBefore: ['#startA', '#search', 0],
+            lateAtTimeout: ['#search ', '#search', 1],
+            lateAfter: ['#search ', '#search', 1],
+          }
+        )
+      }
+
+      // 9d. Row mark of a list window when the other window turns to a search (and both can be lists):
+      //     window A (list, marking B's target #t1 in cyan) Shift+clicks #search -> B shows #search
+      //     (clearing B's own green mark) and answers `took` with target: null -> A clears its cyan
+      //     mark and bin buttons; both stay linked with no target; next plain row click still routes.
+      //     Also: when A has target #t2 and B had #t1, B turning to #search clears #t1 and marks #t2 in cyan.
+      {
+        const busM = makeBus()
+        const mA = makeWindow(busM, { id: 'MA', now: 1_700_000_280_000 })
+        const mB = makeWindow(busM, { id: 'MB', now: 1_700_000_280_000 })
+        installAppHandler(mA)
+        installAppHandler(mB)
+        for (const w of [mA, mB]) {
+          w.makeItem('t1', { saved_id: 's_t1', name: '#t1', text: '#t1\n#todo first' })
+          w.makeItem('t2', { saved_id: 's_t2', name: '#t2', text: '#t2\n#todo second' })
+          w.env._start_windows()
+        }
+        busM.flush()
+        const wA = mA.makeWidget({ rows: [{ id: 't1', pageY: 600 }, { id: 't2', pageY: 640 }] })
+        const wB = mB.makeWidget({ rows: [{ id: 't1', pageY: 600 }, { id: 't2', pageY: 640 }] })
+        mA.env._send_press(); busM.flush()
+        mA.setBox('#todo'); mA.env._on_search('#todo')
+        mB.setBox('#t1'); mB.setTargetItem('t1'); mB.env._on_search('#t1')
+        busM.flush()
+        const markOf = (w, id) => [w.rowNodes.get(id).classList.contains('selected'), w.rowNodes.get(id).classList.contains('other')]
+        const beforeSearch = [
+          markOf(wA, 't1'), mA.win._todoer_windows.shown, mA.env._selected_item()?.id ?? null,
+          markOf(wB, 't1'), mB.env._selected_item()?.id ?? null,
+        ]
+
+        // A (list) Shift+clicks #search -> B shows #search (no target), A clears cyan mark on #t1, both are lists
+        mA.win._handleTagClick('t1', '#search', '#search', mkEv(mA.body.appendChild(new WinDomNode('mark'))))
+        busM.flush()
+        const afterSearch = [
+          mA.getBox(), mB.getBox(),
+          markOf(wA, 't1'), mA.win._todoer_windows.shown, mA.env._selected_item()?.id ?? null,
+          markOf(wB, 't1'), mB.win._todoer_windows.shown, mB.env._selected_item()?.id ?? null,
+          mA.env._send_partner(), mB.env._send_partner(),
+        ]
+
+        // Both are lists now: next plain click on row t2 in A stays list in A and shows #t2 in B
+        mA.env._select_item(mA.items.get('t2'))
+        busM.flush()
+        const afterNextRow = [mA.getBox(), mB.getBox(), markOf(wA, 't2')]
+
+        // Reverse check: A has target #t2, B has target #t1; A Shift+clicks #search -> B clears #t1 and marks #t2 in cyan
+        mA.setBox('#t2'); mA.setTargetItem('t2'); mA.env._on_search('#t2')
+        mB.setBox('#t1'); mB.setTargetItem('t1'); mB.env._on_search('#t1')
+        busM.flush()
+        mA.win._handleTagClick('t2', '#search', '#search', mkEv(mA.body.appendChild(new WinDomNode('mark'))))
+        busM.flush()
+        const afterTargetToSearch = [mA.getBox(), mB.getBox(), markOf(wA, 't2'), markOf(wB, 't1'), markOf(wB, 't2')]
+
+        check(
+          'shift+click list window row mark cleared when other window turns to a search (both lists, then next row routes)',
+          { beforeSearch, afterSearch, afterNextRow, afterTargetToSearch },
+          {
+            beforeSearch: [[true, true], 's_t1', 't1', [true, false], 't1'],
+            afterSearch: ['#todo', '#search', [false, false], null, null, [false, false], null, null, 'MB', 'MA'],
+            afterNextRow: ['#todo', '#t2', [true, true]],
+            afterTargetToSearch: ['#t2', '#search', [true, false], [false, false], [true, true]],
+          }
         )
       }
     }
