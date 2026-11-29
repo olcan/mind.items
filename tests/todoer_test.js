@@ -254,9 +254,11 @@ const picked =
     '_is_shift_click',
     '_send_can_open_other',
     '_tag_click_pressed',
+    '_send_open_other',
     '_send_open_tag',
     '_handle_tag_click',
-    '_wrap_tag_click',
+    '_handle_number_click',
+    '_wrap_click',
     '_start_windows',
     '_send_steps',
     '_hold_scroll',
@@ -6937,9 +6939,11 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         '_is_shift_click',
         '_send_can_open_other',
         '_tag_click_pressed',
+        '_send_open_other',
         '_send_open_tag',
         '_handle_tag_click',
-        '_wrap_tag_click',
+        '_handle_number_click',
+        '_wrap_click',
         '_start_windows',
         '_send_steps',
         '_hold_scroll',
@@ -11271,9 +11275,11 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         '_is_shift_click',
         '_send_can_open_other',
         '_tag_click_pressed',
+        '_send_open_other',
         '_send_open_tag',
         '_handle_tag_click',
-        '_wrap_tag_click',
+        '_handle_number_click',
+        '_wrap_click',
         '_start_windows',
         '_send_steps',
         '_hold_scroll',
@@ -19631,13 +19637,14 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
 
         // Unlinked A Shift+clicks missing tag #missing -> links, sends `query` (not `selected`), B applies, link confirmed
         const sentMissing0 = busQ.sent.length
+        const callsMissing0 = hQA.calls.length
         const evMiss = mkEv(mA)
         qA.win._handleTagClick('a1', '#missing', '#missing', evMiss)
         busQ.flush()
         const missMsgs = busQ.sent.slice(sentMissing0)
         const missAsk = missMsgs.find(m => m.from == 'QA' && m.data.type == 'query')?.data ?? null
         const unlinkedMissing = [
-          evMiss.stopped, evMiss.prevented, hQA.calls.length,
+          evMiss.stopped, evMiss.prevented, hQA.calls.length - callsMissing0,
           qA.getBox(), qA.getScrollTop(), qA.win._todoer_windows.shown,
           qB.getBox(), qA.env._send_on(), qA.win._todoer_windows.ask_link, qB.env._send_partner(),
           missMsgs.map(m => [m.from, m.data.type, m.data.tag ?? null, m.data.item ?? null, m.data.to ?? null, !!m.data.n]),
@@ -19729,7 +19736,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           {
             unsavedRegular: [true, true, true, true, false, '#gamma'],
             unlinkedMissing: [
-              true, true, 1,
+              true, true, 0,
               '#alpha', 740, null,
               '#missing', true, 0, 'QA',
               [
@@ -20296,6 +20303,330 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             afterSearch: ['#todo', '#search', [false, false], null, null, [false, false], null, null, 'MB', 'MA'],
             afterNextRow: ['#todo', '#t2', [true, true]],
             afterTargetToSearch: ['#t2', '#search', [true, false], [false, false], [true, true]],
+          }
+        )
+      }
+
+      // 10a. Number-click wrapper installation: wraps window._handleNumberClick once across
+      //      re-eval, latches when Item mounts later, skips fixed shared view, and on an app
+      //      without window._handleNumberClick wraps nothing, logs no error, and keeps tag
+      //      Shift+click working
+      const installNumHandler = w => {
+        const calls = []
+        const appFn = function (id, e) {
+          calls.push({ self: this, id, e })
+          return `num:${id}`
+        }
+        w.win._handleNumberClick = appFn
+        return { appFn, calls }
+      }
+      {
+        const busNW = makeBus()
+        const wAlready = makeWindow(busNW, { id: 'NWA', now: 1_700_000_250_000 })
+        const wLate = makeWindow(busNW, { id: 'NWL', now: 1_700_000_250_000 })
+        const wFixed = makeWindow(busNW, { id: 'NWF', now: 1_700_000_250_000, search: '?shared=abc' })
+        const busOld = makeBus()
+        const wOldA = makeWindow(busOld, { id: 'NWOA', now: 1_700_000_250_000 })
+        const wOldB = makeWindow(busOld, { id: 'NWOB', now: 1_700_000_250_000 })
+
+        const origNumA = installNumHandler(wAlready).appFn
+        installAppHandler(wAlready)
+        wAlready.env._start_windows()
+        const wrap1 = wAlready.win._handleNumberClick
+        const firstOnNum = wAlready.win._todoer_windows.on_num
+        wAlready.env._start_windows()
+        const wrap2 = wAlready.win._handleNumberClick
+        const sameWrapAndOrig = [
+          wrap1 !== origNumA,
+          wrap2 === wrap1,
+          wAlready.win._todoer_windows.num_orig === origNumA,
+          wAlready.win._todoer_windows.on_num !== firstOnNum,
+        ]
+
+        // Late mount: _start_windows runs before first Item sets window._handleNumberClick
+        wLate.env._start_windows()
+        const absentBeforeMount = [
+          wLate.win._handleNumberClick === undefined,
+          !wLate.win._todoer_windows.num_wrap,
+          !!wLate.win._todoer_windows.num_latch,
+        ]
+        let mountedNumOrig = null
+        if (!wLate.win._handleNumberClick) mountedNumOrig = installNumHandler(wLate).appFn
+        const wrappedOnMount = [
+          !!mountedNumOrig,
+          wLate.win._handleNumberClick === wLate.win._todoer_windows.num_wrap,
+          wLate.win._todoer_windows.num_orig === mountedNumOrig,
+          !wLate.win._todoer_windows.num_latch,
+        ]
+
+        // Fixed shared view never wraps _handleNumberClick
+        const origNumF = installNumHandler(wFixed).appFn
+        wFixed.env._start_windows()
+        const fixedUntouched = [!wFixed.win._todoer_windows, wFixed.win._handleNumberClick === origNumF]
+
+        // Older app without window._handleNumberClick: no error logged, nothing wrapped for number,
+        // tag Shift+click still works cleanly
+        const oldErrors = []
+        wOldA.env.console = { ...wOldA.env.console, error: (...a) => oldErrors.push(a.join(' ')) }
+        installAppHandler(wOldA)
+        installAppHandler(wOldB)
+        for (const w of [wOldA, wOldB]) {
+          w.makeItem('b1', { saved_id: 's_b1', name: '#beta', text: '#beta' })
+          w.env._start_windows()
+        }
+        busOld.flush()
+        wOldA.setBox('#todo')
+        wOldB.setBox('#todo')
+        const mOld = wOldA.body.appendChild(new WinDomNode('mark'))
+        wOldA.win._handleTagClick('b1', '#beta', '#beta', mkEv(mOld))
+        busOld.flush()
+        const oldApp = [
+          oldErrors.length === 0,
+          wOldA.win._handleNumberClick === undefined,
+          wOldA.win._todoer_windows.num_wrap === null,
+          wOldA.win._todoer_windows.num_orig === null,
+          wOldB.getBox() === '#beta',
+        ]
+
+        check(
+          'shift+click number wrapper install: wraps once across re-eval, latches on late mount, skips fixed view, handles app without entry',
+          { sameWrapAndOrig, absentBeforeMount, wrappedOnMount, fixedUntouched, oldApp },
+          {
+            sameWrapAndOrig: [true, true, true, true],
+            absentBeforeMount: [true, true, true],
+            wrappedOnMount: [true, true, true, true],
+            fixedUntouched: [true, true],
+            oldApp: [true, true, true, true, true],
+          }
+        )
+      }
+
+      // 10b. Number-click wrapper decisions & wire message: every pass-through reaches orig once
+      //      with exact this/args/return and sends nothing; taken case cancels nothing on e, links
+      //      first where unlinked, sends `selected` for the item's saved_id (both unnamed and
+      //      named items, holder and non-holder), and keeps caller query and scroll
+      {
+        const busN = makeBus()
+        const nA = makeWindow(busN, { id: 'NA', now: 1_700_000_260_000, scrollTop: 730, headerTop: 595 })
+        const nB = makeWindow(busN, { id: 'NB', now: 1_700_000_260_000, scrollTop: 595, headerTop: 595 })
+        const hnA = installNumHandler(nA)
+        const hnB = installNumHandler(nB)
+        for (const w of [nA, nB]) {
+          w.makeItem('a1', { saved_id: 's_a1', name: '#alpha', text: '#alpha\nbody' })
+          w.makeItem('b1', { saved_id: 's_b1', name: '#beta', text: '#beta\nsecond' })
+          w.makeItem('u1', { saved_id: 's_u1', name: 'id:s_u1', text: '#todo unnamed saved item' })
+          w.makeItem('u_unsaved', { saved_id: null, name: 'id:u_unsaved', text: '#todo unsaved item' })
+          w.env._start_windows()
+        }
+        busN.flush()
+        nA.setBox('#alpha'); nA.setScrollTop(730)
+        nB.setBox('#todo')
+
+        const btnEl = nA.body.appendChild(new WinDomNode('div'))
+        const ctxObj = { numCtx: 1 }
+        const checkPass = (id, mods) => {
+          const sent0 = busN.sent.length
+          const calls0 = hnA.calls.length
+          const ev = mods === null ? null : mkEv(btnEl, { type: 'click', ...mods })
+          const ret = nA.win._handleNumberClick.call(ctxObj, id, ev)
+          busN.flush()
+          const c = hnA.calls[calls0]
+          return [
+            hnA.calls.length - calls0 === 1,
+            c?.self === ctxObj,
+            c?.id === id && c?.e === ev,
+            ret === `num:${id}`,
+            ev === null ? true : (!ev.stopped && !ev.prevented),
+            busN.sent.length === sent0,
+            nB.getBox() === '#todo',
+          ]
+        }
+        const passPlain = checkPass('u1', { shiftKey: false })
+        const passShiftAlt = checkPass('u1', { altKey: true })
+        const passShiftCtrl = checkPass('u1', { ctrlKey: true })
+        const passShiftMeta = checkPass('u1', { metaKey: true })
+        const passMiddle = checkPass('u1', { button: 1 })
+        const passRight = checkPass('u1', { button: 2 })
+        const passNullEv = checkPass('u1', null)
+        const passUnsaved = checkPass('u_unsaved', {})
+        const passMissingId = checkPass('no_such_item', {})
+        const passEmptyId = checkPass('', {})
+        const passLabelStr = checkPass('#beta', {}) // ids only, never label strings
+
+        // Unlinked A Shift+clicks unnamed saved item u1's number -> links first, says `selected`
+        // for s_u1 (no `tag`), cancels nothing on e, orig not called, B shows id:s_u1, A keeps box & scroll
+        const sentUnl0 = busN.sent.length
+        const callsUnl0 = hnA.calls.length
+        const evTake = mkEv(btnEl, { type: 'click' })
+        nA.win._handleNumberClick('u1', evTake)
+        busN.flush()
+        const unlMsgs = busN.sent.slice(sentUnl0)
+        const unlAsk = unlMsgs.find(m => m.from == 'NA' && m.data.type == 'selected')?.data ?? null
+        const unlinkedUnnamed = [
+          evTake.stopped, evTake.prevented, hnA.calls.length - callsUnl0,
+          nA.getBox(), nA.getScrollTop(), nB.getBox(),
+          nA.env._send_on(), nA.win._todoer_windows.ask_link, nB.env._send_partner(),
+          unlMsgs.map(m => [m.from, m.data.type, m.data.item ?? null, m.data.to ?? null, m.data.on, !!m.data.n]),
+          unlAsk ? [unlAsk.item, 'tag' in unlAsk, unlAsk.to, !!unlAsk.n, unlAsk.target] : null,
+        ]
+
+        // Already linked holder A Shift+clicks b1's number -> reuses link (no `who`), sends `selected`
+        const keptRec = nA.storage.get('mindpage_todoer_send')
+        const sentLA0 = busN.sent.length
+        nA.win._handleNumberClick('b1', mkEv(btnEl, { type: 'click' }))
+        busN.flush()
+        const linkedHolder = [
+          nA.storage.get('mindpage_todoer_send') === keptRec,
+          nA.getBox(), nA.getScrollTop(), nB.getBox(),
+          busN.sent.slice(sentLA0).map(m => [m.from, m.data.type, m.data.item ?? null, m.data.to ?? null, !!m.data.n]),
+        ]
+
+        // Already linked non-holder B Shift+clicks a1's number -> A shows #alpha, B keeps #beta, orig not called
+        const sentLB0 = busN.sent.length
+        const callsLB0 = hnB.calls.length
+        nB.win._handleNumberClick('a1', mkEv(nB.body.appendChild(new WinDomNode('div')), { type: 'click' }))
+        busN.flush()
+        const linkedNonHolder = [
+          nA.getBox(), nB.getBox(), hnB.calls.length - callsLB0,
+          busN.sent.slice(sentLB0).map(m => [m.from, m.data.type, m.data.item ?? null, m.data.to ?? null, !!m.data.n]),
+        ]
+
+        // Alone while linked (B closed), unlinked with no peer, account left, hidden window -> all pass through
+        nB.fireWin('pagehide', {}); busN.flush()
+        const checkPassSimple = (w, h, id) => {
+          const calls0 = h.calls.length
+          const ev = mkEv(btnEl, { type: 'click' })
+          const ret = w.win._handleNumberClick.call(ctxObj, id, ev)
+          const c = h.calls[calls0]
+          return [h.calls.length - calls0 === 1, c?.self === ctxObj && c?.id === id && c?.e === ev, ret === `num:${id}`, !ev.stopped && !ev.prevented]
+        }
+        const passAloneLinked = checkPassSimple(nA, hnA, 'u1')
+        nA.env._send_toggle(false)
+        const passNoPeer = checkPassSimple(nA, hnA, 'u1')
+
+        const busNL = makeBus()
+        const nlA = makeWindow(busNL, { id: 'NLA', now: 1_700_000_265_000 })
+        const nlB = makeWindow(busNL, { id: 'NLB', now: 1_700_000_265_000 })
+        const hnlA = installNumHandler(nlA)
+        installNumHandler(nlB)
+        for (const w of [nlA, nlB]) {
+          w.makeItem('u1', { saved_id: 's_u1', name: 'id:s_u1' })
+          w.env._start_windows()
+        }
+        busNL.flush()
+        nlA.win._notification_account_left = true
+        const passAccountLeft = checkPassSimple(nlA, hnlA, 'u1')
+        nlA.win._notification_account_left = false
+        nlA.fireWin('pagehide', {})
+        const passHidden = checkPassSimple(nlA, hnlA, 'u1')
+
+        const PASS7 = [true, true, true, true, true, true, true]
+        const PASS4 = [true, true, true, true]
+        check(
+          'shift+click number wrapper decisions: pass-through preserves this/args/return; taken links & sends selected for saved_id',
+          {
+            passPlain, passShiftAlt, passShiftCtrl, passShiftMeta, passMiddle, passRight, passNullEv,
+            passUnsaved, passMissingId, passEmptyId, passLabelStr,
+            unlinkedUnnamed, linkedHolder, linkedNonHolder,
+            passAloneLinked, passNoPeer, passAccountLeft, passHidden,
+          },
+          {
+            passPlain: PASS7, passShiftAlt: PASS7, passShiftCtrl: PASS7, passShiftMeta: PASS7,
+            passMiddle: PASS7, passRight: PASS7, passNullEv: PASS7,
+            passUnsaved: PASS7, passMissingId: PASS7, passEmptyId: PASS7, passLabelStr: PASS7,
+            unlinkedUnnamed: [
+              false, false, 0,
+              '#alpha', 730, 'id:s_u1',
+              true, 0, 'NA',
+              [
+                ['NA', 'who', null, 'NB', true, false],
+                ['NA', 'selected', 's_u1', 'NB', true, true],
+                ['NB', 'hello', null, null, false, false],
+                ['NB', 'took', null, null, false, true],
+              ],
+              ['s_u1', false, 'NB', true, 's_a1'],
+            ],
+            linkedHolder: [
+              true, '#alpha', 730, '#beta',
+              [
+                ['NA', 'selected', 's_b1', 'NB', true],
+                ['NB', 'took', null, null, true],
+              ],
+            ],
+            linkedNonHolder: [
+              '#alpha', '#beta', 0,
+              [
+                ['NB', 'selected', 's_a1', 'NA', true],
+                ['NA', 'took', null, 'NB', true],
+              ],
+            ],
+            passAloneLinked: PASS4,
+            passNoPeer: PASS4,
+            passAccountLeft: PASS4,
+            passHidden: PASS4,
+          }
+        )
+      }
+
+      // 10c. Number-click fallback after silence (SEND_ACK_MS): calls orig ONCE with the original
+      //      `this` and `id` and a Shift-alone event (never a plain click, which would touch an
+      //      already-selected item), drops provisional link, and suppresses fallback on newer input
+      {
+        const busF = makeBus()
+        const fA = makeWindow(busF, { id: 'NFA', now: 1_700_000_270_000 })
+        const fB = makeWindow(busF, { id: 'NFB', now: 1_700_000_270_000 })
+        const hfA = installNumHandler(fA)
+        installNumHandler(fB)
+        for (const w of [fA, fB]) {
+          w.makeItem('u1', { saved_id: 's_u1', name: 'id:s_u1', text: '#todo unnamed item' })
+          w.env._start_windows()
+        }
+        busF.flush()
+        fA.setBox('id:s_u1')
+        fB.setBox('#todo')
+        // Mute B so it ignores the ask
+        const origPostB = fB.win._todoer_windows.channel.postMessage
+        fB.win._todoer_windows.channel.onmessage = null
+        fB.win._todoer_windows.channel.postMessage = () => {}
+
+        const ctxObj = { fbCtx: 1 }
+        fA.win._handleNumberClick.call(ctxObj, 'u1', mkEv(fA.body.appendChild(new WinDomNode('div')), { type: 'click' }))
+        busF.flush()
+        fA.advance(2999)
+        const beforeTimeout = [hfA.calls.length, fA.env._send_on(), fA.win._todoer_windows.ask_link > 0]
+        fA.advance(1)
+        const fbCall = hfA.calls[0]
+        const atTimeout = [
+          hfA.calls.length,
+          fbCall?.self === ctxObj,
+          fbCall?.id === 'u1',
+          fbCall?.e ? [fbCall.e.shiftKey, fbCall.e.altKey, fbCall.e.metaKey, fbCall.e.ctrlKey, fbCall.e.button] : null,
+          fA.env._send_on(),
+          fA.win._todoer_windows.ask_link,
+        ]
+        fA.advance(5000)
+        const staysOnce = hfA.calls.length
+
+        // Re-announce B and mute again; newer user action during wait suppresses fallback and drops link
+        fB.win._todoer_windows.channel.postMessage = origPostB
+        fB.win._todoer_windows.say('hello')
+        busF.flush()
+        fB.win._todoer_windows.channel.postMessage = () => {}
+        fA.win._handleNumberClick.call(ctxObj, 'u1', mkEv(fA.body.appendChild(new WinDomNode('div')), { type: 'click' }))
+        busF.flush()
+        fA.advance(500)
+        fA.fireWin('pointerdown', { type: 'pointerdown' })
+        fA.advance(3000)
+        const suppressedByInput = [hfA.calls.length, fA.env._send_on(), fA.win._todoer_windows.ask_link]
+
+        check(
+          'shift+click number silence fallback: calls orig once with Shift alone (never plain click), drops provisional link, suppressed by newer input',
+          { beforeTimeout, atTimeout, staysOnce, suppressedByInput },
+          {
+            beforeTimeout: [0, true, true],
+            atTimeout: [1, true, true, [true, false, false, false, 0], false, 0],
+            staysOnce: 1,
+            suppressedByInput: [1, false, 0],
           }
         )
       }

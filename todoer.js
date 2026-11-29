@@ -4888,18 +4888,14 @@ function _tag_click_pressed(tag, reltag, e) {
   return { tag: tag.replace(/^#_/, '#'), text }
 }
 
-// opens `tag` in the other window, linking first if unlinked and a live peer stands: as an item
-// (`selected`) when `tag` names one saved item, or as a search (`query`) when it names none or
-// several or is the log tag (which the app reserves for log entries and never takes as an item's
-// name, so it is not looked up); a tag naming one unsaved item stays a regular click. Returns
-// true when the ask was sent (running `fallback` once on timeout if nothing intervened), else
-// false so the caller leaves/runs the regular click untouched
-function _send_open_tag(tag, fallback) {
+// links with a live peer if unlinked and asks the other window to show `item` (as `selected`) or
+// `query` (as `query`), keeping this window's query and scroll. Returns true when the ask was sent
+// (running `fallback` once on timeout if nothing intervened), else false so the caller runs its
+// regular action untouched
+function _send_open_other(item, fallback, query = null) {
   const windows = typeof window != 'undefined' ? window._todoer_windows : null
   if (!windows || windows.hidden || _notify_fixed_view() || _notify_account_left()) return false
-  if (typeof tag != 'string' || !tag.startsWith('#') || tag.length < 2) return false
-  const item = tag.toLowerCase() == '#log' ? null : _item(tag, { silent: true })
-  if (item && !item.saved_id) return false
+  if (item ? !item.saved_id : !query) return false
   let to = _send_partner()
   if (!to) {
     if (_send_linked() || !_send_peer()) return false
@@ -4908,8 +4904,20 @@ function _send_open_tag(tag, fallback) {
     if (!to) return false
     windows.ask_link = _send_since()
   }
-  _send_ask(item, { fallback, shift: true, ...(item ? {} : { query: tag }) })
+  _send_ask(item, { fallback, shift: true, ...(item ? {} : { query }) })
   return true
+}
+
+// opens `tag` in the other window, linking first if unlinked and a live peer stands: as an item
+// (`selected`) when `tag` names one saved item, or as a search (`query`) when it names none or
+// several or is the log tag (which the app reserves for log entries and never takes as an item's
+// name, so it is not looked up); a tag naming one unsaved item stays a regular click. Returns
+// true when the ask was sent (running `fallback` once on timeout if nothing intervened), else
+// false so the caller leaves/runs the regular click untouched
+function _send_open_tag(tag, fallback) {
+  if (typeof tag != 'string' || !tag.startsWith('#') || tag.length < 2) return false
+  const item = tag.toLowerCase() == '#log' ? null : _item(tag, { silent: true })
+  return _send_open_other(item, fallback, item ? null : tag)
 }
 
 // composes with the app's window._handleTagClick(id, tag, reltag, e): on a Shift-alone primary
@@ -4942,41 +4950,64 @@ function _handle_tag_click(orig, self, id, tag, reltag, e) {
   e?.preventDefault?.()
 }
 
-// wraps window._handleTagClick once, keeping the app's handler on `windows.tag_orig` and
-// refreshing `windows.on_tag` on code updates without wrapping a second time. If the app has
-// not yet mounted its first Item when _start_windows runs, waits via a one-shot property setter
-// so Item.svelte's `if (!window._handleTagClick)` still installs the app's handler first
-function _wrap_tag_click(windows) {
-  if (typeof window == 'undefined' || !windows || _notify_fixed_view()) return false
-  windows.on_tag = function (id, tag, reltag, e) {
-    return _handle_tag_click(windows.tag_orig, this, id, tag, reltag, e)
+// composes with the app's window._handleNumberClick(id, e): on a Shift-alone primary press with
+// another window reachable, for an item that has a saved_id, asks the other window to show the
+// item (linking first if unlinked) and keeps this window's query and scroll; on silence, falls
+// back to calling `orig` once with a Shift-alone event (never a plain click, which would move
+// an already-selected item). Every other press calls `orig` untouched with the same `this` and
+// args and returns its value
+function _handle_number_click(orig, self, id, e) {
+  if (!_is_shift_click(e) || !_send_can_open_other()) return orig.call(self, id, e)
+  const item = typeof id == 'string' && id ? _item('id:' + id, { silent: true }) : null
+  if (!item) return orig.call(self, id, e)
+  const fallback = () => {
+    const ev = { shiftKey: true, altKey: false, metaKey: false, ctrlKey: false, button: 0, stopPropagation() {}, preventDefault() {} }
+    orig.call(self, id, ev)
   }
-  if (windows.tag_wrap) return true
-  if (typeof window._handleTagClick != 'function') {
-    if (!windows.tag_latch) {
-      windows.tag_latch = true
+  if (!_send_open_other(item, fallback)) return orig.call(self, id, e)
+}
+
+// wraps an app click entry (`window[prop]`) once, keeping the app's handler on
+// `windows[slot + '_orig']` and refreshing `windows['on_' + slot]` on code updates without
+// wrapping a second time. If the app has not yet mounted its first Item when _start_windows runs
+// (or on an older app without the entry), waits via a one-shot property setter so Item.svelte's
+// `if (!window[prop])` still installs the app's handler first
+function _wrap_click(windows, prop, slot, handler) {
+  if (typeof window == 'undefined' || !windows || _notify_fixed_view()) return false
+  const origKey = slot + '_orig'
+  const wrapKey = slot + '_wrap'
+  const latchKey = slot + '_latch'
+  const onKey = 'on_' + slot
+  const retryKey = 'wrap_' + slot
+  windows[onKey] = function (...args) {
+    return handler(windows[origKey], this, ...args)
+  }
+  if (windows[wrapKey]) return true
+  if (typeof window[prop] != 'function') {
+    if (!windows[latchKey]) {
+      windows[latchKey] = true
       try {
-        Object.defineProperty(window, '_handleTagClick', {
+        Object.defineProperty(window, prop, {
           configurable: true,
           get: () => undefined,
           set: fn => {
-            delete window._handleTagClick
-            window._handleTagClick = fn
-            windows.tag_latch = false
-            if (typeof fn == 'function') windows.wrap_tag?.()
+            delete window[prop]
+            window[prop] = fn
+            windows[latchKey] = false
+            if (typeof fn == 'function') windows[retryKey]?.()
           },
         })
       } catch (e) {
-        windows.tag_latch = false
+        windows[latchKey] = false
       }
     }
     return false
   }
-  windows.tag_orig = window._handleTagClick
-  windows.tag_wrap = function (id, tag, reltag, e) {
-    return windows.on_tag.call(this, id, tag, reltag, e)
+  windows[origKey] = window[prop]
+  windows[wrapKey] = function (...args) {
+    return windows[onKey].apply(this, args)
   }
-  window._handleTagClick = windows.tag_wrap
+  window[prop] = windows[wrapKey]
   return true
 }
 
@@ -4986,16 +5017,20 @@ function _wrap_tag_click(windows) {
 function _start_windows() {
   if (typeof BroadcastChannel != 'function' || _notify_fixed_view()) return
   const api = { show: item => _send_ask(item), linked: _send_linked, toggle: _send_press }
+  const install_wrappers = w => {
+    w.wrap_tag = () => typeof _wrap_click == 'function' && _wrap_click(w, '_handleTagClick', 'tag', _handle_tag_click)
+    w.wrap_num = () => typeof _wrap_click == 'function' && _wrap_click(w, '_handleNumberClick', 'num', _handle_number_click)
+    w.wrap_tag()
+    w.wrap_num()
+  }
   if (window._todoer_windows) {
     Object.assign(window._todoer_windows, api)
-    window._todoer_windows.wrap_tag = () => typeof _wrap_tag_click == 'function' && _wrap_tag_click(window._todoer_windows)
-    window._todoer_windows.wrap_tag()
+    install_wrappers(window._todoer_windows)
     return
   }
   const me = _notifier_id()
-  const windows = (window._todoer_windows = { me, channel: new BroadcastChannel(SEND_CHANNEL), peers: new Map(), pending: null, hold: null, n: 0, last: null, reported: null, shown: null, sel: null, seen_at: 0, acted: 0, used: document.hasFocus() ? Date.now() : 0, said: 0, ask_link: 0, hidden: false, tag_orig: null, tag_wrap: null, tag_latch: false, on_tag: null, wrap_tag: null, ...api })
-  windows.wrap_tag = () => typeof _wrap_tag_click == 'function' && _wrap_tag_click(windows)
-  windows.wrap_tag()
+  const windows = (window._todoer_windows = { me, channel: new BroadcastChannel(SEND_CHANNEL), peers: new Map(), pending: null, hold: null, n: 0, last: null, reported: null, shown: null, sel: null, seen_at: 0, acted: 0, used: document.hasFocus() ? Date.now() : 0, said: 0, ask_link: 0, hidden: false, tag_orig: null, tag_wrap: null, tag_latch: false, on_tag: null, wrap_tag: null, num_orig: null, num_wrap: null, num_latch: false, on_num: null, wrap_num: null, ...api })
+  install_wrappers(windows)
   let replies = 0
   windows.say = (type, more = {}) => {
     if (windows.hidden || _notify_account_left() || _notify_fixed_view()) return
