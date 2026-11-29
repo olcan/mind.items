@@ -723,8 +723,10 @@ const KEY_BUTTONS_SLOW = { waited: 300, work: 1000, stuck: 1000, tick: 200 }
 // how long a press that began while the bar was away keeps it away where no release is seen (ms):
 // see `stand` in key_buttons_create
 const KEY_BUTTONS_AWAY_PRESS = 3000
-// how long the window's focus has to hold, either way, before the bar follows it (ms): see `stand`
-const KEY_BUTTONS_AWAY_STEADY = 400
+// for how long a window has to be DRAWN without the focus before the bar goes (ms), and the most
+// that one animation frame adds to that time: see `stand` in key_buttons_create
+const KEY_BUTTONS_AWAY_DRAWN = 250
+const KEY_BUTTONS_AWAY_STEP = 50
 const key_buttons_now = () => (typeof performance != 'undefined' ? performance.now() : Date.now())
 const key_buttons_waited = (e, now = key_buttons_now()) => {
   const stamp = e?.timeStamp
@@ -1503,17 +1505,27 @@ function key_buttons_create() {
   // A WINDOW WITHOUT THE FOCUS SHOWS NO BAR (the stylesheet, at key_buttons_css). The app says
   // which window that is: window._focused, the state by which it dims its list (an app without
   // it shows the bar always).
-  // - IT FOLLOWS THAT STATE ONCE IT HAS HELD for KEY_BUTTONS_AWAY_STEADY, either way (the owner,
-  //   2026-11-28, of the bar that followed it at once: it "flickers into view (looks like it goes
-  //   show->hide->show->hide->show) when switching back to workspace with app windows"). A
-  //   window's focus can come and go several times within a moment, and a bar that follows each
-  //   change shows each. The window's blur and focus (after the app's own listeners for them,
-  //   which were added before this item ran) and every tick NOTE the state, and a change begins
-  //   the wait again; ONLY A TICK APPLIES a state, one that has held (on a phone the app changes
-  //   it without either event, and the ticks alone note it).
-  // - SO THE BAR IS NEVER BACK AT THE FOCUS ITSELF: a press on a window without the focus gives it
-  //   the focus and is then delivered, aimed at the page that shows there, and finds no bar,
-  //   whichever of the two events comes first.
+  // - IT GOES AWAY ONLY ONCE THE WINDOW HAS BEEN DRAWN WITHOUT THE FOCUS for
+  //   KEY_BUTTONS_AWAY_DRAWN. It went at the window's blur; the owner, 2026-11-28, of that: the
+  //   bar "flickers into view (looks like it goes show->hide->show->hide->show) when switching
+  //   back to workspace with app windows". What an agent on that desktop recorded (the vault's
+  //   issue "Key Buttons Flicker On Workspace Return From Stale Pre-Blur Frame"): the focus is
+  //   lost once and returns once. The desktop stops drawing the window a few ms BEFORE the page
+  //   hears of the blur, so a bar hidden at the blur is first drawn at the return, between the
+  //   desktop's old picture (bar there) and the returned focus (bar back). A window that is not
+  //   drawn gets no animation frames (measured there), and its page is not hidden for it. So
+  //   the time is COUNTED IN FRAMES: each adds the time since it was asked for, and
+  //   KEY_BUTTONS_AWAY_STEP at most, since the first frame at the return comes before the focus
+  //   does and would, by the clock, stand for the whole absence. A page without animation frames
+  //   keeps its bar.
+  // - THE COUNT BEGINS where the loss is noted: at the window's blur (after the app's own
+  //   listener for it, which was added before this item ran) and at a tick (on a phone the app
+  //   changes its state without a blur). It ends where a frame or a tick finds the focus back,
+  //   and the next loss is counted from nothing.
+  // - IT COMES BACK AT A LATER TICK, not at the window's focus: a press on a window without the
+  //   focus gives it the focus and is then delivered, and a bar that returned at the focus would
+  //   stand under that press, which was aimed at the page that showed there. A tick can still fall
+  //   between the focus and the press's first event: this narrows that case and does not close it.
   // - AND NORMALLY NOT UNDER A PRESS that the item saw begin while it was away (glass_start marks
   //   it): the bar that returned between a press and its release would take the release, and the
   //   click would reach neither the page nor a button. The mark holds until the release is seen,
@@ -1521,31 +1533,47 @@ function key_buttons_create() {
   //   pointer events, whose release is not seen).
   // - THE CLASS IS WRITTEN ONLY WHERE THE STATE CHANGES: a tick in a steady state touches nothing
   //   (adding a class that is there writes the attribute again and wakes its observers).
-  // - At the controller's start and at its end the state is applied at once
+  // - At the controller's start and at its end the state is applied at once (a page that loads
+  //   in a window without the focus shows no bar)
   const away = () => window._focused === false
-  let wanted = null // the app's state as last noted here
-  let wanted_at = 0 // and since when
-  const note = () => {
-    const want = !self.disposed && away()
-    if (want !== wanted) [wanted, wanted_at] = [want, key_buttons_now()]
-    return want
-  }
-  const stand = (at_once = false) => {
-    const want = note()
-    if (self.away === want) return
-    if (!self.disposed && at_once !== true) {
-      const now = key_buttons_now()
-      if (now - wanted_at < KEY_BUTTONS_AWAY_STEADY) return
-      if (!want && glass_press?.away != null && !glass_press.up && now - glass_press.away < KEY_BUTTONS_AWAY_PRESS) return
-    }
+  let drawn = 0 // for how long this window has been drawn without the focus, its bar still shown (ms)
+  let frame = null // the animation frame that counts it, asked for and not yet come: { at, id }
+  const put = want => {
     self.away = want
     const list = document.documentElement?.classList
     if (want) list?.add?.('key-buttons-away')
     else list?.remove?.('key-buttons-away')
   }
-  const noted = () => void note()
-  window.addEventListener?.('blur', noted)
-  window.addEventListener?.('focus', noted)
+  const uncount = () => {
+    drawn = 0
+    if (frame) window.cancelAnimationFrame?.(frame.id)
+    frame = null
+  }
+  const count = () => {
+    if (frame) return
+    const asked = (frame = { at: key_buttons_now(), id: 0 })
+    asked.id = window.requestAnimationFrame?.(() => {
+      if (frame !== asked) return
+      frame = null
+      if (self.disposed || self.away) return
+      if (!away()) return void (drawn = 0)
+      drawn += Math.min(key_buttons_now() - asked.at, KEY_BUTTONS_AWAY_STEP)
+      if (drawn < KEY_BUTTONS_AWAY_DRAWN) return count()
+      drawn = 0
+      put(true)
+    })
+  }
+  const stand = (at_once = false) => {
+    const want = !self.disposed && away()
+    if (!want) uncount()
+    if (self.away === want) return
+    if (self.disposed || at_once === true) return put(want)
+    if (want) return count()
+    if (glass_press?.away != null && !glass_press.up && key_buttons_now() - glass_press.away < KEY_BUTTONS_AWAY_PRESS) return
+    put(false)
+  }
+  const lost = () => stand()
+  window.addEventListener?.('blur', lost)
   stand(true)
   let tick_at = key_buttons_now()
   let tick_front = in_front()
@@ -1618,9 +1646,8 @@ function key_buttons_create() {
     for (const type of KEY_BUTTONS_GLASS_PASSIVE) document.removeEventListener(type, glass_touch, { capture: true, passive: true })
     for (const type of KEY_BUTTONS_GLASS_RESET) document.removeEventListener(type, glass_reset, { capture: true, passive: true })
     window.removeEventListener('keydown', typed, true)
-    window.removeEventListener?.('blur', noted)
-    window.removeEventListener?.('focus', noted)
-    stand() // (disposed: the class goes)
+    window.removeEventListener?.('blur', lost)
+    stand() // (disposed: the class goes, and the count ends)
     backdrop.remove()
     bar.remove()
     keys.remove()
