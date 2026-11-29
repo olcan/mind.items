@@ -395,7 +395,12 @@ function key_buttons_backdrop_frame(look, guests = 0, strip = 0, split = false) 
 // the stylesheet. On a device with a keyboard the strip keeps its wider gaps between groups where
 // the window has room for the whole piece; in a narrower window they shrink to a button's gap, so
 // that the strip's first button is not cut off at the window's left edge (with today's sizes the
-// seven buttons, the reload button and the sparkle then fit down to 292 px)
+// seven buttons, the reload button and the sparkle then fit down to 292 px).
+// A WINDOW WITHOUT THE FOCUS SHOWS NO BAR (the owner, 2026-11-28: "the rest of the bar is also
+// not useful unless window is focused"): under the class that key_buttons_create keeps on the
+// document's root the bar's pieces are not visible, and neither is the vault item's sparkle,
+// which stands in the bar and has no pulse while it is not seen (by its visibility, so every
+// piece keeps its place and what is not visible takes no press)
 function key_buttons_css(look, guests = 0, strip = 0, split = false) {
   const g = key_buttons_backdrop_geom(look, guests, strip, split)
   const own = key_buttons_backdrop_geom(look).w_piece // the piece without a guest group: the strip's own room
@@ -404,6 +409,8 @@ function key_buttons_css(look, guests = 0, strip = 0, split = false) {
 .key-buttons { position: fixed; right: ${look.right}px; bottom: ${look.bottom}px; z-index: ${look.layer}; display: flex; gap: ${look.gap}px; margin: 0; padding: 0; pointer-events: none }
 .key-buttons.keyboard { right: auto; bottom: auto }
 .key-buttons[hidden] { display: none }
+.key-buttons-away :is(.key-buttons, .key-buttons-reload, .key-buttons-nav, .key-buttons-guests, .key-buttons-bg, .vault-sparkle) { visibility: hidden }
+.key-buttons-away .vault-sparkle.answering > svg { animation: none }
 .key-buttons > button { pointer-events: auto; flex: none; display: flex; align-items: center; justify-content: center; width: ${look.size}px; height: ${look.size}px; margin: 0; padding: 0; border: 0; border-radius: 50%; background: ${look.background}; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5); color: ${look.color}; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: manipulation; -webkit-tap-highlight-color: transparent }
 .key-buttons > button:focus { outline: none }
 .key-buttons > button:active { background: ${look.pressed} }
@@ -1483,6 +1490,16 @@ function key_buttons_create() {
   // DIAGNOSTICS: the page's own clock. A tick that comes a second or more late, the page in front before
   // and after it, is a page that did not respond for that long (a tap made meanwhile waits as long)
   const in_front = () => document.visibilityState == 'visible'
+  // A WINDOW WITHOUT THE FOCUS SHOWS NO BAR (the stylesheet, at key_buttons_css). The app says
+  // which window that is: window._focused, the state by which it dims its list (an app without
+  // it shows the bar always). The class is set at the window's focus and blur, after the app's
+  // own listeners for them, which were added before this item ran; and at each tick, since on a
+  // phone the app changes that state without either event (another of its windows was used)
+  const away = () => window._focused === false
+  const stand = () => void document.documentElement?.classList?.toggle?.('key-buttons-away', !self.disposed && away())
+  window.addEventListener?.('focus', stand)
+  window.addEventListener?.('blur', stand)
+  stand()
   let tick_at = key_buttons_now()
   let tick_front = in_front()
   const tick_reset = () => void ((tick_at = key_buttons_now()), (tick_front = false)) // the page hidden or shown: no measure across it
@@ -1532,6 +1549,7 @@ function key_buttons_create() {
     tick_at = now
     tick_front = in_front()
     if (!self.disposed && !nav_strip.hidden && key_buttons_any_editing(window) !== self.editing) self.apply_nav()
+    stand()
   }, KEY_BUTTONS_SLOW.tick)
   ticker?.unref?.() // (a test's process must not wait for it)
 
@@ -1553,6 +1571,9 @@ function key_buttons_create() {
     for (const type of KEY_BUTTONS_GLASS_PASSIVE) document.removeEventListener(type, glass_touch, { capture: true, passive: true })
     for (const type of KEY_BUTTONS_GLASS_RESET) document.removeEventListener(type, glass_reset, { capture: true, passive: true })
     window.removeEventListener('keydown', typed, true)
+    window.removeEventListener?.('focus', stand)
+    window.removeEventListener?.('blur', stand)
+    stand() // (disposed: the class goes)
     backdrop.remove()
     bar.remove()
     keys.remove()

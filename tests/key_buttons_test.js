@@ -155,6 +155,10 @@ const css = v1('key_buttons_css({ ...KEY_BUTTONS_LOOK, size: 40, gap: 9, right: 
 check('look: the stylesheet is the table\'s numbers: a changed size, gap, place, icon or colour is the rule\'s; the keyboard\'s row takes its place from the code',
   ['right: 50px; bottom: 3px;', 'gap: 9px;', 'width: 40px; height: 40px;', 'color: #eee;', 'width: 20px; height: 20px;', '.key-buttons.keyboard { right: auto; bottom: auto }'].map(rule => css.includes(rule)), [true, true, true, true, true, true])
 
+check('look: in a window without the focus the bar is not visible, piece by piece, nor the sparkle in it, which then has no pulse',
+  ['.key-buttons-away :is(.key-buttons, .key-buttons-reload, .key-buttons-nav, .key-buttons-guests, .key-buttons-bg, .vault-sparkle) { visibility: hidden }', '.key-buttons-away .vault-sparkle.answering > svg { animation: none }'].map(rule => v1('key_buttons_css(KEY_BUTTONS_LOOK)').includes(rule)),
+  [true, true])
+
 // ---- the reload button: the sparkle's mirror, by the sparkle's own rules in vault.md --------------
 const reload = v1('KEY_BUTTONS_RELOAD')
 const [idle, hover, ring, drawing] = [/\n\.vault-sparkle\.idle \{ color: rgba\(\d+, \d+, \d+, ([\d.]+)\) \}/, /\.vault-sparkle\.idle:hover \{ color: rgba\(\d+, \d+, \d+, ([\d.]+)\) \}/, /\n\.vault-sparkle:focus-visible \{ outline: (\d+px solid) /, /\n\.vault-sparkle > svg \{ display: block; width: (\d+)px; height: (\d+)px \}/].map(rule => vault.match(rule))
