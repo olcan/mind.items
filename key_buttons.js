@@ -396,8 +396,8 @@ function key_buttons_backdrop_frame(look, guests = 0, strip = 0, split = false) 
 // the window has room for the whole piece; in a narrower window they shrink to a button's gap, so
 // that the strip's first button is not cut off at the window's left edge (with today's sizes the
 // seven buttons, the reload button and the sparkle then fit down to 292 px).
-// A WINDOW WITHOUT THE FOCUS SHOWS NO BAR (the owner, 2026-11-28: "the rest of the bar is also
-// not useful unless window is focused"): under the class that key_buttons_create keeps on the
+// A WINDOW BESIDE THE ONE WITH THE FOCUS SHOWS NO BAR (the owner, 2026-11-28: "the rest of the
+// bar is also not useful unless window is focused"): under the class that key_buttons_create keeps on the
 // document's root the bar's pieces are not displayed, and neither is the vault item's sparkle,
 // which stands in the bar and has no pulse there. NOT DISPLAYED, not merely invisible: a piece
 // without a box is in nobody's way (the todoer keeps a selected row clear of the strip by the
@@ -723,13 +723,11 @@ const KEY_BUTTONS_SLOW = { waited: 300, work: 1000, stuck: 1000, tick: 200 }
 // how long a press that began while the bar was away keeps it away where no release is seen (ms):
 // see `stand` in key_buttons_create
 const KEY_BUTTONS_AWAY_PRESS = 3000
-// for how long a window has to be DRAWN without the focus before the bar goes where no other
-// window of the app has said that it got the focus (ms); the most that one animation frame adds
-// to that time; and for how long such a word of another window counts at this window's own
-// loss of the focus: see `stand` in key_buttons_create
-const KEY_BUTTONS_AWAY_DRAWN = 1000
-const KEY_BUTTONS_AWAY_STEP = 50
+// for how long another window's word that it got the focus counts at this window's own loss of
+// the focus, and how long after the window's focus the bar comes back (ms): see `stand` in
+// key_buttons_create
 const KEY_BUTTONS_AWAY_TOLD = 300
+const KEY_BUTTONS_AWAY_BACK = 50
 // the channel on which a window of the app that gets the focus says so to the others
 const KEY_BUTTONS_AWAY_CHANNEL = 'mindpage_key_buttons_focus'
 const key_buttons_now = () => (typeof performance != 'undefined' ? performance.now() : Date.now())
@@ -1507,38 +1505,41 @@ function key_buttons_create() {
   // DIAGNOSTICS: the page's own clock. A tick that comes a second or more late, the page in front before
   // and after it, is a page that did not respond for that long (a tap made meanwhile waits as long)
   const in_front = () => document.visibilityState == 'visible'
-  // A WINDOW WITHOUT THE FOCUS SHOWS NO BAR (the stylesheet, at key_buttons_css). The app says
-  // which window that is: window._focused, the state by which it dims its list (an app without
-  // it shows the bar always).
-  // - IT GOES AT ONCE WHERE ANOTHER WINDOW OF THE APP GOT THE FOCUS. A window that gets the
-  //   focus says so on a channel (KEY_BUTTONS_AWAY_CHANNEL), and a window without the focus
-  //   that hears it takes its bar away; one that hears it just before its own loss
+  // A WINDOW BESIDE THE ONE WITH THE FOCUS SHOWS NO BAR (the stylesheet, at key_buttons_css).
+  // The app says whether a window has the focus: window._focused, the state by which it dims
+  // its list (an app without it shows the bar always).
+  // - IT GOES ONLY WHERE ANOTHER WINDOW OF THE APP GOT THE FOCUS. A window that gets the focus
+  //   says so on a channel (KEY_BUTTONS_AWAY_CHANNEL), and a window without the focus that
+  //   hears it takes its bar away at once; one that hears it just before its own loss
   //   (KEY_BUTTONS_AWAY_TOLD) does so at the loss. That is the switch between two windows side
-  //   by side, where the bar went at the blur before and should go as fast.
-  // - OTHERWISE IT GOES ONLY ONCE THE WINDOW HAS BEEN DRAWN WITHOUT THE FOCUS for
-  //   KEY_BUTTONS_AWAY_DRAWN. It went at the window's blur; the owner, 2026-11-28, of that: the
-  //   bar "flickers into view (looks like it goes show->hide->show->hide->show) when switching
-  //   back to workspace with app windows". What an agent on that desktop recorded (the vault's
-  //   issue "Key Buttons Flicker On Workspace Return From Stale Pre-Blur Frame"): the focus is
-  //   lost once and returns once. The desktop stops drawing the window BEFORE the page has
-  //   drawn what its blur changed, so a bar hidden at the blur is first drawn at the return,
-  //   between the desktop's old picture (bar there) and the returned focus (bar back). A window
-  //   that is not drawn gets no animation frames, and its page is not hidden for it. So the
-  //   time is COUNTED IN FRAMES: each adds the time since it was asked for, and
-  //   KEY_BUTTONS_AWAY_STEP at most, since the first frame at the return comes before the focus
-  //   does and would, by the clock, stand for the whole absence. And it is a full second: on
-  //   that desktop a window went on being drawn for up to 265 ms after it lost the focus to
-  //   another workspace (37 such switches recorded; a first cut of 250 ms hid the bar in 2 of
-  //   them). A page without animation frames keeps its bar.
-  // - THE COUNT BEGINS AT NOTHING where the loss is noted: at the window's blur (after the app's
-  //   own listener for it, which was added before this item ran), also where an earlier loss's
-  //   count still stood (the focus back and gone again between two frames and two ticks), and
-  //   at a tick (on a phone the app changes its state without a blur). It ends where a frame or
-  //   a tick finds the focus back.
-  // - IT COMES BACK AT A LATER TICK, not at the window's focus: a press on a window without the
-  //   focus gives it the focus and is then delivered, and a bar that returned at the focus would
-  //   stand under that press, which was aimed at the page that showed there. A tick can still fall
-  //   between the focus and the press's first event: this narrows that case and does not close it.
+  //   by side.
+  // - A WINDOW THAT LOSES THE FOCUS TO ANYTHING ELSE KEEPS ITS BAR (the owner's choice,
+  //   2026-11-28: "on gen14 switching to another app means i'm leaving the workspace so it is
+  //   totally fine to keep the toolbar on"). The bar went at the window's blur at first; the
+  //   owner of that: it "flickers into view (looks like it goes show->hide->show->hide->show)
+  //   when switching back to workspace with app windows". What a recorder in their two windows
+  //   showed that evening (Chrome on a Wayland desktop): a window on a workspace that is away
+  //   is no longer shown, but its page RUNS ON, animation frames and all, for as long as it
+  //   draws nothing new, and is not hidden for it (that came five seconds later). The first
+  //   thing it does draw is not taken by the screen and is first seen at the return: the
+  //   desktop's old picture (bar there), the change that waited (bar gone), the returned focus
+  //   (bar back). So nothing may change the bar while the window may be away, and the page
+  //   cannot tell whether it is: a count of animation frames told nothing (it ran its full
+  //   second in two of five recorded switches, wherever nothing else on the page had drawn
+  //   first). Two windows of the app on DIFFERENT workspaces still tell each other, and the one
+  //   that is away then changes unseen.
+  // - AND WHERE THE APP SAYS THAT A WINDOW WITH THE SYSTEM'S FOCUS IS NOT THE ONE IN USE: on a
+  //   phone or a tablet the windows side by side all keep the system's focus, and the app tells
+  //   them apart itself, with no blur and no focus (so no word either). There the bar goes at
+  //   the next tick, as it did before this rule, and a tick brings it back.
+  // - IT COMES BACK KEY_BUTTONS_AWAY_BACK AFTER THE WINDOW'S FOCUS, not at it: a press on a
+  //   window without the focus gives it the focus and is then delivered, and a bar that returned
+  //   at the focus would stand under that press, which was aimed at the page that showed there.
+  //   It came back at the next tick, up to a fifth of a second on; the owner, 2026-11-28, of the
+  //   switch between two windows, where the one bar goes at once: "a bit more flickery" (in 94
+  //   recorded switches neither window showed a bar for 95 ms in the middle, 194 at most). A
+  //   tick still brings it back where no focus event told (a phone), or where that moment found
+  //   a press down.
   // - AND NORMALLY NOT UNDER A PRESS that the item saw begin while it was away (glass_start marks
   //   it): the bar that returned between a press and its release would take the release, and the
   //   click would reach neither the page nor a button. The mark holds until the release is seen,
@@ -1546,60 +1547,37 @@ function key_buttons_create() {
   //   pointer events, whose release is not seen).
   // - THE CLASS IS WRITTEN ONLY WHERE THE STATE CHANGES: a tick in a steady state touches nothing
   //   (adding a class that is there writes the attribute again and wakes its observers).
-  // - At the controller's start and at its end the state is applied at once (a page that loads
-  //   in a window without the focus shows no bar)
+  // - A controller that starts in a window without the focus shows no bar from its start (a page
+  //   that loads there, or an update of the item beside the window in use), and at its end the
+  //   class goes
   const away = () => window._focused === false
-  let drawn = 0 // for how long this window has been drawn without the focus, its bar still shown (ms)
-  let frame = null // the animation frame that counts it, asked for and not yet come: { at, id }
   let told = -Infinity // when another window of the app last said that it got the focus
+  let back = null // the timer that brings the bar back after the window's focus
   const put = want => {
     self.away = want
     const list = document.documentElement?.classList
     if (want) list?.add?.('key-buttons-away')
     else list?.remove?.('key-buttons-away')
   }
-  const uncount = () => {
-    drawn = 0
-    if (frame) window.cancelAnimationFrame?.(frame.id)
-    frame = null
-  }
-  const count = () => {
-    if (frame) return
-    const asked = (frame = { at: key_buttons_now(), id: 0 })
-    asked.id = window.requestAnimationFrame?.(() => {
-      if (frame !== asked) return
-      frame = null
-      if (self.disposed || self.away) return
-      if (!away()) return void (drawn = 0)
-      drawn += Math.min(key_buttons_now() - asked.at, KEY_BUTTONS_AWAY_STEP)
-      if (drawn < KEY_BUTTONS_AWAY_DRAWN) return count()
-      drawn = 0
-      put(true)
-    })
-  }
   const stand = (at_once = false) => {
-    const want = !self.disposed && away()
-    if (!want) uncount()
-    if (self.away === want) return
-    if (self.disposed || at_once === true) return put(want)
-    if (want && key_buttons_now() - told < KEY_BUTTONS_AWAY_TOLD) uncount()
-    else if (want) return count()
-    else if (glass_press?.away != null && !glass_press.up && key_buttons_now() - glass_press.away < KEY_BUTTONS_AWAY_PRESS) return
-    put(want)
+    const out = !self.disposed && away() // (this window is without the focus)
+    if (self.away && !out) {
+      const pressed = glass_press?.away != null && !glass_press.up && key_buttons_now() - glass_press.away < KEY_BUTTONS_AWAY_PRESS
+      if (self.disposed || at_once === true || !pressed) put(false)
+    } else if (!self.away && out && (at_once === true || key_buttons_now() - told < KEY_BUTTONS_AWAY_TOLD || document.hasFocus?.() === true)) put(true)
   }
-  const lost = () => {
-    uncount()
-    stand()
-  }
+  const lost = () => stand()
   window.addEventListener?.('blur', lost)
   let channel = null
   try {
     channel = typeof BroadcastChannel == 'function' ? new BroadcastChannel(KEY_BUTTONS_AWAY_CHANNEL) : null
-  } catch (e) {} // (no channel: the bar of a window beside the focused one goes by the count alone)
+  } catch (e) {} // (no channel: the bar stays in every window)
   const got = () => {
     try {
       channel?.postMessage({ focus: true })
     } catch (e) {}
+    if (back != null) window.clearTimeout?.(back)
+    back = window.setTimeout?.(() => void ((back = null), stand()), KEY_BUTTONS_AWAY_BACK) ?? null
   }
   window.addEventListener?.('focus', got)
   if (channel)
@@ -1608,6 +1586,7 @@ function key_buttons_create() {
       told = key_buttons_now()
       stand()
     }
+  self.away = false
   stand(true)
   let tick_at = key_buttons_now()
   let tick_front = in_front()
@@ -1682,10 +1661,11 @@ function key_buttons_create() {
     window.removeEventListener('keydown', typed, true)
     window.removeEventListener?.('blur', lost)
     window.removeEventListener?.('focus', got)
+    if (back != null) window.clearTimeout?.(back)
     try {
       channel?.close()
     } catch (e) {}
-    stand() // (disposed: the class goes, and the count ends)
+    stand() // (disposed: the class goes)
     backdrop.remove()
     bar.remove()
     keys.remove()
