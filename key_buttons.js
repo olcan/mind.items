@@ -1522,13 +1522,14 @@ function key_buttons_create() {
   //   totally fine to keep the toolbar on"). The bar went at the window's blur at first; the
   //   owner of that: it "flickers into view (looks like it goes show->hide->show->hide->show)
   //   when switching back to workspace with app windows". What a recorder in their two windows
-  //   showed that evening (Chrome on a Wayland desktop): a window on a workspace that is away
-  //   is no longer shown, but its page RUNS ON, animation frames and all, for as long as it
-  //   draws nothing new, and is not hidden for it (that came five seconds later). The first
-  //   thing it does draw is not taken by the screen and is first seen at the return: the
-  //   desktop's old picture (bar there), the change that waited (bar gone), the returned focus
-  //   (bar back). So nothing may change the bar while the window may be away, and the page
-  //   cannot tell whether it is: a count of animation frames told nothing (it ran its full
+  //   showed that evening (Chrome on a Wayland desktop): the page of a window on a workspace
+  //   that is away RUNS ON, animation frames and all, and is not hidden for it (that came five
+  //   seconds later). The reading of it, an inference that a trial with a changing pixel
+  //   supports: such a page runs for as long as it draws nothing new, and the first thing it
+  //   does draw is not taken by the screen and is first seen at the return: the desktop's old
+  //   picture (bar there), the change that waited (bar gone), the returned focus (bar back).
+  //   So nothing should change the bar while the window may be away, and the page cannot tell
+  //   whether it is: a count of animation frames told nothing (it ran its full
   //   second in two of five recorded switches; in the other three the frames stopped sooner,
   //   by inference where something else on the page drew). Two windows of the app on DIFFERENT
   //   workspaces still tell each other, and the one that is away then changes unseen.
@@ -1537,8 +1538,9 @@ function key_buttons_create() {
   //   them apart itself, with no blur and no focus (so no word either). There the bar goes at
   //   the next tick, as it did before this rule, and a tick brings it back.
   // - IT COMES BACK KEY_BUTTONS_AWAY_BACK AFTER THE WINDOW'S FOCUS, not at it: a press on a
-  //   window without the focus gives it the focus and is then delivered, and a bar that returned
-  //   at the focus would stand under that press, which was aimed at the page that showed there.
+  //   window without the focus gives it the focus, and its first event may come after the focus
+  //   (the order on the owner's desktop is not measured); a bar that returned at the focus would
+  //   then stand under that press, which was aimed at the page that showed there.
   //   It came back at the next tick, up to a fifth of a second on; the owner, 2026-11-28, of the
   //   switch between two windows, where the one bar goes at once: "a bit more flickery" (in
   //   118 recorded switches the one bar went 8 ms after the blur and the other came back 4 to
