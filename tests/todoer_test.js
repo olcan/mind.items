@@ -250,6 +250,13 @@ const picked =
     '_send_selected',
     '_send_when_saved',
     '_send_take',
+    '_is_shift_click',
+    '_send_can_open_other',
+    '_clicked_tag_prefix',
+    '_tag_click_target',
+    '_send_open_tag',
+    '_send_suppress_click',
+    '_on_tag_shift_click',
     '_start_windows',
     '_send_steps',
     '_hold_scroll',
@@ -6926,6 +6933,13 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         '_send_selected',
         '_send_when_saved',
         '_send_take',
+        '_is_shift_click',
+        '_send_can_open_other',
+        '_clicked_tag_prefix',
+        '_tag_click_target',
+        '_send_open_tag',
+        '_send_suppress_click',
+        '_on_tag_shift_click',
         '_start_windows',
         '_send_steps',
         '_hold_scroll',
@@ -11253,6 +11267,13 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         '_send_selected',
         '_send_when_saved',
         '_send_take',
+        '_is_shift_click',
+        '_send_can_open_other',
+        '_clicked_tag_prefix',
+        '_tag_click_target',
+        '_send_open_tag',
+        '_send_suppress_click',
+        '_on_tag_shift_click',
         '_start_windows',
         '_send_steps',
         '_hold_scroll',
@@ -18453,6 +18474,662 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         },
         { selUsesVars: true, dragUsesVar: true, otherVars: true, ghostReset: true, binReset: true, room: true, dim: true }
       )
+    }
+
+    // ---- Shift+click on tags and todoer rows (2026-11-28) --------------------------------------
+    // Exercises the decision table (tag element kinds, modifiers, editors, dangling/non-tag marks,
+    // prefix clicks, unique/missing/ambiguous/#log/unsaved items, linked/unlinked/no-peer/alone/
+    // fixed/account-left/unstarted windows), channel messages, three-window selection, silent-peer
+    // timeout fallback (once, cleaning up an ask-opened link), and todoer row Shift+click (both
+    // todo and waiting rows, own-target edit override, and row inline tags).
+    {
+      const mkEv = (target, more = {}) => {
+        const ev = {
+          type: 'mousedown',
+          target,
+          button: 0,
+          shiftKey: true,
+          ctrlKey: false,
+          metaKey: false,
+          altKey: false,
+          clientX: 120,
+          clientY: 240,
+          defaultPrevented: false,
+          stopped: false,
+          stoppedImmediate: false,
+          preventDefault() { this.defaultPrevented = true },
+          stopPropagation() { this.stopped = true },
+          stopImmediatePropagation() { this.stoppedImmediate = true },
+          ...more,
+        }
+        return ev
+      }
+      const mkMark = (parent, { tag = '#alpha', className = 'label unique', onmousedown = "_handleTagClick('a','#alpha','#alpha',event)", dataTag = null, text = 'alpha' } = {}) => {
+        const attrs = { className }
+        if (tag != null) attrs.title = tag
+        if (onmousedown != null) attrs.onmousedown = onmousedown
+        if (dataTag != null) attrs['data-tag'] = dataTag
+        const m = parent.appendChild(new WinDomNode('mark', attrs))
+        m.title = tag ?? ''
+        m.textContent = text
+        return m
+      }
+
+      // 1. Decision table: _is_shift_click and _tag_click_target across element kinds and exclusions
+      {
+        const busD = makeBus()
+        const wD = makeWindow(busD, { id: 'D1', now: 1_700_000_020_000 })
+        const itemBox = wD.body.appendChild(new WinDomNode('div', { className: 'content' }))
+        const mLabel = mkMark(itemBox)
+        const mNested = mLabel.appendChild(new WinDomNode('span', { className: 'highlight' }))
+        const mLink = mkMark(itemBox, { tag: '#_beta', className: 'link', text: 'beta' })
+        const mChild = mkMark(itemBox, { tag: '#alpha/sub', className: 'child-tag', text: 'sub' })
+        const mDangling = mkMark(itemBox, { tag: '#gone', className: 'dangling', onmousedown: null, text: '#gone' })
+        const mPlain = mkMark(itemBox, { tag: '#plain', className: '', onmousedown: null, text: 'plain' })
+        const mDepId = mkMark(itemBox, { tag: 'abc123', className: '', onmousedown: null, text: 'abc123' })
+        mDepId.setAttribute('onclick', "MindBox.toggle('abc123')")
+        const frame = itemBox.appendChild(new WinDomNode('div', { className: 'vault-result' }))
+        const mFrame = mkMark(frame, { tag: '#gamma', className: '', onmousedown: null, dataTag: '#gamma', text: 'gamma' })
+        const mFrameDangling = mkMark(frame, { tag: '#nope', className: 'dangling', onmousedown: null, dataTag: '#nope', text: '#/nope' })
+        const cTagLink = frame.appendChild(new WinDomNode('code', { className: 'tag-link', 'data-tag-link': '#delta', title: '#delta' }))
+        cTagLink.textContent = '#delta'
+        const statusLine = itemBox.appendChild(new WinDomNode('span', { className: 'inert-status' }))
+        const cStatusClone = statusLine.appendChild(new WinDomNode('code', { className: 'tag-link', 'data-tag-link': '#delta' }))
+        const mOutFrame = mkMark(itemBox, { tag: '#gamma', className: '', onmousedown: null, dataTag: '#gamma', text: 'gamma' })
+        const aComment = itemBox.appendChild(new WinDomNode('a', { 'data-tag-click': '#eps', title: '#eps' }))
+        aComment.textContent = '#eps'
+
+        // Excluded containers: .editor, .container.editing, textarea, input, contenteditable, .todoer-widget
+        const ed = wD.body.appendChild(new WinDomNode('div', { className: 'editor' }))
+        const mEditor = mkMark(ed.appendChild(new WinDomNode('div', { className: 'backdrop' })))
+        const editingCont = wD.body.appendChild(new WinDomNode('div', { className: 'container editing' }))
+        const mEditing = mkMark(editingCont)
+        const ceTrue = wD.body.appendChild(new WinDomNode('div', { contenteditable: 'true' }))
+        const mCeTrue = mkMark(ceTrue)
+        const ceFalse = wD.body.appendChild(new WinDomNode('div', { contenteditable: 'false' }))
+        const mCeFalse = mkMark(ceFalse)
+        const wid = wD.body.appendChild(new WinDomNode('div', { className: 'todoer-widget' }))
+        const mWidget = mkMark(wid)
+
+        const hitTag = ev => {
+          const r = wD.env._tag_click_target(ev)
+          return r ? [r.tag, r.event_type] : null
+        }
+
+        // Code tag-link ignored when Range selection is active, taken when Collapsed/None
+        wD.env.getSelection = () => ({ type: 'None' })
+        const codeNone = hitTag(mkEv(cTagLink))
+        wD.env.getSelection = () => ({ type: 'Range' })
+        const codeRange = hitTag(mkEv(cTagLink))
+        wD.env.getSelection = () => ({ type: 'Caret' })
+        const codeCaret = hitTag(mkEv(cTagLink))
+
+        // Prefix click resolution via caretRangeFromPoint
+        const mHier = mkMark(itemBox, { tag: '#parent/child', className: '', text: 'parent/child' })
+        mHier.contains = n => n === mHier
+        wD.doc.caretRangeFromPoint = x => ({ startContainer: mHier, startOffset: x < 50 ? 2 : 9 })
+        wD.doc.createRange = () => ({
+          _end: 0,
+          setStart() {},
+          setEnd(n, off) { this._end = off },
+          toString() { return mHier.textContent.slice(0, this._end) },
+        })
+        const prefixLeft = hitTag(mkEv(mHier, { clientX: 20 }))
+        const prefixRight = hitTag(mkEv(mHier, { clientX: 80 }))
+
+        check(
+          'shift+click decision: accepted tag kinds, nested target, hidden-tag strip, prefix clicks, and all exclusions',
+          {
+            label: hitTag(mkEv(mLabel)),
+            nested: hitTag(mkEv(mNested)),
+            linkHidden: hitTag(mkEv(mLink)),
+            child: hitTag(mkEv(mChild)),
+            frameMark: hitTag(mkEv(mFrame)),
+            codeNone,
+            codeCaret,
+            codeRange,
+            commentLink: hitTag(mkEv(aComment)),
+            ceFalse: hitTag(mkEv(mCeFalse)),
+            prefixLeft,
+            prefixRight,
+            // Excluded modifiers, buttons, and elements
+            plain: hitTag(mkEv(mLabel, { shiftKey: false })),
+            shiftAlt: hitTag(mkEv(mLabel, { altKey: true })),
+            shiftCtrl: hitTag(mkEv(mLabel, { ctrlKey: true })),
+            shiftMeta: hitTag(mkEv(mLabel, { metaKey: true })),
+            altOnly: hitTag(mkEv(mLabel, { shiftKey: false, altKey: true })),
+            rightClick: hitTag(mkEv(mLabel, { button: 2 })),
+            middleClick: hitTag(mkEv(mLabel, { button: 1 })),
+            alreadyPrevented: hitTag(mkEv(mLabel, { defaultPrevented: true })),
+            dangling: hitTag(mkEv(mDangling)),
+            plainMark: hitTag(mkEv(mPlain)),
+            depId: hitTag(mkEv(mDepId)),
+            frameDangling: hitTag(mkEv(mFrameDangling)),
+            statusClone: hitTag(mkEv(cStatusClone)),
+            outFrameDataTag: hitTag(mkEv(mOutFrame)),
+            inEditor: hitTag(mkEv(mEditor)),
+            inEditing: hitTag(mkEv(mEditing)),
+            inCeTrue: hitTag(mkEv(mCeTrue)),
+            inWidget: hitTag(mkEv(mWidget)),
+          },
+          {
+            label: ['#alpha', 'mousedown'],
+            nested: ['#alpha', 'mousedown'],
+            linkHidden: ['#beta', 'mousedown'],
+            child: ['#alpha/sub', 'mousedown'],
+            frameMark: ['#gamma', 'mousedown'],
+            codeNone: ['#delta', 'click'],
+            codeCaret: ['#delta', 'click'],
+            codeRange: null,
+            commentLink: ['#eps', 'mousedown'],
+            ceFalse: ['#alpha', 'mousedown'],
+            prefixLeft: ['#parent', 'mousedown'],
+            prefixRight: ['#parent/child', 'mousedown'],
+            plain: null,
+            shiftAlt: null,
+            shiftCtrl: null,
+            shiftMeta: null,
+            altOnly: null,
+            rightClick: null,
+            middleClick: null,
+            alreadyPrevented: null,
+            dangling: null,
+            plainMark: null,
+            depId: null,
+            frameDangling: null,
+            statusClone: null,
+            outFrameDataTag: null,
+            inEditor: null,
+            inEditing: null,
+            inCeTrue: null,
+            inWidget: null,
+          }
+        )
+      }
+
+      // 2. Tag Shift+click end-to-end: unlinked -> links & opens in B (A keeps query/scroll),
+      //    follow-up click suppressed once, already linked (holder & non-holder), non-single tags
+      //    (missing, ambiguous, #log, unsaved), no peer, alone while on, fixed view, unstarted
+      {
+        const busT = makeBus()
+        const tA = makeWindow(busT, { id: 'TA', now: 1_700_000_030_000, scrollTop: 720, headerTop: 595 })
+        const tB = makeWindow(busT, { id: 'TB', now: 1_700_000_030_000, scrollTop: 595, headerTop: 595 })
+        const tFixed = makeWindow(busT, { id: 'TF', now: 1_700_000_030_000, search: '?shared=abc' })
+        const tUnstarted = makeWindow(busT, { id: 'TU', now: 1_700_000_030_000 })
+        for (const w of [tA, tB, tFixed, tUnstarted]) {
+          w.makeItem('a1', { saved_id: 's_a1', name: '#alpha', text: '#alpha\nbody #beta' })
+          w.makeItem('b1', { saved_id: 's_b1', name: '#beta', text: '#beta\nsecond' })
+          w.makeItem('g1', { saved_id: 's_g1', name: '#gamma', text: '#gamma\nthird' })
+          w.makeItem('u1', { saved_id: null, name: '#unsaved', text: '#unsaved\nnot saved' })
+          w.makeItem('l1', { saved_id: 's_l1', name: '#log', text: '#log\nentry' })
+          // Ambiguous label: two items sharing #dup -> _item('#dup') returns null
+          w.makeItem('d1', { saved_id: 's_d1', name: 'id:d1', text: '#dup first' })
+          w.makeItem('d2', { saved_id: 's_d2', name: 'id:d2', text: '#dup second' })
+        }
+        tA.env._start_windows()
+        tB.env._start_windows()
+        tFixed.env._start_windows() // fixed shared view: opens no channel, attaches no listener
+        busT.flush()
+
+        tA.setBox('#alpha')
+        tA.setScrollTop(720)
+        tB.setBox('#todo')
+        const hostA = tA.body.appendChild(new WinDomNode('div', { className: 'content' }))
+        const hostB = tB.body.appendChild(new WinDomNode('div', { className: 'content' }))
+        const markBetaA = mkMark(hostA, { tag: '#beta', text: 'beta' })
+        const markGammaA = mkMark(hostA, { tag: '#gamma', text: 'gamma' })
+        const markAlphaB = mkMark(hostB, { tag: '#alpha', text: 'alpha' })
+        const markMissingA = mkMark(hostA, { tag: '#missing', text: 'missing' })
+        const markDupA = mkMark(hostA, { tag: '#dup', text: 'dup' })
+        const markLogA = mkMark(hostA, { tag: '#log', text: 'log' })
+        const markUnsavedA = mkMark(hostA, { tag: '#unsaved', text: 'unsaved' })
+
+        // (a) Unlinked A & B: Shift+click #beta in A -> links A->B, B opens #beta, A keeps #alpha & scroll 720
+        const beforeSent = busT.sent.length
+        const evDown = mkEv(markBetaA)
+        tA.fireDoc('mousedown', evDown)
+        busT.flush()
+        const sentUnlinked = busT.sent.slice(beforeSent).map(m => [m.from, m.data.type, m.data.item ?? null, m.data.to ?? null, m.data.on, !!m.data.n])
+        const unlinkedBoxes = [tA.getBox(), tA.getScrollTop(), tB.getBox()]
+        const unlinkedLinked = [tA.env._send_on(), tB.env._send_partner()]
+        const evFollowClick = mkEv(markBetaA, { type: 'click' })
+        tA.fireDoc('click', evFollowClick)
+        tA.fireWin('mouseup', {})
+        tA.advance(5)
+        const evLaterPlainClick = mkEv(markBetaA, { type: 'click', shiftKey: false })
+        tA.fireDoc('click', evLaterPlainClick)
+
+        // (b) Already linked (A is holder): Shift+click #gamma in A -> reuses link (no `who`), B opens #gamma
+        const linkRecordBefore = tA.storage.get('mindpage_todoer_send')
+        const beforeLinkedA = busT.sent.length
+        const evGamma = mkEv(markGammaA)
+        tA.fireDoc('mousedown', evGamma)
+        busT.flush()
+        const sentLinkedA = busT.sent.slice(beforeLinkedA).map(m => [m.from, m.data.type, m.data.item ?? null, m.data.to ?? null, !!m.data.n])
+        const linkedReusedRecord = tA.storage.get('mindpage_todoer_send') === linkRecordBefore
+        const boxBAfterGamma = tB.getBox()
+
+        // (c) Already linked (B is non-holder, A is holder): Shift+click #alpha in B -> B keeps #gamma, A opens #alpha
+        const beforeLinkedB = busT.sent.length
+        const evAlphaB = mkEv(markAlphaB)
+        tB.fireDoc('mousedown', evAlphaB)
+        busT.flush()
+        const sentLinkedB = busT.sent.slice(beforeLinkedB).map(m => [m.from, m.data.type, m.data.item ?? null, m.data.to ?? null, !!m.data.n])
+        const boxesAfterBClick = [tA.getBox(), tB.getBox()]
+
+        // (d) Non-single tags left untouched: missing, ambiguous (#dup), #log, unsaved
+        const beforeSkip = busT.sent.length
+        const evMiss = mkEv(markMissingA); tA.fireDoc('mousedown', evMiss)
+        const evDup = mkEv(markDupA); tA.fireDoc('mousedown', evDup)
+        const evLog = mkEv(markLogA); tA.fireDoc('mousedown', evLog)
+        const evUns = mkEv(markUnsavedA); tA.fireDoc('mousedown', evUns)
+        busT.flush()
+        const nonSingleQuiet = busT.sent.length === beforeSkip
+
+        // (e) Fixed shared view & unstarted windows: press untouched
+        const markFixed = mkMark(tFixed.body, { tag: '#beta', text: 'beta' })
+        const evFixed = mkEv(markFixed); tFixed.fireDoc('mousedown', evFixed)
+        const markUnstarted = mkMark(tUnstarted.body, { tag: '#beta', text: 'beta' })
+        const evUnstarted = mkEv(markUnstarted); tUnstarted.fireDoc('mousedown', evUnstarted)
+
+        // (f) Alone while linked (B closes) & unlinked with no peer: press untouched
+        tB.fireWin('pagehide', {})
+        busT.flush()
+        const evAloneOn = mkEv(markBetaA); tA.fireDoc('mousedown', evAloneOn)
+        tA.env._send_toggle(false)
+        const evNoPeer = mkEv(markBetaA); tA.fireDoc('mousedown', evNoPeer)
+
+        // (g) Account left: press untouched even with a live peer
+        const busL = makeBus()
+        const lA = makeWindow(busL, { id: 'LA', now: 1_700_000_035_000 })
+        const lB = makeWindow(busL, { id: 'LB', now: 1_700_000_035_000 })
+        lA.makeItem('a1', { saved_id: 's_a1', name: '#alpha' })
+        lB.makeItem('a1', { saved_id: 's_a1', name: '#alpha' })
+        lA.env._start_windows(); lB.env._start_windows(); busL.flush()
+        lA.win._notification_account_left = true
+        const mLeft = mkMark(lA.body, { tag: '#alpha', text: 'alpha' })
+        const evLeft = mkEv(mLeft); lA.fireDoc('mousedown', evLeft)
+
+        check(
+          'shift+click tag: unlinked links & opens in B, linked reuses both ways, non-single/alone/fixed/unstarted/left untouched',
+          {
+            unlinkedTaken: [evDown.defaultPrevented, evDown.stopped, evFollowClick.defaultPrevented, evLaterPlainClick.defaultPrevented],
+            unlinkedBoxes,
+            unlinkedLinked,
+            sentUnlinked,
+            linkedReusedRecord,
+            sentLinkedA,
+            boxBAfterGamma,
+            sentLinkedB,
+            boxesAfterBClick,
+            nonSingleUntouched: [evMiss.defaultPrevented, evDup.defaultPrevented, evLog.defaultPrevented, evUns.defaultPrevented, nonSingleQuiet],
+            fixedAndUnstarted: [!!tFixed.win._todoer_windows, evFixed.defaultPrevented, evUnstarted.defaultPrevented],
+            aloneAndNoPeer: [evAloneOn.defaultPrevented, evNoPeer.defaultPrevented],
+            accountLeft: evLeft.defaultPrevented,
+          },
+          {
+            unlinkedTaken: [true, true, true, false],
+            unlinkedBoxes: ['#alpha', 720, '#beta'],
+            unlinkedLinked: [true, 'TA'],
+            sentUnlinked: [
+              ['TA', 'who', null, 'TB', true, false],
+              ['TA', 'selected', 's_b1', 'TB', true, true],
+              ['TB', 'hello', null, null, false, false],
+              ['TB', 'took', null, null, false, true],
+            ],
+            linkedReusedRecord: true,
+            sentLinkedA: [
+              ['TA', 'selected', 's_g1', 'TB', true],
+              ['TB', 'took', null, null, true],
+            ],
+            boxBAfterGamma: '#gamma',
+            sentLinkedB: [
+              ['TB', 'selected', 's_a1', 'TA', true],
+              ['TA', 'took', null, 'TB', true],
+            ],
+            boxesAfterBClick: ['#alpha', '#gamma'],
+            nonSingleUntouched: [false, false, false, false, true],
+            fixedAndUnstarted: [false, false, false],
+            aloneAndNoPeer: [false, false],
+            accountLeft: false,
+          }
+        )
+      }
+
+      // 3. Three windows: unlinked picks last-used peer (third stays untouched); non-holder linked
+      //    to B keeps B even when C was used more recently
+      {
+        const bus3 = makeBus()
+        const wA = makeWindow(bus3, { id: 'W3A', now: 1_700_000_040_000 })
+        const wB = makeWindow(bus3, { id: 'W3B', now: 1_700_000_040_000 })
+        const wC = makeWindow(bus3, { id: 'W3C', now: 1_700_000_040_000 })
+        for (const w of [wA, wB, wC]) {
+          w.makeItem('i1', { saved_id: 's_i1', name: '#one' })
+          w.makeItem('i2', { saved_id: 's_i2', name: '#two' })
+          w.env._start_windows()
+        }
+        bus3.flush()
+        wA.setBox('#startA'); wB.setBox('#startB'); wC.setBox('#startC')
+        // Make C used earlier, B used later -> channel peer of A is B
+        wC.advance(1000); wC.fireWin('focus', {}); bus3.flush()
+        wB.advance(2000); wB.fireWin('focus', {}); bus3.flush()
+        wA.advance(2000)
+        const mOneA = mkMark(wA.body, { tag: '#one', text: 'one' })
+        const mTwoA = mkMark(wA.body, { tag: '#two', text: 'two' })
+        wA.fireDoc('mousedown', mkEv(mOneA))
+        bus3.flush()
+        const afterUnlinked3 = [wA.getBox(), wB.getBox(), wC.getBox(), wB.env._send_partner(), wC.env._send_partner()]
+
+        // Unlink, then let B hold the link with A (`B.on = true, B.to = A`), then use C more recently than B:
+        // A is non-holder linked to B, so Shift+click in A still asks B, never C
+        wA.env._send_press(); bus3.flush()
+        wB.advance(2000); wA.advance(2000); wC.advance(2000)
+        wA.fireWin('focus', {}); bus3.flush() // A is B's last-used peer
+        wB.env._send_press(); bus3.flush() // B links with A
+        wC.advance(2000); wA.advance(2000); wB.advance(2000)
+        wC.fireWin('focus', {}); bus3.flush() // C used after B, but B still holds link to A (and A is still used before C in B? keep A >= C in B)
+        // Re-focus A so B keeps A as its peer, while in A's table C is newer than B
+        wA.advance(500); wB.advance(500); wC.advance(500)
+        wA.fireWin('focus', {}); bus3.flush()
+        wA.fireDoc('mousedown', mkEv(mTwoA))
+        bus3.flush()
+        const afterHolderB3 = [wA.getBox(), wB.getBox(), wC.getBox()]
+
+        check(
+          'shift+click three windows: unlinked picks last-used peer (third untouched); non-holder keeps its linked partner',
+          { afterUnlinked3, afterHolderB3 },
+          {
+            afterUnlinked3: ['#startA', '#one', '#startC', 'W3A', null],
+            afterHolderB3: ['#startA', '#two', '#startC'],
+          }
+        )
+      }
+
+      // 4. Silent peer timeout fallback: unlinked cleans up link + replays once; linked keeps link
+      //    + replays once; user action during wait cancels fallback; code[data-tag-link] replays click
+      {
+        const busS = makeBus()
+        const sA = makeWindow(busS, { id: 'SA', now: 1_700_000_050_000 })
+        const sB = makeWindow(busS, { id: 'SB', now: 1_700_000_050_000 })
+        for (const w of [sA, sB]) {
+          w.makeItem('a1', { saved_id: 's_a1', name: '#alpha' })
+          w.makeItem('b1', { saved_id: 's_b1', name: '#beta' })
+          w.env._start_windows()
+        }
+        busS.flush()
+        sB.win._todoer_windows.channel.muted = true // B stops receiving / answering
+
+        const mAlpha = mkMark(sA.body, { tag: '#alpha', text: 'alpha' })
+        const replayed = []
+        mAlpha._onDispatch = ev => replayed.push([ev.type, !!ev.shiftKey, ev.clientX, ev.clientY])
+        const ev1 = mkEv(mAlpha, { clientX: 77, clientY: 88 })
+        sA.fireDoc('mousedown', ev1)
+        busS.flush()
+        const duringWait = [sA.env._send_on(), replayed.length]
+        sA.advance(2999)
+        const justBefore = replayed.length
+        sA.advance(1)
+        const afterUnlinkedTimeout = [sA.env._send_on(), sA.win._todoer_windows.peers.has('SB'), replayed.slice()]
+        sA.advance(5000)
+        const onlyOnce = replayed.length
+
+        // Linked silent peer: keeps link on, replays once, and code[data-tag-link] replays 'click'
+        sB.win._todoer_windows.channel.muted = false
+        sB.win._todoer_windows.say('hello')
+        busS.flush()
+        sA.env._send_toggle(true)
+        busS.flush()
+        sB.win._todoer_windows.channel.muted = true
+        const frame = sA.body.appendChild(new WinDomNode('div', { className: 'vault-result' }))
+        const codeBeta = frame.appendChild(new WinDomNode('code', { className: 'tag-link', 'data-tag-link': '#beta' }))
+        const codeReplayed = []
+        codeBeta._onDispatch = ev => codeReplayed.push([ev.type, !!ev.shiftKey])
+        sA.env.getSelection = () => ({ type: 'None' })
+        sA.fireDoc('mousedown', mkEv(codeBeta))
+        // Follow-up click suppressed
+        const followCodeClick = mkEv(codeBeta, { type: 'click' })
+        sA.fireDoc('click', followCodeClick)
+        sA.fireWin('mouseup', {})
+        sA.advance(3000)
+        const afterLinkedTimeout = [sA.env._send_on(), followCodeClick.defaultPrevented, codeReplayed]
+
+        // User input during wait cancels fallback
+        sB.win._todoer_windows.channel.muted = false
+        sB.win._todoer_windows.say('hello')
+        busS.flush()
+        sB.win._todoer_windows.channel.muted = true
+        const replayedCancel = []
+        mAlpha._onDispatch = ev => replayedCancel.push(ev.type)
+        sA.fireDoc('mousedown', mkEv(mAlpha))
+        sA.advance(1000)
+        sA.fireWin('keydown', {})
+        sA.advance(3000)
+
+        check(
+          'shift+click silent peer: unlinked drops link & replays once, linked keeps link & code-link replays click, user input cancels fallback',
+          { duringWait, justBefore, afterUnlinkedTimeout, onlyOnce, afterLinkedTimeout, canceledByInput: replayedCancel.length },
+          {
+            duringWait: [true, 0],
+            justBefore: 0,
+            afterUnlinkedTimeout: [false, false, [['mousedown', false, 77, 88]]],
+            onlyOnce: 1,
+            afterLinkedTimeout: [true, true, [['click', false]]],
+            canceledByInput: 0,
+          }
+        )
+      }
+
+      // 5. Todoer row Shift+click: links if unlinked, forces targeted window to #todo (or '' if
+      //    #todo resolves as target) regardless of other window's target state, overrides own-target
+      //    edit, handles waiting rows and row inline tags, and falls back to regular click when alone
+      {
+        const busR2 = makeBus()
+        const aR = makeWindow(busR2, { id: 'R2A', now: 1_700_000_060_000, scrollTop: 595, headerTop: 595 })
+        const bR = makeWindow(busR2, { id: 'R2B', now: 1_700_000_060_000, scrollTop: 595, headerTop: 595 })
+        for (const w of [aR, bR]) {
+          w.makeItem('t1', { saved_id: 's_t1', name: '#t1', text: '#todo first task', tags: ['#todo'], tags_visible: ['#todo'] })
+          w.makeItem('t2', { saved_id: 's_t2', name: '#t2', text: '#todo second task #t1', tags: ['#todo'], tags_visible: ['#todo'] })
+          w.makeItem('wr', { saved_id: 's_wr', name: '#wr', text: 'chat reply', tags: [], tags_visible: [] })
+          w.env._start_windows()
+        }
+        busR2.flush()
+
+        // Render a real widget in A via __render so real div.onclick & elem.onclick are wired
+        const widgetEl = aR.body.appendChild(new WinDomNode('div', { id: 'w_shift', className: 'todoer-widget' }))
+        const widgetItem = { store: { w_shift: { options: {} } }, _global_store: {} }
+        aR.env._waits = it => (it.id == 'wr' ? 'reply' : null)
+        aR.env._waiting_parts = it => [it.name, 'hello', 'hello']
+        aR.env._wait_key_of = () => 'k_wr'
+        aR.env._link_waiting_wiki = s => s
+        aR.env._mark_tags = s => s
+        aR.env._ = { escape: s => s }
+        aR.env._resolve_tag = (l, t) => t
+        aR.env._wire_row_links = () => {}
+        aR.env.dispatch_task = () => {}
+        aR.env.__render(widgetEl, widgetItem)
+        const rowDiv = id => widgetEl.querySelectorAll('.list-item-container').find(r => r.getAttribute('data-id') == id)?.querySelector('.list-item')
+        const rowClick = (div, mods = {}) => div.onclick(mkEv(div, { type: 'click', ...mods }))
+
+        // (a) Unlinked: A has target #t1, B has NO target (#todo) -> Shift+click row #t2 in A:
+        //     links A->B, switches A to #todo, B opens #t2
+        aR.setBox('#t1'); aR.setTargetItem('t1')
+        bR.setBox('#todo')
+        rowClick(rowDiv('t2'), { shiftKey: true })
+        busR2.flush()
+        const afterUnlinkedRow = [aR.env._send_on(), bR.env._send_partner(), aR.getBox(), bR.getBox()]
+
+        // (b) Already linked, A has target #t1, B has NO target (#todo):
+        //     plain click on row #t2 keeps A targeted (#t2) and leaves B targetless (#todo);
+        //     Shift+click on row #t1 (A's OWN target when A is on #t1!) does NOT edit locally — forces A to #todo and opens #t1 in B!
+        aR.setBox('#t1'); aR.setTargetItem('t1')
+        bR.setBox('#todo'); bR.env._on_search('#todo'); busR2.flush()
+        rowClick(rowDiv('t2'), { shiftKey: false })
+        busR2.flush()
+        const afterPlainTargeted = [aR.getBox(), bR.getBox()]
+
+        // Now A is targeted on #t2 (with target container t2), B is targetless (#todo):
+        // Shift+click row #t2 (A's OWN target!) -> no local edit; A becomes #todo, B opens #t2!
+        const editsBefore = aR.edits.length
+        rowClick(rowDiv('t2'), { shiftKey: true })
+        busR2.flush()
+        const afterShiftOwnTarget = [aR.edits.length === editsBefore, aR.getBox(), bR.getBox()]
+
+        // (c) Shift+Alt on row #t2 while A is on #t2 -> regular click (edits locally, does not switch to #todo)
+        aR.setBox('#t2'); aR.setTargetItem('t2')
+        bR.setBox('#todo'); bR.env._on_search('#todo'); busR2.flush()
+        rowClick(rowDiv('t2'), { shiftKey: true, altKey: true })
+        await Promise.resolve()
+        busR2.flush()
+        const afterShiftAltOwn = [aR.edits.length > editsBefore, aR.getBox(), bR.getBox()]
+
+        // (d) Waiting row Shift+click while A is targeted (#t1) and B is targetless (#todo) -> A becomes #todo, B opens #wr
+        aR.setBox('#t1'); aR.setTargetItem('t1')
+        bR.setBox('#todo'); bR.env._on_search('#todo'); busR2.flush()
+        rowClick(rowDiv('wr'), { shiftKey: true })
+        busR2.flush()
+        const afterShiftWaits = [aR.getBox(), bR.getBox()]
+
+        // (e) Row Shift+click when no other window exists: regular click (opens locally / edits own target locally)
+        bR.fireWin('pagehide', {}); busR2.flush()
+        aR.env._send_toggle(false); busR2.flush()
+        aR.setBox('#t1'); aR.setTargetItem('t1')
+        const editsBeforeAlone = aR.edits.length
+        rowClick(rowDiv('t1'), { shiftKey: true })
+        await Promise.resolve()
+        const aloneOwnEdit = [aR.edits.length > editsBeforeAlone, aR.getBox()]
+        rowClick(rowDiv('t2'), { shiftKey: true })
+        const aloneOtherSelect = aR.getBox()
+
+        // (e2) Unlinked silent peer on row Shift+click: links, switches to #todo, then on timeout drops link and opens locally in A
+        const busSR = makeBus()
+        const srA = makeWindow(busSR, { id: 'SRA', now: 1_700_000_065_000 })
+        const srB = makeWindow(busSR, { id: 'SRB', now: 1_700_000_065_000 })
+        for (const w of [srA, srB]) {
+          w.makeItem('t1', { saved_id: 's_t1', name: '#t1', text: '#todo first' })
+          w.makeItem('t2', { saved_id: 's_t2', name: '#t2', text: '#todo second' })
+          w.env._start_windows()
+        }
+        busSR.flush()
+        srA.makeWidget({ rows: [{ id: 't1', pageY: 600 }, { id: 't2', pageY: 640 }] })
+        srA.setBox('#t1'); srA.setTargetItem('t1')
+        srB.win._todoer_windows.channel.muted = true
+        srA.env._select_item(srA.items.get('t2'), null, false, true)
+        busSR.flush()
+        const silentRowDuring = [srA.env._send_on(), srA.getBox()]
+        srA.advance(3000)
+        await Promise.resolve()
+        const silentRowAfter = [srA.env._send_on(), srA.win._todoer_windows.peers.has('SRB'), srA.getBox()]
+
+        // (e3) #todo itself resolves as a unique item -> row Shift+click releases target to '' instead of '#todo'
+        const busEmpty = makeBus()
+        const emA = makeWindow(busEmpty, { id: 'EMA', now: 1_700_000_068_000 })
+        const emB = makeWindow(busEmpty, { id: 'EMB', now: 1_700_000_068_000 })
+        for (const w of [emA, emB]) {
+          w.makeItem('td', { saved_id: 's_td', name: '#todo', text: '#todo hub' })
+          w.makeItem('t1', { saved_id: 's_t1', name: '#t1', text: '#todo first' })
+          w.makeItem('t2', { saved_id: 's_t2', name: '#t2', text: '#todo second' })
+          w.env._start_windows()
+        }
+        busEmpty.flush()
+        emA.makeWidget({ rows: [{ id: 't1', pageY: 600 }, { id: 't2', pageY: 640 }] })
+        emA.setBox('#t1'); emA.setTargetItem('t1')
+        emB.setBox('')
+        emA.env._select_item(emA.items.get('t2'), null, false, true)
+        busEmpty.flush()
+        const emptyRelease = [emA.getBox(), emB.getBox()]
+
+        // (f) Row inline tag mark (elem.onclick): Shift+click on #t1 opens in B keeping A's query; #todo stays regular click
+        const busTag = makeBus()
+        const aT = makeWindow(busTag, { id: 'RT_A', now: 1_700_000_070_000 })
+        const bT = makeWindow(busTag, { id: 'RT_B', now: 1_700_000_070_000 })
+        for (const w of [aT, bT]) {
+          w.makeItem('t1', { saved_id: 's_t1', name: '#t1', text: '#todo first' })
+          w.makeItem('t2', { saved_id: 's_t2', name: '#t2', text: '#todo ref #t1' })
+          w.env._start_windows()
+        }
+        busTag.flush()
+        aT.setBox('#t2'); bT.setBox('#todo')
+        const wTagEl = aT.body.appendChild(new WinDomNode('div', { id: 'w_rtag', className: 'todoer-widget' }))
+        const wTagItem = { store: { w_rtag: { options: {} } }, _global_store: {} }
+        aT.env._waits = () => null
+        aT.env._resolve_tag = (l, t) => t
+        aT.env._ = { escape: s => s }
+        aT.env.dispatch_task = () => {}
+        // Simulate real mark nodes inside div.innerHTML by attaching them inside _wire_row_links hook
+        aT.env._wire_row_links = div => {
+          const mRef = div.appendChild(new WinDomNode('mark'))
+          mRef.innerText = '#t1'
+          const mTodo = div.appendChild(new WinDomNode('mark'))
+          mTodo.innerText = '#todo'
+        }
+        // Note: div.querySelectorAll runs before _wire_row_links, so test _send_open_tag directly via elem.onclick after injecting marks in _decorate_row?
+        // Better: inject marks via a custom innerHTML setter on the stub div isn't needed; wire via _row_html isn't parsed by WinDomNode, so verify both
+        // row inline tag paths via a real DOM-parsed mark inside __render by overriding createElement('div') to parse <mark> tags!
+        const origCreate = aT.doc.createElement
+        aT.doc.createElement = tag => {
+          const n = origCreate(tag)
+          if (tag == 'div') {
+            let rawHtml = ''
+            Object.defineProperty(n, 'innerHTML', {
+              get: () => rawHtml,
+              set: v => {
+                rawHtml = String(v)
+                for (const m of rawHtml.matchAll(/<mark>([^<]+)<\/mark>/g)) {
+                  const mk = new WinDomNode('mark')
+                  mk.innerText = m[1]
+                  n.appendChild(mk)
+                }
+              },
+            })
+          }
+          return n
+        }
+        aT.env._row_html = s => s.replace(/(#[^\s]+)/g, '<mark>$1</mark>')
+        aT.env._wire_row_links = () => {}
+        aT.env.__render(wTagEl, wTagItem)
+        const t2Row = wTagEl.querySelectorAll('.list-item-container').find(r => r.getAttribute('data-id') == 't2')
+        const rowMarks = t2Row.querySelectorAll('mark')
+        const mRowTodo = rowMarks.find(m => m.innerText == '#todo')
+        const mRowRef = rowMarks.find(m => m.innerText == '#t1')
+        mRowRef.onclick(mkEv(mRowRef, { type: 'click', shiftKey: true }))
+        busTag.flush()
+        const afterRowTagShift = [aT.env._send_on(), aT.getBox(), bT.getBox()]
+        mRowTodo.onclick(mkEv(mRowTodo, { type: 'click', shiftKey: true }))
+        busTag.flush()
+        const afterRowTodoTagShift = [aT.getBox(), bT.getBox()]
+
+        check(
+          'shift+click todoer row: links & forces list window regardless of peer state, overrides own-target edit, handles waits & row tags, falls back alone',
+          {
+            afterUnlinkedRow,
+            afterPlainTargeted,
+            afterShiftOwnTarget,
+            afterShiftAltOwn,
+            afterShiftWaits,
+            aloneOwnEdit,
+            aloneOtherSelect,
+            silentRowDuring,
+            silentRowAfter,
+            emptyRelease,
+            afterRowTagShift,
+            afterRowTodoTagShift,
+          },
+          {
+            afterUnlinkedRow: [true, 'R2A', '#todo', '#t2'],
+            afterPlainTargeted: ['#t2', '#todo'],
+            afterShiftOwnTarget: [true, '#todo', '#t2'],
+            afterShiftAltOwn: [true, '#t2', '#todo'],
+            afterShiftWaits: ['#todo', '#wr'],
+            aloneOwnEdit: [true, '#t1'],
+            aloneOtherSelect: '#t2',
+            silentRowDuring: [true, '#todo'],
+            silentRowAfter: [false, false, '#t2'],
+            emptyRelease: ['', '#t2'],
+            afterRowTagShift: [true, '#t2', '#t1'],
+            afterRowTodoTagShift: ['#todo', '#t1'],
+          }
+        )
+      }
     }
   })())
 

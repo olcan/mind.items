@@ -1353,12 +1353,16 @@ function vault_sparkle_create() {
   // THE PULSE STEPS WHEN THE APP'S RINGS STEP. The app puts each ring's turn at the zero of the
   // page's clock as it begins, so that all rings step at the same moments; the pulse is put
   // there too, whenever it begins (the class comes, or a rule that had stopped it lets it run
-  // again). A page with rings and the pulse then draws at twelve moments a second, where two
-  // rhythms each asked for their own (the owner's third profile of 2026-11-28 counted about
-  // twenty drawings a second in the focused window while an agent answered)
+  // again). The pulse's twelve steps a second then come at the moments of a ring's twelve, where
+  // the two rhythms each had moments of their own (the owner's third profile of 2026-11-28
+  // counted about twenty drawings a second in the focused window while an agent answered; what
+  // the browser draws beside the steps is its own). ONLY WHILE IT RUNS, which is the app's rule
+  // for its rings too: a pulse that a stylesheet holds paused begins as well, and a start given
+  // to it would set it going, out of that stylesheet's hands
   node.addEventListener('animationstart', e => {
     if (e.animationName != 'vault-sparkle-pulse') return
-    for (const pulse of e.target?.getAnimations?.() ?? []) if (pulse.animationName == 'vault-sparkle-pulse' && pulse.startTime !== 0) pulse.startTime = 0
+    for (const pulse of e.target?.getAnimations?.() ?? [])
+      if (pulse.animationName == 'vault-sparkle-pulse' && pulse.playState == 'running' && pulse.startTime !== 0) pulse.startTime = 0
   })
   document.body.appendChild(node)
 
