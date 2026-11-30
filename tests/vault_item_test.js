@@ -1265,7 +1265,7 @@ if (realMarked) {
   // where the browser reports that its primary pointer does not hover (the owner's phone), the
   // rows below the menu's entries say the tooltips' words themselves
   const menu_rows = (words, lines, bare) => { ctx.__args = { words, lines, bare }; return vm.runInContext('vault_menu_rows(__args.words, __args.lines, __args.bare)', ctx) }
-  const TOLD = [{ text: 'watching #todo (9 items)', title: FOLLOWS('#todo') }, { text: 'watching 1 more watch', title: '' }, { text: 'marking took 84 ms', title: '' }]
+  const TOLD = [{ text: 'watching #todo (9 items)', title: FOLLOWS('#todo') }, { text: '1 more watch', title: '' }, { text: 'marking took 84 ms', title: '' }]
   check('menu rows: with hover the rows below the entries are the lines with their tooltips; without it the sparkle\'s own words come first and a line\'s tooltip is a row of its own under the line, a line that has none (the closing entry\'s, a slow look\'s) staying alone; with nothing watched the words alone',
     [menu_rows('X is watching', TOLD, false), menu_rows('X is watching', TOLD, true), menu_rows('Start a watcher', [], true), menu_rows('Start a watcher', [], false)],
     [TOLD, [{ text: 'X is watching', tip: 'sparkle' }, { text: TOLD[0].text }, { text: TOLD[0].title, tip: 'line' }, { text: TOLD[1].text }, { text: TOLD[2].text }], [{ text: 'Start a watcher', tip: 'sparkle' }], []])
@@ -1423,6 +1423,10 @@ if (realMarked) {
       'X is watching\nwatching #todo (3 items) · all items',
       'X is watching\nwatching #todo (3 items) · all items',
     ])
+  const CLOSING = { text: '1 more watch', title: '', closing: true } // the bridge's closing entry, as the controller makes its line
+  check('sparkle title: the bridge\'s closing entry ends the second line as it is, and is the second line when no rule is beside it',
+    [sparkle_title('X is watching', [WATCHED_LINES[0], CLOSING, WATCHED_LINES[2]]), sparkle_title('X is watching', [CLOSING])],
+    ['X is watching\nwatching #todo (3 items) · 1 more watch', 'X is watching\n1 more watch'])
   const two_rows = status_rows([
     rec('a', '#a', { running: true, status: 'step 1' }),
     rec('b', '#b', { acting: 'claude: editing', target: true }),
@@ -1463,7 +1467,11 @@ if (realMarked) {
   ctx.__args = { rules: follows({ follows: others }), seen: looked(others)[0].rules }
   check('watched: a follow the bridge publishes no rule for is one more watch: its line says so, nothing is marked or counted for it, and the rule beside it keeps its whole count',
     [looked(others)[0], vm.runInContext('__args.rules.map((rule, at) => vault_follow_line(rule, __args.seen[at], false))', ctx), titled(others[1])],
-    [{ ids: ['c2', 'l1', 'l2', 'l3', 'l4', 't1', 't2', 'u1', 'w1'], rules: [{ n: 9, name: null }, { n: 0, name: null }], by: byOf(['t1', 't2', 'w1', 'u1', 'c2', 'l1', 'l2', 'l3', 'l4'].map(id => [id, [0]])) }, ['watching #todo (9 items)', 'watching 1 more watch'], ''])
+    [{ ids: ['c2', 'l1', 'l2', 'l3', 'l4', 't1', 't2', 'u1', 'w1'], rules: [{ n: 9, name: null }, { n: 0, name: null }], by: byOf(['t1', 't2', 'w1', 'u1', 'c2', 'l1', 'l2', 'l3', 'l4'].map(id => [id, [0]])) }, ['watching #todo (9 items)', '1 more watch'], ''])
+  ctx.__args.nameless = follows({ follows: [{ tags: ['#todo'] }] })[0]
+  check('watched: only words alone that are no watch\'s own are the closing entry, whose line is those words (the owner, 2026-11-30, of `watching 1 more watch`); a rule without a watch\'s name keeps the lines\' first word',
+    [vm.runInContext('__args.rules.map(rule => vault_follow_closing(rule))', ctx), vm.runInContext('[vault_follow_closing(__args.nameless), vault_follow_line(__args.nameless, null, false)]', ctx)],
+    [[false, true], [false, 'watching #todo']])
   // the owner's approved look, exactly (the preview of 2026-11-16): a 15px sparkle by the number,
   // lowered by two whole pixels, and a 23px one left of the edit menu's buttons, in the sparkle's
   // yellow, from rules that name the items' boxes by id
@@ -1968,6 +1976,10 @@ if (realMarked) {
     publish([{ ...HEAD, more: [BRACKET] }])
     changed('t2')
     check('watched: rules of words alone (a glob with a bracket, from the watcher\'s older code) mark nothing and look at nothing, and their line is the words, in the menu and in the tooltip', [css, looks(), said().map(([text]) => text), spark.title], ['', 0, ['watching label #chat/[0-9]*'], shown.title + '\nwatching label #chat/[0-9]*'])
+    publish([{ ...HEAD, more: [BRACKET] }, { more: ['1 more watch'] }])
+    changed('t2')
+    check('watched: the bridge\'s closing entry is its words alone, in the menu and at the end of the tooltip\'s second line: the lines\' first word is not said twice',
+      [said().map(([text]) => text), spark.title], [['watching label #chat/[0-9]*', '1 more watch'], shown.title + '\nwatching label #chat/[0-9]* · 1 more watch'])
     // no cap: whatever the look finds is marked, and each line has its count (five hundred was the most, once)
     for (let n = 0; n < 1200; n++) list.push(held('bulk' + n, 'a note #bulk', '', ['#bulk']))
     const BULK = () => [...list.filter(item => item.id.startsWith('bulk')).map(item => item.id), 'w1'].sort()

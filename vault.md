@@ -1270,10 +1270,15 @@ const vault_count = n => `${n.toLocaleString('en-US')} item${n == 1 ? '' : 's'}`
 // name when the last look found it), then an entry's own words
 const vault_follow_ids = (rule, seen) => (rule.ids.length ? [seen?.name ?? `${rule.ids.length} by id`] : [])
 const vault_follow_what = (rule, seen) => (rule.all ? 'all items' : [...rule.tags, ...rule.labels, ...vault_follow_ids(rule, seen), ...rule.more].join(', '))
+// the bridge's closing entry: words alone and no watch's own (`1 more watch`, its count of the
+// watches that have no rule). Its line is those words without the lines' first word, which they
+// would say twice (the owner, 2026-11-30, of `watching 1 more watch`)
+const vault_follow_closing = rule => !rule.all && !rule.watch && !(rule.ids.length || rule.labels.length || rule.tags.length)
 function vault_follow_line(rule, seen, all) {
   if (rule.all) return 'watching all items'
   const by_id = vault_follow_ids(rule, seen)
   const what = vault_follow_what(rule, seen)
+  if (vault_follow_closing(rule)) return what
   if (all || !seen || rule.more.length) return `watching ${what}`
   if (what == by_id[0] && seen.n == rule.ids.length) return `watching ${seen.name ?? vault_count(seen.n)}`
   return `watching ${what} (${vault_count(seen.n)})`
@@ -1294,11 +1299,13 @@ const vault_follow_title = (rule, seen) => {
 // between the watches, a rule's own commas being its selectors' (a line that is no watch's, a
 // slow look's, is not in it), and below them the items that run or carry a mark, as the menu's
 // rows say them (`rows` of vault_status_rows: one a line, the target first, the count of the
-// rest last; the owner, 2026-11-29: "indicate the running states ... in the tooltip as well")
+// rest last; the owner, 2026-11-29: "indicate the running states ... in the tooltip as well").
+// The closing entry's line (`closing`) ends the second line, as it is
 const VAULT_WATCHED = 'watching '
 function vault_sparkle_title(shown, lines, rows = []) {
   const watched = lines.filter(line => line.text.startsWith(VAULT_WATCHED)).map(line => line.text.slice(VAULT_WATCHED.length))
-  return [shown, ...(watched.length ? [`${VAULT_WATCHED}${watched.join(' · ')}`] : []), ...rows.map(row => row.text)].join('\n')
+  const said = [...(watched.length ? [`${VAULT_WATCHED}${watched.join(' · ')}`] : []), ...lines.filter(line => line.closing).map(line => line.text)].join(' · ')
+  return [shown, ...(said ? [said] : []), ...rows.map(row => row.text)].join('\n')
 }
 // WHERE THE PRIMARY POINTER DOES NOT HOVER a tooltip has nothing to come up for (the owner's
 // todo, of an iPhone: "i could not see the tooltip for the sparkle ... tapping the bottom (watch
@@ -1746,7 +1753,7 @@ function vault_sparkle_create() {
   self.lines = () => {
     const lines = self.follows.map((rule, at) => {
       const seen = self.found?.rules[at] ?? null
-      return { text: vault_follow_line(rule, seen, self.all), title: vault_follow_title(rule, seen) }
+      return { text: vault_follow_line(rule, seen, self.all), title: vault_follow_title(rule, seen), ...(vault_follow_closing(rule) ? { closing: true } : {}) }
     })
     if (self.took > VAULT_WATCHED_SLOW_MS) lines.push({ text: `marking took ${Math.round(self.took)} ms`, title: '' })
     return { lines, key: lines.map(line => line.text).join('\n') }
