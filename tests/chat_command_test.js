@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 // plain-node table for #chat's shared _chat_command helper (chat.js), used by the eleven model
 // chat commands (/claude, /gpt, /gemini, /groq, /groq_tools, /openrouter, /together, /ollama,
-// /tiny, /dsv4, /next): allocates the next free suffix, returns mindbox_text with the new item's
-// name (no MindBox.set when the box already names it), leaves a refused creation alone, blurs
-// MindBox, scrolls to the target, falls back to MindBox.set when run without the box (an inline
-// command link), and places the caret at the end on the first editor focus when editing.
+// /tiny, /dsv4, /next): allocates the next free suffix, leaves edit unset when there is no message
+// (so the app's new-item rule decides) while keeping shiftKey for a message, returns mindbox_text
+// with the new item's name (no MindBox.set when the box already names it), leaves a refused
+// creation alone, blurs MindBox, scrolls to the target, falls back to MindBox.set when run without
+// the box (an inline command link), and places the caret at the end on the first editor focus when
+// editing.
 //
 // run: node external/mind.items/tests/chat_command_test.js
 const fs = require('fs')
@@ -103,7 +105,7 @@ async function main() {
     })
     const ret = ctx._chat_command('')
     check('plain command allocates next free suffix in text', ret.text, '#chat/claude/2\n<<user>> ')
-    check('plain command without Shift sets edit false', ret.edit, false)
+    check('plain command (empty) without Shift leaves edit undefined for app default', ret.edit, undefined)
     check('plain command returns mindbox_text matching new item name', ret.mindbox_text, '#chat/claude/2')
 
     // refused creation: init(null) and init(undefined) do nothing and do not throw
@@ -182,6 +184,38 @@ async function main() {
     check('command with message returns mindbox_text', ret.mindbox_text, '#chat/claude/0')
   }
 
+  // 2b. edit decision matrix: no message ('', spaces alone, omitted) leaves edit undefined across
+  // Shift up, Shift down and no event; a message sets false without Shift, true with Shift, and
+  // undefined with no event
+  {
+    const noMsgCases = [
+      ['empty string', ctx => ctx._chat_command('')],
+      ['spaces alone', ctx => ctx._chat_command('   ')],
+      ['no argument', ctx => ctx._chat_command()],
+    ]
+    const eventCases = [
+      ['Shift up', false],
+      ['Shift down', true],
+      ['no event', undefined],
+    ]
+    for (const [msgLabel, invoke] of noMsgCases) {
+      for (const [evLabel, shiftKey] of eventCases) {
+        const { ctx } = makeEnv({ existing: [], shiftKey })
+        const ret = invoke(ctx)
+        check(`no message (${msgLabel}) with ${evLabel} leaves edit undefined`, ret.edit, undefined)
+      }
+    }
+    const { ctx: noArgCtx } = makeEnv({ existing: [], shiftKey: false })
+    check('no argument writes empty user message (no undefined)', noArgCtx._chat_command().text, '#chat/claude/0\n<<user>> ')
+
+    const { ctx: msgNoShift } = makeEnv({ existing: [], shiftKey: false })
+    check('command with message without Shift sets edit false', msgNoShift._chat_command('explain this').edit, false)
+    const { ctx: msgShift } = makeEnv({ existing: [], shiftKey: true })
+    check('command with message with Shift sets edit true', msgShift._chat_command('explain this').edit, true)
+    const { ctx: msgNoEv } = makeEnv({ existing: [], shiftKey: undefined })
+    check('command with message with no event leaves edit undefined', msgNoEv._chat_command('explain this').edit, undefined)
+  }
+
   // 3. Command with Shift+Enter (editing: true) with mindbox_text applied: blurs, scrolls, moves caret on focus
   {
     const { ctx, calls, listeners } = makeEnv({
@@ -191,7 +225,7 @@ async function main() {
       targets: { item42: true },
     })
     const ret = ctx._chat_command('')
-    check('Shift+Enter sets edit true', ret.edit, true)
+    check('plain command with Shift leaves edit undefined for app default', ret.edit, undefined)
     check('Shift+Enter returns mindbox_text', ret.mindbox_text, '#chat/claude/1')
 
     ret.init({ id: 'item42', name: '#chat/claude/1', editing: true })

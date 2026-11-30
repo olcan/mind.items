@@ -22,7 +22,7 @@ const pick = names => names.map(name => {
   if (!m) throw new Error(`function ${name} not found in todoer.js`)
   return m[0]
 })
-const consts = ['_LIST_BINS', '_pending_commands', 'TODOER_VERSION', 'HGRAB_RADIUS', 'HGRAB_RATIO', 'SAVE_WAIT_MS', 'SAVE_POLL_MS', 'RESUME_GAP_MS', 'RESUME_HOLD_MS', 'SWEEP_PERIOD_MS', 'SWEEP_HIDDEN_MS', '_url_char', 'SNOOZE_LAST_KEY', 'NOTIFY_ATTENTION', 'NOTIFY_REASONS', 'NOTIFIER_KEY', 'NOTIFIER_STALE_MS', 'NOTIFIER_REFRESH_MS', '_notify_text', '_notify_permission', '_notifier_id', '_seen_record', 'CHAT_DELIMITER', 'REPLY_FOOTER', 'UNSNOOZE_SKEW_MS', 'ITEM_STAMP_MAX_AGE_MS', '_snooze_record', '_wait_key', '_item_wait_key', '_wait_key_of', 'NOTIFY_CLICK_TYPE', 'NOTIFY_CLICK_QUERY', 'NOTIFY_CLICK_STATUS', 'NOTIFY_CLICK_RELAY', 'NOTIFY_CLICK_READY', 'NOTIFY_CLICK_RECEIVED', 'NOTIFY_SW_WAIT_MS', '_notify_tag', 'NOTIFY_TEST_DELAY_MS', '_BIN_DRAFT', '_BIN_REFUSAL', 'SEND_KEY', 'SEND_CHANNEL', 'SEND_LIST_QUERY', 'SEND_ACK_MS', 'SEND_TAKE_MS', 'SEND_SAVE_MS', 'SEND_HELLO_MS', 'SEND_STALE_MS', '_send_account', '_send_beats', '_send_target_id', '_send_linked', 'SEND_HOLD_MS', 'SEND_HOLD_STEP_MS', 'SEND_ROW_EDGE', 'SEND_ROW_FOOT', 'SEND_ROW_DEPTH', '_ROW_STRIP_SEL'].map(name => src.match(new RegExp(`\\nconst ${name} = [^\\n]*\\n`))[0]).join('')
+const consts = ['_LIST_BINS', '_pending_commands', 'TODOER_VERSION', 'HGRAB_RADIUS', 'HGRAB_RATIO', 'SAVE_WAIT_MS', 'SAVE_POLL_MS', 'RESUME_GAP_MS', 'RESUME_HOLD_MS', 'SWEEP_PERIOD_MS', 'SWEEP_HIDDEN_MS', '_url_char', 'SNOOZE_LAST_KEY', 'NOTIFY_ATTENTION', 'NOTIFY_REASONS', 'NOTIFIER_KEY', 'NOTIFIER_STALE_MS', 'NOTIFIER_REFRESH_MS', '_notify_text', '_notify_permission', '_notifier_id', '_seen_record', 'CHAT_DELIMITER', 'REPLY_FOOTER', 'UNSNOOZE_SKEW_MS', 'ITEM_STAMP_MAX_AGE_MS', '_snooze_record', '_wait_key', '_item_wait_key', '_wait_key_of', 'NOTIFY_CLICK_TYPE', 'NOTIFY_CLICK_QUERY', 'NOTIFY_CLICK_STATUS', 'NOTIFY_CLICK_RELAY', 'NOTIFY_CLICK_READY', 'NOTIFY_CLICK_RECEIVED', 'NOTIFY_SW_WAIT_MS', '_notify_tag', 'NOTIFY_TEST_DELAY_MS', '_BIN_DRAFT', '_BIN_REFUSAL', 'SEND_KEY', 'SEND_CHANNEL', 'SEND_LIST_QUERY', 'SEND_ACK_MS', 'SEND_TAKE_MS', 'SEND_SAVE_MS', 'SEND_HELLO_MS', 'SEND_STALE_MS', '_send_account', '_send_beats', '_send_target_id', '_send_user_input', '_send_linked', 'SEND_HOLD_MS', 'SEND_HOLD_STEP_MS', 'SEND_ROW_EDGE', 'SEND_ROW_FOOT', 'SEND_ROW_DEPTH', '_ROW_STRIP_SEL'].map(name => src.match(new RegExp(`\\nconst ${name} = [^\\n]*\\n`))[0]).join('')
 const delimiter = '[\\s<>&?!,.;:"\'`(){}\\[\\]]'
 // the clock the evaluated source reads: live, or frozen at __now by the callback rows below
 const RealDate = Date
@@ -254,9 +254,11 @@ const picked =
     '_is_shift_click',
     '_send_can_open_other',
     '_tag_click_pressed',
+    '_send_open_other',
     '_send_open_tag',
     '_handle_tag_click',
-    '_wrap_tag_click',
+    '_handle_number_click',
+    '_wrap_click',
     '_start_windows',
     '_send_steps',
     '_hold_scroll',
@@ -6859,7 +6861,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       src.match(/\nconst _ROW_SAVED = [^\n]*\n/)[0],
       src.match(/\nconst _row_has = [^\n]*\n/)[0],
       src.match(/\nconst _ROW_SHORTCUTS = \[[\s\S]*?\n\]\n/)[0],
-      ...['SEND_KEY', 'SEND_CHANNEL', 'SEND_LIST_QUERY', 'SEND_ACK_MS', 'SEND_TAKE_MS', 'SEND_SAVE_MS', 'SEND_HELLO_MS', 'SEND_STALE_MS', '_send_account', '_send_beats', '_send_target_id', '_send_linked', 'SEND_HOLD_MS', 'SEND_HOLD_STEP_MS', 'SEND_ROW_EDGE', 'SEND_ROW_FOOT', 'SEND_ROW_DEPTH', '_ROW_STRIP_SEL'].map(name => src.match(new RegExp(`\\nconst ${name} = [^\\n]*\\n`))[0]),
+      ...['SEND_KEY', 'SEND_CHANNEL', 'SEND_LIST_QUERY', 'SEND_ACK_MS', 'SEND_TAKE_MS', 'SEND_SAVE_MS', 'SEND_HELLO_MS', 'SEND_STALE_MS', '_send_account', '_send_beats', '_send_target_id', '_send_user_input', '_send_linked', 'SEND_HOLD_MS', 'SEND_HOLD_STEP_MS', 'SEND_ROW_EDGE', 'SEND_ROW_FOOT', 'SEND_ROW_DEPTH', '_ROW_STRIP_SEL'].map(name => src.match(new RegExp(`\\nconst ${name} = [^\\n]*\\n`))[0]),
     ].join('\n')
     const binCode =
       binConsts +
@@ -6937,9 +6939,11 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         '_is_shift_click',
         '_send_can_open_other',
         '_tag_click_pressed',
+        '_send_open_other',
         '_send_open_tag',
         '_handle_tag_click',
-        '_wrap_tag_click',
+        '_handle_number_click',
+        '_wrap_click',
         '_start_windows',
         '_send_steps',
         '_hold_scroll',
@@ -11229,7 +11233,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       src.match(/\nconst _ROW_SAVED = [^\n]*\n/)[0],
       src.match(/\nconst _row_has = [^\n]*\n/)[0],
       src.match(/\nconst _ROW_SHORTCUTS = \[[\s\S]*?\n\]\n/)[0],
-      ...['SEND_KEY', 'SEND_CHANNEL', 'SEND_LIST_QUERY', 'SEND_ACK_MS', 'SEND_TAKE_MS', 'SEND_SAVE_MS', 'SEND_HELLO_MS', 'SEND_STALE_MS', '_send_account', '_send_beats', '_send_target_id', '_send_linked', 'SEND_HOLD_MS', 'SEND_HOLD_STEP_MS', 'SEND_ROW_EDGE', 'SEND_ROW_FOOT', 'SEND_ROW_DEPTH', '_ROW_STRIP_SEL', '_notifier_id', 'NOTIFY_CLICK_TYPE', 'NOTIFY_CLICK_QUERY', 'NOTIFY_CLICK_STATUS', 'NOTIFY_CLICK_RELAY', 'NOTIFY_CLICK_READY', 'NOTIFY_CLICK_RECEIVED'].map(name => src.match(new RegExp(`\\nconst ${name} = [^\\n]*\\n`))[0]),
+      ...['SEND_KEY', 'SEND_CHANNEL', 'SEND_LIST_QUERY', 'SEND_ACK_MS', 'SEND_TAKE_MS', 'SEND_SAVE_MS', 'SEND_HELLO_MS', 'SEND_STALE_MS', '_send_account', '_send_beats', '_send_target_id', '_send_user_input', '_send_linked', 'SEND_HOLD_MS', 'SEND_HOLD_STEP_MS', 'SEND_ROW_EDGE', 'SEND_ROW_FOOT', 'SEND_ROW_DEPTH', '_ROW_STRIP_SEL', '_notifier_id', 'NOTIFY_CLICK_TYPE', 'NOTIFY_CLICK_QUERY', 'NOTIFY_CLICK_STATUS', 'NOTIFY_CLICK_RELAY', 'NOTIFY_CLICK_READY', 'NOTIFY_CLICK_RECEIVED'].map(name => src.match(new RegExp(`\\nconst ${name} = [^\\n]*\\n`))[0]),
     ].join('\n')
     const winCode =
       winConsts +
@@ -11271,9 +11275,11 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         '_is_shift_click',
         '_send_can_open_other',
         '_tag_click_pressed',
+        '_send_open_other',
         '_send_open_tag',
         '_handle_tag_click',
-        '_wrap_tag_click',
+        '_handle_number_click',
+        '_wrap_click',
         '_start_windows',
         '_send_steps',
         '_hold_scroll',
@@ -19631,13 +19637,14 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
 
         // Unlinked A Shift+clicks missing tag #missing -> links, sends `query` (not `selected`), B applies, link confirmed
         const sentMissing0 = busQ.sent.length
+        const callsMissing0 = hQA.calls.length
         const evMiss = mkEv(mA)
         qA.win._handleTagClick('a1', '#missing', '#missing', evMiss)
         busQ.flush()
         const missMsgs = busQ.sent.slice(sentMissing0)
         const missAsk = missMsgs.find(m => m.from == 'QA' && m.data.type == 'query')?.data ?? null
         const unlinkedMissing = [
-          evMiss.stopped, evMiss.prevented, hQA.calls.length,
+          evMiss.stopped, evMiss.prevented, hQA.calls.length - callsMissing0,
           qA.getBox(), qA.getScrollTop(), qA.win._todoer_windows.shown,
           qB.getBox(), qA.env._send_on(), qA.win._todoer_windows.ask_link, qB.env._send_partner(),
           missMsgs.map(m => [m.from, m.data.type, m.data.tag ?? null, m.data.item ?? null, m.data.to ?? null, !!m.data.n]),
@@ -19729,7 +19736,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           {
             unsavedRegular: [true, true, true, true, false, '#gamma'],
             unlinkedMissing: [
-              true, true, 1,
+              true, true, 0,
               '#alpha', 740, null,
               '#missing', true, 0, 'QA',
               [
@@ -20296,6 +20303,518 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             afterSearch: ['#todo', '#search', [false, false], null, null, [false, false], null, null, 'MB', 'MA'],
             afterNextRow: ['#todo', '#t2', [true, true]],
             afterTargetToSearch: ['#t2', '#search', [true, false], [false, false], [true, true]],
+          }
+        )
+      }
+
+      // 10a. Number-click wrapper installation: wraps window._handleNumberClick once across
+      //      re-eval, latches when Item mounts later, skips fixed shared view, and on an app
+      //      without window._handleNumberClick wraps nothing, logs no error, and keeps tag
+      //      Shift+click working
+      const installNumHandler = w => {
+        const calls = []
+        const appFn = function (id, e) {
+          calls.push({ self: this, id, e })
+          return `num:${id}`
+        }
+        w.win._handleNumberClick = appFn
+        return { appFn, calls }
+      }
+      {
+        const busNW = makeBus()
+        const wAlready = makeWindow(busNW, { id: 'NWA', now: 1_700_000_250_000 })
+        const wLate = makeWindow(busNW, { id: 'NWL', now: 1_700_000_250_000 })
+        const wFixed = makeWindow(busNW, { id: 'NWF', now: 1_700_000_250_000, search: '?shared=abc' })
+        const busOld = makeBus()
+        const wOldA = makeWindow(busOld, { id: 'NWOA', now: 1_700_000_250_000 })
+        const wOldB = makeWindow(busOld, { id: 'NWOB', now: 1_700_000_250_000 })
+
+        const origNumA = installNumHandler(wAlready).appFn
+        installAppHandler(wAlready)
+        wAlready.env._start_windows()
+        const wrap1 = wAlready.win._handleNumberClick
+        const firstOnNum = wAlready.win._todoer_windows.on_num
+        wAlready.env._start_windows()
+        const wrap2 = wAlready.win._handleNumberClick
+        const sameWrapAndOrig = [
+          wrap1 !== origNumA,
+          wrap2 === wrap1,
+          wAlready.win._todoer_windows.num_orig === origNumA,
+          wAlready.win._todoer_windows.on_num !== firstOnNum,
+        ]
+
+        // Late mount: _start_windows runs before first Item sets window._handleNumberClick
+        wLate.env._start_windows()
+        const absentBeforeMount = [
+          wLate.win._handleNumberClick === undefined,
+          !wLate.win._todoer_windows.num_wrap,
+          !!wLate.win._todoer_windows.num_latch,
+        ]
+        let mountedNumOrig = null
+        if (!wLate.win._handleNumberClick) mountedNumOrig = installNumHandler(wLate).appFn
+        const wrappedOnMount = [
+          !!mountedNumOrig,
+          wLate.win._handleNumberClick === wLate.win._todoer_windows.num_wrap,
+          wLate.win._todoer_windows.num_orig === mountedNumOrig,
+          !wLate.win._todoer_windows.num_latch,
+        ]
+
+        // Fixed shared view never wraps _handleNumberClick
+        const origNumF = installNumHandler(wFixed).appFn
+        wFixed.env._start_windows()
+        const fixedUntouched = [!wFixed.win._todoer_windows, wFixed.win._handleNumberClick === origNumF]
+
+        // Older app without window._handleNumberClick: no error logged, nothing wrapped for number,
+        // tag Shift+click still works cleanly
+        const oldErrors = []
+        wOldA.env.console = { ...wOldA.env.console, error: (...a) => oldErrors.push(a.join(' ')) }
+        installAppHandler(wOldA)
+        installAppHandler(wOldB)
+        for (const w of [wOldA, wOldB]) {
+          w.makeItem('b1', { saved_id: 's_b1', name: '#beta', text: '#beta' })
+          w.env._start_windows()
+        }
+        busOld.flush()
+        wOldA.setBox('#todo')
+        wOldB.setBox('#todo')
+        const mOld = wOldA.body.appendChild(new WinDomNode('mark'))
+        wOldA.win._handleTagClick('b1', '#beta', '#beta', mkEv(mOld))
+        busOld.flush()
+        const oldApp = [
+          oldErrors.length === 0,
+          wOldA.win._handleNumberClick === undefined,
+          wOldA.win._todoer_windows.num_wrap === null,
+          wOldA.win._todoer_windows.num_orig === null,
+          wOldB.getBox() === '#beta',
+        ]
+
+        check(
+          'shift+click number wrapper install: wraps once across re-eval, latches on late mount, skips fixed view, handles app without entry',
+          { sameWrapAndOrig, absentBeforeMount, wrappedOnMount, fixedUntouched, oldApp },
+          {
+            sameWrapAndOrig: [true, true, true, true],
+            absentBeforeMount: [true, true, true],
+            wrappedOnMount: [true, true, true, true],
+            fixedUntouched: [true, true],
+            oldApp: [true, true, true, true, true],
+          }
+        )
+      }
+
+      // 10b. Number-click wrapper decisions & wire message: every pass-through reaches orig once
+      //      with exact this/args/return and sends nothing; taken case cancels nothing on e, links
+      //      first where unlinked, sends `selected` for the item's saved_id (both unnamed and
+      //      named items, holder and non-holder), and keeps caller query and scroll
+      {
+        const busN = makeBus()
+        const nA = makeWindow(busN, { id: 'NA', now: 1_700_000_260_000, scrollTop: 730, headerTop: 595 })
+        const nB = makeWindow(busN, { id: 'NB', now: 1_700_000_260_000, scrollTop: 595, headerTop: 595 })
+        const hnA = installNumHandler(nA)
+        const hnB = installNumHandler(nB)
+        for (const w of [nA, nB]) {
+          w.makeItem('a1', { saved_id: 's_a1', name: '#alpha', text: '#alpha\nbody' })
+          w.makeItem('b1', { saved_id: 's_b1', name: '#beta', text: '#beta\nsecond' })
+          w.makeItem('u1', { saved_id: 's_u1', name: 'id:s_u1', text: '#todo unnamed saved item' })
+          w.makeItem('u_unsaved', { saved_id: null, name: 'id:u_unsaved', text: '#todo unsaved item' })
+          w.env._start_windows()
+        }
+        busN.flush()
+        nA.setBox('#alpha'); nA.setScrollTop(730)
+        nB.setBox('#todo')
+
+        const btnEl = nA.body.appendChild(new WinDomNode('div'))
+        const ctxObj = { numCtx: 1 }
+        const checkPass = (id, mods) => {
+          const sent0 = busN.sent.length
+          const calls0 = hnA.calls.length
+          const ev = mods === null ? null : mkEv(btnEl, { type: 'click', ...mods })
+          const ret = nA.win._handleNumberClick.call(ctxObj, id, ev)
+          busN.flush()
+          const c = hnA.calls[calls0]
+          return [
+            hnA.calls.length - calls0 === 1,
+            c?.self === ctxObj,
+            c?.id === id && c?.e === ev,
+            ret === `num:${id}`,
+            ev === null ? true : (!ev.stopped && !ev.prevented),
+            busN.sent.length === sent0,
+            nB.getBox() === '#todo',
+          ]
+        }
+        const passPlain = checkPass('u1', { shiftKey: false })
+        const passShiftAlt = checkPass('u1', { altKey: true })
+        const passShiftCtrl = checkPass('u1', { ctrlKey: true })
+        const passShiftMeta = checkPass('u1', { metaKey: true })
+        const passMiddle = checkPass('u1', { button: 1 })
+        const passRight = checkPass('u1', { button: 2 })
+        const passNullEv = checkPass('u1', null)
+        const passUnsaved = checkPass('u_unsaved', {})
+        const passMissingId = checkPass('no_such_item', {})
+        const passEmptyId = checkPass('', {})
+        const passLabelStr = checkPass('#beta', {}) // ids only, never label strings
+
+        // Unlinked A Shift+clicks unnamed saved item u1's number -> links first, says `selected`
+        // for s_u1 (no `tag`), cancels nothing on e, orig not called, B shows id:s_u1, A keeps box & scroll
+        const sentUnl0 = busN.sent.length
+        const callsUnl0 = hnA.calls.length
+        const evTake = mkEv(btnEl, { type: 'click' })
+        nA.win._handleNumberClick('u1', evTake)
+        busN.flush()
+        const unlMsgs = busN.sent.slice(sentUnl0)
+        const unlAsk = unlMsgs.find(m => m.from == 'NA' && m.data.type == 'selected')?.data ?? null
+        const unlinkedUnnamed = [
+          evTake.stopped, evTake.prevented, hnA.calls.length - callsUnl0,
+          nA.getBox(), nA.getScrollTop(), nB.getBox(),
+          nA.env._send_on(), nA.win._todoer_windows.ask_link, nB.env._send_partner(),
+          unlMsgs.map(m => [m.from, m.data.type, m.data.item ?? null, m.data.to ?? null, m.data.on, !!m.data.n]),
+          unlAsk ? [unlAsk.item, 'tag' in unlAsk, unlAsk.to, !!unlAsk.n, unlAsk.target] : null,
+        ]
+
+        // Already linked holder A Shift+clicks b1's number -> reuses link (no `who`), sends `selected`
+        const keptRec = nA.storage.get('mindpage_todoer_send')
+        const sentLA0 = busN.sent.length
+        nA.win._handleNumberClick('b1', mkEv(btnEl, { type: 'click' }))
+        busN.flush()
+        const linkedHolder = [
+          nA.storage.get('mindpage_todoer_send') === keptRec,
+          nA.getBox(), nA.getScrollTop(), nB.getBox(),
+          busN.sent.slice(sentLA0).map(m => [m.from, m.data.type, m.data.item ?? null, m.data.to ?? null, !!m.data.n]),
+        ]
+
+        // Already linked non-holder B Shift+clicks a1's number -> A shows #alpha, B keeps #beta, orig not called
+        const sentLB0 = busN.sent.length
+        const callsLB0 = hnB.calls.length
+        nB.win._handleNumberClick('a1', mkEv(nB.body.appendChild(new WinDomNode('div')), { type: 'click' }))
+        busN.flush()
+        const linkedNonHolder = [
+          nA.getBox(), nB.getBox(), hnB.calls.length - callsLB0,
+          busN.sent.slice(sentLB0).map(m => [m.from, m.data.type, m.data.item ?? null, m.data.to ?? null, !!m.data.n]),
+        ]
+
+        // Alone while linked (B closed), unlinked with no peer, account left, hidden window -> all pass through
+        nB.fireWin('pagehide', {}); busN.flush()
+        const checkPassSimple = (w, h, id) => {
+          const calls0 = h.calls.length
+          const ev = mkEv(btnEl, { type: 'click' })
+          const ret = w.win._handleNumberClick.call(ctxObj, id, ev)
+          const c = h.calls[calls0]
+          return [h.calls.length - calls0 === 1, c?.self === ctxObj && c?.id === id && c?.e === ev, ret === `num:${id}`, !ev.stopped && !ev.prevented]
+        }
+        const passAloneLinked = checkPassSimple(nA, hnA, 'u1')
+        nA.env._send_toggle(false)
+        const passNoPeer = checkPassSimple(nA, hnA, 'u1')
+
+        const busNL = makeBus()
+        const nlA = makeWindow(busNL, { id: 'NLA', now: 1_700_000_265_000 })
+        const nlB = makeWindow(busNL, { id: 'NLB', now: 1_700_000_265_000 })
+        const hnlA = installNumHandler(nlA)
+        installNumHandler(nlB)
+        for (const w of [nlA, nlB]) {
+          w.makeItem('u1', { saved_id: 's_u1', name: 'id:s_u1' })
+          w.env._start_windows()
+        }
+        busNL.flush()
+        nlA.win._notification_account_left = true
+        const passAccountLeft = checkPassSimple(nlA, hnlA, 'u1')
+        nlA.win._notification_account_left = false
+        nlA.fireWin('pagehide', {})
+        const passHidden = checkPassSimple(nlA, hnlA, 'u1')
+
+        const PASS7 = [true, true, true, true, true, true, true]
+        const PASS4 = [true, true, true, true]
+        check(
+          'shift+click number wrapper decisions: pass-through preserves this/args/return; taken links & sends selected for saved_id',
+          {
+            passPlain, passShiftAlt, passShiftCtrl, passShiftMeta, passMiddle, passRight, passNullEv,
+            passUnsaved, passMissingId, passEmptyId, passLabelStr,
+            unlinkedUnnamed, linkedHolder, linkedNonHolder,
+            passAloneLinked, passNoPeer, passAccountLeft, passHidden,
+          },
+          {
+            passPlain: PASS7, passShiftAlt: PASS7, passShiftCtrl: PASS7, passShiftMeta: PASS7,
+            passMiddle: PASS7, passRight: PASS7, passNullEv: PASS7,
+            passUnsaved: PASS7, passMissingId: PASS7, passEmptyId: PASS7, passLabelStr: PASS7,
+            unlinkedUnnamed: [
+              false, false, 0,
+              '#alpha', 730, 'id:s_u1',
+              true, 0, 'NA',
+              [
+                ['NA', 'who', null, 'NB', true, false],
+                ['NA', 'selected', 's_u1', 'NB', true, true],
+                ['NB', 'hello', null, null, false, false],
+                ['NB', 'took', null, null, false, true],
+              ],
+              ['s_u1', false, 'NB', true, 's_a1'],
+            ],
+            linkedHolder: [
+              true, '#alpha', 730, '#beta',
+              [
+                ['NA', 'selected', 's_b1', 'NB', true],
+                ['NB', 'took', null, null, true],
+              ],
+            ],
+            linkedNonHolder: [
+              '#alpha', '#beta', 0,
+              [
+                ['NB', 'selected', 's_a1', 'NA', true],
+                ['NA', 'took', null, 'NB', true],
+              ],
+            ],
+            passAloneLinked: PASS4,
+            passNoPeer: PASS4,
+            passAccountLeft: PASS4,
+            passHidden: PASS4,
+          }
+        )
+      }
+
+      // 10c. Number-click fallback after silence (SEND_ACK_MS): calls orig ONCE with the original
+      //      `this` and `id` and a Shift-alone event (never a plain click, which would touch an
+      //      already-selected item), drops provisional link, and suppresses fallback on newer input
+      {
+        const busF = makeBus()
+        const fA = makeWindow(busF, { id: 'NFA', now: 1_700_000_270_000 })
+        const fB = makeWindow(busF, { id: 'NFB', now: 1_700_000_270_000 })
+        const hfA = installNumHandler(fA)
+        installNumHandler(fB)
+        for (const w of [fA, fB]) {
+          w.makeItem('u1', { saved_id: 's_u1', name: 'id:s_u1', text: '#todo unnamed item' })
+          w.env._start_windows()
+        }
+        busF.flush()
+        fA.setBox('id:s_u1')
+        fB.setBox('#todo')
+        // Mute B so it ignores the ask
+        const origPostB = fB.win._todoer_windows.channel.postMessage
+        fB.win._todoer_windows.channel.onmessage = null
+        fB.win._todoer_windows.channel.postMessage = () => {}
+
+        const ctxObj = { fbCtx: 1 }
+        fA.win._handleNumberClick.call(ctxObj, 'u1', mkEv(fA.body.appendChild(new WinDomNode('div')), { type: 'click' }))
+        busF.flush()
+        fA.advance(2999)
+        const beforeTimeout = [hfA.calls.length, fA.env._send_on(), fA.win._todoer_windows.ask_link > 0]
+        fA.advance(1)
+        const fbCall = hfA.calls[0]
+        const atTimeout = [
+          hfA.calls.length,
+          fbCall?.self === ctxObj,
+          fbCall?.id === 'u1',
+          fbCall?.e ? [fbCall.e.shiftKey, fbCall.e.altKey, fbCall.e.metaKey, fbCall.e.ctrlKey, fbCall.e.button] : null,
+          fA.env._send_on(),
+          fA.win._todoer_windows.ask_link,
+        ]
+        fA.advance(5000)
+        const staysOnce = hfA.calls.length
+
+        // Re-announce B and mute again; newer user action during wait suppresses fallback and drops link
+        fB.win._todoer_windows.channel.postMessage = origPostB
+        fB.win._todoer_windows.say('hello')
+        busF.flush()
+        fB.win._todoer_windows.channel.postMessage = () => {}
+        fA.win._handleNumberClick.call(ctxObj, 'u1', mkEv(fA.body.appendChild(new WinDomNode('div')), { type: 'click' }))
+        busF.flush()
+        fA.advance(500)
+        fA.fireWin('pointerdown', { type: 'pointerdown' })
+        fA.advance(3000)
+        const suppressedByInput = [hfA.calls.length, fA.env._send_on(), fA.win._todoer_windows.ask_link]
+
+        check(
+          'shift+click number silence fallback: calls orig once with Shift alone (never plain click), drops provisional link, suppressed by newer input',
+          { beforeTimeout, atTimeout, staysOnce, suppressedByInput },
+          {
+            beforeTimeout: [0, true, true],
+            atTimeout: [1, true, true, [true, false, false, false, 0], false, 0],
+            staysOnce: 1,
+            suppressedByInput: [1, false, 0],
+          }
+        )
+      }
+
+      // 11. Relayed user input (`user` on asked `selected` / `query` messages, and the showing
+      //     window opening through `window._carry_channel_input` only for user-originated asks):
+      //     (a) Sender reports `window._user_input()` on item asks, tag-query asks, and unsaved
+      //         row asks carried across `_send_when_saved`; absent `_user_input` reports `false`;
+      //         unasked `selected` carries no `user` field.
+      //     (b) Receiver captures `window._carry_channel_input` synchronously during `onmessage`
+      //         for asked `selected` (both immediate and late-arriving `attempt` after 500 ms)
+      //         and for `query` when `user === true`, runs the open inside the captured wrapper,
+      //         and NEVER calls `_carry_channel_input` when `user` is `false`/omitted, when
+      //         unasked, or when refused; still opens and answers `took` when the seam is absent.
+      {
+        const busR = makeBus()
+        const rA = makeWindow(busR, { id: 'RA', now: 1_700_000_260_000 })
+        const rB = makeWindow(busR, { id: 'RB', now: 1_700_000_260_000 })
+        const rC = makeWindow(busR, { id: 'RC', now: 1_700_000_260_000 })
+        for (const w of [rA, rB, rC]) {
+          w.makeItem('a1', { saved_id: 's_a1', name: '#a1', text: '#a1\n#todo first' })
+          w.makeItem('a2', { saved_id: 's_a2', name: '#a2', text: '#a2\n#todo second' })
+          w.env._start_windows()
+        }
+        busR.flush()
+        rC.advance(200); rC.fireWin('focus', {}); busR.flush()
+        rB.advance(500); rB.fireWin('focus', {}); busR.flush()
+        rA.advance(500)
+        rA.makeWidget({ rows: [{ id: 'a1', pageY: 600 }, { id: 'a2', pageY: 640 }, { id: 'u1', pageY: 680 }] })
+        rA.env._send_press(); busR.flush() // A linked to B; C is non-partner
+        rA.setBox('#todo'); rA.env._on_search('#todo'); busR.flush()
+
+        const seamLog = []
+        let inOnMessage = false
+        const origOnMsgB = rB.win._todoer_windows.channel.onmessage
+        rB.win._todoer_windows.channel.onmessage = ev => {
+          inOnMessage = true
+          try {
+            return origOnMsgB(ev)
+          } finally {
+            inOnMessage = false
+          }
+        }
+        rB.win._carry_channel_input = fn => {
+          const capturedDuringMsg = inOnMessage
+          seamLog.push(['capture', capturedDuringMsg])
+          return (...args) => {
+            seamLog.push(['run', capturedDuringMsg])
+            return fn(...args)
+          }
+        }
+
+        // (1) Sender without window._user_input -> user: false; receiver does NOT call seam
+        let sent0 = busR.sent.length
+        rA.env._select_item(rA.items.get('a1'))
+        busR.flush()
+        const noApiMsg = busR.sent.slice(sent0).find(m => m.from == 'RA' && m.data.type == 'selected')?.data
+        const noApiCheck = [noApiMsg?.user, rB.getBox(), seamLog.slice()]
+
+        // (2) Sender with window._user_input() === false -> user: false; receiver does NOT call seam
+        let aUser = false
+        rA.win._user_input = () => aUser
+        sent0 = busR.sent.length
+        rA.env._select_item(rA.items.get('a2'))
+        busR.flush()
+        const falseUserMsg = busR.sent.slice(sent0).find(m => m.from == 'RA' && m.data.type == 'selected')?.data
+        const falseUserCheck = [falseUserMsg?.user, rB.getBox(), seamLog.slice()]
+
+        // (3) Sender with window._user_input() === true -> user: true; receiver captures during onmessage and runs open in wrapper
+        aUser = true
+        sent0 = busR.sent.length
+        rA.env._select_item(rA.items.get('a1'))
+        busR.flush()
+        const trueUserMsg = busR.sent.slice(sent0).find(m => m.from == 'RA' && m.data.type == 'selected')?.data
+        const trueUserCheck = [trueUserMsg?.user, rB.getBox(), seamLog.slice()]
+
+        // (4) Late item in receiver: captured synchronously during onmessage, run 500 ms later inside attempt(false)
+        seamLog.length = 0
+        rA.makeItem('late1', { saved_id: 's_late1', name: '#late1', text: '#late1\n#todo late' })
+        sent0 = busR.sent.length
+        rA.win._todoer_windows.show('#late1')
+        busR.flush()
+        const lateMsg = busR.sent.slice(sent0).find(m => m.from == 'RA' && m.data.type == 'selected')?.data
+        const lateBeforeArrival = [lateMsg?.user, rB.getBox(), seamLog.slice()]
+        rB.advance(500)
+        rB.makeItem('late1', { saved_id: 's_late1', name: '#late1', text: '#late1\n#todo late' })
+        rB.advance(250)
+        busR.flush()
+        const lateAfterArrival = [rB.getBox(), seamLog.slice()]
+
+        // (5) Unsaved row in sender: `_send_when_saved` captures `_send_user_input()` at the click (true -> user: true
+        //     even after `_user_input()` drops to false before save; false -> user: false)
+        seamLog.length = 0
+        const unsaved1 = rA.makeItem('u1', { saved_id: null, name: 'id:u1', text: '#todo unsaved one' })
+        rB.makeItem('u1', { saved_id: 's_u1', name: 'id:u1', text: '#todo unsaved one' })
+        aUser = true
+        rA.env._select_item(unsaved1)
+        aUser = false // click has ended before Firestore save completes
+        sent0 = busR.sent.length
+        unsaved1.saved_id = 's_u1'
+        rA.items.set('s_u1', unsaved1)
+        rA.advance(250)
+        busR.flush()
+        const savedClickMsg = busR.sent.slice(sent0).find(m => m.from == 'RA' && m.data.type == 'selected')?.data
+        const unsavedClickCheck = [savedClickMsg?.user, rB.getBox(), seamLog.slice()]
+
+        seamLog.length = 0
+        const unsaved2 = rA.makeItem('u2', { saved_id: null, name: 'id:u2', text: '#todo unsaved two' })
+        rA.makeWidget({ rows: [{ id: 'u2', pageY: 720 }] })
+        rB.makeItem('u2', { saved_id: 's_u2', name: 'id:u2', text: '#todo unsaved two' })
+        aUser = false
+        rA.env._select_item(unsaved2)
+        aUser = true // later input must NOT retroactively turn an earlier non-user click into user: true
+        sent0 = busR.sent.length
+        unsaved2.saved_id = 's_u2'
+        rA.items.set('s_u2', unsaved2)
+        rA.advance(250)
+        busR.flush()
+        const savedPassiveMsg = busR.sent.slice(sent0).find(m => m.from == 'RA' && m.data.type == 'selected')?.data
+        const unsavedPassiveCheck = [savedPassiveMsg?.user, rB.getBox(), seamLog.slice()]
+
+        // (6) Tag `query` ask: carries `user`; receiver uses seam iff `user === true`, never on `user: false` or non-partner
+        seamLog.length = 0
+        aUser = true
+        sent0 = busR.sent.length
+        rA.env._send_ask(null, { query: '#q_user' })
+        busR.flush()
+        const qTrueMsg = busR.sent.slice(sent0).find(m => m.from == 'RA' && m.data.type == 'query')?.data
+        const qTrueCheck = [qTrueMsg?.user, rB.getBox(), seamLog.slice()]
+
+        seamLog.length = 0
+        aUser = false
+        sent0 = busR.sent.length
+        rA.env._send_ask(null, { query: '#q_passive' })
+        busR.flush()
+        const qFalseMsg = busR.sent.slice(sent0).find(m => m.from == 'RA' && m.data.type == 'query')?.data
+        const qFalseCheck = [qFalseMsg?.user, rB.getBox(), seamLog.slice()]
+
+        seamLog.length = 0
+        busR.inject(rB.win._todoer_windows.channel, {
+          type: 'query', id: 'RC', uid: 'u1', tag: '#q_evil', to: 'RB', n: 'RC:1',
+          at: (rB.win._todoer_windows.seen_at ?? 0) + 100, until: rB.clock.now + 2000, user: true,
+        })
+        const qNonPartnerCheck = [rB.getBox(), seamLog.slice()]
+
+        // (7) Unasked `selected` (target window B tells list window A): carries NO `user` field, and A never calls seam
+        const seamLogA = []
+        rA.win._carry_channel_input = fn => { seamLogA.push('capture'); return fn }
+        rB.win._user_input = () => true
+        sent0 = busR.sent.length
+        rB.items.get('a2').select()
+        busR.flush()
+        const unaskedMsg = busR.sent.slice(sent0).find(m => m.from == 'RB' && m.data.type == 'selected')?.data
+        const unaskedCheck = ['user' in (unaskedMsg ?? {}), 'n' in (unaskedMsg ?? {}), seamLogA.slice()]
+
+        // (8) Receiver without window._carry_channel_input (older app): still opens item and query and replies `took`
+        delete rB.win._carry_channel_input
+        aUser = true
+        sent0 = busR.sent.length
+        rA.env._select_item(rA.items.get('a1'))
+        busR.flush()
+        const olderItemTook = busR.sent.slice(sent0).some(m => m.from == 'RB' && m.data.type == 'took')
+        sent0 = busR.sent.length
+        rA.env._send_ask(null, { query: '#q_old' })
+        busR.flush()
+        const olderQueryTook = busR.sent.slice(sent0).some(m => m.from == 'RB' && m.data.type == 'took')
+        const olderAppCheck = [olderItemTook, olderQueryTook, rB.getBox()]
+
+        check(
+          'relayed channel input: asks carry window._user_input() (carried across _send_when_saved), unasked carries none, and takes use window._carry_channel_input only for user asks during onmessage (including late items and queries)',
+          {
+            noApiCheck, falseUserCheck, trueUserCheck, lateBeforeArrival, lateAfterArrival,
+            unsavedClickCheck, unsavedPassiveCheck, qTrueCheck, qFalseCheck, qNonPartnerCheck,
+            unaskedCheck, olderAppCheck,
+          },
+          {
+            noApiCheck: [false, '#a1', []],
+            falseUserCheck: [false, '#a2', []],
+            trueUserCheck: [true, '#a1', [['capture', true], ['run', true]]],
+            lateBeforeArrival: [true, '#a1', [['capture', true]]],
+            lateAfterArrival: ['#late1', [['capture', true], ['run', true]]],
+            unsavedClickCheck: [true, 'id:u1', [['capture', true], ['run', true]]],
+            unsavedPassiveCheck: [false, 'id:u2', []],
+            qTrueCheck: [true, '#q_user', [['capture', true], ['run', true]]],
+            qFalseCheck: [false, '#q_passive', []],
+            qNonPartnerCheck: ['#q_passive', []],
+            unaskedCheck: [false, false, []],
+            olderAppCheck: [true, true, '#q_old'],
           }
         )
       }

@@ -1,9 +1,9 @@
 #vault lists what the vault [bridge](#agent/vault) holds: its queued and running requests, a supervisor's workers, and the proposals of writable runs.
 - **stop** cancels a run at its next step: the work in flight finishes, the reply is `stopped`, and the request stays claimed (edit it to run it again).
 - **approve** merges a proposal's worktree into main once its gates pass; **reject** removes it; a delegated todo's worktree (its **state** is the todo's marker, `chat` for a chat's) takes them only while the todo is owner-held, and a row the bridge admits nothing on says why. A worktree an agent made itself is listed for its review alone: the bridge neither merges nor removes it, so tell the agent on its todo what to do with it.
-- the **sparkle** at the page's lower right is an agent session watching this account in the bridge's place (solid while it watches, pulsing while it answers); dim, nobody watches and it offers to start one. Its menu (a click or a tap, or a right click) has **Stop Watching** and **Close Agent Session**, or the starts, **Resume Last Watcher** and **Cancel Start**.
-- a little **sparkle by an item's number**, and left of its buttons while it is edited, marks an item an agent follows: an edit or a deletion of it wakes that agent. The menu's **watched:** lines say what each agent follows and how many items that is, each of which carries the mark; while an agent follows all items, every item is marked. The bottom-right sparkle's tooltip says the same on its second line.
-- a **turning ring by an item's number** on an item that nothing runs is an agent's mark: the agent is about to answer, write, edit or delete that item, and the ring's tooltip (a tap on a phone) says who and what. It goes when the change is made or the agent changes its mind, and the sparkle pulses while one is there. It is a sign, not a lock: the item can be edited or run meanwhile. The sparkle's menu lists the items that run or carry such a mark, six at most and then a count of the rest, each with its status, the item the box names first; a click or a tap on an item's line selects that item.
+- the **sparkle** at the page's lower right is an agent session watching this account in the bridge's place (solid while it watches, pulsing while it answers); dim, nobody watches and it offers to start one. While the watching agent's item wake announces a delay, its title says so (for example `(3s delay)` or `(2m delay)`) and its menu offers **Poke** to wake the agent at once and return its delay to 3 seconds. Its menu (a click or a tap, or a right click) also has **Stop Watching** and **Close Agent Session**, or the starts, **Resume Last Watcher** and **Cancel Start**.
+- a little **sparkle by an item's number**, and left of its buttons while it is edited, marks an item an agent follows: an edit or a deletion of it wakes that agent. The menu's **watched:** lines say what each agent follows and how many items that is, each of which carries the mark (and each line's tooltip names the wake delay when one is announced); while an agent follows all items, every item is marked. The bottom-right sparkle's tooltip says the same on its second line.
+- a **turning ring by an item's number** on an item that nothing runs is an agent's mark: the agent is about to answer, write, edit or delete that item, and the ring's tooltip (a tap on a phone) says who and what. It goes when the change is made or the agent changes its mind, and the sparkle pulses while one is there. It is a sign, not a lock: the item can be edited or run meanwhile. The sparkle carries a blue badge with the number of items that run or carry such a mark, its tooltip lists them below its other lines, and its menu lists them, six at most and then a count of the rest, each with its status, the item the box names first; a click or a tap on an item's line selects that item.
 - a proposal's **worktree** link opens its changes against main, submodules included, in VS Code; **dir** opens its folder in a new window (both on the editor's host, a remote one included); a todo row's marker word opens the same review for a listed worktree.
 ---
 #### Runs
@@ -762,6 +762,11 @@ const VAULT_MARK_MS = 30000 // how long a command this tab sent shows as under w
 const VAULT_KEYBOARD_PX = 150 // a visual viewport this much shorter than the window: a keyboard, probably
 const VAULT_AGENTS = { claude: 'Claude', codex: 'Codex' } // the agents a start can ask for
 const VAULT_NOTE_CHARS = 200 // how much of the bridge's note on a start the sparkle's title takes
+const VAULT_DELAY_MAX = 600 // longest wake delay announced on a follow rule, in whole seconds
+const VAULT_POKE_CONFIRM_MS = 10000 // how long a poke waits for the bridge to confirm its marker
+const VAULT_POKE_TAKE_MS = 20000 // how long a confirmed poke waits for a wake to take it
+const VAULT_POKE_TICK_MS = 1000 // how often a pending poke checks its timeouts
+const VAULT_POKE_MODAL = { confirm: 'OK', background: 'confirm' } // dismissable poke feedback dialog
 // this evaluation's code version: the item's text and its dependencies' (a controller drawn by
 // other code is replaced; captured here, since a closure reads the item's hash as it is later)
 const vault_code = _this.deephash
@@ -791,6 +796,75 @@ const vault_last_watcher = last =>
   last && typeof last == 'object' && typeof last.key == 'string' && last.key && vault_agent(last.agent)
     ? { key: last.key, agent: last.agent, name: typeof last.name == 'string' ? last.name : '' }
     : null
+// a follow rule's wake delay, as a whole number of seconds in bounds, and its plain text form:
+// seconds below a minute, whole minutes where it is whole minutes, seconds otherwise
+const vault_delay = value =>
+  typeof value == 'number' && Number.isInteger(value) && value >= 1 && value <= VAULT_DELAY_MAX ? value : null
+const vault_delay_text = seconds => (seconds >= 60 && seconds % 60 == 0 ? `${seconds / 60}m` : `${seconds}s`)
+// which watcher a Poke targets among the given rules: the account's active watcher when one of
+// its rules carries a delay, else the first named rule with a delay, else null
+function vault_poke_target(rules, watcher_name = null) {
+  const delayed = (rules ?? []).filter(rule => rule.delay != null && rule.name)
+  if (!delayed.length) return null
+  if (watcher_name && delayed.some(rule => rule.name === watcher_name)) return watcher_name
+  return delayed[0].name
+}
+// tooltip text for an item watched by `rules`: one line per distinct watcher in rule order,
+// worded as the sparkle's own title (largest delay among that watcher's matching rules), and a
+// last line "click to poke" whenever a click on the mark would poke
+function vault_item_mark_title(rules) {
+  const watchers = new Map()
+  for (const rule of rules ?? []) {
+    const who = rule.name || ''
+    const prev = watchers.get(who)
+    const delay = rule.delay != null ? (prev != null ? Math.max(prev, rule.delay) : rule.delay) : (prev ?? null)
+    watchers.set(who, delay)
+  }
+  const lines = []
+  for (const [who, delay] of watchers) {
+    const name = who || 'An agent'
+    lines.push(delay != null ? `${name} is watching (${vault_delay_text(delay)} delay)` : `${name} is watching`)
+  }
+  if (vault_poke_target(rules)) lines.push('click to poke')
+  return lines.join('\n')
+}
+// a watcher's name within the bridge's own bound, which counts code points (64) where a slice
+// counts UTF-16 units: a poke is sent to this name, so a name cut inside the bound would be
+// another watcher's
+const vault_name = value => (typeof value == 'string' ? Array.from(value).slice(0, 64).join('') : '')
+// the bridge's record of the last poke: its command id, that the marker is written, whether
+// a wake took it, and who took it
+const vault_poke = poke =>
+  poke && typeof poke == 'object' && typeof poke.id == 'string' && poke.id && poke.written === true
+    ? { id: poke.id, written: true, taken: poke.taken === true, by: vault_name(poke.by) }
+    : null
+// what became of a poke this tab sent (`mark`: { id, who, at, confirmed }), given the bridge's
+// latest poke (`told`), the current follow rules (`follows`), and the time (`now`). Returns null
+// without a mark; else { done, confirmed, failed, message }, where `done` settles the poke: the
+// modal opened at the click is updated in place if still open, and if it was dismissed earlier
+// only a failure (`failed`) opens a new one
+function vault_poke_outcome(mark, told, follows, now) {
+  if (!mark) return null
+  const match = told?.id === mark.id ? told : null
+  const confirmed = mark.confirmed || !!match?.written
+  const who = mark.who || 'The agent'
+  if (match?.taken) {
+    const taker = match.by || who
+    const delays = (follows ?? []).filter(rule => rule.name === taker && rule.delay != null).map(rule => rule.delay)
+    const delay = delays.length ? Math.max(...delays) : null
+    const message =
+      delay != null
+        ? `${_.escape(taker)} took the poke (last reported delay ${vault_delay_text(delay)}).`
+        : `${_.escape(taker)} took the poke.`
+    return { done: true, confirmed: true, failed: false, message }
+  }
+  const elapsed = now - mark.at
+  if (!confirmed && elapsed >= VAULT_POKE_CONFIRM_MS)
+    return { done: true, confirmed: false, failed: true, message: `The bridge did not confirm the poke for ${_.escape(who)} within 10 seconds.` }
+  if (confirmed && elapsed >= VAULT_POKE_TAKE_MS)
+    return { done: true, confirmed: true, failed: true, message: `The bridge recorded the poke for ${_.escape(who)}. This page has not received a wake's acknowledgement.` }
+  return { done: false, confirmed, failed: false, message: null }
+}
 
 // what the sparkle shows (null: nothing), a pure function of the bridge's listing, the #status
 // item's hosts, the time and this tab's own marks. Nothing shows unless the bridge that wrote
@@ -813,22 +887,46 @@ function vault_sparkle_state(bridge, hosts, now, marks = {}) {
   const watcher = bridge.watcher && typeof bridge.watcher == 'object' ? bridge.watcher : {}
   const { name, took, state, by } = watcher
   const live = mark => !!mark && now - mark.at <= VAULT_MARK_MS
+  const follows = vault_follows(watcher)
+  const delayed = follows.filter(rule => rule.delay != null && rule.name)
+  const poking = !!marks.poking && now - marks.poking.at < (marks.poking.confirmed ? VAULT_POKE_TAKE_MS : VAULT_POKE_CONFIRM_MS)
   if (typeof name == 'string' && name && typeof took == 'string' && took) {
     const closing = live(marks.closing) && marks.closing.took === took
     const stopping = live(marks.stopping) && marks.stopping.took === took
     const answering = state == 'answering'
     const who = typeof by == 'string' && by ? by : name
+    const own_delays = delayed.filter(rule => rule.name === name).map(rule => rule.delay)
+    const delay = own_delays.length ? Math.max(...own_delays) : null
+    const poke_who = vault_poke_target(follows, name)
     // an agent's marks (vault_agent_marks): while one stands and nothing above is to be said,
     // the sparkle pulses and says who is at work on how many items
     const acts = vault_agent_marks(watcher)
     const actors = [...new Set(acts.map(act => act.name))]
     const acting = `${actors.join(' and ')} ${actors.length == 1 ? 'is' : 'are'} working on ${vault_count(acts.length)}`
-    const title = closing ? `Closing ${name}'s session` : stopping ? `Stopping ${name}'s watch` : answering ? `${who} is answering` : acts.length ? acting : `${name} is watching`
-    return { kind: 'watching', key: 'watching:' + took, name, took, tab: watcher.tab === true, jump: vault_jump(watcher.jump), busy: closing || stopping || answering || acts.length > 0, dim: false, title, seen }
+    const watching_title = delay ? `${name} is watching (${vault_delay_text(delay)} delay)` : `${name} is watching`
+    const title = closing ? `Closing ${name}'s session` : stopping ? `Stopping ${name}'s watch` : poking ? `Poking ${marks.poking.who || name}` : answering ? `${who} is answering` : acts.length ? acting : watching_title
+    return { kind: 'watching', key: 'watching:' + took + (poke_who ? ':poke:' + poke_who : ''), name, took, tab: watcher.tab === true, jump: vault_jump(watcher.jump), busy: closing || stopping || poking || answering || acts.length > 0, dim: false, title, seen, ...(poke_who ? { poke: poke_who } : {}) }
   }
   const last = vault_last_watcher(watcher.last)
   const start = vault_start(watcher.start)
-  const shown = (kind, id, title, more = {}) => ({ kind, key: `${kind}:${id ?? ''}:${last?.key ?? ''}`, start: id, tab: false, jump: null, busy: false, dim: true, title, last, seen, ...more })
+  const poke_who = vault_poke_target(follows)
+  const poke_extra = poke_who ? { poke: poke_who } : {}
+  const poke_key = poke_who ? ':poke:' + poke_who : ''
+  const shown = (kind, id, title, more = {}) => ({
+    kind,
+    key: `${kind}:${id ?? ''}:${last?.key ?? ''}${poke_key}`,
+    start: id,
+    tab: false,
+    jump: null,
+    busy: false,
+    dim: true,
+    title,
+    last,
+    seen,
+    ...more,
+    ...(poking ? { busy: true, title: `Poking ${marks.poking.who || 'the agent'}` } : {}),
+    ...poke_extra,
+  })
   if (start?.state == 'starting') {
     const cancelling = live(marks.cancelling) && marks.cancelling.id === start.id
     return shown('starting', start.id, cancelling ? 'Cancelling the start' : 'An agent is starting to watch', { busy: true, tab: start.tab, jump: start.jump })
@@ -849,12 +947,13 @@ function vault_sparkle_state(bridge, hosts, now, marks = {}) {
 // of a start that may have opened a tab. A start under way offers its cancel alone
 function vault_sparkle_entries(state) {
   if (!state) return []
-  if (state.kind == 'watching') return [['stop', 'Stop Watching'], ...(state.tab ? [['close', 'Close Agent Session']] : [])]
+  const poke = state.poke ? [['poke', 'Poke']] : []
+  if (state.kind == 'watching') return [...poke, ['stop', 'Stop Watching'], ...(state.tab ? [['close', 'Close Agent Session']] : [])]
   const cancel = [['cancel', 'Cancel Start']]
-  if (state.kind == 'starting') return cancel
+  if (state.kind == 'starting') return [...poke, ...cancel]
   const resume = state.last ? [['resume', `Resume Last Watcher (${VAULT_AGENTS[state.last.agent]})`]] : []
   const starts = [['claude', 'Start Claude Watcher'], ['codex', 'Start Codex Watcher'], ...resume]
-  return state.kind == 'unconfirmed' || (state.kind == 'unknown' && state.tab) ? [...starts, ...cancel] : starts
+  return [...poke, ...(state.kind == 'unconfirmed' || (state.kind == 'unknown' && state.tab) ? [...starts, ...cancel] : starts)]
 }
 
 // a phone's keyboard, as far as a page can tell: the visual viewport much shorter than the
@@ -875,16 +974,18 @@ const vault_watch_command = (kind, id, fields, seen, at) => ({ id, kind, ...fiel
 // send the bridge a command of the watch, through the app's narrow hidden-document operation
 // (as the todoer's commands go): a terminal create failure is retried ONCE at the same
 // document id, then said
-async function vault_send_watch_command(command, retry_id = null) {
+async function vault_send_watch_command(command, retry_id = null, on_fail = null) {
   let enqueued
   try {
     enqueued = await window._enqueue_hidden_document('watch_command_' + command.id, command, retry_id)
   } catch (e) {
+    on_fail?.()
     alert(`could not ${command.kind} the watch: ${e?.message ?? e}`)
     return false
   }
   enqueued.written.catch(e => {
-    if (!retry_id) return vault_send_watch_command(command, enqueued.id)
+    if (!retry_id) return vault_send_watch_command(command, enqueued.id, on_fail)
+    on_fail?.()
     alert(`the watch's ${command.kind} was not saved: ${e?.message ?? e}`)
   })
   return true
@@ -923,7 +1024,8 @@ const VAULT_FOLLOW_TAG = /^#[!-.0-~][!-~]{0,62}$/
 const vault_follow = told => {
   if (!told || typeof told != 'object') return null
   const text = (key, most) => (typeof told[key] == 'string' ? told[key].slice(0, most) : '')
-  const head = { watch: text('watch', 64), name: text('name', 64), since: text('since', 32) }
+  const delay = vault_delay(told.delay)
+  const head = { watch: text('watch', 64), name: vault_name(told.name), since: text('since', 32), ...(delay !== null ? { delay } : {}) }
   if (told.all === true) return { ...head, all: true, ids: [], labels: [], tags: [], more: [] }
   const list = (key, most) => (Array.isArray(told[key]) ? told[key].filter(s => typeof s == 'string' && s).slice(0, most) : [])
   const [globs, tags] = [list('labels', 16), list('tags', 16)]
@@ -1076,6 +1178,7 @@ function vault_glob_names(glob, label) {
 function vault_watched(follows) {
   const found = follows.map(() => ({ ids: new Set(), name: null }))
   follows.forEach((rule, at) => {
+    if (rule.all) return
     for (const id of rule.ids) {
       const item = _item(id, { silent: true })
       if (item?.saved_id !== id) continue
@@ -1083,31 +1186,82 @@ function vault_watched(follows) {
       if (rule.ids.length == 1 && item.name?.startsWith('#')) found[at].name = item.name
     }
   })
-  if (follows.some(rule => rule.labels.length))
+  if (follows.some(rule => !rule.all && rule.labels.length))
     _labels((label, ids) => {
       const characters = [...label]
       follows.forEach((rule, at) => {
-        if (rule.labels.some(glob => vault_glob_names(glob, characters))) for (const id of ids) found[at].ids.add(id)
+        if (!rule.all && rule.labels.some(glob => vault_glob_names(glob, characters))) for (const id of ids) found[at].ids.add(id)
       })
     })
-  if (follows.some(rule => rule.tags.length))
+  if (follows.some(rule => !rule.all && rule.tags.length))
     for (const item of _items()) {
       const tags = item.tags_raw ?? []
       follows.forEach((rule, at) => {
-        if (rule.tags.some(tag => tags.includes(tag))) found[at].ids.add(item.id)
+        if (!rule.all && rule.tags.some(tag => tags.includes(tag))) found[at].ids.add(item.id)
       })
     }
+  const by = Object.create(null)
+  found.forEach(({ ids }, at) => {
+    for (const id of ids) {
+      if (!/^[\w-]+$/.test(id)) continue
+      ;(by[id] ??= []).push(at)
+    }
+  })
   return {
-    ids: [...new Set(found.flatMap(({ ids }) => [...ids]))].filter(id => /^[\w-]+$/.test(id)).sort(),
+    ids: keys(by).sort(),
     rules: found.map(({ ids, name }) => ({ n: ids.size, name })),
+    by,
   }
+}
+// the rules matching item `id` in the rules' own order: every all-items rule together with any
+// scoped rules recorded in `by` for `id` (where `by` indexes `follows`)
+function vault_item_rules(follows, by, id, all = false) {
+  const list = follows ?? []
+  const matched = by && Object.hasOwn(by, id) ? by[id] : null
+  if (!all) return matched ? matched.map(at => list[at]).filter(rule => rule) : []
+  if (!matched?.length) return list.filter(rule => rule.all)
+  const set = new Set(matched)
+  return list.filter((rule, at) => rule.all || set.has(at))
+}
+// what to hand window._set_item_marks for the rules applied and the last look:
+//   - a single tooltip string under a watch of all items when no item has a different tooltip
+//   - `[defaultTitle, overrides]` under mixed watches (all-items + scoped rules) where matched
+//     items carry both the all-items watchers and their scoped watchers in rule order
+//   - a null-prototype map of id -> tooltip for scoped-only rules, or null when nothing is marked
+function vault_watched_marks(follows, found, all = false) {
+  const list = follows ?? []
+  const by = found && (!found.follows || found.follows === list) ? found.by : null
+  const ids = by ? (found.ids ?? []) : []
+  if (all) {
+    const all_rules = list.filter(rule => rule.all)
+    if (!all_rules.length) return null
+    const base = vault_item_mark_title(all_rules)
+    if (!ids.length) return base
+    const extra = Object.create(null)
+    let count = 0
+    for (const id of ids) {
+      const title = vault_item_mark_title(vault_item_rules(list, by, id, true))
+      if (title !== base) {
+        extra[id] = title
+        count++
+      }
+    }
+    return count ? [base, extra] : base
+  }
+  if (!ids.length) return null
+  const out = Object.create(null)
+  for (const id of ids) out[id] = vault_item_mark_title(vault_item_rules(list, by, id, false))
+  return out
 }
 
 // the menu's line for a rule: what it selects, as the watcher was told it, then how many items
 // of this page that is at its last look (`seen`, null when none was made). The count is the
 // whole watch: every item the rule names is marked, however many, and it names no other. While
-// some watch follows all items (`all`) every item is marked and no look is made, so each other
-// rule's line is what it selects and no more. A rule of ids alone that all resolve is said
+// some watch follows all items (`all`) every item is marked, so each other rule's line stays what
+// it selects without a count (on an older app without `window._set_item_marks`, or under a watch
+// of all items alone, no look is made; on an updated app with scoped rules beside it, the
+// all-items default is published immediately and the look runs to fill per-item exceptions). A
+// rule of ids alone that all resolve is said
 // short, one of them by its item's name. An entry with words (`more`: the closing entry's count
 // of the watches that have no rule, or an older bridge's words for a selector) says them and no
 // count: nothing of it is checked here
@@ -1129,18 +1283,22 @@ function vault_follow_line(rule, seen, all) {
 // named `watch` read "(watch watch)" (the owner, 2026-11-18: "using the tag form `#watch`
 // would be clearer"). An entry that is no watch's own (no name of one) has no tooltip
 const vault_follow_title = (rule, seen) => {
+  if (!rule.watch) return ''
   const since = new Date(rule.since)
-  return rule.watch ? `${rule.name || 'An agent'} follows ${vault_follow_what(rule, seen)}${isNaN(since) ? '' : ` since ${since.toLocaleString()}`}` : ''
+  const delay = rule.delay ? ` (${vault_delay_text(rule.delay)} delay)` : ''
+  return `${rule.name || 'An agent'} follows ${vault_follow_what(rule, seen)}${isNaN(since) ? '' : ` since ${since.toLocaleString()}`}${delay}`
 }
-// the sparkle's tooltip: what it shows (`shown`: who watches, a start, a stop), and on a second
+// the sparkle's tooltip: what it shows (`shown`: who watches, a start, a stop), on a second
 // line what is watched (the owner, 2026-11-18: "i'd like to see it as second line of the
 // tooltip too"): the menu's `watched:` lines on one line, the word said once and a dot
-// between the watches, a rule's own commas being its selectors'. A line that is no watch's (a
-// slow look's) is not in it, and with no watch the tooltip is one line
+// between the watches, a rule's own commas being its selectors' (a line that is no watch's, a
+// slow look's, is not in it), and below them the items that run or carry a mark, as the menu's
+// rows say them (`rows` of vault_status_rows: one a line, the target first, the count of the
+// rest last; the owner, 2026-11-29: "indicate the running states ... in the tooltip as well")
 const VAULT_WATCHED = 'watched: '
-function vault_sparkle_title(shown, lines) {
+function vault_sparkle_title(shown, lines, rows = []) {
   const watched = lines.filter(line => line.text.startsWith(VAULT_WATCHED)).map(line => line.text.slice(VAULT_WATCHED.length))
-  return watched.length ? `${shown}\n${VAULT_WATCHED}${watched.join(' · ')}` : shown
+  return [shown, ...(watched.length ? [`${VAULT_WATCHED}${watched.join(' · ')}`] : []), ...rows.map(row => row.text)].join('\n')
 }
 // WHERE THE PRIMARY POINTER DOES NOT HOVER a tooltip has nothing to come up for (the owner's
 // todo, of an iPhone: "i could not see the tooltip for the sparkle ... tapping the bottom (watch
@@ -1181,6 +1339,13 @@ const vault_status_text = html => {
   return lines.find(line => line) ?? ''
 }
 const vault_status_cut = (words, at) => (words.length > at ? words.slice(0, at - 1) + '…' : words)
+// how many items run or carry an agent's mark: the items of vault_status_rows, each once and
+// all of them (the rows stop at `max`). The sparkle's badge says this number
+function vault_status_count(items) {
+  let count = 0
+  for (const item of items ?? []) if (item && (item.running || item.acting)) count++
+  return count
+}
 function vault_status_rows(items, max = VAULT_STATUS.max, text = vault_status_text, cut = VAULT_STATUS.cut, own = VAULT_STATUS.own) {
   const busy = []
   for (const item of items ?? []) if (item && (item.running || item.acting)) busy.push(item)
@@ -1223,10 +1388,13 @@ const vault_status_items = () => (Array.isArray(window.__items) ? window.__items
 // size. An app from before that day reads no such property: for it alone the two rules that
 // kept the room until then stay, now reading the same property (on the app that keeps the room
 // itself they set what it sets). They go once no tab runs the older app
+const vault_sparkle_data_url = px =>
+  `url("data:image/svg+xml,${encodeURIComponent(VAULT_SPARKLE_SVG.replace('<svg ', `<svg xmlns="http://www.w3.org/2000/svg" width="${px}" height="${px}" `).replace('currentColor', '#f5e389'))}")`
+
 const vault_watched_css = (ids, all = false) => {
   if (!all && !ids.length) return ''
   const boxes = all ? '.container[data-item-id]' : `:is(${ids.map(id => `.container[data-item-id="${id}"]`).join(', ')})`
-  const mark = px => `url("data:image/svg+xml,${encodeURIComponent(VAULT_SPARKLE_SVG.replace('<svg ', `<svg xmlns="http://www.w3.org/2000/svg" width="${px}" height="${px}" `).replace('currentColor', '#f5e389'))}")`
+  const mark = vault_sparkle_data_url
   return [
     // by the number: an image ON the number's baseline (its box is a line of the number's own
     // font, centred in the number's box as the number's text is), lowered by WHOLE pixels. The
@@ -1246,11 +1414,52 @@ const vault_watched_css = (ids, all = false) => {
     `${boxes} .edit-menu::before { content: ''; flex: none; align-self: center; width: 23px; height: 23px; margin-right: 6px; background: ${mark(23)} center / contain no-repeat }`,
   ].join('\n')
 }
+// on an app with window._set_item_marks, the app renders an empty .item-mark element in both
+// places and puts .item-marked on the item's box: one fixed stylesheet with no item ids draws
+// the exact same look on those elements and says the room on .item-marked
+const vault_watched_element_css = () =>
+  [
+    `.container.item-marked { --item-mark-room: 18px }`,
+    `.container.item-marked .item-menu > .button.index > .item-mark { flex: none; margin: 0 3px 0 -18px; position: relative; top: 2px }`,
+    `.container.item-marked .item-menu > .button.index > .item-mark::before { content: ${vault_sparkle_data_url(15)} }`,
+    `.container.item-marked .edit-menu > .item-mark { flex: none; align-self: center; width: 23px; height: 23px; margin-right: 6px; background: ${vault_sparkle_data_url(23)} center / contain no-repeat; cursor: pointer }`,
+  ].join('\n')
+// composes once with the app's window._handleItemMarkClick(id, e): keeps any prior handler on
+// window._vault_item_mark_click.orig and refreshes .on on controller replacements without
+// wrapping twice. Works in either load order: the app installs its closure-free no-op default
+// with `if (!window._handleItemMarkClick)` beside `window._set_item_marks`, so binding before
+// or after keeps this wrapper in place and restores the prior value on disposal
+function vault_bind_item_mark_click(handler) {
+  if (typeof window == 'undefined') return () => {}
+  const slot = (window._vault_item_mark_click ??= { orig: null, wrap: null, on: null })
+  slot.on = handler
+  if (!slot.wrap) {
+    slot.orig = typeof window._handleItemMarkClick == 'function' ? window._handleItemMarkClick : null
+    slot.wrap = function (id, e) {
+      if (slot.on) return slot.on.call(this, slot.orig, id, e)
+      return slot.orig?.call(this, id, e)
+    }
+    window._handleItemMarkClick = slot.wrap
+  }
+  return () => {
+    if (slot.on !== handler) return
+    slot.on = null
+    if (slot.wrap && window._handleItemMarkClick === slot.wrap) {
+      if (slot.orig) window._handleItemMarkClick = slot.orig
+      else delete window._handleItemMarkClick
+      slot.wrap = null
+      slot.orig = null
+    }
+  }
+}
 // an item changed: the sparkle's controller of THIS item looks at the rules again a moment later,
 // when a rule with something to check is applied. With none nothing is dispatched and no item
-// is read, so an account where nothing is followed, or all of it is, pays no look and no pass
-// over its items for the mark (under a watch of all items the browser still applies the one
-// rule to every item's box)
+// is read, so an account where nothing is followed, or ONLY all items are followed (no scoped
+// rule beside it; on an older app without `window._set_item_marks`, any all-items rule), pays no
+// look and no pass over its items for the mark. With a scoped rule beside an all-items watch on
+// an updated app, the all-items default is published immediately and each look makes one pass
+// over the items for exceptions (a click brings a pending look forward at once), still reducing
+// to one title where every exception equals the default
 const vault_watched_changed = () => {
   const held = window._vault_sparkle
   if (held?.item === _this.id) held.look?.()
@@ -1298,6 +1507,9 @@ const VAULT_SPARKLE_CSS = `
 .vault-sparkle-menu > div[data-vault-tip="line"] { max-width: min(330px, calc(100vw - 64px)); padding: 0 12px 3px 22px }
 @media (hover: none) { .vault-sparkle-menu, .vault-sparkle-menu > button, .vault-sparkle-backdrop { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none } }
 @media (pointer: coarse) { .vault-sparkle { right: 10px; bottom: 6px; width: 32px; height: 32px } .vault-sparkle-menu { bottom: 46px } }
+.vault-sparkle-badge { position: absolute; top: -3px; right: -3px; display: flex; align-items: center; justify-content: center; box-sizing: border-box; min-width: 14px; height: 14px; padding: 0 3px; border-radius: 999px; background: #1d78d8; color: #fff; font: 700 9px/1 sans-serif; font-variant-numeric: tabular-nums; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.5); user-select: none; -webkit-user-select: none; -webkit-touch-callout: none }
+.vault-sparkle-badge[hidden] { display: none }
+@media (pointer: coarse) { .vault-sparkle-badge { top: -2px; right: -2px; min-width: 16px; height: 16px; padding: 0 4px; font-size: 10px } }
 `
 const VAULT_SPARKLE_SVG =
   '<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 0.5l1.9 5.6 5.6 1.9-5.6 1.9L8 15.5l-1.9-5.6L0.5 8l5.6-1.9z"/></svg>'
@@ -1333,7 +1545,8 @@ function vault_sparkle_create() {
   // and `warned` whether a slow look was warned of
   // `acts` are the agent's marks last applied (vault_agent_marks), for a change of the items,
   // and `acting` this tab's acting marks (vault_mark_acting's record), for the end
-  const self = { code: vault_code, item: _this.id, shown: null, marks: {}, menu: null, disposed: false, rule: '[]', follows: [], all: false, checks: false, found: null, took: 0, warned: false, acts: [], acting: vault_acting_held() }
+  const self = { code: vault_code, item: _this.id, shown: null, marks: {}, menu: null, disposed: false, rule: '[]', follows: [], all: false, checks: false, found: null, look_pending: false, marks_key: 'null', took: 0, warned: false, acts: [], acting: vault_acting_held() }
+  let element_css = null
   const style = (self.style = document.createElement('style'))
   style.dataset.vaultSparkle = 'style'
   style.textContent = VAULT_SPARKLE_CSS
@@ -1343,6 +1556,15 @@ function vault_sparkle_create() {
   const watched = (self.watched = document.createElement('style'))
   watched.dataset.vaultSparkle = 'watched'
   document.head.appendChild(watched)
+  const publish_marks = marks => {
+    const key = marks === null ? 'null' : JSON.stringify(marks)
+    if (key !== self.marks_key) {
+      self.marks_key = key
+      window._set_item_marks(marks)
+    }
+    const css = marks !== null ? (element_css ??= vault_watched_element_css()) : ''
+    if (watched.textContent !== css) watched.textContent = css
+  }
   const node = (self.node = document.createElement('button'))
   node.type = 'button'
   node.className = 'vault-sparkle'
@@ -1350,6 +1572,16 @@ function vault_sparkle_create() {
   node.setAttribute('aria-haspopup', 'menu')
   node.hidden = true
   node.innerHTML = VAULT_SPARKLE_SVG
+  // the badge (the owner, 2026-11-29: "a running count as a solid-blue-circle-white-text badge
+  // on the sparkle button"): how many items run or carry a mark, hidden while none does. It
+  // overhangs the sparkle's upper right corner and takes no room of its own, so the sparkle
+  // stands where it stood, and it is hidden with it. A number alone, written as text (self.say)
+  const badge = document.createElement('span')
+  badge.className = 'vault-sparkle-badge'
+  badge.dataset.vaultSparkle = 'badge'
+  badge.setAttribute('aria-hidden', 'true')
+  badge.hidden = true
+  node.appendChild(badge)
   // THE PULSE STEPS WHEN THE APP'S RINGS STEP. The app puts each ring's turn at the zero of the
   // page's clock as it begins, so that all rings step at the same moments; the pulse is put
   // there too, whenever it begins (the class comes, or a rule that had stopped it lets it run
@@ -1371,26 +1603,44 @@ function vault_sparkle_create() {
   // the owner's own word on it (its cancel, or another start). A watcher is no word on it.
   // A menu whose state is no longer the one shown closes: its entries are offered no longer
   self.show = () => {
+    const now = Date.now()
     const bridge = _this._global_store._bridge
-    const state = vault_sparkle_state(bridge, vault_status_hosts(), Date.now(), self.marks)
-    if (self.marks.started && vault_start(bridge?.watcher?.start)?.id === self.marks.started.id) self.marks.started = null
+    const hosts = vault_status_hosts()
+    let state = vault_sparkle_state(bridge, hosts, now, self.marks)
     // what the item watcher follows, read only while the bridge is fresh (the sparkle's own
     // test). Rules that are not the ones applied are applied: where nothing has to be worked
     // out the marks are set at once and no item is read (every item's under a watch of all
-    // items; none's with nothing to check: no rule, a stale bridge, words alone), else a
-    // look is asked for. An unchanged rule looks at nothing, so the time's tick never scans
+    // items alone; none's with nothing to check: no rule, a stale bridge, words alone), else a
+    // look is asked for (publishing the all-items default and fixed stylesheet at once when a
+    // watch of all items has scoped rules beside it, before the deferred look fills exceptions).
+    // An unchanged rule looks at nothing, so the time's tick never scans
     const follows = state ? vault_follows(bridge.watcher) : []
+    let poke_done = null
+    if (self.marks.poking) {
+      const outcome = vault_poke_outcome(self.marks.poking, state ? vault_poke(bridge?.watcher?.poke) : null, follows, now)
+      if (outcome?.done) {
+        poke_done = { mark: self.marks.poking, outcome }
+        self.marks.poking = null
+        state = vault_sparkle_state(bridge, hosts, now, self.marks)
+      } else if (outcome?.confirmed) {
+        self.marks.poking.confirmed = true
+      }
+    }
+    if (self.marks.started && vault_start(bridge?.watcher?.start)?.id === self.marks.started.id) self.marks.started = null
     const rule = JSON.stringify(follows)
     if (rule !== self.rule) {
       const all = follows.some(told => told.all)
-      const checks = !all && follows.some(told => told.ids.length || told.labels.length || told.tags.length)
+      const has_scoped = follows.some(told => !told.all && (told.ids.length || told.labels.length || told.tags.length))
+      const checks = (typeof window._set_item_marks == 'function' ? true : !all) && has_scoped
       Object.assign(self, { rule, follows, all, checks, found: null })
       // a menu that says each line's details itself (no hover) says them as they were: under
       // other rules they can be others while the line's text, the menu's key, stays (the same
       // follow under another agent, or from another start), so it closes at any change of them
       if (self.menu?.words) self.close()
-      if (checks) self.look()
-      else self.mark()
+      if (checks) {
+        if (all && typeof window._set_item_marks == 'function') publish_marks(vault_watched_marks(follows, null, true))
+        self.look()
+      } else self.mark()
     }
     // the items an agent says it is about to act on, read like the rules only while the
     // bridge is fresh: this tab's acting marks follow what is listed
@@ -1405,23 +1655,48 @@ function vault_sparkle_create() {
     const jump = state?.jump ? JSON.stringify(state.jump) : null
     if (jump === null) delete node.dataset.vaultJump
     else node.dataset.vaultJump = jump
-    if (!state) return
-    self.say()
-    node.classList.toggle('answering', state.busy)
-    node.classList.toggle('idle', state.dim)
+    if (state) {
+      self.say()
+      node.classList.toggle('answering', state.busy)
+      node.classList.toggle('idle', state.dim)
+    }
+    if (poke_done && !self.disposed) {
+      const { mark, outcome } = poke_done
+      let updated = false
+      if (mark.open && mark.modal && typeof window._modal_update == 'function') {
+        try {
+          window._modal_update(mark.modal, outcome.message, VAULT_POKE_MODAL)
+          updated = true
+        } catch {}
+      }
+      if (!updated && outcome.failed && typeof window._modal == 'function') {
+        self.close()
+        window._modal(outcome.message, VAULT_POKE_MODAL)
+      }
+    }
   }
-  // the sparkle's own words, its tooltip: what it shows, and below it what is watched, as the
-  // menu's lines say it now (vault_sparkle_title). Said again after each look, whose counts
-  // the lines carry
+  // the sparkle's own words, its tooltip: what it shows, below it what is watched, as the
+  // menu's lines say it now, and below that the items that run or carry a mark, as the menu's
+  // rows say them (vault_sparkle_title); and its badge, the number of those items. Said again
+  // after each look, whose counts the lines carry, when the app says that an item began or
+  // ended running or carrying a mark, and when the pointer comes onto the sparkle (a status or
+  // a name may have changed meanwhile). An item's name and status reach the tooltip as the
+  // text of an attribute, and the badge holds a number: no markup of an item's is written
   self.say = () => {
     if (!self.shown) return
-    const title = vault_sparkle_title(self.shown.title, self.lines().lines)
+    const items = vault_status_items()
+    const count = vault_status_count(items)
+    const number = count ? String(count) : '' // (no text while hidden: the sparkle's own text stays empty)
+    badge.hidden = !count
+    if (badge.textContent !== number) badge.textContent = number
+    const title = vault_sparkle_title(self.shown.title, self.lines().lines, count ? vault_status_rows(items) : [])
     if (node.title !== title) {
       node.title = title
       node.setAttribute('aria-label', title)
     }
     // an open menu that says the sparkle's words itself (no hover) says them as they are now:
     // it shows the same watch or start (another's closes it), whatever that one does meanwhile
+    // (the items that run are the menu's own rows above: they are not said twice)
     const words = self.menu?.words
     if (words && words.textContent !== self.shown.title) words.textContent = self.shown.title
   }
@@ -1437,10 +1712,15 @@ function vault_sparkle_create() {
   // there ever be any, is then the owner's own devices'
   self.mark = () => {
     if (self.disposed) return
+    self.look_pending = false
     const began = performance.now()
-    self.found = self.checks ? vault_watched(self.follows) : null
-    const css = vault_watched_css(self.found?.ids ?? [], self.all)
-    if (watched.textContent !== css) watched.textContent = css
+    self.found = self.checks ? { ...vault_watched(self.follows), follows: self.follows } : null
+    if (typeof window._set_item_marks == 'function') {
+      publish_marks(vault_watched_marks(self.follows, self.found, self.all))
+    } else {
+      const css = vault_watched_css(self.found?.ids ?? [], self.all)
+      if (watched.textContent !== css) watched.textContent = css
+    }
     self.took = performance.now() - began
     if (self.took > VAULT_WATCHED_SLOW_MS && !self.warned) {
       self.warned = true
@@ -1453,7 +1733,11 @@ function vault_sparkle_create() {
   // a look a moment from now, as a task of the item: one for a burst of changes (a later
   // request replaces the task), and none inside the welcome, which enumerates no item
   self.look = () => {
-    if (!self.disposed && self.checks) _this.dispatch_task('watched', () => void self.mark(), VAULT_WATCHED_MS)
+    if (self.disposed || !self.checks) return
+    self.look_pending = true
+    _this.dispatch_task('watched', () => {
+      if (self.look_pending) self.mark()
+    }, VAULT_WATCHED_MS)
   }
   // the menu's lines for the rules applied, by the last look, then one more while that look
   // was a slow one, and their text as one key
@@ -1643,6 +1927,24 @@ function vault_sparkle_create() {
     if (key == 'stop') {
       self.marks.stopping = { took: target.took, at }
       vault_send_watch_command(vault_watch_stop(id, target.took, at))
+    } else if (key == 'poke') {
+      const who = target.poke
+      if (!who) return
+      const prev = self.marks.poking
+      if (prev?.open && prev.modal) try { window._modal_close?.(prev.modal) } catch {}
+      const modal = typeof window._modal == 'function' ? window._modal(`Poking ${_.escape(who)}`, VAULT_POKE_MODAL) : null
+      const mark = { id, who, at, confirmed: false, modal, open: !!modal }
+      if (modal?.finally) modal.finally(() => { mark.open = false })
+      self.marks.poking = mark
+      vault_send_watch_command(vault_watch_command('poke', id, { name: who }, seen, at), null, () => {
+        if (mark.open && mark.modal) try { window._modal_close?.(mark.modal) } catch {}
+        mark.open = false
+        if (!self.disposed && self.marks.poking?.id === id) {
+          self.marks.poking = null
+          self.show()
+        }
+      })
+      _this.dispatch_task('poke', () => (self.disposed || !self.marks.poking ? null : void self.show()), VAULT_POKE_TICK_MS, VAULT_POKE_TICK_MS)
     } else if (key == 'cancel') {
       self.marks.cancelling = { id: target.start, at }
       if (self.marks.started?.id === target.start) self.marks.started = null
@@ -1666,6 +1968,30 @@ function vault_sparkle_create() {
     vault_send_watch_command(vault_watch_command('close', vault_command_id(), { took: target.took }, self.shown?.seen ?? target.seen, at))
     self.show()
   }
+
+  // a click on a watched item's mark pokes the watcher of that item chosen as the menu's Poke
+  // chooses among its rules; where no watcher of the item has a delay told, does nothing.
+  // If a look is pending (after a rule or item change), run that look first so the displayed
+  // marks and click routing both reflect the fresh rules and items immediately
+  self.poke_item = id => {
+    if (self.disposed || !self.shown || typeof id != 'string' || !id) return false
+    if (self.look_pending || (self.checks && self.found?.follows !== self.follows)) self.mark()
+    const rules = vault_item_rules(self.follows, self.found?.follows === self.follows ? self.found.by : null, id, self.all)
+    if (!rules.length) return false
+    const who = vault_poke_target(rules, self.shown.kind == 'watching' ? self.shown.name : null)
+    if (who) {
+      self.close()
+      self.act('poke', { poke: who, seen: self.shown.seen })
+    }
+    return true
+  }
+  const unbind_mark_click =
+    typeof window._set_item_marks == 'function'
+      ? vault_bind_item_mark_click(function (orig, id, e) {
+          if (self.poke_item(id)) return
+          return orig?.call(this, id, e)
+        })
+      : null
 
   // a click or a tap opens the menu (or closes it), whatever is shown: nothing is started,
   // stopped or closed but by an entry of it, so no stray tap starts an agent's session
@@ -1722,10 +2048,32 @@ function vault_sparkle_create() {
   const viewport = window.visualViewport
   const on_viewport = () => self.show()
   viewport?.addEventListener('resize', on_viewport)
+  // the app says when an item begins or ends running or carrying a mark, or is deleted while it
+  // does (its event `mindpage-running-change`; an app without it says nothing, and the badge
+  // then follows the sparkle's other looks). The words are said once at the end of that turn,
+  // after the app's own update and however many items changed in it; no timer is kept for it
+  let said_queued = false
+  const on_running_change = () => {
+    if (said_queued) return
+    said_queued = true
+    Promise.resolve().then(() => {
+      said_queued = false
+      if (!self.disposed) self.say()
+    })
+  }
+  window.addEventListener('mindpage-running-change', on_running_change)
+  node.addEventListener('pointerenter', () => self.say())
 
   self.dispose = () => {
     if (self.disposed) return
     self.close()
+    unbind_mark_click?.()
+    if (self.marks_key !== 'null') {
+      self.marks_key = 'null'
+      try { window._set_item_marks?.(null) } catch {}
+    }
+    if (self.marks.poking?.open && self.marks.poking.modal) try { window._modal_close?.(self.marks.poking.modal) } catch {}
+    self.marks.poking = null
     self.disposed = true
     // an agent's marks go with the controller that showed them: its list is empty, and every
     // acting mark this tab set is cleared by the record alone. This item may be gone (a
@@ -1734,6 +2082,7 @@ function vault_sparkle_create() {
     // look, in the same turn (vault_sparkle_reconcile)
     vault_apply_marks(self, [])
     viewport?.removeEventListener('resize', on_viewport)
+    window.removeEventListener('mindpage-running-change', on_running_change)
     node.remove()
     style.remove()
     watched.remove()
