@@ -1222,7 +1222,7 @@ if (realMarked) {
     [looked([{ ...HEAD, labels: ['#todo'] }]), marked({ labels: ['#markets*'] }), marked({ labels: ['#markets/*'] }), marked({ labels: ['#todo*'] }), marked({ labels: ['#c*'] }), marked({ labels: ['*'] }).includes('u1'),
       ['#caf?', '#caf??', '#x?', '#x??'].map(glob => marked({ labels: [glob] })), ['#c*', '#caf?', '#cafz', '#markets*', '#chat', '#chat*'].map(glob => lined({ labels: [glob] }))],
     [[{ ids: ['l2', 'l3', 'l4', 't1', 't2'], rules: [{ n: 5, name: null }], by: byOf([['t1', [0]], ['t2', [0]], ['l2', [0]], ['l3', [0]], ['l4', [0]]]) }, 0, 0], ['m1', 'm2'], ['m2'], ['l2', 'l3', 'l4', 'n1', 't1', 't2'], ['c1', 'c2', 'e1'], false,
-      [['e1'], [], ['e2'], []], ['watched: #c* (3 items)', 'watched: #caf? (1 item)', 'watched: #cafz (0 items)', 'watched: #markets* (2 items)', 'watched: #chat (1 item)', 'watched: #chat* (2 items)']])
+      [['e1'], [], ['e2'], []], ['watching #c* (3 items)', 'watching #caf? (1 item)', 'watching #cafz (0 items)', 'watching #markets* (2 items)', 'watching #chat (1 item)', 'watching #chat* (2 items)']])
   check('watched: a tag is one of the item\'s raw tags as the app holds them, exactly: its label, a tag in its text, a relative tag the app resolved; not the hidden form, not a tag nested under it, not a relative tag as written; ONE pass over the items, whatever the rules',
     [looked([{ ...HEAD, tags: ['#todo'] }]).slice(0, 2), marked({ tags: ['#_todo'] }), marked({ tags: ['#todo/x'] }), marked({ tags: ['#chat/5/1'] }), marked({ tags: ['#_agent/vault'] }), marked({ tags: ['#/1'] }),
       looked([{ ...HEAD, tags: ['#todo', '#work'] }, { ...HEAD, tags: ['#notes'] }])[1]],
@@ -1247,16 +1247,16 @@ if (realMarked) {
   check('watched: a rule\'s line says what it selects and how many items that is, the whole watch; a rule with words, which only the watcher\'s older code announces, says them and no count',
     [line({ tags: ['#todo'] }, seen(112)), line({ labels: ['#markets*'], ids: ['a', 'b'] }, seen(16)), line({ labels: ['#chat*'] }, seen(1204)), line({ tags: ['#todo'] }, seen(1)), line({ tags: ['#todo'] }, seen(0)),
       line({ tags: ['#todo'], more: [BRACKET] }, seen(112)), line({ more: [BRACKET] }, null), line({ more: [BRACKET] }, seen(0)), line({ ids: ['a'], more: ['2 more by id'] }, seen(1, '#bank'))],
-    ['watched: #todo (112 items)', 'watched: #markets*, 2 by id (16 items)', 'watched: #chat* (1,204 items)', 'watched: #todo (1 item)', 'watched: #todo (0 items)',
-      'watched: #todo, label #chat/[0-9]*', 'watched: label #chat/[0-9]*', 'watched: label #chat/[0-9]*', 'watched: #bank, 2 more by id'])
+    ['watching #todo (112 items)', 'watching #markets*, 2 by id (16 items)', 'watching #chat* (1,204 items)', 'watching #todo (1 item)', 'watching #todo (0 items)',
+      'watching #todo, label #chat/[0-9]*', 'watching label #chat/[0-9]*', 'watching label #chat/[0-9]*', 'watching #bank, 2 more by id'])
   check('watched: a watch of all items is its own line; a rule of ids that all resolve is said short, one of them by its item\'s name; before a look there is no count',
     [line({ all: true, tags: ['#todo'] }, null), line({ ids: ['a'] }, seen(1, '#bank')), line({ ids: ['a'] }, seen(1)), line({ ids: ['a', 'b', 'c'] }, seen(3)), line({ ids: ['a', 'b', 'c'] }, seen(2)), line({ ids: ['a'] }, seen(0)),
       line({ ids: ['a'], tags: ['#todo'] }, seen(5, '#bank')), line({ tags: ['#todo'] }, null), line({ ids: ['a'] }, null)],
-    ['watched: all items', 'watched: #bank', 'watched: 1 item', 'watched: 3 items', 'watched: 3 by id (2 items)', 'watched: 1 by id (0 items)', 'watched: #todo, #bank (5 items)', 'watched: #todo', 'watched: 1 by id'])
+    ['watching all items', 'watching #bank', 'watching 1 item', 'watching 3 items', 'watching 3 by id (2 items)', 'watching 1 by id (0 items)', 'watching #todo, #bank (5 items)', 'watching #todo', 'watching 1 by id'])
   // every item is marked then, and no look is made: nothing is counted, and nothing is unmarked
   check('watched: beside a watch of all items every other rule\'s line is what it selects and no more: no count, and no `not marked` even for words alone',
     [line({ all: true }, null, true), line({ tags: ['#todo'] }, null, true), line({ ids: ['a'] }, null, true), line({ labels: ['#chat*'], more: ['2 more by label'] }, null, true), line({ more: [BRACKET] }, null, true)],
-    ['watched: all items', 'watched: #todo', 'watched: 1 by id', 'watched: #chat*, 2 more by label', 'watched: label #chat/[0-9]*'])
+    ['watching all items', 'watching #todo', 'watching 1 by id', 'watching #chat*, 2 more by label', 'watching label #chat/[0-9]*'])
   const titled = (told, found = null) => { Object.assign(ctx, { __rule: follows({ follows: [told] })[0], __seen: found }); return vm.runInContext('vault_follow_title(__rule, __seen)', ctx) }
   const FOLLOWS = what => `${watching.name} follows ${what} since ${new Date(SINCE).toLocaleString()}`
   check('watched: a line\'s tooltip names the agent, what it follows in the line\'s own words (never the watch\'s name, an agent\'s label) and since when; the closing entry, which counts watches, has none',
@@ -1265,7 +1265,7 @@ if (realMarked) {
   // where the browser reports that its primary pointer does not hover (the owner's phone), the
   // rows below the menu's entries say the tooltips' words themselves
   const menu_rows = (words, lines, bare) => { ctx.__args = { words, lines, bare }; return vm.runInContext('vault_menu_rows(__args.words, __args.lines, __args.bare)', ctx) }
-  const TOLD = [{ text: 'watched: #todo (9 items)', title: FOLLOWS('#todo') }, { text: 'watched: 1 more watch', title: '' }, { text: 'marking took 84 ms', title: '' }]
+  const TOLD = [{ text: 'watching #todo (9 items)', title: FOLLOWS('#todo') }, { text: '1 more watch', title: '' }, { text: 'marking took 84 ms', title: '' }]
   check('menu rows: with hover the rows below the entries are the lines with their tooltips; without it the sparkle\'s own words come first and a line\'s tooltip is a row of its own under the line, a line that has none (the closing entry\'s, a slow look\'s) staying alone; with nothing watched the words alone',
     [menu_rows('X is watching', TOLD, false), menu_rows('X is watching', TOLD, true), menu_rows('Start a watcher', [], true), menu_rows('Start a watcher', [], false)],
     [TOLD, [{ text: 'X is watching', tip: 'sparkle' }, { text: TOLD[0].text }, { text: TOLD[0].title, tip: 'line' }, { text: TOLD[1].text }, { text: TOLD[2].text }], [{ text: 'Start a watcher', tip: 'sparkle' }], []])
@@ -1409,7 +1409,7 @@ if (realMarked) {
       ctx,
     )
   }
-  const WATCHED_LINES = [{ text: 'watched: #todo (3 items)', title: '' }, { text: 'watched: all items', title: '' }, { text: 'marking took 60 ms', title: '' }]
+  const WATCHED_LINES = [{ text: 'watching #todo (3 items)', title: '' }, { text: 'watching all items', title: '' }, { text: 'marking took 60 ms', title: '' }]
   check('sparkle title: without rows (none given, or none there) it is the one or two lines it was',
     [
       sparkle_title('X is watching', []),
@@ -1420,9 +1420,13 @@ if (realMarked) {
     [
       'X is watching',
       'X is watching',
-      'X is watching\nwatched: #todo (3 items) · all items',
-      'X is watching\nwatched: #todo (3 items) · all items',
+      'X is watching\nwatching #todo (3 items) · all items',
+      'X is watching\nwatching #todo (3 items) · all items',
     ])
+  const CLOSING = { text: '1 more watch', title: '', closing: true } // the bridge's closing entry, as the controller makes its line
+  check('sparkle title: the bridge\'s closing entry ends the second line as it is, and is the second line when no rule is beside it',
+    [sparkle_title('X is watching', [WATCHED_LINES[0], CLOSING, WATCHED_LINES[2]]), sparkle_title('X is watching', [CLOSING])],
+    ['X is watching\nwatching #todo (3 items) · 1 more watch', 'X is watching\n1 more watch'])
   const two_rows = status_rows([
     rec('a', '#a', { running: true, status: 'step 1' }),
     rec('b', '#b', { acting: 'claude: editing', target: true }),
@@ -1434,7 +1438,7 @@ if (realMarked) {
     ],
     [
       'X is watching\n#b: claude: editing\n#a: step 1',
-      'X is watching\nwatched: #todo (3 items) · all items\n#b: claude: editing\n#a: step 1',
+      'X is watching\nwatching #todo (3 items) · all items\n#b: claude: editing\n#a: step 1',
     ])
   check('sparkle title: more than six busy items lists target first, five more, and "and N more"',
     sparkle_title('X is watching', [], status_rows(eight)),
@@ -1463,7 +1467,11 @@ if (realMarked) {
   ctx.__args = { rules: follows({ follows: others }), seen: looked(others)[0].rules }
   check('watched: a follow the bridge publishes no rule for is one more watch: its line says so, nothing is marked or counted for it, and the rule beside it keeps its whole count',
     [looked(others)[0], vm.runInContext('__args.rules.map((rule, at) => vault_follow_line(rule, __args.seen[at], false))', ctx), titled(others[1])],
-    [{ ids: ['c2', 'l1', 'l2', 'l3', 'l4', 't1', 't2', 'u1', 'w1'], rules: [{ n: 9, name: null }, { n: 0, name: null }], by: byOf(['t1', 't2', 'w1', 'u1', 'c2', 'l1', 'l2', 'l3', 'l4'].map(id => [id, [0]])) }, ['watched: #todo (9 items)', 'watched: 1 more watch'], ''])
+    [{ ids: ['c2', 'l1', 'l2', 'l3', 'l4', 't1', 't2', 'u1', 'w1'], rules: [{ n: 9, name: null }, { n: 0, name: null }], by: byOf(['t1', 't2', 'w1', 'u1', 'c2', 'l1', 'l2', 'l3', 'l4'].map(id => [id, [0]])) }, ['watching #todo (9 items)', '1 more watch'], ''])
+  ctx.__args.nameless = follows({ follows: [{ tags: ['#todo'] }] })[0]
+  check('watched: only words alone that are no watch\'s own are the closing entry, whose line is those words (the owner, 2026-11-30, of `watching 1 more watch`); a rule without a watch\'s name keeps the lines\' first word',
+    [vm.runInContext('__args.rules.map(rule => vault_follow_closing(rule))', ctx), vm.runInContext('[vault_follow_closing(__args.nameless), vault_follow_line(__args.nameless, null, false)]', ctx)],
+    [[false, true], [false, 'watching #todo']])
   // the owner's approved look, exactly (the preview of 2026-11-16): a 15px sparkle by the number,
   // lowered by two whole pixels, and a 23px one left of the edit menu's buttons, in the sparkle's
   // yellow, from rules that name the items' boxes by id
@@ -1873,10 +1881,10 @@ if (realMarked) {
     const asked = [...log]
     check('watched: published rules with something to check ask for ONE look, 250 ms later, as a task of the item, and no item is read before it; the menu says what is followed, without a count yet, and so does the second line of the sparkle\'s tooltip',
       [asked, own.tasks.watched.delay, own.tasks.watched.repeat, fake.calls.items, css, said(), spark.title, spark.attrs['aria-label']],
-      [['task watched'], 250, undefined, 0, '', [['watched: #todo', TITLE]], shown.title + '\nwatched: #todo', shown.title + '\nwatched: #todo'])
+      [['task watched'], 250, undefined, 0, '', [['watching #todo', TITLE]], shown.title + '\nwatching #todo', shown.title + '\nwatching #todo'])
     own.tasks.watched.fn()
     check('watched: the look draws the approved look over the items the rule names, in one pass over the items, and the menu\'s line has its count, which the tooltip\'s second line says at once',
-      [css, fake.calls.items, said(), spark.title], [LOOK(TODOS), 1, [['watched: #todo (9 items)', TITLE]], shown.title + '\nwatched: #todo (9 items)'])
+      [css, fake.calls.items, said(), spark.title], [LOOK(TODOS), 1, [['watching #todo (9 items)', TITLE]], shown.title + '\nwatching #todo (9 items)'])
     // where the primary pointer does not hover: the menu says the tooltips' words itself, and follows the sparkle's while it is open
     const rows = () => menu().children.map(child => [child.dataset.vaultEntry ?? (child.dataset.vaultTip ? 'says:' + child.dataset.vaultTip : 'line'), child.textContent, child.title])
     const STOP = ['stop', 'Stop Watching', '']
@@ -1894,9 +1902,9 @@ if (realMarked) {
     spark.fire('click')
     check('watched: where the primary pointer does not hover the menu says the tooltips\' words below its entries, the sparkle\'s own first and each line\'s under its line, and no row keeps a tooltip; the words follow what the sparkle shows while the menu is open, which stays; with hover the menu is the lines with their tooltips, as it was; no item is read for any of it',
       [[true, false].map(bare => { device.bare = bare; return w1('vault_no_hover()') }), bare, answered, again, hovered, parts('menu').length, fake.calls.items],
-      [[true, false], [STOP, ['says:sparkle', shown.title, ''], ['line', 'watched: #todo (9 items)', ''], ['says:line', TITLE, '']],
-        [1, ['says:sparkle', 'gpt-6-astra-ultra is answering', ''], 'gpt-6-astra-ultra is answering\nwatched: #todo (9 items)'], [1, ['says:sparkle', shown.title, '']],
-        [STOP, ['line', 'watched: #todo (9 items)', TITLE]], 0, 1])
+      [[true, false], [STOP, ['says:sparkle', shown.title, ''], ['line', 'watching #todo (9 items)', ''], ['says:line', TITLE, '']],
+        [1, ['says:sparkle', 'gpt-6-astra-ultra is answering', ''], 'gpt-6-astra-ultra is answering\nwatching #todo (9 items)'], [1, ['says:sparkle', shown.title, '']],
+        [STOP, ['line', 'watching #todo (9 items)', TITLE]], 0, 1])
     // the sparkle takes nobody's selection away (a guard that did went at this change's first review). Its two cases:
     // a touch on the sparkle that is cancelled, then a selection made elsewhere with the menu closed; and, where the
     // primary pointer does not hover, Enter opening the menu with no touch, then a selection in the document
@@ -1935,7 +1943,7 @@ if (realMarked) {
     w1("_on_item_change('t1', '#todo', '#todo', true, false, false)")
     own.tasks.watched.fn()
     check('watched: a tag saved on an item marks it at the next look, and a deleted item\'s mark goes', [gained, css, said().map(([text]) => text)],
-      [LOOK(['c2', 'l1', 'l2', 'l3', 'l4', 'm1', 't1', 't2', 'u1', 'w1']), LOOK(['c2', 'l1', 'l2', 'l3', 'l4', 'm1', 't2', 'u1', 'w1']), ['watched: #todo (9 items)']])
+      [LOOK(['c2', 'l1', 'l2', 'l3', 'l4', 'm1', 't1', 't2', 'u1', 'w1']), LOOK(['c2', 'l1', 'l2', 'l3', 'l4', 'm1', 't2', 'u1', 'w1']), ['watching #todo (9 items)']])
     // a stale bridge: the sparkle's own test. The marks go at once, with no look, and come back with it
     log.length = 0
     status._global_store._status.hosts = at(T - 4 * 60000)
@@ -1961,20 +1969,24 @@ if (realMarked) {
     const cleared = css
     status._global_store._status.hosts = fresh
     w1("_on_global_store_change('status-id')")
-    const ALL = shown.title + '\nwatched: #todo · label #chat/[0-9]* · all items' // the watches on ONE second line, the word said once
+    const ALL = shown.title + '\nwatching #todo · label #chat/[0-9]* · all items' // the watches on ONE second line, the word said once
     check('watched: a watch of all items marks every item, at once, by one sheet that names no item, and reads none: its line says it, the other rules\' lines have no count and no `not marked`, and the tooltip\'s second line is those lines; a stale bridge clears every mark, and its return brings them back with no look',
       [every, cleared, css, looks(), fake.calls.items - read_before],
-      [[SHEET(EVERY), 0, 0, ['watched: #todo', 'watched: label #chat/[0-9]*', 'watched: all items'], ALL, ALL], '', SHEET(EVERY), 0, 0])
+      [[SHEET(EVERY), 0, 0, ['watching #todo', 'watching label #chat/[0-9]*', 'watching all items'], ALL, ALL], '', SHEET(EVERY), 0, 0])
     publish([{ ...HEAD, more: [BRACKET] }])
     changed('t2')
-    check('watched: rules of words alone (a glob with a bracket, from the watcher\'s older code) mark nothing and look at nothing, and their line is the words, in the menu and in the tooltip', [css, looks(), said().map(([text]) => text), spark.title], ['', 0, ['watched: label #chat/[0-9]*'], shown.title + '\nwatched: label #chat/[0-9]*'])
+    check('watched: rules of words alone (a glob with a bracket, from the watcher\'s older code) mark nothing and look at nothing, and their line is the words, in the menu and in the tooltip', [css, looks(), said().map(([text]) => text), spark.title], ['', 0, ['watching label #chat/[0-9]*'], shown.title + '\nwatching label #chat/[0-9]*'])
+    publish([{ ...HEAD, more: [BRACKET] }, { more: ['1 more watch'] }])
+    changed('t2')
+    check('watched: the bridge\'s closing entry is its words alone, in the menu and at the end of the tooltip\'s second line: the lines\' first word is not said twice',
+      [said().map(([text]) => text), spark.title], [['watching label #chat/[0-9]*', '1 more watch'], shown.title + '\nwatching label #chat/[0-9]* · 1 more watch'])
     // no cap: whatever the look finds is marked, and each line has its count (five hundred was the most, once)
     for (let n = 0; n < 1200; n++) list.push(held('bulk' + n, 'a note #bulk', '', ['#bulk']))
     const BULK = () => [...list.filter(item => item.id.startsWith('bulk')).map(item => item.id), 'w1'].sort()
     publish([{ ...HEAD, tags: ['#bulk'] }, { ...HEAD, ids: ['w1'] }]) // twelve hundred and one items between them
     own.tasks.watched.fn()
     check('watched: there is no cap: twelve hundred and one items are all marked, and the lines say how many',
-      [css == LOOK(BULK()), said().map(([text]) => text)], [true, ['watched: #bulk (1,200 items)', 'watched: #work']])
+      [css == LOOK(BULK()), said().map(([text]) => text)], [true, ['watching #bulk (1,200 items)', 'watching #work']])
     // the look times itself by the page's clock: the listing and matching and the sheet's replacement,
     // and nothing after it. A look below finds one item fewer (`fewer`), so that it replaces the sheet,
     // or the same items. `timed` gives the marks, the menus still open after the look, the menu's lines
@@ -1988,13 +2000,13 @@ if (realMarked) {
       if (open) spark.fire('click')
       return [css == LOOK(BULK()), open, said(), warned]
     }
-    const RULES = n => [[`watched: #bulk (${n.toLocaleString('en-US')} items)`, FOLLOWS('#bulk')], ['watched: #work', FOLLOWS('#work')]]
+    const RULES = n => [[`watching #bulk (${n.toLocaleString('en-US')} items)`, FOLLOWS('#bulk')], ['watching #work', FOLLOWS('#work')]]
     const WARNED = 'vault: marking the watched items took 84 ms (1,199 items marked, 2 rules)'
     check('watched: a look that took fifty milliseconds is not a slow one: the menu says nothing of it and nothing is warned of', timed(30, 20), [true, 0, RULES(1199), []])
     spark.fire('click') // an open menu, whose lines are about to change
     check('watched: a look that took more is said in one more line, below the rules\' lines and with no tooltip, in whole milliseconds: the listing and the sheet\'s replacement together; the menu that was open closes, and the controller warns, with the time, the items marked and the rules',
       [parts('menu').length, timed(60, 24)], [1, [true, 0, [...RULES(1198), ['marking took 84 ms', '']], [WARNED]]])
-    check('watched: that line is the menu\'s alone: the sparkle\'s tooltip keeps to the watches', spark.title, shown.title + '\nwatched: #bulk (1,198 items) · #work')
+    check('watched: that line is the menu\'s alone: the sparkle\'s tooltip keeps to the watches', spark.title, shown.title + '\nwatching #bulk (1,198 items) · #work')
     spark.fire('click') // an open menu again: the next look finds the same items, and only its time is another
     check('watched: a later slow look changes the line, which closes an open menu as any change of its lines does, and warns no more: once in the controller\'s life',
       [parts('menu').length, timed(50.6, 0, false)], [1, [true, 0, [...RULES(1198), ['marking took 51 ms', '']], [WARNED]]])
@@ -2011,7 +2023,7 @@ if (realMarked) {
     const walked = ['ArrowUp', 'ArrowDown', 'ArrowDown'].map(key => { menu().fire('keydown', { key }); return page.activeElement?.dataset.vaultEntry ?? page.activeElement?.tag })
     check('watched: with nobody on the account the menu has the starts, then the same lines: text alone, below the entries, with no listener of their own, and the arrows move through the entries alone',
       [spark.classes.has('idle'), drawn, walked, menu().children[3].title],
-      [true, [['button', 'claude', 'menuitem', true], ['button', 'codex', 'menuitem', true], ['div', 'watched: #todo (9 items)', null, false], ['div', 'watched: #bank', null, false]], ['codex', 'claude', 'codex'],
+      [true, [['button', 'claude', 'menuitem', true], ['button', 'codex', 'menuitem', true], ['div', 'watching #todo (9 items)', null, false], ['div', 'watching #bank', null, false]], ['codex', 'claude', 'codex'],
         `<b>x</b> follows #bank since ${new Date(SINCE).toLocaleString()}`])
     m1.tags_raw.pop() // the counts of an open menu change: the tag is taken off an item
     changed('m1')
@@ -2021,7 +2033,7 @@ if (realMarked) {
     spark.fire('click')
     publish([TODO], { state: 'none' })
     check('watched: a menu whose lines are no longer what it shows closes: at the look that changes a count, and at a change of the rules', [still, after_look, parts('menu').length, said().map(([text]) => text)],
-      [1, 0, 0, ['watched: #todo']])
+      [1, 0, 0, ['watching #todo']])
     own.tasks.watched.fn()
     // an update of the item's code: the controller that goes takes its marks with it, and the new one looks again
     log.length = 0
@@ -2057,7 +2069,7 @@ if (realMarked) {
     const said2 = menu().children.filter(child => child.tag == 'div').map(child => child.textContent)
     spark2.fire('click')
     check('watched: the controller that replaced the first warns of its own first slow look, in its own words for one rule and a watch of all items; the line is below that rule\'s',
-      [css2 == SHEET(EVERY), looks(), warned.slice(1), said2], [true, 0, ['vault: marking the watched items took 60 ms (all items marked, 1 rule)'], ['watched: all items', 'marking took 60 ms']])
+      [css2 == SHEET(EVERY), looks(), warned.slice(1), said2], [true, 0, ['vault: marking the watched items took 60 ms (all items marked, 1 rule)'], ['watching all items', 'marking took 60 ms']])
     // a follow's details change under a line that stays as it is: the same follow under another agent and from another
     // start, while the account's watcher is the same one (the bridge publishes the follows apart from it). A menu that
     // says the details itself closes, and says the new ones when it is opened again; a hovering menu, whose details
@@ -2080,9 +2092,9 @@ if (realMarked) {
     sweep('agent-one', SINCE)
     const hovering = [parts('menu').length, rows()]
     spark2.fire('click')
-    const SWEPT = name => [STOP, ['says:sparkle', shown.title, ''], ['line', 'watched: all items', ''], ['says:line', SWEEPS(name, name == 'agent-one' ? SINCE : LATER), '']]
+    const SWEPT = name => [STOP, ['says:sparkle', shown.title, ''], ['line', 'watching all items', ''], ['says:line', SWEEPS(name, name == 'agent-one' ? SINCE : LATER), '']]
     check('watched: a menu that says a line\'s details itself closes when the rules change under a line whose text stays (the same follow under another agent, from another start), and says the new details when it is opened again; a hovering menu stays open, as it always did, its tooltip the one it was drawn with',
-      [first, left, second, hovering, parts('menu').length], [SWEPT('agent-one'), 0, SWEPT('agent-two'), [1, [STOP, ['line', 'watched: all items', SWEEPS('agent-two', LATER)]]], 0])
+      [first, left, second, hovering, parts('menu').length], [SWEPT('agent-one'), 0, SWEPT('agent-two'), [1, [STOP, ['line', 'watching all items', SWEEPS('agent-two', LATER)]]], 0])
     own.tasks.sparkle._on_cancel?.() // the item is deleted: the app cancels its task
     own.tasks.watched.fn()
     check('watched: the controller\'s end removes the marks, and a look still due does nothing', [parts('watched').length, parts('node').length, '_vault_sparkle' in win], [0, 0, false])
@@ -2144,7 +2156,7 @@ if (realMarked) {
           ['status:target', '#b: claude: editing'],
           ['status:item', '#a: Searching for <b>x</b> & y'],
           ['status:item', 'unnamed first words: claude: reading'],
-          ['line', 'watched: all items'],
+          ['line', 'watching all items'],
         ],
         [false, false, false],
         ['stop', 'stop'],
@@ -2164,7 +2176,7 @@ if (realMarked) {
         ['status:item', '#a: Searching for <b>x</b> & y'],
         ['status:item', 'unnamed first words: claude: reading'],
         ['tip:sparkle', shown.title],
-        ['line', 'watched: all items'],
+        ['line', 'watching all items'],
         ['tip:line', `${watching.name} follows all items since ${new Date(SINCE).toLocaleString()}`],
       ])
     // click on named item's row and on unnamed item's row: closes menu and selects by id
@@ -2233,7 +2245,7 @@ if (realMarked) {
             ['entry:stop', 'Stop Watching'],
             ['status:target', '#b: claude: writing reply'],
             ['status:item', '#a: Searching for <b>x</b> & y'],
-            ['line', 'watched: all items'],
+            ['line', 'watching all items'],
           ],
         ],
         null,
@@ -2260,7 +2272,7 @@ if (realMarked) {
           ['entry:stop', 'Stop Watching'],
           ['status:target', '#b: claude: writing reply'],
           ['status:item', '#a: step 2'],
-          ['line', 'watched: all items'],
+          ['line', 'watching all items'],
         ],
         null,
       ])
@@ -2290,10 +2302,10 @@ if (realMarked) {
     check('status rows controller: without window.__items, or with nothing running or marked, the menu has no status row and is exactly as before; status arriving and clearing while open updates in place, and without watched lines status rows append after entries',
       [withoutArray, nothingBusy, arrivedOpen, clearedOpen, noWatchedLines],
       [
-        [['entry:stop', 'Stop Watching'], ['line', 'watched: all items']],
-        [['entry:stop', 'Stop Watching'], ['line', 'watched: all items']],
-        [['entry:stop', 'Stop Watching'], ['status:item', '#a: step 2'], ['line', 'watched: all items']],
-        [['entry:stop', 'Stop Watching'], ['line', 'watched: all items']],
+        [['entry:stop', 'Stop Watching'], ['line', 'watching all items']],
+        [['entry:stop', 'Stop Watching'], ['line', 'watching all items']],
+        [['entry:stop', 'Stop Watching'], ['status:item', '#a: step 2'], ['line', 'watching all items']],
+        [['entry:stop', 'Stop Watching'], ['line', 'watching all items']],
         [['entry:stop', 'Stop Watching'], ['status:item', '#a: step 2']],
       ])
     own.tasks.sparkle._on_cancel?.()
@@ -2732,10 +2744,10 @@ if (realMarked) {
       return vm.runInContext('vault_menu_rows(__args.shownTitle, __args.lines, __args.bare)', ctx)
     }
     check('delay: non-hover menu carries the delay on the watcher row and on each watched detail row',
-      mrows('claude-fable-5-2-max is watching (3s delay)', [{ text: 'watched: #todo (1 item)', title: titled(dRule(3)) }], true),
+      mrows('claude-fable-5-2-max is watching (3s delay)', [{ text: 'watching #todo (1 item)', title: titled(dRule(3)) }], true),
       [
         { text: 'claude-fable-5-2-max is watching (3s delay)', tip: 'sparkle' },
-        { text: 'watched: #todo (1 item)' },
+        { text: 'watching #todo (1 item)' },
         { text: `claude-fable-5-2-max follows #todo since ${sinceStr} (3s delay)`, tip: 'line' },
       ])
 
