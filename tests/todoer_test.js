@@ -22,7 +22,7 @@ const pick = names => names.map(name => {
   if (!m) throw new Error(`function ${name} not found in todoer.js`)
   return m[0]
 })
-const consts = ['_LIST_BINS', '_pending_commands', 'TODOER_VERSION', 'HGRAB_RADIUS', 'HGRAB_RATIO', 'SAVE_WAIT_MS', 'SAVE_POLL_MS', 'RESUME_GAP_MS', 'RESUME_HOLD_MS', 'SWEEP_PERIOD_MS', 'SWEEP_HIDDEN_MS', '_url_char', 'SNOOZE_LAST_KEY', 'NOTIFY_ATTENTION', 'NOTIFY_REASONS', 'NOTIFIER_KEY', 'NOTIFIER_STALE_MS', 'NOTIFIER_REFRESH_MS', '_notify_text', '_notify_permission', '_notifier_id', '_seen_record', 'CHAT_DELIMITER', 'REPLY_FOOTER', 'UNSNOOZE_SKEW_MS', 'ITEM_STAMP_MAX_AGE_MS', '_snooze_record', '_wait_key', '_item_wait_key', '_wait_key_of', 'NOTIFY_CLICK_TYPE', 'NOTIFY_CLICK_QUERY', 'NOTIFY_CLICK_STATUS', 'NOTIFY_CLICK_RELAY', 'NOTIFY_CLICK_READY', 'NOTIFY_CLICK_RECEIVED', 'NOTIFY_SW_WAIT_MS', '_notify_tag', 'NOTIFY_TEST_DELAY_MS', '_BIN_DRAFT', '_BIN_REFUSAL', 'SEND_KEY', 'SEND_CHANNEL', 'SEND_LIST_QUERY', 'SEND_ACK_MS', 'SEND_TAKE_MS', 'SEND_SAVE_MS', 'SEND_HELLO_MS', 'SEND_STALE_MS', '_send_account', '_send_beats', '_send_target_id', '_send_linked', 'SEND_HOLD_MS', 'SEND_HOLD_STEP_MS', 'SEND_ROW_EDGE', 'SEND_ROW_FOOT', 'SEND_ROW_DEPTH', '_ROW_STRIP_SEL'].map(name => src.match(new RegExp(`\\nconst ${name} = [^\\n]*\\n`))[0]).join('')
+const consts = ['_LIST_BINS', '_pending_commands', 'TODOER_VERSION', 'HGRAB_RADIUS', 'HGRAB_RATIO', 'SAVE_WAIT_MS', 'SAVE_POLL_MS', 'RESUME_GAP_MS', 'RESUME_HOLD_MS', 'SWEEP_PERIOD_MS', 'SWEEP_HIDDEN_MS', '_url_char', 'SNOOZE_LAST_KEY', 'NOTIFY_ATTENTION', 'NOTIFY_REASONS', 'NOTIFIER_KEY', 'NOTIFIER_STALE_MS', 'NOTIFIER_REFRESH_MS', '_notify_text', '_notify_permission', '_notifier_id', '_seen_record', 'CHAT_DELIMITER', 'REPLY_FOOTER', 'UNSNOOZE_SKEW_MS', 'ITEM_STAMP_MAX_AGE_MS', '_snooze_record', '_wait_key', '_item_wait_key', '_wait_key_of', 'NOTIFY_CLICK_TYPE', 'NOTIFY_CLICK_QUERY', 'NOTIFY_CLICK_STATUS', 'NOTIFY_CLICK_RELAY', 'NOTIFY_CLICK_READY', 'NOTIFY_CLICK_RECEIVED', 'NOTIFY_SW_WAIT_MS', '_notify_tag', 'NOTIFY_TEST_DELAY_MS', '_BIN_DRAFT', '_BIN_REFUSAL', 'SEND_KEY', 'SEND_CHANNEL', 'SEND_LIST_QUERY', 'SEND_ACK_MS', 'SEND_TAKE_MS', 'SEND_SAVE_MS', 'SEND_HELLO_MS', 'SEND_STALE_MS', '_send_account', '_send_beats', '_send_target_id', '_send_user_input', '_send_linked', 'SEND_HOLD_MS', 'SEND_HOLD_STEP_MS', 'SEND_ROW_EDGE', 'SEND_ROW_FOOT', 'SEND_ROW_DEPTH', '_ROW_STRIP_SEL'].map(name => src.match(new RegExp(`\\nconst ${name} = [^\\n]*\\n`))[0]).join('')
 const delimiter = '[\\s<>&?!,.;:"\'`(){}\\[\\]]'
 // the clock the evaluated source reads: live, or frozen at __now by the callback rows below
 const RealDate = Date
@@ -6861,7 +6861,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       src.match(/\nconst _ROW_SAVED = [^\n]*\n/)[0],
       src.match(/\nconst _row_has = [^\n]*\n/)[0],
       src.match(/\nconst _ROW_SHORTCUTS = \[[\s\S]*?\n\]\n/)[0],
-      ...['SEND_KEY', 'SEND_CHANNEL', 'SEND_LIST_QUERY', 'SEND_ACK_MS', 'SEND_TAKE_MS', 'SEND_SAVE_MS', 'SEND_HELLO_MS', 'SEND_STALE_MS', '_send_account', '_send_beats', '_send_target_id', '_send_linked', 'SEND_HOLD_MS', 'SEND_HOLD_STEP_MS', 'SEND_ROW_EDGE', 'SEND_ROW_FOOT', 'SEND_ROW_DEPTH', '_ROW_STRIP_SEL'].map(name => src.match(new RegExp(`\\nconst ${name} = [^\\n]*\\n`))[0]),
+      ...['SEND_KEY', 'SEND_CHANNEL', 'SEND_LIST_QUERY', 'SEND_ACK_MS', 'SEND_TAKE_MS', 'SEND_SAVE_MS', 'SEND_HELLO_MS', 'SEND_STALE_MS', '_send_account', '_send_beats', '_send_target_id', '_send_user_input', '_send_linked', 'SEND_HOLD_MS', 'SEND_HOLD_STEP_MS', 'SEND_ROW_EDGE', 'SEND_ROW_FOOT', 'SEND_ROW_DEPTH', '_ROW_STRIP_SEL'].map(name => src.match(new RegExp(`\\nconst ${name} = [^\\n]*\\n`))[0]),
     ].join('\n')
     const binCode =
       binConsts +
@@ -11233,7 +11233,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       src.match(/\nconst _ROW_SAVED = [^\n]*\n/)[0],
       src.match(/\nconst _row_has = [^\n]*\n/)[0],
       src.match(/\nconst _ROW_SHORTCUTS = \[[\s\S]*?\n\]\n/)[0],
-      ...['SEND_KEY', 'SEND_CHANNEL', 'SEND_LIST_QUERY', 'SEND_ACK_MS', 'SEND_TAKE_MS', 'SEND_SAVE_MS', 'SEND_HELLO_MS', 'SEND_STALE_MS', '_send_account', '_send_beats', '_send_target_id', '_send_linked', 'SEND_HOLD_MS', 'SEND_HOLD_STEP_MS', 'SEND_ROW_EDGE', 'SEND_ROW_FOOT', 'SEND_ROW_DEPTH', '_ROW_STRIP_SEL', '_notifier_id', 'NOTIFY_CLICK_TYPE', 'NOTIFY_CLICK_QUERY', 'NOTIFY_CLICK_STATUS', 'NOTIFY_CLICK_RELAY', 'NOTIFY_CLICK_READY', 'NOTIFY_CLICK_RECEIVED'].map(name => src.match(new RegExp(`\\nconst ${name} = [^\\n]*\\n`))[0]),
+      ...['SEND_KEY', 'SEND_CHANNEL', 'SEND_LIST_QUERY', 'SEND_ACK_MS', 'SEND_TAKE_MS', 'SEND_SAVE_MS', 'SEND_HELLO_MS', 'SEND_STALE_MS', '_send_account', '_send_beats', '_send_target_id', '_send_user_input', '_send_linked', 'SEND_HOLD_MS', 'SEND_HOLD_STEP_MS', 'SEND_ROW_EDGE', 'SEND_ROW_FOOT', 'SEND_ROW_DEPTH', '_ROW_STRIP_SEL', '_notifier_id', 'NOTIFY_CLICK_TYPE', 'NOTIFY_CLICK_QUERY', 'NOTIFY_CLICK_STATUS', 'NOTIFY_CLICK_RELAY', 'NOTIFY_CLICK_READY', 'NOTIFY_CLICK_RECEIVED'].map(name => src.match(new RegExp(`\\nconst ${name} = [^\\n]*\\n`))[0]),
     ].join('\n')
     const winCode =
       winConsts +
@@ -20627,6 +20627,194 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             atTimeout: [1, true, true, [true, false, false, false, 0], false, 0],
             staysOnce: 1,
             suppressedByInput: [1, false, 0],
+          }
+        )
+      }
+
+      // 11. Relayed user input (`user` on asked `selected` / `query` messages, and the showing
+      //     window opening through `window._carry_channel_input` only for user-originated asks):
+      //     (a) Sender reports `window._user_input()` on item asks, tag-query asks, and unsaved
+      //         row asks carried across `_send_when_saved`; absent `_user_input` reports `false`;
+      //         unasked `selected` carries no `user` field.
+      //     (b) Receiver captures `window._carry_channel_input` synchronously during `onmessage`
+      //         for asked `selected` (both immediate and late-arriving `attempt` after 500 ms)
+      //         and for `query` when `user === true`, runs the open inside the captured wrapper,
+      //         and NEVER calls `_carry_channel_input` when `user` is `false`/omitted, when
+      //         unasked, or when refused; still opens and answers `took` when the seam is absent.
+      {
+        const busR = makeBus()
+        const rA = makeWindow(busR, { id: 'RA', now: 1_700_000_260_000 })
+        const rB = makeWindow(busR, { id: 'RB', now: 1_700_000_260_000 })
+        const rC = makeWindow(busR, { id: 'RC', now: 1_700_000_260_000 })
+        for (const w of [rA, rB, rC]) {
+          w.makeItem('a1', { saved_id: 's_a1', name: '#a1', text: '#a1\n#todo first' })
+          w.makeItem('a2', { saved_id: 's_a2', name: '#a2', text: '#a2\n#todo second' })
+          w.env._start_windows()
+        }
+        busR.flush()
+        rC.advance(200); rC.fireWin('focus', {}); busR.flush()
+        rB.advance(500); rB.fireWin('focus', {}); busR.flush()
+        rA.advance(500)
+        rA.makeWidget({ rows: [{ id: 'a1', pageY: 600 }, { id: 'a2', pageY: 640 }, { id: 'u1', pageY: 680 }] })
+        rA.env._send_press(); busR.flush() // A linked to B; C is non-partner
+        rA.setBox('#todo'); rA.env._on_search('#todo'); busR.flush()
+
+        const seamLog = []
+        let inOnMessage = false
+        const origOnMsgB = rB.win._todoer_windows.channel.onmessage
+        rB.win._todoer_windows.channel.onmessage = ev => {
+          inOnMessage = true
+          try {
+            return origOnMsgB(ev)
+          } finally {
+            inOnMessage = false
+          }
+        }
+        rB.win._carry_channel_input = fn => {
+          const capturedDuringMsg = inOnMessage
+          seamLog.push(['capture', capturedDuringMsg])
+          return (...args) => {
+            seamLog.push(['run', capturedDuringMsg])
+            return fn(...args)
+          }
+        }
+
+        // (1) Sender without window._user_input -> user: false; receiver does NOT call seam
+        let sent0 = busR.sent.length
+        rA.env._select_item(rA.items.get('a1'))
+        busR.flush()
+        const noApiMsg = busR.sent.slice(sent0).find(m => m.from == 'RA' && m.data.type == 'selected')?.data
+        const noApiCheck = [noApiMsg?.user, rB.getBox(), seamLog.slice()]
+
+        // (2) Sender with window._user_input() === false -> user: false; receiver does NOT call seam
+        let aUser = false
+        rA.win._user_input = () => aUser
+        sent0 = busR.sent.length
+        rA.env._select_item(rA.items.get('a2'))
+        busR.flush()
+        const falseUserMsg = busR.sent.slice(sent0).find(m => m.from == 'RA' && m.data.type == 'selected')?.data
+        const falseUserCheck = [falseUserMsg?.user, rB.getBox(), seamLog.slice()]
+
+        // (3) Sender with window._user_input() === true -> user: true; receiver captures during onmessage and runs open in wrapper
+        aUser = true
+        sent0 = busR.sent.length
+        rA.env._select_item(rA.items.get('a1'))
+        busR.flush()
+        const trueUserMsg = busR.sent.slice(sent0).find(m => m.from == 'RA' && m.data.type == 'selected')?.data
+        const trueUserCheck = [trueUserMsg?.user, rB.getBox(), seamLog.slice()]
+
+        // (4) Late item in receiver: captured synchronously during onmessage, run 500 ms later inside attempt(false)
+        seamLog.length = 0
+        rA.makeItem('late1', { saved_id: 's_late1', name: '#late1', text: '#late1\n#todo late' })
+        sent0 = busR.sent.length
+        rA.win._todoer_windows.show('#late1')
+        busR.flush()
+        const lateMsg = busR.sent.slice(sent0).find(m => m.from == 'RA' && m.data.type == 'selected')?.data
+        const lateBeforeArrival = [lateMsg?.user, rB.getBox(), seamLog.slice()]
+        rB.advance(500)
+        rB.makeItem('late1', { saved_id: 's_late1', name: '#late1', text: '#late1\n#todo late' })
+        rB.advance(250)
+        busR.flush()
+        const lateAfterArrival = [rB.getBox(), seamLog.slice()]
+
+        // (5) Unsaved row in sender: `_send_when_saved` captures `_send_user_input()` at the click (true -> user: true
+        //     even after `_user_input()` drops to false before save; false -> user: false)
+        seamLog.length = 0
+        const unsaved1 = rA.makeItem('u1', { saved_id: null, name: 'id:u1', text: '#todo unsaved one' })
+        rB.makeItem('u1', { saved_id: 's_u1', name: 'id:u1', text: '#todo unsaved one' })
+        aUser = true
+        rA.env._select_item(unsaved1)
+        aUser = false // click has ended before Firestore save completes
+        sent0 = busR.sent.length
+        unsaved1.saved_id = 's_u1'
+        rA.items.set('s_u1', unsaved1)
+        rA.advance(250)
+        busR.flush()
+        const savedClickMsg = busR.sent.slice(sent0).find(m => m.from == 'RA' && m.data.type == 'selected')?.data
+        const unsavedClickCheck = [savedClickMsg?.user, rB.getBox(), seamLog.slice()]
+
+        seamLog.length = 0
+        const unsaved2 = rA.makeItem('u2', { saved_id: null, name: 'id:u2', text: '#todo unsaved two' })
+        rA.makeWidget({ rows: [{ id: 'u2', pageY: 720 }] })
+        rB.makeItem('u2', { saved_id: 's_u2', name: 'id:u2', text: '#todo unsaved two' })
+        aUser = false
+        rA.env._select_item(unsaved2)
+        aUser = true // later input must NOT retroactively turn an earlier non-user click into user: true
+        sent0 = busR.sent.length
+        unsaved2.saved_id = 's_u2'
+        rA.items.set('s_u2', unsaved2)
+        rA.advance(250)
+        busR.flush()
+        const savedPassiveMsg = busR.sent.slice(sent0).find(m => m.from == 'RA' && m.data.type == 'selected')?.data
+        const unsavedPassiveCheck = [savedPassiveMsg?.user, rB.getBox(), seamLog.slice()]
+
+        // (6) Tag `query` ask: carries `user`; receiver uses seam iff `user === true`, never on `user: false` or non-partner
+        seamLog.length = 0
+        aUser = true
+        sent0 = busR.sent.length
+        rA.env._send_ask(null, { query: '#q_user' })
+        busR.flush()
+        const qTrueMsg = busR.sent.slice(sent0).find(m => m.from == 'RA' && m.data.type == 'query')?.data
+        const qTrueCheck = [qTrueMsg?.user, rB.getBox(), seamLog.slice()]
+
+        seamLog.length = 0
+        aUser = false
+        sent0 = busR.sent.length
+        rA.env._send_ask(null, { query: '#q_passive' })
+        busR.flush()
+        const qFalseMsg = busR.sent.slice(sent0).find(m => m.from == 'RA' && m.data.type == 'query')?.data
+        const qFalseCheck = [qFalseMsg?.user, rB.getBox(), seamLog.slice()]
+
+        seamLog.length = 0
+        busR.inject(rB.win._todoer_windows.channel, {
+          type: 'query', id: 'RC', uid: 'u1', tag: '#q_evil', to: 'RB', n: 'RC:1',
+          at: (rB.win._todoer_windows.seen_at ?? 0) + 100, until: rB.clock.now + 2000, user: true,
+        })
+        const qNonPartnerCheck = [rB.getBox(), seamLog.slice()]
+
+        // (7) Unasked `selected` (target window B tells list window A): carries NO `user` field, and A never calls seam
+        const seamLogA = []
+        rA.win._carry_channel_input = fn => { seamLogA.push('capture'); return fn }
+        rB.win._user_input = () => true
+        sent0 = busR.sent.length
+        rB.items.get('a2').select()
+        busR.flush()
+        const unaskedMsg = busR.sent.slice(sent0).find(m => m.from == 'RB' && m.data.type == 'selected')?.data
+        const unaskedCheck = ['user' in (unaskedMsg ?? {}), 'n' in (unaskedMsg ?? {}), seamLogA.slice()]
+
+        // (8) Receiver without window._carry_channel_input (older app): still opens item and query and replies `took`
+        delete rB.win._carry_channel_input
+        aUser = true
+        sent0 = busR.sent.length
+        rA.env._select_item(rA.items.get('a1'))
+        busR.flush()
+        const olderItemTook = busR.sent.slice(sent0).some(m => m.from == 'RB' && m.data.type == 'took')
+        sent0 = busR.sent.length
+        rA.env._send_ask(null, { query: '#q_old' })
+        busR.flush()
+        const olderQueryTook = busR.sent.slice(sent0).some(m => m.from == 'RB' && m.data.type == 'took')
+        const olderAppCheck = [olderItemTook, olderQueryTook, rB.getBox()]
+
+        check(
+          'relayed channel input: asks carry window._user_input() (carried across _send_when_saved), unasked carries none, and takes use window._carry_channel_input only for user asks during onmessage (including late items and queries)',
+          {
+            noApiCheck, falseUserCheck, trueUserCheck, lateBeforeArrival, lateAfterArrival,
+            unsavedClickCheck, unsavedPassiveCheck, qTrueCheck, qFalseCheck, qNonPartnerCheck,
+            unaskedCheck, olderAppCheck,
+          },
+          {
+            noApiCheck: [false, '#a1', []],
+            falseUserCheck: [false, '#a2', []],
+            trueUserCheck: [true, '#a1', [['capture', true], ['run', true]]],
+            lateBeforeArrival: [true, '#a1', [['capture', true]]],
+            lateAfterArrival: ['#late1', [['capture', true], ['run', true]]],
+            unsavedClickCheck: [true, 'id:u1', [['capture', true], ['run', true]]],
+            unsavedPassiveCheck: [false, 'id:u2', []],
+            qTrueCheck: [true, '#q_user', [['capture', true], ['run', true]]],
+            qFalseCheck: [false, '#q_passive', []],
+            qNonPartnerCheck: ['#q_passive', []],
+            unaskedCheck: [false, false, []],
+            olderAppCheck: [true, true, '#q_old'],
           }
         )
       }

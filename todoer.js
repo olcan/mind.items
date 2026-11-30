@@ -4394,9 +4394,12 @@ function _notify_show(facts, onclick, wait = NOTIFY_SW_WAIT_MS) {
 //   waiting up to SEND_SAVE_MS for an unsaved mounted row's first save, moving scroll only when
 //   timely and not wholly readable, and clearing its mark when the partner reports none or an
 //   unsaved target).
-// - A window asked to show an item (`n` set) opens it (releasing any hold) and answers `took`
-//   after opening succeeds; if silent for SEND_ACK_MS, the selecting window forgets the peer,
-//   sends `who`, and opens the item locally if nothing intervened.
+// - A window asked to show an item (`n` set) or a tag search (`query`) opens it (releasing any
+//   hold) and answers `took` after opening succeeds; each ask carries `user` (whether the asking
+//   window was handling user input, via `window._user_input()`), and when `user === true` the
+//   showing window opens through `window._carry_channel_input` so the view is a final history
+//   step there; if silent for SEND_ACK_MS, the selecting window forgets the peer, sends `who`,
+//   and opens the item locally (with `_carry_input`) if nothing intervened.
 // - Other items reach the link through window._todoer_windows: `show(item)` asks the partner to
 //   show an item without changing the caller's query or scroll (updating a list caller's mark and
 //   buttons on `took`, resolving true on `took` else false, leaving the link intact on timeout),
@@ -4424,6 +4427,10 @@ const _send_beats = (a, b) => !b || a.at > b.at || (a.at == b.at && a.id > b.id)
 
 // this window's own target carried on channel messages: saved_id, true while unsaved, else null
 const _send_target_id = (item = _window_target()) => (item ? item.saved_id || true : null)
+
+// whether the page is currently handling the user's input or a carry of it (the app's
+// window._user_input; false on an older app without it, so asks never claim user input unasked)
+const _send_user_input = () => typeof window != 'undefined' && typeof window._user_input == 'function' && !!window._user_input()
 
 function _send_on() {
   return _send_since() > 0
@@ -4567,7 +4574,7 @@ function _send_toggle(on = !_send_on()) {
 // (`edit: true`) `item` locally if nothing else intervened; with a `fallback` function (a tag's
 // Shift+click), a timeout forgets the peer, drops any unconfirmed ask-opened link, asks `who`, and
 // runs the regular click callback once if nothing intervened
-function _send_ask(item, { fallback = false, acted_at = null, selection = null, checked = false, acted = null, open = null, edit = false, shift = false, query = null } = {}) {
+function _send_ask(item, { fallback = false, acted_at = null, selection = null, checked = false, acted = null, open = null, user = null, edit = false, shift = false, query = null } = {}) {
   const windows = window._todoer_windows
   const ask_query = typeof query == 'string' && query.startsWith('#') && query.length > 1 ? query : null
   const target = ask_query ? null : typeof item == 'string' ? _item(item, { silent: true }) : item
@@ -4588,10 +4595,11 @@ function _send_ask(item, { fallback = false, acted_at = null, selection = null, 
   const uid = _send_account()
   const base_acted = acted ?? windows.acted
   const was_on = _send_on()
+  const ask_user = typeof user == 'boolean' ? user : _send_user_input()
   const open_raw = tag_fallback ? fallback : live => (edit ? _edit_item(live, selection, checked) : _open_here(live, selection, checked))
   const opener = row_fallback || tag_fallback ? (open ?? (typeof window._carry_input == 'function' ? window._carry_input(open_raw) : open_raw)) : null
-  if (ask_query) windows.say('query', { tag: ask_query, target: _send_target_id(), to, n, at, until: Date.now() + SEND_TAKE_MS })
-  else windows.say('selected', { item: id, target: _send_target_id(), to, n, at, until: Date.now() + SEND_TAKE_MS })
+  if (ask_query) windows.say('query', { tag: ask_query, target: _send_target_id(), to, n, at, until: Date.now() + SEND_TAKE_MS, user: ask_user })
+  else windows.say('selected', { item: id, target: _send_target_id(), to, n, at, until: Date.now() + SEND_TAKE_MS, user: ask_user })
   return new Promise(resolve => {
     const req = {
       kind: 'ask', fallback, n, to, uid, stamp, resolve, shift: !!shift, gone: false,
@@ -4697,6 +4705,7 @@ function _send_when_saved(item, until = Date.now() + SEND_SAVE_MS, acted_at = Da
   const acted = windows.acted
   const open_raw = live => _open_here(live, selection, checked)
   const open = ask ? (typeof window._carry_input == 'function' ? window._carry_input(open_raw) : open_raw) : null
+  const user = ask ? _send_user_input() : false
   const req = { kind: 'save', item, uid, link, until, acted_at, ask, timer: null }
   windows.pending = req
   if (ask) windows.shown = item.id
@@ -4715,7 +4724,7 @@ function _send_when_saved(item, until = Date.now() + SEND_SAVE_MS, acted_at = Da
     if (named.saved_id) {
       if (ask && !_send_partner()) return drop()
       windows.pending = null
-      if (ask) _send_ask(named, { fallback: true, acted_at, selection, checked, acted, open })
+      if (ask) _send_ask(named, { fallback: true, acted_at, selection, checked, acted, open, user })
       else _send_selected(named, true, acted_at, false)
       return
     }
@@ -4744,6 +4753,12 @@ function _send_take(message, asked, until = null) {
   if (!_send_beats(stamp, windows.sel)) return false
   _send_cancel(windows)
   const acted = windows.acted
+  // capture the relayed channel input synchronously while the BroadcastChannel message event is in
+  // dispatch so an item that arrives on a later attempt within SEND_TAKE_MS still opens as a step
+  const open_raw = item => _open_here(item, null, false)
+  const open = asked && message.user === true && typeof window._carry_channel_input == 'function'
+    ? window._carry_channel_input(open_raw)
+    : open_raw
   const req = { kind: 'take', id: message.id, item: message.item, asked, uid, until: end, stamp, timer: null }
   windows.pending = req
   if (!asked) windows.shown = message.item
@@ -4785,7 +4800,7 @@ function _send_take(message, asked, until = null) {
     windows.reported = item.saved_id ?? item.id
     windows.sel = stamp
     windows.seen_at = Math.max(windows.seen_at ?? 0, stamp.at)
-    if (!_open_here(item, null, false)) { [windows.last, windows.reported, windows.sel, windows.seen_at, windows.shown] = prev; return false }
+    if (!open(item)) { [windows.last, windows.reported, windows.sel, windows.seen_at, windows.shown] = prev; return false }
     windows.say('took', { n: message.n, target: _send_target_id(item) })
     return true
   }
@@ -4820,9 +4835,15 @@ function _send_take_query(message, until = null) {
   windows.reported = ''
   windows.sel = stamp
   windows.seen_at = Math.max(windows.seen_at ?? 0, stamp.at)
-  try {
+  const apply = () => {
     MindBox.elem?.blur?.()
     MindBox.set(message.tag, { scroll: true })
+  }
+  const run = message.user === true && typeof window._carry_channel_input == 'function'
+    ? window._carry_channel_input(apply)
+    : apply
+  try {
+    run()
   } catch (e) {
     [windows.last, windows.reported, windows.sel, windows.seen_at, windows.shown] = prev
     return false
