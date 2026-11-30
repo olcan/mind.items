@@ -2,7 +2,7 @@
 - **stop** cancels a run at its next step: the work in flight finishes, the reply is `stopped`, and the request stays claimed (edit it to run it again).
 - **approve** merges a proposal's worktree into main once its gates pass; **reject** removes it; a delegated todo's worktree (its **state** is the todo's marker, `chat` for a chat's) takes them only while the todo is owner-held, and a row the bridge admits nothing on says why. A worktree an agent made itself is listed for its review alone: the bridge neither merges nor removes it, so tell the agent on its todo what to do with it.
 - the **sparkle** at the page's lower right is an agent session watching this account in the bridge's place (solid while it watches, pulsing while it answers); dim, nobody watches and it offers to start one. While the watching agent's item wake announces a delay, its title says so (for example `(3s delay)` or `(2m delay)`) and its menu offers **Poke** to wake the agent at once and return its delay to 3 seconds. Its menu (a click or a tap, or a right click) also has **Stop Watching** and **Close Agent Session**, or the starts, **Resume Last Watcher** and **Cancel Start**.
-- a little **sparkle by an item's number**, and left of its buttons while it is edited, marks an item an agent follows: an edit or a deletion of it wakes that agent. The menu's **watched:** lines say what each agent follows and how many items that is, each of which carries the mark (and each line's tooltip names the wake delay when one is announced); while an agent follows all items, every item is marked. The bottom-right sparkle's tooltip says the same on its second line.
+- a little **sparkle by an item's number**, and left of its buttons while it is edited, marks an item an agent follows: an edit or a deletion of it wakes that agent. The menu's **watching** lines say what each agent follows and how many items that is, each of which carries the mark (and each line's tooltip names the wake delay when one is announced); while an agent follows all items, every item is marked. The bottom-right sparkle's tooltip says the same on its second line.
 - a **turning ring by an item's number** on an item that nothing runs is an agent's mark: the agent is about to answer, write, edit or delete that item, and the ring's tooltip (a tap on a phone) says who and what. It goes when the change is made or the agent changes its mind, and the sparkle pulses while one is there. It is a sign, not a lock: the item can be edited or run meanwhile. The sparkle carries a blue badge with the number of items that run or carry such a mark, its tooltip lists them below its other lines, and its menu lists them, six at most and then a count of the rest, each with its status, the item the box names first; a click or a tap on an item's line selects that item.
 - a proposal's **worktree** link opens its changes against main, submodules included, in VS Code; **dir** opens its folder in a new window (both on the editor's host, a remote one included); a todo row's marker word opens the same review for a listed worktree.
 ---
@@ -1271,12 +1271,12 @@ const vault_count = n => `${n.toLocaleString('en-US')} item${n == 1 ? '' : 's'}`
 const vault_follow_ids = (rule, seen) => (rule.ids.length ? [seen?.name ?? `${rule.ids.length} by id`] : [])
 const vault_follow_what = (rule, seen) => (rule.all ? 'all items' : [...rule.tags, ...rule.labels, ...vault_follow_ids(rule, seen), ...rule.more].join(', '))
 function vault_follow_line(rule, seen, all) {
-  if (rule.all) return 'watched: all items'
+  if (rule.all) return 'watching all items'
   const by_id = vault_follow_ids(rule, seen)
   const what = vault_follow_what(rule, seen)
-  if (all || !seen || rule.more.length) return `watched: ${what}`
-  if (what == by_id[0] && seen.n == rule.ids.length) return `watched: ${seen.name ?? vault_count(seen.n)}`
-  return `watched: ${what} (${vault_count(seen.n)})`
+  if (all || !seen || rule.more.length) return `watching ${what}`
+  if (what == by_id[0] && seen.n == rule.ids.length) return `watching ${seen.name ?? vault_count(seen.n)}`
+  return `watching ${what} (${vault_count(seen.n)})`
 }
 // the line's tooltip: the agent that follows, what it follows as the line says it, and since
 // when. Not the watch's name, an agent's own label for its saved state: a watch of `#watch`
@@ -1290,12 +1290,12 @@ const vault_follow_title = (rule, seen) => {
 }
 // the sparkle's tooltip: what it shows (`shown`: who watches, a start, a stop), on a second
 // line what is watched (the owner, 2026-11-18: "i'd like to see it as second line of the
-// tooltip too"): the menu's `watched:` lines on one line, the word said once and a dot
+// tooltip too"): the menu's `watching` lines on one line, the word said once and a dot
 // between the watches, a rule's own commas being its selectors' (a line that is no watch's, a
 // slow look's, is not in it), and below them the items that run or carry a mark, as the menu's
 // rows say them (`rows` of vault_status_rows: one a line, the target first, the count of the
 // rest last; the owner, 2026-11-29: "indicate the running states ... in the tooltip as well")
-const VAULT_WATCHED = 'watched: '
+const VAULT_WATCHED = 'watching '
 function vault_sparkle_title(shown, lines, rows = []) {
   const watched = lines.filter(line => line.text.startsWith(VAULT_WATCHED)).map(line => line.text.slice(VAULT_WATCHED.length))
   return [shown, ...(watched.length ? [`${VAULT_WATCHED}${watched.join(' · ')}`] : []), ...rows.map(row => row.text)].join('\n')
