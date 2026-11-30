@@ -3,7 +3,7 @@
 - **approve** merges a proposal's worktree into main once its gates pass; **reject** removes it; a delegated todo's worktree (its **state** is the todo's marker, `chat` for a chat's) takes them only while the todo is owner-held, and a row the bridge admits nothing on says why. A worktree an agent made itself is listed for its review alone: the bridge neither merges nor removes it, so tell the agent on its todo what to do with it.
 - the **sparkle** at the page's lower right is an agent session watching this account in the bridge's place (solid while it watches, pulsing while it answers); dim, nobody watches and it offers to start one. While the watching agent's item wake announces a delay, its title says so (for example `(3s delay)` or `(2m delay)`) and its menu offers **Poke** to wake the agent at once and return its delay to 3 seconds. Its menu (a click or a tap, or a right click) also has **Stop Watching** and **Close Agent Session**, or the starts, **Resume Last Watcher** and **Cancel Start**.
 - a little **sparkle by an item's number**, and left of its buttons while it is edited, marks an item an agent follows: an edit or a deletion of it wakes that agent. The menu's **watched:** lines say what each agent follows and how many items that is, each of which carries the mark (and each line's tooltip names the wake delay when one is announced); while an agent follows all items, every item is marked. The bottom-right sparkle's tooltip says the same on its second line.
-- a **turning ring by an item's number** on an item that nothing runs is an agent's mark: the agent is about to answer, write, edit or delete that item, and the ring's tooltip (a tap on a phone) says who and what. It goes when the change is made or the agent changes its mind, and the sparkle pulses while one is there. It is a sign, not a lock: the item can be edited or run meanwhile. The sparkle's menu lists the items that run or carry such a mark, six at most and then a count of the rest, each with its status, the item the box names first; a click or a tap on an item's line selects that item.
+- a **turning ring by an item's number** on an item that nothing runs is an agent's mark: the agent is about to answer, write, edit or delete that item, and the ring's tooltip (a tap on a phone) says who and what. It goes when the change is made or the agent changes its mind, and the sparkle pulses while one is there. It is a sign, not a lock: the item can be edited or run meanwhile. The sparkle carries a blue badge with the number of items that run or carry such a mark, its tooltip lists them below its other lines, and its menu lists them, six at most and then a count of the rest, each with its status, the item the box names first; a click or a tap on an item's line selects that item.
 - a proposal's **worktree** link opens its changes against main, submodules included, in VS Code; **dir** opens its folder in a new window (both on the editor's host, a remote one included); a todo row's marker word opens the same review for a listed worktree.
 ---
 #### Runs
@@ -1288,15 +1288,17 @@ const vault_follow_title = (rule, seen) => {
   const delay = rule.delay ? ` (${vault_delay_text(rule.delay)} delay)` : ''
   return `${rule.name || 'An agent'} follows ${vault_follow_what(rule, seen)}${isNaN(since) ? '' : ` since ${since.toLocaleString()}`}${delay}`
 }
-// the sparkle's tooltip: what it shows (`shown`: who watches, a start, a stop), and on a second
+// the sparkle's tooltip: what it shows (`shown`: who watches, a start, a stop), on a second
 // line what is watched (the owner, 2026-11-18: "i'd like to see it as second line of the
 // tooltip too"): the menu's `watched:` lines on one line, the word said once and a dot
-// between the watches, a rule's own commas being its selectors'. A line that is no watch's (a
-// slow look's) is not in it, and with no watch the tooltip is one line
+// between the watches, a rule's own commas being its selectors' (a line that is no watch's, a
+// slow look's, is not in it), and below them the items that run or carry a mark, as the menu's
+// rows say them (`rows` of vault_status_rows: one a line, the target first, the count of the
+// rest last; the owner, 2026-11-29: "indicate the running states ... in the tooltip as well")
 const VAULT_WATCHED = 'watched: '
-function vault_sparkle_title(shown, lines) {
+function vault_sparkle_title(shown, lines, rows = []) {
   const watched = lines.filter(line => line.text.startsWith(VAULT_WATCHED)).map(line => line.text.slice(VAULT_WATCHED.length))
-  return watched.length ? `${shown}\n${VAULT_WATCHED}${watched.join(' · ')}` : shown
+  return [shown, ...(watched.length ? [`${VAULT_WATCHED}${watched.join(' · ')}`] : []), ...rows.map(row => row.text)].join('\n')
 }
 // WHERE THE PRIMARY POINTER DOES NOT HOVER a tooltip has nothing to come up for (the owner's
 // todo, of an iPhone: "i could not see the tooltip for the sparkle ... tapping the bottom (watch
@@ -1337,6 +1339,13 @@ const vault_status_text = html => {
   return lines.find(line => line) ?? ''
 }
 const vault_status_cut = (words, at) => (words.length > at ? words.slice(0, at - 1) + '…' : words)
+// how many items run or carry an agent's mark: the items of vault_status_rows, each once and
+// all of them (the rows stop at `max`). The sparkle's badge says this number
+function vault_status_count(items) {
+  let count = 0
+  for (const item of items ?? []) if (item && (item.running || item.acting)) count++
+  return count
+}
 function vault_status_rows(items, max = VAULT_STATUS.max, text = vault_status_text, cut = VAULT_STATUS.cut, own = VAULT_STATUS.own) {
   const busy = []
   for (const item of items ?? []) if (item && (item.running || item.acting)) busy.push(item)
@@ -1498,6 +1507,9 @@ const VAULT_SPARKLE_CSS = `
 .vault-sparkle-menu > div[data-vault-tip="line"] { max-width: min(330px, calc(100vw - 64px)); padding: 0 12px 3px 22px }
 @media (hover: none) { .vault-sparkle-menu, .vault-sparkle-menu > button, .vault-sparkle-backdrop { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none } }
 @media (pointer: coarse) { .vault-sparkle { right: 10px; bottom: 6px; width: 32px; height: 32px } .vault-sparkle-menu { bottom: 46px } }
+.vault-sparkle-badge { position: absolute; top: -3px; right: -3px; display: flex; align-items: center; justify-content: center; box-sizing: border-box; min-width: 14px; height: 14px; padding: 0 3px; border-radius: 999px; background: #1d76d8; color: #fff; font: 700 9px/1 sans-serif; font-variant-numeric: tabular-nums; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.5); user-select: none; -webkit-user-select: none; -webkit-touch-callout: none }
+.vault-sparkle-badge[hidden] { display: none }
+@media (pointer: coarse) { .vault-sparkle-badge { top: -2px; right: -2px; min-width: 16px; height: 16px; padding: 0 4px; font-size: 10px } }
 `
 const VAULT_SPARKLE_SVG =
   '<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 0.5l1.9 5.6 5.6 1.9-5.6 1.9L8 15.5l-1.9-5.6L0.5 8l5.6-1.9z"/></svg>'
@@ -1560,6 +1572,16 @@ function vault_sparkle_create() {
   node.setAttribute('aria-haspopup', 'menu')
   node.hidden = true
   node.innerHTML = VAULT_SPARKLE_SVG
+  // the badge (the owner, 2026-11-29: "a running count as a solid-blue-circle-white-text badge
+  // on the sparkle button"): how many items run or carry a mark, hidden while none does. It
+  // overhangs the sparkle's upper right corner and takes no room of its own, so the sparkle
+  // stands where it stood, and it is hidden with it. A number alone, written as text (self.say)
+  const badge = document.createElement('span')
+  badge.className = 'vault-sparkle-badge'
+  badge.dataset.vaultSparkle = 'badge'
+  badge.setAttribute('aria-hidden', 'true')
+  badge.hidden = true
+  node.appendChild(badge)
   // THE PULSE STEPS WHEN THE APP'S RINGS STEP. The app puts each ring's turn at the zero of the
   // page's clock as it begins, so that all rings step at the same moments; the pulse is put
   // there too, whenever it begins (the class comes, or a rule that had stopped it lets it run
@@ -1591,7 +1613,9 @@ function vault_sparkle_create() {
     // items alone; none's with nothing to check: no rule, a stale bridge, words alone), else a
     // look is asked for (publishing the all-items default and fixed stylesheet at once when a
     // watch of all items has scoped rules beside it, before the deferred look fills exceptions).
-    // An unchanged rule looks at nothing, so the time's tick never scans
+    // An unchanged rule looks at nothing, so the time's tick never scans for the watches (the
+    // count of the items that run or carry a mark is its own pass over the records, at every
+    // look: self.say)
     const follows = state ? vault_follows(bridge.watcher) : []
     let poke_done = null
     if (self.marks.poking) {
@@ -1653,18 +1677,28 @@ function vault_sparkle_create() {
       }
     }
   }
-  // the sparkle's own words, its tooltip: what it shows, and below it what is watched, as the
-  // menu's lines say it now (vault_sparkle_title). Said again after each look, whose counts
-  // the lines carry
+  // the sparkle's own words, its tooltip: what it shows, below it what is watched, as the
+  // menu's lines say it now, and below that the items that run or carry a mark, as the menu's
+  // rows say them (vault_sparkle_title); and its badge, the number of those items. Said again
+  // after each look, whose counts the lines carry, when the app says that an item began or
+  // ended running or carrying a mark, and when the pointer comes onto the sparkle (a status or
+  // a name may have changed meanwhile). An item's name and status reach the tooltip as the
+  // text of an attribute, and the badge holds a number: no markup of an item's is written
   self.say = () => {
     if (!self.shown) return
-    const title = vault_sparkle_title(self.shown.title, self.lines().lines)
+    const items = vault_status_items()
+    const count = vault_status_count(items)
+    const number = count ? String(count) : '' // (no text while hidden: the sparkle's own text stays empty)
+    badge.hidden = !count
+    if (badge.textContent !== number) badge.textContent = number
+    const title = vault_sparkle_title(self.shown.title, self.lines().lines, count ? vault_status_rows(items) : [])
     if (node.title !== title) {
       node.title = title
       node.setAttribute('aria-label', title)
     }
     // an open menu that says the sparkle's words itself (no hover) says them as they are now:
     // it shows the same watch or start (another's closes it), whatever that one does meanwhile
+    // (the items that run are the menu's own rows above: they are not said twice)
     const words = self.menu?.words
     if (words && words.textContent !== self.shown.title) words.textContent = self.shown.title
   }
@@ -2016,6 +2050,21 @@ function vault_sparkle_create() {
   const viewport = window.visualViewport
   const on_viewport = () => self.show()
   viewport?.addEventListener('resize', on_viewport)
+  // the app says when an item begins or ends running or carrying a mark, or is deleted while it
+  // does (its event `mindpage-running-change`; an app without it says nothing, and the badge
+  // then follows the sparkle's other looks). The words are said once at the end of that turn,
+  // after the app's own update and however many items changed in it; no timer is kept for it
+  let said_queued = false
+  const on_running_change = () => {
+    if (said_queued) return
+    said_queued = true
+    Promise.resolve().then(() => {
+      said_queued = false
+      if (!self.disposed) self.say()
+    })
+  }
+  window.addEventListener('mindpage-running-change', on_running_change)
+  node.addEventListener('pointerenter', () => self.say())
 
   self.dispose = () => {
     if (self.disposed) return
@@ -2035,6 +2084,7 @@ function vault_sparkle_create() {
     // look, in the same turn (vault_sparkle_reconcile)
     vault_apply_marks(self, [])
     viewport?.removeEventListener('resize', on_viewport)
+    window.removeEventListener('mindpage-running-change', on_running_change)
     node.remove()
     style.remove()
     watched.remove()

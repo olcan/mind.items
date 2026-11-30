@@ -1378,6 +1378,85 @@ if (realMarked) {
   delete env.window.__items
   check('status rows: vault_status_items returns window.__items when it is an array, else empty',
     [items_without, items_non_array, items_live], [[], [], true])
+  // badge count (vault_status_count) and sparkle tooltip lines (vault_sparkle_title with statuses)
+  const status_count = list => {
+    ctx.__args = { list }
+    return vm.runInContext('vault_status_count(__args.list)', ctx)
+  }
+  check('status count: running, marked, both at once counted once, nested count once, none, sparse, and uncapped past six',
+    [
+      status_count([]),
+      status_count(null),
+      status_count(undefined),
+      status_count([rec('a', '#a'), rec('t', '#idle', { target: true })]),
+      status_count([
+        rec('r1', '#a', { running: 1 }),
+        rec('r2', '#b', { running: 3 }),
+        rec('r3', '#c', { acting: 'claude: editing' }),
+        rec('r4', '#d', { running: 2, acting: 'claude: answering' }),
+        rec('r5', '#e', { running: 0, acting: '' }),
+      ]),
+      status_count(sparse),
+      status_count(eight),
+    ],
+    [0, 0, 0, 0, 4, 1, 8])
+  const sparkle_title = (shown_words, lines, statuses) => {
+    ctx.__args = { shown: shown_words, lines, statuses }
+    return vm.runInContext(
+      statuses === undefined
+        ? 'vault_sparkle_title(__args.shown, __args.lines)'
+        : 'vault_sparkle_title(__args.shown, __args.lines, __args.statuses)',
+      ctx,
+    )
+  }
+  const WATCHED_LINES = [{ text: 'watched: #todo (3 items)', title: '' }, { text: 'watched: all items', title: '' }, { text: 'marking took 60 ms', title: '' }]
+  check('sparkle title: without rows (none given, or none there) it is the one or two lines it was',
+    [
+      sparkle_title('X is watching', []),
+      sparkle_title('X is watching', [], []),
+      sparkle_title('X is watching', WATCHED_LINES),
+      sparkle_title('X is watching', WATCHED_LINES, []),
+    ],
+    [
+      'X is watching',
+      'X is watching',
+      'X is watching\nwatched: #todo (3 items) · all items',
+      'X is watching\nwatched: #todo (3 items) · all items',
+    ])
+  const two_rows = status_rows([
+    rec('a', '#a', { running: true, status: 'step 1' }),
+    rec('b', '#b', { acting: 'claude: editing', target: true }),
+  ])
+  check('sparkle title: status rows appear below existing lines, target first, with or without watched lines',
+    [
+      sparkle_title('X is watching', [], two_rows),
+      sparkle_title('X is watching', WATCHED_LINES, two_rows),
+    ],
+    [
+      'X is watching\n#b: claude: editing\n#a: step 1',
+      'X is watching\nwatched: #todo (3 items) · all items\n#b: claude: editing\n#a: step 1',
+    ])
+  check('sparkle title: more than six busy items lists target first, five more, and "and N more"',
+    sparkle_title('X is watching', [], status_rows(eight)),
+    [
+      'X is watching',
+      '#i7: x: w7',
+      '#i0: x: w0',
+      '#i1: x: w1',
+      '#i2: x: w2',
+      '#i3: x: w3',
+      '#i4: x: w4',
+      'and 2 more',
+    ].join('\n'))
+  const HOSTILE_NAME = '"><img src=x onerror="alert(1)"></button>'
+  const HOSTILE_STATUS = '"\'<b>x</b><svg onload="alert(2)"></button>'
+  const hostile_rows = status_rows([
+    rec('h1', HOSTILE_NAME, { running: true, status: HOSTILE_STATUS }),
+    rec('h2', 'id:h2', { text: HOSTILE_NAME, acting: 'claude: "quoted" </button>' }),
+  ], 6, 80, 80)
+  check('sparkle title: hostile item name and hostile status stay plain text lines',
+    sparkle_title('X is watching', [], hostile_rows),
+    `X is watching\n${HOSTILE_NAME}: "'x\n${HOSTILE_NAME}: claude: "quoted"`)
   // (review 58, B3) the bridge publishes a rule only for a follow that selects by its own reading, and counts
   // any other in its closing entry: a follow started by the watcher's code before the reading had a version
   const others = [{ ...HEAD, tags: ['#todo'] }, { more: ['1 more watch'] }]
@@ -1466,7 +1545,10 @@ if (realMarked) {
   const sent = []
   const alerts = []
   const writes = { fail: 0 }
+  const win_listeners = {} // the window's own listeners: the sparkle listens for the app's event there
   const win = Object.assign(env.window, {
+    addEventListener: (type, fn) => { (win_listeners[type] ??= []).push(fn) },
+    removeEventListener: (type, fn) => { win_listeners[type] = (win_listeners[type] ?? []).filter(f => f !== fn) },
     innerHeight: 800, visualViewport: viewport, modal: false, _modal_visible: () => win.modal,
     _enqueue_hidden_document: async (name, item, id = null) => {
       sent.push({ name, item, id })
@@ -1504,7 +1586,7 @@ if (realMarked) {
   const [node] = parts('node')
   check('sparkle: a hook draws one element, its style and the stylesheet of the watched items\' marks, shown with the watcher\'s words, and one task',
     [log, parts('node').length, parts('style').length, node.parent === page.body, node.hidden, node.title, node.attrs['aria-label'], node.classes.has('answering'), tasks.sparkle.delay, tasks.sparkle.repeat],
-    [['+style', '+watched', '+node', 'task sparkle'], 1, 1, true, false, shown.title, shown.title, false, 15000, 15000])
+    [['+style', '+watched', '+badge', '+node', 'task sparkle'], 1, 1, true, false, shown.title, shown.title, false, 15000, 15000])
   store._bridge.watcher.jump = JUMP
   v1('_on_global_store_change(_this.id)')
   const hung = node.dataset.vaultJump
@@ -1522,7 +1604,7 @@ if (realMarked) {
   store._bridge.watcher.state = 'answering'
   v1('_on_global_store_change(_this.id)')
   check('sparkle: a store change updates the same element in place', [parts('node')[0] === node, log.length, node.classes.has('answering'), node.title],
-    [true, 4, true, 'claude-fable-5-2-max is answering'])
+    [true, 5, true, 'claude-fable-5-2-max is answering'])
   status._global_store._status.hosts = at(T - 4 * 60000)
   v1("_on_global_store_change('status-id')")
   check('sparkle: the #status item\'s store counts too: a stale bridge hides it', node.hidden, true)
@@ -1669,7 +1751,7 @@ if (realMarked) {
   const [node2] = parts('node')
   check('sparkle: another tab\'s update replaces the controller: the old menu, its layer, element, style and marks go first, then the new draw, then the task',
     [log, node2 !== node, parts('node').length, parts('style').length, parts('menu').length, (page.listeners.pointerdown ?? []).length, (viewport.listeners.resize ?? []).length, win._vault_sparkle.code],
-    [['-menu', '-backdrop', '-node', '-style', '-watched', '+style', '+watched', '+node', 'task sparkle'], true, 1, 1, 0, 0, 1, 2])
+    [['-menu', '-backdrop', '-node', '-style', '-watched', '+style', '+watched', '+badge', '+node', 'task sparkle'], true, 1, 1, 0, 0, 1, 2])
   // (the old code's hooks no longer run; its closures may)
   const sent_before = sent.length
   node.fire('click')
@@ -1785,7 +1867,7 @@ if (realMarked) {
     changed('t1')
     const drew = [...log]
     check('watched: the controller owns one more node, the marks\' stylesheet, empty while nothing is followed; an item\'s change then dispatches nothing, reads no item, and the menu has no line',
-      [drew, sheet.tag, sheet.parent === page.head, css, fake.calls.items, said(), spark.title], [['+style', '+watched', '+node', 'task sparkle'], 'style', true, '', 0, [], shown.title])
+      [drew, sheet.tag, sheet.parent === page.head, css, fake.calls.items, said(), spark.title], [['+style', '+watched', '+badge', '+node', 'task sparkle'], 'style', true, '', 0, [], shown.title])
     log.length = 0
     publish([TODO])
     const asked = [...log]
@@ -1957,7 +2039,7 @@ if (realMarked) {
     // (the look is asked for twice, at the new controller's first rules and at the item's own change, and is one task: the app replaces a task of the same name)
     check('watched: a replaced controller takes its marks with it, and then looks at nothing and reads no item; the new one draws its own sheet, empty until its look',
       [replaced, idle, sheet2.textContent],
-      [[['-node', '-style', '-watched', '+style', '+watched', '+node', 'task sparkle', 'task watched', 'task watched'], true, null, 1, ''], [0, 0, 2], LOOK(['c2', 'l1', 'l2', 'l3', 'l4', 't2', 'u1', 'w1'])])
+      [[['-node', '-style', '-watched', '+style', '+watched', '+badge', '+node', 'task sparkle', 'task watched', 'task watched'], true, null, 1, ''], [0, 0, 2], LOOK(['c2', 'l1', 'l2', 'l3', 'l4', 't2', 'u1', 'w1'])])
     // only the controller's own item asks it to look: the renamed copy (vault-id) hears the same change
     log.length = 0
     v2("_on_item_change('t2', '#todo', '#todo', false, false, false)")
@@ -3553,6 +3635,145 @@ if (realMarked) {
     delete win._set_item_marks
     delete win._handleItemMarkClick
     delete win._vault_item_mark_click
+
+    // the sparkle's badge and the tooltip's rows on a live controller: the app's event, the pointer, hostile text
+    {
+      const winListeners = win_listeners
+      const fireRunning = () => { for (const fn of [...(winListeners['mindpage-running-change'] ?? [])]) fn({ type: 'mindpage-running-change' }) }
+      const flush = () => Promise.resolve().then(() => Promise.resolve())
+
+      const bStore = { _bridge: { host: 'test-host', watcher: { ...watching } } }
+      const bOwn = { store: bStore, tasks: {} }
+      const bDevice = { bare: false }
+      const bEval = evaluation(32, 'vault2-id', bOwn, {
+        matchMedia: query => ({ matches: query == '(hover: none)' && bDevice.bare }),
+        performance: { now: () => 0 },
+      })
+      status._global_store._status.hosts = at(clock.now - 1000)
+      win.__items = [
+        { id: 'b1', name: '#b1', text: '', running: 0, status: '', acting: '', target: false },
+        { id: 'b2', name: '#b2', text: '', running: 0, status: '', acting: '', target: false },
+      ]
+      bEval('_on_focus()')
+      const bNode = parts('node')[0]
+      const badge1 = parts('badge')[0]
+      check('sparkle badge controller: at rest the badge is hidden, the tooltip is the watcher\'s words alone, and the app\'s event is listened for',
+        [parts('badge').length, badge1?.parent === bNode, badge1?.hidden, bNode.title, (winListeners['mindpage-running-change'] ?? []).length],
+        [1, true, true, shown.title, 1])
+
+      // run starts on #b1 -> burst of events coalesces into one microtask, badge reads 1, tooltip lists #b1
+      win.__items[0].running = 1
+      win.__items[0].status = 'step 1'
+      fireRunning()
+      fireRunning()
+      await flush()
+      check('sparkle badge controller: a run that starts shows the badge with "1", written as text, and the tooltip and the label say the item',
+        [badge1?.hidden, badge1?.textContent, badge1?.attrs['aria-hidden'], 'innerHTML' in (badge1 ?? {}), bNode.title, bNode.attrs['aria-label']],
+        [false, '1', 'true', false, `${shown.title}\n#b1: step 1`, `${shown.title}\n#b1: step 1`])
+
+      // mark on #b2 -> badge reads 2 (same DOM node updated in place); #b2 also running still counts once
+      win.__items[1].acting = 'claude: editing'
+      fireRunning()
+      await flush()
+      const atTwo = [badge1?.textContent, bNode.title]
+      win.__items[1].running = 1
+      win.__items[1].status = 'running both'
+      fireRunning()
+      await flush()
+      const atBoth = [badge1?.textContent, bNode.title]
+      check('sparkle badge controller: second marked item shows 2 in place; an item both running and marked counts once and shows run status',
+        [atTwo, atBoth],
+        [
+          ['2', `${shown.title}\n#b1: step 1\n#b2: claude: editing`],
+          ['2', `${shown.title}\n#b1: step 1\n#b2: running both`],
+        ])
+
+      // another target, a new name and a new status, none of which the app's event says: the tooltip
+      // says them when the pointer comes onto the sparkle
+      win.__items[1].target = true
+      win.__items[0].name = '#b1_renamed'
+      win.__items[0].status = 'hovered step'
+      const before_hover = bNode.title
+      bNode.fire('pointerenter')
+      check('sparkle badge controller: the pointer coming onto the sparkle says the rows as they are now, the target first',
+        [before_hover, bNode.title],
+        [`${shown.title}\n#b1: step 1\n#b2: running both`, `${shown.title}\n#b2: running both\n#b1_renamed: hovered step`])
+
+      // phone (no hover) menu: tip:sparkle keeps shown.title alone and status rows do not double
+      bDevice.bare = true
+      bNode.fire('click')
+      const bMenu = parts('menu')[0]
+      const bPhoneRows = bMenu.children.map(c => [c.dataset.vaultEntry ? 'entry' : c.dataset.vaultStatus ? 'status:' + c.dataset.vaultStatus : c.dataset.vaultTip ? 'tip:' + c.dataset.vaultTip : 'line', c.textContent])
+      bNode.fire('click')
+      bDevice.bare = false
+      check('sparkle badge controller: on a non-hover pointer the menu lists status rows once and tip:sparkle does not double them',
+        bPhoneRows,
+        [
+          ['entry', 'Stop Watching'],
+          ['status:target', '#b2: running both'],
+          ['status:item', '#b1_renamed: hovered step'],
+          ['tip:sparkle', shown.title],
+        ])
+
+      // 8 busy items (target at index 7): badge reads "8" (uncapped), tooltip has 6 rows + "and 2 more"
+      win.__items = Array.from({ length: 8 }, (_, n) => ({
+        id: 'many' + n, name: '#m' + n, text: '', running: 1, status: 's' + n, acting: '', target: n == 7,
+      }))
+      fireRunning()
+      await flush()
+      check('sparkle badge controller: 8 running items show uncapped badge "8" and 6 tooltip rows plus "and 2 more"',
+        [badge1?.textContent, bNode.title],
+        ['8', `${shown.title}\n#m7: s7\n#m0: s0\n#m1: s1\n#m2: s2\n#m3: s3\n#m4: s4\nand 2 more`])
+
+      // hostile name & status: text only, zero extra elements inside sparkle or badge
+      const HOSTILE = '"><img src=x onerror="window.__xss=1"></button>'
+      const HOSTILE_ESC = '&quot;&gt;&lt;svg onload=&quot;window.__xss=2&quot;&gt;&lt;/button&gt;'
+      win.__items = [
+        { id: 'hx', name: HOSTILE, text: '', running: 1, status: HOSTILE_ESC, acting: '', target: false },
+      ]
+      fireRunning()
+      await flush()
+      check('sparkle badge controller: hostile name and status stay text in title, badge holds "1" alone, no markup enters sparkle',
+        [bNode.children.length, badge1?.children.length, badge1?.textContent, 'innerHTML' in (badge1 ?? {}), bNode.title],
+        [1, 0, '1', false, `${shown.title}\n${HOSTILE}: "><svg onload="window.__xss=2"></button>`])
+
+      // dim / idle offer state: badge still appears with count and tooltip
+      bStore._bridge.watcher = { state: 'none' }
+      bEval('_on_global_store_change(_this.id)')
+      const dimState = [bNode.classes.has('idle'), badge1?.hidden, badge1?.textContent, bNode.title]
+      // a stale bridge hides the sparkle, and the badge inside it with it
+      status._global_store._status.hosts = at(clock.now - 4 * 60000)
+      bEval("_on_global_store_change('status-id')")
+      const staleState = [bNode.hidden, badge1?.parent === bNode]
+      // fresh bridge restores sparkle and badge
+      status._global_store._status.hosts = at(clock.now - 1000)
+      bEval("_on_global_store_change('status-id')")
+      const restoredState = [bNode.hidden, badge1?.hidden, badge1?.textContent]
+      check('sparkle badge controller: works in dim/idle offer state, hides with stale bridge, and returns when fresh',
+        [dimState, staleState, restoredState],
+        [
+          [true, false, '1', `Start a watcher\n${HOSTILE}: "><svg onload="window.__xss=2"></button>`],
+          [true, true],
+          [false, false, '1'],
+        ])
+
+      // ends -> badge removed, tooltip back to offer title alone
+      win.__items = []
+      fireRunning()
+      await flush()
+      check('sparkle badge controller: with the last run ended the badge is hidden and the tooltip is the plain one again',
+        [badge1?.hidden, bNode.title],
+        [true, 'Start a watcher'])
+
+      // dispose removes mindpage-running-change listener cleanly
+      win._vault_sparkle?.dispose()
+      check('sparkle badge controller: dispose removes mindpage-running-change listener and cleans up',
+        [parts('node').length, parts('badge').length, (winListeners['mindpage-running-change'] ?? []).length, '_vault_sparkle' in win],
+        [0, 0, 0, false])
+
+      delete win.__items
+      status._global_store._status.hosts = fresh
+    }
 
     if (failures) { console.log(`${failures} failure(s)`); process.exit(1) }
     console.log('all checks passed')
