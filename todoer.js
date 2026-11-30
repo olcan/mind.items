@@ -84,7 +84,9 @@ const _todoer = _item('$id')
 //   on the key buttons item's bar (or on a second row above the bar's left end in a narrow window
 //   and on a phone; without that item, at the page's lower left). A press does what a drag to that
 //   bin does, except that the delete button always asks first (refused while text typed in the
-//   item's open editor is not saved); after any action that takes a row out of its list, by drag or
+//   item's open editor is not saved). A deletion of an item that has items under it, by drag or by
+//   button, asks the app's own question about them instead: the item alone, its whole subtree, or
+//   nothing (since 2026-11-30). After any action that takes a row out of its list, by drag or
 //   by button, the next row is selected (or the one before it after the last row; with no row on
 //   the page, the todo stays selected and its buttons update for its list now).
 // - **Up** and **down** buttons stand first among a selected item's buttons, and plain **`k`** and
@@ -854,7 +856,7 @@ function __render(widget, widget_item) {
         const back = () => void list.insertBefore(e.item, list.children[e.oldIndex])
         const key = e.item.getAttribute('data-wait-key') // the reply the row showed
         if (e.to == done_bin) _clear_waiting(item, key) ? _select_next(next, true) : back()
-        else if (e.to == cancel_bin) _delete_listed(item, true) ? _select_next(next, true) : back()
+        else if (e.to == cancel_bin) _after_delete(_delete_listed(item, true), _next_rows(list, e.oldIndex), back)
         else {
           if (e.to == agent_bin || e.to == snooze_bin) _task_target(item, e.to == agent_bin ? 'delegate' : 'snooze')
           back()
@@ -884,8 +886,7 @@ function __render(widget, widget_item) {
       } else if (e.to == cancel_bin) {
         cancel_bin.firstChild.remove()
         // (a deletion refused or declined leaves the item: its row goes back, as a reply's row does)
-        if (!_delete_listed(item)) list.insertBefore(e.item, list.children[e.oldIndex])
-        else _select_next(next, true)
+        _after_delete(_delete_listed(item), _next_rows(list, e.oldIndex), () => void list.insertBefore(e.item, list.children[e.oldIndex]))
         // alternative (not enabled): delete only a todo whose snippet is whole, else keep it:
         // item.write(item.text.replace(/#todo\b/g, '#cancelled'), '')
         // // log if logger exists
@@ -2625,6 +2626,20 @@ function _next_listed(list, index) {
   return id ? _item(id, { silent: true }) : null
 }
 
+// the ids of the rows that follow the given place in a list, in their order, then of the rows
+// before it, the nearest first: what a deletion's _select_next chooses from. A deletion can take
+// the following rows with it (an item's subtree, at the app's own question: the todo's chat
+// listed after it), and the box then names the first of these whose item is still there
+function _next_rows(list, index) {
+  const rows = [...(list?.children ?? [])]
+  return [...rows.slice(index), ...rows.slice(0, index).reverse()].map(row => row?.getAttribute?.('data-id')).filter(Boolean)
+}
+
+// what the box says and the item it selects, as _select_next compares them over a wait
+function _selection_now() {
+  return { said: MindBox.get(), sel: _selected_item(undefined, { mounted: false })?.id ?? null }
+}
+
 // after an action that took an item out of its list (a drop of its row on a bin, a press of a
 // bin's button), the box names the item that followed it, so that the next action is one press
 // away (the owner, 2026-11-24: "when i take an action (via drag or button) on a todoer item,
@@ -2640,18 +2655,28 @@ function _next_listed(list, index) {
 // delegation held, Up selected another row, and the selection then jumped). Synchronous outcomes
 // (delete, complete, unsnooze, reply bell) have no wait for the owner to navigate during, and
 // Svelte flushes deleteItem's own clearing of editorText to MindBox.elem.value in a microtask
-// ahead of Promise.resolve(outcome).then(...)
-function _select_next(next, outcome) {
+// ahead of Promise.resolve(outcome).then(...).
+// A deletion that waits for the app's own question (_delete_listed) is compared as the page stood
+// when the question was ANSWERED (`answered`, which the app's call fills at the answer, before it
+// looks anything up or deletes):
+// the deletion itself changes what the box says (the app clears it, or backs up to the item
+// above), so the page afterwards tells nothing, while a Back or a notification's click during the
+// question is the owner's and stays (the review, 2026-11-30).
+// `next` is the item to select, or for a deletion the ids to choose from (_next_rows): the first
+// whose item is still there, since a subtree's deletion can take the following rows with it
+function _select_next(next, outcome, answered = outcome?._answered) {
   const select = item => void _select_item(item)
   const carried = typeof window._carry_input == 'function' ? window._carry_input(select) : select
   const waited = typeof outcome?.then == 'function'
-  const said = waited ? MindBox.get() : null
-  const sel = waited ? _selected_item(undefined, { mounted: false })?.id ?? null : null
+  const before = waited ? _selection_now() : null
   return Promise.resolve(outcome)
     .catch(() => false)
     .then(ok => {
-      const same = !waited || (MindBox.get() === said && (_selected_item(undefined, { mounted: false })?.id ?? null) === sel)
-      const item = ok === true && next && same ? _item(next.id, { silent: true }) : null
+      const after = !waited ? null : answered?.said !== undefined ? answered : _selection_now()
+      const same = !waited || (after.said === before.said && after.sel === before.sel)
+      const ids = ok === true && same ? (Array.isArray(next) ? next : next ? [next.id] : []) : []
+      let item = null
+      for (const id of ids) if ((item = _item(id, { silent: true }))) break // (the first that is still there: no item is looked up past it)
       if (item) carried(item)
       return ok
     })
@@ -2690,7 +2715,7 @@ function _bin_press(name, id, bell_count) {
   // that list (the review, 2026-11-24); and with no row on the page there is nothing to follow
   const rows = found ? [...(found.row.parentElement?.children ?? [])] : []
   const stays = !found || name == 'history' || (name == 'bell' && !found.row.getAttribute('data-waits')) || (name == 'agent' && !!found.widget._delegated)
-  const next = stays ? null : _next_listed({ children: rows.filter(row => row != found.row) }, rows.indexOf(found.row))
+  const next = stays ? null : (name == 'cancel' ? _next_rows : _next_listed)({ children: rows.filter(row => row != found.row) }, rows.indexOf(found.row))
   if (name == 'bell' && bell_count == null && typeof _shown_bell == 'function') bell_count = _shown_bell(item.id)
   let acted
   try {
@@ -2785,16 +2810,36 @@ function _draft_word(item, what) {
   return _draft(item) ? `can not ${what} ${item.name} with unsaved changes: save or cancel your edit first` : null
 }
 
-// deletes the item of a row (a drop on the delete bin, a press on the delete button), unless its
-// open editor holds a draft; `sure` asks the app's question whatever the item (a row that is not
-// a todo's, and every press of the button). True where it was deleted
+// deletes the item of a row (a drop on the delete bin, a press on the delete button or its key),
+// unless its open editor holds a draft; `sure` asks the app's question whatever the item (a row
+// that is not a todo's, and every press of the button). An item with items under it gets the
+// app's own question about them, the one its shortcut asks (the item alone, its subtree, or
+// nothing), through the app's delete_asking (the owner, 2026-11-30: the list's deletion "does not
+// ask about children that would be left behind and suggest deleting subtree"); an app without it
+// deletes as before, the one item. True where the item was deleted: at once, or as a promise
+// where the app asks about the items under it. That promise carries `_answered`, the selection
+// as it stood when the question was answered: the app calls back at each answer that asks for a
+// deletion, before it looks anything up, and the last such answer is the one that deleted
 function _delete_listed(item, sure = false) {
   const word = _delete_refusal(item)
   if (word) {
     alert(word)
     return false
   }
-  return (sure ? item.delete(true) : item.delete()) === true
+  const confirm = sure ? [true] : []
+  if (typeof item.delete_asking != 'function') return item.delete(...confirm) === true
+  const answered = {}
+  const deleted = item.delete_asking(sure ? true : undefined, () => void Object.assign(answered, _selection_now()))
+  return typeof deleted?.then == 'function' ? Object.assign(deleted.then(went => went === true), { _answered: answered }) : deleted === true
+}
+
+// what follows a drop on the delete bin: of the rows that stood around it (`next`: _next_rows)
+// the first still there is selected where the item went, and the dropped row goes `back` where
+// it did not (refused, declined). At once, as it always was, or once the app's question about
+// the items under the item is answered
+function _after_delete(outcome, next, back) {
+  if (typeof outcome?.then != 'function') return void (outcome ? _select_next(next, true) : back())
+  _select_next(next, outcome.then(went => (went || back(), went)), outcome._answered)
 }
 
 // shows the piece of their own where it has buttons and room at the lower left: all of the edge

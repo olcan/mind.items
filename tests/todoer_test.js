@@ -226,6 +226,9 @@ const picked =
     '_draft',
     '_draft_word',
     '_delete_listed',
+    '_after_delete',
+    '_next_rows',
+    '_selection_now',
     '_next_listed',
     '_select_next',
     '_send_on',
@@ -4103,6 +4106,66 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           },
         ]
       )
+      // THE APP'S OWN QUESTION AT A DELETION (the owner, 2026-11-30: the list's deletion "does not ask
+      // about children that would be left behind and suggest deleting subtree"): an app with
+      // delete_asking is asked through it and never through delete, with what delete was passed
+      // (nothing for a todo's drop, true for a press) and a call for the moment before it deletes.
+      // An outcome at once is acted on at once, as delete's own: the row gone and the next one
+      // selected, or the row back in its place
+      const asks = outcome => {
+        const w = world()
+        w.item('short').delete_asking = (...args) => (w.calls.push(['delete_asking', ...args.map(arg => (typeof arg == 'function' ? 'before' : arg)).filter(arg => arg !== undefined)]), outcome)
+        return w
+      }
+      const asked_of = w => w.calls.filter(c => c[0] == 'delete_asking' || c[0] == 'delete')
+      const at_once = [asks(true), asks(false), asks(true)]
+      const at_once_rows = [at_once[0].drop('short', 'cancel').rows, at_once[1].drop('short', 'cancel').rows, (at_once[2].press('short', 'cancel'), at_once[2].ids())]
+      await settle()
+      check('cancel: an app with delete_asking is asked through it, never through delete (a todo\'s drop passes no confirm, a press true, each a call for the moment before the deletion); an outcome at once is acted on at once: the row gone and the next selected, or the row back',
+        [at_once.map(asked_of), at_once_rows, at_once.map(selected_of)],
+        [[[['delete_asking', 'before']], [['delete_asking', 'before']], [['delete_asking', true, 'before']]], [['task', 'long', 'named'], ALL, ALL], [['task'], [], []]])
+      // a promise is the app's question about the items under the item: the selection is asked for at
+      // the drop, the row stays out of the list while the question is open, and the answer decides.
+      // The app's part, as it does it: at a deletion it calls `before`, then deletes (`gone`: the
+      // item, and with its subtree the rows of the items under it), which clears the box of an item
+      // that was selected. `moved` is the owner's own Back while the question is open
+      const dropAskedDeferred = async (went, { id = 'short', moved = false, gone = [id] } = {}) => {
+        const order = []
+        let answer
+        let box = 'id:' + id
+        const w = world()
+        const target = w.item(id)
+        const [find, taken] = [w.ctx._item, new Set()]
+        w.ctx._item = (ref, ...rest) => (taken.has(ref) ? null : find(ref, ...rest))
+        w.ctx.MindBox.get = () => box
+        w.ctx.window._carry_input = f => (order.push('carry'), (...args) => (order.push('carried-select'), f(...args)))
+        target.delete_asking = (sure, before) => (order.push('asked'), new Promise(r => (answer = () => {
+          if (went) {
+            before?.()
+            gone.forEach(ref => taken.add(ref))
+            if (!moved) box = ''
+          }
+          r(went)
+        })))
+        w.drop(id, 'cancel')
+        const atDrop = [...order]
+        const rowsBeforeAnswer = w.ids()
+        if (moved) box = '#named'
+        answer?.() // (a list that never asked has no answer to take: its row fails, not the table)
+        await settle()
+        return { atDrop, rowsBeforeAnswer, order, selected: selected_of(w), rows: w.ids() }
+      }
+      const REST = ['task', 'long', 'named']
+      check('cancel: where the app asks about the items under the item, the drop waits for its answer: the selection asked for at the drop, the row out of the list meanwhile; a deletion selects the next row though it changed the box itself, a Cancel puts the row back, and a Back during the question keeps the owner\'s own selection',
+        await Promise.all([dropAskedDeferred(true), dropAskedDeferred(false), dropAskedDeferred(true, { moved: true })]),
+        [
+          { atDrop: ['asked', 'carry'], rowsBeforeAnswer: REST, order: ['asked', 'carry', 'carried-select'], selected: ['task'], rows: REST },
+          { atDrop: ['asked', 'carry'], rowsBeforeAnswer: REST, order: ['asked', 'carry'], selected: [], rows: ALL },
+          { atDrop: ['asked', 'carry'], rowsBeforeAnswer: REST, order: ['asked', 'carry'], selected: [], rows: REST },
+        ])
+      check('cancel: a subtree\'s deletion that takes the following row with it selects the first row still there, and the nearest one before it where none follows',
+        (await Promise.all([dropAskedDeferred(true, { gone: ['short', 'task'] }), dropAskedDeferred(true, { id: 'long', gone: ['long', 'named'] }), dropAskedDeferred(true, { id: 'task', gone: ['task', 'long', 'named', 'short'] })])).map(run => run.selected),
+        [['long'], ['task'], []])
       // drop begun while the box names another item selects next when nothing changed during the
       // wait, and does not when the box changed meanwhile
       const dropWithBox = async changeDuringWait => {
@@ -6899,6 +6962,9 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         '_draft',
         '_draft_word',
         '_delete_listed',
+        '_after_delete',
+        '_next_rows',
+        '_selection_now',
         '_bin_buttons_room',
         '_select_item',
         '_task_state',
@@ -7845,6 +7911,49 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       check('_select_next sync delete: microtask box clear from deleteItem still selects the next row',
         [sd.actions, sd.selected, sd.getBox(), !!sd.win._todoer_bin_busy],
         [[['delete', 'A', true]], ['B'], '#B', false])
+      // the app's own question at a deletion (the owner, 2026-11-30): an app with delete_asking is
+      // asked through it, never through delete, and the press stays busy until its question is
+      // answered. The app's part, as it does it: at a deletion it calls `before`, then deletes
+      // (`gone`), which clears the box. A deletion selects the first row still there (a subtree
+      // can take the following rows; the nearest one before where none follows), although the
+      // box has changed by the deletion itself; a Cancel selects nothing; and a selection the
+      // owner made while the question was open (`moved`: a Back, a notification's click) stays
+      const runAsked = async (went, { rows = ['A', 'B'], on = rows[0], gone = [on], moved = null } = {}) => {
+        const s = makeStage()
+        const made = Object.fromEntries(rows.map(id => [id, s.makeItem(id)]))
+        let answer
+        made[on].delete_asking = (sure, before) => (s.actions.push(['delete_asking', on, sure, typeof before]), new Promise(r => (answer = () => {
+          if (went) {
+            before?.()
+            for (const id of gone) for (const ref of [id, 's-' + id, '#' + id]) s.items.delete(ref)
+            if (!moved) s.setBox('')
+          }
+          r(went)
+        })))
+        s.makeWidget({ rows: rows.map(id => ({ id })) })
+        s.setBox('#' + on)
+        const pending = s.env._bin_press('cancel', on)
+        const busyOpen = !!s.win._todoer_bin_busy
+        if (moved) s.setBox(moved)
+        answer?.() // (a list that never asked has no answer to take: its row fails, not the table)
+        await pending
+        return [s.actions, busyOpen, s.selected, s.getBox(), !!s.win._todoer_bin_busy]
+      }
+      const ASKED = [['delete_asking', 'A', true, 'function']]
+      check('_select_next asked delete: the app\'s question holds the press busy; a deletion selects the next row though it cleared the box, a Cancel selects nothing, and a selection made while the question was open stays; delete itself is not called',
+        [await runAsked(true), await runAsked(false), await runAsked(true, { rows: ['A', 'B', 'C'], moved: '#C' })],
+        [
+          [ASKED, true, ['B'], '#B', false],
+          [ASKED, true, [], '#A', false],
+          [ASKED, true, [], '#C', false],
+        ])
+      check('_select_next asked delete: the item alone gone, the row of the item under it is next; its subtree gone, the first row still there; and the nearest row before where none follows',
+        [
+          await runAsked(true, { rows: ['P', 'K', 'O'], gone: ['P'] }),
+          await runAsked(true, { rows: ['P', 'K', 'O'], gone: ['P', 'K'] }),
+          await runAsked(true, { rows: ['O', 'P', 'K'], on: 'P', gone: ['P', 'K'] }),
+        ].map(([, , selected, box]) => [selected, box]),
+        [[['K'], '#K'], [['O'], '#O'], [['O'], '#O']])
     }
 
     // 5d. Re-delegating the first of two delegated rows via the agent button delegates once and keeps
@@ -9476,6 +9585,9 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               '_draft',
               '_draft_word',
               '_delete_listed',
+              '_after_delete',
+              '_next_rows',
+              '_selection_now',
               '_task_target',
               '_log_done',
               '_complete_todo',
