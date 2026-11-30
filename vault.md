@@ -1507,7 +1507,7 @@ const VAULT_SPARKLE_CSS = `
 .vault-sparkle-menu > div[data-vault-tip="line"] { max-width: min(330px, calc(100vw - 64px)); padding: 0 12px 3px 22px }
 @media (hover: none) { .vault-sparkle-menu, .vault-sparkle-menu > button, .vault-sparkle-backdrop { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none } }
 @media (pointer: coarse) { .vault-sparkle { right: 10px; bottom: 6px; width: 32px; height: 32px } .vault-sparkle-menu { bottom: 46px } }
-.vault-sparkle-badge { position: absolute; top: -3px; right: -3px; display: flex; align-items: center; justify-content: center; box-sizing: border-box; min-width: 14px; height: 14px; padding: 0 3px; border-radius: 999px; background: #1d78d8; color: #fff; font: 700 9px/1 sans-serif; font-variant-numeric: tabular-nums; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.5); user-select: none; -webkit-user-select: none; -webkit-touch-callout: none }
+.vault-sparkle-badge { position: absolute; top: -3px; right: -3px; display: flex; align-items: center; justify-content: center; box-sizing: border-box; min-width: 14px; height: 14px; padding: 0 3px; border-radius: 999px; background: #1d76d8; color: #fff; font: 700 9px/1 sans-serif; font-variant-numeric: tabular-nums; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.5); user-select: none; -webkit-user-select: none; -webkit-touch-callout: none }
 .vault-sparkle-badge[hidden] { display: none }
 @media (pointer: coarse) { .vault-sparkle-badge { top: -2px; right: -2px; min-width: 16px; height: 16px; padding: 0 4px; font-size: 10px } }
 `
@@ -1613,7 +1613,9 @@ function vault_sparkle_create() {
     // items alone; none's with nothing to check: no rule, a stale bridge, words alone), else a
     // look is asked for (publishing the all-items default and fixed stylesheet at once when a
     // watch of all items has scoped rules beside it, before the deferred look fills exceptions).
-    // An unchanged rule looks at nothing, so the time's tick never scans
+    // An unchanged rule looks at nothing, so the time's tick never scans for the watches (the
+    // count of the items that run or carry a mark is its own pass over the records, at every
+    // look: self.say)
     const follows = state ? vault_follows(bridge.watcher) : []
     let poke_done = null
     if (self.marks.poking) {
