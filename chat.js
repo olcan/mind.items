@@ -389,7 +389,8 @@ const tool = (...args) => _delimiter('tool', ...args)
 const _agent = (name = 'tools', ...args) => _delimiter('_agent', name, ...args)
 
 // shared post-creation init for chat commands (_chat_command and chat/vault's _on_command_vault):
-// where a creation opens the new item's editor (shift held), its caret stands at the END of the
+// where a creation opens the new item's editor (an empty command under the app's new-item rule,
+// or a message with shift held), its caret stands at the END of the
 // text, where the message goes on (after a plain command, one space after the user macro), as a
 // child created under a chat has it: the app puts the caret of an item that a command generated
 // at its start. The app focuses the editor's own field and sets that caret in ONE step of the
@@ -424,13 +425,16 @@ function _chat_command_init(item) {
 }
 
 // common logic for chat commands, e.g. /gpt hello
-function _chat_command(msg) {
+function _chat_command(msg = '') {
   let suffix = 0
   while (_exists(_name + '/' + suffix)) suffix++
   const name = _name + '/' + suffix
   return {
-    text: [name, `\<<user>> ` + msg].join('\n'),
-    edit: window['_mindbox_event']?.shiftKey, // edit if shift held
+    text: [name, `\<<user>> ` + (msg ?? '')].join('\n'),
+    // with a message, edit only while Shift is held (otherwise create and send at once);
+    // without one (empty or whitespace), leave edit unset so the app's new-item rule decides
+    // (open the editor unless two or more of Cmd, Ctrl and Alt are held)
+    edit: msg?.trim() ? window['_mindbox_event']?.shiftKey : undefined,
     mindbox_text: name, // apply the new chat's query in the same step as creation (avoids MindBox.set debounce)
     // skip save if editing as it can interfere with agent saving response
     // TODO: is this still true since we revamped (now promise-based) saving

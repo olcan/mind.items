@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // plain-node table for #chat/vault's /vault command (chat/vault.md):
-// _on_command_vault allocates the next free suffix, returns mindbox_text with the new item's name
-// (no MindBox.set), leaves a refused creation alone, blurs MindBox, scrolls to the target, and
-// places the caret at the end on the first editor focus when editing.
+// _on_command_vault allocates the next free suffix, leaves edit unset when there is no message
+// (so the app's new-item rule decides) while keeping shiftKey for a message, returns mindbox_text
+// with the new item's name (no MindBox.set), leaves a refused creation alone, blurs MindBox,
+// scrolls to the target, and places the caret at the end on the first editor focus when editing.
 //
 // run: node external/mind.items/tests/chat_vault_test.js
 const fs = require('fs')
@@ -88,7 +89,7 @@ async function main() {
     })
     const ret = ctx._on_command_vault('')
     check('plain /vault allocates next free suffix in text', ret.text, '#chat/vault/2 #_agent/vault\n<<user>> ')
-    check('plain /vault without Shift sets edit false', ret.edit, false)
+    check('plain /vault (empty) without Shift leaves edit undefined for app default', ret.edit, undefined)
     check('plain /vault returns mindbox_text matching new item name', ret.mindbox_text, '#chat/vault/2')
 
     // refused creation: init(null) and init(undefined) do nothing
@@ -160,6 +161,38 @@ async function main() {
     check('/vault with message returns mindbox_text', ret.mindbox_text, '#chat/vault/0')
   }
 
+  // 2b. edit decision matrix: no message ('', spaces alone, omitted) leaves edit undefined across
+  // Shift up, Shift down and no event; a message sets false without Shift, true with Shift, and
+  // undefined with no event
+  {
+    const noMsgCases = [
+      ['empty string', ctx => ctx._on_command_vault('')],
+      ['spaces alone', ctx => ctx._on_command_vault('   ')],
+      ['no argument', ctx => ctx._on_command_vault()],
+    ]
+    const eventCases = [
+      ['Shift up', false],
+      ['Shift down', true],
+      ['no event', undefined],
+    ]
+    for (const [msgLabel, invoke] of noMsgCases) {
+      for (const [evLabel, shiftKey] of eventCases) {
+        const { ctx } = makeEnv({ existing: [], shiftKey })
+        const ret = invoke(ctx)
+        check(`no message (${msgLabel}) with ${evLabel} leaves edit undefined`, ret.edit, undefined)
+      }
+    }
+    const { ctx: noArgCtx } = makeEnv({ existing: [], shiftKey: false })
+    check('no argument writes empty user message (no undefined)', noArgCtx._on_command_vault().text, '#chat/vault/0 #_agent/vault\n<<user>> ')
+
+    const { ctx: msgNoShift } = makeEnv({ existing: [], shiftKey: false })
+    check('/vault with message without Shift sets edit false', msgNoShift._on_command_vault('check the logs').edit, false)
+    const { ctx: msgShift } = makeEnv({ existing: [], shiftKey: true })
+    check('/vault with message with Shift sets edit true', msgShift._on_command_vault('check the logs').edit, true)
+    const { ctx: msgNoEv } = makeEnv({ existing: [], shiftKey: undefined })
+    check('/vault with message with no event leaves edit undefined', msgNoEv._on_command_vault('check the logs').edit, undefined)
+  }
+
   // 3. /vault with Shift+Enter (editing: true) with mindbox_text applied: blurs, scrolls, moves caret on focus
   {
     const { ctx, calls, listeners } = makeEnv({
@@ -169,7 +202,7 @@ async function main() {
       targets: { item42: true },
     })
     const ret = ctx._on_command_vault('')
-    check('Shift+Enter sets edit true', ret.edit, true)
+    check('plain /vault with Shift leaves edit undefined for app default', ret.edit, undefined)
     check('Shift+Enter returns mindbox_text', ret.mindbox_text, '#chat/vault/1')
 
     ret.init({ id: 'item42', name: '#chat/vault/1', editing: true })
