@@ -240,26 +240,27 @@
     border-radius: 4px;
   }
   /* a row whose text comes before the todo tag truncates on the left inside .rtl-text while
-     prepended marks (age, time-left, bell) stay at the left edge; on a narrow delegated row,
-     width goes first to the bell (whole), then to .rtl-text (keeping the trailing tag and a
-     little preceding text), and the delegated age mark takes what is left with a trailing
+     prepended marks (age, time-left, bell) stay at the left edge, and a delegated row that reads
+     from the left with a long age mark uses the same flex layout with .ltr-text; on a narrow
+     delegated row, width goes first to the bell (whole), then to the text box (keeping the tag
+     and a little adjacent text), and the delegated age mark takes what is left with a trailing
      ellipsis down to its leading age (the short snoozed time-left mark stays uncut) */
-  #widget .list-item.rtl {
+  #widget .list-item:is(.rtl, .ltr) {
     display: flex;
     align-items: baseline;
     gap: 1ch;
   }
-  #widget .list-item.rtl > :is(mark.age, mark.waits) {
+  #widget .list-item:is(.rtl, .ltr) > :is(mark.age, mark.waits) {
     flex: none;
     line-height: normal;
   }
-  #widget:has(> .bin.owner) .list-item.rtl > mark.age {
+  #widget:has(> .bin.owner) .list-item:is(.rtl, .ltr) > mark.age {
     flex: 0 1 auto;
     min-width: 4ch;
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  #widget .list-item.rtl > .rtl-text {
+  #widget .list-item:is(.rtl, .ltr) > :is(.rtl-text, .ltr-text) {
     flex: 1 0 13ch;
     min-width: 13ch;
     overflow: hidden;
