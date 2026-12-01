@@ -3148,7 +3148,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       sort_by: (xs, f) => xs.sort((a, b) => f(a) - f(b)),
       _todoer: { store: {}, dependents: [], _global_store: bellsBase ? { bells_base: bellsBase } : {} },
       _items: () => listItems,
-      _item: ref => listItems.find(it => it.id == ref) ?? null,
+      _item: ref => listItems.find(it => it.id == ref || it.saved_id == ref) ?? null,
       window: {},
       document: { createElement: tag => new MarkElem(tag), querySelector: () => null },
       Sortable: { dragged: null, create: (el, opts) => ({ options: opts, save() {}, sort() {}, destroy() {} }) },
@@ -3193,9 +3193,14 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
   check('main list row html: no snooze or age mark', [mainRows.map(r => r.id), mainRows[0].html, mainRows[0].marks.length], [['m1'], '<mark>#todo</mark> main task', 0])
   const delegatedRows = renderList({ delegated: true })
   check(
-    'delegated list row html: age mark unchanged, no snooze mark even with snoozed store',
-    [delegatedRows.map(r => r.id), delegatedRows[0].html, delegatedRows[0].marks.length],
-    [['d1'], '<mark class="age" title="11/26/2026, 7:55:00 PM\ndelegated 11/26/2026, 7:00:00 PM">5m · 2w · $1.50</mark> <mark>#todo</mark> [delegated] agent task', 1]
+    'delegated list row html: long age mark wraps text in .ltr-text with label first in tooltip, no snooze mark even with snoozed store',
+    [delegatedRows.map(r => r.id), delegatedRows[0].div.className, delegatedRows[0].html, delegatedRows[0].marks.length],
+    [
+      ['d1'],
+      'list-item ltr',
+      '<mark class="age" title="5m · 2w · $1.50\n11/26/2026, 7:55:00 PM\ndelegated 11/26/2026, 7:00:00 PM">5m · 2w · $1.50</mark> <span class="ltr-text"><mark>#todo</mark> [delegated] agent task</span>',
+      1,
+    ]
   )
   check('snoozed render: reading snooze time does not save global_store', storeSaves, [])
 
@@ -3236,7 +3241,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       '<mark class="age" title="5m · 2w · $1.50\n11/26/2026, 7:55:00 PM\ndelegated 11/26/2026, 7:00:00 PM">5m · 2w · $1.50</mark> <span class="rtl-text" style="direction: rtl; text-align: left">&lrm;delegated prefix <mark>#todo</mark></span>',
       'list-item rtl',
       '<mark class="age" title="5m · 2w · $1.50\n11/26/2026, 7:55:00 PM\ndelegated 11/26/2026, 7:00:00 PM">5m · 2w · $1.50</mark> <mark class="waits" title="checkin: came up for you; click the bell to clear it">checkin</mark> <span class="rtl-text" style="direction: rtl; text-align: left">&lrm;delegated bell prefix <mark>#todo</mark></span>',
-      'list-item',
+      'list-item ltr',
     ]
   )
   const rtlMain = byId(renderList({}, [...items, ...rtlItems], { bellsBase: {} }))
@@ -3282,6 +3287,123 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       '<mark class="age" title="11/26/2026, 11:00:00 PM">3h</mark> <span class="rtl-text" style="direction: rtl; text-align: left; text-overflow: clip">&lrm;snoozed prefix <mark>#todo</mark></span>',
       'list-item',
       null,
+    ]
+  )
+
+  // NARROW DELEGATED LTR ROWS (2026-11-30): a delegated row that reads from the left with a mark
+  // longer than the 4ch floor carries class `ltr` and wraps its text in `<span class="ltr-text">`
+  // so mark.age can truncate at its end while bell and tag stay whole, and age.title begins with
+  // the full mark text; short bare ages (<= 4 chars), main/snoozed LTR rows, and RTL rows stay as before
+  const wakeAt = FIXED_NOW + 24 * 3_600_000
+  const longLtrState = (extra = {}) => ({
+    _agent: {
+      state: {
+        held: 'agent',
+        reason: 'delegated',
+        project: true,
+        epoch: 2,
+        surfaced: 1,
+        updated: FIXED_NOW - 5 * 60_000,
+        wake: wakeAt,
+        stats: { children: 3, workers: 5, active: 1, cost: 41.2, sub: 12.5, since: FIXED_NOW - 3_600_000 },
+        ...extra,
+      },
+    },
+  })
+  const makeNamedTodo = (id, label, text, store) => Object.assign(makeTodo(id, text, store), { label, name: label })
+  const ltrItems = [
+    makeTodo('ld_long_bell', '#todo delegated project alpha beta', longLtrState()),
+    makeTodo('ld_short_bell', '#todo short age delegated', {
+      _agent: { state: { held: 'agent', reason: 'delegated', epoch: 1, surfaced: 1, updated: FIXED_NOW - 5 * 60_000 } },
+    }),
+    makeNamedTodo('ld_named_long_bell', '#proj_long', '#proj_long\n#todo delegated named project alpha beta', longLtrState()),
+    makeNamedTodo(
+      'ld_named_child_bell',
+      '#proj_child',
+      '#proj_child\n#todo delegated named child task',
+      longLtrState({ parent: 's-ld_named_long_bell' })
+    ),
+    makeNamedTodo('ld_named_tiny_bell', '#a', '#a\n#todo delegated short label task', longLtrState()),
+    makeNamedTodo('ld_chat_bell', '#chat/vault/33', '#chat/vault/33 [delegated] #todo #_agent/vault\n<<user>> testing the new bell\n', longLtrState()),
+    makeNamedTodo('ld_named_short_age', '#proj_short', '#proj_short\n#todo short age named delegated', {
+      _agent: { state: { held: 'agent', reason: 'delegated', epoch: 1, surfaced: 1, updated: FIXED_NOW - 5 * 60_000 } },
+    }),
+  ]
+  const prevTz = process.env.TZ
+  process.env.TZ = 'UTC'
+  let ltrDelegated, safariLtrDelegated
+  try {
+    ltrDelegated = byId(renderList({ delegated: true }, [...items, ...rtlItems, ...ltrItems], { bellsBase: {} }))
+    safariLtrDelegated = byId(
+      renderList({ delegated: true }, [ltrItems[0]], {
+        bellsBase: {},
+        userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15',
+      })
+    )
+  } finally {
+    if (prevTz === undefined) delete process.env.TZ
+    else process.env.TZ = prevTz
+  }
+  const expectedLongLabel = '5m · 3c · 5w · $41.20 (sub $12.50) · ⏰ 11/27 20:00'
+  check(
+    'ltr delegated long row html: class ltr, .ltr-text, bell preserved, and tooltip starts with full mark',
+    [
+      ltrDelegated.ld_long_bell.div.className,
+      ltrDelegated.ld_long_bell.div.style.direction ?? null,
+      ltrDelegated.ld_long_bell.marks[0].title.split('\n')[0],
+      typeof ltrDelegated.ld_long_bell.marks[1].onclick,
+      ltrDelegated.ld_long_bell.html,
+    ],
+    [
+      'list-item ltr',
+      null,
+      expectedLongLabel,
+      'function',
+      `<mark class="age" title="${expectedLongLabel}\n11/26/2026, 7:55:00 PM\ndelegated 11/26/2026, 7:00:00 PM\nnext wake 11/27/2026, 8:00:00 PM">${expectedLongLabel}</mark> <mark class="waits" title="checkin: came up for you; click the bell to clear it">checkin</mark> <span class="ltr-text"><mark>#todo</mark> delegated project alpha beta</span>`,
+    ]
+  )
+  // what stands before the todo tag is the row's .ltr-lead, and .ltr-text begins with the tag
+  const ltrRest = id => ltrDelegated[id].html.slice(ltrDelegated[id].html.indexOf('</mark> <span'))
+  check(
+    'ltr delegated row html: a name the row adds, a child with its arrow, a name of two characters, and a chat that became a todo (its name and state marker in the snippet) all stand in .ltr-lead before the tag',
+    [
+      ltrDelegated.ld_named_long_bell.div.className,
+      ltrDelegated.ld_named_long_bell.marks[0].title.split('\n')[0],
+      ltrDelegated.ld_named_long_bell.html,
+      ltrRest('ld_named_child_bell'),
+      ltrRest('ld_named_tiny_bell'),
+      ltrRest('ld_chat_bell'),
+    ],
+    [
+      'list-item ltr',
+      expectedLongLabel,
+      `<mark class="age" title="${expectedLongLabel}\n11/26/2026, 7:55:00 PM\ndelegated 11/26/2026, 7:00:00 PM\nnext wake 11/27/2026, 8:00:00 PM">${expectedLongLabel}</mark> <mark class="waits" title="checkin: came up for you; click the bell to clear it">checkin</mark> <span class="ltr-lead"><mark>#proj_long</mark> </span><span class="ltr-text"><mark>#todo</mark> delegated named project alpha beta</span>`,
+      '</mark> <span class="ltr-lead">↳ <mark>#proj_child</mark> </span><span class="ltr-text"><mark>#todo</mark> delegated named child task</span>',
+      '</mark> <span class="ltr-lead"><mark>#a</mark> </span><span class="ltr-text"><mark>#todo</mark> delegated short label task</span>',
+      '</mark> <span class="ltr-lead"><mark>#chat/vault/33</mark> [delegated] </span><span class="ltr-text"><mark>#todo</mark> testing the new bell</span>',
+    ]
+  )
+  check(
+    'ltr delegated short age row html: bare age stays inline without .ltr-text or repeated tooltip line (unnamed and named)',
+    [
+      ltrDelegated.ld_short_bell.div.className,
+      ltrDelegated.ld_short_bell.html,
+      ltrDelegated.ld_named_short_age.div.className,
+      ltrDelegated.ld_named_short_age.html,
+    ],
+    [
+      'list-item',
+      '<mark class="age" title="11/26/2026, 7:55:00 PM">5m</mark> <mark class="waits" title="checkin: came up for you; click the bell to clear it">checkin</mark> <mark>#todo</mark> short age delegated',
+      'list-item',
+      '<mark class="age" title="11/26/2026, 7:55:00 PM">5m</mark> <mark class="waits" title="checkin: came up for you; click the bell to clear it">checkin</mark> <mark>#proj_short</mark> <mark>#todo</mark> short age named delegated',
+    ]
+  )
+  check(
+    'ltr delegated safari: .ltr-text keeps default ellipsis without rtl clip override',
+    [safariLtrDelegated.ld_long_bell.div.className, safariLtrDelegated.ld_long_bell.html],
+    [
+      'list-item ltr',
+      `<mark class="age" title="${expectedLongLabel}\n11/26/2026, 7:55:00 PM\ndelegated 11/26/2026, 7:00:00 PM\nnext wake 11/27/2026, 8:00:00 PM">${expectedLongLabel}</mark> <mark class="waits" title="checkin: came up for you; click the bell to clear it">checkin</mark> <span class="ltr-text"><mark>#todo</mark> delegated project alpha beta</span>`,
     ]
   )
 }
