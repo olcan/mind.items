@@ -564,7 +564,7 @@ function __render(widget, widget_item) {
         div.appendChild(span)
         if (cut_label) {
           const label_mark = document.createElement('mark')
-          label_mark.className = row_label.length > 4 ? 'ltr-label' : 'ltr-label short'
+          label_mark.className = 'ltr-label'
           label_mark.innerText = row_label
           if (parent) div.prepend('↳ ', label_mark, ' ')
           else div.prepend(label_mark, ' ')

@@ -244,10 +244,11 @@
      from the left with a long age mark uses the same flex layout with .ltr-text (and on a named
      row a shrinkable mark.ltr-label before it, so .ltr-text begins at the todo tag); on a narrow
      delegated row, width goes first to the bell (whole), then to the text box (keeping the tag
-     and a little adjacent text), then to the leading name (down to 4ch with an ellipsis), and
-     the delegated age mark takes what is left with a trailing ellipsis down to its leading age
-     (the short snoozed time-left mark stays uncut). On .ltr rows mark.age fixes its line height
-     to the primary monospace metric so an emoji in the wake suffix never grows its box */
+     and a little adjacent text), then to the leading name (down to 2ch with an ellipsis; no
+     label is shorter), and the delegated age mark takes what is left with a trailing ellipsis
+     down to its leading age (the short snoozed time-left mark stays uncut). On .ltr rows
+     mark.age fixes its line height to the widget font's own (JetBrains Mono: 1.32) so the clock
+     in a wake suffix never grows its box */
   #widget .list-item:is(.rtl, .ltr) {
     display: flex;
     align-items: baseline;
@@ -270,14 +271,10 @@
   }
   #widget .list-item.ltr > mark.ltr-label {
     flex: 0 1 auto;
-    min-width: 4ch;
+    min-width: 2ch;
     line-height: normal;
     overflow: hidden;
     text-overflow: ellipsis;
-  }
-  #widget .list-item.ltr > mark.ltr-label.short {
-    flex: none;
-    min-width: 0;
   }
   #widget .list-item:is(.rtl, .ltr) > :is(.rtl-text, .ltr-text) {
     flex: 1 0 13ch;
