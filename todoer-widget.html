@@ -241,14 +241,14 @@
   }
   /* a row whose text comes before the todo tag truncates on the left inside .rtl-text while
      prepended marks (age, time-left, bell) stay at the left edge, and a delegated row that reads
-     from the left with a long age mark uses the same flex layout with .ltr-text (and on a named
-     row a shrinkable mark.ltr-label before it, so .ltr-text begins at the todo tag); on a narrow
-     delegated row, width goes first to the bell (whole), then to the text box (keeping the tag
-     and a little adjacent text), then to the leading name (down to 2ch with an ellipsis; no
-     label is shorter), and the delegated age mark takes what is left with a trailing ellipsis
-     down to its leading age (the short snoozed time-left mark stays uncut). On .ltr rows
-     mark.age fixes its line height to the widget font's own (JetBrains Mono: 1.32) so the clock
-     in a wake suffix never grows its box */
+     from the left with a long age mark uses the same flex layout with .ltr-text (and whatever
+     stands before the todo tag, a name, a state marker, a child's arrow, in a shrinkable
+     .ltr-lead before it, so .ltr-text begins at the tag); on a narrow delegated row, width goes
+     first to the bell (whole), then to the text box (keeping the tag and a little adjacent
+     text), then to that lead (down to 2ch with an ellipsis), and the delegated age mark takes
+     what is left with a trailing ellipsis down to its leading age (the short snoozed time-left
+     mark stays uncut). On .ltr rows mark.age fixes its line height to the widget font's own
+     (JetBrains Mono: 1.32) so the clock in a wake suffix never grows its box */
   #widget .list-item:is(.rtl, .ltr) {
     display: flex;
     align-items: baseline;
@@ -269,10 +269,9 @@
     line-height: 1.32;
     line-height: round(1.32em, 1px);
   }
-  #widget .list-item.ltr > mark.ltr-label {
+  #widget .list-item.ltr > .ltr-lead {
     flex: 0 1 auto;
     min-width: 2ch;
-    line-height: normal;
     overflow: hidden;
     text-overflow: ellipsis;
   }

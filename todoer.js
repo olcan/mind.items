@@ -530,6 +530,7 @@ function __render(widget, widget_item) {
       ? _row_html(snippet_shown.trimEnd(), cut) + ' ' + _row_html(asked_shown, { more: question.more })
       : _row_html(snippet_shown, cut)
     if (state?.worktree && review_anchor === undefined) review_anchor = _review_anchor_builder()
+    html = _decorate_row(html, text, state, review_anchor, parent, _row_label(item, shown))
 
     // determine suffix vs prefix snippet based on #todo suffix match
     // (a row that ends in its question reads from the left, as a suffix snippet does)
@@ -541,34 +542,25 @@ function __render(widget, widget_item) {
       : ''
     // a delegated row that reads from the left uses the same flex layout and inner text box as a
     // left-cut row whenever its mark is longer than the 4ch floor (a shorter bare age cannot be
-    // cut and stays inline so min-width: 4ch never widens it); on a named row the leading label
-    // stands before .ltr-text as its own shrinkable mark so .ltr-text begins at the todo tag
+    // cut and stays inline so min-width: 4ch never widens it)
     const cut_age = !rtl && delegated && age_label.length > 4
-    const row_label = _row_label(item, shown)
-    const cut_label = cut_age && row_label
-    html = _decorate_row(
-      html,
-      text,
-      state,
-      review_anchor,
-      cut_label ? null : parent,
-      cut_label ? null : row_label
-    )
     if (!rtl) {
       if (!question && !text.startsWith('#todo')) fatal('missing #todo prefix') // sanity check
       if (cut_age) {
+        // what stands before the todo tag (a name, a state marker, a child's arrow) goes into a
+        // box of its own that can shrink (.ltr-lead), so that .ltr-text begins with the tag itself
+        const at = html.search(/<mark>#todo<\/mark>/i)
         div.classList.add('ltr')
+        if (at > 0) {
+          const lead = document.createElement('span')
+          lead.className = 'ltr-lead'
+          lead.innerHTML = html.slice(0, at)
+          div.appendChild(lead)
+        }
         const span = document.createElement('span')
         span.className = 'ltr-text'
-        span.innerHTML = html
+        span.innerHTML = at > 0 ? html.slice(at) : html
         div.appendChild(span)
-        if (cut_label) {
-          const label_mark = document.createElement('mark')
-          label_mark.className = 'ltr-label'
-          label_mark.innerText = row_label
-          if (parent) div.prepend('↳ ', label_mark, ' ')
-          else div.prepend(label_mark, ' ')
-        }
       } else {
         div.innerHTML = html
       }
