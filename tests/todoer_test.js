@@ -7684,20 +7684,28 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       // Largest group count (_BIN_BUTTONS_MAX): derived from tables, handed as `max`, never exceeded by any row
       const binMax = s.eval('_BIN_BUTTONS_MAX')
       const handedCases = []
-      for (const peer of [false, true]) {
-        for (const it of [t1, t2, rep, snz, dlPlain, dlg, null]) {
-          const btns = hand(it, peer)
-          handedCases.push([btns.length, s.win._key_buttons_guests?.max])
+      for (const withPusher of [false, true]) {
+        if (withPusher) s.makeItem('pusher', { name: '#pusher', tags: ['#pusher'], tags_raw: ['#pusher', '#_listen'], store: { dest: 'olcan/vault' } })
+        for (const peer of [false, true]) {
+          for (const it of [t1, t2, rep, snz, dlPlain, dlg, null]) {
+            const btns = hand(it, peer)
+            handedCases.push([btns.length, s.win._key_buttons_guests?.max])
+          }
+        }
+        if (withPusher) {
+          s.items.delete('pusher')
+          s.items.delete('s-pusher')
+          s.items.delete('#pusher')
         }
       }
-      check('bin buttons max: hands _BIN_BUTTONS_MAX derived from tables (8) and no handed group exceeds it',
+      check('bin buttons max: hands _BIN_BUTTONS_MAX derived from tables (9) and no handed group exceeds it',
         [
           binMax,
           handedCases.every(([, m]) => m === binMax),
           handedCases.every(([n, m]) => n <= m),
           Math.max(...handedCases.map(([n]) => n)),
         ],
-        [8, true, true, 8])
+        [9, true, true, 9])
       // Own piece (without #key_buttons): puts fixed buttons first (left) with data-fixed="1",
       // while window._key_buttons_guests still hands them last; keeps its own 18 px gap with no extra margin
       delete s.win._key_buttons
@@ -9657,7 +9665,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               's:a snoozed todo is selected',
               'x:a todo of the main or the snoozed list is selected, with no unsaved edit in it',
               'b:a row or todo with a bell is selected',
-              'h:a row of an item an agent wrote is selected, and the pusher has a destination',
+              'h:a saved item is selected, and the pusher has a destination',
               'u:a delegated todo is selected, with no unsaved edit in it',
               'w:another window of the app is open, and this window is not linked',
               'w:this window is linked with the other window',
@@ -11170,8 +11178,12 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           const other = s.makeItem('other', { saved_id: 's-other', text: '#other\nOther note', tags: ['#other'], tags_visible: [] })
           const unsaved = s.makeItem('unsaved', { saved_id: null, text: '#unsaved\nDraft', tags: ['#unsaved'], tags_visible: [] })
           s.makeItem('sn1', { tags_visible: ['#todo'], store: { _todoer: { snoozed: 9_999_999 } } })
+          s.makeItem('snBell', { tags_visible: ['#todo'], store: { _todoer: { snoozed: 9_999_999 } } })
           s.makeItem('dl1', { tags_visible: ['#todo'], store: { _agent: { state: { held: 'agent', epoch: 1 } } } })
+          s.makeItem('dl2', { tags_visible: ['#todo'], store: { _agent: { state: { held: 'agent', epoch: 1 } } } })
+          s.makeItem('unsavedTodo', { saved_id: null, tags_visible: ['#todo'] })
           s.makeItem('offTodo', { tags_visible: ['#todo'] })
+          s.makeItem('offTodoBell', { tags_visible: ['#todo'], store: { _agent: { state: { held: 'owner', reason: 'question', epoch: 1, surfaced: 2 } } } })
           s.makeItem('unlisted', { tags: ['#unlisted'], tags_visible: [] })
           const main = s.makeWidget({
             rows: [
@@ -11179,10 +11191,11 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               { id: 'rep', waits: 'reply', bell: true },
               { id: 'note', waits: 'item', bell: true },
               { id: 't2' },
+              { id: 'unsavedTodo' },
             ],
           })
-          s.makeWidget({ snoozed: true, rows: [{ id: 'sn1' }] })
-          s.makeWidget({ delegated: true, rows: [{ id: 'dl1', bell: true, bellCount: 1 }] })
+          s.makeWidget({ snoozed: true, rows: [{ id: 'sn1' }, { id: 'snBell', bell: true, bellCount: 1 }] })
+          s.makeWidget({ delegated: true, rows: [{ id: 'dl1', bell: true, bellCount: 1 }, { id: 'dl2' }] })
           s.env._row_keys()
           const sendKey = (k, extra = {}) => {
             let prevented = false
@@ -11391,28 +11404,166 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           ])
         }
 
-        // (f) Non-item rows (todos, replies, off-list todo, unlisted, none): no history button, forwarded KeyH, inactive shortcut
+        // (f) All selected saved items (todos in all three lists with/without bell, reply row, off-list todo, plain item):
+        //     exact button order with history right after bell (else before bins, or alone on a plain item)
+        {
+          const h = makeHistoryStage({ keyButtons: true })
+          const hOwn = makeHistoryStage({ keyButtons: false })
+          const guestOrder = box => {
+            h.s.setBox(box)
+            const it = box ? h.s.env._item(box) : null
+            h.s.env._bin_buttons(it)
+            return (h.s.win._key_buttons_guests?.buttons ?? []).map(b => b.name)
+          }
+          const ownOrder = box => {
+            hOwn.s.setBox(box)
+            const it = box ? hOwn.s.env._item(box) : null
+            hOwn.s.env._bin_buttons(it)
+            return (hOwn.s.doc.querySelector('.todoer-bin-buttons')?.children ?? []).map(b => b.className.split(/\s+/)[0])
+          }
+          const rows = [
+            ['#t1', ['bell', 'history', 'agent', 'done', 'snooze', 'cancel', 'up', 'down']],
+            ['#t2', ['history', 'agent', 'done', 'snooze', 'cancel', 'up', 'down']],
+            ['#snBell', ['bell', 'history', 'agent', 'done', 'snooze', 'cancel', 'up', 'down']],
+            ['#sn1', ['history', 'agent', 'done', 'snooze', 'cancel', 'up', 'down']],
+            ['#dl1', ['bell', 'history', 'agent', 'owner', 'up', 'down']],
+            ['#dl2', ['history', 'agent', 'owner', 'up', 'down']],
+            ['#rep', ['bell', 'history', 'up', 'down']],
+            ['#note', ['bell', 'history', 'up', 'down']],
+            ['#offTodo', ['history', 'agent', 'done', 'snooze', 'cancel', 'up', 'down']],
+            ['#offTodoBell', ['bell', 'history', 'agent', 'done', 'snooze', 'cancel', 'up', 'down']],
+            ['#unlisted', ['history']],
+            ['', []],
+          ]
+          // plain item with a second window peer: history then window, no up/down
+          h.s.win._todoer_windows = { peers: new Map([['peer', { seen: Date.now(), used: Date.now() }]]) }
+          const plainWithWin = guestOrder('#unlisted')
+          h.s.win._todoer_windows = null
+          check(
+            'history all items: exact button order for main/snoozed/delegated todos (with and without bell), reply, off-list todo, and plain item alone',
+            [
+              rows.map(([box]) => [box, guestOrder(box)]),
+              ownOrder('#t1'),
+              ownOrder('#t2'),
+              ownOrder('#unlisted'),
+              plainWithWin,
+            ],
+            [
+              rows,
+              ['up', 'down', 'bell', 'history', 'agent', 'done', 'snooze', 'cancel'],
+              ['up', 'down', 'history', 'agent', 'done', 'snooze', 'cancel'],
+              ['history'],
+              ['history', 'window'],
+            ]
+          )
+        }
+
+        // (f2) Same five kinds without destination (dest: null) and unsaved items (saved_id: null):
+        //      no history button anywhere, KeyH forwards, _row_can('history') false, nothing opens
+        {
+          const hNoDest = makeHistoryStage({ dest: null, keyButtons: true })
+          const fiveKinds = ['#t1', '#t2', '#snBell', '#sn1', '#dl1', '#dl2', '#rep', '#offTodo', '#offTodoBell', '#unlisted', '#note']
+          const noDestResults = fiveKinds.map(box => {
+            hNoDest.s.setBox(box)
+            hNoDest.s.env._bin_buttons(hNoDest.s.env._item(box))
+            const names = (hNoDest.s.win._key_buttons_guests?.buttons ?? []).map(b => b.name)
+            return [box, names.includes('history'), hNoDest.s.env._row_can('history'), hNoDest.sendKey('KeyH')]
+          })
+          const hUnsaved = makeHistoryStage({ keyButtons: true })
+          const unsavedResults = ['#unsaved', '#unsavedTodo'].map(box => {
+            hUnsaved.s.setBox(box)
+            hUnsaved.s.env._bin_buttons(hUnsaved.s.env._item(box))
+            const names = (hUnsaved.s.win._key_buttons_guests?.buttons ?? []).map(b => b.name)
+            return [box, names, hUnsaved.s.env._row_can('history'), hUnsaved.sendKey('KeyH')]
+          })
+          check(
+            'history absent across all item kinds: no destination or unsaved item shows no history button, forwards KeyH, and keeps _row_can false',
+            [noDestResults, hNoDest.opened.length, unsavedResults, hUnsaved.opened.length],
+            [
+              fiveKinds.map(box => [box, false, false, { prevented: false, res: 'prior:KeyH' }]),
+              0,
+              [
+                ['#unsaved', [], false, { prevented: false, res: 'prior:KeyH' }],
+                ['#unsavedTodo', ['agent', 'done', 'snooze', 'cancel', 'up', 'down'], false, { prevented: false, res: 'prior:KeyH' }],
+              ],
+              0,
+            ]
+          )
+        }
+
+        // (f3) Key h, _row_can('history'), and button press on a todo row, reply row, off-list todo, and plain item:
+        //      opens exact address once while held, leaves row/bell/selection/box intact, forwards other keys on plain item
         {
           const h = makeHistoryStage()
-          const targets = ['#t1', '#t2', '#sn1', '#dl1', '#rep', '#offTodo', '#unlisted', '']
-          const results = targets.map(box => {
+          const checkOpen = async (box, expectedSavedId) => {
             h.s.setBox(box)
-            const item = box ? h.s.env._item(box) : null
-            h.s.env._bin_buttons(item)
-            const names = (h.s.doc.querySelector('.todoer-bin-buttons')?.children ?? []).map(b => b.className.split(/\s+/)[0])
-            const key = h.sendKey('KeyH')
-            return [box, names.includes('history'), key, h.hShortcutActive()]
-          })
-          const t1Row = h.main.list.children.find(r => r.getAttribute('data-id') == 't1')
-          const repRow = h.main.list.children.find(r => r.getAttribute('data-id') == 'rep')
-          const directRefusals = [h.s.env._bin_act('history', h.t1, t1Row, false), h.s.env._bin_act('history', h.rep, repRow, false)]
+            const it = h.s.env._item(box)
+            h.s.env._bin_buttons(it)
+            const canBefore = h.s.env._row_can('history')
+            const prior0 = h.prior.length
+            const opened0 = h.opened.length
+            const first = h.sendKey('KeyH')
+            const held = h.sendKey('KeyH', { repeat: true })
+            await new Promise(r => setTimeout(r, 0))
+            const afterKey = [
+              box,
+              canBefore,
+              first,
+              held,
+              h.opened.slice(opened0),
+              h.prior.length - prior0,
+              h.s.getBox(),
+              !!h.s.win._todoer_bin_busy,
+            ]
+            // also click the drawn history button
+            const btn = h.s.doc.querySelector('.todoer-bin-buttons')?.children.find(b => b.className == 'history')
+            const opened1 = h.opened.length
+            await btn?.onclick?.()
+            return [afterKey, h.opened.slice(opened1)]
+          }
+          const t1Res = await checkOpen('#t1', 's-t1')
+          const t2Res = await checkOpen('#t2', 's-t2')
+          const repRes = await checkOpen('#rep', 's-rep')
+          const offRes = await checkOpen('#offTodo', 's-offTodo')
+          const plainRes = await checkOpen('#unlisted', 's-unlisted')
+          // on plain item: modified h, focused field, and non-history keys (d, b, x) forward untouched
+          h.s.setBox('#unlisted')
+          h.s.env._bin_buttons(h.s.env._item('#unlisted'))
+          const modH = h.sendKey('KeyH', { ctrlKey: true })
+          h.s.doc.activeElement = { tagName: 'TEXTAREA', isContentEditable: false }
+          const focusedH = h.sendKey('KeyH')
+          h.s.doc.activeElement = null
+          h.s.env._item('#unlisted')._global_store = { _agent: { state: { held: 'owner', reason: 'question', epoch: 1, surfaced: 2 } } }
+          const otherKeys = ['KeyD', 'KeyB', 'KeyX'].map(k => h.sendKey(k))
           check(
-            'history row kinds: todo rows (main, snoozed, delegated, off-list), reply rows, and unlisted items never show history button, forward KeyH, and keep shortcut inactive',
-            [results, directRefusals, h.opened.length],
+            'history key and press on todos, reply, off-list todo, and plain item: _row_can true, h and click open exact URL once while held, other keys on plain item forward',
             [
-              targets.map(box => [box, false, { prevented: false, res: 'prior:KeyH' }, false]),
-              [false, false],
+              t1Res,
+              t2Res,
+              repRes,
+              offRes,
+              plainRes,
+              h.s.actions.length,
+              h.s.selected.length,
+              modH,
+              focusedH,
+              otherKeys,
+            ],
+            [
+              [['#t1', true, { prevented: true, res: null }, { prevented: true, res: null }, ['https://github.com/olcan/vault/commits/master/items/s-t1.md'], 0, '#t1', false], ['https://github.com/olcan/vault/commits/master/items/s-t1.md']],
+              [['#t2', true, { prevented: true, res: null }, { prevented: true, res: null }, ['https://github.com/olcan/vault/commits/master/items/s-t2.md'], 0, '#t2', false], ['https://github.com/olcan/vault/commits/master/items/s-t2.md']],
+              [['#rep', true, { prevented: true, res: null }, { prevented: true, res: null }, ['https://github.com/olcan/vault/commits/master/items/s-rep.md'], 0, '#rep', false], ['https://github.com/olcan/vault/commits/master/items/s-rep.md']],
+              [['#offTodo', true, { prevented: true, res: null }, { prevented: true, res: null }, ['https://github.com/olcan/vault/commits/master/items/s-offTodo.md'], 0, '#offTodo', false], ['https://github.com/olcan/vault/commits/master/items/s-offTodo.md']],
+              [['#unlisted', true, { prevented: true, res: null }, { prevented: true, res: null }, ['https://github.com/olcan/vault/commits/master/items/s-unlisted.md'], 0, '#unlisted', false], ['https://github.com/olcan/vault/commits/master/items/s-unlisted.md']],
               0,
+              0,
+              { prevented: false, res: 'prior:KeyH' },
+              { prevented: false, res: 'prior:KeyH' },
+              [
+                { prevented: false, res: 'prior:KeyD' },
+                { prevented: false, res: 'prior:KeyB' },
+                { prevented: false, res: 'prior:KeyX' },
+              ],
             ]
           )
         }
@@ -11445,6 +11596,325 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               false,
               true,
               true,
+            ]
+          )
+        }
+
+        // (h) Point 1: newly created item whose label stays selected draws empty before first save
+        //     and automatically adds history once saved_id arrives (including late saves > 30 s,
+        //     with no keypress, reselect, or manual redraw)
+        {
+          const attachFakeClock = env => {
+            let now = 1_000_000
+            let nextId = 1
+            const timers = new Map()
+            const tasks = new Map()
+            let dispatches = 0
+            let taskTicks = 0
+            env.Date = { now: () => now }
+            const schedule = (fn, ms) => {
+              const id = nextId++
+              timers.set(id, { at: now + (ms ?? 0), fn })
+              return id
+            }
+            const clear = id => timers.delete(id)
+            env.setTimeout = schedule
+            env.clearTimeout = clear
+            env._todoer.dispatch_task = (name, fn, delay = 0, repeat = -1) => {
+              dispatches++
+              const prev = tasks.get(name)
+              if (prev) clear(prev.timerId)
+              const entry = { timerId: null }
+              const run = () => {
+                if (tasks.get(name) !== entry) return
+                taskTicks++
+                const out = fn()
+                if (tasks.get(name) !== entry) return
+                if (out === null) tasks.delete(name)
+                else if (out >= 0) entry.timerId = schedule(run, out)
+                else if (repeat >= 0) entry.timerId = schedule(run, repeat)
+                else tasks.delete(name)
+              }
+              tasks.set(name, entry)
+              entry.timerId = schedule(run, delay)
+              return entry
+            }
+            env._todoer.cancel_task = name => {
+              const prev = tasks.get(name)
+              if (!prev) return
+              clear(prev.timerId)
+              tasks.delete(name)
+            }
+            env._todoer.pending_task = name => tasks.has(name)
+            const advance = ms => {
+              const target = now + ms
+              while (true) {
+                let due = null
+                for (const [id, t] of timers) {
+                  if (t.at <= target && (!due || t.at < due.t.at)) due = { id, t }
+                }
+                if (!due) break
+                timers.delete(due.id)
+                now = due.t.at
+                due.t.fn()
+              }
+              now = target
+            }
+            return { timers, tasks, advance, dispatches: () => dispatches, taskTicks: () => taskTicks }
+          }
+
+          // Already saved item starts no task
+          const hS = makeHistoryStage({ keyButtons: true })
+          const ts = attachFakeClock(hS.s.env)
+          hS.s.setBox('#other')
+          hS.s.env._bin_buttons(hS.other)
+          const savedStartsNone = [ts.timers.size, ts.dispatches()]
+
+          // With #key_buttons guest strip (fast save)
+          let guestDraws = 0
+          const hG = makeHistoryStage({ keyButtons: true })
+          hG.s.win._key_buttons.guest = () => guestDraws++
+          const tg = attachFakeClock(hG.s.env)
+          hG.s.setBox('#unsaved ')
+          hG.s.env._bin_buttons(hG.unsaved)
+          const beforeGuest = [
+            (hG.s.win._key_buttons_guests?.buttons ?? []).map(b => b.name),
+            hG.s.env._row_can('history'),
+            tg.timers.size,
+          ]
+          // Still unsaved after one 250 ms tick -> stays empty and keeps watching
+          tg.advance(250)
+          const stillUnsaved = [
+            (hG.s.win._key_buttons_guests?.buttons ?? []).map(b => b.name),
+            tg.timers.size,
+          ]
+          // First save assigns saved_id with nothing else done -> next tick draws history automatically
+          const drawsBeforeSave = guestDraws
+          hG.unsaved.saved_id = 's-unsaved-1'
+          tg.advance(250)
+          const afterGuest = [
+            (hG.s.win._key_buttons_guests?.buttons ?? []).map(b => b.name),
+            guestDraws - drawsBeforeSave,
+            tg.timers.size,
+            hG.s.env._row_can('history'),
+          ]
+          const guestHistBtn = hG.s.win._key_buttons_guests?.buttons?.find(b => b.name == 'history')
+          await guestHistBtn?.press?.()
+
+          // Without #key_buttons (standalone fallback piece)
+          const hF = makeHistoryStage({ keyButtons: false })
+          const tf = attachFakeClock(hF.s.env)
+          hF.s.setBox('#unsaved ')
+          hF.s.env._bin_buttons(hF.unsaved)
+          const beforeFallback = [
+            (hF.s.doc.querySelector('.todoer-bin-buttons')?.children ?? []).map(b => b.className.split(/\s+/)[0]),
+            tf.timers.size,
+          ]
+          hF.unsaved.saved_id = 's-unsaved-2'
+          tf.advance(250)
+          const pF = hF.s.doc.querySelector('.todoer-bin-buttons')
+          const afterFallback = [
+            pF?.hidden ?? true,
+            (pF?.children ?? []).map(b => b.className.split(/\s+/)[0]),
+            tf.timers.size,
+          ]
+
+          // Ends on another selection (with or without _bin_buttons), switching to a second unsaved item,
+          // lost pusher destination, or deleted item
+          const hC = makeHistoryStage({ keyButtons: true })
+          const tc = attachFakeClock(hC.s.env)
+          const unsaved2 = hC.s.makeItem('unsaved2', { saved_id: null, text: '#unsaved2 Second unsaved', tags: ['#unsaved2'], tags_visible: [] })
+          hC.s.setBox('#unsaved')
+          hC.s.env._bin_buttons(hC.unsaved)
+          const armed = tc.timers.size
+          hC.s.setBox('#other')
+          hC.s.env._bin_buttons(hC.other)
+          const afterSwitchDraw = tc.timers.size
+          // Switch away without calling _bin_buttons -> task reads current selection and ends itself
+          hC.s.setBox('#unsaved')
+          hC.s.env._bin_buttons(hC.unsaved)
+          hC.s.setBox('#other')
+          tc.advance(250)
+          const afterSilentSwitch = tc.timers.size
+          // Switch directly from unsaved -> second unsaved item -> watches and draws the second item
+          hC.s.setBox('#unsaved')
+          hC.s.env._bin_buttons(hC.unsaved)
+          hC.s.setBox('#unsaved2')
+          hC.s.env._bin_buttons(unsaved2)
+          unsaved2.saved_id = 's-unsaved-2b'
+          tc.advance(250)
+          await hC.s.win._key_buttons_guests?.buttons?.find(b => b.name == 'history')?.press?.()
+          const afterSecondUnsaved = [
+            (hC.s.win._key_buttons_guests?.buttons ?? []).map(b => b.name),
+            tc.timers.size,
+            hC.opened,
+          ]
+          // Lost pusher destination ends the check on next tick
+          hC.s.setBox('#unsaved')
+          hC.s.env._bin_buttons(hC.unsaved)
+          hC.s.env._item('#pusher')._global_store.dest = ''
+          tc.advance(250)
+          const afterLostDest = tc.timers.size
+          // Item deleted (gone) ends the check on next tick
+          hC.s.env._item('#pusher')._global_store.dest = 'olcan/vault'
+          hC.s.setBox('#unsaved')
+          hC.s.env._bin_buttons(hC.unsaved)
+          hC.s.items.delete('unsaved')
+          hC.s.items.delete('#unsaved')
+          tc.advance(250)
+          const afterDeleted = tc.timers.size
+
+          check(
+            'history first save: unsaved selected item starts empty and shows history automatically once saved_id arrives (guests and fallback), ending on another selection, lost destination, or deletion',
+            [savedStartsNone, beforeGuest, stillUnsaved, afterGuest, hG.opened, beforeFallback, afterFallback, armed, afterSwitchDraw, afterSilentSwitch, afterSecondUnsaved, afterLostDest, afterDeleted],
+            [
+              [0, 0],
+              [[], false, 1],
+              [[], 1],
+              [['history'], 1, 0, true],
+              ['https://github.com/olcan/vault/commits/master/items/s-unsaved-1.md'],
+              [[], 1],
+              [false, ['history'], 0],
+              1,
+              0,
+              0,
+              [['history'], 0, ['https://github.com/olcan/vault/commits/master/items/s-unsaved-2b.md']],
+              0,
+              0,
+            ]
+          )
+
+          // Late acknowledgement (> 30 s): named task stays alive without a deadline, backs off from
+          // 250 ms to 2 s after 10 s, does not restart on repeated draws for the same item, and draws
+          // history automatically when saved_id arrives at 31 s
+          let lateDraws = 0
+          const hL = makeHistoryStage({ keyButtons: true })
+          hL.s.win._key_buttons.guest = () => lateDraws++
+          const tl = attachFakeClock(hL.s.env)
+          hL.s.setBox('#unsaved ')
+          hL.s.env._bin_buttons(hL.unsaved)
+          // Second draw for the same unsaved item reuses the pending task instead of restarting it
+          hL.s.env._bin_buttons(hL.unsaved)
+          const dispatchesAfterRedraw = tl.dispatches()
+          tl.advance(10_000)
+          const ticksFirst10s = tl.taskTicks()
+          tl.advance(21_000)
+          const ticksNext21s = tl.taskTicks() - ticksFirst10s
+          const at31s = [
+            (hL.s.win._key_buttons_guests?.buttons ?? []).map(b => b.name),
+            tl.timers.size,
+            hL.s.env._todoer.pending_task('bin-buttons-save'),
+            hL.s.env._row_can('history'),
+          ]
+          const drawsBeforeLate = lateDraws
+          hL.unsaved.saved_id = 's-unsaved-late'
+          tl.advance(2_000)
+          const afterLate = [
+            (hL.s.win._key_buttons_guests?.buttons ?? []).map(b => b.name),
+            lateDraws - drawsBeforeLate,
+            tl.timers.size,
+            hL.s.env._todoer.pending_task('bin-buttons-save'),
+            hL.s.env._row_can('history'),
+          ]
+          await hL.s.win._key_buttons_guests?.buttons?.find(b => b.name == 'history')?.press?.()
+
+          check(
+            'history first save (late): stays alive past 30 s (backing off after 10 s) and shows history automatically when saved_id arrives at 31 s',
+            [dispatchesAfterRedraw, ticksFirst10s, ticksNext21s, at31s, afterLate, hL.opened],
+            [
+              1,
+              40,
+              10,
+              [[], 1, true, false],
+              [['history'], 1, 0, false, true],
+              ['https://github.com/olcan/vault/commits/master/items/s-unsaved-late.md'],
+            ]
+          )
+        }
+
+        // (i) Point 2: standalone fallback bar leaves out history when adding it would hide the
+        //     whole strip (360 px two-window 9->8, 320 px one-window 8->7), keeps it where it fits,
+        //     never shows an empty pill when history is sole, and keeps h working under the same rule as other keys
+        {
+          const h = makeHistoryStage({ keyButtons: false })
+          // Attach real CSS width calculation (padding 28 + border-right 1 + 24*n + 18*(n-1) = 42*n + 11)
+          const attachCssWidth = piece => {
+            piece.getBoundingClientRect = () => {
+              const n = piece.children.filter(b => !b.hidden).length
+              return { width: n ? 29 + n * 24 + (n - 1) * 18 : 29 }
+            }
+          }
+          const snapAt = width => {
+            h.s.win.innerWidth = width
+            h.s.env._bin_buttons_room()
+            const p = h.s.doc.querySelector('.todoer-bin-buttons')
+            return [
+              p.hidden,
+              p.children.filter(b => !b.hidden).map(b => b.className.split(/\s+/)[0]),
+              p.children.filter(b => b.hidden).map(b => b.className.split(/\s+/)[0]),
+              h.s.env._row_can('history'),
+            ]
+          }
+
+          // Single window: belled main-list todo #t1 (8 buttons = 347 px; without history 7 = 305 px)
+          h.s.setBox('#t1')
+          h.s.env._bin_buttons(h.t1)
+          const piece = h.s.doc.querySelector('.todoer-bin-buttons')
+          attachCssWidth(piece)
+          const s360 = snapAt(360)
+          const s320 = snapAt(320)
+          // Key h still opens when history button is hidden for room (same rule as released keys)
+          const hKeyAt320 = h.sendKey('KeyH')
+          await new Promise(r => setTimeout(r, 0))
+          const s300 = snapAt(300)
+          // Released keys and h both stay active even when whole fallback bar is hidden at 300 px
+          const canAt300 = [h.s.env._row_can('done'), h.s.env._row_can('history')]
+
+          // Two windows (peer present): 9 buttons = 389 px; without history 8 = 347 px
+          h.s.win._todoer_windows = { peers: new Map([['peer', { seen: Date.now(), used: Date.now() }]]) }
+          h.s.env._bin_buttons(h.t1)
+          attachCssWidth(piece)
+          const t420 = snapAt(420)
+          const t360 = snapAt(360)
+          const hKeyAt360 = h.sendKey('KeyH')
+          await new Promise(r => setTimeout(r, 0))
+          const t320 = snapAt(320)
+          const t420Back = snapAt(420)
+
+          // Plain item alone (#unlisted, 1 button = 53 px): shows at 60 px, hides whole bar at 40 px (no empty pill)
+          h.s.win._todoer_windows = null
+          h.s.setBox('#unlisted')
+          h.s.env._bin_buttons(h.s.env._item('#unlisted'))
+          attachCssWidth(piece)
+          const p60 = snapAt(60)
+          const p40 = snapAt(40)
+
+          const css = h.s.doc.getElementById('todoer-bin-buttons-style')?.textContent ?? ''
+          const hiddenButtonDisplay = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+            .filter(([, sel]) => sel.split(',').some(s => s.trim().replace(/\s+/g, ' ') == '.todoer-bin-buttons > button[hidden]'))
+            .map(([, , body]) => body.match(/(?:^|;)\s*display\s*:\s*([^;]+)/i)?.[1]?.trim() ?? null)
+
+          check(
+            'history fallback room: drops history alone at 320 px (1 win) and 360 px (2 win) so released controls stay visible, restores on widen, keeps h active, hides sole history when too tight',
+            [s360, s320, hKeyAt320, s300, canAt300, t420, t360, hKeyAt360, t320, t420Back, p60, p40, h.opened, hiddenButtonDisplay],
+            [
+              [false, ['up', 'down', 'bell', 'history', 'agent', 'done', 'snooze', 'cancel'], [], true],
+              [false, ['up', 'down', 'bell', 'agent', 'done', 'snooze', 'cancel'], ['history'], true],
+              { prevented: true, res: null },
+              [true, ['up', 'down', 'bell', 'agent', 'done', 'snooze', 'cancel'], ['history'], true],
+              [true, true],
+              [false, ['up', 'down', 'bell', 'history', 'agent', 'done', 'snooze', 'cancel', 'window'], [], true],
+              [false, ['up', 'down', 'bell', 'agent', 'done', 'snooze', 'cancel', 'window'], ['history'], true],
+              { prevented: true, res: null },
+              [true, ['up', 'down', 'bell', 'agent', 'done', 'snooze', 'cancel', 'window'], ['history'], true],
+              [false, ['up', 'down', 'bell', 'history', 'agent', 'done', 'snooze', 'cancel', 'window'], [], true],
+              [false, ['history'], [], true],
+              [true, ['history'], [], true],
+              [
+                'https://github.com/olcan/vault/commits/master/items/s-t1.md',
+                'https://github.com/olcan/vault/commits/master/items/s-t1.md',
+              ],
+              ['none'],
             ]
           )
         }
