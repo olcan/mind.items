@@ -2204,7 +2204,7 @@ const _BIN_BUTTONS = [
 ]
 const _BIN_BUTTONS_CSS = `
 .todoer-bin-buttons { position: fixed; left: 0; bottom: 0; z-index: 88; display: flex; align-items: center; gap: 18px; box-sizing: border-box; height: 44px; margin: 0; padding: 0 14px; border-top: 1px solid rgba(255, 255, 255, 0.09); border-right: 1px solid rgba(255, 255, 255, 0.09); border-top-right-radius: 12px; background: rgba(17, 17, 17, 0.65); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); box-shadow: 0 0 12px rgba(0, 0, 0, 1) }
-.todoer-bin-buttons[hidden] { display: none }
+.todoer-bin-buttons[hidden], .todoer-bin-buttons > button[hidden] { display: none }
 .todoer-bin-buttons > button { flex: none; display: flex; align-items: center; justify-content: center; width: 24px; height: 24px; margin: 0; padding: 0; border: 0; border-radius: 50%; background: #222; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5); cursor: pointer; -webkit-tap-highlight-color: transparent }
 .todoer-bin-buttons > button:focus { outline: none }
 .todoer-bin-buttons > button:focus-visible { outline: 1px solid currentColor }
@@ -2261,6 +2261,43 @@ function __bin_buttons(target) {
   let piece = document.querySelector('.todoer-bin-buttons')
   // handed over on the window in every case: a strip that is drawn later (its item installed or
   // updated after this) takes them from there and says so (`taken`: the piece of their own goes)
+  // a newly created item whose label stays in the box has no saved id until Firestore acknowledges
+  // it, and no app hook fires on that first save for a label selection; look for `saved_id` every
+  // 250 ms while this unsaved item stays selected and the pusher has a destination, as detect_save
+  // and _send_when_saved do
+  const wait = window._todoer_bin_save
+  const need_save = !!target && !target.saved_id && !!_history_url({ saved_id: '_' })
+  if (wait && (!need_save || wait.id !== target.id || wait.fn !== _bin_buttons)) {
+    if (typeof clearTimeout == 'function') clearTimeout(wait.timer)
+    window._todoer_bin_save = null
+  }
+  if (need_save && !window._todoer_bin_save && typeof setTimeout == 'function') {
+    const id = target.id
+    const until = Date.now() + 30_000
+    const entry = { id, fn: _bin_buttons, timer: null }
+    const poll = () => {
+      if (window._todoer_bin_save !== entry) return
+      const cur = _selected_item()
+      if (cur?.id !== id || !_history_url({ saved_id: '_' })) {
+        window._todoer_bin_save = null
+        return
+      }
+      if (cur.saved_id) {
+        window._todoer_bin_save = null
+        _bin_buttons(cur)
+        return
+      }
+      if (Date.now() >= until) {
+        window._todoer_bin_save = null
+        return
+      }
+      entry.timer = setTimeout(poll, 250)
+      entry.timer?.unref?.()
+    }
+    window._todoer_bin_save = entry
+    entry.timer = setTimeout(poll, 250)
+    entry.timer?.unref?.()
+  }
   const changed = window._key_buttons_guests?.drawn !== drawn
   if (changed) window._key_buttons_guests = { drawn, buttons: specs, max: _BIN_BUTTONS_MAX, taken: () => void document.querySelector('.todoer-bin-buttons')?.remove() }
   const strip = window._key_buttons
@@ -2872,15 +2909,24 @@ function _after_delete(outcome, next, back) {
 
 // shows the piece of their own where it has buttons and room at the lower left: all of the edge
 // without the key buttons, and none where their glass spans the window (a phone, a narrow
-// window) or stands in the way
+// window) or stands in the way. Where the extra history button alone tips the bar past the room,
+// leave it out and try once more so the released controls (bell, bins, arrows) stay visible
 function _bin_buttons_room() {
   const piece = document.querySelector('.todoer-bin-buttons')
   if (!piece) return
+  const history = piece.querySelector('button.history')
+  if (history) history.hidden = false
   piece.hidden = !piece.childElementCount
   if (piece.hidden) return
   const glass = document.querySelector('.key-buttons-bg:not([hidden])')
   const taken = !glass ? 0 : glass.classList.contains('split') ? (glass.querySelector('.key-buttons-bg-pane')?.getBoundingClientRect().width ?? 0) : Infinity
-  piece.hidden = piece.getBoundingClientRect().width > window.innerWidth - taken
+  const room = window.innerWidth - taken
+  let fits = piece.getBoundingClientRect().width <= room
+  if (!fits && history && piece.childElementCount > 1) {
+    history.hidden = true
+    fits = piece.getBoundingClientRect().width <= room
+  }
+  piece.hidden = !fits
 }
 
 // start the unsnooze sweep on welcome, and run it again at once when the page shows or hides,
