@@ -81,9 +81,10 @@ const _todoer = _item('$id')
 // - Selecting a listed item — or any todo whose list is not on the page — shows buttons for its
 //   list's bins (and its bell, where it carries one; a reply's row shows only **up**, **down**, and
 //   its **bell**, with none of the bins' buttons, telling a notification from a todo — dropping it
-//   on the done or cancel bin still works as before; a row of an item an agent wrote also shows a
-//   **history** button right after its bell where the pusher is on with a destination and the item
-//   is saved, opening the pusher's commit-history address without clearing or selecting anything)
+//   on the done or cancel bin still works as before); every selected saved item also shows a
+//   **history** button (right after its bell where it has one, otherwise before the bins, or alone
+//   for an item outside the lists) where the pusher is on with a destination, opening the pusher's
+//   commit-history address without clearing or selecting anything,
 //   on the key buttons item's bar (or on a second row above the bar's left end in a narrow window
 //   and on a phone; without that item, at the page's lower left). A press does what a drag to that
 //   bin does, except that the delete button always asks first (refused while text typed in the
@@ -100,8 +101,8 @@ const _todoer = _item('$id')
 //   a listed row or any todo selected and no field focused, plain keys press the buttons it has
 //   (shown in their tooltips, once per press while held): **`a`** delegates to the agent, **`d`**
 //   marks a todo done, **`s`** snoozes (or unsnoozes when snoozed), **`x`** deletes after asking,
-//   **`b`** clears its bell, **`h`** opens the item's history on a row of an item an agent wrote
-//   (where the pusher has a destination), and **`u`** takes it back from the agent. Because a
+//   **`b`** clears its bell, **`h`** opens the selected saved item's history (for any item, where
+//   the pusher has a destination), and **`u`** takes it back from the agent. Because a
 //   waiting row has no bin buttons, none of the bin keys (`a`, `d`, `s`, `x`, `u`) act on it and
 //   **`b`** clears it; any key it does not take goes on to any prior key hook.
 // - With a second window of the app open, **`w`** (or the two-panes button) links them: a window
@@ -2185,7 +2186,7 @@ const _LIST_BINS = { main: ['agent', 'done', 'snooze', 'cancel'], snoozed: ['age
 const _BIN_BUTTONS = [
   // the list's own bell (todoer-widget.html, mark.waits), filled, in the yellow the snooze bin had (the owner: "keep yellow for notifs, use orange for snooze")
   { name: 'bell', title: 'Clear the notification (b)', color: '#ff6', fill: true, box: 24, icon: 'M12 22c1.1 0 2-.9 2-2h-4c0 1.1.89 2 2 2zm6-6v-5c0-3.07-1.64-5.64-4.5-6.32V4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v.68C7.63 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2z' },
-  // the pusher's commit-history address for a row of an item an agent wrote (a clock with an arrow turning back)
+  // the pusher's commit-history address for a selected saved item (a clock with an arrow turning back)
   { name: 'history', title: 'Open item history (h)', color: '#ccc', icon: 'M2.8 9.4a5.4 5.4 0 1 0 1.2-5.1L2.7 5.5M2.7 2.8v2.7h2.7M8 5v3.2l2.1 1.3' },
   { name: 'agent', title: 'Delegate to the agent (a)', color: '#6af', fill: true, icon: 'M8 0.5l1.9 5.6 5.6 1.9-5.6 1.9L8 15.5l-1.9-5.6L0.5 8l5.6-1.9z' }, // the vault item's sparkle
   { name: 'done', title: 'Done (d)', color: '#6f6', icon: 'M3 8.5l3.5 3.5L13 4.5' }, // the key buttons' tick
@@ -2235,7 +2236,7 @@ function __bin_buttons(target) {
   const found = target ? _bin_row(target) : null
   const list = found ? null : target ? _todo_list(target) : null
   const snoozed = found ? !!found.widget._snoozed : list == 'snoozed'
-  const shown = found ? _row_buttons(found) : list ? _todo_buttons(target, list) : []
+  const shown = found ? _row_buttons(found) : list ? _todo_buttons(target, list) : _history_url(target) ? _BIN_BUTTONS.filter(b => b.name == 'history') : []
   const bell_mark = found?.row.querySelector('mark.waits')
   const reply = !!found?.row.getAttribute('data-waits')
   const has_bell = shown.some(b => b.name == 'bell')
@@ -2370,10 +2371,10 @@ function _window_button() {
 // the row buttons and their keys: which way each goes in the walk
 const _ROW_STEP = { up: -1, down: 1 }
 
-// largest guest group this item can hand over: bell, the longest list's bins (or history on a
-// non-todo row), the windows' link button, and the step pair (so key buttons keeps one row for
-// every selection at a given window width)
-const _BIN_BUTTONS_MAX = _BIN_BUTTONS.filter(b => b.name == 'bell' || b.name == 'window' || b.name in _ROW_STEP).length + Math.max(_BIN_BUTTONS.filter(b => b.name == 'history').length, ...Object.values(_LIST_BINS).map(b => b.length))
+// largest guest group this item can hand over: bell, history, the longest list's bins, the
+// windows' link button, and the step pair (so key buttons keeps one row for every selection at a
+// given window width)
+const _BIN_BUTTONS_MAX = _BIN_BUTTONS.filter(b => b.name == 'bell' || b.name == 'history' || b.name == 'window' || b.name in _ROW_STEP).length + Math.max(...Object.values(_LIST_BINS).map(b => b.length))
 
 // the keys of a row's other buttons, by the key's code: the first letter of what each button
 // says, x for the delete button (the owner, 2026-11-25, of this suggestion: "i want them")
@@ -2399,8 +2400,8 @@ function _history_url(item) {
 }
 
 // the buttons that the row of a listed item has ({ widget, row }, from _bin_row), in their order:
-// its bell where it has one, history right after the bell on a row of an item an agent wrote where
-// the pusher has a destination and the item is saved, its list's bins, then the two row buttons.
+// its bell where it has one, history where the pusher has a destination and the item is saved, its
+// list's bins, then the two row buttons.
 // A row that is not a todo's has none of the bins' buttons: its bell clears it, and a row with no
 // bin buttons is seen to be a notification and no todo (the owner, 2026-11-25: "let's try removing
 // both the button and its shortcut, and let's remove the delete button (and shortcut) also",
@@ -2408,7 +2409,7 @@ function _history_url(item) {
 // such a row on the done or the delete bin does what it did
 function _row_buttons(found) {
   const waits = found.row.getAttribute('data-waits')
-  const history_item = waits == 'item' ? _item(found.row.getAttribute('data-id'), { silent: true }) : null
+  const history_item = _item(found.row.getAttribute('data-id'), { silent: true })
   return _BIN_BUTTONS.filter(b =>
     b.name == 'window'
       ? false
@@ -2435,14 +2436,14 @@ function _todo_list(item) {
 }
 
 // the buttons for a todo whose list is not on the page, in their order: its bell where _bell rings
-// for it, the bins of its list (_LIST_BINS), then the two row buttons (drawn dim where the walk's
-// sequence is empty)
+// for it, history where the pusher has a destination and the item is saved, the bins of its list
+// (_LIST_BINS), then the two row buttons (drawn dim where the walk's sequence is empty)
 function _todo_buttons(item, list = _todo_list(item)) {
   if (!list) return []
   const bins = _LIST_BINS[list]
   const state = _task_state(item)
   const rings = !!_bell(item, state, list == 'delegated' ? 'delegated' : 'main')
-  return _BIN_BUTTONS.filter(b => (b.name in _ROW_STEP ? true : b.name == 'bell' ? rings : bins.includes(b.name)))
+  return _BIN_BUTTONS.filter(b => (b.name in _ROW_STEP ? true : b.name == 'bell' ? rings : b.name == 'history' ? !!_history_url(item) : bins.includes(b.name)))
 }
 
 // what the done bin logs for a todo item when no row on the page holds it: the same text
@@ -2543,7 +2544,7 @@ function _on_row_key(key, e) {
     if (!shown.some(b => b.name == bin)) {
       // a silent bridge update can raise a todo's bell while no bell is drawn (off-list strip or
       // mounted row); a plain b still forwards, and refreshes what the owner sees for the next press
-      if (bin == 'bell' && !e?.repeat && shown.length && !found?.row.getAttribute('data-waits') && _bell(named)) {
+      if (bin == 'bell' && !e?.repeat && shown.some(b => b.name in _ROW_STEP) && !found?.row.getAttribute('data-waits') && _bell(named)) {
         if (_mounted_lists().length) _rerender_todoer_widgets()
         else _bin_buttons(named)
       }
@@ -2568,16 +2569,16 @@ function _on_row_key(key, e) {
 // what the rows' keys act on at this moment, as _on_row_key reads it: the selected item
 // (`named`: this window's own target, else the item the linked window shows where listed here),
 // its row in the first mounted list that holds it (`found`: { widget, row }, or null),
-// the buttons it has (`shown`: its row's, or those of a todo whose list is not on the page — with
+// the buttons it has (`shown`: its row's, those of a todo whose list is not on the page — with
 // its bell included only when drawn for this item on the strip, so a silent arrival stays ringing
-// until shown), and whether it is a snoozed todo (by its row's list, or by its own state where it
-// has no row)
+// until shown — or history alone for any other saved item when the pusher has a destination), and
+// whether it is a snoozed todo (by its row's list, or by its own state where it has no row)
 function _row_now() {
   const named = _selected_item()
   const found = named ? _bin_row(named) : null
   const list = named && !found ? _todo_list(named) : null
   const drawn_bell = typeof _shown_bell == 'function' && _shown_bell(named?.id) > 0
-  const shown = found ? _row_buttons(found) : list ? _todo_buttons(named, list).filter(b => b.name != 'bell' || drawn_bell) : []
+  const shown = found ? _row_buttons(found) : list ? _todo_buttons(named, list).filter(b => b.name != 'bell' || drawn_bell) : _history_url(named) ? _BIN_BUTTONS.filter(b => b.name == 'history') : []
   return { named, found, shown, snoozed: found ? !!found.widget._snoozed : list == 'snoozed' }
 }
 
@@ -2626,7 +2627,7 @@ const _ROW_SHORTCUTS = [
   { keys: 's', does: 'unsnooze', when: 'a snoozed todo is selected', active: () => _row_can('snooze') && _row_now().snoozed },
   { keys: 'x', does: 'delete, after a question', when: 'a todo of the main or the snoozed list is selected' + _ROW_SAVED, active: () => _row_can('cancel') },
   { keys: 'b', does: 'clear the bell', when: 'a row or todo with a bell is selected', active: () => _row_can('bell') },
-  { keys: 'h', does: 'open item history', when: 'a row of an item an agent wrote is selected, and the pusher has a destination', active: () => _row_can('history') },
+  { keys: 'h', does: 'open item history', when: 'a saved item is selected, and the pusher has a destination', active: () => _row_can('history') },
   { keys: 'u', does: 'take back from the agent', when: 'a delegated todo is selected' + _ROW_SAVED, active: () => _row_can('owner') },
   // (the window's key, as _on_row_key and _send_press decide it: no row need be selected)
   { keys: 'w', does: 'link with the other window', when: 'another window of the app is open, and this window is not linked', active: () => !_send_linked() && !!_send_peer() },
@@ -2732,8 +2733,8 @@ function _bin_press(name, id, bell_count) {
   if (!item) return
   const found = _bin_row(item)
   const list = found ? null : _todo_list(item)
-  if (!found && !list) return void console.warn(`todoer: the press on "${name}" was not taken: its item is in no list`)
-  if (!found && !_todo_buttons(item, list).some(b => b.name == name))
+  if (!found && !list && name != 'history') return void console.warn(`todoer: the press on "${name}" was not taken: its item is in no list`)
+  if (!found && name != 'history' && !_todo_buttons(item, list).some(b => b.name == name))
     return void console.warn(`todoer: the press on "${name}" was not taken: its list has no "${name}" button now`)
   window._todoer_bin_busy = true
   // the row that follows is selected after a press that takes the row out of its list, and only
@@ -2790,7 +2791,6 @@ function _bin_act(name, item, row, snoozed, bell_count) {
     return true
   }
   if (name == 'history') {
-    if (row?.getAttribute('data-waits') != 'item') return false
     const url = _history_url(item)
     if (!url) return false
     window.open(url)
