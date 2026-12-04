@@ -2262,41 +2262,28 @@ function __bin_buttons(target) {
   // handed over on the window in every case: a strip that is drawn later (its item installed or
   // updated after this) takes them from there and says so (`taken`: the piece of their own goes)
   // a newly created item whose label stays in the box has no saved id until Firestore acknowledges
-  // it, and no app hook fires on that first save for a label selection; look for `saved_id` every
-  // 250 ms while this unsaved item stays selected and the pusher has a destination, as detect_save
-  // and _send_when_saved do
-  const wait = window._todoer_bin_save
+  // it, and no app hook fires on that first save for a label selection; keep one named task on
+  // _todoer alive while the selected item waits for its first save and the pusher has a destination
   const need_save = !!target && !target.saved_id && !!_history_url({ saved_id: '_' })
-  if (wait && (!need_save || wait.id !== target.id || wait.fn !== _bin_buttons)) {
-    if (typeof clearTimeout == 'function') clearTimeout(wait.timer)
-    window._todoer_bin_save = null
-  }
-  if (need_save && !window._todoer_bin_save && typeof setTimeout == 'function') {
+  if (!need_save) _todoer?.cancel_task?.('bin-buttons-save')
+  else if (typeof _todoer?.dispatch_task == 'function' && (!_todoer.pending_task?.('bin-buttons-save') || (_todoer.store && _todoer.store._bin_save_id !== target.id))) {
     const id = target.id
-    const until = Date.now() + 30_000
-    const entry = { id, fn: _bin_buttons, timer: null }
-    const poll = () => {
-      if (window._todoer_bin_save !== entry) return
-      const cur = _selected_item()
-      if (cur?.id !== id || !_history_url({ saved_id: '_' })) {
-        window._todoer_bin_save = null
-        return
-      }
-      if (cur.saved_id) {
-        window._todoer_bin_save = null
-        _bin_buttons(cur)
-        return
-      }
-      if (Date.now() >= until) {
-        window._todoer_bin_save = null
-        return
-      }
-      entry.timer = setTimeout(poll, 250)
-      entry.timer?.unref?.()
-    }
-    window._todoer_bin_save = entry
-    entry.timer = setTimeout(poll, 250)
-    entry.timer?.unref?.()
+    if (_todoer.store) _todoer.store._bin_save_id = id
+    let fast = 40 // 10 s at 250 ms, then 2 s until saved or left
+    _todoer.dispatch_task(
+      'bin-buttons-save',
+      () => {
+        const cur = _selected_item()
+        if (cur?.id !== id || !_history_url({ saved_id: '_' })) return null
+        if (cur.saved_id) {
+          _bin_buttons(cur)
+          return null
+        }
+        return fast > 0 && --fast ? 250 : 2000
+      },
+      250,
+      250
+    )
   }
   const changed = window._key_buttons_guests?.drawn !== drawn
   if (changed) window._key_buttons_guests = { drawn, buttons: specs, max: _BIN_BUTTONS_MAX, taken: () => void document.querySelector('.todoer-bin-buttons')?.remove() }
