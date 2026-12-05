@@ -222,6 +222,11 @@ const picked =
     '_todo_list',
     '_todo_log_text',
     '_history_url',
+    '_last_change_can',
+    '_send_last_change',
+    '_history_can',
+    '_last_change_off',
+    '_sync_last_change',
     '_bin_act',
     '_draft',
     '_draft_word',
@@ -4523,6 +4528,11 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           '_mounted_lists',
           '_bin_row',
           '_history_url',
+          '_last_change_can',
+          '_send_last_change',
+          '_history_can',
+          '_last_change_off',
+          '_sync_last_change',
           '_row_buttons',
           '_row_sequence',
           '_row_beside',
@@ -7064,6 +7074,11 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         '_bin_row',
         '_window_button',
         '_history_url',
+        '_last_change_can',
+        '_send_last_change',
+        '_history_can',
+        '_last_change_off',
+        '_sync_last_change',
         '_row_buttons',
         '_todo_list',
         '_todo_buttons',
@@ -9702,6 +9717,11 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               '_mounted_lists',
               '_bin_row',
               '_history_url',
+              '_last_change_can',
+              '_send_last_change',
+              '_history_can',
+              '_last_change_off',
+              '_sync_last_change',
               '_row_buttons',
               '_todo_list',
               '_todo_buttons',
@@ -11133,6 +11153,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           noteEditing = false,
           noteDraft = null,
           keyButtons = false,
+          showLastChange = null,
         } = {}) => {
           const opened = []
           const prior = []
@@ -11143,6 +11164,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             open: url => opened.push(url),
             _on_key: (k, e) => (prior.push(k), 'prior:' + k),
             ...(keyButtons ? { _key_buttons: { guest: () => {} } } : {}),
+            ...(showLastChange ? { _show_last_change: showLastChange } : {}),
           }
           const s = makeStage({ sharedWin })
           s.env._modal = () => {
@@ -11918,6 +11940,187 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             ]
           )
         }
+
+        // (j) In-place last-change persistent toggle (when window._show_last_change is present):
+        //     offered for every saved item even without #pusher, button reflects active state,
+        //     toggle persists across fresh evaluations, follows selection changes (incl. j/k and
+        //     clearing/unsaved -> null), passes history_url when pusher has dest, and on_close
+        //     turns the toggle off and updates the button
+        {
+          const lcCalls = []
+          let lastOpts = null
+          const showLC = (id, opts = null) => {
+            lcCalls.push([id, opts?.history_url ?? null])
+            if (opts) lastOpts = opts
+            return id != null
+          }
+          // Without #pusher: offered on todo rows and plain saved items; unsaved item polls without #pusher
+          const hNoPusher = makeHistoryStage({ pusherPresent: false, keyButtons: true, showLastChange: showLC })
+          const attachTasks = env => {
+            const tasks = new Map()
+            env._todoer.dispatch_task = (name, fn) => tasks.set(name, fn)
+            env._todoer.cancel_task = name => tasks.delete(name)
+            env._todoer.pending_task = name => tasks.has(name)
+            return {
+              timers: tasks,
+              advance: () => {
+                for (const [name, fn] of [...tasks]) {
+                  if (fn() === null) tasks.delete(name)
+                }
+              },
+            }
+          }
+          const tnp = attachTasks(hNoPusher.s.env)
+          hNoPusher.s.setBox('#unlisted')
+          hNoPusher.s.env._bin_buttons(hNoPusher.s.items.get('unlisted'))
+          const plainSpecOff = hNoPusher.s.win._key_buttons_guests?.buttons?.find(b => b.name == 'history')
+          const plainOffSnap = [
+            plainSpecOff?.name ?? null,
+            plainSpecOff?.title ?? null,
+            plainSpecOff?.color ?? null,
+            hNoPusher.s.env._row_can('history'),
+            hNoPusher.s.win._shortcuts.todoer.filter(e => e.keys == 'h' && e.active()).map(e => e.does),
+          ]
+
+          // Unsaved item polls for saved_id even without #pusher
+          hNoPusher.s.setBox('#unsaved')
+          hNoPusher.s.env._bin_buttons(hNoPusher.unsaved)
+          const unsavedBefore = [
+            (hNoPusher.s.win._key_buttons_guests?.buttons ?? []).map(b => b.name),
+            tnp.timers.size,
+          ]
+          hNoPusher.unsaved.saved_id = 's-unsaved-np'
+          tnp.advance(250)
+          const unsavedAfter = [
+            (hNoPusher.s.win._key_buttons_guests?.buttons ?? []).map(b => b.name),
+            tnp.timers.size,
+          ]
+
+          // Toggle ON via h on #t1 (in main list)
+          hNoPusher.s.setBox('#t1')
+          hNoPusher.s.env._bin_buttons(hNoPusher.t1)
+          const hOn = hNoPusher.sendKey('KeyH')
+          await new Promise(r => setImmediate(r))
+          const t1SpecOn = hNoPusher.s.win._key_buttons_guests?.buttons?.find(b => b.name == 'history')
+          const afterOnSnap = [
+            hOn.prevented,
+            !!hNoPusher.s.win._todoer_last_change,
+            t1SpecOn?.title ?? null,
+            t1SpecOn?.color ?? null,
+            hNoPusher.s.win._shortcuts.todoer.filter(e => e.keys == 'h' && e.active()).map(e => e.does),
+            lcCalls[lcCalls.length - 1],
+          ]
+
+          // Survives a fresh evaluation of todoer.js sharing the same window:
+          // simulate moving selection to #t2 via a brand-new stage over the same sharedWin
+          lcCalls.length = 0
+          const freshStage = makeStage({ sharedWin: hNoPusher.s.win })
+          const fT1 = freshStage.makeItem('t1', { saved_id: 's-t1', tags_visible: ['#todo'] })
+          const fT2 = freshStage.makeItem('t2', { saved_id: 's-t2', tags_visible: ['#todo'] })
+          const fUnsaved = freshStage.makeItem('u1', { saved_id: null, tags: ['#u1'], tags_visible: [] })
+          freshStage.makeWidget({ rows: [{ id: 't1' }, { id: 't2' }] })
+          freshStage.setBox('#t2')
+          freshStage.env._bin_buttons(fT2)
+          const afterFreshMove = [
+            !!hNoPusher.s.win._todoer_last_change,
+            lcCalls.slice(),
+            freshStage.win._key_buttons_guests?.buttons?.find(b => b.name == 'history')?.color ?? null,
+          ]
+
+          // Clearing selection (null) or selecting an unsaved item calls _show_last_change(null) while keeping toggle ON
+          lcCalls.length = 0
+          freshStage.setBox('')
+          freshStage.env._bin_buttons(null)
+          freshStage.setBox('#u1')
+          freshStage.env._bin_buttons(fUnsaved)
+          freshStage.setBox('#t1')
+          freshStage.env._bin_buttons(fT1)
+          const afterClearAndBack = [
+            !!hNoPusher.s.win._todoer_last_change,
+            lcCalls.slice(),
+          ]
+
+          // Calling options.on_close() switches toggle OFF, clears view, and redraws button OFF
+          lcCalls.length = 0
+          lastOpts?.on_close?.()
+          const afterOnClose = [
+            !!hNoPusher.s.win._todoer_last_change,
+            lcCalls.slice(),
+            freshStage.win._key_buttons_guests?.buttons?.find(b => b.name == 'history')?.color ?? null,
+            freshStage.win._key_buttons_guests?.buttons?.find(b => b.name == 'history')?.title ?? null,
+          ]
+
+          // With #pusher dest present: history_url is passed in options, window.open is NOT called, and clicking button toggles on/off
+          const lcCallsPusher = []
+          const hWithPusher = makeHistoryStage({
+            dest: 'olcan/vault',
+            keyButtons: true,
+            showLastChange: (id, opts) => {
+              lcCallsPusher.push([id, opts?.history_url ?? null])
+              return id != null
+            },
+          })
+          hWithPusher.s.setBox('#t1')
+          hWithPusher.s.env._bin_buttons(hWithPusher.t1)
+          const btn1 = hWithPusher.s.win._key_buttons_guests?.buttons?.find(b => b.name == 'history')
+          await btn1?.press?.()
+          const btn2 = hWithPusher.s.win._key_buttons_guests?.buttons?.find(b => b.name == 'history')
+          await btn2?.press?.()
+          const afterPusherToggle = [
+            hWithPusher.opened,
+            lcCallsPusher,
+            !!hWithPusher.s.win._todoer_last_change,
+            hWithPusher.s.win._key_buttons_guests?.buttons?.find(b => b.name == 'history')?.color ?? null,
+          ]
+
+          // When window._show_last_change returns false (e.g., shared page / anonymous / left account):
+          // pressing history falls back to opening the pusher's GitHub URL and leaves the toggle off;
+          // anonymous or left-account documents also fall back to legacy button title and #pusher gate
+          const hRefused = makeHistoryStage({ dest: 'olcan/vault', keyButtons: true, showLastChange: () => false })
+          hRefused.s.setBox('#t1')
+          hRefused.s.env._bin_buttons(hRefused.t1)
+          await hRefused.s.env._bin_press('history', 't1')
+          const refusedSnap = [!!hRefused.s.win._todoer_last_change, hRefused.opened.slice()]
+
+          const hAnon = makeHistoryStage({ pusherPresent: false, keyButtons: true, showLastChange: () => false })
+          hAnon.s.win._user = { uid: 'anonymous' }
+          hAnon.s.setBox('#note')
+          hAnon.s.env._bin_buttons(hAnon.note)
+          const anonNoPusher = (hAnon.s.win._key_buttons_guests?.buttons ?? []).map(b => b.name)
+
+          const hLeft = makeHistoryStage({ dest: 'olcan/vault', keyButtons: true, showLastChange: () => false })
+          hLeft.s.win._notification_account_left = true
+          hLeft.s.setBox('#note')
+          hLeft.s.env._bin_buttons(hLeft.note)
+          const leftWithPusher = hLeft.s.win._key_buttons_guests?.buttons?.find(b => b.name == 'history')?.title ?? null
+
+          check(
+            'last-change toggle: works without pusher, polls unsaved items, shows active state, survives fresh eval, follows selection/clear/unsaved, honors on_close, passes history_url, falls back when refused/anonymous/left',
+            [plainOffSnap, unsavedBefore, unsavedAfter, afterOnSnap, afterFreshMove, afterClearAndBack, afterOnClose, afterPusherToggle, refusedSnap, anonNoPusher, leftWithPusher],
+            [
+              ['history', 'Show last change (h)', '#ccc', true, ['show last change']],
+              [[], 1],
+              [['history'], 0],
+              [true, true, 'Showing last change. Hide (h)', 'rgb(102, 255, 255)', ['hide last change'], ['t1', null]],
+              [true, [['t2', null]], 'rgb(102, 255, 255)'],
+              [true, [[null, null], [null, null], ['t1', null]]],
+              [false, [[null, null]], '#ccc', 'Show last change (h)'],
+              [
+                [],
+                [
+                  ['t1', 'https://github.com/olcan/vault/commits/master/items/s-t1.md'],
+                  ['t1', 'https://github.com/olcan/vault/commits/master/items/s-t1.md'],
+                  [null, null],
+                ],
+                false,
+                '#ccc',
+              ],
+              [false, ['https://github.com/olcan/vault/commits/master/items/s-t1.md']],
+              ['bell', 'up', 'down'],
+              'Open item history (h)',
+            ]
+          )
+        }
       }
     }
   })())
@@ -12002,6 +12205,11 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         '_bin_row',
         '_window_button',
         '_history_url',
+        '_last_change_can',
+        '_send_last_change',
+        '_history_can',
+        '_last_change_off',
+        '_sync_last_change',
         '_row_buttons',
         '_todo_list',
         '_todo_buttons',
@@ -21519,6 +21727,213 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             qNonPartnerCheck: ['#q_passive', []],
             unaskedCheck: [false, false, []],
             olderAppCheck: [true, true, '#q_old'],
+          }
+        )
+      }
+
+      // 49b. Linked-window last-change toggle over mindpage_todoer_windows:
+      //      pressing history in the list window (A) lights both strips, shows the view ONLY in
+      //      the displaying partner (B), follows selection changes in B, closes both on B's
+      //      on_close, and leaves an unlinked third window (C) independent.
+      {
+        const busLC = makeBus()
+        const wA = makeWindow(busLC, { id: 'LCA', now: 1_700_000_270_000 })
+        const wB = makeWindow(busLC, { id: 'LCB', now: 1_700_000_270_000 })
+        const wC = makeWindow(busLC, { id: 'LCC', now: 1_700_000_270_000 })
+        const lcState = new Map()
+        for (const w of [wA, wB, wC]) {
+          const log = []
+          const rec = { log, shown: null, onClose: null }
+          lcState.set(w, rec)
+          w.win._show_last_change = (id, opts = null) => {
+            log.push(id)
+            rec.shown = id
+            if (opts?.on_close) rec.onClose = opts.on_close
+            return id != null
+          }
+          w.makeItem('x1', { saved_id: 's_x1', name: '#x1', text: '#x1\n#todo first item' })
+          w.makeItem('x2', { saved_id: 's_x2', name: '#x2', text: '#x2\n#todo second item' })
+          w.env._start_windows()
+        }
+        busLC.flush()
+        wC.advance(200); wC.fireWin('focus', {}); busLC.flush()
+        wB.advance(500); wB.fireWin('focus', {}); busLC.flush()
+        wA.advance(500)
+        wA.makeWidget({ rows: [{ id: 'x1', pageY: 600 }, { id: 'x2', pageY: 640 }] })
+        wA.env._send_press(); busLC.flush() // A linked with B; C unlinked
+        wA.setBox('#todo'); wA.env._on_search('#todo'); busLC.flush()
+        wB.setBox('#x1'); wB.env._on_search('#x1'); busLC.flush()
+        wC.setBox('#x1'); wC.env._on_search('#x1'); busLC.flush()
+
+        // Toggle ON from list window A -> A stays off-screen-clear, B shows x1, C stays off
+        await wA.env._bin_press('history', 'x1')
+        busLC.flush()
+        const afterOnFromA = [
+          !!wA.win._todoer_last_change,
+          lcState.get(wA).shown,
+          !!wB.win._todoer_last_change,
+          lcState.get(wB).shown,
+          !!wC.win._todoer_last_change,
+          lcState.get(wC).shown,
+        ]
+
+        // Step selection in A to x2 -> B moves view to x2, A still shows nothing of its own
+        wA.env._select_item(wA.items.get('x2'))
+        busLC.flush()
+        const afterStepToX2 = [lcState.get(wA).shown, wB.getBox(), lcState.get(wB).shown]
+
+        // Close view via B's header close callback -> turns toggle off in BOTH B and A
+        lcState.get(wB).onClose?.()
+        busLC.flush()
+        const afterCloseInB = [
+          !!wA.win._todoer_last_change,
+          !!wB.win._todoer_last_change,
+          lcState.get(wB).shown,
+        ]
+
+        // Toggle ON in unlinked C -> C opens x1 without affecting linked A or B
+        await wC.env._bin_press('history', 'x1')
+        busLC.flush()
+        const afterUnlinkedC = [
+          !!wC.win._todoer_last_change,
+          lcState.get(wC).shown,
+          !!wA.win._todoer_last_change,
+          !!wB.win._todoer_last_change,
+        ]
+
+        // Pre-link disagreement: unlink, C turns OFF, A turns ON while unlinked (newer decision),
+        // B stays OFF, then B links with A (A was focused more recently than C) -> both ON, B shows x2, C stays OFF
+        wA.env._send_press(); busLC.flush() // unlink A and B
+        await wC.env._bin_press('history', 'x1'); busLC.flush() // C is OFF so any leak from A/B would flip it ON
+        wA.advance(1000); wA.fireWin('focus', {}); busLC.flush()
+        wA.setBox('#x1'); wA.env._on_search('#x1')
+        await wA.env._bin_press('history', 'x1') // A decides ON while unlinked
+        wA.setBox('#todo'); wA.env._on_search('#todo')
+        wB.env._send_press(); busLC.flush() // B links with A (B holds SEND_KEY across its reload below)
+        const afterPreLinkDisagree = [
+          !!wA.win._todoer_last_change,
+          lcState.get(wA).shown,
+          !!wB.win._todoer_last_change,
+          lcState.get(wB).shown,
+          !!wC.win._todoer_last_change,
+          lcState.get(wC).shown,
+        ]
+
+        // Reader reload while toggle is ON: B leaves and fresh B2 reloads (keeping B's sessionStorage,
+        // focused, with no toggle state yet) -> B2 rejoins A, adopts ON, shows x2; C stays OFF untouched.
+        // Also check non-holder reader reload on a dedicated pair (A holds SEND_KEY, B reloads fresh).
+        wB.fireWin('pagehide', {}); busLC.flush()
+        const wB2 = makeWindow(busLC, { id: 'LCB2', now: 1_700_000_272_000, focused: true, storage: wB.storage })
+        const recB2 = { log: [], shown: null, onClose: null }
+        lcState.set(wB2, recB2)
+        wB2.win._show_last_change = (id, opts = null) => {
+          recB2.log.push(id)
+          recB2.shown = id
+          if (opts?.on_close) recB2.onClose = opts.on_close
+          return id != null
+        }
+        wB2.makeItem('x1', { saved_id: 's_x1', name: '#x1', text: '#x1\n#todo first item' })
+        wB2.makeItem('x2', { saved_id: 's_x2', name: '#x2', text: '#x2\n#todo second item' })
+        wB2.setBox('#x2')
+        wB2.env._start_windows()
+        wB2.env._on_search('#x2')
+        busLC.flush()
+        const afterReaderReload = [
+          !!wA.win._todoer_last_change,
+          lcState.get(wA).shown,
+          !!wB2.win._todoer_last_change,
+          recB2.shown,
+          !!wC.win._todoer_last_change,
+          lcState.get(wC).shown,
+        ]
+
+        const busRel = makeBus()
+        const rA = makeWindow(busRel, { id: 'RLA', now: 1_700_000_270_000 })
+        const rB = makeWindow(busRel, { id: 'RLB', now: 1_700_000_270_000, focused: true })
+        for (const w of [rA, rB]) {
+          w.win._show_last_change = id => id != null
+          w.makeItem('x1', { saved_id: 's_x1', name: '#x1', text: '#x1\n#todo first item' })
+          w.env._start_windows()
+        }
+        busRel.flush()
+        rA.makeWidget({ rows: [{ id: 'x1', pageY: 600 }] })
+        rA.env._send_press(); busRel.flush() // A holds SEND_KEY
+        rA.setBox('#todo'); rA.env._on_search('#todo'); rB.setBox('#x1'); rB.env._on_search('#x1'); busRel.flush()
+        await rA.env._bin_press('history', 'x1'); busRel.flush() // both ON
+        rB.fireWin('pagehide', {}); busRel.flush()
+        const rB2 = makeWindow(busRel, { id: 'RLB2', now: 1_700_000_271_000, focused: true })
+        let rB2Shown = null
+        rB2.win._show_last_change = id => ((rB2Shown = id), id != null)
+        rB2.makeItem('x1', { saved_id: 's_x1', name: '#x1', text: '#x1\n#todo first item' })
+        rB2.setBox('#x1'); rB2.env._start_windows(); rB2.env._on_search('#x1'); busRel.flush()
+        const afterNonHolderReload = [!!rA.win._todoer_last_change, !!rB2.win._todoer_last_change, rB2Shown]
+
+        // Crossed presses before delivery (synchronized clocks): A presses OFF then ON while B2 presses OFF -> both converge on ON, B2 shows x2, C stays OFF
+        const crossAt = Math.max(wA.env.Date.now(), wB2.env.Date.now()) + 1000
+        wA.advance(crossAt - wA.env.Date.now())
+        wB2.advance(crossAt - wB2.env.Date.now())
+        await wA.env._bin_press('history', 'x2') // OFF at crossAt
+        await wA.env._bin_press('history', 'x2') // ON at crossAt + 1
+        await wB2.env._bin_press('history', 'x2') // OFF at crossAt (before A's messages arrive)
+        busLC.flush()
+        const afterCrossedOffOn = [
+          !!wA.win._todoer_last_change,
+          lcState.get(wA).shown,
+          !!wB2.win._todoer_last_change,
+          recB2.shown,
+          !!wC.win._todoer_last_change,
+          lcState.get(wC).shown,
+        ]
+
+        // Unlink keeps each window's state independent; C turns ON; equal-time disagreement on re-link
+        // breaks by lower window id ('LCA' < 'LCB2') -> both OFF, B2 clears x2, C stays ON untouched
+        wB2.env._send_press(); busLC.flush() // unlink: both stay ON
+        const afterUnlink = [!!wA.win._todoer_last_change, !!wB2.win._todoer_last_change, recB2.shown]
+        await wC.env._bin_press('history', 'x1'); busLC.flush() // C is ON so any leak from A/B2 going OFF would flip it OFF
+        await wB2.env._bin_press('history', 'x2') // B2 goes OFF alone at t_mid
+        const tieAt = Math.max(wA.win._todoer_last_change_at || 0, wB2.win._todoer_last_change_at || 0) + 5000
+        wA.advance(tieAt - wA.env.Date.now()); wA.fireWin('focus', {}); busLC.flush()
+        wB2.advance(tieAt - wB2.env.Date.now()); wB2.fireWin('focus', {}); busLC.flush()
+        wA.setBox('#x1'); wA.env._on_search('#x1')
+        await wA.env._bin_press('history', 'x1') // LCA decides OFF at exact tieAt
+        await wB2.env._bin_press('history', 'x2') // LCB2 decides ON at exact tieAt
+        wA.setBox('#todo'); wA.env._on_search('#todo')
+        wA.env._send_press(); busLC.flush() // re-link: equal time -> 'LCA' < 'LCB2' -> both OFF, B2 clears x2, C stays ON
+        const afterEqualTimeTie = [
+          wA.win._todoer_last_change_at === wB2.win._todoer_last_change_at,
+          !!wA.win._todoer_last_change,
+          lcState.get(wA).shown,
+          !!wB2.win._todoer_last_change,
+          recB2.shown,
+          !!wC.win._todoer_last_change,
+          lcState.get(wC).shown,
+        ]
+
+        check(
+          'linked-window last-change toggle: list window toggles displaying partner over mindpage_todoer_windows, reconciles on link/reload/crossed presses/equal-time tie, follows selection, syncs close back, and leaves unlinked windows independent',
+          {
+            afterOnFromA,
+            afterStepToX2,
+            afterCloseInB,
+            afterUnlinkedC,
+            afterPreLinkDisagree,
+            afterReaderReload,
+            afterNonHolderReload,
+            afterCrossedOffOn,
+            afterUnlink,
+            afterEqualTimeTie,
+          },
+          {
+            afterOnFromA: [true, null, true, 'x1', false, null],
+            afterStepToX2: [null, '#x2', 'x2'],
+            afterCloseInB: [false, false, null],
+            afterUnlinkedC: [true, 'x1', false, false],
+            afterPreLinkDisagree: [true, null, true, 'x2', false, null],
+            afterReaderReload: [true, null, true, 'x2', false, null],
+            afterNonHolderReload: [true, true, 'x1'],
+            afterCrossedOffOn: [true, null, true, 'x2', false, null],
+            afterUnlink: [true, true, 'x2'],
+            afterEqualTimeTie: [true, false, null, false, null, true, 'x1'],
           }
         )
       }

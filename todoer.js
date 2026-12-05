@@ -2236,18 +2236,35 @@ function __bin_buttons(target) {
   const found = target ? _bin_row(target) : null
   const list = found ? null : target ? _todo_list(target) : null
   const snoozed = found ? !!found.widget._snoozed : list == 'snoozed'
-  const shown = found ? _row_buttons(found) : list ? _todo_buttons(target, list) : _history_url(target) ? _BIN_BUTTONS.filter(b => b.name == 'history') : []
+  const shown = found ? _row_buttons(found) : list ? _todo_buttons(target, list) : _history_can(target) ? _BIN_BUTTONS.filter(b => b.name == 'history') : []
   const bell_mark = found?.row.querySelector('mark.waits')
   const reply = !!found?.row.getAttribute('data-waits')
   const has_bell = shown.some(b => b.name == 'bell')
   const came_up = !reply && has_bell ? bell_mark?._came_up ?? _task_state(target)?.surfaced ?? 0 : 0
   window._todoer_bin_bell = target && came_up > 0 ? { id: target.id, count: came_up } : null
+  const has_lc = typeof _last_change_can == 'function' ? _last_change_can() : typeof window != 'undefined' && typeof window._show_last_change == 'function'
+  if (!has_lc && typeof window != 'undefined' && window._todoer_last_change) window._todoer_last_change = false
+  const own = typeof _send_linked == 'function' && _send_linked() && typeof _window_target == 'function' && !_window_target() ? null : target
+  if (typeof _sync_last_change == 'function') _sync_last_change(own)
+  const lc_on = has_lc && !!window._todoer_last_change
   const walk = shown.some(b => b.name in _ROW_STEP) ? _row_sequence() : null
   // (a row button is dim exactly where its press would select nothing)
   const specs = shown.map(b =>
     b.name in _ROW_STEP
       ? { ...b, color: _row_beside(found?.row ?? null, _ROW_STEP[b.name], walk) ? b.color : 'rgba(255, 255, 255, 0.25)', press: () => void (_pressed_item(b.name, target.id) && _row_step(target.id, _ROW_STEP[b.name])) }
-      : { ...b, title: b.name == 'snooze' && snoozed ? 'Unsnooze (s)' : b.title, press: () => _bin_press(b.name, target.id) }
+      : {
+          ...b,
+          title:
+            b.name == 'snooze' && snoozed
+              ? 'Unsnooze (s)'
+              : b.name == 'history' && has_lc
+                ? lc_on
+                  ? 'Showing last change. Hide (h)'
+                  : 'Show last change (h)'
+                : b.title,
+          color: b.name == 'history' && lc_on ? 'rgb(102, 255, 255)' : b.color,
+          press: () => _bin_press(b.name, target.id),
+        }
   )
   const link = _window_button()
   if (link) {
@@ -2263,8 +2280,8 @@ function __bin_buttons(target) {
   // updated after this) takes them from there and says so (`taken`: the piece of their own goes)
   // a newly created item whose label stays in the box has no saved id until Firestore acknowledges
   // it, and no app hook fires on that first save for a label selection; keep one named task on
-  // _todoer alive while the selected item waits for its first save and the pusher has a destination
-  const need_save = !!target && !target.saved_id && !!_history_url({ saved_id: '_' })
+  // _todoer alive while the selected item waits for its first save and history can be offered
+  const need_save = !!target && !target.saved_id && _history_can({ saved_id: '_' })
   if (!need_save) _todoer?.cancel_task?.('bin-buttons-save')
   else if (typeof _todoer?.dispatch_task == 'function' && (!_todoer.pending_task?.('bin-buttons-save') || (_todoer.store && _todoer.store._bin_save_id !== target.id))) {
     const id = target.id
@@ -2274,7 +2291,7 @@ function __bin_buttons(target) {
       'bin-buttons-save',
       () => {
         const cur = _selected_item()
-        if (cur?.id !== id || !_history_url({ saved_id: '_' })) return null
+        if (cur?.id !== id || !_history_can({ saved_id: '_' })) return null
         if (cur.saved_id) {
           _bin_buttons(cur)
           return null
@@ -2423,9 +2440,53 @@ function _history_url(item) {
   return `https://github.com/${owner}/${repo}/commits/master/items/${item.saved_id}.md`
 }
 
+// whether this document can use the in-place last-change view (signed-in owner page with the app
+// function present; unavailable on shared views, anonymous/signed-out pages, or a left account)
+function _last_change_can() {
+  if (typeof window == 'undefined' || typeof window._show_last_change != 'function') return false
+  if (typeof _notify_fixed_view == 'function' && _notify_fixed_view()) return false
+  if (window._notification_account_left) return false
+  if (window._user === null || window._user?.uid === 'anonymous') return false
+  return true
+}
+
+// records this window's toggle decision with a monotonic timestamp and sends it when linked
+function _send_last_change(on) {
+  window._todoer_last_change = !!on
+  window._todoer_last_change_at = Math.max(Date.now(), (Number(window._todoer_last_change_at) || 0) + 1)
+  if (typeof _send_partner == 'function' && _send_partner()) window._todoer_windows?.say?.('last_change')
+}
+
+// whether the history button and h key are offered for `item`: every saved item when the app
+// exposes the in-place last-change view, else only where the pusher can build a github address
+function _history_can(item) {
+  if (!item?.saved_id) return false
+  return _last_change_can() || !!_history_url(item)
+}
+
+// switches the persistent last-change toggle off (stored on window so it survives fresh item
+// evaluations), clears the app's in-place view, tells a linked partner, and redraws the strip
+function _last_change_off() {
+  if (typeof window == 'undefined' || !window._todoer_last_change) return
+  _send_last_change(false)
+  if (typeof window._show_last_change == 'function') window._show_last_change(null)
+  if (typeof _bin_buttons == 'function') _bin_buttons(_selected_item())
+}
+
+// while the last-change toggle is on, keeps this window's in-place view aimed at its own target
+// saved item (or cleared when this window has no saved target of its own)
+function _sync_last_change(target) {
+  if (typeof window == 'undefined' || typeof window._show_last_change != 'function' || !window._todoer_last_change) return
+  if (target?.saved_id) {
+    if (!window._show_last_change(target.id, { history_url: _history_url(target), on_close: _last_change_off })) {
+      window._todoer_last_change = false
+    }
+  } else window._show_last_change(null)
+}
+
 // the buttons that the row of a listed item has ({ widget, row }, from _bin_row), in their order:
-// its bell where it has one, history where the pusher has a destination and the item is saved, its
-// list's bins, then the two row buttons.
+// its bell where it has one, history where offered for the item, its list's bins, then the two row
+// buttons.
 // A row that is not a todo's has none of the bins' buttons: its bell clears it, and a row with no
 // bin buttons is seen to be a notification and no todo (the owner, 2026-11-25: "let's try removing
 // both the button and its shortcut, and let's remove the delete button (and shortcut) also",
@@ -2442,7 +2503,7 @@ function _row_buttons(found) {
         : b.name == 'bell'
           ? !!found.row.querySelector('mark.waits')
           : b.name == 'history'
-            ? !!_history_url(history_item)
+            ? _history_can(history_item)
             : !waits && !!found.widget.querySelector('.bin.' + b.name)
   )
 }
@@ -2467,7 +2528,7 @@ function _todo_buttons(item, list = _todo_list(item)) {
   const bins = _LIST_BINS[list]
   const state = _task_state(item)
   const rings = !!_bell(item, state, list == 'delegated' ? 'delegated' : 'main')
-  return _BIN_BUTTONS.filter(b => (b.name in _ROW_STEP ? true : b.name == 'bell' ? rings : b.name == 'history' ? !!_history_url(item) : bins.includes(b.name)))
+  return _BIN_BUTTONS.filter(b => (b.name in _ROW_STEP ? true : b.name == 'bell' ? rings : b.name == 'history' ? _history_can(item) : bins.includes(b.name)))
 }
 
 // what the done bin logs for a todo item when no row on the page holds it: the same text
@@ -2602,7 +2663,7 @@ function _row_now() {
   const found = named ? _bin_row(named) : null
   const list = named && !found ? _todo_list(named) : null
   const drawn_bell = typeof _shown_bell == 'function' && _shown_bell(named?.id) > 0
-  const shown = found ? _row_buttons(found) : list ? _todo_buttons(named, list).filter(b => b.name != 'bell' || drawn_bell) : _history_url(named) ? _BIN_BUTTONS.filter(b => b.name == 'history') : []
+  const shown = found ? _row_buttons(found) : list ? _todo_buttons(named, list).filter(b => b.name != 'bell' || drawn_bell) : _history_can(named) ? _BIN_BUTTONS.filter(b => b.name == 'history') : []
   return { named, found, shown, snoozed: found ? !!found.widget._snoozed : list == 'snoozed' }
 }
 
@@ -2651,7 +2712,14 @@ const _ROW_SHORTCUTS = [
   { keys: 's', does: 'unsnooze', when: 'a snoozed todo is selected', active: () => _row_can('snooze') && _row_now().snoozed },
   { keys: 'x', does: 'delete, after a question', when: 'a todo of the main or the snoozed list is selected' + _ROW_SAVED, active: () => _row_can('cancel') },
   { keys: 'b', does: 'clear the bell', when: 'a row or todo with a bell is selected', active: () => _row_can('bell') },
-  { keys: 'h', does: 'open item history', when: 'a saved item is selected, and the pusher has a destination', active: () => _row_can('history') },
+  ...(_last_change_can()
+    ? [
+        { keys: 'h', does: 'show last change', when: 'a saved item is selected, and last change is off', active: () => _last_change_can() && !window._todoer_last_change && _row_can('history') },
+        { keys: 'h', does: 'hide last change', when: 'a saved item is selected, and last change is on', active: () => _last_change_can() && !!window._todoer_last_change && _row_can('history') },
+      ]
+    : [
+        { keys: 'h', does: 'open item history', when: 'a saved item is selected, and the pusher has a destination', active: () => _row_can('history') },
+      ]),
   { keys: 'u', does: 'take back from the agent', when: 'a delegated todo is selected' + _ROW_SAVED, active: () => _row_can('owner') },
   // (the window's key, as _on_row_key and _send_press decide it: no row need be selected)
   { keys: 'w', does: 'link with the other window', when: 'another window of the app is open, and this window is not linked', active: () => !_send_linked() && !!_send_peer() },
@@ -2815,6 +2883,30 @@ function _bin_act(name, item, row, snoozed, bell_count) {
     return true
   }
   if (name == 'history') {
+    if (_last_change_can()) {
+      if (!item?.saved_id) return false
+      const next = !window._todoer_last_change
+      const linked = typeof _send_linked == 'function' && _send_linked()
+      const own = linked && typeof _window_target == 'function' && !_window_target() ? null : item
+      if (!own && linked) {
+        _send_last_change(next)
+        window._show_last_change(null)
+        return true
+      }
+      if (next) {
+        window._todoer_last_change = true
+        const shown = window._show_last_change(own.id, { history_url: _history_url(own), on_close: _last_change_off })
+        if (shown) {
+          _send_last_change(true)
+          return true
+        }
+        window._todoer_last_change = false
+      } else {
+        _send_last_change(false)
+        window._show_last_change(null)
+        return true
+      }
+    }
     const url = _history_url(item)
     if (!url) return false
     window.open(url)
@@ -5165,7 +5257,9 @@ function _start_windows() {
       const since = _send_since()
       const ordered = type == 'selected' || type == 'query' || type == 'took' || (type == 'hello' && 'at' in more)
       const target = 'target' in more ? more.target : _send_target_id()
-      windows.channel.postMessage({ type, id: me, uid: _send_account(), used: windows.used, on: since > 0, since, to: since > 0 ? _send_peer() : null, ...more, target })
+      const lcAt = Number(window._todoer_last_change_at) || 0
+      const lc = type != 'bye' && type != 'unlink' && lcAt > 0 ? { lc: !!window._todoer_last_change, lc_at: lcAt } : {}
+      windows.channel.postMessage({ type, id: me, uid: _send_account(), used: windows.used, on: since > 0, since, to: since > 0 ? _send_peer() : null, ...lc, ...more, target })
       if (type != 'bye' && type != 'unlink') {
         replies++
         const told = target == null ? '' : target
@@ -5204,6 +5298,7 @@ function _start_windows() {
     if (leaving && windows.pending.shift) windows.pending.gone = true
     const temp_link = !!windows.ask_link && windows.ask_link === mine
     let yielded = false
+    let lcChanged = false
     if (message.type == 'unlink' && message.to == me && mine > 0) _send_toggle(false)
     else if (message.on && mine > 0 && message.type != 'bye' && message.type != 'unlink') {
       const theirs = Number(message.since) || 0
@@ -5235,6 +5330,20 @@ function _start_windows() {
     }
     if (message.type != 'bye' && message.type != 'unlink') {
       if (message.id == partner && message.at != null && Number.isFinite(Number(message.at))) windows.seen_at = Math.max(windows.seen_at ?? 0, Number(message.at))
+      if (message.id == partner && Number(message.lc_at) > 0) {
+        const theirAt = Number(message.lc_at)
+        const myAt = Number(window._todoer_last_change_at) || 0
+        if (!myAt || theirAt > myAt || (theirAt == myAt && message.id < me)) {
+          const next = !!message.lc
+          if (!next || (typeof _last_change_can == 'function' ? _last_change_can() : typeof window._show_last_change == 'function')) {
+            const prev = !!window._todoer_last_change
+            window._todoer_last_change = next
+            window._todoer_last_change_at = theirAt
+            if (!next && typeof window._show_last_change == 'function') window._show_last_change(null)
+            if (prev !== next) lcChanged = true
+          }
+        }
+      }
       if (message.type == 'who') windows.say('hello')
       else if (message.type == 'selected' && message.to == me && message.id == partner) {
         const end = message.until != null && Number.isFinite(Number(message.until)) ? Number(message.until) : Date.now() + SEND_TAKE_MS
@@ -5269,7 +5378,7 @@ function _start_windows() {
     const still_temp = !!windows.ask_link && windows.ask_link === _send_since()
     if (partner && partner !== prevPartner && replies === saidBefore && !still_temp) windows.say('hello')
     if (partner && !still_temp) _send_sync_shown(windows, partner)
-    if (yielded || look() != before || windows.shown !== prevShown) _bin_buttons(_selected_item())
+    if (lcChanged || yielded || look() != before || windows.shown !== prevShown) _bin_buttons(_selected_item())
   }
   const acted = () => { windows.acted++ }
   for (const type of ['wheel', 'touchstart', 'pointerdown', 'keydown', 'popstate', 'resize']) window.addEventListener(type, acted, { capture: true, passive: true })
