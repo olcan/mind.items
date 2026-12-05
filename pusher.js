@@ -336,7 +336,7 @@ function push_item(item, manual = false, retried = false) {
               `commits in ${dest}; manual /push or /pull is required`
           )
           state.remote_sha = undefined // lost track, disable auto-push
-          item.pushable = true // mark pushable again (if not already)
+          mark_pushable(item)
           return
         }
         verified[path] = true
@@ -416,7 +416,7 @@ function push_item(item, manual = false, retried = false) {
               `commits in ${dest} (again); manual /push or /pull is required`
           )
           state.remote_sha = undefined // lost track, disable auto-push
-          item.pushable = true // mark pushable again (if not already)
+          mark_pushable(item)
           return
         }
         // master moved under us (external commits, e.g. the vault's item tool): fetch its head
@@ -437,7 +437,7 @@ function push_item(item, manual = false, retried = false) {
                 `commits in ${dest} that changed ${path}; manual /push or /pull is required`
             )
             state.remote_sha = undefined // lost track, disable auto-push
-            item.pushable = true // mark pushable again (if not already)
+            mark_pushable(item)
             return
           }
           verified[path] = true // compared at the adopted head just above
@@ -460,6 +460,7 @@ function push_item(item, manual = false, retried = false) {
       state.sha = state.remote_sha = text_sha // resume auto-push
       state.name = item.name.startsWith('#') ? item.name : undefined // pushed name
       state.id = item.id // session id, see _on_item_change
+      if (item.text === text) clear_mark_check(item.saved_id)
       // lifecycle hygiene (189 §1.1): a pending request token whose exact text just
       // pushed is settled; completed-state precedence already makes correctness
       // independent of this cleanup
@@ -522,15 +523,107 @@ async function branch_head(github, owner, repo, dest) {
   return { commit_sha, tree_sha }
 }
 
+// fetch wrapper that revalidates through the browser HTTP cache for read-only mark checks
+function fresh_octokit_fetch(url, init) {
+  return octokit_fetch(url, { ...init, cache: 'no-cache' })
+}
+
 // returns blob sha of file at path in repo at ref, or undefined if absent (404)
-async function remote_blob_sha(github, owner, repo, path, ref) {
+async function remote_blob_sha(github, owner, repo, path, ref, opts) {
   try {
-    const { data } = await github.repos.getContent({ owner, repo, path, ref })
+    const { data } = await github.repos.getContent({ owner, repo, path, ref, ...opts })
     return data?.sha
   } catch (e) {
     if (e.status == 404) return undefined
     throw e
   }
+}
+
+// true when item has a side-push destination (installed source or custom sidepush), whose
+// pushable mark is independent of the account mirror
+function has_sidepush_dest(item) {
+  if (item.attr?.source) return true
+  const sp = (item._global_store ?? item.global_store)?._pusher?.sidepush
+  return Array.isArray(sp) ? sp.flat(Infinity).some(Boolean) : Boolean(sp)
+}
+
+// retires an item's pending mark decision and drops its armed entry
+function clear_mark_check(saved_id) {
+  if (!saved_id) return
+  delete _this.store._armed_marks?.[saved_id]
+  _this.cancel_task?.(`pushable:${saved_id}`)
+}
+
+// arms one delayed per-item mark decision (30s, then best-effort once more 100s later if
+// marked; the bridge's flush can still arrive later than that). records the armed text sha
+// in _this.store._armed_marks (refreshed even while a task is pending) so an in-flight
+// read never marks or clears a later un-armed text; if a read meets another text it ends
+// its task while keeping the entry until that text's hook classifies or settles it.
+function arm_mark_check(item) {
+  const saved_id = item.saved_id
+  if (!saved_id || typeof _this.dispatch_task != 'function') return
+  const armed = (_this.store._armed_marks ??= {})
+  armed[saved_id] = { sha: github_sha(item.text), id: item.id }
+  const name = `pushable:${saved_id}`
+  if (_this.pending_task?.(name)) return
+  const id = item.id
+  const done = () => (delete armed[saved_id], null)
+  let runs = 0
+  let cancelled = false
+  const task = _this.dispatch_task(
+    name,
+    () =>
+      serialized(async () => {
+        if (cancelled) return null
+        const live = _item(id, { silent: true }) ?? _item(saved_id, { silent: true })
+        if (!live || !_exists(live.id)) return done()
+        const github = _this.store.github
+        const dest = _this.global_store.dest
+        let remote_sha
+        let failed = !github || !dest
+        if (!failed) {
+          const [owner, repo] = dest.split('/')
+          try {
+            remote_sha = await remote_blob_sha(
+              github,
+              owner,
+              repo,
+              `items/${saved_id}.md`,
+              'heads/master',
+              { request: { fetch: fresh_octokit_fetch } }
+            )
+          } catch (e) {
+            failed = true
+          }
+        }
+        if (cancelled) return null
+        if (!_exists(live.id)) return done()
+        const live_sha = github_sha(live.text)
+        if (live_sha != armed[saved_id]?.sha) return null
+        if (!failed && remote_sha == live_sha) {
+          if (live.pushable && !has_sidepush_dest(live)) live.pushable = false
+          return done()
+        }
+        live.pushable = true
+        return ++runs < 2 ? 100_000 : done()
+      }),
+    30_000
+  )
+  if (task) {
+    task._on_cancel = () => (cancelled = true)
+    task._on_error = () => ((cancelled = true), delete armed[saved_id])
+  }
+}
+
+// marks side-push items at once (unchanged); for ordinary mirror-only items defers the
+// decision to arm_mark_check so transient mirror races do not bubble items up
+function mark_pushable(item) {
+  if (!_exists(item.id)) return
+  if (has_sidepush_dest(item) || !item.saved_id || typeof _this.dispatch_task != 'function') {
+    item.pushable = true
+    return
+  }
+  arm_mark_check(item)
 }
 
 // returns symlink path (under names/) for item name, or undefined if unnamed
@@ -917,6 +1010,8 @@ function _on_item_change(id, label, prev_label, deleted, remote, dependency) {
   if (dependency) return // ignore dependency change (item text unchanged)
   if (deleted) {
     delete _pending_requests[id]
+    for (const [sid, e] of Object.entries(_this.store._armed_marks ?? {}))
+      if (sid == id || e.id == id) clear_mark_check(sid)
     // delete files for local deletions; remote deletions are handled at their source
     if (!remote) delete_item_files(id).catch(e => {}) // errors already logged
     return
@@ -938,16 +1033,17 @@ function _on_item_change(id, label, prev_label, deleted, remote, dependency) {
     }
     if (action == 'mark') {
       // a provenance-verified bridge append this tab cannot push: record the new text
-      // sha but NOT remote_sha (the mirror is genuinely behind) and surface the badge
-      // now instead of leaving the fiction for the next pusher init. MUTATE the
-      // existing state object (review 188 §1.2): queued push work may hold it.
+      // sha but NOT remote_sha (this tab cannot vouch for the reply; the mirror may
+      // already match) and mark via mark_pushable (an ordinary item's mark follows at
+      // its decision) instead of leaving the fiction for the next pusher init. MUTATE
+      // the existing state object (review 188 §1.2): queued push work may hold it.
       const state = (_this.store.items[item.saved_id] ??= {})
       state.sha = github_sha(item.text)
-      item.pushable = true
       _this.warn(
         `bridge reply in ${item.name} not auto-pushed (auto-push disabled or ` +
           `mirror inconsistent); manual /push required`
       )
+      mark_pushable(item)
       return
     }
     // update local state assuming remote auto-push (the originator -- or for a bridge
@@ -959,11 +1055,21 @@ function _on_item_change(id, label, prev_label, deleted, remote, dependency) {
     const state = (_this.store.items[item.saved_id] ??= {})
     state.sha = github_sha(item.text)
     state.remote_sha = state.sha
+    clear_mark_check(item.saved_id)
     return
   }
   // ORIGIN provenance (review 188 §1.2): record the locally authored text sha by
   // SESSION id before the save/retry/queue boundary in auto_push_item
   _pending_requests[id] = github_sha(item.text)
+  // an ordinary item that is already marked, has an armed mark-check entry, or has
+  // auto-push disabled with an inconsistent remembered pair, always gets a decision
+  // for its latest local text
+  const state = _this.store.items[item.saved_id]
+  const need_check =
+    item.pushable ||
+    _this.store._armed_marks?.[item.saved_id] ||
+    (item.store._pusher?.auto_push_disabled && state?.sha != state?.remote_sha)
+  if (need_check && !has_sidepush_dest(item)) arm_mark_check(item)
   auto_push_item(item)
 }
 
@@ -1005,7 +1111,7 @@ function auto_push_item(item) {
     _this.warn(
       `unable to auto-push item ${item.name} that is inconsistent or missing in ${dest}; manual /push or /pull is required`
     )
-    item.pushable = true // mark pushable again (if not already)
+    mark_pushable(item)
     return
   }
 
@@ -1045,7 +1151,7 @@ async function pull_item(item) {
     const text = decodeBase64(data.content)
     const sha = github_sha(text)
     state.sha = state.remote_sha = sha
-    item.write(text, '')
+    if (item.write(text, '')) clear_mark_check(item.saved_id)
     _this.log(`pulled ${item.name} from ${dest} in ${Date.now() - start}ms`)
   } catch (e) {
     _this.error(`pull failed for ${item.name}: ${e}`)
