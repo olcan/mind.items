@@ -1133,6 +1133,40 @@ async function run() {
       )
     }
   }
+  // R3h (R3g post-settlement save): after the 30s check settles on equality and drops the armed
+  // entry, a local follow-up saved 1s later makes 0 reads in 200s, arms no task, stays unmarked
+  {
+    const w = makeWorld()
+    w.item.saved_id = 'doc1'
+    w.sandbox._this.global_store.token = 'tok_test'
+    const PR = append(P, reply('R3h'))
+    const FU = PR + '\nowner follow-up'
+    w.externalCommit('items/doc1.md', PR)
+    w.text = P
+    await w.sandbox.init_pusher()
+    const startupMarked = w.item.pushable
+    w.item.store._pusher.auto_push_disabled = true
+    w.item.pushable = false
+    w.text = PR
+    w.change(true)
+    await flush()
+    const pairEqual =
+      w.sandbox._this.store.items['doc1'].sha === w.sandbox._this.store.items['doc1'].remote_sha
+    await w.advance(30_000) // 30s check confirms repo holds PR, settles and drops entry
+    const readsAtSettle = w.reads
+    const pendingAtSettle = w.sandbox._this.pending_task('pushable:doc1')
+    await w.advance(1_000) // 1s after settlement: local follow-up save
+    w.text = FU
+    w.change(false)
+    await flush()
+    const pendingAfterSave = w.sandbox._this.pending_task('pushable:doc1')
+    await w.advance(200_000)
+    check(
+      'R3h post-settlement save 1s after equal 30s check: 0 reads in 200s, no task, unmarked',
+      [startupMarked, pairEqual, readsAtSettle, pendingAtSettle, pendingAfterSave, w.reads - readsAtSettle, w.sandbox._this.pending_task('pushable:doc1'), w.item.pushable],
+      [true, true, 1, false, false, 0, false, false]
+    )
+  }
   // R4a (review 0 #4, two-item independence): A armed at 0s (marked at 30s, second look at 130s);
   // B armed at 35s must NOT touch A's 130s look; mirror catches up with A at 90s -> A clears at 130s
   // while B decides independently at 65s and ends at 165s
@@ -1471,6 +1505,33 @@ async function run() {
     w.deleted.add('session1')
     await w.advance(30_000)
     check('O5a deleted before 30s: task ends with 0 reads', [w.reads, w.sandbox._this.pending_task('pushable:doc1')], [0, false])
+  }
+  // O5a2: retained armed entry (read met another text, no hook followed) with distinct session
+  // and saved ids is removed when the deletion hook fires after the item is gone
+  for (const [kind, delId] of [['session id', 'session1'], ['saved id', 'doc1']]) {
+    const w = makeWorld()
+    w.item.saved_id = 'doc1'
+    w.externalCommit('items/doc1.md', 'A0')
+    w.sandbox._this.store.items['doc1'] = { sha: 'old', remote_sha: undefined }
+    w.text = 'A1'
+    w.change(false) // arms 30s with _armed_marks.doc1 = { sha: sha('A1'), id: 'session1' }
+    await flush()
+    w.text = 'A2' // text changes with no hook; 30s read ends task while leaving entry open
+    await w.advance(30_000)
+    const openBefore = [
+      w.item.id !== w.item.saved_id,
+      w.reads,
+      w.sandbox._this.pending_task('pushable:doc1'),
+      'doc1' in (w.sandbox._this.store._armed_marks ?? {}),
+    ]
+    w.deleted.add('session1') // item is gone before deferred deletion hook fires
+    w.sandbox._on_item_change(delId, w.item.name, w.item.name, true, false, false)
+    await flush()
+    check(
+      `O5a2 deletion by ${kind} after item is gone removes retained armed entry`,
+      [openBefore, !w.sandbox._item('session1') && !w.sandbox._item('doc1'), 'doc1' in (w.sandbox._this.store._armed_marks ?? {})],
+      [[true, 1, false, true], true, false]
+    )
   }
   {
     // O5b: manual push before 30s cancels pending decision
