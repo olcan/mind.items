@@ -27653,7 +27653,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       heldEnqueues.shift()()
       holdEnqueue = false
       await pDur
-      const durWakeKept = [tDuring._global_store._todoer.wake?.by ?? null, tDuring._global_store._todoer.wake?.at === tDuring._global_store._todoer.unsnoozed]
+      pw.saveOrder('delegated', pw.delW) // the delegated list saves its order while the delegation is still pending
+      const durWakeKept = [tDuring._global_store._todoer.wake?.by ?? null, typeof tDuring._global_store._todoer.unsnoozed == 'number' && tDuring._global_store._todoer.wake?.at === tDuring._global_store._todoer.unsnoozed]
       pendingWrites.shift().rejectWrite(new Error('dur fail 1'))
       for (let i = 0; i < 6 && !pendingWrites.length; i++) await Promise.resolve()
       pendingWrites.shift().rejectWrite(new Error('dur fail 2'))
