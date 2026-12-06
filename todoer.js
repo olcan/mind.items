@@ -895,15 +895,10 @@ function __render(widget, widget_item) {
                   was_map[storage_key] = now
                 }
 
-                // clear unsnoozed flags/times and any wake mark to prevent custom order override.
-                // A timer's wake keeps both while this window's delegation of the todo is pending:
-                // the row is in the delegated list only provisionally, and if the command fails it
-                // returns to the main list, where it must still wait under do-not-disturb
+                // clear unsnoozed flags/times and any wake mark to prevent custom order override
                 each(saved_ids, id => {
-                  const it = _item(id, { silent: true })
-                  const todoer = it?._global_store._todoer
+                  const todoer = _item(id, { silent: true })?._global_store._todoer
                   if (todoer?.unsnoozed || todoer?.wake) {
-                    if (todoer.wake?.by == 'timer' && _pending_commands()[it.id]?.kind == 'delegate') return
                     const store = _item(id).global_store._todoer
                     delete store.unsnoozed
                     delete store.wake
