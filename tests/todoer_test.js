@@ -1634,7 +1634,7 @@ delete context.__todos.p
   // the drop's handler and the dialog's markup (the render, which the table cannot run): pinned by the sources
   const modal_html = fs.readFileSync(path.join(__dirname, '..', 'todoer-snooze-modal.html'), 'utf8')
   check('confirm: the handler writes the answer, Enter and the buttons answer through the box\'s reader', [/\n {14}_snooze\(item, answer\)\n/.test(src), /\n {6}onConfirm: \(\) => _snooze_close\(_snooze_input\(\)\),\n/.test(src), /\n {2}else _snooze_close\(time, label == 'snooze' \? null : label\)\n/.test(src)], [true, true, true])
-  check('dialog: the box (unchecked) with its hint, its change wired to _on_snooze_notify', [/<div class="notify">\s*<label><input type="checkbox" onchange="__onnotify__" \/>notify on unsnooze<\/label>\s*<span class="hint"><\/span>\s*<\/div>/.test(modal_html), /'__onnotify__',\s*`_item\('#todoer'\)\.eval\('_on_snooze_notify\(event\)'\)`/.test(src)], [true, true])
+  check('dialog: the box (unchecked) with its note inside its label and the someday button beside it, its change wired to _on_snooze_notify', [/<div class="notify">\s*<label><input type="checkbox" onchange="__onnotify__" \/>notify on unsnooze<span class="hint"><\/span><\/label>\s*<div class="button" onclick="__onclick__">someday<\/div>\s*<\/div>/.test(modal_html), /'__onnotify__',\s*`_item\('#todoer'\)\.eval\('_on_snooze_notify\(event\)'\)`/.test(src)], [true, true])
   check('dialog: the date field hands an edit to _on_snooze_input_change at input (a browser may hold change back until the field loses the focus)', [/\n {4}<input type="datetime-local" oninput="__onchange__" \/>\n/.test(modal_html), /<input type="datetime-local"[^>]*\sonchange=/.test(modal_html), src.includes(".replaceAll('__onchange__', `_item('#todoer').eval('_on_snooze_input_change(event)')`)")], [true, false, true])
   const first_row = modal_html.match(/<div class="row">([\s\S]*?)<\/div>\s*<div class="row">/)?.[1] ?? ''
   const first_row_buttons = [...first_row.matchAll(/<div class="button" onclick="__onclick__">([^<]+)<\/div>/g)].map(m => m[1])
@@ -2349,12 +2349,16 @@ const { replaceTags, parseTags, hash_64_fnv1a } = (() => {
   }
 
   // the snooze dialog's box: a check asks this device's permission when it was never asked (the
-  // box's click is the gesture), the hint following the answer; the hint tells a permission not
-  // granted (nothing before the ask while the box is unchecked: a check asks)
+  // box's click is the gesture). Where this device shows no notification (a permission not granted;
+  // nothing before the ask while the box is unchecked: a check asks) a small note under the box
+  // names the permission and the box's tooltip gives the reason
   {
     const hint = { innerText: 'stale' }
+    const label = { title: 'stale' }
     const box = { checked: false }
-    context.document.querySelector = sel => ({ '.snooze-modal .notify .hint': hint, '.snooze-modal .notify input': box })[sel] ?? null
+    const TOOLTIP = 'this device shows no notification; check the box for a reminder on devices that allow them'
+    const told = () => [hint.innerText, label.title]
+    context.document.querySelector = sel => ({ '.snooze-modal .notify .hint': hint, '.snooze-modal .notify label': label, '.snooze-modal .notify input': box })[sel] ?? null
     let asks = 0
     context.Notification = class {
       static permission = 'default'
@@ -2365,32 +2369,32 @@ const { replaceTags, parseTags, hash_64_fnv1a } = (() => {
       }
     }
     _snooze_hint()
-    check('box: never asked, unchecked: no hint (a check asks)', hint.innerText, '')
+    check('box: never asked, unchecked: no note, no tooltip (a check asks)', told(), ['', ''])
     _on_snooze_notify({ target: box })
-    check('box: an uncheck asks nothing', [asks, hint.innerText], [0, ''])
+    check('box: an uncheck asks nothing', [asks, told()], [0, ['', '']])
     box.checked = true
-    hint.innerText = 'pending'
+    hint.innerText = label.title = 'pending'
     _on_snooze_notify({ target: box })
-    check('box: a check asks this device from its own click, the hint waits for the answer', [asks, hint.innerText], [1, 'pending'])
+    check('box: a check asks this device from its own click, the note waits for the answer', [asks, told()], [1, ['pending', 'pending']])
     await tick()
-    check('box: the answer granted, no hint', hint.innerText, '')
+    check('box: the answer granted: no note, no tooltip', told(), ['', ''])
     _on_snooze_notify({ target: box })
     check('box: granted already, no second ask', asks, 1)
     context.Notification.permission = 'default' // the prompt dismissed
     context.Notification.requestPermission = async () => (asks++, 'default')
     _on_snooze_notify({ target: box })
     await tick()
-    check('box: a dismissed prompt is told while the box is checked', [asks, hint.innerText], [2, 'this device: default'])
+    check('box: a dismissed prompt is told while the box is checked', [asks, told()], [2, ['(not allowed yet on this device)', TOOLTIP]])
     context.Notification.permission = 'denied'
     box.checked = false
     _on_snooze_notify({ target: box })
-    check('box: a denied permission is told whatever the box', hint.innerText, 'this device: denied')
+    check('box: a denied permission is told whatever the box holds', told(), ['(denied on this device)', TOOLTIP])
     box.checked = true
     _on_snooze_notify({ target: box })
-    check('box: denied: no ask', [asks, hint.innerText], [2, 'this device: denied'])
+    check('box: denied: no ask', [asks, told()], [2, ['(denied on this device)', TOOLTIP]])
     delete context.Notification
     _snooze_hint()
-    check('box: a browser without notifications', hint.innerText, 'this device: unsupported')
+    check('box: a browser without notifications', told(), ['(unsupported on this device)', TOOLTIP])
     delete context.document.querySelector
   }
 
@@ -22530,14 +22534,15 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       })
       const snoozeBtn = makeEl(middles[2][1], { text: 'snooze', classes: ['button', 'snooze'] })
       const notifyBox = makeEl(middles[3][0])
-      const somedayBtn = envOpts.someday ? makeEl(185, { text: 'someday', classes: ['button'] }) : null
+      const somedayBtn = envOpts.someday ? makeEl(330, { text: 'someday', classes: ['button'] }) : null // beside the notify box
       const notifyLabel = {
         tagName: 'LABEL',
+        title: '', // the tooltip that gives the reason where this device shows no notification
         closest: s => (s == 'label' ? notifyLabel : null),
         contains: el => el === notifyLabel || el === notifyBox,
       }
       const outside = { tagName: 'DIV', closest: () => null, contains: () => false }
-      const hintEl = { innerText: '' }
+      const hintEl = { innerText: '' } // the note under the box's words
       const allStops = [...row0, ...row1, dateInput, snoozeBtn, notifyBox, ...(somedayBtn ? [somedayBtn] : [])]
       const rowDivs = [
         { querySelectorAll: s => (s == '.button' ? row0 : []) },
@@ -22556,8 +22561,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             '.custom input': dateInput,
             '.custom .button.snooze': snoozeBtn,
             '.notify input': notifyBox,
-            '.notify .hint': hintEl,
-            '.someday .button': somedayBtn,
+            '.notify .button': somedayBtn,
           })[s] ?? null,
         contains: el => allStops.includes(el) || el === notifyLabel,
         closest: () => null,
@@ -22582,7 +22586,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
                 '.snooze-modal .button.snooze': snoozeBtn,
                 '.snooze-modal .notify input': notifyBox,
                 '.snooze-modal .notify .hint': hintEl,
-                '.snooze-modal .someday .button': somedayBtn,
+                '.snooze-modal .notify label': notifyLabel,
               })[s] ?? null,
         querySelectorAll: s => (hasSnoozeDom && s == '.snooze-modal .lit' ? allStops.filter(e => e.classList.contains('lit')) : []),
       }
@@ -23277,7 +23281,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       const litBox = e.litNames()
       const sp1 = e.dispatchKey(' ')
       await new Promise(r => setImmediate(r))
-      const afterCheck = [sp1.stopped, e.isVisible(), e.closes.length, e.notifyBox.checked, e.getAskCount(), e.hintEl.innerText]
+      const afterCheck = [sp1.stopped, e.isVisible(), e.closes.length, e.notifyBox.checked, e.getAskCount(), e.hintEl.innerText, e.notifyLabel.title]
       const spRep = e.dispatchKey(' ', { repeat: true }) // repeat ignored
       const afterRep = [spRep.stopped, e.notifyBox.checked]
       e.appBubble.length = 0
@@ -23300,7 +23304,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         [
           [true, true, 0, false],
           ['notify'],
-          [true, true, 0, true, 1, 'this device: denied'],
+          [true, true, 0, true, 1, '(denied on this device)', 'this device shows no notification; check the box for a reminder on devices that allow them'],
           [true, true],
           [true, [], true, 0],
           [false, true],
@@ -23700,7 +23704,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           [[], false, true],
           [[], true, false],
           true,
-          [[], 'this device: denied', false, true, true],
+          [[], '(denied on this device)', false, true, true],
           [],
           [[], true, false],
           true,
@@ -25480,12 +25484,13 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       )
     }
 
-    // 50w13. Someday button in the focus-aware modal: markup, real keyboard path (3x Down to date,
-    //        Escape out of focused field, Down to notify, Down to someday), pointer, remembered choice
+    // 50w13. Someday button in the focus-aware modal: markup (beside the notify box, on its line),
+    //        real keyboard path (3x Down to date, Escape out of the focused field, Down to the notify
+    //        box, Right to someday), pointer, remembered choice
     {
       const NOW = 1_795_700_000_000
       const modalHtml = fs.readFileSync(path.join(__dirname, '..', 'todoer-snooze-modal.html'), 'utf8')
-      const hasMarkup = /<div class="notify">[\s\S]*?<\/div>\s*<div class="someday">\s*<div class="button" onclick="__onclick__">someday<\/div>\s*<\/div>/.test(modalHtml)
+      const hasMarkup = /<div class="notify">\s*<label>[\s\S]*?<\/label>\s*<div class="button" onclick="__onclick__">someday<\/div>\s*<\/div>/.test(modalHtml) && !/class="someday"/.test(modalHtml)
       const e = makeSnoozeEnv(NOW, { someday: true })
       const m1 = e.env._snooze_dialog()
       await Promise.resolve()
@@ -25497,15 +25502,19 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       const downInDate = e.dispatchKey('ArrowDown') // browser owns arrows while date is focused
       const stillDate = [downInDate.stopped, e.litNames()]
       e.dispatchKey('Escape') // blur date, stay open and lit
-      e.dispatchKey('ArrowDown') // notify
+      e.dispatchKey('ArrowDown') // the notify box, nearest the date field on the last line
       const atNotify = e.litNames()
-      e.dispatchKey('ArrowDown') // someday
+      e.dispatchKey('ArrowRight') // someday, beside it
       const atSomeday = e.litNames()
-      e.dispatchKey('ArrowLeft'); e.dispatchKey('ArrowRight'); e.dispatchKey('ArrowDown')
+      e.dispatchKey('ArrowRight'); e.dispatchKey('ArrowDown') // the line's last stop, the last line: stays
       const staySomeday = e.litNames()
-      e.dispatchKey('ArrowUp')
+      e.dispatchKey('ArrowUp') // out of someday: the custom line's stop nearest to it
       const upFromSomeday = e.litNames()
-      e.dispatchPointer(e.somedayBtn, 185, 220, { movementX: 4, movementY: 0 })
+      e.dispatchKey('ArrowDown') // and back
+      const backToSomeday = e.litNames()
+      e.dispatchKey('ArrowLeft')
+      const leftOfSomeday = e.litNames()
+      e.dispatchPointer(e.somedayBtn, 330, 220, { movementX: 4, movementY: 0 })
       const pointerSomeday = e.litNames()
       e.clickNotify()
       let err1 = null
@@ -25522,15 +25531,17 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       const ans2 = await settleAnswer(m2)
       await clearIfUnsettled(e, m2, ans2)
       check(
-        'snooze dialog someday: markup, realistic arrow path via Escape past focused date field, pointer & remembered last choice, and Enter confirms sentinel',
-        [hasMarkup, rowLens, atDate, stillDate, atNotify, atSomeday, staySomeday, upFromSomeday, pointerSomeday, err1, ans1, rec1, reopenLit, err2, ans2, e.alerts],
+        'snooze dialog someday: beside the notify box by its markup, realistic arrow path via Escape out of the focused date field, pointer & remembered last choice, and Enter confirms sentinel',
+        [hasMarkup, rowLens, atDate, stillDate, atNotify, atSomeday, staySomeday, upFromSomeday, backToSomeday, leftOfSomeday, pointerSomeday, err1, ans1, rec1, reopenLit, err2, ans2, e.alerts],
         [
           true,
-          [7, 3, 2, 1, 1],
+          [7, 3, 2, 2],
           [['date'], true],
           [false, ['date']],
           ['notify'],
           ['someday'],
+          ['someday'],
+          ['snooze'],
           ['someday'],
           ['notify'],
           ['someday'],
