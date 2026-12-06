@@ -2349,6 +2349,8 @@ check('order: unknown ids before any known row lead', _merged_order(['a'], 'y,x,
 check('order: a row this tab lacks is an unknown id too, kept in place', _merged_order(['b'], 'a,x,b'), 'a,x,b')
 check('order: nothing stored', _merged_order(['a', 'b'], undefined), 'a,b')
 check('order: an empty DOM keeps the stored ids', _merged_order([], 'a,b'), 'a,b')
+check('order: drop removes known departed ids while keeping unresolved ids in place', _merged_order(['a', 'b'], 'd0,a,d1,x,b,d2', id => id.startsWith('d')), 'a,x,b')
+check('order: drop emptying a list keeps unresolved ids and drops departed ones', [_merged_order([], 'd1,x,d2', id => id.startsWith('d')), _merged_order([], 'd1,d2', id => id.startsWith('d'))], ['x', ''])
 check('version: a newer writer blocks this build', _order_blocked({ version: TODOER_VERSION + 1 }), true)
 check('version: the same or an older writer does not', [_order_blocked({ version: TODOER_VERSION }), _order_blocked({}), _order_blocked(undefined)], [false, false, false])
 // one turn of the order save: the corpus server-confirmed first, then every listed item saved,
@@ -25129,21 +25131,25 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       if (options.store?.get) inst.sort(options.store.get(inst) || [])
       return inst
     }
-    const orderWorld = () => {
+    const orderWorld = ({ older = false, preWelcome = false, realWaits = false } = {}) => {
       let clock = 1000
       let box = ''
+      let held = false
+      const pending = {}
       const items = []
       const byId = new Map()
       const byName = new Map()
       const tasks = new Map()
+      const notifierTasks = new Map()
       const timers = []
-      const makeItem = (id, name, text, { todo = false, waits = null, saved_id = null, tags = null, state = null } = {}) => {
+      const makeItem = (id, name, text, { todo = false, waits = null, saved_id = null, tags = null, state = null, hash = null } = {}) => {
         const tagList = tags ?? (todo ? ['#todo'] : [])
         const it = {
           id,
           name,
           label: name,
           text,
+          hash: hash ?? `h_${id}`,
           time: ++clock,
           saved_id,
           tags: [...tagList],
@@ -25154,13 +25160,18 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           get global_store() { return this._global_store },
           _waits: waits,
           _state: state,
+          // grammar view as index.svelte's item.read() returns it: inert bodies replaced so
+          // delimiters quoted inside a reply body are not parsed as turns
+          read() { return String(this.text ?? '').replace(/<!--inert-->\n[\s\S]*?\n<!--\/inert-->/g, '<!--inert-token-->') },
           select() { box = this.name; this.time = (clock += 10) + 2; return true },
           save_global_store() {},
         }
         items.push(it); byId.set(id, it); byName.set(name, it)
         return it
       }
+      let pinSaves = 0
       const pinned = makeItem('pinned', 'id:pinned', '#_pin\n#_todoer', { saved_id: 's_pinned' })
+      pinned.save_global_store = () => { pinSaves++ }
       pinned.store['w1'] = { options: {} }
       const root = new OrderElem('div')
       let widget = new OrderElem('div')
@@ -25177,20 +25188,27 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         for (const it of items) if (it.saved_id == ref) return it
         return null
       }
-      const win = { _server_confirmed: true, _server_current: true, Sortable: { dragged: null, create: makeSortable } }
+      const win = { _server_confirmed: true, _server_current: true, addEventListener: () => {}, Sortable: { dragged: null, create: makeSortable } }
       const octx = {
         window: win,
-        document: { createElement: t => new OrderElem(t), querySelectorAll: s => root.querySelectorAll(s), querySelector: s => root.querySelector(s), activeElement: null },
+        document: { createElement: t => new OrderElem(t), querySelectorAll: s => root.querySelectorAll(s), querySelector: s => root.querySelector(s), addEventListener: () => {}, hasFocus: () => false, activeElement: null },
         navigator: { userAgent: 'Chrome' },
         console: { debug() {}, warn() {}, error() {}, log() {} },
-        Date: { now: () => ++clock },
+        Date: class extends RealDate { static now() { return ++clock } },
         Set, Map, Array, Object, String, Number, Math, RegExp, JSON, Promise,
         Sortable: win.Sortable,
         MindBox: { get: () => box, set: v => { box = v } },
         _item,
         _items: () => [...items].sort((a, b) => b.time - a.time),
         _exists: id => !!_item(id),
-        _todoer: { id: 'todoer', store: {}, dependents: ['pinned'], _global_store: {} },
+        _todoer: {
+          id: 'todoer',
+          store: preWelcome ? {} : { reply_seen: {} },
+          dependents: ['pinned'],
+          _global_store: preWelcome ? {} : { rows_base: {}, bells_base: {}, items_base: {} },
+          get global_store() { return this._global_store },
+          dispatch_task: (n, fn) => { notifierTasks.set(n, fn) },
+        },
         _this: { id: 'todoer', dependents: ['pinned'], dispatch_task: (n, fn, d, r) => tasks.set(n, { fn, d, r }) },
         dispatch_task: (n, fn, d, r) => tasks.set(n, { fn, d, r }),
         setTimeout: fn => { timers.push(fn); return timers.length },
@@ -25207,7 +25225,13 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         equal: (a, b) => JSON.stringify(a) == JSON.stringify(b),
         _: { escape: s => String(s) },
         _LIST_BINS: { main: ['agent', 'done', 'snooze', 'cancel'], snoozed: ['agent', 'done', 'snooze', 'cancel'], delegated: ['agent', 'owner'] },
-        _waits: it => it._waits,
+        _waits: it => {
+          if (it._waits == 'reply') return octx._todoer.store.reply_seen ? 'reply' : null
+          if (it._waits) return it._waits
+          const sid = it.saved_id ?? it.id
+          const stamp = octx._todoer._global_store?._agent?.wrote?.[sid]
+          return stamp && octx._todoer._global_store?.items_base && stamp.at > (octx._todoer._global_store.items_base[sid] ?? 0) ? 'item' : null
+        },
         _waiting_parts: it => [it.name, 'Shortcuts reply.', 'Shortcuts reply.'],
         _wait_key_of: () => 'k1',
         _link_waiting_wiki: x => x,
@@ -25217,13 +25241,14 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         _grab_on_sideways_touch: () => {},
         _extract_todo_snippet: it => it.text.replace(/^#\w+\n/, ''),
         _task_state: it => it._state ?? null,
-        _pending_commands: () => ({}),
+        _pending_commands: () => pending,
         _list_of: () => 'main',
         _delegated_view: () => false,
         _clear_waiting: () => false,
         _clear_bell: () => false,
-        _task_list: (s, p, ps) => s?.list ?? 'main',
+        _task_list: (s, p, ps) => (p && !s?.acked?.[p.id] ? (p.kind == 'takeback' ? 'main' : 'delegated') : (s?.list ?? 'main')),
         _age: () => '1m',
+        _snooze_left: () => '',
         _stats_suffix: () => '',
         _wake_suffix: () => '',
         _age_title: () => '',
@@ -25236,17 +25261,48 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         _row_label: () => '',
         _bell: () => null,
         _corpus_current: w => !!w._server_confirmed && (w._server_current ?? true),
-        _held: () => false,
+        _held: () => held,
         TODOER_VERSION: 1,
         _bin_buttons: () => {},
-        _run_deferred_renders: () => {},
+        _seen_record: () => '',
+        _snooze_record: () => 0,
+        _claim_notifier: () => {},
+        _scan_notify: () => {},
+        _start_windows: () => {},
+        _ensure_notify_listener: () => {},
+        _notify_ready: () => {},
+        _notify_gate: () => 'off',
+        _notifier_elected: () => false,
+        _notify_permission: () => 'default',
+        _reply_line: () => '',
+        _notify_item: () => 'off',
+        _rows_now: () => ({}),
+        _bells_now: () => ({}),
+        _items_now: () => ({}),
+        NOTIFIER_REFRESH_MS: 60_000,
         _mounted_lists: () => root.querySelectorAll('.todoer-widget'),
         _select_item: it => it.select(),
       }
+      if (older) octx._order_kept = () => null // models the released build's no-drop save behavior
       vm.createContext(octx)
+      const optPick = names =>
+        names
+          .map(name => src.match(new RegExp(`\\n(?:async )?function ${name}\\([^\\n]*\\) \\{[\\s\\S]*?\\n\\}\\n`))?.[0] ?? '')
+          .join('\n')
+      const replyConsts = ['CHAT_DELIMITER', 'REPLY_FOOTER', ...(realWaits ? ['_wait_key', '_item_wait_key', '_wait_key_of'] : [])]
+        .map(name => src.match(new RegExp(`\\nconst ${name} = [^\\n]*\\n`))[0])
+        .join('')
       vm.runInContext(
         'const _BIN_KEYS = { a: "agent", d: "done", s: "snooze", x: "cancel", u: "owner", b: "bell" }\n' +
-          pick(['_merged_order', '_order_blocked', '_order_save_step', '__render', '_bin_row', '_row_sequence', '_row_beside', '_on_row_key', '_listed', '_window_target', '_selected_item', '_sync_marks', '_on_search', '_render_todoer_widget']).join('\n'),
+          replyConsts +
+          pick([
+            '_merged_order', '_order_blocked', '_order_save_step', '__render', '_bin_row', '_row_sequence',
+            '_row_beside', '_on_row_key', '_listed', '_window_target', '_selected_item', '_sync_marks',
+            '_on_search', '_render_todoer_widget', '_run_deferred_renders', '_rerender_todoer_widgets',
+            '_vault_replies', '_item_writes', '_rows_start', '_start_notifier',
+            ...(realWaits ? ['_item_stamp', '_key_mark', '_cleared', '_waits', '_notify_reply', '_on_item_change', '_rows_now', '_bells_now', '_items_now'] : []),
+          ]).join('\n') +
+          (older ? '' : '\n' + optPick(['_order_kept'])),
         octx
       )
       const addWidget = (id, options = {}) => {
@@ -25258,7 +25314,30 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       }
       const rowNames = (el = widget) => el.querySelectorAll('.list .list-item-container[data-id]').map(r => _item(r.getAttribute('data-id')).name)
       const flush = () => { while (timers.length) timers.shift()() }
-      const saveNow = (key = 'save.w1.#todo') => tasks.get(key)?.fn()
+      // matches index.svelte's task scheduler (lines 1953-1965): a null return retires the task
+      const saveNow = (key = 'save.w1.#todo') => {
+        const t = tasks.get(key)
+        if (!t) return undefined
+        const out = t.fn()
+        if (out === null) tasks.delete(key)
+        return out
+      }
+      const drag = (el, newIds, movedId = newIds[0]) => {
+        const list = el.querySelector('.list')
+        const moved = list.children.find(c => c.getAttribute('data-id') == movedId) ?? null
+        list.sortable.options.onStart({})
+        list.sortable.sort(newIds)
+        list.sortable.options.onUnchoose({ to: list, item: moved })
+        list.sortable.save()
+      }
+      const removeItem = id => {
+        const it = byId.get(id)
+        if (!it) return
+        const idx = items.indexOf(it)
+        if (idx >= 0) items.splice(idx, 1)
+        byId.delete(id)
+        byName.delete(it.name)
+      }
       // whole-widget DOM replacement (remount): drops DOM properties such as _orderAfterDrag;
       // in production, todoer-widget.html uses _skip_invalidation so cache invalidation keeps the
       // widget and rebuilds its inner .list via __render(widget, pinned)
@@ -25272,7 +25351,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       octx.__render(widget, pinned)
       flush(); saveNow() // waits because saved_id == null
       smOne.saved_id = 's1'; smReply.saved_id = 's2'; smTwo.saved_id = 's3'
-      return { octx, win, pinned, smOne, smReply, smTwo, makeItem, addWidget, getWidget: () => widget, getBox: () => box, rowNames, flush, saveNow, remount }
+      const runNotifier = () => notifierTasks.get('notifier')?.()
+      return { octx, win, pinned, pending, smOne, smReply, smTwo, makeItem, removeItem, addWidget, drag, setHeld: v => { held = v }, getSaves: () => pinSaves, resetSaves: () => { pinSaves = 0 }, getWidget: () => widget, getBox: () => box, rowNames, flush, saveNow, runNotifier, remount }
     }
 
     // 1. Exact trace failure: force_render (rebuilding .list in place on the retained widget)
@@ -25478,6 +25558,845 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         [workInitial, homeEmpty, workAfterSelect, w.pinned._global_store._todoer],
         [['#work_b', '#work_a'], [], ['#work_b', '#work_a'], { delegated: 'sw2,sw1', version: 1 }]
       )
+    }
+
+    // 8. Departed order: notification cleared (reply and item stamp) leaves stored order and
+    //    re-enters at the top on a new bell
+    {
+      const w = orderWorld()
+      const smThree = w.makeItem('t3', '#sm_three', '#sm_three\n#todo third todo', { todo: true, saved_id: 's4' })
+      w.octx.__render(w.getWidget(), w.pinned)
+      w.flush(); w.saveNow()
+      // drag so #sm_reply/0 (s2) stands in the middle: [#sm_three, #sm_two, #sm_reply/0, #sm_one]
+      w.drag(w.getWidget(), ['t3', 't2', 'r1', 't1'], 'r1')
+      w.saveNow()
+      const draggedStored = w.pinned._global_store._todoer?.['#todo']
+      // clear reply bell, re-render and save: s2 must leave stored order
+      w.smReply._waits = null
+      w.octx.__render(w.getWidget(), w.pinned)
+      w.flush(); w.saveNow()
+      const afterClearRows = w.rowNames()
+      const afterClearStored = w.pinned._global_store._todoer?.['#todo']
+      // new reply bell arrives: #sm_reply/0 must enter at the top
+      w.smReply._waits = 'reply'
+      w.octx.__render(w.getWidget(), w.pinned)
+      w.flush(); w.saveNow()
+      const afterReturnRows = w.rowNames()
+      const afterReturnStored = w.pinned._global_store._todoer?.['#todo']
+      // agent-written item stamp row ('item'): drag to middle, clear, new stamp -> top
+      const stampIt = w.makeItem('i1', '#sm_stamp', '#sm_stamp\nnote', { waits: 'item', saved_id: 's5' })
+      w.octx.__render(w.getWidget(), w.pinned)
+      w.flush(); w.saveNow()
+      w.drag(w.getWidget(), ['r1', 't3', 'i1', 't2', 't1'], 'i1')
+      w.saveNow()
+      stampIt._waits = null
+      w.octx.__render(w.getWidget(), w.pinned)
+      w.flush(); w.saveNow()
+      const afterStampClear = w.pinned._global_store._todoer?.['#todo']
+      stampIt._waits = 'item'
+      w.octx.__render(w.getWidget(), w.pinned)
+      w.flush(); w.saveNow()
+      check(
+        'departed order: cleared notification (reply or item stamp) leaves stored order and returns at top on new bell',
+        [draggedStored, afterClearRows, afterClearStored, afterReturnRows, afterReturnStored, afterStampClear, w.rowNames()[0], w.pinned._global_store._todoer?.['#todo']],
+        ['s4,s3,s2,s1', ['#sm_three', '#sm_two', '#sm_one'], 's4,s3,s1', ['#sm_reply/0', '#sm_three', '#sm_two', '#sm_one'], 's2,s4,s3,s1', 's2,s4,s3,s1', '#sm_stamp', 's5,s2,s4,s3,s1']
+      )
+      void smThree
+    }
+
+    // 9. Departed order: todo done or cancelled leaves stored order and returns at top when #todo again;
+    //    last row leaving removes the stored order key
+    {
+      const w = orderWorld()
+      w.smReply._waits = null
+      const smThree = w.makeItem('t3', '#sm_three', '#sm_three\n#todo third todo', { todo: true, saved_id: 's4' })
+      w.octx.__render(w.getWidget(), w.pinned)
+      w.flush(); w.saveNow()
+      w.drag(w.getWidget(), ['t3', 't2', 't1'], 't2')
+      w.saveNow()
+      // mark #sm_two (s3, middle) done -> s3 dropped
+      w.smTwo.tags = ['#done']; w.smTwo.tags_visible = ['#done']; w.smTwo.text = '#sm_two\n#done second'
+      w.octx.__render(w.getWidget(), w.pinned)
+      w.flush(); w.saveNow()
+      const afterDoneStored = w.pinned._global_store._todoer?.['#todo']
+      // make #sm_two a todo again -> enters at top
+      w.smTwo.tags = ['#todo']; w.smTwo.tags_visible = ['#todo']; w.smTwo.text = '#sm_two\n#todo second again'
+      w.octx.__render(w.getWidget(), w.pinned)
+      w.flush(); w.saveNow()
+      const afterReTodoRows = w.rowNames()
+      const afterReTodoStored = w.pinned._global_store._todoer?.['#todo']
+      // untag #sm_two (retagged surviving item, e.g. #cancelled; note the real cancel button/bin
+      // deletes the item via _delete_listed, which leaves an unresolved id — covered in row 13)
+      w.drag(w.getWidget(), ['t3', 't2', 't1'], 't2')
+      w.saveNow()
+      w.smTwo.tags = ['#cancelled']; w.smTwo.tags_visible = ['#cancelled']
+      w.octx.__render(w.getWidget(), w.pinned)
+      w.flush(); w.saveNow()
+      const afterUntagStored = w.pinned._global_store._todoer?.['#todo']
+      // clear all remaining todos -> stored '#todo' key is removed (empty string pruned by pick_by)
+      smThree.tags = ['#done']; smThree.tags_visible = ['#done']
+      w.smOne.tags = ['#done']; w.smOne.tags_visible = ['#done']
+      w.octx.__render(w.getWidget(), w.pinned)
+      w.flush(); w.saveNow()
+      check(
+        'departed order: done or untagged todo leaves stored order, returns at top when #todo again, and empty list drops key',
+        [afterDoneStored, afterReTodoRows, afterReTodoStored, afterUntagStored, w.pinned._global_store._todoer],
+        ['s4,s1', ['#sm_two', '#sm_three', '#sm_one'], 's3,s4,s1', 's4,s1', { version: 1 }]
+      )
+    }
+
+    // 10. Departed order: delegated todo leaves main order and returns at top on hand-back;
+    //     delegated list forgets under its own key too
+    {
+      const w = orderWorld()
+      w.smReply._waits = null
+      const wDel = w.addWidget('w_del', { delegated: true })
+      w.makeItem('t3', '#sm_three', '#sm_three\n#todo third todo', { todo: true, saved_id: 's4' })
+      w.makeItem('d1', '#del_one', '#del_one\n#todo first delegated', { todo: true, saved_id: 'sd1', state: { list: 'delegated' } })
+      w.makeItem('d2', '#del_two', '#del_two\n#todo second delegated', { todo: true, saved_id: 'sd2', state: { list: 'delegated' } })
+      const renderSaveBoth = () => {
+        w.octx.__render(w.getWidget(), w.pinned)
+        w.octx.__render(wDel, w.pinned)
+        w.flush()
+        w.saveNow('save.w1.#todo')
+        w.saveNow('save.w_del.delegated')
+      }
+      renderSaveBoth()
+      w.drag(w.getWidget(), ['t3', 't2', 't1'], 't2')
+      w.saveNow('save.w1.#todo')
+      w.drag(wDel, ['d2', 'd1'], 'd2')
+      w.saveNow('save.w_del.delegated')
+      // delegate #sm_two (s3, middle of main) -> drops from main, enters top of delegated
+      w.smTwo._state = { list: 'delegated' }
+      renderSaveBoth()
+      const afterDelMain = w.pinned._global_store._todoer?.['#todo']
+      const afterDelRows = w.rowNames(wDel)
+      // drag #sm_two to middle of delegated list: [#del_two, #sm_two, #del_one]
+      w.drag(wDel, ['d2', 't2', 'd1'], 't2')
+      w.saveNow('save.w_del.delegated')
+      const midDelStored = w.pinned._global_store._todoer?.delegated
+      // hand back #sm_two to owner -> drops from delegated, enters top of main
+      w.smTwo._state = { list: 'main' }
+      renderSaveBoth()
+      const afterHandbackDel = w.pinned._global_store._todoer?.delegated
+      const afterHandbackMainRows = w.rowNames()
+      const afterHandbackMainStored = w.pinned._global_store._todoer?.['#todo']
+      // delegate #sm_two a second time -> enters top of delegated (not its old middle spot)
+      w.smTwo._state = { list: 'delegated' }
+      renderSaveBoth()
+      check(
+        'departed order: delegated todo leaves main order and returns at top on hand-back; delegated list forgets under its own key',
+        [afterDelMain, afterDelRows, midDelStored, afterHandbackDel, afterHandbackMainRows, afterHandbackMainStored, w.rowNames(wDel), w.pinned._global_store._todoer?.delegated],
+        ['s4,s1', ['#sm_two', '#del_two', '#del_one'], 'sd2,s3,sd1', 'sd2,sd1', ['#sm_two', '#sm_three', '#sm_one'], 's3,s4,s1', ['#sm_two', '#del_two', '#del_one'], 's3,sd2,sd1']
+      )
+    }
+
+    // 11. Departed order: snoozed todo leaves main order even when a snoozed widget is mounted
+    //     (snoozed widget does not save), wakes at top ordered by unsnoozed time, and legacy stored
+    //     ids still float on wake
+    {
+      const w = orderWorld()
+      w.smReply._waits = null
+      const wSnz = w.addWidget('w_snz', { snoozed: true })
+      w.makeItem('t3', '#sm_three', '#sm_three\n#todo third todo', { todo: true, saved_id: 's4' })
+      w.octx.__render(w.getWidget(), w.pinned)
+      w.octx.__render(wSnz, w.pinned)
+      w.flush(); w.saveNow()
+      w.drag(w.getWidget(), ['t3', 't2', 't1'], 't2')
+      w.saveNow()
+      // snooze #sm_two (s3) and #sm_one (s1)
+      w.smTwo._global_store._todoer = { snoozed: 999_999 }
+      w.smOne._global_store._todoer = { snoozed: 999_999 }
+      w.octx.__render(w.getWidget(), w.pinned)
+      w.octx.__render(wSnz, w.pinned)
+      w.flush(); w.saveNow()
+      const snoozedInSnz = w.rowNames(wSnz)
+      const storedWhileSnoozed = w.pinned._global_store._todoer?.['#todo']
+      // wake both (#sm_one woke more recently than #sm_two): most recently unsnoozed comes first
+      w.smTwo._global_store._todoer = { snoozed: 0, unsnoozed: 2000 }
+      w.smOne._global_store._todoer = { snoozed: 0, unsnoozed: 3000 }
+      w.octx.__render(w.getWidget(), w.pinned)
+      w.octx.__render(wSnz, w.pinned)
+      const wokeBeforeSave = w.rowNames()
+      w.flush(); w.saveNow()
+      const wokeStored = w.pinned._global_store._todoer?.['#todo']
+      const clearedUnsnooze = [w.smOne._global_store._todoer?.unsnoozed ?? null, w.smTwo._global_store._todoer?.unsnoozed ?? null]
+      // legacy case (id still in stored from an older build): unsnoozed still lifts to top and clears
+      w.pinned._global_store._todoer = { '#todo': 's4,s3,s1', version: 1 }
+      w.smTwo._global_store._todoer = { snoozed: 0, unsnoozed: 5000 }
+      w.octx.__render(w.getWidget(), w.pinned)
+      const legacyWakeRows = w.rowNames()
+      w.flush(); w.saveNow()
+      check(
+        'departed order: snoozed todo leaves main order with snoozed widget mounted, wakes at top by unsnoozed time, and legacy wake still floats',
+        [snoozedInSnz.length, storedWhileSnoozed, wokeBeforeSave, wokeStored, clearedUnsnooze, legacyWakeRows, w.pinned._global_store._todoer?.['#todo'], w.smTwo._global_store._todoer?.unsnoozed ?? null],
+        [2, 's4', ['#sm_one', '#sm_two', '#sm_three'], 's1,s3,s4', [null, null], ['#sm_two', '#sm_three', '#sm_one'], 's3,s4,s1', null]
+      )
+    }
+
+    // 12. Row still in list keeps its dragged place across a new bell, an agent update, renders, and saves
+    {
+      const w = orderWorld()
+      w.makeItem('t3', '#sm_three', '#sm_three\n#todo third todo', { todo: true, saved_id: 's4' })
+      w.octx.__render(w.getWidget(), w.pinned)
+      w.flush(); w.saveNow()
+      w.drag(w.getWidget(), ['t3', 'r1', 't2', 't1'], 'r1')
+      w.saveNow()
+      w.resetSaves()
+      // new bell on #sm_reply/0 without clearing + time bump; agent updates #sm_two's text/time/state
+      w.smReply.text = '#sm_reply/0\nsecond reply'; w.smReply.time += 100
+      w.smTwo.text = '#sm_two\n#todo updated by agent'; w.smTwo.time += 200; w.smTwo._state = { list: 'main', surfaced: 2 }
+      w.octx.__render(w.getWidget(), w.pinned)
+      w.flush(); w.saveNow()
+      const afterUpdates = w.rowNames()
+      // another render and save
+      w.octx.__render(w.getWidget(), w.pinned)
+      w.flush(); w.saveNow()
+      check(
+        'departed order: rows still shown keep their dragged place across new bell, agent update, renders, and saves',
+        [afterUpdates, w.rowNames(), w.pinned._global_store._todoer?.['#todo'], w.getSaves()],
+        [['#sm_three', '#sm_reply/0', '#sm_two', '#sm_one'], ['#sm_three', '#sm_reply/0', '#sm_two', '#sm_one'], 's4,s2,s3,s1', 0]
+      )
+    }
+
+    // 13. Unresolved ids and pre-existing unseen ids stay on the first save, and unresolved ids
+    //     (including a previously shown item that is later deleted) stay on later saves while
+    //     observed resolved departures drop
+    {
+      const w = orderWorld()
+      // before first save (was undefined): s2 already absent before load, ghost_mid & ghost_end unresolved
+      w.smReply._waits = null
+      w.pinned._global_store._todoer = { '#todo': 's3,ghost_mid,s2,s1,ghost_end', version: 1 }
+      w.octx.__render(w.getWidget(), w.pinned)
+      w.flush(); w.saveNow()
+      const afterFirstSave = w.pinned._global_store._todoer?.['#todo']
+      // later save (was set): delete #sm_one (unresolved -> stays), mark #sm_two done (observed resolved departure -> drops)
+      w.removeItem('t1')
+      w.smTwo.tags = ['#done']; w.smTwo.tags_visible = ['#done']
+      w.octx.__render(w.getWidget(), w.pinned)
+      w.flush(); w.saveNow()
+      check(
+        'departed order: unresolved ids stay at the first save and at later saves while observed resolved departures drop',
+        [afterFirstSave, w.rowNames(), w.pinned._global_store._todoer?.['#todo']],
+        ['s3,ghost_mid,s2,s1,ghost_end', [], 'ghost_mid,s2,s1,ghost_end']
+      )
+    }
+
+    // 14. Two widgets sharing one storage_key do not drop each other's rows, drop items absent from both,
+    //     and fail closed while a sibling widget has not rendered yet
+    {
+      const w = orderWorld()
+      const wWork = w.addWidget('w_work', { delegated: true, tags: ['#work'] })
+      const wHome = w.addWidget('w_home', { delegated: true, tags: ['#home'] })
+      w.makeItem('wa', '#work_a', '#work_a\n#todo #work first work', { tags: ['#todo', '#work'], saved_id: 'sw1', state: { list: 'delegated' } })
+      const workB = w.makeItem('wb', '#work_b', '#work_b\n#todo #work second work', { tags: ['#todo', '#work'], saved_id: 'sw2', state: { list: 'delegated' } })
+      w.makeItem('ha', '#home_a', '#home_a\n#todo #home first home', { tags: ['#todo', '#home'], saved_id: 'sh1', state: { list: 'delegated' } })
+      w.makeItem('hb', '#home_b', '#home_b\n#todo #home second home', { tags: ['#todo', '#home'], saved_id: 'sh2', state: { list: 'delegated' } })
+      w.pinned._global_store._todoer = { delegated: 'sw1,sh1,sw2,sh2', version: 1 }
+      // render ONLY w_work while w_home is unrendered: must fail closed and keep sh1, sh2
+      w.octx.__render(wWork, w.pinned)
+      w.flush(); w.saveNow('save.w_work.delegated')
+      const whileUnrendered = w.pinned._global_store._todoer?.delegated
+      // render both widgets and save both: neither drops the other's rows
+      w.octx.__render(wHome, w.pinned)
+      w.flush(); w.saveNow('save.w_work.delegated'); w.saveNow('save.w_home.delegated')
+      const withBoth = w.pinned._global_store._todoer?.delegated
+      // workB leaves (done): absent from both widgets -> dropped; home rows stay; second widget writes nothing
+      workB.tags = ['#done']; workB.tags_visible = ['#done']
+      w.octx.__render(wWork, w.pinned)
+      w.octx.__render(wHome, w.pinned)
+      w.flush()
+      w.resetSaves()
+      w.saveNow('save.w_work.delegated')
+      const savesAfterFirst = w.getSaves()
+      const afterWorkBLeft = w.pinned._global_store._todoer?.delegated
+      w.saveNow('save.w_home.delegated')
+      const savesAfterSecond = w.getSaves()
+      check(
+        'departed order: two widgets sharing one storage_key keep each other\'s rows and drop only items absent from both',
+        [whileUnrendered, withBoth, afterWorkBLeft, savesAfterFirst, savesAfterSecond],
+        ['sw1,sh1,sw2,sh2', 'sw1,sh1,sw2,sh2', 'sw1,sh1,sh2', 1, 1]
+      )
+    }
+
+    // helper for multi-tab write-counting delivery rounds across one or both order keys
+    const runKeySave = (tab, el, saveKey) => {
+      const before = tab.getSaves()
+      tab.octx.__render(el, tab.pinned)
+      tab.flush()
+      tab.saveNow(saveKey)
+      return tab.getSaves() - before
+    }
+    const deliverStore = (from, to) => {
+      to.pinned._global_store._todoer = JSON.parse(JSON.stringify(from.pinned._global_store._todoer))
+    }
+
+    // 15. Pending overlay dragged to MIDDLE in tab A while a FRESH tab B opens (review 0 blocker 1):
+    //     A delegates t2 (s3) locally and drags it between d1 (sd1) and d2 (sd2) -> 'sd1,s3,sd2'.
+    //     Fresh tab B (empty pending, no prior was) opens and saves: B must NOT drop s3 from delegated
+    //     (s3 is still a visible #todo), so B writes 0 on delegated and A keeps s3 in the middle across
+    //     12 alternating rounds; on '#todo' B restores once and A does not re-drop; on ack B drops s3
+    //     from '#todo' in 1 write and shows s3 in the middle of delegated.
+    {
+      const mkTab = ({ initialSave = true } = {}) => {
+        const t = orderWorld()
+        t.smReply._waits = null
+        t.makeItem('t3', '#sm_three', '#sm_three\n#todo third todo', { todo: true, saved_id: 's4' })
+        t.makeItem('d1', '#del_one', '#del_one\n#todo delegated one', { todo: true, saved_id: 'sd1', state: { list: 'delegated' } })
+        t.makeItem('d2', '#del_two', '#del_two\n#todo delegated two', { todo: true, saved_id: 'sd2', state: { list: 'delegated' } })
+        const wDel = t.addWidget('w_del', { delegated: true })
+        t.pinned._global_store._todoer = { '#todo': 's4,s3,s1', delegated: 'sd1,sd2', version: 1 }
+        t.octx.__render(t.getWidget(), t.pinned)
+        t.octx.__render(wDel, t.pinned)
+        t.flush()
+        if (initialSave) {
+          t.saveNow('save.w1.#todo')
+          t.saveNow('save.w_del.delegated')
+        }
+        t.resetSaves()
+        return { t, wDel }
+      }
+      const A = mkTab({ initialSave: true })
+      // A delegates t2 (s3) locally and drags it to the middle of delegated: sd1,s3,sd2
+      A.t.pending.t2 = { id: 'cmd1', kind: 'delegate' }
+      runKeySave(A.t, A.t.getWidget(), 'save.w1.#todo')
+      runKeySave(A.t, A.wDel, 'save.w_del.delegated')
+      A.t.drag(A.wDel, ['d1', 't2', 'd2'], 't2')
+      A.t.saveNow('save.w_del.delegated')
+      const aDraggedDel = A.t.pinned._global_store._todoer?.delegated
+      const firstAMain = A.t.pinned._global_store._todoer?.['#todo']
+      A.t.resetSaves()
+      // Fresh tab B opens AFTER A's drag (no prior was, empty pending), receives A's stored order
+      const B = mkTab({ initialSave: false })
+      deliverStore(A.t, B.t)
+      const writes = { aMain: 0, bMain: 0, aDel: 0, bDel: 0 }
+      for (let r = 0; r < 12; r++) {
+        writes.bMain += runKeySave(B.t, B.t.getWidget(), 'save.w1.#todo')
+        writes.bDel += runKeySave(B.t, B.wDel, 'save.w_del.delegated')
+        deliverStore(B.t, A.t)
+        writes.aMain += runKeySave(A.t, A.t.getWidget(), 'save.w1.#todo')
+        writes.aDel += runKeySave(A.t, A.wDel, 'save.w_del.delegated')
+        deliverStore(A.t, B.t)
+      }
+      const midMain = A.t.pinned._global_store._todoer?.['#todo']
+      const midDel = A.t.pinned._global_store._todoer?.delegated
+      const aDelRowsPending = A.t.rowNames(A.wDel)
+      // bridge acknowledges delegation on both tabs -> B drops s3 from '#todo' (1 write), shows s3 in middle of delegated
+      A.t.smTwo._state = { list: 'delegated', acked: { cmd1: true } }
+      B.t.smTwo._state = { list: 'delegated', acked: { cmd1: true } }
+      const ackWrites = { aMain: 0, bMain: 0, aDel: 0, bDel: 0 }
+      for (let r = 0; r < 12; r++) {
+        ackWrites.bMain += runKeySave(B.t, B.t.getWidget(), 'save.w1.#todo')
+        ackWrites.bDel += runKeySave(B.t, B.wDel, 'save.w_del.delegated')
+        deliverStore(B.t, A.t)
+        ackWrites.aMain += runKeySave(A.t, A.t.getWidget(), 'save.w1.#todo')
+        ackWrites.aDel += runKeySave(A.t, A.wDel, 'save.w_del.delegated')
+        deliverStore(A.t, B.t)
+      }
+      check(
+        'departed order: pending middle drag survives fresh tab B over 12 rounds (rank preserved, bounded writes)',
+        [
+          aDraggedDel,
+          firstAMain,
+          writes,
+          midMain,
+          midDel,
+          aDelRowsPending,
+          ackWrites,
+          A.t.pinned._global_store._todoer?.['#todo'],
+          A.t.pinned._global_store._todoer?.delegated,
+          A.t.rowNames(A.wDel),
+          B.t.rowNames(B.wDel),
+        ],
+        [
+          'sd1,s3,sd2',
+          's4,s1',
+          { aMain: 0, bMain: 1, aDel: 0, bDel: 0 },
+          's3,s4,s1',
+          'sd1,s3,sd2',
+          ['#del_one', '#sm_two', '#del_two'],
+          { aMain: 0, bMain: 1, aDel: 0, bDel: 0 },
+          's4,s1',
+          'sd1,s3,sd2',
+          ['#del_one', '#sm_two', '#del_two'],
+          ['#del_one', '#sm_two', '#del_two'],
+        ]
+      )
+    }
+
+    // 16. Pending overlay dragged to middle against an OLDER build showing the row (no drop, no was)
+    //     over 12 alternating rounds on both keys: bounded writes, middle rank preserved, version stays 1.
+    {
+      const mkTab = older => {
+        const t = orderWorld({ older })
+        t.smReply._waits = null
+        t.makeItem('t3', '#sm_three', '#sm_three\n#todo third todo', { todo: true, saved_id: 's4' })
+        t.makeItem('d1', '#del_one', '#del_one\n#todo delegated one', { todo: true, saved_id: 'sd1', state: { list: 'delegated' } })
+        t.makeItem('d2', '#del_two', '#del_two\n#todo delegated two', { todo: true, saved_id: 'sd2', state: { list: 'delegated' } })
+        const wDel = t.addWidget('w_del', { delegated: true })
+        t.pinned._global_store._todoer = { '#todo': 's4,s3,s1', delegated: 'sd1,sd2', version: 1 }
+        t.octx.__render(t.getWidget(), t.pinned)
+        t.octx.__render(wDel, t.pinned)
+        t.flush()
+        t.saveNow('save.w1.#todo')
+        t.saveNow('save.w_del.delegated')
+        t.resetSaves()
+        return { t, wDel }
+      }
+      const A = mkTab(false), oldB = mkTab(true)
+      A.t.pending.t2 = { id: 'cmd1', kind: 'delegate' }
+      const writes = { aMain: 0, bMain: 0, aDel: 0, bDel: 0 }
+      let firstAMain = null
+      writes.aMain += runKeySave(A.t, A.t.getWidget(), 'save.w1.#todo')
+      writes.aDel += runKeySave(A.t, A.wDel, 'save.w_del.delegated')
+      firstAMain = A.t.pinned._global_store._todoer?.['#todo']
+      A.t.drag(A.wDel, ['d1', 't2', 'd2'], 't2')
+      const beforeDragSave = A.t.getSaves()
+      A.t.saveNow('save.w_del.delegated')
+      writes.aDel += A.t.getSaves() - beforeDragSave
+      for (let r = 0; r < 12; r++) {
+        deliverStore(A.t, oldB.t)
+        writes.bMain += runKeySave(oldB.t, oldB.t.getWidget(), 'save.w1.#todo')
+        writes.bDel += runKeySave(oldB.t, oldB.wDel, 'save.w_del.delegated')
+        deliverStore(oldB.t, A.t)
+        writes.aMain += runKeySave(A.t, A.t.getWidget(), 'save.w1.#todo')
+        writes.aDel += runKeySave(A.t, A.wDel, 'save.w_del.delegated')
+      }
+      check(
+        'departed order: pending overlay against older build showing the row settles in bounded writes with middle rank preserved over 12 rounds',
+        [
+          firstAMain,
+          writes,
+          A.t.pinned._global_store._todoer?.['#todo'],
+          A.t.pinned._global_store._todoer?.delegated,
+          A.t.rowNames(A.wDel),
+          A.t.pinned._global_store._todoer?.version,
+          _order_blocked({ version: A.t.pinned._global_store._todoer?.version }),
+          Object.keys(oldB.t.pinned.store._todoer?.was ?? {}).length,
+        ],
+        ['s4,s1', { aMain: 1, bMain: 1, aDel: 2, bDel: 0 }, 's3,s4,s1', 'sd1,s3,sd2', ['#del_one', '#sm_two', '#del_two'], 1, false, 0]
+      )
+    }
+
+    // 17. Order before change and change before order over 12 alternating rounds:
+    //     (a) change before order -> settles in 1 write total (A:1, B:0);
+    //     (b) order before change -> settles in 2 writes while delayed (A:1 drops, B:1 restores, no loop),
+    //         then 1 more write (B:1 drops) when the clear arrives -> 3 writes total, final 's3,s1';
+    //         new bell then returns at top.
+    {
+      const setupPair = () => {
+        const tabA = orderWorld(), tabB = orderWorld()
+        for (const t of [tabA, tabB]) {
+          t.pinned._global_store._todoer = { '#todo': 's3,s2,s1', version: 1 }
+          runKeySave(t, t.getWidget(), 'save.w1.#todo')
+          t.resetSaves()
+        }
+        return [tabA, tabB]
+      }
+      // (a) change before order
+      const [a1, b1] = setupPair()
+      a1.smReply._waits = null
+      b1.smReply._waits = null
+      const wChangeFirst = { a: 0, b: 0 }
+      for (let r = 0; r < 12; r++) {
+        wChangeFirst.a += runKeySave(a1, a1.getWidget(), 'save.w1.#todo')
+        deliverStore(a1, b1)
+        wChangeFirst.b += runKeySave(b1, b1.getWidget(), 'save.w1.#todo')
+        deliverStore(b1, a1)
+      }
+      const orderChangeFirst = b1.pinned._global_store._todoer?.['#todo']
+
+      // (b) order before change
+      const [a2, b2] = setupPair()
+      a2.smReply._waits = null
+      const wDelayed = { a: 0, b: 0 }
+      let firstDrop = null
+      for (let r = 0; r < 12; r++) {
+        wDelayed.a += runKeySave(a2, a2.getWidget(), 'save.w1.#todo')
+        if (r == 0) firstDrop = a2.pinned._global_store._todoer?.['#todo']
+        deliverStore(a2, b2)
+        wDelayed.b += runKeySave(b2, b2.getWidget(), 'save.w1.#todo')
+        deliverStore(b2, a2)
+      }
+      // now the clear reaches B -> B sees s2 leave and drops it in 1 write; A writes 0 across 12 rounds
+      b2.smReply._waits = null
+      const wAfterClear = { a: 0, b: 0 }
+      for (let r = 0; r < 12; r++) {
+        wAfterClear.b += runKeySave(b2, b2.getWidget(), 'save.w1.#todo')
+        deliverStore(b2, a2)
+        wAfterClear.a += runKeySave(a2, a2.getWidget(), 'save.w1.#todo')
+        deliverStore(a2, b2)
+      }
+      const orderAfterClear = a2.pinned._global_store._todoer?.['#todo']
+      // new bell arrives on both -> enters at top
+      a2.smReply._waits = 'reply'; b2.smReply._waits = 'reply'
+      runKeySave(b2, b2.getWidget(), 'save.w1.#todo')
+      deliverStore(b2, a2)
+      runKeySave(a2, a2.getWidget(), 'save.w1.#todo')
+      check(
+        'departed order: change-before-order (1 write) and order-before-change (2 writes delayed, +1 on arrival) settle over 12 rounds',
+        [wChangeFirst, orderChangeFirst, firstDrop, wDelayed, wAfterClear, orderAfterClear, a2.rowNames(), b2.rowNames()],
+        [{ a: 1, b: 0 }, 's3,s1', 's3,s1', { a: 1, b: 1 }, { a: 0, b: 1 }, 's3,s1', ['#sm_reply/0', '#sm_two', '#sm_one'], ['#sm_reply/0', '#sm_two', '#sm_one']]
+      )
+    }
+
+    // 18a. Pre-existing stored id for a chat that does not wait stays (with its rank) until a list
+    //      that shows its row observes it leave; real _vault_replies and real _waits.
+    {
+      const QUESTION = '#sm_reply/0\n<<user>> first question'
+      const REPLY1 = `${QUESTION}\n<<agent('vault/default · run ab12cd34 · 1s')>>\n<!--inert-->\nFirst answer.\n<!--/inert-->`
+      const REPLY2 = `${REPLY1}\n<<user>> follow-up\n<<agent('vault/default · run cd34ef56 · 2s')>>\n<!--inert-->\nSecond answer.\n<!--/inert-->`
+      const REPLY3 = `${REPLY2}\n<<user>> third\n<<agent('vault/default · run ef56gh78 · 3s')>>\n<!--inert-->\nThird answer.\n<!--/inert-->`
+      const w = orderWorld({ preWelcome: true, realWaits: true })
+      w.octx._todoer._global_store = { rows_base: {}, bells_base: {}, items_base: {} }
+      w.smReply.text = REPLY1
+      w.smReply._global_store._todoer = { cleared: ["1|'vault/default · run ab12cd34 · 1s'"] }
+      w.pinned._global_store._todoer = { '#todo': 's3,s2,s1', version: 1 }
+      w.octx.__render(w.getWidget(), w.pinned)
+      w.octx._start_notifier()
+      w.flush()
+      w.resetSaves()
+      w.saveNow('save.w1.#todo')
+      const atLoad = [w.getSaves(), w.pinned._global_store._todoer?.['#todo']]
+      // new reply brings #sm_reply/0 back once at its stored middle place, entering `was`
+      w.smReply.text = REPLY2
+      w.octx._on_item_change('r1', '#sm_reply/0', '#sm_reply/0', false, true, false)
+      const firstReturnRows = w.rowNames()
+      w.flush(); w.saveNow('save.w1.#todo')
+      // now owner clears REPLY2 -> this list observes s2 leave and drops it
+      w.smReply._global_store._todoer.cleared.push("2|'vault/default · run cd34ef56 · 2s'")
+      w.octx.__render(w.getWidget(), w.pinned)
+      w.flush(); w.saveNow('save.w1.#todo')
+      const afterObservedClear = [w.getSaves(), w.pinned._global_store._todoer?.['#todo']]
+      // subsequent reply now enters at the top
+      w.smReply.text = REPLY3
+      w.octx._on_item_change('r1', '#sm_reply/0', '#sm_reply/0', false, true, false)
+      const nextReturnRows = w.rowNames()
+      w.flush(); w.saveNow('save.w1.#todo')
+      check(
+        'departed order: stored non-waiting chat stays until observed leaving, then returns at top',
+        [atLoad, firstReturnRows, afterObservedClear, nextReturnRows, w.pinned._global_store._todoer?.['#todo']],
+        [[0, 's3,s2,s1'], ['#sm_two', '#sm_reply/0', '#sm_one'], [1, 's3,s1'], ['#sm_reply/0', '#sm_two', '#sm_one'], 's2,s3,s1']
+      )
+    }
+
+    // 18b. Pre-existing stored id for an item that is no #todo any more stays (with its rank)
+    //      until a list that shows its row observes it leave, then returns at top.
+    {
+      const w = orderWorld()
+      w.smReply._waits = null
+      w.makeItem('t3', '#sm_three', '#sm_three\n#todo third todo', { todo: true, saved_id: 's4' })
+      const old = w.makeItem('old1', '#sm_old', '#sm_old\n#done old done', { todo: false, tags: ['#done'], saved_id: 's_old' })
+      w.pinned._global_store._todoer = { '#todo': 's4,s_old,s3,s1', version: 1 }
+      const loadWrites = runKeySave(w, w.getWidget(), 'save.w1.#todo')
+      const afterLoad = [loadWrites, w.pinned._global_store._todoer?.['#todo']]
+      // becomes #todo again -> enters once at its old middle place and joins `was`
+      old.tags = ['#todo']; old.tags_visible = ['#todo']; old.text = '#sm_old\n#todo old todo'
+      w.octx.__render(w.getWidget(), w.pinned)
+      const firstReturnRows = w.rowNames()
+      w.flush(); w.saveNow('save.w1.#todo')
+      // now marked #done -> observed departure drops s_old
+      old.tags = ['#done']; old.tags_visible = ['#done']; old.text = '#sm_old\n#done old done'
+      w.resetSaves()
+      w.octx.__render(w.getWidget(), w.pinned)
+      w.flush(); w.saveNow('save.w1.#todo')
+      const afterObservedDone = [w.getSaves(), w.pinned._global_store._todoer?.['#todo']]
+      // becomes #todo once more -> enters at the top
+      old.tags = ['#todo']; old.tags_visible = ['#todo']; old.text = '#sm_old\n#todo old todo again'
+      w.octx.__render(w.getWidget(), w.pinned)
+      const nextReturnRows = w.rowNames()
+      w.flush(); w.saveNow('save.w1.#todo')
+      check(
+        'departed order: stored non-todo item stays until observed leaving, then returns at top',
+        [afterLoad, firstReturnRows, afterObservedDone, nextReturnRows, w.pinned._global_store._todoer?.['#todo']],
+        [[0, 's4,s_old,s3,s1'], ['#sm_three', '#sm_old', '#sm_two', '#sm_one'], [1, 's4,s3,s1'], ['#sm_old', '#sm_three', '#sm_two', '#sm_one'], 's_old,s4,s3,s1']
+      )
+    }
+
+    // 19. A save that waits (unconfirmed, resume hold, unsaved item, or blocked by newer version)
+    //     drops nothing and keeps `was`; the next save that runs drops what left meanwhile
+    {
+      const w = orderWorld()
+      w.pinned._global_store._todoer = { '#todo': 's3,s2,s1', version: 1 }
+      runKeySave(w, w.getWidget(), 'save.w1.#todo')
+      w.resetSaves()
+      // s2 leaves while saves wait for (1) unconfirmed corpus, (2) resume hold, (3) unsaved item
+      w.smReply._waits = null
+      w.win._server_current = false
+      const wUnconf = runKeySave(w, w.getWidget(), 'save.w1.#todo')
+      w.win._server_current = true
+      w.setHeld(true)
+      const wHeld = runKeySave(w, w.getWidget(), 'save.w1.#todo')
+      w.setHeld(false)
+      const fresh = w.makeItem('t4', '#sm_four', '#sm_four\n#todo unsaved', { todo: true, saved_id: null })
+      const wUnsaved = runKeySave(w, w.getWidget(), 'save.w1.#todo')
+      // blocked by newer version also drops nothing and keeps `was`
+      w.pinned._global_store._todoer.version = TODOER_VERSION + 1
+      fresh.saved_id = 's4'
+      const wBlocked = runKeySave(w, w.getWidget(), 'save.w1.#todo')
+      const storedWhileWaiting = w.pinned._global_store._todoer?.['#todo']
+      const wasStillHasS2 = !!w.pinned.store._todoer?.was?.['#todo']?.has('s2')
+      // now version back to current -> next save runs and drops s2 (which left during the wait)
+      w.pinned._global_store._todoer.version = TODOER_VERSION
+      const wAfter = runKeySave(w, w.getWidget(), 'save.w1.#todo')
+      check(
+        'departed order: waiting or blocked saves drop nothing and keep was; next running save drops what left meanwhile',
+        [[wUnconf, wHeld, wUnsaved, wBlocked], storedWhileWaiting, wasStillHasS2, wAfter, w.pinned._global_store._todoer?.['#todo'], !!w.pinned.store._todoer?.was?.['#todo']?.has('s2')],
+        [[0, 0, 0, 0], 's3,s2,s1', true, 1, 's4,s3,s1', false]
+      )
+    }
+
+    // 20. Mid-drop pending dialog (row transiently out of DOM before __render updates members):
+    //     save keeps the id in stored AND in `was` while the dialog is open, then drops it once confirmed and re-rendered
+    {
+      const w = orderWorld()
+      w.pinned._global_store._todoer = { '#todo': 's3,s2,s1', version: 1 }
+      w.octx.__render(w.getWidget(), w.pinned)
+      w.flush(); w.saveNow()
+      w.resetSaves()
+      const list = w.getWidget().querySelector('.list')
+      const replyRow = list.children.find(c => c.getAttribute('data-id') == 'r1')
+      list.removeChild(replyRow)
+      list.sortable.save()
+      w.saveNow()
+      const whilePending = [w.pinned._global_store._todoer?.['#todo'], w.getSaves(), !!w.pinned.store._todoer?.was?.['#todo']?.has('s2')]
+      // now confirm (clear) and re-render -> dropped
+      w.smReply._waits = null
+      w.octx.__render(w.getWidget(), w.pinned)
+      w.flush(); w.saveNow()
+      check(
+        'departed order: row transiently removed from DOM for an open bin dialog stays in stored and was until confirmed',
+        [whilePending, w.pinned._global_store._todoer?.['#todo']],
+        [['s3,s2,s1', 0, true], 's3,s1']
+      )
+    }
+
+    // 21. Review 0 blocker 2 — all three pre-redraw save intervals drop nothing and keep saved places:
+    //     (A) pinned item edited (elem holds editor, no .todoer-widget) or cached (elem === null) at welcome;
+    //     (B) press deferred welcome redraw & sibling redraw, released via real _run_deferred_renders,
+    //         save runs BEFORE the deferred-render timer (when _renderPendingDragging is already cleared
+    //         while _renderOwed stays set until __render actually runs);
+    //     (C) catch-up applies a #todo's text and an agent write stamp before _on_item_change / delayed render.
+    {
+      const WELCOME_REPLY = "#sm_reply/0\n<<user>> q\n<<agent('vault/default · run r0 · 1s')>>\n<!--inert-->\nAns.\n<!--/inert-->"
+      // (A) Pinned item edited or cached at welcome: welcome skips it; pending save drops nothing & leaves was unset
+      const runUnmounted = makeElem => {
+        const w = orderWorld({ preWelcome: true, realWaits: true })
+        w.smReply.text = WELCOME_REPLY
+        w.octx._todoer._global_store = { rows_base: {}, bells_base: {}, items_base: {} }
+        w.pinned._global_store._todoer = { '#todo': 's3,s2,s1', version: 1 }
+        w.win._server_confirmed = false
+        w.octx.__render(w.getWidget(), w.pinned)
+        w.flush()
+        w.saveNow('save.w1.#todo') // waits on unconfirmed corpus
+        w.resetSaves()
+        const realElem = w.pinned.elem
+        w.pinned.elem = makeElem() // editing (no .todoer-widget) or cached (null)
+        w.octx._start_notifier() // sets reply_seen; skips pinned because no mounted .todoer-widget
+        w.win._server_confirmed = true
+        w.saveNow('save.w1.#todo') // pending save runs BEFORE redraw -> fails closed
+        const during = [w.getSaves(), w.pinned._global_store._todoer?.['#todo'], w.pinned.store._todoer?.was?.['#todo'] === undefined]
+        w.pinned.elem = realElem
+        w.octx.__render(w.getWidget(), w.pinned)
+        const afterRows = w.rowNames()
+        w.flush()
+        w.saveNow('save.w1.#todo')
+        return [during, afterRows, w.pinned._global_store._todoer?.['#todo'], w.getSaves()]
+      }
+      const editedRes = runUnmounted(() => ({ querySelectorAll: () => [] }))
+      const cachedRes = runUnmounted(() => null)
+
+      // (B1) Press deferred welcome redraw, released via REAL _run_deferred_renders, save runs BEFORE timer
+      const wb = orderWorld({ preWelcome: true, realWaits: true })
+      wb.smReply.text = WELCOME_REPLY
+      wb.octx._todoer._global_store = { rows_base: {}, bells_base: {}, items_base: {} }
+      wb.pinned._global_store._todoer = { '#todo': 's3,s2,s1', version: 1 }
+      wb.win._server_confirmed = false
+      wb.octx.__render(wb.getWidget(), wb.pinned)
+      wb.flush()
+      wb.saveNow('save.w1.#todo') // waiting on unconfirmed corpus
+      wb.resetSaves()
+      wb.win.Sortable.dragged = { closest: s => (s == '.todoer-widget' ? wb.getWidget() : null) }
+      wb.octx._start_notifier() // sets reply_seen; waiting chat triggers _rerender_todoer_widgets which defers
+      wb.win.Sortable.dragged = null
+      wb.octx._run_deferred_renders() // real release: deletes _renderPendingDragging, queues __render timer; _renderOwed stays true
+      wb.win._server_confirmed = true
+      const flagClearedBeforeTimer = wb.getWidget()._renderPendingDragging === undefined
+      wb.saveNow('save.w1.#todo') // pending save runs BEFORE timer redraws!
+      const gapState = [
+        flagClearedBeforeTimer,
+        wb.getSaves(),
+        wb.pinned._global_store._todoer?.['#todo'],
+        wb.pinned.store._todoer?.was?.['#todo'] === undefined,
+      ]
+      wb.flush() // runs deferred __render (clears _renderOwed, draws #sm_reply/0 in middle) + queues fresh save
+      const afterDeferredRows = wb.rowNames()
+      wb.saveNow('save.w1.#todo')
+      const afterDeferred = [afterDeferredRows, wb.pinned._global_store._todoer?.['#todo'], wb.getSaves()]
+
+      // (B2) Later save with `was` already set: item moves from sibling w_work to w_home (same key 'delegated');
+      //      w_home's redraw was deferred by press & released via REAL _run_deferred_renders; w_work's save runs
+      //      BEFORE w_home's timer -> _renderOwed keeps sw2 in stored order (without _renderOwed, sw2 is dropped!)
+      const ws = orderWorld()
+      ws.smReply._waits = null
+      const wWork = ws.addWidget('w_work', { delegated: true, tags: ['#work'] })
+      const wHome = ws.addWidget('w_home', { delegated: true, tags: ['#home'] })
+      ws.makeItem('wa', '#work_a', '#work_a\n#todo #work A', { tags: ['#todo', '#work'], saved_id: 'sw1', state: { list: 'delegated' } })
+      const workB = ws.makeItem('wb', '#work_b', '#work_b\n#todo #work B', { tags: ['#todo', '#work'], saved_id: 'sw2', state: { list: 'delegated' } })
+      ws.makeItem('ha', '#home_a', '#home_a\n#todo #home A', { tags: ['#todo', '#home'], saved_id: 'sh1', state: { list: 'delegated' } })
+      ws.makeItem('hb', '#home_b', '#home_b\n#todo #home B', { tags: ['#todo', '#home'], saved_id: 'sh2', state: { list: 'delegated' } })
+      ws.pinned._global_store._todoer = { delegated: 'sw1,sh1,sw2,sh2', version: 1 }
+      ws.octx.__render(ws.getWidget(), ws.pinned)
+      ws.octx.__render(wWork, ws.pinned)
+      ws.octx.__render(wHome, ws.pinned)
+      ws.flush()
+      ws.saveNow('save.w_work.delegated')
+      ws.resetSaves()
+      // workB moves from #work to #home; w_home's render is deferred by a press, then released (timer not yet run)
+      workB.tags = ['#todo', '#home']; workB.tags_visible = ['#todo', '#home']
+      ws.win.Sortable.dragged = { closest: s => (s == '.todoer-widget' ? wHome : null) }
+      ws.octx.__render(wHome, ws.pinned) // defers: sets _renderPendingDragging and _renderOwed on wHome
+      ws.win.Sortable.dragged = null
+      ws.octx._run_deferred_renders() // clears _renderPendingDragging on wHome, queues timer; _renderOwed stays true
+      // w_work redraws without workB and saves BEFORE w_home's timer runs
+      ws.octx.__render(wWork, ws.pinned)
+      const wWorkSave = ws.octx.setTimeout // timers now hold [__render(wHome), save(wWork)] — trigger wWork's save first
+      void wWorkSave
+      wWork.querySelector('.list').sortable.save()
+      ws.saveNow('save.w_work.delegated')
+      const siblingGapStored = ws.pinned._global_store._todoer?.delegated
+      const siblingGapWrites = ws.getSaves()
+      ws.flush() // runs deferred __render(wHome) (clears _renderOwed, draws workB in middle of wHome) + saves
+      ws.saveNow('save.w_home.delegated')
+      const siblingAfter = [siblingGapStored, siblingGapWrites, ws.rowNames(wHome), ws.pinned._global_store._todoer?.delegated]
+
+      // (C) Catch-up applies a #todo's text and an agent write stamp before _on_item_change / delayed render
+      //     (using the REAL reply parser and REAL _waits, not stubbed stand-ins)
+      const wc = orderWorld({ realWaits: true })
+      wc.makeItem('t3', '#sm_three', '#sm_three\n#todo third todo', { todo: true, saved_id: 's4' })
+      wc.makeItem('n1', '#sm_note', '#sm_note\nAgent edited note', { todo: false, tags: [], saved_id: 's5', hash: 'h5' })
+      // cached corpus before catch-up: smTwo is not #todo yet, n1 has no stamp yet; server stored already holds both in middle
+      wc.smTwo.tags = ['#note']; wc.smTwo.tags_visible = ['#note']
+      wc.pinned._global_store._todoer = { '#todo': 's4,s3,s5,s1', version: 1 }
+      wc.win._server_confirmed = false
+      wc.octx.__render(wc.getWidget(), wc.pinned)
+      wc.flush()
+      wc.saveNow('save.w1.#todo')
+      wc.resetSaves()
+      // catch-up applies smTwo's #todo text and n1's waiting stamp and confirms BEFORE _on_item_change / delayed render
+      wc.smTwo.tags = ['#todo']; wc.smTwo.tags_visible = ['#todo']
+      wc.octx._todoer._global_store._agent = { wrote: { s5: { by: 'claude', at: 1000, hash: 'h5' } } }
+      wc.win._server_confirmed = true
+      wc.saveNow('save.w1.#todo') // save runs BEFORE redraw -> positive-evidence cleanup keeps both s3 (#todo) and s5 (real _waits)
+      const catchupGap = [wc.getSaves(), wc.pinned._global_store._todoer?.['#todo']]
+      wc.octx.__render(wc.getWidget(), wc.pinned)
+      const catchupRows = wc.rowNames()
+      wc.flush()
+      wc.saveNow('save.w1.#todo')
+      const catchupAfter = [catchupGap, catchupRows, wc.pinned._global_store._todoer?.['#todo'], wc.getSaves()]
+
+      check(
+        'departed order: pre-redraw saves (edited/cached at welcome, released deferred render before timer, catch-up text/stamp before redraw) drop nothing and preserve places',
+        [editedRes, cachedRes, gapState, afterDeferred, siblingAfter, catchupAfter],
+        [
+          [[0, 's3,s2,s1', true], ['#sm_two', '#sm_reply/0', '#sm_one'], 's3,s2,s1', 0],
+          [[0, 's3,s2,s1', true], ['#sm_two', '#sm_reply/0', '#sm_one'], 's3,s2,s1', 0],
+          [true, 0, 's3,s2,s1', true],
+          [['#sm_two', '#sm_reply/0', '#sm_one'], 's3,s2,s1', 0],
+          ['sw1,sh1,sw2,sh2', 0, ['#home_a', '#work_b', '#home_b'], 'sw1,sh1,sw2,sh2'],
+          [[0, 's4,s3,s5,s1'], ['#sm_three', '#sm_two', '#sm_note', '#sm_one'], 's4,s3,s5,s1', 0],
+        ]
+      )
+    }
+
+    // 22. Review 2 deferred-delivery regressions (with REAL _vault_replies, REAL _waits, REAL _notify_reply,
+    //     REAL _on_item_change, REAL _rows_start, REAL _start_notifier):
+    {
+      const QUESTION = '#sm_reply/0\n<<user>> first question'
+      const REPLY1 = `${QUESTION}\n<<agent('vault/default · run ab12cd34 · 1s')>>\n<!--inert-->\nHere is the answer.\n<!--/inert-->`
+
+      // 22a. Window A drags an unanswered reply to the middle (s3,s2,s1); window B reaches its first
+      //      save while the incoming reply is still deferred on B (B's text is still QUESTION, its
+      //      reply_seen agrees, and both baselines exist). B must write nothing that drops s2, and
+      //      both windows must end at s3,s2,s1 with #sm_reply/0 in the middle.
+      {
+        const a = orderWorld({ preWelcome: true, realWaits: true })
+        a.octx._todoer._global_store = { rows_base: {}, bells_base: {}, items_base: {} }
+        a.smReply.text = REPLY1
+        a.octx.__render(a.getWidget(), a.pinned)
+        a.octx._start_notifier()
+        a.flush(); a.saveNow('save.w1.#todo')
+        a.drag(a.getWidget(), ['t2', 'r1', 't1'], 'r1')
+        a.saveNow('save.w1.#todo')
+        a.resetSaves()
+
+        const b = orderWorld({ preWelcome: true, realWaits: true })
+        b.octx._todoer._global_store = { rows_base: {}, bells_base: {}, items_base: {} }
+        b.smReply.text = QUESTION // incoming reply still deferred on B; reply_seen agrees (0 replies)
+        deliverStore(a, b) // pinned order s3,s2,s1 arrives on B before the deferred chat text
+        b.octx.__render(b.getWidget(), b.pinned)
+        b.octx._start_notifier()
+        b.flush(); b.resetSaves()
+        b.saveNow('save.w1.#todo') // B's first save while reply is deferred
+        const bFirstSave = [b.getSaves(), b.pinned._global_store._todoer?.['#todo']]
+        // deliver B's store back to A -> A keeps middle rank with 0 writes
+        deliverStore(b, a)
+        a.octx.__render(a.getWidget(), a.pinned)
+        a.flush(); a.saveNow('save.w1.#todo')
+        const aAfterB = [a.getSaves(), a.rowNames(), a.pinned._global_store._todoer?.['#todo']]
+        // B now applies the deferred reply -> draws in the middle, writes 0, both end at s3,s2,s1
+        b.smReply.text = REPLY1
+        b.octx._on_item_change('r1', '#sm_reply/0', '#sm_reply/0', false, true, false)
+        const bFinalRows = b.rowNames()
+        b.flush(); b.saveNow('save.w1.#todo')
+        check(
+          'departed order: window B with deferred incoming chat reply preserves window A middle drag',
+          [bFirstSave, aAfterB, bFinalRows, b.pinned._global_store._todoer?.['#todo'], b.getSaves()],
+          [[0, 's3,s2,s1'], [0, ['#sm_two', '#sm_reply/0', '#sm_one'], 's3,s2,s1'], ['#sm_two', '#sm_reply/0', '#sm_one'], 's3,s2,s1', 0]
+        )
+      }
+
+      // 22b. Window A drags an agent-written item (stamp matching h5_new) to the middle (s3,s5,s1);
+      //      window B already has the same stamp and both baselines, while its item text is still the
+      //      older version (h5_old, so real _waits returns null). B's first save must not drop s5,
+      //      and once B applies h5_new both windows end at s3,s5,s1 with #sm_note in the middle.
+      {
+        const stampStore = () => ({ rows_base: {}, bells_base: {}, items_base: {}, _agent: { wrote: { s5: { by: 'claude', at: 1000, hash: 'h5_new' } } } })
+        const a = orderWorld({ preWelcome: true, realWaits: true })
+        a.octx._todoer._global_store = stampStore()
+        a.makeItem('n1', '#sm_note', '#sm_note\nNew agent text', { todo: false, tags: [], saved_id: 's5', hash: 'h5_new' })
+        a.octx.__render(a.getWidget(), a.pinned)
+        a.octx._start_notifier()
+        a.flush(); a.saveNow('save.w1.#todo')
+        a.drag(a.getWidget(), ['t2', 'n1', 't1'], 'n1')
+        a.saveNow('save.w1.#todo')
+        a.resetSaves()
+
+        const b = orderWorld({ preWelcome: true, realWaits: true })
+        b.octx._todoer._global_store = stampStore()
+        const bNote = b.makeItem('n1', '#sm_note', '#sm_note\nOlder text', { todo: false, tags: [], saved_id: 's5', hash: 'h5_old' })
+        deliverStore(a, b) // pinned order s3,s5,s1 arrives on B before n1's new text
+        b.octx.__render(b.getWidget(), b.pinned)
+        b.octx._start_notifier()
+        b.flush(); b.resetSaves()
+        b.saveNow('save.w1.#todo') // B's first save while item text is older (hash mismatch -> _waits null)
+        const bFirstSave = [b.getSaves(), b.pinned._global_store._todoer?.['#todo']]
+        deliverStore(b, a)
+        a.octx.__render(a.getWidget(), a.pinned)
+        a.flush(); a.saveNow('save.w1.#todo')
+        const aAfterB = [a.getSaves(), a.rowNames(), a.pinned._global_store._todoer?.['#todo']]
+        // B reconciles to new item text -> draws #sm_note in the middle under the same stamp, writes 0
+        bNote.text = '#sm_note\nNew agent text'
+        bNote.hash = 'h5_new'
+        b.octx._on_item_change('n1', '#sm_note', '#sm_note', false, true, false)
+        const bFinalRows = b.rowNames()
+        b.flush(); b.saveNow('save.w1.#todo')
+        check(
+          'departed order: window B with agent write stamp and older item text preserves window A middle drag',
+          [bFirstSave, aAfterB, bFinalRows, b.pinned._global_store._todoer?.['#todo'], b.getSaves()],
+          [[0, 's3,s5,s1'], [0, ['#sm_two', '#sm_note', '#sm_one'], 's3,s5,s1'], ['#sm_two', '#sm_note', '#sm_one'], 's3,s5,s1', 0]
+        )
+      }
     }
   }
   // the item's files are embedded in the #todoer item's own text, where the app expands every

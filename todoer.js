@@ -310,8 +310,10 @@ function __render(widget, widget_item) {
   ) {
     debug('delaying render due to dragging or pending press')
     widget._renderPendingDragging = widget_item
+    widget._renderOwed = true
     return
   }
+  delete widget._renderOwed
   widget.querySelectorAll(':is(.list,.bin)')?.forEach(col => {
     col.sortable.destroy() // important, prevents flickering, see note below
     col.remove()
@@ -359,12 +361,15 @@ function __render(widget, widget_item) {
 
   // console.debug(`rendering list ${storage_key} in ${widget.id} ...`)
 
-  // initialize this widget's set of todo items and remembered unstored order in session-lived
-  // store (both are tracked PER WIDGET: two widgets on one pinned item can share a storage_key,
-  // such as two delegated widgets, while holding different rows)
-  widget_item.store._todoer ??= { items: {}, order: {} }
+  // initialize this widget's set of todo items, storage key, and remembered unstored order in
+  // session-lived store (tracked PER WIDGET: two widgets on one pinned item can share a
+  // storage_key, such as two delegated widgets, while holding different rows; snoozed widgets
+  // do not save an order and record null as their key)
+  widget._storage_key = snoozed ? null : storage_key
+  widget_item.store._todoer ??= { items: {}, order: {}, was: {} }
   widget_item.store._todoer.items ??= {}
   widget_item.store._todoer.order ??= {}
+  widget_item.store._todoer.was ??= {}
   const members = (widget_item.store._todoer.items[widget.id] = new Set())
 
   // the selected item of this window (its own target where it has one, else the item the linked
@@ -799,12 +804,32 @@ function __render(widget, widget_item) {
                   return null
                 }
 
-                // store the merged order under storage_key (ids this tab does not show are
-                // kept in place: see _merged_order), never pruned by what this tab has loaded
+                // store the merged order under storage_key: drop ids resolved to a held item that
+                // is no row now under storage_key when this tab saw it at its last save (observed
+                // departure); unresolved ids and rows this tab never displayed always stay
                 const prev_state = clone_deep(gs._todoer) // to detect changes
-                gs._todoer[storage_key] = _merged_order(saved_ids, gs._todoer[storage_key])
+                const kept = _order_kept(widget_item, storage_key)
+                const was_map = ((widget_item.store._todoer ??= {}).was ??= {})
+                const was = was_map[storage_key]
+                const drop =
+                  kept && was
+                    ? id => {
+                        if (!was.has(id)) return false
+                        const it = _item(id, { silent: true })
+                        return !!it && it.saved_id != null && String(it.saved_id) == id && !kept.has(it.id)
+                      }
+                    : null
+                gs._todoer[storage_key] = _merged_order(saved_ids, gs._todoer[storage_key], drop)
                 gs._todoer = pick_by(gs._todoer, v => typeof v != 'string' || v.length > 0)
                 gs._todoer.version = TODOER_VERSION
+                if (kept) {
+                  const now = new Set()
+                  for (const tid of kept) {
+                    const sid = _item(tid, { silent: true })?.saved_id
+                    if (sid != null) now.add(String(sid))
+                  }
+                  was_map[storage_key] = now
+                }
 
                 // clear unsnoozed flags/times to prevent custom order override
                 each(saved_ids, id => {
@@ -1660,25 +1685,40 @@ function _without_log(text) {
 const TODOER_VERSION = 1
 
 // the order to save for a list: this tab's rows in their DOM order, with the ids the stored
-// order carries that this tab does not show (not loaded here, another list, another build's
-// membership) kept in place after the known id they followed; never dropped, so a tab holding
-// part of the items (a stale device mid-sync) cannot rewrite the others' order, and a render
-// caused by a delivery of a settled order (every displayed id already occurs in the delivered
-// order, no resurfacing, the stamp already there) reproduces the delivered string, which is
-// then not written at all
-function _merged_order(dom_ids, stored) {
+// order carries that this tab does not show kept in place after the known id they followed,
+// unless `drop(id)` marks an id as known to have left every widget saving under the same key;
+// unresolved ids stay in place so a tab holding part of the items (a partial view, a stale
+// device mid-sync, a deleted item) cannot rewrite the others' order, and a render caused by a
+// delivery of a settled order reproduces the delivered string and writes nothing
+function _merged_order(dom_ids, stored, drop = null) {
   const known = new Set(dom_ids)
   const leading = []
   const after = new Map() // known id -> the unknown ids that followed it in the stored order
   let last = null
   for (const id of (stored ?? '').split(',').filter(id => id)) {
     if (known.has(id)) last = id
+    else if (drop?.(id)) continue
     else if (last === null) leading.push(id)
     else (after.get(last) ?? after.set(last, []).get(last)).push(id)
   }
   const out = [...leading]
   for (const id of dom_ids) out.push(id, ...(after.get(id) ?? []))
   return out.join()
+}
+
+// tab ids shown by mounted widgets on `widget_item` that save under `storage_key` (snoozed widgets
+// do not save and record `_storage_key == null`), or null if no widgets are mounted under
+// `widget_item` (unmounted, cached, or editing) or any mounted widget has not rendered or owes a
+// deferred render (fail closed so sibling rows or stale lists never drop)
+function _order_kept(widget_item, storage_key) {
+  const widgets = widget_item.elem ? Array.from(widget_item.elem.querySelectorAll('.todoer-widget')) : []
+  if (!widgets.length || widgets.some(w => w._storage_key === undefined || w._renderOwed)) return null
+  const store = widget_item.store._todoer
+  const kept = new Set()
+  for (const w of widgets)
+    if (w._storage_key == storage_key)
+      for (const id of store?.items?.[w.id] ?? []) kept.add(id)
+  return kept
 }
 
 // whether this build must not write orders: the store was last written by a newer build
