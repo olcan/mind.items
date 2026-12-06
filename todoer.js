@@ -121,8 +121,8 @@ const _todoer = _item('$id')
 //   windows follow via `storage` and fresh decision reads; the moon button asks for the direction
 //   it was drawn with): while on, a main list hides (and counts on a fixed orange first row,
 //   click to turn off) only rows that BOTH ask for attention (a waiting row, a ringing bell, or
-//   a `wake: 'timer'` deadline wake; never a `wake: 'owner'` manual wake or a pending
-//   take-back) AND were neither drawn by this list on its previous draw nor given a
+//   a `wake: { by: 'timer', at }` deadline wake matching `unsnoozed`; never a matching
+//   `by: 'owner'` manual wake or a pending take-back) AND were neither drawn by this list on its previous draw nor given a
 //   saved place under any configured mounted main list of the pinned item (or no configured main
 //   list has a saved order yet at first draw). The owner's own todos, edits, take-backs, and
 //   refused/failed delegations stay shown. The unsnooze sweep runs normally; automatic desktop
@@ -296,28 +296,41 @@ function _wire_row_links(div) {
 // internal helper for _render_todoer_widget, assumes Sortable loaded
 // normalize a widget's configured tag filter and storage key (shared by __render and _dnd_placed)
 function _widget_options(options = {}, strict = true) {
-  let { tags = [], snoozed, delegated, storage_key } = options ?? {}
-  if (is_string(tags)) tags = tags.split(/[,;\s]+/).filter(t => t)
-  if (!Array.isArray(tags)) {
-    if (strict) fatal(`invalid tags ${tags}`)
+  try {
+    if (options != null && typeof options != 'object') {
+      if (strict) fatal(`invalid options ${options}`)
+      return null
+    }
+    let { tags = [], snoozed, delegated, storage_key } = options ?? {}
+    if (is_string(tags)) tags = tags.split(/[,;\s]+/).filter(t => t)
+    if (!Array.isArray(tags) || !tags.every(is_string)) {
+      if (strict) fatal(`invalid tags ${tags}`)
+      return null
+    }
+    tags = tags.map(tag => {
+      if (tag.match(/^[^#!-]/)) return '#' + tag // tag without hash or negation
+      if (tag.match(/^[!-][^#]/)) return tag[0] + '#' + tag // negation without hash
+      return tag // valid tag or negation
+    })
+    tags = uniq(['#todo', ...tags]) // prepend todo tag and remove duplicates
+    if (!tags.every(tag => tag.match(/^[!-]?#[^#\s<>&\?!,.;:"'`(){}\[\]]+$/))) {
+      if (strict) fatal(`invalid tags ${tags}`)
+      return null
+    }
+    storage_key ??= delegated ? 'delegated' : tags.join(',')
+    if (!is_string(storage_key)) {
+      if (strict) fatal(`invalid storage_key ${storage_key}`)
+      return null
+    }
+    if (storage_key == 'version') {
+      if (strict) fatal(`storage_key 'version' is reserved (the todoer's build stamp)`)
+      return null
+    }
+    return { tags, snoozed: !!snoozed, delegated: !!delegated, storage_key }
+  } catch (e) {
+    if (strict) throw e
     return null
   }
-  tags = tags.map(tag => {
-    if (tag.match(/^[^#!-]/)) return '#' + tag // tag without hash or negation
-    if (tag.match(/^[!-][^#]/)) return tag[0] + '#' + tag // negation without hash
-    return tag // valid tag or negation
-  })
-  tags = uniq(['#todo', ...tags]) // prepend todo tag and remove duplicates
-  if (!tags.every(tag => tag.match(/^[!-]?#[^#\s<>&\?!,.;:"'`(){}\[\]]+$/))) {
-    if (strict) fatal(`invalid tags ${tags}`)
-    return null
-  }
-  storage_key ??= delegated ? 'delegated' : tags.join(',')
-  if (storage_key == 'version') {
-    if (strict) fatal(`storage_key 'version' is reserved (the todoer's build stamp)`)
-    return null
-  }
-  return { tags, snoozed: !!snoozed, delegated: !!delegated, storage_key }
 }
 
 function __render(widget, widget_item) {
@@ -1184,10 +1197,11 @@ function _complete_todo(item, log_text, { back = () => {}, gone = () => {} } = {
   // and could show its reminder for work already done. not through _unsnooze, which
   // marks the item unsnoozed and calls the unsnooze listeners
   const snooze = item._global_store._todoer
-  if (snooze?.snoozed || snooze?.notify) {
+  if (snooze?.snoozed || snooze?.notify || snooze?.wake) {
     const store = item.global_store._todoer // reading global_store saves the store
     store.snoozed = 0
     delete store.notify
+    delete store.wake
   }
   gone()
   // log directly through the logger item if installed (never through MindBox command dispatch)
@@ -1710,9 +1724,10 @@ function _snooze_next_week() {
 // device, see _notify_unsnooze); the deadline sweep keeps the flag, which every device's notifier reads
 function _unsnooze(item, manual = false, { wake = null } = {}) {
   const store = (item.global_store._todoer ??= {})
-  merge(store, { snoozed: 0, unsnoozed: Date.now() })
+  const at = Date.now()
+  merge(store, { snoozed: 0, unsnoozed: at })
   if (manual) delete store.notify
-  if (wake) store.wake = wake
+  if (wake) store.wake = { by: wake, at }
   else delete store.wake
   // invoke unsnooze listeners for each unsnoozed todo item
   // listeners must register on object item('#todoer').store.on_unsnooze
@@ -3685,7 +3700,13 @@ async function _delegate(item, write = _carried_write()) {
   if (!(await _enqueue_command(item, command))) return false
   // the owner has acted on what came up, whatever its bell showed: a take-back raises the count
   // without a bell (their own act), and the delegation that follows must not ring as a check-in
-  _clear_bell(item, came_up)
+  if (item._global_store?._todoer?.wake) {
+    const store = (item.global_store._todoer ??= {})
+    if (came_up > 0 && !(store.bell >= came_up)) store.bell = came_up
+    delete store.wake
+  } else {
+    _clear_bell(item, came_up)
+  }
   // the presentation: the marker at every delegation and the route tag once, planned over the
   // grammar view of the CURRENT raw text (an edit made during the await is kept; the inert
   // regions survive the rewrite); a refused write is repaired by the bridge at the next state change
@@ -4358,7 +4379,7 @@ function _dnd_sync(notify = true) {
 }
 const _dnd_on = () => !!(_todoer.store?.dnd_suppress || _dnd_sync()?.on)
 // saved ids across all configured mounted main lists on `widget_item`; returns null only on a
-// list's first draw when none of those configured main keys has a saved order or prior main save
+// list's first draw in this window when none of those configured main keys has a saved order
 function _dnd_placed(widget_item, storage_key, prev_members) {
   const gs = widget_item._global_store?._todoer
   const keys = new Set([storage_key])
@@ -4367,7 +4388,7 @@ function _dnd_placed(widget_item, storage_key, prev_members) {
     if (w._delegated || w._snoozed) continue
     const spec = _widget_options(widget_item.store?.[w.id]?.options, false)
     if (!spec || spec.delegated || spec.snoozed) continue
-    if (typeof spec.storage_key == 'string' && spec.storage_key) keys.add(spec.storage_key)
+    if (typeof spec.storage_key == 'string') keys.add(spec.storage_key)
   }
   let placed = null
   if (gs && typeof gs == 'object') {
@@ -4381,28 +4402,20 @@ function _dnd_placed(widget_item, storage_key, prev_members) {
       }
     }
   }
-  if (placed) return placed
-  if (prev_members) return new Set()
-  const st = widget_item.store?._todoer
-  const was = st?.was
-  for (const k of keys) {
-    if (was && Object.hasOwn(was, k)) return new Set()
-  }
-  const held = st?.held
-  if (held) {
-    for (const set of Object.values(held)) {
-      if (set?.size) return new Set()
-    }
-  }
-  return null
+  return placed ?? (prev_members ? new Set() : null)
 }
 // whether a main-list todo asks for attention under do-not-disturb
 function _dnd_attention(item, state, list, pending) {
   if (pending?.kind == 'takeback') return false
-  const wake = item._global_store?._todoer?.wake
-  if (wake == 'owner') return false
+  const todoer = item._global_store?._todoer
+  const wake = todoer?.wake
+  const by =
+    wake && typeof wake == 'object' && typeof todoer.unsnoozed == 'number' && wake.at === todoer.unsnoozed
+      ? wake.by
+      : null
+  if (by == 'owner') return false
   if (_bell(item, state, list)) return true
-  return wake == 'timer'
+  return by == 'timer'
 }
 // single item pass under suppression before leaving DND: advances todos, snoozes, items, replies
 function _dnd_finish_notify() {
