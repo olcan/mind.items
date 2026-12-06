@@ -388,6 +388,11 @@
     min-width: 260px;
     box-sizing: border-box;
     margin-left: -3px;
+    /* as much room below the banner as between its left border and the item's left edge (the
+       item's 10 px of padding less the shift above), so that its border does not touch the border
+       of the row below it: the list's first, or the delegated list's where this list is empty
+       (the owner, 2026-12-06) */
+    margin-bottom: 7px;
     color: #fa4;
   }
   #widget > .dnd-row > .list-item {
