@@ -22,6 +22,7 @@
   }
   #widget.dragging {
     display: flex;
+    flex-wrap: wrap;
   }
   #widget .list {
     width: 100%;
@@ -378,6 +379,49 @@
     /* (a selected row on a bin: the bin's one-pixel border on the grabbed row's own background,
        as any row there) */
     background: #171717;
+  }
+  /* do-not-disturb banner: fixed first row of the main list, reusing the snooze-bin drag look
+     (fa4 border and text on 171717); sits outside .list so Sortable, keys, and order save never see it */
+  #widget > .dnd-row {
+    width: fit-content;
+    max-width: calc(100% + 3px + 4px);
+    min-width: 260px;
+    box-sizing: border-box;
+    margin-left: -3px;
+    color: #fa4;
+  }
+  #widget > .dnd-row > .list-item {
+    background: #171717;
+    border: 1px solid #fa4;
+  }
+  #widget > .dnd-row :is(a, mark) {
+    color: inherit;
+    background: rgba(255, 255, 255, 0.04);
+    font-size: 90%;
+  }
+  #widget > .dnd-row mark.dnd::before {
+    content: '';
+    display: inline-block;
+    width: 0.95em;
+    height: 0.95em;
+    margin-right: 4px;
+    vertical-align: -0.14em;
+    background: currentColor;
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z'/%3E%3C/svg%3E") center / contain no-repeat;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z'/%3E%3C/svg%3E") center / contain no-repeat;
+  }
+  #widget.dragging > .dnd-row {
+    flex: 0 0 100%;
+    max-width: none;
+  }
+  #widget.dragging > .dnd-row > .list-item {
+    width: fit-content;
+    min-width: 260px;
+    max-width: calc(100% + 3px + 4px);
+    box-sizing: border-box;
+  }
+  #widget:has(> .dnd-row) .list:empty:before {
+    content: none;
   }
   /* in a window without the focus the app dims every item, a target least of all: an item whose
      list has a selected row is dimmed as little as a target (the owner's own rule in their style

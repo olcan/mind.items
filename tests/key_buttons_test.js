@@ -1864,7 +1864,8 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
         css6Split.includes(`.key-buttons-guests > button:not([data-fixed]) + button[data-fixed] { margin-left: ${extraGap}px }`),
         css6Split.includes('.key-buttons-guests.floor > button[data-fixed] { order: -1 }'),
         css6Split.includes('.key-buttons-guests.floor > button:not([data-fixed]) + button[data-fixed] { margin-left: 0 }'),
-        css6Split.includes(`.key-buttons-guests.floor > button:not([data-fixed]) ~ button[data-fixed]:last-child { margin-right: ${extraGap}px }`),
+        css6Split.includes('.key-buttons-guests[hidden], .key-buttons-guests > button[hidden] { display: none }') &&
+        css6Split.includes(`.key-buttons-guests.floor > button:not([data-fixed]):not([hidden]) ~ button[data-fixed]:last-child { margin-right: ${extraGap}px }`),
       ],
       [
         [
@@ -2044,6 +2045,46 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
     setGuests(todo6)
     const noMaxTodo538 = [fCtrl.bg_mode, fEl.className, fCtrl.guest_count, fCtrl.guest_floor, fCtrl.guest_strip, stripWidthOf()]
 
+    // optional second-floor guest buttons: when a floor exceeds viewport width, buttons marked
+    // `optional: true` hide first (in order), shrinking `guest_floor` and excluding hidden buttons
+    // from glass hit-testing; wider views, shorter groups, and required buttons stay visible
+    const mkOptBtn = (name, fixed = false, optional = false) => ({ ...mkBtn(name, fixed), ...(optional ? { optional: true } : {}) })
+    const max10 = [
+      mkOptBtn('bell'), mkOptBtn('history'), mkOptBtn('agent'), mkOptBtn('done'),
+      mkOptBtn('snooze'), mkOptBtn('cancel'), mkOptBtn('dnd', false, true), mkOptBtn('window'),
+      mkOptBtn('up', true), mkOptBtn('down', true),
+    ]
+    const visNames = () => fEl.children.filter(b => !b.hidden).map(b => b.dataset.guest)
+    const hidNames = () => fEl.children.filter(b => b.hidden).map(b => b.dataset.guest)
+    pointer.matches = true
+    win.innerWidth = 390
+    win.innerHeight = 844
+    setGuests(max10, 10)
+    const dropPhone390 = [fCtrl.bg_mode, fCtrl.guest_floor, fFloor.style.width, visNames().length, hidNames()]
+    // hidden button excluded from own_buttons hit-test even with a non-empty mock rect inside floor glass
+    const dndBtn = fEl.children.find(b => b.dataset.guest == 'dnd')
+    dndBtn.getBoundingClientRect = () => ({ left: 200, right: 232, top: 762, bottom: 794, width: 32, height: 32 })
+    const hiddenHitBlocked = probeGlass(216, 778)
+    win.innerWidth = 375
+    viewport.fire('resize')
+    const dropPhone375 = [fCtrl.guest_floor, visNames().length, hidNames()]
+    // 340 px with only dnd optional: drops dnd and stops (required buttons stay); with two optional, drops in order
+    win.innerWidth = 340
+    viewport.fire('resize')
+    const dropPhone340One = [fCtrl.guest_floor, visNames().length, hidNames()]
+    setGuests(max10.map(b => (b.name == 'history' ? { ...b, optional: true } : b)), 10)
+    const dropPhone340Two = [fCtrl.guest_floor, visNames().length, hidNames()]
+    // no row selected on 375 px phone: only dnd + window (90 px <= 375) -> dnd stays visible
+    win.innerWidth = 375
+    setGuests([mkOptBtn('dnd', false, true), mkOptBtn('window')], 10)
+    const shortPhone375 = [fCtrl.guest_floor, visNames(), hidNames()]
+    // wide desktop unhides all guest buttons
+    pointer.matches = false
+    win.innerWidth = 1000
+    win.innerHeight = 800
+    setGuests(max10, 10)
+    const restoreDesktop = [fCtrl.bg_mode, fCtrl.guest_count, hidNames()]
+
     fCtrl.dispose()
     delete win._key_buttons_guests
     win.innerWidth = 390
@@ -2074,6 +2115,17 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
         ['desktop-split', true, 0, 0, 0],
         ['desktop-split', 'key-buttons-guests', 3, true, 0, 454],
         ['desktop-strip', 'key-buttons-guests floor', 0, 214, 544, 544],
+      ])
+    check('guests floor optional: hides optional guest buttons first (in order) when a second-floor group exceeds viewport width, shrinks floor glass, excludes hidden buttons from hit-testing, stops at required buttons, and keeps short/wide groups intact',
+      [dropPhone390, hiddenHitBlocked, dropPhone375, dropPhone340One, dropPhone340Two, shortPhone375, restoreDesktop],
+      [
+        ['mobile', 368, '368px', 9, ['dnd']],
+        1,
+        [368, 9, ['dnd']],
+        [368, 9, ['dnd']],
+        [330, 8, ['history', 'dnd']],
+        [90, ['dnd', 'window'], []],
+        ['desktop-split', 10, []],
       ])
   }
 

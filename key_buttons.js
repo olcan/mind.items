@@ -440,7 +440,7 @@ function key_buttons_css(look, guests = 0, strip = 0, split = false) {
 .key-buttons-nav > button > svg { display: block; width: ${look.reload.icon}px; height: ${look.reload.icon}px; fill: none; stroke: currentColor; stroke-width: ${look.line}; stroke-linecap: round; stroke-linejoin: round; pointer-events: none }
 .key-buttons-nav > button.dim > svg { opacity: ${look.dim} }
 .key-buttons-guests { position: fixed; right: ${own - look.reload.left + look.group}px; bottom: ${look.reload.bottom}px; z-index: ${look.layer}; display: flex; gap: ${look.gap}px; margin: 0; padding: 0; pointer-events: none }
-.key-buttons-guests[hidden] { display: none }
+.key-buttons-guests[hidden], .key-buttons-guests > button[hidden] { display: none }
 .key-buttons-guests > button { pointer-events: auto; flex: none; display: flex; align-items: center; justify-content: center; width: ${look.reload.size}px; height: ${look.reload.size}px; margin: 0; padding: 0; border: 0; border-radius: 50%; background: ${look.background}; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5); color: ${look.color}; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: manipulation; -webkit-tap-highlight-color: transparent }
 .key-buttons-guests > button:focus { outline: none }
 .key-buttons-guests > button:focus-visible { outline: 1px solid currentColor }
@@ -452,7 +452,7 @@ function key_buttons_css(look, guests = 0, strip = 0, split = false) {
 .key-buttons-guests.floor { right: auto; left: ${look.reload.left}px; bottom: ${g.h_row + look.reload.bottom}px }
 .key-buttons-guests.floor > button[data-fixed] { order: -1 }
 .key-buttons-guests.floor > button:not([data-fixed]) + button[data-fixed] { margin-left: 0 }
-.key-buttons-guests.floor > button:not([data-fixed]) ~ button[data-fixed]:last-child { margin-right: ${look.group - look.gap}px }
+.key-buttons-guests.floor > button:not([data-fixed]):not([hidden]) ~ button[data-fixed]:last-child { margin-right: ${look.group - look.gap}px }
 .key-buttons-guests.floor.touch { left: ${touch.left}px; bottom: ${look.size + 3 * look.bottom}px }
 .key-buttons-guests.floor.touch > button { width: ${look.size}px; height: ${look.size}px }
 .key-buttons-guests.floor.touch > button > svg { width: ${look.icon}px; height: ${look.icon}px }
@@ -1175,10 +1175,11 @@ function key_buttons_create() {
     // strip that spans the window. The piece, its frame and what counts as glass are drawn for
     // the buttons that show; none show while a keyboard is on the screen
     let bg_mode = key_buttons_backdrop(window, keyboard, shown, KEY_BUTTONS_LOOK)
-    const handed = guests.childElementCount
-    const fixed = [...guests.children].filter(b => b.dataset.fixed).length
+    const all_guests = [...guests.children]
+    for (const b of all_guests) b.hidden = false
+    const handed = all_guests.length
+    const fixed = all_guests.filter(b => b.dataset.fixed).length
     const split = fixed > 0 && fixed < handed
-    const extra = split ? KEY_BUTTONS_LOOK.group - KEY_BUTTONS_LOOK.gap : 0
     // when a guest names its largest group (`max`), decide the row from that group's width (with
     // the wider gap in it) so the group keeps one row across selections at any window width;
     // otherwise decide from the buttons currently handed
@@ -1196,7 +1197,27 @@ function key_buttons_create() {
     const floor_size = bg_mode == 'mobile' ? KEY_BUTTONS_LOOK.size : KEY_BUTTONS_LOOK.reload.size
     const floor_row = bg_mode == 'mobile' ? KEY_BUTTONS_LOOK.size + 2 * KEY_BUTTONS_LOOK.bottom : KEY_BUTTONS_LOOK.reload.size + 2 * KEY_BUTTONS_LOOK.reload.bottom
     const floor_left = bg_mode == 'mobile' ? key_buttons_reload_touch(KEY_BUTTONS_LOOK).left : KEY_BUTTONS_LOOK.reload.left
-    self.guest_floor = floor ? 2 * floor_left + handed * floor_size + (handed - 1) * KEY_BUTTONS_LOOK.gap + extra : 0
+    let floor_w = 0
+    if (floor) {
+      // when a second-floor group exceeds the viewport width, leave out optional guest buttons
+      // first (in order) until the remaining buttons fit (keeping at least one)
+      const floor_width = list => {
+        const n = list.length
+        const f = list.filter(b => b.dataset.fixed).length
+        const x = f > 0 && f < n ? KEY_BUTTONS_LOOK.group - KEY_BUTTONS_LOOK.gap : 0
+        return 2 * floor_left + n * floor_size + (n - 1) * KEY_BUTTONS_LOOK.gap + x
+      }
+      const vis = [...all_guests]
+      const limit = window.innerWidth ?? Infinity
+      while (vis.length > 1 && floor_width(vis) > limit) {
+        const pick = vis.findIndex(b => b.dataset.optional)
+        if (pick < 0) break
+        vis[pick].hidden = true
+        vis.splice(pick, 1)
+      }
+      floor_w = floor_width(vis)
+    }
+    self.guest_floor = floor_w
     Object.assign(backdrop_floor.style, floor ? { width: self.guest_floor + 'px', bottom: floor_row + 'px', height: floor_row + 'px' } : { width: '', bottom: '', height: '' })
     const guest_count = room ? handed : 0
     const guest_split = room && split
@@ -1273,6 +1294,7 @@ function key_buttons_create() {
         button.tabIndex = -1
         button.dataset.guest = spec.name
         if (spec.fixed) button.dataset.fixed = '1'
+        if (spec.optional) button.dataset.optional = '1'
         if (spec.fill) button.className = 'fill'
         if (spec.color) button.style.color = spec.color
         button.title = spec.title
@@ -1406,7 +1428,7 @@ function key_buttons_create() {
   const own_buttons = () => {
     const buttons = []
     if (!reloader.hidden) buttons.push(reloader)
-    for (const g of [bar, keys, nav_strip, guests]) if (!g.hidden) buttons.push(...g.children)
+    for (const g of [bar, keys, nav_strip, guests]) if (!g.hidden) for (const b of g.children) if (!b.hidden) buttons.push(b)
     return buttons
   }
   const own_button_at = (x, y) => {
