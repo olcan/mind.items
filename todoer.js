@@ -2504,10 +2504,29 @@ function _history_can(item) {
   return _last_change_can() || !!_history_url(item)
 }
 
+// feeds mounted todo lists' rows (or a linked list window's shared row ids) to the app's
+// background last-change prefetch while the view is on in this window
+function _prefetch_last_change() {
+  if (typeof window == 'undefined' || !window._todoer_last_change || typeof window._prefetch_last_change != 'function') return
+  const own = typeof _window_target == 'function' ? _window_target() : null
+  if (!own?.saved_id) return
+  let seq = []
+  try {
+    if (typeof _row_sequence == 'function') seq = _row_sequence()?.seq ?? []
+  } catch (e) {}
+  const ids = seq.length
+    ? seq.map(r => r.item?.id).filter(Boolean)
+    : Array.isArray(window._todoer_lc_rows)
+      ? window._todoer_lc_rows
+      : []
+  window._prefetch_last_change(ids)
+}
+
 // switches the persistent last-change toggle off (stored on window so it survives fresh item
 // evaluations), clears the app's in-place view, tells a linked partner, and redraws the strip
 function _last_change_off() {
   if (typeof window == 'undefined' || !window._todoer_last_change) return
+  window._todoer_lc_rows = null
   _send_last_change(false)
   if (typeof window._show_last_change == 'function') window._show_last_change(null)
   if (typeof _bin_buttons == 'function') _bin_buttons(_selected_item())
@@ -2520,7 +2539,7 @@ function _sync_last_change(target) {
   if (target?.saved_id) {
     if (!window._show_last_change(target.id, { history_url: _history_url(target), on_close: _last_change_off })) {
       window._todoer_last_change = false
-    }
+    } else if (typeof _prefetch_last_change == 'function') _prefetch_last_change()
   } else window._show_last_change(null)
 }
 
@@ -2655,15 +2674,23 @@ function _row_step(id, by) {
 // keys are a todo's alone: a reply's row has its bell and no other of these buttons (_row_buttons),
 // and the done key never becomes the way to clear a bell (the owner, 2026-11-25: "i don't want to
 // accidentally remove an actual task row, since clearing a notification is a much lighter
-// operation"). Only a plain press counts, and never while a field has the focus. True where the
-// key was the rows'
+// operation"). Only a plain press counts (except Shift+h, which follows the selected saved item's
+// history link whenever available, whether last-change view is on or off), and never while a field
+// has the focus. True where the key was the rows'
 function _on_row_key(key, e) {
-  const by = key == 'KeyJ' ? 1 : key == 'KeyK' ? -1 : 0
-  const bin = !by && Object.hasOwn(_BIN_KEYS, key) ? _BIN_KEYS[key] : null
-  const win = key == 'KeyW' // the window's switch, wherever its button shows
-  if ((!by && !bin && !win) || e?.metaKey || e?.ctrlKey || e?.altKey || e?.shiftKey) return false
+  const shift_history = key == 'KeyH' && !!e?.shiftKey
+  const by = !shift_history && (key == 'KeyJ' ? 1 : key == 'KeyK' ? -1 : 0)
+  const bin = !shift_history && !by && Object.hasOwn(_BIN_KEYS, key) ? _BIN_KEYS[key] : null
+  const win = !shift_history && key == 'KeyW' // the window's switch, wherever its button shows
+  if ((!shift_history && !by && !bin && !win) || e?.metaKey || e?.ctrlKey || e?.altKey || (!shift_history && e?.shiftKey)) return false
   const active = document.activeElement
   if (active && (active.isContentEditable || ['TEXTAREA', 'INPUT', 'SELECT'].includes(active.tagName))) return false
+  if (shift_history) {
+    const url = _history_url(_selected_item())
+    if (!url) return false
+    if (!e?.repeat) window.open(url, '_blank', 'noopener,noreferrer')
+    return true
+  }
   if (bin) {
     const { named, found, shown } = _row_now()
     if (!shown.some(b => b.name == bin)) {
@@ -2760,6 +2787,7 @@ const _ROW_SHORTCUTS = [
     : [
         { keys: 'h', does: 'open item history', when: 'a saved item is selected, and the pusher has a destination', active: () => _row_can('history') },
       ]),
+  { keys: 'Shift+h', does: 'open item history', when: 'a saved item is selected, and the pusher has a destination', active: () => !!_history_url(_selected_item()) },
   { keys: 'u', does: 'take back from the agent', when: 'a delegated todo is selected' + _ROW_SAVED, active: () => _row_can('owner') },
   // (the window's key, as _on_row_key and _send_press decide it: no row need be selected)
   { keys: 'w', does: 'link with the other window', when: 'another window of the app is open, and this window is not linked', active: () => !_send_linked() && !!_send_peer() },
@@ -2937,11 +2965,13 @@ function _bin_act(name, item, row, snoozed, bell_count) {
         window._todoer_last_change = true
         const shown = window._show_last_change(own.id, { history_url: _history_url(own), on_close: _last_change_off })
         if (shown) {
+          if (typeof _prefetch_last_change == 'function') _prefetch_last_change()
           _send_last_change(true)
           return true
         }
         window._todoer_last_change = false
       } else {
+        window._todoer_lc_rows = null
         _send_last_change(false)
         window._show_last_change(null)
         return true
@@ -4755,6 +4785,8 @@ function _send_retire(windows) {
   windows.last = null
   windows.reported = null
   windows.shown = null
+  window._todoer_lc_rows = null
+  if (window._todoer_last_change && typeof _prefetch_last_change == 'function') _prefetch_last_change()
   _sync_marks(_window_target())
 }
 
@@ -5298,7 +5330,17 @@ function _start_windows() {
       const ordered = type == 'selected' || type == 'query' || type == 'took' || (type == 'hello' && 'at' in more)
       const target = 'target' in more ? more.target : _send_target_id()
       const lcAt = Number(window._todoer_last_change_at) || 0
-      const lc = type != 'bye' && type != 'unlink' && lcAt > 0 ? { lc: !!window._todoer_last_change, lc_at: lcAt } : {}
+      const hasLists = typeof _mounted_lists == 'function' && _mounted_lists().length > 0
+      let lcRows = null
+      if (type != 'bye' && type != 'unlink' && window._todoer_last_change && hasLists && typeof _row_sequence == 'function') {
+        try {
+          lcRows = (_row_sequence()?.seq ?? []).slice(0, 60).map(r => r.item?.saved_id).filter(Boolean)
+        } catch (e) {}
+      }
+      const lc =
+        type != 'bye' && type != 'unlink' && lcAt > 0
+          ? { lc: !!window._todoer_last_change, lc_at: lcAt, ...(lcRows !== null ? { lc_rows: lcRows } : {}) }
+          : {}
       windows.channel.postMessage({ type, id: me, uid: _send_account(), used: windows.used, on: since > 0, since, to: since > 0 ? _send_peer() : null, ...lc, ...more, target })
       if (type != 'bye' && type != 'unlink') {
         replies++
@@ -5368,6 +5410,10 @@ function _start_windows() {
       partner = _send_partner()
       if (!partner && !((windows.pending?.kind == 'ask' && windows.pending.fallback === true) || (windows.pending?.kind == 'save' && windows.pending.ask))) _set_shown(windows, null)
     }
+    if (prevPartner && partner !== prevPartner) {
+      window._todoer_lc_rows = null
+      if (window._todoer_last_change && typeof _prefetch_last_change == 'function') _prefetch_last_change()
+    }
     if (message.type != 'bye' && message.type != 'unlink') {
       if (message.id == partner && message.at != null && Number.isFinite(Number(message.at))) windows.seen_at = Math.max(windows.seen_at ?? 0, Number(message.at))
       if (message.id == partner && Number(message.lc_at) > 0) {
@@ -5379,10 +5425,17 @@ function _start_windows() {
             const prev = !!window._todoer_last_change
             window._todoer_last_change = next
             window._todoer_last_change_at = theirAt
-            if (!next && typeof window._show_last_change == 'function') window._show_last_change(null)
+            if (!next) {
+              window._todoer_lc_rows = null
+              if (typeof window._show_last_change == 'function') window._show_last_change(null)
+            }
             if (prev !== next) lcChanged = true
           }
         }
+      }
+      if (message.id == partner && window._todoer_last_change && Array.isArray(message.lc_rows)) {
+        window._todoer_lc_rows = message.lc_rows
+        if (typeof _prefetch_last_change == 'function') _prefetch_last_change()
       }
       if (message.type == 'who') windows.say('hello')
       else if (message.type == 'selected' && message.to == me && message.id == partner) {
@@ -5578,9 +5631,13 @@ function _open_here(item, selection, checked = false) {
   if (typeof item.select != 'function') {
     const select = ranged ? item.text.slice(...selection) : selection
     MindBox.set(item.name, select ? { scroll: true, select } : { scroll: true })
+    if (typeof _sync_last_change == 'function') _sync_last_change(item)
     return true
   }
   if (!item.select()) return false
+  // aim the in-place last-change view synchronously in the same turn as select() so Svelte swaps
+  // straight into the change view (or its loading frame) without mounting the item's own drawing
+  if (typeof _sync_last_change == 'function') _sync_last_change(item)
   if (checked) _select_range(item, ranged ? selection : null)
   else if (selection) MindBox.select_in_target(selection)
   return true

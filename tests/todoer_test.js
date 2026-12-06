@@ -9439,7 +9439,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         const rowShortcuts = s.eval('_ROW_SHORTCUTS')
         const binKeysObj = s.eval('_BIN_KEYS')
         const binKeyLetters = Object.keys(binKeysObj).map(k => k.replace(/^Key/, '').toLowerCase())
-        const expectedKeys = [...new Set(['j', 'k', 'w', ...binKeyLetters])].sort()
+        const expectedKeys = [...new Set(['j', 'k', 'w', 'Shift+h', ...binKeyLetters])].sort()
         const listedKeys = [...new Set(rowShortcuts.map(e => e.keys))].sort()
         const shapesOk = rowShortcuts.every(e =>
           typeof e.keys == 'string' && e.keys.length > 0 &&
@@ -9448,9 +9448,9 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           typeof e.active == 'function' &&
           e.context === undefined,
         )
-        check('_ROW_SHORTCUTS: 14 entries cover every key of _BIN_KEYS plus j, k, and w, with no extra keys, and valid shapes',
+        check('_ROW_SHORTCUTS: 15 entries cover every key of _BIN_KEYS plus j, k, w, and Shift+h, with no extra keys, and valid shapes',
           [rowShortcuts.length, listedKeys, shapesOk],
-          [14, expectedKeys, true])
+          [15, expectedKeys, true])
 
         // Build widgets covering every mounted row state:
         // main: m1 (start, plain), m2 (middle, bell), repMid (reply with bell, middle), m3 (end, plain), repEnd (reply without bell, end)
@@ -9683,6 +9683,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               'x:a todo of the main or the snoozed list is selected, with no unsaved edit in it',
               'b:a row or todo with a bell is selected',
               'h:a saved item is selected, and the pusher has a destination',
+              'Shift+h:a saved item is selected, and the pusher has a destination',
               'u:a delegated todo is selected, with no unsaved edit in it',
               'w:another window of the app is open, and this window is not linked',
               'w:this window is linked with the other window',
@@ -11327,7 +11328,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           await tick() // the first press finished: a repeat is then refused by the repeat rule alone, not by the busy press
           const rep1 = h.sendKey('KeyH', { repeat: true })
           const rep2 = h.sendKey('KeyH', { repeat: true })
-          const mods = ['metaKey', 'ctrlKey', 'altKey', 'shiftKey'].map(m => h.sendKey('KeyH', { [m]: true }))
+          const mods = ['metaKey', 'ctrlKey', 'altKey'].map(m => h.sendKey('KeyH', { [m]: true }))
           const fieldResults = []
           for (const el of [
             { tagName: 'TEXTAREA', isContentEditable: false },
@@ -11340,7 +11341,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           }
           h.s.doc.activeElement = null
           check(
-            'history key h: plain KeyH opens address once while held, ignores modifiers, and ignores focused fields while forwarding',
+            'history key h: plain KeyH opens address once while held, ignores meta/ctrl/alt modifiers, and ignores focused fields while forwarding',
             [
               plain,
               rep1,
@@ -11365,7 +11366,6 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
                 { prevented: false, res: 'prior:KeyH' },
                 { prevented: false, res: 'prior:KeyH' },
                 { prevented: false, res: 'prior:KeyH' },
-                { prevented: false, res: 'prior:KeyH' },
               ],
               [
                 { prevented: false, res: 'prior:KeyH' },
@@ -11373,7 +11373,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
                 { prevented: false, res: 'prior:KeyH' },
                 { prevented: false, res: 'prior:KeyH' },
               ],
-              8,
+              7,
             ]
           )
         }
@@ -12122,6 +12122,126 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               'Open item history (h)',
             ]
           )
+
+          // (k) Shift+h opens the history URL whether last-change view is off or on, forwards when
+          //     no URL exists or focus is in a field, ignores repeats and extra modifiers, leaves
+          //     every other shifted key forwarding, and registers in _ROW_SHORTCUTS
+          const lcShiftCalls = []
+          const hShift = makeHistoryStage({
+            dest: 'olcan/vault',
+            keyButtons: true,
+            showLastChange: (id, opts) => {
+              lcShiftCalls.push([id, opts?.history_url ?? null])
+              return id != null
+            },
+          })
+          const openArgs = []
+          hShift.s.win.open = (...args) => openArgs.push(args)
+          hShift.s.setBox('#t1')
+          const shShortcutOn = hShift.s.eval('_ROW_SHORTCUTS').filter(e => e.keys == 'Shift+h').map(e => [e.does, e.active()])
+          const shOff = hShift.sendKey('KeyH', { shiftKey: true })
+          const shRep = hShift.sendKey('KeyH', { shiftKey: true, repeat: true })
+          // Turn in-place last-change ON, then press Shift+h again -> still opens URL without turning view off
+          await hShift.s.env._bin_press('history', 't1')
+          const shOn = hShift.sendKey('KeyH', { shiftKey: true })
+          const stillOn = !!hShift.s.win._todoer_last_change
+          // Extra modifiers + focused field + other shifted keys all forward
+          const shExtraMods = ['metaKey', 'ctrlKey', 'altKey'].map(m => hShift.sendKey('KeyH', { shiftKey: true, [m]: true }))
+          hShift.s.doc.activeElement = { tagName: 'TEXTAREA', isContentEditable: false }
+          const shInField = hShift.sendKey('KeyH', { shiftKey: true })
+          hShift.s.doc.activeElement = null
+          const otherShifted = ['KeyJ', 'KeyK', 'KeyA', 'KeyD', 'KeyS', 'KeyX', 'KeyB', 'KeyU', 'KeyW'].map(k =>
+            hShift.sendKey(k, { shiftKey: true })
+          )
+          // Unsaved item or missing pusher -> forwards and inactive in _ROW_SHORTCUTS
+          hShift.s.setBox('#unsaved')
+          const shUnsaved = [
+            hShift.sendKey('KeyH', { shiftKey: true }),
+            hShift.s.eval('_ROW_SHORTCUTS').find(e => e.keys == 'Shift+h')?.active(),
+          ]
+          const hShiftNoPusher = makeHistoryStage({ pusherPresent: false, keyButtons: true, showLastChange: id => id != null })
+          hShiftNoPusher.s.setBox('#t1')
+          const shNoPusher = [
+            hShiftNoPusher.sendKey('KeyH', { shiftKey: true }),
+            hShiftNoPusher.s.eval('_ROW_SHORTCUTS').find(e => e.keys == 'Shift+h')?.active(),
+          ]
+          const expectedUrl = 'https://github.com/olcan/vault/commits/master/items/s-t1.md'
+          check(
+            'Shift+h: opens history url with view off or on, honors repeat/field/modifiers/pusher, keeps other shifted keys forwarding, and updates _ROW_SHORTCUTS',
+            [
+              shShortcutOn,
+              shOff,
+              shRep,
+              shOn,
+              stillOn,
+              openArgs,
+              shExtraMods.every(r => !r.prevented && r.res == 'prior:KeyH'),
+              shInField,
+              otherShifted.every((r, i) => !r.prevented && r.res == 'prior:' + ['KeyJ', 'KeyK', 'KeyA', 'KeyD', 'KeyS', 'KeyX', 'KeyB', 'KeyU', 'KeyW'][i]),
+              shUnsaved,
+              shNoPusher,
+            ],
+            [
+              [['open item history', true]],
+              { prevented: true, res: null },
+              { prevented: true, res: null },
+              { prevented: true, res: null },
+              true,
+              [
+                [expectedUrl, '_blank', 'noopener,noreferrer'],
+                [expectedUrl, '_blank', 'noopener,noreferrer'],
+              ],
+              true,
+              { prevented: false, res: 'prior:KeyH' },
+              true,
+              [{ prevented: false, res: 'prior:KeyH' }, false],
+              [{ prevented: false, res: 'prior:KeyH' }, false],
+            ]
+          )
+
+          // (l) Synchronous switch handoff (_open_here) and list-row background prefetch (_prefetch_last_change):
+          //     _open_here aims window._show_last_change in the same synchronous turn as item.select()
+          //     and feeds the mounted list rows in list order to window._prefetch_last_change while on
+          const orderLog = []
+          const prefetched = []
+          const hSync = makeHistoryStage({
+            dest: 'olcan/vault',
+            keyButtons: true,
+            showLastChange: id => {
+              orderLog.push(['show', id])
+              return id != null
+            },
+          })
+          hSync.s.win._prefetch_last_change = ids => prefetched.push([...ids])
+          const syncFns = [
+            ...(src.includes('\nfunction _prefetch_last_change(') ? pick(['_prefetch_last_change']) : []),
+            ...pick(['_open_here']),
+          ].join('\n')
+          vm.runInContext(syncFns, hSync.s.env)
+          const t2 = hSync.s.env._item('t2')
+          const expectedSeq = hSync.s.env._row_sequence().seq.map(r => r.item.id)
+          const origSelect = t2.select.bind(t2)
+          t2.select = () => {
+            orderLog.push(['select', 't2'])
+            return origSelect()
+          }
+          // View OFF: _open_here selects without calling _show_last_change or _prefetch_last_change
+          hSync.s.env._open_here(t2)
+          const offLog = [orderLog.slice(), prefetched.slice()]
+          // View ON: _open_here selects t2 and synchronously invokes _show_last_change('t2') then _prefetch_last_change in list order
+          orderLog.length = 0
+          prefetched.length = 0
+          hSync.s.win._todoer_last_change = true
+          hSync.s.env._open_here(t2)
+          const onLog = [orderLog.slice(), prefetched.slice()]
+          check(
+            'last-change sync handoff & prefetch: _open_here calls _show_last_change synchronously after select() and prefetches list rows in order only while on',
+            [offLog, onLog],
+            [
+              [[['select', 't2']], []],
+              [[['select', 't2'], ['show', 't2']], [expectedSeq]],
+            ]
+          )
         }
       }
     }
@@ -12210,6 +12330,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         '_last_change_can',
         '_send_last_change',
         '_history_can',
+        '_prefetch_last_change',
         '_last_change_off',
         '_sync_last_change',
         '_row_buttons',
@@ -21936,6 +22057,73 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             afterCrossedOffOn: [true, null, true, 'x2', false, null],
             afterUnlink: [true, true, 'x2'],
             afterEqualTimeTie: [true, false, null, false, null, true, 'x1'],
+          }
+        )
+      }
+
+      // 49c. Linked-window lc_rows handoff: list window sends an explicit empty list when its
+      //      mounted list has no rows, and partner loss clears remembered rows in the item window.
+      {
+        const busRows = makeBus()
+        const wList = makeWindow(busRows, { id: 'LRLIST', now: 1_700_000_290_000 })
+        const wItem = makeWindow(busRows, { id: 'LRITEM', now: 1_700_000_290_000 })
+        const prefetched = []
+        for (const w of [wList, wItem]) {
+          w.win._show_last_change = id => id != null
+          w.win._prefetch_last_change = ids => {
+            if (w === wItem) prefetched.push(ids.slice())
+          }
+          w.makeItem('x1', { saved_id: 's_x1', name: '#x1', text: '#x1\n#todo first' })
+          w.makeItem('x2', { saved_id: 's_x2', name: '#x2', text: '#x2\n#todo second' })
+          w.env._start_windows()
+        }
+        busRows.flush()
+        wItem.advance(200); wItem.fireWin('focus', {}); busRows.flush()
+        wList.advance(200)
+        const { list: wListEl } = wList.makeWidget({ rows: [{ id: 'x1', pageY: 600 }, { id: 'x2', pageY: 640 }] })
+        const savedRowNode = wListEl.children[0]
+        wList.env._send_press(); busRows.flush()
+        wList.setBox('#todo'); wList.env._on_search('#todo'); busRows.flush()
+        wItem.setBox('#x1'); wItem.env._on_search('#x1'); busRows.flush()
+
+        await wList.env._bin_press('history', 'x1')
+        busRows.flush()
+        const afterNonEmpty = [wItem.win._todoer_lc_rows?.slice() ?? null, prefetched.at(-1)]
+
+        // Empty the mounted list in the list window -> explicit `lc_rows: []` clears item window's rows
+        wListEl.children.length = 0
+        const prevPost = wList.win._todoer_windows.channel.postMessage.bind(wList.win._todoer_windows.channel)
+        let lastSent = null
+        wList.win._todoer_windows.channel.postMessage = msg => {
+          lastSent = msg
+          return prevPost(msg)
+        }
+        wList.win._todoer_windows.say('hello')
+        busRows.flush()
+        const afterEmptyList = [
+          Object.hasOwn(lastSent ?? {}, 'lc_rows'),
+          lastSent?.lc_rows ?? null,
+          wItem.win._todoer_lc_rows?.slice() ?? null,
+          prefetched.at(-1),
+        ]
+
+        // Refill rows, then unlink -> item window clears remembered partner rows to null and prefetches []
+        wListEl.children.push(savedRowNode)
+        wList.win._todoer_windows.say('hello')
+        busRows.flush()
+        const beforeUnlink = wItem.win._todoer_lc_rows?.slice() ?? null
+        wList.env._send_press()
+        busRows.flush()
+        const afterPartnerLoss = [wItem.win._todoer_lc_rows, prefetched.at(-1)]
+
+        check(
+          'linked-window lc_rows: list window sends explicit empty array and partner loss clears remembered rows',
+          { afterNonEmpty, afterEmptyList, beforeUnlink, afterPartnerLoss },
+          {
+            afterNonEmpty: [['s_x1', 's_x2'], ['s_x1', 's_x2']],
+            afterEmptyList: [true, [], [], []],
+            beforeUnlink: ['s_x1'],
+            afterPartnerLoss: [null, []],
           }
         )
       }
