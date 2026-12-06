@@ -22,7 +22,9 @@ const pick = names => names.map(name => {
   if (!m) throw new Error(`function ${name} not found in todoer.js`)
   return m[0]
 })
-const consts = ['_LIST_BINS', '_pending_commands', 'TODOER_VERSION', 'HGRAB_RADIUS', 'HGRAB_RATIO', 'SAVE_WAIT_MS', 'SAVE_POLL_MS', 'RESUME_GAP_MS', 'RESUME_HOLD_MS', 'SWEEP_PERIOD_MS', 'SWEEP_HIDDEN_MS', '_url_char', 'SNOOZE_LAST_KEY', 'NOTIFY_ATTENTION', 'NOTIFY_REASONS', 'NOTIFIER_KEY', 'NOTIFIER_STALE_MS', 'NOTIFIER_REFRESH_MS', '_notify_text', '_notify_permission', '_notifier_id', '_seen_record', 'CHAT_DELIMITER', 'REPLY_FOOTER', 'UNSNOOZE_SKEW_MS', 'ITEM_STAMP_MAX_AGE_MS', '_snooze_record', '_wait_key', '_item_wait_key', '_wait_key_of', 'NOTIFY_CLICK_TYPE', 'NOTIFY_CLICK_QUERY', 'NOTIFY_CLICK_STATUS', 'NOTIFY_CLICK_RELAY', 'NOTIFY_CLICK_READY', 'NOTIFY_CLICK_RECEIVED', 'NOTIFY_SW_WAIT_MS', '_notify_tag', 'NOTIFY_TEST_DELAY_MS', '_BIN_DRAFT', '_BIN_REFUSAL', 'SEND_KEY', 'SEND_CHANNEL', 'SEND_LIST_QUERY', 'SEND_ACK_MS', 'SEND_TAKE_MS', 'SEND_SAVE_MS', 'SEND_HELLO_MS', 'SEND_STALE_MS', '_send_account', '_send_beats', '_send_target_id', '_send_user_input', '_send_linked', 'SEND_HOLD_MS', 'SEND_HOLD_STEP_MS', 'SEND_ROW_EDGE', 'SEND_ROW_FOOT', 'SEND_ROW_DEPTH', '_ROW_STRIP_SEL'].map(name => src.match(new RegExp(`\\nconst ${name} = [^\\n]*\\n`))[0]).join('')
+const optConsts = names => names.map(name => src.match(new RegExp(`\\nconst ${name} = [^\\n]*\\n`))?.[0] ?? '').join('')
+const snoozePairConsts = optConsts(['SNOOZE_SOMEDAY', '_is_someday', '_snooze_count'])
+const consts = ['_LIST_BINS', '_pending_commands', 'TODOER_VERSION', 'HGRAB_RADIUS', 'HGRAB_RATIO', 'SAVE_WAIT_MS', 'SAVE_POLL_MS', 'RESUME_GAP_MS', 'RESUME_HOLD_MS', 'SWEEP_PERIOD_MS', 'SWEEP_HIDDEN_MS', '_url_char', 'SNOOZE_LAST_KEY', 'NOTIFY_ATTENTION', 'NOTIFY_REASONS', 'NOTIFIER_KEY', 'NOTIFIER_STALE_MS', 'NOTIFIER_REFRESH_MS', '_notify_text', '_notify_permission', '_notifier_id', '_seen_record', 'CHAT_DELIMITER', 'REPLY_FOOTER', 'UNSNOOZE_SKEW_MS', 'ITEM_STAMP_MAX_AGE_MS', '_snooze_record', '_wait_key', '_item_wait_key', '_wait_key_of', 'NOTIFY_CLICK_TYPE', 'NOTIFY_CLICK_QUERY', 'NOTIFY_CLICK_STATUS', 'NOTIFY_CLICK_RELAY', 'NOTIFY_CLICK_READY', 'NOTIFY_CLICK_RECEIVED', 'NOTIFY_SW_WAIT_MS', '_notify_tag', 'NOTIFY_TEST_DELAY_MS', '_BIN_DRAFT', '_BIN_REFUSAL', 'SEND_KEY', 'SEND_CHANNEL', 'SEND_LIST_QUERY', 'SEND_ACK_MS', 'SEND_TAKE_MS', 'SEND_SAVE_MS', 'SEND_HELLO_MS', 'SEND_STALE_MS', '_send_account', '_send_beats', '_send_target_id', '_send_user_input', '_send_linked', 'SEND_HOLD_MS', 'SEND_HOLD_STEP_MS', 'SEND_ROW_EDGE', 'SEND_ROW_FOOT', 'SEND_ROW_DEPTH', '_ROW_STRIP_SEL'].map(name => src.match(new RegExp(`\\nconst ${name} = [^\\n]*\\n`))[0]).join('') + snoozePairConsts
 const delimiter = '[\\s<>&?!,.;:"\'`(){}\\[\\]]'
 // the clock the evaluated source reads: live, or frozen at __now by the callback rows below
 const RealDate = Date
@@ -334,6 +336,7 @@ check('snooze left: under a minute', [now + 1, now + 30_000, now + 59_999].map(t
 check('snooze left: minute edges', [now + 60_000, now + 60_001, now + 5 * 60_000, now + 59 * 60_000, now + 59 * 60_000 + 1, now + 60 * 60_000].map(t => _snooze_left(t, now)), ['1m', '2m', '5m', '59m', '60m', '60m'])
 check('snooze left: hour edges', [now + 60 * 60_000 + 1, now + 61 * 60_000, now + 2 * 3_600_000, now + 3 * 3_600_000 - 1, now + 23 * 3_600_000 + 1, now + 24 * 3_600_000].map(t => _snooze_left(t, now)), ['2h', '2h', '2h', '3h', '24h', '24h'])
 check('snooze left: day edges', [now + 24 * 3_600_000 + 1, now + 25 * 3_600_000, now + 2 * 86_400_000, now + 2 * 86_400_000 + 1, now + 3 * 86_400_000, now + 28 * 86_400_000].map(t => _snooze_left(t, now)), ['2d', '2d', '2d', '3d', '3d', '28d'])
+check('snooze left: bare someday sentinel', _snooze_left(Number.MAX_SAFE_INTEGER, now), 'someday')
 // the stats suffix (design 9.6): workers started and the summed cost, when the projection carries them
 check('stats: none', _stats_suffix(undefined), '')
 check('stats: zero', _stats_suffix({ turns: 1, workers: 0, active: 0, cost: 0, since: 0 }), '')
@@ -1580,11 +1583,14 @@ delete context.__todos.p
   check('confirm: the answer is the time and the box, read before the dialog closes', closed, [['the-modal', { time: 5000, notify: true }], ['the-modal', { time: 6000, notify: false }], ['the-modal', { time: 7000, notify: false }]])
   delete context.document.querySelector
   delete context._modal_close
+  const prevSnoozeNow = context.__now
+  context.__now = 1000
   const snoozable = { global_store: {} }
   _snooze(snoozable, { time: 5000, notify: true })
-  check('confirm: a checked box writes the flag beside the snooze time', snoozable.global_store, { _todoer: { snoozed: 5000, notify: true } })
+  check('confirm: a checked box writes the flag beside the snooze time', snoozable.global_store, { _todoer: { snoozed: 5000, notify: true, snooze_count: 1, snooze_first: 1000 } })
+  context.__now = 1500
   _snooze(snoozable, { time: 9000, notify: false })
-  check('confirm: an unchecked box writes the time alone, removing an earlier flag', snoozable.global_store, { _todoer: { snoozed: 9000 } })
+  check('confirm: an unchecked box writes the time alone, removing an earlier flag', snoozable.global_store, { _todoer: { snoozed: 9000, snooze_count: 2, snooze_first: 1000 } })
   // _snooze clears any surfaced bell count in the SAME save of the todo's store (never lowering a higher clear)
   {
     const mk = (state, todoerStore = {}) => {
@@ -1602,6 +1608,7 @@ delete context.__todos.p
     }
     const prevBase = context._todoer._global_store
     context._todoer._global_store = { bells_base: {} }
+    context.__now = 1000
     const a = mk({ held: 'owner', reason: 'question', surfaced: 3 })
     const bellBefore = context._bell(a)
     _snooze(a, { time: 5000, notify: true })
@@ -1618,11 +1625,12 @@ delete context.__todos.p
         [c.saves(), c._global_store._todoer],
       ],
       [
-        ['question', null, 1, { snoozed: 5000, notify: true, bell: 3 }],
-        [1, { bell: 5, snoozed: 6000 }],
-        [1, { snoozed: 7000 }],
+        ['question', null, 1, { snoozed: 5000, notify: true, snooze_count: 1, snooze_first: 1000, bell: 3 }],
+        [1, { bell: 5, snoozed: 6000, snooze_count: 1, snooze_first: 1000 }],
+        [1, { snoozed: 7000, snooze_count: 1, snooze_first: 1000 }],
       ])
   }
+  context.__now = prevSnoozeNow
   // the drop's handler and the dialog's markup (the render, which the table cannot run): pinned by the sources
   const modal_html = fs.readFileSync(path.join(__dirname, '..', 'todoer-snooze-modal.html'), 'utf8')
   check('confirm: the handler writes the answer, Enter and the buttons answer through the box\'s reader', [/\n {14}_snooze\(item, answer\)\n/.test(src), /\n {6}onConfirm: \(\) => _snooze_close\(_snooze_input\(\)\),\n/.test(src), /\n {2}else _snooze_close\(time, label == 'snooze' \? null : label\)\n/.test(src)], [true, true, true])
@@ -1642,6 +1650,136 @@ delete context.__todos.p
   _unsnooze(swept)
   _unsnooze(dragged, true)
   check('unsnooze: the sweep\'s keeps the flag, the owner\'s drag removes it with the unsnooze', [swept.global_store._todoer, dragged.global_store._todoer], [{ snoozed: 0, notify: true, unsnoozed: 200 }, { snoozed: 0, unsnoozed: 200 }])
+
+  // SNOOZE COUNT & SOMEDAY: single save writes count + first time, someday omits notify and writes
+  // no separate flag, wake/manual/bell/done/delegate/agent preserve history, legacy starts at 1,
+  // and bare sentinel stays asleep at _sweep (still woken by a bell) with no unsnooze reminder
+  {
+    const SD = Number.MAX_SAFE_INTEGER
+    const mk = (id, store = {}) => {
+      let saves = 0
+      const raw = JSON.parse(JSON.stringify(store))
+      const it = {
+        id, saved_id: 's-' + id, name: '#' + id, label: '#' + id, text: `#todo ${id}`,
+        tags: ['#todo'], tags_visible: ['#todo'], editing: false,
+        _global_store: raw, get global_store() { saves++; return raw }, saves: () => saves,
+        read: () => it.text, write: t => ((it.text = t), true),
+      }
+      return it
+    }
+    const savedCtx = Object.fromEntries(['window', '__items', '_item', 'Notification', '_notifier_elected', '_notify_show', '_log_done', 'write'].map(k => [k, context[k]]))
+    const savedTd = { gs: context._todoer._global_store, seen: context._todoer.store.snooze_seen, last: context._todoer.store.last_tick, hold: context._todoer.store.hold_until }
+    context._todoer._global_store = { bells_base: {} }
+    Object.assign(context, { window: { _server_confirmed: true, _server_current: true, _grammar: { version: 2, edit: (t, fn) => fn(t) } }, _log_done: () => {}, write: (it, t) => ((it.text = t), true) })
+    delete context._todoer.store.last_tick
+    delete context._todoer.store.hold_until
+
+    // 1st snooze -> wake -> 2nd snooze as someday (with notify: true) -> count 2, first kept, notify omitted, no someday key
+    const a = mk('sc_a')
+    context.__now = 10_000
+    _snooze(a, { time: 50_000, notify: true })
+    const s1 = [a.saves(), { ...a._global_store._todoer }]
+    context.__now = 60_000
+    _unsnooze(a, true)
+    context.__now = 70_000
+    _snooze(a, { time: SD, notify: true })
+    const s2 = [a.saves(), { ...a._global_store._todoer }]
+
+    // legacy todo (snoozed before this change) wakes then snoozes again -> starts at 1
+    const leg = mk('sc_leg', { _todoer: { snoozed: 40_000 } })
+    context.__now = 45_000
+    _unsnooze(leg)
+    context.__now = 48_000
+    _snooze(leg, { time: 90_000, notify: false })
+    const sLeg = { ...leg._global_store._todoer }
+
+    // wake, manual, bell (on bare someday too), done, delegate (checked below), agent write keep history
+    const mkHist = id => {
+      const it = mk(id)
+      context.__now = 10_000; _snooze(it, { time: 50_000, notify: false })
+      context.__now = 55_000; _unsnooze(it, true)
+      context.__now = 60_000; _snooze(it, { time: SD, notify: false })
+      return it
+    }
+    const wIt = mkHist('sc_w'); context.__now = 80_000; _unsnooze(wIt)
+    const dIt = mkHist('sc_d'); context.__now = 80_000; context._complete_todo(dIt, '#todo sc_d')
+    const agIt = mkHist('sc_ag')
+    Object.assign(agIt._global_store._todoer, { snoozed: null, unsnoozed: 85_000 })
+    context.__items = [agIt]; context._item = r => (r == agIt.id ? agIt : null)
+    _on_global_store_change(agIt.id, true)
+    // bare sentinel todo: never due at _sweep (2030 & 9999) while dated due wakes; bell wakes it
+    const bare = mk('sc_bare', { _todoer: { snoozed: SD } })
+    const due = mk('sc_due', { _todoer: { snoozed: 50_000 } })
+    context.__items = [bare, due]
+    context.__now = RealDate.UTC(2030, 0, 1, 0, 0, 10)
+    context._todoer.store.last_tick = context.__now - 10_000
+    const swDelay = context._sweep()
+    const after2030 = [bare._global_store._todoer.snoozed, due._global_store._todoer.snoozed]
+    context.__now = RealDate.UTC(9999, 11, 31, 23, 59, 0)
+    context._todoer.store.last_tick = context.__now - 10_000
+    context._sweep()
+    const bareAt9999 = bare._global_store._todoer.snoozed
+    bare._global_store._agent = { state: { held: 'owner', reason: 'question', surfaced: 1 } }
+    context.__now = 95_000
+    context._todoer.store.last_tick = context.__now - 10_000
+    context._sweep()
+    const bareAfterBell = { ...bare._global_store._todoer }
+    // no reminder when someday wakes (even if notify: true injected)
+    const notified = []
+    context.Notification = { permission: 'granted' }
+    context._notifier_elected = () => true
+    context._notify_show = f => (notified.push(f), 'notify')
+    context._todoer.store.snooze_seen = { [a.id]: SD }
+    const nWhile = _notify_unsnooze(a, { state: null, list: 'main' })
+    _unsnooze(a, true)
+    const nAfter = _notify_unsnooze(a, { state: null, list: 'main' })
+    context._todoer.store.snooze_seen[a.id] = SD
+    a._global_store._todoer.notify = true
+    const nForced = _notify_unsnooze(a, { state: null, list: 'main' })
+
+    Object.assign(context, savedCtx, { __now: prevSnoozeNow })
+    context._todoer._global_store = savedTd.gs
+    Object.assign(context._todoer.store, { snooze_seen: savedTd.seen, last_tick: savedTd.last, hold_until: savedTd.hold })
+
+    const hist = it => [it._global_store._todoer.snoozed, it._global_store._todoer.snooze_count ?? null, it._global_store._todoer.snooze_first ?? null]
+    check(
+      'snooze count & someday: single save omits notify and writes no separate flag, wake+re-snooze gives count 2, legacy starts at 1, wake/done/agent keep history, bare sentinel stays asleep at sweep, bell wakes, no reminder',
+      [s1, s2, sLeg, hist(wIt), hist(dIt), hist(agIt), swDelay, after2030, bareAt9999, bareAfterBell, [nWhile, nAfter, nForced, notified.length]],
+      [
+        [1, { snoozed: 50_000, notify: true, snooze_count: 1, snooze_first: 10_000 }],
+        [3, { snoozed: SD, snooze_count: 2, snooze_first: 10_000, unsnoozed: 60_000 }],
+        { snoozed: 90_000, unsnoozed: 45_000, snooze_count: 1, snooze_first: 48_000 },
+        [0, 2, 10_000],
+        [0, 2, 10_000],
+        [null, 2, 10_000],
+        50_000,
+        [SD, 0],
+        SD,
+        { snoozed: 0, unsnoozed: 95_000 },
+        ['snoozed', 'no flag', 'ended early', 0],
+      ]
+    )
+    // delegation preserves count & first time while clearing someday sentinel
+    async_rows.push((async () => {
+      let delNow = 10_000
+      class DelDate extends RealDate { static now() { return delNow } }
+      const delCtx = {
+        console, Date: DelDate, merge: (x, y) => Object.assign(x, y), each: (xs, f) => xs.forEach(f), values: o => Object.values(o ?? {}),
+        window: { _grammar: { version: 2, edit: (t, fn) => fn(t) } },
+        _todoer: { store: {}, _global_store: { bells_base: {} } },
+        _enqueue_command: async () => true, _command_id: () => 'cid', _clear_bell: () => {}, _draft: () => false,
+        _delegate_refusal: () => null, _task_state: () => null, _delegated_view: v => v, alert: () => {},
+      }
+      vm.createContext(delCtx)
+      vm.runInContext(snoozePairConsts + pick(['_snooze', '_unsnooze', '_delegate']).join('\n'), delCtx)
+      const delIt = mk('sc_del')
+      delCtx._snooze(delIt, { time: 50_000, notify: false })
+      delNow = 15_000; delCtx._unsnooze(delIt, true)
+      delNow = 20_000; delCtx._snooze(delIt, { time: SD, notify: false })
+      await delCtx._delegate(delIt, (it, t) => ((it.text = t), true))
+      check('snooze count: delegation clears someday sentinel and preserves count and first time', [delIt._global_store._todoer.snoozed, delIt._global_store._todoer.snooze_count ?? null, delIt._global_store._todoer.snooze_first ?? null], [0, 2, 10_000])
+    })())
+  }
 }
 // one decision for a todo's snooze: the snooze this tab saw (its time) ended BY ITS TIME (the
 // devices' clocks within the skew), the flag still set, in the main list, this device's permission
@@ -3211,6 +3349,44 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
   )
   check('snoozed render: reading snooze time does not save global_store', storeSaves, [])
 
+  // BARE SOMEDAY SENTINEL & SNOOZE COUNT (__render + _todo_log_text): bare Number.MAX_SAFE_INTEGER
+  // (no separate flag) sorts last after year 9999 and renders "someday"; preview records carrying
+  // `someday: true` still render identically; count appears on mark.age from the 2nd snooze on
+  {
+    const SD = Number.MAX_SAFE_INTEGER
+    const FIRST = RealDate.UTC(2026, 10, 20, 20, 0, 0)
+    const pairItems = [
+      makeTodo('p_bare', '#todo bare someday', { _todoer: { snoozed: SD } }),
+      makeTodo('p_y9999', '#todo year 9999', { _todoer: { snoozed: RealDate.UTC(9999, 11, 30) } }),
+      makeTodo('p_prev', '#todo preview someday', { _todoer: { snoozed: SD, someday: true, snooze_count: 1, snooze_first: FIRST } }),
+      makeTodo('p_3h1', '#todo dated once', { _todoer: { snoozed: FIXED_NOW + 3 * 3_600_000, snooze_count: 1, snooze_first: FIRST } }),
+      makeTodo('p_2d2', '#todo dated twice', { _todoer: { snoozed: FIXED_NOW + 24 * 3_600_000 + 1, snooze_count: 2, snooze_first: FIRST } }),
+      makeTodo('p_rtl3', 'long prefix someday #todo', { _todoer: { snoozed: SD, snooze_count: 3, snooze_first: FIRST } }),
+    ]
+    const pairRows = renderList({ snoozed: true }, pairItems)
+    const bareLog = context._todo_log_text(pairItems[0], true)
+    check(
+      'snoozed row html: bare someday sentinel stands last labelled someday (preview flag tolerated), count shown from 2nd snooze on (dated & someday, LTR & RTL), and _todo_log_text labels someday',
+      [
+        pairRows.map(r => [r.id, r.div.className, r.marks[0]?.innerText ?? null, r.marks[0]?.title ?? null]),
+        bareLog,
+        storeSaves,
+      ],
+      [
+        [
+          ['p_3h1', 'list-item', '3h', '11/26/2026, 11:00:00 PM'],
+          ['p_2d2', 'list-item', '2d ×2', '11/27/2026, 8:00:00 PM\nsnoozed 2 times since 11/20/2026, 8:00:00 PM'],
+          ['p_y9999', 'list-item', '2912112d', '12/30/9999, 12:00:00 AM'],
+          ['p_bare', 'list-item', 'someday', 'someday'],
+          ['p_prev', 'list-item', 'someday', 'someday'],
+          ['p_rtl3', 'list-item rtl', 'someday ×3', 'someday\nsnoozed 3 times since 11/20/2026, 8:00:00 PM'],
+        ],
+        'someday #todo bare someday',
+        [],
+      ]
+    )
+  }
+
   // LEFT-TRUNCATED (RTL) ROWS WITH PREPENDED MARKS (2026-11-26): when text precedes #todo,
   // .list-item carries class `rtl` and wraps `&lrm;` + html inside `<span class="rtl-text">`
   // (holding direction: rtl, text-align: left, and Safari's text-overflow: clip) so snoozed,
@@ -4111,10 +4287,12 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       [bounced('agent'), bounced('snooze')],
       [[true, [...ALL, 'chat'], 0, undefined, [], [['alert', 'cannot delegate #e2e_chatty/0: not a #todo item']]], [true, [...ALL, 'chat'], 0, undefined, [], [['alert', 'cannot snooze #e2e_chatty/0: not a #todo item']]]])
     // the snooze dialog moved into a function of its own: a todo's drop on the snooze bin is as before
+    const norm_first = s => (s && 'snooze_first' in s ? { ...s, snooze_first: typeof s.snooze_first == 'number' && s.snooze_first > 0 } : s)
     const napping = world()
     napping.ctx.is_number = x => typeof x == 'number'
     napping.ctx._snooze_dialog = () => ({ then: f => f({ time: T, notify: true }) })
-    check('snooze: a todo dropped on the snooze bin is snoozed at the picked time with its reminder, as before', kinds(napping.drop('short', 'snooze')), { text: '#todo fix the cache', rows: ['task', 'long', 'named'], left: 0, store: { snoozed: T, notify: true }, draft: undefined, calls: ['store', 'store'] })
+    const napped = kinds(napping.drop('short', 'snooze'))
+    check('snooze: a todo dropped on the snooze bin is snoozed at the picked time with its reminder, as before', { ...napped, store: norm_first(napped.store) }, { text: '#todo fix the cache', rows: ['task', 'long', 'named'], left: 0, store: { snoozed: T, notify: true, snooze_count: 1, snooze_first: true }, draft: undefined, calls: ['store'] })
     // the snooze button: the picker and the snooze as the bin's drop, a declined picker likewise,
     // and in the snoozed list the todo brought back now
     const picking = answer => () => {
@@ -4123,12 +4301,60 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       w.ctx._snooze_dialog = () => ({ then: f => f(answer) })
       return w
     }
-    const moved_of = ({ text, calls, store, draft }) => ({ text, calls, store, draft })
+    const moved_of = ({ text, calls, store, draft }) => ({ text, calls, store: norm_first(store), draft })
     const pressed_snooze = make => [moved_of(make().press('short', 'snooze')), moved_of(make().drop('short', 'snooze'))]
     const picked_time = pressed_snooze(picking({ time: T, notify: true }))
-    check('press: snooze opens the picker and snoozes at the picked time with its reminder, as the bin\'s drop', [picked_time[0], picked_time[0].store], [picked_time[1], { snoozed: T, notify: true }])
+    check('press: snooze opens the picker and snoozes at the picked time with its reminder, as the bin\'s drop', [picked_time[0], picked_time[0].store], [picked_time[1], { snoozed: T, notify: true, snooze_count: 1, snooze_first: true }])
     const declined_time = pressed_snooze(picking(null))
-    check('press: a picker that is closed without a time snoozes nothing, as the bin\'s drop', [declined_time[0], declined_time[0].store], [declined_time[1], {}])
+    check('press: a picker that is closed without a time snoozes nothing, as the bin\'s drop', [declined_time[0], declined_time[0].store], [declined_time[1], undefined])
+    // Fix 1 pin: opening or dismissing the snooze dialog touches global_store 0 times (no empty-store
+    // save racing confirmation), confirming touches it once, wake + re-snooze from main gives count 2
+    // keeping first time, and both ways bring a bare someday todo back preserving history
+    {
+      const openCheck = via => {
+        const w = world()
+        w.ctx.is_number = x => typeof x == 'number'
+        let answer
+        w.ctx._snooze_dialog = () => ({ then: f => { answer = f } })
+        w[via]('short', 'snooze')
+        const atOpen = [w.calls.filter(c => c[0] == 'store').length, w.item('short')._global_store._todoer]
+        answer({ time: T, notify: false })
+        const atConfirm = [w.calls.filter(c => c[0] == 'store').length, w.item('short')._global_store._todoer?.snooze_count ?? null]
+        return [atOpen, atConfirm]
+      }
+      const secondSnooze = via => {
+        const w = world()
+        w.ctx.is_number = x => typeof x == 'number'
+        w.ctx._snooze_dialog = () => ({ then: f => f({ time: T, notify: false }) })
+        w[via]('short', 'snooze')
+        const first1 = w.item('short')._global_store._todoer?.snooze_first
+        if (via == 'drop') { w.pinned.store.w.options = { snoozed: true }; w.render(); w.drop('short', 'snooze') }
+        else w.ctx._bin_act('snooze', w.item('short'), null, true)
+        w.pinned.store.w.options = {}; w.render()
+        w.ctx._snooze_dialog = () => ({ then: f => f({ time: Number.MAX_SAFE_INTEGER, notify: true }) })
+        w[via]('short', 'snooze')
+        const s = w.item('short')._global_store._todoer
+        return [s?.snoozed, s?.notify ?? null, s?.snooze_count ?? null, typeof first1 == 'number' && s?.snooze_first === first1]
+      }
+      const wakeSomeday = ['press', 'drop'].map(via => {
+        const w = world({ snooze: { snoozed: Number.MAX_SAFE_INTEGER, snooze_count: 2, snooze_first: 10_000 } })
+        const res = w[via]('short', 'snooze')
+        return [res.calls.filter(c => c[0] == 'store'), res.store?.snoozed, res.store?.snooze_count ?? null, res.store?.snooze_first ?? null]
+      })
+      check(
+        'snooze open & count: opening or dismissing dialog makes zero store saves, confirming makes one, wake+re-snooze from main gives count 2 keeping first time, and both ways wake bare someday',
+        [openCheck('drop'), openCheck('press'), declined_time[0].calls, declined_time[1].calls, secondSnooze('drop'), secondSnooze('press'), wakeSomeday],
+        [
+          [[0, undefined], [1, 1]],
+          [[0, undefined], [1, 1]],
+          [],
+          [],
+          [Number.MAX_SAFE_INTEGER, null, 2, true],
+          [Number.MAX_SAFE_INTEGER, null, 2, true],
+          [[[['store', 'short']], 0, 2, 10_000], [[['store', 'short']], 0, 2, 10_000]],
+        ]
+      )
+    }
     // (the time of the return is the clock's: compared as a mark that is there)
     const woken = pressed_snooze(() => world({ snooze: { snoozed: T } })).map(w => ({ ...w, store: { ...w.store, unsnoozed: !!w.store.unsnoozed } }))
     check('press: in the snoozed list the snooze button brings the todo back now, as a drop on that list\'s snooze bin', [woken[0], woken[0].store], [woken[1], { snoozed: 0, unsnoozed: true }])
@@ -4210,7 +4436,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           order,
           selected: selected_of(w),
           rows: w.ids(),
-          store: w.item('short')._global_store._todoer,
+          store: norm_first(w.item('short')._global_store._todoer),
         }
       }
       check(
@@ -4223,7 +4449,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             order: ['dialog', 'carry', 'carried-select'],
             selected: ['task'],
             rows: ['task', 'long', 'named'],
-            store: { snoozed: T, notify: true },
+            store: { snoozed: T, notify: true, snooze_count: 1, snooze_first: true },
           },
           {
             atDrop: ['dialog', 'carry'],
@@ -4231,7 +4457,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             order: ['dialog', 'carry'],
             selected: [],
             rows: ['short', 'task', 'long', 'named'],
-            store: {},
+            store: undefined,
           },
         ]
       )
@@ -7059,6 +7285,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       src.match(/\nconst _row_has = [^\n]*\n/)[0],
       src.match(/\nconst _ROW_SHORTCUTS = \[[\s\S]*?\n\]\n/)[0],
       ...['SEND_KEY', 'SEND_CHANNEL', 'SEND_LIST_QUERY', 'SEND_ACK_MS', 'SEND_TAKE_MS', 'SEND_SAVE_MS', 'SEND_HELLO_MS', 'SEND_STALE_MS', '_send_account', '_send_beats', '_send_target_id', '_send_user_input', '_send_linked', 'SEND_HOLD_MS', 'SEND_HOLD_STEP_MS', 'SEND_ROW_EDGE', 'SEND_ROW_FOOT', 'SEND_ROW_DEPTH', '_ROW_STRIP_SEL'].map(name => src.match(new RegExp(`\\nconst ${name} = [^\\n]*\\n`))[0]),
+      snoozePairConsts,
     ].join('\n')
     const binCode =
       binConsts +
@@ -12263,6 +12490,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       src.match(/\nconst _row_has = [^\n]*\n/)[0],
       src.match(/\nconst _ROW_SHORTCUTS = \[[\s\S]*?\n\]\n/)[0],
       ...['SEND_KEY', 'SEND_CHANNEL', 'SEND_LIST_QUERY', 'SEND_ACK_MS', 'SEND_TAKE_MS', 'SEND_SAVE_MS', 'SEND_HELLO_MS', 'SEND_STALE_MS', '_send_account', '_send_beats', '_send_target_id', '_send_user_input', '_send_linked', 'SEND_HOLD_MS', 'SEND_HOLD_STEP_MS', 'SEND_ROW_EDGE', 'SEND_ROW_FOOT', 'SEND_ROW_DEPTH', '_ROW_STRIP_SEL', '_notifier_id', 'NOTIFY_CLICK_TYPE', 'NOTIFY_CLICK_QUERY', 'NOTIFY_CLICK_STATUS', 'NOTIFY_CLICK_RELAY', 'NOTIFY_CLICK_READY', 'NOTIFY_CLICK_RECEIVED'].map(name => src.match(new RegExp(`\\nconst ${name} = [^\\n]*\\n`))[0]),
+      snoozePairConsts,
     ].join('\n')
     const winCode =
       winConsts +
@@ -22157,7 +22385,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       '_snooze_next_week',
     ]).join('\n')
     const notifyPermConst = src.match(/\nconst _notify_permission = [^\n]*\n/)[0]
-    const snoozeLastKeyConst = src.match(/\nconst SNOOZE_LAST_KEY = [^\n]*\n/)[0]
+    const snoozeLastKeyConst = src.match(/\nconst SNOOZE_LAST_KEY = [^\n]*\n/)[0] + snoozePairConsts
     const SNOOZE_LAST_KEY = vm.runInContext('SNOOZE_LAST_KEY', context)
     const UNSETTLED = '__UNSETTLED__'
     // never hang on an unsettled modal promise: race against the next event-loop turn so any
@@ -22302,6 +22530,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       })
       const snoozeBtn = makeEl(middles[2][1], { text: 'snooze', classes: ['button', 'snooze'] })
       const notifyBox = makeEl(middles[3][0])
+      const somedayBtn = envOpts.someday ? makeEl(185, { text: 'someday', classes: ['button'] }) : null
       const notifyLabel = {
         tagName: 'LABEL',
         closest: s => (s == 'label' ? notifyLabel : null),
@@ -22309,7 +22538,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       }
       const outside = { tagName: 'DIV', closest: () => null, contains: () => false }
       const hintEl = { innerText: '' }
-      const allStops = [...row0, ...row1, dateInput, snoozeBtn, notifyBox]
+      const allStops = [...row0, ...row1, dateInput, snoozeBtn, notifyBox, ...(somedayBtn ? [somedayBtn] : [])]
       const rowDivs = [
         { querySelectorAll: s => (s == '.button' ? row0 : []) },
         { querySelectorAll: s => (s == '.button' ? row1 : []) },
@@ -22328,6 +22557,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             '.custom .button.snooze': snoozeBtn,
             '.notify input': notifyBox,
             '.notify .hint': hintEl,
+            '.someday .button': somedayBtn,
           })[s] ?? null,
         contains: el => allStops.includes(el) || el === notifyLabel,
         closest: () => null,
@@ -22352,6 +22582,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
                 '.snooze-modal .button.snooze': snoozeBtn,
                 '.snooze-modal .notify input': notifyBox,
                 '.snooze-modal .notify .hint': hintEl,
+                '.snooze-modal .someday .button': somedayBtn,
               })[s] ?? null,
         querySelectorAll: s => (hasSnoozeDom && s == '.snooze-modal .lit' ? allStops.filter(e => e.classList.contains('lit')) : []),
       }
@@ -22651,7 +22882,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         env._on_snooze_notify({ target: notifyBox })
       }
       const stop = label => {
-        const el = [...row0, ...row1, snoozeBtn].find(b => b.innerText == label)
+        const el = [...row0, ...row1, snoozeBtn, ...(somedayBtn ? [somedayBtn] : [])].find(b => b.innerText == label)
         if (!el) throw new Error(`snooze stop not found: ${label}`)
         return el
       }
@@ -22667,6 +22898,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         dateValueWrites,
         snoozeBtn,
         notifyBox,
+        somedayBtn,
         notifyLabel,
         outside,
         hintEl,
@@ -22898,6 +23130,15 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       e.dateInput.valueAsNumber = NaN
       e.dispatchKey('Enter')
       const afterNaN = [e.isVisible(), e.closes.length]
+      // Fix 2 pin: clicking the disabled grey snooze button with an empty or invalid date alerts,
+      // keeps the dialog open, writes no remembered choice, and never closes with NaN
+      e.dateInput.value = ''
+      e.env._on_snooze({ target: e.snoozeBtn })
+      const afterEmptyClick = [e.isVisible(), e.closes.length, e.alerts.slice(), e.readStored()]
+      e.alerts.length = 0
+      e.dateInput.value = 'not-a-date'
+      e.env._on_snooze({ target: e.snoozeBtn })
+      const afterBadClick = [e.isVisible(), e.closes.length, e.alerts.slice(), e.readStored()]
       const future = NOW + 2 * 3_600_000
       e.dateInput.valueAsNumber = future
       e.env._on_snooze_input_change()
@@ -22906,9 +23147,20 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       const ans = await settleAnswer(modal)
       await clearIfUnsettled(e, modal, ans)
       check(
-        'snooze dialog keys: Enter on the lit snooze button confirms only where allowed and never twice',
-        [lit, afterPast, afterNaN, okEv.stopped, e.appBubble.slice(), ans, e.closes.length, e.listeners.length],
-        [['snooze'], [true, 0, 0, true, []], [true, 0], true, [], { time: future, notify: false }, 1, 0]
+        'snooze dialog keys: Enter or click on the snooze button confirms only where allowed and never twice',
+        [lit, afterPast, afterNaN, afterEmptyClick, afterBadClick, okEv.stopped, e.appBubble.slice(), ans, e.closes.length, e.listeners.length],
+        [
+          ['snooze'],
+          [true, 0, 0, true, []],
+          [true, 0],
+          [true, 0, ['future date/time required for snooze'], undefined],
+          [true, 0, ['future date/time required for snooze'], undefined],
+          true,
+          [],
+          { time: future, notify: false },
+          1,
+          0,
+        ]
       )
     }
 
@@ -25227,6 +25479,71 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         ]
       )
     }
+
+    // 50w13. Someday button in the focus-aware modal: markup, real keyboard path (3x Down to date,
+    //        Escape out of focused field, Down to notify, Down to someday), pointer, remembered choice
+    {
+      const NOW = 1_795_700_000_000
+      const modalHtml = fs.readFileSync(path.join(__dirname, '..', 'todoer-snooze-modal.html'), 'utf8')
+      const hasMarkup = /<div class="notify">[\s\S]*?<\/div>\s*<div class="someday">\s*<div class="button" onclick="__onclick__">someday<\/div>\s*<\/div>/.test(modalHtml)
+      const e = makeSnoozeEnv(NOW, { someday: true })
+      const m1 = e.env._snooze_dialog()
+      await Promise.resolve()
+      const rowLens = e.env._snooze_rows(e.root).map(r => r.length)
+      e.dispatchKey('ArrowDown') // 1h
+      e.dispatchKey('ArrowDown') // tomorrow
+      e.dispatchKey('ArrowDown') // date (focused!)
+      const atDate = [e.litNames(), e.getActive() === e.dateInput]
+      const downInDate = e.dispatchKey('ArrowDown') // browser owns arrows while date is focused
+      const stillDate = [downInDate.stopped, e.litNames()]
+      e.dispatchKey('Escape') // blur date, stay open and lit
+      e.dispatchKey('ArrowDown') // notify
+      const atNotify = e.litNames()
+      e.dispatchKey('ArrowDown') // someday
+      const atSomeday = e.litNames()
+      e.dispatchKey('ArrowLeft'); e.dispatchKey('ArrowRight'); e.dispatchKey('ArrowDown')
+      const staySomeday = e.litNames()
+      e.dispatchKey('ArrowUp')
+      const upFromSomeday = e.litNames()
+      e.dispatchPointer(e.somedayBtn, 185, 220, { movementX: 4, movementY: 0 })
+      const pointerSomeday = e.litNames()
+      e.clickNotify()
+      let err1 = null
+      try { e.dispatchKey('Enter') } catch (err) { err1 = err?.message ?? String(err) }
+      const ans1 = await settleAnswer(m1)
+      await clearIfUnsettled(e, m1, ans1)
+      const rec1 = e.readStored()
+
+      const m2 = e.env._snooze_dialog()
+      await Promise.resolve()
+      const reopenLit = e.litNames()
+      let err2 = null
+      try { e.dispatchKey('Enter') } catch (err) { err2 = err?.message ?? String(err) }
+      const ans2 = await settleAnswer(m2)
+      await clearIfUnsettled(e, m2, ans2)
+      check(
+        'snooze dialog someday: markup, realistic arrow path via Escape past focused date field, pointer & remembered last choice, and Enter confirms sentinel',
+        [hasMarkup, rowLens, atDate, stillDate, atNotify, atSomeday, staySomeday, upFromSomeday, pointerSomeday, err1, ans1, rec1, reopenLit, err2, ans2, e.alerts],
+        [
+          true,
+          [7, 3, 2, 1, 1],
+          [['date'], true],
+          [false, ['date']],
+          ['notify'],
+          ['someday'],
+          ['someday'],
+          ['notify'],
+          ['someday'],
+          null,
+          { time: Number.MAX_SAFE_INTEGER, notify: false },
+          { label: 'someday' },
+          ['someday'],
+          null,
+          { time: Number.MAX_SAFE_INTEGER, notify: false },
+          [],
+        ]
+      )
+    }
   })())
   // unstored drawn order (2026-11-26, shortcuts_row): a row selected via j/k or click is
   // soft-touched by the app (item.time = now + 2), so while the widget's deferred order save
@@ -25479,7 +25796,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           .join('\n')
       const replyConsts = ['CHAT_DELIMITER', 'REPLY_FOOTER', ...(realWaits ? ['_wait_key', '_item_wait_key', '_wait_key_of'] : [])]
         .map(name => src.match(new RegExp(`\\nconst ${name} = [^\\n]*\\n`))[0])
-        .join('')
+        .join('') + snoozePairConsts
       vm.runInContext(
         'const _BIN_KEYS = { a: "agent", d: "done", s: "snooze", x: "cancel", u: "owner", b: "bell" }\n' +
           replyConsts +

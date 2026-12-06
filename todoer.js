@@ -512,8 +512,9 @@ function __render(widget, widget_item) {
     // the row shows the snippet's visible text (_visible) on one line, its tooltip the same in
     // its lines (_row_title), under the tooltip's own first lines: a snoozed todo's time, a
     // child's parent. the done bin logs the row's text under those lines, as it always has
-    const snoozed_until = snoozed ? item._global_store?._todoer?.snoozed : undefined
-    const snoozed_at = snoozed ? new Date(snoozed_until).toLocaleString() : ''
+    const snooze_store = snoozed ? item._global_store?._todoer : null
+    const snoozed_until = snooze_store?.snoozed
+    const snoozed_at = snoozed ? (_is_someday(snoozed_until) ? 'someday' : new Date(snoozed_until).toLocaleString()) : ''
     const first_lines =
       (snoozed ? snoozed_at + '\n' : '') +
       (parent ? `child of ${parent}\n` : '')
@@ -623,10 +624,16 @@ function __render(widget, widget_item) {
     } else if (snoozed) {
       const left = _snooze_left(snoozed_until, Date.now())
       if (left) {
+        const count = _snooze_count(snooze_store)
+        const first = snooze_store?.snooze_first
         const age = document.createElement('mark')
         age.className = 'age'
-        age.innerText = left
-        age.title = snoozed_at
+        age.innerText = count >= 2 ? `${left} ×${count}` : left
+        age.title =
+          count >= 2
+            ? `${snoozed_at}\nsnoozed ${count} times` +
+              (typeof first == 'number' && Number.isFinite(first) && first > 0 ? ` since ${new Date(first).toLocaleString()}` : '')
+            : snoozed_at
         div.prepend(age, ' ')
       }
     }
@@ -956,7 +963,6 @@ function __render(widget, widget_item) {
         )
       } else if (e.to == snooze_bin) {
         snooze_bin.firstChild.remove()
-        item.global_store._todoer ??= {}
         if (snoozed) {
           _unsnooze(item, true) // the owner's own drag out of the snoozed list
           _select_next(next, true)
@@ -1174,16 +1180,20 @@ function _snooze_key(e) {
 }
 
 // the snooze dialog's stops grouped by row, in order: the two rows of time buttons, the date
-// field with its snooze button, and the notify box
+// field with its snooze button, the notify box, and the someday button
 function _snooze_rows(root = document.querySelector('.snooze-modal')) {
   if (!root) return []
   const rows = [...root.querySelectorAll('.row')].map(r => [...r.querySelectorAll('.button')])
   const custom = [root.querySelector('.custom input'), root.querySelector('.custom .button.snooze')].filter(Boolean)
   const notify = [root.querySelector('.notify input')].filter(Boolean)
-  return [...rows, custom, notify].filter(r => r.length)
+  const someday = [root.querySelector('.someday .button')].filter(Boolean)
+  return [...rows, custom, notify, someday].filter(r => r.length)
 }
 
 const SNOOZE_LAST_KEY = 'mindpage_todoer_snooze_last' // localStorage: the device's last snooze choice
+const SNOOZE_SOMEDAY = Number.MAX_SAFE_INTEGER // far-future sentinel for "someday" (above every JS Date; safe in older code)
+const _is_someday = until => until === SNOOZE_SOMEDAY
+const _snooze_count = store => (typeof store?.snooze_count == 'number' && Number.isFinite(store.snooze_count) && store.snooze_count > 0 ? Math.floor(store.snooze_count) : 0)
 
 // last snooze choice remembered on this device through localStorage (shared across windows):
 // either one of the time buttons by label ({label}) or a custom date/time by timestamp ({time}),
@@ -1515,6 +1525,8 @@ function _snooze_time(label) {
       return _snooze_weekend().getTime()
     case 'next week':
       return _snooze_next_week().getTime()
+    case 'someday':
+      return SNOOZE_SOMEDAY
     case 'snooze':
       return _snooze_input()
     default:
@@ -1526,7 +1538,7 @@ function _on_snooze(e) {
   _todoer.store._snooze_setup?.()
   const label = e.target.innerText
   const time = _snooze_time(label)
-  if (time < Date.now()) alert('future date/time required for snooze')
+  if (!(time >= Date.now())) alert('future date/time required for snooze')
   else _snooze_close(time, label == 'snooze' ? null : label)
 }
 
@@ -1567,7 +1579,7 @@ function _on_snooze_input_change(e) {
 // custom date by its time)
 function _snooze_close(time, label = null) {
   _todoer.store._snooze_setup?.()
-  const notify = !!document.querySelector('.snooze-modal .notify input')?.checked
+  const notify = !_is_someday(time) && !!document.querySelector('.snooze-modal .notify input')?.checked
   const modal = _todoer.store._snooze_modal
   if (modal) {
     if (typeof label == 'string' && label) _snooze_last_write({ label })
@@ -1578,14 +1590,19 @@ function _snooze_close(time, label = null) {
 }
 
 // a todo snoozed until `time` with the dialog's box written beside it as `notify` (a desktop
-// notification when the snooze ends by its time, see _notify_unsnooze), and any surfaced count
-// recorded as seen on `bell` (what _clear_bell writes), all in the SAME save of the todo's own
-// store (every device sees them together); an unchecked box removes a flag an earlier snooze left
+// notification when the snooze ends by its time, see _notify_unsnooze; omitted for someday),
+// the snooze count raised by one and first snooze time recorded once (`snooze_count`,
+// `snooze_first`), and any surfaced count recorded as seen on `bell` (what _clear_bell writes),
+// all in the SAME save of the todo's own store (every device sees them together); an unchecked
+// box removes a flag an earlier snooze left
 function _snooze(item, { time, notify }) {
   const store = (item.global_store._todoer ??= {})
   store.snoozed = time
-  if (notify) store.notify = true
+  if (notify && !_is_someday(time)) store.notify = true
   else delete store.notify
+  store.snooze_count = _snooze_count(store) + 1
+  if (!(typeof store.snooze_first == 'number' && Number.isFinite(store.snooze_first) && store.snooze_first > 0))
+    store.snooze_first = Date.now()
   const count = _task_state(item)?.surfaced
   if (count > 0 && !(store.bell >= count)) store.bell = count
 }
@@ -1637,7 +1654,7 @@ function _snooze_next_week() {
 // removes the snooze dialog's flag in the same save (an early end notifies no reminder on any
 // device, see _notify_unsnooze); the deadline sweep keeps the flag, which every device's notifier reads
 function _unsnooze(item, manual = false) {
-  const store = item.global_store._todoer
+  const store = (item.global_store._todoer ??= {})
   merge(store, { snoozed: 0, unsnoozed: Date.now() })
   if (manual) delete store.notify
   // invoke unsnooze listeners for each unsnoozed todo item
@@ -2598,8 +2615,9 @@ function _todo_log_text(item, snoozed = false) {
   const parent = state?.parent ? _parent_of(state.parent) : null
   const text = _extract_todo_snippet(item) ?? ''
   const question = text ? _row_question(item, text) : null
+  const snoozed_until = snoozed ? item._global_store?._todoer?.snoozed : 0
   const first_lines =
-    (snoozed && item._global_store?._todoer?.snoozed ? new Date(item._global_store._todoer.snoozed).toLocaleString() + '\n' : '') +
+    (snoozed_until ? (_is_someday(snoozed_until) ? 'someday' : new Date(snoozed_until).toLocaleString()) + '\n' : '') +
     (parent ? `child of ${parent}\n` : '')
   const asked = question ? _visible(question.raw) + (question.more ? ' …' : '') : ''
   const shown = text ? (_visible(text) + (asked ? ' ' + asked : '')).replace(/\s+/g, ' ') : item.name
@@ -2996,7 +3014,6 @@ function _bin_act(name, item, row, snoozed, bell_count) {
   if (name == 'cancel') return _delete_listed(item, true)
   if (name == 'done') return _complete_todo(item, row ? row._log_text : _todo_log_text(item, snoozed))
   if (name != 'snooze') return false
-  item.global_store._todoer ??= {}
   if (snoozed) return _unsnooze(item, true), true // out of the snoozed list, as the owner's own drag
   return _snooze_dialog().then(answer => (is_number(answer?.time) ? (_snooze(item, answer), true) : false))
 }
@@ -3259,9 +3276,10 @@ function _age(updated, now) {
 }
 
 // coarse time left until a snooze ends, rounded up (`<1m`, `1m`..`60m`, `2h`..`24h`, `2d`..),
-// `<1m` once passed, or '' without a snooze time
+// `<1m` once passed, `someday` for the no-date sentinel, or '' without a snooze time
 function _snooze_left(until, now) {
   if (!(typeof until == 'number' && Number.isFinite(until) && until > 0)) return ''
+  if (_is_someday(until)) return 'someday'
   const ms = until - now
   if (ms < 60_000) return '<1m'
   if (ms <= 3_600_000) return Math.ceil(ms / 60_000) + 'm'
