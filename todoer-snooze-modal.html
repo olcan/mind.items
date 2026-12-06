@@ -12,6 +12,7 @@
     <div class="button" onclick="__onclick__">tomorrow</div>
     <div class="button" onclick="__onclick__">weekend</div>
     <div class="button" onclick="__onclick__">next week</div>
+    <div class="button" onclick="__onclick__">someday</div>
   </div>
   <div class="custom">
     <input type="datetime-local" oninput="__onchange__" />
@@ -20,9 +21,6 @@
   <div class="notify">
     <label><input type="checkbox" onchange="__onnotify__" />notify on unsnooze</label>
     <span class="hint"></span>
-  </div>
-  <div class="someday">
-    <div class="button" onclick="__onclick__">someday</div>
   </div>
 </div>
 <style>
@@ -51,6 +49,8 @@
   .snooze-modal .row {
     width: 100%;
     display: flex;
+    flex-wrap: wrap;
+    row-gap: 10px;
     justify-content: center;
     margin-bottom: 15px;
   }
@@ -91,6 +91,9 @@
     outline-offset: 2px;
   }
   .snooze-modal .notify {
+    display: flex;
+    justify-content: center;
+    align-items: center;
     margin-top: 15px;
     font-size: 15px;
     color: #666;
@@ -118,12 +121,5 @@
   }
   .snooze-modal .notify .hint:empty {
     display: none;
-  }
-  .snooze-modal .someday {
-    display: flex;
-    justify-content: center;
-    margin-top: 15px;
-    padding-top: 15px;
-    border-top: 1px solid #ddd;
   }
 </style>

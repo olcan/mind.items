@@ -25535,7 +25535,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           ['notify'],
           ['someday'],
           null,
-          { time: Number.MAX_SAFE_INTEGER, notify: true },
+          { time: Number.MAX_SAFE_INTEGER, notify: false },
           { label: 'someday' },
           ['someday'],
           null,

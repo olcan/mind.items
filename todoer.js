@@ -1579,7 +1579,7 @@ function _on_snooze_input_change(e) {
 // custom date by its time)
 function _snooze_close(time, label = null) {
   _todoer.store._snooze_setup?.()
-  const notify = !!document.querySelector('.snooze-modal .notify input')?.checked
+  const notify = !_is_someday(time) && !!document.querySelector('.snooze-modal .notify input')?.checked
   const modal = _todoer.store._snooze_modal
   if (modal) {
     if (typeof label == 'string' && label) _snooze_last_write({ label })
