@@ -1180,14 +1180,13 @@ function _snooze_key(e) {
 }
 
 // the snooze dialog's stops grouped by row, in order: the two rows of time buttons, the date
-// field with its snooze button, the notify box, and the someday button
+// field with its snooze button, and the notify box with the someday button beside it
 function _snooze_rows(root = document.querySelector('.snooze-modal')) {
   if (!root) return []
   const rows = [...root.querySelectorAll('.row')].map(r => [...r.querySelectorAll('.button')])
   const custom = [root.querySelector('.custom input'), root.querySelector('.custom .button.snooze')].filter(Boolean)
-  const notify = [root.querySelector('.notify input')].filter(Boolean)
-  const someday = [root.querySelector('.someday .button')].filter(Boolean)
-  return [...rows, custom, notify, someday].filter(r => r.length)
+  const notify = [root.querySelector('.notify input'), root.querySelector('.notify .button')].filter(Boolean)
+  return [...rows, custom, notify].filter(r => r.length)
 }
 
 const SNOOZE_LAST_KEY = 'mindpage_todoer_snooze_last' // localStorage: the device's last snooze choice

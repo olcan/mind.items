@@ -1634,7 +1634,7 @@ delete context.__todos.p
   // the drop's handler and the dialog's markup (the render, which the table cannot run): pinned by the sources
   const modal_html = fs.readFileSync(path.join(__dirname, '..', 'todoer-snooze-modal.html'), 'utf8')
   check('confirm: the handler writes the answer, Enter and the buttons answer through the box\'s reader', [/\n {14}_snooze\(item, answer\)\n/.test(src), /\n {6}onConfirm: \(\) => _snooze_close\(_snooze_input\(\)\),\n/.test(src), /\n {2}else _snooze_close\(time, label == 'snooze' \? null : label\)\n/.test(src)], [true, true, true])
-  check('dialog: the box (unchecked) with its hint, its change wired to _on_snooze_notify', [/<div class="notify">\s*<label><input type="checkbox" onchange="__onnotify__" \/>notify on unsnooze<\/label>\s*<span class="hint"><\/span>\s*<\/div>/.test(modal_html), /'__onnotify__',\s*`_item\('#todoer'\)\.eval\('_on_snooze_notify\(event\)'\)`/.test(src)], [true, true])
+  check('dialog: the box (unchecked) with its hint, its change wired to _on_snooze_notify', [/<div class="notify">\s*<label><input type="checkbox" onchange="__onnotify__" \/>notify on unsnooze<\/label>\s*<span class="hint"><\/span>\s*<div class="button" onclick="__onclick__">someday<\/div>\s*<\/div>/.test(modal_html), /'__onnotify__',\s*`_item\('#todoer'\)\.eval\('_on_snooze_notify\(event\)'\)`/.test(src)], [true, true])
   check('dialog: the date field hands an edit to _on_snooze_input_change at input (a browser may hold change back until the field loses the focus)', [/\n {4}<input type="datetime-local" oninput="__onchange__" \/>\n/.test(modal_html), /<input type="datetime-local"[^>]*\sonchange=/.test(modal_html), src.includes(".replaceAll('__onchange__', `_item('#todoer').eval('_on_snooze_input_change(event)')`)")], [true, false, true])
   const first_row = modal_html.match(/<div class="row">([\s\S]*?)<\/div>\s*<div class="row">/)?.[1] ?? ''
   const first_row_buttons = [...first_row.matchAll(/<div class="button" onclick="__onclick__">([^<]+)<\/div>/g)].map(m => m[1])
@@ -22530,7 +22530,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       })
       const snoozeBtn = makeEl(middles[2][1], { text: 'snooze', classes: ['button', 'snooze'] })
       const notifyBox = makeEl(middles[3][0])
-      const somedayBtn = envOpts.someday ? makeEl(185, { text: 'someday', classes: ['button'] }) : null
+      const somedayBtn = envOpts.someday ? makeEl(330, { text: 'someday', classes: ['button'] }) : null // beside the notify box
       const notifyLabel = {
         tagName: 'LABEL',
         closest: s => (s == 'label' ? notifyLabel : null),
@@ -22557,7 +22557,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             '.custom .button.snooze': snoozeBtn,
             '.notify input': notifyBox,
             '.notify .hint': hintEl,
-            '.someday .button': somedayBtn,
+            '.notify .button': somedayBtn,
           })[s] ?? null,
         contains: el => allStops.includes(el) || el === notifyLabel,
         closest: () => null,
@@ -22582,7 +22582,6 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
                 '.snooze-modal .button.snooze': snoozeBtn,
                 '.snooze-modal .notify input': notifyBox,
                 '.snooze-modal .notify .hint': hintEl,
-                '.snooze-modal .someday .button': somedayBtn,
               })[s] ?? null,
         querySelectorAll: s => (hasSnoozeDom && s == '.snooze-modal .lit' ? allStops.filter(e => e.classList.contains('lit')) : []),
       }
@@ -25480,12 +25479,13 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       )
     }
 
-    // 50w13. Someday button in the focus-aware modal: markup, real keyboard path (3x Down to date,
-    //        Escape out of focused field, Down to notify, Down to someday), pointer, remembered choice
+    // 50w13. Someday button in the focus-aware modal: markup (beside the notify box, on its line),
+    //        real keyboard path (3x Down to date, Escape out of the focused field, Down to the notify
+    //        box, Right to someday), pointer, remembered choice
     {
       const NOW = 1_795_700_000_000
       const modalHtml = fs.readFileSync(path.join(__dirname, '..', 'todoer-snooze-modal.html'), 'utf8')
-      const hasMarkup = /<div class="notify">[\s\S]*?<\/div>\s*<div class="someday">\s*<div class="button" onclick="__onclick__">someday<\/div>\s*<\/div>/.test(modalHtml)
+      const hasMarkup = /<div class="notify">\s*<label>[\s\S]*?<\/label>\s*<span class="hint"><\/span>\s*<div class="button" onclick="__onclick__">someday<\/div>\s*<\/div>/.test(modalHtml) && !/class="someday"/.test(modalHtml)
       const e = makeSnoozeEnv(NOW, { someday: true })
       const m1 = e.env._snooze_dialog()
       await Promise.resolve()
@@ -25497,15 +25497,15 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       const downInDate = e.dispatchKey('ArrowDown') // browser owns arrows while date is focused
       const stillDate = [downInDate.stopped, e.litNames()]
       e.dispatchKey('Escape') // blur date, stay open and lit
-      e.dispatchKey('ArrowDown') // notify
+      e.dispatchKey('ArrowDown') // the notify box, nearest the date field on the last line
       const atNotify = e.litNames()
-      e.dispatchKey('ArrowDown') // someday
+      e.dispatchKey('ArrowRight') // someday, beside it
       const atSomeday = e.litNames()
-      e.dispatchKey('ArrowLeft'); e.dispatchKey('ArrowRight'); e.dispatchKey('ArrowDown')
+      e.dispatchKey('ArrowRight'); e.dispatchKey('ArrowDown') // the line's last stop, the last line: stays
       const staySomeday = e.litNames()
-      e.dispatchKey('ArrowUp')
-      const upFromSomeday = e.litNames()
-      e.dispatchPointer(e.somedayBtn, 185, 220, { movementX: 4, movementY: 0 })
+      e.dispatchKey('ArrowLeft')
+      const leftOfSomeday = e.litNames()
+      e.dispatchPointer(e.somedayBtn, 330, 220, { movementX: 4, movementY: 0 })
       const pointerSomeday = e.litNames()
       e.clickNotify()
       let err1 = null
@@ -25522,11 +25522,11 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       const ans2 = await settleAnswer(m2)
       await clearIfUnsettled(e, m2, ans2)
       check(
-        'snooze dialog someday: markup, realistic arrow path via Escape past focused date field, pointer & remembered last choice, and Enter confirms sentinel',
-        [hasMarkup, rowLens, atDate, stillDate, atNotify, atSomeday, staySomeday, upFromSomeday, pointerSomeday, err1, ans1, rec1, reopenLit, err2, ans2, e.alerts],
+        'snooze dialog someday: beside the notify box by its markup, realistic arrow path via Escape out of the focused date field, pointer & remembered last choice, and Enter confirms sentinel',
+        [hasMarkup, rowLens, atDate, stillDate, atNotify, atSomeday, staySomeday, leftOfSomeday, pointerSomeday, err1, ans1, rec1, reopenLit, err2, ans2, e.alerts],
         [
           true,
-          [7, 3, 2, 1, 1],
+          [7, 3, 2, 2],
           [['date'], true],
           [false, ['date']],
           ['notify'],

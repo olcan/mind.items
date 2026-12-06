@@ -12,7 +12,6 @@
     <div class="button" onclick="__onclick__">tomorrow</div>
     <div class="button" onclick="__onclick__">weekend</div>
     <div class="button" onclick="__onclick__">next week</div>
-    <div class="button" onclick="__onclick__">someday</div>
   </div>
   <div class="custom">
     <input type="datetime-local" oninput="__onchange__" />
@@ -21,6 +20,7 @@
   <div class="notify">
     <label><input type="checkbox" onchange="__onnotify__" />notify on unsnooze</label>
     <span class="hint"></span>
+    <div class="button" onclick="__onclick__">someday</div>
   </div>
 </div>
 <style>
@@ -49,8 +49,6 @@
   .snooze-modal .row {
     width: 100%;
     display: flex;
-    flex-wrap: wrap;
-    row-gap: 10px;
     justify-content: center;
     margin-bottom: 15px;
   }
@@ -75,13 +73,6 @@
       padding: 10px 7px;
     }
   }
-  /* the second row holds four words: a little less space between them fits the dialog's full width;
-     on a phone the row wraps, and the last word stands on the line under it */
-  @media only screen and (min-width: 401px) {
-    .snooze-modal .row + .row .button {
-      margin: 0 3px;
-    }
-  }
   .snooze-modal :is(.button:active, .button.lit) {
     background: #59f;
     color: white;
@@ -97,18 +88,29 @@
     outline: 2px solid #59f;
     outline-offset: 2px;
   }
+  /* the notify box, its hint and the someday button on one line; where a hint makes the line too
+     long for a phone, the button wraps under it */
   .snooze-modal .notify {
     display: flex;
+    flex-wrap: wrap;
+    row-gap: 10px;
     justify-content: center;
     align-items: center;
     margin-top: 15px;
     font-size: 15px;
     color: #666;
   }
+  .snooze-modal .notify .button {
+    margin-left: 16px;
+    font-size: 18px;
+    height: 46px;
+    box-sizing: border-box;
+  }
   .snooze-modal .notify label {
     display: inline-flex;
     align-items: center;
     gap: 8px;
+    line-height: 20px;
     cursor: pointer;
     -webkit-touch-callout: none;
     -webkit-user-select: none;
