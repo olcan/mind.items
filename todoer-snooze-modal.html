@@ -21,6 +21,9 @@
     <label><input type="checkbox" onchange="__onnotify__" />notify on unsnooze</label>
     <span class="hint"></span>
   </div>
+  <div class="someday">
+    <div class="button" onclick="__onclick__">someday</div>
+  </div>
 </div>
 <style>
   .snooze-modal {
@@ -115,5 +118,12 @@
   }
   .snooze-modal .notify .hint:empty {
     display: none;
+  }
+  .snooze-modal .someday {
+    display: flex;
+    justify-content: center;
+    margin-top: 15px;
+    padding-top: 15px;
+    border-top: 1px solid #ddd;
   }
 </style>

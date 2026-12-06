@@ -22,7 +22,9 @@ const pick = names => names.map(name => {
   if (!m) throw new Error(`function ${name} not found in todoer.js`)
   return m[0]
 })
-const consts = ['_LIST_BINS', '_pending_commands', 'TODOER_VERSION', 'HGRAB_RADIUS', 'HGRAB_RATIO', 'SAVE_WAIT_MS', 'SAVE_POLL_MS', 'RESUME_GAP_MS', 'RESUME_HOLD_MS', 'SWEEP_PERIOD_MS', 'SWEEP_HIDDEN_MS', '_url_char', 'SNOOZE_LAST_KEY', 'NOTIFY_ATTENTION', 'NOTIFY_REASONS', 'NOTIFIER_KEY', 'NOTIFIER_STALE_MS', 'NOTIFIER_REFRESH_MS', '_notify_text', '_notify_permission', '_notifier_id', '_seen_record', 'CHAT_DELIMITER', 'REPLY_FOOTER', 'UNSNOOZE_SKEW_MS', 'ITEM_STAMP_MAX_AGE_MS', '_snooze_record', '_wait_key', '_item_wait_key', '_wait_key_of', 'NOTIFY_CLICK_TYPE', 'NOTIFY_CLICK_QUERY', 'NOTIFY_CLICK_STATUS', 'NOTIFY_CLICK_RELAY', 'NOTIFY_CLICK_READY', 'NOTIFY_CLICK_RECEIVED', 'NOTIFY_SW_WAIT_MS', '_notify_tag', 'NOTIFY_TEST_DELAY_MS', '_BIN_DRAFT', '_BIN_REFUSAL', 'SEND_KEY', 'SEND_CHANNEL', 'SEND_LIST_QUERY', 'SEND_ACK_MS', 'SEND_TAKE_MS', 'SEND_SAVE_MS', 'SEND_HELLO_MS', 'SEND_STALE_MS', '_send_account', '_send_beats', '_send_target_id', '_send_user_input', '_send_linked', 'SEND_HOLD_MS', 'SEND_HOLD_STEP_MS', 'SEND_ROW_EDGE', 'SEND_ROW_FOOT', 'SEND_ROW_DEPTH', '_ROW_STRIP_SEL'].map(name => src.match(new RegExp(`\\nconst ${name} = [^\\n]*\\n`))[0]).join('')
+const optConsts = names => names.map(name => src.match(new RegExp(`\\nconst ${name} = [^\\n]*\\n`))?.[0] ?? '').join('')
+const snoozePairConsts = optConsts(['SNOOZE_SOMEDAY', '_is_someday', '_snooze_count'])
+const consts = ['_LIST_BINS', '_pending_commands', 'TODOER_VERSION', 'HGRAB_RADIUS', 'HGRAB_RATIO', 'SAVE_WAIT_MS', 'SAVE_POLL_MS', 'RESUME_GAP_MS', 'RESUME_HOLD_MS', 'SWEEP_PERIOD_MS', 'SWEEP_HIDDEN_MS', '_url_char', 'SNOOZE_LAST_KEY', 'NOTIFY_ATTENTION', 'NOTIFY_REASONS', 'NOTIFIER_KEY', 'NOTIFIER_STALE_MS', 'NOTIFIER_REFRESH_MS', '_notify_text', '_notify_permission', '_notifier_id', '_seen_record', 'CHAT_DELIMITER', 'REPLY_FOOTER', 'UNSNOOZE_SKEW_MS', 'ITEM_STAMP_MAX_AGE_MS', '_snooze_record', '_wait_key', '_item_wait_key', '_wait_key_of', 'NOTIFY_CLICK_TYPE', 'NOTIFY_CLICK_QUERY', 'NOTIFY_CLICK_STATUS', 'NOTIFY_CLICK_RELAY', 'NOTIFY_CLICK_READY', 'NOTIFY_CLICK_RECEIVED', 'NOTIFY_SW_WAIT_MS', '_notify_tag', 'NOTIFY_TEST_DELAY_MS', '_BIN_DRAFT', '_BIN_REFUSAL', 'SEND_KEY', 'SEND_CHANNEL', 'SEND_LIST_QUERY', 'SEND_ACK_MS', 'SEND_TAKE_MS', 'SEND_SAVE_MS', 'SEND_HELLO_MS', 'SEND_STALE_MS', '_send_account', '_send_beats', '_send_target_id', '_send_user_input', '_send_linked', 'SEND_HOLD_MS', 'SEND_HOLD_STEP_MS', 'SEND_ROW_EDGE', 'SEND_ROW_FOOT', 'SEND_ROW_DEPTH', '_ROW_STRIP_SEL'].map(name => src.match(new RegExp(`\\nconst ${name} = [^\\n]*\\n`))[0]).join('') + snoozePairConsts
 const delimiter = '[\\s<>&?!,.;:"\'`(){}\\[\\]]'
 // the clock the evaluated source reads: live, or frozen at __now by the callback rows below
 const RealDate = Date
@@ -222,6 +224,11 @@ const picked =
     '_todo_list',
     '_todo_log_text',
     '_history_url',
+    '_last_change_can',
+    '_send_last_change',
+    '_history_can',
+    '_last_change_off',
+    '_sync_last_change',
     '_bin_act',
     '_draft',
     '_draft_word',
@@ -1575,11 +1582,14 @@ delete context.__todos.p
   check('confirm: the answer is the time and the box, read before the dialog closes', closed, [['the-modal', { time: 5000, notify: true }], ['the-modal', { time: 6000, notify: false }], ['the-modal', { time: 7000, notify: false }]])
   delete context.document.querySelector
   delete context._modal_close
+  const prevSnoozeNow = context.__now
+  context.__now = 1000
   const snoozable = { global_store: {} }
   _snooze(snoozable, { time: 5000, notify: true })
-  check('confirm: a checked box writes the flag beside the snooze time', snoozable.global_store, { _todoer: { snoozed: 5000, notify: true } })
+  check('confirm: a checked box writes the flag beside the snooze time', snoozable.global_store, { _todoer: { snoozed: 5000, notify: true, snooze_count: 1, snooze_first: 1000 } })
+  context.__now = 1500
   _snooze(snoozable, { time: 9000, notify: false })
-  check('confirm: an unchecked box writes the time alone, removing an earlier flag', snoozable.global_store, { _todoer: { snoozed: 9000 } })
+  check('confirm: an unchecked box writes the time alone, removing an earlier flag', snoozable.global_store, { _todoer: { snoozed: 9000, snooze_count: 2, snooze_first: 1000 } })
   // _snooze clears any surfaced bell count in the SAME save of the todo's store (never lowering a higher clear)
   {
     const mk = (state, todoerStore = {}) => {
@@ -1597,6 +1607,7 @@ delete context.__todos.p
     }
     const prevBase = context._todoer._global_store
     context._todoer._global_store = { bells_base: {} }
+    context.__now = 1000
     const a = mk({ held: 'owner', reason: 'question', surfaced: 3 })
     const bellBefore = context._bell(a)
     _snooze(a, { time: 5000, notify: true })
@@ -1613,11 +1624,12 @@ delete context.__todos.p
         [c.saves(), c._global_store._todoer],
       ],
       [
-        ['question', null, 1, { snoozed: 5000, notify: true, bell: 3 }],
-        [1, { bell: 5, snoozed: 6000 }],
-        [1, { snoozed: 7000 }],
+        ['question', null, 1, { snoozed: 5000, notify: true, snooze_count: 1, snooze_first: 1000, bell: 3 }],
+        [1, { bell: 5, snoozed: 6000, snooze_count: 1, snooze_first: 1000 }],
+        [1, { snoozed: 7000, snooze_count: 1, snooze_first: 1000 }],
       ])
   }
+  context.__now = prevSnoozeNow
   // the drop's handler and the dialog's markup (the render, which the table cannot run): pinned by the sources
   const modal_html = fs.readFileSync(path.join(__dirname, '..', 'todoer-snooze-modal.html'), 'utf8')
   check('confirm: the handler writes the answer, Enter and the buttons answer through the box\'s reader', [/\n {14}_snooze\(item, answer\)\n/.test(src), /\n {6}onConfirm: \(\) => _snooze_close\(_snooze_input\(\)\),\n/.test(src), /\n {2}else _snooze_close\(time, label == 'snooze' \? null : label\)\n/.test(src)], [true, true, true])
@@ -2344,6 +2356,8 @@ check('order: unknown ids before any known row lead', _merged_order(['a'], 'y,x,
 check('order: a row this tab lacks is an unknown id too, kept in place', _merged_order(['b'], 'a,x,b'), 'a,x,b')
 check('order: nothing stored', _merged_order(['a', 'b'], undefined), 'a,b')
 check('order: an empty DOM keeps the stored ids', _merged_order([], 'a,b'), 'a,b')
+check('order: drop removes known departed ids while keeping unresolved ids in place', _merged_order(['a', 'b'], 'd0,a,d1,x,b,d2', id => id.startsWith('d')), 'a,x,b')
+check('order: drop emptying a list keeps unresolved ids and drops departed ones', [_merged_order([], 'd1,x,d2', id => id.startsWith('d')), _merged_order([], 'd1,d2', id => id.startsWith('d'))], ['x', ''])
 check('version: a newer writer blocks this build', _order_blocked({ version: TODOER_VERSION + 1 }), true)
 check('version: the same or an older writer does not', [_order_blocked({ version: TODOER_VERSION }), _order_blocked({}), _order_blocked(undefined)], [false, false, false])
 // one turn of the order save: the corpus server-confirmed first, then every listed item saved,
@@ -4104,10 +4118,12 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       [bounced('agent'), bounced('snooze')],
       [[true, [...ALL, 'chat'], 0, undefined, [], [['alert', 'cannot delegate #e2e_chatty/0: not a #todo item']]], [true, [...ALL, 'chat'], 0, undefined, [], [['alert', 'cannot snooze #e2e_chatty/0: not a #todo item']]]])
     // the snooze dialog moved into a function of its own: a todo's drop on the snooze bin is as before
+    const norm_first = s => (s && 'snooze_first' in s ? { ...s, snooze_first: typeof s.snooze_first == 'number' && s.snooze_first > 0 } : s)
     const napping = world()
     napping.ctx.is_number = x => typeof x == 'number'
     napping.ctx._snooze_dialog = () => ({ then: f => f({ time: T, notify: true }) })
-    check('snooze: a todo dropped on the snooze bin is snoozed at the picked time with its reminder, as before', kinds(napping.drop('short', 'snooze')), { text: '#todo fix the cache', rows: ['task', 'long', 'named'], left: 0, store: { snoozed: T, notify: true }, draft: undefined, calls: ['store', 'store'] })
+    const napped = kinds(napping.drop('short', 'snooze'))
+    check('snooze: a todo dropped on the snooze bin is snoozed at the picked time with its reminder, as before', { ...napped, store: norm_first(napped.store) }, { text: '#todo fix the cache', rows: ['task', 'long', 'named'], left: 0, store: { snoozed: T, notify: true, snooze_count: 1, snooze_first: true }, draft: undefined, calls: ['store', 'store'] })
     // the snooze button: the picker and the snooze as the bin's drop, a declined picker likewise,
     // and in the snoozed list the todo brought back now
     const picking = answer => () => {
@@ -4116,10 +4132,10 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       w.ctx._snooze_dialog = () => ({ then: f => f(answer) })
       return w
     }
-    const moved_of = ({ text, calls, store, draft }) => ({ text, calls, store, draft })
+    const moved_of = ({ text, calls, store, draft }) => ({ text, calls, store: norm_first(store), draft })
     const pressed_snooze = make => [moved_of(make().press('short', 'snooze')), moved_of(make().drop('short', 'snooze'))]
     const picked_time = pressed_snooze(picking({ time: T, notify: true }))
-    check('press: snooze opens the picker and snoozes at the picked time with its reminder, as the bin\'s drop', [picked_time[0], picked_time[0].store], [picked_time[1], { snoozed: T, notify: true }])
+    check('press: snooze opens the picker and snoozes at the picked time with its reminder, as the bin\'s drop', [picked_time[0], picked_time[0].store], [picked_time[1], { snoozed: T, notify: true, snooze_count: 1, snooze_first: true }])
     const declined_time = pressed_snooze(picking(null))
     check('press: a picker that is closed without a time snoozes nothing, as the bin\'s drop', [declined_time[0], declined_time[0].store], [declined_time[1], {}])
     // (the time of the return is the clock's: compared as a mark that is there)
@@ -4203,7 +4219,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           order,
           selected: selected_of(w),
           rows: w.ids(),
-          store: w.item('short')._global_store._todoer,
+          store: norm_first(w.item('short')._global_store._todoer),
         }
       }
       check(
@@ -4216,7 +4232,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             order: ['dialog', 'carry', 'carried-select'],
             selected: ['task'],
             rows: ['task', 'long', 'named'],
-            store: { snoozed: T, notify: true },
+            store: { snoozed: T, notify: true, snooze_count: 1, snooze_first: true },
           },
           {
             atDrop: ['dialog', 'carry'],
@@ -4523,6 +4539,11 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           '_mounted_lists',
           '_bin_row',
           '_history_url',
+          '_last_change_can',
+          '_send_last_change',
+          '_history_can',
+          '_last_change_off',
+          '_sync_last_change',
           '_row_buttons',
           '_row_sequence',
           '_row_beside',
@@ -7047,6 +7068,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       src.match(/\nconst _row_has = [^\n]*\n/)[0],
       src.match(/\nconst _ROW_SHORTCUTS = \[[\s\S]*?\n\]\n/)[0],
       ...['SEND_KEY', 'SEND_CHANNEL', 'SEND_LIST_QUERY', 'SEND_ACK_MS', 'SEND_TAKE_MS', 'SEND_SAVE_MS', 'SEND_HELLO_MS', 'SEND_STALE_MS', '_send_account', '_send_beats', '_send_target_id', '_send_user_input', '_send_linked', 'SEND_HOLD_MS', 'SEND_HOLD_STEP_MS', 'SEND_ROW_EDGE', 'SEND_ROW_FOOT', 'SEND_ROW_DEPTH', '_ROW_STRIP_SEL'].map(name => src.match(new RegExp(`\\nconst ${name} = [^\\n]*\\n`))[0]),
+      snoozePairConsts,
     ].join('\n')
     const binCode =
       binConsts +
@@ -7064,6 +7086,11 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         '_bin_row',
         '_window_button',
         '_history_url',
+        '_last_change_can',
+        '_send_last_change',
+        '_history_can',
+        '_last_change_off',
+        '_sync_last_change',
         '_row_buttons',
         '_todo_list',
         '_todo_buttons',
@@ -7684,20 +7711,28 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       // Largest group count (_BIN_BUTTONS_MAX): derived from tables, handed as `max`, never exceeded by any row
       const binMax = s.eval('_BIN_BUTTONS_MAX')
       const handedCases = []
-      for (const peer of [false, true]) {
-        for (const it of [t1, t2, rep, snz, dlPlain, dlg, null]) {
-          const btns = hand(it, peer)
-          handedCases.push([btns.length, s.win._key_buttons_guests?.max])
+      for (const withPusher of [false, true]) {
+        if (withPusher) s.makeItem('pusher', { name: '#pusher', tags: ['#pusher'], tags_raw: ['#pusher', '#_listen'], store: { dest: 'olcan/vault' } })
+        for (const peer of [false, true]) {
+          for (const it of [t1, t2, rep, snz, dlPlain, dlg, null]) {
+            const btns = hand(it, peer)
+            handedCases.push([btns.length, s.win._key_buttons_guests?.max])
+          }
+        }
+        if (withPusher) {
+          s.items.delete('pusher')
+          s.items.delete('s-pusher')
+          s.items.delete('#pusher')
         }
       }
-      check('bin buttons max: hands _BIN_BUTTONS_MAX derived from tables (8) and no handed group exceeds it',
+      check('bin buttons max: hands _BIN_BUTTONS_MAX derived from tables (9) and no handed group exceeds it',
         [
           binMax,
           handedCases.every(([, m]) => m === binMax),
           handedCases.every(([n, m]) => n <= m),
           Math.max(...handedCases.map(([n]) => n)),
         ],
-        [8, true, true, 8])
+        [9, true, true, 9])
       // Own piece (without #key_buttons): puts fixed buttons first (left) with data-fixed="1",
       // while window._key_buttons_guests still hands them last; keeps its own 18 px gap with no extra margin
       delete s.win._key_buttons
@@ -9414,7 +9449,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         const rowShortcuts = s.eval('_ROW_SHORTCUTS')
         const binKeysObj = s.eval('_BIN_KEYS')
         const binKeyLetters = Object.keys(binKeysObj).map(k => k.replace(/^Key/, '').toLowerCase())
-        const expectedKeys = [...new Set(['j', 'k', 'w', ...binKeyLetters])].sort()
+        const expectedKeys = [...new Set(['j', 'k', 'w', 'Shift+h', ...binKeyLetters])].sort()
         const listedKeys = [...new Set(rowShortcuts.map(e => e.keys))].sort()
         const shapesOk = rowShortcuts.every(e =>
           typeof e.keys == 'string' && e.keys.length > 0 &&
@@ -9423,9 +9458,9 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           typeof e.active == 'function' &&
           e.context === undefined,
         )
-        check('_ROW_SHORTCUTS: 14 entries cover every key of _BIN_KEYS plus j, k, and w, with no extra keys, and valid shapes',
+        check('_ROW_SHORTCUTS: 15 entries cover every key of _BIN_KEYS plus j, k, w, and Shift+h, with no extra keys, and valid shapes',
           [rowShortcuts.length, listedKeys, shapesOk],
-          [14, expectedKeys, true])
+          [15, expectedKeys, true])
 
         // Build widgets covering every mounted row state:
         // main: m1 (start, plain), m2 (middle, bell), repMid (reply with bell, middle), m3 (end, plain), repEnd (reply without bell, end)
@@ -9657,7 +9692,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               's:a snoozed todo is selected',
               'x:a todo of the main or the snoozed list is selected, with no unsaved edit in it',
               'b:a row or todo with a bell is selected',
-              'h:a row of an item an agent wrote is selected, and the pusher has a destination',
+              'h:a saved item is selected, and the pusher has a destination',
+              'Shift+h:a saved item is selected, and the pusher has a destination',
               'u:a delegated todo is selected, with no unsaved edit in it',
               'w:another window of the app is open, and this window is not linked',
               'w:this window is linked with the other window',
@@ -9694,6 +9730,11 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               '_mounted_lists',
               '_bin_row',
               '_history_url',
+              '_last_change_can',
+              '_send_last_change',
+              '_history_can',
+              '_last_change_off',
+              '_sync_last_change',
               '_row_buttons',
               '_todo_list',
               '_todo_buttons',
@@ -11125,6 +11166,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           noteEditing = false,
           noteDraft = null,
           keyButtons = false,
+          showLastChange = null,
         } = {}) => {
           const opened = []
           const prior = []
@@ -11135,6 +11177,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             open: url => opened.push(url),
             _on_key: (k, e) => (prior.push(k), 'prior:' + k),
             ...(keyButtons ? { _key_buttons: { guest: () => {} } } : {}),
+            ...(showLastChange ? { _show_last_change: showLastChange } : {}),
           }
           const s = makeStage({ sharedWin })
           s.env._modal = () => {
@@ -11170,8 +11213,12 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           const other = s.makeItem('other', { saved_id: 's-other', text: '#other\nOther note', tags: ['#other'], tags_visible: [] })
           const unsaved = s.makeItem('unsaved', { saved_id: null, text: '#unsaved\nDraft', tags: ['#unsaved'], tags_visible: [] })
           s.makeItem('sn1', { tags_visible: ['#todo'], store: { _todoer: { snoozed: 9_999_999 } } })
+          s.makeItem('snBell', { tags_visible: ['#todo'], store: { _todoer: { snoozed: 9_999_999 } } })
           s.makeItem('dl1', { tags_visible: ['#todo'], store: { _agent: { state: { held: 'agent', epoch: 1 } } } })
+          s.makeItem('dl2', { tags_visible: ['#todo'], store: { _agent: { state: { held: 'agent', epoch: 1 } } } })
+          s.makeItem('unsavedTodo', { saved_id: null, tags_visible: ['#todo'] })
           s.makeItem('offTodo', { tags_visible: ['#todo'] })
+          s.makeItem('offTodoBell', { tags_visible: ['#todo'], store: { _agent: { state: { held: 'owner', reason: 'question', epoch: 1, surfaced: 2 } } } })
           s.makeItem('unlisted', { tags: ['#unlisted'], tags_visible: [] })
           const main = s.makeWidget({
             rows: [
@@ -11179,10 +11226,11 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               { id: 'rep', waits: 'reply', bell: true },
               { id: 'note', waits: 'item', bell: true },
               { id: 't2' },
+              { id: 'unsavedTodo' },
             ],
           })
-          s.makeWidget({ snoozed: true, rows: [{ id: 'sn1' }] })
-          s.makeWidget({ delegated: true, rows: [{ id: 'dl1', bell: true, bellCount: 1 }] })
+          s.makeWidget({ snoozed: true, rows: [{ id: 'sn1' }, { id: 'snBell', bell: true, bellCount: 1 }] })
+          s.makeWidget({ delegated: true, rows: [{ id: 'dl1', bell: true, bellCount: 1 }, { id: 'dl2' }] })
           s.env._row_keys()
           const sendKey = (k, extra = {}) => {
             let prevented = false
@@ -11290,7 +11338,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           await tick() // the first press finished: a repeat is then refused by the repeat rule alone, not by the busy press
           const rep1 = h.sendKey('KeyH', { repeat: true })
           const rep2 = h.sendKey('KeyH', { repeat: true })
-          const mods = ['metaKey', 'ctrlKey', 'altKey', 'shiftKey'].map(m => h.sendKey('KeyH', { [m]: true }))
+          const mods = ['metaKey', 'ctrlKey', 'altKey'].map(m => h.sendKey('KeyH', { [m]: true }))
           const fieldResults = []
           for (const el of [
             { tagName: 'TEXTAREA', isContentEditable: false },
@@ -11303,7 +11351,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           }
           h.s.doc.activeElement = null
           check(
-            'history key h: plain KeyH opens address once while held, ignores modifiers, and ignores focused fields while forwarding',
+            'history key h: plain KeyH opens address once while held, ignores meta/ctrl/alt modifiers, and ignores focused fields while forwarding',
             [
               plain,
               rep1,
@@ -11328,7 +11376,6 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
                 { prevented: false, res: 'prior:KeyH' },
                 { prevented: false, res: 'prior:KeyH' },
                 { prevented: false, res: 'prior:KeyH' },
-                { prevented: false, res: 'prior:KeyH' },
               ],
               [
                 { prevented: false, res: 'prior:KeyH' },
@@ -11336,7 +11383,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
                 { prevented: false, res: 'prior:KeyH' },
                 { prevented: false, res: 'prior:KeyH' },
               ],
-              8,
+              7,
             ]
           )
         }
@@ -11391,28 +11438,166 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           ])
         }
 
-        // (f) Non-item rows (todos, replies, off-list todo, unlisted, none): no history button, forwarded KeyH, inactive shortcut
+        // (f) All selected saved items (todos in all three lists with/without bell, reply row, off-list todo, plain item):
+        //     exact button order with history right after bell (else before bins, or alone on a plain item)
+        {
+          const h = makeHistoryStage({ keyButtons: true })
+          const hOwn = makeHistoryStage({ keyButtons: false })
+          const guestOrder = box => {
+            h.s.setBox(box)
+            const it = box ? h.s.env._item(box) : null
+            h.s.env._bin_buttons(it)
+            return (h.s.win._key_buttons_guests?.buttons ?? []).map(b => b.name)
+          }
+          const ownOrder = box => {
+            hOwn.s.setBox(box)
+            const it = box ? hOwn.s.env._item(box) : null
+            hOwn.s.env._bin_buttons(it)
+            return (hOwn.s.doc.querySelector('.todoer-bin-buttons')?.children ?? []).map(b => b.className.split(/\s+/)[0])
+          }
+          const rows = [
+            ['#t1', ['bell', 'history', 'agent', 'done', 'snooze', 'cancel', 'up', 'down']],
+            ['#t2', ['history', 'agent', 'done', 'snooze', 'cancel', 'up', 'down']],
+            ['#snBell', ['bell', 'history', 'agent', 'done', 'snooze', 'cancel', 'up', 'down']],
+            ['#sn1', ['history', 'agent', 'done', 'snooze', 'cancel', 'up', 'down']],
+            ['#dl1', ['bell', 'history', 'agent', 'owner', 'up', 'down']],
+            ['#dl2', ['history', 'agent', 'owner', 'up', 'down']],
+            ['#rep', ['bell', 'history', 'up', 'down']],
+            ['#note', ['bell', 'history', 'up', 'down']],
+            ['#offTodo', ['history', 'agent', 'done', 'snooze', 'cancel', 'up', 'down']],
+            ['#offTodoBell', ['bell', 'history', 'agent', 'done', 'snooze', 'cancel', 'up', 'down']],
+            ['#unlisted', ['history']],
+            ['', []],
+          ]
+          // plain item with a second window peer: history then window, no up/down
+          h.s.win._todoer_windows = { peers: new Map([['peer', { seen: Date.now(), used: Date.now() }]]) }
+          const plainWithWin = guestOrder('#unlisted')
+          h.s.win._todoer_windows = null
+          check(
+            'history all items: exact button order for main/snoozed/delegated todos (with and without bell), reply, off-list todo, and plain item alone',
+            [
+              rows.map(([box]) => [box, guestOrder(box)]),
+              ownOrder('#t1'),
+              ownOrder('#t2'),
+              ownOrder('#unlisted'),
+              plainWithWin,
+            ],
+            [
+              rows,
+              ['up', 'down', 'bell', 'history', 'agent', 'done', 'snooze', 'cancel'],
+              ['up', 'down', 'history', 'agent', 'done', 'snooze', 'cancel'],
+              ['history'],
+              ['history', 'window'],
+            ]
+          )
+        }
+
+        // (f2) Same five kinds without destination (dest: null) and unsaved items (saved_id: null):
+        //      no history button anywhere, KeyH forwards, _row_can('history') false, nothing opens
+        {
+          const hNoDest = makeHistoryStage({ dest: null, keyButtons: true })
+          const fiveKinds = ['#t1', '#t2', '#snBell', '#sn1', '#dl1', '#dl2', '#rep', '#offTodo', '#offTodoBell', '#unlisted', '#note']
+          const noDestResults = fiveKinds.map(box => {
+            hNoDest.s.setBox(box)
+            hNoDest.s.env._bin_buttons(hNoDest.s.env._item(box))
+            const names = (hNoDest.s.win._key_buttons_guests?.buttons ?? []).map(b => b.name)
+            return [box, names.includes('history'), hNoDest.s.env._row_can('history'), hNoDest.sendKey('KeyH')]
+          })
+          const hUnsaved = makeHistoryStage({ keyButtons: true })
+          const unsavedResults = ['#unsaved', '#unsavedTodo'].map(box => {
+            hUnsaved.s.setBox(box)
+            hUnsaved.s.env._bin_buttons(hUnsaved.s.env._item(box))
+            const names = (hUnsaved.s.win._key_buttons_guests?.buttons ?? []).map(b => b.name)
+            return [box, names, hUnsaved.s.env._row_can('history'), hUnsaved.sendKey('KeyH')]
+          })
+          check(
+            'history absent across all item kinds: no destination or unsaved item shows no history button, forwards KeyH, and keeps _row_can false',
+            [noDestResults, hNoDest.opened.length, unsavedResults, hUnsaved.opened.length],
+            [
+              fiveKinds.map(box => [box, false, false, { prevented: false, res: 'prior:KeyH' }]),
+              0,
+              [
+                ['#unsaved', [], false, { prevented: false, res: 'prior:KeyH' }],
+                ['#unsavedTodo', ['agent', 'done', 'snooze', 'cancel', 'up', 'down'], false, { prevented: false, res: 'prior:KeyH' }],
+              ],
+              0,
+            ]
+          )
+        }
+
+        // (f3) Key h, _row_can('history'), and button press on a todo row, reply row, off-list todo, and plain item:
+        //      opens exact address once while held, leaves row/bell/selection/box intact, forwards other keys on plain item
         {
           const h = makeHistoryStage()
-          const targets = ['#t1', '#t2', '#sn1', '#dl1', '#rep', '#offTodo', '#unlisted', '']
-          const results = targets.map(box => {
+          const checkOpen = async (box, expectedSavedId) => {
             h.s.setBox(box)
-            const item = box ? h.s.env._item(box) : null
-            h.s.env._bin_buttons(item)
-            const names = (h.s.doc.querySelector('.todoer-bin-buttons')?.children ?? []).map(b => b.className.split(/\s+/)[0])
-            const key = h.sendKey('KeyH')
-            return [box, names.includes('history'), key, h.hShortcutActive()]
-          })
-          const t1Row = h.main.list.children.find(r => r.getAttribute('data-id') == 't1')
-          const repRow = h.main.list.children.find(r => r.getAttribute('data-id') == 'rep')
-          const directRefusals = [h.s.env._bin_act('history', h.t1, t1Row, false), h.s.env._bin_act('history', h.rep, repRow, false)]
+            const it = h.s.env._item(box)
+            h.s.env._bin_buttons(it)
+            const canBefore = h.s.env._row_can('history')
+            const prior0 = h.prior.length
+            const opened0 = h.opened.length
+            const first = h.sendKey('KeyH')
+            const held = h.sendKey('KeyH', { repeat: true })
+            await new Promise(r => setTimeout(r, 0))
+            const afterKey = [
+              box,
+              canBefore,
+              first,
+              held,
+              h.opened.slice(opened0),
+              h.prior.length - prior0,
+              h.s.getBox(),
+              !!h.s.win._todoer_bin_busy,
+            ]
+            // also click the drawn history button
+            const btn = h.s.doc.querySelector('.todoer-bin-buttons')?.children.find(b => b.className == 'history')
+            const opened1 = h.opened.length
+            await btn?.onclick?.()
+            return [afterKey, h.opened.slice(opened1)]
+          }
+          const t1Res = await checkOpen('#t1', 's-t1')
+          const t2Res = await checkOpen('#t2', 's-t2')
+          const repRes = await checkOpen('#rep', 's-rep')
+          const offRes = await checkOpen('#offTodo', 's-offTodo')
+          const plainRes = await checkOpen('#unlisted', 's-unlisted')
+          // on plain item: modified h, focused field, and non-history keys (d, b, x) forward untouched
+          h.s.setBox('#unlisted')
+          h.s.env._bin_buttons(h.s.env._item('#unlisted'))
+          const modH = h.sendKey('KeyH', { ctrlKey: true })
+          h.s.doc.activeElement = { tagName: 'TEXTAREA', isContentEditable: false }
+          const focusedH = h.sendKey('KeyH')
+          h.s.doc.activeElement = null
+          h.s.env._item('#unlisted')._global_store = { _agent: { state: { held: 'owner', reason: 'question', epoch: 1, surfaced: 2 } } }
+          const otherKeys = ['KeyD', 'KeyB', 'KeyX'].map(k => h.sendKey(k))
           check(
-            'history row kinds: todo rows (main, snoozed, delegated, off-list), reply rows, and unlisted items never show history button, forward KeyH, and keep shortcut inactive',
-            [results, directRefusals, h.opened.length],
+            'history key and press on todos, reply, off-list todo, and plain item: _row_can true, h and click open exact URL once while held, other keys on plain item forward',
             [
-              targets.map(box => [box, false, { prevented: false, res: 'prior:KeyH' }, false]),
-              [false, false],
+              t1Res,
+              t2Res,
+              repRes,
+              offRes,
+              plainRes,
+              h.s.actions.length,
+              h.s.selected.length,
+              modH,
+              focusedH,
+              otherKeys,
+            ],
+            [
+              [['#t1', true, { prevented: true, res: null }, { prevented: true, res: null }, ['https://github.com/olcan/vault/commits/master/items/s-t1.md'], 0, '#t1', false], ['https://github.com/olcan/vault/commits/master/items/s-t1.md']],
+              [['#t2', true, { prevented: true, res: null }, { prevented: true, res: null }, ['https://github.com/olcan/vault/commits/master/items/s-t2.md'], 0, '#t2', false], ['https://github.com/olcan/vault/commits/master/items/s-t2.md']],
+              [['#rep', true, { prevented: true, res: null }, { prevented: true, res: null }, ['https://github.com/olcan/vault/commits/master/items/s-rep.md'], 0, '#rep', false], ['https://github.com/olcan/vault/commits/master/items/s-rep.md']],
+              [['#offTodo', true, { prevented: true, res: null }, { prevented: true, res: null }, ['https://github.com/olcan/vault/commits/master/items/s-offTodo.md'], 0, '#offTodo', false], ['https://github.com/olcan/vault/commits/master/items/s-offTodo.md']],
+              [['#unlisted', true, { prevented: true, res: null }, { prevented: true, res: null }, ['https://github.com/olcan/vault/commits/master/items/s-unlisted.md'], 0, '#unlisted', false], ['https://github.com/olcan/vault/commits/master/items/s-unlisted.md']],
               0,
+              0,
+              { prevented: false, res: 'prior:KeyH' },
+              { prevented: false, res: 'prior:KeyH' },
+              [
+                { prevented: false, res: 'prior:KeyD' },
+                { prevented: false, res: 'prior:KeyB' },
+                { prevented: false, res: 'prior:KeyX' },
+              ],
             ]
           )
         }
@@ -11448,6 +11633,626 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             ]
           )
         }
+
+        // (h) Point 1: newly created item whose label stays selected draws empty before first save
+        //     and automatically adds history once saved_id arrives (including late saves > 30 s,
+        //     with no keypress, reselect, or manual redraw)
+        {
+          const attachFakeClock = env => {
+            let now = 1_000_000
+            let nextId = 1
+            const timers = new Map()
+            const tasks = new Map()
+            let dispatches = 0
+            let taskTicks = 0
+            env.Date = { now: () => now }
+            const schedule = (fn, ms) => {
+              const id = nextId++
+              timers.set(id, { at: now + (ms ?? 0), fn })
+              return id
+            }
+            const clear = id => timers.delete(id)
+            env.setTimeout = schedule
+            env.clearTimeout = clear
+            env._todoer.dispatch_task = (name, fn, delay = 0, repeat = -1) => {
+              dispatches++
+              const prev = tasks.get(name)
+              if (prev) clear(prev.timerId)
+              const entry = { timerId: null }
+              const run = () => {
+                if (tasks.get(name) !== entry) return
+                taskTicks++
+                const out = fn()
+                if (tasks.get(name) !== entry) return
+                if (out === null) tasks.delete(name)
+                else if (out >= 0) entry.timerId = schedule(run, out)
+                else if (repeat >= 0) entry.timerId = schedule(run, repeat)
+                else tasks.delete(name)
+              }
+              tasks.set(name, entry)
+              entry.timerId = schedule(run, delay)
+              return entry
+            }
+            env._todoer.cancel_task = name => {
+              const prev = tasks.get(name)
+              if (!prev) return
+              clear(prev.timerId)
+              tasks.delete(name)
+            }
+            env._todoer.pending_task = name => tasks.has(name)
+            const advance = ms => {
+              const target = now + ms
+              while (true) {
+                let due = null
+                for (const [id, t] of timers) {
+                  if (t.at <= target && (!due || t.at < due.t.at)) due = { id, t }
+                }
+                if (!due) break
+                timers.delete(due.id)
+                now = due.t.at
+                due.t.fn()
+              }
+              now = target
+            }
+            return { timers, tasks, advance, dispatches: () => dispatches, taskTicks: () => taskTicks }
+          }
+
+          // Already saved item starts no task
+          const hS = makeHistoryStage({ keyButtons: true })
+          const ts = attachFakeClock(hS.s.env)
+          hS.s.setBox('#other')
+          hS.s.env._bin_buttons(hS.other)
+          const savedStartsNone = [ts.timers.size, ts.dispatches()]
+
+          // With #key_buttons guest strip (fast save)
+          let guestDraws = 0
+          const hG = makeHistoryStage({ keyButtons: true })
+          hG.s.win._key_buttons.guest = () => guestDraws++
+          const tg = attachFakeClock(hG.s.env)
+          hG.s.setBox('#unsaved ')
+          hG.s.env._bin_buttons(hG.unsaved)
+          const beforeGuest = [
+            (hG.s.win._key_buttons_guests?.buttons ?? []).map(b => b.name),
+            hG.s.env._row_can('history'),
+            tg.timers.size,
+          ]
+          // Still unsaved after one 250 ms tick -> stays empty and keeps watching
+          tg.advance(250)
+          const stillUnsaved = [
+            (hG.s.win._key_buttons_guests?.buttons ?? []).map(b => b.name),
+            tg.timers.size,
+          ]
+          // First save assigns saved_id with nothing else done -> next tick draws history automatically
+          const drawsBeforeSave = guestDraws
+          hG.unsaved.saved_id = 's-unsaved-1'
+          tg.advance(250)
+          const afterGuest = [
+            (hG.s.win._key_buttons_guests?.buttons ?? []).map(b => b.name),
+            guestDraws - drawsBeforeSave,
+            tg.timers.size,
+            hG.s.env._row_can('history'),
+          ]
+          const guestHistBtn = hG.s.win._key_buttons_guests?.buttons?.find(b => b.name == 'history')
+          await guestHistBtn?.press?.()
+
+          // Without #key_buttons (standalone fallback piece)
+          const hF = makeHistoryStage({ keyButtons: false })
+          const tf = attachFakeClock(hF.s.env)
+          hF.s.setBox('#unsaved ')
+          hF.s.env._bin_buttons(hF.unsaved)
+          const beforeFallback = [
+            (hF.s.doc.querySelector('.todoer-bin-buttons')?.children ?? []).map(b => b.className.split(/\s+/)[0]),
+            tf.timers.size,
+          ]
+          hF.unsaved.saved_id = 's-unsaved-2'
+          tf.advance(250)
+          const pF = hF.s.doc.querySelector('.todoer-bin-buttons')
+          const afterFallback = [
+            pF?.hidden ?? true,
+            (pF?.children ?? []).map(b => b.className.split(/\s+/)[0]),
+            tf.timers.size,
+          ]
+
+          // Ends on another selection (with or without _bin_buttons), switching to a second unsaved item,
+          // lost pusher destination, or deleted item
+          const hC = makeHistoryStage({ keyButtons: true })
+          const tc = attachFakeClock(hC.s.env)
+          const unsaved2 = hC.s.makeItem('unsaved2', { saved_id: null, text: '#unsaved2 Second unsaved', tags: ['#unsaved2'], tags_visible: [] })
+          hC.s.setBox('#unsaved')
+          hC.s.env._bin_buttons(hC.unsaved)
+          const armed = tc.timers.size
+          hC.s.setBox('#other')
+          hC.s.env._bin_buttons(hC.other)
+          const afterSwitchDraw = tc.timers.size
+          // Switch away without calling _bin_buttons -> task reads current selection and ends itself
+          hC.s.setBox('#unsaved')
+          hC.s.env._bin_buttons(hC.unsaved)
+          hC.s.setBox('#other')
+          tc.advance(250)
+          const afterSilentSwitch = tc.timers.size
+          // Switch directly from unsaved -> second unsaved item -> watches and draws the second item
+          hC.s.setBox('#unsaved')
+          hC.s.env._bin_buttons(hC.unsaved)
+          hC.s.setBox('#unsaved2')
+          hC.s.env._bin_buttons(unsaved2)
+          unsaved2.saved_id = 's-unsaved-2b'
+          tc.advance(250)
+          await hC.s.win._key_buttons_guests?.buttons?.find(b => b.name == 'history')?.press?.()
+          const afterSecondUnsaved = [
+            (hC.s.win._key_buttons_guests?.buttons ?? []).map(b => b.name),
+            tc.timers.size,
+            hC.opened,
+          ]
+          // Lost pusher destination ends the check on next tick
+          hC.s.setBox('#unsaved')
+          hC.s.env._bin_buttons(hC.unsaved)
+          hC.s.env._item('#pusher')._global_store.dest = ''
+          tc.advance(250)
+          const afterLostDest = tc.timers.size
+          // Item deleted (gone) ends the check on next tick
+          hC.s.env._item('#pusher')._global_store.dest = 'olcan/vault'
+          hC.s.setBox('#unsaved')
+          hC.s.env._bin_buttons(hC.unsaved)
+          hC.s.items.delete('unsaved')
+          hC.s.items.delete('#unsaved')
+          tc.advance(250)
+          const afterDeleted = tc.timers.size
+
+          check(
+            'history first save: unsaved selected item starts empty and shows history automatically once saved_id arrives (guests and fallback), ending on another selection, lost destination, or deletion',
+            [savedStartsNone, beforeGuest, stillUnsaved, afterGuest, hG.opened, beforeFallback, afterFallback, armed, afterSwitchDraw, afterSilentSwitch, afterSecondUnsaved, afterLostDest, afterDeleted],
+            [
+              [0, 0],
+              [[], false, 1],
+              [[], 1],
+              [['history'], 1, 0, true],
+              ['https://github.com/olcan/vault/commits/master/items/s-unsaved-1.md'],
+              [[], 1],
+              [false, ['history'], 0],
+              1,
+              0,
+              0,
+              [['history'], 0, ['https://github.com/olcan/vault/commits/master/items/s-unsaved-2b.md']],
+              0,
+              0,
+            ]
+          )
+
+          // Late acknowledgement (> 30 s): named task stays alive without a deadline, backs off from
+          // 250 ms to 2 s after 10 s, does not restart on repeated draws for the same item, and draws
+          // history automatically when saved_id arrives at 31 s
+          let lateDraws = 0
+          const hL = makeHistoryStage({ keyButtons: true })
+          hL.s.win._key_buttons.guest = () => lateDraws++
+          const tl = attachFakeClock(hL.s.env)
+          hL.s.setBox('#unsaved ')
+          hL.s.env._bin_buttons(hL.unsaved)
+          // Second draw for the same unsaved item reuses the pending task instead of restarting it
+          hL.s.env._bin_buttons(hL.unsaved)
+          const dispatchesAfterRedraw = tl.dispatches()
+          tl.advance(10_000)
+          const ticksFirst10s = tl.taskTicks()
+          tl.advance(21_000)
+          const ticksNext21s = tl.taskTicks() - ticksFirst10s
+          const at31s = [
+            (hL.s.win._key_buttons_guests?.buttons ?? []).map(b => b.name),
+            tl.timers.size,
+            hL.s.env._todoer.pending_task('bin-buttons-save'),
+            hL.s.env._row_can('history'),
+          ]
+          const drawsBeforeLate = lateDraws
+          hL.unsaved.saved_id = 's-unsaved-late'
+          tl.advance(2_000)
+          const afterLate = [
+            (hL.s.win._key_buttons_guests?.buttons ?? []).map(b => b.name),
+            lateDraws - drawsBeforeLate,
+            tl.timers.size,
+            hL.s.env._todoer.pending_task('bin-buttons-save'),
+            hL.s.env._row_can('history'),
+          ]
+          await hL.s.win._key_buttons_guests?.buttons?.find(b => b.name == 'history')?.press?.()
+
+          check(
+            'history first save (late): stays alive past 30 s (backing off after 10 s) and shows history automatically when saved_id arrives at 31 s',
+            [dispatchesAfterRedraw, ticksFirst10s, ticksNext21s, at31s, afterLate, hL.opened],
+            [
+              1,
+              40,
+              10,
+              [[], 1, true, false],
+              [['history'], 1, 0, false, true],
+              ['https://github.com/olcan/vault/commits/master/items/s-unsaved-late.md'],
+            ]
+          )
+        }
+
+        // (i) Point 2: standalone fallback bar leaves out history when adding it would hide the
+        //     whole strip (360 px two-window 9->8, 320 px one-window 8->7), keeps it where it fits,
+        //     never shows an empty pill when history is sole, and keeps h working under the same rule as other keys
+        {
+          const h = makeHistoryStage({ keyButtons: false })
+          // Attach real CSS width calculation (padding 28 + border-right 1 + 24*n + 18*(n-1) = 42*n + 11)
+          const attachCssWidth = piece => {
+            piece.getBoundingClientRect = () => {
+              const n = piece.children.filter(b => !b.hidden).length
+              return { width: n ? 29 + n * 24 + (n - 1) * 18 : 29 }
+            }
+          }
+          const snapAt = width => {
+            h.s.win.innerWidth = width
+            h.s.env._bin_buttons_room()
+            const p = h.s.doc.querySelector('.todoer-bin-buttons')
+            return [
+              p.hidden,
+              p.children.filter(b => !b.hidden).map(b => b.className.split(/\s+/)[0]),
+              p.children.filter(b => b.hidden).map(b => b.className.split(/\s+/)[0]),
+              h.s.env._row_can('history'),
+            ]
+          }
+
+          // Single window: belled main-list todo #t1 (8 buttons = 347 px; without history 7 = 305 px)
+          h.s.setBox('#t1')
+          h.s.env._bin_buttons(h.t1)
+          const piece = h.s.doc.querySelector('.todoer-bin-buttons')
+          attachCssWidth(piece)
+          const s360 = snapAt(360)
+          const s320 = snapAt(320)
+          // Key h still opens when history button is hidden for room (same rule as released keys)
+          const hKeyAt320 = h.sendKey('KeyH')
+          await new Promise(r => setTimeout(r, 0))
+          const s300 = snapAt(300)
+          // Released keys and h both stay active even when whole fallback bar is hidden at 300 px
+          const canAt300 = [h.s.env._row_can('done'), h.s.env._row_can('history')]
+
+          // Two windows (peer present): 9 buttons = 389 px; without history 8 = 347 px
+          h.s.win._todoer_windows = { peers: new Map([['peer', { seen: Date.now(), used: Date.now() }]]) }
+          h.s.env._bin_buttons(h.t1)
+          attachCssWidth(piece)
+          const t420 = snapAt(420)
+          const t360 = snapAt(360)
+          const hKeyAt360 = h.sendKey('KeyH')
+          await new Promise(r => setTimeout(r, 0))
+          const t320 = snapAt(320)
+          const t420Back = snapAt(420)
+
+          // Plain item alone (#unlisted, 1 button = 53 px): shows at 60 px, hides whole bar at 40 px (no empty pill)
+          h.s.win._todoer_windows = null
+          h.s.setBox('#unlisted')
+          h.s.env._bin_buttons(h.s.env._item('#unlisted'))
+          attachCssWidth(piece)
+          const p60 = snapAt(60)
+          const p40 = snapAt(40)
+
+          const css = h.s.doc.getElementById('todoer-bin-buttons-style')?.textContent ?? ''
+          const hiddenButtonDisplay = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+            .filter(([, sel]) => sel.split(',').some(s => s.trim().replace(/\s+/g, ' ') == '.todoer-bin-buttons > button[hidden]'))
+            .map(([, , body]) => body.match(/(?:^|;)\s*display\s*:\s*([^;]+)/i)?.[1]?.trim() ?? null)
+
+          check(
+            'history fallback room: drops history alone at 320 px (1 win) and 360 px (2 win) so released controls stay visible, restores on widen, keeps h active, hides sole history when too tight',
+            [s360, s320, hKeyAt320, s300, canAt300, t420, t360, hKeyAt360, t320, t420Back, p60, p40, h.opened, hiddenButtonDisplay],
+            [
+              [false, ['up', 'down', 'bell', 'history', 'agent', 'done', 'snooze', 'cancel'], [], true],
+              [false, ['up', 'down', 'bell', 'agent', 'done', 'snooze', 'cancel'], ['history'], true],
+              { prevented: true, res: null },
+              [true, ['up', 'down', 'bell', 'agent', 'done', 'snooze', 'cancel'], ['history'], true],
+              [true, true],
+              [false, ['up', 'down', 'bell', 'history', 'agent', 'done', 'snooze', 'cancel', 'window'], [], true],
+              [false, ['up', 'down', 'bell', 'agent', 'done', 'snooze', 'cancel', 'window'], ['history'], true],
+              { prevented: true, res: null },
+              [true, ['up', 'down', 'bell', 'agent', 'done', 'snooze', 'cancel', 'window'], ['history'], true],
+              [false, ['up', 'down', 'bell', 'history', 'agent', 'done', 'snooze', 'cancel', 'window'], [], true],
+              [false, ['history'], [], true],
+              [true, ['history'], [], true],
+              [
+                'https://github.com/olcan/vault/commits/master/items/s-t1.md',
+                'https://github.com/olcan/vault/commits/master/items/s-t1.md',
+              ],
+              ['none'],
+            ]
+          )
+        }
+
+        // (j) In-place last-change persistent toggle (when window._show_last_change is present):
+        //     offered for every saved item even without #pusher, button reflects active state,
+        //     toggle persists across fresh evaluations, follows selection changes (incl. j/k and
+        //     clearing/unsaved -> null), passes history_url when pusher has dest, and on_close
+        //     turns the toggle off and updates the button
+        {
+          const lcCalls = []
+          let lastOpts = null
+          const showLC = (id, opts = null) => {
+            lcCalls.push([id, opts?.history_url ?? null])
+            if (opts) lastOpts = opts
+            return id != null
+          }
+          // Without #pusher: offered on todo rows and plain saved items; unsaved item polls without #pusher
+          const hNoPusher = makeHistoryStage({ pusherPresent: false, keyButtons: true, showLastChange: showLC })
+          const attachTasks = env => {
+            const tasks = new Map()
+            env._todoer.dispatch_task = (name, fn) => tasks.set(name, fn)
+            env._todoer.cancel_task = name => tasks.delete(name)
+            env._todoer.pending_task = name => tasks.has(name)
+            return {
+              timers: tasks,
+              advance: () => {
+                for (const [name, fn] of [...tasks]) {
+                  if (fn() === null) tasks.delete(name)
+                }
+              },
+            }
+          }
+          const tnp = attachTasks(hNoPusher.s.env)
+          hNoPusher.s.setBox('#unlisted')
+          hNoPusher.s.env._bin_buttons(hNoPusher.s.items.get('unlisted'))
+          const plainSpecOff = hNoPusher.s.win._key_buttons_guests?.buttons?.find(b => b.name == 'history')
+          const plainOffSnap = [
+            plainSpecOff?.name ?? null,
+            plainSpecOff?.title ?? null,
+            plainSpecOff?.color ?? null,
+            hNoPusher.s.env._row_can('history'),
+            hNoPusher.s.win._shortcuts.todoer.filter(e => e.keys == 'h' && e.active()).map(e => e.does),
+          ]
+
+          // Unsaved item polls for saved_id even without #pusher
+          hNoPusher.s.setBox('#unsaved')
+          hNoPusher.s.env._bin_buttons(hNoPusher.unsaved)
+          const unsavedBefore = [
+            (hNoPusher.s.win._key_buttons_guests?.buttons ?? []).map(b => b.name),
+            tnp.timers.size,
+          ]
+          hNoPusher.unsaved.saved_id = 's-unsaved-np'
+          tnp.advance(250)
+          const unsavedAfter = [
+            (hNoPusher.s.win._key_buttons_guests?.buttons ?? []).map(b => b.name),
+            tnp.timers.size,
+          ]
+
+          // Toggle ON via h on #t1 (in main list)
+          hNoPusher.s.setBox('#t1')
+          hNoPusher.s.env._bin_buttons(hNoPusher.t1)
+          const hOn = hNoPusher.sendKey('KeyH')
+          await new Promise(r => setImmediate(r))
+          const t1SpecOn = hNoPusher.s.win._key_buttons_guests?.buttons?.find(b => b.name == 'history')
+          const afterOnSnap = [
+            hOn.prevented,
+            !!hNoPusher.s.win._todoer_last_change,
+            t1SpecOn?.title ?? null,
+            t1SpecOn?.color ?? null,
+            hNoPusher.s.win._shortcuts.todoer.filter(e => e.keys == 'h' && e.active()).map(e => e.does),
+            lcCalls[lcCalls.length - 1],
+          ]
+
+          // Survives a fresh evaluation of todoer.js sharing the same window:
+          // simulate moving selection to #t2 via a brand-new stage over the same sharedWin
+          lcCalls.length = 0
+          const freshStage = makeStage({ sharedWin: hNoPusher.s.win })
+          const fT1 = freshStage.makeItem('t1', { saved_id: 's-t1', tags_visible: ['#todo'] })
+          const fT2 = freshStage.makeItem('t2', { saved_id: 's-t2', tags_visible: ['#todo'] })
+          const fUnsaved = freshStage.makeItem('u1', { saved_id: null, tags: ['#u1'], tags_visible: [] })
+          freshStage.makeWidget({ rows: [{ id: 't1' }, { id: 't2' }] })
+          freshStage.setBox('#t2')
+          freshStage.env._bin_buttons(fT2)
+          const afterFreshMove = [
+            !!hNoPusher.s.win._todoer_last_change,
+            lcCalls.slice(),
+            freshStage.win._key_buttons_guests?.buttons?.find(b => b.name == 'history')?.color ?? null,
+          ]
+
+          // Clearing selection (null) or selecting an unsaved item calls _show_last_change(null) while keeping toggle ON
+          lcCalls.length = 0
+          freshStage.setBox('')
+          freshStage.env._bin_buttons(null)
+          freshStage.setBox('#u1')
+          freshStage.env._bin_buttons(fUnsaved)
+          freshStage.setBox('#t1')
+          freshStage.env._bin_buttons(fT1)
+          const afterClearAndBack = [
+            !!hNoPusher.s.win._todoer_last_change,
+            lcCalls.slice(),
+          ]
+
+          // Calling options.on_close() switches toggle OFF, clears view, and redraws button OFF
+          lcCalls.length = 0
+          lastOpts?.on_close?.()
+          const afterOnClose = [
+            !!hNoPusher.s.win._todoer_last_change,
+            lcCalls.slice(),
+            freshStage.win._key_buttons_guests?.buttons?.find(b => b.name == 'history')?.color ?? null,
+            freshStage.win._key_buttons_guests?.buttons?.find(b => b.name == 'history')?.title ?? null,
+          ]
+
+          // With #pusher dest present: history_url is passed in options, window.open is NOT called, and clicking button toggles on/off
+          const lcCallsPusher = []
+          const hWithPusher = makeHistoryStage({
+            dest: 'olcan/vault',
+            keyButtons: true,
+            showLastChange: (id, opts) => {
+              lcCallsPusher.push([id, opts?.history_url ?? null])
+              return id != null
+            },
+          })
+          hWithPusher.s.setBox('#t1')
+          hWithPusher.s.env._bin_buttons(hWithPusher.t1)
+          const btn1 = hWithPusher.s.win._key_buttons_guests?.buttons?.find(b => b.name == 'history')
+          await btn1?.press?.()
+          const btn2 = hWithPusher.s.win._key_buttons_guests?.buttons?.find(b => b.name == 'history')
+          await btn2?.press?.()
+          const afterPusherToggle = [
+            hWithPusher.opened,
+            lcCallsPusher,
+            !!hWithPusher.s.win._todoer_last_change,
+            hWithPusher.s.win._key_buttons_guests?.buttons?.find(b => b.name == 'history')?.color ?? null,
+          ]
+
+          // When window._show_last_change returns false (e.g., shared page / anonymous / left account):
+          // pressing history falls back to opening the pusher's GitHub URL and leaves the toggle off;
+          // anonymous or left-account documents also fall back to legacy button title and #pusher gate
+          const hRefused = makeHistoryStage({ dest: 'olcan/vault', keyButtons: true, showLastChange: () => false })
+          hRefused.s.setBox('#t1')
+          hRefused.s.env._bin_buttons(hRefused.t1)
+          await hRefused.s.env._bin_press('history', 't1')
+          const refusedSnap = [!!hRefused.s.win._todoer_last_change, hRefused.opened.slice()]
+
+          const hAnon = makeHistoryStage({ pusherPresent: false, keyButtons: true, showLastChange: () => false })
+          hAnon.s.win._user = { uid: 'anonymous' }
+          hAnon.s.setBox('#note')
+          hAnon.s.env._bin_buttons(hAnon.note)
+          const anonNoPusher = (hAnon.s.win._key_buttons_guests?.buttons ?? []).map(b => b.name)
+
+          const hLeft = makeHistoryStage({ dest: 'olcan/vault', keyButtons: true, showLastChange: () => false })
+          hLeft.s.win._notification_account_left = true
+          hLeft.s.setBox('#note')
+          hLeft.s.env._bin_buttons(hLeft.note)
+          const leftWithPusher = hLeft.s.win._key_buttons_guests?.buttons?.find(b => b.name == 'history')?.title ?? null
+
+          check(
+            'last-change toggle: works without pusher, polls unsaved items, shows active state, survives fresh eval, follows selection/clear/unsaved, honors on_close, passes history_url, falls back when refused/anonymous/left',
+            [plainOffSnap, unsavedBefore, unsavedAfter, afterOnSnap, afterFreshMove, afterClearAndBack, afterOnClose, afterPusherToggle, refusedSnap, anonNoPusher, leftWithPusher],
+            [
+              ['history', 'Show last change (h)', '#ccc', true, ['show last change']],
+              [[], 1],
+              [['history'], 0],
+              [true, true, 'Showing last change. Hide (h)', 'rgb(102, 255, 255)', ['hide last change'], ['t1', null]],
+              [true, [['t2', null]], 'rgb(102, 255, 255)'],
+              [true, [[null, null], [null, null], ['t1', null]]],
+              [false, [[null, null]], '#ccc', 'Show last change (h)'],
+              [
+                [],
+                [
+                  ['t1', 'https://github.com/olcan/vault/commits/master/items/s-t1.md'],
+                  ['t1', 'https://github.com/olcan/vault/commits/master/items/s-t1.md'],
+                  [null, null],
+                ],
+                false,
+                '#ccc',
+              ],
+              [false, ['https://github.com/olcan/vault/commits/master/items/s-t1.md']],
+              ['bell', 'up', 'down'],
+              'Open item history (h)',
+            ]
+          )
+
+          // (k) Shift+h opens the history URL whether last-change view is off or on, forwards when
+          //     no URL exists or focus is in a field, ignores repeats and extra modifiers, leaves
+          //     every other shifted key forwarding, and registers in _ROW_SHORTCUTS
+          const lcShiftCalls = []
+          const hShift = makeHistoryStage({
+            dest: 'olcan/vault',
+            keyButtons: true,
+            showLastChange: (id, opts) => {
+              lcShiftCalls.push([id, opts?.history_url ?? null])
+              return id != null
+            },
+          })
+          const openArgs = []
+          hShift.s.win.open = (...args) => openArgs.push(args)
+          hShift.s.setBox('#t1')
+          const shShortcutOn = hShift.s.eval('_ROW_SHORTCUTS').filter(e => e.keys == 'Shift+h').map(e => [e.does, e.active()])
+          const shOff = hShift.sendKey('KeyH', { shiftKey: true })
+          const shRep = hShift.sendKey('KeyH', { shiftKey: true, repeat: true })
+          // Turn in-place last-change ON, then press Shift+h again -> still opens URL without turning view off
+          await hShift.s.env._bin_press('history', 't1')
+          const shOn = hShift.sendKey('KeyH', { shiftKey: true })
+          const stillOn = !!hShift.s.win._todoer_last_change
+          // Extra modifiers + focused field + other shifted keys all forward
+          const shExtraMods = ['metaKey', 'ctrlKey', 'altKey'].map(m => hShift.sendKey('KeyH', { shiftKey: true, [m]: true }))
+          hShift.s.doc.activeElement = { tagName: 'TEXTAREA', isContentEditable: false }
+          const shInField = hShift.sendKey('KeyH', { shiftKey: true })
+          hShift.s.doc.activeElement = null
+          const otherShifted = ['KeyJ', 'KeyK', 'KeyA', 'KeyD', 'KeyS', 'KeyX', 'KeyB', 'KeyU', 'KeyW'].map(k =>
+            hShift.sendKey(k, { shiftKey: true })
+          )
+          // Unsaved item or missing pusher -> forwards and inactive in _ROW_SHORTCUTS
+          hShift.s.setBox('#unsaved')
+          const shUnsaved = [
+            hShift.sendKey('KeyH', { shiftKey: true }),
+            hShift.s.eval('_ROW_SHORTCUTS').find(e => e.keys == 'Shift+h')?.active(),
+          ]
+          const hShiftNoPusher = makeHistoryStage({ pusherPresent: false, keyButtons: true, showLastChange: id => id != null })
+          hShiftNoPusher.s.setBox('#t1')
+          const shNoPusher = [
+            hShiftNoPusher.sendKey('KeyH', { shiftKey: true }),
+            hShiftNoPusher.s.eval('_ROW_SHORTCUTS').find(e => e.keys == 'Shift+h')?.active(),
+          ]
+          const expectedUrl = 'https://github.com/olcan/vault/commits/master/items/s-t1.md'
+          check(
+            'Shift+h: opens history url with view off or on, honors repeat/field/modifiers/pusher, keeps other shifted keys forwarding, and updates _ROW_SHORTCUTS',
+            [
+              shShortcutOn,
+              shOff,
+              shRep,
+              shOn,
+              stillOn,
+              openArgs,
+              shExtraMods.every(r => !r.prevented && r.res == 'prior:KeyH'),
+              shInField,
+              otherShifted.every((r, i) => !r.prevented && r.res == 'prior:' + ['KeyJ', 'KeyK', 'KeyA', 'KeyD', 'KeyS', 'KeyX', 'KeyB', 'KeyU', 'KeyW'][i]),
+              shUnsaved,
+              shNoPusher,
+            ],
+            [
+              [['open item history', true]],
+              { prevented: true, res: null },
+              { prevented: true, res: null },
+              { prevented: true, res: null },
+              true,
+              [
+                [expectedUrl, '_blank', 'noopener,noreferrer'],
+                [expectedUrl, '_blank', 'noopener,noreferrer'],
+              ],
+              true,
+              { prevented: false, res: 'prior:KeyH' },
+              true,
+              [{ prevented: false, res: 'prior:KeyH' }, false],
+              [{ prevented: false, res: 'prior:KeyH' }, false],
+            ]
+          )
+
+          // (l) Synchronous switch handoff (_open_here) and list-row background prefetch (_prefetch_last_change):
+          //     _open_here aims window._show_last_change in the same synchronous turn as item.select()
+          //     and feeds the mounted list rows in list order to window._prefetch_last_change while on
+          const orderLog = []
+          const prefetched = []
+          const hSync = makeHistoryStage({
+            dest: 'olcan/vault',
+            keyButtons: true,
+            showLastChange: id => {
+              orderLog.push(['show', id])
+              return id != null
+            },
+          })
+          hSync.s.win._prefetch_last_change = ids => prefetched.push([...ids])
+          const syncFns = [
+            ...(src.includes('\nfunction _prefetch_last_change(') ? pick(['_prefetch_last_change']) : []),
+            ...pick(['_open_here']),
+          ].join('\n')
+          vm.runInContext(syncFns, hSync.s.env)
+          const t2 = hSync.s.env._item('t2')
+          const expectedSeq = hSync.s.env._row_sequence().seq.map(r => r.item.id)
+          const origSelect = t2.select.bind(t2)
+          t2.select = () => {
+            orderLog.push(['select', 't2'])
+            return origSelect()
+          }
+          // View OFF: _open_here selects without calling _show_last_change or _prefetch_last_change
+          hSync.s.env._open_here(t2)
+          const offLog = [orderLog.slice(), prefetched.slice()]
+          // View ON: _open_here selects t2 and synchronously invokes _show_last_change('t2') then _prefetch_last_change in list order
+          orderLog.length = 0
+          prefetched.length = 0
+          hSync.s.win._todoer_last_change = true
+          hSync.s.env._open_here(t2)
+          const onLog = [orderLog.slice(), prefetched.slice()]
+          check(
+            'last-change sync handoff & prefetch: _open_here calls _show_last_change synchronously after select() and prefetches list rows in order only while on',
+            [offLog, onLog],
+            [
+              [[['select', 't2']], []],
+              [[['select', 't2'], ['show', 't2']], [expectedSeq]],
+            ]
+          )
+        }
       }
     }
   })())
@@ -11468,6 +12273,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       src.match(/\nconst _row_has = [^\n]*\n/)[0],
       src.match(/\nconst _ROW_SHORTCUTS = \[[\s\S]*?\n\]\n/)[0],
       ...['SEND_KEY', 'SEND_CHANNEL', 'SEND_LIST_QUERY', 'SEND_ACK_MS', 'SEND_TAKE_MS', 'SEND_SAVE_MS', 'SEND_HELLO_MS', 'SEND_STALE_MS', '_send_account', '_send_beats', '_send_target_id', '_send_user_input', '_send_linked', 'SEND_HOLD_MS', 'SEND_HOLD_STEP_MS', 'SEND_ROW_EDGE', 'SEND_ROW_FOOT', 'SEND_ROW_DEPTH', '_ROW_STRIP_SEL', '_notifier_id', 'NOTIFY_CLICK_TYPE', 'NOTIFY_CLICK_QUERY', 'NOTIFY_CLICK_STATUS', 'NOTIFY_CLICK_RELAY', 'NOTIFY_CLICK_READY', 'NOTIFY_CLICK_RECEIVED'].map(name => src.match(new RegExp(`\\nconst ${name} = [^\\n]*\\n`))[0]),
+      snoozePairConsts,
     ].join('\n')
     const winCode =
       winConsts +
@@ -11532,6 +12338,12 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         '_bin_row',
         '_window_button',
         '_history_url',
+        '_last_change_can',
+        '_send_last_change',
+        '_history_can',
+        '_prefetch_last_change',
+        '_last_change_off',
+        '_sync_last_change',
         '_row_buttons',
         '_todo_list',
         '_todo_buttons',
@@ -21052,6 +21864,280 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           }
         )
       }
+
+      // 49b. Linked-window last-change toggle over mindpage_todoer_windows:
+      //      pressing history in the list window (A) lights both strips, shows the view ONLY in
+      //      the displaying partner (B), follows selection changes in B, closes both on B's
+      //      on_close, and leaves an unlinked third window (C) independent.
+      {
+        const busLC = makeBus()
+        const wA = makeWindow(busLC, { id: 'LCA', now: 1_700_000_270_000 })
+        const wB = makeWindow(busLC, { id: 'LCB', now: 1_700_000_270_000 })
+        const wC = makeWindow(busLC, { id: 'LCC', now: 1_700_000_270_000 })
+        const lcState = new Map()
+        for (const w of [wA, wB, wC]) {
+          const log = []
+          const rec = { log, shown: null, onClose: null }
+          lcState.set(w, rec)
+          w.win._show_last_change = (id, opts = null) => {
+            log.push(id)
+            rec.shown = id
+            if (opts?.on_close) rec.onClose = opts.on_close
+            return id != null
+          }
+          w.makeItem('x1', { saved_id: 's_x1', name: '#x1', text: '#x1\n#todo first item' })
+          w.makeItem('x2', { saved_id: 's_x2', name: '#x2', text: '#x2\n#todo second item' })
+          w.env._start_windows()
+        }
+        busLC.flush()
+        wC.advance(200); wC.fireWin('focus', {}); busLC.flush()
+        wB.advance(500); wB.fireWin('focus', {}); busLC.flush()
+        wA.advance(500)
+        wA.makeWidget({ rows: [{ id: 'x1', pageY: 600 }, { id: 'x2', pageY: 640 }] })
+        wA.env._send_press(); busLC.flush() // A linked with B; C unlinked
+        wA.setBox('#todo'); wA.env._on_search('#todo'); busLC.flush()
+        wB.setBox('#x1'); wB.env._on_search('#x1'); busLC.flush()
+        wC.setBox('#x1'); wC.env._on_search('#x1'); busLC.flush()
+
+        // Toggle ON from list window A -> A stays off-screen-clear, B shows x1, C stays off
+        await wA.env._bin_press('history', 'x1')
+        busLC.flush()
+        const afterOnFromA = [
+          !!wA.win._todoer_last_change,
+          lcState.get(wA).shown,
+          !!wB.win._todoer_last_change,
+          lcState.get(wB).shown,
+          !!wC.win._todoer_last_change,
+          lcState.get(wC).shown,
+        ]
+
+        // Step selection in A to x2 -> B moves view to x2, A still shows nothing of its own
+        wA.env._select_item(wA.items.get('x2'))
+        busLC.flush()
+        const afterStepToX2 = [lcState.get(wA).shown, wB.getBox(), lcState.get(wB).shown]
+
+        // Close view via B's header close callback -> turns toggle off in BOTH B and A
+        lcState.get(wB).onClose?.()
+        busLC.flush()
+        const afterCloseInB = [
+          !!wA.win._todoer_last_change,
+          !!wB.win._todoer_last_change,
+          lcState.get(wB).shown,
+        ]
+
+        // Toggle ON in unlinked C -> C opens x1 without affecting linked A or B
+        await wC.env._bin_press('history', 'x1')
+        busLC.flush()
+        const afterUnlinkedC = [
+          !!wC.win._todoer_last_change,
+          lcState.get(wC).shown,
+          !!wA.win._todoer_last_change,
+          !!wB.win._todoer_last_change,
+        ]
+
+        // Pre-link disagreement: unlink, C turns OFF, A turns ON while unlinked (newer decision),
+        // B stays OFF, then B links with A (A was focused more recently than C) -> both ON, B shows x2, C stays OFF
+        wA.env._send_press(); busLC.flush() // unlink A and B
+        await wC.env._bin_press('history', 'x1'); busLC.flush() // C is OFF so any leak from A/B would flip it ON
+        wA.advance(1000); wA.fireWin('focus', {}); busLC.flush()
+        wA.setBox('#x1'); wA.env._on_search('#x1')
+        await wA.env._bin_press('history', 'x1') // A decides ON while unlinked
+        wA.setBox('#todo'); wA.env._on_search('#todo')
+        wB.env._send_press(); busLC.flush() // B links with A (B holds SEND_KEY across its reload below)
+        const afterPreLinkDisagree = [
+          !!wA.win._todoer_last_change,
+          lcState.get(wA).shown,
+          !!wB.win._todoer_last_change,
+          lcState.get(wB).shown,
+          !!wC.win._todoer_last_change,
+          lcState.get(wC).shown,
+        ]
+
+        // Reader reload while toggle is ON: B leaves and fresh B2 reloads (keeping B's sessionStorage,
+        // focused, with no toggle state yet) -> B2 rejoins A, adopts ON, shows x2; C stays OFF untouched.
+        // Also check non-holder reader reload on a dedicated pair (A holds SEND_KEY, B reloads fresh).
+        wB.fireWin('pagehide', {}); busLC.flush()
+        const wB2 = makeWindow(busLC, { id: 'LCB2', now: 1_700_000_272_000, focused: true, storage: wB.storage })
+        const recB2 = { log: [], shown: null, onClose: null }
+        lcState.set(wB2, recB2)
+        wB2.win._show_last_change = (id, opts = null) => {
+          recB2.log.push(id)
+          recB2.shown = id
+          if (opts?.on_close) recB2.onClose = opts.on_close
+          return id != null
+        }
+        wB2.makeItem('x1', { saved_id: 's_x1', name: '#x1', text: '#x1\n#todo first item' })
+        wB2.makeItem('x2', { saved_id: 's_x2', name: '#x2', text: '#x2\n#todo second item' })
+        wB2.setBox('#x2')
+        wB2.env._start_windows()
+        wB2.env._on_search('#x2')
+        busLC.flush()
+        const afterReaderReload = [
+          !!wA.win._todoer_last_change,
+          lcState.get(wA).shown,
+          !!wB2.win._todoer_last_change,
+          recB2.shown,
+          !!wC.win._todoer_last_change,
+          lcState.get(wC).shown,
+        ]
+
+        const busRel = makeBus()
+        const rA = makeWindow(busRel, { id: 'RLA', now: 1_700_000_270_000 })
+        const rB = makeWindow(busRel, { id: 'RLB', now: 1_700_000_270_000, focused: true })
+        for (const w of [rA, rB]) {
+          w.win._show_last_change = id => id != null
+          w.makeItem('x1', { saved_id: 's_x1', name: '#x1', text: '#x1\n#todo first item' })
+          w.env._start_windows()
+        }
+        busRel.flush()
+        rA.makeWidget({ rows: [{ id: 'x1', pageY: 600 }] })
+        rA.env._send_press(); busRel.flush() // A holds SEND_KEY
+        rA.setBox('#todo'); rA.env._on_search('#todo'); rB.setBox('#x1'); rB.env._on_search('#x1'); busRel.flush()
+        await rA.env._bin_press('history', 'x1'); busRel.flush() // both ON
+        rB.fireWin('pagehide', {}); busRel.flush()
+        const rB2 = makeWindow(busRel, { id: 'RLB2', now: 1_700_000_271_000, focused: true })
+        let rB2Shown = null
+        rB2.win._show_last_change = id => ((rB2Shown = id), id != null)
+        rB2.makeItem('x1', { saved_id: 's_x1', name: '#x1', text: '#x1\n#todo first item' })
+        rB2.setBox('#x1'); rB2.env._start_windows(); rB2.env._on_search('#x1'); busRel.flush()
+        const afterNonHolderReload = [!!rA.win._todoer_last_change, !!rB2.win._todoer_last_change, rB2Shown]
+
+        // Crossed presses before delivery (synchronized clocks): A presses OFF then ON while B2 presses OFF -> both converge on ON, B2 shows x2, C stays OFF
+        const crossAt = Math.max(wA.env.Date.now(), wB2.env.Date.now()) + 1000
+        wA.advance(crossAt - wA.env.Date.now())
+        wB2.advance(crossAt - wB2.env.Date.now())
+        await wA.env._bin_press('history', 'x2') // OFF at crossAt
+        await wA.env._bin_press('history', 'x2') // ON at crossAt + 1
+        await wB2.env._bin_press('history', 'x2') // OFF at crossAt (before A's messages arrive)
+        busLC.flush()
+        const afterCrossedOffOn = [
+          !!wA.win._todoer_last_change,
+          lcState.get(wA).shown,
+          !!wB2.win._todoer_last_change,
+          recB2.shown,
+          !!wC.win._todoer_last_change,
+          lcState.get(wC).shown,
+        ]
+
+        // Unlink keeps each window's state independent; C turns ON; equal-time disagreement on re-link
+        // breaks by lower window id ('LCA' < 'LCB2') -> both OFF, B2 clears x2, C stays ON untouched
+        wB2.env._send_press(); busLC.flush() // unlink: both stay ON
+        const afterUnlink = [!!wA.win._todoer_last_change, !!wB2.win._todoer_last_change, recB2.shown]
+        await wC.env._bin_press('history', 'x1'); busLC.flush() // C is ON so any leak from A/B2 going OFF would flip it OFF
+        await wB2.env._bin_press('history', 'x2') // B2 goes OFF alone at t_mid
+        const tieAt = Math.max(wA.win._todoer_last_change_at || 0, wB2.win._todoer_last_change_at || 0) + 5000
+        wA.advance(tieAt - wA.env.Date.now()); wA.fireWin('focus', {}); busLC.flush()
+        wB2.advance(tieAt - wB2.env.Date.now()); wB2.fireWin('focus', {}); busLC.flush()
+        wA.setBox('#x1'); wA.env._on_search('#x1')
+        await wA.env._bin_press('history', 'x1') // LCA decides OFF at exact tieAt
+        await wB2.env._bin_press('history', 'x2') // LCB2 decides ON at exact tieAt
+        wA.setBox('#todo'); wA.env._on_search('#todo')
+        wA.env._send_press(); busLC.flush() // re-link: equal time -> 'LCA' < 'LCB2' -> both OFF, B2 clears x2, C stays ON
+        const afterEqualTimeTie = [
+          wA.win._todoer_last_change_at === wB2.win._todoer_last_change_at,
+          !!wA.win._todoer_last_change,
+          lcState.get(wA).shown,
+          !!wB2.win._todoer_last_change,
+          recB2.shown,
+          !!wC.win._todoer_last_change,
+          lcState.get(wC).shown,
+        ]
+
+        check(
+          'linked-window last-change toggle: list window toggles displaying partner over mindpage_todoer_windows, reconciles on link/reload/crossed presses/equal-time tie, follows selection, syncs close back, and leaves unlinked windows independent',
+          {
+            afterOnFromA,
+            afterStepToX2,
+            afterCloseInB,
+            afterUnlinkedC,
+            afterPreLinkDisagree,
+            afterReaderReload,
+            afterNonHolderReload,
+            afterCrossedOffOn,
+            afterUnlink,
+            afterEqualTimeTie,
+          },
+          {
+            afterOnFromA: [true, null, true, 'x1', false, null],
+            afterStepToX2: [null, '#x2', 'x2'],
+            afterCloseInB: [false, false, null],
+            afterUnlinkedC: [true, 'x1', false, false],
+            afterPreLinkDisagree: [true, null, true, 'x2', false, null],
+            afterReaderReload: [true, null, true, 'x2', false, null],
+            afterNonHolderReload: [true, true, 'x1'],
+            afterCrossedOffOn: [true, null, true, 'x2', false, null],
+            afterUnlink: [true, true, 'x2'],
+            afterEqualTimeTie: [true, false, null, false, null, true, 'x1'],
+          }
+        )
+      }
+
+      // 49c. Linked-window lc_rows handoff: list window sends an explicit empty list when its
+      //      mounted list has no rows, and partner loss clears remembered rows in the item window.
+      {
+        const busRows = makeBus()
+        const wList = makeWindow(busRows, { id: 'LRLIST', now: 1_700_000_290_000 })
+        const wItem = makeWindow(busRows, { id: 'LRITEM', now: 1_700_000_290_000 })
+        const prefetched = []
+        for (const w of [wList, wItem]) {
+          w.win._show_last_change = id => id != null
+          w.win._prefetch_last_change = ids => {
+            if (w === wItem) prefetched.push(ids.slice())
+          }
+          w.makeItem('x1', { saved_id: 's_x1', name: '#x1', text: '#x1\n#todo first' })
+          w.makeItem('x2', { saved_id: 's_x2', name: '#x2', text: '#x2\n#todo second' })
+          w.env._start_windows()
+        }
+        busRows.flush()
+        wItem.advance(200); wItem.fireWin('focus', {}); busRows.flush()
+        wList.advance(200)
+        const { list: wListEl } = wList.makeWidget({ rows: [{ id: 'x1', pageY: 600 }, { id: 'x2', pageY: 640 }] })
+        const savedRowNode = wListEl.children[0]
+        wList.env._send_press(); busRows.flush()
+        wList.setBox('#todo'); wList.env._on_search('#todo'); busRows.flush()
+        wItem.setBox('#x1'); wItem.env._on_search('#x1'); busRows.flush()
+
+        await wList.env._bin_press('history', 'x1')
+        busRows.flush()
+        const afterNonEmpty = [wItem.win._todoer_lc_rows?.slice() ?? null, prefetched.at(-1)]
+
+        // Empty the mounted list in the list window -> explicit `lc_rows: []` clears item window's rows
+        wListEl.children.length = 0
+        const prevPost = wList.win._todoer_windows.channel.postMessage.bind(wList.win._todoer_windows.channel)
+        let lastSent = null
+        wList.win._todoer_windows.channel.postMessage = msg => {
+          lastSent = msg
+          return prevPost(msg)
+        }
+        wList.win._todoer_windows.say('hello')
+        busRows.flush()
+        const afterEmptyList = [
+          Object.hasOwn(lastSent ?? {}, 'lc_rows'),
+          lastSent?.lc_rows ?? null,
+          wItem.win._todoer_lc_rows?.slice() ?? null,
+          prefetched.at(-1),
+        ]
+
+        // Refill rows, then unlink -> item window clears remembered partner rows to null and prefetches []
+        wListEl.children.push(savedRowNode)
+        wList.win._todoer_windows.say('hello')
+        busRows.flush()
+        const beforeUnlink = wItem.win._todoer_lc_rows?.slice() ?? null
+        wList.env._send_press()
+        busRows.flush()
+        const afterPartnerLoss = [wItem.win._todoer_lc_rows, prefetched.at(-1)]
+
+        check(
+          'linked-window lc_rows: list window sends explicit empty array and partner loss clears remembered rows',
+          { afterNonEmpty, afterEmptyList, beforeUnlink, afterPartnerLoss },
+          {
+            afterNonEmpty: [['s_x1', 's_x2'], ['s_x1', 's_x2']],
+            afterEmptyList: [true, [], [], []],
+            beforeUnlink: ['s_x1'],
+            afterPartnerLoss: [null, []],
+          }
+        )
+      }
     }
   })())
 
@@ -21082,7 +22168,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       '_snooze_next_week',
     ]).join('\n')
     const notifyPermConst = src.match(/\nconst _notify_permission = [^\n]*\n/)[0]
-    const snoozeLastKeyConst = src.match(/\nconst SNOOZE_LAST_KEY = [^\n]*\n/)[0]
+    const snoozeLastKeyConst = src.match(/\nconst SNOOZE_LAST_KEY = [^\n]*\n/)[0] + snoozePairConsts
     const SNOOZE_LAST_KEY = vm.runInContext('SNOOZE_LAST_KEY', context)
     const UNSETTLED = '__UNSETTLED__'
     // never hang on an unsettled modal promise: race against the next event-loop turn so any
@@ -24244,21 +25330,25 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       if (options.store?.get) inst.sort(options.store.get(inst) || [])
       return inst
     }
-    const orderWorld = () => {
+    const orderWorld = ({ older = false, preWelcome = false, realWaits = false } = {}) => {
       let clock = 1000
       let box = ''
+      let held = false
+      const pending = {}
       const items = []
       const byId = new Map()
       const byName = new Map()
       const tasks = new Map()
+      const notifierTasks = new Map()
       const timers = []
-      const makeItem = (id, name, text, { todo = false, waits = null, saved_id = null, tags = null, state = null } = {}) => {
+      const makeItem = (id, name, text, { todo = false, waits = null, saved_id = null, tags = null, state = null, hash = null } = {}) => {
         const tagList = tags ?? (todo ? ['#todo'] : [])
         const it = {
           id,
           name,
           label: name,
           text,
+          hash: hash ?? `h_${id}`,
           time: ++clock,
           saved_id,
           tags: [...tagList],
@@ -24269,13 +25359,18 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           get global_store() { return this._global_store },
           _waits: waits,
           _state: state,
+          // grammar view as index.svelte's item.read() returns it: inert bodies replaced so
+          // delimiters quoted inside a reply body are not parsed as turns
+          read() { return String(this.text ?? '').replace(/<!--inert-->\n[\s\S]*?\n<!--\/inert-->/g, '<!--inert-token-->') },
           select() { box = this.name; this.time = (clock += 10) + 2; return true },
           save_global_store() {},
         }
         items.push(it); byId.set(id, it); byName.set(name, it)
         return it
       }
+      let pinSaves = 0
       const pinned = makeItem('pinned', 'id:pinned', '#_pin\n#_todoer', { saved_id: 's_pinned' })
+      pinned.save_global_store = () => { pinSaves++ }
       pinned.store['w1'] = { options: {} }
       const root = new OrderElem('div')
       let widget = new OrderElem('div')
@@ -24292,20 +25387,27 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         for (const it of items) if (it.saved_id == ref) return it
         return null
       }
-      const win = { _server_confirmed: true, _server_current: true, Sortable: { dragged: null, create: makeSortable } }
+      const win = { _server_confirmed: true, _server_current: true, addEventListener: () => {}, Sortable: { dragged: null, create: makeSortable } }
       const octx = {
         window: win,
-        document: { createElement: t => new OrderElem(t), querySelectorAll: s => root.querySelectorAll(s), querySelector: s => root.querySelector(s), activeElement: null },
+        document: { createElement: t => new OrderElem(t), querySelectorAll: s => root.querySelectorAll(s), querySelector: s => root.querySelector(s), addEventListener: () => {}, hasFocus: () => false, activeElement: null },
         navigator: { userAgent: 'Chrome' },
         console: { debug() {}, warn() {}, error() {}, log() {} },
-        Date: { now: () => ++clock },
+        Date: class extends RealDate { static now() { return ++clock } },
         Set, Map, Array, Object, String, Number, Math, RegExp, JSON, Promise,
         Sortable: win.Sortable,
         MindBox: { get: () => box, set: v => { box = v } },
         _item,
         _items: () => [...items].sort((a, b) => b.time - a.time),
         _exists: id => !!_item(id),
-        _todoer: { id: 'todoer', store: {}, dependents: ['pinned'], _global_store: {} },
+        _todoer: {
+          id: 'todoer',
+          store: preWelcome ? {} : { reply_seen: {} },
+          dependents: ['pinned'],
+          _global_store: preWelcome ? {} : { rows_base: {}, bells_base: {}, items_base: {} },
+          get global_store() { return this._global_store },
+          dispatch_task: (n, fn) => { notifierTasks.set(n, fn) },
+        },
         _this: { id: 'todoer', dependents: ['pinned'], dispatch_task: (n, fn, d, r) => tasks.set(n, { fn, d, r }) },
         dispatch_task: (n, fn, d, r) => tasks.set(n, { fn, d, r }),
         setTimeout: fn => { timers.push(fn); return timers.length },
@@ -24322,7 +25424,13 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         equal: (a, b) => JSON.stringify(a) == JSON.stringify(b),
         _: { escape: s => String(s) },
         _LIST_BINS: { main: ['agent', 'done', 'snooze', 'cancel'], snoozed: ['agent', 'done', 'snooze', 'cancel'], delegated: ['agent', 'owner'] },
-        _waits: it => it._waits,
+        _waits: it => {
+          if (it._waits == 'reply') return octx._todoer.store.reply_seen ? 'reply' : null
+          if (it._waits) return it._waits
+          const sid = it.saved_id ?? it.id
+          const stamp = octx._todoer._global_store?._agent?.wrote?.[sid]
+          return stamp && octx._todoer._global_store?.items_base && stamp.at > (octx._todoer._global_store.items_base[sid] ?? 0) ? 'item' : null
+        },
         _waiting_parts: it => [it.name, 'Shortcuts reply.', 'Shortcuts reply.'],
         _wait_key_of: () => 'k1',
         _link_waiting_wiki: x => x,
@@ -24332,13 +25440,14 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         _grab_on_sideways_touch: () => {},
         _extract_todo_snippet: it => it.text.replace(/^#\w+\n/, ''),
         _task_state: it => it._state ?? null,
-        _pending_commands: () => ({}),
+        _pending_commands: () => pending,
         _list_of: () => 'main',
         _delegated_view: () => false,
         _clear_waiting: () => false,
         _clear_bell: () => false,
-        _task_list: (s, p, ps) => s?.list ?? 'main',
+        _task_list: (s, p, ps) => (p && !s?.acked?.[p.id] ? (p.kind == 'takeback' ? 'main' : 'delegated') : (s?.list ?? 'main')),
         _age: () => '1m',
+        _snooze_left: () => '',
         _stats_suffix: () => '',
         _wake_suffix: () => '',
         _age_title: () => '',
@@ -24351,17 +25460,48 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         _row_label: () => '',
         _bell: () => null,
         _corpus_current: w => !!w._server_confirmed && (w._server_current ?? true),
-        _held: () => false,
+        _held: () => held,
         TODOER_VERSION: 1,
         _bin_buttons: () => {},
-        _run_deferred_renders: () => {},
+        _seen_record: () => '',
+        _snooze_record: () => 0,
+        _claim_notifier: () => {},
+        _scan_notify: () => {},
+        _start_windows: () => {},
+        _ensure_notify_listener: () => {},
+        _notify_ready: () => {},
+        _notify_gate: () => 'off',
+        _notifier_elected: () => false,
+        _notify_permission: () => 'default',
+        _reply_line: () => '',
+        _notify_item: () => 'off',
+        _rows_now: () => ({}),
+        _bells_now: () => ({}),
+        _items_now: () => ({}),
+        NOTIFIER_REFRESH_MS: 60_000,
         _mounted_lists: () => root.querySelectorAll('.todoer-widget'),
         _select_item: it => it.select(),
       }
+      if (older) octx._order_kept = () => null // models the released build's no-drop save behavior
       vm.createContext(octx)
+      const optPick = names =>
+        names
+          .map(name => src.match(new RegExp(`\\n(?:async )?function ${name}\\([^\\n]*\\) \\{[\\s\\S]*?\\n\\}\\n`))?.[0] ?? '')
+          .join('\n')
+      const replyConsts = ['CHAT_DELIMITER', 'REPLY_FOOTER', ...(realWaits ? ['_wait_key', '_item_wait_key', '_wait_key_of'] : [])]
+        .map(name => src.match(new RegExp(`\\nconst ${name} = [^\\n]*\\n`))[0])
+        .join('') + snoozePairConsts
       vm.runInContext(
         'const _BIN_KEYS = { a: "agent", d: "done", s: "snooze", x: "cancel", u: "owner", b: "bell" }\n' +
-          pick(['_merged_order', '_order_blocked', '_order_save_step', '__render', '_bin_row', '_row_sequence', '_row_beside', '_on_row_key', '_listed', '_window_target', '_selected_item', '_sync_marks', '_on_search', '_render_todoer_widget']).join('\n'),
+          replyConsts +
+          pick([
+            '_merged_order', '_order_blocked', '_order_save_step', '__render', '_bin_row', '_row_sequence',
+            '_row_beside', '_on_row_key', '_listed', '_window_target', '_selected_item', '_sync_marks',
+            '_on_search', '_render_todoer_widget', '_run_deferred_renders', '_rerender_todoer_widgets',
+            '_vault_replies', '_item_writes', '_rows_start', '_start_notifier',
+            ...(realWaits ? ['_item_stamp', '_key_mark', '_cleared', '_waits', '_notify_reply', '_on_item_change', '_rows_now', '_bells_now', '_items_now'] : []),
+          ]).join('\n') +
+          (older ? '' : '\n' + optPick(['_order_kept'])),
         octx
       )
       const addWidget = (id, options = {}) => {
@@ -24373,7 +25513,30 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       }
       const rowNames = (el = widget) => el.querySelectorAll('.list .list-item-container[data-id]').map(r => _item(r.getAttribute('data-id')).name)
       const flush = () => { while (timers.length) timers.shift()() }
-      const saveNow = (key = 'save.w1.#todo') => tasks.get(key)?.fn()
+      // matches index.svelte's task scheduler (lines 1953-1965): a null return retires the task
+      const saveNow = (key = 'save.w1.#todo') => {
+        const t = tasks.get(key)
+        if (!t) return undefined
+        const out = t.fn()
+        if (out === null) tasks.delete(key)
+        return out
+      }
+      const drag = (el, newIds, movedId = newIds[0]) => {
+        const list = el.querySelector('.list')
+        const moved = list.children.find(c => c.getAttribute('data-id') == movedId) ?? null
+        list.sortable.options.onStart({})
+        list.sortable.sort(newIds)
+        list.sortable.options.onUnchoose({ to: list, item: moved })
+        list.sortable.save()
+      }
+      const removeItem = id => {
+        const it = byId.get(id)
+        if (!it) return
+        const idx = items.indexOf(it)
+        if (idx >= 0) items.splice(idx, 1)
+        byId.delete(id)
+        byName.delete(it.name)
+      }
       // whole-widget DOM replacement (remount): drops DOM properties such as _orderAfterDrag;
       // in production, todoer-widget.html uses _skip_invalidation so cache invalidation keeps the
       // widget and rebuilds its inner .list via __render(widget, pinned)
@@ -24387,7 +25550,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       octx.__render(widget, pinned)
       flush(); saveNow() // waits because saved_id == null
       smOne.saved_id = 's1'; smReply.saved_id = 's2'; smTwo.saved_id = 's3'
-      return { octx, win, pinned, smOne, smReply, smTwo, makeItem, addWidget, getWidget: () => widget, getBox: () => box, rowNames, flush, saveNow, remount }
+      const runNotifier = () => notifierTasks.get('notifier')?.()
+      return { octx, win, pinned, pending, smOne, smReply, smTwo, makeItem, removeItem, addWidget, drag, setHeld: v => { held = v }, getSaves: () => pinSaves, resetSaves: () => { pinSaves = 0 }, getWidget: () => widget, getBox: () => box, rowNames, flush, saveNow, runNotifier, remount }
     }
 
     // 1. Exact trace failure: force_render (rebuilding .list in place on the retained widget)
@@ -24594,7 +25758,1654 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         [['#work_b', '#work_a'], [], ['#work_b', '#work_a'], { delegated: 'sw2,sw1', version: 1 }]
       )
     }
+
+    // 8. Departed order: notification cleared (reply and item stamp) leaves stored order and
+    //    re-enters at the top on a new bell
+    {
+      const w = orderWorld()
+      const smThree = w.makeItem('t3', '#sm_three', '#sm_three\n#todo third todo', { todo: true, saved_id: 's4' })
+      w.octx.__render(w.getWidget(), w.pinned)
+      w.flush(); w.saveNow()
+      // drag so #sm_reply/0 (s2) stands in the middle: [#sm_three, #sm_two, #sm_reply/0, #sm_one]
+      w.drag(w.getWidget(), ['t3', 't2', 'r1', 't1'], 'r1')
+      w.saveNow()
+      const draggedStored = w.pinned._global_store._todoer?.['#todo']
+      // clear reply bell, re-render and save: s2 must leave stored order
+      w.smReply._waits = null
+      w.octx.__render(w.getWidget(), w.pinned)
+      w.flush(); w.saveNow()
+      const afterClearRows = w.rowNames()
+      const afterClearStored = w.pinned._global_store._todoer?.['#todo']
+      // new reply bell arrives: #sm_reply/0 must enter at the top
+      w.smReply._waits = 'reply'
+      w.octx.__render(w.getWidget(), w.pinned)
+      w.flush(); w.saveNow()
+      const afterReturnRows = w.rowNames()
+      const afterReturnStored = w.pinned._global_store._todoer?.['#todo']
+      // agent-written item stamp row ('item'): drag to middle, clear, new stamp -> top
+      const stampIt = w.makeItem('i1', '#sm_stamp', '#sm_stamp\nnote', { waits: 'item', saved_id: 's5' })
+      w.octx.__render(w.getWidget(), w.pinned)
+      w.flush(); w.saveNow()
+      w.drag(w.getWidget(), ['r1', 't3', 'i1', 't2', 't1'], 'i1')
+      w.saveNow()
+      stampIt._waits = null
+      w.octx.__render(w.getWidget(), w.pinned)
+      w.flush(); w.saveNow()
+      const afterStampClear = w.pinned._global_store._todoer?.['#todo']
+      stampIt._waits = 'item'
+      w.octx.__render(w.getWidget(), w.pinned)
+      w.flush(); w.saveNow()
+      check(
+        'departed order: cleared notification (reply or item stamp) leaves stored order and returns at top on new bell',
+        [draggedStored, afterClearRows, afterClearStored, afterReturnRows, afterReturnStored, afterStampClear, w.rowNames()[0], w.pinned._global_store._todoer?.['#todo']],
+        ['s4,s3,s2,s1', ['#sm_three', '#sm_two', '#sm_one'], 's4,s3,s1', ['#sm_reply/0', '#sm_three', '#sm_two', '#sm_one'], 's2,s4,s3,s1', 's2,s4,s3,s1', '#sm_stamp', 's5,s2,s4,s3,s1']
+      )
+      void smThree
+    }
+
+    // 9. Departed order: todo done or cancelled leaves stored order and returns at top when #todo again;
+    //    last row leaving removes the stored order key
+    {
+      const w = orderWorld()
+      w.smReply._waits = null
+      const smThree = w.makeItem('t3', '#sm_three', '#sm_three\n#todo third todo', { todo: true, saved_id: 's4' })
+      w.octx.__render(w.getWidget(), w.pinned)
+      w.flush(); w.saveNow()
+      w.drag(w.getWidget(), ['t3', 't2', 't1'], 't2')
+      w.saveNow()
+      // mark #sm_two (s3, middle) done -> s3 dropped
+      w.smTwo.tags = ['#done']; w.smTwo.tags_visible = ['#done']; w.smTwo.text = '#sm_two\n#done second'
+      w.octx.__render(w.getWidget(), w.pinned)
+      w.flush(); w.saveNow()
+      const afterDoneStored = w.pinned._global_store._todoer?.['#todo']
+      // make #sm_two a todo again -> enters at top
+      w.smTwo.tags = ['#todo']; w.smTwo.tags_visible = ['#todo']; w.smTwo.text = '#sm_two\n#todo second again'
+      w.octx.__render(w.getWidget(), w.pinned)
+      w.flush(); w.saveNow()
+      const afterReTodoRows = w.rowNames()
+      const afterReTodoStored = w.pinned._global_store._todoer?.['#todo']
+      // untag #sm_two (retagged surviving item, e.g. #cancelled; note the real cancel button/bin
+      // deletes the item via _delete_listed, which leaves an unresolved id — covered in row 13)
+      w.drag(w.getWidget(), ['t3', 't2', 't1'], 't2')
+      w.saveNow()
+      w.smTwo.tags = ['#cancelled']; w.smTwo.tags_visible = ['#cancelled']
+      w.octx.__render(w.getWidget(), w.pinned)
+      w.flush(); w.saveNow()
+      const afterUntagStored = w.pinned._global_store._todoer?.['#todo']
+      // clear all remaining todos -> stored '#todo' key is removed (empty string pruned by pick_by)
+      smThree.tags = ['#done']; smThree.tags_visible = ['#done']
+      w.smOne.tags = ['#done']; w.smOne.tags_visible = ['#done']
+      w.octx.__render(w.getWidget(), w.pinned)
+      w.flush(); w.saveNow()
+      check(
+        'departed order: done or untagged todo leaves stored order, returns at top when #todo again, and empty list drops key',
+        [afterDoneStored, afterReTodoRows, afterReTodoStored, afterUntagStored, w.pinned._global_store._todoer],
+        ['s4,s1', ['#sm_two', '#sm_three', '#sm_one'], 's3,s4,s1', 's4,s1', { version: 1 }]
+      )
+    }
+
+    // 10. Departed order: delegated todo leaves main order and returns at top on hand-back;
+    //     delegated list forgets under its own key too
+    {
+      const w = orderWorld()
+      w.smReply._waits = null
+      const wDel = w.addWidget('w_del', { delegated: true })
+      w.makeItem('t3', '#sm_three', '#sm_three\n#todo third todo', { todo: true, saved_id: 's4' })
+      w.makeItem('d1', '#del_one', '#del_one\n#todo first delegated', { todo: true, saved_id: 'sd1', state: { list: 'delegated' } })
+      w.makeItem('d2', '#del_two', '#del_two\n#todo second delegated', { todo: true, saved_id: 'sd2', state: { list: 'delegated' } })
+      const renderSaveBoth = () => {
+        w.octx.__render(w.getWidget(), w.pinned)
+        w.octx.__render(wDel, w.pinned)
+        w.flush()
+        w.saveNow('save.w1.#todo')
+        w.saveNow('save.w_del.delegated')
+      }
+      renderSaveBoth()
+      w.drag(w.getWidget(), ['t3', 't2', 't1'], 't2')
+      w.saveNow('save.w1.#todo')
+      w.drag(wDel, ['d2', 'd1'], 'd2')
+      w.saveNow('save.w_del.delegated')
+      // delegate #sm_two (s3, middle of main) -> drops from main, enters top of delegated
+      w.smTwo._state = { list: 'delegated' }
+      renderSaveBoth()
+      const afterDelMain = w.pinned._global_store._todoer?.['#todo']
+      const afterDelRows = w.rowNames(wDel)
+      // drag #sm_two to middle of delegated list: [#del_two, #sm_two, #del_one]
+      w.drag(wDel, ['d2', 't2', 'd1'], 't2')
+      w.saveNow('save.w_del.delegated')
+      const midDelStored = w.pinned._global_store._todoer?.delegated
+      // hand back #sm_two to owner -> drops from delegated, enters top of main
+      w.smTwo._state = { list: 'main' }
+      renderSaveBoth()
+      const afterHandbackDel = w.pinned._global_store._todoer?.delegated
+      const afterHandbackMainRows = w.rowNames()
+      const afterHandbackMainStored = w.pinned._global_store._todoer?.['#todo']
+      // delegate #sm_two a second time -> enters top of delegated (not its old middle spot)
+      w.smTwo._state = { list: 'delegated' }
+      renderSaveBoth()
+      check(
+        'departed order: delegated todo leaves main order and returns at top on hand-back; delegated list forgets under its own key',
+        [afterDelMain, afterDelRows, midDelStored, afterHandbackDel, afterHandbackMainRows, afterHandbackMainStored, w.rowNames(wDel), w.pinned._global_store._todoer?.delegated],
+        ['s4,s1', ['#sm_two', '#del_two', '#del_one'], 'sd2,s3,sd1', 'sd2,sd1', ['#sm_two', '#sm_three', '#sm_one'], 's3,s4,s1', ['#sm_two', '#del_two', '#del_one'], 's3,sd2,sd1']
+      )
+    }
+
+    // 11. Departed order: snoozed todo leaves main order even when a snoozed widget is mounted
+    //     (snoozed widget does not save), wakes at top ordered by unsnoozed time, and legacy stored
+    //     ids still float on wake
+    {
+      const w = orderWorld()
+      w.smReply._waits = null
+      const wSnz = w.addWidget('w_snz', { snoozed: true })
+      w.makeItem('t3', '#sm_three', '#sm_three\n#todo third todo', { todo: true, saved_id: 's4' })
+      w.octx.__render(w.getWidget(), w.pinned)
+      w.octx.__render(wSnz, w.pinned)
+      w.flush(); w.saveNow()
+      w.drag(w.getWidget(), ['t3', 't2', 't1'], 't2')
+      w.saveNow()
+      // snooze #sm_two (s3) and #sm_one (s1)
+      w.smTwo._global_store._todoer = { snoozed: 999_999 }
+      w.smOne._global_store._todoer = { snoozed: 999_999 }
+      w.octx.__render(w.getWidget(), w.pinned)
+      w.octx.__render(wSnz, w.pinned)
+      w.flush(); w.saveNow()
+      const snoozedInSnz = w.rowNames(wSnz)
+      const storedWhileSnoozed = w.pinned._global_store._todoer?.['#todo']
+      // wake both (#sm_one woke more recently than #sm_two): most recently unsnoozed comes first
+      w.smTwo._global_store._todoer = { snoozed: 0, unsnoozed: 2000 }
+      w.smOne._global_store._todoer = { snoozed: 0, unsnoozed: 3000 }
+      w.octx.__render(w.getWidget(), w.pinned)
+      w.octx.__render(wSnz, w.pinned)
+      const wokeBeforeSave = w.rowNames()
+      w.flush(); w.saveNow()
+      const wokeStored = w.pinned._global_store._todoer?.['#todo']
+      const clearedUnsnooze = [w.smOne._global_store._todoer?.unsnoozed ?? null, w.smTwo._global_store._todoer?.unsnoozed ?? null]
+      // legacy case (id still in stored from an older build): unsnoozed still lifts to top and clears
+      w.pinned._global_store._todoer = { '#todo': 's4,s3,s1', version: 1 }
+      w.smTwo._global_store._todoer = { snoozed: 0, unsnoozed: 5000 }
+      w.octx.__render(w.getWidget(), w.pinned)
+      const legacyWakeRows = w.rowNames()
+      w.flush(); w.saveNow()
+      check(
+        'departed order: snoozed todo leaves main order with snoozed widget mounted, wakes at top by unsnoozed time, and legacy wake still floats',
+        [snoozedInSnz.length, storedWhileSnoozed, wokeBeforeSave, wokeStored, clearedUnsnooze, legacyWakeRows, w.pinned._global_store._todoer?.['#todo'], w.smTwo._global_store._todoer?.unsnoozed ?? null],
+        [2, 's4', ['#sm_one', '#sm_two', '#sm_three'], 's1,s3,s4', [null, null], ['#sm_two', '#sm_three', '#sm_one'], 's3,s4,s1', null]
+      )
+    }
+
+    // 12. Row still in list keeps its dragged place across a new bell, an agent update, renders, and saves
+    {
+      const w = orderWorld()
+      w.makeItem('t3', '#sm_three', '#sm_three\n#todo third todo', { todo: true, saved_id: 's4' })
+      w.octx.__render(w.getWidget(), w.pinned)
+      w.flush(); w.saveNow()
+      w.drag(w.getWidget(), ['t3', 'r1', 't2', 't1'], 'r1')
+      w.saveNow()
+      w.resetSaves()
+      // new bell on #sm_reply/0 without clearing + time bump; agent updates #sm_two's text/time/state
+      w.smReply.text = '#sm_reply/0\nsecond reply'; w.smReply.time += 100
+      w.smTwo.text = '#sm_two\n#todo updated by agent'; w.smTwo.time += 200; w.smTwo._state = { list: 'main', surfaced: 2 }
+      w.octx.__render(w.getWidget(), w.pinned)
+      w.flush(); w.saveNow()
+      const afterUpdates = w.rowNames()
+      // another render and save
+      w.octx.__render(w.getWidget(), w.pinned)
+      w.flush(); w.saveNow()
+      check(
+        'departed order: rows still shown keep their dragged place across new bell, agent update, renders, and saves',
+        [afterUpdates, w.rowNames(), w.pinned._global_store._todoer?.['#todo'], w.getSaves()],
+        [['#sm_three', '#sm_reply/0', '#sm_two', '#sm_one'], ['#sm_three', '#sm_reply/0', '#sm_two', '#sm_one'], 's4,s2,s3,s1', 0]
+      )
+    }
+
+    // 13. Unresolved ids and pre-existing unseen ids stay on the first save, and unresolved ids
+    //     (including a previously shown item that is later deleted) stay on later saves while
+    //     observed resolved departures drop
+    {
+      const w = orderWorld()
+      // before first save (was undefined): s2 already absent before load, ghost_mid & ghost_end unresolved
+      w.smReply._waits = null
+      w.pinned._global_store._todoer = { '#todo': 's3,ghost_mid,s2,s1,ghost_end', version: 1 }
+      w.octx.__render(w.getWidget(), w.pinned)
+      w.flush(); w.saveNow()
+      const afterFirstSave = w.pinned._global_store._todoer?.['#todo']
+      // later save (was set): delete #sm_one (unresolved -> stays), mark #sm_two done (observed resolved departure -> drops)
+      w.removeItem('t1')
+      w.smTwo.tags = ['#done']; w.smTwo.tags_visible = ['#done']
+      w.octx.__render(w.getWidget(), w.pinned)
+      w.flush(); w.saveNow()
+      check(
+        'departed order: unresolved ids stay at the first save and at later saves while observed resolved departures drop',
+        [afterFirstSave, w.rowNames(), w.pinned._global_store._todoer?.['#todo']],
+        ['s3,ghost_mid,s2,s1,ghost_end', [], 'ghost_mid,s2,s1,ghost_end']
+      )
+    }
+
+    // 14. Two widgets sharing one storage_key do not drop each other's rows, drop items absent from both,
+    //     and fail closed while a sibling widget has not rendered yet
+    {
+      const w = orderWorld()
+      const wWork = w.addWidget('w_work', { delegated: true, tags: ['#work'] })
+      const wHome = w.addWidget('w_home', { delegated: true, tags: ['#home'] })
+      w.makeItem('wa', '#work_a', '#work_a\n#todo #work first work', { tags: ['#todo', '#work'], saved_id: 'sw1', state: { list: 'delegated' } })
+      const workB = w.makeItem('wb', '#work_b', '#work_b\n#todo #work second work', { tags: ['#todo', '#work'], saved_id: 'sw2', state: { list: 'delegated' } })
+      w.makeItem('ha', '#home_a', '#home_a\n#todo #home first home', { tags: ['#todo', '#home'], saved_id: 'sh1', state: { list: 'delegated' } })
+      w.makeItem('hb', '#home_b', '#home_b\n#todo #home second home', { tags: ['#todo', '#home'], saved_id: 'sh2', state: { list: 'delegated' } })
+      w.pinned._global_store._todoer = { delegated: 'sw1,sh1,sw2,sh2', version: 1 }
+      // render ONLY w_work while w_home is unrendered: must fail closed and keep sh1, sh2
+      w.octx.__render(wWork, w.pinned)
+      w.flush(); w.saveNow('save.w_work.delegated')
+      const whileUnrendered = w.pinned._global_store._todoer?.delegated
+      // render both widgets and save both: neither drops the other's rows
+      w.octx.__render(wHome, w.pinned)
+      w.flush(); w.saveNow('save.w_work.delegated'); w.saveNow('save.w_home.delegated')
+      const withBoth = w.pinned._global_store._todoer?.delegated
+      // workB leaves (done): absent from both widgets -> dropped; home rows stay; second widget writes nothing
+      workB.tags = ['#done']; workB.tags_visible = ['#done']
+      w.octx.__render(wWork, w.pinned)
+      w.octx.__render(wHome, w.pinned)
+      w.flush()
+      w.resetSaves()
+      w.saveNow('save.w_work.delegated')
+      const savesAfterFirst = w.getSaves()
+      const afterWorkBLeft = w.pinned._global_store._todoer?.delegated
+      w.saveNow('save.w_home.delegated')
+      const savesAfterSecond = w.getSaves()
+      check(
+        'departed order: two widgets sharing one storage_key keep each other\'s rows and drop only items absent from both',
+        [whileUnrendered, withBoth, afterWorkBLeft, savesAfterFirst, savesAfterSecond],
+        ['sw1,sh1,sw2,sh2', 'sw1,sh1,sw2,sh2', 'sw1,sh1,sh2', 1, 1]
+      )
+    }
+
+    // helper for multi-tab write-counting delivery rounds across one or both order keys
+    const runKeySave = (tab, el, saveKey) => {
+      const before = tab.getSaves()
+      tab.octx.__render(el, tab.pinned)
+      tab.flush()
+      tab.saveNow(saveKey)
+      return tab.getSaves() - before
+    }
+    const deliverStore = (from, to) => {
+      to.pinned._global_store._todoer = JSON.parse(JSON.stringify(from.pinned._global_store._todoer))
+    }
+
+    // 15. Pending overlay dragged to MIDDLE in tab A while a FRESH tab B opens (review 0 blocker 1):
+    //     A delegates t2 (s3) locally and drags it between d1 (sd1) and d2 (sd2) -> 'sd1,s3,sd2'.
+    //     Fresh tab B (empty pending, no prior was) opens and saves: B must NOT drop s3 from delegated
+    //     (s3 is still a visible #todo), so B writes 0 on delegated and A keeps s3 in the middle across
+    //     12 alternating rounds; on '#todo' B restores once and A does not re-drop; on ack B drops s3
+    //     from '#todo' in 1 write and shows s3 in the middle of delegated.
+    {
+      const mkTab = ({ initialSave = true } = {}) => {
+        const t = orderWorld()
+        t.smReply._waits = null
+        t.makeItem('t3', '#sm_three', '#sm_three\n#todo third todo', { todo: true, saved_id: 's4' })
+        t.makeItem('d1', '#del_one', '#del_one\n#todo delegated one', { todo: true, saved_id: 'sd1', state: { list: 'delegated' } })
+        t.makeItem('d2', '#del_two', '#del_two\n#todo delegated two', { todo: true, saved_id: 'sd2', state: { list: 'delegated' } })
+        const wDel = t.addWidget('w_del', { delegated: true })
+        t.pinned._global_store._todoer = { '#todo': 's4,s3,s1', delegated: 'sd1,sd2', version: 1 }
+        t.octx.__render(t.getWidget(), t.pinned)
+        t.octx.__render(wDel, t.pinned)
+        t.flush()
+        if (initialSave) {
+          t.saveNow('save.w1.#todo')
+          t.saveNow('save.w_del.delegated')
+        }
+        t.resetSaves()
+        return { t, wDel }
+      }
+      const A = mkTab({ initialSave: true })
+      // A delegates t2 (s3) locally and drags it to the middle of delegated: sd1,s3,sd2
+      A.t.pending.t2 = { id: 'cmd1', kind: 'delegate' }
+      runKeySave(A.t, A.t.getWidget(), 'save.w1.#todo')
+      runKeySave(A.t, A.wDel, 'save.w_del.delegated')
+      A.t.drag(A.wDel, ['d1', 't2', 'd2'], 't2')
+      A.t.saveNow('save.w_del.delegated')
+      const aDraggedDel = A.t.pinned._global_store._todoer?.delegated
+      const firstAMain = A.t.pinned._global_store._todoer?.['#todo']
+      A.t.resetSaves()
+      // Fresh tab B opens AFTER A's drag (no prior was, empty pending), receives A's stored order
+      const B = mkTab({ initialSave: false })
+      deliverStore(A.t, B.t)
+      const writes = { aMain: 0, bMain: 0, aDel: 0, bDel: 0 }
+      for (let r = 0; r < 12; r++) {
+        writes.bMain += runKeySave(B.t, B.t.getWidget(), 'save.w1.#todo')
+        writes.bDel += runKeySave(B.t, B.wDel, 'save.w_del.delegated')
+        deliverStore(B.t, A.t)
+        writes.aMain += runKeySave(A.t, A.t.getWidget(), 'save.w1.#todo')
+        writes.aDel += runKeySave(A.t, A.wDel, 'save.w_del.delegated')
+        deliverStore(A.t, B.t)
+      }
+      const midMain = A.t.pinned._global_store._todoer?.['#todo']
+      const midDel = A.t.pinned._global_store._todoer?.delegated
+      const aDelRowsPending = A.t.rowNames(A.wDel)
+      // bridge acknowledges delegation on both tabs -> B drops s3 from '#todo' (1 write), shows s3 in middle of delegated
+      A.t.smTwo._state = { list: 'delegated', acked: { cmd1: true } }
+      B.t.smTwo._state = { list: 'delegated', acked: { cmd1: true } }
+      const ackWrites = { aMain: 0, bMain: 0, aDel: 0, bDel: 0 }
+      for (let r = 0; r < 12; r++) {
+        ackWrites.bMain += runKeySave(B.t, B.t.getWidget(), 'save.w1.#todo')
+        ackWrites.bDel += runKeySave(B.t, B.wDel, 'save.w_del.delegated')
+        deliverStore(B.t, A.t)
+        ackWrites.aMain += runKeySave(A.t, A.t.getWidget(), 'save.w1.#todo')
+        ackWrites.aDel += runKeySave(A.t, A.wDel, 'save.w_del.delegated')
+        deliverStore(A.t, B.t)
+      }
+      check(
+        'departed order: pending middle drag survives fresh tab B over 12 rounds (rank preserved, bounded writes)',
+        [
+          aDraggedDel,
+          firstAMain,
+          writes,
+          midMain,
+          midDel,
+          aDelRowsPending,
+          ackWrites,
+          A.t.pinned._global_store._todoer?.['#todo'],
+          A.t.pinned._global_store._todoer?.delegated,
+          A.t.rowNames(A.wDel),
+          B.t.rowNames(B.wDel),
+        ],
+        [
+          'sd1,s3,sd2',
+          's4,s1',
+          { aMain: 0, bMain: 1, aDel: 0, bDel: 0 },
+          's3,s4,s1',
+          'sd1,s3,sd2',
+          ['#del_one', '#sm_two', '#del_two'],
+          { aMain: 0, bMain: 1, aDel: 0, bDel: 0 },
+          's4,s1',
+          'sd1,s3,sd2',
+          ['#del_one', '#sm_two', '#del_two'],
+          ['#del_one', '#sm_two', '#del_two'],
+        ]
+      )
+    }
+
+    // 16. Pending overlay dragged to middle against an OLDER build showing the row (no drop, no was)
+    //     over 12 alternating rounds on both keys: bounded writes, middle rank preserved, version stays 1.
+    {
+      const mkTab = older => {
+        const t = orderWorld({ older })
+        t.smReply._waits = null
+        t.makeItem('t3', '#sm_three', '#sm_three\n#todo third todo', { todo: true, saved_id: 's4' })
+        t.makeItem('d1', '#del_one', '#del_one\n#todo delegated one', { todo: true, saved_id: 'sd1', state: { list: 'delegated' } })
+        t.makeItem('d2', '#del_two', '#del_two\n#todo delegated two', { todo: true, saved_id: 'sd2', state: { list: 'delegated' } })
+        const wDel = t.addWidget('w_del', { delegated: true })
+        t.pinned._global_store._todoer = { '#todo': 's4,s3,s1', delegated: 'sd1,sd2', version: 1 }
+        t.octx.__render(t.getWidget(), t.pinned)
+        t.octx.__render(wDel, t.pinned)
+        t.flush()
+        t.saveNow('save.w1.#todo')
+        t.saveNow('save.w_del.delegated')
+        t.resetSaves()
+        return { t, wDel }
+      }
+      const A = mkTab(false), oldB = mkTab(true)
+      A.t.pending.t2 = { id: 'cmd1', kind: 'delegate' }
+      const writes = { aMain: 0, bMain: 0, aDel: 0, bDel: 0 }
+      let firstAMain = null
+      writes.aMain += runKeySave(A.t, A.t.getWidget(), 'save.w1.#todo')
+      writes.aDel += runKeySave(A.t, A.wDel, 'save.w_del.delegated')
+      firstAMain = A.t.pinned._global_store._todoer?.['#todo']
+      A.t.drag(A.wDel, ['d1', 't2', 'd2'], 't2')
+      const beforeDragSave = A.t.getSaves()
+      A.t.saveNow('save.w_del.delegated')
+      writes.aDel += A.t.getSaves() - beforeDragSave
+      for (let r = 0; r < 12; r++) {
+        deliverStore(A.t, oldB.t)
+        writes.bMain += runKeySave(oldB.t, oldB.t.getWidget(), 'save.w1.#todo')
+        writes.bDel += runKeySave(oldB.t, oldB.wDel, 'save.w_del.delegated')
+        deliverStore(oldB.t, A.t)
+        writes.aMain += runKeySave(A.t, A.t.getWidget(), 'save.w1.#todo')
+        writes.aDel += runKeySave(A.t, A.wDel, 'save.w_del.delegated')
+      }
+      check(
+        'departed order: pending overlay against older build showing the row settles in bounded writes with middle rank preserved over 12 rounds',
+        [
+          firstAMain,
+          writes,
+          A.t.pinned._global_store._todoer?.['#todo'],
+          A.t.pinned._global_store._todoer?.delegated,
+          A.t.rowNames(A.wDel),
+          A.t.pinned._global_store._todoer?.version,
+          _order_blocked({ version: A.t.pinned._global_store._todoer?.version }),
+          Object.keys(oldB.t.pinned.store._todoer?.was ?? {}).length,
+        ],
+        ['s4,s1', { aMain: 1, bMain: 1, aDel: 2, bDel: 0 }, 's3,s4,s1', 'sd1,s3,sd2', ['#del_one', '#sm_two', '#del_two'], 1, false, 0]
+      )
+    }
+
+    // 17. Order before change and change before order over 12 alternating rounds:
+    //     (a) change before order -> settles in 1 write total (A:1, B:0);
+    //     (b) order before change -> settles in 2 writes while delayed (A:1 drops, B:1 restores, no loop),
+    //         then 1 more write (B:1 drops) when the clear arrives -> 3 writes total, final 's3,s1';
+    //         new bell then returns at top.
+    {
+      const setupPair = () => {
+        const tabA = orderWorld(), tabB = orderWorld()
+        for (const t of [tabA, tabB]) {
+          t.pinned._global_store._todoer = { '#todo': 's3,s2,s1', version: 1 }
+          runKeySave(t, t.getWidget(), 'save.w1.#todo')
+          t.resetSaves()
+        }
+        return [tabA, tabB]
+      }
+      // (a) change before order
+      const [a1, b1] = setupPair()
+      a1.smReply._waits = null
+      b1.smReply._waits = null
+      const wChangeFirst = { a: 0, b: 0 }
+      for (let r = 0; r < 12; r++) {
+        wChangeFirst.a += runKeySave(a1, a1.getWidget(), 'save.w1.#todo')
+        deliverStore(a1, b1)
+        wChangeFirst.b += runKeySave(b1, b1.getWidget(), 'save.w1.#todo')
+        deliverStore(b1, a1)
+      }
+      const orderChangeFirst = b1.pinned._global_store._todoer?.['#todo']
+
+      // (b) order before change
+      const [a2, b2] = setupPair()
+      a2.smReply._waits = null
+      const wDelayed = { a: 0, b: 0 }
+      let firstDrop = null
+      for (let r = 0; r < 12; r++) {
+        wDelayed.a += runKeySave(a2, a2.getWidget(), 'save.w1.#todo')
+        if (r == 0) firstDrop = a2.pinned._global_store._todoer?.['#todo']
+        deliverStore(a2, b2)
+        wDelayed.b += runKeySave(b2, b2.getWidget(), 'save.w1.#todo')
+        deliverStore(b2, a2)
+      }
+      // now the clear reaches B -> B sees s2 leave and drops it in 1 write; A writes 0 across 12 rounds
+      b2.smReply._waits = null
+      const wAfterClear = { a: 0, b: 0 }
+      for (let r = 0; r < 12; r++) {
+        wAfterClear.b += runKeySave(b2, b2.getWidget(), 'save.w1.#todo')
+        deliverStore(b2, a2)
+        wAfterClear.a += runKeySave(a2, a2.getWidget(), 'save.w1.#todo')
+        deliverStore(a2, b2)
+      }
+      const orderAfterClear = a2.pinned._global_store._todoer?.['#todo']
+      // new bell arrives on both -> enters at top
+      a2.smReply._waits = 'reply'; b2.smReply._waits = 'reply'
+      runKeySave(b2, b2.getWidget(), 'save.w1.#todo')
+      deliverStore(b2, a2)
+      runKeySave(a2, a2.getWidget(), 'save.w1.#todo')
+      check(
+        'departed order: change-before-order (1 write) and order-before-change (2 writes delayed, +1 on arrival) settle over 12 rounds',
+        [wChangeFirst, orderChangeFirst, firstDrop, wDelayed, wAfterClear, orderAfterClear, a2.rowNames(), b2.rowNames()],
+        [{ a: 1, b: 0 }, 's3,s1', 's3,s1', { a: 1, b: 1 }, { a: 0, b: 1 }, 's3,s1', ['#sm_reply/0', '#sm_two', '#sm_one'], ['#sm_reply/0', '#sm_two', '#sm_one']]
+      )
+    }
+
+    // 18a. Pre-existing stored id for a chat that does not wait stays (with its rank) until a list
+    //      that shows its row observes it leave; real _vault_replies and real _waits.
+    {
+      const QUESTION = '#sm_reply/0\n<<user>> first question'
+      const REPLY1 = `${QUESTION}\n<<agent('vault/default · run ab12cd34 · 1s')>>\n<!--inert-->\nFirst answer.\n<!--/inert-->`
+      const REPLY2 = `${REPLY1}\n<<user>> follow-up\n<<agent('vault/default · run cd34ef56 · 2s')>>\n<!--inert-->\nSecond answer.\n<!--/inert-->`
+      const REPLY3 = `${REPLY2}\n<<user>> third\n<<agent('vault/default · run ef56gh78 · 3s')>>\n<!--inert-->\nThird answer.\n<!--/inert-->`
+      const w = orderWorld({ preWelcome: true, realWaits: true })
+      w.octx._todoer._global_store = { rows_base: {}, bells_base: {}, items_base: {} }
+      w.smReply.text = REPLY1
+      w.smReply._global_store._todoer = { cleared: ["1|'vault/default · run ab12cd34 · 1s'"] }
+      w.pinned._global_store._todoer = { '#todo': 's3,s2,s1', version: 1 }
+      w.octx.__render(w.getWidget(), w.pinned)
+      w.octx._start_notifier()
+      w.flush()
+      w.resetSaves()
+      w.saveNow('save.w1.#todo')
+      const atLoad = [w.getSaves(), w.pinned._global_store._todoer?.['#todo']]
+      // new reply brings #sm_reply/0 back once at its stored middle place, entering `was`
+      w.smReply.text = REPLY2
+      w.octx._on_item_change('r1', '#sm_reply/0', '#sm_reply/0', false, true, false)
+      const firstReturnRows = w.rowNames()
+      w.flush(); w.saveNow('save.w1.#todo')
+      // now owner clears REPLY2 -> this list observes s2 leave and drops it
+      w.smReply._global_store._todoer.cleared.push("2|'vault/default · run cd34ef56 · 2s'")
+      w.octx.__render(w.getWidget(), w.pinned)
+      w.flush(); w.saveNow('save.w1.#todo')
+      const afterObservedClear = [w.getSaves(), w.pinned._global_store._todoer?.['#todo']]
+      // subsequent reply now enters at the top
+      w.smReply.text = REPLY3
+      w.octx._on_item_change('r1', '#sm_reply/0', '#sm_reply/0', false, true, false)
+      const nextReturnRows = w.rowNames()
+      w.flush(); w.saveNow('save.w1.#todo')
+      check(
+        'departed order: stored non-waiting chat stays until observed leaving, then returns at top',
+        [atLoad, firstReturnRows, afterObservedClear, nextReturnRows, w.pinned._global_store._todoer?.['#todo']],
+        [[0, 's3,s2,s1'], ['#sm_two', '#sm_reply/0', '#sm_one'], [1, 's3,s1'], ['#sm_reply/0', '#sm_two', '#sm_one'], 's2,s3,s1']
+      )
+    }
+
+    // 18b. Pre-existing stored id for an item that is no #todo any more stays (with its rank)
+    //      until a list that shows its row observes it leave, then returns at top.
+    {
+      const w = orderWorld()
+      w.smReply._waits = null
+      w.makeItem('t3', '#sm_three', '#sm_three\n#todo third todo', { todo: true, saved_id: 's4' })
+      const old = w.makeItem('old1', '#sm_old', '#sm_old\n#done old done', { todo: false, tags: ['#done'], saved_id: 's_old' })
+      w.pinned._global_store._todoer = { '#todo': 's4,s_old,s3,s1', version: 1 }
+      const loadWrites = runKeySave(w, w.getWidget(), 'save.w1.#todo')
+      const afterLoad = [loadWrites, w.pinned._global_store._todoer?.['#todo']]
+      // becomes #todo again -> enters once at its old middle place and joins `was`
+      old.tags = ['#todo']; old.tags_visible = ['#todo']; old.text = '#sm_old\n#todo old todo'
+      w.octx.__render(w.getWidget(), w.pinned)
+      const firstReturnRows = w.rowNames()
+      w.flush(); w.saveNow('save.w1.#todo')
+      // now marked #done -> observed departure drops s_old
+      old.tags = ['#done']; old.tags_visible = ['#done']; old.text = '#sm_old\n#done old done'
+      w.resetSaves()
+      w.octx.__render(w.getWidget(), w.pinned)
+      w.flush(); w.saveNow('save.w1.#todo')
+      const afterObservedDone = [w.getSaves(), w.pinned._global_store._todoer?.['#todo']]
+      // becomes #todo once more -> enters at the top
+      old.tags = ['#todo']; old.tags_visible = ['#todo']; old.text = '#sm_old\n#todo old todo again'
+      w.octx.__render(w.getWidget(), w.pinned)
+      const nextReturnRows = w.rowNames()
+      w.flush(); w.saveNow('save.w1.#todo')
+      check(
+        'departed order: stored non-todo item stays until observed leaving, then returns at top',
+        [afterLoad, firstReturnRows, afterObservedDone, nextReturnRows, w.pinned._global_store._todoer?.['#todo']],
+        [[0, 's4,s_old,s3,s1'], ['#sm_three', '#sm_old', '#sm_two', '#sm_one'], [1, 's4,s3,s1'], ['#sm_old', '#sm_three', '#sm_two', '#sm_one'], 's_old,s4,s3,s1']
+      )
+    }
+
+    // 19. A save that waits (unconfirmed, resume hold, unsaved item, or blocked by newer version)
+    //     drops nothing and keeps `was`; the next save that runs drops what left meanwhile
+    {
+      const w = orderWorld()
+      w.pinned._global_store._todoer = { '#todo': 's3,s2,s1', version: 1 }
+      runKeySave(w, w.getWidget(), 'save.w1.#todo')
+      w.resetSaves()
+      // s2 leaves while saves wait for (1) unconfirmed corpus, (2) resume hold, (3) unsaved item
+      w.smReply._waits = null
+      w.win._server_current = false
+      const wUnconf = runKeySave(w, w.getWidget(), 'save.w1.#todo')
+      w.win._server_current = true
+      w.setHeld(true)
+      const wHeld = runKeySave(w, w.getWidget(), 'save.w1.#todo')
+      w.setHeld(false)
+      const fresh = w.makeItem('t4', '#sm_four', '#sm_four\n#todo unsaved', { todo: true, saved_id: null })
+      const wUnsaved = runKeySave(w, w.getWidget(), 'save.w1.#todo')
+      // blocked by newer version also drops nothing and keeps `was`
+      w.pinned._global_store._todoer.version = TODOER_VERSION + 1
+      fresh.saved_id = 's4'
+      const wBlocked = runKeySave(w, w.getWidget(), 'save.w1.#todo')
+      const storedWhileWaiting = w.pinned._global_store._todoer?.['#todo']
+      const wasStillHasS2 = !!w.pinned.store._todoer?.was?.['#todo']?.has('s2')
+      // now version back to current -> next save runs and drops s2 (which left during the wait)
+      w.pinned._global_store._todoer.version = TODOER_VERSION
+      const wAfter = runKeySave(w, w.getWidget(), 'save.w1.#todo')
+      check(
+        'departed order: waiting or blocked saves drop nothing and keep was; next running save drops what left meanwhile',
+        [[wUnconf, wHeld, wUnsaved, wBlocked], storedWhileWaiting, wasStillHasS2, wAfter, w.pinned._global_store._todoer?.['#todo'], !!w.pinned.store._todoer?.was?.['#todo']?.has('s2')],
+        [[0, 0, 0, 0], 's3,s2,s1', true, 1, 's4,s3,s1', false]
+      )
+    }
+
+    // 20. Mid-drop pending dialog (row transiently out of DOM before __render updates members):
+    //     save keeps the id in stored AND in `was` while the dialog is open, then drops it once confirmed and re-rendered
+    {
+      const w = orderWorld()
+      w.pinned._global_store._todoer = { '#todo': 's3,s2,s1', version: 1 }
+      w.octx.__render(w.getWidget(), w.pinned)
+      w.flush(); w.saveNow()
+      w.resetSaves()
+      const list = w.getWidget().querySelector('.list')
+      const replyRow = list.children.find(c => c.getAttribute('data-id') == 'r1')
+      list.removeChild(replyRow)
+      list.sortable.save()
+      w.saveNow()
+      const whilePending = [w.pinned._global_store._todoer?.['#todo'], w.getSaves(), !!w.pinned.store._todoer?.was?.['#todo']?.has('s2')]
+      // now confirm (clear) and re-render -> dropped
+      w.smReply._waits = null
+      w.octx.__render(w.getWidget(), w.pinned)
+      w.flush(); w.saveNow()
+      check(
+        'departed order: row transiently removed from DOM for an open bin dialog stays in stored and was until confirmed',
+        [whilePending, w.pinned._global_store._todoer?.['#todo']],
+        [['s3,s2,s1', 0, true], 's3,s1']
+      )
+    }
+
+    // 21. Review 0 blocker 2 — all three pre-redraw save intervals drop nothing and keep saved places:
+    //     (A) pinned item edited (elem holds editor, no .todoer-widget) or cached (elem === null) at welcome;
+    //     (B) press deferred welcome redraw & sibling redraw, released via real _run_deferred_renders,
+    //         save runs BEFORE the deferred-render timer (when _renderPendingDragging is already cleared
+    //         while _renderOwed stays set until __render actually runs);
+    //     (C) catch-up applies a #todo's text and an agent write stamp before _on_item_change / delayed render.
+    {
+      const WELCOME_REPLY = "#sm_reply/0\n<<user>> q\n<<agent('vault/default · run r0 · 1s')>>\n<!--inert-->\nAns.\n<!--/inert-->"
+      // (A) Pinned item edited or cached at welcome: welcome skips it; pending save drops nothing & leaves was unset
+      const runUnmounted = makeElem => {
+        const w = orderWorld({ preWelcome: true, realWaits: true })
+        w.smReply.text = WELCOME_REPLY
+        w.octx._todoer._global_store = { rows_base: {}, bells_base: {}, items_base: {} }
+        w.pinned._global_store._todoer = { '#todo': 's3,s2,s1', version: 1 }
+        w.win._server_confirmed = false
+        w.octx.__render(w.getWidget(), w.pinned)
+        w.flush()
+        w.saveNow('save.w1.#todo') // waits on unconfirmed corpus
+        w.resetSaves()
+        const realElem = w.pinned.elem
+        w.pinned.elem = makeElem() // editing (no .todoer-widget) or cached (null)
+        w.octx._start_notifier() // sets reply_seen; skips pinned because no mounted .todoer-widget
+        w.win._server_confirmed = true
+        w.saveNow('save.w1.#todo') // pending save runs BEFORE redraw -> fails closed
+        const during = [w.getSaves(), w.pinned._global_store._todoer?.['#todo'], w.pinned.store._todoer?.was?.['#todo'] === undefined]
+        w.pinned.elem = realElem
+        w.octx.__render(w.getWidget(), w.pinned)
+        const afterRows = w.rowNames()
+        w.flush()
+        w.saveNow('save.w1.#todo')
+        return [during, afterRows, w.pinned._global_store._todoer?.['#todo'], w.getSaves()]
+      }
+      const editedRes = runUnmounted(() => ({ querySelectorAll: () => [] }))
+      const cachedRes = runUnmounted(() => null)
+
+      // (B1) Press deferred welcome redraw, released via REAL _run_deferred_renders, save runs BEFORE timer
+      const wb = orderWorld({ preWelcome: true, realWaits: true })
+      wb.smReply.text = WELCOME_REPLY
+      wb.octx._todoer._global_store = { rows_base: {}, bells_base: {}, items_base: {} }
+      wb.pinned._global_store._todoer = { '#todo': 's3,s2,s1', version: 1 }
+      wb.win._server_confirmed = false
+      wb.octx.__render(wb.getWidget(), wb.pinned)
+      wb.flush()
+      wb.saveNow('save.w1.#todo') // waiting on unconfirmed corpus
+      wb.resetSaves()
+      wb.win.Sortable.dragged = { closest: s => (s == '.todoer-widget' ? wb.getWidget() : null) }
+      wb.octx._start_notifier() // sets reply_seen; waiting chat triggers _rerender_todoer_widgets which defers
+      wb.win.Sortable.dragged = null
+      wb.octx._run_deferred_renders() // real release: deletes _renderPendingDragging, queues __render timer; _renderOwed stays true
+      wb.win._server_confirmed = true
+      const flagClearedBeforeTimer = wb.getWidget()._renderPendingDragging === undefined
+      wb.saveNow('save.w1.#todo') // pending save runs BEFORE timer redraws!
+      const gapState = [
+        flagClearedBeforeTimer,
+        wb.getSaves(),
+        wb.pinned._global_store._todoer?.['#todo'],
+        wb.pinned.store._todoer?.was?.['#todo'] === undefined,
+      ]
+      wb.flush() // runs deferred __render (clears _renderOwed, draws #sm_reply/0 in middle) + queues fresh save
+      const afterDeferredRows = wb.rowNames()
+      wb.saveNow('save.w1.#todo')
+      const afterDeferred = [afterDeferredRows, wb.pinned._global_store._todoer?.['#todo'], wb.getSaves()]
+
+      // (B2) Later save with `was` already set: item moves from sibling w_work to w_home (same key 'delegated');
+      //      w_home's redraw was deferred by press & released via REAL _run_deferred_renders; w_work's save runs
+      //      BEFORE w_home's timer -> _renderOwed keeps sw2 in stored order (without _renderOwed, sw2 is dropped!)
+      const ws = orderWorld()
+      ws.smReply._waits = null
+      const wWork = ws.addWidget('w_work', { delegated: true, tags: ['#work'] })
+      const wHome = ws.addWidget('w_home', { delegated: true, tags: ['#home'] })
+      ws.makeItem('wa', '#work_a', '#work_a\n#todo #work A', { tags: ['#todo', '#work'], saved_id: 'sw1', state: { list: 'delegated' } })
+      const workB = ws.makeItem('wb', '#work_b', '#work_b\n#todo #work B', { tags: ['#todo', '#work'], saved_id: 'sw2', state: { list: 'delegated' } })
+      ws.makeItem('ha', '#home_a', '#home_a\n#todo #home A', { tags: ['#todo', '#home'], saved_id: 'sh1', state: { list: 'delegated' } })
+      ws.makeItem('hb', '#home_b', '#home_b\n#todo #home B', { tags: ['#todo', '#home'], saved_id: 'sh2', state: { list: 'delegated' } })
+      ws.pinned._global_store._todoer = { delegated: 'sw1,sh1,sw2,sh2', version: 1 }
+      ws.octx.__render(ws.getWidget(), ws.pinned)
+      ws.octx.__render(wWork, ws.pinned)
+      ws.octx.__render(wHome, ws.pinned)
+      ws.flush()
+      ws.saveNow('save.w_work.delegated')
+      ws.resetSaves()
+      // workB moves from #work to #home; w_home's render is deferred by a press, then released (timer not yet run)
+      workB.tags = ['#todo', '#home']; workB.tags_visible = ['#todo', '#home']
+      ws.win.Sortable.dragged = { closest: s => (s == '.todoer-widget' ? wHome : null) }
+      ws.octx.__render(wHome, ws.pinned) // defers: sets _renderPendingDragging and _renderOwed on wHome
+      ws.win.Sortable.dragged = null
+      ws.octx._run_deferred_renders() // clears _renderPendingDragging on wHome, queues timer; _renderOwed stays true
+      // w_work redraws without workB and saves BEFORE w_home's timer runs
+      ws.octx.__render(wWork, ws.pinned)
+      const wWorkSave = ws.octx.setTimeout // timers now hold [__render(wHome), save(wWork)] — trigger wWork's save first
+      void wWorkSave
+      wWork.querySelector('.list').sortable.save()
+      ws.saveNow('save.w_work.delegated')
+      const siblingGapStored = ws.pinned._global_store._todoer?.delegated
+      const siblingGapWrites = ws.getSaves()
+      ws.flush() // runs deferred __render(wHome) (clears _renderOwed, draws workB in middle of wHome) + saves
+      ws.saveNow('save.w_home.delegated')
+      const siblingAfter = [siblingGapStored, siblingGapWrites, ws.rowNames(wHome), ws.pinned._global_store._todoer?.delegated]
+
+      // (C) Catch-up applies a #todo's text and an agent write stamp before _on_item_change / delayed render
+      //     (using the REAL reply parser and REAL _waits, not stubbed stand-ins)
+      const wc = orderWorld({ realWaits: true })
+      wc.makeItem('t3', '#sm_three', '#sm_three\n#todo third todo', { todo: true, saved_id: 's4' })
+      wc.makeItem('n1', '#sm_note', '#sm_note\nAgent edited note', { todo: false, tags: [], saved_id: 's5', hash: 'h5' })
+      // cached corpus before catch-up: smTwo is not #todo yet, n1 has no stamp yet; server stored already holds both in middle
+      wc.smTwo.tags = ['#note']; wc.smTwo.tags_visible = ['#note']
+      wc.pinned._global_store._todoer = { '#todo': 's4,s3,s5,s1', version: 1 }
+      wc.win._server_confirmed = false
+      wc.octx.__render(wc.getWidget(), wc.pinned)
+      wc.flush()
+      wc.saveNow('save.w1.#todo')
+      wc.resetSaves()
+      // catch-up applies smTwo's #todo text and n1's waiting stamp and confirms BEFORE _on_item_change / delayed render
+      wc.smTwo.tags = ['#todo']; wc.smTwo.tags_visible = ['#todo']
+      wc.octx._todoer._global_store._agent = { wrote: { s5: { by: 'claude', at: 1000, hash: 'h5' } } }
+      wc.win._server_confirmed = true
+      wc.saveNow('save.w1.#todo') // save runs BEFORE redraw -> positive-evidence cleanup keeps both s3 (#todo) and s5 (real _waits)
+      const catchupGap = [wc.getSaves(), wc.pinned._global_store._todoer?.['#todo']]
+      wc.octx.__render(wc.getWidget(), wc.pinned)
+      const catchupRows = wc.rowNames()
+      wc.flush()
+      wc.saveNow('save.w1.#todo')
+      const catchupAfter = [catchupGap, catchupRows, wc.pinned._global_store._todoer?.['#todo'], wc.getSaves()]
+
+      check(
+        'departed order: pre-redraw saves (edited/cached at welcome, released deferred render before timer, catch-up text/stamp before redraw) drop nothing and preserve places',
+        [editedRes, cachedRes, gapState, afterDeferred, siblingAfter, catchupAfter],
+        [
+          [[0, 's3,s2,s1', true], ['#sm_two', '#sm_reply/0', '#sm_one'], 's3,s2,s1', 0],
+          [[0, 's3,s2,s1', true], ['#sm_two', '#sm_reply/0', '#sm_one'], 's3,s2,s1', 0],
+          [true, 0, 's3,s2,s1', true],
+          [['#sm_two', '#sm_reply/0', '#sm_one'], 's3,s2,s1', 0],
+          ['sw1,sh1,sw2,sh2', 0, ['#home_a', '#work_b', '#home_b'], 'sw1,sh1,sw2,sh2'],
+          [[0, 's4,s3,s5,s1'], ['#sm_three', '#sm_two', '#sm_note', '#sm_one'], 's4,s3,s5,s1', 0],
+        ]
+      )
+    }
+
+    // 22. Review 2 deferred-delivery regressions (with REAL _vault_replies, REAL _waits, REAL _notify_reply,
+    //     REAL _on_item_change, REAL _rows_start, REAL _start_notifier):
+    {
+      const QUESTION = '#sm_reply/0\n<<user>> first question'
+      const REPLY1 = `${QUESTION}\n<<agent('vault/default · run ab12cd34 · 1s')>>\n<!--inert-->\nHere is the answer.\n<!--/inert-->`
+
+      // 22a. Window A drags an unanswered reply to the middle (s3,s2,s1); window B reaches its first
+      //      save while the incoming reply is still deferred on B (B's text is still QUESTION, its
+      //      reply_seen agrees, and both baselines exist). B must write nothing that drops s2, and
+      //      both windows must end at s3,s2,s1 with #sm_reply/0 in the middle.
+      {
+        const a = orderWorld({ preWelcome: true, realWaits: true })
+        a.octx._todoer._global_store = { rows_base: {}, bells_base: {}, items_base: {} }
+        a.smReply.text = REPLY1
+        a.octx.__render(a.getWidget(), a.pinned)
+        a.octx._start_notifier()
+        a.flush(); a.saveNow('save.w1.#todo')
+        a.drag(a.getWidget(), ['t2', 'r1', 't1'], 'r1')
+        a.saveNow('save.w1.#todo')
+        a.resetSaves()
+
+        const b = orderWorld({ preWelcome: true, realWaits: true })
+        b.octx._todoer._global_store = { rows_base: {}, bells_base: {}, items_base: {} }
+        b.smReply.text = QUESTION // incoming reply still deferred on B; reply_seen agrees (0 replies)
+        deliverStore(a, b) // pinned order s3,s2,s1 arrives on B before the deferred chat text
+        b.octx.__render(b.getWidget(), b.pinned)
+        b.octx._start_notifier()
+        b.flush(); b.resetSaves()
+        b.saveNow('save.w1.#todo') // B's first save while reply is deferred
+        const bFirstSave = [b.getSaves(), b.pinned._global_store._todoer?.['#todo']]
+        // deliver B's store back to A -> A keeps middle rank with 0 writes
+        deliverStore(b, a)
+        a.octx.__render(a.getWidget(), a.pinned)
+        a.flush(); a.saveNow('save.w1.#todo')
+        const aAfterB = [a.getSaves(), a.rowNames(), a.pinned._global_store._todoer?.['#todo']]
+        // B now applies the deferred reply -> draws in the middle, writes 0, both end at s3,s2,s1
+        b.smReply.text = REPLY1
+        b.octx._on_item_change('r1', '#sm_reply/0', '#sm_reply/0', false, true, false)
+        const bFinalRows = b.rowNames()
+        b.flush(); b.saveNow('save.w1.#todo')
+        check(
+          'departed order: window B with deferred incoming chat reply preserves window A middle drag',
+          [bFirstSave, aAfterB, bFinalRows, b.pinned._global_store._todoer?.['#todo'], b.getSaves()],
+          [[0, 's3,s2,s1'], [0, ['#sm_two', '#sm_reply/0', '#sm_one'], 's3,s2,s1'], ['#sm_two', '#sm_reply/0', '#sm_one'], 's3,s2,s1', 0]
+        )
+      }
+
+      // 22b. Window A drags an agent-written item (stamp matching h5_new) to the middle (s3,s5,s1);
+      //      window B already has the same stamp and both baselines, while its item text is still the
+      //      older version (h5_old, so real _waits returns null). B's first save must not drop s5,
+      //      and once B applies h5_new both windows end at s3,s5,s1 with #sm_note in the middle.
+      {
+        const stampStore = () => ({ rows_base: {}, bells_base: {}, items_base: {}, _agent: { wrote: { s5: { by: 'claude', at: 1000, hash: 'h5_new' } } } })
+        const a = orderWorld({ preWelcome: true, realWaits: true })
+        a.octx._todoer._global_store = stampStore()
+        a.makeItem('n1', '#sm_note', '#sm_note\nNew agent text', { todo: false, tags: [], saved_id: 's5', hash: 'h5_new' })
+        a.octx.__render(a.getWidget(), a.pinned)
+        a.octx._start_notifier()
+        a.flush(); a.saveNow('save.w1.#todo')
+        a.drag(a.getWidget(), ['t2', 'n1', 't1'], 'n1')
+        a.saveNow('save.w1.#todo')
+        a.resetSaves()
+
+        const b = orderWorld({ preWelcome: true, realWaits: true })
+        b.octx._todoer._global_store = stampStore()
+        const bNote = b.makeItem('n1', '#sm_note', '#sm_note\nOlder text', { todo: false, tags: [], saved_id: 's5', hash: 'h5_old' })
+        deliverStore(a, b) // pinned order s3,s5,s1 arrives on B before n1's new text
+        b.octx.__render(b.getWidget(), b.pinned)
+        b.octx._start_notifier()
+        b.flush(); b.resetSaves()
+        b.saveNow('save.w1.#todo') // B's first save while item text is older (hash mismatch -> _waits null)
+        const bFirstSave = [b.getSaves(), b.pinned._global_store._todoer?.['#todo']]
+        deliverStore(b, a)
+        a.octx.__render(a.getWidget(), a.pinned)
+        a.flush(); a.saveNow('save.w1.#todo')
+        const aAfterB = [a.getSaves(), a.rowNames(), a.pinned._global_store._todoer?.['#todo']]
+        // B reconciles to new item text -> draws #sm_note in the middle under the same stamp, writes 0
+        bNote.text = '#sm_note\nNew agent text'
+        bNote.hash = 'h5_new'
+        b.octx._on_item_change('n1', '#sm_note', '#sm_note', false, true, false)
+        const bFinalRows = b.rowNames()
+        b.flush(); b.saveNow('save.w1.#todo')
+        check(
+          'departed order: window B with agent write stamp and older item text preserves window A middle drag',
+          [bFirstSave, aAfterB, bFinalRows, b.pinned._global_store._todoer?.['#todo'], b.getSaves()],
+          [[0, 's3,s5,s1'], [0, ['#sm_two', '#sm_note', '#sm_one'], 's3,s5,s1'], ['#sm_two', '#sm_note', '#sm_one'], 's3,s5,s1', 0]
+        )
+      }
+    }
   }
+  // SNOOZE COUNT AND "SOMEDAY" (2026-12-06):
+  // - snooze_count & snooze_first written in the same single store save as snoozed, by every way
+  //   of snoozing; raised on a second snooze (and while still snoozed); never raised or reset by
+  //   wake, completion, delegation or an agent's write; shown from the 2nd snooze on.
+  // - "someday" choice in the snooze dialog: saved as Number.MAX_SAFE_INTEGER + someday: true,
+  //   omits notify, never due at _sweep whatever the clock, sorts last labelled "someday", woken
+  //   by the owner's ways and by a bell, and safe in older readers (neither wakes nor notifies).
+  const priorForSnoozePair = async_rows.slice()
+  async_rows.push((async () => {
+    await Promise.all(priorForSnoozePair)
+    const SOMEDAY_TS = Number.MAX_SAFE_INTEGER
+    const MODAL_HTML = fs.readFileSync(path.join(__dirname, '..', 'todoer-snooze-modal.html'), 'utf8')
+    const FIXED_NOW = RealDate.UTC(2026, 10, 26, 20, 0, 0)
+    const FIRST_T = RealDate.UTC(2026, 10, 20, 20, 0, 0)
+    const escText = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    const escAttr = s => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;')
+    const _snooze_record_fn = vm.runInContext('_snooze_record', context)
+
+    class SnzElem {
+      constructor(tag = 'div') {
+        this.tag = String(tag).toLowerCase()
+        this.children = []
+        this.prefix = []
+        this.suffix = []
+        this.attributes = {}
+        this.className = ''
+        this.title = ''
+        this.innerText = ''
+        this.innerHTML = ''
+        this.onclick = null
+        this.style = {}
+        this.parentElement = null
+        this.classList = {
+          contains: name => this.className.split(' ').includes(name),
+          add: name => void (this.classList.contains(name) || (this.className = (this.className + ' ' + name).trim())),
+          remove: name => void (this.className = this.className.split(' ').filter(c => c && c != name).join(' ')),
+          toggle: (name, f) => (f === undefined ? (this.classList.contains(name) ? this.classList.remove(name) : this.classList.add(name)) : f ? this.classList.add(name) : this.classList.remove(name)),
+        }
+      }
+      setAttribute(name, value) { this.attributes[name] = String(value) }
+      getAttribute(name) { return this.attributes[name] ?? null }
+      appendChild(child) {
+        child.remove()
+        this.children.push(child)
+        this.suffix.push(child)
+        child.parentElement = this
+        return child
+      }
+      insertBefore(child, ref) {
+        child.remove()
+        const idx = ref ? this.children.indexOf(ref) : -1
+        if (idx >= 0) this.children.splice(idx, 0, child)
+        else this.children.push(child)
+        child.parentElement = this
+        return child
+      }
+      prepend(...nodes) {
+        for (let i = nodes.length - 1; i >= 0; i--) {
+          const node = nodes[i]
+          this.prefix.unshift(node)
+          if (typeof node != 'string') {
+            node.remove()
+            this.children.unshift(node)
+            node.parentElement = this
+          }
+        }
+      }
+      remove() {
+        const siblings = this.parentElement?.children
+        if (siblings) {
+          const i = siblings.indexOf(this)
+          if (i >= 0) siblings.splice(i, 1)
+        }
+        this.parentElement = null
+      }
+      get firstChild() { return this.children[0] ?? null }
+      querySelector(sel) {
+        if (sel.startsWith('.bin.')) {
+          const cls = sel.slice(5)
+          return this.children.find(c => c.classList.contains('bin') && c.classList.contains(cls)) ?? null
+        }
+        return null
+      }
+      querySelectorAll(sel) {
+        if (sel == ':is(.list,.bin)') return this.children.filter(c => /\b(list|bin)$/.test(c.className))
+        if (sel == 'mark:not(.age):not(.waits)') return this.children.filter(c => c.tag == 'mark' && !c.classList.contains('age') && !c.classList.contains('waits'))
+        return []
+      }
+      addEventListener() {}
+      serializedElement() {
+        const cls = this.className ? ` class="${escAttr(this.className)}"` : ''
+        const title = this.title ? ` title="${escAttr(this.title)}"` : ''
+        const body = this.serializedHTML() || escText(this.innerText)
+        return `<${this.tag}${cls}${title}>${body}</${this.tag}>`
+      }
+      serializedHTML() {
+        const head = this.prefix.map(n => (typeof n == 'string' ? escText(n) : n.serializedElement())).join('')
+        const tail = this.suffix.map(n => n.serializedElement()).join('')
+        return head + this.innerHTML + tail
+      }
+    }
+
+    const makeSnzItem = (id, text, store = {}) => {
+      let saves = 0
+      const raw = JSON.parse(JSON.stringify(store))
+      const it = {
+        id,
+        saved_id: 's-' + id,
+        text,
+        label: '#' + id,
+        name: '#' + id,
+        tags: ['#todo'],
+        tags_visible: ['#todo'],
+        editing: false,
+        _global_store: raw,
+        get global_store() { saves++; return raw },
+        saves: () => saves,
+        resetSaves: () => { saves = 0 },
+        read: () => it.text,
+        write: next => { it.text = next; return true },
+      }
+      return it
+    }
+
+    // 1. _snooze single save, count + first time, re-snooze while still snoozed, legacy start at 1
+    {
+      const prevNow = context.__now
+      const a = makeSnzItem('cnt_a', '#todo count a')
+      context.__now = 10_000
+      _snooze(a, { time: 50_000, notify: false })
+      const after1 = [a.saves(), JSON.parse(JSON.stringify(a._global_store._todoer))]
+      context.__now = 20_000
+      _snooze(a, { time: 90_000, notify: true })
+      const after2 = [a.saves(), JSON.parse(JSON.stringify(a._global_store._todoer))]
+      context.__now = 30_000
+      _snooze(a, { time: SOMEDAY_TS, notify: true, someday: true })
+      const after3 = [a.saves(), JSON.parse(JSON.stringify(a._global_store._todoer))]
+      const legacy = makeSnzItem('cnt_old', '#todo legacy', { _todoer: { snoozed: 40_000 } })
+      context.__now = 45_000
+      _snooze(legacy, { time: 80_000, notify: false })
+      const afterLegacy = [legacy.saves(), JSON.parse(JSON.stringify(legacy._global_store._todoer))]
+      context.__now = prevNow
+      check(
+        'snooze count: _snooze writes snooze_count and snooze_first in its own single store save, raises count on re-snooze while still snoozed without moving snooze_first, and starts legacy todos at 1',
+        [after1, after2, after3, afterLegacy],
+        [
+          [1, { snoozed: 50_000, snooze_count: 1, snooze_first: 10_000 }],
+          [2, { snoozed: 90_000, snooze_count: 2, snooze_first: 10_000, notify: true }],
+          [3, { snoozed: SOMEDAY_TS, snooze_count: 3, snooze_first: 10_000, someday: true }],
+          [1, { snoozed: 80_000, snooze_count: 1, snooze_first: 45_000 }],
+        ]
+      )
+    }
+
+    // 2. Every way of snoozing (drag drop, bin button/s key via _bin_act) records count & first time;
+    //    dismissed dialog records neither
+    {
+      let clock = 100_000
+      class StepDate extends RealDate {
+        static now() { return clock }
+      }
+      const makeWayWorld = (itemsList, answer) => {
+        const sortables = new Map()
+        const ctx = {
+          console,
+          Date: StepDate,
+          debug: () => {},
+          warn: () => {},
+          error: () => {},
+          fatal: msg => { throw new Error(msg) },
+          _replace_tags: replaceTags,
+          _: context._,
+          is_string: x => typeof x == 'string',
+          is_number: x => typeof x == 'number',
+          uniq: xs => [...new Set(xs)],
+          merge: (a, b) => Object.assign(a, b),
+          each: (xs, f) => xs.forEach(f),
+          values: o => Object.values(o ?? {}),
+          setTimeout: () => 0,
+          sort_by: (xs, f) => xs.sort((a, b) => f(a) - f(b)),
+          _todoer: { id: 'todoer', store: { on_unsnooze: {} }, dependents: [], _global_store: {} },
+          _items: () => itemsList,
+          _item: ref => itemsList.find(it => it.id == ref || it.saved_id == ref) ?? null,
+          _exists: ref => !!itemsList.find(it => it.id == ref || it.saved_id == ref),
+          window: { _grammar: { version: 2, edit: (t, fn) => fn(t) } },
+          document: { createElement: tag => new SnzElem(tag), querySelector: () => null },
+          Sortable: { dragged: null, create: (el, opts) => { const s = { options: opts, save() {}, sort() {}, destroy() {} }; sortables.set(el, s); return s } },
+          MindBox: { get: () => '', set: () => {} },
+          navigator: { userAgent: '' },
+          alert: () => {},
+        }
+        vm.createContext(ctx)
+        vm.runInContext(picked + pick(['__render', '_bin_act']).join('\n'), ctx)
+        ctx._select_next = (_n, outcome) => Promise.resolve(outcome)
+        ctx._next_listed = () => null
+        ctx._snooze_dialog = () => ({ then: f => f(answer) })
+        return { ctx, sortables }
+      }
+      const dragItem = makeSnzItem('way_drag', '#todo drag way')
+      const wDrag = makeWayWorld([dragItem], { time: 500_000, notify: false })
+      const widget = Object.assign(new SnzElem('div'), { id: 'w' })
+      wDrag.ctx.__render(widget, { store: { w: { options: {} } }, _global_store: {} })
+      const list = widget.children.find(c => c.className == 'list')
+      const bin = widget.children.find(c => c.classList.contains('bin') && c.classList.contains('snooze'))
+      const row = list.children[0]
+      bin.appendChild(row)
+      wDrag.sortables.get(list).options.onEnd({ item: row, to: bin, oldIndex: 0 })
+      const afterDrag1 = JSON.parse(JSON.stringify(dragItem._global_store._todoer))
+
+      // unsnooze via snoozed-list drag, then snooze again via _bin_act (button / s key) as someday
+      clock = 200_000
+      wDrag.ctx.__render(widget, { store: { w: { options: { snoozed: true } } }, _global_store: {} })
+      const slist = widget.children.find(c => c.className == 'list')
+      const sbin = widget.children.find(c => c.classList.contains('bin') && c.classList.contains('snooze'))
+      const srow = slist.children[0]
+      sbin.appendChild(srow)
+      wDrag.sortables.get(slist).options.onEnd({ item: srow, to: sbin, oldIndex: 0 })
+      const afterUnsnooze = JSON.parse(JSON.stringify(dragItem._global_store._todoer))
+
+      clock = 300_000
+      wDrag.ctx._snooze_dialog = () => ({ then: f => f({ time: SOMEDAY_TS, notify: false, someday: true }) })
+      wDrag.ctx._bin_act('snooze', dragItem, null, false, 0)
+      const afterKey2 = JSON.parse(JSON.stringify(dragItem._global_store._todoer))
+
+      // dismissed dialog writes neither count nor first time
+      const cancelItem = makeSnzItem('way_cancel', '#todo cancel way')
+      const wCancel = makeWayWorld([cancelItem], undefined)
+      wCancel.ctx._bin_act('snooze', cancelItem, null, false, 0)
+      const afterCancel = JSON.parse(JSON.stringify(cancelItem._global_store._todoer ?? {}))
+
+      check(
+        'snooze count: drag drop and button/s key (_bin_act) each record count and first time, second snooze raises count keeping first time, and dismissed dialog records neither',
+        [afterDrag1, afterUnsnooze, afterKey2, afterCancel],
+        [
+          { snoozed: 500_000, snooze_count: 1, snooze_first: 100_000 },
+          { snoozed: 0, snooze_count: 1, snooze_first: 100_000, unsnoozed: 200_000 },
+          { snoozed: SOMEDAY_TS, snooze_count: 2, snooze_first: 100_000, unsnoozed: 200_000, someday: true },
+          {},
+        ]
+      )
+    }
+
+    // 3. Not raised or reset by wake, manual unsnooze, bell wake, completion, delegation, or agent write
+    {
+      const prevNow = context.__now
+      const prevBase = context._todoer._global_store
+      const prevItems = context.__items
+      const prevWin = context.window
+      const prevEnqueue = context._enqueue_command
+      const prevWrite = context.write
+      const prevLog = context._log_done
+      const prevItem = context._item
+      const prevPrimary = context._primary
+      const prevLastTick = context._todoer.store.last_tick
+      const prevHold = context._todoer.store.hold_until
+      context._primary = true
+      delete context._todoer.store.last_tick
+      delete context._todoer.store.hold_until
+      context._todoer._global_store = { bells_base: {} }
+      context.window = { _server_confirmed: true, _server_current: true, _grammar: { version: 2, edit: (t, fn) => fn(t) } }
+      context._enqueue_command = async () => true
+      context.write = (it, t) => ((it.text = t), true)
+      context._log_done = () => {}
+
+      const mkTwice = id => {
+        const it = makeSnzItem(id, `#todo ${id}`)
+        context.__now = 10_000
+        _snooze(it, { time: 50_000, notify: true })
+        context.__now = 20_000
+        _snooze(it, { time: SOMEDAY_TS, notify: false, someday: true })
+        return it
+      }
+
+      const wakeIt = mkTwice('nr_wake')
+      context.__now = 60_000
+      _unsnooze(wakeIt)
+
+      const manIt = mkTwice('nr_man')
+      context.__now = 60_000
+      _unsnooze(manIt, true)
+
+      const bellIt = mkTwice('nr_bell')
+      // bell raised AFTER the todo was snoozed as someday
+      bellIt._global_store._agent = { state: { held: 'owner', reason: 'question', surfaced: 2 } }
+      context.__now = 60_000
+      const bellWoke = _unsnooze_for_bell(bellIt)
+
+      const doneIt = mkTwice('nr_done')
+      context.__now = 60_000
+      context._complete_todo(doneIt, '#todo nr_done')
+
+      const delIt = mkTwice('nr_del')
+      context.__now = 60_000
+      await context._delegate(delIt)
+
+      const agentIt = mkTwice('nr_agent')
+      context.__now = 70_000
+      // simulate bridge hand-back patch: sets snoozed: null, unsnoozed: 70_000 (without touching count/first)
+      Object.assign(agentIt._global_store._todoer, { snoozed: null, unsnoozed: 70_000 })
+      context.__items = [agentIt]
+      context._item = ref => (ref == agentIt.id ? agentIt : null)
+      _on_global_store_change(agentIt.id, true)
+
+      context.__now = prevNow
+      context._todoer._global_store = prevBase
+      context.__items = prevItems
+      context.window = prevWin
+      context._enqueue_command = prevEnqueue
+      context.write = prevWrite
+      context._log_done = prevLog
+      context._item = prevItem
+      context._primary = prevPrimary
+      context._todoer.store.last_tick = prevLastTick
+      context._todoer.store.hold_until = prevHold
+
+      const pickFields = it => {
+        const s = it._global_store._todoer
+        return { snoozed: s.snoozed, someday: s.someday ?? null, notify: s.notify ?? null, count: s.snooze_count ?? null, first: s.snooze_first ?? null }
+      }
+      check(
+        'snooze count: wake, manual unsnooze, bell wake, completion, delegation, and agent store write neither raise nor reset count or first time (and clear someday)',
+        [bellWoke, pickFields(wakeIt), pickFields(manIt), pickFields(bellIt), pickFields(doneIt), pickFields(delIt), pickFields(agentIt)],
+        [
+          true,
+          { snoozed: 0, someday: null, notify: null, count: 2, first: 10_000 },
+          { snoozed: 0, someday: null, notify: null, count: 2, first: 10_000 },
+          { snoozed: 0, someday: null, notify: null, count: 2, first: 10_000 },
+          { snoozed: 0, someday: null, notify: null, count: 2, first: 10_000 },
+          { snoozed: 0, someday: null, notify: null, count: 2, first: 10_000 },
+          { snoozed: null, someday: true, notify: null, count: 2, first: 10_000 },
+        ]
+      )
+    }
+
+    // 4. "someday" in snooze dialog: markup, _snooze_rows, arrow/pointer/Enter/last-choice, notify omitted
+    {
+      const hasMarkup = /<div class="notify">[\s\S]*?<\/div>\s*<div class="someday">\s*<div class="button" onclick="__onclick__">someday<\/div>\s*<\/div>/.test(MODAL_HTML)
+      const toInputValueFn = src.match(/\nDate\.prototype\.toInputValue = function \(\) \{[\s\S]*?\n\}\n/)[0]
+      const dlgFns = pick([
+        '_snooze_move', '_snooze_key', '_snooze_rows', '_snooze_last_read', '_snooze_last_write',
+        '_snooze_dialog', '_snooze_time', '_on_snooze', '_snooze_input', '_on_snooze_input_change',
+        '_snooze_close', '_snooze', '_on_snooze_notify', '_snooze_hint',
+        '_snooze_tomorrow', '_snooze_weekend', '_snooze_next_week', '_task_state',
+      ]).join('\n')
+      const dlgConsts =
+        src.match(/\nconst _notify_permission = [^\n]*\n/)[0] +
+        src.match(/\nconst SNOOZE_LAST_KEY = [^\n]*\n/)[0] +
+        snoozePairConsts
+      const storage = new Map()
+      const listeners = {}
+      let modalVisible = false
+      let currentModal = null
+      let resolveModal = null
+      let dlgClock = FIXED_NOW
+      class DlgDate extends RealDate {
+        constructor(...a) { super(...(a.length ? a : [dlgClock])) }
+        static now() { return dlgClock }
+      }
+      const mkStop = (mid, text = '', classes = []) => {
+        const set = new Set(classes)
+        const el = {
+          innerText: text,
+          value: '',
+          checked: false,
+          classList: {
+            add: c => set.add(c),
+            remove: c => set.delete(c),
+            toggle: (c, f) => (f === undefined ? (set.has(c) ? set.delete(c) : set.add(c)) : f ? set.add(c) : set.delete(c)),
+            contains: c => set.has(c),
+          },
+          contains: n => n === el,
+          closest: () => null,
+          getBoundingClientRect: () => ({ left: mid - 20, right: mid + 20, top: 0, bottom: 20, width: 40, height: 20 }),
+          focus: () => {},
+          blur: () => {},
+        }
+        return el
+      }
+      const row0 = ['1h', '3h', '6h', '1d', '3d', '7d', '28d'].map((t, i) => mkStop(90 + i * 50, t, ['button']))
+      const row1 = ['tomorrow', 'weekend', 'next week'].map((t, i) => mkStop(140 + i * 110, t, ['button']))
+      const dateInput = mkStop(200)
+      const snoozeBtn = mkStop(360, 'snooze', ['button', 'snooze'])
+      const notifyBox = mkStop(240)
+      const somedayBtn = mkStop(240, 'someday', ['button'])
+      const allStops = [...row0, ...row1, dateInput, snoozeBtn, notifyBox, somedayBtn]
+      const root = {
+        querySelectorAll: s => (s == '.row' ? [{ querySelectorAll: q => (q == '.button' ? row0 : []) }, { querySelectorAll: q => (q == '.button' ? row1 : []) }] : s == '.lit' ? allStops.filter(e => e.classList.contains('lit')) : []),
+        querySelector: s => ({ '.custom input': dateInput, '.custom .button.snooze': snoozeBtn, '.notify input': notifyBox, '.someday .button': somedayBtn })[s] ?? null,
+        contains: el => allStops.includes(el),
+      }
+      const alerts = []
+      const env = {
+        Date: DlgDate,
+        localStorage: { getItem: k => (storage.has(k) ? storage.get(k) : null), setItem: (k, v) => void storage.set(k, String(v)) },
+        document: {
+          activeElement: null,
+          querySelector: s => ({ '.snooze-modal': root, '.snooze-modal .custom input': dateInput, '.snooze-modal .button.snooze': snoozeBtn, '.snooze-modal .notify input': notifyBox, '.snooze-modal .someday .button': somedayBtn })[s] ?? null,
+          querySelectorAll: s => (s == '.snooze-modal .lit' ? allStops.filter(e => e.classList.contains('lit')) : []),
+        },
+        window: {
+          addEventListener: (t, fn) => void (listeners[t] = fn),
+          removeEventListener: (t, fn) => void (listeners[t] === fn && delete listeners[t]),
+        },
+        Notification: { permission: 'granted' },
+        _todoer: { store: {}, read: () => MODAL_HTML, dispatch_task: () => {} },
+        _modal: () => {
+          modalVisible = true
+          currentModal = new Promise(r => (resolveModal = r))
+          return currentModal
+        },
+        _modal_visible: m => modalVisible && m === currentModal,
+        _modal_update: () => {},
+        _modal_close: (m, ans) => { if (m === currentModal) { modalVisible = false; resolveModal(ans) } },
+        _update_dom: () => Promise.resolve(),
+        alert: msg => alerts.push(msg),
+        fatal: msg => { throw new Error(msg) },
+        setTimeout: () => 0,
+      }
+      vm.createContext(env)
+      vm.runInContext(toInputValueFn + '\n' + dlgConsts + '\n' + dlgFns, env)
+
+      const rows = env._snooze_rows(root)
+      const rowLens = rows.map(r => r.length)
+      const lastStopLabel = rows.at(-1)?.[0]?.innerText ?? null
+
+      // Open dialog, check notify box, navigate down to someday via arrows, verify up/left/right/down, press Enter
+      const key = k => listeners.keydown?.({ key: k, code: k, preventDefault() {}, stopPropagation() {} })
+      const litNow = () => allStops.filter(e => e.classList.contains('lit')).map(e => e.innerText || (e === dateInput ? 'date' : 'notify'))
+
+      const m1 = env._snooze_dialog()
+      await Promise.resolve()
+      notifyBox.checked = true
+      key('ArrowDown') // 1h
+      key('ArrowDown') // tomorrow
+      key('ArrowDown') // date
+      key('ArrowDown') // notify
+      key('ArrowDown') // someday
+      const litAtSomeday = litNow()
+      key('ArrowRight')
+      key('ArrowLeft')
+      key('ArrowDown')
+      const litStillSomeday = litNow()
+      key('ArrowUp')
+      const litUpFromSomeday = litNow()
+      // pointer move onto someday lights it again
+      listeners.pointermove?.({ pointerType: 'mouse', screenX: 240, screenY: 200, movementX: 5, movementY: 0, target: somedayBtn })
+      const litAfterPointer = litNow()
+      let ans1 = null
+      try {
+        key('Enter')
+        ans1 = await Promise.race([m1, new Promise(r => setImmediate(() => r('UNSETTLED')))])
+      } catch (e) {
+        ans1 = 'THREW:' + e.message
+        env._modal_close(m1)
+      }
+      const savedLast = storage.get('mindpage_todoer_snooze_last') ?? null
+
+      // Reopen dialog: someday opens already lit, immediate Enter repeats someday even with huge clock
+      dlgClock = SOMEDAY_TS + 1_000_000
+      const m2 = env._snooze_dialog()
+      await Promise.resolve()
+      const litOnReopen = litNow()
+      let ans2 = null
+      try {
+        key('Enter')
+        ans2 = await Promise.race([m2, new Promise(r => setImmediate(() => r('UNSETTLED')))])
+      } catch (e) {
+        ans2 = 'THREW:' + e.message
+        env._modal_close(m2)
+      }
+      // Applying someday answer to an item with an earlier notify: true deletes notify and sets someday + count
+      const sItem = makeSnzItem('dlg_sd', '#todo dlg someday', { _todoer: { notify: true } })
+      dlgClock = FIRST_T
+      if (ans1 && typeof ans1 == 'object') env._snooze(sItem, ans1)
+      check(
+        'someday: dialog markup, _snooze_rows, arrow/pointer/Enter/last-choice navigation, and notify box omitted from saved state',
+        [hasMarkup, rowLens, lastStopLabel, litAtSomeday, litStillSomeday, litUpFromSomeday, litAfterPointer, ans1, savedLast, litOnReopen, ans2, alerts, sItem._global_store._todoer],
+        [
+          true,
+          [7, 3, 2, 1, 1],
+          'someday',
+          ['someday'],
+          ['someday'],
+          ['notify'],
+          ['someday'],
+          { time: SOMEDAY_TS, notify: false, someday: true },
+          JSON.stringify({ label: 'someday' }),
+          ['someday'],
+          { time: SOMEDAY_TS, notify: false, someday: true },
+          [],
+          { snoozed: SOMEDAY_TS, someday: true, snooze_count: 1, snooze_first: FIRST_T },
+        ]
+      )
+    }
+
+    // 5. "someday" never due at _sweep whatever the clock, excluded from _sweep_delay, still woken by bell
+    {
+      const prevNow = context.__now
+      const prevItems = context.__items
+      const prevWin = context.window
+      const prevBase = context._todoer._global_store
+      const prevPrimary = context._primary
+      const prevLastTick = context._todoer.store.last_tick
+      const prevHold = context._todoer.store.hold_until
+      context.window = { _server_confirmed: true, _server_current: true }
+      context._primary = true
+      context._todoer._global_store = { bells_base: {} }
+      delete context._todoer.store.last_tick
+      delete context._todoer.store.hold_until
+
+      const sd = makeSnzItem('sw_sd', '#todo sweep someday')
+      const dated = makeSnzItem('sw_due', '#todo sweep dated')
+      context.__now = 10_000
+      _snooze(sd, { time: SOMEDAY_TS, notify: true, someday: true })
+      _snooze(dated, { time: 50_000, notify: false })
+
+      context.__items = [sd, dated]
+      // At normal future time (year 2030): dated wakes, someday stays snoozed
+      context.__now = RealDate.UTC(2030, 0, 1, 0, 0, 10)
+      context._todoer.store.last_tick = context.__now - 10_000
+      const delay2030 = context._sweep()
+      const sdAfter2030 = [sd._global_store._todoer.snoozed, sd._global_store._todoer.someday ?? null]
+      const datedAfter2030 = dated._global_store._todoer.snoozed
+
+      // At clock == Number.MAX_SAFE_INTEGER and even past it (1e20): someday STILL never wakes!
+      context.__now = SOMEDAY_TS
+      context._todoer.store.last_tick = context.__now - 10_000
+      context._sweep()
+      const sdAtMax = [sd._global_store._todoer.snoozed, sd._global_store._todoer.someday ?? null]
+      context.__now = 1e20
+      context._todoer.store.last_tick = context.__now - 10_000
+      context._sweep()
+      const sdPastMax = [sd._global_store._todoer.snoozed, sd._global_store._todoer.someday ?? null]
+
+      // Adding a ringing bell wakes the someday todo during _sweep, preserving count and first time
+      sd._global_store._agent = { state: { held: 'owner', reason: 'question', surfaced: 1 } }
+      context.__now = FIXED_NOW
+      context._todoer.store.last_tick = context.__now - 10_000
+      context._sweep()
+      const sdAfterBell = JSON.parse(JSON.stringify(sd._global_store._todoer))
+
+      context.__now = prevNow
+      context.__items = prevItems
+      context.window = prevWin
+      context._todoer._global_store = prevBase
+      context._primary = prevPrimary
+      context._todoer.store.last_tick = prevLastTick
+      context._todoer.store.hold_until = prevHold
+
+      check(
+        'someday: never due at _sweep whatever the clock, excluded from _sweep_delay, and still woken by a ringing bell',
+        [delay2030, datedAfter2030, sdAfter2030, sdAtMax, sdPastMax, sdAfterBell],
+        [
+          50_000,
+          0,
+          [SOMEDAY_TS, true],
+          [SOMEDAY_TS, true],
+          [SOMEDAY_TS, true],
+          { snoozed: 0, snooze_count: 1, snooze_first: 10_000, unsnoozed: FIXED_NOW },
+        ]
+      )
+    }
+
+    // 6. "someday" brought back by the owner's ways (drag, button/s key) and _todo_log_text says "someday"
+    {
+      const prevNow = context.__now
+      const sdLog = makeSnzItem('sd_log', '#todo someday log item')
+      context.__now = 10_000
+      _snooze(sdLog, { time: SOMEDAY_TS, notify: false, someday: true })
+      const logText = context._todo_log_text(sdLog, true)
+      // bring back via _bin_act (button / s key on snoozed list)
+      const ctx = {
+        console,
+        Date: class extends RealDate { static now() { return 55_000 } },
+        merge: (a, b) => Object.assign(a, b),
+        each: (xs, f) => xs.forEach(f),
+        values: o => Object.values(o ?? {}),
+        _todoer: { store: { on_unsnooze: {} } },
+        _extract_todo_snippet: () => '#todo someday log item',
+      }
+      vm.createContext(ctx)
+      vm.runInContext(snoozePairConsts + pick(['_unsnooze', '_bin_act']).join('\n'), ctx)
+      const sdBtn = makeSnzItem('sd_btn', '#todo someday btn')
+      context.__now = 10_000
+      _snooze(sdBtn, { time: SOMEDAY_TS, notify: false, someday: true })
+      const acted = ctx._bin_act('snooze', sdBtn, null, true, 0)
+      context.__now = prevNow
+      check(
+        'someday: _todo_log_text labels someday (never Invalid Date) and owner button/key brings it back keeping history',
+        [logText, acted, sdBtn._global_store._todoer],
+        ['someday #todo someday log item', true, { snoozed: 0, snooze_count: 1, snooze_first: 10_000, unsnoozed: 55_000 }]
+      )
+    }
+
+    // 7. Snoozed row rendering: someday last labelled "someday", count from 2nd snooze on (dated & someday, LTR & RTL), stale someday flag ignored
+    {
+      class FixedLocaleDate extends RealDate {
+        static now() { return FIXED_NOW }
+        toLocaleString(locale, opts) { return super.toLocaleString(locale ?? 'en-US', opts ?? { timeZone: 'UTC' }) }
+      }
+      const mk = (id, text, todoer) => makeSnzItem(id, text, { _todoer: todoer })
+      const renderItems = [
+        mk('r_sd1', '#todo someday once', { snoozed: SOMEDAY_TS, someday: true, snooze_count: 1, snooze_first: FIRST_T }),
+        mk('r_y9999', '#todo year 9999 custom', { snoozed: RealDate.UTC(9999, 11, 30, 0, 0, 0), snooze_count: 1, snooze_first: FIRST_T }),
+        mk('r_sd3_rtl', 'long prefix someday #todo', { snoozed: SOMEDAY_TS, someday: true, snooze_count: 3, snooze_first: FIRST_T }),
+        mk('r_3h1', '#todo dated once', { snoozed: FIXED_NOW + 3 * 3_600_000, snooze_count: 1, snooze_first: FIRST_T }),
+        mk('r_2d2', '#todo dated twice', { snoozed: FIXED_NOW + 24 * 3_600_000 + 1, snooze_count: 2, snooze_first: FIRST_T }),
+        mk('r_stale', '#todo stale someday flag', { snoozed: FIXED_NOW + 6 * 3_600_000, someday: true, snooze_count: 2, snooze_first: FIRST_T }),
+      ]
+      const ctx = {
+        console,
+        Date: FixedLocaleDate,
+        debug: () => {},
+        warn: () => {},
+        error: () => {},
+        fatal: msg => { throw new Error(msg) },
+        _replace_tags: replaceTags,
+        _: context._,
+        is_string: x => typeof x == 'string',
+        uniq: xs => [...new Set(xs)],
+        setTimeout: () => 0,
+        sort_by: (xs, f) => xs.sort((a, b) => f(a) - f(b)),
+        _todoer: { store: {}, dependents: [], _global_store: {} },
+        _items: () => renderItems,
+        _item: ref => renderItems.find(it => it.id == ref || it.saved_id == ref) ?? null,
+        window: {},
+        document: { createElement: tag => new SnzElem(tag), querySelector: () => null },
+        Sortable: { dragged: null, create: (el, opts) => ({ options: opts, save() {}, sort() {}, destroy() {} }) },
+        MindBox: { get: () => '', set: () => {} },
+        navigator: { userAgent: '' },
+      }
+      vm.createContext(ctx)
+      vm.runInContext(picked + pick(['__render'])[0], ctx)
+      const widget = Object.assign(new SnzElem('div'), { id: 'w' })
+      ctx.__render(widget, { store: { w: { options: { snoozed: true } } }, _global_store: {} })
+      const list = widget.children.find(c => c.className == 'list')
+      const rows = list.children.map(r => {
+        const div = r.children[0]
+        const mark = div.children.find(c => c.tag == 'mark' && c.classList.contains('age')) ?? null
+        return {
+          id: r.getAttribute('data-id'),
+          cls: div.className,
+          rowTitleFirst: r.title.split('\n')[0],
+          markText: mark?.innerText ?? null,
+          markTitle: mark?.title ?? null,
+        }
+      })
+      const saves = renderItems.map(i => i.saves())
+      check(
+        'snoozed row rendering: someday stands last labelled someday, count appears from 2nd snooze on (dated & someday, LTR & RTL), stale someday flag ignored, zero saves',
+        [rows.map(r => r.id), rows.map(r => [r.id, r.cls, r.rowTitleFirst, r.markText, r.markTitle]), saves],
+        [
+          ['r_3h1', 'r_stale', 'r_2d2', 'r_y9999', 'r_sd1', 'r_sd3_rtl'],
+          [
+            ['r_3h1', 'list-item', '11/26/2026, 11:00:00 PM', '3h', '11/26/2026, 11:00:00 PM'],
+            ['r_stale', 'list-item', '11/27/2026, 2:00:00 AM', '6h ×2', '11/27/2026, 2:00:00 AM\nsnoozed 2 times since 11/20/2026, 8:00:00 PM'],
+            ['r_2d2', 'list-item', '11/27/2026, 8:00:00 PM', '2d ×2', '11/27/2026, 8:00:00 PM\nsnoozed 2 times since 11/20/2026, 8:00:00 PM'],
+            ['r_y9999', 'list-item', '12/30/9999, 12:00:00 AM', '2912112d', '12/30/9999, 12:00:00 AM'],
+            ['r_sd1', 'list-item', 'someday', 'someday', 'someday'],
+            ['r_sd3_rtl', 'list-item rtl', 'someday', 'someday ×3', 'someday\nsnoozed 3 times since 11/20/2026, 8:00:00 PM'],
+          ],
+          [0, 0, 0, 0, 0, 0],
+        ]
+      )
+    }
+
+    // 8. "someday" produces no reminder and is safe against the released readers (neither wakes nor notifies)
+    {
+      const prevNow = context.__now
+      let producedTime = null
+      let producedError = null
+      const timeCtx = {
+        Date: class extends RealDate { static now() { return FIXED_NOW } },
+        fatal: msg => { throw new Error(msg) },
+      }
+      vm.createContext(timeCtx)
+      vm.runInContext(snoozePairConsts + pick(['_snooze_time']).join('\n'), timeCtx)
+      try {
+        producedTime = timeCtx._snooze_time('someday')
+      } catch (e) {
+        producedError = e.message
+      }
+      const sdItem = makeSnzItem('rel_sd', '#todo released reader check')
+      context.__now = FIRST_T
+      if (producedTime != null) _snooze(sdItem, { time: producedTime, notify: true, someday: true })
+      const roundTrip = JSON.parse(JSON.stringify(sdItem._global_store._todoer ?? {}))
+      const val = roundTrip.snoozed
+
+      // Released readers: truthiness, sweep clock check (2026 and year 9999), _sweep_delay,
+      // _snooze_record, _unsnooze_step (while snoozed, after clear, and even with forced notify),
+      // 2-arg _snooze_left, new Date().toLocaleString() non-throwing, sort_by order, and old dialog
+      const year9999 = RealDate.UTC(9999, 11, 31, 23, 59, 59)
+      const releasedDue = [FIXED_NOW >= val, year9999 >= val]
+      const releasedDelay = _sweep_delay({ now: FIXED_NOW + 10_000, snoozes: [val] })
+      const releasedRec = _snooze_record_fn({ _global_store: { _todoer: roundTrip } })
+      const releasedSteps = [
+        _unsnooze_step({ prev: val, snoozed: val, notify: roundTrip.notify, list: 'main', now: FIXED_NOW, permission: 'granted' }),
+        _unsnooze_step({ prev: val, snoozed: 0, notify: roundTrip.notify, list: 'main', now: FIXED_NOW, permission: 'granted' }),
+        _unsnooze_step({ prev: val, snoozed: 0, notify: true, list: 'main', now: FIXED_NOW, permission: 'granted' }),
+        _unsnooze_step({ prev: val, snoozed: 0, notify: true, list: 'main', now: year9999, permission: 'granted' }),
+      ]
+      const releasedLeft = _snooze_left(val, FIXED_NOW) // 2-arg call: exact released arithmetic path
+      const releasedDateStr = new RealDate(val).toLocaleString()
+      const releasedSorted = [val, year9999, FIXED_NOW + 3_600_000].sort((a, b) => a - b)
+
+      // Real _notify_unsnooze flow: baseline sees someday, wake clears snoozed, 0 notifications emitted
+      const prevSeen = context._todoer.store.snooze_seen
+      const prevNotif = context.Notification
+      const prevElected = context._notifier_elected
+      const prevShow = context._notify_show
+      const notified = []
+      context.Notification = { permission: 'granted' }
+      context._notifier_elected = () => true
+      context._notify_show = facts => (notified.push(facts), 'notify')
+      context._todoer.store.snooze_seen = { [sdItem.id]: _snooze_record_fn(sdItem) }
+      const stepWhile = _notify_unsnooze(sdItem, { state: null, list: 'main' })
+      // manual wake (or sweep-like clear) of someday item: notify is absent, so never notifies
+      const sdStore = (sdItem._global_store._todoer ??= {})
+      sdStore.snoozed = 0
+      delete sdStore.someday
+      context.__now = FIXED_NOW
+      const stepAfter = _notify_unsnooze(sdItem, { state: null, list: 'main' })
+      // even if a foreign notify: true were injected after someday, ended-early blocks notification
+      context._todoer.store.snooze_seen[sdItem.id] = val
+      sdStore.notify = true
+      const stepForced = _notify_unsnooze(sdItem, { state: null, list: 'main' })
+      context._todoer.store.snooze_seen = prevSeen
+      context.Notification = prevNotif
+      context._notifier_elected = prevElected
+      context._notify_show = prevShow
+
+      // Released _snooze_dialog without .someday reading { label: 'someday' } or { time: val }
+      const toInputValueFn = src.match(/\nDate\.prototype\.toInputValue = function \(\) \{[\s\S]*?\n\}\n/)[0]
+      const oldDlgFns = pick(['_snooze_rows', '_snooze_last_read', '_snooze_last_write', '_snooze_dialog', '_snooze_input', '_on_snooze_input_change', '_snooze_hint']).join('\n')
+      const oldDlgConsts = src.match(/\nconst _notify_permission = [^\n]*\n/)[0] + src.match(/\nconst SNOOZE_LAST_KEY = [^\n]*\n/)[0]
+      const runOldDialog = async storedJson => {
+        const storage = new Map([['mindpage_todoer_snooze_last', storedJson]])
+        const mkEl = text => {
+          const set = new Set()
+          return {
+            innerText: text, value: '', checked: false,
+            classList: { add: c => set.add(c), remove: c => set.delete(c), toggle: (c, f) => (f ? set.add(c) : set.delete(c)), contains: c => set.has(c) },
+          }
+        }
+        const b1 = mkEl('1h'), date = mkEl(''), snz = mkEl('snooze'), ntf = mkEl('')
+        const stops = [b1, date, snz, ntf]
+        const oldRoot = {
+          querySelectorAll: s => (s == '.row' ? [{ querySelectorAll: q => (q == '.button' ? [b1] : []) }] : s == '.lit' ? stops.filter(e => e.classList.contains('lit')) : []),
+          querySelector: s => ({ '.custom input': date, '.custom .button.snooze': snz, '.notify input': ntf })[s] ?? null,
+        }
+        let vis = false, mod = null
+        const oenv = {
+          Date: class extends RealDate { constructor(...a) { super(...(a.length ? a : [FIXED_NOW])) } static now() { return FIXED_NOW } },
+          localStorage: { getItem: k => (storage.has(k) ? storage.get(k) : null), setItem: (k, v) => void storage.set(k, String(v)) },
+          document: { querySelector: s => ({ '.snooze-modal': oldRoot, '.snooze-modal .custom input': date, '.snooze-modal .button.snooze': snz, '.snooze-modal .notify input': ntf })[s] ?? null, querySelectorAll: () => [] },
+          window: { addEventListener() {}, removeEventListener() {} },
+          Notification: { permission: 'granted' },
+          _todoer: { store: {}, read: () => '', dispatch_task: () => {} },
+          _modal: () => { vis = true; mod = new Promise(() => {}); return mod },
+          _modal_visible: m => vis && m === mod,
+          _modal_update: () => {},
+          _update_dom: () => Promise.resolve(),
+          setTimeout: () => 0,
+        }
+        vm.createContext(oenv)
+        vm.runInContext(toInputValueFn + '\n' + oldDlgConsts + '\n' + oldDlgFns, oenv)
+        oenv._snooze_dialog()
+        await Promise.resolve()
+        return [stops.filter(e => e.classList.contains('lit')).length, date.value.length > 0]
+      }
+      const oldDlgByLabel = await runOldDialog(JSON.stringify({ label: 'someday' }))
+      const oldDlgByTime = await runOldDialog(JSON.stringify({ time: val }))
+      context.__now = prevNow
+
+      check(
+        'someday: no reminder when woken, and released readers neither wake nor notify',
+        [
+          producedError,
+          roundTrip,
+          releasedDue,
+          releasedDelay,
+          releasedRec,
+          releasedSteps,
+          [stepWhile, stepAfter, stepForced, notified.length],
+          /^\d+d$/.test(releasedLeft),
+          releasedDateStr,
+          releasedSorted.at(-1) === val,
+          oldDlgByLabel,
+          oldDlgByTime,
+        ],
+        [
+          null,
+          { snoozed: SOMEDAY_TS, someday: true, snooze_count: 1, snooze_first: FIRST_T },
+          [false, false],
+          50_000,
+          SOMEDAY_TS,
+          ['snoozed', 'no flag', 'ended early', 'ended early'],
+          ['snoozed', 'no flag', 'ended early', 0],
+          true,
+          'Invalid Date',
+          true,
+          [0, true],
+          [0, true],
+        ]
+      )
+    }
+  })())
+
   // the item's files are embedded in the #todoer item's own text, where the app expands every
   // macro opener that no backslash escapes, also in code and comments (a preview of another item
   // broke its page that way, 2026-11-23): none may stand unescaped in the script or the widget's file

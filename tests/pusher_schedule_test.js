@@ -24,10 +24,20 @@ const flush = () => new Promise(resolve => setImmediate(resolve))
 // createCommit records the parent, updateRef refuses a commit whose parent is not the head,
 // getBranch reports the real head and getContent a path's blob at a commit (404 when absent);
 // externalCommit(path, content) is a commit this tab did not make (the vault's item tool)
-function makeWorld({ holdTree = false, items = ['session1'] } = {}) {
+function makeWorld({ holdTree = false, items = ['session1'], holdReload = true } = {}) {
+  const taskMap = {}
+  const runningTasks = {}
+  const scheduled = [] // [{ at, seq, fn }]
+  let seq = 0
   const world = {
+    holds: [], // recorded _hold_reload takes: { id, name, active, releases }
+    activeHolds: () => world.holds.filter(h => h.active).map(({ id, name }) => ({ id, name })),
+    now: 0, // virtual clock (ms) for index.svelte task scheduling
     holding: holdTree, // createTree stalls while true (in-flight git write)
     timers: [], // captured setTimeout callbacks (fake timers)
+    tasks: taskMap, // active named tasks: name -> task fn
+    scheduled, // pending scheduled task firings
+    deleted: new Set(), // session ids treated as deleted by _exists
     commits: [], // item file contents of the commit objects created, in order
     pushed: [], // the contents whose ref update succeeded (master actually moved)
     submitted: [], // [parent, tree] per commit object created
@@ -36,14 +46,76 @@ function makeWorld({ holdTree = false, items = ['session1'] } = {}) {
     item: null,
     items: {},
     heads: 0, // getBranch calls
+    branchFetches: [], // per-call request.fetch passed to getBranch (null when default)
     reads: 0, // getContent calls
     contentRefs: [], // the refs getContent was asked for, in order
+    contentFetches: [], // per-call request.fetch passed to getContent (null when default)
     repo: { head: 'c0', commits: { c0: { parent: null, tree: 't0' } }, trees: { t0: {} }, n: 0 },
     getContentError: null, // thrown by getContent when set (a non-404 failure)
     holdingContent: false, // getContent stalls while true (a slow read)
     contentWaiters: [], // held getContent resolvers when holdingContent
     getBranchError: null, // thrown by getBranch when set
     branches: {}, // other refs updated (update_branch after a prune)
+    fetchCalls: [], // calls reaching sandbox.fetch
+    declineWrite: false, // item.write returns false without changing text when true
+  }
+  const scheduleAt = (fn, delayMs) => {
+    scheduled.push({ at: world.now + Math.max(0, delayMs || 0), seq: ++seq, fn })
+  }
+  const finishTask = (name, task, method, ...args) => {
+    if (taskMap[name] !== task) return
+    task[method]?.(...args)
+    delete taskMap[name]
+  }
+  const dispatch_task = (name, func, delay_ms = 0, repeat_ms = -1) => {
+    const task = () => {
+      if (taskMap[name] !== task) return
+      const p = (runningTasks[name] = Promise.allSettled([runningTasks[name]]).then(() => {
+        try {
+          if (taskMap[name] !== task) return
+          return Promise.resolve(func())
+            .then(out => {
+              if (taskMap[name] !== task) return
+              if (out === null) finishTask(name, task, '_on_cancel')
+              else if (out >= 0) scheduleAt(task, out)
+              else if (repeat_ms >= 0) scheduleAt(task, repeat_ms)
+              else finishTask(name, task, '_on_done', out)
+            })
+            .catch(e => {
+              if (taskMap[name] !== task) return
+              finishTask(name, task, '_on_error', e)
+            })
+        } catch (e) {
+          if (taskMap[name] !== task) return
+          finishTask(name, task, '_on_error', e)
+        }
+      })).finally(() => {
+        if (runningTasks[name] === p) delete runningTasks[name]
+      })
+    }
+    taskMap[name]?.['_on_cancel']?.()
+    taskMap[name] = task
+    scheduleAt(task, delay_ms)
+    return task
+  }
+  const cancel_task = name => {
+    if (!taskMap[name]) return
+    taskMap[name]['_on_cancel']?.()
+    delete taskMap[name]
+  }
+  const pending_task = name => !!taskMap[name]
+  world.advance = async ms => {
+    const target = world.now + ms
+    while (true) {
+      scheduled.sort((a, b) => a.at - b.at || a.seq - b.seq)
+      if (!scheduled.length || scheduled[0].at > target) break
+      const next = scheduled.shift()
+      world.now = next.at
+      next.fn()
+      await flush()
+    }
+    world.now = target
+    await flush()
   }
   const blob = content => ({ sha: world.sandbox.github_sha(content), content })
   const applied = (base, entries) => {
@@ -67,7 +139,14 @@ function makeWorld({ holdTree = false, items = ['session1'] } = {}) {
   const github = {
     git: {
       getTree: async ({ tree_sha }) => ({
-        data: { tree: Object.keys(world.repo.trees[tree_sha]).map(path => ({ path, type: 'blob', mode: '100644' })) },
+        data: {
+          tree: Object.entries(world.repo.trees[tree_sha]).map(([path, b]) => ({
+            path,
+            sha: b.sha,
+            type: 'blob',
+            mode: '100644',
+          })),
+        },
       }),
       createTree: async ({ base_tree, tree }) => {
         world.lastTree = tree
@@ -93,23 +172,34 @@ function makeWorld({ holdTree = false, items = ['session1'] } = {}) {
       },
     },
     repos: {
-      getBranch: async () => {
+      getBranch: async opts => {
         world.heads++
+        world.branchFetches.push(opts?.request?.fetch ?? null)
         if (world.getBranchError) throw world.getBranchError
         const head = world.repo.head
         return { data: { commit: { sha: head, commit: { tree: { sha: world.repo.commits[head].tree } } } } }
       },
-      getContent: async ({ path, ref }) => {
+      listCommits: async () => ({ data: [{ sha: world.repo.head }] }),
+      getCommit: async ({ ref }) => ({
+        data: {
+          files: Object.entries(world.repo.trees[world.repo.commits[ref].tree]).map(([filename, b]) => ({
+            filename,
+            sha: b.sha,
+          })),
+        },
+      }),
+      getContent: async ({ path, ref, request }) => {
         world.lastContentRef = ref
         world.reads++
         world.contentRefs.push(ref)
+        world.contentFetches.push(request?.fetch ?? null)
         if (world.getContentError) throw world.getContentError
-        const commit = ref === 'heads/master' ? world.repo.head : ref // the live head, or a commit
+        const commit = !ref || ref === 'heads/master' ? world.repo.head : ref // default/live head, or a commit
         const entry = world.repo.trees[world.repo.commits[commit].tree][path]
         // the server answers at the head of the request; a held read delays the answer's delivery
         if (world.holdingContent) await new Promise(resolve => world.contentWaiters.push(resolve))
         if (!entry) throw Object.assign(new Error('Not Found'), { status: 404 })
-        return { data: { sha: entry.sha } }
+        return { data: { sha: entry.sha, content: Buffer.from(entry.content).toString('base64') } }
       },
     },
   }
@@ -123,18 +213,49 @@ function makeWorld({ holdTree = false, items = ['session1'] } = {}) {
     Math,
     RegExp,
     String,
+    atob,
+    btoa,
+    decodeURIComponent,
+    encodeURIComponent,
     console,
-    window: { _primary: true },
+    window: {
+      _primary: true,
+      ...(holdReload
+        ? {
+            _hold_reload: (id, name) => {
+              const rec = { id, name, active: true, releases: 0 }
+              world.holds.push(rec)
+              return () => {
+                rec.active = false
+                rec.releases++
+              }
+            },
+          }
+        : {}),
+    },
     setTimeout: fn => world.timers.push(fn),
     _hash_160_sha1: bytes => 'h' + Buffer.from(bytes).toString('hex'),
-    _exists: () => true,
+    _exists: id => !world.deleted.has(id),
     _modal: async () => 'msg', // truthy: a /prune is confirmed
     _modal_close: async () => {},
     _modal_update: () => {},
     alert: msg => world.logs.push(['alert', msg]),
-    _items: () => Object.values(world.items),
+    _items: () => Object.values(world.items).filter(it => !world.deleted.has(it.id)),
+    Octokit: function () {
+      return github
+    },
+    _: {
+      pull: (arr, v) => {
+        const i = arr.indexOf(v)
+        if (i >= 0) arr.splice(i, 1)
+      },
+    },
     merge: (a, b) => ({ ...a, ...b }),
     encodeBase64: () => '',
+    fetch: async (url, init) => {
+      world.fetchCalls.push({ url, init })
+      return { ok: true, status: 200 }
+    },
     _this: {
       store: { items: {}, github, _push: undefined, external_base: false, verified: {} }, // as init leaves it
       global_store: { dest: 'o/r', commit_sha: 'c0', tree_sha: 't0' },
@@ -142,8 +263,16 @@ function makeWorld({ holdTree = false, items = ['session1'] } = {}) {
       warn: (...a) => world.logs.push(['warn', ...a]),
       error: (...a) => world.logs.push(['error', ...a]),
       debug: () => {},
+      dispatch_task,
+      cancel_task,
+      pending_task,
     },
-    _item: id => (id === '#updater' ? undefined : world.items[id]),
+    _item: id => {
+      if (id === '#updater') return undefined
+      const direct = world.items[id]
+      if (direct) return world.deleted.has(direct.id) ? undefined : direct
+      return Object.values(world.items).find(it => it.saved_id === id && !world.deleted.has(it.id))
+    },
   }
   vm.createContext(sandbox)
   vm.runInContext(src, sandbox)
@@ -160,6 +289,13 @@ function makeWorld({ holdTree = false, items = ['session1'] } = {}) {
       saving: false,
       store: { _pusher: { auto_push_disabled: false } },
       read: () => '',
+      write: text => {
+        if (world.declineWrite) return false
+        if (id === items[0]) world.text = text
+        else world.items[id].text = text
+        world.change(false, false, id)
+        return true
+      },
       eval: () => {},
       pushable: false,
     }
@@ -169,6 +305,11 @@ function makeWorld({ holdTree = false, items = ['session1'] } = {}) {
   world.text = P
   world.change = (remote, deleted = false, id = items[0]) =>
     sandbox._on_item_change(id, world.items[id].name, world.items[id].name, deleted, remote, false)
+  // the same hook call as the app makes it: the source evaluated ANEW, in a scope of its own that
+  // shares the window with every other evaluation (the app prepends an item's code to each call)
+  world.changeFresh = (remote, deleted = false, id = items[0]) =>
+    vm.runInContext(`(function () { 'use strict';\n${src}\n; return _on_item_change })()`, sandbox)(
+      id, world.items[id].name, world.items[id].name, deleted, remote, false)
   return world
 }
 
@@ -320,9 +461,11 @@ async function run() {
     await w.sandbox._this.store._push
     const state = w.sandbox._this.store.items['doc1']
     check('S4 no fiction: remote_sha stays unset', state.remote_sha, undefined)
-    check('S4 badge surfaced', w.item.pushable, true)
+    check('S4 unmarked at refusal, decision armed', [w.item.pushable, w.sandbox._this.pending_task('pushable:doc1')], [false, true])
+    await w.advance(30_000)
+    check('S4 badge surfaced at 30s decision', w.item.pushable, true)
   }
-  // S5: auto-push disabled -> mark (badge + honest state), no push, no assumption
+  // S5: auto-push disabled -> arm decision (badge at 30s + honest state), no push, no assumption
   {
     const w = makeWorld()
     w.item.saved_id = 'doc1'
@@ -336,7 +479,9 @@ async function run() {
     const state = w.sandbox._this.store.items['doc1']
     check('S5 no second commit', w.commits.length, 1)
     check('S5 sha recorded, remote_sha honest (request push)', [state.sha === w.sandbox.github_sha(w.text), state.remote_sha === w.sandbox.github_sha(P)], [true, true])
-    check('S5 badge surfaced', w.item.pushable, true)
+    check('S5 unmarked at refusal, decision armed', [w.item.pushable, w.sandbox._this.pending_task('pushable:doc1')], [false, true])
+    await w.advance(30_000)
+    check('S5 badge surfaced at 30s decision', w.item.pushable, true)
   }
   // S7: an external commit elsewhere in the repo (the vault's item tool committed another
   // item) moved master; the automatic push of a local edit fails once, finds this item's
@@ -377,7 +522,9 @@ async function run() {
     await w.sandbox._this.store._push
     const state = w.sandbox._this.store.items['doc1']
     check('S8 no retry, nothing more pushed, the external text kept', [w.timers.length, w.pushed.length, w.fileAtHead('items/doc1.md')], [0, 1, 'changed elsewhere'])
-    check('S8 lost track and marked', [state.remote_sha, w.item.pushable], [undefined, true])
+    check('S8 lost track, unmarked at refusal, decision armed', [state.remote_sha, w.item.pushable, w.sandbox._this.pending_task('pushable:doc1')], [undefined, false, true])
+    await w.advance(30_000)
+    check('S8 marked at 30s decision', w.item.pushable, true)
     check('S8 warned about the changed file', w.logs.some(l => l[0] == 'warn' && l[1].includes('changed items/doc1.md')), true)
   }
   // S9: the one retry is rejected too (master moved again while the retry's tree was being
@@ -401,7 +548,9 @@ async function run() {
     await flush()
     await w.sandbox._this.store._push
     const state = w.sandbox._this.store.items['doc1']
-    check('S9 second rejection: no third attempt, marked, no further fetch or read', [w.timers.length, state.remote_sha, w.item.pushable, w.heads, w.reads], [0, undefined, true, 1, 1])
+    check('S9 second rejection: no third attempt, no extra read at refusal, decision armed', [w.timers.length, state.remote_sha, w.item.pushable, w.heads, w.reads, w.sandbox._this.pending_task('pushable:doc1')], [0, undefined, false, 1, 1, true])
+    await w.advance(30_000)
+    check('S9 marked at 30s decision with one blob read and no branch read', [w.item.pushable, w.heads, w.reads], [true, 1, 2])
     check('S9 warned (again)', w.logs.some(l => l[0] == 'warn' && l[1].includes('(again)')), true)
   }
   // S10 (review 0 B1): two items; an external commit changed B's file while the tab holds
@@ -428,12 +577,13 @@ async function run() {
     await flush()
     await w.sandbox._this.store._push
     const sA = w.sandbox._this.store.items['doc1'], sB = w.sandbox._this.store.items['doc2']
-    check('S10 A retries, B refused on the adopted base', [w.timers.length, sB.remote_sha, B.pushable, A.pushable], [1, undefined, true, false])
+    check('S10 A retries, B refused on the adopted base (unmarked until 30s decision)', [w.timers.length, sB.remote_sha, B.pushable, A.pushable, w.sandbox._this.pending_task('pushable:doc2')], [1, undefined, false, false, true])
     check('S10 B-external preserved', w.fileAtHead('items/doc2.md'), 'B-external')
     w.timers.splice(0).forEach(t => t())
     await flush()
     await w.sandbox._this.store._push
-    check('S10 A landed on the external head, B still preserved', [w.fileAtHead('items/doc1.md'), w.fileAtHead('items/doc2.md')], [w.text, 'B-external'])
+    await w.advance(30_000)
+    check('S10 A landed on the external head, B still preserved and marked at 30s', [w.fileAtHead('items/doc1.md'), w.fileAtHead('items/doc2.md'), B.pushable, A.pushable], [w.text, 'B-external', true, false])
     check('S10 A truthful', sA.sha === sA.remote_sha && sA.sha === w.sandbox.github_sha(w.text), true)
     check('S10 B warned as changed by external commits', w.logs.some(l => l[0] == 'warn' && l[1].includes('items/doc2.md changed by unknown (external)')), true)
   }
@@ -631,7 +781,9 @@ async function run() {
     w.change(false, false, 'session2')
     await flush()
     await w.sandbox._this.store._push
-    check('S16 B read at the live head, refused and marked, B-external preserved', [w.lastContentRef, B.pushable, w.sandbox._this.store.items['doc2'].remote_sha, w.fileAtHead('items/doc2.md')], ['heads/master', true, undefined, 'B-external'])
+    check('S16 B read at the live head, refused (unmarked at t=0), B-external preserved', [w.lastContentRef, B.pushable, w.sandbox._this.store.items['doc2'].remote_sha, w.fileAtHead('items/doc2.md')], ['heads/master', false, undefined, 'B-external'])
+    await w.advance(30_000)
+    check('S16 B marked at 30s decision', B.pushable, true)
     check('S16 B warned as changed by external commits', w.logs.some(l => l[0] == 'warn' && l[1].includes('items/doc2.md changed by unknown (external)')), true)
   }
   // S16b: the same in a session without a prior adoption: the deletion's adoption is the
@@ -658,7 +810,9 @@ async function run() {
     w.change(false, false, 'session2')
     await flush()
     await w.sandbox._this.store._push
-    check('S16b B refused and marked, B-external preserved', [B.pushable, w.sandbox._this.store.items['doc2'].remote_sha, w.fileAtHead('items/doc2.md')], [true, undefined, 'B-external'])
+    check('S16b B refused (unmarked at t=0, decision armed), B-external preserved', [B.pushable, w.sandbox._this.store.items['doc2'].remote_sha, w.fileAtHead('items/doc2.md'), w.sandbox._this.pending_task('pushable:doc2')], [false, undefined, 'B-external', true])
+    await w.advance(30_000)
+    check('S16b B marked at 30s decision', B.pushable, true)
   }
   // S17 (review 4 B3): /prune under a push's verification read. B's first push after A's
   // adoption reads at the live head; the server answers at that head but the answer is held;
@@ -685,7 +839,9 @@ async function run() {
     await pruning
     await flush()
     await w.sandbox._this.store._push
-    check('S17 B rejected on its base, refused at the fetched head and marked, B-external preserved, the prune landed', [w.submitted.some(([parent]) => parent === base), B.pushable, w.sandbox._this.store.items['doc2'].remote_sha, w.fileAtHead('items/doc2.md'), w.fileAtHead('items/other.md'), w.fileAtHead('items/doc1.md')], [true, true, undefined, 'B-external', undefined, w.text])
+    check('S17 B rejected on its base, refused at the fetched head (unmarked at t=0), B-external preserved, the prune landed', [w.submitted.some(([parent]) => parent === base), B.pushable, w.sandbox._this.store.items['doc2'].remote_sha, w.fileAtHead('items/doc2.md'), w.fileAtHead('items/other.md'), w.fileAtHead('items/doc1.md')], [true, false, undefined, 'B-external', undefined, w.text])
+    await w.advance(30_000)
+    check('S17 B marked at 30s decision', B.pushable, true)
     check('S17 B warned as changed at the fetched head, last_prune moved', [w.logs.some(l => l[0] == 'warn' && l[1].includes('that changed items/doc2.md')), w.branches['heads/last_prune']], [true, w.repo.head])
   }
   // S18: /prune keeps the verified items verified when master is at the base already (no
@@ -714,6 +870,1382 @@ async function run() {
     await flush()
     await w.sandbox._this.store._push
     check('S18 the next push of an item reads once at the live head and lands', [w.reads, w.lastContentRef, w.fileAtHead('items/doc2.md'), B.pushable], [reads + 1, 'heads/master', 'B3', false])
+  }
+  // --- R1-R4 & O1-O5: delayed per-item mark decision (review 0 blockers + ordinary rules) ---
+  // R1a (review 0 #1): initially UNMARKED installed item edited S -> T while outside writer
+  // puts T in the account mirror first -> P3 refuses before _side_push_item and must mark
+  // immediately (at t=0), with zero extra reads and no delayed task
+  {
+    const w = makeWorld()
+    w.item.saved_id = 'doc1'
+    w.item.attr = { source: 'https://github.com/o/src/blob/master/a.md' }
+    w.text = 'S'
+    w.change(false)
+    await flush()
+    await w.sandbox._this.store._push // pushed S; pushable is false
+    w.externalCommit('items/doc1.md', 'T') // outside writer mirrors T first
+    const readsBefore = w.reads
+    w.text = 'T'
+    w.change(false) // P3 refuses before _side_push_item
+    await flush()
+    await w.sandbox._this.store._push
+    check('R1a installed item initially clear marks at once on P3, no task, no extra read', [w.item.pushable, w.sandbox._this.pending_task('pushable:doc1'), w.reads - readsBefore], [true, false, 1])
+  }
+  // R1b (review 0 #1): custom side-push item initially clear marks at once on P8 without reading
+  // mirror or triggering global_store auto-save; later local save while marked arms no task
+  {
+    const w = makeWorld()
+    w.item.saved_id = 'doc1'
+    let globalStoreReads = 0
+    w.item._global_store = { _pusher: { sidepush: { owner: 'o', repo: 's', path: 'b.md' } } }
+    Object.defineProperty(w.item, 'global_store', {
+      get() {
+        globalStoreReads++
+        return w.item._global_store
+      },
+    })
+    w.externalCommit('items/doc1.md', 'B-mirrored')
+    w.text = 'B-mirrored'
+    w.sandbox._this.store.items['doc1'] = { sha: 'old', remote_sha: undefined }
+    w.change(false) // P8 while initially pushable === false
+    await flush()
+    await w.sandbox._this.store._push
+    check('R1b custom sidepush item initially clear marks at once, 0 reads, no task, _global_store read-only', [w.item.pushable, w.sandbox._this.pending_task('pushable:doc1'), w.reads, globalStoreReads], [true, false, 0, 0])
+    w.change(false) // local save while already marked -> still no task, still marked
+    await flush()
+    await w.advance(30_000)
+    check('R1b local save of marked sidepush item never clears or schedules', [w.item.pushable, w.sandbox._this.pending_task('pushable:doc1'), w.reads], [true, false, 0])
+  }
+  // R2a (review 0 #2 forward): startup marks P while mirror holds R (remote_sha = sha(R));
+  // bridge appends reply PR and mirrors PR (delivered -> P7 -> stays clear at 30s);
+  // owner then restores R -> 30s decision reads PR != R and MUST mark (no stale remote_sha shortcut)
+  {
+    const w = makeWorld()
+    w.item.saved_id = 'doc1'
+    const R = '#chat topic\n<<user>> earlier'
+    const PR = append(P, reply('bridge answer'))
+    w.externalCommit('items/doc1.md', R)
+    w.text = P
+    w.sandbox._this.store.items['doc1'] = { sha: w.sandbox.github_sha(P), remote_sha: w.sandbox.github_sha(R) }
+    w.item.pushable = true // startup mark
+    w.externalCommit('items/doc1.md', PR) // bridge mirrors reply PR
+    w.item.pushable = false // remote text update clears prior tab mark in index.svelte
+    w.text = PR
+    w.change(true) // P7 ('mark' because sha(P) != remote_sha(R)): keeps remote_sha = sha(R)
+    await flush()
+    await w.advance(30_000)
+    check('R2a after mirrored reply: stays clear at 30s, remote_sha still old sha(R)', [w.item.pushable, w.sandbox._this.store.items['doc1'].remote_sha === w.sandbox.github_sha(R)], [false, true])
+    w.text = R // owner restores R while GitHub holds PR
+    w.change(false) // P8 -> arms 30s decision
+    await flush()
+    await w.advance(30_000)
+    check('R2a owner restores R while mirror holds PR: marked at 30s (no remote_sha shortcut)', w.item.pushable, true)
+  }
+  // R2b (review 0 #2 inverse): startup marks A while mirror holds B (remote_sha = sha(B));
+  // owner saves B -> clears mark at 30s both with auto-push on and with auto-push disabled
+  for (const disabled of [false, true]) {
+    const w = makeWorld()
+    w.item.saved_id = 'doc1'
+    w.item.store._pusher.auto_push_disabled = disabled
+    w.externalCommit('items/doc1.md', 'B')
+    w.text = 'A'
+    w.sandbox._this.store.items['doc1'] = { sha: w.sandbox.github_sha('A'), remote_sha: w.sandbox.github_sha('B') }
+    w.item.pushable = true // startup mark
+    w.text = 'B'
+    w.change(false) // local save back to mirror text
+    await flush()
+    check(`R2b startup mark cleared on edit back to mirror (disabled=${disabled}): armed`, [w.item.pushable, w.sandbox._this.pending_task('pushable:doc1')], [true, true])
+    await w.advance(30_000)
+    check(`R2b startup mark cleared at 30s (disabled=${disabled})`, [w.item.pushable, w.sandbox._this.pending_task('pushable:doc1')], [false, false])
+  }
+  // R3a (review 0 #3, saved while pending): auto_push_disabled, bridge reply arms 30s decision;
+  // bridge mirrors reply at 10s, owner saves local follow-up at 15s -> 30s decision compares
+  // live follow-up text against mirror and marks
+  {
+    const w = makeWorld()
+    w.item.saved_id = 'doc1'
+    w.change(false)
+    await flush()
+    await w.sandbox._this.store._push // pushed P
+    w.item.store._pusher.auto_push_disabled = true
+    const PR = append(P, reply('R3a'))
+    w.text = PR
+    w.change(true) // P7 -> arms 30s decision
+    await flush()
+    await w.advance(10_000)
+    w.externalCommit('items/doc1.md', PR) // mirror catches up with reply
+    await w.advance(5_000)
+    w.text = PR + '\nowner follow-up'
+    w.change(false) // local follow-up while auto_push_disabled and task pending
+    await flush()
+    check('R3a unmarked before 30s, task still pending', [w.item.pushable, w.sandbox._this.pending_task('pushable:doc1')], [false, true])
+    await w.advance(15_000) // reaches t=30s
+    check('R3a 30s decision evaluates live follow-up and marks', w.item.pushable, true)
+  }
+  // R3b (review 0 #3, saved while GET is in flight): auto_push_disabled, bridge reply mirrored;
+  // at 30s GET starts and is held (sees reply); owner saves local follow-up during the GET;
+  // releasing GET must compare with live follow-up text AFTER the await and mark
+  {
+    const w = makeWorld()
+    w.item.saved_id = 'doc1'
+    w.change(false)
+    await flush()
+    await w.sandbox._this.store._push
+    w.item.store._pusher.auto_push_disabled = true
+    const PR = append(P, reply('R3b'))
+    w.text = PR
+    w.change(true) // P7 -> arms 30s decision
+    await flush()
+    w.externalCommit('items/doc1.md', PR) // mirror holds PR when GET runs
+    w.holdingContent = true
+    await w.advance(30_000) // decision fires, GET held with snapshot of PR
+    check('R3b decision GET in flight', w.contentWaiters.length, 1)
+    w.text = PR + '\nfollow-up during GET'
+    w.change(false) // local save while GET is held
+    await flush()
+    w.holdingContent = false
+    w.contentWaiters.splice(0).forEach(r => r())
+    await flush()
+    await w.sandbox._this.store._push
+    await flush()
+    check('R3b live text after await wins: marked despite GET seeing reply', [w.item.pushable, w.sandbox._this.pending_task('pushable:doc1')], [true, true])
+  }
+  // R3d (review 0 #3 exact Sitting-1 repro): GET held at t=0 when bridge reply arrives with
+  // auto_push_disabled; local follow-up saved immediately, then GET released -> Sitting 1
+  // discarded the obsolete GET and ended pushable=false; delayed decision marks at 30s
+  {
+    const w = makeWorld()
+    w.item.saved_id = 'doc1'
+    w.change(false)
+    await flush()
+    await w.sandbox._this.store._push
+    w.item.store._pusher.auto_push_disabled = true
+    w.holdingContent = true
+    const PR = append(P, reply('R3d'))
+    w.text = PR
+    w.change(true) // P7
+    await flush()
+    w.text = PR + '\nfollow-up before GET returns'
+    w.change(false) // local save while auto_push_disabled
+    await flush()
+    w.holdingContent = false
+    w.contentWaiters.splice(0).forEach(r => r())
+    await flush()
+    await w.sandbox._this.store._push
+    await w.advance(30_000)
+    check('R3d follow-up saved immediately after P7 still gets decided and marked', w.item.pushable, true)
+  }
+  // R3c: local save of already-marked ordinary item AFTER its previous task ended re-arms decision
+  {
+    const w = makeWorld()
+    w.item.saved_id = 'doc1'
+    w.item.store._pusher.auto_push_disabled = true
+    w.externalCommit('items/doc1.md', 'M1')
+    w.text = 'T1'
+    w.item.pushable = true
+    w.text = 'M1'
+    w.change(false) // auto_push_disabled, marked -> arms fresh 30s decision
+    await flush()
+    check('R3c already-marked save with auto_push_disabled arms task', w.sandbox._this.pending_task('pushable:doc1'), true)
+    await w.advance(30_000)
+    check('R3c cleared at 30s', [w.item.pushable, w.sandbox._this.pending_task('pushable:doc1')], [false, false])
+  }
+  // R3e (review 1 #2, R3 extended by one clock step): auto_push_disabled chat, bridge reply
+  // mirrored before 30s -> first look finds equality and ends; owner saves follow-up at 31s ->
+  // inconsistent remembered pair arms fresh decision, marked at 61s while repo holds older reply
+  {
+    const w = makeWorld()
+    w.item.saved_id = 'doc1'
+    w.change(false)
+    await flush()
+    await w.sandbox._this.store._push // pushed P
+    w.item.store._pusher.auto_push_disabled = true
+    const PR = append(P, reply('R3e'))
+    w.text = PR
+    w.change(true) // t=0s: P7 arms 30s decision, pair is now sha(PR) != remote_sha(P)
+    await flush()
+    await w.advance(10_000)
+    w.externalCommit('items/doc1.md', PR) // bridge mirrors reply before 30s
+    await w.advance(20_000) // t=30s: equal, clear, task ends
+    const st = w.sandbox._this.store.items['doc1']
+    check('R3e t=30s equal and ended, pair still inconsistent', [w.item.pushable, w.sandbox._this.pending_task('pushable:doc1'), st.sha !== st.remote_sha], [false, false, true])
+    await w.advance(1_000) // t=31s: owner saves follow-up
+    w.text = PR + '\nowner follow-up at 31s'
+    w.change(false)
+    await flush()
+    check('R3e t=31s follow-up with auto_push_disabled and inconsistent pair arms', [w.item.pushable, w.sandbox._this.pending_task('pushable:doc1')], [false, true])
+    await w.advance(30_000) // t=61s: repo still holds PR -> marked
+    check('R3e t=61s marked while repository holds older reply', [w.item.pushable, w.sandbox._this.pending_task('pushable:doc1')], [true, true])
+  }
+  // R3f (review 1 #2 counterpart): auto_push_disabled with a consistent pair -> local save
+  // kept back on purpose arms nothing and stays clear
+  {
+    const w = makeWorld()
+    w.item.saved_id = 'doc1'
+    w.change(false)
+    await flush()
+    await w.sandbox._this.store._push // pushed P: sha == remote_sha
+    w.item.store._pusher.auto_push_disabled = true
+    const readsBefore = w.reads
+    w.text = P + '\nkept back on purpose'
+    w.change(false)
+    await flush()
+    await w.advance(200_000)
+    check('R3f auto_push_disabled with consistent pair: save arms nothing, 0 reads, stays clear', [w.sandbox._this.pending_task('pushable:doc1'), w.item.pushable, w.reads - readsBefore], [false, false, 0])
+  }
+  // R3g (review 3 blocker, startup-marked suspended chat + local follow-up during held 30s GET):
+  // tab starts with P while repo already holds PR -> init_pusher marks chat; auto-push is off;
+  // PR arrives (snapshot clears mark, P7 arms check and leaves sha == remote_sha == sha(PR));
+  // during held 30s GET owner saves follow-up -> in BOTH hook-first and read-first orders
+  // the follow-up is marked while repo holds PR, then clears at the 100s second look once the
+  // repo holds the follow-up or stays marked while it does not
+  for (const order of ['hook-first', 'read-first']) {
+    for (const catchesUp of [false, true]) {
+      const w = makeWorld()
+      w.item.saved_id = 'doc1'
+      w.sandbox._this.global_store.token = 'tok_test'
+      const PR = append(P, reply('R3g'))
+      const FU = PR + '\nowner follow-up'
+      w.externalCommit('items/doc1.md', PR) // repo already holds PR before tab starts
+      w.text = P // tab starts with request P
+      await w.sandbox.init_pusher() // startup marks chat (sha(P) != remote_sha(PR))
+      const startupMarked = w.item.pushable
+      w.item.store._pusher.auto_push_disabled = true
+      // remote reply PR arrives: snapshot clears mark, then hook runs P7 -> sha == remote_sha == sha(PR)
+      w.item.pushable = false
+      w.text = PR
+      w.change(true)
+      await flush()
+      const pairEqual =
+        w.sandbox._this.store.items['doc1'].sha === w.sandbox._this.store.items['doc1'].remote_sha
+      w.holdingContent = true
+      await w.advance(30_000) // 30s GET starts and is held (reads PR)
+      // local save updates item.text synchronously; hook and GET settle in the given order
+      w.text = FU
+      if (order === 'hook-first') {
+        w.change(false) // save hook runs BEFORE held GET returns
+        await flush()
+        w.holdingContent = false
+        w.contentWaiters.splice(0).forEach(r => r())
+        await flush()
+        await w.sandbox._this.store._push
+        await flush()
+      } else {
+        w.holdingContent = false
+        w.contentWaiters.splice(0).forEach(r => r()) // held GET returns BEFORE save hook runs
+        await flush()
+        await w.sandbox._this.store._push
+        await flush()
+        w.change(false) // deferred save hook runs and re-arms through kept entry
+        await flush()
+        await w.advance(30_000) // fresh 30s decision evaluates FU against PR
+      }
+      check(
+        `R3g (${order}, catchesUp=${catchesUp}) follow-up marked while repo holds reply`,
+        [startupMarked, pairEqual, w.item.pushable, w.sandbox._this.pending_task('pushable:doc1')],
+        [true, true, true, true]
+      )
+      if (catchesUp) w.externalCommit('items/doc1.md', FU)
+      await w.advance(100_000) // later look: clears if repo holds FU, stays marked if not, ends either way
+      check(
+        `R3g (${order}, catchesUp=${catchesUp}) later look ${catchesUp ? 'clears' : 'keeps mark'} and ends`,
+        [w.item.pushable, w.sandbox._this.pending_task('pushable:doc1')],
+        [!catchesUp, false]
+      )
+    }
+  }
+  // R3h (R3g post-settlement save): after the 30s check settles on equality and drops the armed
+  // entry, a local follow-up saved 1s later makes 0 reads in 200s, arms no task, stays unmarked
+  {
+    const w = makeWorld()
+    w.item.saved_id = 'doc1'
+    w.sandbox._this.global_store.token = 'tok_test'
+    const PR = append(P, reply('R3h'))
+    const FU = PR + '\nowner follow-up'
+    w.externalCommit('items/doc1.md', PR)
+    w.text = P
+    await w.sandbox.init_pusher()
+    const startupMarked = w.item.pushable
+    w.item.store._pusher.auto_push_disabled = true
+    w.item.pushable = false
+    w.text = PR
+    w.change(true)
+    await flush()
+    const pairEqual =
+      w.sandbox._this.store.items['doc1'].sha === w.sandbox._this.store.items['doc1'].remote_sha
+    await w.advance(30_000) // 30s check confirms repo holds PR, settles and drops entry
+    const readsAtSettle = w.reads
+    const pendingAtSettle = w.sandbox._this.pending_task('pushable:doc1')
+    await w.advance(1_000) // 1s after settlement: local follow-up save
+    w.text = FU
+    w.change(false)
+    await flush()
+    const pendingAfterSave = w.sandbox._this.pending_task('pushable:doc1')
+    await w.advance(200_000)
+    check(
+      'R3h post-settlement save 1s after equal 30s check: 0 reads in 200s, no task, unmarked',
+      [startupMarked, pairEqual, readsAtSettle, pendingAtSettle, pendingAfterSave, w.reads - readsAtSettle, w.sandbox._this.pending_task('pushable:doc1'), w.item.pushable],
+      [true, true, 1, false, false, 0, false, false]
+    )
+  }
+  // R4a (review 0 #4, two-item independence): A armed at 0s (marked at 30s, second look at 130s);
+  // B armed at 35s must NOT touch A's 130s look; mirror catches up with A at 90s -> A clears at 130s
+  // while B decides independently at 65s and ends at 165s
+  {
+    const w = makeWorld({ items: ['s1', 's2'] })
+    const A = w.items.s1, B = w.items.s2
+    A.saved_id = 'doc1'
+    B.saved_id = 'doc2'
+    w.externalCommit('items/doc1.md', 'A-old')
+    w.externalCommit('items/doc2.md', 'B-old')
+    w.text = 'A-new'
+    B.text = 'B-new'
+    w.sandbox._this.store.items['doc1'] = { sha: 'old', remote_sha: undefined }
+    w.sandbox._this.store.items['doc2'] = { sha: 'old', remote_sha: undefined }
+    w.change(false, false, 's1') // t=0s: P8 arms pushable:doc1 for t=30s
+    await flush()
+    check('R4a t=0s A unmarked, armed', [A.pushable, w.sandbox._this.pending_task('pushable:doc1')], [false, true])
+    await w.advance(30_000) // t=30s: A run 1 marks A and schedules run 2 at t=130s
+    check('R4a t=30s A marked, run 2 armed', [A.pushable, w.sandbox._this.pending_task('pushable:doc1')], [true, true])
+    await w.advance(5_000) // t=35s: P8 arms pushable:doc2 for t=65s
+    w.change(false, false, 's2')
+    await flush()
+    const readsAt35 = w.reads
+    await w.advance(30_000) // t=65s: B run 1 runs (1 read); A must NOT have run early
+    check('R4a t=65s B marked on its own timer, A untouched (still 1 read since 35s)', [B.pushable, A.pushable, w.reads - readsAt35, w.sandbox._this.pending_task('pushable:doc1')], [true, true, 1, true])
+    await w.advance(25_000) // t=90s: bridge commits A-new
+    w.externalCommit('items/doc1.md', 'A-new')
+    await w.advance(40_000) // t=130s: A run 2 clears A and finishes
+    check('R4a t=130s A cleared on its independent 130s look and task ended', [A.pushable, w.sandbox._this.pending_task('pushable:doc1'), B.pushable, w.sandbox._this.pending_task('pushable:doc2')], [false, false, true, true])
+    await w.advance(35_000) // t=165s: B run 2 keeps B marked and ends
+    check('R4a t=165s B stays marked and ends', [B.pushable, w.sandbox._this.pending_task('pushable:doc2')], [true, false])
+  }
+  // R4b (review 0 #4, non-postponement): a second refusal/save for the SAME item while its
+  // task is pending must NOT postpone the armed 30s decision
+  {
+    const w = makeWorld()
+    w.item.saved_id = 'doc1'
+    w.externalCommit('items/doc1.md', 'old')
+    w.sandbox._this.store.items['doc1'] = { sha: 'old', remote_sha: undefined }
+    w.text = 'T1'
+    w.change(false) // t=0s: arms pushable:doc1 for t=30s
+    await flush()
+    await w.advance(20_000) // t=20s: another save/refusal
+    w.text = 'T2'
+    w.change(false)
+    await flush()
+    await w.advance(10_000) // t=30s (NOT 50s): original decision must fire now
+    check('R4b re-arming while pending does not postpone 30s decision', w.item.pushable, true)
+  }
+  // R5a (review 1 #1, two-tab assume path): marked at 30s; another tab's text arrives at 129s
+  // and takes the assume path -> old task cancelled: no read and no mark at 130s, clear at 230s
+  {
+    const w = makeWorld()
+    w.item.saved_id = 'doc1'
+    w.externalCommit('items/doc1.md', 'A0')
+    w.sandbox._this.store.items['doc1'] = { sha: 'old', remote_sha: undefined }
+    w.text = 'A1'
+    w.change(false) // t=0s: P8 arms 30s
+    await flush()
+    await w.advance(30_000) // t=30s: marked, second look scheduled for 130s
+    check('R5a t=30s marked, second look armed', [w.item.pushable, w.sandbox._this.pending_task('pushable:doc1')], [true, true])
+    await w.advance(99_000) // t=129s: another tab's text arrives
+    w.item.pushable = false // remote text update clears prior mark in snapshot.ts
+    w.text = 'A2-other-tab'
+    w.change(true) // takes assume path -> must cancel pushable:doc1
+    await flush()
+    const readsAt129 = w.reads
+    await w.advance(1_000) // t=130s: old task must not read or mark
+    check('R5a t=130s no read and no mark after remote assume', [w.reads - readsAt129, w.item.pushable, w.sandbox._this.pending_task('pushable:doc1')], [0, false, false])
+    await w.advance(1_000) // t=131s: originating tab commits A2
+    w.externalCommit('items/doc1.md', 'A2-other-tab')
+    await w.advance(99_000) // t=230s: still clear
+    check('R5a t=230s stays clear', [w.reads - readsAt129, w.item.pushable, w.sandbox._this.pending_task('pushable:doc1')], [0, false, false])
+  }
+  // R5b (review 1 #1, in-flight read): marked at 30s; at 130s last-look GET is already in flight
+  // when another tab's text arrives on the assume path -> cancelled via _on_cancel, no mark when
+  // the in-flight GET completes, clear at 230s
+  {
+    const w = makeWorld()
+    w.item.saved_id = 'doc1'
+    w.externalCommit('items/doc1.md', 'A0')
+    w.sandbox._this.store.items['doc1'] = { sha: 'old', remote_sha: undefined }
+    w.text = 'A1'
+    w.change(false) // t=0s: P8 arms 30s
+    await flush()
+    await w.advance(30_000) // t=30s: marked, second look scheduled for 130s
+    w.holdingContent = true
+    await w.advance(100_000) // t=130s: second-look GET starts and is held (sees A0)
+    check('R5b t=130s marked and last-look GET in flight', [w.item.pushable, w.contentWaiters.length], [true, 1])
+    w.item.pushable = false // remote text update clears prior mark in snapshot.ts
+    w.text = 'A2-other-tab'
+    w.change(true) // takes assume path while GET is in flight -> cancels task + sets cancelled
+    await flush()
+    w.holdingContent = false
+    w.contentWaiters.splice(0).forEach(r => r())
+    await flush()
+    await w.sandbox._this.store._push
+    await flush()
+    check('R5b in-flight GET ends without mark after remote assume', [w.item.pushable, w.sandbox._this.pending_task('pushable:doc1')], [false, false])
+    await w.advance(1_000) // t=131s: originating tab commits A2
+    w.externalCommit('items/doc1.md', 'A2-other-tab')
+    await w.advance(99_000) // t=230s: still clear
+    check('R5b t=230s stays clear', [w.item.pushable, w.sandbox._this.pending_task('pushable:doc1')], [false, false])
+  }
+  // R5c (review 2 blocker, 30s check settles between snapshot and deferred hook):
+  // index.svelte applies remote snapshot + clears pushable synchronously, then dispatches
+  // _on_item_change via setTimeout; if the 30s GET settles before that hook runs, it must
+  // see live text != armed sha, apply nothing and end -> clear after hook, at 130s and 230s
+  {
+    const w = makeWorld()
+    w.item.saved_id = 'doc1'
+    w.externalCommit('items/doc1.md', 'A0')
+    w.sandbox._this.store.items['doc1'] = { sha: 'old', remote_sha: undefined }
+    w.text = 'A1'
+    w.change(false) // t=0s: P8 arms 30s
+    await flush()
+    w.holdingContent = true
+    await w.advance(30_000) // t=30s: first-look GET starts and is held (sees A0)
+    check('R5c t=30s first-look GET in flight', w.contentWaiters.length, 1)
+    // 1. snapshot applies remote text and clears mark (hook still queued)
+    w.item.pushable = false
+    w.text = 'A2-other-tab'
+    // 2. 30s GET settles BEFORE the deferred hook runs
+    w.holdingContent = false
+    w.contentWaiters.splice(0).forEach(r => r())
+    await flush()
+    await w.sandbox._this.store._push
+    await flush()
+    // 3. deferred hook is delivered and takes assume
+    w.change(true)
+    await flush()
+    check('R5c snapshot -> 30s GET -> hook: no mark and no pending task', [w.item.pushable, w.sandbox._this.pending_task('pushable:doc1')], [false, false])
+    const readsAfterHook = w.reads
+    await w.advance(1_000) // t=31s: originating tab commits A2
+    w.externalCommit('items/doc1.md', 'A2-other-tab')
+    await w.advance(99_000) // t=130s
+    check('R5c t=130s stays clear with no extra reads', [w.item.pushable, w.sandbox._this.pending_task('pushable:doc1'), w.reads - readsAfterHook], [false, false, 0])
+    await w.advance(100_000) // t=230s
+    check('R5c t=230s stays clear with no extra reads', [w.item.pushable, w.sandbox._this.pending_task('pushable:doc1'), w.reads - readsAfterHook], [false, false, 0])
+  }
+  // R5d (review 2 blocker, 130s last-look GET settles between snapshot and deferred hook):
+  // same three-event order when the read that finishes is the final 130s look
+  {
+    const w = makeWorld()
+    w.item.saved_id = 'doc1'
+    w.externalCommit('items/doc1.md', 'A0')
+    w.sandbox._this.store.items['doc1'] = { sha: 'old', remote_sha: undefined }
+    w.text = 'A1'
+    w.change(false) // t=0s: P8 arms 30s
+    await flush()
+    await w.advance(30_000) // t=30s: marked, second look armed for 130s
+    w.holdingContent = true
+    await w.advance(100_000) // t=130s: last-look GET starts and is held (sees A0)
+    check('R5d t=130s marked and last-look GET in flight', [w.item.pushable, w.contentWaiters.length], [true, 1])
+    // 1. snapshot applies remote text and clears mark (hook still queued)
+    w.item.pushable = false
+    w.text = 'A2-other-tab'
+    // 2. 130s GET settles BEFORE the deferred hook runs
+    w.holdingContent = false
+    w.contentWaiters.splice(0).forEach(r => r())
+    await flush()
+    await w.sandbox._this.store._push
+    await flush()
+    // 3. deferred hook is delivered and takes assume
+    w.change(true)
+    await flush()
+    check('R5d snapshot -> 130s GET -> hook: no mark and no pending task', [w.item.pushable, w.sandbox._this.pending_task('pushable:doc1')], [false, false])
+    const readsAfterHook = w.reads
+    await w.advance(1_000) // t=131s: originating tab commits A2
+    w.externalCommit('items/doc1.md', 'A2-other-tab')
+    await w.advance(99_000) // t=230s
+    check('R5d t=230s stays clear with no extra reads', [w.item.pushable, w.sandbox._this.pending_task('pushable:doc1'), w.reads - readsAfterHook], [false, false, 0])
+  }
+  // O1: ordinary items across all 5 refusal places (P1, P2, P3, P7, P8) NEVER show a mark when
+  // the mirror already holds item.text or catches up before the 30s decision
+  {
+    // O1a (P3): repo already holds item.text at refusal
+    const w = makeWorld()
+    w.item.saved_id = 'doc1'
+    w.change(false)
+    await flush()
+    await w.sandbox._this.store._push
+    const next = P + '\nmirrored by bridge'
+    w.externalCommit('items/doc1.md', next)
+    w.text = next
+    w.change(false) // P3
+    await flush()
+    await w.sandbox._this.store._push
+    const at0 = w.item.pushable
+    await w.advance(30_000)
+    check('O1a P3 already mirrored: never marked, auto-push still stopped, task ended', [at0, w.item.pushable, w.sandbox._this.store.items['doc1'].remote_sha, w.sandbox._this.pending_task('pushable:doc1')], [false, false, undefined, false])
+  }
+  {
+    // O1b (P1): adopted external base, pre-write check refuses, mirror catches up at 20s
+    const w = await adoptedWorld()
+    const B = w.items.session2
+    w.externalCommit('items/doc2.md', 'B-ext')
+    B.text = 'B-next'
+    w.change(false, false, 'session2') // P1
+    await flush()
+    await w.sandbox._this.store._push
+    const at0 = B.pushable
+    await w.advance(20_000)
+    const at20 = B.pushable
+    w.externalCommit('items/doc2.md', 'B-next')
+    await w.advance(10_000)
+    check('O1b P1 catches up at 20s: never marked at 0s, 20s, or 30s', [at0, at20, B.pushable, w.sandbox._this.pending_task('pushable:doc2')], [false, false, false, false])
+  }
+  {
+    // O1c (P2): second non-ff rejection ((again)), mirror already holds text
+    const w = makeWorld()
+    w.item.saved_id = 'doc1'
+    w.externalCommit('items/other.md', 'x')
+    w.change(false)
+    await flush()
+    await w.sandbox._this.store._push
+    w.holding = true
+    w.timers.splice(0).forEach(t => t())
+    await flush()
+    w.externalCommit('items/doc1.md', P)
+    w.holding = false
+    w.treeWaiters.splice(0).forEach(r => r())
+    await flush()
+    await w.sandbox._this.store._push
+    const at0 = w.item.pushable
+    await w.advance(30_000)
+    check('O1c P2 (again) already mirrored: never marked, no third attempt', [at0, w.item.pushable, w.timers.length, w.sandbox._this.pending_task('pushable:doc1')], [false, false, 0, false])
+  }
+  {
+    // O1d (P7): bridge reply with auto_push_disabled, mirror catches up at 20s
+    const w = makeWorld()
+    w.item.saved_id = 'doc1'
+    w.change(false)
+    await flush()
+    await w.sandbox._this.store._push
+    w.item.store._pusher.auto_push_disabled = true
+    const rText = append(P, reply('caught up at 20s'))
+    w.text = rText
+    w.change(true) // P7
+    await flush()
+    const at0 = w.item.pushable
+    await w.advance(20_000)
+    w.externalCommit('items/doc1.md', rText)
+    await w.advance(10_000)
+    check('O1d P7 catches up at 20s: never marked', [at0, w.item.pushable, w.sandbox._this.pending_task('pushable:doc1')], [false, false, false])
+  }
+  {
+    // O1e (P8): inconsistent state, mirror catches up at 20s
+    const w = makeWorld()
+    w.item.saved_id = 'doc1'
+    w.sandbox._this.store.items['doc1'] = { sha: 'old', remote_sha: undefined }
+    w.text = 'synced-at-20s'
+    w.change(false) // P8
+    await flush()
+    const at0 = w.item.pushable
+    await w.advance(20_000)
+    w.externalCommit('items/doc1.md', 'synced-at-20s')
+    await w.advance(10_000)
+    check('O1e P8 catches up at 20s: never marked', [at0, w.item.pushable, w.sandbox._this.pending_task('pushable:doc1')], [false, false, false])
+  }
+  // O2: persistent diff + absent file (404): unmarked at 0s, marked at 30s, stays marked and
+  // stops after the 130s second look (no polling afterwards); late catch-up at 80s clears at 130s
+  {
+    const w = makeWorld()
+    w.item.saved_id = 'doc1'
+    w.sandbox._this.store.items['doc1'] = { sha: 'old', remote_sha: undefined }
+    w.text = 'absent-in-repo' // items/doc1.md is 404 in repo
+    w.change(false)
+    await flush()
+    await w.advance(29_000)
+    const at29 = w.item.pushable
+    await w.advance(1_000) // t=30s
+    const at30 = w.item.pushable
+    await w.advance(100_000) // t=130s
+    const readsAt130 = w.reads
+    await w.advance(200_000) // t=330s: must not poll again
+    check('O2a absent file (404) marks at 30s, stays marked after 130s and stops polling', [at29, at30, w.item.pushable, w.sandbox._this.pending_task('pushable:doc1'), readsAt130, w.reads], [false, true, true, false, 2, 2])
+  }
+  {
+    const w = makeWorld()
+    w.item.saved_id = 'doc1'
+    w.externalCommit('items/doc1.md', 'old')
+    w.sandbox._this.store.items['doc1'] = { sha: 'old', remote_sha: undefined }
+    w.text = 'late-flush'
+    w.change(false)
+    await flush()
+    await w.advance(30_000)
+    const at30 = w.item.pushable
+    await w.advance(50_000) // t=80s: bridge flushes
+    w.externalCommit('items/doc1.md', 'late-flush')
+    await w.advance(50_000) // t=130s
+    check('O2b late catch-up at 80s: marked at 30s, cleared at 130s and task ended', [at30, w.item.pushable, w.sandbox._this.pending_task('pushable:doc1')], [true, false, false])
+  }
+  // O3: failed read at 30s decision marks pushable and retries once at 130s then ends
+  {
+    const w = makeWorld()
+    w.item.saved_id = 'doc1'
+    w.externalCommit('items/doc1.md', 'T1')
+    w.sandbox._this.store.items['doc1'] = { sha: 'old', remote_sha: undefined }
+    w.text = 'T1'
+    w.getContentError = Object.assign(new Error('Service Unavailable'), { status: 503 })
+    w.change(false)
+    await flush()
+    await w.advance(30_000)
+    check('O3 failed read at 30s marks and arms 100s retry', [w.item.pushable, w.sandbox._this.pending_task('pushable:doc1')], [true, true])
+    w.getContentError = null // network recovers before 130s
+    await w.advance(100_000)
+    check('O3 recovery at 130s clears mark and ends', [w.item.pushable, w.sandbox._this.pending_task('pushable:doc1')], [false, false])
+  }
+  // O4: single fresh getContent at heads/master with cache: 'no-cache' (0 getBranch calls),
+  // while pre-write check at line 333 keeps default fetch (null)
+  {
+    const w = await adoptedWorld()
+    const B = w.items.session2
+    w.externalCommit('items/doc2.md', 'B-ext')
+    B.text = 'B-local'
+    const headsBefore = w.heads
+    const fetchesBefore = w.contentFetches.length
+    w.change(false, false, 'session2') // P1: line 333 getContent (default fetch), then arms 30s
+    await flush()
+    await w.sandbox._this.store._push
+    await w.advance(30_000) // decision: 1 getContent at heads/master with fresh_octokit_fetch, 0 getBranch
+    const [preWriteFetch, decisionFetch] = w.contentFetches.slice(fetchesBefore)
+    if (typeof decisionFetch == 'function')
+      await decisionFetch('https://api.github.com/repos/o/r/contents/items/doc2.md?ref=heads/master', { method: 'GET' })
+    check('O4 0 getBranch in decision; line 333 default fetch, decision uses cache: no-cache at heads/master', [w.heads - headsBefore, w.lastContentRef, preWriteFetch, typeof decisionFetch, w.fetchCalls[w.fetchCalls.length - 1]?.init?.cache ?? null], [0, 'heads/master', null, 'function', 'no-cache'])
+  }
+  // O5: deletion and real push/pull settlements retire pending decision cleanly
+  {
+    // O5a: deleted item before 30s -> ends with 0 reads
+    const w = makeWorld()
+    w.item.saved_id = 'doc1'
+    w.sandbox._this.store.items['doc1'] = { sha: 'old', remote_sha: undefined }
+    w.change(false) // arms 30s
+    await flush()
+    w.deleted.add('session1')
+    await w.advance(30_000)
+    check('O5a deleted before 30s: task ends with 0 reads', [w.reads, w.sandbox._this.pending_task('pushable:doc1')], [0, false])
+  }
+  // O5a2: retained armed entry (read met another text, no hook followed) with distinct session
+  // and saved ids is removed when the deletion hook fires after the item is gone
+  for (const [kind, delId] of [['session id', 'session1'], ['saved id', 'doc1']]) {
+    const w = makeWorld()
+    w.item.saved_id = 'doc1'
+    w.externalCommit('items/doc1.md', 'A0')
+    w.sandbox._this.store.items['doc1'] = { sha: 'old', remote_sha: undefined }
+    w.text = 'A1'
+    w.change(false) // arms 30s with _armed_marks.doc1 = { sha: sha('A1'), id: 'session1' }
+    await flush()
+    w.text = 'A2' // text changes with no hook; 30s read ends task while leaving entry open
+    await w.advance(30_000)
+    const openBefore = [
+      w.item.id !== w.item.saved_id,
+      w.reads,
+      w.sandbox._this.pending_task('pushable:doc1'),
+      'doc1' in (w.sandbox._this.store._armed_marks ?? {}),
+    ]
+    w.deleted.add('session1') // item is gone before deferred deletion hook fires
+    w.sandbox._on_item_change(delId, w.item.name, w.item.name, true, false, false)
+    await flush()
+    check(
+      `O5a2 deletion by ${kind} after item is gone removes retained armed entry`,
+      [openBefore, !w.sandbox._item('session1') && !w.sandbox._item('doc1'), 'doc1' in (w.sandbox._this.store._armed_marks ?? {})],
+      [[true, 1, false, true], true, false]
+    )
+  }
+  {
+    // O5b: manual push before 30s cancels pending decision
+    const w = makeWorld()
+    w.item.saved_id = 'doc1'
+    w.externalCommit('items/doc1.md', 'old')
+    w.sandbox._this.store.items['doc1'] = { sha: 'old', remote_sha: undefined }
+    w.text = 'new-local'
+    w.change(false) // P8 arms 30s
+    await flush()
+    check('O5b armed before manual push', w.sandbox._this.pending_task('pushable:doc1'), true)
+    // adopt head and manual push settles item
+    w.sandbox.adopt_head(await w.sandbox.branch_head(w.github, 'o', 'r', 'o/r'))
+    await w.sandbox.push_item(w.item, true)
+    const readsAfterPush = w.reads
+    await w.advance(30_000)
+    check('O5b manual push retired pending task (0 reads at 30s)', [w.sandbox._this.pending_task('pushable:doc1'), w.reads - readsAfterPush, w.item.pushable], [false, 0, false])
+  }
+  {
+    // O5b2 (review 1 settlement): manual push of older text P held after capturing outgoing text;
+    // bridge reply PR arrives and arms decision; older push P lands -> must NOT cancel PR's task,
+    // which then evaluates PR against pushed P at 30s and marks
+    const w = makeWorld()
+    w.item.saved_id = 'doc1'
+    const R = '#chat topic\n<<user>> earlier'
+    w.externalCommit('items/doc1.md', R)
+    w.sandbox.adopt_head(await w.sandbox.branch_head(w.github, 'o', 'r', 'o/r'))
+    w.text = P
+    w.sandbox._this.store.items['doc1'] = { sha: w.sandbox.github_sha(P), remote_sha: w.sandbox.github_sha(R) }
+    w.item.pushable = true // startup mark
+    w.holding = true
+    w.item.pushable = false // as _on_command_push does before manual push
+    const pushDone = w.sandbox.push_item(w.item, true)
+    await flush()
+    const PR = append(P, reply('O5b2'))
+    w.text = PR
+    w.change(true) // P7 ('mark' on inconsistent state at predecessor P) arms pushable:doc1
+    await flush()
+    check('O5b2 reply armed decision while older push in flight', [w.treeWaiters.length, w.sandbox._this.pending_task('pushable:doc1')], [1, true])
+    w.holding = false
+    w.treeWaiters.splice(0).forEach(r => r())
+    await pushDone
+    await flush()
+    check('O5b2 landed push of older text P kept decision for newer text PR', [w.fileAtHead('items/doc1.md'), w.sandbox._this.pending_task('pushable:doc1'), w.item.pushable], [P, true, false])
+    await w.advance(30_000)
+    check('O5b2 30s decision evaluates newer text PR against P and marks', [w.item.pushable, w.sandbox._this.pending_task('pushable:doc1')], [true, true])
+  }
+  {
+    // O5b3 (review 3 O5b2 variant): older manual push lands (making state.sha == state.remote_sha
+    // while reply PR's decision stays pending), then the chat with auto-push off is saved again ->
+    // local save refreshes through the armed entry and gets marked at 30s while repo holds P
+    const w = makeWorld()
+    w.item.saved_id = 'doc1'
+    const R = '#chat topic\n<<user>> earlier'
+    w.externalCommit('items/doc1.md', R)
+    w.sandbox.adopt_head(await w.sandbox.branch_head(w.github, 'o', 'r', 'o/r'))
+    w.text = P
+    w.sandbox._this.store.items['doc1'] = { sha: w.sandbox.github_sha(P), remote_sha: w.sandbox.github_sha(R) }
+    w.item.pushable = true
+    w.item.store._pusher.auto_push_disabled = true
+    w.holding = true
+    w.item.pushable = false // as _on_command_push does before manual push
+    const pushDone = w.sandbox.push_item(w.item, true)
+    await flush()
+    const PR = append(P, reply('O5b3'))
+    w.text = PR
+    w.change(true) // P7 arms pushable:doc1 for PR
+    await flush()
+    w.holding = false
+    w.treeWaiters.splice(0).forEach(r => r())
+    await pushDone // lands P: state.sha == state.remote_sha == sha(P), task for PR stays pending
+    await flush()
+    const st = w.sandbox._this.store.items['doc1']
+    w.text = PR + '\nfollow-up after push'
+    w.change(false) // local save while auto-push off and remembered pair equal
+    await flush()
+    await w.advance(30_000)
+    check('O5b3 suspended chat saved after older manual push lands: pair equal, marked at 30s', [st.sha === st.remote_sha, w.item.pushable, w.sandbox._this.pending_task('pushable:doc1')], [true, true, true])
+  }
+  {
+    // O5c: pull_item before 30s cancels pending decision (including task armed by item.write)
+    const w = makeWorld()
+    w.item.saved_id = 'doc1'
+    w.externalCommit('items/doc1.md', 'from-repo')
+    w.sandbox._this.store.items['doc1'] = { sha: 'old', remote_sha: undefined }
+    w.item.pushable = true
+    w.text = 'local-diff'
+    w.change(false) // arms 30s
+    await flush()
+    await w.sandbox.pull_item(w.item)
+    w.item.pushable = false // as _on_command_pull does after pull_item
+    const readsAfterPull = w.reads
+    await w.advance(30_000)
+    check('O5c pull_item retired pending task (0 reads at 30s)', [w.sandbox._this.pending_task('pushable:doc1'), w.reads - readsAfterPull, w.text, w.item.pushable], [false, 0, 'from-repo', false])
+  }
+  {
+    // O5d (review 1 settlement): pull_item whose write is declined (returns false) does NOT
+    // cancel the pending decision, which still evaluates and marks at 30s
+    const w = makeWorld()
+    w.item.saved_id = 'doc1'
+    w.externalCommit('items/doc1.md', 'from-repo')
+    w.sandbox._this.store.items['doc1'] = { sha: 'old', remote_sha: undefined }
+    w.text = 'local-diff'
+    w.change(false) // P8 arms 30s
+    await flush()
+    w.declineWrite = true
+    await w.sandbox.pull_item(w.item)
+    check('O5d declined pull write keeps pending task and local text', [w.sandbox._this.pending_task('pushable:doc1'), w.text, w.item.pushable], [true, 'local-diff', false])
+    await w.advance(30_000)
+    check('O5d 30s decision still marks after declined pull', [w.item.pushable, w.sandbox._this.pending_task('pushable:doc1')], [true, true])
+  }
+
+  // H1..H14: reload holds (window._hold_reload) for every owed push and deletion
+  {
+    // H1: a push that succeeds (held immediately before flush, through in-flight push, then released)
+    const w = makeWorld({ holdTree: true })
+    w.item.saved_id = 'doc1'
+    check('H1 nothing held before change', w.activeHolds(), [])
+    w.change(false)
+    check('H1 held right after change before flush', [w.treeWaiters.length, w.holds.length, w.activeHolds()], [0, 1, [{ id: 'session1', name: 'chat' }]])
+    await flush()
+    check('H1 held while push is in flight', [w.treeWaiters.length, w.holds.length, w.activeHolds()], [1, 1, [{ id: 'session1', name: 'chat' }]])
+    w.holding = false
+    w.treeWaiters.splice(0).forEach(r => r())
+    await w.sandbox._this.store._push
+    check('H1 released after push settles', [w.pushed, w.activeHolds(), w.holds.map(h => h.releases)], [[P], [], [1]])
+    // skipped push (mirror already has the text): held while queued, then released
+    w.holds.length = 0
+    await w.sandbox.push_item(w.item)
+    check('H1 skipped push takes and releases hold', [w.holds.length, w.activeHolds(), w.holds[0]?.releases], [1, [], 1])
+    // side push keeps the hold until _side_push_item settles
+    let releaseSide
+    w.sandbox._side_push_item = () => new Promise(r => (releaseSide = r))
+    w.holds.length = 0
+    const manualDone = w.sandbox.push_item(w.item, true)
+    await flush()
+    check('H1 held during _side_push_item', [typeof releaseSide, w.holds.length, w.activeHolds()], ['function', 1, [{ id: 'session1', name: 'chat' }]])
+    releaseSide()
+    await manualDone
+    check('H1 released after _side_push_item settles', [w.holds.length, w.holds[0]?.releases, w.activeHolds()], [1, 1, []])
+  }
+  {
+    // H2: a change while the item is still saving (one hold held through 1s steps until settled)
+    const w = makeWorld({ holdTree: true })
+    w.item.saved_id = 'doc1'
+    w.item.saving = true
+    w.change(false)
+    check('H2 held immediately on first saving step', [w.timers.length, w.holds.length, w.activeHolds()], [1, 1, [{ id: 'session1', name: 'chat' }]])
+    w.timers.splice(0).forEach(t => t()) // still saving: second 1s wait
+    check('H2 still one hold across 1s waits', [w.timers.length, w.holds.length, w.holds[0]?.releases, w.activeHolds()], [1, 1, 0, [{ id: 'session1', name: 'chat' }]])
+    w.item.saving = false
+    w.timers.splice(0).forEach(t => t()) // enters push_item, stalls on createTree
+    await flush()
+    check('H2 still same hold through queued/in-flight push', [w.treeWaiters.length, w.holds.length, w.holds[0]?.releases, w.activeHolds()], [1, 1, 0, [{ id: 'session1', name: 'chat' }]])
+    w.holding = false
+    w.treeWaiters.splice(0).forEach(r => r())
+    await w.sandbox._this.store._push
+    check('H2 released once push settles', [w.pushed, w.holds.length, w.holds[0]?.releases, w.activeHolds()], [[P], 1, 1, []])
+    // item deleted during 1s wait: hold released when timer sees item gone
+    const w2 = makeWorld()
+    w2.item.saved_id = 'doc1'
+    w2.item.saving = true
+    w2.change(false)
+    check('H2b held while saving before delete', w2.activeHolds(), [{ id: 'session1', name: 'chat' }])
+    w2.deleted.add('session1')
+    w2.timers.splice(0).forEach(t => t())
+    check('H2b released when deleted during 1s wait', w2.activeHolds(), [])
+    // item already mismatched before change while saving: no hold taken at all
+    const w3 = makeWorld()
+    w3.item.saved_id = 'doc1'
+    w3.sandbox._this.store.items['doc1'] = { id: 'session1', sha: 'old', remote_sha: undefined }
+    w3.item.saving = true
+    w3.change(false)
+    check('H2c already mismatched before change: no hold while saving', [w3.timers.length, w3.holds.length, w3.activeHolds()], [1, 0, []])
+    w3.item.saving = false
+    w3.timers.splice(0).forEach(t => t())
+    check('H2c still no hold when auto_push_item marks and gives up', [w3.holds.length, w3.activeHolds()], [0, []])
+    // item deleted while queued behind another push: both push and deletion holds release
+    const w4 = makeWorld({ holdTree: true, items: ['session1', 'session2'] })
+    w4.items.session1.saved_id = 'doc1'
+    w4.items.session2.saved_id = 'doc2'
+    w4.items.session2.name = '#second'
+    w4.items.session2.text = 'second-0'
+    w4.holding = false
+    w4.change(false, false, 'session2')
+    await flush()
+    await w4.sandbox._this.store._push
+    w4.holds.length = 0
+    w4.holding = true
+    w4.change(false, false, 'session1') // stalls in createTree
+    await flush()
+    w4.items.session2.text = 'second-1'
+    w4.change(false, false, 'session2') // queued behind session1
+    w4.deleted.add('session2')
+    w4.change(false, true, 'session2') // deletes store.items.doc2 and queues delete_paths
+    await flush()
+    w4.holding = false
+    w4.treeWaiters.splice(0).forEach(r => r())
+    await w4.sandbox._this.store._push.catch(() => {})
+    await flush()
+    check('H2d queued push of deleted item and its deletion both release holds', [w4.fileAtHead('items/doc2.md'), w4.activeHolds()], [undefined, []])
+  }
+  {
+    // H3: a push that fails (auto and manual): held while running, released on error
+    const w = makeWorld({ holdTree: true })
+    w.item.saved_id = 'doc1'
+    w.github.git.createCommit = async () => {
+      throw new Error('server error 500')
+    }
+    w.change(false)
+    await flush()
+    check('H3 held before failure', w.activeHolds(), [{ id: 'session1', name: 'chat' }])
+    w.holding = false
+    w.treeWaiters.splice(0).forEach(r => r())
+    await w.sandbox._this.store._push.catch(() => {})
+    check('H3 released after auto push failure', w.activeHolds(), [])
+    // manual push that fails
+    w.holds.length = 0
+    let failed = false
+    await w.sandbox.push_item(w.item, true).catch(() => (failed = true))
+    check('H3 manual push failure takes and releases hold', [failed, w.holds.length, w.activeHolds()], [true, 1, []])
+    // push_item that hits an external edit to the SAME item marks and releases its hold
+    const w2 = makeWorld()
+    w2.item.saved_id = 'doc1'
+    w2.change(false)
+    await flush()
+    await w2.sandbox._this.store._push
+    w2.holds.length = 0
+    w2.externalCommit('items/doc1.md', 'outside-conflict')
+    w2.text = P + '\nlocal-conflict'
+    w2.change(false)
+    await w2.sandbox._this.store._push
+    check('H3b push stopped and marked on external item conflict releases hold', [w2.holds.length, w2.activeHolds(), w2.timers.length], [1, [], 0])
+  }
+  {
+    // H4: a push retried after an outside commit (auto and manual): the SAME hold stands across
+    // the refused attempt and its retry (one take, no release until the retry settles)
+    const w = makeWorld()
+    w.item.saved_id = 'doc1'
+    w.change(false)
+    await flush()
+    await w.sandbox._this.store._push
+    w.holds.length = 0
+    w.externalCommit('items/other.md', 'outside')
+    w.text = P + '\nretry-auto'
+    w.change(false)
+    await w.sandbox._this.store._push // moment first attempt returns
+    check(
+      'H4 auto retry: same hold stands at return of first attempt (one take, zero releases)',
+      [w.timers.length, w.holds.length, w.holds[0]?.releases, w.activeHolds()],
+      [1, 1, 0, [{ id: 'session1', name: 'chat' }]]
+    )
+    w.holding = true
+    w.timers.splice(0).forEach(t => t())
+    await flush()
+    check(
+      'H4 auto retry: same hold stands while retry push runs',
+      [w.treeWaiters.length, w.holds.length, w.holds[0]?.releases, w.activeHolds()],
+      [1, 1, 0, [{ id: 'session1', name: 'chat' }]]
+    )
+    w.holding = false
+    w.treeWaiters.splice(0).forEach(r => r())
+    await w.sandbox._this.store._push
+    check(
+      'H4 auto retry: same hold released once retry settles',
+      [w.fileAtHead('items/doc1.md'), w.holds.length, w.holds[0]?.releases, w.activeHolds()],
+      [w.text, 1, 1, []]
+    )
+
+    // H4b: manual push retry after an outside commit also keeps the same hold continuously
+    w.holds.length = 0
+    w.externalCommit('items/other.md', 'outside-2')
+    w.text = P + '\nretry-manual'
+    await w.sandbox.push_item(w.item, true) // moment first manual attempt returns
+    check(
+      'H4b manual retry: same hold stands at return of first attempt (one take, zero releases)',
+      [w.timers.length, w.holds.length, w.holds[0]?.releases, w.activeHolds()],
+      [1, 1, 0, [{ id: 'session1', name: 'chat' }]]
+    )
+    w.timers.splice(0).forEach(t => t())
+    await flush()
+    await w.sandbox._this.store._push
+    check(
+      'H4b manual retry: same hold released once retry settles',
+      [w.fileAtHead('items/doc1.md'), w.holds.length, w.holds[0]?.releases, w.activeHolds()],
+      [w.text, 1, 1, []]
+    )
+  }
+  {
+    // H5: no hold for auto-push disabled, marked/inconsistent items, arm_mark_check, remote change, or /prune
+    const w = makeWorld()
+    w.item.saved_id = 'doc1'
+    w.item.store._pusher.auto_push_disabled = true
+    w.change(false)
+    await flush()
+    check('H5 auto-push disabled: no hold taken', [w.holds.length, w.activeHolds()], [0, []])
+
+    const w2 = makeWorld()
+    w2.item.saved_id = 'doc1'
+    w2.sandbox._this.store.items['doc1'] = { id: 'session1', sha: 'old', remote_sha: undefined }
+    w2.item.pushable = true
+    w2.change(false) // marked/inconsistent: arms delayed mark check, does not push
+    await flush()
+    check('H5 marked item: nothing held after change', [w2.holds.length, w2.activeHolds()], [0, []])
+    await w2.advance(30_000) // arm_mark_check runs
+    check('H5 arm_mark_check takes no hold', [w2.holds.length, w2.activeHolds()], [0, []])
+
+    // remote change from another window
+    const w3 = makeWorld()
+    w3.item.saved_id = 'doc1'
+    w3.text = 'edited elsewhere'
+    w3.change(true)
+    await flush()
+    check('H5 remote change takes no hold', [w3.holds.length, w3.activeHolds()], [0, []])
+
+    // /prune takes no hold
+    const w4 = makeWorld()
+    w4.item.saved_id = 'doc1'
+    w4.externalCommit('items/doc1.md', P)
+    w4.externalCommit('items/stale.md', 'old')
+    w4.sandbox.adopt_head(await w4.sandbox.branch_head(w4.github, 'o', 'r', 'o/r'))
+    await w4.sandbox._on_command_prune()
+    check('H5 /prune takes no hold', [w4.fileAtHead('items/stale.md'), w4.holds.length, w4.activeHolds()], [undefined, 0, []])
+
+    // init_pusher takes no hold (even when marking an inconsistent item pushable)
+    const w5 = makeWorld()
+    w5.item.saved_id = 'doc1'
+    w5.externalCommit('items/doc1.md', 'remote-different')
+    w5.sandbox._this.global_store.token = 'fake-token-1234'
+    await w5.sandbox.init_pusher()
+    check('H5 init_pusher takes no hold', [w5.item.pushable, w5.holds.length, w5.activeHolds()], [true, 0, []])
+  }
+  {
+    // H6: deletion (delete_item_files) held with the item's name until the removal settles
+    const w = makeWorld()
+    w.item.saved_id = 'doc1'
+    w.item.name = '#note'
+    w.change(false)
+    await flush()
+    await w.sandbox._this.store._push
+    w.holds.length = 0
+    w.holding = true
+    w.deleted.add('session1')
+    w.change(false, true)
+    await flush()
+    check('H6 named deletion held with pushed name while running', [w.treeWaiters.length, w.activeHolds()], [1, [{ id: 'session1', name: '#note' }]])
+    w.holding = false
+    w.treeWaiters.splice(0).forEach(r => r())
+    await w.sandbox._this.store._push
+    await flush()
+    check('H6 named deletion released once removal settles', [w.fileAtHead('items/doc1.md'), w.activeHolds()], [undefined, []])
+
+    // unnamed deletion falls back to saved_id (the name pusher knew)
+    const w2 = makeWorld()
+    w2.item.saved_id = 'doc2'
+    w2.change(false)
+    await flush()
+    await w2.sandbox._this.store._push
+    w2.holds.length = 0
+    w2.holding = true
+    w2.deleted.add('session1')
+    w2.change(false, true)
+    await flush()
+    check('H6 unnamed deletion held with saved_id while running', [w2.treeWaiters.length, w2.activeHolds()], [1, [{ id: 'session1', name: 'doc2' }]])
+    w2.holding = false
+    w2.treeWaiters.splice(0).forEach(r => r())
+    await w2.sandbox._this.store._push
+    await flush()
+    check('H6 unnamed deletion released once removal settles', [w2.fileAtHead('items/doc2.md'), w2.activeHolds()], [undefined, []])
+
+    // failed deletion releases its hold
+    const w3 = makeWorld()
+    w3.item.saved_id = 'doc3'
+    w3.item.name = '#faildel'
+    w3.change(false)
+    await flush()
+    await w3.sandbox._this.store._push
+    w3.holds.length = 0
+    w3.github.git.createCommit = async () => {
+      throw new Error('delete 500')
+    }
+    w3.deleted.add('session1')
+    w3.change(false, true)
+    await flush()
+    await w3.sandbox._this.store._push.catch(() => {})
+    await flush()
+    check('H6 failed deletion takes and releases hold', [w3.holds.length, w3.activeHolds()], [1, []])
+
+    // never-pushed item deletion takes no hold
+    const w4 = makeWorld()
+    w4.deleted.add('session1')
+    w4.change(false, true)
+    await flush()
+    check('H6 unpushed deletion takes no hold', [w4.holds.length, w4.activeHolds()], [0, []])
+  }
+  {
+    // H7: world without _hold_reload runs the same schedules as today
+    const w = makeWorld({ holdReload: false })
+    check('H7 no _hold_reload on window', typeof w.sandbox.window._hold_reload, 'undefined')
+    w.item.saved_id = 'doc1'
+    w.item.name = '#compat'
+    w.item.saving = true
+    w.change(false)
+    w.item.saving = false
+    w.timers.splice(0).forEach(t => t())
+    await flush()
+    await w.sandbox._this.store._push
+    w.externalCommit('items/other.md', 'outside')
+    w.text = P + '\ncompat-retry'
+    w.change(false)
+    await w.sandbox._this.store._push
+    w.timers.splice(0).forEach(t => t())
+    await flush()
+    await w.sandbox._this.store._push
+    const afterRetry = w.fileAtHead('items/doc1.md')
+    w.deleted.add('session1')
+    w.change(false, true)
+    await flush()
+    await w.sandbox._this.store._push
+    check('H7 schedules without _hold_reload: push, retry, delete all work', [afterRetry, w.fileAtHead('items/doc1.md')], [w.text, undefined])
+  }
+  {
+    // H9: a marked item saved with its editor left open: mismatch already there before change,
+    // never held over 600 timer steps (and text not re-hashed per step); closing editor pushes
+    // nothing and marks as today
+    const w = makeWorld()
+    w.item.saved_id = 'doc1'
+    w.externalCommit('items/doc1.md', 'outside')
+    w.sandbox._this.store.items['doc1'] = { id: 'session1', sha: w.sandbox.github_sha(P), remote_sha: undefined }
+    w.item.pushable = true
+    w.item.editing = true
+    w.text = P + '\nedited-marked'
+    w.change(false)
+    let hashCalls = 0
+    const origHash = w.sandbox._hash_160_sha1
+    w.sandbox._hash_160_sha1 = bytes => (hashCalls++, origHash(bytes))
+    let everHeld = false
+    for (let i = 0; i < 600; i++) {
+      w.timers.splice(0).forEach(t => t())
+      if (w.holds.length || w.activeHolds().length) everHeld = true
+    }
+    w.sandbox._hash_160_sha1 = origHash
+    check('H9 marked item saved with editor open: never held over 600 steps, 0 rehashes', [everHeld, w.holds.length, hashCalls, w.timers.length], [false, 0, 0, 1])
+    w.item.editing = false
+    w.timers.splice(0).forEach(t => t())
+    await flush()
+    check('H9 closing editor pushes nothing, takes no hold, and keeps mark check armed', [w.commits.length, w.holds.length, w.activeHolds(), w.sandbox._this.pending_task('pushable:doc1')], [0, 0, [], true])
+  }
+  {
+    // H10: mismatch found during a wait that began as owed: earlier push loses to outside commit
+    // of the same file while editor is open -> hold released at that refusal; closing editor
+    // pushes nothing
+    const w = makeWorld()
+    w.item.saved_id = 'doc1'
+    w.change(false)
+    await flush()
+    await w.sandbox._this.store._push // mirror at P, pair equal
+    w.holds.length = 0
+    w.holding = true
+    w.text = P + '\nfirst-edit'
+    w.change(false) // earlier push stalled in createTree
+    await flush()
+    w.externalCommit('items/doc1.md', 'outside-edit')
+    w.item.editing = true
+    w.text = P + '\nsecond-edit-open'
+    w.change(false) // wait starts while pair is still equal -> owed
+    check('H10 held while earlier push and open-editor wait overlap', [w.treeWaiters.length, w.timers.length, w.holds.length, w.activeHolds()], [1, 1, 1, [{ id: 'session1', name: 'chat' }]])
+    w.holding = false
+    w.treeWaiters.splice(0).forEach(r => r())
+    await w.sandbox._this.store._push // earlier push refused on conflict, sets remote_sha = undefined
+    check('H10 hold released at refusal with editor still open', [w.item.editing, w.timers.length, w.holds[0]?.releases, w.activeHolds()], [true, 1, 1, []])
+    const commitsAfterRefusal = w.commits.length
+    w.item.editing = false
+    w.timers.splice(0).forEach(t => t())
+    await flush()
+    check('H10 closing editor pushes nothing and leaves no hold', [w.commits.length, w.pushed, w.activeHolds()], [commitsAfterRefusal, [P], []])
+  }
+  {
+    // H11: saved, undone and saved again while mirror is idle: mirror has A; with editor open,
+    // B is saved (held), then A again -> hold released at once before any timer step; over 120
+    // steps none is held; closing editor makes no commit
+    const w = makeWorld()
+    w.item.saved_id = 'doc1'
+    const A = P
+    const B = P + '\nchange-B'
+    w.change(false)
+    await flush()
+    await w.sandbox._this.store._push // mirror at A
+    w.holds.length = 0
+    w.item.editing = true
+    w.text = B
+    w.change(false)
+    check('H11 saving B with editor open takes one hold', [w.timers.length, w.holds.length, w.activeHolds()], [1, 1, [{ id: 'session1', name: 'chat' }]])
+    w.text = A
+    w.change(false)
+    check('H11 undoing to A releases hold at once before any timer step', [w.timers.length, w.holds.length, w.holds[0]?.releases, w.activeHolds()], [2, 1, 1, []])
+    let hashCalls = 0
+    const origHash = w.sandbox._hash_160_sha1
+    w.sandbox._hash_160_sha1 = bytes => (hashCalls++, origHash(bytes))
+    let heldDuringSteps = false
+    for (let i = 0; i < 120; i++) {
+      w.timers.splice(0).forEach(t => t())
+      if (w.activeHolds().length || w.holds.length > 1) heldDuringSteps = true
+    }
+    w.sandbox._hash_160_sha1 = origHash
+    check('H11 over 120 steps no hold and 0 rehashes', [heldDuringSteps, w.holds.length, hashCalls, w.activeHolds()], [false, 1, 0, []])
+    w.item.editing = false
+    w.timers.splice(0).forEach(t => t())
+    await flush()
+    await w.sandbox._this.store._push
+    check('H11 closing editor makes no new commit and leaves no hold', [w.commits, w.fileAtHead('items/doc1.md'), w.activeHolds()], [[A], A, []])
+  }
+  {
+    // H12: saved, undone and saved again while push of first save is under way: B's push stalled
+    // in createTree when A is saved with editor open -> same hold stands; B lands -> same hold
+    // still stands (one take, no release); editor closes -> A is pushed, mirror ends at A, hold
+    // released once
+    const w = makeWorld()
+    w.item.saved_id = 'doc1'
+    const A = P
+    const B = P + '\nchange-B'
+    w.change(false)
+    await flush()
+    await w.sandbox._this.store._push // mirror at A
+    w.holds.length = 0
+    w.holding = true
+    w.text = B
+    w.change(false) // B's push stalled in createTree
+    await flush()
+    w.item.editing = true
+    w.text = A
+    w.change(false) // A saved with editor open while B in flight
+    check('H12 hold stands while B is stalled and A waits', [w.treeWaiters.length, w.timers.length, w.holds.length, w.holds[0]?.releases, w.activeHolds()], [1, 1, 1, 0, [{ id: 'session1', name: 'chat' }]])
+    w.holding = false
+    w.treeWaiters.splice(0).forEach(r => r())
+    await w.sandbox._this.store._push // B lands
+    check('H12 after B lands same hold still stands (one take, zero releases)', [w.fileAtHead('items/doc1.md'), w.holds.length, w.holds[0]?.releases, w.activeHolds()], [B, 1, 0, [{ id: 'session1', name: 'chat' }]])
+    w.item.editing = false
+    w.timers.splice(0).forEach(t => t())
+    await flush()
+    await w.sandbox._this.store._push // A lands
+    check('H12 after editor closes A lands and hold is released once', [w.fileAtHead('items/doc1.md'), w.holds.length, w.holds[0]?.releases, w.activeHolds()], [A, 1, 1, []])
+  }
+  {
+    // H13: client arrives during a wait: no client at change -> no hold; client set -> next step
+    // takes one hold; push runs under it and releases it once settled
+    const w = makeWorld()
+    w.item.saved_id = 'doc1'
+    delete w.sandbox._this.store.github
+    w.item.saving = true
+    w.change(false)
+    check('H13 no client at change: no hold', [w.timers.length, w.holds.length, w.activeHolds()], [1, 0, []])
+    w.sandbox._this.store.github = w.github
+    w.timers.splice(0).forEach(t => t()) // still saving: next step acquires hold
+    check('H13 client arrives: next step takes hold', [w.timers.length, w.holds.length, w.activeHolds()], [1, 1, [{ id: 'session1', name: 'chat' }]])
+    w.item.saving = false
+    w.holding = true
+    w.timers.splice(0).forEach(t => t()) // enters push_item under same hold
+    await flush()
+    check('H13 push runs under same hold', [w.treeWaiters.length, w.holds.length, w.holds[0]?.releases, w.activeHolds()], [1, 1, 0, [{ id: 'session1', name: 'chat' }]])
+    w.holding = false
+    w.treeWaiters.splice(0).forEach(r => r())
+    await w.sandbox._this.store._push
+    check('H13 hold released once push settles', [w.pushed, w.holds.length, w.holds[0]?.releases, w.activeHolds()], [[P], 1, 1, []])
+  }
+  {
+    // H14: the pusher's own item is removed while another item waits: _this.store throws from
+    // the next step on; that step throws as today, and no hold is left
+    const w = makeWorld()
+    w.item.saved_id = 'doc1'
+    w.item.saving = true
+    w.change(false)
+    check('H14 held before pusher item removed', [w.timers.length, w.holds.length, w.activeHolds()], [1, 1, [{ id: 'session1', name: 'chat' }]])
+    Object.defineProperty(w.sandbox._this, 'store', {
+      get() {
+        throw new Error('item pusher deleted')
+      },
+      configurable: true,
+    })
+    w.item.saving = false
+    let err = null
+    try {
+      w.timers.splice(0).forEach(t => t())
+    } catch (e) {
+      err = e
+    }
+    check('H14 next step throws as today and leaves no hold', [err?.message, w.timers.length, w.holds[0]?.releases, w.activeHolds()], ['item pusher deleted', 0, 1, []])
+
+    // also while still waiting (saving still true): sync_hold catches _this.store throwing and releases
+    const w2 = makeWorld()
+    w2.item.saved_id = 'doc1'
+    w2.item.saving = true
+    w2.change(false)
+    Object.defineProperty(w2.sandbox._this, 'store', {
+      get() {
+        throw new Error('item pusher deleted')
+      },
+      configurable: true,
+    })
+    w2.timers.splice(0).forEach(t => t())
+    check('H14b waiting step when pusher store throws releases hold', [w2.holds[0]?.releases, w2.activeHolds()], [1, []])
+  }
+  {
+    // H11b (review 1): H11's two saves, each through an evaluation of its own, as in the app. the
+    // records must be the window's: with a variable of the code the second save would not see
+    // the first one's wait, and the hold of B would stand for as long as the editor stays open
+    const w = makeWorld()
+    w.item.saved_id = 'doc1'
+    const A = P
+    w.change(false)
+    await flush()
+    await w.sandbox._this.store._push // mirror at A
+    w.holds.length = 0
+    w.item.editing = true
+    w.text = P + '\nchange-B'
+    w.changeFresh(false)
+    check('H11b a save through an evaluation of its own holds', [w.holds.length, w.activeHolds()], [1, [{ id: 'session1', name: 'chat' }]])
+    w.text = A
+    w.changeFresh(false)
+    check('H11b the undo through another evaluation releases that hold at once', [w.holds.length, w.holds[0]?.releases, w.activeHolds()], [1, 1, []])
+  }
+  {
+    // H15 (review 1): a text from another window arrives while an automatic push of the item
+    // waits with its editor open. the wait would now send that text (push_item sends the live
+    // one), and the other window is assumed to push it: nothing is owed, from its delivery on
+    const w = makeWorld()
+    w.item.saved_id = 'doc1'
+    const A = P
+    w.change(false)
+    await flush()
+    await w.sandbox._this.store._push // mirror at A
+    w.holds.length = 0
+    w.item.editing = true
+    w.text = P + '\nchange-B'
+    w.change(false)
+    check('H15 saving B with the editor open holds', [w.holds.length, w.activeHolds()], [1, [{ id: 'session1', name: 'chat' }]])
+    w.text = P + '\nfrom-elsewhere'
+    w.change(true) // the other window saved C
+    check('H15 the text from elsewhere releases the hold at its delivery', [w.holds.length, w.holds[0]?.releases, w.activeHolds()], [1, 1, []])
+    let heldDuringSteps = false
+    for (let i = 0; i < 600; i++) {
+      w.timers.splice(0).forEach(t => t())
+      if (w.activeHolds().length) heldDuringSteps = true
+    }
+    w.item.editing = false
+    w.timers.splice(0).forEach(t => t())
+    await flush()
+    await w.sandbox._this.store._push
+    check('H15 none over 600 steps, and no commit when the editor closes', [heldDuringSteps, w.commits, w.activeHolds()], [false, [A], []])
+  }
+  {
+    // H16 (review 1): the push of B is under way, B captured, when the item is saved again,
+    // undone to B with the editor open, and a text C arrives from another window. once B has
+    // landed the live text is C, and THIS tab pushes it when its editor closes: the one hold
+    // stands from B's start to C's end
+    const w = makeWorld({ holdTree: true })
+    w.item.saved_id = 'doc1'
+    const B = P + '\nchange-B'
+    const C = P + '\nfrom-elsewhere'
+    w.holding = false
+    w.change(false)
+    await flush()
+    await w.sandbox._this.store._push // mirror at A
+    w.holds.length = 0
+    w.holding = true
+    w.text = B
+    w.change(false) // stalls in its tree request, with B captured
+    await flush()
+    w.item.editing = true
+    w.text = P + '\nchange-X'
+    w.change(false)
+    w.text = B
+    w.change(false) // undone, the editor open
+    w.text = C
+    w.change(true) // from the other window, before B has landed
+    check('H16 held while B is under way', [w.treeWaiters.length, w.holds.length, w.activeHolds()], [1, 1, [{ id: 'session1', name: 'chat' }]])
+    w.holding = false
+    w.treeWaiters.splice(0).forEach(r => r())
+    await w.sandbox._this.store._push
+    check(
+      'H16 B landed: the same hold stands for the live text',
+      [w.fileAtHead('items/doc1.md'), w.holds.length, w.holds[0]?.releases, w.activeHolds()],
+      [B, 1, 0, [{ id: 'session1', name: 'chat' }]]
+    )
+    w.item.editing = false
+    w.timers.splice(0).forEach(t => t())
+    await flush()
+    await w.sandbox._this.store._push
+    check(
+      'H16 the editor closed: this tab pushed C, and the hold is released once',
+      [w.fileAtHead('items/doc1.md'), w.holds.length, w.holds[0]?.releases, w.activeHolds()],
+      [C, 1, 1, []]
+    )
   }
   if (failures) {
     console.error(`\n${failures} FAILURES`)
