@@ -317,11 +317,7 @@ function _widget_options(options = {}, strict = true) {
       if (strict) fatal(`invalid tags ${tags}`)
       return null
     }
-    storage_key ??= delegated ? 'delegated' : tags.join(',')
-    if (!is_string(storage_key)) {
-      if (strict) fatal(`invalid storage_key ${storage_key}`)
-      return null
-    }
+    storage_key = storage_key == null ? (delegated ? 'delegated' : tags.join(',')) : String(storage_key)
     if (storage_key == 'version') {
       if (strict) fatal(`storage_key 'version' is reserved (the todoer's build stamp)`)
       return null
@@ -363,6 +359,10 @@ function __render(widget, widget_item) {
     widget._renderOwed = true
     return
   }
+  // parse widget options before removing the previous list and bins so faulty options throw
+  // without leaving half-built columns lacking `sortable`
+  const options = widget_item.store[widget.id]?.options ?? {}
+  const { tags, snoozed, delegated, storage_key } = _widget_options(options)
   delete widget._renderOwed
   widget.querySelectorAll(':is(.list,.bin)')?.forEach(col => {
     col.sortable.destroy() // important, prevents flickering, see note below
@@ -375,11 +375,8 @@ function __render(widget, widget_item) {
   list.className = 'list'
   widget.appendChild(list)
 
-  // parse widget options for required tags & storage key
-  const options = widget_item.store[widget.id]?.options ?? {}
-  const { snoozed, delegated } = options
-  widget._snoozed = !!snoozed // read by a bin button's press (its snooze button brings a snoozed todo back)
-  widget._delegated = !!delegated // read by a bin button's press (re-delegating from the delegated list leaves the row in it)
+  widget._snoozed = snoozed // read by a bin button's press (its snooze button brings a snoozed todo back)
+  widget._delegated = delegated // read by a bin button's press (re-delegating from the delegated list leaves the row in it)
   if (typeof _watch_list_visibility == 'function') _watch_list_visibility(widget)
 
   // the bins: the AGENT bin (a delegation) comes FIRST on every widget, followed by
@@ -396,9 +393,6 @@ function __render(widget, widget_item) {
     bins[name] = elem
   }
   const { agent: agent_bin = null, done: done_bin = null, snooze: snooze_bin = null, cancel: cancel_bin = null, owner: owner_bin = null } = bins
-  // use comma-separated tags as default storage key; the delegated list keeps its own order
-  // under its own key (design 6: separate orders); snoozed lists are not saved
-  const { tags, storage_key } = _widget_options(options)
 
   // console.debug(`rendering list ${storage_key} in ${widget.id} ...`)
 
@@ -1727,8 +1721,14 @@ function _unsnooze(item, manual = false, { wake = null } = {}) {
   const at = Date.now()
   merge(store, { snoozed: 0, unsnoozed: at })
   if (manual) delete store.notify
-  if (wake) store.wake = { by: wake, at }
-  else delete store.wake
+  if (wake == 'owner') {
+    const count = _task_state(item)?.surfaced
+    store.wake = { by: 'owner', at, surfaced: typeof count == 'number' && Number.isFinite(count) ? count : 0 }
+  } else if (wake) {
+    store.wake = { by: wake, at }
+  } else {
+    delete store.wake
+  }
   // invoke unsnooze listeners for each unsnoozed todo item
   // listeners must register on object item('#todoer').store.on_unsnooze
   each(values(_todoer.store.on_unsnooze ?? {}), f =>
@@ -3571,11 +3571,23 @@ function _review_anchor_builder() {
 
 // re-render every todoer widget (the overlay changed)
 function _rerender_todoer_widgets() {
+  let first_error = null
+  let threw = false
   each(_todoer.dependents, dep => {
     const item = _item(dep)
-    item.elem?.querySelectorAll('.todoer-widget').forEach(widget => _render_todoer_widget(widget, item))
+    item.elem?.querySelectorAll('.todoer-widget').forEach(widget => {
+      try {
+        _render_todoer_widget(widget, item)
+      } catch (e) {
+        if (!threw) {
+          threw = true
+          first_error = e
+        }
+      }
+    })
   })
   if (typeof _bin_buttons == 'function') _bin_buttons(_selected_item())
+  if (threw) throw first_error
 }
 
 // enqueue a command document through the app's narrow operation (design 2.2, 3.1): the overlay
@@ -3686,6 +3698,8 @@ async function _delegate(item, write = _carried_write()) {
   }
   const state = _task_state(item)
   const came_up = state?.surfaced // what the owner has seen of it at this gesture (its bell is cleared below); nothing where the bridge held none
+  const prev_wake = item._global_store?._todoer?.wake
+  const seen_wake = prev_wake && typeof prev_wake == 'object' ? { by: prev_wake.by, at: prev_wake.at } : null
   // the capture is the RAW text (item.text): item.read() is the grammar view, whose inert
   // regions (the agent's answers and plans) are tokens, never the bytes the bridge must see
   const grammar = window._grammar
@@ -3700,7 +3714,14 @@ async function _delegate(item, write = _carried_write()) {
   if (!(await _enqueue_command(item, command))) return false
   // the owner has acted on what came up, whatever its bell showed: a take-back raises the count
   // without a bell (their own act), and the delegation that follows must not ring as a check-in
-  if (item._global_store?._todoer?.wake) {
+  const cur_wake = item._global_store?._todoer?.wake
+  const same_wake =
+    !!seen_wake &&
+    !!cur_wake &&
+    typeof cur_wake == 'object' &&
+    cur_wake.by === seen_wake.by &&
+    cur_wake.at === seen_wake.at
+  if (same_wake) {
     const store = (item.global_store._todoer ??= {})
     if (came_up > 0 && !(store.bell >= came_up)) store.bell = came_up
     delete store.wake
@@ -4409,11 +4430,13 @@ function _dnd_attention(item, state, list, pending) {
   if (pending?.kind == 'takeback') return false
   const todoer = item._global_store?._todoer
   const wake = todoer?.wake
-  const by =
-    wake && typeof wake == 'object' && typeof todoer.unsnoozed == 'number' && wake.at === todoer.unsnoozed
-      ? wake.by
-      : null
-  if (by == 'owner') return false
+  const matched = !!wake && typeof wake == 'object' && typeof todoer.unsnoozed == 'number' && wake.at === todoer.unsnoozed
+  const by = matched ? wake.by : null
+  if (by == 'owner') {
+    const seen = typeof wake.surfaced == 'number' && Number.isFinite(wake.surfaced) ? wake.surfaced : 0
+    const count = typeof state?.surfaced == 'number' && Number.isFinite(state.surfaced) ? state.surfaced : 0
+    if (!(count > seen)) return false
+  }
   if (_bell(item, state, list)) return true
   return by == 'timer'
 }

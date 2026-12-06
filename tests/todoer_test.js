@@ -4365,8 +4365,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       )
     }
     // (the time of the return is the clock's: compared as a mark that is there)
-    const woken = pressed_snooze(() => world({ snooze: { snoozed: T } })).map(w => ({ ...w, store: { ...w.store, unsnoozed: !!w.store.unsnoozed, wake: w.store.wake ? [w.store.wake.by, w.store.wake.at === w.store.unsnoozed] : null } }))
-    check('press: in the snoozed list the snooze button brings the todo back now, as a drop on that list\'s snooze bin', [woken[0], woken[0].store], [woken[1], { snoozed: 0, unsnoozed: true, wake: ['owner', true] }])
+    const woken = pressed_snooze(() => world({ snooze: { snoozed: T } })).map(w => ({ ...w, store: { ...w.store, unsnoozed: !!w.store.unsnoozed, wake: w.store.wake ? [w.store.wake.by, w.store.wake.at === w.store.unsnoozed, w.store.wake.surfaced] : null } }))
+    check('press: in the snoozed list the snooze button brings the todo back now, as a drop on that list\'s snooze bin', [woken[0], woken[0].store], [woken[1], { snoozed: 0, unsnoozed: true, wake: ['owner', true, 0] }])
     // a row that is not a todo's: done clears it and delete deletes its item after the app's
     // question, as their drops; the agent's and the snooze button are not drawn for it, and their
     // action does nothing
@@ -27330,7 +27330,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       w.env.__bin_buttons(hb)
       const during = {
         main: w.rows(w.mainW).sort(), del: w.rows(w.delW), count: w.count(w.mainW),
-        swept: [snz._global_store._todoer.snoozed, !!snz._global_store._todoer.notify, snz._global_store._todoer.wake?.by ?? null, snz._global_store._todoer.wake?.at === snz._global_store._todoer.unsnoozed, sbs._global_store._todoer.snoozed, Object.hasOwn(sbs._global_store._todoer, 'wake'), some._global_store._todoer.snoozed === Number.MAX_SAFE_INTEGER],
+        swept: [snz._global_store._todoer.snoozed, !!snz._global_store._todoer.notify, snz._global_store._todoer.wake?.by ?? null, snz._global_store._todoer.wake?.at === snz._global_store._todoer.unsnoozed, Object.hasOwn(snz._global_store._todoer.wake ?? {}, 'surfaced'), sbs._global_store._todoer.snoozed, Object.hasOwn(sbs._global_store._todoer, 'wake'), some._global_store._todoer.snoozed === Number.MAX_SAFE_INTEGER],
         alerts: [w.cards.length, devB.cards.map(c => c.reason)],
         hbBtns: w.btns().map(b => b.name), keyU: w.env._on_row_key('KeyU', {}),
       }
@@ -27341,7 +27341,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         {
           during: {
             main: ['drawn', 'ltodo', 'rtodo', 'sbell', 'sitem', 'srep', 'stand'], del: [], count: '5',
-            swept: [0, true, 'timer', true, 0, false, true], alerts: [0, ['unsnoozed']],
+            swept: [0, true, 'timer', true, false, 0, false, true], alerts: [0, ['unsnoozed']],
             hbBtns: ['bell', 'agent', 'done', 'snooze', 'cancel', 'dnd', 'up', 'down'], keyU: false,
           },
           afterOff: ['drawn', 'hb', 'ltodo', 'nitem', 'nrep', 'rtodo', 'sbell', 'sbs', 'sitem', 'snz', 'srep', 'stand'],
@@ -27452,12 +27452,26 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       mw.env._start_notifier()
       mw.render()
       mw.env._dnd_toggle(true)
-      // (1) Manual wake, delegated by older client (keeping wake), bridge merges newer unsnoozed + question bell -> waits
+      // (1) Manual wake of a child proposal (surfaced: 1 already ringing -> control shows), parent re-delegates without order save,
+      //     bridge publishes new proposal (surfaced: 2) in TWO writes — draw after EACH write -> absent & 1 waiting at BOTH draws!
+      m1._global_store._agent = { state: { held: 'owner', reason: 'proposal', epoch: 1, rev: 1, surfaced: 1 } }
       mw.env._bin_act('snooze', m1, null, true)
-      m1._global_store._agent = { state: { held: 'agent', reason: 'working', epoch: 1, rev: 1, surfaced: 0 } }
+      const m1WakeSurfaced = m1._global_store._todoer.wake?.surfaced
       mw.render()
+      const m1ControlShows = [mw.rows(mw.mainW).includes('m1'), mw.count(mw.mainW)]
+      m1._global_store._agent = { state: { held: 'agent', reason: 'working', epoch: 1, rev: 2, surfaced: 1 } }
+      mw.render() // leaves main for delegated with no saved place; old owner wake (at === unsnoozed, surfaced: 1) remains
+      // Bridge write 1: state only (surfaced rises to 2, unsnoozed NOT yet updated!)
+      m1._global_store._agent = { state: { held: 'owner', reason: 'proposal', epoch: 1, rev: 3, surfaced: 2 } }
+      mw.render()
+      const m1AfterWrite1 = [!mw.rows(mw.mainW).includes('m1'), mw.count(mw.mainW)]
+      // Bridge write 2: unsnoozed merged later
       Object.assign(m1._global_store._todoer, { unsnoozed: T0 + 5000, snoozed: null })
-      m1._global_store._agent = { state: { held: 'owner', reason: 'question', epoch: 1, rev: 2, surfaced: 1 } }
+      mw.render()
+      const m1AfterWrite2 = [!mw.rows(mw.mainW).includes('m1'), mw.count(mw.mainW)]
+      // Preview-written owner wake mark lacking `surfaced` is read as count 0
+      const m5 = mw.makeItem('m5', '#m5\n#todo [question] preview wake no surfaced', { todo: true, time: T0 - 400, state: { held: 'owner', reason: 'question', epoch: 1, rev: 1, surfaced: 1 }, store: { _todoer: { unsnoozed: T0, wake: { by: 'owner', at: T0 } } } })
+      const m6 = mw.makeItem('m6', '#m6\n#todo preview wake plain', { todo: true, time: T0 - 300, store: { _todoer: { unsnoozed: T0, wake: { by: 'owner', at: T0 } } } })
       // (2) Candidate sweeps m2 (timer mark), bridge merges taken + newer unsnoozed (keeping old timer mark) on peer -> shows
       mw.setNow(T0 + 15_000)
       mw.env._sweep()
@@ -27470,10 +27484,15 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       const m4 = mw.makeItem('m4', '#m4\n#todo missing unsnoozed', { todo: true, time: T0 - 500, store: { _todoer: { wake: { by: 'timer', at: T0 } } } })
       mw.render()
       const staleWakeChecks = {
-        m1Waits: !mw.rows(mw.mainW).includes('m1'),
+        m1WakeSurfaced,
+        m1ControlShows,
+        m1AfterWrite1,
+        m1AfterWrite2,
         m2Shows: mw.rows(mw.mainW).includes('m2'),
         m3Shows: mw.rows(mw.mainW).includes('m3'),
         m4Shows: mw.rows(mw.mainW).includes(m4.id),
+        m5PreviewBellWaits: !mw.rows(mw.mainW).includes(m5.id),
+        m6PreviewPlainShows: mw.rows(mw.mainW).includes(m6.id),
         count: mw.count(mw.mainW),
       }
       const expectedShown = ['loc', 'proj', 'snz_bell', 'snz_btn', 'snz_drg', 'snz_old', 'stand', 'tb']
@@ -27498,7 +27517,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           secondWoke: [[0, 'timer', true, true, true], [0, 'timer', true, true, true], [0, 'timer', true, true, true]],
           countsAfterSweep: ['3', '3'],
           takenManualWake: ['owner', true, true, true, '2', '2'],
-          staleWakeChecks: { m1Waits: true, m2Shows: true, m3Shows: true, m4Shows: true, count: '1' },
+          staleWakeChecks: { m1WakeSurfaced: 1, m1ControlShows: [true, '0'], m1AfterWrite1: [true, '1'], m1AfterWrite2: [true, '1'], m2Shows: true, m3Shows: true, m4Shows: true, m5PreviewBellWaits: true, m6PreviewPlainShows: true, count: '2' },
         }
       )
     })())
@@ -27582,36 +27601,67 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       pinB.pin.elem.appendChild(detW)
       w.env.__render(detW, pinB.pin)
       const detachedHeld = [!w.rows(detW).includes('det_hb'), w.count(detW)]
-      // (f) Point 2: timer wake with pending order save -> DND on -> real _delegate rejected twice -> returns to main (wake cleared in 1 save with bell)
+      // (f) Point 2: deferred enqueue promise in BOTH orders (no sleeps)
+      let holdEnqueue = false
+      const heldEnqueues = []
       const pw = mkDnd({
         now: T0,
         pinnedStore: { _todoer: { '#todo': 's_st', version: 1 } },
         enqueueDoc: name => new Promise(resolve => {
-          let rejectWrite
-          const written = new Promise((_, rej) => { rejectWrite = rej })
-          pendingWrites.push({ name, rejectWrite })
-          resolve({ id: name, written })
+          const finish = () => {
+            let rejectWrite
+            const written = new Promise((_, rej) => { rejectWrite = rej })
+            pendingWrites.push({ name, rejectWrite })
+            resolve({ id: name, written })
+          }
+          if (holdEnqueue) heldEnqueues.push(finish)
+          else finish()
         }),
       })
       pw.makeItem('st', '#st\n#todo standing', { todo: true, time: T0 - 5000 })
-      const td = pw.makeItem('td', '#td\n#todo timer then failed delegate', { todo: true, snoozed: T0 + 10_000, time: T0 - 2000, state: { held: 'owner', reason: 'question', epoch: 1, rev: 1, surfaced: 1 } })
+      const td = pw.makeItem('td', '#td\n#todo timer before press', { todo: true, snoozed: T0 + 10_000, time: T0 - 2000, state: { held: 'owner', reason: 'question', epoch: 1, rev: 1, surfaced: 1 } })
+      const tDuring = pw.makeItem('t_during', '#t_during\n#todo timer during enqueue', { todo: true, snoozed: T0 + 20_000, time: T0 - 1500 })
       const tc = pw.makeItem('tc', '#tc\n#todo held timer completed and reopened', { todo: true, snoozed: T0 + 30_000, time: T0 - 1000 })
       pw.env._start_notifier()
       pw.render()
       pw.saveOrder()
+      // Order 1: sweep wakes td BEFORE press (pending order save) -> DND on -> deferred enqueue -> both writes fail -> in main, 0 waiting
       pw.setNow(T0 + 15_000)
       pw.env._sweep()
-      pw.render() // visible while DND off, order save intentionally pending
+      pw.render()
       pw.env._dnd_toggle(true)
       pendingWrites.length = 0
+      holdEnqueue = true
       td.resetSaves()
-      await pw.env._delegate(td)
+      const pTd = pw.env._delegate(td)
+      heldEnqueues.shift()()
+      holdEnqueue = false
+      await pTd
       const tdDelegateTouch = [td.saves, !Object.hasOwn(td._global_store._todoer, 'wake'), td._global_store._todoer.bell]
       pendingWrites.shift().rejectWrite(new Error('td fail 1'))
       for (let i = 0; i < 6 && !pendingWrites.length; i++) await Promise.resolve()
       pendingWrites.shift().rejectWrite(new Error('td fail 2'))
       for (let i = 0; i < 6; i++) await Promise.resolve()
       const tdAfterFail = [pw.rows(pw.mainW).includes('td'), pw.rows(pw.delW).includes('td'), pw.count(pw.mainW)]
+      // Order 2: press delegate on SNOOZED t_during; deadline passes & _sweep() runs WHILE enqueue is pending -> both writes fail -> waits, 1 counted!
+      holdEnqueue = true
+      const pDur = pw.env._delegate(tDuring)
+      pw.setNow(T0 + 25_000)
+      pw.env._sweep()
+      pw.render()
+      const durDuringEnqueue = [!pw.rows(pw.mainW).includes('t_during'), tDuring._global_store._todoer.wake?.by ?? null, pw.count(pw.mainW)]
+      heldEnqueues.shift()()
+      holdEnqueue = false
+      await pDur
+      const durWakeKept = [tDuring._global_store._todoer.wake?.by ?? null, tDuring._global_store._todoer.wake?.at === tDuring._global_store._todoer.unsnoozed]
+      pendingWrites.shift().rejectWrite(new Error('dur fail 1'))
+      for (let i = 0; i < 6 && !pendingWrites.length; i++) await Promise.resolve()
+      pendingWrites.shift().rejectWrite(new Error('dur fail 2'))
+      for (let i = 0; i < 6; i++) await Promise.resolve()
+      const durAfterFail = [!pw.rows(pw.mainW).includes('t_during'), !pw.rows(pw.delW).includes('t_during'), pw.count(pw.mainW)]
+      // Clear t_during out of waiting via complete so tc assertions start cleanly at 0 waiting
+      pw.env._complete_todo(tDuring, '#t_during done')
+      pw.render()
       // (g) Point 2: held timer wake completed via real _complete_todo, saved, reopened as plain #todo -> shown; NEW timer wake -> waits
       pw.setNow(T0 + 35_000)
       pw.env._sweep()
@@ -27635,7 +27685,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       const tcNewTimerWaits = [!pw.rows(pw.mainW).includes('tc'), pw.count(pw.mainW)]
       check(
         'dnd bridge dispositions, timer-wake delegate/complete retirement, deferred filter & detached remount',
-        { dsPending, dsAfterStale, dcHandbackWaits, dfAfterRollback, newerKept, deferredWorkHeld, detachedHeld, tdDelegateTouch, tdAfterFail, tcHeldBeforeDone, tcDoneCleared, tcAfterReopen, tcNewTimerWaits },
+        { dsPending, dsAfterStale, dcHandbackWaits, dfAfterRollback, newerKept, deferredWorkHeld, detachedHeld, tdDelegateTouch, tdAfterFail, durDuringEnqueue, durWakeKept, durAfterFail, tcHeldBeforeDone, tcDoneCleared, tcAfterReopen, tcNewTimerWaits },
         {
           dsPending: [false, true],
           dsAfterStale: [true, true, false, '0', '0'],
@@ -27646,6 +27696,9 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           detachedHeld: [true, '3'],
           tdDelegateTouch: [1, true, 1],
           tdAfterFail: [true, false, '0'],
+          durDuringEnqueue: [true, 'timer', '1'],
+          durWakeKept: ['timer', true],
+          durAfterFail: [true, true, '1'],
           tcHeldBeforeDone: [true, '1'],
           tcDoneCleared: [true, 1, true],
           tcAfterReopen: [true, '0'],
@@ -27720,9 +27773,9 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       fin.env.__render(midWork, fin.pinned)
       const afterMidEmptied = [fin.rows(midWork), fin.count(midWork)]
       // Point 4: malformed sibling options skipped (never throws or blanks a valid list) & explicit empty-string storage_key honored
-      const tryOpt = o => {
+      const tryOpt = (o, strict = false) => {
         try {
-          return cw.env._widget_options(o, false)
+          return cw.env._widget_options(o, strict)
         } catch (e) {
           return 'THREW:' + e.name
         }
@@ -27732,9 +27785,71 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         tryOpt({ tags: [123] }),
         tryOpt({ get tags() { throw new Error('boom') } }),
         tryOpt(42),
-        tryOpt({ storage_key: 99 }),
+        tryOpt({ storage_key: { toString() { throw new Error('bad key') } } }),
+        tryOpt({ storage_key: { toString() { return 'version' } } }),
       ]
       const optEmptyKey = tryOpt({ tags: ['#ek'], storage_key: '' })?.storage_key
+      const optNumKey = [tryOpt({ storage_key: 7 }, true)?.storage_key, tryOpt({ storage_key: 7 }, false)?.storage_key, tryOpt({ storage_key: 0 }, true)?.storage_key]
+      // Numeric storage_key: 7 draws and saves its order under "7" with DND OFF
+      const numW = mkDnd({ now: T0 })
+      const w7 = numW.mkW('w_seven', { storage_key: 7 })
+      numW.makeItem('n7', '#n7\n#todo seven', { todo: true, time: T0 - 50 })
+      let numSaved = null
+      try {
+        numW.render()
+        numW.env.__render(w7, numW.pinned)
+        numW.saveOrder('7', w7)
+        numSaved = [numW.rows(w7), numW.pinned._global_store._todoer?.['7'] ?? null]
+      } catch (e) {
+        numSaved = ['THREW:' + e.name, null]
+      }
+      // Faulty widget BEFORE a good widget: both moon button and storage event update the good widget & still throw; correcting options redraws both cleanly
+      const runFaultyBeforeGood = via => {
+        const bus = makeBus({ auto: false })
+        const w = mkDnd({ now: T0, bus, pinnedStore: { _todoer: { '#todo': 's_k1', version: 1 } } })
+        const peer = mkDnd({ now: T0, bus })
+        const badW = w.mkW('w_first_bad', via == 'button' ? { tags: ['#work'] } : { tags: ['work', null] })
+        w.pinned.elem.prepend(badW) // strictly BEFORE w.mainW in DOM order
+        w.makeItem('k1', '#k1\n#todo #work keep', { todo: true, extraTags: ['#work'], time: T0 - 100 })
+        w.env._start_notifier()
+        peer.env._start_notifier()
+        if (via == 'button') w.env.__render(badW, w.pinned)
+        w.render()
+        const dimBtn = w.btns().find(b => b.name == 'dnd')
+        // Add an unplaced waiting question before activating DND via button / storage event
+        w.makeItem('q1', '#q1\n#todo [question] waiting', { todo: true, time: T0 + 10, state: { held: 'owner', reason: 'question', epoch: 1, rev: 1, surfaced: 1 } })
+        w.pinned.store.w_first_bad.options = { tags: ['work', null] }
+        let threwOnToggle = false
+        try {
+          if (via == 'button') {
+            dimBtn.press()
+          } else {
+            peer.env._dnd_toggle(true)
+            bus.flush()
+          }
+        } catch {
+          threwOnToggle = true
+        }
+        const duringBad = {
+          threwOnToggle,
+          badKeptOld: via == 'button' ? w.rows(badW) : w.rows(badW),
+          goodRows: w.rows(w.mainW),
+          goodBanner: !!w.banner(w.mainW),
+          goodCount: w.count(w.mainW),
+          btnColor: w.btns().find(b => b.name == 'dnd')?.color ?? null,
+        }
+        // Correct options in place and redraw: both draw cleanly with NO throw (no half-built sortable crash)
+        w.pinned.store.w_first_bad.options = { tags: ['#work'] }
+        let threwAfterFix = false
+        try {
+          w.env._rerender_todoer_widgets()
+        } catch {
+          threwAfterFix = true
+        }
+        return { duringBad, threwAfterFix, fixedBad: w.rows(badW), fixedGood: w.rows(w.mainW), fixedCount: w.count(w.mainW) }
+      }
+      const faultyByButton = runFaultyBeforeGood('button')
+      const faultyByStorage = runFaultyBeforeGood('storage')
       const badBus = makeBus()
       badBus.map.set('mindpage_todoer_dnd:u1', JSON.stringify({ on: true, at: T0 }))
       const badW = mkDnd({ now: T0, bus: badBus, pinnedStore: { _todoer: { '': 's_ek_keep', version: 1 } } })
@@ -27781,9 +27896,22 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       sib.render()
       const expectedOrder = { initial: [['keep'], '1', ['keep'], '1'], after: [['keep'], '1', ['keep'], '1'], genOrder: 's_keep', workOrder: 's_keep' }
       check(
-        'dnd _widget_options non-strict malformed & empty-string key: skips bad inputs without throwing and preserves empty storage_key',
-        { optNonStrict, optEmptyKey },
-        { optNonStrict: [null, null, null, null, null], optEmptyKey: '' }
+        'dnd _widget_options malformed, empty-string & numeric keys + faulty widget before good sibling',
+        { optNonStrict, optEmptyKey, optNumKey, numSaved, faultyByButton, faultyByStorage },
+        {
+          optNonStrict: [null, null, null, null, null, null],
+          optEmptyKey: '',
+          optNumKey: ['7', '7', '0'],
+          numSaved: [['n7'], 's_n7'],
+          faultyByButton: {
+            duringBad: { threwOnToggle: true, badKeptOld: ['k1'], goodRows: ['k1'], goodBanner: true, goodCount: '1', btnColor: '#fa4' },
+            threwAfterFix: false, fixedBad: ['k1'], fixedGood: ['k1'], fixedCount: '1',
+          },
+          faultyByStorage: {
+            duringBad: { threwOnToggle: true, badKeptOld: [], goodRows: ['k1'], goodBanner: true, goodCount: '1', btnColor: '#fa4' },
+            threwAfterFix: false, fixedBad: ['k1'], fixedGood: ['k1'], fixedCount: '1',
+          },
+        }
       )
       check(
         'dnd sibling draw order, empty-key/malformed sibling, custom/retired keys & last row: both orders identical, bad sibling isolated, review-queue ignored',
