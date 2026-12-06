@@ -24,9 +24,8 @@ const pick = names => names.map(name => {
 })
 const optPickTop = names => names.filter(name => new RegExp(`\\n(?:async )?function ${name}\\(`).test(src)).flatMap(name => pick([name]))
 const dndPick = () => [
-  optConsts(['DND_KEY', '_dnd_id', '_dnd_key_of', '_dnd_on']).replace(/\nconst /g, '\nvar '),
-  ...optPickTop(['_notify_fixed_view', '_dnd_load', '_dnd_save', '_dnd_state', '_dnd_woke', '_dnd_finish_notify', '_dnd_on_storage', '_dnd_row', '_dnd_toggle', '_dnd_button', '_held_listed']),
-  ...(src.match(/\nconst _dnd_storage_key = \(\) => \{[\s\S]*?\n\}\n/) ?? []).map(s => s.replace('\nconst ', '\nvar ')),
+  ...(src.match(/(?<=^|\n)const (?:DND_KEY|_dnd_\w+) = (?:[^\n]*\{\n[\s\S]*?\n\}|[^\n]*)(?=\n|$)/g) ?? []).map(s => s.replace(/^const /, 'var ')),
+  ...optPickTop(['_notify_fixed_view', '_held_listed', ...(src.match(/\n(?:async )?function _dnd_\w+\(/g) ?? []).map(s => s.slice(s.indexOf('_dnd_'), -1))]),
 ]
 const optConsts = names => names.map(name => src.match(new RegExp(`\\nconst ${name} = [^\\n]*\\n`))?.[0] ?? '').join('')
 const snoozePairConsts = optConsts(['SNOOZE_SOMEDAY', '_is_someday', '_snooze_count'])
@@ -1508,7 +1507,7 @@ context.__captured.notifier()
 check('scan: a second tick shows nothing more', notified.length - notified_before, 5)
 check('scan: compares every todo', _scan_notify(), 2)
 // the render's call site cannot run here (__render needs the DOM): pinned by the source
-check('render: each row compares its projection (the call site the table cannot run)', /\n    _notify_change\(item, \{ state, list: task_list, parent \}\)\n/.test(src), true)
+check('render: each row compares its projection (the call site the table cannot run)', /\n    _notify_change\(item, \{ state, list: task_list, parent, dnd: dnd_on \}\)\n/.test(src), true)
 // the app's macro pass reads the item's whole text, code included: every opener in the source is
 // escaped (an unescaped one in a regex was evaluated as a macro at the item's render, 2026-10-04)
 check('source: no unescaped macro opener in the item code', src.split('\n').filter(l => /(^|[^\\])<</.test(l)), [])
@@ -26996,29 +26995,31 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         '_order_save_step', '_notify_gate', '_notify_step', '_state_key', '_checked_in', '_vault_replies', '_reply_raw', '_reply_line', '_notify_reply', '_item_stamp', '_key_mark', '_waits', '_cleared',
         '_waiting_parts', '_rows_start', '_rows_now', '_bells_now', '_items_now', '_bell', '_clear_bell', '_item_writes', '_item_visible', '_item_preview', '_item_notify_step', '_agent_marked',
         '_notify_item', '_notify_items', '_notify_change', '_notify_todo', '_unsnooze_step', '_notify_unsnooze', '_notify_children', '_notify_test', '_scan_notify', '_notify_line', '_notification_of',
-        '_notify_result', '_notify_account_left', '_start_notifier',
+        '_notify_result', '_notify_account_left', '_start_notifier', '_enqueue_command', '_clear_pending', '_takeback',
       ]).concat(dndPick()).join('\n')
-
-    const makeBus = () => {
-      const map = new Map(), listeners = [], stats = { gets: 0, sets: 0 }
+    // Queued cross-window storage bus (auto=true drains immediately; auto=false holds events for race rows)
+    const makeBus = ({ auto = true } = {}) => {
+      const map = new Map(), listeners = [], queue = [], stats = { gets: 0, sets: 0 }
+      const flush = () => { while (queue.length) { const { from, event } = queue.shift(); for (const l of listeners) if (l.id !== from) l.fn(event) } }
+      const enq = (from, event) => { queue.push({ from, event }); if (auto) flush() }
       return {
-        map, stats,
-        api: ({ throwWrite = false } = {}) => ({
+        map, queue, stats, flush,
+        api: (id, { throwWrite = false } = {}) => ({
           getItem: k => (stats.gets++, map.has(k) ? map.get(k) : null),
-          setItem: (k, v) => { stats.sets++; if (throwWrite) throw Object.assign(new Error('quota'), { name: 'QuotaExceededError' }); map.set(k, String(v)); for (const fn of listeners) fn({ key: k, newValue: String(v) }) },
-          removeItem: k => { map.delete(k); for (const fn of listeners) fn({ key: k, newValue: null }) },
+          setItem: (k, v) => { stats.sets++; if (throwWrite) throw Object.assign(new Error('quota'), { name: 'QuotaExceededError' }); const s = String(v); map.set(k, s); enq(id, { key: k, newValue: s }) },
+          removeItem: k => { map.delete(k); enq(id, { key: k, newValue: null }) },
         }),
-        clear: () => { map.clear(); for (const fn of listeners) fn({ key: null, newValue: null }) },
-        on: fn => listeners.push(fn),
+        clear: () => { map.clear(); enq(null, { key: null, newValue: null }) },
+        on: (id, fn) => listeners.push({ id, fn }),
       }
     }
+    let nextWinId = 0
     const mkDnd = ({ now = 1_700_000_000_000, bus = makeBus(), uid = 'u1', fixed = false, throwWrite = false, realNotifyShow = false, primary = true, pinnedStore = null, todoerStore = null } = {}) => {
-      let clock = now, box = '', todoerSaves = 0
-      const items = [], byId = new Map(), tasks = new Map(), timers = [], cards = []
+      let clock = now, box = '', todoerSaves = 0, cmdSeq = 0, parses = 0
+      const wid = ++nextWinId, items = [], byId = new Map(), tasks = new Map(), timers = [], cards = [], cmds = []
       const root = new El('div'), head = new El('head'), body = new El('body'); body.appendChild(root)
-      const makeItem = (id, text, { saved_id = 's_' + id, todo = false, snoozed = 0, unsnoozed = 0, notify = false, state = null, hash = null, time = null, store = null } = {}) => {
-        const lbl = text.match(/^#[a-z0-9_/-]+/i)?.[0] ?? null
-        const tags = todo ? (lbl ? [lbl, '#todo'] : ['#todo']) : (lbl ? [lbl] : [])
+      const makeItem = (id, text, { saved_id = 's_' + id, todo = false, extraTags = [], snoozed = 0, unsnoozed = 0, notify = false, state = null, hash = null, time = null, store = null } = {}) => {
+        const lbl = text.match(/^#[a-z0-9_/-]+/i)?.[0] ?? null, tags = [...(lbl ? [lbl] : []), ...(todo ? ['#todo'] : []), ...extraTags]
         const gs = store ? JSON.parse(JSON.stringify(store)) : {}
         if (snoozed) (gs._todoer ??= {}).snoozed = snoozed
         if (unsnoozed) (gs._todoer ??= {}).unsnoozed = unsnoozed
@@ -27028,7 +27029,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         const it = { id, saved_id, label: lbl, name: lbl ?? 'id:' + (saved_id ?? id), text, hash: hash ?? 'h_' + id, time: time ?? ++clock, tags, tags_visible: [...tags], tags_hidden: [], tags_raw: [...tags], store: {}, _global_store: gs, get global_store() { saves++; return this._global_store }, get saves() { return saves }, resetSaves() { saves = 0 }, read() { return String(this.text ?? '').replace(/<!--inert-->\n[\s\S]*?\n<!--\/inert-->/g, '<!--inert-token-->') }, select() { box = this.name; return true }, save_global_store() {} }
         items.push(it); byId.set(id, it); return it
       }
-      const pinned = makeItem('pinned', '#_pin\n#_todoer', { saved_id: 's_pinned', store: pinnedStore }); pinned.elem = root
+      const pinned = makeItem('pinned', '#_pin\n#_todoer', { saved_id: 's_pinned', time: now, store: pinnedStore }); pinned.elem = root
       const mkW = (id, options) => { const w = new El('div'); w.id = id; w.className = 'todoer-widget'; root.appendChild(w); pinned.store[id] = { options }; return w }
       const mainW = mkW('w_main', {}), delW = mkW('w_del', { delegated: true }), snzW = mkW('w_snz', { snoozed: true })
       const todoerItem = { id: 'todoer', saved_id: 's_todoer', tags: ['#todoer'], tags_visible: ['#todoer'], deephash: 'v1', dependents: ['pinned'], store: {}, _global_store: todoerStore ? JSON.parse(JSON.stringify(todoerStore)) : { rows_base: {}, bells_base: {}, items_base: {}, _agent: { wrote: {} }, notify: { reasons: ['question', 'blocked', 'proposal', 'budget', 'done', 'reply', 'item', 'checkin'] } }, get global_store() { todoerSaves++; return this._global_store }, save_global_store() { todoerSaves++ }, dispatch_task: (n, fn) => tasks.set('t:' + n, fn), cancel_task: n => tasks.delete('t:' + n) }
@@ -27038,161 +27039,156 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         if (options.store?.get) inst.sort(options.store.get(inst) || []); return inst
       }
       const storageHandlers = []
-      const win = { innerWidth: 1000, _grammar: { version: 2, edit: (t, f) => f(t) }, _server_confirmed: true, _server_current: true, _user: uid ? { uid } : null, _key_buttons: { guest: () => {} }, Sortable: { dragged: null, create: makeSortable }, addEventListener: (ev, fn) => { if (ev == 'storage') storageHandlers.push(fn) } }
-      let firingSelf = false
-      bus.on(e => { if (!firingSelf) for (const fn of storageHandlers) fn(e) })
-      const rawLs = bus.api({ throwWrite })
-      const ls = { getItem: k => rawLs.getItem(k), setItem: (k, v) => { firingSelf = true; try { rawLs.setItem(k, v) } finally { firingSelf = false } }, removeItem: k => { firingSelf = true; try { rawLs.removeItem(k) } finally { firingSelf = false } } }
+      const win = { innerWidth: 1000, _grammar: { version: 2, edit: (t, f) => f(t) }, _server_confirmed: true, _server_current: true, _user: uid ? { uid } : null, _key_buttons: { guest: () => {} }, Sortable: { dragged: null, create: makeSortable }, addEventListener: (ev, fn) => { if (ev == 'storage') storageHandlers.push(fn) }, _enqueue_hidden_document: async (name, cmd) => (cmds.push(cmd), { id: name, written: Promise.resolve(cmd) }) }
+      bus.on(wid, e => { for (const fn of storageHandlers) fn(e) })
+      const wJSON = { parse: s => (parses++, JSON.parse(s)), stringify: v => JSON.stringify(v) }
       class FDate extends RealDate { static now() { return clock } }
-      const env = { window: win, location: { search: fixed ? '?shared=1' : '' }, URLSearchParams, localStorage: ls, document: { head, body, createElement: t => new El(t), getElementById: id => head.children.find(c => c.id == id) ?? null, querySelectorAll: s => body.querySelectorAll(s), querySelector: s => body.querySelector(s), addEventListener: () => {}, hasFocus: () => true, activeElement: null, visibilityState: 'visible' }, navigator: { userAgent: 'Chrome', onLine: true }, Notification: { permission: 'granted' }, console: { debug() {}, warn() {}, error() {}, info() {}, log() {} }, Date: FDate, Set, Map, Array, Object, String, Number, Math, RegExp, JSON, Promise, Sortable: win.Sortable, MindBox: { get: () => box, set: v => { box = v } }, _primary: primary, _item, _items: () => items.filter(it => it.id != 'pinned').sort((a, b) => b.time - a.time), _exists: id => !!_item(id), _todoer: todoerItem, _this: todoerItem, dispatch_task: (n, fn) => tasks.set(n, fn), setTimeout: fn => (timers.push(fn), timers.length), clearTimeout: () => {}, fatal: m => { throw new Error(m) }, debug() {}, alert() {}, is_string: x => typeof x == 'string', is_number: x => typeof x == 'number' && Number.isFinite(x), uniq: xs => [...new Set(xs)], each: (xs, f) => xs.forEach(f), values: o => Object.values(o ?? {}), merge: (a, b) => Object.assign(a, b), sort_by: (xs, f) => xs.sort((a, b) => f(a) - f(b)), clone_deep: x => JSON.parse(JSON.stringify(x)), pick_by: (o, p) => Object.fromEntries(Object.entries(o).filter(([, v]) => p(v))), equal: (a, b) => JSON.stringify(a) == JSON.stringify(b), _: { escape: String, unescape: String }, _replace_tags: (t, pat, fn) => { const r = new RegExp(pat + `(?=${delimiter}|$)`, 'gu'); for (let m; (m = r.exec(t)); ) fn(m[0], m.index); return t }, _link_waiting_wiki: x => x, _mark_tags: x => x, _wire_row_links() {}, _row_html: s => s, _decorate_row: h => h, _row_label: () => '', _row_title: s => s, _parent_of: () => null, _age: () => '1m', _snooze_left: () => '5m', _stats_suffix: () => '', _wake_suffix: () => '', _age_title: () => '', _suppress_touch_context_menu() {}, _grab_on_sideways_touch() {}, _select_item: it => it.select(), _edit_item() {}, _claim_notifier: () => true, _notifier_elected: () => true, _start_windows() {}, _ensure_notify_listener: () => true, _notify_ready() {}, _notify_click() {}, _bin_press() {}, _send_on: () => false, _send_linked: () => false, _send_peer: () => null, _send_partner: () => null, _send_press() {}, _notify_show: f => (cards.push(f), true) }
+      const env = { window: win, location: { search: fixed ? '?shared=1' : '' }, URLSearchParams, localStorage: bus.api(wid, { throwWrite }), document: { head, body, createElement: t => new El(t), getElementById: id => head.children.find(c => c.id == id) ?? null, querySelectorAll: s => body.querySelectorAll(s), querySelector: s => body.querySelector(s), addEventListener: () => {}, hasFocus: () => true, activeElement: null, visibilityState: 'visible' }, navigator: { userAgent: 'Chrome', onLine: true }, Notification: { permission: 'granted' }, console: { debug() {}, warn() {}, error() {}, info() {}, log() {} }, Date: FDate, Set, Map, Array, Object, String, Number, Math, RegExp, JSON: wJSON, Promise, Sortable: win.Sortable, MindBox: { get: () => box, set: v => { box = v } }, _primary: primary, _item, _items: () => items.filter(it => it.id != 'pinned').sort((a, b) => b.time - a.time), _exists: id => !!_item(id), _todoer: todoerItem, _this: todoerItem, _command_id: () => 'cmd-' + (++cmdSeq), dispatch_task: (n, fn) => tasks.set(n, fn), setTimeout: fn => (timers.push(fn), timers.length), clearTimeout: () => {}, fatal: m => { throw new Error(m) }, debug() {}, alert() {}, is_string: x => typeof x == 'string', is_number: x => typeof x == 'number' && Number.isFinite(x), uniq: xs => [...new Set(xs)], each: (xs, f) => xs.forEach(f), values: o => Object.values(o ?? {}), merge: (a, b) => Object.assign(a, b), sort_by: (xs, f) => xs.sort((a, b) => f(a) - f(b)), clone_deep: x => JSON.parse(JSON.stringify(x)), pick_by: (o, p) => Object.fromEntries(Object.entries(o).filter(([, v]) => p(v))), equal: (a, b) => JSON.stringify(a) == JSON.stringify(b), _: { escape: String, unescape: String }, _replace_tags: (t, pat, fn) => { const r = new RegExp(pat + `(?=${delimiter}|$)`, 'gu'); for (let m; (m = r.exec(t)); ) fn(m[0], m.index); return t }, _link_waiting_wiki: x => x, _mark_tags: x => x, _wire_row_links() {}, _row_html: s => s, _decorate_row: h => h, _row_label: () => '', _row_title: s => s, _parent_of: () => null, _age: () => '1m', _snooze_left: () => '5m', _stats_suffix: () => '', _wake_suffix: () => '', _age_title: () => '', _suppress_touch_context_menu() {}, _grab_on_sideways_touch() {}, _select_item: it => it.select(), _edit_item() {}, _claim_notifier: () => true, _notifier_elected: () => true, _start_windows() {}, _ensure_notify_listener: () => true, _notify_ready() {}, _notify_click() {}, _bin_press() {}, _send_on: () => false, _send_linked: () => false, _send_peer: () => null, _send_partner: () => null, _send_press() {}, _notify_show: f => (cards.push(f), true) }
       vm.createContext(env)
       vm.runInContext(dndCode + (realNotifyShow ? '\n' + pick(['_notify_show', '_notify_show_page', '_notify_registration', '_notify_confirmed_worker']).join('\n') : ''), env)
       const render = () => (env.__render(mainW, pinned), env.__render(delW, pinned), env.__render(snzW, pinned))
       const rows = w => w.querySelector('.list')?.children.map(r => r.getAttribute('data-id')) ?? []
       const banner = w => w.querySelector('.dnd-row')
       const btns = () => (win._key_buttons_guests?.buttons ?? []).map(b => ({ name: b.name, color: b.color, optional: !!b.optional }))
-      const saveOrder = () => { while (timers.length) timers.shift()(); tasks.get('save.w_main.#todo')?.() }
-      const stepTo = t => { while (clock + 60_000 < t) { clock += 60_000; env._sweep() } clock = t; env._sweep() }
-      return { env, win, body, pinned, todoerItem, mainW, delW, snzW, cards, tasks, bus, makeItem, render, rows, banner, btns, saveOrder, stepTo, setNow: t => (clock = t), setBox: v => (box = v), saves: () => todoerSaves, eval: s => vm.runInContext(s, env), val: (u = uid) => JSON.parse(bus.map.get(u ? `mindpage_todoer_dnd:${u}` : 'mindpage_todoer_dnd') ?? 'null') }
+      const saveOrder = (key = '#todo', w = mainW) => { while (timers.length) timers.shift()(); tasks.get(`save.${w.id}.${key}`)?.() }
+      return { env, win, body, pinned, todoerItem, mainW, delW, snzW, mkW, cards, cmds, bus, makeItem, render, rows, banner, btns, saveOrder, setNow: t => (clock = t), setBox: v => (box = v), saves: () => todoerSaves, parses: () => parses, resetParses: () => (parses = 0), eval: s => vm.runInContext(s, env), val: (u = uid) => JSON.parse(bus.map.get(u ? `mindpage_todoer_dnd:${u}` : 'mindpage_todoer_dnd') ?? 'null') }
     }
     const CHAT = (lbl, run, line) => `${lbl} #_chat #_agent/vault\n<<user>> hi\n<<agent('vault/default · run ${run} · 1s')>>\n<!--inert-->\n${line}\n<!--/inert-->`
-
-    // 1. Toggle writes account-scoped localStorage value with ZERO account store saves; two accounts isolated; button, orange row & KeyZ
+    const T0 = 1_700_000_000_000
+    // 1. Toggle writes { on, at } alone with 0 store saves; monotonic at; double-ON race; account isolation; banner & KeyZ
     {
-      const T = 1_700_000_000_000, bus = makeBus()
-      const w = mkDnd({ now: T, bus, uid: 'alice' })
-      w.makeItem('t1', '#t1\n#todo plain', { todo: true, time: T - 1000 })
-      w.env._start_notifier(); w.render()
-      const offBtn = w.btns().find(b => b.name == 'dnd')
-      const onOk = w.env._dnd_toggle(true), noop = w.env._dnd_toggle(true)
-      const onVal = w.val('alice'), b0 = w.banner(w.mainW)
+      const bus = makeBus({ auto: false }), w = mkDnd({ now: T0, bus, uid: 'alice' }), peer = mkDnd({ now: T0 + 500, bus, uid: 'alice' })
+      w.makeItem('t1', '#t1\n#todo plain', { todo: true, time: T0 - 1000 }); w.env._start_notifier(); peer.env._start_notifier(); w.render()
+      const offBtn = w.btns().find(b => b.name == 'dnd'), onOk = w.env._dnd_toggle(true), noop = w.env._dnd_toggle(true)
+      const peerDoubleOn = peer.env._dnd_toggle(true), onVal = w.val('alice'), b0 = w.banner(w.mainW); bus.flush()
       const b0Info = [w.mainW.children[0] === b0, b0?.getAttribute('data-dnd-count'), !w.banner(w.delW) && !w.banner(w.snzW)]
-      const onBtn = w.btns().find(b => b.name == 'dnd')
-      const bob = mkDnd({ now: T + 50, bus, uid: 'bob' }); bob.env._start_notifier()
-      const bobInitiallyOff = !bob.env._dnd_on()
-      bob.env._dnd_toggle(true); bob.env._dnd_toggle(false)
-      const aliceKept = w.val('alice')?.on === true && bob.val('bob')?.on === false
-      w.saveOrder()
+      const onBtn = w.btns().find(b => b.name == 'dnd'), bob = mkDnd({ now: T0 + 50, bus, uid: 'bob' }); bob.env._start_notifier()
+      const bobOff = !bob.env._dnd_on(); bob.env._dnd_toggle(true); bob.env._dnd_toggle(false); bus.flush(); w.saveOrder()
       const noBannerInOrder = !String(w.pinned._global_store._todoer?.['#todo'] ?? '').includes('dnd') && !w.env._row_sequence().seq.some(r => !r.id)
-      w.setNow(T + 5000)
-      b0.onclick({ stopPropagation() {}, preventDefault() {} })
-      const offVal = w.val('alice')
+      w.setNow(T0 - 500); b0.onclick({ stopPropagation() {}, preventDefault() {} }); const offVal = w.val('alice')
       const z1 = w.env._on_row_key('KeyZ', {}), zOn = w.env._dnd_on(), z2 = w.env._on_row_key('KeyZ', {})
-      check('dnd toggle & zero store saves: account-scoped localStorage keys isolated, 0 todoer store saves, optional button, orange row & KeyZ',
-        { onOk, noop, onKeys: Object.keys(onVal).sort(), offVal: [offVal.on, offVal.at === onVal.at, offVal.off], saves: w.saves(), storeHasDnd: Object.hasOwn(w.todoerItem._global_store, 'dnd'), offBtn: [offBtn.color, offBtn.optional], onBtn: [onBtn.color, onBtn.optional], b0Info, bobInitiallyOff, aliceKept, noBannerInOrder, z: [z1, zOn, z2, w.env._dnd_on()] },
-        { onOk: true, noop: false, onKeys: ['at', 'keys', 'on', 'woke'], offVal: [false, true, T + 5000], saves: 0, storeHasDnd: false, offBtn: ['rgba(255, 255, 255, 0.25)', true], onBtn: ['#fa4', true], b0Info: [true, '0', true], bobInitiallyOff: true, aliceKept: true, noBannerInOrder: true, z: [true, true, true, false] })
+      check('dnd toggle & zero store saves: { on, at } alone, monotonic at, double-ON race no-op, account isolation, optional button, banner & KeyZ',
+        { onOk, noop, peerDoubleOn, onKeys: Object.keys(onVal).sort(), onAt: onVal.at, offKeys: Object.keys(offVal).sort(), offMono: [offVal.on, offVal.at === onVal.at + 1], saves: w.saves(), storeHasDnd: Object.hasOwn(w.todoerItem._global_store, 'dnd'), offBtn: [offBtn.color, offBtn.optional], onBtn: [onBtn.color, onBtn.optional], b0Info, bobOff, aliceKept: bob.val('bob')?.on === false, noBannerInOrder, z: [z1, zOn, z2, w.env._dnd_on()] },
+        { onOk: true, noop: false, peerDoubleOn: false, onKeys: ['at', 'on'], onAt: T0, offKeys: ['at', 'on'], offMono: [false, true], saves: 0, storeHasDnd: false, offBtn: ['rgba(255, 255, 255, 0.25)', true], onBtn: ['#fa4', true], b0Info: [true, '0', true], bobOff: true, aliceKept: true, noBannerInOrder: true, z: [true, true, true, false] })
     }
-
-    // 2. Attention keys (waiting + bells), owner rows, external vs manual wakes, and off-list held proposal buttons
+    // 2. Saved place hides only unplaced rows; standing rows update in place silently; sweep keeps notify for other device
     {
-      const T = 1_700_000_000_000, w = mkDnd({ now: T })
-      w.makeItem('srep', CHAT('#srep', 'r1', 'Stand reply.'), { time: T - 5000 })
-      const crep = w.makeItem('crep', CHAT('#crep', 'r1', 'Will change.'), { time: T - 4500 })
-      w.makeItem('sitem', '#sitem\nStand note.', { hash: 'hs', time: T - 4000 })
-      w.makeItem('sbell', '#sbell\n#todo [question] stand bell', { todo: true, time: T - 3500, state: { held: 'owner', reason: 'question', epoch: 1, rev: 1, surfaced: 1 } })
-      const cbell = w.makeItem('cbell', '#cbell\n#todo [question] bell advances', { todo: true, time: T - 3000, state: { held: 'owner', reason: 'question', epoch: 1, rev: 1, surfaced: 1 } })
-      const hb = w.makeItem('hb', '#hb\n#todo [working] handback', { todo: true, time: T - 2500, state: { held: 'agent', reason: 'working', epoch: 1, rev: 1, surfaced: 0 } })
-      const snzExt = w.makeItem('snz_ext', '#snz_ext\n#todo remote wake', { todo: true, snoozed: T + 60_000, time: T - 2000 })
-      const snzBtn = w.makeItem('snz_btn', '#snz_btn\n#todo btn wake', { todo: true, snoozed: T + 60_000, time: T - 1500 })
-      const snzDrg = w.makeItem('snz_drg', '#snz_drg\n#todo drag wake', { todo: true, snoozed: T + 60_000, time: T - 1000 })
-      w.makeItem('some', '#some\n#todo someday', { todo: true, snoozed: Number.MAX_SAFE_INTEGER, time: T - 500 })
-      w.todoerItem._global_store._agent.wrote.s_sitem = { by: 'claude', at: T - 4000, hash: 'hs' }
-      w.env._start_notifier(); w.render()
-      w.env._dnd_toggle(true)
-      const pressAt = w.val().at
-
-      w.setNow(pressAt + 5000)
-      crep.text = CHAT('#crep', 'r2', 'Changed reply.'); w.env._on_item_change('crep', '#crep', '#crep', false, true, false)
-      w.makeItem('nrep', CHAT('#nrep', 'r3', 'New reply.'), { time: pressAt + 100 }); w.env._on_item_change('nrep', '#nrep', '', false, true, false)
-      w.makeItem('nitem', '#nitem\nNew note.', { hash: 'hn', time: pressAt + 200 })
-      w.todoerItem._global_store._agent.wrote.s_nitem = { by: 'claude', at: pressAt + 200, hash: 'hn' }
-      w.env._on_global_store_change('todoer', true)
-      cbell._global_store._agent.state = { held: 'owner', reason: 'question', epoch: 1, rev: 2, surfaced: 2 }
+      const w = mkDnd({ now: T0, pinnedStore: { _todoer: { '#todo': 's_stand,s_srep,s_sbell,s_sitem', version: 1 } } }), devB = mkDnd({ now: T0 })
+      w.makeItem('stand', '#stand\n#todo standing', { todo: true, time: T0 - 6000 })
+      const srep = w.makeItem('srep', CHAT('#srep', 'r1', 'Stand reply.'), { time: T0 - 5000 })
+      const sbell = w.makeItem('sbell', '#sbell\n#todo [question] stand bell', { todo: true, time: T0 - 4500, state: { held: 'owner', reason: 'question', epoch: 1, rev: 1, surfaced: 1 } })
+      w.makeItem('sitem', '#sitem\nStand note.', { hash: 'hs', time: T0 - 4000 }); w.todoerItem._global_store._agent.wrote.s_sitem = { by: 'claude', at: T0 - 4000, hash: 'hs' }
+      const hb = w.makeItem('hb', '#hb\n#todo [working] handback', { todo: true, time: T0 - 3000, state: { held: 'agent', reason: 'working', epoch: 1, rev: 1, surfaced: 0 } })
+      const snz = w.makeItem('snz', '#snz\n#todo due during dnd', { todo: true, snoozed: T0 + 30_000, notify: true, time: T0 - 2000 })
+      const snzB = devB.makeItem('snz', '#snz\n#todo due during dnd', { todo: true, snoozed: T0 + 30_000, notify: true, time: T0 - 2000 })
+      const sbs = w.makeItem('sbs', '#sbs\n#todo bell while snoozed', { todo: true, snoozed: T0 + 900_000, notify: true, time: T0 - 1500 })
+      const some = w.makeItem('some', '#some\n#todo someday', { todo: true, snoozed: Number.MAX_SAFE_INTEGER, time: T0 - 1000 })
+      w.env._start_notifier(); devB.env._start_notifier(); w.render(); w.env._dnd_toggle(true)
+      w.setNow(T0 + 40_000); devB.setNow(T0 + 40_000)
+      srep.text = CHAT('#srep', 'r2', 'Standing reply updated.'); w.env._on_item_change('srep', '#srep', '#srep', false, true, false)
+      sbell._global_store._agent.state = { held: 'owner', reason: 'question', epoch: 1, rev: 2, surfaced: 2 }; w.env._on_global_store_change('sbell', true)
+      w.makeItem('nrep', CHAT('#nrep', 'r3', 'New reply.'), { time: T0 + 100 }); w.env._on_item_change('nrep', '#nrep', '', false, true, false)
+      w.makeItem('nitem', '#nitem\nNew note.', { hash: 'hn', time: T0 + 200 }); w.todoerItem._global_store._agent.wrote.s_nitem = { by: 'claude', at: T0 + 200, hash: 'hn' }; w.env._on_global_store_change('todoer', true)
       hb._global_store._agent.state = { held: 'owner', reason: 'proposal', epoch: 1, rev: 2, surfaced: 1 }
-      snzExt._global_store._todoer = { snoozed: 0, unsnoozed: pressAt + 1000 }
-      w.makeItem('own', '#own\n#todo owner new', { todo: true, time: pressAt + 300 })
-      w.makeItem('tb', '#tb\n#todo [taken] back', { todo: true, time: pressAt + 400, state: { held: 'owner', reason: 'taken', epoch: 1, rev: 2, surfaced: 0 } })
-      snzBtn.resetSaves(); w.env._bin_act('snooze', snzBtn, null, true)
-      w.render()
-      const sl = w.snzW.querySelector('.list'), sb = w.snzW.querySelector('.bin.snooze')
-      const re = sl.children.find(c => c.getAttribute('data-id') == 'snz_drg'); sb.appendChild(re)
-      snzDrg.resetSaves(); sl.sortable.options.onEnd({ item: re, to: sb, oldIndex: 0 })
-      w.render()
+      w.makeItem('rtodo', '#rtodo\n#todo remote new', { todo: true, time: T0 + 300 }); w.env._on_item_change('rtodo', '#rtodo', '', false, true, false)
+      sbs._global_store._agent = { state: { held: 'owner', reason: 'question', epoch: 1, rev: 1, surfaced: 1 } }
+      w.env._sweep(); w.render()
+      snzB._global_store._todoer = JSON.parse(JSON.stringify(snz._global_store._todoer)); devB.env._on_global_store_change('snz', true)
       w.setBox('#hb'); w.env.__bin_buttons(hb)
-      check('dnd attention keys, owner rows & wakes: unchanged stay, new/changed/handback/external-wake wait (count 6), owner & manual wakes show (1 store touch), off-list proposal has actual buttons',
-        { main: w.rows(w.mainW).sort(), del: w.rows(w.delW), count: w.banner(w.mainW)?.getAttribute('data-dnd-count'), woke: w.val().woke.sort(), touches: [snzBtn.saves, snzDrg.saves], hbBtns: w.btns().map(b => b.name), keyU: w.env._on_row_key('KeyU', {}), todoerSaves: w.saves() },
-        { main: ['own', 'sbell', 'sitem', 'snz_btn', 'snz_drg', 'srep', 'tb'], del: [], count: '6', woke: ['s_snz_btn', 's_snz_drg'], touches: [1, 1], hbBtns: ['bell', 'agent', 'done', 'snooze', 'cancel', 'dnd', 'up', 'down'], keyU: false, todoerSaves: 0 })
+      const during = { main: w.rows(w.mainW).sort(), del: w.rows(w.delW), count: w.banner(w.mainW)?.getAttribute('data-dnd-count'), swept: [snz._global_store._todoer.snoozed, !!snz._global_store._todoer.notify, sbs._global_store._todoer.snoozed, some._global_store._todoer.snoozed === Number.MAX_SAFE_INTEGER], alerts: [w.cards.length, devB.cards.map(c => c.reason)], hbBtns: w.btns().map(b => b.name), keyU: w.env._on_row_key('KeyU', {}) }
+      w.env._dnd_toggle(false)
+      check('dnd saved place & intact sweep: placed stay (silent in-place update), unplaced wait (6), sweep preserves notify for other device, off-list buttons actual',
+        { during, afterOff: w.rows(w.mainW).sort(), afterAlerts: w.cards.length },
+        { during: { main: ['sbell', 'sitem', 'srep', 'stand'], del: [], count: '6', swept: [0, true, 0, true], alerts: [0, ['unsnoozed']], hbBtns: ['bell', 'agent', 'done', 'snooze', 'cancel', 'dnd', 'up', 'down'], keyU: false }, afterOff: ['hb', 'nitem', 'nrep', 'rtodo', 'sbell', 'sbs', 'sitem', 'snz', 'srep', 'stand'], afterAlerts: 0 })
     }
-
-    // 3. Snoozes stay asleep while on (due counted, someday excluded); release wakes [at, off] quietly and rings before-at / after-off
+    // 3. Owner acts (in-memory dnd_mine, 0 storage writes), real bridge take-back payload, second wake & reload
+    async_rows.push((async () => {
+      const bus = makeBus(), w = mkDnd({ now: T0, bus, pinnedStore: { _todoer: { '#todo': 's_stand', version: 1 } } })
+      w.makeItem('stand', '#stand\n#todo standing', { todo: true, time: T0 - 5000 })
+      w.makeItem('rem', '#rem\n#todo remote edited locally', { todo: true, time: T0 - 4000 })
+      const snzEd = w.makeItem('snz_ed', '#snz_ed\n#todo snoozed edited locally', { todo: true, snoozed: T0 + 30_000, time: T0 - 3500 })
+      const snzBtn = w.makeItem('snz_btn', '#snz_btn\n#todo btn wake', { todo: true, snoozed: T0 + 900_000, time: T0 - 3000 })
+      const snzBell = w.makeItem('snz_bell', '#snz_bell\n#todo belled wake', { todo: true, snoozed: T0 + 900_000, time: T0 - 2500, state: { held: 'owner', reason: 'question', epoch: 1, rev: 1, surfaced: 1 } })
+      const snzDrg = w.makeItem('snz_drg', '#snz_drg\n#todo drag wake', { todo: true, snoozed: T0 + 900_000, time: T0 - 2000 })
+      const snzU = w.makeItem('snz_u', '#snz_u\n#todo resnooze before save', { todo: true, snoozed: T0 + 900_000, time: T0 - 1500 })
+      const tb = w.makeItem('tb', '#tb\n#todo [working] take me back', { todo: true, time: T0 - 1000, state: { held: 'agent', reason: 'working', epoch: 1, rev: 1, surfaced: 0 } })
+      w.env._start_notifier(); w.render(); w.saveOrder(); w.env._dnd_toggle(true)
+      const setsBefore = bus.stats.sets, loc = w.makeItem('loc', '#loc\n#todo new local', { todo: true, saved_id: null, time: T0 + 100 })
+      w.env._on_item_change('loc', '#loc', '', false, false, false); w.env._on_item_change('rem', '#rem', '#rem', false, false, false)
+      w.env._on_item_change('snz_ed', '#snz_ed', '#snz_ed', false, false, false) // snoozed: must NOT enter dnd_mine
+      snzBtn.resetSaves(); w.env._bin_act('snooze', snzBtn, null, true); const btnTouch = snzBtn.saves
+      w.env._bin_act('snooze', snzBell, null, true); w.env._bin_act('snooze', snzU, null, true)
+      w.env._snooze(snzU, { time: T0 + 30_000, notify: false }); w.render()
+      const sl = w.snzW.querySelector('.list'), sb = w.snzW.querySelector('.bin.snooze'), re = sl.children.find(c => c.getAttribute('data-id') == 'snz_drg')
+      sb.appendChild(re); snzDrg.resetSaves(); sl.sortable.options.onEnd({ item: re, to: sb, oldIndex: 0 }); const drgTouch = snzDrg.saves
+      await w.env._takeback(tb); w.render(); const tbPending = w.rows(w.mainW).includes('tb')
+      tb._global_store._agent.state = { held: 'owner', reason: 'taken', epoch: 2, rev: 2, surfaced: 1, acked: { [w.cmds[0].id]: true } }
+      tb._global_store._todoer = { unsnoozed: T0 + 3000, snoozed: null }
+      w.env._on_global_store_change('tb', true); w.render(); const shownBeforeSave = w.rows(w.mainW).sort()
+      loc.saved_id = 's_loc'; w.saveOrder(); const mineAfterSave = w.todoerItem.store.dnd_mine?.size ?? 0
+      w.env._snooze(snzBtn, { time: T0 + 30_000, notify: false }); w.render(); w.saveOrder()
+      w.setNow(T0 + 40_000); w.env._sweep(); w.render()
+      const secondWoke = [snzBtn, snzU, snzEd].map(it => [it._global_store._todoer.snoozed, !w.rows(w.mainW).includes(it.id)])
+      const rel = mkDnd({ now: T0 + 50_000, bus, pinnedStore: w.pinned._global_store })
+      rel.makeItem('stand', '#stand\n#todo standing', { todo: true }); rel.makeItem('loc', '#loc\n#todo new local', { todo: true }); rel.makeItem('unsaved', '#unsaved\n#todo unsaved', { todo: true })
+      rel.env._start_notifier(); rel.render()
+      check('dnd owner acts, real take-back & second wake: 0 storage writes, belled wake & real bridge take-back stay, edited/re-snoozed wait on sweep, reload keeps saved only',
+        { extraSets: bus.stats.sets - setsBefore, touches: [btnTouch, drgTouch], tbPending, shownBeforeSave, mineAfterSave, secondWoke, waitCount: w.banner(w.mainW)?.getAttribute('data-dnd-count'), relRows: rel.rows(rel.mainW).sort(), relCount: rel.banner(rel.mainW)?.getAttribute('data-dnd-count') },
+        { extraSets: 0, touches: [1, 1], tbPending: true, shownBeforeSave: ['loc', 'rem', 'snz_bell', 'snz_btn', 'snz_drg', 'stand', 'tb'], mineAfterSave: 0, secondWoke: [[0, true], [0, true], [0, true]], waitCount: '3', relRows: ['loc', 'stand'], relCount: '1' })
+    })())
+    // 4. Filtered widget shares main orders (ignores delegated & version); empty order hides nothing; press before _start_notifier
     {
-      const T = 1_700_000_000_000, w = mkDnd({ now: T })
-      const sBefore = w.makeItem('pre', '#s_pre\n#todo overdue before on', { todo: true, snoozed: T - 1000, notify: true })
-      const sMid = w.makeItem('mid', '#s_mid\n#todo due during dnd', { todo: true, snoozed: T + 120_000, notify: true })
-      const sAfter = w.makeItem('post', '#s_post\n#todo due after off', { todo: true, snoozed: T + 300_000, notify: true })
-      const sBell = w.makeItem('s_bell', '#s_bell\n#todo bell while snoozed', { todo: true, snoozed: T + 900_000, notify: true })
-      const sSome = w.makeItem('s_some', '#s_some\n#todo someday', { todo: true, snoozed: Number.MAX_SAFE_INTEGER })
-      w.env._start_notifier(); w.env._dnd_toggle(true)
-      sBell._global_store._agent = { state: { held: 'owner', reason: 'question', epoch: 1, rev: 1, surfaced: 1 } }
-      w.stepTo(T + 180_000); w.render()
-      const during = [sBefore._global_store._todoer.snoozed > 0, sMid._global_store._todoer.snoozed > 0, sBell._global_store._todoer.snoozed > 0, w.banner(w.mainW)?.getAttribute('data-dnd-count'), w.cards.length]
-      w.env._dnd_toggle(false); w.env._sweep()
-      const atOff = [sBefore._global_store._todoer.snoozed, !!sBefore._global_store._todoer.notify, sMid._global_store._todoer.snoozed, !!sMid._global_store._todoer.notify, sBell._global_store._todoer.snoozed, w.cards.map(c => c.id)]
-      w.stepTo(T + 310_000)
-      check('dnd snooze sleep & [at, off] quiet release: no wakes while on, count 3 (someday excluded), in-window quiet, before-at & after-off ring',
-        { during, atOff, afterCards: w.cards.map(c => c.id), someAsleep: sSome._global_store._todoer.snoozed === Number.MAX_SAFE_INTEGER },
-        { during: [true, true, true, '3', 0], atOff: [0, true, 0, false, 0, ['s_pre']], afterCards: ['s_pre', 's_post'], someAsleep: true })
+      const bus = makeBus(), w = mkDnd({ now: T0, bus, pinnedStore: { _todoer: { '#todo': 's_w1,s_sr', delegated: 's_w2', version: 1 } } })
+      const workW = w.mkW('w_work', { tags: ['#work'] })
+      w.makeItem('w1', '#w1\n#todo #work placed', { todo: true, extraTags: ['#work'] })
+      w.makeItem('w2', '#w2\n#todo #work unplaced', { todo: true, extraTags: ['#work'] })
+      w.makeItem('sr', CHAT('#sr', 'r1', 'Standing reply before notifier.'))
+      w.env._dnd_toggle(true); w.env._start_notifier(); w.render(); w.env.__render(workW, w.pinned)
+      const sib = mkDnd({ now: T0, bus, pinnedStore: w.pinned._global_store })
+      sib.makeItem('sr', CHAT('#sr', 'r1', 'Standing reply before notifier.')); sib.env._start_notifier(); sib.render()
+      const empty = mkDnd({ now: T0, pinnedStore: { _todoer: { delegated: 's_d1', version: 1 } } })
+      empty.makeItem('e1', '#e1\n#todo fresh', { todo: true }); empty.env._start_notifier(); empty.env._dnd_toggle(true); empty.render()
+      check('dnd filtered list, empty order & cold press before notifier: union ignores delegated/version, no main order hides nothing, standing reply kept in both windows',
+        { workRows: w.rows(workW), workCount: w.banner(workW)?.getAttribute('data-dnd-count'), mainHasSr: [w.rows(w.mainW).includes('sr'), sib.rows(sib.mainW).includes('sr')], empty: [empty.rows(empty.mainW), empty.banner(empty.mainW)?.getAttribute('data-dnd-count')] },
+        { workRows: ['w1'], workCount: '1', mainHasSr: [true, true], empty: [['e1'], '0'] })
     }
-
-    // 4. Alerts suppressed while on & switch-off advances baselines incl. queued chat reply; post-release genuine arrivals ring
+    // 5. Switch-off baselines (local + storage): queued reply, hand-back, stamp, ahead stamp, zero-reply cleanup; post-release rings
     {
       const run = via => {
-        const T = 1_700_000_000_000, bus = makeBus()
-        const w = mkDnd({ now: T, bus }), peer = mkDnd({ now: T, bus })
-        const chat = w.makeItem('c1', CHAT('#c1', 'r1', 'Old reply.'))
+        const bus = makeBus(), w = mkDnd({ now: T0, bus }), peer = mkDnd({ now: T0, bus })
+        const chat = w.makeItem('c1', CHAT('#c1', 'r1', 'Old.')), cleared = w.makeItem('c0', CHAT('#c0', 'r0', 'Clear.'))
+        w.makeItem('plain', '#plain\nNote.')
         const task = w.makeItem('t1', '#t1\n#todo [working] task', { todo: true, state: { held: 'agent', reason: 'working', epoch: 1, rev: 1, surfaced: 0 } })
         w.makeItem('n1', '#n1\nNote.', { hash: 'hn1' })
-        w.env._start_notifier(); peer.env._start_notifier()
-        w.env._dnd_toggle(true); w.cards.length = 0
-        w.todoerItem._global_store._agent.wrote.s_late = { by: 'claude', at: T + 10, hash: 'h_late' }
-        const aheadStep = w.env._notify_item('s_late')
+        w.env._start_notifier(); peer.env._start_notifier(); w.env._dnd_toggle(true); w.cards.length = 0
+        w.todoerItem._global_store._agent.wrote.s_late = { by: 'claude', at: T0 + 10, hash: 'h_late' }
+        const ahead = w.env._notify_item('s_late')
         task._global_store._agent.state = { held: 'owner', reason: 'question', epoch: 1, rev: 2, surfaced: 1 }
-        w.todoerItem._global_store._agent.wrote.s_n1 = { by: 'claude', at: T + 20, hash: 'hn1' }
-        chat.text = CHAT('#c1', 'r2', 'Reply present before off, callback queued!')
-        if (via == 'local') w.env._dnd_toggle(false)
-        else peer.env._dnd_toggle(false)
+        w.todoerItem._global_store._agent.wrote.s_n1 = { by: 'claude', at: T0 + 20, hash: 'hn1' }
+        chat.text = CHAT('#c1', 'r2', 'Present before off, queued!'); cleared.text = '#c0\nNo replies.'
+        ;(via == 'local' ? w : peer).env._dnd_toggle(false)
+        const zeroClean = !Object.hasOwn(w.todoerItem.store.reply_seen, 'plain') && !Object.hasOwn(w.todoerItem.store.reply_seen, 'c0')
         w.env._on_item_change('c1', '#c1', '#c1', false, true, false)
-        w.makeItem('late', '#late\nLate text.', { hash: 'h_late' })
-        w.env._on_item_change('late', '#late', '', false, true, false)
-        w.render(); w.env._scan_notify()
-        const leaked = w.cards.map(c => c.reason)
-        chat.text = CHAT('#c1', 'r3', 'Genuine new reply after release!')
-        w.env._on_item_change('c1', '#c1', '#c1', false, true, false)
-        task._global_store._agent.state = { held: 'owner', reason: 'question', epoch: 1, rev: 3, surfaced: 2 }
-        w.env._on_global_store_change('t1', true)
-        w.makeItem('n2', '#n2\nAfter.', { hash: 'hn2' })
-        w.todoerItem._global_store._agent.wrote.s_n2 = { by: 'claude', at: T + 50, hash: 'hn2' }
-        w.env._on_global_store_change('todoer', true)
-        return [aheadStep, leaked, w.cards.map(c => c.reason)]
+        w.makeItem('late', '#late\nLate.', { hash: 'h_late' }); w.env._on_item_change('late', '#late', '', false, true, false)
+        w.render(); w.env._scan_notify(); const leaked = w.cards.map(c => c.reason)
+        chat.text = CHAT('#c1', 'r3', 'Genuine!'); w.env._on_item_change('c1', '#c1', '#c1', false, true, false)
+        task._global_store._agent.state = { held: 'owner', reason: 'question', epoch: 1, rev: 3, surfaced: 2 }; w.env._on_global_store_change('t1', true)
+        w.makeItem('n2', '#n2\nAfter.', { hash: 'hn2' }); w.todoerItem._global_store._agent.wrote.s_n2 = { by: 'claude', at: T0 + 50, hash: 'hn2' }; w.env._on_global_store_change('todoer', true)
+        return [ahead, zeroClean, leaked, w.cards.map(c => c.reason)]
       }
-      check('dnd alerts & switch-off baselines (local + storage event): queued chat reply, silent hand-back, silent stamp & ahead stamp silent; post-release reply/question/item ring',
-        [run('local'), run('storage')],
-        [['dnd', [], ['reply', 'question', 'item']], ['dnd', [], ['reply', 'question', 'item']]])
+      check('dnd alerts & switch-off baselines (local + storage): silent queued reply/hand-back/stamps, no zero-reply keys, post-release rings',
+        [run('local'), run('storage')], [['dnd', true, [], ['reply', 'question', 'item']], ['dnd', true, [], ['reply', 'question', 'item']]])
     }
-
-    // 5. Async _notify_show recheck (SW ready & SW reject fallback) + explicit /notify test still shows
+    // 6. Async _notify_show recheck (SW ready & SW reject fallback) + explicit /notify test still shows
     async_rows.push((async () => {
-      const T = 1_700_000_000_000, w = mkDnd({ now: T, realNotifyShow: true })
-      const swShown = [], pageShown = [], worker = { postMessage() {} }
+      const w = mkDnd({ now: T0, realNotifyShow: true }), swShown = [], pageShown = [], worker = { postMessage() {} }
       w.win._notification_click_relay = w.eval('NOTIFY_CLICK_TYPE'); w.win._notification_click_worker = worker
       w.env.Notification = class { static permission = 'granted'; constructor(t, o) { pageShown.push([t, o?.tag]) } close() {} }
-      w.env._start_notifier()
-      let resReady, rejShow
+      w.env._start_notifier(); let resReady, rejShow
       const regOk = { active: worker, showNotification: async (t, o) => swShown.push([t, o?.tag]) }
       w.env.navigator.serviceWorker = { ready: new Promise(r => (resReady = r)) }
       const p1 = w.env._notify_todo(w.makeItem('na', '#na\n#todo [question] A', { todo: true }), 'question')
-      w.env._dnd_toggle(true); resReady(regOk); const r1 = await p1
-      w.env._dnd_toggle(false)
+      w.env._dnd_toggle(true); resReady(regOk); const r1 = await p1; w.env._dnd_toggle(false)
       w.env.navigator.serviceWorker.ready = Promise.resolve({ active: worker, showNotification: () => new Promise((_, j) => (rejShow = j)) })
       const p2 = w.env._notify_todo(w.makeItem('nb', '#nb\n#todo [question] B', { todo: true }), 'question')
       for (let i = 0; i < 10 && !rejShow; i++) await Promise.resolve()
@@ -27201,88 +27197,54 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       const r3 = await w.env._notify_test(w.makeItem('ti', '#ti\n#todo sample', { todo: true }))
       check('dnd async _notify_show recheck: SW ready & SW reject suppressed once on; /notify test still shows', [r1, r2, r3, swShown.length, pageShown.length], ['refused', 'refused', 'notify', 1, 0])
     })())
-
-    // 6. Sibling window storage sync (both directions, manual wake, clear, other account ignored) & reload
+    // 7. Queued two-window races (wake after off, create after on, startup sync, whole ON+OFF missed), write-only failure + storage event, clear & fixed view
     {
-      const T = 1_700_000_000_000, bus = makeBus()
-      const a = mkDnd({ now: T, bus, uid: 'u1' }), b = mkDnd({ now: T, bus, uid: 'u1' }), other = mkDnd({ now: T, bus, uid: 'u2' })
-      const aSnz = a.makeItem('sw', '#sw\n#todo wake me', { todo: true, snoozed: T + 60_000 })
-      const bSnz = b.makeItem('sw', '#sw\n#todo wake me', { todo: true, snoozed: T + 60_000 })
-      a.env._start_notifier(); b.env._start_notifier(); other.env._start_notifier()
-      const beforeOther = bus.stats.gets
-      other.env._dnd_toggle(true)
-      const iso = [bus.stats.gets - beforeOther, a.env._dnd_on(), b.env._dnd_on()]
-      a.env._dnd_toggle(true)
-      const bAfterOn = [b.env._dnd_on(), !!b.banner(b.mainW)]
-      a.setNow(T + 1000); a.env._bin_act('snooze', aSnz, null, true)
-      bSnz._global_store._todoer = { snoozed: 0, unsnoozed: T + 1000 }; b.render()
-      const bShowsWoke = b.rows(b.mainW).includes('sw')
-      const rel = mkDnd({ now: T + 2000, bus, uid: 'u1' })
-      rel.makeItem('sw', '#sw\n#todo wake me', { todo: true, unsnoozed: T + 1000 })
-      rel.makeItem('ext', '#ext\n#todo remote', { todo: true, unsnoozed: T + 1500 })
-      rel.env._start_notifier(); rel.render()
-      const relRes = [rel.env._dnd_on(), rel.rows(rel.mainW), rel.banner(rel.mainW)?.getAttribute('data-dnd-count')]
-      b.env._dnd_toggle(false)
-      const aAfterOff = [a.env._dnd_on(), !a.banner(a.mainW)]
-      a.env._dnd_toggle(true); bus.clear()
-      check('dnd sibling storage sync & reload: both directions, manual wake, other-uid 0 reads, reload & storage clear',
-        { iso, bAfterOn, bShowsWoke, relRes, aAfterOff, afterClear: [a.env._dnd_on(), b.env._dnd_on()] },
-        { iso: [0, false, false], bAfterOn: [true, true], bShowsWoke: true, relRes: [true, ['sw'], '1'], aAfterOff: [false, true], afterClear: [false, false] })
+      const bus = makeBus({ auto: false }), a = mkDnd({ now: T0, bus }), b = mkDnd({ now: T0, bus, pinnedStore: { _todoer: { '#todo': 's_s', version: 1 } } }), other = mkDnd({ now: T0, bus, uid: 'u2' })
+      b.makeItem('s', '#s\n#todo stand', { todo: true }); const bSnz = b.makeItem('bs', '#bs\n#todo snz', { todo: true, snoozed: T0 + 60_000 }), bChat = b.makeItem('bc', CHAT('#bc', 'r1', 'Old.'))
+      b.render(); a.env._start_notifier(); a.env._dnd_toggle(true); b.env._start_notifier(); const startupSawOn = b.env._dnd_on(); bus.flush()
+      a.setNow(T0 + 100); a.env._dnd_toggle(false); const s0 = bus.stats.sets; b.env._bin_act('snooze', bSnz, null, true)
+      const wakeRace = [bus.stats.sets - s0, a.val().on]; bus.flush(); const bothOff = [!a.env._dnd_on(), !b.env._dnd_on()]
+      if (a.env._dnd_on()) { a.env._dnd_toggle(false); bus.flush() }
+      a.setNow(T0 + 200); a.env._dnd_toggle(true); bChat.text = CHAT('#bc', 'r2', 'During missed ON+OFF!'); a.setNow(T0 + 300); a.env._dnd_toggle(false)
+      b.env._on_item_change('bc', '#bc', '#bc', false, true, false); const missedLeaked = b.cards.length; bus.flush(); const afterDrainLeaked = b.cards.length
+      bChat.text = CHAT('#bc', 'r3', 'After!'); b.env._on_item_change('bc', '#bc', '#bc', false, true, false); const afterReleaseRang = b.cards.map(c => c.reason)
+      a.setNow(T0 + 400); a.env._dnd_toggle(true); b.makeItem('loc2', '#loc2\n#todo local race', { todo: true }); b.env._on_item_change('loc2', '#loc2', '', false, false, false); bus.flush(); b.render()
+      const localRaceShown = b.rows(b.mainW).includes('loc2')
+      other.env._start_notifier(); const g0 = bus.stats.gets; other.env._dnd_toggle(true); const gOther = bus.stats.gets - g0; bus.flush()
+      const u1AfterOther = [bus.stats.gets - g0 === gOther, a.env._dnd_on(), b.env._dnd_on()]; bus.clear(); bus.flush(); const cleared = [!a.env._dnd_on(), !b.env._dnd_on()]
+      const wBus = makeBus({ auto: false }); wBus.map.set('mindpage_todoer_dnd:u1', JSON.stringify({ on: false, at: 1 }))
+      const wf = mkDnd({ now: T0, bus: wBus, throwWrite: true }), sib = mkDnd({ now: T0, bus: wBus }); wf.env._start_notifier(); sib.env._start_notifier()
+      const memOn = wf.env._dnd_toggle(true); sib.setNow(T0 + 50); sib.env._dnd_toggle(true); sib.setNow(T0 + 60); sib.env._dnd_toggle(false); wBus.flush()
+      const memHeld = [memOn, wf.env._dnd_on(), sib.env._dnd_on(), wf.env._dnd_toggle(false), wf.env._dnd_on()]
+      const fBus = makeBus(); fBus.map.set('mindpage_todoer_dnd:u1', JSON.stringify({ on: true, at: T0 }))
+      const fx = mkDnd({ now: T0, bus: fBus, fixed: true }); fx.env._start_notifier(); fx.render()
+      const fixedRes = [fx.env._dnd_on(), fx.env._dnd_button(), fx.env._dnd_toggle(true), fx.env._on_row_key('KeyZ', {}), fBus.stats.gets, fBus.stats.sets]
+      check('dnd queued two-window races, write-only failure & fixed view: startup sync, wake after off, missed ON+OFF quiet, create race, storage keeps dnd_mem, clear & fixed',
+        { startupSawOn, wakeRace, bothOff, missedLeaked, afterDrainLeaked, afterReleaseRang, localRaceShown, u1AfterOther, cleared, memHeld, fixedRes },
+        { startupSawOn: true, wakeRace: [0, false], bothOff: [true, true], missedLeaked: 0, afterDrainLeaked: 0, afterReleaseRang: ['reply'], localRaceShown: true, u1AfterOther: [true, true, true], cleared: [true, true], memHeld: [true, true, false, true, false], fixedRes: [false, null, false, false, 0, 0] })
     }
-
-    // 7. Write-only storage failure (getItem returns stale off, setItem throws QuotaExceededError) & fixed shared view
-    {
-      const T = 1_700_000_000_000, bus = makeBus()
-      bus.map.set('mindpage_todoer_dnd:u1', JSON.stringify({ on: false, at: 1, off: 2 }))
-      const w = mkDnd({ now: T, bus, uid: 'u1', throwWrite: true }), sib = mkDnd({ now: T, bus, uid: 'u1' })
-      const snz = w.makeItem('s1', '#s1\n#todo wake', { todo: true, snoozed: T + 60_000 })
-      w.env._start_notifier(); sib.env._start_notifier()
-      const onOk = w.env._dnd_toggle(true)
-      w.env._start_notifier()
-      const duringMem = [onOk, w.env._dnd_on(), sib.env._dnd_on(), w.val('u1').on]
-      w.setNow(T + 100); w.env._bin_act('snooze', snz, null, true); w.render()
-      const wokeMem = w.rows(w.mainW).includes('s1')
-      const offOk = w.env._dnd_toggle(false)
-      const fBus = makeBus(); fBus.map.set('mindpage_todoer_dnd:u1', JSON.stringify({ on: true, at: T, keys: {}, woke: [] }))
-      const wf = mkDnd({ now: T, bus: fBus, uid: 'u1', fixed: true })
-      wf.env._start_notifier(); wf.render()
-      const fix = [wf.env._dnd_on(), wf.env._dnd_button(), wf.env._dnd_toggle(true), wf.env._on_row_key('KeyZ', {}), fBus.stats.gets, fBus.stats.sets]
-      check('dnd write-only storage failure & fixed view: in-memory fallback wins without throwing (window-local); fixed view performs 0 reads/writes',
-        { duringMem, wokeMem, offOk, offState: w.env._dnd_on(), fix },
-        { duringMem: [true, true, false, false], wokeMem: true, offOk: true, offState: false, fix: [false, null, false, false, 0, 0] })
-    }
-
-    // 8. Storage read count stays O(1) as rows grow (1 at start, 1 per matching storage event, 0 per row/scan/note)
+    // 8. Per-pass raw reads (O(1) vs rows), 0 per-row JSON.parse & standalone narrow fallback
     {
       const measure = n => {
-        const T = 1_700_000_000_000, bus = makeBus()
-        const w = mkDnd({ now: T, bus, uid: 'u1' }), peer = mkDnd({ now: T, bus, uid: 'u1' })
-        for (let i = 0; i < n; i++) w.makeItem('t' + i, `#t${i}\n#todo row ${i}`, { todo: true, time: T - i })
-        bus.stats.gets = 0
-        w.env._start_notifier(); const afterStart = bus.stats.gets
-        w.env._dnd_toggle(true); w.render(); w.env._scan_notify()
-        w.makeItem('note', '#note\nplain'); w.env._on_item_change('note', '#note', '', false, true, false)
-        const afterWork = bus.stats.gets
-        peer.env._start_notifier(); bus.stats.gets = 0
-        peer.env._dnd_toggle(false)
-        return [afterStart, afterWork, bus.stats.gets]
+        const bus = makeBus(), ord = Array.from({ length: n }, (_, i) => 's_t' + i).join(',')
+        const w = mkDnd({ now: T0, bus, pinnedStore: { _todoer: { '#todo': ord, version: 1 } } }), peer = mkDnd({ now: T0, bus })
+        for (let i = 0; i < n; i++) w.makeItem('t' + i, `#t${i}\n#todo row ${i}`, { todo: true, time: T0 - i })
+        w.env._start_notifier(); peer.env._start_notifier(); w.env._dnd_toggle(true)
+        bus.stats.gets = 0; w.resetParses(); w.render(); const rStats = [bus.stats.gets, w.parses()]
+        bus.stats.gets = 0; w.resetParses(); w.env._scan_notify(); const sStats = [bus.stats.gets, w.parses()]
+        w.resetParses(); w.makeItem('note', '#note\nplain'); w.env._on_item_change('note', '#note', '', false, true, false); const nParses = w.parses()
+        w.resetParses(); peer.env._dnd_toggle(false)
+        return { rStats, sStats, nParses, onChangeParses: w.parses() }
       }
-      check('dnd storage reads O(1): 1 read at start, 0 during draw/scan/note across 5 vs 200 rows, 1 on storage event', [measure(5), measure(200)], [[1, 1, 1], [1, 1, 1]])
-    }
-
-    // 9. Standalone narrow-screen fallback (without #key_buttons): drops dnd first, then history
-    {
       const w = mkDnd(), piece = new El('div'); piece.className = 'todoer-bin-buttons'
       const mk = name => { const b = new El('button'); b.className = name; piece.appendChild(b); return b }
-      const bBell = mk('bell'), bHist = mk('history')
-      mk('agent'); mk('done'); mk('snooze'); mk('cancel')
-      const bDnd = mk('dnd'); mk('window'); mk('up'); mk('down')
+      const bBell = mk('bell'), bHist = mk('history'); mk('agent'); mk('done'); mk('snooze'); mk('cancel'); const bDnd = mk('dnd'); mk('window'); mk('up'); mk('down')
       piece._width = el => { const v = el.children.filter(c => !c.hidden).length; return v ? 28 + v * 24 + (v - 1) * 18 : 0 }
       w.body.appendChild(piece)
-      w.win.innerWidth = 395; w.env._bin_buttons_room(); const a395 = [piece.hidden, bDnd.hidden, bHist.hidden, bBell.hidden]
-      w.win.innerWidth = 360; w.env._bin_buttons_room(); const a360 = [piece.hidden, bDnd.hidden, bHist.hidden, bBell.hidden]
-      w.win.innerWidth = 450; w.env._bin_buttons_room(); const a450 = [piece.hidden, bDnd.hidden, bHist.hidden, bBell.hidden]
-      check('dnd narrow standalone fallback: _bin_buttons_room drops dnd first, then history', [a395, a360, a450], [[false, true, false, false], [false, true, true, false], [false, false, false, false]])
+      const at = px => ((w.win.innerWidth = px), w.env._bin_buttons_room(), [piece.hidden, bDnd.hidden, bHist.hidden, bBell.hidden])
+      check('dnd per-pass reads, 0 per-row parses & standalone narrow fallback: O(1) across 5 vs 200 rows; drops dnd then history',
+        { m5: measure(5), m200: measure(200), narrow: [at(395), at(360), at(450)] },
+        { m5: { rStats: [6, 0], sStats: [1, 0], nParses: 0, onChangeParses: 1 }, m200: { rStats: [6, 0], sStats: [1, 0], nParses: 0, onChangeParses: 1 }, narrow: [[false, true, false, false], [false, true, true, false], [false, false, false, false]] })
     }
   }
   // the item's files are embedded in the #todoer item's own text, where the app expands every

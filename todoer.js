@@ -116,13 +116,13 @@ const _todoer = _item('$id')
 //   finalizes a new step even from a typed, unfinalized target) and shows the item in the other;
 //   if neither has a target, the window selected in stays the list. **`w`** in either window ends
 //   the link.
-// - **`z`** (or the moon button) toggles do-not-disturb for THIS device (one `localStorage` key
-//   per account; nothing saved to the account's store; sibling windows follow via `storage`):
-//   while on, new or changed waiting rows, new or changed main-list bells, due snoozes (kept
-//   asleep here), and snoozes woken elsewhere after the press are hidden and counted on a fixed
-//   orange first row (click to turn off), and automatic desktop alerts are suppressed without
-//   replay; rows without a ringing bell and manual wakes here stay shown, and on release snoozes
-//   whose deadline fell between `at` and `off` wake quietly.
+// - **`z`** (or the moon button) toggles do-not-disturb for THIS device (`{ on, at }` in
+//   `localStorage` keyed by account; nothing written to any store by the mode; sibling windows
+//   follow via `storage` and fresh decision reads): while on, a main-list row shows only if it
+//   has a saved place on the pinned item (or nothing is saved there yet) or the owner acted on it
+//   in this window (local todo change, manual wake, take-back, kept in memory until saved); rows
+//   without a place are hidden and counted on a fixed orange first row (click to turn off). The
+//   unsnooze sweep runs normally; automatic desktop alerts are suppressed here without replay.
 
 function _extract_template_options(options = {}) {
   const props = ['height', 'style', 'styles', 'classes']
@@ -383,11 +383,9 @@ function __render(widget, widget_item) {
   const members = (widget_item.store._todoer.items[widget.id] = new Set())
   const held_ids = (widget_item.store._todoer.held[widget.id] = new Set())
   const is_main = !snoozed && !delegated
-  const dnd = _dnd_state()
-  const dnd_on = !!dnd?.on
-  const render_now = dnd_on ? Date.now() : 0
-  const dnd_keys = is_main && dnd_on ? (dnd.keys ?? {}) : null
-  const dnd_woke = is_main && dnd_on ? new Set(Array.isArray(dnd.woke) ? dnd.woke : []) : null
+  const dnd_on = _dnd_on()
+  const dnd_placed = is_main && dnd_on ? _dnd_placed(widget_item, storage_key) : null
+  const dnd_mine = is_main && dnd_on ? _todoer.store.dnd_mine : null
 
   // the selected item of this window (its own target where it has one, else the item the linked
   // other window shows): its row is marked selected (and other where the other window shows it)
@@ -410,7 +408,7 @@ function __render(widget, widget_item) {
       // item's text is never written for it. Its place in the list is saved as a todo's is
       const waits = is_main && tags.length == 1 ? _waits(item) : null
       if (!waits) continue
-      if (dnd_keys && _dnd_key_of(dnd_keys, item) !== _wait_key_of(item, waits)) {
+      if (dnd_placed && !_dnd_has(dnd_placed, item)) {
         held_ids.add(item.id)
         continue
       }
@@ -484,21 +482,23 @@ function __render(widget, widget_item) {
     if (delegated) {
       if (task_list != 'delegated') continue
     } else {
-      if (task_list == 'delegated') continue
-      // skip based on snoozed state (via metadata in item's own global store)
-      const item_snoozed = item._global_store._todoer?.snoozed
-      if (!!snoozed != !!item_snoozed) {
-        if (!snoozed && dnd_on && item_snoozed) {
-          const snooze_bell = !!_bell(item, state, 'main')
-          if (snooze_bell) _notify_change(item, { state, list: task_list })
-          if (((!_is_someday(item_snoozed) && render_now >= item_snoozed) || snooze_bell) && _extract_todo_snippet(item)) held_ids.add(item.id)
-        }
+      if (task_list == 'delegated') {
+        if (dnd_mine) _dnd_unmine(dnd_mine, item)
         continue
       }
-      if (dnd_keys && ((_bell(item, state, 'main') && _dnd_key_of(dnd_keys, item) !== `bell|${state.surfaced}`) || ((item._global_store._todoer?.unsnoozed ?? 0) > dnd.at && !dnd_woke.has(_dnd_id(item)) && !dnd_woke.has(String(item.id))))) {
-        _notify_change(item, { state, list: task_list })
-        if (_extract_todo_snippet(item)) held_ids.add(item.id)
+      // skip based on snoozed state (via metadata in item's own global store)
+      if (!!snoozed != !!item._global_store._todoer?.snoozed) {
+        if (dnd_mine) _dnd_unmine(dnd_mine, item)
         continue
+      }
+      if (dnd_placed) {
+        const has_place = _dnd_has(dnd_placed, item)
+        if (has_place && dnd_mine) _dnd_unmine(dnd_mine, item)
+        if (!has_place && !(dnd_mine && _dnd_has(dnd_mine, item))) {
+          _notify_change(item, { state, list: task_list, dnd: true })
+          if (_extract_todo_snippet(item)) held_ids.add(item.id)
+          continue
+        }
       }
     }
     // record if we have unsnoozed items to trigger a sort & save below
@@ -560,7 +560,7 @@ function __render(widget, widget_item) {
     container._log_text = (first_lines + shown).replace(/\s+/g, ' ')
     // a projection change this tab has not notified yet (the hook notifies first; a render
     // catches a delivery the hook did not see, see _notify_change)
-    _notify_change(item, { state, list: task_list, parent })
+    _notify_change(item, { state, list: task_list, parent, dnd: dnd_on })
 
     // the row's html: the escaped snippet (and a chat-todo's question, paired separately against
     // its own clip) through the wiki-link, tag, markdown-link and url passes (_row_html), then a
@@ -896,6 +896,7 @@ function __render(widget, widget_item) {
                     invalidate_elem_cache: false,
                   })
                 }
+                if (is_main && _todoer.store.dnd_mine?.size) for (const id of sortable.toArray()) _dnd_unmine(_todoer.store.dnd_mine, _item(id, { silent: true }) ?? { id })
                 delete widget._orderAfterDrag // the drag's order is persisted (or was already)
                 return null // finish repeating task
               },
@@ -1006,7 +1007,7 @@ function __render(widget, widget_item) {
         snooze_bin.firstChild.remove()
         if (snoozed) {
           _unsnooze(item, true) // the owner's own drag out of the snoozed list
-          _dnd_woke(item)
+          _dnd_allow(item)
           _select_next(next, true)
         } else {
           // the answer is the time and the dialog's box ({time, notify}, see _snooze_close). The
@@ -1646,6 +1647,7 @@ function _snooze(item, { time, notify }) {
     store.snooze_first = Date.now()
   const count = _task_state(item)?.surfaced
   if (count > 0 && !(store.bell >= count)) store.bell = count
+  if (_todoer.store.dnd_mine) _dnd_unmine(_todoer.store.dnd_mine, item)
 }
 
 // the snooze dialog's box changed: a check asks THIS device's notification permission when the
@@ -1812,8 +1814,7 @@ function _order_save_step({ confirmed, held, saved_ids, todoer_store }) {
 // server-confirmed corpus while the device reports online, since an unsnooze writes the item's
 // store whole from this tab's copy and a stale or offline-queued write lands over a snooze made
 // elsewhere meanwhile (2026-09-25); 'wait' tries again at the next tick
-function _sweep_step({ primary, confirmed, online, held, dnd = false }) {
-  if (dnd) return 'dnd'
+function _sweep_step({ primary, confirmed, online, held }) {
   if (!primary) return 'skip'
   if (!confirmed || !online || held) return 'wait'
   return 'sweep'
@@ -2128,6 +2129,9 @@ function _on_item_change(id, label, prev_label, deleted, remote, dependency) {
   // item must exist and be tagged with #todo (to be added or updated)
   // OR it must listed in a widget on a dependent (to be removed)
   const is_todo_item = item?.tags.includes('#todo')
+  // any local change of a todo item (create, tag, or edit here; strict remote === false) admits it
+  // in this window until the next order save gives it a saved place
+  if (remote === false && !deleted && is_todo_item && !item._global_store?._todoer?.snoozed && _dnd_on() && _list_of(item, _task_state(item)) == 'main') _dnd_allow(item)
   const waits = !!item && !is_todo_item && !!_waits(item) // a row that is not a todo (to be added)
   each(_this.dependents, dep => {
     const item = _item(dep)
@@ -3091,7 +3095,7 @@ function _bin_act(name, item, row, snoozed, bell_count) {
   if (name == 'cancel') return _delete_listed(item, true)
   if (name == 'done') return _complete_todo(item, row ? row._log_text : _todo_log_text(item, snoozed))
   if (name != 'snooze') return false
-  if (snoozed) return _unsnooze(item, true), _dnd_woke(item), true // out of the snoozed list, as the owner's own drag
+  if (snoozed) return _unsnooze(item, true), _dnd_allow(item), true // out of the snoozed list, as the owner's own drag
   return _snooze_dialog().then(answer => (is_number(answer?.time) ? (_snooze(item, answer), true) : false))
 }
 
@@ -3226,9 +3230,8 @@ function _unsnooze_for_bell(item, step = null) {
   if (!item?._global_store?._todoer?.snoozed) return false
   if (!(item.tags_visible ?? item.tags)?.includes('#todo')) return false
   if (!_bell(item)) return false
-  const dnd = _dnd_on()
   const direct = step == null
-  step ??= _sweep_step({ primary: _primary, confirmed: _corpus_current(window), online: navigator.onLine, held: _held(), dnd })
+  step ??= _sweep_step({ primary: _primary, confirmed: _corpus_current(window), online: navigator.onLine, held: _held() })
   if (step != 'sweep') {
     if (direct && step == 'wait' && !_corpus_current(window)) _start_sweep()
     return false
@@ -3246,21 +3249,14 @@ function _unsnooze_for_bell(item, step = null) {
 // tick is returned, from the clock reading the pass decided by: a second reading after the pass
 // saw a time this tick woke a millisecond early for as past and slept to the next minute (60 s late)
 function _sweep() {
-  const dnd = _dnd_on()
-  const step = _sweep_step({ primary: _primary, confirmed: _corpus_current(window), online: navigator.onLine, held: _held(), dnd })
-  const st = !dnd ? _dnd_state() : null
-  const dnd_off = st && st.on === false && typeof st.at == 'number' && typeof st.off == 'number' ? st : null
+  const step = _sweep_step({ primary: _primary, confirmed: _corpus_current(window), online: navigator.onLine, held: _held() })
   const now = Date.now()
   const snoozes = [] // the snooze times left
-  const due_ids = [] // due snoozed items while DND is on (for orange row count refresh)
   each(_items(), item => {
     const snoozed = item._global_store?._todoer?.snoozed
     if (!snoozed) return
-    const is_due = !_is_someday(snoozed) && now >= snoozed
-    if (dnd && is_due) due_ids.push(item.id)
-    const due = step == 'sweep' && is_due
-    const quiet = !!(due && dnd_off && snoozed >= dnd_off.at && snoozed <= dnd_off.off)
-    if ((due && (_unsnooze(item, quiet), true)) || _unsnooze_for_bell(item, step)) {
+    const due = step == 'sweep' && now >= snoozed
+    if ((due && (_unsnooze(item), true)) || _unsnooze_for_bell(item, step)) {
       try {
         _notify_change(item)
       } catch (e) {
@@ -3268,16 +3264,6 @@ function _sweep() {
       }
     } else snoozes.push(snoozed)
   })
-  if (dnd) {
-    due_ids.sort()
-    const due_key = due_ids.join()
-    if (due_key !== (_todoer.store.dnd_due ?? '')) {
-      _todoer.store.dnd_due = due_key
-      _rerender_todoer_widgets()
-    }
-  } else {
-    delete _todoer.store.dnd_due
-  }
   return _sweep_delay({ now, snoozes, hold_until: _todoer.store.hold_until, hidden: document.visibilityState == 'hidden' })
 }
 
@@ -3583,6 +3569,8 @@ async function _enqueue_command(item, command, retry_id = null) {
   // newer take-back must not be replaced by an older delegate's transport)
   if (!retry_id) {
     _pending_commands()[item.id] = { id: command.id, kind: command.kind }
+    if (command.kind == 'takeback') _dnd_allow(item)
+    else if (_todoer.store.dnd_mine) _dnd_unmine(_todoer.store.dnd_mine, item)
     _rerender_todoer_widgets()
   }
   enqueued.written.catch(e => {
@@ -4032,6 +4020,7 @@ function _reply_line(text, raw = _reply_raw(text)) {
 function _notify_reply(item, remote = true) {
   const seen = _todoer.store.reply_seen
   if (!seen) return 'baseline'
+  const dnd = _dnd_on()
   const { replies, last, footer } = _vault_replies(item.read())
   const prev = seen[item.id] ?? { replies: 0, footer: '' }
   seen[item.id] = { replies, footer, last }
@@ -4039,7 +4028,7 @@ function _notify_reply(item, remote = true) {
   if (replies < prev.replies || replies == 0) return 'unchanged'
   if (replies == prev.replies && footer == prev.footer) return 'unchanged'
   if (!last) return 'answered' // the owner answered it elsewhere already
-  const step = _notify_gate({ setting: _todoer._global_store.notify, reason: 'reply', permission: _notify_permission(), dnd: _dnd_on() })
+  const step = _notify_gate({ setting: _todoer._global_store.notify, reason: 'reply', permission: _notify_permission(), dnd })
   if (step != 'notify') return step
   if (!_notifier_elected()) return 'another window'
   const shown = item.label || _visible(String(item.text ?? '').split('\n')[0] ?? '')
@@ -4318,73 +4307,93 @@ function _clear_bell(item, count) {
   return true
 }
 
-// DO NOT DISTURB (this device only; nothing written to any account store): one value in
-// `localStorage` keyed by account (`{ on: true, at, keys, woke }` or `{ on: false, at, off }`),
-// read once at start and again on `storage` events (cached in `_todoer.store` so renders and scans
-// never re-parse). Where storage cannot be written, the value stays in memory and the mode is this
-// window's alone; fixed shared views neither read nor write it.
+// DO NOT DISTURB (this device only; switch `{ on, at }` alone in `localStorage` keyed by account;
+// only `_dnd_toggle` writes it). Subscribes to `storage` before its first read and compares raw
+// strings on each decision pass (parsing only when changed). On write failure, state stays in
+// memory for this window alone and later `storage` events do not clear it; fixed views skip it.
 const DND_KEY = 'mindpage_todoer_dnd'
-const _dnd_id = item => String(item.saved_id ?? item.id)
-const _dnd_storage_key = () => {
-  const uid = typeof window != 'undefined' ? (window._user?.uid ?? null) : null
-  return uid ? `${DND_KEY}:${uid}` : DND_KEY
+const _dnd_storage_key = () => (typeof window != 'undefined' && window._user?.uid ? `${DND_KEY}:${window._user.uid}` : DND_KEY)
+const _dnd_has = (set, item) => set.has(String(item.id)) || (item.saved_id != null && set.has(String(item.saved_id)))
+const _dnd_unmine = (set, item) => (set.delete(String(item.id)), item.saved_id != null && set.delete(String(item.saved_id)))
+function _dnd_watch() {
+  if (typeof window == 'undefined' || window._todoer_dnd_watch || !window.addEventListener) return
+  window._todoer_dnd_watch = true
+  window.addEventListener('storage', e => { if (e.key === null || e.key === _dnd_storage_key()) _dnd_on_storage() })
 }
-const _dnd_key_of = (map, item) => (item.saved_id != null && Object.hasOwn(map, String(item.saved_id)) ? map[String(item.saved_id)] : Object.hasOwn(map, String(item.id)) ? map[String(item.id)] : undefined)
-function _dnd_load() {
+function _dnd_sync(notify = true) {
   if (_notify_fixed_view()) return null
-  const k = _dnd_storage_key()
+  _dnd_watch()
+  const st = _todoer.store, k = _dnd_storage_key()
+  if (st.dnd_mem && st.dnd_k === k) return st.dnd_val
+  let raw = null
+  try {
+    raw = localStorage.getItem(k)
+  } catch {
+    return st.dnd_k === k ? st.dnd_val : null
+  }
+  const same = st.dnd_k === k
+  if (same && raw === st.dnd_raw) return st.dnd_val
   let val = null
   try {
-    const p = JSON.parse(localStorage.getItem(k) || 'null')
+    const p = raw ? JSON.parse(raw) : null
     if (p && typeof p == 'object' && !Array.isArray(p) && typeof p.on == 'boolean' && typeof p.at == 'number' && Number.isFinite(p.at)) val = p
   } catch {}
-  _todoer.store.dnd_k = k
-  _todoer.store.dnd_val = val
-  delete _todoer.store.dnd_mem
+  const prev = same ? st.dnd_val : null, off_at = same ? st.dnd_off_at : null
+  st.dnd_k = k
+  st.dnd_raw = raw
+  st.dnd_val = val
+  delete st.dnd_mem
+  const released = (val && !val.on && same && val.at !== off_at) || (!val && !!prev?.on)
+  if (val && !val.on) st.dnd_off_at = val.at
+  else if (!same) delete st.dnd_off_at
+  if (released) (st.dnd_mine?.clear(), notify && !st.dnd_suppress && _dnd_finish_notify())
   return val
 }
-function _dnd_save(val) {
-  if (_notify_fixed_view()) return
-  const k = _dnd_storage_key()
-  _todoer.store.dnd_k = k
-  _todoer.store.dnd_val = val
-  try {
-    localStorage.setItem(k, JSON.stringify(val))
-    delete _todoer.store.dnd_mem
-  } catch {
-    // storage write failed: keep the value in memory so this window stays consistent alone
-    _todoer.store.dnd_mem = true
+const _dnd_on = () => !!(_todoer.store?.dnd_suppress || _dnd_sync()?.on)
+// saved ids across every main list's order on `widget_item`, or null when none is saved there
+function _dnd_placed(widget_item, storage_key) {
+  const gs = widget_item._global_store?._todoer
+  if (!gs || typeof gs != 'object') return null
+  const skip = new Set(['delegated', 'version', 'cleared', 'cleared_items'])
+  for (const w of Object.values(widget_item.store ?? {})) if (w?.options?.delegated) skip.add(w.options.storage_key ?? 'delegated')
+  skip.delete(storage_key)
+  let placed = null
+  for (const [k, v] of Object.entries(gs)) {
+    if (skip.has(k) || typeof v != 'string' || !v) continue
+    placed ??= new Set()
+    for (const id of v.split(',')) if (id) placed.add(id)
   }
+  return placed
 }
-function _dnd_state() {
-  if (_notify_fixed_view()) return null
-  const k = _dnd_storage_key()
-  return _todoer.store.dnd_k === k ? _todoer.store.dnd_val : _dnd_load()
+function _dnd_allow(item) {
+  if (!item || !_dnd_on()) return
+  const mine = (_todoer.store.dnd_mine ??= new Set())
+  mine.add(String(item.id))
+  if (item.saved_id != null) mine.add(String(item.saved_id))
 }
-const _dnd_on = () => !!(_todoer.store?.dnd_suppress || _dnd_state()?.on)
-function _dnd_woke(item) {
-  const dnd = _dnd_state()
-  if (!item || !dnd?.on) return
-  const id = _dnd_id(item)
-  const woke = Array.isArray(dnd.woke) ? dnd.woke : []
-  if (!woke.includes(id)) _dnd_save({ ...dnd, woke: [...woke, id] })
-}
-// advances todo/snooze/item and chat-reply baselines once under suppression before leaving DND
+// single item pass under suppression before leaving DND: advances todos, snoozes, items, replies
 function _dnd_finish_notify() {
   _todoer.store.dnd_suppress = true
   try {
-    _scan_notify()
-    if (_todoer.store.reply_seen) each(_items(), item => void _notify_reply(item, true))
+    const replies = _todoer.store.reply_seen
+    each(_items(), item => {
+      if (item.tags.includes('#todo')) _notify_change(item, { dnd: true })
+      if (replies) {
+        const { replies: count, last, footer } = _vault_replies(item.read())
+        if (count) replies[item.id] = { replies: count, footer, last }
+        else delete replies[item.id]
+      }
+    })
+    _notify_items(true)
   } finally {
     delete _todoer.store.dnd_suppress
   }
 }
 function _dnd_on_storage() {
-  if (_notify_fixed_view()) return
-  const prev = _todoer.store.dnd_val ?? null
-  const next = _dnd_load()
-  if (prev?.on && !next?.on) (_dnd_finish_notify(), _start_sweep())
-  if (JSON.stringify(next ?? null) !== JSON.stringify(prev)) _rerender_todoer_widgets()
+  const st = _todoer.store
+  if (_notify_fixed_view() || (st.dnd_mem && st.dnd_k === _dnd_storage_key())) return
+  _dnd_sync()
+  _rerender_todoer_widgets()
 }
 function _dnd_row(count = 0) {
   const row = document.createElement('div')
@@ -4400,31 +4409,23 @@ function _dnd_row(count = 0) {
   row.appendChild(div)
   return row
 }
-function _dnd_toggle(on = !_dnd_on()) {
+function _dnd_toggle(on = null) {
   if (_notify_fixed_view()) return false
-  const next = !!on
-  const cur = _dnd_state()
+  const cur = _dnd_sync(), next = on == null ? !cur?.on : !!on
   if (next === !!cur?.on) return false
-  const now = Date.now()
-  if (next) {
-    const keys = {}
-    each(_items(), item => {
-      const id = _dnd_id(item)
-      if (!(item.tags_visible ?? item.tags)?.includes('#todo')) {
-        const w = _waits(item)
-        if (w) keys[id] = _wait_key_of(item, w)
-      } else if (!item.tags?.includes('#menu') && !item._global_store?._todoer?.snoozed) {
-        const state = _task_state(item)
-        if (_list_of(item, state) == 'main' && _bell(item, state, 'main')) keys[id] = `bell|${state.surfaced}`
-      }
-    })
-    _dnd_save({ on: true, at: now, keys, woke: [] })
-  } else {
-    _dnd_finish_notify()
-    _dnd_save({ on: false, at: typeof cur.at == 'number' ? cur.at : now, off: now })
+  const st = _todoer.store, k = _dnd_storage_key()
+  const val = { on: next, at: Math.max(Date.now(), (cur?.at ?? 0) + 1) }, raw = JSON.stringify(val)
+  if (!next) (st.dnd_mine?.clear(), _dnd_finish_notify(), (st.dnd_off_at = val.at))
+  st.dnd_k = k
+  st.dnd_val = val
+  try {
+    localStorage.setItem(k, raw)
+    st.dnd_raw = raw
+    delete st.dnd_mem
+  } catch {
+    st.dnd_mem = true
   }
   _rerender_todoer_widgets()
-  if (!next) _start_sweep()
   return true
 }
 
@@ -4505,9 +4506,10 @@ function _agent_marked(item) {
 // (_notify_unmarked), as does every trigger of a pending one, and noted no longer once it is
 // decided otherwise, whatever the decision; every other decision records `at` as seen by this
 // tab; 'notify' pops an alert from the device's elected window under `item`; returns the step
-function _notify_item(id, item = null) {
+function _notify_item(id, item = null, dnd = null) {
   const seen = _todoer.store.item_seen
   if (!seen) return 'baseline'
+  dnd ??= _dnd_on()
   const wrote = _item_writes()
   const entry = wrote && Object.prototype.hasOwnProperty.call(wrote, id) ? wrote[id] : null
   const at = entry && typeof entry == 'object' && !Array.isArray(entry) ? entry.at : null
@@ -4521,7 +4523,7 @@ function _notify_item(id, item = null) {
     now: Date.now(),
     setting: _todoer._global_store?.notify,
     permission: _notify_permission(),
-    dnd: _dnd_on(),
+    dnd,
   })
   // (a stamp that newer writes pushed out of the map while it waited is among those)
   const held = step == 'notify' && _agent_marked(item)
@@ -4553,14 +4555,15 @@ function _notify_unmarked() {
 // every entry in `_todoer._global_store._agent.wrote` decided (the todoer's store hook and the
 // notifier's minute scan); returns the count of alerts actually shown (a Promise<number> when
 // any alert takes the async service-worker path, else a number synchronously)
-function _notify_items() {
+function _notify_items(dnd = null) {
   if (!_todoer.store.item_seen) return 0
+  dnd ??= _dnd_on()
   const wrote = _item_writes()
   if (!wrote) return 0
   let notified = 0
   const pending = []
   for (const id of Object.keys(wrote)) {
-    const res = _notify_item(id)
+    const res = _notify_item(id, null, dnd)
     if (res == 'notify') notified++
     else if (res && typeof res.then == 'function') pending.push(res)
   }
@@ -4588,16 +4591,17 @@ const _seen_record = (state, list) => `${_state_key(state)}|${list}`
 // the hook did not announce, see there), idempotent through the seen records; the todo's snooze
 // is compared first (_notify_unsnooze, its own records), so a task's own notification from the
 // same observation shows after it and replaces it (one tag per item); returns the step
-function _notify_change(item, { state = _task_state(item), list = null, parent = null } = {}) {
+function _notify_change(item, { state = _task_state(item), list = null, parent = null, dnd = null } = {}) {
   const seen = _todoer.store.notify_seen
   if (!seen) return 'baseline' // before the welcome: the baseline records what stands then
+  dnd ??= _dnd_on()
   list ??= _list_of(item, state)
-  _notify_unsnooze(item, { state, list, parent })
+  _notify_unsnooze(item, { state, list, parent, dnd })
   const key = _seen_record(state, list)
   const prev = seen[item.id]
   seen[item.id] = key
   const checkin = _checked_in(prev, state, list)
-  const step = _notify_step({ setting: _todoer._global_store.notify, prev, key, list, reason: state?.reason, permission: _notify_permission(), checkin, dnd: _dnd_on() })
+  const step = _notify_step({ setting: _todoer._global_store.notify, prev, key, list, reason: state?.reason, permission: _notify_permission(), checkin, dnd })
   if (step != 'notify') return step
   return _notify_todo(item, checkin ? 'checkin' : state.reason, { state, parent })
 }
@@ -4640,9 +4644,10 @@ function _unsnooze_step({ prev, snoozed, notify, list, now, permission, dnd = fa
 // which the list's save clears): a snooze that ended by its time, the dialog's box set, notifies
 // `[unsnoozed]` from the device's elected window, kept on screen until clicked (a reminder the
 // owner asked for waits on them, as the attention reasons do); returns the step
-function _notify_unsnooze(item, { state = _task_state(item), list = null, parent = null } = {}) {
+function _notify_unsnooze(item, { state = _task_state(item), list = null, parent = null, dnd = null } = {}) {
   const seen = _todoer.store.snooze_seen
   if (!seen) return 'baseline' // before the welcome: the baseline records what stands then
+  dnd ??= _dnd_on()
   const store = item._global_store?._todoer
   const prev = seen[item.id]
   seen[item.id] = _snooze_record(item)
@@ -4654,7 +4659,7 @@ function _notify_unsnooze(item, { state = _task_state(item), list = null, parent
     list,
     now: Date.now(),
     permission: _notify_permission(),
-    dnd: _dnd_on(),
+    dnd,
   })
   if (step != 'notify') return step
   return _notify_todo(item, 'unsnoozed', { state, parent })
@@ -4682,13 +4687,14 @@ function _notify_children(item) {
 // is noticed by this scan instead, up to a minute later (longer in a hidden window, whose timers
 // the browser throttles)
 function _scan_notify() {
+  const dnd = _dnd_on()
   let compared = 0
   each(_items(), item => {
     if (!item.tags.includes('#todo')) return
-    _notify_change(item)
+    _notify_change(item, { dnd })
     compared++
   })
-  _notify_items()
+  _notify_items(dnd)
   return compared
 }
 
@@ -6383,13 +6389,12 @@ function _start_notifier() {
     document.addEventListener('keydown', () => void _claim_notifier(), true)
     window.addEventListener('pagehide', () => void _release_notifier())
     window.addEventListener('vault-agent-marks', () => void queueMicrotask(_notify_unmarked)) // an agent's marks were applied: the alerts that waited for one, once the turn has settled
-    window.addEventListener('storage', e => { if (e.key === null || e.key === _dnd_storage_key()) _dnd_on_storage() })
     if (document.hasFocus()) _claim_notifier()
   }
   _start_windows()
   _ensure_notify_listener()
   // the rows for replies (_waits) read this tab's records, which exist only now
-  if (!_todoer.store.dnd_mem && _todoer.store.dnd_k !== _dnd_storage_key()) _dnd_load()
+  _dnd_sync(false)
   if (_rows_start() && Object.keys(replies).some(id => _waits(_item(id, { silent: true })))) _rerender_todoer_widgets()
   _notify_ready()
   _todoer.dispatch_task(
