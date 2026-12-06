@@ -388,12 +388,15 @@
     min-width: 260px;
     box-sizing: border-box;
     margin-left: -3px;
-    /* as much room below the banner as between its left border and the item's left edge (the
-       item's 10 px of padding less the shift above), so that its border does not touch the border
-       of the row below it: the list's first, or the delegated list's where this list is empty
-       (the owner, 2026-12-06) */
-    margin-bottom: 7px;
     color: #fa4;
+  }
+  /* above rows: as much room below the banner as between its left border and the item's left edge
+     (the item's 10 px of padding less the shift above), so that its border does not touch the
+     first row's (the owner, 2026-12-06). None above an empty list, where the room would only make
+     the item taller. During a drag out of the list the room stays whatever the row is over: the
+     dragged copy remains in the list, which is then not empty */
+  #widget > .dnd-row:has(+ .list:not(:empty)) {
+    margin-bottom: 7px;
   }
   #widget > .dnd-row > .list-item {
     background: #171717;
