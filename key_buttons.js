@@ -1199,8 +1199,8 @@ function key_buttons_create() {
     const floor_left = bg_mode == 'mobile' ? key_buttons_reload_touch(KEY_BUTTONS_LOOK).left : KEY_BUTTONS_LOOK.reload.left
     let floor_w = 0
     if (floor) {
-      // when a second-floor group exceeds the viewport width, drop guest buttons marked with the
-      // lowest positive `drop` priority first until the remaining buttons fit (keeping at least one)
+      // when a second-floor group exceeds the viewport width, leave out optional guest buttons
+      // first (in order) until the remaining buttons fit (keeping at least one)
       const floor_width = list => {
         const n = list.length
         const f = list.filter(b => b.dataset.fixed).length
@@ -1210,11 +1210,7 @@ function key_buttons_create() {
       const vis = [...all_guests]
       const limit = window.innerWidth ?? Infinity
       while (vis.length > 1 && floor_width(vis) > limit) {
-        let pick = -1
-        for (let i = 0; i < vis.length; i++) {
-          const d = Number(vis[i].dataset.drop)
-          if (d > 0 && (pick < 0 || d < Number(vis[pick].dataset.drop))) pick = i
-        }
+        const pick = vis.findIndex(b => b.dataset.optional)
         if (pick < 0) break
         vis[pick].hidden = true
         vis.splice(pick, 1)
@@ -1298,7 +1294,7 @@ function key_buttons_create() {
         button.tabIndex = -1
         button.dataset.guest = spec.name
         if (spec.fixed) button.dataset.fixed = '1'
-        if (spec.drop > 0) button.dataset.drop = String(Math.floor(spec.drop))
+        if (spec.optional) button.dataset.optional = '1'
         if (spec.fill) button.className = 'fill'
         if (spec.color) button.style.color = spec.color
         button.title = spec.title

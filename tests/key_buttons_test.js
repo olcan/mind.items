@@ -2045,14 +2045,14 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
     setGuests(todo6)
     const noMaxTodo538 = [fCtrl.bg_mode, fEl.className, fCtrl.guest_count, fCtrl.guest_floor, fCtrl.guest_strip, stripWidthOf()]
 
-    // second-floor drop priority: when a phone or narrow-desktop floor exceeds viewport width,
-    // buttons with the lowest positive `drop` hide first, shrinking `guest_floor` and excluding
-    // hidden buttons from glass hit-testing; wider views and shorter groups keep them visible
-    const mkDropBtn = (name, fixed = false, drop = 0) => ({ ...mkBtn(name, fixed), ...(drop ? { drop } : {}) })
+    // optional second-floor guest buttons: when a floor exceeds viewport width, buttons marked
+    // `optional: true` hide first (in order), shrinking `guest_floor` and excluding hidden buttons
+    // from glass hit-testing; wider views, shorter groups, and required buttons stay visible
+    const mkOptBtn = (name, fixed = false, optional = false) => ({ ...mkBtn(name, fixed), ...(optional ? { optional: true } : {}) })
     const max10 = [
-      mkDropBtn('bell'), mkDropBtn('history', false, 2), mkDropBtn('agent'), mkDropBtn('done'),
-      mkDropBtn('snooze'), mkDropBtn('cancel'), mkDropBtn('dnd', false, 1), mkDropBtn('window'),
-      mkDropBtn('up', true), mkDropBtn('down', true),
+      mkOptBtn('bell'), mkOptBtn('history'), mkOptBtn('agent'), mkOptBtn('done'),
+      mkOptBtn('snooze'), mkOptBtn('cancel'), mkOptBtn('dnd', false, true), mkOptBtn('window'),
+      mkOptBtn('up', true), mkOptBtn('down', true),
     ]
     const visNames = () => fEl.children.filter(b => !b.hidden).map(b => b.dataset.guest)
     const hidNames = () => fEl.children.filter(b => b.hidden).map(b => b.dataset.guest)
@@ -2068,13 +2068,15 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
     win.innerWidth = 375
     viewport.fire('resize')
     const dropPhone375 = [fCtrl.guest_floor, visNames().length, hidNames()]
-    // 340 px: 10 (406) -> drop dnd (368 > 340) -> drop history (330 <= 340)
+    // 340 px with only dnd optional: drops dnd and stops (required buttons stay); with two optional, drops in order
     win.innerWidth = 340
     viewport.fire('resize')
-    const dropPhone340 = [fCtrl.guest_floor, visNames().length, hidNames()]
+    const dropPhone340One = [fCtrl.guest_floor, visNames().length, hidNames()]
+    setGuests(max10.map(b => (b.name == 'history' ? { ...b, optional: true } : b)), 10)
+    const dropPhone340Two = [fCtrl.guest_floor, visNames().length, hidNames()]
     // no row selected on 375 px phone: only dnd + window (90 px <= 375) -> dnd stays visible
     win.innerWidth = 375
-    setGuests([mkDropBtn('dnd', false, 1), mkDropBtn('window')], 10)
+    setGuests([mkOptBtn('dnd', false, true), mkOptBtn('window')], 10)
     const shortPhone375 = [fCtrl.guest_floor, visNames(), hidNames()]
     // wide desktop unhides all guest buttons
     pointer.matches = false
@@ -2114,11 +2116,12 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
         ['desktop-split', 'key-buttons-guests', 3, true, 0, 454],
         ['desktop-strip', 'key-buttons-guests floor', 0, 214, 544, 544],
       ])
-    check('guests floor drop: hides lowest positive drop priority first when a second-floor group exceeds viewport width, shrinks floor glass, excludes hidden buttons from hit-testing, and keeps short/wide groups intact',
-      [dropPhone390, hiddenHitBlocked, dropPhone375, dropPhone340, shortPhone375, restoreDesktop],
+    check('guests floor optional: hides optional guest buttons first (in order) when a second-floor group exceeds viewport width, shrinks floor glass, excludes hidden buttons from hit-testing, stops at required buttons, and keeps short/wide groups intact',
+      [dropPhone390, hiddenHitBlocked, dropPhone375, dropPhone340One, dropPhone340Two, shortPhone375, restoreDesktop],
       [
         ['mobile', 368, '368px', 9, ['dnd']],
         1,
+        [368, 9, ['dnd']],
         [368, 9, ['dnd']],
         [330, 8, ['history', 'dnd']],
         [90, ['dnd', 'window'], []],
