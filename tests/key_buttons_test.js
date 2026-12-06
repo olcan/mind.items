@@ -1864,7 +1864,8 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
         css6Split.includes(`.key-buttons-guests > button:not([data-fixed]) + button[data-fixed] { margin-left: ${extraGap}px }`),
         css6Split.includes('.key-buttons-guests.floor > button[data-fixed] { order: -1 }'),
         css6Split.includes('.key-buttons-guests.floor > button:not([data-fixed]) + button[data-fixed] { margin-left: 0 }'),
-        css6Split.includes(`.key-buttons-guests.floor > button:not([data-fixed]) ~ button[data-fixed]:last-child { margin-right: ${extraGap}px }`),
+        css6Split.includes('.key-buttons-guests[hidden], .key-buttons-guests > button[hidden] { display: none }') &&
+        css6Split.includes(`.key-buttons-guests.floor > button:not([data-fixed]):not([hidden]) ~ button[data-fixed]:last-child { margin-right: ${extraGap}px }`),
       ],
       [
         [
@@ -2044,6 +2045,44 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
     setGuests(todo6)
     const noMaxTodo538 = [fCtrl.bg_mode, fEl.className, fCtrl.guest_count, fCtrl.guest_floor, fCtrl.guest_strip, stripWidthOf()]
 
+    // second-floor drop priority: when a phone or narrow-desktop floor exceeds viewport width,
+    // buttons with the lowest positive `drop` hide first, shrinking `guest_floor` and excluding
+    // hidden buttons from glass hit-testing; wider views and shorter groups keep them visible
+    const mkDropBtn = (name, fixed = false, drop = 0) => ({ ...mkBtn(name, fixed), ...(drop ? { drop } : {}) })
+    const max10 = [
+      mkDropBtn('bell'), mkDropBtn('history', false, 2), mkDropBtn('agent'), mkDropBtn('done'),
+      mkDropBtn('snooze'), mkDropBtn('cancel'), mkDropBtn('dnd', false, 1), mkDropBtn('window'),
+      mkDropBtn('up', true), mkDropBtn('down', true),
+    ]
+    const visNames = () => fEl.children.filter(b => !b.hidden).map(b => b.dataset.guest)
+    const hidNames = () => fEl.children.filter(b => b.hidden).map(b => b.dataset.guest)
+    pointer.matches = true
+    win.innerWidth = 390
+    win.innerHeight = 844
+    setGuests(max10, 10)
+    const dropPhone390 = [fCtrl.bg_mode, fCtrl.guest_floor, fFloor.style.width, visNames().length, hidNames()]
+    // hidden button excluded from own_buttons hit-test even with a non-empty mock rect inside floor glass
+    const dndBtn = fEl.children.find(b => b.dataset.guest == 'dnd')
+    dndBtn.getBoundingClientRect = () => ({ left: 200, right: 232, top: 762, bottom: 794, width: 32, height: 32 })
+    const hiddenHitBlocked = probeGlass(216, 778)
+    win.innerWidth = 375
+    viewport.fire('resize')
+    const dropPhone375 = [fCtrl.guest_floor, visNames().length, hidNames()]
+    // 340 px: 10 (406) -> drop dnd (368 > 340) -> drop history (330 <= 340)
+    win.innerWidth = 340
+    viewport.fire('resize')
+    const dropPhone340 = [fCtrl.guest_floor, visNames().length, hidNames()]
+    // no row selected on 375 px phone: only dnd + window (90 px <= 375) -> dnd stays visible
+    win.innerWidth = 375
+    setGuests([mkDropBtn('dnd', false, 1), mkDropBtn('window')], 10)
+    const shortPhone375 = [fCtrl.guest_floor, visNames(), hidNames()]
+    // wide desktop unhides all guest buttons
+    pointer.matches = false
+    win.innerWidth = 1000
+    win.innerHeight = 800
+    setGuests(max10, 10)
+    const restoreDesktop = [fCtrl.bg_mode, fCtrl.guest_count, hidNames()]
+
     fCtrl.dispose()
     delete win._key_buttons_guests
     win.innerWidth = 390
@@ -2074,6 +2113,16 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
         ['desktop-split', true, 0, 0, 0],
         ['desktop-split', 'key-buttons-guests', 3, true, 0, 454],
         ['desktop-strip', 'key-buttons-guests floor', 0, 214, 544, 544],
+      ])
+    check('guests floor drop: hides lowest positive drop priority first when a second-floor group exceeds viewport width, shrinks floor glass, excludes hidden buttons from hit-testing, and keeps short/wide groups intact',
+      [dropPhone390, hiddenHitBlocked, dropPhone375, dropPhone340, shortPhone375, restoreDesktop],
+      [
+        ['mobile', 368, '368px', 9, ['dnd']],
+        1,
+        [368, 9, ['dnd']],
+        [330, 8, ['history', 'dnd']],
+        [90, ['dnd', 'window'], []],
+        ['desktop-split', 10, []],
       ])
   }
 

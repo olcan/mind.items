@@ -22,6 +22,13 @@ const pick = names => names.map(name => {
   if (!m) throw new Error(`function ${name} not found in todoer.js`)
   return m[0]
 })
+const optPickTop = names => names.filter(name => new RegExp(`\\n(?:async )?function ${name}\\(`).test(src)).flatMap(name => pick([name]))
+const dndPick = () =>
+  optPickTop([
+    '_dnd_state', '_dnd_on', '_dnd_key', '_wrote_key', '_dnd_save_step', '_dnd_record_due', '_flush_dnd',
+    '_dnd_held_wait', '_dnd_held_todo', '_dnd_row', '_dnd_toggle', '_dnd_button',
+    '_held_listed', '_clear_surfaced',
+  ])
 const optConsts = names => names.map(name => src.match(new RegExp(`\\nconst ${name} = [^\\n]*\\n`))?.[0] ?? '').join('')
 const snoozePairConsts = optConsts(['SNOOZE_SOMEDAY', '_is_someday', '_snooze_count'])
 const consts = ['_LIST_BINS', '_pending_commands', 'TODOER_VERSION', 'HGRAB_RADIUS', 'HGRAB_RATIO', 'SAVE_WAIT_MS', 'SAVE_POLL_MS', 'RESUME_GAP_MS', 'RESUME_HOLD_MS', 'SWEEP_PERIOD_MS', 'SWEEP_HIDDEN_MS', '_url_char', 'SNOOZE_LAST_KEY', 'NOTIFY_ATTENTION', 'NOTIFY_REASONS', 'NOTIFIER_KEY', 'NOTIFIER_STALE_MS', 'NOTIFIER_REFRESH_MS', '_notify_text', '_notify_permission', '_notifier_id', '_seen_record', 'CHAT_DELIMITER', 'REPLY_FOOTER', 'UNSNOOZE_SKEW_MS', 'ITEM_STAMP_MAX_AGE_MS', '_snooze_record', '_wait_key', '_item_wait_key', '_wait_key_of', 'NOTIFY_CLICK_TYPE', 'NOTIFY_CLICK_QUERY', 'NOTIFY_CLICK_STATUS', 'NOTIFY_CLICK_RELAY', 'NOTIFY_CLICK_READY', 'NOTIFY_CLICK_RECEIVED', 'NOTIFY_SW_WAIT_MS', '_notify_tag', 'NOTIFY_TEST_DELAY_MS', '_BIN_DRAFT', '_BIN_REFUSAL', 'SEND_KEY', 'SEND_CHANNEL', 'SEND_LIST_QUERY', 'SEND_ACK_MS', 'SEND_TAKE_MS', 'SEND_SAVE_MS', 'SEND_HELLO_MS', 'SEND_STALE_MS', '_send_account', '_send_beats', '_send_target_id', '_send_user_input', '_send_linked', 'SEND_HOLD_MS', 'SEND_HOLD_STEP_MS', 'SEND_ROW_EDGE', 'SEND_ROW_FOOT', 'SEND_ROW_DEPTH', '_ROW_STRIP_SEL'].map(name => src.match(new RegExp(`\\nconst ${name} = [^\\n]*\\n`))[0]).join('') + snoozePairConsts
@@ -274,7 +281,7 @@ const picked =
     '_hold_scroll',
     '_row_view_top',
     '_open_here',
-  ]).join('\n') +
+  ]).concat(dndPick()).concat(optPickTop(['_dnd_off_at'])).join('\n') +
   consts +
   src.match(/\nasync function _enqueue_command\([^\n]*\) \{[\s\S]*?\n\}\n/)[0]
 vm.runInContext(picked, context)
@@ -1771,7 +1778,7 @@ delete context.__todos.p
         _delegate_refusal: () => null, _task_state: () => null, _delegated_view: v => v, alert: () => {},
       }
       vm.createContext(delCtx)
-      vm.runInContext(snoozePairConsts + pick(['_snooze', '_unsnooze', '_delegate']).join('\n'), delCtx)
+      vm.runInContext(snoozePairConsts + pick(['_snooze', '_unsnooze', '_delegate', '_clear_surfaced']).join('\n'), delCtx)
       const delIt = mk('sc_del')
       delCtx._snooze(delIt, { time: 50_000, notify: false })
       delNow = 15_000; delCtx._unsnooze(delIt, true)
@@ -4351,7 +4358,9 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           [],
           [Number.MAX_SAFE_INTEGER, null, 2, true],
           [Number.MAX_SAFE_INTEGER, null, 2, true],
-          [[[['store', 'short']], 0, 2, 10_000], [[['store', 'short']], 0, 2, 10_000]],
+          // (the owner's wake also records the surfaced count as seen, for the do-not-disturb mode: two
+          // accesses of the writable store in one tick, which the app's save task of one name makes one save)
+          [[[['store', 'short'], ['store', 'short']], 0, 2, 10_000], [[['store', 'short'], ['store', 'short']], 0, 2, 10_000]],
         ]
       )
     }
@@ -4772,7 +4781,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           '_row_keys',
           '_pressed_item',
           '_bin_press',
-        ]).join('\n')
+        ]).concat(dndPick()).join('\n')
       const NOTE_TEXT = '#notes/a\nAgent drafted this.\nSecond line.'
       const NOTE_HASH = '0123456789abcdef'
       const STAMP_AT = 2_000
@@ -5404,7 +5413,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           [drawn, activeOnLast, nonBell, priorCalls, bRes, byKey.note.text == NOTE_TEXT, byKey.note._global_store._todoer, byKey.ids(), byKey.calls.filter(c => c[0] == 'select').map(c => c[1])],
           [
             ['bell', 'up', 'down'],
-            ['j:the next row', 'k:the previous row', 'b:clear the bell'], // (the walk goes round: on the last row j is active too)
+            ['j:the next row', 'k:the previous row', 'b:clear the bell', 'z:turn on do not disturb'], // (the walk goes round: on the last row j is active too)
             ['KeyA', 'KeyD', 'KeyS', 'KeyX', 'KeyU'].map(k => ({ prevented: false, res: 'prior:' + k })),
             ['KeyA', 'KeyD', 'KeyS', 'KeyX', 'KeyU'],
             { prevented: true, res: null },
@@ -5440,10 +5449,10 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           'item waits shortcuts menu: middle item row activates j, k, b alone (none of a/d/s/x/u); first activates them too (the walk goes round); draft keeps b; busy hides b',
           [midActive, firstActive, draftActive, busyActive],
           [
-            ['j:the next row', 'k:the previous row', 'b:clear the bell'],
-            ['j:the next row', 'k:the previous row', 'b:clear the bell'],
-            ['j:the next row', 'k:the previous row', 'b:clear the bell'],
-            ['j:the next row', 'k:the previous row'],
+            ['j:the next row', 'k:the previous row', 'b:clear the bell', 'z:turn on do not disturb'],
+            ['j:the next row', 'k:the previous row', 'b:clear the bell', 'z:turn on do not disturb'],
+            ['j:the next row', 'k:the previous row', 'b:clear the bell', 'z:turn on do not disturb'],
+            ['j:the next row', 'k:the previous row', 'z:turn on do not disturb'],
           ]
         )
 
@@ -7383,7 +7392,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         '_row_strip_top',
         '_row_view_top',
         '_open_here',
-      ]).join('\n')
+      ]).concat(dndPick()).join('\n')
 
     class DomNode {
       constructor(tag = 'div', attrs = {}) {
@@ -7762,13 +7771,14 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             ['done', 'Done (d)', '#6f6', false, 16],
             ['snooze', 'Snooze (s)', '#fa4', false, 16],
             ['cancel', 'Delete (x)', '#f66', false, 16],
+            ['dnd', 'Do not disturb (z)', 'rgba(255, 255, 255, 0.25)', false, 16],
             ['up', 'Previous row (k)', '#fff', false, 16],
             ['down', 'Next row (j)', '#fff', false, 16],
           ],
           1, 1, 2,
         ])
       check('bin buttons: middle row with bell has both up/down lit and yellow bell (box 24) before bins; reply row has up/down/bell only with down lit (cycles)',
-        [mainBell.map(x => x.slice(0, 3)), mainBell[0], replyBtns.map(x => [x[0], x[1]]), replyBtns[2][2]],
+        [mainBell.map(x => x.slice(0, 3)), mainBell[0], replyBtns.map(x => [x[0], x[1]]), replyBtns[3][2]],
         [
           [
             ['bell', 'Clear the notification (b)', '#ff6'],
@@ -7776,12 +7786,14 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             ['done', 'Done (d)', '#6f6'],
             ['snooze', 'Snooze (s)', '#fa4'],
             ['cancel', 'Delete (x)', '#f66'],
+            ['dnd', 'Do not disturb (z)', 'rgba(255, 255, 255, 0.25)'],
             ['up', 'Previous row (k)', '#fff'],
             ['down', 'Next row (j)', '#fff'],
           ],
           ['bell', 'Clear the notification (b)', '#ff6', true, 24],
           [
             ['bell', 'Clear the notification (b)'],
+            ['dnd', 'Do not disturb (z)'],
             ['up', 'Previous row (k)'],
             ['down', 'Next row (j)'],
           ],
@@ -7800,6 +7812,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             ['done', 'Done (d)', '#6f6'],
             ['snooze', 'Unsnooze (s)', '#fa4'],
             ['cancel', 'Delete (x)', '#f66'],
+            ['dnd', 'Do not disturb (z)', 'rgba(255, 255, 255, 0.25)'],
             ['up', 'Previous row (k)', '#fff'],
             ['down', 'Next row (j)', '#fff'],
           ],
@@ -7807,11 +7820,12 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             ['bell', 'Clear the notification (b)', '#ff6'],
             ['agent', 'Delegate to the agent (a)', '#6af'],
             ['owner', 'Take back from the agent (u)', '#ccc'],
+            ['dnd', 'Do not disturb (z)', 'rgba(255, 255, 255, 0.25)'],
             ['up', 'Previous row (k)', '#fff'],
             ['down', 'Next row (j)', '#fff'],
           ],
-          [],
-          [],
+          [['dnd', 'Do not disturb (z)', 'rgba(255, 255, 255, 0.25)', false, 16]],
+          [['dnd', 'Do not disturb (z)', 'rgba(255, 255, 255, 0.25)', false, 16]],
         ])
       // _row_buttons directly for each row kind (with and without bell) agrees with drawn buttons
       const dlPlain = s.makeItem('dlPlain')
@@ -7820,7 +7834,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       dlRowPlain.appendChild(new s.DomNode('div', { className: 'list-item' }))
       const rowKinds = [t1, t2, rep, snz, dlPlain, dlg].map(it => {
         const rb = s.env._row_buttons(s.env._bin_row(it)).map(b => b.name)
-        const drawn = snap(it).map(b => b[0])
+        const drawn = snap(it).map(b => b[0]).filter(n => n != 'dnd')
         return [it.id, rb, JSON.stringify(rb) === JSON.stringify(drawn)]
       })
       check('_row_buttons: lists exact buttons for todo (with/without bell), reply, snoozed, and delegated (with/without bell), agreeing with drawn buttons',
@@ -7847,6 +7861,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             ['done', 'Done (d)'],
             ['snooze', 'Snooze (s)'],
             ['cancel', 'Delete (x)'],
+            ['dnd', 'Do not disturb (z)'],
             ['up', 'Previous row (k)'],
             ['down', 'Next row (j)'],
           ],
@@ -7854,6 +7869,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           'Take back from the agent (u)',
           [
             ['bell', 'Clear the notification (b)'],
+            ['dnd', 'Do not disturb (z)'],
             ['up', 'Previous row (k)'],
             ['down', 'Next row (j)'],
           ],
@@ -7894,7 +7910,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       s.doc.querySelectorAll = origQSA
       check('bin buttons: fallback piece draws without strip, obeys _bin_buttons_room, is removed by taken(), and _bin_buttons catches errors',
         [drawnFallback, tightHidden, wideShown, stripHidden, afterTaken, s.errors],
-        [[true, false, 6, true], true, false, true, false, ['bin buttons: Error: dom exploded']])
+        [[true, false, 7, true], true, false, true, false, ['bin buttons: Error: dom exploded']])
 
       // Fixed-end placement: handed order (row with bell, delegated row, and with windows' link button),
       // `fixed` mark on up/down and nothing else, and own piece's left-anchored order + group gap rule
@@ -7918,12 +7934,12 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         [
           [['up', true], ['down', true]],
           false,
-          [['bell', null], ['agent', null], ['done', null], ['snooze', null], ['cancel', null], ['up', true], ['down', true]],
-          [['agent', null], ['owner', null], ['up', true], ['down', true]],
-          [['bell', null], ['agent', null], ['owner', null], ['up', true], ['down', true]],
-          [['bell', null], ['agent', null], ['done', null], ['snooze', null], ['cancel', null], ['window', null], ['up', true], ['down', true]],
-          [['bell', null], ['agent', null], ['owner', null], ['window', null], ['up', true], ['down', true]],
-          [['window', null]],
+          [['bell', null], ['agent', null], ['done', null], ['snooze', null], ['cancel', null], ['dnd', null], ['up', true], ['down', true]],
+          [['agent', null], ['owner', null], ['dnd', null], ['up', true], ['down', true]],
+          [['bell', null], ['agent', null], ['owner', null], ['dnd', null], ['up', true], ['down', true]],
+          [['bell', null], ['agent', null], ['done', null], ['snooze', null], ['cancel', null], ['dnd', null], ['window', null], ['up', true], ['down', true]],
+          [['bell', null], ['agent', null], ['owner', null], ['dnd', null], ['window', null], ['up', true], ['down', true]],
+          [['dnd', null], ['window', null]],
         ])
       // Largest group count (_BIN_BUTTONS_MAX): derived from tables, handed as `max`, never exceeded by any row
       const binMax = s.eval('_BIN_BUTTONS_MAX')
@@ -7942,14 +7958,14 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           s.items.delete('#pusher')
         }
       }
-      check('bin buttons max: hands _BIN_BUTTONS_MAX derived from tables (9) and no handed group exceeds it',
+      check('bin buttons max: hands _BIN_BUTTONS_MAX derived from tables (10) and no handed group exceeds it',
         [
           binMax,
           handedCases.every(([, m]) => m === binMax),
           handedCases.every(([n, m]) => n <= m),
           Math.max(...handedCases.map(([n]) => n)),
         ],
-        [9, true, true, 9])
+        [10, true, true, 10])
       // Own piece (without #key_buttons): puts fixed buttons first (left) with data-fixed="1",
       // while window._key_buttons_guests still hands them last; keeps its own 18 px gap with no extra margin
       delete s.win._key_buttons
@@ -7978,10 +7994,10 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           /margin-(?:left|right)\s*:/i.test(ownCss),
         ],
         [
-          [[['up', '1'], ['down', '1'], ['bell', null], ['agent', null], ['done', null], ['snooze', null], ['cancel', null]], ['bell', 'agent', 'done', 'snooze', 'cancel', 'up', 'down']],
-          [[['up', '1'], ['down', '1'], ['agent', null], ['owner', null]], ['agent', 'owner', 'up', 'down']],
-          [[['up', '1'], ['down', '1'], ['bell', null], ['agent', null], ['done', null], ['snooze', null], ['cancel', null], ['window', null]], ['bell', 'agent', 'done', 'snooze', 'cancel', 'window', 'up', 'down']],
-          [[['window', null]], ['window']],
+          [[['up', '1'], ['down', '1'], ['bell', null], ['agent', null], ['done', null], ['snooze', null], ['cancel', null], ['dnd', null]], ['bell', 'agent', 'done', 'snooze', 'cancel', 'dnd', 'up', 'down']],
+          [[['up', '1'], ['down', '1'], ['agent', null], ['owner', null], ['dnd', null]], ['agent', 'owner', 'dnd', 'up', 'down']],
+          [[['up', '1'], ['down', '1'], ['bell', null], ['agent', null], ['done', null], ['snooze', null], ['cancel', null], ['dnd', null], ['window', null]], ['bell', 'agent', 'done', 'snooze', 'cancel', 'dnd', 'window', 'up', 'down']],
+          [[['dnd', null], ['window', null]], ['dnd', 'window']],
           true,
           false,
           false,
@@ -8032,7 +8048,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         ],
         [
           null,
-          [],
+          ['dnd'],
           [true, true],
           ['both', 'liveNext'],
           [false, false],
@@ -8138,10 +8154,10 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       check('_ROW_SHORTCUTS busy: hides button keys while a press is pending, keeps j/k navigation, and restores button keys once settled',
         [keysBeforeBusy, keysWhileBusyP1, keysWhileBusyP2, keysAfterBusyP2],
         [
-          ['j:the next row', 'k:the previous row', 'a:delegate to the agent', 'd:done', 's:snooze', 'x:delete, after a question', 'b:clear the bell'],
-          ['j:the next row', 'k:the previous row'],
-          ['j:the next row', 'k:the previous row'],
-          ['j:the next row', 'k:the previous row', 'a:delegate to the agent', 'd:done', 's:snooze', 'x:delete, after a question'],
+          ['j:the next row', 'k:the previous row', 'a:delegate to the agent', 'd:done', 's:snooze', 'x:delete, after a question', 'b:clear the bell', 'z:turn on do not disturb'],
+          ['j:the next row', 'k:the previous row', 'z:turn on do not disturb'],
+          ['j:the next row', 'k:the previous row', 'z:turn on do not disturb'],
+          ['j:the next row', 'k:the previous row', 'a:delegate to the agent', 'd:done', 's:snooze', 'x:delete, after a question', 'z:turn on do not disturb'],
         ])
       // last row press selects previous; refused press selects nothing; rejected promise & sync throw still clear busy
       s.selected.length = 0
@@ -8661,7 +8677,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         check('row keys reply: only up/down/bell drawn, a/d/s/x/u forward to prior hook with default left and no action, and b clears the row',
           [drawnNames, binRes, actionsBeforeBell, bRes, priorCalls, s.actions, s.selected],
           [
-            ['bell', 'up', 'down'],
+            ['bell', 'dnd', 'up', 'down'],
             binKeys.map(k => ({ prevented: false, res: 'prior:' + k })),
             [],
             { prevented: true, res: undefined },
@@ -8761,15 +8777,17 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               ['done', 'Done (d)', '#6f6'],
               ['snooze', 'Snooze (s)', '#fa4'],
               ['cancel', 'Delete (x)', '#f66'],
+              ['dnd', 'Do not disturb (z)', DIM],
               ['up', 'Previous row (k)', DIM],
               ['down', 'Next row (j)', DIM],
             ],
-            ['bell', 'agent', 'done', 'snooze', 'cancel', 'up', 'down'],
+            ['bell', 'agent', 'done', 'snooze', 'cancel', 'dnd', 'up', 'down'],
             [
               ['agent', 'Delegate to the agent (a)', '#6af'],
               ['done', 'Done (d)', '#6f6'],
               ['snooze', 'Unsnooze (s)', '#fa4'],
               ['cancel', 'Delete (x)', '#f66'],
+              ['dnd', 'Do not disturb (z)', DIM],
               ['up', 'Previous row (k)', DIM],
               ['down', 'Next row (j)', DIM],
             ],
@@ -8779,20 +8797,22 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               ['done', 'Done (d)'],
               ['snooze', 'Unsnooze (s)'],
               ['cancel', 'Delete (x)'],
+              ['dnd', 'Do not disturb (z)'],
               ['up', 'Previous row (k)'],
               ['down', 'Next row (j)'],
             ],
             [
               ['agent', 'Delegate to the agent (a)', '#6af'],
               ['owner', 'Take back from the agent (u)', '#ccc'],
+              ['dnd', 'Do not disturb (z)', DIM],
               ['up', 'Previous row (k)', DIM],
               ['down', 'Next row (j)', DIM],
             ],
-            ['bell', 'agent', 'owner', 'up', 'down'],
-            ['agent', 'owner', 'up', 'down'],
-            ['agent', 'owner', 'up', 'down'],
-            ['bell', 'agent', 'done', 'snooze', 'cancel', 'up', 'down'],
-            [[], [], []],
+            ['bell', 'agent', 'owner', 'dnd', 'up', 'down'],
+            ['agent', 'owner', 'dnd', 'up', 'down'],
+            ['agent', 'owner', 'dnd', 'up', 'down'],
+            ['bell', 'agent', 'done', 'snooze', 'cancel', 'dnd', 'up', 'down'],
+            [[['dnd', 'Do not disturb (z)', DIM]], [['dnd', 'Do not disturb (z)', DIM]], [['dnd', 'Do not disturb (z)', DIM]]],
           ])
 
         // No-row keys: each list takes its own keys and forwards the rest; non-todos forward all bin keys;
@@ -8890,6 +8910,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               ['done', 'Done (d)', '#6f6'],
               ['snooze', 'Snooze (s)', '#fa4'],
               ['cancel', 'Delete (x)', '#f66'],
+              ['dnd', 'Do not disturb (z)', DIM],
               ['up', 'Previous row (k)', '#fff'],
               ['down', 'Next row (j)', '#fff'],
             ],
@@ -9631,7 +9652,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             [
               delByClick,
               '#d1',
-              ['agent', 'owner', 'up', 'down'],
+              ['agent', 'owner', 'dnd', 'up', 'down'],
               [
                 ['KeyA', true, 0, ['delegate']],
                 ['KeyD', false, 1, []],
@@ -9643,7 +9664,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               ],
               snzByClick,
               '#s1',
-              ['agent', 'done', 'snooze', 'cancel', 'up', 'down'],
+              ['agent', 'done', 'snooze', 'cancel', 'dnd', 'up', 'down'],
               'Unsnooze (s)',
               [
                 ['KeyA', true, 0, ['delegate']],
@@ -9666,7 +9687,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         const rowShortcuts = s.eval('_ROW_SHORTCUTS')
         const binKeysObj = s.eval('_BIN_KEYS')
         const binKeyLetters = Object.keys(binKeysObj).map(k => k.replace(/^Key/, '').toLowerCase())
-        const expectedKeys = [...new Set(['j', 'k', 'w', 'Shift+h', ...binKeyLetters])].sort()
+        const expectedKeys = [...new Set(['j', 'k', 'w', 'z', 'Shift+h', ...binKeyLetters])].sort()
         const listedKeys = [...new Set(rowShortcuts.map(e => e.keys))].sort()
         const shapesOk = rowShortcuts.every(e =>
           typeof e.keys == 'string' && e.keys.length > 0 &&
@@ -9675,9 +9696,9 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           typeof e.active == 'function' &&
           e.context === undefined,
         )
-        check('_ROW_SHORTCUTS: 15 entries cover every key of _BIN_KEYS plus j, k, w, and Shift+h, with no extra keys, and valid shapes',
+        check('_ROW_SHORTCUTS: 17 entries cover every key of _BIN_KEYS plus j, k, w, z, and Shift+h, with no extra keys, and valid shapes',
           [rowShortcuts.length, listedKeys, shapesOk],
-          [15, expectedKeys, true])
+          [17, expectedKeys, true])
 
         // Build widgets covering every mounted row state:
         // main: m1 (start, plain), m2 (middle, bell), repMid (reply with bell, middle), m3 (end, plain), repEnd (reply without bell, end)
@@ -9756,10 +9777,10 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             })(),
           ],
           [
-            ['j:the first row', 'k:the last row'],
-            ['j:the first row', 'k:the last row'],
-            ['j:the first row', 'k:the last row'],
-            [],
+            ['j:the first row', 'k:the last row', 'z:turn on do not disturb'],
+            ['j:the first row', 'k:the last row', 'z:turn on do not disturb'],
+            ['j:the first row', 'k:the last row', 'z:turn on do not disturb'],
+            ['z:turn on do not disturb'],
           ])
 
         check('_ROW_SHORTCUTS active: main-list todo at start, middle (with bell), end (cycling), and sole row (no j/k)',
@@ -9782,34 +9803,34 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             })(),
           ],
           [
-            ['j:the next row', 'k:the previous row', 'a:delegate to the agent', 'd:done', 's:snooze', 'x:delete, after a question'],
-            ['j:the next row', 'k:the previous row', 'a:delegate to the agent', 'd:done', 's:snooze', 'x:delete, after a question', 'b:clear the bell'],
+            ['j:the next row', 'k:the previous row', 'a:delegate to the agent', 'd:done', 's:snooze', 'x:delete, after a question', 'z:turn on do not disturb'],
+            ['j:the next row', 'k:the previous row', 'a:delegate to the agent', 'd:done', 's:snooze', 'x:delete, after a question', 'b:clear the bell', 'z:turn on do not disturb'],
             [
-              ['j:the next row', 'k:the previous row', 'a:delegate to the agent', 'd:done', 's:snooze', 'x:delete, after a question'],
-              ['a:delegate to the agent', 'd:done', 's:snooze', 'x:delete, after a question'],
+              ['j:the next row', 'k:the previous row', 'a:delegate to the agent', 'd:done', 's:snooze', 'x:delete, after a question', 'z:turn on do not disturb'],
+              ['a:delegate to the agent', 'd:done', 's:snooze', 'x:delete, after a question', 'z:turn on do not disturb'],
             ],
           ])
 
         check('_ROW_SHORTCUTS active: reply row in middle with bell has j, k, b alone; reply row at end without bell has j and k (cycling)',
           [activeEntries('#repMid'), activeEntries('#repEnd')],
           [
-            ['j:the next row', 'k:the previous row', 'b:clear the bell'],
-            ['j:the next row', 'k:the previous row'],
+            ['j:the next row', 'k:the previous row', 'b:clear the bell', 'z:turn on do not disturb'],
+            ['j:the next row', 'k:the previous row', 'z:turn on do not disturb'],
           ])
 
         check('_ROW_SHORTCUTS active: snoozed todo activates unsnooze (not snooze) with walk j/k and bell',
           [activeEntries('#sn1'), activeEntries('#sn2'), activeEntries('#sn3')],
           [
-            ['j:the next row', 'k:the previous row', 'a:delegate to the agent', 'd:done', 's:unsnooze', 'x:delete, after a question'],
-            ['j:the next row', 'k:the previous row', 'a:delegate to the agent', 'd:done', 's:unsnooze', 'x:delete, after a question', 'b:clear the bell'],
-            ['j:the next row', 'k:the previous row', 'a:delegate to the agent', 'd:done', 's:unsnooze', 'x:delete, after a question'],
+            ['j:the next row', 'k:the previous row', 'a:delegate to the agent', 'd:done', 's:unsnooze', 'x:delete, after a question', 'z:turn on do not disturb'],
+            ['j:the next row', 'k:the previous row', 'a:delegate to the agent', 'd:done', 's:unsnooze', 'x:delete, after a question', 'b:clear the bell', 'z:turn on do not disturb'],
+            ['j:the next row', 'k:the previous row', 'a:delegate to the agent', 'd:done', 's:unsnooze', 'x:delete, after a question', 'z:turn on do not disturb'],
           ])
 
         check('_ROW_SHORTCUTS active: delegated todo activates agent and take-back (plus walk j/k and bell), never done/snooze/delete',
           [activeEntries('#dl1'), activeEntries('#dl2')],
           [
-            ['j:the next row', 'k:the previous row', 'a:delegate to the agent', 'u:take back from the agent'],
-            ['j:the next row', 'k:the previous row', 'a:delegate to the agent', 'b:clear the bell', 'u:take back from the agent'],
+            ['j:the next row', 'k:the previous row', 'a:delegate to the agent', 'u:take back from the agent', 'z:turn on do not disturb'],
+            ['j:the next row', 'k:the previous row', 'a:delegate to the agent', 'b:clear the bell', 'u:take back from the agent', 'z:turn on do not disturb'],
           ])
 
         // _row_can over every button name: no row, missing button, busy, dirty draft, clean open editor (incl ZWSP), unreadable editor
@@ -9889,10 +9910,10 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           check('_ROW_SHORTCUTS dirty unfocused editor: hides draft-refused keys (a, d, x, u), keeps j/k/s/b, and restores after draft ends',
             [dirtyMainList, dirtySnzList, dirtyDelList, cleanAgainList],
             [
-              ['j:the next row', 'k:the previous row', 's:snooze', 'b:clear the bell'],
-              ['j:the next row', 'k:the previous row', 's:unsnooze', 'b:clear the bell'],
-              ['j:the next row', 'k:the previous row', 'b:clear the bell'],
-              ['j:the next row', 'k:the previous row', 'a:delegate to the agent', 'd:done', 's:snooze', 'x:delete, after a question', 'b:clear the bell'],
+              ['j:the next row', 'k:the previous row', 's:snooze', 'b:clear the bell', 'z:turn on do not disturb'],
+              ['j:the next row', 'k:the previous row', 's:unsnooze', 'b:clear the bell', 'z:turn on do not disturb'],
+              ['j:the next row', 'k:the previous row', 'b:clear the bell', 'z:turn on do not disturb'],
+              ['j:the next row', 'k:the previous row', 'a:delegate to the agent', 'd:done', 's:snooze', 'x:delete, after a question', 'b:clear the bell', 'z:turn on do not disturb'],
             ])
           // Sanity check adapted `when` descriptions
           const whenByKey = sc.eval('_ROW_SHORTCUTS').map(e => `${e.keys}:${e.when}`)
@@ -9912,6 +9933,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               'h:a saved item is selected, and the pusher has a destination',
               'Shift+h:a saved item is selected, and the pusher has a destination',
               'u:a delegated todo is selected, with no unsaved edit in it',
+              'z:do not disturb is off',
+              'z:do not disturb is on',
               'w:another window of the app is open, and this window is not linked',
               'w:this window is linked with the other window',
             ])
@@ -9973,7 +9996,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               '_complete_todo',
               '_delegate',
               '_takeback',
-            ]).join('\n')
+            ]).concat(dndPick()).join('\n')
           const root = new DomNode('html')
           const body = root.appendChild(new DomNode('body'))
           const itemsMap = new Map()
@@ -10342,9 +10365,9 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           [noWidgetsActive, offHas, offCanClean, offCanBusy, offCanDirty, offCanEd, offCanUnsaved, offCanPendingTb, offCanAckedTb, offCanOldGrammar, withMainActive],
           [
             [
-              ['a:delegate to the agent', 'd:done', 's:snooze', 'x:delete, after a question'],
-              ['a:delegate to the agent', 'd:done', 's:unsnooze', 'x:delete, after a question', 'b:clear the bell'],
-              ['a:delegate to the agent', 'b:clear the bell', 'u:take back from the agent'],
+              ['a:delegate to the agent', 'd:done', 's:snooze', 'x:delete, after a question', 'z:turn on do not disturb'],
+              ['a:delegate to the agent', 'd:done', 's:unsnooze', 'x:delete, after a question', 'b:clear the bell', 'z:turn on do not disturb'],
+              ['a:delegate to the agent', 'b:clear the bell', 'u:take back from the agent', 'z:turn on do not disturb'],
             ],
             [
               [true, true, true, true, false, false],
@@ -10360,8 +10383,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             [
               [false, false, true, false, true, false],
               [false, false, false, false, true, false],
-              ['s:unsnooze', 'b:clear the bell'],
-              ['b:clear the bell'],
+              ['s:unsnooze', 'b:clear the bell', 'z:turn on do not disturb'],
+              ['b:clear the bell', 'z:turn on do not disturb'],
             ],
             [
               [false, false, true, false, false, false],
@@ -10378,8 +10401,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               [false, false, false, false, true, true],
             ],
             [
-              ['j:the first row', 'k:the last row', 'a:delegate to the agent', 'd:done', 's:unsnooze', 'x:delete, after a question', 'b:clear the bell'],
-              ['j:the first row', 'k:the last row', 'a:delegate to the agent', 'b:clear the bell', 'u:take back from the agent'],
+              ['j:the first row', 'k:the last row', 'a:delegate to the agent', 'd:done', 's:unsnooze', 'x:delete, after a question', 'b:clear the bell', 'z:turn on do not disturb'],
+              ['j:the first row', 'k:the last row', 'a:delegate to the agent', 'b:clear the bell', 'u:take back from the agent', 'z:turn on do not disturb'],
             ],
           ])
 
@@ -10958,7 +10981,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               '_notify_show_page', '_notify_result', '_notification_of', '_notify_reply', '_vault_replies',
               '_reply_raw', '_reply_line', '_item_writes', '_notify_items', '_notify_item', '_item_stamp', '_notify_line',
               '_agent_marked', '_notify_unmarked',
-            ]).join('\n')
+            ]).concat(dndPick()).join('\n')
           const root = new DomNode('html')
           const head = root.appendChild(new DomNode('head'))
           const body = root.appendChild(new DomNode('body'))
@@ -11068,13 +11091,13 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           check('zero-widget strip reconciliation: parent standing_land drop (todo and non-todo), remote rename, and ambiguous label all update displayed buttons to match menu',
             [pBefore, pAfter, pNonTodoAfter, rBefore, rAfter, aBefore, aAfter],
             [
-              [['agent', 'owner', 'up', 'down'], ['a:delegate to the agent', 'u:take back from the agent']],
-              [['bell', 'agent', 'done', 'snooze', 'cancel', 'up', 'down'], ['a:delegate to the agent', 'd:done', 's:snooze', 'x:delete, after a question', 'b:clear the bell']],
-              [['agent', 'owner', 'up', 'down'], ['a:delegate to the agent', 'u:take back from the agent']],
-              [['agent', 'done', 'snooze', 'cancel', 'up', 'down'], ['a:delegate to the agent', 'd:done', 's:snooze', 'x:delete, after a question']],
-              [[], []],
-              [['agent', 'done', 'snooze', 'cancel', 'up', 'down'], ['a:delegate to the agent', 'd:done', 's:snooze', 'x:delete, after a question']],
-              [[], []],
+              [['agent', 'owner', 'dnd', 'up', 'down'], ['a:delegate to the agent', 'u:take back from the agent', 'z:turn on do not disturb']],
+              [['bell', 'agent', 'done', 'snooze', 'cancel', 'dnd', 'up', 'down'], ['a:delegate to the agent', 'd:done', 's:snooze', 'x:delete, after a question', 'b:clear the bell', 'z:turn on do not disturb']],
+              [['agent', 'owner', 'dnd', 'up', 'down'], ['a:delegate to the agent', 'u:take back from the agent', 'z:turn on do not disturb']],
+              [['agent', 'done', 'snooze', 'cancel', 'dnd', 'up', 'down'], ['a:delegate to the agent', 'd:done', 's:snooze', 'x:delete, after a question', 'z:turn on do not disturb']],
+              [['dnd'], ['z:turn on do not disturb']],
+              [['agent', 'done', 'snooze', 'cancel', 'dnd', 'up', 'down'], ['a:delegate to the agent', 'd:done', 's:snooze', 'x:delete, after a question', 'z:turn on do not disturb']],
+              [['dnd'], ['z:turn on do not disturb']],
             ])
 
           // 100-row no-op strip redraw check: zero extra guest() writes
@@ -11364,7 +11387,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           check('Done direct logger: logs existing and first-of-day entries without MindBox command dispatch, keeps final box for solo/select/typed/clear, selects next row, and survives logger errors',
             [res1, res2, resFollowUps, resRow, resErrors],
             [
-              ['#solo1\n#done solo1 task', '#solo1', true, 1, 0, 0],
+              ['#solo1\n#done solo1 task', '#solo1', true, 1, 0, 1],
               ['#first1\n#done first1 task', '#first1', true, true, 0],
               ['#other', 'my typed query', ''],
               ['#t2', ['t2'], true, 0],
@@ -11489,8 +11512,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               hFallback.modals.length + hGuests.modals.length,
             ],
             [
-              ['up', 'down', 'bell', 'history'],
-              ['bell', 'history', 'up', 'down'],
+              ['up', 'down', 'bell', 'history', 'dnd'],
+              ['bell', 'history', 'dnd', 'up', 'down'],
               'history',
               'Open item history (h)',
               'Open item history (h)',
@@ -11635,7 +11658,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           check(
             'history absent: no button, forwarded KeyH, and inactive shortcut when pusher is absent, off, has no/invalid destination, or item has no saved_id',
             got,
-            cases.map(([label]) => [label, ['up', 'down', 'bell'], { prevented: false, res: 'prior:KeyH' }, 0, false, 0, 0])
+            cases.map(([label]) => [label, ['up', 'down', 'bell', 'dnd'], { prevented: false, res: 'prior:KeyH' }, 0, false, 0, 0])
           )
         }
 
@@ -11673,20 +11696,20 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             return (hOwn.s.doc.querySelector('.todoer-bin-buttons')?.children ?? []).map(b => b.className.split(/\s+/)[0])
           }
           const rows = [
-            ['#t1', ['bell', 'history', 'agent', 'done', 'snooze', 'cancel', 'up', 'down']],
-            ['#t2', ['history', 'agent', 'done', 'snooze', 'cancel', 'up', 'down']],
-            ['#snBell', ['bell', 'history', 'agent', 'done', 'snooze', 'cancel', 'up', 'down']],
-            ['#sn1', ['history', 'agent', 'done', 'snooze', 'cancel', 'up', 'down']],
-            ['#dl1', ['bell', 'history', 'agent', 'owner', 'up', 'down']],
-            ['#dl2', ['history', 'agent', 'owner', 'up', 'down']],
-            ['#rep', ['bell', 'history', 'up', 'down']],
-            ['#note', ['bell', 'history', 'up', 'down']],
-            ['#offTodo', ['history', 'agent', 'done', 'snooze', 'cancel', 'up', 'down']],
-            ['#offTodoBell', ['bell', 'history', 'agent', 'done', 'snooze', 'cancel', 'up', 'down']],
-            ['#unlisted', ['history']],
-            ['', []],
+            ['#t1', ['bell', 'history', 'agent', 'done', 'snooze', 'cancel', 'dnd', 'up', 'down']],
+            ['#t2', ['history', 'agent', 'done', 'snooze', 'cancel', 'dnd', 'up', 'down']],
+            ['#snBell', ['bell', 'history', 'agent', 'done', 'snooze', 'cancel', 'dnd', 'up', 'down']],
+            ['#sn1', ['history', 'agent', 'done', 'snooze', 'cancel', 'dnd', 'up', 'down']],
+            ['#dl1', ['bell', 'history', 'agent', 'owner', 'dnd', 'up', 'down']],
+            ['#dl2', ['history', 'agent', 'owner', 'dnd', 'up', 'down']],
+            ['#rep', ['bell', 'history', 'dnd', 'up', 'down']],
+            ['#note', ['bell', 'history', 'dnd', 'up', 'down']],
+            ['#offTodo', ['history', 'agent', 'done', 'snooze', 'cancel', 'dnd', 'up', 'down']],
+            ['#offTodoBell', ['bell', 'history', 'agent', 'done', 'snooze', 'cancel', 'dnd', 'up', 'down']],
+            ['#unlisted', ['history', 'dnd']],
+            ['', ['dnd']],
           ]
-          // plain item with a second window peer: history then window, no up/down
+          // plain item with a second window peer: history, dnd, then window, no up/down
           h.s.win._todoer_windows = { peers: new Map([['peer', { seen: Date.now(), used: Date.now() }]]) }
           const plainWithWin = guestOrder('#unlisted')
           h.s.win._todoer_windows = null
@@ -11701,10 +11724,10 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             ],
             [
               rows,
-              ['up', 'down', 'bell', 'history', 'agent', 'done', 'snooze', 'cancel'],
-              ['up', 'down', 'history', 'agent', 'done', 'snooze', 'cancel'],
-              ['history'],
-              ['history', 'window'],
+              ['up', 'down', 'bell', 'history', 'agent', 'done', 'snooze', 'cancel', 'dnd'],
+              ['up', 'down', 'history', 'agent', 'done', 'snooze', 'cancel', 'dnd'],
+              ['history', 'dnd'],
+              ['history', 'dnd', 'window'],
             ]
           )
         }
@@ -11734,8 +11757,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               fiveKinds.map(box => [box, false, false, { prevented: false, res: 'prior:KeyH' }]),
               0,
               [
-                ['#unsaved', [], false, { prevented: false, res: 'prior:KeyH' }],
-                ['#unsavedTodo', ['agent', 'done', 'snooze', 'cancel', 'up', 'down'], false, { prevented: false, res: 'prior:KeyH' }],
+                ['#unsaved', ['dnd'], false, { prevented: false, res: 'prior:KeyH' }],
+                ['#unsavedTodo', ['agent', 'done', 'snooze', 'cancel', 'dnd', 'up', 'down'], false, { prevented: false, res: 'prior:KeyH' }],
               ],
               0,
             ]
@@ -12020,16 +12043,16 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             [savedStartsNone, beforeGuest, stillUnsaved, afterGuest, hG.opened, beforeFallback, afterFallback, armed, afterSwitchDraw, afterSilentSwitch, afterSecondUnsaved, afterLostDest, afterDeleted],
             [
               [0, 0],
-              [[], false, 1],
-              [[], 1],
-              [['history'], 1, 0, true],
+              [['dnd'], false, 1],
+              [['dnd'], 1],
+              [['history', 'dnd'], 1, 0, true],
               ['https://github.com/olcan/vault/commits/master/items/s-unsaved-1.md'],
-              [[], 1],
-              [false, ['history'], 0],
+              [['dnd'], 1],
+              [false, ['history', 'dnd'], 0],
               1,
               0,
               0,
-              [['history'], 0, ['https://github.com/olcan/vault/commits/master/items/s-unsaved-2b.md']],
+              [['history', 'dnd'], 0, ['https://github.com/olcan/vault/commits/master/items/s-unsaved-2b.md']],
               0,
               0,
             ]
@@ -12076,8 +12099,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               1,
               40,
               10,
-              [[], 1, true, false],
-              [['history'], 1, 0, false, true],
+              [['dnd'], 1, true, false],
+              [['history', 'dnd'], 1, 0, false, true],
               ['https://github.com/olcan/vault/commits/master/items/s-unsaved-late.md'],
             ]
           )
@@ -12146,21 +12169,21 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             .map(([, , body]) => body.match(/(?:^|;)\s*display\s*:\s*([^;]+)/i)?.[1]?.trim() ?? null)
 
           check(
-            'history fallback room: drops history alone at 320 px (1 win) and 360 px (2 win) so released controls stay visible, restores on widen, keeps h active, hides sole history when too tight',
+            'history fallback room: drops dnd first and history second when tight so released controls stay visible, restores on widen, keeps h active, hides sole history when too tight',
             [s360, s320, hKeyAt320, s300, canAt300, t420, t360, hKeyAt360, t320, t420Back, p60, p40, h.opened, hiddenButtonDisplay],
             [
-              [false, ['up', 'down', 'bell', 'history', 'agent', 'done', 'snooze', 'cancel'], [], true],
-              [false, ['up', 'down', 'bell', 'agent', 'done', 'snooze', 'cancel'], ['history'], true],
+              [false, ['up', 'down', 'bell', 'history', 'agent', 'done', 'snooze', 'cancel'], ['dnd'], true],
+              [false, ['up', 'down', 'bell', 'agent', 'done', 'snooze', 'cancel'], ['history', 'dnd'], true],
               { prevented: true, res: null },
-              [true, ['up', 'down', 'bell', 'agent', 'done', 'snooze', 'cancel'], ['history'], true],
+              [true, ['up', 'down', 'bell', 'agent', 'done', 'snooze', 'cancel'], ['history', 'dnd'], true],
               [true, true],
-              [false, ['up', 'down', 'bell', 'history', 'agent', 'done', 'snooze', 'cancel', 'window'], [], true],
-              [false, ['up', 'down', 'bell', 'agent', 'done', 'snooze', 'cancel', 'window'], ['history'], true],
+              [false, ['up', 'down', 'bell', 'history', 'agent', 'done', 'snooze', 'cancel', 'window'], ['dnd'], true],
+              [false, ['up', 'down', 'bell', 'agent', 'done', 'snooze', 'cancel', 'window'], ['history', 'dnd'], true],
               { prevented: true, res: null },
-              [true, ['up', 'down', 'bell', 'agent', 'done', 'snooze', 'cancel', 'window'], ['history'], true],
-              [false, ['up', 'down', 'bell', 'history', 'agent', 'done', 'snooze', 'cancel', 'window'], [], true],
-              [false, ['history'], [], true],
-              [true, ['history'], [], true],
+              [true, ['up', 'down', 'bell', 'agent', 'done', 'snooze', 'cancel', 'window'], ['history', 'dnd'], true],
+              [false, ['up', 'down', 'bell', 'history', 'agent', 'done', 'snooze', 'cancel', 'window'], ['dnd'], true],
+              [false, ['history'], ['dnd'], true],
+              [true, ['history'], ['dnd'], true],
               [
                 'https://github.com/olcan/vault/commits/master/items/s-t1.md',
                 'https://github.com/olcan/vault/commits/master/items/s-t1.md',
@@ -12328,8 +12351,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             [plainOffSnap, unsavedBefore, unsavedAfter, afterOnSnap, afterFreshMove, afterClearAndBack, afterOnClose, afterPusherToggle, refusedSnap, anonNoPusher, leftWithPusher],
             [
               ['history', 'Show last change (h)', '#ccc', true, ['show last change']],
-              [[], 1],
-              [['history'], 0],
+              [['dnd'], 1],
+              [['history', 'dnd'], 0],
               [true, true, 'Showing last change. Hide (h)', 'rgb(102, 255, 255)', ['hide last change'], ['t1', null]],
               [true, [['t2', null]], 'rgb(102, 255, 255)'],
               [true, [[null, null], [null, null], ['t1', null]]],
@@ -12345,7 +12368,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
                 '#ccc',
               ],
               [false, ['https://github.com/olcan/vault/commits/master/items/s-t1.md']],
-              ['bell', 'up', 'down'],
+              ['bell', 'dnd', 'up', 'down'],
               'Open item history (h)',
             ]
           )
@@ -12589,7 +12612,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         '_extract_todo_snippet',
         '_todo_line',
         '__render',
-      ]).join('\n')
+      ]).concat(dndPick()).join('\n')
 
     class WinDomNode {
       constructor(tag = 'div', attrs = {}) {
@@ -13335,7 +13358,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       check(
         'windows channel: buttons drawn anew on first peer join and last peer leave, not in between, and on stale timeout',
         [afterFirst, afterSecond, afterRepeat, afterOneLeft, afterLastLeft, afterStale],
-        [1, 1, 1, 1, 2, [null, []]]
+        [1, 1, 1, 1, 2, [null, [['dnd', 'Do not disturb (z)', 'rgba(255, 255, 255, 0.25)']]]]
       )
     }
 
@@ -13408,7 +13431,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       check(
         'windows button: _row_buttons omits window on every list type, and __bin_buttons places window before fixed-end up/down (or alone without a row)',
         [rowBtnNames(t1).includes('window'), rowBtnNames(rep).includes('window'), rowBtnNames(del).includes('window'), drawnWithRow, drawnNoRow],
-        [false, false, false, ['bell', 'agent', 'done', 'snooze', 'cancel', 'window', 'up', 'down'], ['window']]
+        [false, false, false, ['bell', 'agent', 'done', 'snooze', 'cancel', 'dnd', 'window', 'up', 'down'], ['dnd', 'window']]
       )
     }
 
@@ -17167,7 +17190,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         'windows list window buttons and keys act on marked row: _row_now, strip buttons, j key, and done button act on linked window selection while box stays #todo',
         [now1, afterJ, afterDone],
         [
-          ['bk1', ['agent', 'done', 'snooze', 'cancel', 'window', 'up', 'down']],
+          ['bk1', ['agent', 'done', 'snooze', 'cancel', 'dnd', 'window', 'up', 'down']],
           ['#todo', '#bk2', 'bk2', true],
           [['bk2'], '#todo', '#bk3', 'bk3', true],
         ]
@@ -17213,14 +17236,14 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         [fwd, bwd],
         [
           [
-            ['#todo', '#wm1', true, false, false, ['agent', 'done', 'Snooze (s)', 'cancel', 'window', 'up', 'down']],
-            ['#todo', '#wd1', false, true, false, ['agent', 'owner', 'window', 'up', 'down']],
-            ['#todo', '#ws1', false, false, true, ['agent', 'done', 'Unsnooze (s)', 'cancel', 'window', 'up', 'down']],
-            ['#todo', '#wm1', true, false, false, ['agent', 'done', 'Snooze (s)', 'cancel', 'window', 'up', 'down']],
+            ['#todo', '#wm1', true, false, false, ['agent', 'done', 'Snooze (s)', 'cancel', 'dnd', 'window', 'up', 'down']],
+            ['#todo', '#wd1', false, true, false, ['agent', 'owner', 'dnd', 'window', 'up', 'down']],
+            ['#todo', '#ws1', false, false, true, ['agent', 'done', 'Unsnooze (s)', 'cancel', 'dnd', 'window', 'up', 'down']],
+            ['#todo', '#wm1', true, false, false, ['agent', 'done', 'Snooze (s)', 'cancel', 'dnd', 'window', 'up', 'down']],
           ],
           [
-            ['#todo', '#ws1', false, false, true, ['agent', 'done', 'Unsnooze (s)', 'cancel', 'window', 'up', 'down']],
-            ['#todo', '#wd1', false, true, false, ['agent', 'owner', 'window', 'up', 'down']],
+            ['#todo', '#ws1', false, false, true, ['agent', 'done', 'Unsnooze (s)', 'cancel', 'dnd', 'window', 'up', 'down']],
+            ['#todo', '#wd1', false, true, false, ['agent', 'owner', 'dnd', 'window', 'up', 'down']],
           ],
         ]
       )
@@ -17452,7 +17475,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         [before, afterClear],
         [
           [true, 'cl1'],
-          ['#todo', false, null, ['window']],
+          ['#todo', false, null, ['dnd', 'window']],
         ]
       )
     }
@@ -25806,7 +25829,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             '_on_search', '_render_todoer_widget', '_run_deferred_renders', '_rerender_todoer_widgets',
             '_vault_replies', '_item_writes', '_rows_start', '_start_notifier',
             ...(realWaits ? ['_item_stamp', '_key_mark', '_cleared', '_waits', '_notify_reply', '_on_item_change', '_rows_now', '_bells_now', '_items_now'] : []),
-          ]).join('\n') +
+          ]).concat(dndPick()).join('\n') +
           (older ? '' : '\n' + optPick(['_order_kept'])),
         octx
       )
@@ -26902,6 +26925,1294 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           [[0, 's3,s5,s1'], [0, ['#sm_two', '#sm_note', '#sm_one'], 's3,s5,s1'], ['#sm_two', '#sm_note', '#sm_one'], 's3,s5,s1', 0]
         )
       }
+    }
+  }
+  // ---- Do-not-disturb mode (2026-12-06) --------------------------------------------------------
+  // Producer-shaped real-function suite driving __render, _dnd_toggle, _dnd_state, _dnd_on,
+  // _dnd_key, _wrote_key, _dnd_save_step, _dnd_record_due, _flush_dnd, _dnd_held_wait,
+  // _dnd_held_todo, _dnd_row, _dnd_button, _held_listed, _clear_surfaced, _snooze, _unsnooze,
+  // _unsnooze_for_bell, _sweep_step, _sweep, _on_item_change, _on_global_store_change, _waits,
+  // _bell, _clear_waiting, _clear_bell, _notify_gate, _notify_step, _notify_reply,
+  // _item_notify_step, _notify_item, _notify_change, _notify_todo, _unsnooze_step,
+  // _notify_unsnooze, _notify_show, _notify_test, _scan_notify, _on_command_notify, _bin_buttons,
+  // __bin_buttons, _bin_act, _bin_buttons_room, _on_row_key, _ROW_SHORTCUTS, _row_sequence,
+  // _todo_list, _todo_buttons, _merged_order, _order_kept, _order_save_step, and _start_notifier.
+  {
+    class DndElem {
+      constructor(tag = 'div') {
+        this.tagName = tag.toUpperCase()
+        this.attrs = new Map()
+        this.children = []
+        this.parentElement = null
+        this.parentNode = null
+        this.style = {}
+        this.innerHTML = ''
+        this.innerText = ''
+        this.title = ''
+        this.hidden = false
+        this._cls = new Set()
+        this._width = null
+        this.classList = {
+          add: (...cs) => cs.forEach(c => this._cls.add(c)),
+          remove: (...cs) => cs.forEach(c => this._cls.delete(c)),
+          contains: c => this._cls.has(c),
+          toggle: (c, f) => (f === undefined ? (this._cls.has(c) ? (this._cls.delete(c), false) : (this._cls.add(c), true)) : f ? (this._cls.add(c), true) : (this._cls.delete(c), false)),
+        }
+      }
+      get className() { return [...this._cls].join(' ') }
+      set className(v) { this._cls = new Set(String(v).split(/\s+/).filter(Boolean)) }
+      get childElementCount() { return this.children.length }
+      get firstChild() { return this.children[0] ?? null }
+      setAttribute(k, v) { this.attrs.set(k, String(v)) }
+      getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null }
+      removeAttribute(k) { this.attrs.delete(k) }
+      getBoundingClientRect() {
+        if (typeof this._width == 'function') return { width: this._width(this), height: 44 }
+        return { width: this._width ?? 0, height: 44 }
+      }
+      insertBefore(c, ref) {
+        if (c.parentElement) c.parentElement.removeChild(c)
+        const idx = ref ? this.children.indexOf(ref) : -1
+        c.parentElement = c.parentNode = this
+        if (idx >= 0) this.children.splice(idx, 0, c)
+        else this.children.push(c)
+        return c
+      }
+      appendChild(c) { return this.insertBefore(c, null) }
+      removeChild(c) {
+        const i = this.children.indexOf(c)
+        if (i >= 0) { this.children.splice(i, 1); c.parentElement = c.parentNode = null }
+        return c
+      }
+      remove() { this.parentElement?.removeChild(this) }
+      prepend(...nodes) {
+        for (const n of nodes.reverse()) {
+          if (typeof n == 'string') continue
+          this.insertBefore(n, this.children[0] ?? null)
+        }
+      }
+      replaceChildren(...nodes) {
+        while (this.children.length) this.removeChild(this.children[0])
+        for (const n of nodes) this.appendChild(n)
+      }
+      closest(sel) {
+        for (let cur = this; cur; cur = cur.parentElement) {
+          if (sel == '.todoer-widget' && cur._cls.has('todoer-widget')) return cur
+          if (sel.includes('#cache-div') && cur.id == 'cache-div') return cur
+          if (sel.includes('.column.hidden') && cur._cls.has('column') && cur._cls.has('hidden')) return cur
+          if (sel.includes('.super-container.hidden') && cur._cls.has('super-container') && cur._cls.has('hidden')) return cur
+        }
+        return null
+      }
+      querySelectorAll(sel) {
+        const out = []
+        const walk = n => {
+          for (const c of n.children) {
+            const hit =
+              sel == ':is(.list,.bin)' ? (c._cls.has('list') || c._cls.has('bin')) :
+              sel == '.dnd-row' ? c._cls.has('dnd-row') :
+              sel == '.list' ? c._cls.has('list') :
+              sel == '.todoer-widget' ? c._cls.has('todoer-widget') :
+              sel == '.todoer-bin-buttons' ? c._cls.has('todoer-bin-buttons') :
+              sel == '.key-buttons-bg:not([hidden])' ? (c._cls.has('key-buttons-bg') && !c.hidden) :
+              sel == '.key-buttons-bg-pane' ? c._cls.has('key-buttons-bg-pane') :
+              sel == 'button.dnd' ? (c.tagName == 'BUTTON' && c._cls.has('dnd')) :
+              sel == 'button.history' ? (c.tagName == 'BUTTON' && c._cls.has('history')) :
+              sel == '.list-item-container' ? c._cls.has('list-item-container') :
+              sel == '.list-item-container.selected' ? (c._cls.has('list-item-container') && c._cls.has('selected')) :
+              sel == '.list .list-item-container[data-id]' ? (c._cls.has('list-item-container') && c.getAttribute('data-id') != null && c.parentElement?._cls.has('list')) :
+              sel == 'mark.waits' ? (c.tagName == 'MARK' && c._cls.has('waits')) :
+              sel.startsWith('.bin.') ? (c._cls.has('bin') && c._cls.has(sel.slice(5))) :
+              false
+            if (hit) out.push(c)
+            walk(c)
+          }
+        }
+        walk(this)
+        return out
+      }
+      querySelector(sel) { return this.querySelectorAll(sel)[0] ?? null }
+      addEventListener() {}
+      click() { this.onclick?.({ stopPropagation() {}, preventDefault() {} }) }
+    }
+
+    const dndConsts = [
+      src.match(/\nconst _LIST_BINS = [^\n]*\n/)[0],
+      src.match(/\nconst _BIN_BUTTONS = \[[\s\S]*?\n\]\n/)[0],
+      src.match(/\nconst _BIN_BUTTONS_CSS = `[\s\S]*?\n`\n/)[0],
+      src.match(/\nconst _ROW_STEP = [^\n]*\n/)[0],
+      src.match(/\nconst _BIN_BUTTONS_MAX = [^\n]*\n/)[0],
+      src.match(/\nconst _BIN_KEYS = [^\n]*\n/)[0],
+      src.match(/\nconst _pending_commands = [^\n]*\n/)[0],
+      src.match(/\nconst _BIN_DRAFT = [^\n]*\n/)[0],
+      src.match(/\nconst _BIN_REFUSAL = [^\n]*\n/)[0],
+      src.match(/\nconst _ROW_SAVED = [^\n]*\n/)[0],
+      src.match(/\nconst _row_has = [^\n]*\n/)[0],
+      src.match(/\nconst _ROW_SHORTCUTS = \[[\s\S]*?\n\]\n/)[0],
+      ...['TODOER_VERSION', 'SWEEP_PERIOD_MS', 'SWEEP_HIDDEN_MS', 'RESUME_GAP_MS', 'RESUME_HOLD_MS', 'NOTIFY_ATTENTION', 'NOTIFY_REASONS', 'NOTIFIER_KEY', 'NOTIFIER_STALE_MS', 'NOTIFIER_REFRESH_MS', 'NOTIFY_SW_WAIT_MS', 'NOTIFY_CLICK_TYPE', 'UNSNOOZE_SKEW_MS', 'ITEM_STAMP_MAX_AGE_MS', '_notify_text', '_notify_permission', '_seen_record', '_snooze_record', 'CHAT_DELIMITER', 'REPLY_FOOTER', '_wait_key', '_item_wait_key', '_wait_key_of', '_notify_tag'].map(name => src.match(new RegExp(`\\nconst ${name} = [^\\n]*\\n`))[0]),
+    ].join('\n')
+
+    const dndCode =
+      dndConsts +
+      pick([
+        '__render',
+        '_render_todoer_widget',
+        '_rerender_todoer_widgets',
+        '_merged_order',
+        '_order_kept',
+        '_order_blocked',
+        '_order_save_step',
+        '_sweep_step',
+        '_sweep_delay',
+        '_corpus_current',
+        '_resume_hold',
+        '_held',
+        '_start_sweep',
+        '_snooze',
+        '_unsnooze',
+        '_unsnooze_for_bell',
+        '_sweep',
+        '_on_item_change',
+        '_listed',
+        '_on_global_store_change',
+        '_listing_changed',
+        '_window_target',
+        '_selected_item',
+        '_sync_marks',
+        '_bin_buttons',
+        '__bin_buttons',
+        '_bin_act',
+        '_bin_buttons_room',
+        '_shown_bell',
+        '_mounted_lists',
+        '_bin_row',
+        '_window_button',
+        '_history_url',
+        '_last_change_can',
+        '_history_can',
+        '_row_buttons',
+        '_todo_list',
+        '_todo_buttons',
+        '_todo_log_text',
+        '_row_sequence',
+        '_row_beside',
+        '_row_step',
+        '_on_row_key',
+        '_row_now',
+        '_row_can',
+        '_row_goes',
+        '_row_keys',
+        '_next_listed',
+        '_select_next',
+        '_selection_now',
+        '_task_state',
+        '_task_list',
+        '_list_of',
+        '_task_refusal',
+        '_delegate_refusal',
+        '_takeback_refusal',
+        '_complete_refusal',
+        '_delete_refusal',
+        '_draft',
+        '_draft_word',
+        '_visible',
+        '_without_log',
+        '_snippet_uses_suffix',
+        '_todo_offset',
+        '_extract_todo_snippet',
+        '_todo_line',
+        '_row_question',
+        '_state_key',
+        '_parse_notify',
+        '_on_command_notify',
+        '_notify_setting',
+        '_notify_step',
+        '_checked_in',
+        '_notify_gate',
+        '_vault_replies',
+        '_reply_raw',
+        '_reply_line',
+        '_notify_reply',
+        '_item_stamp',
+        '_key_mark',
+        '_waits',
+        '_cleared',
+        '_waiting_parts',
+        '_clear_waiting',
+        '_rows_start',
+        '_rows_now',
+        '_bells_now',
+        '_items_now',
+        '_bell',
+        '_clear_bell',
+        '_item_writes',
+        '_item_visible',
+        '_item_preview',
+        '_item_notify_step',
+        '_agent_marked',
+        '_notify_item',
+        '_notify_items',
+        '_notify_change',
+        '_notify_todo',
+        '_unsnooze_step',
+        '_notify_unsnooze',
+        '_notify_children',
+        '_notify_test',
+        '_scan_notify',
+        '_notify_line',
+        '_notification_of',
+        '_notify_result',
+        '_notify_fixed_view',
+        '_notify_account_left',
+        '_start_notifier',
+      ]).concat(dndPick()).concat(optPickTop(['_dnd_off_at'])).join('\n') + snoozePairConsts
+
+    const makeDndWorld = ({ now = 1_700_000_000_000, primary = true, notifyOn = true, fixed = false, confirmed = true, online = true, realNotifyShow = false, pinnedStore = null, todoerStore = null } = {}) => {
+      let clock = now
+      let box = ''
+      let pinSaves = 0
+      let todoerSaves = 0
+      const items = []
+      const byId = new Map()
+      const tasks = new Map()
+      const todoerTasks = new Map()
+      const timers = []
+      const cards = []
+      const selectedLog = []
+      const root = new DndElem('div')
+      const makeW = (id, options) => {
+        const w = new DndElem('div')
+        w.id = id
+        w.className = 'todoer-widget'
+        root.appendChild(w)
+        pinned.store[id] = { options }
+        return w
+      }
+      const makeItem = (id, text, { saved_id = 's_' + id, label = null, todo = false, snoozed = 0, notify = false, state = null, hash = null, time = null, store = null } = {}) => {
+        const lbl = label ?? (text.match(/^#[a-z0-9_/-]+/i)?.[0] ?? null)
+        const tags = todo ? ['#todo'] : []
+        if (lbl && !tags.includes(lbl)) tags.unshift(lbl)
+        const gs = store ? JSON.parse(JSON.stringify(store)) : {}
+        if (snoozed) (gs._todoer ??= {}).snoozed = snoozed
+        if (notify) (gs._todoer ??= {}).notify = true
+        if (state) (gs._agent ??= {}).state = JSON.parse(JSON.stringify(state))
+        let itemStoreSaves = 0
+        const it = {
+          id,
+          saved_id,
+          label: lbl,
+          name: lbl ?? (saved_id ? 'id:' + saved_id : 'id:' + id),
+          text,
+          hash: hash ?? 'h_' + id,
+          time: time ?? ++clock,
+          tags,
+          tags_visible: [...tags],
+          tags_hidden: [],
+          tags_raw: [...tags],
+          store: {},
+          _global_store: gs,
+          get global_store() {
+            itemStoreSaves++
+            return this._global_store
+          },
+          get storeSaves() { return itemStoreSaves },
+          resetStoreSaves() { itemStoreSaves = 0 },
+          read() { return String(this.text ?? '').replace(/<!--inert-->\n[\s\S]*?\n<!--\/inert-->/g, '<!--inert-token-->') },
+          select() { box = this.name; selectedLog.push(this.id); return true },
+          save_global_store() {},
+        }
+        items.push(it)
+        byId.set(id, it)
+        return it
+      }
+      const pinned = makeItem('pinned', '#_pin\n#_todoer', { saved_id: 's_pinned', label: null, store: pinnedStore })
+      pinned.save_global_store = () => { pinSaves++ }
+      pinned.elem = root
+      const mainW = makeW('w_main', {})
+      const delW = makeW('w_del', { delegated: true })
+      const snzW = makeW('w_snz', { snoozed: true })
+
+      const todoerItem = {
+        id: 'todoer',
+        saved_id: 's_todoer',
+        tags: ['#todoer'],
+        tags_visible: ['#todoer'],
+        deephash: 'dnd-v1',
+        dependents: ['pinned'],
+        store: {},
+        _global_store: todoerStore
+          ? JSON.parse(JSON.stringify(todoerStore))
+          : {
+              rows_base: {},
+              bells_base: {},
+              items_base: {},
+              ...(notifyOn ? { notify: { reasons: ['question', 'blocked', 'proposal', 'budget', 'done', 'reply', 'item', 'checkin'] } } : {}),
+            },
+        get global_store() { todoerSaves++; return this._global_store },
+        save_global_store() { todoerSaves++ },
+        dispatch_task: (name, fn) => { todoerTasks.set(name, fn) },
+        cancel_task: name => { todoerTasks.delete(name) },
+      }
+      const _item = ref => {
+        if (!ref) return null
+        if (ref == 'todoer' || ref == 's_todoer' || ref == '#todoer') return todoerItem
+        if (byId.has(ref)) return byId.get(ref)
+        for (const it of items) {
+          if (it.saved_id == ref || it.name == ref || (it.label && it.label == ref)) return it
+        }
+        return null
+      }
+      const makeSortable = (el, options) => {
+        const inst = {
+          el,
+          options,
+          toArray() { return el.children.map(c => c.getAttribute('data-id')).filter(Boolean) },
+          sort(order) {
+            const map = {}
+            this.toArray().forEach((id, i) => { map[id] = el.children[i] })
+            for (const id of order) if (map[id]) { el.removeChild(map[id]); el.appendChild(map[id]) }
+          },
+          save() { options.store?.set?.(this) },
+          destroy() {},
+        }
+        if (options.store?.get) inst.sort(options.store.get(inst) || [])
+        return inst
+      }
+      const win = {
+        innerWidth: 1000,
+        _grammar: { version: 2, edit: (t, fn) => fn(t) },
+        _server_confirmed: confirmed,
+        _server_current: confirmed,
+        _fixed: fixed,
+        _key_buttons: { guest: () => {} },
+        addEventListener: () => {},
+        Sortable: { dragged: null, create: makeSortable },
+      }
+      class FrozenDate extends RealDate {
+        static now() { return clock }
+      }
+      const head = new DndElem('head')
+      const body = new DndElem('body')
+      body.appendChild(root)
+      const env = {
+        window: win,
+        location: { search: fixed ? '?shared=1' : '' },
+        URLSearchParams,
+        document: {
+          head,
+          body,
+          createElement: t => new DndElem(t),
+          getElementById: id => head.children.find(c => c.id == id) ?? null,
+          querySelectorAll: s => body.querySelectorAll(s),
+          querySelector: s => body.querySelector(s),
+          addEventListener: () => {},
+          hasFocus: () => true,
+          activeElement: null,
+          visibilityState: 'visible',
+        },
+        navigator: { userAgent: 'Chrome', onLine: online },
+        Notification: { permission: 'granted' },
+        console: { debug() {}, warn() {}, error() {}, info() {}, log() {} },
+        Date: FrozenDate,
+        Set, Map, Array, Object, String, Number, Math, RegExp, JSON, Promise,
+        Sortable: win.Sortable,
+        MindBox: { get: () => box, set: v => { box = v } },
+        _primary: primary,
+        _item,
+        _items: () => [...items].filter(it => it.id != 'pinned').sort((a, b) => b.time - a.time),
+        _exists: id => !!_item(id),
+        _todoer: todoerItem,
+        _this: todoerItem,
+        dispatch_task: (n, fn, d, r) => tasks.set(n, { fn, d, r }),
+        setTimeout: fn => { timers.push(fn); return timers.length },
+        clearTimeout: () => {},
+        fatal: m => { throw new Error(m) },
+        debug: () => {},
+        alert: () => {},
+        is_string: x => typeof x == 'string',
+        is_number: x => typeof x == 'number' && Number.isFinite(x),
+        uniq: xs => [...new Set(xs)],
+        each: (xs, f) => xs.forEach(f),
+        values: o => Object.values(o ?? {}),
+        merge: (a, b) => Object.assign(a, b),
+        sort_by: (xs, f) => xs.sort((a, b) => f(a) - f(b)),
+        clone_deep: x => JSON.parse(JSON.stringify(x)),
+        pick_by: (o, p) => Object.fromEntries(Object.entries(o).filter(([, v]) => p(v))),
+        equal: (a, b) => JSON.stringify(a) == JSON.stringify(b),
+        _: { escape: s => String(s), unescape: s => String(s) },
+        _replace_tags: (text, pattern, fn) => {
+          const re = new RegExp(pattern + `(?=${delimiter}|$)`, 'gu')
+          let m
+          while ((m = re.exec(text))) fn(m[0], m.index)
+          return text
+        },
+        _link_waiting_wiki: x => x,
+        _mark_tags: x => x,
+        _wire_row_links: () => {},
+        _row_html: s => s,
+        _decorate_row: h => h,
+        _row_label: () => '',
+        _row_title: s => s,
+        _parent_of: () => null,
+        _age: () => '1m',
+        _snooze_left: () => '5m',
+        _stats_suffix: () => '',
+        _wake_suffix: () => '',
+        _age_title: () => '',
+        _suppress_touch_context_menu: () => {},
+        _grab_on_sideways_touch: () => {},
+        _select_item: it => it.select(),
+        _edit_item: () => {},
+        _claim_notifier: () => true,
+        _notifier_elected: () => true,
+        _start_windows: () => {},
+        _ensure_notify_listener: () => true,
+        _notify_ready: () => {},
+        _notify_click: () => {},
+        _bin_press: () => {},
+        _send_linked: () => false,
+        _send_peer: () => null,
+        _send_press: () => {},
+        _notify_show: facts => { cards.push(facts); return true },
+      }
+      vm.createContext(env)
+      vm.runInContext(
+        dndCode + (realNotifyShow ? '\n' + pick(['_notify_show', '_notify_show_page', '_notify_registration', '_notify_confirmed_worker']).join('\n') : ''),
+        env
+      )
+      const renderAll = () => {
+        env.__render(mainW, pinned)
+        env.__render(delW, pinned)
+        env.__render(snzW, pinned)
+      }
+      const flushTimers = () => { while (timers.length) timers.shift()() }
+      const saveMainOrder = () => { flushTimers(); tasks.get('save.w_main.#todo')?.fn?.() }
+      const rowsOf = w => w.querySelector('.list')?.children.map(r => r.getAttribute('data-id')) ?? []
+      const dndBanner = w => w.querySelector('.dnd-row')
+      const buttons = () => (win._key_buttons_guests?.buttons ?? []).map(b => ({ name: b.name, title: b.title, color: b.color, drop: b.drop ?? 0, press: b.press }))
+      const advanceTo = target => {
+        while (clock + 60_000 < target) {
+          clock += 60_000
+          env._sweep()
+        }
+        clock = target
+        env._sweep()
+      }
+      return {
+        env, win, root, body, pinned, todoerItem, mainW, delW, snzW, items, byId, tasks, todoerTasks, cards, selectedLog,
+        eval: expr => vm.runInContext(expr, env),
+        makeItem, renderAll, flushTimers, saveMainOrder, rowsOf, dndBanner, buttons, advanceTo,
+        setNow: t => { clock = t },
+        getNow: () => clock,
+        setBox: v => { box = v },
+        getBox: () => box,
+        getTodoerSaves: () => todoerSaves,
+        resetTodoerSaves: () => { todoerSaves = 0 },
+        getPinSaves: () => pinSaves,
+      }
+    }
+
+    const REPLY_CHAT = (lbl, run, line) =>
+      `${lbl} #_chat #_agent/vault\n<<user>> hi\n<<agent('vault/default · run ${run} · 1s')>>\n<!--inert-->\n${line}\n<!--/inert-->`
+
+    // 1. Standing rows (including a standing project whose surfaced count advances) stay; new
+    // reply, new agent item, agent-made todo (text then _agent.wrote stamp), bridge hand-back
+    // (drawn in NEITHER main NOR delegated), due snoozes, and bell-snooze are held on the orange row
+    {
+      const T0 = 1_700_000_000_000
+      const w = makeDndWorld({ now: T0 })
+      w.makeItem('old1', '#old1\n#todo first old', { todo: true, time: T0 - 5000 })
+      w.makeItem('old2', '#old2\n#todo second old', { todo: true, time: T0 - 4000 })
+      w.makeItem('srep', REPLY_CHAT('#srep', 'r001', 'Standing reply.'), { time: T0 - 3000 })
+      w.makeItem('sitem', '#sitem\nStanding agent note.', { hash: 'h_sitem', time: T0 - 2000 })
+      const proj = w.makeItem('proj', '#proj\n#todo [question] standing project', {
+        todo: true, time: T0 - 1000,
+        state: { held: 'agent', project: true, reason: 'question', epoch: 1, rev: 2, surfaced: 1, updated: T0 - 1000 },
+      })
+      const delHb = w.makeItem('del_hb', '#del_hb\n#todo [working] agent task', {
+        todo: true, time: T0 - 900,
+        state: { held: 'agent', reason: 'working', epoch: 1, rev: 1, surfaced: 0, updated: T0 - 900 },
+      })
+      const snz1 = w.makeItem('snz1', '#snz1\n#todo wake first', { todo: true, snoozed: T0 + 2 * 60_000, notify: true, time: T0 - 700 })
+      const snz2 = w.makeItem('snz2', '#snz2\n#todo wake second', { todo: true, snoozed: T0 + 5 * 60_000, notify: true, time: T0 - 600 })
+      const snzBell = w.makeItem('snz_bell', '#snz_bell\n#todo bell while snoozed', { todo: true, snoozed: T0 + 60 * 60_000, notify: true, time: T0 - 400 })
+      w.todoerItem._global_store._agent = { wrote: { s_sitem: { by: 'claude', at: T0 - 2000, hash: 'h_sitem' } } }
+
+      w.env._start_notifier()
+      w.renderAll()
+      w.saveMainOrder()
+      const beforeMain = w.rowsOf(w.mainW)
+      w.resetTodoerSaves()
+      w.cards.length = 0
+
+      // Turn DND ON -> saves { on, at, waits, main } (no `bells`), orange row first in main only
+      const toggledOn = w.env._dnd_toggle(true)
+      const noopOn = w.env._dnd_toggle(true)
+      const banner0 = w.dndBanner(w.mainW)
+      const savedDnd = w.todoerItem._global_store.dnd
+      const afterOnSnap = [
+        toggledOn,
+        noopOn,
+        w.getTodoerSaves(),
+        !!savedDnd?.on,
+        Array.isArray(savedDnd?.main) && savedDnd.main.includes('s_proj') && !('bells' in savedDnd),
+        w.mainW.children[0] === banner0,
+        banner0?.getAttribute('data-dnd-count'),
+        w.dndBanner(w.delW),
+        w.dndBanner(w.snzW),
+        w.rowsOf(w.mainW),
+      ]
+
+      // Standing project on a question advances its surfaced count -> MUST stay in main list (Review Point 3)
+      w.setNow(T0 + 30_000)
+      proj._global_store._agent.state = { held: 'agent', project: true, reason: 'question', epoch: 1, rev: 3, surfaced: 2, updated: T0 + 30_000 }
+      w.env._on_global_store_change('proj', true)
+      const afterProjAdvance = [w.rowsOf(w.mainW).includes('proj'), w.dndBanner(w.mainW)?.getAttribute('data-dnd-count')]
+
+      // New reply arrives -> held, count = 1
+      w.setNow(T0 + 60_000)
+      w.makeItem('nrep', REPLY_CHAT('#nrep', 'r002', 'New reply while DND.'), { time: T0 + 60_000 })
+      w.env._on_item_change('nrep', '#nrep', '', false, true, false)
+      const afterNewRep = [w.rowsOf(w.mainW).includes('nrep'), w.dndBanner(w.mainW)?.getAttribute('data-dnd-count')]
+
+      // New agent non-todo item arrives -> held, count = 2
+      w.setNow(T0 + 90_000)
+      w.makeItem('nitem', '#nitem\nNew agent note.', { hash: 'h_nitem', time: T0 + 90_000 })
+      w.todoerItem._global_store._agent.wrote.s_nitem = { by: 'claude', at: T0 + 90_000, hash: 'h_nitem' }
+      w.env._on_global_store_change('todoer', true)
+      w.env._on_item_change('nitem', '#nitem', '', false, true, false)
+      const afterNewItem = [w.rowsOf(w.mainW).includes('nitem'), w.dndBanner(w.mainW)?.getAttribute('data-dnd-count')]
+
+      // Agent-created #todo (producer sequence: text arrives first, then _agent.wrote stamp in second write -> hides immediately, count = 3)
+      w.setNow(T0 + 100_000)
+      w.makeItem('atodo', '#atodo\n#todo created by agent', { todo: true, hash: 'h_atodo', time: T0 + 100_000 })
+      w.env._on_item_change('atodo', '#atodo', '', false, true, false)
+      const beforeStampShown = w.rowsOf(w.mainW).includes('atodo')
+      w.todoerItem._global_store._agent.wrote.s_atodo = { by: 'claude', at: T0 + 100_000, hash: 'h_atodo' }
+      w.env._on_global_store_change('todoer', true)
+      const afterAgentTodo = [beforeStampShown, w.rowsOf(w.mainW).includes('atodo'), w.rowsOf(w.delW).includes('atodo'), w.dndBanner(w.mainW)?.getAttribute('data-dnd-count')]
+
+      // Bridge hand-back -> held, drawn NEITHER in main NOR in delegated (Review Points 1 & 4), count = 4
+      w.setNow(T0 + 110_000)
+      delHb._global_store._agent.state = { held: 'owner', reason: 'proposal', epoch: 2, rev: 2, surfaced: 1, updated: T0 + 110_000 }
+      w.env._on_global_store_change('del_hb', true)
+      const afterHandBack = [
+        w.rowsOf(w.mainW).includes('del_hb'),
+        w.rowsOf(w.delW).includes('del_hb'),
+        w.dndBanner(w.mainW)?.getAttribute('data-dnd-count'),
+      ]
+
+      // Snoozes come due (+2m and +5m) -> sweep returns 'dnd', zero writes to snoozed todos, count = 6
+      snz1.resetStoreSaves(); snz2.resetStoreSaves(); snzBell.resetStoreSaves()
+      w.advanceTo(T0 + 6 * 60_000)
+      const afterDueSweep = [
+        w.env._sweep_step({ primary: true, confirmed: true, online: true, held: false, dnd: true }),
+        snz1._global_store._todoer.snoozed,
+        snz2._global_store._todoer.snoozed,
+        snz1.storeSaves,
+        snz2.storeSaves,
+        w.rowsOf(w.mainW).includes('snz1'),
+        w.rowsOf(w.mainW).includes('snz2'),
+        w.dndBanner(w.mainW)?.getAttribute('data-dnd-count'),
+      ]
+
+      // Snoozed todo gets ringing bell while DND is on -> NOT unsnoozed, 0 saves, count = 7
+      snzBell._global_store._agent = { state: { held: 'owner', reason: 'blocked', epoch: 1, rev: 2, surfaced: 1, updated: T0 + 6 * 60_000 + 1000 } }
+      w.env._on_global_store_change('snz_bell', true)
+      w.env._sweep()
+      const afterBellSnooze = [
+        snzBell._global_store._todoer.snoozed,
+        snzBell.storeSaves,
+        w.rowsOf(w.snzW).includes('snz_bell'),
+        w.rowsOf(w.mainW).includes('snz_bell'),
+        w.dndBanner(w.mainW)?.getAttribute('data-dnd-count'),
+      ]
+
+      check(
+        'dnd: standing rows and standing project advancing surfaced stay; new reply, agent item, agent-made todo (text then stamp), bridge hand-back (drawn nowhere), due snoozes, and bell-snooze are held',
+        [afterOnSnap, afterProjAdvance, afterNewRep, afterNewItem, afterAgentTodo, afterHandBack, afterDueSweep, afterBellSnooze, w.cards.length],
+        [
+          [true, false, 1, true, true, true, '0', null, null, beforeMain],
+          [true, '0'],
+          [false, '1'],
+          [false, '2'],
+          [true, false, false, '3'],
+          [false, false, '4'],
+          ['dnd', T0 + 2 * 60_000, T0 + 5 * 60_000, 0, 0, false, false, '6'],
+          [T0 + 60 * 60_000, 0, true, false, '7'],
+          0,
+        ]
+      )
+    }
+
+    // 2. Owner actions while DND is on are never held: owner-created todo, manual unsnooze via
+    // _bin_act and drag (both record store.bell so ringing bell does not hold it), _unsnooze_for_bell
+    // preserves bell, _unsnooze keeps released 2-arg signature waking with Date.now(), take-back,
+    // standing clears, and editing/answering held items drops count live
+    {
+      const T0 = 1_700_000_500_000
+      const w = makeDndWorld({ now: T0 })
+      const standRep = w.makeItem('srep', REPLY_CHAT('#srep', 'r010', 'Standing reply.'), { time: T0 - 3000 })
+      const standBell = w.makeItem('sbell', '#sbell\n#todo standing bell', {
+        todo: true, time: T0 - 2000,
+        state: { held: 'owner', reason: 'question', epoch: 1, rev: 2, surfaced: 1, updated: T0 - 2000 },
+      })
+      const delTb = w.makeItem('del_tb', '#del_tb\n#todo [working] take back', {
+        todo: true, time: T0 - 1500,
+        state: { held: 'agent', reason: 'working', epoch: 1, rev: 1, surfaced: 0, updated: T0 - 1500 },
+      })
+      const snzBtn = w.makeItem('snz_btn', '#snz_btn\n#todo snoozed belled button', {
+        todo: true, snoozed: T0 + 60 * 60_000, notify: true, time: T0 - 1200,
+        state: { held: 'owner', reason: 'question', epoch: 1, rev: 2, surfaced: 2, updated: T0 - 1100 },
+      })
+      const snzDrag = w.makeItem('snz_drag', '#snz_drag\n#todo snoozed belled drag', {
+        todo: true, snoozed: T0 + 60 * 60_000, notify: true, time: T0 - 1000,
+        state: { held: 'owner', reason: 'blocked', epoch: 1, rev: 2, surfaced: 3, updated: T0 - 900 },
+      })
+      const snzBellWake = w.makeItem('snz_bw', '#snz_bw\n#todo wake by bell when off', {
+        todo: true, snoozed: T0 + 60 * 60_000, notify: true, time: T0 - 800,
+        state: { held: 'owner', reason: 'question', epoch: 1, rev: 2, surfaced: 4, updated: T0 - 700 },
+      })
+      w.todoerItem._global_store._agent = { wrote: {} }
+      w.env._start_notifier()
+      w.renderAll()
+      w.env._dnd_toggle(true)
+
+      // Add a held reply and held agent-made todo to test count drops on owner edit/answer
+      w.setNow(T0 + 10_000)
+      const hRep = w.makeItem('hrep', REPLY_CHAT('#hrep', 'r011', 'Held reply.'), { time: T0 + 10_000 })
+      w.env._on_item_change('hrep', '#hrep', '', false, true, false)
+      const hTodo = w.makeItem('htodo', '#htodo\n#todo agent wrote me', { todo: true, hash: 'h_htodo', time: T0 + 11_000 })
+      w.todoerItem._global_store._agent.wrote.s_htodo = { by: 'claude', at: T0 + 11_000, hash: 'h_htodo' }
+      w.env._on_global_store_change('todoer', true)
+
+      // Owner creates new todo -> enters main immediately
+      const ownNew = w.makeItem('own_new', '#own_new\n#todo owner created', { todo: true, time: T0 + 12_000 })
+      w.env._on_item_change('own_new', '#own_new', '', false, false, false)
+
+      // Owner manual unsnooze via _bin_act (button / s key) -> clears store.bell in same save & enters main unheld
+      w.setNow(T0 + 15_000)
+      w.env._bin_act('snooze', snzBtn, null, true)
+      w.env._on_global_store_change('snz_btn', false)
+      const btnUnsnoozeSnap = [
+        snzBtn._global_store._todoer.snoozed,
+        snzBtn._global_store._todoer.bell,
+        snzBtn._global_store._todoer.notify ?? null,
+        snzBtn._global_store._todoer.unsnoozed,
+        w.rowsOf(w.mainW).includes('snz_btn'),
+      ]
+
+      // Owner manual unsnooze via drag onto snooze_bin -> clears store.bell in same save & enters main unheld
+      const snzList = w.snzW.querySelector('.list')
+      const snzRow = snzList.children.find(r => r.getAttribute('data-id') == 'snz_drag')
+      const snzBin = w.snzW.querySelector('.bin.snooze')
+      snzBin.appendChild(snzRow)
+      snzList.sortable.options.onEnd({ item: snzRow, to: snzBin, oldIndex: 0 })
+      w.env._on_global_store_change('snz_drag', false)
+      const dragUnsnoozeSnap = [
+        snzDrag._global_store._todoer.snoozed,
+        snzDrag._global_store._todoer.bell,
+        snzDrag._global_store._todoer.notify ?? null,
+        w.rowsOf(w.mainW).includes('snz_drag'),
+      ]
+
+      // Owner take-back (pending, then acked reason='taken') -> enters main immediately
+      w.eval('_pending_commands()').del_tb = { id: 'tb1', kind: 'takeback' }
+      w.renderAll()
+      const tbPending = w.rowsOf(w.mainW).includes('del_tb')
+      delTb._global_store._agent.state = { held: 'owner', reason: 'taken', epoch: 2, rev: 2, surfaced: 1, acked: { tb1: true }, updated: T0 + 16_000 }
+      w.env._on_global_store_change('del_tb', true)
+      const tbAcked = w.rowsOf(w.mainW).includes('del_tb')
+
+      // Standing clears work
+      w.env._clear_waiting(standRep, w.eval('_wait_key_of')(standRep, 'reply'))
+      w.env._clear_bell(standBell, 1)
+      w.renderAll()
+      const standCleared = [!w.rowsOf(w.mainW).includes('srep'), !w.mainW.querySelector('.list').children.find(r => r.getAttribute('data-id') == 'sbell')?.querySelector('mark.waits')]
+
+      // Answering held reply and editing held agent-made todo drop count live (and owner-edited todo enters main)
+      const countBeforeEdits = w.dndBanner(w.mainW)?.getAttribute('data-dnd-count')
+      hRep.text += '\n<<user>> thanks'
+      w.env._on_item_change('hrep', '#hrep', '#hrep', false, false, false)
+      hTodo.hash = 'h_htodo_owner_edited'
+      w.env._on_item_change('htodo', '#htodo', '#htodo', false, false, false)
+      const afterHeldEdits = [countBeforeEdits, w.dndBanner(w.mainW)?.getAttribute('data-dnd-count'), w.rowsOf(w.mainW).includes('htodo')]
+
+      // Released _unsnooze signature (2 args) wakes with Date.now(), and _unsnooze_for_bell preserves store.bell
+      w.env._dnd_toggle(false)
+      w.setNow(T0 + 20_000)
+      w.env._unsnooze_for_bell(snzBellWake)
+      const bellWakePreserved = [
+        src.includes('\nfunction _unsnooze(item, manual = false) {'),
+        snzBellWake._global_store._todoer.unsnoozed,
+        snzBellWake._global_store._todoer.bell ?? null,
+        w.env._bell(snzBellWake),
+      ]
+
+      check(
+        'dnd: owner actions never held (owner todo, manual unsnooze via _bin_act and drag records store.bell, _unsnooze_for_bell keeps bell, _unsnooze keeps 2-arg signature with Date.now, take-back, standing clears, answering/editing held items)',
+        [w.rowsOf(w.mainW).includes('own_new'), btnUnsnoozeSnap, dragUnsnoozeSnap, tbPending, tbAcked, standCleared, afterHeldEdits, bellWakePreserved],
+        [
+          true,
+          [0, 2, null, T0 + 15_000, true],
+          [0, 3, null, true],
+          true,
+          true,
+          [true, true],
+          ['3', '1', true],
+          [true, T0 + 20_000, null, 'question'],
+        ]
+      )
+      void ownNew
+    }
+
+    // 3. Off-list selection of a held proposal gets buttons of its ACTUAL main-list state (Review Point 4:
+    // NO misleading "Take back" button / owner bin / u shortcut)
+    {
+      const T0 = 1_700_000_800_000
+      const w = makeDndWorld({ now: T0 })
+      const prop = w.makeItem('prop', '#prop\n#todo [working] build feature', {
+        todo: true, time: T0 - 1000,
+        state: { held: 'agent', reason: 'working', epoch: 1, rev: 1, surfaced: 0, updated: T0 - 1000 },
+      })
+      w.env._start_notifier()
+      w.renderAll()
+      w.env._dnd_toggle(true)
+      // Bridge hands back proposal while DND is on -> held (drawn nowhere)
+      prop._global_store._agent.state = { held: 'owner', reason: 'proposal', epoch: 2, rev: 2, surfaced: 1, updated: T0 + 5000 }
+      w.env._on_global_store_change('prop', true)
+      w.setBox('#prop')
+      w.env._bin_buttons(prop)
+      const stripNames = w.buttons().map(b => b.name)
+      check(
+        'dnd: off-list selected held proposal keeps actual main-list buttons (no owner/take-back button or u shortcut)',
+        [
+          w.rowsOf(w.mainW).includes('prop'),
+          w.rowsOf(w.delW).includes('prop'),
+          w.env._todo_list(prop),
+          stripNames,
+          stripNames.includes('owner'),
+          w.env._row_can('owner'),
+          w.env._on_row_key('KeyU', {}),
+          w.env._row_can('done'),
+          w.env._row_can('snooze'),
+        ],
+        [
+          false,
+          false,
+          'main',
+          ['bell', 'agent', 'done', 'snooze', 'cancel', 'dnd', 'up', 'down'],
+          false,
+          false,
+          false,
+          true,
+          true,
+        ]
+      )
+    }
+
+    // 4. Buried saved order across reload (`first, reply, last`) puts held row at the top on switch-off
+    // while keeping partial-view protection (`s_unshown` preserved in saved order) (Review Point 5)
+    {
+      const T0 = 1_700_000_900_000
+      const pinnedStore = { _todoer: { version: 1, '#todo': 's_first,s_rep,s_last,s_unshown' } }
+      const todoerStore = {
+        rows_base: {},
+        bells_base: {},
+        items_base: {},
+        dnd: { on: true, at: T0 - 1000, waits: {}, main: ['s_first', 's_last'] },
+      }
+      // Fresh reloaded window with DND already ON, `rep` already buried in saved order
+      const w = makeDndWorld({ now: T0, pinnedStore, todoerStore })
+      w.makeItem('first', '#first\n#todo first row', { todo: true, time: T0 - 5000 })
+      w.makeItem('last', '#last\n#todo last row', { todo: true, time: T0 - 4000 })
+      w.makeItem('rep', REPLY_CHAT('#rep', 'r090', 'New reply while DND is on.'), { time: T0 - 500 })
+      w.env._start_notifier()
+      w.renderAll()
+      w.saveMainOrder()
+      const whileOn = [w.rowsOf(w.mainW), w.dndBanner(w.mainW)?.getAttribute('data-dnd-count'), w.pinned._global_store._todoer['#todo']]
+
+      // Turn DND OFF -> `rep` (from last DND render's held set) enters at TOP above `first, last`,
+      // and order save persists `s_rep,s_first,s_last,s_unshown` (partial-view s_unshown preserved!)
+      w.env._dnd_toggle(false)
+      const firstOffRows = w.rowsOf(w.mainW)
+      w.saveMainOrder()
+      const afterOffSaved = w.pinned._global_store._todoer['#todo']
+      check(
+        'dnd: buried saved order across reload (first, reply, last) puts released row at top on off while preserving unshown partial-view ids',
+        [whileOn, firstOffRows, afterOffSaved],
+        [
+          [['first', 'last'], '1', 's_first,s_rep,s_last,s_unshown'],
+          ['rep', 'first', 'last'],
+          's_rep,s_first,s_last,s_unshown',
+        ]
+      )
+    }
+
+    // 5. Two clocks for snooze reminders (Review Point 5): primary observes noon due under DND;
+    // remote device at 11:59:45 turns DND off (deletes `dnd` key) -> primary wakes noon quietly
+    // (`notify` deleted -> 0 cards on both clocks); 12:05 snooze wakes later with [unsnoozed] even
+    // when a fast remote clock turned DND off at 12:06:00
+    {
+      const NOON = 1_700_001_000_000
+      const a = makeDndWorld({ now: NOON - 60_000, primary: true })
+      const b = makeDndWorld({ now: NOON - 60_000, primary: false })
+      for (const w of [a, b]) {
+        w.makeItem('snz_noon', '#snz_noon\n#todo due at noon', { todo: true, snoozed: NOON, notify: true, time: NOON - 120_000 })
+        w.makeItem('snz_later', '#snz_later\n#todo due at 12:05', { todo: true, snoozed: NOON + 5 * 60_000, notify: true, time: NOON - 110_000 })
+        w.env._start_notifier()
+        w.renderAll()
+      }
+      // Turn DND ON on A, sync whole store to B
+      a.env._dnd_toggle(true)
+      b.todoerItem._global_store = JSON.parse(JSON.stringify(a.todoerItem._global_store))
+      b.env._on_global_store_change('todoer', true)
+
+      // Primary A advances to 12:00:15 -> observes snz_noon due under DND (quiet set captures it)
+      a.advanceTo(NOON + 15_000)
+      const aCountUnderDnd = a.dndBanner(a.mainW)?.getAttribute('data-dnd-count')
+
+      // Secondary B with SLOW clock (11:59:45, 15 s before noon!) turns DND OFF -> key deleted
+      b.setNow(NOON - 15_000)
+      b.env._dnd_toggle(false)
+      const offKeyAbsent = !('dnd' in b.todoerItem._global_store)
+      a.todoerItem._global_store = JSON.parse(JSON.stringify(b.todoerItem._global_store))
+      a.env._on_global_store_change('todoer', true)
+      a.todoerTasks.get('unsnooze')?.()
+      // Sync snz_noon's woken store back to B (clock now 12:00:00 on B) -> 0 cards on BOTH A and B!
+      b.setNow(NOON)
+      b.byId.get('snz_noon')._global_store = JSON.parse(JSON.stringify(a.byId.get('snz_noon')._global_store))
+      b.env._on_global_store_change('snz_noon', true)
+      const noonCards = [
+        a.byId.get('snz_noon')._global_store._todoer.snoozed,
+        a.byId.get('snz_noon')._global_store._todoer.notify ?? null,
+        a.cards.length,
+        b.cards.length,
+      ]
+
+      // Symmetric fast-clock check: turn DND ON again at 12:01, fast device B at 12:06 turns DND OFF
+      // while snz_later (12:05) is NOT yet due on primary A (12:02) -> at 12:05 snz_later STILL rings!
+      a.setNow(NOON + 60_000)
+      a.env._dnd_toggle(true)
+      b.todoerItem._global_store = JSON.parse(JSON.stringify(a.todoerItem._global_store))
+      b.env._on_global_store_change('todoer', true)
+      a.setNow(NOON + 2 * 60_000)
+      a.env._sweep()
+      // b's device clock is 4m fast (12:06 while a is at 12:02), and b is awake (not resume-held)
+      b.setNow(NOON + 6 * 60_000)
+      b.todoerItem.store.last_tick = NOON + 6 * 60_000 - 10_000
+      b.env._dnd_toggle(false)
+      a.todoerItem._global_store = JSON.parse(JSON.stringify(b.todoerItem._global_store))
+      a.env._on_global_store_change('todoer', true)
+      a.todoerTasks.get('unsnooze')?.()
+      a.advanceTo(NOON + 5 * 60_000)
+      const laterCards = a.cards.map(c => [c.reason, c.id])
+
+      check(
+        'dnd: two clocks for snooze reminders (primary observes noon due under dnd, remote at 11:59:45 turns dnd off -> quiet on both clocks; 12:05 snooze rings even with fast off-clock)',
+        [aCountUnderDnd, offKeyAbsent, noonCards, laterCards],
+        ['1', true, [0, null, 0, 0], [['unsnoozed', 's_snz_later']]]
+      )
+    }
+
+    // 6. Notification gate & Schedule 1 (Review Point 2): main-only view (no delegated widget),
+    // silent _agent overlay skips _on_global_store_change -> main render counts 1 and advances
+    // notify_seen -> DND off before scan emits zero cards
+    {
+      const T0 = 1_700_001_500_000
+      const w = makeDndWorld({ now: T0 })
+      const baseSetting = { reasons: ['question', 'reply', 'item', 'checkin'] }
+      const gateResults = [
+        w.env._notify_gate({ setting: baseSetting, reason: 'question', permission: 'granted', dnd: true }),
+        w.env._notify_gate({ setting: baseSetting, reason: 'reply', permission: 'granted', dnd: true }),
+        w.env._notify_gate({ setting: baseSetting, reason: 'item', permission: 'granted', dnd: true }),
+        w.env._notify_step({ setting: baseSetting, prev: 'a', key: 'b', list: 'main', reason: 'question', permission: 'granted', dnd: true }),
+        w.env._notify_step({ setting: baseSetting, prev: 'a', key: 'b', list: 'delegated', reason: 'working', permission: 'granted', checkin: true, dnd: true }),
+        w.env._unsnooze_step({ prev: T0 - 1000, snoozed: 0, notify: true, list: 'main', now: T0, permission: 'granted', dnd: true }),
+      ]
+      // Main-only view: remove delW and snzW from pinned DOM so ONLY mainW renders
+      w.delW.remove()
+      w.snzW.remove()
+      const task = w.makeItem('silent_t', '#silent_t\n#todo [working] silent overlay task', {
+        todo: true, time: T0 - 1000,
+        state: { held: 'agent', reason: 'working', epoch: 1, rev: 1, surfaced: 0, updated: T0 - 1000 },
+      })
+      w.env._start_notifier()
+      w.env.__render(w.mainW, w.pinned)
+      w.env._dnd_toggle(true)
+      w.cards.length = 0
+
+      // Silent _agent overlay (app owed a local store save, so _on_global_store_change does NOT fire!)
+      task._global_store._agent.state = { held: 'owner', reason: 'question', epoch: 2, rev: 2, surfaced: 1, updated: T0 + 5000 }
+      w.env.__render(w.mainW, w.pinned)
+      const countDuringDnd = w.dndBanner(w.mainW)?.getAttribute('data-dnd-count')
+      const cardsDuringDnd = w.cards.length
+
+      // Owner turns DND OFF BEFORE _scan_notify runs -> render & scan emit ZERO [question] cards
+      w.env._dnd_toggle(false)
+      w.env.__render(w.mainW, w.pinned)
+      w.env._scan_notify()
+      check(
+        'dnd gate & schedule 1: silent _agent overlay in main-only view advances notify_seen on render so off before scan emits zero cards',
+        [gateResults, countDuringDnd, cardsDuringDnd, w.rowsOf(w.mainW).includes('silent_t'), w.cards.length],
+        [['dnd', 'dnd', 'dnd', 'dnd', 'dnd', 'dnd'], '1', 0, true, 0]
+      )
+    }
+
+    // 7. Notification Schedule 2 (Review Point 2): agent write stamp arrives under DND AHEAD of
+    // item text -> _item_notify_step returns 'dnd' and records item_seen immediately -> after DND
+    // off, item text arrives within 10m -> zero [item] cards while waiting row still appears in main
+    {
+      const T0 = 1_700_001_800_000
+      const w = makeDndWorld({ now: T0 })
+      const baseSetting = { reasons: ['item'] }
+      const stepAhead = w.env._item_notify_step({
+        at: T0 + 1000, hash: 'h_late', prev: undefined, item_hash: null,
+        now: T0 + 1000, setting: baseSetting, permission: 'granted', dnd: true,
+      })
+      w.env._start_notifier()
+      w.renderAll()
+      w.env._dnd_toggle(true)
+      w.cards.length = 0
+
+      // Stamp arrives under DND BEFORE item 'late' exists in page
+      w.setNow(T0 + 1000)
+      w.todoerItem._global_store._agent = { wrote: { s_late: { by: 'claude', at: T0 + 1000, hash: 'h_late' } } }
+      w.env._on_global_store_change('todoer', true)
+      const seenUnderDnd = w.todoerItem.store.item_seen.s_late
+
+      // Owner turns DND OFF, then 5 s later item 'late' arrives with matching hash
+      w.setNow(T0 + 6000)
+      w.env._dnd_toggle(false)
+      w.makeItem('late', '#late\nArrived after stamp.', { hash: 'h_late', time: T0 + 6000 })
+      w.env._on_item_change('late', '#late', '', false, true, false)
+      w.env._scan_notify()
+      check(
+        'dnd schedule 2: agent write stamp arriving under dnd ahead of text records item_seen immediately so off + text emits zero cards while row appears',
+        [stepAhead, seenUnderDnd, w.cards.length, w.rowsOf(w.mainW).includes('late')],
+        ['dnd', T0 + 1000, 0, true]
+      )
+    }
+
+    // 8. Notification Schedule 3 (Review Point 2, async): real _notify_show rechecks DND after
+    // awaiting SW registration and before page fallback, while explicit /notify test still shows
+    async_rows.push((async () => {
+      const T0 = 1_700_001_900_000
+      const w = makeDndWorld({ now: T0, realNotifyShow: true })
+      const swShown = []
+      const pageShown = []
+      const worker = { postMessage() {} }
+      w.win._notification_click_relay = w.eval('NOTIFY_CLICK_TYPE')
+      w.win._notification_click_worker = worker
+      class FakeNotification {
+        constructor(title, options) { pageShown.push([title, options.tag]) }
+        close() {}
+      }
+      FakeNotification.permission = 'granted'
+      w.env.Notification = FakeNotification
+
+      // 8a: SW ready resolves AFTER DND turns on -> neither SW nor page notification shows
+      let resolveReady1
+      let rejectShow2
+      const reg1 = { active: worker, showNotification: async (t, o) => { swShown.push([t, o.tag]) } }
+      w.env.navigator.serviceWorker = { ready: new Promise(r => { resolveReady1 = r }) }
+      const itemA = w.makeItem('na', '#na\n#todo [question] async A', { todo: true, time: T0 })
+      const p1 = w.env._notify_todo(itemA, 'question')
+      w.env._dnd_toggle(true) // turns ON while awaiting SW registration!
+      resolveReady1(reg1)
+      const res1 = await p1
+
+      // 8b: SW showNotification rejects AFTER DND turns on -> page fallback does NOT fire
+      w.env._dnd_toggle(false)
+      const reg2 = { active: worker, showNotification: () => new Promise((_, rej) => { rejectShow2 = rej }) }
+      w.env.navigator.serviceWorker = { ready: Promise.resolve(reg2) }
+      const itemB = w.makeItem('nb', '#nb\n#todo [question] async B', { todo: true, time: T0 + 1000 })
+      const p2 = w.env._notify_todo(itemB, 'question')
+      for (let i = 0; i < 10 && !rejectShow2; i++) await Promise.resolve()
+      w.env._dnd_toggle(true) // turns ON while SW showNotification is in flight!
+      rejectShow2(new Error('sw refused'))
+      const res2 = await p2
+
+      // 8c: Explicit /notify test (_notify_test) while DND is ON -> STILL shows (automatic=false)
+      w.env.navigator.serviceWorker = { ready: Promise.resolve(reg1) }
+      const resTest = await w.env._notify_test(itemA)
+
+      check(
+        'dnd schedule 3: async _notify_show awaiting SW registration and page fallback after SW rejection suppress when dnd turns on mid-flight, while /notify test still shows',
+        [res1, res2, resTest, swShown, pageShown],
+        ['refused', 'refused', 'notify', [['[question] async A', 'todoer:s_na']], []]
+      )
+    })())
+
+    // 9. UI & order: button off/on state + drop:1, key z, _ROW_SHORTCUTS, orange row click turns off
+    // (key absent) and stays out of saved order and j/k walk, max strip is 10, fixed view suppresses all
+    {
+      const T0 = 1_700_002_000_000
+      const w = makeDndWorld({ now: T0 })
+      w.makeItem('a', '#a\n#todo alpha', { todo: true, time: T0 - 2000 })
+      w.makeItem('b', '#b\n#todo beta', { todo: true, time: T0 - 1000 })
+      w.env._start_notifier()
+      w.renderAll()
+      w.env._bin_buttons(null)
+
+      const btnOff = w.buttons().find(b => b.name == 'dnd')
+      const shortcutsOff = w.eval('_ROW_SHORTCUTS').filter(e => e.keys == 'z' && e.active()).map(e => e.does)
+
+      // Toggle ON via toolbar button press
+      btnOff.press()
+      const btnOn = w.buttons().find(b => b.name == 'dnd')
+      const shortcutsOn = w.eval('_ROW_SHORTCUTS').filter(e => e.keys == 'z' && e.active()).map(e => e.does)
+
+      // Orange row excluded from saved order, _row_sequence, and j/k walk
+      w.saveMainOrder()
+      const savedOrder = w.pinned._global_store._todoer['#todo']
+      const seqIds = w.env._row_sequence().seq.map(e => e.id)
+      w.setBox('')
+      w.env._on_row_key('KeyJ', {})
+      const afterJ = w.getBox()
+      w.env._on_row_key('KeyK', {})
+      const afterK = w.getBox()
+
+      // Orange row click turns DND off and deletes `dnd` key from store
+      let stopped = false
+      let prevented = false
+      w.dndBanner(w.mainW).onclick({ stopPropagation: () => { stopped = true }, preventDefault: () => { prevented = true } })
+      const afterBannerOff = [stopped, prevented, w.env._dnd_on(), !('dnd' in w.todoerItem._global_store), w.dndBanner(w.mainW)]
+
+      // Key z toggles on/off, ignores modifiers/repeat/focused field
+      w.env._on_row_key('KeyZ', {})
+      const onAfterZ = w.env._dnd_on()
+      const modIgnored = [
+        w.env._on_row_key('KeyZ', { ctrlKey: true }),
+        w.env._on_row_key('KeyZ', { metaKey: true }),
+        w.env._on_row_key('KeyZ', { altKey: true }),
+        w.env._on_row_key('KeyZ', { shiftKey: true }),
+      ]
+      w.env.document.activeElement = { tagName: 'TEXTAREA', isContentEditable: false }
+      const focusedIgnored = w.env._on_row_key('KeyZ', {})
+      w.env.document.activeElement = null
+      const repeatTaken = w.env._on_row_key('KeyZ', { repeat: true })
+      const stillOnAfterRepeat = w.env._dnd_on()
+      const zOffTaken = w.env._on_row_key('KeyZ', {})
+      const offAfterZ = w.env._dnd_on()
+
+      // Fullest button strip reaches _BIN_BUTTONS_MAX (10)
+      const belled = w.makeItem('c', '#c\n#todo belled', {
+        todo: true, time: T0,
+        state: { held: 'owner', reason: 'question', epoch: 1, rev: 2, surfaced: 1, updated: T0 },
+      })
+      w.makeItem('pusher', '#pusher', { label: '#pusher', store: { dest: 'olcan/vault' } })
+      w.items.at(-1).tags_raw = ['#pusher', '#_listen']
+      w.env._send_peer = () => 'peer1'
+      w.renderAll()
+      w.env._bin_buttons(belled)
+      const fullStripNames = w.buttons().map(b => b.name)
+
+      // Fixed shared view: no button, no key, no toggle, no shortcut
+      const wf = makeDndWorld({ now: T0, fixed: true })
+      wf.env._bin_buttons(null)
+      const fixedSnap = [
+        wf.env._dnd_button(),
+        wf.env._on_row_key('KeyZ', {}),
+        wf.env._dnd_toggle(true),
+        wf.env._dnd_on(),
+        wf.eval('_ROW_SHORTCUTS').filter(e => e.keys == 'z' && e.active()).length,
+      ]
+
+      check(
+        'dnd ui & order: button shows off/on state with drop:1, key z and _ROW_SHORTCUTS toggle cleanly, orange row click turns off (key absent) and stays out of saved order and j/k walk, max strip is 10, fixed view suppresses all',
+        [
+          [btnOff.color, btnOff.title, btnOff.drop, shortcutsOff],
+          [btnOn.color, btnOn.title, btnOn.drop, shortcutsOn],
+          savedOrder,
+          seqIds,
+          afterJ,
+          afterK,
+          afterBannerOff,
+          onAfterZ,
+          modIgnored,
+          focusedIgnored,
+          repeatTaken,
+          stillOnAfterRepeat,
+          zOffTaken,
+          offAfterZ,
+          [fullStripNames.length, w.eval('_BIN_BUTTONS_MAX'), fullStripNames],
+          fixedSnap,
+        ],
+        [
+          ['rgba(255, 255, 255, 0.25)', 'Do not disturb (z)', 1, ['turn on do not disturb']],
+          ['#fa4', 'Do not disturb is on. Turn off (z)', 1, ['turn off do not disturb']],
+          's_b,s_a',
+          ['b', 'a'],
+          '#b',
+          '#a',
+          [true, true, false, true, null],
+          true,
+          [false, false, false, false],
+          false,
+          true,
+          true,
+          true,
+          false,
+          [10, 10, ['bell', 'history', 'agent', 'done', 'snooze', 'cancel', 'dnd', 'window', 'up', 'down']],
+          [null, false, false, false, 0],
+        ]
+      )
+    }
+
+    // 10. Stale toggle save gate & whole-store two-window sync (Review Point 1):
+    // unconfirmed/offline/held toggle applies locally with 0 saves, /notify does not carry
+    // dnd_pending, undo cancels with 0 saves, remote whole-store delivery preserves other window's
+    // /notify, and disconnected device without pending toggle honors remote switch
+    {
+      const T0 = 1_700_003_000_000
+      const a = makeDndWorld({ now: T0, primary: false, confirmed: true, online: true })
+      const b = makeDndWorld({ now: T0, primary: true, confirmed: false, online: true })
+      for (const w of [a, b]) {
+        w.makeItem('t1', '#t1\n#todo one', { todo: true, time: T0 - 2000 })
+        w.makeItem('snz', '#snz\n#todo wake me', { todo: true, snoozed: T0 + 60_000, notify: true, time: T0 - 500 })
+        w.env._start_notifier()
+        w.renderAll()
+      }
+      b.resetTodoerSaves()
+
+      // B is unconfirmed: pressing toggle shows DND locally immediately with 0 saves and no store.dnd write
+      b.env._dnd_toggle(true)
+      const unconfSnap = [
+        b.env._dnd_on(),
+        !!b.dndBanner(b.mainW),
+        b.buttons().find(x => x.name == 'dnd')?.color,
+        b.getTodoerSaves(),
+        'dnd' in b.todoerItem._global_store,
+        b.todoerTasks.has('dnd_save'),
+      ]
+
+      // Unrelated /notify save while dnd_pending waits must NOT carry dnd_pending onto _global_store
+      b.env._on_command_notify('off')
+      const notifyNoLeak = [b.getTodoerSaves(), 'dnd' in b.todoerItem._global_store, b.env._dnd_on()]
+
+      // Undoing pending toggle while still unconfirmed cancels task & pending with 0 extra saves
+      b.resetTodoerSaves()
+      b.env._dnd_toggle(false)
+      const undoSnap = [b.env._dnd_on(), b.getTodoerSaves(), b.todoerTasks.has('dnd_save'), !b.dndBanner(b.mainW)]
+
+      // Offline and resume-held gates also hold saves without touching store.dnd
+      b.win._server_confirmed = true
+      b.win._server_current = true
+      b.env.navigator.onLine = false
+      b.env._dnd_toggle(true)
+      const offlineHeld = [b.env._dnd_on(), b.getTodoerSaves(), 'dnd' in b.todoerItem._global_store]
+      b.env._dnd_toggle(false)
+      b.env.navigator.onLine = true
+      b.todoerItem.store.last_tick = T0 - 120_000 // > 90 s gap triggers resume hold
+      b.env._dnd_toggle(true)
+      const resumeHeld = [b.env._dnd_on(), b.getTodoerSaves(), 'dnd' in b.todoerItem._global_store]
+      // Clear resume hold by advancing past 2m hold, keeping B unconfirmed to test catch-up + preserve A's /notify
+      b.env._dnd_toggle(false)
+      b.setNow(T0 + 3 * 60_000)
+      b.todoerItem.store.hold_until = 0
+      b.todoerItem.store.last_tick = T0 + 3 * 60_000
+      b.win._server_confirmed = false
+      b.win._server_current = false
+      b.todoerItem._global_store.notify = { reasons: ['question', 'reply'] }
+      b.resetTodoerSaves()
+
+      // Window A (caught up) changes /notify to ['done'] and saves whole store
+      a.env._on_command_notify('done')
+      const aNotify = JSON.parse(JSON.stringify(a.todoerItem._global_store.notify))
+
+      // Stale Window B toggles DND ON (waits!) -> then receives A's WHOLE store and becomes confirmed
+      b.env._dnd_toggle(true)
+      const beforeCatchupSaves = b.getTodoerSaves()
+      b.todoerItem._global_store = JSON.parse(JSON.stringify(a.todoerItem._global_store))
+      b.win._server_confirmed = true
+      b.win._server_current = true
+      b.env._on_global_store_change('todoer', true)
+      const afterCatchup = [
+        beforeCatchupSaves,
+        b.getTodoerSaves(),
+        !!b.todoerItem._global_store.dnd?.on,
+        b.todoerItem._global_store.notify,
+        b.todoerTasks.has('dnd_save'),
+      ]
+
+      // Whole-store sync back to A (as the app delivers whole _todoer._global_store), then A turns OFF
+      // and disconnected B (without pending toggle) receives whole store and honors remote off
+      a.todoerItem._global_store = JSON.parse(JSON.stringify(b.todoerItem._global_store))
+      a.env._on_global_store_change('todoer', true)
+      const aHonoredOn = [a.env._dnd_on(), !!a.dndBanner(a.mainW)]
+      b.win._server_confirmed = false // disconnected B with NO pending toggle
+      a.env._dnd_toggle(false)
+      b.todoerTasks.delete('unsnooze')
+      b.todoerItem._global_store = JSON.parse(JSON.stringify(a.todoerItem._global_store))
+      b.env._on_global_store_change('todoer', true)
+      const bHonoredRemoteOff = [b.env._dnd_on(), !b.dndBanner(b.mainW), b.todoerTasks.has('unsnooze'), !('dnd' in b.todoerItem._global_store)]
+
+      check(
+        'dnd save gate & whole-store sync: unconfirmed/offline/held toggle applies locally with 0 saves, /notify does not carry dnd_pending, undo cancels with 0 saves, remote whole-store delivery preserves other window /notify, disconnected device without pending honors remote switch',
+        [unconfSnap, notifyNoLeak, undoSnap, offlineHeld, resumeHeld, afterCatchup, aHonoredOn, bHonoredRemoteOff],
+        [
+          [true, true, '#fa4', 0, false, true],
+          [1, false, true],
+          [false, 0, false, true],
+          [true, 0, false],
+          [true, 0, false],
+          [0, 1, true, aNotify, false],
+          [true, true],
+          [false, true, true, true],
+        ]
+      )
+    }
+
+    // 11. Standalone _bin_buttons_room narrow-screen fallback (Review Point 6): drops button.dnd
+    // FIRST, then button.history second, keeping released controls visible when room is tight
+    {
+      const T0 = 1_700_004_000_000
+      const w = makeDndWorld({ now: T0 })
+      const piece = new DndElem('div')
+      piece.className = 'todoer-bin-buttons'
+      const mkStandalone = name => {
+        const b = new DndElem('button')
+        b.className = name
+        piece.appendChild(b)
+        return b
+      }
+      const bBell = mkStandalone('bell')
+      const bHist = mkStandalone('history')
+      mkStandalone('agent'); mkStandalone('done'); mkStandalone('snooze'); mkStandalone('cancel')
+      const bDnd = mkStandalone('dnd')
+      mkStandalone('window'); mkStandalone('up'); mkStandalone('down')
+      // Match real CSS widths: 28 px padding + n*24 + (n-1)*18 (10 -> 430 px, 9 -> 388 px, 8 -> 346 px)
+      piece._width = el => {
+        const vis = el.children.filter(c => !c.hidden).length
+        return vis ? 28 + vis * 24 + (vis - 1) * 18 : 0
+      }
+      w.body.appendChild(piece)
+
+      // 395 px: 10 buttons (430) overflow -> drops dnd first (388 <= 395), keeps history & released controls!
+      w.win.innerWidth = 395
+      w.env._bin_buttons_room()
+      const at395 = [piece.hidden, bDnd.hidden, bHist.hidden, bBell.hidden]
+
+      // 360 px: 9 buttons (388) still overflow -> drops history second (346 <= 360), keeps released controls!
+      w.win.innerWidth = 360
+      w.env._bin_buttons_room()
+      const at360 = [piece.hidden, bDnd.hidden, bHist.hidden, bBell.hidden]
+
+      // 450 px: all 10 fit -> restores both dnd and history!
+      w.win.innerWidth = 450
+      w.env._bin_buttons_room()
+      const at450 = [piece.hidden, bDnd.hidden, bHist.hidden, bBell.hidden]
+
+      check(
+        'dnd narrow standalone fallback: _bin_buttons_room drops dnd first, then history, keeping released controls visible',
+        [at395, at360, at450],
+        [
+          [false, true, false, false],
+          [false, true, true, false],
+          [false, false, false, false],
+        ]
+      )
     }
   }
   // the item's files are embedded in the #todoer item's own text, where the app expands every
