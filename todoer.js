@@ -118,11 +118,14 @@ const _todoer = _item('$id')
 //   the link.
 // - **`z`** (or the moon button) toggles do-not-disturb for THIS device (`{ on, at }` in
 //   `localStorage` keyed by account; nothing written to any store by the mode; sibling windows
-//   follow via `storage` and fresh decision reads): while on, a main-list row shows only if it
-//   has a saved place on the pinned item (or nothing is saved there yet) or the owner acted on it
-//   in this window (local todo change, manual wake, take-back, kept in memory until saved); rows
-//   without a place are hidden and counted on a fixed orange first row (click to turn off). The
-//   unsnooze sweep runs normally; automatic desktop alerts are suppressed here without replay.
+//   follow via `storage` and fresh decision reads; the moon button asks for the direction it was
+//   drawn with): while on, a main-list row shows only if this list drew it on its previous draw
+//   in this window, it has a saved place in this list or another mounted main list of the same
+//   pinned item (or none has a saved order yet on the list's first draw), or the owner put it
+//   there in this window (local change of an eligible todo, manual wake, take-back, or failed
+//   delegation rollback, recorded in each pinned item's last-drawn sets). Other rows are hidden
+//   and counted on a fixed orange first row (click to turn off). The unsnooze sweep runs
+//   normally; automatic desktop alerts are suppressed here without replay.
 
 function _extract_template_options(options = {}) {
   const props = ['height', 'style', 'styles', 'classes']
@@ -380,12 +383,12 @@ function __render(widget, widget_item) {
   widget_item.store._todoer.order ??= {}
   widget_item.store._todoer.was ??= {}
   widget_item.store._todoer.held ??= {}
+  const prev_members = widget_item.store._todoer.items[widget.id]
   const members = (widget_item.store._todoer.items[widget.id] = new Set())
   const held_ids = (widget_item.store._todoer.held[widget.id] = new Set())
   const is_main = !snoozed && !delegated
   const dnd_on = _dnd_on()
-  const dnd_placed = is_main && dnd_on ? _dnd_placed(widget_item, storage_key) : null
-  const dnd_mine = is_main && dnd_on ? _todoer.store.dnd_mine : null
+  const dnd_placed = is_main && dnd_on ? _dnd_placed(widget_item, storage_key, prev_members) : null
 
   // the selected item of this window (its own target where it has one, else the item the linked
   // other window shows): its row is marked selected (and other where the other window shows it)
@@ -408,7 +411,7 @@ function __render(widget, widget_item) {
       // item's text is never written for it. Its place in the list is saved as a todo's is
       const waits = is_main && tags.length == 1 ? _waits(item) : null
       if (!waits) continue
-      if (dnd_placed && !_dnd_has(dnd_placed, item)) {
+      if (dnd_placed && !prev_members?.has(item.id) && !_dnd_has(dnd_placed, item)) {
         held_ids.add(item.id)
         continue
       }
@@ -482,23 +485,13 @@ function __render(widget, widget_item) {
     if (delegated) {
       if (task_list != 'delegated') continue
     } else {
-      if (task_list == 'delegated') {
-        if (dnd_mine) _dnd_unmine(dnd_mine, item)
-        continue
-      }
+      if (task_list == 'delegated') continue
       // skip based on snoozed state (via metadata in item's own global store)
-      if (!!snoozed != !!item._global_store._todoer?.snoozed) {
-        if (dnd_mine) _dnd_unmine(dnd_mine, item)
+      if (!!snoozed != !!item._global_store._todoer?.snoozed) continue
+      if (dnd_placed && !prev_members?.has(item.id) && !_dnd_has(dnd_placed, item)) {
+        _notify_change(item, { state, list: task_list, dnd: true })
+        if (_extract_todo_snippet(item)) held_ids.add(item.id)
         continue
-      }
-      if (dnd_placed) {
-        const has_place = _dnd_has(dnd_placed, item)
-        if (has_place && dnd_mine) _dnd_unmine(dnd_mine, item)
-        if (!has_place && !(dnd_mine && _dnd_has(dnd_mine, item))) {
-          _notify_change(item, { state, list: task_list, dnd: true })
-          if (_extract_todo_snippet(item)) held_ids.add(item.id)
-          continue
-        }
       }
     }
     // record if we have unsnoozed items to trigger a sort & save below
@@ -896,7 +889,6 @@ function __render(widget, widget_item) {
                     invalidate_elem_cache: false,
                   })
                 }
-                if (is_main && _todoer.store.dnd_mine?.size) for (const id of sortable.toArray()) _dnd_unmine(_todoer.store.dnd_mine, _item(id, { silent: true }) ?? { id })
                 delete widget._orderAfterDrag // the drag's order is persisted (or was already)
                 return null // finish repeating task
               },
@@ -1647,7 +1639,6 @@ function _snooze(item, { time, notify }) {
     store.snooze_first = Date.now()
   const count = _task_state(item)?.surfaced
   if (count > 0 && !(store.bell >= count)) store.bell = count
-  if (_todoer.store.dnd_mine) _dnd_unmine(_todoer.store.dnd_mine, item)
 }
 
 // the snooze dialog's box changed: a check asks THIS device's notification permission when the
@@ -2129,9 +2120,9 @@ function _on_item_change(id, label, prev_label, deleted, remote, dependency) {
   // item must exist and be tagged with #todo (to be added or updated)
   // OR it must listed in a widget on a dependent (to be removed)
   const is_todo_item = item?.tags.includes('#todo')
-  // any local change of a todo item (create, tag, or edit here; strict remote === false) admits it
-  // in this window until the next order save gives it a saved place
-  if (remote === false && !deleted && is_todo_item && !item._global_store?._todoer?.snoozed && _dnd_on() && _list_of(item, _task_state(item)) == 'main') _dnd_allow(item)
+  // any local change of an eligible main-list todo (strict remote === false) admits it into
+  // every pinned item's last-drawn sets in this window so the next draw keeps it
+  if (remote === false && !deleted && item?.tags_visible?.includes('#todo')) _dnd_allow(item)
   const waits = !!item && !is_todo_item && !!_waits(item) // a row that is not a todo (to be added)
   each(_this.dependents, dep => {
     const item = _item(dep)
@@ -2528,7 +2519,7 @@ function _dnd_button() {
   const on = _dnd_on()
   const spec = _BIN_BUTTONS.find(b => b.name == 'dnd')
   if (!spec) return null
-  return { ...spec, ...(on ? { title: 'Do not disturb is on. Turn off (z)', color: '#fa4' } : {}), press: () => void _dnd_toggle() }
+  return { ...spec, ...(on ? { title: 'Do not disturb is on. Turn off (z)', color: '#fa4' } : {}), press: () => void _dnd_toggle(!on) }
 }
 
 function _window_button() {
@@ -3570,7 +3561,6 @@ async function _enqueue_command(item, command, retry_id = null) {
   if (!retry_id) {
     _pending_commands()[item.id] = { id: command.id, kind: command.kind }
     if (command.kind == 'takeback') _dnd_allow(item)
-    else if (_todoer.store.dnd_mine) _dnd_unmine(_todoer.store.dnd_mine, item)
     _rerender_todoer_widgets()
   }
   enqueued.written.catch(e => {
@@ -3588,7 +3578,9 @@ async function _enqueue_command(item, command, retry_id = null) {
 function _clear_pending(item, command_id) {
   const pending = _pending_commands()
   if (pending[item.id]?.id != command_id) return
+  const kind = pending[item.id].kind
   delete pending[item.id]
+  if (kind == 'delegate') _dnd_allow(item)
   _rerender_todoer_widgets()
 }
 
@@ -4314,7 +4306,6 @@ function _clear_bell(item, count) {
 const DND_KEY = 'mindpage_todoer_dnd'
 const _dnd_storage_key = () => (typeof window != 'undefined' && window._user?.uid ? `${DND_KEY}:${window._user.uid}` : DND_KEY)
 const _dnd_has = (set, item) => set.has(String(item.id)) || (item.saved_id != null && set.has(String(item.saved_id)))
-const _dnd_unmine = (set, item) => (set.delete(String(item.id)), item.saved_id != null && set.delete(String(item.saved_id)))
 function _dnd_watch() {
   if (typeof window == 'undefined' || window._todoer_dnd_watch || !window.addEventListener) return
   window._todoer_dnd_watch = true
@@ -4346,30 +4337,50 @@ function _dnd_sync(notify = true) {
   const released = (val && !val.on && same && val.at !== off_at) || (!val && !!prev?.on)
   if (val && !val.on) st.dnd_off_at = val.at
   else if (!same) delete st.dnd_off_at
-  if (released) (st.dnd_mine?.clear(), notify && !st.dnd_suppress && _dnd_finish_notify())
+  if (released && notify && !st.dnd_suppress) _dnd_finish_notify()
   return val
 }
 const _dnd_on = () => !!(_todoer.store?.dnd_suppress || _dnd_sync()?.on)
-// saved ids across every main list's order on `widget_item`, or null when none is saved there
-function _dnd_placed(widget_item, storage_key) {
+// saved ids across this main list and any other mounted main list on `widget_item`; returns null
+// only on a list's first draw in this window when none of those keys has a saved order yet
+function _dnd_placed(widget_item, storage_key, prev_members) {
   const gs = widget_item._global_store?._todoer
-  if (!gs || typeof gs != 'object') return null
-  const skip = new Set(['delegated', 'version', 'cleared', 'cleared_items'])
-  for (const w of Object.values(widget_item.store ?? {})) if (w?.options?.delegated) skip.add(w.options.storage_key ?? 'delegated')
-  skip.delete(storage_key)
-  let placed = null
-  for (const [k, v] of Object.entries(gs)) {
-    if (skip.has(k) || typeof v != 'string' || !v) continue
-    placed ??= new Set()
-    for (const id of v.split(',')) if (id) placed.add(id)
+  const keys = new Set([storage_key])
+  const widgets = widget_item.elem ? widget_item.elem.querySelectorAll('.todoer-widget') : []
+  for (const w of widgets) {
+    if (w._delegated || w._snoozed) continue
+    if (typeof w._storage_key == 'string' && w._storage_key) keys.add(w._storage_key)
   }
-  return placed
+  let placed = null
+  if (gs && typeof gs == 'object') {
+    for (const k of keys) {
+      if (!Object.hasOwn(gs, k)) continue
+      const v = gs[k]
+      if (typeof v != 'string' || !v) continue
+      placed ??= new Set()
+      for (const id of v.split(',')) {
+        if (id) placed.add(id)
+      }
+    }
+  }
+  return placed ?? (prev_members ? new Set() : null)
 }
+// admits an eligible main-list todo into every pinned item's last-drawn main lists in this window
 function _dnd_allow(item) {
   if (!item || !_dnd_on()) return
-  const mine = (_todoer.store.dnd_mine ??= new Set())
-  mine.add(String(item.id))
-  if (item.saved_id != null) mine.add(String(item.saved_id))
+  if (!item.tags_visible?.includes('#todo')) return
+  if (item.tags?.includes('#menu')) return
+  if (item._global_store?._todoer?.snoozed) return
+  if (_list_of(item, _task_state(item)) != 'main') return
+  each(_todoer.dependents ?? [], dep => {
+    const pinned = _item(dep, { silent: true })
+    const items = pinned?.store?._todoer?.items
+    if (!items) return
+    for (const [wid, set] of Object.entries(items)) {
+      const opt = pinned.store[wid]?.options
+      if (!opt?.delegated && !opt?.snoozed) set.add(item.id)
+    }
+  })
 }
 // single item pass under suppression before leaving DND: advances todos, snoozes, items, replies
 function _dnd_finish_notify() {
@@ -4415,7 +4426,10 @@ function _dnd_toggle(on = null) {
   if (next === !!cur?.on) return false
   const st = _todoer.store, k = _dnd_storage_key()
   const val = { on: next, at: Math.max(Date.now(), (cur?.at ?? 0) + 1) }, raw = JSON.stringify(val)
-  if (!next) (st.dnd_mine?.clear(), _dnd_finish_notify(), (st.dnd_off_at = val.at))
+  if (!next) {
+    _dnd_finish_notify()
+    st.dnd_off_at = val.at
+  }
   st.dnd_k = k
   st.dnd_val = val
   try {
