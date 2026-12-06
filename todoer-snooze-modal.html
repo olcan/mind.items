@@ -75,6 +75,18 @@
       padding: 10px 7px;
     }
   }
+  /* the second row holds four words: a little less space between them fits the dialog's full width,
+     and a phone's width (375px and wider) takes them at a smaller size; narrower, the row wraps */
+  .snooze-modal .row + .row .button {
+    margin: 0 3px;
+  }
+  @media only screen and (max-width: 440px) {
+    .snooze-modal .row + .row .button {
+      margin: 0 2px;
+      padding: 10px 6px;
+      font-size: 14px;
+    }
+  }
   .snooze-modal :is(.button:active, .button.lit) {
     background: #59f;
     color: white;
