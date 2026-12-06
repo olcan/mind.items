@@ -18,8 +18,7 @@
     <div class="button snooze" onclick="__onclick__">snooze</div>
   </div>
   <div class="notify">
-    <label><input type="checkbox" onchange="__onnotify__" />notify on unsnooze</label>
-    <span class="hint"></span>
+    <label><input type="checkbox" onchange="__onnotify__" />notify on unsnooze<span class="hint"></span></label>
     <div class="button" onclick="__onclick__">someday</div>
   </div>
 </div>
@@ -88,17 +87,26 @@
     outline: 2px solid #59f;
     outline-offset: 2px;
   }
-  /* the notify box, its hint and the someday button on one line; where a hint makes the line too
-     long for a phone, the button wraps under it */
+  /* the notify box and the someday button on one line */
   .snooze-modal .notify {
     display: flex;
-    flex-wrap: wrap;
-    row-gap: 10px;
     justify-content: center;
     align-items: center;
     margin-top: 15px;
     font-size: 15px;
     color: #666;
+  }
+  /* the note under the box's words (this device shows no notification): out of the line's flow,
+     so the box stays aligned with the words above it */
+  .snooze-modal .notify .hint {
+    position: absolute;
+    left: 26px;
+    top: 100%;
+    font-size: 11px;
+    font-weight: 400;
+    line-height: 13px;
+    color: #999;
+    white-space: nowrap;
   }
   .snooze-modal .notify .button {
     margin-left: 16px;
@@ -107,6 +115,7 @@
     box-sizing: border-box;
   }
   .snooze-modal .notify label {
+    position: relative;
     display: inline-flex;
     align-items: center;
     gap: 8px;
@@ -122,13 +131,5 @@
     margin: 0;
     accent-color: #59f;
     cursor: pointer;
-  }
-  .snooze-modal .notify .hint {
-    margin-left: 8px;
-    font-weight: 400;
-    color: #999;
-  }
-  .snooze-modal .notify .hint:empty {
-    display: none;
   }
 </style>

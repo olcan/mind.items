@@ -26,8 +26,8 @@ const _todoer = _item('$id')
 //   notification when the snooze time comes (`[unsnoozed]` and the todo's text, kept on screen
 //   until you click it, which opens the todo; one per device, from the window you used last). The
 //   box is that todo's own opt-in, whatever `/notify` is set to; checking it asks this device's
-//   permission if the browser never asked, and the hint beside it shows this device's permission
-//   when it is not granted (every device whose permission is granted shows the notification). A
+//   permission if the browser never asked, and a small note under it says where this device's
+//   permission is not granted (every device whose permission is granted shows the notification). A
 //   todo you bring back by hand, or one the agent hands back before its time (on a device that sees
 //   the hand-back before then), shows no such notification. The snooze dialog opens with the last
 //   choice lit (kept on this device), so `s` then `Enter` repeats it.
@@ -1666,21 +1666,25 @@ function _snooze(item, { time, notify }) {
 
 // the snooze dialog's box changed: a check asks THIS device's notification permission when the
 // browser has not asked yet (the box's click is the gesture a browser prompts from; the box is
-// the todo's own opt-in, no /notify reason needed), the hint beside the box following the answer
+// the todo's own opt-in, no /notify reason needed), the note under the box following the answer
 function _on_snooze_notify(e) {
   _todoer.store._snooze_setup?.()
   if (e?.target?.checked && _notify_permission() == 'default') Promise.resolve(Notification.requestPermission()).then(_snooze_hint, _snooze_hint)
   else _snooze_hint()
 }
 
-// the hint beside the snooze dialog's box: this device's permission unless granted, or not asked
-// yet while the box is unchecked (a check asks); the notification shows on every device whose
-// permission is granted, from its last-used window, so the box stands whatever the hint says
+// the small note under the snooze dialog's box on a device that shows no notification (its
+// permission is not granted, or not asked yet while the box is checked: a check asks), with the
+// reason as the box's tooltip. The box stands as it is: the notification shows on every device
+// whose permission is granted, from its last-used window, whatever this device does
 function _snooze_hint() {
   const hint = document.querySelector('.snooze-modal .notify .hint')
+  const label = document.querySelector('.snooze-modal .notify label')
   const checked = !!document.querySelector('.snooze-modal .notify input')?.checked
   const permission = _notify_permission()
-  if (hint) hint.innerText = permission == 'granted' || (permission == 'default' && !checked) ? '' : `this device: ${permission}`
+  const shown = permission == 'granted' || (permission == 'default' && !checked)
+  if (hint) hint.innerText = shown ? '' : `(${permission == 'default' ? 'not allowed yet' : permission} on this device)`
+  if (label) label.title = shown ? '' : 'no notification on this device; a device that allows them still shows it'
 }
 
 function _snooze_tomorrow() {
