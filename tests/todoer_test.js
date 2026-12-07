@@ -27358,7 +27358,9 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
 
     // 2. Attention-only rule: plain local/remote todos show; standing & drawn-before-save stay; attention rows wait; local edit of hand-back stays held; sweep intact
     {
-      const w = mkDnd({ now: T0, pinnedStore: { _todoer: { '#todo': 's_stand,s_srep,s_sbell,s_sitem', version: 1 } } })
+      // (the saved order also has two todos that are snoozed now, 'back' and 'sbs': the list had them before, and no tab saw them leave;
+      // and 'shown', which a timer woke and this list drew before the mode was turned on)
+      const w = mkDnd({ now: T0, pinnedStore: { _todoer: { '#todo': 's_stand,s_srep,s_sbell,s_sitem,s_back,s_sbs,s_shown', version: 1 } } })
       const devB = mkDnd({ now: T0 })
       w.makeItem('stand', '#stand\n#todo standing', { todo: true, time: T0 - 6000 })
       w.makeItem('drawn', '#drawn\n#todo [question] drawn before save', { todo: true, time: T0 - 5500, state: { held: 'owner', reason: 'question', epoch: 1, rev: 1, surfaced: 1 } })
@@ -27369,6 +27371,10 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       const hb = w.makeItem('hb', '#hb\n#todo [working] handback', { todo: true, time: T0 - 3000, state: { held: 'agent', reason: 'working', epoch: 1, rev: 1, surfaced: 0 } })
       const snz = w.makeItem('snz', '#snz\n#todo due during dnd', { todo: true, snoozed: T0 + 30_000, notify: true, time: T0 - 2000 })
       const snzB = devB.makeItem('snz', '#snz\n#todo due during dnd', { todo: true, snoozed: T0 + 30_000, notify: true, time: T0 - 2000 })
+      // (woken by the timer; 'sbs' below is woken by its bell, which leaves no wake mark)
+      w.makeItem('back', '#back\n#todo due during dnd, listed before its snooze', { todo: true, snoozed: T0 + 30_000, time: T0 - 1800 })
+      // (a todo that the timer woke before the mode was turned on: drawn then, its order not saved yet, so its mark stands)
+      w.makeItem('shown', '#shown\n#todo woken and drawn before dnd', { todo: true, time: T0 - 1700 })._global_store._todoer = { snoozed: 0, unsnoozed: T0 - 100, wake: { by: 'timer', at: T0 - 100 } }
       const sbs = w.makeItem('sbs', '#sbs\n#todo bell while snoozed', { todo: true, snoozed: T0 + 900_000, notify: true, time: T0 - 1500 })
       const some = w.makeItem('some', '#some\n#todo someday', { todo: true, snoozed: Number.MAX_SAFE_INTEGER, time: T0 - 1000 })
       w.env._start_notifier()
@@ -27413,17 +27419,34 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       }
       w.env._dnd_toggle(false)
       check(
-        'dnd attention rule & intact sweep: plain local/remote todos & standing/drawn stay, attention waits (5), local edit of hand-back stays held, sweep preserves notify',
+        'dnd attention rule & intact sweep: plain local/remote todos & standing/drawn stay (a woken todo drawn before the mode too), attention waits (6, a woken todo whose id the saved order still has among them), local edit of hand-back stays held, sweep preserves notify',
         { during, afterOff: w.rows(w.mainW).sort(), afterAlerts: w.cards.length },
         {
           during: {
-            main: ['drawn', 'ltodo', 'rtodo', 'sbell', 'sitem', 'srep', 'stand'], del: [], count: '5',
+            main: ['drawn', 'ltodo', 'rtodo', 'sbell', 'shown', 'sitem', 'srep', 'stand'], del: [], count: '6',
             swept: [0, true, 'timer', true, false, 0, false, true], alerts: [0, ['unsnoozed']],
             hbBtns: ['bell', 'agent', 'done', 'snooze', 'cancel', 'dnd', 'up', 'down'], keyU: false,
           },
-          afterOff: ['drawn', 'hb', 'ltodo', 'nitem', 'nrep', 'rtodo', 'sbell', 'sbs', 'sitem', 'snz', 'srep', 'stand'],
+          afterOff: ['back', 'drawn', 'hb', 'ltodo', 'nitem', 'nrep', 'rtodo', 'sbell', 'sbs', 'shown', 'sitem', 'snz', 'srep', 'stand'],
           afterAlerts: 0,
         }
+      )
+    }
+
+    // 2b. A row that never left the list keeps its place: an agent-held project that stood in main with a question and was
+    //     saved in the order runs out of budget while no window is open. The bridge raises `surfaced` and stamps `unsnoozed`
+    //     with no snooze beside it (its patch removes that key). A window opened with the mode on draws the row all the same
+    {
+      const w = mkDnd({ now: T0, pinnedStore: { _todoer: { '#todo': 's_proj,s_base', version: 1 } } })
+      w.makeItem('base', '#base\n#todo standing', { todo: true, time: T0 - 2000 })
+      w.makeItem('proj', '#proj\n#todo [budget] a project out of budget', { todo: true, time: T0 - 1000, state: { held: 'agent', reason: 'budget', project: true, epoch: 1, rev: 3, surfaced: 2, acked: {} } })._global_store._todoer = { unsnoozed: T0 - 500 }
+      w.env._dnd_toggle(true)
+      w.env._start_notifier()
+      w.render()
+      check(
+        'dnd: a saved row that never left the list stays at a first draw with the mode on, though the bridge stamped an unsnooze time on it',
+        [w.rows(w.mainW).sort(), w.count(w.mainW)],
+        [['base', 'proj'], '0']
       )
     }
 
