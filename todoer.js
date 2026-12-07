@@ -31,6 +31,8 @@ const _todoer = _item('$id')
 //   todo you bring back by hand, or one the agent hands back before its time (on a device that sees
 //   the hand-back before then), shows no such notification. The snooze dialog opens with the last
 //   choice lit (kept on this device), so `s` then `Enter` repeats it.
+// - A group of todos goes to "someday" at one press of a link in the group's own todo:
+//   `snooze_group` (below) says which todos are a group's, and gives the link's form.
 // - `/notify on` asks for desktop notifications when a task comes back to the main list waiting on
 //   you (`question`, `blocked`, `proposal`, `budget`, `done`), when a vault or task chat gets the
 //   agent's reply (`reply`), and when an agent creates or edits an item with the item tool (`item`,
@@ -1666,6 +1668,30 @@ function _snooze(item, { time, notify }) {
   if (count > 0 && !(store.bell >= count)) store.bell = count
 }
 
+// => snooze_group(name)
+// snoozes to "someday" every todo of the group that item `name` heads, returns how many
+// | **a group's todos** | the todos that the item names in its own text (not a tag that only an agent's reply in it names), and the todos named under it (`name/...`); a name is one item's own (two items that share a label have none, nor has an item under the reserved label `log`), and never the todo tag itself, which is the label of every todo that begins with it
+// | **left alone** | the item itself, a todo already at "someday", a todo that this window lists as delegated, and whatever no list shows as a todo
+// | **a link for it** | in the group's own item: `[snooze all](javascript:_snooze_group("name"))` (set at welcome; double quotes: the app's link handler breaks on single ones). A todo's row shows the first 200 characters after its todo tag and cannot draw such a link: in a group todo shorter than that the row shows a "snooze all" that does nothing, and the one in the item is the one that works
+function snooze_group(name) {
+  const label = '#' + String(name ?? '').trim().toLowerCase().replace(/^#/, '')
+  const group = label.length > 1 && label != '#todo' ? _item(label, { silent: true }) : null
+  if (!group || group.name != group.label) return alert(`snooze_group: no item named ${label}`), 0
+  // (the grammar view has an agent's regions as tokens, so the tags read here are the item's own)
+  const own = _parse_tags(group.read().toLowerCase()).visible
+  const names = new Set([..._resolve_tags(label, own), ..._labels(nested => nested.startsWith(label + '/'))])
+  let count = 0
+  for (const tag of names) {
+    const item = tag == '#todo' || tag.startsWith('#_') ? null : _item(tag, { silent: true })
+    if (!item || item.id == group.id || item.name != item.label) continue
+    const list = _todo_list(item)
+    if ((list != 'main' && list != 'snoozed') || _is_someday(item._global_store?._todoer?.snoozed)) continue
+    _snooze(item, { time: SNOOZE_SOMEDAY })
+    count++
+  }
+  return count
+}
+
 // the snooze dialog's box changed: a check asks THIS device's notification permission when the
 // browser has not asked yet (the box's click is the gesture a browser prompts from; the box is
 // the todo's own opt-in, no /notify reason needed), the note under the box following the answer
@@ -3221,6 +3247,7 @@ function _bin_buttons_room() {
 // script; the first evaluation's keep working), as _start_notifier's
 function _on_welcome() {
   _start_sweep()
+  window._snooze_group = name => void snooze_group(name) // for a group todo's own link (see snooze_group)
   if (!window._todoer_bin_buttons) {
     window._todoer_bin_buttons = true
     window.addEventListener('resize', () => void _bin_buttons_room())

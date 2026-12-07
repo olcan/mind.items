@@ -121,6 +121,7 @@ const picked =
     '_snooze_last_write',
     '_snooze_close',
     '_snooze',
+    'snooze_group',
     '_on_snooze_notify',
     '_snooze_hint',
     '_run_deferred_renders',
@@ -1785,6 +1786,7 @@ delete context.__todos.p
       check('snooze count: delegation clears someday sentinel and preserves count and first time', [delIt._global_store._todoer.snoozed, delIt._global_store._todoer.snooze_count ?? null, delIt._global_store._todoer.snooze_first ?? null], [0, 2, 10_000])
     })())
   }
+
 }
 // one decision for a todo's snooze: the snooze this tab saw (its time) ended BY ITS TIME (the
 // devices' clocks within the skew), the flag still set, in the main list, this device's permission
@@ -2115,6 +2117,76 @@ const { replaceTags, parseTags, hash_64_fnv1a } = (() => {
       context.window._enqueue_hidden_document = origEnqueue
       context.console = origConsole
     }
+  }
+  // SNOOZE GROUP (the app's REAL tag parser and relative-tag resolver; real names: a label is an
+  // item's name only while one item carries it, and never for a log entry): one call sends to
+  // someday the todos that the group's OWN text names and the todos named under it, a dated snooze
+  // too, and nothing else; a second call changes nothing
+  {
+    const lineage = require(path.join(app, 'src', 'lineage.ts'))
+    const SD = Number.MAX_SAFE_INTEGER
+    const mk = (id, text, store = {}, reply_tags = []) => {
+      const parsed = parseTags(text.toLowerCase())
+      const label = text.toLowerCase().startsWith(parsed.visible[0] ?? '\n') ? text.slice(0, parsed.visible[0].length) : ''
+      return {
+        id, text, label, tags: parsed.all, tags_visible: [...parsed.visible, ...reply_tags], read: () => text,
+        _global_store: store, get global_store() { return store },
+      }
+    }
+    const items = [
+      // (the group: `#outside` and `#both` stand in an agent's reply, which the app adds to the visible
+      // tags and the grammar view leaves out; `#both` stands in the owner's own text as well)
+      mk('g', '#Grp #todo a group of things\n- #grp/a first\n- #//named#section second\n- #both third\n- #chat/x a chat, #log the log, #grp/case and #grp/menu', {}, ['#outside', '#both']),
+      mk('a', '#grp/a #todo named in the text and nested'),
+      mk('b', '#GRP/b #todo nested, with a dated snooze', { _todoer: { snoozed: 99_000, snooze_count: 2, snooze_first: 500 } }),
+      mk('n', '#named #todo named in the text'),
+      mk('both', '#both #todo named in the text and in a reply'),
+      mk('out', '#outside #todo named in a reply alone'),
+      mk('sd', '#grp/sd #todo already at someday', { _todoer: { snoozed: SD, snooze_count: 1, snooze_first: 500 } }),
+      mk('held', '#grp/held #todo the agent holds it', { _agent: { state: { held: 'agent', reason: 'working', epoch: 1 } } }),
+      mk('d1', '#grp/dup #todo one of two with this label'),
+      mk('d2', '#grp/dup #todo the other one'),
+      mk('log', '#log #todo the only log entry'),
+      mk('menu', '#grp/menu #_menu #todo a menu item'),
+      mk('case', '#grp/case #TODO a tag in capitals'),
+      mk('x', '#grpx #todo shares the first letters'),
+      mk('chat', '#chat/x a chat that is no todo'),
+      mk('plain', '#todo the one plain todo mentioning #outside'),
+    ]
+    const labelled = l => items.filter(it => it.label.toLowerCase() == l)
+    for (const it of items) it.name = it.label && it.label.toLowerCase() != '#log' && labelled(it.label.toLowerCase()).length == 1 ? it.label : 'id:' + it.id
+    const saved = Object.fromEntries(['__items', '_item', '_labels', '_resolve_tags', '_replace_tags', '_parse_tags', 'alert', '__now'].map(k => [k, context[k]]))
+    const alerts = []
+    Object.assign(context, {
+      __items: items, __now: 7_000, alert: m => alerts.push(m),
+      _item: name => (found => (found.length == 1 ? found[0] : null))(labelled(name)),
+      _labels: selector => [...new Set(items.map(it => it.label.toLowerCase()).filter(l => l))].filter(l => selector(l, labelled(l))),
+      _resolve_tags: (label, tags) => tags.map(tag => lineage.resolveTag(label, tag)).filter(tag => tag),
+      _replace_tags: (text, pattern, fn) => replaceTags(text, pattern, fn),
+      _parse_tags: text => parseTags(text),
+    })
+    const stores = () => JSON.stringify(items.map(it => it._global_store))
+    const before = stores()
+    const first = context.snooze_group('GRP')
+    const after = stores()
+    const again = [context.snooze_group('#grp'), stores() == after]
+    const missing = [context.snooze_group('nope'), context.snooze_group('log'), context.snooze_group(''), context.snooze_group('todo'), stores() == after]
+    Object.assign(context, saved)
+    check(
+      'snooze group: the todos of the own text (a relative tag before a hash too) and the nested ones go to someday once; a reply\'s tag, a shared label, the log, a menu item, a tag in capitals, a held todo and the plain todo stay; no name, and the todo tag as a name, alert',
+      [first, before != after, again, missing, alerts, Object.fromEntries(items.filter(it => it._global_store._todoer).map(it => [it.id, it._global_store._todoer]))],
+      [
+        4, true, [0, true], [0, 0, 0, 0, true],
+        ['snooze_group: no item named #nope', 'snooze_group: no item named #log', 'snooze_group: no item named #', 'snooze_group: no item named #todo'],
+        {
+          a: { snoozed: SD, snooze_count: 1, snooze_first: 7_000 },
+          b: { snoozed: SD, snooze_count: 3, snooze_first: 500 },
+          n: { snoozed: SD, snooze_count: 1, snooze_first: 7_000 },
+          both: { snoozed: SD, snooze_count: 1, snooze_first: 7_000 },
+          sd: { snoozed: SD, snooze_count: 1, snooze_first: 500 },
+        },
+      ]
+    )
   }
   // wiki links in a row (the vault's design notes/design/wiki_links.md 2.3): the app's REAL grammar
   // and builder (src/wiki_links.ts, loaded by node's type stripping) through window, and the app's
