@@ -27358,7 +27358,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         merge: (a, b) => Object.assign(a, b), sort_by: (xs, f) => xs.sort((a, b) => f(a) - f(b)),
         clone_deep: x => JSON.parse(JSON.stringify(x)), pick_by: (o, p) => Object.fromEntries(Object.entries(o).filter(([, v]) => p(v))),
         equal: (a, b) => JSON.stringify(a) == JSON.stringify(b), _: { escape: String, unescape: String },
-        _replace_tags: (t, pat, fn) => { const r = new RegExp(pat + `(?=${delimiter}|$)`, 'gu'); for (let m; (m = r.exec(t)); ) fn(m[0], m.index); return t },
+        _replace_tags: replaceTags,
         _link_waiting_wiki: x => x, _mark_tags: x => x, _wire_row_links() {}, _row_html: s => s, _decorate_row: h => h,
         _row_label: () => '', _row_title: s => s, _parent_of: () => null, _age: () => '1m', _snooze_left: () => '5m',
         _stats_suffix: () => '', _wake_suffix: () => '', _age_title: () => '', _suppress_touch_context_menu() {}, _grab_on_sideways_touch() {},
@@ -29134,6 +29134,171 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           savedDuringDrag: 's_a,s_r,s_b',
           afterRedraw: ['a', 'r', 'b'],
           saved: 's_a,s_r,s_b',
+        }
+      )
+    }
+    // Sticky timer-wake hold in the open window while DND stays on
+    {
+      const w = mkDnd({ now: T0, pinnedStore: { _todoer: { '#todo': 's_k', version: 1 } } })
+      w.makeItem('k', '#k\n#todo standing', { todo: true, time: T0 - 2000 })
+      const t = w.makeItem('t', '#t\n#todo woken by timer', { todo: true, snoozed: T0 + 1000, time: T0 - 1000 })
+      w.render()
+      w.env._dnd_toggle(true)
+      w.setNow(T0 + 2000)
+      w.env._sweep()
+      w.render()
+      const heldFirst = [w.rows(w.mainW), w.count(w.mainW), t._global_store._todoer.wake?.by ?? null]
+      delete t._global_store._todoer.unsnoozed
+      delete t._global_store._todoer.wake
+      w.render()
+      const heldAfterClear = [w.rows(w.mainW), w.count(w.mainW)]
+      w.pinned._global_store._todoer['#todo'] = 's_k,s_t'
+      w.render()
+      const heldAfterOrderAndRedraw = [w.rows(w.mainW), w.count(w.mainW)]
+      check(
+        'dnd keep: timer-woken todo stays held after unsnoozed and wake are cleared (and across another draw with its id in the saved order)',
+        { heldFirst, heldAfterClear, heldAfterOrderAndRedraw },
+        { heldFirst: [['k'], '1', 'timer'], heldAfterClear: [['k'], '1'], heldAfterOrderAndRedraw: [['k'], '1'] }
+      )
+    }
+    {
+      const w = mkDnd({ now: T0, pinnedStore: { _todoer: { '#todo': 's_k', version: 1 } } })
+      w.makeItem('k', '#k\n#todo standing', { todo: true, time: T0 - 2000 })
+      const t = w.makeItem('t', '#t\n#todo woken then released', { todo: true, snoozed: T0 + 1000, time: T0 - 1000 })
+      w.render()
+      w.env._dnd_toggle(true)
+      w.setNow(T0 + 2000)
+      w.env._sweep()
+      w.render()
+      delete t._global_store._todoer.unsnoozed
+      delete t._global_store._todoer.wake
+      w.render()
+      const whileOn = [w.rows(w.mainW), w.count(w.mainW)]
+      w.env._dnd_toggle(false)
+      const afterOff = [w.rows(w.mainW).sort(), w.banner(w.mainW) == null, w.pinned.store._todoer.held_timer?.[w.mainW.id]?.size ?? 0]
+      w.env._dnd_toggle(true)
+      const afterBackOn = [w.rows(w.mainW).sort(), w.count(w.mainW)]
+      check(
+        'dnd keep: held timer-woken todo shows when do-not-disturb is turned off',
+        { whileOn, afterOff, afterBackOn },
+        { whileOn: [['k'], '1'], afterOff: [['k', 't'], true, 0], afterBackOn: [['k', 't'], '0'] }
+      )
+    }
+    async_rows.push((async () => {
+      const w = mkDnd({ now: T0, pinnedStore: { _todoer: { '#todo': 's_k', version: 1 } } })
+      w.makeItem('k', '#k\n#todo standing', { todo: true, time: T0 - 2000 })
+      const p = w.makeItem('p', '#p\n#todo [question] project', {
+        todo: true,
+        time: T0 - 1000,
+        store: {
+          _agent: { state: { held: 'agent', project: true, reason: 'question', epoch: 1, rev: 1, surfaced: 1, updated: T0 - 1000 } },
+          _todoer: { snoozed: T0 + 1000, bell: 1 },
+        },
+      })
+      w.render()
+      w.env._dnd_toggle(true)
+      w.setNow(T0 + 2000)
+      w.env._sweep()
+      w.render()
+      delete p._global_store._todoer.unsnoozed
+      delete p._global_store._todoer.wake
+      w.render()
+      const heldBeforeTakeback = [w.rows(w.mainW), w.count(w.mainW)]
+      const tbOk = await w.env._takeback(p)
+      w.render()
+      const shownPending = [w.rows(w.mainW).sort(), w.count(w.mainW)]
+      check(
+        'dnd keep: held timer-woken todo with cleared record shows when a take-back is pending in this window',
+        { heldBeforeTakeback, tbOk, shownPending },
+        { heldBeforeTakeback: [['k'], '1'], tbOk: true, shownPending: [['k', 'p'], '0'] }
+      )
+    })())
+    {
+      const w = mkDnd({ now: T0, pinnedStore: { _todoer: { '#todo': 's_k', version: 1 } } })
+      w.makeItem('k', '#k\n#todo standing', { todo: true, time: T0 - 2000 })
+      w.render()
+      w.env._dnd_toggle(true)
+      const b = w.makeItem('b', '#b\n#todo [question] belled', {
+        todo: true,
+        time: T0 - 1000,
+        state: { held: 'owner', reason: 'question', epoch: 1, rev: 1, surfaced: 1 },
+      })
+      const sm = w.makeItem('sm', '#sm\n#todo [question] stale timer wake plus bell', {
+        todo: true,
+        time: T0 - 900,
+        state: { held: 'owner', reason: 'question', epoch: 1, rev: 1, surfaced: 1 },
+        store: { _todoer: { snoozed: 0, unsnoozed: T0, wake: { by: 'timer', at: T0 - 1 } } },
+      })
+      w.render()
+      const whileRinging = [w.rows(w.mainW), w.count(w.mainW)]
+      b._global_store._todoer = { bell: 1 }
+      sm._global_store._todoer = { snoozed: 0, bell: 1 }
+      w.render()
+      const afterBellStops = [w.rows(w.mainW).sort(), w.count(w.mainW)]
+      check(
+        'dnd keep: row held for a ringing bell shows when the bell stops (not sticky)',
+        { whileRinging, afterBellStops },
+        { whileRinging: [['k'], '2'], afterBellStops: [['b', 'k', 'sm'], '0'] }
+      )
+    }
+    {
+      const bus = makeBus()
+      const w1 = mkDnd({ now: T0, bus, pinnedStore: { _todoer: { '#todo': 's_k', version: 1 } } })
+      w1.makeItem('k', '#k\n#todo standing', { todo: true, time: T0 - 2000 })
+      const t1 = w1.makeItem('t', '#t\n#todo woken by timer', { todo: true, snoozed: T0 + 1000, time: T0 - 1000 })
+      w1.render()
+      w1.env._dnd_toggle(true)
+      w1.setNow(T0 + 2000)
+      w1.env._sweep()
+      w1.render()
+      delete t1._global_store._todoer.unsnoozed
+      delete t1._global_store._todoer.wake
+      w1.render()
+      const fresh = mkDnd({ now: T0 + 3000, bus, pinnedStore: { _todoer: { '#todo': 's_k,s_t', version: 1 } } })
+      fresh.makeItem('k', '#k\n#todo standing', { todo: true, time: T0 - 2000 })
+      fresh.makeItem('t', '#t\n#todo woken by timer', { todo: true, time: T0 - 1000, store: { _todoer: { snoozed: 0 } } })
+      fresh.render()
+      check(
+        'dnd keep: fresh window that never held the cleared todo shows it',
+        { orig: [w1.rows(w1.mainW), w1.count(w1.mainW)], fresh: [fresh.rows(fresh.mainW).sort(), fresh.count(fresh.mainW)] },
+        { orig: [['k'], '1'], fresh: [['k', 't'], '0'] }
+      )
+    }
+    {
+      const w = mkDnd({ now: T0, pinnedStore: { _todoer: { '#todo': 's_k', version: 1 } } })
+      w.makeItem('k', '#k\n#todo standing', { todo: true, time: T0 - 2000 })
+      const t = w.makeItem('t', '#t\n#todo woken then resnoozed', { todo: true, snoozed: T0 + 1000, time: T0 - 1000 })
+      const m = w.makeItem('m', '#m\n#todo woken, resnoozed, plain wake', { todo: true, snoozed: T0 + 1000, time: T0 - 900 })
+      w.render()
+      w.env._dnd_toggle(true)
+      w.setNow(T0 + 2000)
+      w.env._sweep()
+      w.render()
+      const firstHeld = [w.rows(w.mainW), w.count(w.mainW)]
+      w.env._snooze(t, { time: T0 + 60_000, notify: false })
+      w.env._snooze(m, { time: T0 + 60_000, notify: false })
+      w.render()
+      const whileSnoozed = [w.rows(w.mainW), w.count(w.mainW), w.rows(w.snzW).sort(), w.pinned.store._todoer.held_timer?.[w.mainW.id]?.size ?? 0]
+      m._global_store._todoer = { snoozed: 0 }
+      w.render()
+      const afterManual = [w.rows(w.mainW).sort(), w.count(w.mainW)]
+      w.setNow(T0 + 61_000)
+      w.env._sweep()
+      w.render()
+      const secondHeld = [w.rows(w.mainW).sort(), w.count(w.mainW)]
+      delete t._global_store._todoer.unsnoozed
+      delete t._global_store._todoer.wake
+      w.render()
+      const secondHeldCleared = [w.rows(w.mainW).sort(), w.count(w.mainW)]
+      check(
+        'dnd keep: re-snoozed todo drops from memory and is held again by a later timer wake',
+        { firstHeld, whileSnoozed, afterManual, secondHeld, secondHeldCleared },
+        {
+          firstHeld: [['k'], '2'],
+          whileSnoozed: [['k'], '0', ['m', 't'], 0],
+          afterManual: [['k', 'm'], '0'],
+          secondHeld: [['k', 'm'], '1'],
+          secondHeldCleared: [['k', 'm'], '1'],
         }
       )
     }

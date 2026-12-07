@@ -128,7 +128,10 @@ const _todoer = _item('$id')
 //   saved place under any configured mounted main list of the pinned item (or no configured main
 //   list has a saved order yet at first draw). A saved place does not count for a todo that
 //   carries the record of its unsnooze (`snoozed: 0` beside `unsnoozed`): the order keeps the id
-//   of a todo whose leaving no tab saw. An explicit wait (the snooze dialog's moon button, which
+//   of a todo whose leaving no tab saw. A todo held for a matched timer wake stays held in that
+//   open window while the mode stays on even after another device clears `unsnoozed` and `wake`
+//   (unless a take-back is pending or a matching `by: 'owner'` manual wake replaces it); this
+//   memory is lost on reload. An explicit wait (the snooze dialog's moon button, which
 //   turns the mode on if off, or a drop on the orange row while on) marks a current main-list todo
 //   with `wake: { by: 'wait', at }` matching `unsnoozed` (`snoozed: 0`, no `notify`, no snooze
 //   count) and holds it despite prior membership or saved order unless a take-back is unacknowledged.
@@ -410,14 +413,17 @@ function __render(widget, widget_item) {
   // storage_key, such as two delegated widgets, while holding different rows; snoozed widgets
   // do not save an order and record null as their key)
   widget._storage_key = snoozed ? null : storage_key
-  widget_item.store._todoer ??= { items: {}, order: {}, was: {}, held: {} }
+  widget_item.store._todoer ??= { items: {}, order: {}, was: {}, held: {}, held_timer: {} }
   widget_item.store._todoer.items ??= {}
   widget_item.store._todoer.order ??= {}
   widget_item.store._todoer.was ??= {}
   widget_item.store._todoer.held ??= {}
+  widget_item.store._todoer.held_timer ??= {}
   const prev_members = widget_item.store._todoer.items[widget.id]
+  const prev_held_timer = widget_item.store._todoer.held_timer[widget.id]
   const members = (widget_item.store._todoer.items[widget.id] = new Set())
   const held_ids = (widget_item.store._todoer.held[widget.id] = new Set())
+  const held_timer = (widget_item.store._todoer.held_timer[widget.id] = new Set())
   const is_main = !snoozed && !delegated
   const dnd_on = _dnd_on()
   const dnd_placed = is_main && dnd_on ? _dnd_placed(widget_item, storage_key, prev_members) : null
@@ -526,14 +532,20 @@ function __render(widget, widget_item) {
       // its time, stands until a list that shows the todo saves its order. the bridge's own stamp, a
       // time with no snooze beside it, is no such record: it also marks a row that never left the list)
       const back = todoer?.snoozed === 0 && typeof todoer.unsnoozed == 'number'
+      const wake = todoer?.wake
+      const wake_by = !!wake && typeof wake == 'object' && typeof todoer.unsnoozed == 'number' && wake.at === todoer.unsnoozed ? wake.by : null
+      const kept_timer = !!prev_held_timer?.has(item.id) && wake_by != 'owner'
       if (
         is_main &&
         dnd_on &&
-        ((_dnd_waited(todoer) && pending?.kind != 'takeback') ||
+        (((_dnd_waited(todoer) || kept_timer) && pending?.kind != 'takeback') ||
           (dnd_placed && !prev_members?.has(item.id) && (back || !_dnd_has(dnd_placed, item)) && _dnd_attention(item, state, task_list, pending)))
       ) {
         _notify_change(item, { state, list: task_list, dnd: true })
-        if (_extract_todo_snippet(item)) held_ids.add(item.id)
+        if (_extract_todo_snippet(item)) {
+          held_ids.add(item.id)
+          if (kept_timer || wake_by == 'timer') held_timer.add(item.id)
+        }
         continue
       }
     }
