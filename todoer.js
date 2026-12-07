@@ -128,7 +128,11 @@ const _todoer = _item('$id')
 //   saved place under any configured mounted main list of the pinned item (or no configured main
 //   list has a saved order yet at first draw). A saved place does not count for a todo that
 //   carries the record of its unsnooze (`snoozed: 0` beside `unsnoozed`): the order keeps the id
-//   of a todo whose leaving no tab saw. The owner's own todos, edits, take-backs, and
+//   of a todo whose leaving no tab saw. An explicit wait (the snooze dialog's moon button, which
+//   turns the mode on if off, or a drop on the orange row while on) marks a current main-list todo
+//   with `wake: { by: 'wait', at }` matching `unsnoozed` (`snoozed: 0`, no `notify`, no snooze
+//   count) and holds it despite prior membership or saved order unless a take-back is unacknowledged.
+//   The owner's own todos, edits, take-backs, and
 //   refused/failed delegations stay shown. The unsnooze sweep runs normally; automatic desktop
 //   alerts are suppressed here without replay.
 
@@ -525,7 +529,7 @@ function __render(widget, widget_item) {
       if (
         is_main &&
         dnd_on &&
-        (_dnd_waited(todoer) ||
+        ((_dnd_waited(todoer) && pending?.kind != 'takeback') ||
           (dnd_placed && !prev_members?.has(item.id) && (back || !_dnd_has(dnd_placed, item)) && _dnd_attention(item, state, task_list, pending)))
       ) {
         _notify_change(item, { state, list: task_list, dnd: true })
@@ -978,7 +982,25 @@ function __render(widget, widget_item) {
       // debug('onEnd')
       // widget.classList.remove('dragging')
       const id = e.item.getAttribute('data-id')
-      const item = _item(id)
+      const item = _item(id, { silent: true })
+      const restore = (defer = false) => {
+        if (list.parentElement != widget) return false
+        const cur = id != null && id !== '' ? _item(id, { silent: true }) : null
+        if (cur && (e.item.getAttribute('data-waits') ? _waits(cur) : _todo_list(cur) == 'main')) {
+          list.insertBefore(e.item, list.children[e.oldIndex])
+          return true
+        }
+        defer ? setTimeout(_rerender_todoer_widgets) : _dnd_schedule_render()
+        return false
+      }
+      if (dnd_row && e.to != list) {
+        const in_dnd = _dnd_release_in(dnd_row, e.originalEvent)
+        if (in_dnd !== null && (e.to == dnd_row) != in_dnd) {
+          e.item.remove()
+          restore(true)
+          return
+        }
+      }
       // (the dragged row has left the list by now: the row at its old place is the one that followed it)
       const next = e.to == list ? null : _next_listed(list, e.oldIndex)
       if (e.item.getAttribute('data-waits')) {
@@ -1042,14 +1064,14 @@ function __render(widget, widget_item) {
           _unsnooze(item, true, { wake: 'owner' }) // the owner's own drag out of the snoozed list
           _select_next(next, true)
         } else {
-          // the answer is the time and the dialog's box ({time, notify}, see _snooze_close). The
-          // next row's selection is asked for here, at the drop, with the dialog's outcome to come
-          // (as the agent's and the owner's bin do): asked for after the dialog, it would take
-          // the gesture's intent when the drop is long over
+          // the answer is {time, notify} for a snooze or {wait: true} for an explicit wait (see
+          // _snooze_close). The next row's selection is asked for here, at the drop, with the dialog's
+          // outcome to come (as the agent's and the owner's bin do): asked for after the dialog, it
+          // would take the gesture's intent when the drop is long over
           _select_next(
             next,
             _snooze_dialog().then(answer => {
-              if (answer?.wait) return (_dnd_wait(item), true)
+              if (answer?.wait) return _dnd_wait(id) || (restore(), false)
               if (!is_number(answer?.time)) return void list.insertBefore(e.item, list.children[e.oldIndex]) ?? false
               _snooze(item, answer)
               return true
@@ -1058,8 +1080,9 @@ function __render(widget, widget_item) {
         }
       } else if (dnd_row && e.to == dnd_row) {
         e.item.remove()
-        _dnd_wait(item)
-        _select_next(next, true)
+        const on = _dnd_on()
+        if (on && _dnd_wait(id, { require_on: true })) _select_next(next, true)
+        else if (restore(true) && !on) setTimeout(_rerender_todoer_widgets)
       }
     },
   })
@@ -1270,7 +1293,10 @@ function _snooze_key(e) {
 // field with its snooze button, and the notify box with the someday button beside it
 function _snooze_rows(root = document.querySelector('.snooze-modal')) {
   if (!root) return []
-  const rows = [...root.querySelectorAll('.row')].map(r => [...r.querySelectorAll('.button')])
+  const can_wait = _dnd_can_wait()
+  const rows = [...root.querySelectorAll('.row')].map(r =>
+    [...r.querySelectorAll('.button')].filter(el => can_wait || el.getAttribute?.('data-label') != 'wait')
+  )
   const custom = [root.querySelector('.custom input'), root.querySelector('.custom .button.snooze')].filter(Boolean)
   const notify = [root.querySelector('.notify input'), root.querySelector('.notify .button')].filter(Boolean)
   return [...rows, custom, notify].filter(r => r.length)
@@ -1311,8 +1337,9 @@ function _snooze_last_write(choice) {
   } catch (e) {}
 }
 
-// the snooze dialog, opened for a row dropped on the snooze bin: resolves to the answer, the time
-// and the dialog's box ({time, notify}, see _snooze_close), or to nothing when it is dismissed.
+// the snooze dialog, opened for a row dropped on the snooze bin: resolves to {time, notify} or
+// {wait: true} for an explicit wait (see _snooze_close; wait omitted where the view cannot hold
+// the mode), or to nothing when it is dismissed.
 // While one snooze dialog is open or queued, a second request is declined with no answer so the
 // visible dialog keeps its keys, clicks, and answer
 function _snooze_dialog() {
@@ -1333,6 +1360,8 @@ function _snooze_dialog() {
     if (!root || !date) return false
     ready = true
     shown = true
+    const wait_btn = root.querySelector?.('.button.wait')
+    if (wait_btn) wait_btn.hidden = !_dnd_can_wait()
     const last = _snooze_last_read()
     let custom_lit = false
     if (!keep_date) {
@@ -1626,7 +1655,7 @@ function _on_snooze(e) {
   _todoer.store._snooze_setup?.()
   const btn = e.target.closest?.('.button') ?? e.target
   const label = btn.getAttribute?.('data-label') || btn.innerText
-  if (label == 'wait') return _snooze_close(null, 'wait')
+  if (label == 'wait') return _dnd_can_wait() ? _snooze_close(null, 'wait') : undefined
   const time = _snooze_time(label)
   if (!(time >= Date.now())) alert('future date/time required for snooze')
   else _snooze_close(time, label == 'snooze' ? null : label)
@@ -1663,10 +1692,9 @@ function _on_snooze_input_change(e) {
     ?.classList.toggle('disabled', !can_confirm)
 }
 
-// the snooze dialog's answer, read before it closes: the time and its box ("notify on
-// unsnooze"), {time, notify}, which the drop's handler writes on the todo (_snooze); also
-// remembers this choice on this device for the next opening (a time button by its label, a
-// custom date by its time)
+// the snooze dialog's answer, read before it closes: {time, notify} for a snooze (_snooze), or
+// {wait: true} for an explicit wait behind do-not-disturb (_dnd_wait); also remembers this choice
+// on this device for the next opening (a time or wait button by its label, a custom date by its time)
 function _snooze_close(time, label = null) {
   _todoer.store._snooze_setup?.()
   const notify = !_is_someday(time) && !!document.querySelector('.snooze-modal .notify input')?.checked
@@ -3187,8 +3215,9 @@ function _bin_act(name, item, row, snoozed, bell_count) {
     _unsnooze(item, true, { wake: 'owner' }) // out of the snoozed list, as the owner's own drag
     return true
   }
+  const id = item?.id
   return _snooze_dialog().then(answer =>
-    answer?.wait ? (_dnd_wait(item), true) : is_number(answer?.time) ? (_snooze(item, answer), true) : false
+    answer?.wait ? _dnd_wait(id) : is_number(answer?.time) ? (_snooze(item, answer), true) : false
   )
 }
 
@@ -3836,7 +3865,10 @@ async function _takeback(item) {
   }
   const state = _task_state(item)
   const command = { task: item.saved_id, id: _command_id(), kind: 'takeback', epoch: state?.epoch ?? 0, at: Date.now() }
-  return _enqueue_command(item, command)
+  if (!(await _enqueue_command(item, command))) return false
+  const cur = _item(item.id, { silent: true })
+  if (cur && _dnd_waited(cur._global_store?._todoer)) delete cur.global_store._todoer.wake
+  return true
 }
 
 // the item a command names, else the targeted (selected) item; null when neither resolves
@@ -4438,7 +4470,22 @@ function _clear_bell(item, count) {
 const DND_KEY = 'mindpage_todoer_dnd'
 const _dnd_storage_key = () => (typeof window != 'undefined' && window._user?.uid ? `${DND_KEY}:${window._user.uid}` : DND_KEY)
 const _dnd_has = (set, item) => set.has(String(item.id)) || (item.saved_id != null && set.has(String(item.saved_id)))
+const _dnd_can_wait = () => !_notify_fixed_view()
 const _dnd_waited = todoer => !!todoer?.wake && typeof todoer.wake == 'object' && todoer.wake.by == 'wait' && typeof todoer.unsnoozed == 'number' && todoer.wake.at === todoer.unsnoozed
+const _dnd_schedule_render = () => (typeof Sortable != 'undefined' && Sortable.dragged ? setTimeout(_rerender_todoer_widgets) : _rerender_todoer_widgets())
+function _dnd_pending_takeback(item, state = _task_state(item)) {
+  const pending = item ? _pending_commands()[item.id] : null
+  return !!pending && pending.kind == 'takeback' && !state?.acked?.[pending.id]
+}
+function _dnd_release_in(row, ev) {
+  const pt = ev?.changedTouches?.[0] ?? ev
+  const x = pt?.clientX
+  const y = pt?.clientY
+  if (typeof x != 'number' || typeof y != 'number' || !Number.isFinite(x) || !Number.isFinite(y)) return null
+  const r = row?.getBoundingClientRect?.()
+  if (!r || typeof r.left != 'number' || typeof r.right != 'number' || typeof r.top != 'number' || typeof r.bottom != 'number' || !(r.width > 0) || !(r.height > 0)) return null
+  return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom
+}
 function _dnd_watch() {
   if (typeof window == 'undefined' || window._todoer_dnd_watch || !window.addEventListener) return
   window._todoer_dnd_watch = true
@@ -4502,9 +4549,8 @@ function _dnd_placed(widget_item, storage_key, prev_members) {
 }
 // whether a main-list todo asks for attention under do-not-disturb
 function _dnd_attention(item, state, list, pending) {
-  const todoer = item._global_store?._todoer
-  if (_dnd_waited(todoer)) return true
   if (pending?.kind == 'takeback') return false
+  const todoer = item._global_store?._todoer
   const wake = todoer?.wake
   const matched = !!wake && typeof wake == 'object' && typeof todoer.unsnoozed == 'number' && wake.at === todoer.unsnoozed
   const by = matched ? wake.by : null
@@ -4576,15 +4622,22 @@ function _dnd_toggle(on = null) {
   _rerender_todoer_widgets()
   return true
 }
-// turns do-not-disturb on if off and marks a todo to wait behind it in one save (not a snooze)
-function _dnd_wait(item) {
+// turns do-not-disturb on if off (unless require_on) and marks a current main-list todo
+// to wait behind it in one save (not a snooze); returns false silently when refused
+function _dnd_wait(ref, { require_on = false } = {}) {
+  if (!_dnd_can_wait()) return false
+  if (require_on && !_dnd_on()) return false
+  const id = ref && typeof ref == 'object' ? ref.id : ref
+  const item = id != null && id !== '' ? _item(id, { silent: true }) : null
+  if (!item || _todo_list(item) != 'main' || _dnd_pending_takeback(item)) return false
   const store = (item.global_store._todoer ??= {})
   const at = Date.now()
   store.snoozed = 0
   store.unsnoozed = at
   store.wake = { by: 'wait', at }
   delete store.notify
-  if (!_dnd_toggle(true)) typeof Sortable != 'undefined' && Sortable.dragged ? setTimeout(_rerender_todoer_widgets) : _rerender_todoer_widgets()
+  if (require_on || !_dnd_toggle(true)) _dnd_schedule_render()
+  return true
 }
 
 // the map of item write stamps in `#todoer`'s own store (`_agent.wrote`), or null

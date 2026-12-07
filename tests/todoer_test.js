@@ -22485,7 +22485,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       '_snooze_weekend',
       '_snooze_next_week',
     ]).join('\n')
-    const notifyPermConst = src.match(/\nconst _notify_permission = [^\n]*\n/)[0]
+    const notifyPermConst = src.match(/\nconst _notify_permission = [^\n]*\n/)[0] + (src.match(/\nconst _dnd_can_wait = [^\n]*\n/)?.[0] ?? '') + optPickTop(['_notify_fixed_view']).join('\n')
     const snoozeLastKeyConst = src.match(/\nconst SNOOZE_LAST_KEY = [^\n]*\n/)[0] + snoozePairConsts
     const SNOOZE_LAST_KEY = vm.runInContext('SNOOZE_LAST_KEY', context)
     const UNSETTLED = '__UNSETTLED__'
@@ -22523,12 +22523,12 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
 
     const makeSnoozeEnv = (now = 1_795_700_000_000, envOpts = {}) => {
       const middles = [
-        [93, 146, 199, 252, 305, 359, 417],
+        [43, 93, 146, 199, 252, 305, 359, 417],
         [145, 256, 370],
         [211, 379],
         [185],
       ]
-      const labels0 = ['1h', '3h', '6h', '1d', '3d', '7d', '28d']
+      const labels0 = ['wait', '1h', '3h', '6h', '1d', '3d', '7d', '28d']
       const labels1 = ['tomorrow', 'weekend', 'next week']
       const listeners = []
       const pointerListeners = []
@@ -22556,20 +22556,23 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
 
       const makeEl = (mid, extra = {}) => {
         const classes = new Set(extra.classes ?? [])
+        const attrs = extra.attrs ?? {}
         const el = {
           innerText: extra.text ?? '',
+          hidden: false,
           value: '',
           valueAsNumber: NaN,
           checked: false,
           _classes: classes,
+          getAttribute: k => (Object.hasOwn(attrs, k) ? attrs[k] : null),
           classList: {
             add: c => classes.add(c),
             remove: c => classes.delete(c),
             toggle: (c, f) => (f === undefined ? (classes.has(c) ? classes.delete(c) : classes.add(c)) : f ? classes.add(c) : classes.delete(c)),
             contains: c => classes.has(c),
           },
-          contains: node => node === el,
-          closest: () => null,
+          contains: node => node === el || (!!extra.child && node === extra.child),
+          closest: s => (s == '.button' && classes.has('button') ? el : null),
           getBoundingClientRect: () => {
             rectCalls++
             return { left: mid - 20, right: mid + 20, top: 0, bottom: 20, width: 40, height: 20 }
@@ -22584,7 +22587,12 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         return el
       }
 
-      const row0 = labels0.map((t, i) => makeEl(middles[0][i], { text: t, classes: ['button'] }))
+      const waitSvg = { tagName: 'SVG', innerText: '', getAttribute: () => null, closest: s => (s == '.button' ? row0[0] : null) }
+      const row0 = labels0.map((t, i) =>
+        t == 'wait'
+          ? makeEl(middles[0][i], { text: '', classes: ['button', 'wait'], attrs: { 'data-label': 'wait', title: 'wait: behind do not disturb' }, child: waitSvg })
+          : makeEl(middles[0][i], { text: t, classes: ['button'] })
+      )
       const row1 = labels1.map((t, i) => makeEl(middles[1][i], { text: t, classes: ['button'] }))
       const dateInput = makeEl(middles[2][0])
       const formatLocalForInput = ms => {
@@ -22655,12 +22663,13 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         },
         querySelector: s =>
           ({
+            '.button.wait': row0[0],
             '.custom input': dateInput,
             '.custom .button.snooze': snoozeBtn,
             '.notify input': notifyBox,
             '.notify .button': somedayBtn,
           })[s] ?? null,
-        contains: el => allStops.includes(el) || el === notifyLabel,
+        contains: el => allStops.includes(el) || el === waitSvg || el === notifyLabel,
         closest: () => null,
       }
       const doc = {
@@ -22754,6 +22763,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       const env = {
         console,
         Date: FakeDate,
+        location: { search: envOpts.fixed ? '?shared=1' : '' },
+        URLSearchParams,
         window: win,
         document: doc,
         Notification: {
@@ -22943,8 +22954,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         return e
       }
 
-      const KNOWN_CLASSES = new Set(['button', 'snooze', 'disabled', 'lit'])
-      const litNames = () => allStops.filter(el => el.classList.contains('lit')).map(el => el.innerText || (el === dateInput ? 'date' : 'notify'))
+      const KNOWN_CLASSES = new Set(['button', 'snooze', 'disabled', 'lit', 'wait'])
+      const litNames = () => allStops.filter(el => el.classList.contains('lit')).map(el => el.getAttribute?.('data-label') || el.innerText || (el === dateInput ? 'date' : 'notify'))
       const extraClasses = () => allStops.flatMap(el => [...el._classes].filter(c => !KNOWN_CLASSES.has(c)))
       const flushTimers = () => {
         while (timers.length) timers.shift()()
@@ -22983,7 +22994,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         env._on_snooze_notify({ target: notifyBox })
       }
       const stop = label => {
-        const el = [...row0, ...row1, snoozeBtn, ...(somedayBtn ? [somedayBtn] : [])].find(b => b.innerText == label)
+        const el = [...row0, ...row1, snoozeBtn, ...(somedayBtn ? [somedayBtn] : [])].find(b => (b.getAttribute?.('data-label') || b.innerText) == label)
         if (!el) throw new Error(`snooze stop not found: ${label}`)
         return el
       }
@@ -22994,6 +23005,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         root,
         row0,
         row1,
+        waitSvg,
         stop,
         dateInput,
         dateValueWrites,
@@ -23056,7 +23068,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       const { env, middles } = makeSnoozeEnv()
       const move = env._snooze_move
       check(
-        'snooze move: first arrow lights 1h from any direction and non-arrow leaves nothing lit',
+        'snooze move: first arrow lights wait from any direction and non-arrow leaves nothing lit',
         ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Enter'].map(k => move(middles, null, k)),
         [[0, 0], [0, 0], [0, 0], [0, 0], null]
       )
@@ -23065,8 +23077,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         [
           move(middles, [0, 0], 'ArrowLeft'),
           move(middles, [0, 0], 'ArrowRight'),
-          move(middles, [0, 6], 'ArrowRight'),
-          move(middles, [0, 6], 'ArrowLeft'),
+          move(middles, [0, 7], 'ArrowRight'),
+          move(middles, [0, 7], 'ArrowLeft'),
           move(middles, [1, 0], 'ArrowLeft'),
           move(middles, [1, 2], 'ArrowRight'),
           move(middles, [2, 0], 'ArrowLeft'),
@@ -23079,8 +23091,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         [
           [0, 0],
           [0, 1],
+          [0, 7],
           [0, 6],
-          [0, 5],
           [1, 0],
           [1, 2],
           [2, 0],
@@ -23092,15 +23104,16 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         ]
       )
       check(
-        'snooze move: Down from seven buttons to three wide buttons, to field and snooze, to box, and stay at ends',
+        'snooze move: Down from eight buttons to three wide buttons, to field and snooze, to box, and stay at ends',
         [
-          ...[0, 1, 2, 3, 4, 5, 6].map(c => move(middles, [0, c], 'ArrowDown')),
+          ...[0, 1, 2, 3, 4, 5, 6, 7].map(c => move(middles, [0, c], 'ArrowDown')),
           ...[0, 1, 2].map(c => move(middles, [1, c], 'ArrowDown')),
           ...[0, 1].map(c => move(middles, [2, c], 'ArrowDown')),
           move(middles, [3, 0], 'ArrowDown'),
           move(middles, [0, 3], 'ArrowUp'),
         ],
         [
+          [1, 0],
           [1, 0],
           [1, 0],
           [1, 0],
@@ -23129,7 +23142,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           move([[100, 200], [150]], [1, 0], 'ArrowUp'),
           move([], null, 'ArrowDown'),
         ],
-        [[2, 0], [1, 1], [1, 2], [0, 1], [0, 3], [0, 5], [0, 0], null]
+        [[2, 0], [1, 1], [1, 2], [0, 2], [0, 4], [0, 6], [0, 0], null]
       )
     }
 
@@ -23165,9 +23178,10 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       await Promise.resolve()
       e.dateInput.valueAsNumber = NOW + 10 * 3_600_000 // valid future date so app Enter WOULD confirm if not stopped
       e.env._on_snooze_input_change()
-      e.dispatchKey('ArrowRight')
-      e.dispatchKey('ArrowRight')
-      e.dispatchKey('ArrowRight')
+      e.dispatchKey('ArrowRight') // wait
+      e.dispatchKey('ArrowRight') // 1h
+      e.dispatchKey('ArrowRight') // 3h
+      e.dispatchKey('ArrowRight') // 6h
       const lit = e.litNames()
       e.appBubble.length = 0
       const ev = e.dispatchKey('Enter')
@@ -23416,7 +23430,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       const e = makeSnoozeEnv(NOW)
       const modal = e.env._snooze_dialog()
       await Promise.resolve()
-      e.dispatchKey('ArrowRight') // 1h
+      e.dispatchKey('ArrowRight') // wait
+      e.dispatchKey('ArrowRight', { repeat: true }) // 1h
       e.dispatchKey('ArrowRight', { repeat: true }) // 3h
       e.dispatchKey('ArrowRight', { repeat: true }) // 6h
       const litAfterRepArrow = e.litNames()
@@ -23448,7 +23463,10 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         countsOpen.push([e.listeners.length, e.pointerListeners.length, e.allWinListeners.length, e.allDocListeners.length])
         e.dispatchKey('ArrowRight')
         if (i % 4 == 0) {
-          if (i == 0) e.dispatchKey('ArrowRight')
+          if (i == 0) {
+            e.dispatchKey('ArrowRight')
+            e.dispatchKey('ArrowRight')
+          }
           e.dispatchKey('Enter') // i=0: 3h; after i=2/i=6 remembered 1d, ArrowRight lands on 3d
           expectedAnswers.push({ time: NOW + (i == 0 ? 3 * 3_600_000 : 3 * 86_400_000), notify: false })
         } else if (i % 4 == 1) {
@@ -23644,8 +23662,9 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       const b = e.env._snooze_dialog()
       const ansB = await settleAnswer(b)
       const midA = [e.env._modal_visible(a), e.listeners.length]
-      e.dispatchKey('ArrowRight')
-      e.dispatchKey('ArrowRight')
+      e.dispatchKey('ArrowRight') // wait
+      e.dispatchKey('ArrowRight') // 1h
+      e.dispatchKey('ArrowRight') // 3h
       const litA = e.litNames()
       e.dispatchKey('Enter')
       const ansA = await settleAnswer(a)
@@ -23715,6 +23734,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       e.dateInput.valueAsNumber = NOW + 20 * 3_600_000
       e.env._on_snooze_input_change()
       const fieldValid = e.canConfirmNow()
+      e.dispatchKey('ArrowRight') // wait
       e.dispatchKey('ArrowRight') // 1h
       e.dispatchKey('ArrowRight') // 3h lit
       // early key check: unrelated keys and dictated text do not measure stop rects or answer
@@ -23855,6 +23875,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       // (a) Open under 6h, select 3h with Right, one movement within 6h (movementX=3), Enter -> 6h
       const m1 = e.env._snooze_dialog()
       await Promise.resolve()
+      e.dispatchKey('ArrowRight') // wait
       e.dispatchKey('ArrowRight') // 1h
       e.dispatchKey('ArrowRight') // 3h
       const litBefore = e.litNames()
@@ -23984,6 +24005,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       const modal = e.env._snooze_dialog()
       await Promise.resolve()
       e.dispatchPointer(e.stop('6h'), 199, 100) // resting pointer on 6h
+      e.dispatchKey('ArrowRight') // wait
       e.dispatchKey('ArrowRight') // 1h
       e.dispatchKey('ArrowRight') // 3h
       e.dispatchKey('ArrowRight') // 6h
@@ -24316,6 +24338,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       const m2 = e.env._snooze_dialog()
       await Promise.resolve()
       e.dispatchPointer(e.dateInput, 211, 180) // parked pointer only records place
+      e.dispatchKey('ArrowRight') // wait
       e.dispatchKey('ArrowRight') // 1h
       e.dispatchKey('ArrowRight') // 3h lit by keys
       e.setActive(e.dateInput) // clicked in place without moving pointer
@@ -25489,8 +25512,9 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       }
     }
 
-    // 50x. 1h option: first arrow from nothing lit lights 1h, Enter and click answer 1h from now,
-    //      and a remembered 1h is lit at the next opening
+    // 50x. wait (first stop) & 1h (second stop) in the shared eight-button dialog:
+    //      first arrow lights wait and Enter waits; remembered wait & inner svg click repeat wait
+    //      and clear the notify box; two Rights from nothing lit light 1h and Enter snoozes 1h
     {
       const NOW = 1_795_700_000_000
       const e = makeSnoozeEnv(NOW)
@@ -25504,11 +25528,46 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         await settleAnswer(m)
       }
 
-      const m1 = e.env._snooze_dialog()
+      // First arrow lights wait; Enter resolves { wait: true }, remembers { label: 'wait' }, resets notify box
+      const mw1 = e.env._snooze_dialog()
       await Promise.resolve()
       e.dateInput.valueAsNumber = NOW + 10 * 3_600_000 // valid future date so app Enter WOULD confirm if not stopped
       e.env._on_snooze_input_change()
+      e.notifyBox.checked = true
       e.dispatchKey('ArrowRight')
+      const litW1 = e.litNames()
+      e.appBubble.length = 0
+      const evW1 = e.dispatchKey('Enter')
+      const ansW1 = await settleAnswer(mw1)
+      await clearIfUnsettled(e, mw1, ansW1)
+      const waitKeyRes = [litW1, !!evW1?.stopped, e.appBubble.slice(), ansW1, e.readStored(), e.notifyBox.checked]
+
+      // Reopen remembers wait; Enter repeats { wait: true }
+      const mw2 = e.env._snooze_dialog()
+      await Promise.resolve()
+      const litW2 = e.litNames()
+      const evW2 = e.dispatchKey('Enter')
+      const ansW2 = await settleAnswer(mw2)
+      await clearIfUnsettled(e, mw2, ansW2)
+
+      // Click on inner SVG child resolves via closest('.button') to { wait: true } and remembers it
+      e.storage.delete(SNOOZE_LAST_KEY)
+      const mw3 = e.env._snooze_dialog()
+      await Promise.resolve()
+      e.notifyBox.checked = true
+      e.env._on_snooze({ target: e.waitSvg })
+      const ansW3 = await settleAnswer(mw3)
+      await clearIfUnsettled(e, mw3, ansW3)
+      const waitClickRes = [ansW3, e.readStored(), e.notifyBox.checked, e.stop('wait').hidden]
+
+      // Two Rights from nothing lit light 1h; Enter snoozes for 1h and remembers 1h
+      e.storage.delete(SNOOZE_LAST_KEY)
+      const m1 = e.env._snooze_dialog()
+      await Promise.resolve()
+      e.dateInput.valueAsNumber = NOW + 10 * 3_600_000
+      e.env._on_snooze_input_change()
+      e.dispatchKey('ArrowRight') // wait
+      e.dispatchKey('ArrowRight') // 1h
       const lit1 = e.litNames()
       e.appBubble.length = 0
       let err1 = null
@@ -25563,21 +25622,64 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       await settleAnswer(m4)
 
       check(
-        'snooze dialog 1h: first arrow lights 1h, Enter and click answer 1h from now, and remembered 1h opens lit',
+        'snooze dialog wait & 1h: first arrow lights wait and Enter waits, two Rights light 1h and Enter snoozes 1h, and remembered choice opens lit',
         [
           firstArrowLit,
+          waitKeyRes,
+          [litW2, !!evW2?.stopped, ansW2],
+          waitClickRes,
           [lit1, err1, !!ev1?.stopped, bubble1, ans1, rec1],
           [lit2, err2, !!ev2?.stopped, bubble2, ans2],
           [err3, ans3, rec3, lit4],
           [e.allWinListeners.length, e.allDocListeners.length, e.litNames().length],
         ],
         [
-          [['1h'], ['1h'], ['1h'], ['1h']],
+          [['wait'], ['wait'], ['wait'], ['wait']],
+          [['wait'], true, [], { wait: true }, { label: 'wait' }, false],
+          [['wait'], true, { wait: true }],
+          [{ wait: true }, { label: 'wait' }, false, false],
           [['1h'], null, true, [], { time: NOW + 1 * 3_600_000, notify: false }, { label: '1h' }],
           [['1h'], null, true, [], { time: T2 + 1 * 3_600_000, notify: false }],
           [null, { time: T3 + 1 * 3_600_000, notify: false }, { label: '1h' }, ['1h']],
           [0, 0, 0],
         ]
+      )
+
+      // 50x2. Fixed shared view: moon is hidden, omitted from stops, remembered wait lights nothing & Enter/click do nothing
+      const modalHtml = fs.readFileSync(path.join(__dirname, '..', 'todoer-snooze-modal.html'), 'utf8')
+      const hasHiddenCss = /\.snooze-modal \.button\[hidden\]\s*\{\s*display:\s*none;\s*\}/.test(modalHtml)
+      const fx = makeSnoozeEnv(NOW, { fixed: true })
+      fx.storage.set(SNOOZE_LAST_KEY, JSON.stringify({ label: 'wait' }))
+      const mf = fx.env._snooze_dialog()
+      await Promise.resolve()
+      const stops0 = fx.env._snooze_rows(fx.root)[0].map(el => el.getAttribute?.('data-label') || el.innerText)
+      const fxLitOpen = fx.litNames()
+      const fxHidden = fx.stop('wait').hidden
+      fx.dispatchKey('Enter')
+      const afterEnterOpen = fx.isVisible()
+      fx.env._on_snooze({ target: fx.waitSvg })
+      const afterClickOpen = fx.isVisible()
+      let fxFirstArrow = null
+      if (fx.isVisible()) {
+        fx.dispatchKey('ArrowRight')
+        fxFirstArrow = fx.litNames()
+        fx.dispatchKey('Escape')
+      }
+      const fxAns = await settleAnswer(mf)
+      await clearIfUnsettled(fx, mf, fxAns)
+      check(
+        'wait s2: fixed view hides moon, omits it from dialog stops, leaves remembered wait unlit, and ignores Enter & click',
+        { hasHiddenCss, fxHidden, stops0, fxLitOpen, afterEnterOpen, afterClickOpen, fxFirstArrow, fxAns },
+        {
+          hasHiddenCss: true,
+          fxHidden: true,
+          stops0: ['1h', '3h', '6h', '1d', '3d', '7d', '28d'],
+          fxLitOpen: [],
+          afterEnterOpen: true,
+          afterClickOpen: true,
+          fxFirstArrow: ['1h'],
+          fxAns: undefined,
+        }
       )
     }
 
@@ -25632,7 +25734,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         [hasMarkup, rowLens, atDate, stillDate, atNotify, atSomeday, staySomeday, upFromSomeday, backToSomeday, leftOfSomeday, pointerSomeday, err1, ans1, rec1, reopenLit, err2, ans2, e.alerts],
         [
           true,
-          [7, 3, 2, 2],
+          [8, 3, 2, 2],
           [['date'], true],
           [false, ['date']],
           ['notify'],
@@ -27283,7 +27385,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       }
       return {
         env, win, body, pinned, todoerItem, mainW, delW, snzW, mkW, addPin, cards, cmds, bus,
-        makeItem, render, rows, banner, count, btns, saveOrder,
+        makeItem, removeItem: id => { const i = items.findIndex(x => x.id == id); if (i >= 0) items.splice(i, 1); byId.delete(id) }, render, rows, banner, count, btns, saveOrder, timers, getBox: () => box,
         setNow: t => (clock = t), setBox: v => (box = v), saves: () => todoerSaves,
         parses: () => parses, resetParses: () => (parses = 0), eval: s => vm.runInContext(s, env),
         val: (u = uid) => JSON.parse(bus.map.get(u ? `mindpage_todoer_dnd:${u}` : 'mindpage_todoer_dnd') ?? 'null'),
@@ -28332,7 +28434,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       const before = [w.rows(w.mainW), w.count(w.mainW)]
       b._global_store._todoer = { snoozed: 0, unsnoozed: T0, wake: { by: 'wait', at: T0 } }
       w.render()
-      const held = [w.rows(w.mainW), w.count(w.mainW), w.env._dnd_attention(b, null, 'main', null), w.env._held_listed(w.pinned, 'b'), w.env._todo_buttons(b).map(x => x.name)]
+      const held = [w.rows(w.mainW), w.count(w.mainW), w.env._held_listed(w.pinned, 'b'), w.env._todo_buttons(b).map(x => x.name)]
       delete b._global_store._todoer.wake
       delete b._global_store._todoer.unsnoozed
       w.render()
@@ -28346,7 +28448,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         { before, held, without, fresh: [fresh.rows(fresh.mainW), fresh.count(fresh.mainW)] },
         {
           before: [['a', 'b'], '0'],
-          held: [['a'], '1', true, true, ['agent', 'done', 'snooze', 'cancel', 'up', 'down']],
+          held: [['a'], '1', true, ['agent', 'done', 'snooze', 'cancel', 'up', 'down']],
           without: [['a', 'b'], '0'],
           fresh: [['y'], '1'],
         }
@@ -28359,8 +28461,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       w.env._dnd_toggle(true)
       check(
         'wait: mismatched wake.at holds nothing while matching wait mark holds',
-        { rows: w.rows(w.mainW), count: w.count(w.mainW), attnA: w.env._dnd_attention(a, null, 'main', null), attnB: w.env._dnd_attention(b, null, 'main', null) },
-        { rows: ['a'], count: '1', attnA: false, attnB: true }
+        { rows: w.rows(w.mainW), count: w.count(w.mainW), heldA: w.env._held_listed(w.pinned, 'a'), heldB: w.env._held_listed(w.pinned, 'b') },
+        { rows: ['a'], count: '1', heldA: false, heldB: true }
       )
     }
     {
@@ -28475,120 +28577,325 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         { afterDrop: [true, 1, 'wait', false, '1'], afterAct: [true, 1, 'wait', false, '2'] }
       )
     })())
+
+    // 10b. Sitting 2 review-0 fixes (deferred dialog re-check, fixed view, banner drop off-race,
+    //      take-back in both orders, and release-coordinate rules)
     async_rows.push((async () => {
-      const storage = new Map()
-      const keyListeners = []
-      let currentModal = null
-      let resolveModal = null
-      const root = new El('div')
-      root.className = 'snooze-modal'
-      const r0 = new El('div')
-      r0.className = 'row'
-      const waitBtn = new El('div')
-      waitBtn.className = 'button wait'
-      waitBtn.setAttribute('data-label', 'wait')
-      const svg = new El('svg')
-      waitBtn.appendChild(svg)
-      const btn1h = new El('div')
-      btn1h.className = 'button'
-      btn1h.innerText = '1h'
-      r0.appendChild(waitBtn)
-      r0.appendChild(btn1h)
-      const custom = new El('div')
-      custom.className = 'custom'
-      const dateInput = new El('input')
-      dateInput.value = ''
-      const snzBtn = new El('div')
-      snzBtn.className = 'button snooze'
-      snzBtn.innerText = 'snooze'
-      custom.appendChild(dateInput)
-      custom.appendChild(snzBtn)
-      const notify = new El('div')
-      notify.className = 'notify'
-      const notifyBox = new El('input')
-      notifyBox.checked = true
-      const hint = new El('span')
-      hint.className = 'hint'
-      const lbl = new El('label')
-      lbl.appendChild(notifyBox)
-      lbl.appendChild(hint)
-      notify.appendChild(lbl)
-      root.appendChild(r0)
-      root.appendChild(custom)
-      root.appendChild(notify)
-      const body = new El('body')
-      body.appendChild(root)
-      class SDate extends RealDate { static now() { return T0 } }
-      SDate.prototype.toInputValue = () => '2026-12-06T12:00'
-      const td = { store: {}, read: () => '<div class="snooze-modal">__onclick__ __onchange__ __onnotify__</div>', dispatch_task() {} }
-      const sEnv = {
-        Date: SDate, Set, Map, Array, Object, String, Number, Math, RegExp, JSON, Promise,
-        localStorage: { getItem: k => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, String(v)) },
-        Notification: { permission: 'granted' },
-        _todoer: td,
-        alert() {},
-        fatal: m => { throw new Error(m) },
-        setTimeout: fn => fn(),
-        _update_dom: () => Promise.resolve(),
-        _modal: () => {
-          currentModal = new Promise(res => { resolveModal = res })
-          return currentModal
-        },
-        _modal_visible: m => m === currentModal && !!currentModal,
-        _modal_update() {},
-        _modal_close: (m, out) => {
-          if (m !== currentModal) return
-          const r = resolveModal
-          currentModal = resolveModal = null
-          r(out)
-        },
-        window: {
-          addEventListener: (ev, fn) => { if (ev == 'keydown') keyListeners.push(fn) },
-          removeEventListener: (ev, fn) => { const i = keyListeners.indexOf(fn); if (ev == 'keydown' && i >= 0) keyListeners.splice(i, 1) },
-        },
-        document: {
-          activeElement: null,
-          querySelector: s => ({
-            '.snooze-modal': root,
-            '.snooze-modal .custom input': dateInput,
-            '.snooze-modal .button.snooze': snzBtn,
-            '.snooze-modal .notify input': notifyBox,
-            '.snooze-modal .notify .hint': hint,
-            '.snooze-modal .notify label': lbl,
-          })[s] ?? null,
-          querySelectorAll: s => (s == '.snooze-modal .lit' ? [waitBtn, btn1h, dateInput, snzBtn, notifyBox].filter(e => e.classList.contains('lit')) : []),
-        },
-      }
-      vm.createContext(sEnv)
-      const sCode =
-        src.match(/\nconst SNOOZE_LAST_KEY = [^\n]*\n/)[0] +
-        snoozePairConsts +
-        src.match(/\nconst _notify_permission = [^\n]*\n/)[0] +
-        pick(['_snooze_move', '_snooze_key', '_snooze_rows', '_snooze_last_read', '_snooze_last_write', '_snooze_dialog', '_snooze_time', '_on_snooze', '_snooze_input', '_on_snooze_input_change', '_snooze_close', '_on_snooze_notify', '_snooze_hint', '_snooze_tomorrow', '_snooze_weekend', '_snooze_next_week']).join('\n')
-      vm.runInContext(sCode, sEnv)
-      const m1 = sEnv._snooze_dialog()
-      await Promise.resolve()
-      let err1 = null
-      try { sEnv._on_snooze({ target: svg }) } catch (e) { err1 = e.message }
-      if (currentModal) sEnv._modal_close(currentModal, undefined)
-      const ans1 = err1 ? null : await m1
-      await Promise.resolve()
-      const saved = storage.get('mindpage_todoer_snooze_last') ?? null
-      const m2 = sEnv._snooze_dialog()
-      await Promise.resolve()
-      const litOnReopen = [waitBtn.classList.contains('lit'), btn1h.classList.contains('lit')]
-      let err2 = null
-      try {
-        for (const fn of [...keyListeners]) fn({ key: 'Enter', code: 'Enter', preventDefault() {}, stopPropagation() {} })
-      } catch (e) { err2 = e.message }
-      const ans2 = currentModal ? 'still-open' : await m2
-      if (currentModal) sEnv._modal_close(currentModal, undefined)
+      const bus = makeBus()
+      const a = mkDnd({ now: T0, bus, pinnedStore: { _todoer: { '#todo': 's_t1,s_t2,s_t3', version: 1 } } })
+      const b = mkDnd({ now: T0, bus, pinnedStore: { _todoer: { '#todo': 's_t1,s_t2,s_t3', version: 1 } } })
+      const t1a = a.makeItem('t1', '#t1\n#todo snoozed via drop', { todo: true, time: T0 })
+      const t2a = a.makeItem('t2', '#t2\n#todo snoozed via bin', { todo: true, time: T0 - 1 })
+      a.makeItem('t3', '#t3\n#todo keep', { todo: true, time: T0 - 2 })
+      const t1b = b.makeItem('t1', '#t1\n#todo snoozed via drop', { todo: true, time: T0 })
+      const t2b = b.makeItem('t2', '#t2\n#todo snoozed via bin', { todo: true, time: T0 - 1 })
+      a.render()
+      let res1, res2
+      // (a) snooze_bin drop opens dialog; peer snoozes #t1 with reminder before user answers Wait (without prior redraw on A)
+      a.setBox('#t1')
+      a.env._snooze_dialog = () => new Promise(r => { res1 = r })
+      const list = a.mainW.querySelector('.list')
+      const snzBin = a.mainW.querySelector('.snooze.bin')
+      const row1 = list.children.find(el => el.getAttribute('data-id') == 't1')
+      snzBin.appendChild(row1)
+      list.sortable.options.onEnd({ item: row1, to: snzBin, oldIndex: 0 })
+      b.env._snooze(t1b, { time: T0 + 3_600_000, notify: true })
+      t1a._global_store._todoer = JSON.parse(JSON.stringify(t1b._global_store._todoer))
+      t1a.resetSaves()
+      res1({ wait: true })
+      await Promise.resolve(); await Promise.resolve(); await Promise.resolve()
+      const dropState = [a.env._dnd_on(), t1a.saves, t1a._global_store._todoer.snoozed, t1a._global_store._todoer.notify, t1a._global_store._todoer.wake ?? null, a.getBox(), a.rows(a.mainW).includes('t1')]
+      // (b) _bin_act opens dialog; peer snoozes #t2 with reminder and delivers to A before Wait confirms
+      a.setBox('#t2')
+      a.env._snooze_dialog = () => new Promise(r => { res2 = r })
+      const row2 = a.mainW.querySelector('.list').children.find(el => el.getAttribute('data-id') == 't2')
+      const pAct = a.env._bin_act('snooze', t2a, row2, false)
+      b.env._snooze(t2b, { time: T0 + 7_200_000, notify: true })
+      t2a._global_store._todoer = JSON.parse(JSON.stringify(t2b._global_store._todoer))
+      a.env._on_global_store_change('t2', true)
+      t2a.resetSaves()
+      res2({ wait: true })
+      const actOk = await pAct
+      const actState = [actOk, a.env._dnd_on(), t2a.saves, t2a._global_store._todoer.snoozed, t2a._global_store._todoer.notify, t2a._global_store._todoer.wake ?? null, a.getBox()]
       check(
-        'wait: snooze dialog remembers wait via data-label, clicks through inner svg, and repeats on Enter',
-        { err1, ans1, saved, notifyReset: notifyBox.checked, litOnReopen, err2, ans2 },
-        { err1: null, ans1: { wait: true }, saved: '{"label":"wait"}', notifyReset: false, litOnReopen: [true, false], err2: null, ans2: { wait: true } }
+        'wait s2: deferred dialog refused when todo was snoozed with reminder in another window',
+        { dropState, actState },
+        {
+          dropState: [false, 0, T0 + 3_600_000, true, null, '#t1', false],
+          actState: [false, false, 0, T0 + 7_200_000, true, null, '#t2'],
+        }
       )
     })())
+    async_rows.push((async () => {
+      const w = mkDnd({ now: T0, pinnedStore: { _todoer: { '#todo': 's_d,s_u,s_x,s_k', version: 1 } } })
+      const d = w.makeItem('d', '#d\n#todo delegated', { todo: true, time: T0 })
+      const u = w.makeItem('u', '#u\n#todo untagged', { todo: true, time: T0 - 1 })
+      const x = w.makeItem('x', '#x\n#todo deleted', { todo: true, time: T0 - 2 })
+      w.makeItem('k', '#k\n#todo keep', { todo: true, time: T0 - 3 })
+      w.render()
+      const askBin = async (it, mutate) => {
+        let res
+        w.env._snooze_dialog = () => new Promise(r => { res = r })
+        const row = w.mainW.querySelector('.list').children.find(el => el.getAttribute('data-id') == it.id)
+        const p = w.env._bin_act('snooze', it, row, false)
+        mutate()
+        it.resetSaves()
+        res({ wait: true })
+        const ok = await p
+        return [ok, w.env._dnd_on(), it.saves, it._global_store._todoer?.wake ?? null]
+      }
+      const resDel = await askBin(d, () => {
+        d._global_store._agent = { state: { held: 'agent', reason: 'working', epoch: 1, rev: 1, surfaced: 0, updated: T0 } }
+      })
+      const resUntag = await askBin(u, () => {
+        u.write('#u\nplain note')
+      })
+      const resGone = await askBin(x, () => {
+        w.removeItem('x')
+      })
+      // Also test snooze_bin drop when deleted mid-dialog (row not re-inserted, selection stays)
+      const g = w.makeItem('g', '#g\n#todo drop-gone', { todo: true, time: T0 - 4 })
+      w.render()
+      w.setBox('#g')
+      let resG
+      w.env._snooze_dialog = () => new Promise(r => { resG = r })
+      const list1 = w.mainW.querySelector('.list')
+      const snzBin = w.mainW.querySelector('.snooze.bin')
+      const rowG = list1.children.find(el => el.getAttribute('data-id') == 'g')
+      snzBin.appendChild(rowG)
+      list1.sortable.options.onEnd({ item: rowG, to: snzBin, oldIndex: 0 })
+      w.removeItem('g')
+      g.resetSaves()
+      resG({ wait: true })
+      await Promise.resolve(); await Promise.resolve(); await Promise.resolve()
+      const resDropGone = [w.env._dnd_on(), g.saves, w.getBox(), w.rows(w.mainW).includes('g')]
+      // Banner drop when item deleted mid-drag: must not throw, leaves banner intact, no sync destroy
+      const z = w.makeItem('z', '#z\n#todo banner-gone', { todo: true, time: T0 - 5 })
+      w.render()
+      w.env._dnd_toggle(true)
+      const dnd = w.banner(w.mainW)
+      const list2 = w.mainW.querySelector('.list')
+      let syncDestroyed = false
+      dnd.sortable.destroy = () => { syncDestroyed = true }
+      list2.sortable.destroy = () => { syncDestroyed = true }
+      const rowZ = list2.children.find(el => el.getAttribute('data-id') == 'z')
+      w.removeItem('z')
+      z.resetSaves()
+      let bannerErr = null
+      try {
+        dnd.appendChild(rowZ)
+        list2.sortable.options.onEnd({ item: rowZ, to: dnd, oldIndex: 0 })
+      } catch (err) {
+        bannerErr = err?.message ?? String(err)
+      }
+      const resBannerGone = [bannerErr, z.saves, dnd.children.length, dnd.firstChild?.className ?? '', w.rows(w.mainW).includes('z'), syncDestroyed]
+      check(
+        'wait s2: deferred dialog refused on delegation, tag removal, or deletion, and banner drop on deleted item does not throw',
+        { resDel, resUntag, resGone, resDropGone, resBannerGone },
+        {
+          resDel: [false, false, 0, null],
+          resUntag: [false, false, 0, null],
+          resGone: [false, false, 0, null],
+          resDropGone: [false, 0, '#g', false],
+          resBannerGone: [null, 0, 1, 'list-item', false, false],
+        }
+      )
+    })())
+    {
+      const fx = mkDnd({ now: T0, fixed: true })
+      const it = fx.makeItem('f', '#f\n#todo shared view', { todo: true, time: T0 })
+      fx.render()
+      it.resetSaves()
+      const ret = fx.env._dnd_wait(it)
+      check(
+        'wait s2: direct _dnd_wait refuses silently on fixed shared view without saving or toggling mode',
+        [ret, it.saves, it._global_store._todoer?.wake ?? null, fx.env._dnd_on()],
+        [false, 0, null, false]
+      )
+    }
+    {
+      const bus = makeBus({ auto: false })
+      const a = mkDnd({ now: T0, bus, pinnedStore: { _todoer: { '#todo': 's_t1,s_t2', version: 1 } } })
+      const b = mkDnd({ now: T0, bus, pinnedStore: { _todoer: { '#todo': 's_t1,s_t2', version: 1 } } })
+      a.makeItem('t1', '#t1\n#todo one', { todo: true, time: T0 })
+      const t2 = a.makeItem('t2', '#t2\n#todo two', { todo: true, time: T0 - 1 })
+      a.render()
+      a.env._dnd_toggle(true)
+      bus.flush()
+      a.setBox('#t2')
+      const dnd = a.banner(a.mainW)
+      const list = a.mainW.querySelector('.list')
+      let syncDestroyed = false
+      dnd.sortable.destroy = () => { syncDestroyed = true }
+      list.sortable.destroy = () => { syncDestroyed = true }
+      const row2 = list.children.find(el => el.getAttribute('data-id') == 't2')
+      // Peer turns DND off while A's drag defers the redraw
+      b.env._dnd_toggle(false)
+      t2.resetSaves()
+      a.timers.length = 0
+      a.win.Sortable.dragged = row2
+      dnd.appendChild(row2)
+      list.sortable.options.onEnd({ item: row2, to: dnd, oldIndex: 1 })
+      a.win.Sortable.dragged = null
+      const duringEnd = [a.env._dnd_on(), b.env._dnd_on(), syncDestroyed, t2.saves, t2._global_store._todoer?.wake ?? null, a.rows(a.mainW), a.getBox()]
+      while (a.timers.length) a.timers.shift()()
+      const afterFlush = [!a.banner(a.mainW), a.rows(a.mainW)]
+      check(
+        'wait s2: banner drop after another window turned DND off refuses without toggling on or destroying Sortable',
+        { duringEnd, afterFlush },
+        { duringEnd: [false, false, false, 0, null, ['t1', 't2'], '#t2'], afterFlush: [true, ['t1', 't2']] }
+      )
+    }
+    async_rows.push((async () => {
+      const w = mkDnd({ now: T0, pinnedStore: { _todoer: { '#todo': 's_k', version: 1 } } })
+      w.makeItem('k', '#k\n#todo keep', { todo: true, time: T0 })
+      const t = w.makeItem('t', '#t\n#todo [working] task', {
+        todo: true,
+        time: T0 - 1,
+        store: { _agent: { state: { held: 'agent', reason: 'working', epoch: 1, rev: 1, surfaced: 0, updated: T0 } } },
+      })
+      w.render()
+      const tbOk = await w.env._takeback(t)
+      const cmdId = w.cmds[w.cmds.length - 1]?.cmd?.id
+      w.render()
+      t.resetSaves()
+      w.setBox('#t')
+      const directBefore = w.env._dnd_wait(t)
+      w.env._snooze_dialog = () => Promise.resolve({ wait: true })
+      const rowT = w.mainW.querySelector('.list').children.find(el => el.getAttribute('data-id') == 't') ?? null
+      const actBefore = await w.env._bin_act('snooze', t, rowT, false)
+      const list = w.mainW.querySelector('.list')
+      const snzBin = w.mainW.querySelector('.snooze.bin')
+      if (rowT) {
+        snzBin.appendChild(rowT)
+        list.sortable.options.onEnd({ item: rowT, to: snzBin, oldIndex: 0 })
+      }
+      await Promise.resolve(); await Promise.resolve(); await Promise.resolve()
+      const beforeAck = [tbOk, directBefore, actBefore, t.saves, t._global_store._todoer?.wake ?? null, w.env._dnd_on(), w.rows(w.mainW).includes('t'), w.getBox()]
+      const probeWait = { id: 'pw', _global_store: { _todoer: { snoozed: 0, unsnoozed: T0, wake: { by: 'wait', at: T0 } } } }
+      const attnPendingTb = w.env._dnd_attention(probeWait, null, 'main', { id: 'c', kind: 'takeback' })
+      // Bridge acknowledges take-back: now wait succeeds
+      t._global_store._agent = { state: { held: 'owner', reason: 'taken', epoch: 2, rev: 2, surfaced: 1, updated: T0 + 20, acked: { [cmdId]: true } } }
+      t._global_store._todoer = { unsnoozed: T0 + 20 }
+      w.setNow(T0 + 30)
+      t.resetSaves()
+      const afterAckOk = w.env._dnd_wait(t)
+      check(
+        'wait s2: take-back then wait before ack is refused, _dnd_attention returns false for pending take-back, and wait succeeds after ack',
+        { beforeAck, attnPendingTb, afterAck: [afterAckOk, t.saves, w.env._dnd_on(), w.count(w.mainW)] },
+        { beforeAck: [true, false, false, 0, null, false, true, '#t'], attnPendingTb: false, afterAck: [true, 1, true, '1'] }
+      )
+    })())
+    async_rows.push((async () => {
+      const w = mkDnd({ now: T0, pinnedStore: { _todoer: { '#todo': 's_k,s_p', version: 1 } } })
+      w.makeItem('k', '#k\n#todo keep', { todo: true, time: T0 })
+      const p = w.makeItem('p', '#p\n#todo [question] project', {
+        todo: true,
+        time: T0 - 1,
+        store: { _agent: { state: { held: 'agent', project: true, reason: 'question', epoch: 1, rev: 1, surfaced: 1, updated: T0 } } },
+      })
+      w.render()
+      w.env._dnd_wait(p)
+      const whileWaited = [w.rows(w.mainW), w.count(w.mainW)]
+      const tbOk = await w.env._takeback(p)
+      const cmdId = w.cmds[w.cmds.length - 1]?.cmd?.id
+      const afterTbStore = [p._global_store._todoer.snoozed, p._global_store._todoer.unsnoozed, 'wake' in p._global_store._todoer]
+      w.render()
+      const pendingShown = [w.rows(w.mainW).includes('p'), w.count(w.mainW)]
+      // Even if a stale matching wait wake sits in the shared store, pending take-back keeps it drawn
+      p._global_store._todoer.wake = { by: 'wait', at: T0 }
+      w.render()
+      const staleWakeShown = [w.rows(w.mainW).includes('p'), w.count(w.mainW)]
+      // Bridge acknowledgment fields: reason 'taken', new unsnoozed, snoozed removed
+      delete p._global_store._todoer.snoozed
+      p._global_store._todoer.unsnoozed = T0 + 50
+      p._global_store._agent = { state: { held: 'owner', project: true, reason: 'taken', epoch: 2, rev: 2, surfaced: 2, updated: T0 + 50, acked: { [cmdId]: true } } }
+      w.render()
+      const afterAckShown = [w.rows(w.mainW).includes('p'), w.count(w.mainW)]
+      check(
+        'wait s2: wait then take-back strips wait wake (keeping snoozed/unsnoozed) and shows project before ack, with stale wake, and after bridge ack',
+        { whileWaited, tbOk, afterTbStore, pendingShown, staleWakeShown, afterAckShown },
+        {
+          whileWaited: [['k'], '1'],
+          tbOk: true,
+          afterTbStore: [0, T0, false],
+          pendingShown: [true, '0'],
+          staleWakeShown: [true, '0'],
+          afterAckShown: [true, '0'],
+        }
+      )
+    })())
+    {
+      const w = mkDnd({ now: T0, pinnedStore: { _todoer: { '#todo': 's_a,s_b,s_r', version: 1 } } })
+      const a = w.makeItem('a', '#a\n#todo fallback', { todo: true, time: T0 })
+      const b = w.makeItem('b', '#b\n#todo todo', { todo: true, time: T0 - 1 })
+      const r = w.makeItem('r', CHAT('#r', 'bb22', 'waiting reply'), { time: T0 - 2 })
+      w.env._start_notifier()
+      w.render()
+      w.env._dnd_toggle(true)
+      const rect = { left: 10, right: 270, top: 100, bottom: 132, width: 260, height: 32 }
+      const setRect = () => { const d = w.banner(w.mainW); if (d) d.getBoundingClientRect = () => rect }
+      setRect()
+      const list = w.mainW.querySelector('.list')
+      const dnd = w.banner(w.mainW)
+      const doneBin = w.mainW.querySelector('.done.bin')
+      const rowB = list.children.find(el => el.getAttribute('data-id') == 'b')
+      const rowR = list.children.find(el => el.getAttribute('data-id') == 'r')
+      // 1. Todo with target=dnd released outside (mouse & touch) -> refused, row back
+      b.resetSaves()
+      w.setBox('#b')
+      dnd.appendChild(rowB)
+      list.sortable.options.onEnd({ item: rowB, to: dnd, oldIndex: 1, originalEvent: { clientX: 100, clientY: 300 } })
+      const outMouse = [b.saves, b._global_store._todoer?.wake ?? null, w.rows(w.mainW), dnd.children.length, w.getBox()]
+      dnd.appendChild(rowB)
+      list.sortable.options.onEnd({ item: rowB, to: dnd, oldIndex: 1, originalEvent: { changedTouches: [{ clientX: 350, clientY: 115 }] } })
+      const outTouch = [b.saves, w.rows(w.mainW)]
+      // 2. Reply with target=done_bin released inside dnd (mouse & touch) -> refused, reply NOT cleared
+      r.resetSaves()
+      w.setBox('#r')
+      doneBin.appendChild(rowR)
+      list.sortable.options.onEnd({ item: rowR, to: doneBin, oldIndex: 2, originalEvent: { clientX: 100, clientY: 115 } })
+      const inBinMouse = [r.saves, r._global_store._todoer?.cleared ?? null, w.rows(w.mainW), doneBin.children.length, w.getBox()]
+      doneBin.appendChild(rowR)
+      list.sortable.options.onEnd({ item: rowR, to: doneBin, oldIndex: 2, originalEvent: { changedTouches: [{ clientX: 10, clientY: 100 }] } })
+      const inBinTouch = [r.saves, r._global_store._todoer?.cleared ?? null, w.rows(w.mainW)]
+      // 3. Plain todo released inside dnd -> waits
+      dnd.appendChild(rowB)
+      list.sortable.options.onEnd({ item: rowB, to: dnd, oldIndex: 1, originalEvent: { clientX: 100, clientY: 115 } })
+      const okWait = [b.saves, b._global_store._todoer?.wake?.by ?? null, w.count(w.mainW)]
+      // 4. Plain reply released inside done_bin (outside dnd) -> cleared
+      setRect()
+      const list2 = w.mainW.querySelector('.list')
+      const doneBin2 = w.mainW.querySelector('.done.bin')
+      const rowR2 = list2.children.find(el => el.getAttribute('data-id') == 'r')
+      if (rowR2) {
+        doneBin2.appendChild(rowR2)
+        list2.sortable.options.onEnd({ item: rowR2, to: doneBin2, oldIndex: list2.children.indexOf(rowR2), originalEvent: { clientX: 400, clientY: 180 } })
+      }
+      const okReply = rowR2 ? [r.saves, (r._global_store._todoer?.cleared ?? []).length] : ['missing-after-refusal', r.saves]
+      // 5. Missing coordinates -> target decides as today
+      const dnd2 = w.banner(w.mainW)
+      const rowA = list2.children.find(el => el.getAttribute('data-id') == 'a')
+      a.resetSaves()
+      if (rowA) {
+        dnd2.appendChild(rowA)
+        list2.sortable.options.onEnd({ item: rowA, to: dnd2, oldIndex: 0 })
+      }
+      const okNoCoord = [a.saves, a._global_store._todoer?.wake?.by ?? null, w.count(w.mainW)]
+      check(
+        'wait s2: release coordinates refuse off-banner waits and over-banner bin drops (mouse & touch) while plain drops act',
+        { outMouse, outTouch, inBinMouse, inBinTouch, okWait, okReply, okNoCoord },
+        {
+          outMouse: [0, null, ['a', 'b', 'r'], 1, '#b'],
+          outTouch: [0, ['a', 'b', 'r']],
+          inBinMouse: [0, null, ['a', 'b', 'r'], 0, '#r'],
+          inBinTouch: [0, null, ['a', 'b', 'r']],
+          okWait: [1, 'wait', '1'],
+          okReply: [1, 1],
+          okNoCoord: [1, 'wait', '2'],
+        }
+      )
+    }
   }
   // the item's files are embedded in the #todoer item's own text, where the app expands every
   // macro opener that no backslash escapes, also in code and comments (a preview of another item
