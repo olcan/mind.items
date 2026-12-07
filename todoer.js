@@ -1695,11 +1695,16 @@ function _snooze(item, { time, notify }) {
 // snoozes to "someday" every todo of the group that item `name` heads, returns how many
 // | **a group's todos** | the todos that the item names in its own text (not a tag that only an agent's reply in it names), and the todos named under it (`name/...`); a name is one item's own (two items that share a label have none, nor has an item under the reserved label `log`), and never the todo tag itself, which is the label of every todo that begins with it
 // | **left alone** | the item itself, a todo already at "someday", a todo that this window lists as delegated, and whatever no list shows as a todo
-// | **a link for it** | in the group's own item: `[snooze all](javascript:_snooze_group("name"))` (set at welcome; double quotes: the app's link handler breaks on single ones). A todo's row shows the first 200 characters after its todo tag and cannot draw such a link: in a group todo shorter than that the row shows a "snooze all" that does nothing, and the one in the item is the one that works
+// | **a link for it** | in the group's own item: `[snooze all](javascript:_snooze_group("name"))` (set at welcome; double quotes: the app's link handler breaks on single ones). A todo's row shows the first 200 characters after its todo tag and cannot draw such a link: in a group todo shorter than that the row shows a "snooze all" that does nothing, and the one in the item is the one that works. A press says in the app's message box how many todos it snoozed.
 function snooze_group(name) {
+  return _snooze_group_todos(name)?.count ?? 0
+}
+// the label of the group that item `name` heads and how many of its todos went to "someday" now;
+// null, after an alert, where no item has that name
+function _snooze_group_todos(name) {
   const label = '#' + String(name ?? '').trim().toLowerCase().replace(/^#/, '')
   const group = label.length > 1 && label != '#todo' ? _item(label, { silent: true }) : null
-  if (!group || group.name != group.label) return alert(`snooze_group: no item named ${label}`), 0
+  if (!group || group.name != group.label) return alert(`snooze_group: no item named ${label}`), null
   // (the grammar view has an agent's regions as tokens, so the tags read here are the item's own)
   const own = _parse_tags(group.read().toLowerCase()).visible
   const names = new Set([..._resolve_tags(label, own), ..._labels(nested => nested.startsWith(label + '/'))])
@@ -1712,7 +1717,12 @@ function snooze_group(name) {
     _snooze(item, { time: SNOOZE_SOMEDAY })
     count++
   }
-  return count
+  return { label, count }
+}
+// what a press of a group's link did, for the app's message box. the box reads its text as markdown:
+// the label (the name that the lookup matched, so a tag) is a code span, which a tag cannot close
+function _snooze_group_message({ label, count }) {
+  return count ? `snoozed ${count} todo${count == 1 ? '' : 's'} of \`${label}\` to someday` : `nothing to snooze in \`${label}\``
 }
 
 // the snooze dialog's box changed: a check asks THIS device's notification permission when the
@@ -3272,7 +3282,12 @@ function _bin_buttons_room() {
 // script; the first evaluation's keep working), as _start_notifier's
 function _on_welcome() {
   _start_sweep()
-  window._snooze_group = name => void snooze_group(name) // for a group todo's own link (see snooze_group)
+  // for a group todo's own link (see snooze_group): a press says what it did, in the app's message box
+  // (an unknown name has had its alert)
+  window._snooze_group = name => {
+    const done = _snooze_group_todos(name)
+    if (done) _modal_alert(_snooze_group_message(done))
+  }
   if (!window._todoer_bin_buttons) {
     window._todoer_bin_buttons = true
     window.addEventListener('resize', () => void _bin_buttons_room())

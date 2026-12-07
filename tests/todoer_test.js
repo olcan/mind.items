@@ -122,6 +122,8 @@ const picked =
     '_snooze_close',
     '_snooze',
     'snooze_group',
+    '_snooze_group_todos',
+    '_snooze_group_message',
     '_on_snooze_notify',
     '_snooze_hint',
     '_run_deferred_renders',
@@ -2170,15 +2172,18 @@ const { replaceTags, parseTags, hash_64_fnv1a } = (() => {
     const before = stores()
     const first = context.snooze_group('GRP')
     const after = stores()
-    const again = [context.snooze_group('#grp'), stores() == after]
-    const missing = [context.snooze_group('nope'), context.snooze_group('log'), context.snooze_group(''), context.snooze_group('todo'), stores() == after]
+    // (the link's collector answers with the label as looked up and the count; null after its alert)
+    const again = [context.snooze_group('#grp'), context._snooze_group_todos(' #Grp '), stores() == after]
+    const missing = [context.snooze_group('nope'), context.snooze_group('log'), context.snooze_group(''), context.snooze_group('todo'), context._snooze_group_todos('nope'), stores() == after]
+    const said = [{ label: '#grp', count: 4 }, { label: '#grp', count: 1 }, again[1]].map(done => context._snooze_group_message(done))
     Object.assign(context, saved)
     check(
       'snooze group: the todos of the own text (a relative tag before a hash too) and the nested ones go to someday once; a reply\'s tag, a shared label, the log, a menu item, a tag in capitals, a held todo and the plain todo stay; no name, and the todo tag as a name, alert',
-      [first, before != after, again, missing, alerts, Object.fromEntries(items.filter(it => it._global_store._todoer).map(it => [it.id, it._global_store._todoer]))],
+      [first, before != after, again, missing, said, alerts, Object.fromEntries(items.filter(it => it._global_store._todoer).map(it => [it.id, it._global_store._todoer]))],
       [
-        4, true, [0, true], [0, 0, 0, 0, true],
-        ['snooze_group: no item named #nope', 'snooze_group: no item named #log', 'snooze_group: no item named #', 'snooze_group: no item named #todo'],
+        4, true, [0, { label: '#grp', count: 0 }, true], [0, 0, 0, 0, null, true],
+        ['snoozed 4 todos of `#grp` to someday', 'snoozed 1 todo of `#grp` to someday', 'nothing to snooze in `#grp`'],
+        ['snooze_group: no item named #nope', 'snooze_group: no item named #log', 'snooze_group: no item named #', 'snooze_group: no item named #todo', 'snooze_group: no item named #nope'],
         {
           a: { snoozed: SD, snooze_count: 1, snooze_first: 7_000 },
           b: { snoozed: SD, snooze_count: 3, snooze_first: 500 },
