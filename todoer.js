@@ -126,7 +126,9 @@ const _todoer = _item('$id')
 //   a `wake: { by: 'timer', at }` deadline wake matching `unsnoozed`; never a matching
 //   `by: 'owner'` manual wake or a pending take-back) AND were neither drawn by this list on its previous draw nor given a
 //   saved place under any configured mounted main list of the pinned item (or no configured main
-//   list has a saved order yet at first draw). The owner's own todos, edits, take-backs, and
+//   list has a saved order yet at first draw). A saved place does not count for a todo that
+//   carries the record of its unsnooze (`snoozed: 0` beside `unsnoozed`): the order keeps the id
+//   of a todo whose leaving no tab saw. The owner's own todos, edits, take-backs, and
 //   refused/failed delegations stay shown. The unsnooze sweep runs normally; automatic desktop
 //   alerts are suppressed here without replay.
 
@@ -515,11 +517,16 @@ function __render(widget, widget_item) {
       // skip based on snoozed state (via metadata in item's own global store)
       const todoer = item._global_store._todoer
       if (!!snoozed != !!todoer?.snoozed) continue
+      // (the saved order cannot tell that a todo is BACK from a snooze: it keeps the id of a todo whose
+      // leaving no tab saw at its last save. the record that an unsnooze writes, a zero snooze beside
+      // its time, stands until a list that shows the todo saves its order. the bridge's own stamp, a
+      // time with no snooze beside it, is no such record: it also marks a row that never left the list)
+      const back = todoer?.snoozed === 0 && typeof todoer.unsnoozed == 'number'
       if (
         is_main &&
         dnd_on &&
         (_dnd_waited(todoer) ||
-          (dnd_placed && !prev_members?.has(item.id) && !_dnd_has(dnd_placed, item) && _dnd_attention(item, state, task_list, pending)))
+          (dnd_placed && !prev_members?.has(item.id) && (back || !_dnd_has(dnd_placed, item)) && _dnd_attention(item, state, task_list, pending)))
       ) {
         _notify_change(item, { state, list: task_list, dnd: true })
         if (_extract_todo_snippet(item)) held_ids.add(item.id)
