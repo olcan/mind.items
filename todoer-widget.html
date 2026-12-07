@@ -357,7 +357,8 @@
   #widget:has(.bin.done:not(:empty)) {
     --bin-color: #6f6;
   }
-  #widget:has(.bin.snooze:not(:empty)) {
+  #widget:has(.bin.snooze:not(:empty)),
+  #widget:has(> .dnd-row > .list-item-container) {
     --bin-color: #fa4;
   }
   #widget:has(.bin.agent:not(:empty)) {
@@ -366,16 +367,20 @@
   #widget:has(.bin.owner:not(:empty)) {
     --bin-color: #eee;
   }
-  #widget:has(.bin:not(:empty)) .list > .list-item-container.sortable-drag {
+  #widget:has(.bin:not(:empty)) .list > .list-item-container.sortable-drag,
+  #widget:has(> .dnd-row > .list-item-container) .list > .list-item-container.sortable-drag {
     color: var(--bin-color);
   }
-  #widget:has(.bin:not(:empty)) .list > .list-item-container.sortable-drag > .list-item {
+  #widget:has(.bin:not(:empty)) .list > .list-item-container.sortable-drag > .list-item,
+  #widget:has(> .dnd-row > .list-item-container) .list > .list-item-container.sortable-drag > .list-item {
     border-color: var(--bin-color);
   }
-  #widget:has(.bin:not(:empty)) .list > .list-item-container.sortable-drag :is(a, mark) {
+  #widget:has(.bin:not(:empty)) .list > .list-item-container.sortable-drag :is(a, mark),
+  #widget:has(> .dnd-row > .list-item-container) .list > .list-item-container.sortable-drag :is(a, mark) {
     color: inherit;
   }
-  #widget:has(.bin:not(:empty)) .list > .list-item-container.selected.sortable-drag > .list-item {
+  #widget:has(.bin:not(:empty)) .list > .list-item-container.selected.sortable-drag > .list-item,
+  #widget:has(> .dnd-row > .list-item-container) .list > .list-item-container.selected.sortable-drag > .list-item {
     /* (a selected row on a bin: the bin's one-pixel border on the grabbed row's own background,
        as any row there) */
     background: #171717;
@@ -393,9 +398,10 @@
   /* above rows: as much room below the banner as between its left border and the item's left edge
      (the item's 10 px of padding less the shift above), so that its border does not touch the
      first row's (the owner, 2026-12-06). None above an empty list, where the room would only make
-     the item taller. During a drag out of the list the room stays whatever the row is over: the
-     dragged copy remains in the list, which is then not empty */
-  #widget > .dnd-row:has(+ .list:not(:empty)) {
+     the item taller. During a drag out of the list, including after Sortable removes the dragged
+     copy before onUnchoose, the dragging class keeps the room until the release decision ends */
+  #widget > .dnd-row:has(+ .list:not(:empty)),
+  #widget.dragging > .dnd-row {
     margin-bottom: 7px;
   }
   #widget > .dnd-row > .list-item {
@@ -421,14 +427,25 @@
   #widget.dragging > .dnd-row {
     flex: 0 0 100%;
     max-width: none;
+    cursor: grabbing;
   }
   #widget.dragging > .dnd-row > .list-item {
     width: fit-content;
     min-width: 260px;
     max-width: calc(100% + 3px + 4px);
     box-sizing: border-box;
+    pointer-events: none;
   }
-  #widget:has(> .dnd-row) .list:empty:before {
+  /* hide the dragged placeholder inside the banner and light the banner up in its orange */
+  #widget > .dnd-row > .list-item-container {
+    display: none;
+  }
+  #widget > .dnd-row:has(> .list-item-container) > .list-item {
+    background: rgba(255, 170, 68, 0.28);
+    border-color: #fc6;
+  }
+  #widget:has(> .dnd-row) .list:empty:before,
+  #widget.dragging > .list:empty:before {
     content: none;
   }
   /* in a window without the focus the app dims every item, a target least of all: an item whose
