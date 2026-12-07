@@ -27651,6 +27651,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       mw.makeItem('base', '#base\n#todo base', { todo: true, time: T0 - 5000 })
       const m1 = mw.makeItem('m1', '#m1\n#todo owner wake then merged handback', { todo: true, snoozed: T0 + 900_000, time: T0 - 3000 })
       const m2 = mw.makeItem('m2', '#m2\n#todo timer wake then merged taken', { todo: true, snoozed: T0 + 10_000, time: T0 - 2000, state: { held: 'agent', project: true, reason: 'working', epoch: 1, rev: 1, surfaced: 0 } })
+      const m2p = mw.makeItem('m2p', '#m2p\n#todo [question] timer wake main project then peer taken', { todo: true, snoozed: T0 + 10_000, time: T0 - 1500, state: { held: 'agent', project: true, reason: 'question', epoch: 1, rev: 1, surfaced: 1 }, store: { _todoer: { bell: 1 } } })
       const m3 = mw.makeItem('m3', '#m3\n#todo timer wake then released manual wake', { todo: true, snoozed: T0 + 10_000, time: T0 - 1000 })
       mw.env._start_notifier()
       mw.render()
@@ -27675,11 +27676,16 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       // Preview-written owner wake mark lacking `surfaced` is read as count 0
       const m5 = mw.makeItem('m5', '#m5\n#todo [question] preview wake no surfaced', { todo: true, time: T0 - 400, state: { held: 'owner', reason: 'question', epoch: 1, rev: 1, surfaced: 1 }, store: { _todoer: { unsnoozed: T0, wake: { by: 'owner', at: T0 } } } })
       const m6 = mw.makeItem('m6', '#m6\n#todo preview wake plain', { todo: true, time: T0 - 300, store: { _todoer: { unsnoozed: T0, wake: { by: 'owner', at: T0 } } } })
-      // (2) Candidate sweeps m2 (timer mark), bridge merges taken + newer unsnoozed (keeping old timer mark) on peer -> shows
+      // (2) Candidate sweeps m2 (delegated control), m2p (main-list project, bell cleared), and m3; draw so m2p and m3 witness the original hold
       mw.setNow(T0 + 15_000)
       mw.env._sweep()
+      mw.render()
+      const sweepHeld = [!mw.rows(mw.mainW).includes('m2p'), !mw.rows(mw.mainW).includes('m3'), mw.count(mw.mainW)]
       Object.assign(m2._global_store._todoer, { unsnoozed: T0 + 20_000, snoozed: null })
       m2._global_store._agent = { state: { held: 'owner', reason: 'taken', epoch: 2, rev: 2, surfaced: 1, acked: { 'peer-cmd': true } } }
+      delete m2p._global_store._todoer.snoozed
+      m2p._global_store._todoer.unsnoozed = T0 + 20_000
+      m2p._global_store._agent = { state: { held: 'owner', project: true, reason: 'taken', epoch: 2, rev: 2, surfaced: 1, acked: { 'peer-cmd': true } } }
       // (3) Candidate swept m3 (timer mark); released client re-snoozes and manually wakes keeping unknown wake field -> shows
       Object.assign(m3._global_store._todoer, { snoozed: T0 + 80_000 })
       Object.assign(m3._global_store._todoer, { snoozed: 0, unsnoozed: T0 + 25_000 })
@@ -27691,7 +27697,9 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         m1ControlShows,
         m1AfterWrite1,
         m1AfterWrite2,
+        sweepHeld,
         m2Shows: mw.rows(mw.mainW).includes('m2'),
+        m2pShows: mw.rows(mw.mainW).includes('m2p'),
         m3Shows: mw.rows(mw.mainW).includes('m3'),
         m4Shows: mw.rows(mw.mainW).includes(m4.id),
         m5PreviewBellWaits: !mw.rows(mw.mainW).includes(m5.id),
@@ -27720,7 +27728,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           secondWoke: [[0, 'timer', true, true, true], [0, 'timer', true, true, true], [0, 'timer', true, true, true]],
           countsAfterSweep: ['3', '3'],
           takenManualWake: ['owner', true, true, true, '2', '2'],
-          staleWakeChecks: { m1WakeSurfaced: 1, m1ControlShows: [true, '0'], m1AfterWrite1: [true, '1'], m1AfterWrite2: [true, '1'], m2Shows: true, m3Shows: true, m4Shows: true, m5PreviewBellWaits: true, m6PreviewPlainShows: true, count: '2' },
+          staleWakeChecks: { m1WakeSurfaced: 1, m1ControlShows: [true, '0'], m1AfterWrite1: [true, '1'], m1AfterWrite2: [true, '1'], sweepHeld: [true, true, '4'], m2Shows: true, m2pShows: true, m3Shows: true, m4Shows: true, m5PreviewBellWaits: true, m6PreviewPlainShows: true, count: '2' },
         }
       )
     })())
@@ -27872,7 +27880,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       const tcHeldBeforeDone = [!pw.rows(pw.mainW).includes('tc'), pw.count(pw.mainW)]
       tc.resetSaves()
       const doneOk = pw.env._complete_todo(tc, '#tc done')
-      const tcDoneCleared = [doneOk, tc.saves, !Object.hasOwn(tc._global_store._todoer, 'wake')]
+      const tcDoneCleared = [doneOk, tc.saves, !Object.hasOwn(tc._global_store._todoer, 'wake'), !tc.tags_visible.includes('#todo')]
       pw.render()
       pw.saveOrder()
       tc.write('#tc\n#todo reopened plain')
@@ -27903,7 +27911,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           durWakeKept: ['timer', true],
           durAfterFail: [true, true, '1'],
           tcHeldBeforeDone: [true, '1'],
-          tcDoneCleared: [true, 1, true],
+          tcDoneCleared: [true, 1, true, true],
           tcAfterReopen: [true, '0'],
           tcNewTimerWaits: [true, '1'],
         }
@@ -29175,7 +29183,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       w.render()
       const whileOn = [w.rows(w.mainW), w.count(w.mainW)]
       w.env._dnd_toggle(false)
-      const afterOff = [w.rows(w.mainW).sort(), w.banner(w.mainW) == null, w.pinned.store._todoer.held_timer?.[w.mainW.id]?.size ?? 0]
+      const afterOff = [w.rows(w.mainW).sort(), w.banner(w.mainW) == null, w.pinned.store._todoer.held_timer?.[w.mainW.id]?.ids?.size ?? 0]
       w.env._dnd_toggle(true)
       const afterBackOn = [w.rows(w.mainW).sort(), w.count(w.mainW)]
       check(
@@ -29278,7 +29286,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       w.env._snooze(t, { time: T0 + 60_000, notify: false })
       w.env._snooze(m, { time: T0 + 60_000, notify: false })
       w.render()
-      const whileSnoozed = [w.rows(w.mainW), w.count(w.mainW), w.rows(w.snzW).sort(), w.pinned.store._todoer.held_timer?.[w.mainW.id]?.size ?? 0]
+      const whileSnoozed = [w.rows(w.mainW), w.count(w.mainW), w.rows(w.snzW).sort(), w.pinned.store._todoer.held_timer?.[w.mainW.id]?.ids?.size ?? 0]
       m._global_store._todoer = { snoozed: 0 }
       w.render()
       const afterManual = [w.rows(w.mainW).sort(), w.count(w.mainW)]
@@ -29299,6 +29307,195 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           afterManual: [['k', 'm'], '0'],
           secondHeld: [['k', 'm'], '1'],
           secondHeldCleared: [['k', 'm'], '1'],
+        }
+      )
+    }
+    {
+      const w = mkDnd({ now: T0, pinnedStore: { _todoer: { '#todo': 's_k', version: 1 } } })
+      w.makeItem('k', '#k\n#todo standing', { todo: true, time: T0 - 5000 })
+      const pd = w.makeItem('pd', '#pd\n#todo [working] delegated control', {
+        todo: true, snoozed: T0 + 1000, time: T0 - 4000,
+        state: { held: 'agent', project: true, reason: 'working', epoch: 1, rev: 1, surfaced: 0 },
+      })
+      const p1 = w.makeItem('p1', '#p1\n#todo [question] main project taken on peer', {
+        todo: true, snoozed: T0 + 1000, time: T0 - 3000,
+        state: { held: 'agent', project: true, reason: 'question', epoch: 1, rev: 1, surfaced: 1 },
+        store: { _todoer: { bell: 1 } },
+      })
+      const p2 = w.makeItem('p2', '#p2\n#todo [question] main project taken and saved on peer', {
+        todo: true, snoozed: T0 + 1000, time: T0 - 2000,
+        state: { held: 'agent', project: true, reason: 'question', epoch: 1, rev: 1, surfaced: 1 },
+        store: { _todoer: { bell: 1 } },
+      })
+      w.render()
+      w.env._dnd_toggle(true)
+      w.setNow(T0 + 2000)
+      w.env._sweep()
+      w.render()
+      const heldAfterSweep = [w.rows(w.mainW), w.rows(w.delW), w.count(w.mainW)]
+      // Bridge take-back patch (mindpage_tasks._patches + mindpage_store.plan_store_patch): pops snoozed, sets newer unsnoozed
+      for (const [it, cmd] of [[pd, 'peer-d'], [p1, 'peer-1'], [p2, 'peer-2']]) {
+        delete it._global_store._todoer.snoozed
+        it._global_store._todoer.unsnoozed = T0 + 10_000
+        it._global_store._agent = { state: { held: 'owner', project: true, reason: 'taken', epoch: 2, rev: 2, surfaced: 1, acked: { [cmd]: true } } }
+      }
+      // Peer order save on p2 also clears unsnoozed and wake, leaving { bell: 1 } with snoozed still absent
+      delete p2._global_store._todoer.unsnoozed
+      delete p2._global_store._todoer.wake
+      w.render()
+      const afterPeerTakeback = [w.rows(w.mainW).sort(), w.count(w.mainW)]
+      // A later timer wake on the previously taken project still waits
+      w.env._snooze(p1, { time: T0 + 30_000, notify: false })
+      w.render()
+      w.setNow(T0 + 35_000)
+      w.env._sweep()
+      w.render()
+      const afterLaterTimer = [w.rows(w.mainW).sort(), w.count(w.mainW)]
+      check(
+        'dnd keep: take-back on another device shows a timer-held main-list project (on bridge patch and after peer order save), and a later timer holds it again',
+        { heldAfterSweep, afterPeerTakeback, afterLaterTimer },
+        {
+          heldAfterSweep: [['k'], ['pd'], '2'],
+          afterPeerTakeback: [['k', 'p1', 'p2', 'pd'], '0'],
+          afterLaterTimer: [['k', 'p2', 'pd'], '1'],
+        }
+      )
+    }
+    {
+      const w = mkDnd({ now: T0, pinnedStore: { _todoer: { '#todo': 's_k', version: 1 } } })
+      w.makeItem('k', '#k\n#todo standing', { todo: true, time: T0 - 4000 })
+      const oldWake = w.makeItem('old_wake', '#old_wake\n#todo obsolete timer mark', { todo: true, snoozed: T0 + 1000, time: T0 - 3000 })
+      const noWake = w.makeItem('no_wake', '#no_wake\n#todo newer unsnoozed without wake', { todo: true, snoozed: T0 + 1000, time: T0 - 2000 })
+      const strayWake = w.makeItem('stray_wake', '#stray_wake\n#todo stray wake without unsnoozed', { todo: true, snoozed: T0 + 1000, time: T0 - 1000 })
+      w.render()
+      w.env._dnd_toggle(true)
+      w.setNow(T0 + 2000)
+      w.env._sweep()
+      w.render()
+      const heldFirst = [w.rows(w.mainW), w.count(w.mainW)]
+      oldWake._global_store._todoer.unsnoozed = T0 + 10_000
+      delete noWake._global_store._todoer.wake
+      noWake._global_store._todoer.unsnoozed = T0 + 10_000
+      delete strayWake._global_store._todoer.unsnoozed
+      w.render()
+      const afterSupersede = [w.rows(w.mainW).sort(), w.count(w.mainW)]
+      check(
+        'dnd keep: timer-held todo shows when superseded by an obsolete timer mark, a newer unsnoozed without wake, or a stray wake without unsnoozed',
+        { heldFirst, afterSupersede },
+        { heldFirst: [['k'], '3'], afterSupersede: [['k', 'no_wake', 'old_wake', 'stray_wake'], '0'] }
+      )
+    }
+    {
+      const w = mkDnd({ now: T0, pinnedStore: { _todoer: { '#todo': 's_k', version: 1 } } })
+      w.makeItem('k', '#k\n#todo standing', { todo: true, time: T0 - 3000 })
+      const t1 = w.makeItem('t1', '#t1\n#todo timer then wait', { todo: true, snoozed: T0 + 1000, time: T0 - 2000 })
+      const t2 = w.makeItem('t2', '#t2\n#todo cleared timer then wait', { todo: true, snoozed: T0 + 1000, time: T0 - 1000 })
+      w.render()
+      w.env._dnd_toggle(true)
+      w.setNow(T0 + 2000)
+      w.env._sweep()
+      w.render()
+      delete t2._global_store._todoer.unsnoozed
+      delete t2._global_store._todoer.wake
+      w.render()
+      const heldTimer = [w.rows(w.mainW), w.count(w.mainW)]
+      w.setNow(T0 + 5000)
+      const waited = [w.env._dnd_wait(t1), w.env._dnd_wait(t2)]
+      w.render()
+      const whileWaited = [w.rows(w.mainW), w.count(w.mainW), w.pinned.store._todoer.held_timer?.[w.mainW.id]?.ids?.size ?? 0]
+      for (const it of [t1, t2]) {
+        delete it._global_store._todoer.unsnoozed
+        delete it._global_store._todoer.wake
+      }
+      w.render()
+      const afterWaitCleared = [w.rows(w.mainW).sort(), w.count(w.mainW)]
+      check(
+        'dnd keep: explicit wait applied to a timer-held todo follows the wait rule once its wait mark is cleared',
+        { heldTimer, waited, whileWaited, afterWaitCleared },
+        {
+          heldTimer: [['k'], '2'],
+          waited: [true, true],
+          whileWaited: [['k'], '2', 0],
+          afterWaitCleared: [['k', 't1', 't2'], '0'],
+        }
+      )
+    }
+    {
+      const bus = makeBus({ auto: false })
+      const w = mkDnd({ now: T0, bus, uid: 'u1', pinnedStore: { _todoer: { '#todo': 's_k', version: 1 } } })
+      const sib = mkDnd({ now: T0, bus, uid: 'u1', pinnedStore: { _todoer: { '#todo': 's_k', version: 1 } } })
+      w.makeItem('k', '#k\n#todo standing', { todo: true, time: T0 - 2000 })
+      const t = w.makeItem('t', '#t\n#todo woken by timer', { todo: true, snoozed: T0 + 1000, time: T0 - 1000 })
+      w.env._start_notifier()
+      sib.env._start_notifier()
+      w.render()
+      w.env._dnd_toggle(true)
+      bus.flush()
+      w.setNow(T0 + 2000)
+      w.env._sweep()
+      w.render()
+      delete t._global_store._todoer.unsnoozed
+      delete t._global_store._todoer.wake
+      const getsBefore = bus.stats.gets, setsBefore = bus.stats.sets
+      w.resetParses()
+      w.env.__render(w.mainW, w.pinned)
+      const ioForRender = [bus.stats.gets - getsBefore, bus.stats.sets - setsBefore, w.parses()]
+      const heldBeforeCycle = [w.rows(w.mainW), w.count(w.mainW)]
+      // Sibling switches off and back on before w processes either queued storage event
+      sib.env._dnd_toggle(false)
+      sib.env._dnd_toggle(true)
+      const queued = bus.queue.length
+      bus.flush()
+      const afterCycle = [w.rows(w.mainW).sort(), w.count(w.mainW), w.env._dnd_on()]
+      check(
+        'dnd keep: off/on cycle between draws over queued storage bus drops remembered timer hold with no extra storage read',
+        { ioForRender, heldBeforeCycle, queued, afterCycle },
+        { ioForRender: [2, 0, 0], heldBeforeCycle: [['k'], '1'], queued: 2, afterCycle: [['k', 't'], '0', true] }
+      )
+    }
+    {
+      const w = mkDnd({ now: T0, pinnedStore: { _todoer: { '#todo': 's_k', version: 1 } } })
+      const sibW = w.mkW('sib_main', {})
+      w.makeItem('k', '#k\n#todo standing', { todo: true, time: T0 - 2000 })
+      const t = w.makeItem('t', '#t\n#todo woken by timer', { todo: true, snoozed: T0 + 1000, time: T0 - 1000 })
+      w.render()
+      w.env.__render(sibW, w.pinned)
+      w.env._dnd_toggle(true)
+      w.setNow(T0 + 2000)
+      w.env._sweep()
+      w.render()
+      w.env.__render(sibW, w.pinned)
+      delete t._global_store._todoer.unsnoozed
+      delete t._global_store._todoer.wake
+      w.render()
+      w.env.__render(sibW, w.pinned)
+      const host = w.mainW.parentElement
+      const sameId = w.mainW.id
+      // Within the same activation, replacing the DOM element with the same id keeps the hold; a new widget id starts fresh
+      w.mainW.remove()
+      const sameInAct = w.mkW(sameId, {}, w.pinned, host)
+      w.env.__render(sameInAct, w.pinned)
+      const keptSameAct = [w.rows(sameInAct), w.count(sameInAct)]
+      const newIdW = w.mkW('renamed_main', {}, w.pinned, host)
+      w.env.__render(newIdW, w.pinned)
+      const freshNewId = [w.rows(newIdW).sort(), w.count(newIdW)]
+      newIdW.remove()
+      // Unmount sameId through off and back on, then remount under the same id -> matches sibling (shows, 0 waiting)
+      sameInAct.remove()
+      w.env._dnd_toggle(false)
+      w.env._dnd_toggle(true)
+      const sibAfterCycle = [w.rows(sibW).sort(), w.count(sibW)]
+      const remounted = w.mkW(sameId, {}, w.pinned, host)
+      w.env.__render(remounted, w.pinned)
+      const remountAfterCycle = [w.rows(remounted).sort(), w.count(remounted)]
+      check(
+        'dnd keep: unmounting a widget across an off/on cycle and remounting with the same id drops remembered timer hold',
+        { keptSameAct, freshNewId, sibAfterCycle, remountAfterCycle },
+        {
+          keptSameAct: [['k'], '1'],
+          freshNewId: [['k', 't'], '0'],
+          sibAfterCycle: [['k', 't'], '0'],
+          remountAfterCycle: [['k', 't'], '0'],
         }
       )
     }
