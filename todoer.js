@@ -6000,6 +6000,8 @@ function _start_windows() {
   setInterval(() => {
     if (_notify_account_left()) return _send_retire(windows)
     windows.say('hello')
+    // leave the shown row and bin buttons alone while a provisional link waits for an answer
+    if (windows.ask_link && windows.ask_link === _send_since()) return
     // the shown row is reconciled at every beat, not only when the link's status changed: after a
     // sleep the status can read as before although the other window is gone (a no-op otherwise)
     const moved = _send_sync_shown(windows)
