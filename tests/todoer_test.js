@@ -19758,6 +19758,38 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         }
       )
 
+      // A partner that vanished while the list window slept (the review of list_cue, 2026-11-27): the
+      // heartbeat reconciles the shown row also when the link's two status values read as before
+      {
+        const busS = makeBus()
+        const sa = makeWindow(busS, { id: 'SA', now: 1_700_000_000_000 })
+        const sb = makeWindow(busS, { id: 'SB', now: 1_700_000_000_000 })
+        sa.env._start_windows()
+        sb.env._start_windows()
+        busS.flush()
+        sa.makeItem('m1', { saved_id: 's_m1', name: '#m1', text: '#todo first item' })
+        sb.makeItem('m1', { saved_id: 's_m1', name: '#m1', text: '#todo first item' })
+        const wSA = sa.makeWidget({ rows: [{ id: 'm1', pageY: 540 }] })
+        sa.setBox('#todo')
+        sa.env._on_search('#todo')
+        sb.setBox('#m1')
+        sb.env._on_search('#m1')
+        sb.env._send_press() // the other window turns the link on
+        busS.flush()
+        const hasDone = () => !!sa.win._key_buttons_guests?.buttons?.some(b => b.name == 'done')
+        const marked = widgetMarks(wSA)
+        const doneBefore = hasDone()
+        sb.win._todoer_windows.channel.close() // gone without a word
+        sa.stall(160_000) // the lid was closed: the beat fires 160 s after setup, 130 s after it was due
+        const woke = [sa.env._send_partner(), widgetMarks(wSA), hasDone()]
+        sa.advance(30_000) // one more heartbeat
+        check(
+          'list cue: a partner that vanished while the list window slept leaves no cyan row behind',
+          { marked, doneBefore, woke, afterNextBeat: [widgetMarks(wSA), hasDone()] },
+          { marked: [['m1', ['selected', 'other']]], doneBefore: true, woke: [null, [], false], afterNextBeat: [[], false] }
+        )
+      }
+
       // Fresh __render marks both todo rows and waiting rows green (own target) vs cyan (other window / pending handoff)
       const renderMarks = (w, wid) => {
         const el = w.body.appendChild(new WinDomNode('div', { id: wid, className: 'todoer-widget' }))
@@ -20399,6 +20431,75 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             afterUnlinked3: ['#startA', '#one', '#startC', 'W3A', null],
             afterHolderB3: ['#startA', '#two', '#startC'],
           }
+        )
+
+        // (e) Three windows with mounted rows for both peers' targets: an intervening 60 s heartbeat
+        //     during a provisional Shift-click link whose recipient B closed keeps both the cyan
+        //     row and the drawn bin buttons on m1 (whether the 30 s beat sampled a confirmed link
+        //     or unlinked) until the fallback deadline clears the row and runs the fallback once
+        const beatDuringAsk = (now, priorLinked) => {
+          const bus = makeBus()
+          const a = makeWindow(bus, { id: 'A3H', now })
+          const b = makeWindow(bus, { id: 'B3H', now })
+          const c = makeWindow(bus, { id: 'C3H', now })
+          const hA = installAppHandler(a)
+          installAppHandler(b); installAppHandler(c)
+          for (const w of [a, b, c]) {
+            w.makeItem('m1', { saved_id: 's_m1', name: '#m1', text: '#todo first' })
+            w.makeItem('m2', { saved_id: 's_m2', name: '#m2', text: '#todo second' })
+            w.makeItem('i1', { saved_id: 's_i1', name: '#one', text: '#todo one' })
+            w.env._start_windows()
+          }
+          bus.flush()
+          const wA = a.makeWidget({ rows: [{ id: 'm1', pageY: 540 }, { id: 'm2', pageY: 580 }] })
+          a.setBox('#todo'); a.env._on_search('#todo')
+          b.setBox('#m1'); b.env._on_search('#m1')
+          c.setBox('#m2'); c.env._on_search('#m2')
+          bus.flush()
+          c.advance(1000); b.advance(1000); a.advance(1000)
+          c.fireWin('focus', {}); bus.flush()
+          b.advance(1000); c.advance(1000); a.advance(1000)
+          b.fireWin('focus', {}); bus.flush()
+          if (priorLinked) { a.env._send_press(); bus.flush() }
+          // 30 s heartbeat: samples confirmed link to B (priorLinked) or unlinked (!priorLinked)
+          a.advance(28_000); b.advance(28_000); c.advance(28_000); bus.flush()
+          if (priorLinked) { a.env._send_press(); bus.flush() }
+          // 59.5 s: Shift-click a tag to link provisionally to B again; B closes before answering
+          a.advance(29_500); b.advance(29_500); c.advance(29_500); bus.flush()
+          b.win._todoer_windows.channel.muted = true
+          const m = a.body.appendChild(new WinDomNode('mark'))
+          a.win._handleTagClick('src', '#one', '#one', mkEv(m))
+          bus.flush()
+          b.win._todoer_windows.channel.muted = false
+          b.fireWin('pagehide', {})
+          bus.flush()
+          const marks = () =>
+            [...wA.widget.querySelectorAll('.list-item-container')]
+              .map(n => [n.getAttribute('data-id'), ['selected', 'other'].filter(cls => n.classList.contains(cls))])
+              .filter(([, cs]) => cs.length > 0)
+          const btnTarget = () => JSON.parse(a.win._key_buttons_guests?.drawn ?? '[]')[1] ?? null
+          const hasDone = () => !!a.win._key_buttons_guests?.buttons?.some(x => x.name == 'done')
+          const snap = () => [marks(), btnTarget(), hasDone()]
+          const afterClose = snap()
+          a.advance(500) // 60 s heartbeat while provisional ask still awaits fallback
+          const atBeat = snap()
+          a.advance(2500) // 62.5 s fallback deadline (3 s after 59.5 s Shift-click)
+          const atDeadline = [marks(), btnTarget(), hasDone(), a.env._send_on(), hA.calls.map(x => x.tag)]
+          a.advance(1000) // confirm fallback does not fire a second time
+          return { afterClose, atBeat, atDeadline, callsAfter: hA.calls.length, cBox: c.getBox(), cPartner: c.env._send_partner() }
+        }
+        const expectedBeat = {
+          afterClose: [[['m1', ['selected', 'other']]], 'm1', true],
+          atBeat: [[['m1', ['selected', 'other']]], 'm1', true],
+          atDeadline: [[], null, false, false, ['#one']],
+          callsAfter: 1,
+          cBox: '#m2',
+          cPartner: null,
+        }
+        check(
+          'shift+click 3b: intervening heartbeat during provisional link keeps row and bin buttons on B until fallback',
+          { priorBeatLinked: beatDuringAsk(1_700_000_086_000, true), priorBeatUnlinked: beatDuringAsk(1_700_000_088_000, false) },
+          { priorBeatLinked: expectedBeat, priorBeatUnlinked: expectedBeat }
         )
       }
 
