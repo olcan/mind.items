@@ -6000,10 +6000,10 @@ function _start_windows() {
   setInterval(() => {
     if (_notify_account_left()) return _send_retire(windows)
     windows.say('hello')
-    if (look() != drawn) {
-      _send_sync_shown(windows)
-      _bin_buttons(_selected_item())
-    }
+    // the shown row is reconciled at every beat, not only when the link's status changed: after a
+    // sleep the status can read as before although the other window is gone (a no-op otherwise)
+    const moved = _send_sync_shown(windows)
+    if (moved || look() != drawn) _bin_buttons(_selected_item())
     drawn = look()
   }, SEND_HELLO_MS)
   windows.say('who')

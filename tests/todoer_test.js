@@ -19758,6 +19758,36 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         }
       )
 
+      // A partner that vanished while the list window slept (the review of list_cue, 2026-11-27): the
+      // heartbeat reconciles the shown row also when the link's two status values read as before
+      {
+        const busS = makeBus()
+        const sa = makeWindow(busS, { id: 'SA', now: 1_700_000_000_000 })
+        const sb = makeWindow(busS, { id: 'SB', now: 1_700_000_000_000 })
+        sa.env._start_windows()
+        sb.env._start_windows()
+        busS.flush()
+        sa.makeItem('m1', { saved_id: 's_m1', name: '#m1', text: '#todo first item' })
+        sb.makeItem('m1', { saved_id: 's_m1', name: '#m1', text: '#todo first item' })
+        const wSA = sa.makeWidget({ rows: [{ id: 'm1', pageY: 540 }] })
+        sa.setBox('#todo')
+        sa.env._on_search('#todo')
+        sb.setBox('#m1')
+        sb.env._on_search('#m1')
+        sb.env._send_press() // the other window turns the link on
+        busS.flush()
+        const marked = widgetMarks(wSA)
+        sb.win._todoer_windows.channel.close() // gone without a word
+        sa.stall(160_000) // the lid was closed: this window's first heartbeat as a linked window comes 160 s late
+        const woke = [sa.env._send_partner(), widgetMarks(wSA)]
+        sa.advance(30_000) // one more heartbeat
+        check(
+          'list cue: a partner that vanished while the list window slept leaves no cyan row behind',
+          { marked, woke, afterNextBeat: widgetMarks(wSA) },
+          { marked: [['m1', ['selected', 'other']]], woke: [null, []], afterNextBeat: [] }
+        )
+      }
+
       // Fresh __render marks both todo rows and waiting rows green (own target) vs cyan (other window / pending handoff)
       const renderMarks = (w, wid) => {
         const el = w.body.appendChild(new WinDomNode('div', { id: wid, className: 'todoer-widget' }))
