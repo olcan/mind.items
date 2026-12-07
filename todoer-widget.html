@@ -398,9 +398,10 @@
   /* above rows: as much room below the banner as between its left border and the item's left edge
      (the item's 10 px of padding less the shift above), so that its border does not touch the
      first row's (the owner, 2026-12-06). None above an empty list, where the room would only make
-     the item taller. During a drag out of the list the room stays whatever the row is over: the
-     dragged copy remains in the list, which is then not empty */
-  #widget > .dnd-row:has(+ .list:not(:empty)) {
+     the item taller. During a drag out of the list, including after Sortable removes the dragged
+     copy before onUnchoose, the dragging class keeps the room until the release decision ends */
+  #widget > .dnd-row:has(+ .list:not(:empty)),
+  #widget.dragging > .dnd-row {
     margin-bottom: 7px;
   }
   #widget > .dnd-row > .list-item {
@@ -443,7 +444,8 @@
     background: rgba(255, 170, 68, 0.28);
     border-color: #fc6;
   }
-  #widget:has(> .dnd-row) .list:empty:before {
+  #widget:has(> .dnd-row) .list:empty:before,
+  #widget.dragging > .list:empty:before {
     content: none;
   }
   /* in a window without the focus the app dims every item, a target least of all: an item whose

@@ -29083,6 +29083,59 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         [za.saves, za._global_store._todoer?.wake ?? null, wz.rows(wz.mainW), zDnd.children.length, wz.count(wz.mainW), wz.getBox()],
         [0, null, ['a', 'b'], 1, '0', '#a']
       )
+
+      // 8. Pending order save whose retry fires during a refused reply drag stays repeating and keeps order a, r, b
+      const ws = mkDnd({ now: T0, pinnedStore: { _todoer: { '#todo': 's_a,s_r,s_b', version: 1 } } })
+      const captured = new Map()
+      const origDispatch = ws.env.dispatch_task
+      ws.env.dispatch_task = (name, fn, delay, repeat) => {
+        captured.set(name, fn)
+        return origDispatch(name, fn, delay, repeat)
+      }
+      ws.win._server_current = false
+      ws.makeItem('a', '#a\n#todo first', { todo: true, time: T0 })
+      ws.makeItem('r', CHAT('#r', 'dd44', 'waiting reply'), { time: T0 - 1 })
+      ws.makeItem('b', '#b\n#todo last', { todo: true, time: T0 - 2 })
+      ws.env._start_notifier()
+      ws.render()
+      ws.env._dnd_toggle(true)
+      setBanner(ws.banner(ws.mainW), mainRect)
+      while (ws.timers.length) ws.timers.shift()()
+      const saveTask = captured.get(`save.${ws.mainW.id}.#todo`)
+      const firstTurn = saveTask()
+      const sList = ws.mainW.querySelector('.list')
+      const sRowR = sList.children.find(el => el.getAttribute('data-id') == 'r')
+      const sEv = { item: sRowR, to: sList, oldIndex: 1, originalEvent: { clientX: 100, clientY: 115 } }
+      sList.sortable.options.onStart(sEv)
+      sList.insertBefore(sRowR, sList.children[0])
+      ws.mainW._renderPendingDragging = ws.pinned
+      ws.win._server_current = true
+      const duringDrag = saveTask()
+      const savedDuringDrag = ws.pinned._global_store._todoer['#todo']
+      sList.sortable.options.onUnchoose(sEv)
+      sList.sortable.options.onEnd(sEv)
+      sList.sortable.save()
+      while (ws.timers.length) ws.timers.shift()()
+      ws.saveOrder('#todo', ws.mainW)
+      check(
+        'wait s4: pending order save firing during refused reply drag keeps repeating and preserves order a, r, b after redraw and save',
+        {
+          hasTask: typeof saveTask == 'function',
+          firstTurn: firstTurn === undefined ? 'repeat' : firstTurn,
+          duringDrag: duringDrag === undefined ? 'repeat' : duringDrag,
+          savedDuringDrag,
+          afterRedraw: ws.rows(ws.mainW),
+          saved: ws.pinned._global_store._todoer['#todo'],
+        },
+        {
+          hasTask: true,
+          firstTurn: 'repeat',
+          duringDrag: 'repeat',
+          savedDuringDrag: 's_a,s_r,s_b',
+          afterRedraw: ['a', 'r', 'b'],
+          saved: 's_a,s_r,s_b',
+        }
+      )
     }
   }
   // the item's files are embedded in the #todoer item's own text, where the app expands every

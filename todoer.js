@@ -864,6 +864,8 @@ function __render(widget, widget_item) {
               `save.${widget.id}.${storage_key}`,
               () => {
                 if (list.parentElement != widget) return null // cancel (removed)
+                // keep repeating while dragging so a waiting retry does not read temporary DOM order
+                if (widget.classList.contains('dragging')) return
                 // console.debug(`saving list ${storage_key} in ${widget.id}`)
 
                 // determine saved (permanent) ids for global store
