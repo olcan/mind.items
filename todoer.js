@@ -959,6 +959,9 @@ function __render(widget, widget_item) {
       if (chosen) last_unchoose_time = Date.now()
       chosen = false
       const dragged = widget.classList.contains('dragging') // a drag started (onStart), not a mere press or click
+      const refused = dragged && _dnd_release_refused(e, dnd_row)
+      if (refused) widget._dndRefused = true
+      else delete widget._dndRefused
       widget.classList.remove('dragging')
       // the drag's result, for every render of this widget until a save persists it (see
       // __render and the save task's end), for a drop back INTO the list only: a rebuilt list
@@ -970,7 +973,7 @@ function __render(widget, widget_item) {
       // a started drag only: Sortable fires unchoose for a plain click too (a press without a
       // move), which saves nothing, so a hint recorded then would outlive it and a later remote
       // reorder's render would apply it and persist it (review 0)
-      if (dragged && e.to == list) {
+      if (dragged && !refused && e.to == list) {
         widget._orderAfterDrag = list.sortable.toArray()
         if (!snoozed) (widget_item.store._todoer.order ??= {})[widget.id] = widget._orderAfterDrag
       }
@@ -983,23 +986,22 @@ function __render(widget, widget_item) {
       // widget.classList.remove('dragging')
       const id = e.item.getAttribute('data-id')
       const item = _item(id, { silent: true })
+      const kind = delegated ? 'delegated' : snoozed ? 'snoozed' : 'main'
       const restore = (defer = false) => {
-        if (list.parentElement != widget) return false
         const cur = id != null && id !== '' ? _item(id, { silent: true }) : null
-        if (cur && (e.item.getAttribute('data-waits') ? _waits(cur) : _todo_list(cur) == 'main')) {
+        if (list.parentElement == widget && cur && (e.item.getAttribute('data-waits') ? _waits(cur) : _todo_list(cur) == kind)) {
           list.insertBefore(e.item, list.children[e.oldIndex])
           return true
         }
         defer ? setTimeout(_rerender_todoer_widgets) : _dnd_schedule_render()
         return false
       }
-      if (dnd_row && e.to != list) {
-        const in_dnd = _dnd_release_in(dnd_row, e.originalEvent)
-        if (in_dnd !== null && (e.to == dnd_row) != in_dnd) {
-          e.item.remove()
-          restore(true)
-          return
-        }
+      const refused = !!widget._dndRefused
+      delete widget._dndRefused
+      if (refused) {
+        e.item.remove()
+        restore(true)
+        return
       }
       // (the dragged row has left the list by now: the row at its old place is the one that followed it)
       const next = e.to == list ? null : _next_listed(list, e.oldIndex)
@@ -4477,14 +4479,31 @@ function _dnd_pending_takeback(item, state = _task_state(item)) {
   const pending = item ? _pending_commands()[item.id] : null
   return !!pending && pending.kind == 'takeback' && !state?.acked?.[pending.id]
 }
-function _dnd_release_in(row, ev) {
+// whether a started drag's release point disagrees with the container holding the row:
+// refuses when any mounted widget's painted orange banner is under the pointer and did not
+// accept the row, or when this widget's orange row accepted it and the pointer is outside
+// its painted banner (including a zero-area banner). Missing coordinates defer to the target
+function _dnd_release_refused(e, dnd_row) {
+  const ev = e?.originalEvent
   const pt = ev?.changedTouches?.[0] ?? ev
   const x = pt?.clientX
   const y = pt?.clientY
-  if (typeof x != 'number' || typeof y != 'number' || !Number.isFinite(x) || !Number.isFinite(y)) return null
-  const r = row?.getBoundingClientRect?.()
-  if (!r || typeof r.left != 'number' || typeof r.right != 'number' || typeof r.top != 'number' || typeof r.bottom != 'number' || !(r.width > 0) || !(r.height > 0)) return null
-  return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return false
+  const to = e?.item?.parentElement ?? e?.to
+  const widgets = typeof _mounted_lists == 'function' ? _mounted_lists() : []
+  let hit = false
+  for (const w of widgets) {
+    const row = w._dnd_row
+    if (row?.parentElement != w) continue
+    const banner = [...(row.children ?? [])].find(el => el.classList?.contains('list-item'))
+    const r = banner?.getBoundingClientRect?.()
+    if (!r || !Number.isFinite(r.left) || !Number.isFinite(r.right) || !Number.isFinite(r.top) || !Number.isFinite(r.bottom) || !(r.width > 0) || !(r.height > 0)) continue
+    if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) {
+      if (row == to) return false
+      hit = true
+    }
+  }
+  return hit || (!!dnd_row && to == dnd_row)
 }
 function _dnd_watch() {
   if (typeof window == 'undefined' || window._todoer_dnd_watch || !window.addEventListener) return

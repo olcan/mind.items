@@ -27168,10 +27168,10 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       src.match(/\nconst _BIN_BUTTONS_CSS = `[\s\S]*?\n`\n/)[0] + src.match(/\nconst _ROW_SAVED = [^\n]*\n/)[0] + src.match(/\nconst _row_has = [^\n]*\n/)[0] + src.match(/\nconst _BIN_KEYS = [^\n]*\n/)[0] +
       src.match(/\nconst _ROW_SHORTCUTS = \[[\s\S]*?\n\]\n/)[0] +
       pick([
-        '__render', '_render_todoer_widget', '_rerender_todoer_widgets', '_extract_todo_snippet', '_snippet_uses_suffix', '_todo_offset', '_todo_line', '_row_question', '_visible',
+        '__render', '_render_todoer_widget', '_rerender_todoer_widgets', '_run_deferred_renders', '_extract_todo_snippet', '_snippet_uses_suffix', '_todo_offset', '_todo_line', '_row_question', '_visible',
         '_task_state', '_task_list', '_list_of', '_delegated_view', '_snooze', '_unsnooze', '_unsnooze_for_bell', '_start_sweep', '_sweep_step', '_sweep_delay', '_sweep', '_row_can', '_complete_refusal', '_delegate_refusal', '_delete_refusal', '_takeback_refusal', '_task_refusal', '_draft', '_corpus_current', '_resume_hold', '_held',
         '_on_item_change', '_listed', '_on_global_store_change', '_listing_changed', '_window_target', '_selected_item', '_mounted_lists', '_row_sequence', '_bin_row', '_todo_list', '_todo_buttons',
-        '_history_can', '_history_url', '_last_change_can', '_draft_word', '_clear_waiting', '_row_beside', '_row_buttons', '_row_goes', '_row_keys', '_row_now', '_row_step', '_selection_now', '_shown_bell', '_sync_marks', '_todo_log_text', '_without_log', '_window_button', '_bin_buttons', '__bin_buttons', '_bin_buttons_room', '_bin_act', '_on_row_key', '_next_listed', '_select_next', '_merged_order', '_order_kept', '_order_blocked',
+        '_history_can', '_history_url', '_last_change_can', '_draft_word', '_clear_waiting', '_row_beside', '_row_buttons', '_row_goes', '_row_keys', '_row_now', '_row_step', '_selection_now', '_shown_bell', '_sync_marks', '_todo_log_text', '_without_log', '_window_button', '_bin_buttons', '__bin_buttons', '_bin_buttons_room', '_bin_act', '_on_row_key', '_next_listed', '_next_rows', '_select_next', '_delete_listed', '_after_delete', '_merged_order', '_order_kept', '_order_blocked',
         '_order_save_step', '_notify_gate', '_notify_step', '_state_key', '_checked_in', '_vault_replies', '_reply_raw', '_reply_line', '_notify_reply', '_item_stamp', '_key_mark', '_waits', '_cleared',
         '_waiting_parts', '_rows_start', '_rows_now', '_bells_now', '_items_now', '_bell', '_clear_bell', '_item_writes', '_item_visible', '_item_preview', '_item_notify_step', '_agent_marked',
         '_notify_item', '_notify_items', '_notify_change', '_notify_todo', '_unsnooze_step', '_notify_unsnooze', '_notify_children', '_notify_test', '_scan_notify', '_notify_line', '_notification_of',
@@ -28834,7 +28834,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       w.render()
       w.env._dnd_toggle(true)
       const rect = { left: 10, right: 270, top: 100, bottom: 132, width: 260, height: 32 }
-      const setRect = () => { const d = w.banner(w.mainW); if (d) d.getBoundingClientRect = () => rect }
+      const setRect = () => { const b = w.banner(w.mainW)?.firstChild; if (b) b.getBoundingClientRect = () => rect }
+      const drop = (l, ev) => { l.sortable.options.onStart(ev); l.sortable.options.onUnchoose(ev); l.sortable.options.onEnd(ev) }
       setRect()
       const list = w.mainW.querySelector('.list')
       const dnd = w.banner(w.mainW)
@@ -28845,23 +28846,23 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       b.resetSaves()
       w.setBox('#b')
       dnd.appendChild(rowB)
-      list.sortable.options.onEnd({ item: rowB, to: dnd, oldIndex: 1, originalEvent: { clientX: 100, clientY: 300 } })
+      drop(list, { item: rowB, to: dnd, oldIndex: 1, originalEvent: { clientX: 100, clientY: 300 } })
       const outMouse = [b.saves, b._global_store._todoer?.wake ?? null, w.rows(w.mainW), dnd.children.length, w.getBox()]
       dnd.appendChild(rowB)
-      list.sortable.options.onEnd({ item: rowB, to: dnd, oldIndex: 1, originalEvent: { changedTouches: [{ clientX: 350, clientY: 115 }] } })
+      drop(list, { item: rowB, to: dnd, oldIndex: 1, originalEvent: { changedTouches: [{ clientX: 350, clientY: 115 }] } })
       const outTouch = [b.saves, w.rows(w.mainW)]
       // 2. Reply with target=done_bin released inside dnd (mouse & touch) -> refused, reply NOT cleared
       r.resetSaves()
       w.setBox('#r')
       doneBin.appendChild(rowR)
-      list.sortable.options.onEnd({ item: rowR, to: doneBin, oldIndex: 2, originalEvent: { clientX: 100, clientY: 115 } })
+      drop(list, { item: rowR, to: doneBin, oldIndex: 2, originalEvent: { clientX: 100, clientY: 115 } })
       const inBinMouse = [r.saves, r._global_store._todoer?.cleared ?? null, w.rows(w.mainW), doneBin.children.length, w.getBox()]
       doneBin.appendChild(rowR)
-      list.sortable.options.onEnd({ item: rowR, to: doneBin, oldIndex: 2, originalEvent: { changedTouches: [{ clientX: 10, clientY: 100 }] } })
+      drop(list, { item: rowR, to: doneBin, oldIndex: 2, originalEvent: { changedTouches: [{ clientX: 10, clientY: 100 }] } })
       const inBinTouch = [r.saves, r._global_store._todoer?.cleared ?? null, w.rows(w.mainW)]
       // 3. Plain todo released inside dnd -> waits
       dnd.appendChild(rowB)
-      list.sortable.options.onEnd({ item: rowB, to: dnd, oldIndex: 1, originalEvent: { clientX: 100, clientY: 115 } })
+      drop(list, { item: rowB, to: dnd, oldIndex: 1, originalEvent: { clientX: 100, clientY: 115 } })
       const okWait = [b.saves, b._global_store._todoer?.wake?.by ?? null, w.count(w.mainW)]
       // 4. Plain reply released inside done_bin (outside dnd) -> cleared
       setRect()
@@ -28870,7 +28871,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       const rowR2 = list2.children.find(el => el.getAttribute('data-id') == 'r')
       if (rowR2) {
         doneBin2.appendChild(rowR2)
-        list2.sortable.options.onEnd({ item: rowR2, to: doneBin2, oldIndex: list2.children.indexOf(rowR2), originalEvent: { clientX: 400, clientY: 180 } })
+        drop(list2, { item: rowR2, to: doneBin2, oldIndex: list2.children.indexOf(rowR2), originalEvent: { clientX: 400, clientY: 180 } })
       }
       const okReply = rowR2 ? [r.saves, (r._global_store._todoer?.cleared ?? []).length] : ['missing-after-refusal', r.saves]
       // 5. Missing coordinates -> target decides as today
@@ -28879,7 +28880,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       a.resetSaves()
       if (rowA) {
         dnd2.appendChild(rowA)
-        list2.sortable.options.onEnd({ item: rowA, to: dnd2, oldIndex: 0 })
+        drop(list2, { item: rowA, to: dnd2, oldIndex: 0 })
       }
       const okNoCoord = [a.saves, a._global_store._todoer?.wake?.by ?? null, w.count(w.mainW)]
       check(
@@ -28894,6 +28895,193 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           okReply: [1, 1],
           okNoCoord: [1, 'wait', '2'],
         }
+      )
+    }
+    // Cross-widget orange-banner refusals, refused reply reorder, zero-area banner, and plain drops
+    {
+      const mainRect = { left: 10, right: 270, top: 100, bottom: 132, width: 260, height: 32 }
+      const wideOuter = { left: 10, right: 610, top: 100, bottom: 132, width: 600, height: 32 }
+      const setBanner = (row, innerRect, outerRect = wideOuter) => {
+        if (!row) return
+        row.getBoundingClientRect = typeof outerRect == 'function' ? outerRect : () => outerRect
+        const inner = row.children.find(c => c.classList.contains('list-item'))
+        if (inner) inner.getBoundingClientRect = typeof innerRect == 'function' ? innerRect : () => innerRect
+      }
+      const release = (l, ev) => {
+        l.sortable.options.onStart(ev)
+        l.sortable.options.onUnchoose(ev)
+        l.sortable.options.onEnd(ev)
+        l.sortable.save()
+      }
+      const delState = { held: 'agent', reason: 'delegated', epoch: 0, rev: 1, updated: T0, acked: {} }
+      const w = mkDnd({ now: T0, pinnedStore: { _todoer: { '#todo': 's_k,s_t', version: 1 } } })
+      const p2 = w.addPin('p2', { _todoer: { '#todo': 's_k,s_t', version: 1 } })
+      const k = w.makeItem('k', '#k\n#todo keep', { todo: true, time: T0 })
+      const t = w.makeItem('t', '#t\n#todo trash', { todo: true, time: T0 - 1 })
+      let deletes = 0
+      t.delete_asking = () => (++deletes, true)
+      t.delete = () => (++deletes, true)
+      const d1 = w.makeItem('d1', '#d1\n#todo del one', { todo: true, time: T0, state: delState })
+      w.makeItem('d2', '#d2\n#todo del two', { todo: true, time: T0 - 1, state: delState })
+      const due = T0 + 3600_000
+      const s1 = w.makeItem('s1', '#s1\n#todo snooze one', { todo: true, time: T0, snoozed: due, notify: true })
+      w.makeItem('s2', '#s2\n#todo snooze two', { todo: true, time: T0 - 1, snoozed: due * 2 })
+      w.env._start_notifier()
+      w.render()
+      w.env.__render(p2.mainW, p2.pin)
+      w.env._dnd_toggle(true)
+      const otherRect = { left: 10, right: 270, top: 400, bottom: 432, width: 260, height: 32 }
+      setBanner(w.banner(w.mainW), mainRect)
+      setBanner(w.banner(p2.mainW), otherRect, otherRect)
+
+      // 1. Delegated row taken by Owner bin, released on main painted banner -> no take-back, row kept at place
+      const delList = w.delW.querySelector('.list')
+      const ownerBin = w.delW.querySelector('.owner.bin')
+      const rowD1 = delList.children.find(el => el.getAttribute('data-id') == 'd1')
+      w.setBox('#d1')
+      ownerBin.appendChild(rowD1)
+      release(delList, { item: rowD1, to: ownerBin, oldIndex: 0, originalEvent: { clientX: 100, clientY: 115 } })
+      check(
+        'wait s3: delegated row taken by Owner bin and released on main orange banner stays delegated at its place',
+        [w.cmds.length, w.rows(w.delW), ownerBin.children.length, w.getBox()],
+        [0, ['d1', 'd2'], 0, '#d1']
+      )
+
+      // 2. Snoozed row taken by Unsnooze bin, released on main painted banner -> snooze time & reminder kept
+      const snzList = w.snzW.querySelector('.list')
+      const snzBin = w.snzW.querySelector('.snooze.bin')
+      const rowS1 = snzList.children.find(el => el.getAttribute('data-id') == 's1')
+      s1.resetSaves()
+      w.setBox('#s1')
+      snzBin.appendChild(rowS1)
+      release(snzList, { item: rowS1, to: snzBin, oldIndex: 0, originalEvent: { clientX: 100, clientY: 115 } })
+      check(
+        'wait s3: snoozed row taken by Unsnooze bin and released on main orange banner keeps snooze time and reminder',
+        [s1.saves, s1._global_store._todoer?.snoozed, s1._global_store._todoer?.notify, s1._global_store._todoer?.wake ?? null, w.rows(w.snzW), snzBin.children.length, w.getBox()],
+        [0, due, true, null, ['s1', 's2'], 0, '#s1']
+      )
+
+      // 3. Two main widgets: todo taken by own red bin, released on other widget orange banner -> no delete call
+      const mainList = w.mainW.querySelector('.list')
+      const cancelBin = w.mainW.querySelector('.cancel.bin')
+      const rowT = mainList.children.find(el => el.getAttribute('data-id') == 't')
+      w.setBox('#t')
+      cancelBin.appendChild(rowT)
+      release(mainList, { item: rowT, to: cancelBin, oldIndex: 1, originalEvent: { clientX: 100, clientY: 415 } })
+      check(
+        'wait s3: two main widgets refuse red-bin delete when released on other widget orange banner',
+        [deletes, w.rows(w.mainW), cancelBin.children.length, w.getBox()],
+        [0, ['k', 't'], 0, '#t']
+      )
+
+      // 4. Plain cases still act (isolated fixture; release on outer wrapper tail beyond painted banner, and placeholder inserted before banner)
+      const wp = mkDnd({ now: T0, pinnedStore: { _todoer: { '#todo': 's_k,s_t', version: 1 } } })
+      const pk = wp.makeItem('k', '#k\n#todo keep', { todo: true, time: T0 })
+      const pt = wp.makeItem('t', '#t\n#todo trash', { todo: true, time: T0 - 1 })
+      let pDeletes = 0
+      pt.delete_asking = () => (++pDeletes, true)
+      pt.delete = () => (++pDeletes, true)
+      wp.makeItem('d1', '#d1\n#todo del one', { todo: true, time: T0, state: delState })
+      const ps1 = wp.makeItem('s1', '#s1\n#todo snooze one', { todo: true, time: T0, snoozed: due, notify: true })
+      wp.env._start_notifier()
+      wp.render()
+      wp.env._dnd_toggle(true)
+      setBanner(wp.banner(wp.mainW), mainRect)
+      const pDelList = wp.delW.querySelector('.list')
+      const pOwnerBin = wp.delW.querySelector('.owner.bin')
+      const pRowD1 = pDelList.children[0]
+      pOwnerBin.appendChild(pRowD1)
+      release(pDelList, { item: pRowD1, to: pOwnerBin, oldIndex: 0, originalEvent: { clientX: 400, clientY: 115 } })
+      const pSnzList = wp.snzW.querySelector('.list')
+      const pSnzBin = wp.snzW.querySelector('.snooze.bin')
+      const pRowS1 = pSnzList.children[0]
+      pSnzBin.appendChild(pRowS1)
+      release(pSnzList, { item: pRowS1, to: pSnzBin, oldIndex: 0, originalEvent: { clientX: 400, clientY: 260 } })
+      const pMainList = wp.mainW.querySelector('.list')
+      const pCancelBin = wp.mainW.querySelector('.cancel.bin')
+      const pRowT = pMainList.children.find(el => el.getAttribute('data-id') == 't')
+      pCancelBin.appendChild(pRowT)
+      release(pMainList, { item: pRowT, to: pCancelBin, oldIndex: 1, originalEvent: { clientX: 400, clientY: 115 } })
+      const pDnd = wp.banner(wp.mainW)
+      const pRowK = pMainList.children.find(el => el.getAttribute('data-id') == 'k')
+      pk.resetSaves()
+      pDnd.insertBefore(pRowK, pDnd.firstChild)
+      release(pMainList, { item: pRowK, to: pDnd, oldIndex: 0, originalEvent: { clientX: 100, clientY: 115 } })
+      check(
+        'wait s3: plain bin drops outside painted banner and todo drop on own painted banner still act',
+        [wp.cmds.map(c => c.cmd.kind), ps1._global_store._todoer?.snoozed, ps1._global_store._todoer?.notify ?? null, pDeletes, pk.saves, pk._global_store._todoer?.wake?.by ?? null, wp.count(wp.mainW)],
+        [['takeback'], 0, null, 1, 1, 'wait', '1']
+      )
+
+      // 5. Refused release whose source list was detached before onEnd defers redraw instead of mutating old list
+      const wd = mkDnd({ now: T0 })
+      wd.makeItem('d1', '#d1\n#todo del one', { todo: true, time: T0, state: delState })
+      wd.env._start_notifier()
+      wd.render()
+      wd.env._dnd_toggle(true)
+      setBanner(wd.banner(wd.mainW), mainRect)
+      const oldDelList = wd.delW.querySelector('.list')
+      const oldOwnerBin = wd.delW.querySelector('.owner.bin')
+      const oldRowD = oldDelList.children[0]
+      oldOwnerBin.appendChild(oldRowD)
+      wd.timers.length = 0
+      const detEv = { item: oldRowD, to: oldOwnerBin, oldIndex: 0, originalEvent: { clientX: 100, clientY: 115 } }
+      oldDelList.sortable.options.onStart(detEv)
+      oldDelList.sortable.options.onUnchoose(detEv)
+      oldDelList.remove()
+      oldDelList.sortable.options.onEnd(detEv)
+      check(
+        'wait s3: refused release with detached list skips bin, leaves old list untouched, and defers redraw',
+        [wd.cmds.length, oldDelList.children.length, oldOwnerBin.children.length, wd.timers.length > 0],
+        [0, 0, 0, true]
+      )
+
+      // 6. Reply dragged up past a and released on own orange banner preserves saved order a, r, b across redraw and save
+      const wr = mkDnd({ now: T0, pinnedStore: { _todoer: { '#todo': 's_a,s_r,s_b', version: 1 } } })
+      wr.makeItem('a', '#a\n#todo first', { todo: true, time: T0 })
+      wr.makeItem('r', CHAT('#r', 'cc33', 'waiting reply'), { time: T0 - 1 })
+      wr.makeItem('b', '#b\n#todo last', { todo: true, time: T0 - 2 })
+      wr.env._start_notifier()
+      wr.render()
+      wr.env._dnd_toggle(true)
+      const shifted = { left: 10, right: 270, top: 40, bottom: 72, width: 260, height: 32 }
+      setBanner(wr.banner(wr.mainW), () => (wr.mainW.classList.contains('dragging') ? mainRect : shifted))
+      const rList = wr.mainW.querySelector('.list')
+      const rowR = rList.children.find(el => el.getAttribute('data-id') == 'r')
+      wr.setBox('#r')
+      rList.insertBefore(rowR, rList.children[0])
+      wr.mainW._renderPendingDragging = wr.pinned
+      wr.timers.length = 0
+      release(rList, { item: rowR, to: rList, oldIndex: 1, originalEvent: { clientX: 100, clientY: 115 } })
+      const beforeFlush = [wr.mainW._orderAfterDrag ?? null, [...(wr.pinned.store._todoer.order[wr.mainW.id] ?? [])], wr.rows(wr.mainW), wr.getBox()]
+      while (wr.timers.length) wr.timers.shift()()
+      wr.saveOrder('#todo', wr.mainW)
+      check(
+        'wait s3: reply dragged past first row and released on own orange banner keeps order a, r, b after redraw and save',
+        { beforeFlush, afterRedraw: wr.rows(wr.mainW), saved: wr.pinned._global_store._todoer['#todo'] },
+        { beforeFlush: [null, ['a', 'r', 'b'], ['a', 'r', 'b'], '#r'], afterRedraw: ['a', 'r', 'b'], saved: 's_a,s_r,s_b' }
+      )
+
+      // 7. Zero-area banner with valid coordinates refuses orange-row wait without writing
+      const wz = mkDnd({ now: T0, pinnedStore: { _todoer: { '#todo': 's_a,s_b', version: 1 } } })
+      const za = wz.makeItem('a', '#a\n#todo zero', { todo: true, time: T0 })
+      wz.makeItem('b', '#b\n#todo keep', { todo: true, time: T0 - 1 })
+      wz.env._start_notifier()
+      wz.render()
+      wz.env._dnd_toggle(true)
+      const zero = { left: 10, right: 10, top: 100, bottom: 100, width: 0, height: 0 }
+      const zDnd = wz.banner(wz.mainW)
+      setBanner(zDnd, zero, zero)
+      const zList = wz.mainW.querySelector('.list')
+      const zRowA = zList.children.find(el => el.getAttribute('data-id') == 'a')
+      za.resetSaves()
+      wz.setBox('#a')
+      zDnd.appendChild(zRowA)
+      release(zList, { item: zRowA, to: zDnd, oldIndex: 0, originalEvent: { clientX: 10, clientY: 100 } })
+      check(
+        'wait s3: zero-area orange banner with valid coordinates refuses wait without writing',
+        [za.saves, za._global_store._todoer?.wake ?? null, wz.rows(wz.mainW), zDnd.children.length, wz.count(wz.mainW), wz.getBox()],
+        [0, null, ['a', 'b'], 1, '0', '#a']
       )
     }
   }
