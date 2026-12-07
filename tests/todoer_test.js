@@ -121,6 +121,7 @@ const picked =
     '_snooze_last_write',
     '_snooze_close',
     '_snooze',
+    'snooze_group',
     '_on_snooze_notify',
     '_snooze_hint',
     '_run_deferred_renders',
@@ -1643,7 +1644,8 @@ delete context.__todos.p
   check('dialog: the date field hands an edit to _on_snooze_input_change at input (a browser may hold change back until the field loses the focus)', [/\n {4}<input type="datetime-local" oninput="__onchange__" \/>\n/.test(modal_html), /<input type="datetime-local"[^>]*\sonchange=/.test(modal_html), src.includes(".replaceAll('__onchange__', `_item('#todoer').eval('_on_snooze_input_change(event)')`)")], [true, false, true])
   const first_row = modal_html.match(/<div class="row">([\s\S]*?)<\/div>\s*<div class="row">/)?.[1] ?? ''
   const first_row_buttons = [...first_row.matchAll(/<div class="button" onclick="__onclick__">([^<]+)<\/div>/g)].map(m => m[1])
-  check('dialog: first row has the seven time buttons in order, 1h first', [first_row_buttons, (first_row.match(/<div\b/g) ?? []).length], [['1h', '3h', '6h', '1d', '3d', '7d', '28d'], 7])
+  const wait_first = /^\s*<div class="button wait" data-label="wait" title="wait: behind do not disturb" onclick="__onclick__"><svg\b[^>]*><path d="M14 8\.5A6 6 0 1 1 7\.5 2a4\.7 4\.7 0 0 0 6\.5 6\.5z" \/><\/svg><\/div>/.test(first_row)
+  check('dialog: first row has the wait moon button first, then the seven time buttons in order', [wait_first, first_row_buttons, (first_row.match(/<div\b/g) ?? []).length], [true, ['1h', '3h', '6h', '1d', '3d', '7d', '28d'], 8])
   const modal_style = modal_html.match(/<style>([\s\S]*?)<\/style>/)?.[1] ?? ''
   const narrow_match = modal_style.match(/@media only screen and \(max-width:\s*400px\)\s*\{\s*\.snooze-modal \.row \.button\s*\{\s*margin:\s*0 2px;\s*padding:\s*10px 7px;\s*\}\s*\}/)
   const lit_rule_pos = modal_style.indexOf('.snooze-modal :is(.button:active, .button.lit)')
@@ -1785,6 +1787,7 @@ delete context.__todos.p
       check('snooze count: delegation clears someday sentinel and preserves count and first time', [delIt._global_store._todoer.snoozed, delIt._global_store._todoer.snooze_count ?? null, delIt._global_store._todoer.snooze_first ?? null], [0, 2, 10_000])
     })())
   }
+
 }
 // one decision for a todo's snooze: the snooze this tab saw (its time) ended BY ITS TIME (the
 // devices' clocks within the skew), the flag still set, in the main list, this device's permission
@@ -2115,6 +2118,76 @@ const { replaceTags, parseTags, hash_64_fnv1a } = (() => {
       context.window._enqueue_hidden_document = origEnqueue
       context.console = origConsole
     }
+  }
+  // SNOOZE GROUP (the app's REAL tag parser and relative-tag resolver; real names: a label is an
+  // item's name only while one item carries it, and never for a log entry): one call sends to
+  // someday the todos that the group's OWN text names and the todos named under it, a dated snooze
+  // too, and nothing else; a second call changes nothing
+  {
+    const lineage = require(path.join(app, 'src', 'lineage.ts'))
+    const SD = Number.MAX_SAFE_INTEGER
+    const mk = (id, text, store = {}, reply_tags = []) => {
+      const parsed = parseTags(text.toLowerCase())
+      const label = text.toLowerCase().startsWith(parsed.visible[0] ?? '\n') ? text.slice(0, parsed.visible[0].length) : ''
+      return {
+        id, text, label, tags: parsed.all, tags_visible: [...parsed.visible, ...reply_tags], read: () => text,
+        _global_store: store, get global_store() { return store },
+      }
+    }
+    const items = [
+      // (the group: `#outside` and `#both` stand in an agent's reply, which the app adds to the visible
+      // tags and the grammar view leaves out; `#both` stands in the owner's own text as well)
+      mk('g', '#Grp #todo a group of things\n- #grp/a first\n- #//named#section second\n- #both third\n- #chat/x a chat, #log the log, #grp/case and #grp/menu', {}, ['#outside', '#both']),
+      mk('a', '#grp/a #todo named in the text and nested'),
+      mk('b', '#GRP/b #todo nested, with a dated snooze', { _todoer: { snoozed: 99_000, snooze_count: 2, snooze_first: 500 } }),
+      mk('n', '#named #todo named in the text'),
+      mk('both', '#both #todo named in the text and in a reply'),
+      mk('out', '#outside #todo named in a reply alone'),
+      mk('sd', '#grp/sd #todo already at someday', { _todoer: { snoozed: SD, snooze_count: 1, snooze_first: 500 } }),
+      mk('held', '#grp/held #todo the agent holds it', { _agent: { state: { held: 'agent', reason: 'working', epoch: 1 } } }),
+      mk('d1', '#grp/dup #todo one of two with this label'),
+      mk('d2', '#grp/dup #todo the other one'),
+      mk('log', '#log #todo the only log entry'),
+      mk('menu', '#grp/menu #_menu #todo a menu item'),
+      mk('case', '#grp/case #TODO a tag in capitals'),
+      mk('x', '#grpx #todo shares the first letters'),
+      mk('chat', '#chat/x a chat that is no todo'),
+      mk('plain', '#todo the one plain todo mentioning #outside'),
+    ]
+    const labelled = l => items.filter(it => it.label.toLowerCase() == l)
+    for (const it of items) it.name = it.label && it.label.toLowerCase() != '#log' && labelled(it.label.toLowerCase()).length == 1 ? it.label : 'id:' + it.id
+    const saved = Object.fromEntries(['__items', '_item', '_labels', '_resolve_tags', '_replace_tags', '_parse_tags', 'alert', '__now'].map(k => [k, context[k]]))
+    const alerts = []
+    Object.assign(context, {
+      __items: items, __now: 7_000, alert: m => alerts.push(m),
+      _item: name => (found => (found.length == 1 ? found[0] : null))(labelled(name)),
+      _labels: selector => [...new Set(items.map(it => it.label.toLowerCase()).filter(l => l))].filter(l => selector(l, labelled(l))),
+      _resolve_tags: (label, tags) => tags.map(tag => lineage.resolveTag(label, tag)).filter(tag => tag),
+      _replace_tags: (text, pattern, fn) => replaceTags(text, pattern, fn),
+      _parse_tags: text => parseTags(text),
+    })
+    const stores = () => JSON.stringify(items.map(it => it._global_store))
+    const before = stores()
+    const first = context.snooze_group('GRP')
+    const after = stores()
+    const again = [context.snooze_group('#grp'), stores() == after]
+    const missing = [context.snooze_group('nope'), context.snooze_group('log'), context.snooze_group(''), context.snooze_group('todo'), stores() == after]
+    Object.assign(context, saved)
+    check(
+      'snooze group: the todos of the own text (a relative tag before a hash too) and the nested ones go to someday once; a reply\'s tag, a shared label, the log, a menu item, a tag in capitals, a held todo and the plain todo stay; no name, and the todo tag as a name, alert',
+      [first, before != after, again, missing, alerts, Object.fromEntries(items.filter(it => it._global_store._todoer).map(it => [it.id, it._global_store._todoer]))],
+      [
+        4, true, [0, true], [0, 0, 0, 0, true],
+        ['snooze_group: no item named #nope', 'snooze_group: no item named #log', 'snooze_group: no item named #', 'snooze_group: no item named #todo'],
+        {
+          a: { snoozed: SD, snooze_count: 1, snooze_first: 7_000 },
+          b: { snoozed: SD, snooze_count: 3, snooze_first: 500 },
+          n: { snoozed: SD, snooze_count: 1, snooze_first: 7_000 },
+          both: { snoozed: SD, snooze_count: 1, snooze_first: 7_000 },
+          sd: { snoozed: SD, snooze_count: 1, snooze_first: 500 },
+        },
+      ]
+    )
   }
   // wiki links in a row (the vault's design notes/design/wiki_links.md 2.3): the app's REAL grammar
   // and builder (src/wiki_links.ts, loaded by node's type stripping) through window, and the app's
@@ -28160,6 +28233,334 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         }
       )
     }
+
+    // 10. Wait button & drop onto orange row
+    {
+      const w = mkDnd({ now: T0 })
+      const a = w.makeItem('a', '#a\n#todo first', { todo: true, store: { _todoer: { snoozed: 0, notify: true, snooze_count: 2, snooze_first: 500 } }, time: T0 })
+      const b = w.makeItem('b', '#b\n#todo second', { todo: true, time: T0 - 1 })
+      const c = w.makeItem('c', '#c\n#todo third', { todo: true, time: T0 - 2 })
+      let unsnoozeCalls = 0
+      w.todoerItem.store.on_unsnooze = { probe: () => unsnoozeCalls++ }
+      w.env._start_notifier()
+      w.render()
+      a.resetSaves()
+      b.resetSaves()
+      c.resetSaves()
+      const hasFn = typeof w.env._dnd_wait == 'function'
+      const deferred = []
+      if (hasFn) {
+        w.env._dnd_wait(a)
+        w.setNow(T0 + 5)
+        w.env._dnd_wait(b)
+        const prevST = w.env.setTimeout
+        w.env.setTimeout = fn => deferred.push(fn)
+        w.win.Sortable.dragged = { id: 'dragging' }
+        w.setNow(T0 + 9)
+        w.env._dnd_wait(c)
+        w.win.Sortable.dragged = null
+        w.env.setTimeout = prevST
+      }
+      const beforeFlush = w.count(w.mainW)
+      deferred.forEach(fn => fn())
+      check(
+        'wait: _dnd_wait turns mode on and writes one save without raising snooze count or notifying',
+        {
+          hasFn,
+          on: w.env._dnd_on(),
+          aSaves: a.saves,
+          aStore: a._global_store._todoer,
+          aHasNotify: 'notify' in (a._global_store._todoer ?? {}),
+          bSaves: b.saves,
+          bHasCount: 'snooze_count' in (b._global_store._todoer ?? {}),
+          bStore: b._global_store._todoer,
+          cDeferred: deferred.length,
+          counts: [beforeFlush, w.count(w.mainW)],
+          cards: w.cards.length,
+          unsnoozeCalls,
+        },
+        {
+          hasFn: true,
+          on: true,
+          aSaves: 1,
+          aStore: { snoozed: 0, snooze_count: 2, snooze_first: 500, unsnoozed: T0, wake: { by: 'wait', at: T0 } },
+          aHasNotify: false,
+          bSaves: 1,
+          bHasCount: false,
+          bStore: { snoozed: 0, unsnoozed: T0 + 5, wake: { by: 'wait', at: T0 + 5 } },
+          cDeferred: 1,
+          counts: ['2', '3'],
+          cards: 0,
+          unsnoozeCalls: 0,
+        }
+      )
+    }
+    {
+      const w = mkDnd({ now: T0, pinnedStore: { _todoer: { '#todo': 's_a,s_b', version: 1 } } })
+      w.makeItem('a', '#a\n#todo keep', { todo: true, time: T0 })
+      const b = w.makeItem('b', '#b\n#todo hold me', { todo: true, time: T0 - 1 })
+      w.render()
+      w.env._dnd_toggle(true)
+      const before = [w.rows(w.mainW), w.count(w.mainW)]
+      b._global_store._todoer = { snoozed: 0, unsnoozed: T0, wake: { by: 'wait', at: T0 } }
+      w.render()
+      const held = [w.rows(w.mainW), w.count(w.mainW), w.env._dnd_attention(b, null, 'main', null), w.env._held_listed(w.pinned, 'b'), w.env._todo_buttons(b).map(x => x.name)]
+      delete b._global_store._todoer.wake
+      delete b._global_store._todoer.unsnoozed
+      w.render()
+      const without = [w.rows(w.mainW), w.count(w.mainW)]
+      const fresh = mkDnd({ now: T0 })
+      fresh.makeItem('x', '#x\n#todo waited', { todo: true, store: { _todoer: { snoozed: 0, unsnoozed: T0, wake: { by: 'wait', at: T0 } } }, time: T0 })
+      fresh.makeItem('y', '#y\n#todo plain', { todo: true, time: T0 - 1 })
+      fresh.env._dnd_toggle(true)
+      check(
+        'wait: standing member in saved order is held and counted with mark, drawn without it, and held on first draw without saved order',
+        { before, held, without, fresh: [fresh.rows(fresh.mainW), fresh.count(fresh.mainW)] },
+        {
+          before: [['a', 'b'], '0'],
+          held: [['a'], '1', true, true, ['agent', 'done', 'snooze', 'cancel', 'up', 'down']],
+          without: [['a', 'b'], '0'],
+          fresh: [['y'], '1'],
+        }
+      )
+    }
+    {
+      const w = mkDnd({ now: T0, pinnedStore: { _todoer: { '#todo': 's_a,s_b', version: 1 } } })
+      const a = w.makeItem('a', '#a\n#todo stale', { todo: true, store: { _todoer: { snoozed: 0, unsnoozed: T0, wake: { by: 'wait', at: T0 - 1 } } }, time: T0 })
+      const b = w.makeItem('b', '#b\n#todo matched', { todo: true, store: { _todoer: { snoozed: 0, unsnoozed: T0, wake: { by: 'wait', at: T0 } } }, time: T0 - 1 })
+      w.env._dnd_toggle(true)
+      check(
+        'wait: mismatched wake.at holds nothing while matching wait mark holds',
+        { rows: w.rows(w.mainW), count: w.count(w.mainW), attnA: w.env._dnd_attention(a, null, 'main', null), attnB: w.env._dnd_attention(b, null, 'main', null) },
+        { rows: ['a'], count: '1', attnA: false, attnB: true }
+      )
+    }
+    {
+      const w = mkDnd({ now: T0, pinnedStore: { _todoer: { '#todo': 's_a,s_b', version: 1 } } })
+      w.makeItem('a', '#a\n#todo top', { todo: true, time: T0 })
+      const b = w.makeItem('b', '#b\n#todo waited', { todo: true, time: T0 - 1 })
+      w.env._start_notifier()
+      w.render()
+      w.saveOrder()
+      w.env._dnd_toggle(true)
+      b._global_store._todoer = { snoozed: 0, unsnoozed: T0 + 10, wake: { by: 'wait', at: T0 + 10 } }
+      w.render()
+      const whileOn = [w.rows(w.mainW), w.count(w.mainW)]
+      w.env._dnd_toggle(false)
+      const released = [w.rows(w.mainW), w.cards.length]
+      w.saveOrder()
+      const cleared = [b._global_store._todoer?.unsnoozed ?? null, b._global_store._todoer?.wake ?? null, w.pinned._global_store._todoer['#todo']]
+      w.env._dnd_toggle(true)
+      const relocked = [w.rows(w.mainW), w.count(w.mainW)]
+      check(
+        'wait: release draws waited todo at top with no notification, order save clears mark, and re-enabling mode keeps it shown',
+        { whileOn, released, cleared, relocked },
+        { whileOn: [['a'], '1'], released: [['b', 'a'], 0], cleared: [null, null, 's_b,s_a'], relocked: [['b', 'a'], '0'] }
+      )
+    }
+    {
+      const alerts = []
+      const w = mkDnd({ now: T0, pinnedStore: { _todoer: { '#todo': 's_a,s_b,s_r', version: 1 } } })
+      w.env.alert = m => alerts.push(m)
+      w.makeItem('a', '#a\n#todo one', { todo: true, time: T0 })
+      const b = w.makeItem('b', '#b\n#todo two', { todo: true, time: T0 - 1 })
+      const r = w.makeItem('r', CHAT('#r', 'aa11', 'agent reply'), { time: T0 - 2 })
+      w.env._start_notifier()
+      w.render()
+      w.saveOrder()
+      w.env._dnd_toggle(true)
+      const dnd = w.banner(w.mainW)
+      const list = w.mainW.querySelector('.list')
+      const opts = dnd?.sortable?.options
+      const rowB = list.children.find(el => el.getAttribute('data-id') == 'b')
+      const rowR = list.children.find(el => el.getAttribute('data-id') == 'r')
+      const putChecks = typeof opts?.group?.put == 'function'
+        ? [opts.group.put(dnd.sortable, { el: list }, rowB), opts.group.put(dnd.sortable, { el: list }, rowR), opts.group.put(dnd.sortable, { el: w.delW.querySelector('.list') }, rowB)]
+        : null
+      let destroyed = false
+      if (dnd?.sortable) dnd.sortable.destroy = () => { destroyed = true }
+      r.resetSaves()
+      const idxR = list.children.indexOf(rowR)
+      dnd.appendChild(rowR)
+      list.sortable.options.onEnd({ item: rowR, to: dnd, oldIndex: idxR })
+      const afterWaitRow = [dnd.children.length, dnd.firstChild?.className ?? '', w.rows(w.mainW).includes('r'), r.saves, alerts.length]
+      b.resetSaves()
+      const idxB = list.children.indexOf(rowB)
+      dnd.appendChild(rowB)
+      list.sortable.options.onEnd({ item: rowB, to: dnd, oldIndex: idxB })
+      w.saveOrder()
+      const nextDnd = w.banner(w.mainW)
+      check(
+        'wait: drop on orange row waits todo, leaves banner clean & out of saved order, refuses non-todo and other lists',
+        {
+          hasSortable: !!dnd?.sortable,
+          noOtherBanners: [!w.banner(w.delW), !w.banner(w.snzW)],
+          opts: opts ? [opts.group?.pull, opts.sort, opts.draggable] : null,
+          putChecks,
+          afterWaitRow,
+          destroyed,
+          bSaves: b.saves,
+          bBy: b._global_store._todoer?.wake?.by ?? null,
+          rows: w.rows(w.mainW),
+          count: w.count(w.mainW),
+          bannerKids: nextDnd?.children.map(c => c.className) ?? [],
+          orderHasDnd: String(w.pinned._global_store._todoer?.['#todo'] ?? '').includes('dnd'),
+        },
+        {
+          hasSortable: true,
+          noOtherBanners: [true, true],
+          opts: [false, false, '.list-item-container'],
+          putChecks: [true, false, false],
+          afterWaitRow: [1, 'list-item', true, 0, 0],
+          destroyed: true,
+          bSaves: 1,
+          bBy: 'wait',
+          rows: ['a', 'r'],
+          count: '1',
+          bannerKids: ['list-item'],
+          orderHasDnd: false,
+        }
+      )
+    }
+    async_rows.push((async () => {
+      const w = mkDnd({ now: T0, pinnedStore: { _todoer: { '#todo': 's_a,s_b', version: 1 } } })
+      const a = w.makeItem('a', '#a\n#todo via drop', { todo: true, time: T0 })
+      const b = w.makeItem('b', '#b\n#todo via bin_act', { todo: true, time: T0 - 1 })
+      w.env._snooze_dialog = () => Promise.resolve({ wait: true })
+      w.render()
+      a.resetSaves()
+      b.resetSaves()
+      const list = w.mainW.querySelector('.list')
+      const snzBin = w.mainW.querySelector('.snooze.bin')
+      const rowA = list.children.find(el => el.getAttribute('data-id') == 'a')
+      snzBin.appendChild(rowA)
+      list.sortable.options.onEnd({ item: rowA, to: snzBin, oldIndex: 0 })
+      await Promise.resolve()
+      await Promise.resolve()
+      const afterDrop = [w.env._dnd_on(), a.saves, a._global_store._todoer?.wake?.by ?? null, 'snooze_count' in (a._global_store._todoer ?? {}), w.count(w.mainW)]
+      const rowB = w.mainW.querySelector('.list').children.find(el => el.getAttribute('data-id') == 'b')
+      const actOk = await w.env._bin_act('snooze', b, rowB, false)
+      const afterAct = [actOk, b.saves, b._global_store._todoer?.wake?.by ?? null, 'snooze_count' in (b._global_store._todoer ?? {}), w.count(w.mainW)]
+      check(
+        'wait: dialog answer { wait: true } reaches both callers (snooze_bin drop and _bin_act)',
+        { afterDrop, afterAct },
+        { afterDrop: [true, 1, 'wait', false, '1'], afterAct: [true, 1, 'wait', false, '2'] }
+      )
+    })())
+    async_rows.push((async () => {
+      const storage = new Map()
+      const keyListeners = []
+      let currentModal = null
+      let resolveModal = null
+      const root = new El('div')
+      root.className = 'snooze-modal'
+      const r0 = new El('div')
+      r0.className = 'row'
+      const waitBtn = new El('div')
+      waitBtn.className = 'button wait'
+      waitBtn.setAttribute('data-label', 'wait')
+      const svg = new El('svg')
+      waitBtn.appendChild(svg)
+      const btn1h = new El('div')
+      btn1h.className = 'button'
+      btn1h.innerText = '1h'
+      r0.appendChild(waitBtn)
+      r0.appendChild(btn1h)
+      const custom = new El('div')
+      custom.className = 'custom'
+      const dateInput = new El('input')
+      dateInput.value = ''
+      const snzBtn = new El('div')
+      snzBtn.className = 'button snooze'
+      snzBtn.innerText = 'snooze'
+      custom.appendChild(dateInput)
+      custom.appendChild(snzBtn)
+      const notify = new El('div')
+      notify.className = 'notify'
+      const notifyBox = new El('input')
+      notifyBox.checked = true
+      const hint = new El('span')
+      hint.className = 'hint'
+      const lbl = new El('label')
+      lbl.appendChild(notifyBox)
+      lbl.appendChild(hint)
+      notify.appendChild(lbl)
+      root.appendChild(r0)
+      root.appendChild(custom)
+      root.appendChild(notify)
+      const body = new El('body')
+      body.appendChild(root)
+      class SDate extends RealDate { static now() { return T0 } }
+      SDate.prototype.toInputValue = () => '2026-12-06T12:00'
+      const td = { store: {}, read: () => '<div class="snooze-modal">__onclick__ __onchange__ __onnotify__</div>', dispatch_task() {} }
+      const sEnv = {
+        Date: SDate, Set, Map, Array, Object, String, Number, Math, RegExp, JSON, Promise,
+        localStorage: { getItem: k => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, String(v)) },
+        Notification: { permission: 'granted' },
+        _todoer: td,
+        alert() {},
+        fatal: m => { throw new Error(m) },
+        setTimeout: fn => fn(),
+        _update_dom: () => Promise.resolve(),
+        _modal: () => {
+          currentModal = new Promise(res => { resolveModal = res })
+          return currentModal
+        },
+        _modal_visible: m => m === currentModal && !!currentModal,
+        _modal_update() {},
+        _modal_close: (m, out) => {
+          if (m !== currentModal) return
+          const r = resolveModal
+          currentModal = resolveModal = null
+          r(out)
+        },
+        window: {
+          addEventListener: (ev, fn) => { if (ev == 'keydown') keyListeners.push(fn) },
+          removeEventListener: (ev, fn) => { const i = keyListeners.indexOf(fn); if (ev == 'keydown' && i >= 0) keyListeners.splice(i, 1) },
+        },
+        document: {
+          activeElement: null,
+          querySelector: s => ({
+            '.snooze-modal': root,
+            '.snooze-modal .custom input': dateInput,
+            '.snooze-modal .button.snooze': snzBtn,
+            '.snooze-modal .notify input': notifyBox,
+            '.snooze-modal .notify .hint': hint,
+            '.snooze-modal .notify label': lbl,
+          })[s] ?? null,
+          querySelectorAll: s => (s == '.snooze-modal .lit' ? [waitBtn, btn1h, dateInput, snzBtn, notifyBox].filter(e => e.classList.contains('lit')) : []),
+        },
+      }
+      vm.createContext(sEnv)
+      const sCode =
+        src.match(/\nconst SNOOZE_LAST_KEY = [^\n]*\n/)[0] +
+        snoozePairConsts +
+        src.match(/\nconst _notify_permission = [^\n]*\n/)[0] +
+        pick(['_snooze_move', '_snooze_key', '_snooze_rows', '_snooze_last_read', '_snooze_last_write', '_snooze_dialog', '_snooze_time', '_on_snooze', '_snooze_input', '_on_snooze_input_change', '_snooze_close', '_on_snooze_notify', '_snooze_hint', '_snooze_tomorrow', '_snooze_weekend', '_snooze_next_week']).join('\n')
+      vm.runInContext(sCode, sEnv)
+      const m1 = sEnv._snooze_dialog()
+      await Promise.resolve()
+      let err1 = null
+      try { sEnv._on_snooze({ target: svg }) } catch (e) { err1 = e.message }
+      if (currentModal) sEnv._modal_close(currentModal, undefined)
+      const ans1 = err1 ? null : await m1
+      await Promise.resolve()
+      const saved = storage.get('mindpage_todoer_snooze_last') ?? null
+      const m2 = sEnv._snooze_dialog()
+      await Promise.resolve()
+      const litOnReopen = [waitBtn.classList.contains('lit'), btn1h.classList.contains('lit')]
+      let err2 = null
+      try {
+        for (const fn of [...keyListeners]) fn({ key: 'Enter', code: 'Enter', preventDefault() {}, stopPropagation() {} })
+      } catch (e) { err2 = e.message }
+      const ans2 = currentModal ? 'still-open' : await m2
+      if (currentModal) sEnv._modal_close(currentModal, undefined)
+      check(
+        'wait: snooze dialog remembers wait via data-label, clicks through inner svg, and repeats on Enter',
+        { err1, ans1, saved, notifyReset: notifyBox.checked, litOnReopen, err2, ans2 },
+        { err1: null, ans1: { wait: true }, saved: '{"label":"wait"}', notifyReset: false, litOnReopen: [true, false], err2: null, ans2: { wait: true } }
+      )
+    })())
   }
   // the item's files are embedded in the #todoer item's own text, where the app expands every
   // macro opener that no backslash escapes, also in code and comments (a preview of another item

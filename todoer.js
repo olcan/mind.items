@@ -31,6 +31,8 @@ const _todoer = _item('$id')
 //   todo you bring back by hand, or one the agent hands back before its time (on a device that sees
 //   the hand-back before then), shows no such notification. The snooze dialog opens with the last
 //   choice lit (kept on this device), so `s` then `Enter` repeats it.
+// - A group of todos goes to "someday" at one press of a link in the group's own todo:
+//   `snooze_group` (below) says which todos are a group's, and gives the link's form.
 // - `/notify on` asks for desktop notifications when a task comes back to the main list waiting on
 //   you (`question`, `blocked`, `proposal`, `budget`, `done`), when a vault or task chat gets the
 //   agent's reply (`reply`), and when an agent creates or edits an item with the item tool (`item`,
@@ -368,6 +370,7 @@ function __render(widget, widget_item) {
     col.sortable.destroy() // important, prevents flickering, see note below
     col.remove()
   })
+  widget._dnd_row?.sortable?.destroy()
   widget._dnd_row?.remove()
   delete widget._dnd_row
 
@@ -510,8 +513,14 @@ function __render(widget, widget_item) {
     } else {
       if (task_list == 'delegated') continue
       // skip based on snoozed state (via metadata in item's own global store)
-      if (!!snoozed != !!item._global_store._todoer?.snoozed) continue
-      if (dnd_placed && !prev_members?.has(item.id) && !_dnd_has(dnd_placed, item) && _dnd_attention(item, state, task_list, pending)) {
+      const todoer = item._global_store._todoer
+      if (!!snoozed != !!todoer?.snoozed) continue
+      if (
+        is_main &&
+        dnd_on &&
+        (_dnd_waited(todoer) ||
+          (dnd_placed && !prev_members?.has(item.id) && !_dnd_has(dnd_placed, item) && _dnd_attention(item, state, task_list, pending)))
+      ) {
         _notify_change(item, { state, list: task_list, dnd: true })
         if (_extract_todo_snippet(item)) held_ids.add(item.id)
         continue
@@ -760,9 +769,10 @@ function __render(widget, widget_item) {
   }
 
   // fixed orange first row of the main list while do-not-disturb is on (outside .list so
-  // Sortable, row keys, and order save never see it)
+  // row keys and order save never see it; drop-only target below for main-list todos)
+  let dnd_row = null
   if (is_main && dnd_on) {
-    const dnd_row = (widget._dnd_row = _dnd_row(held_ids.size))
+    dnd_row = widget._dnd_row = _dnd_row(held_ids.size)
     widget.insertBefore(dnd_row, list)
   }
 
@@ -970,7 +980,7 @@ function __render(widget, widget_item) {
         // agent bin are a todo's: the row goes back where it was, with the word a todo's bins
         // have for an item that is none (_task_target). A refusal puts the row back too
         if (e.to == list) return
-        e.to.firstChild.remove()
+        e.item.remove()
         if (!item) return // gone while its row was held: the list is drawn again without it
         const back = () => void list.insertBefore(e.item, list.children[e.oldIndex])
         const key = e.item.getAttribute('data-wait-key') // the reply the row showed
@@ -1032,17 +1042,28 @@ function __render(widget, widget_item) {
           _select_next(
             next,
             _snooze_dialog().then(answer => {
+              if (answer?.wait) return (_dnd_wait(item), true)
               if (!is_number(answer?.time)) return void list.insertBefore(e.item, list.children[e.oldIndex]) ?? false
               _snooze(item, answer)
               return true
             })
           )
         }
+      } else if (dnd_row && e.to == dnd_row) {
+        e.item.remove()
+        _dnd_wait(item)
+        _select_next(next, true)
       }
     },
   })
 
   for (const elem of Object.values(bins)) elem.sortable = Sortable.create(elem, { group: widget.id })
+  if (dnd_row)
+    dnd_row.sortable = Sortable.create(dnd_row, {
+      group: { name: widget.id, pull: false, put: (_to, from, el) => from.el === list && !el.getAttribute('data-waits') },
+      sort: false,
+      draggable: '.list-item-container',
+    })
 
   // a drag's order not yet persisted (see onUnchoose) puts the rows in that order at every
   // render until the list's save persists it (the save task deletes it); rows the order lacks
@@ -1340,7 +1361,9 @@ function _snooze_dialog() {
         }
       } else if (last.label) {
         for (let r = 0; r < rows.length; r++) {
-          const c = rows[r].findIndex(el => el !== date && el !== snooze && el !== notify && el.innerText == last.label)
+          const c = rows[r].findIndex(
+            el => el !== date && el !== snooze && el !== notify && (el.getAttribute?.('data-label') || el.innerText) == last.label
+          )
           if (c >= 0) {
             light(r, c)
             break
@@ -1594,7 +1617,9 @@ function _snooze_time(label) {
 
 function _on_snooze(e) {
   _todoer.store._snooze_setup?.()
-  const label = e.target.innerText
+  const btn = e.target.closest?.('.button') ?? e.target
+  const label = btn.getAttribute?.('data-label') || btn.innerText
+  if (label == 'wait') return _snooze_close(null, 'wait')
   const time = _snooze_time(label)
   if (!(time >= Date.now())) alert('future date/time required for snooze')
   else _snooze_close(time, label == 'snooze' ? null : label)
@@ -1644,7 +1669,7 @@ function _snooze_close(time, label = null) {
     else if (typeof time == 'number' && Number.isFinite(time)) _snooze_last_write({ time })
   }
   _todoer.store._snooze_cleanup?.()
-  if (modal) _modal_close(modal, { time, notify })
+  if (modal) _modal_close(modal, label == 'wait' ? { wait: true } : { time, notify })
 }
 
 // a todo snoozed until `time` with the dialog's box written beside it as `notify` (a desktop
@@ -1664,6 +1689,30 @@ function _snooze(item, { time, notify }) {
   delete store.wake
   const count = _task_state(item)?.surfaced
   if (count > 0 && !(store.bell >= count)) store.bell = count
+}
+
+// => snooze_group(name)
+// snoozes to "someday" every todo of the group that item `name` heads, returns how many
+// | **a group's todos** | the todos that the item names in its own text (not a tag that only an agent's reply in it names), and the todos named under it (`name/...`); a name is one item's own (two items that share a label have none, nor has an item under the reserved label `log`), and never the todo tag itself, which is the label of every todo that begins with it
+// | **left alone** | the item itself, a todo already at "someday", a todo that this window lists as delegated, and whatever no list shows as a todo
+// | **a link for it** | in the group's own item: `[snooze all](javascript:_snooze_group("name"))` (set at welcome; double quotes: the app's link handler breaks on single ones). A todo's row shows the first 200 characters after its todo tag and cannot draw such a link: in a group todo shorter than that the row shows a "snooze all" that does nothing, and the one in the item is the one that works
+function snooze_group(name) {
+  const label = '#' + String(name ?? '').trim().toLowerCase().replace(/^#/, '')
+  const group = label.length > 1 && label != '#todo' ? _item(label, { silent: true }) : null
+  if (!group || group.name != group.label) return alert(`snooze_group: no item named ${label}`), 0
+  // (the grammar view has an agent's regions as tokens, so the tags read here are the item's own)
+  const own = _parse_tags(group.read().toLowerCase()).visible
+  const names = new Set([..._resolve_tags(label, own), ..._labels(nested => nested.startsWith(label + '/'))])
+  let count = 0
+  for (const tag of names) {
+    const item = tag == '#todo' || tag.startsWith('#_') ? null : _item(tag, { silent: true })
+    if (!item || item.id == group.id || item.name != item.label) continue
+    const list = _todo_list(item)
+    if ((list != 'main' && list != 'snoozed') || _is_someday(item._global_store?._todoer?.snoozed)) continue
+    _snooze(item, { time: SNOOZE_SOMEDAY })
+    count++
+  }
+  return count
 }
 
 // the snooze dialog's box changed: a check asks THIS device's notification permission when the
@@ -3121,7 +3170,9 @@ function _bin_act(name, item, row, snoozed, bell_count) {
     _unsnooze(item, true, { wake: 'owner' }) // out of the snoozed list, as the owner's own drag
     return true
   }
-  return _snooze_dialog().then(answer => (is_number(answer?.time) ? (_snooze(item, answer), true) : false))
+  return _snooze_dialog().then(answer =>
+    answer?.wait ? (_dnd_wait(item), true) : is_number(answer?.time) ? (_snooze(item, answer), true) : false
+  )
 }
 
 // whether the item's open editor holds text that is not saved: what a write into the item, or
@@ -3221,6 +3272,7 @@ function _bin_buttons_room() {
 // script; the first evaluation's keep working), as _start_notifier's
 function _on_welcome() {
   _start_sweep()
+  window._snooze_group = name => void snooze_group(name) // for a group todo's own link (see snooze_group)
   if (!window._todoer_bin_buttons) {
     window._todoer_bin_buttons = true
     window.addEventListener('resize', () => void _bin_buttons_room())
@@ -4364,6 +4416,7 @@ function _clear_bell(item, count) {
 const DND_KEY = 'mindpage_todoer_dnd'
 const _dnd_storage_key = () => (typeof window != 'undefined' && window._user?.uid ? `${DND_KEY}:${window._user.uid}` : DND_KEY)
 const _dnd_has = (set, item) => set.has(String(item.id)) || (item.saved_id != null && set.has(String(item.saved_id)))
+const _dnd_waited = todoer => !!todoer?.wake && typeof todoer.wake == 'object' && todoer.wake.by == 'wait' && typeof todoer.unsnoozed == 'number' && todoer.wake.at === todoer.unsnoozed
 function _dnd_watch() {
   if (typeof window == 'undefined' || window._todoer_dnd_watch || !window.addEventListener) return
   window._todoer_dnd_watch = true
@@ -4427,8 +4480,9 @@ function _dnd_placed(widget_item, storage_key, prev_members) {
 }
 // whether a main-list todo asks for attention under do-not-disturb
 function _dnd_attention(item, state, list, pending) {
-  if (pending?.kind == 'takeback') return false
   const todoer = item._global_store?._todoer
+  if (_dnd_waited(todoer)) return true
+  if (pending?.kind == 'takeback') return false
   const wake = todoer?.wake
   const matched = !!wake && typeof wake == 'object' && typeof todoer.unsnoozed == 'number' && wake.at === todoer.unsnoozed
   const by = matched ? wake.by : null
@@ -4499,6 +4553,16 @@ function _dnd_toggle(on = null) {
   }
   _rerender_todoer_widgets()
   return true
+}
+// turns do-not-disturb on if off and marks a todo to wait behind it in one save (not a snooze)
+function _dnd_wait(item) {
+  const store = (item.global_store._todoer ??= {})
+  const at = Date.now()
+  store.snoozed = 0
+  store.unsnoozed = at
+  store.wake = { by: 'wait', at }
+  delete store.notify
+  if (!_dnd_toggle(true)) typeof Sortable != 'undefined' && Sortable.dragged ? setTimeout(_rerender_todoer_widgets) : _rerender_todoer_widgets()
 }
 
 // the map of item write stamps in `#todoer`'s own store (`_agent.wrote`), or null
