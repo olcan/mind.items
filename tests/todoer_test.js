@@ -7914,8 +7914,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             ['snooze', 'Snooze (s)', '#fa4', false, 16],
             ['cancel', 'Delete (x)', '#f66', false, 16],
             ['dnd', 'Do not disturb (z)', 'rgba(255, 255, 255, 0.25)', false, 16],
-            ['up', 'Previous row (k)', '#fff', false, 16],
-            ['down', 'Next row (j)', '#fff', false, 16],
+            ['up', 'Previous row (k; Shift+k in other window)', '#fff', false, 16],
+            ['down', 'Next row (j; Shift+j in other window)', '#fff', false, 16],
           ],
           1, 1, 2,
         ])
@@ -7929,15 +7929,15 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             ['snooze', 'Snooze (s)', '#fa4'],
             ['cancel', 'Delete (x)', '#f66'],
             ['dnd', 'Do not disturb (z)', 'rgba(255, 255, 255, 0.25)'],
-            ['up', 'Previous row (k)', '#fff'],
-            ['down', 'Next row (j)', '#fff'],
+            ['up', 'Previous row (k; Shift+k in other window)', '#fff'],
+            ['down', 'Next row (j; Shift+j in other window)', '#fff'],
           ],
           ['bell', 'Clear the notification (b)', '#ff6', true, 24],
           [
             ['bell', 'Clear the notification (b)'],
             ['dnd', 'Do not disturb (z)'],
-            ['up', 'Previous row (k)'],
-            ['down', 'Next row (j)'],
+            ['up', 'Previous row (k; Shift+k in other window)'],
+            ['down', 'Next row (j; Shift+j in other window)'],
           ],
           '#fff',
         ])
@@ -7955,26 +7955,26 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             ['snooze', 'Unsnooze (s)', '#fa4'],
             ['cancel', 'Delete (x)', '#f66'],
             ['dnd', 'Do not disturb (z)', 'rgba(255, 255, 255, 0.25)'],
-            ['up', 'Previous row (k)', '#fff'],
-            ['down', 'Next row (j)', '#fff'],
+            ['up', 'Previous row (k; Shift+k in other window)', '#fff'],
+            ['down', 'Next row (j; Shift+j in other window)', '#fff'],
           ],
           [
             ['bell', 'Clear the notification (b)', '#ff6'],
             ['agent', 'Delegate to the agent (a)', '#6af'],
             ['owner', 'Take back from the agent (u)', '#ccc'],
             ['dnd', 'Do not disturb (z)', 'rgba(255, 255, 255, 0.25)'],
-            ['up', 'Previous row (k)', '#fff'],
-            ['down', 'Next row (j)', '#fff'],
+            ['up', 'Previous row (k; Shift+k in other window)', '#fff'],
+            ['down', 'Next row (j; Shift+j in other window)', '#fff'],
           ],
           [
             ['dnd', 'Do not disturb (z)', 'rgba(255, 255, 255, 0.25)', false, 16],
-            ['up', 'Previous row (k)', '#fff', false, 16],
-            ['down', 'Next row (j)', '#fff', false, 16],
+            ['up', 'Previous row (k; Shift+k in other window)', '#fff', false, 16],
+            ['down', 'Next row (j; Shift+j in other window)', '#fff', false, 16],
           ],
           [
             ['dnd', 'Do not disturb (z)', 'rgba(255, 255, 255, 0.25)', false, 16],
-            ['up', 'Previous row (k)', '#fff', false, 16],
-            ['down', 'Next row (j)', '#fff', false, 16],
+            ['up', 'Previous row (k; Shift+k in other window)', '#fff', false, 16],
+            ['down', 'Next row (j; Shift+j in other window)', '#fff', false, 16],
           ],
         ])
       // _row_buttons directly for each row kind (with and without bell) agrees with drawn buttons
@@ -8012,16 +8012,16 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             ['snooze', 'Snooze (s)'],
             ['cancel', 'Delete (x)'],
             ['dnd', 'Do not disturb (z)'],
-            ['up', 'Previous row (k)'],
-            ['down', 'Next row (j)'],
+            ['up', 'Previous row (k; Shift+k in other window)'],
+            ['down', 'Next row (j; Shift+j in other window)'],
           ],
           'Unsnooze (s)',
           'Take back from the agent (u)',
           [
             ['bell', 'Clear the notification (b)'],
             ['dnd', 'Do not disturb (z)'],
-            ['up', 'Previous row (k)'],
-            ['down', 'Next row (j)'],
+            ['up', 'Previous row (k; Shift+k in other window)'],
+            ['down', 'Next row (j; Shift+j in other window)'],
           ],
         ])
       // pressing the generated up/down specs invokes _row_step when the box names the drawn item
@@ -8704,8 +8704,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         s.env._on_row_key('KeyJ', { metaKey: true }),
         s.env._on_row_key('KeyJ', { ctrlKey: true }),
         s.env._on_row_key('KeyJ', { altKey: true }),
-        s.env._on_row_key('KeyJ', { shiftKey: true }),
-        s.env._on_row_key('KeyK', { shiftKey: true }),
+        s.env._on_row_key('KeyJ', { shiftKey: true, ctrlKey: true }),
+        s.env._on_row_key('KeyK', { shiftKey: true, metaKey: true }),
       ]
       // focused fields reject; non-editable elements allow
       const fieldBlocked = []
@@ -9096,8 +9096,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               ['snooze', 'Snooze (s)', '#fa4'],
               ['cancel', 'Delete (x)', '#f66'],
               ['dnd', 'Do not disturb (z)', DIM],
-              ['up', 'Previous row (k)', DIM],
-              ['down', 'Next row (j)', DIM],
+              ['up', 'Previous row (k; Shift+k in other window)', DIM],
+              ['down', 'Next row (j; Shift+j in other window)', DIM],
             ],
             ['bell', 'agent', 'done', 'snooze', 'cancel', 'dnd', 'up', 'down'],
             [
@@ -9106,8 +9106,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               ['snooze', 'Unsnooze (s)', '#fa4'],
               ['cancel', 'Delete (x)', '#f66'],
               ['dnd', 'Do not disturb (z)', DIM],
-              ['up', 'Previous row (k)', DIM],
-              ['down', 'Next row (j)', DIM],
+              ['up', 'Previous row (k; Shift+k in other window)', DIM],
+              ['down', 'Next row (j; Shift+j in other window)', DIM],
             ],
             [
               ['bell', 'Clear the notification (b)'],
@@ -9116,15 +9116,15 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               ['snooze', 'Unsnooze (s)'],
               ['cancel', 'Delete (x)'],
               ['dnd', 'Do not disturb (z)'],
-              ['up', 'Previous row (k)'],
-              ['down', 'Next row (j)'],
+              ['up', 'Previous row (k; Shift+k in other window)'],
+              ['down', 'Next row (j; Shift+j in other window)'],
             ],
             [
               ['agent', 'Delegate to the agent (a)', '#6af'],
               ['owner', 'Take back from the agent (u)', '#ccc'],
               ['dnd', 'Do not disturb (z)', DIM],
-              ['up', 'Previous row (k)', DIM],
-              ['down', 'Next row (j)', DIM],
+              ['up', 'Previous row (k; Shift+k in other window)', DIM],
+              ['down', 'Next row (j; Shift+j in other window)', DIM],
             ],
             ['bell', 'agent', 'owner', 'dnd', 'up', 'down'],
             ['agent', 'owner', 'dnd', 'up', 'down'],
@@ -9229,8 +9229,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               ['snooze', 'Snooze (s)', '#fa4'],
               ['cancel', 'Delete (x)', '#f66'],
               ['dnd', 'Do not disturb (z)', DIM],
-              ['up', 'Previous row (k)', '#fff'],
-              ['down', 'Next row (j)', '#fff'],
+              ['up', 'Previous row (k; Shift+k in other window)', '#fff'],
+              ['down', 'Next row (j; Shift+j in other window)', '#fff'],
             ],
             [['complete', 't1', 'row log text']],
             ['t2'],
@@ -9638,7 +9638,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         // Modifiers and focused fields never trigger the walk
         s.setBox('#offSnz')
         const modBlocked = [
-          s.env._on_row_key('KeyJ', { shiftKey: true }),
+          s.env._on_row_key('KeyJ', { shiftKey: true, altKey: true }),
           s.env._on_row_key('KeyK', { metaKey: true }),
           s.env._on_row_key('KeyJ', { ctrlKey: true }),
           s.env._on_row_key('KeyK', { altKey: true }),
@@ -10005,7 +10005,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         const rowShortcuts = s.eval('_ROW_SHORTCUTS')
         const binKeysObj = s.eval('_BIN_KEYS')
         const binKeyLetters = Object.keys(binKeysObj).map(k => k.replace(/^Key/, '').toLowerCase())
-        const expectedKeys = [...new Set(['j', 'k', 'w', 'z', 'Shift+h', ...binKeyLetters])].sort()
+        const expectedKeys = [...new Set(['j', 'k', 'Shift+j', 'Shift+k', 'w', 'z', 'Shift+h', ...binKeyLetters])].sort()
         const listedKeys = [...new Set(rowShortcuts.map(e => e.keys))].sort()
         const shapesOk = rowShortcuts.every(e =>
           typeof e.keys == 'string' && e.keys.length > 0 &&
@@ -10014,9 +10014,9 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           typeof e.active == 'function' &&
           e.context === undefined,
         )
-        check('_ROW_SHORTCUTS: 17 entries cover every key of _BIN_KEYS plus j, k, w, z, and Shift+h, with no extra keys, and valid shapes',
+        check('_ROW_SHORTCUTS: 19 entries cover every key of _BIN_KEYS plus j, k, Shift+j, Shift+k, w, z, and Shift+h, with no extra keys, and valid shapes',
           [rowShortcuts.length, listedKeys, shapesOk],
-          [17, expectedKeys, true])
+          [19, expectedKeys, true])
 
         // Build widgets covering every mounted row state:
         // main: m1 (start, plain), m2 (middle, bell), repMid (reply with bell, middle), m3 (end, plain), repEnd (reply without bell, end)
@@ -10242,6 +10242,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               'j:no row is selected: of the lists on the page',
               'k:a row is selected: through every list on the page, round and round',
               'k:no row is selected: of the lists on the page',
+              'Shift+j:another window of the app is open, and the next or first row is saved (links if needed)',
+              'Shift+k:another window of the app is open, and the previous or last row is saved (links if needed)',
               'a:a todo is selected, with no unsaved edit in it',
               'd:a todo of the main or the snoozed list is selected, with no unsaved edit in it',
               's:a todo of the main list is selected',
@@ -12728,7 +12730,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           hShift.s.doc.activeElement = { tagName: 'TEXTAREA', isContentEditable: false }
           const shInField = hShift.sendKey('KeyH', { shiftKey: true })
           hShift.s.doc.activeElement = null
-          const otherShifted = ['KeyJ', 'KeyK', 'KeyA', 'KeyD', 'KeyS', 'KeyX', 'KeyB', 'KeyU', 'KeyW'].map(k =>
+          const otherShifted = ['KeyA', 'KeyD', 'KeyS', 'KeyX', 'KeyB', 'KeyU', 'KeyW', 'KeyZ'].map(k =>
             hShift.sendKey(k, { shiftKey: true })
           )
           // Unsaved item or missing pusher -> forwards and inactive in _ROW_SHORTCUTS
@@ -12755,7 +12757,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               openArgs,
               shExtraMods.every(r => !r.prevented && r.res == 'prior:KeyH'),
               shInField,
-              otherShifted.every((r, i) => !r.prevented && r.res == 'prior:' + ['KeyJ', 'KeyK', 'KeyA', 'KeyD', 'KeyS', 'KeyX', 'KeyB', 'KeyU', 'KeyW'][i]),
+              otherShifted.every((r, i) => !r.prevented && r.res == 'prior:' + ['KeyA', 'KeyD', 'KeyS', 'KeyX', 'KeyB', 'KeyU', 'KeyW', 'KeyZ'][i]),
               shUnsaved,
               shNoPusher,
             ],
@@ -23900,6 +23902,511 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               repeatNonProv: { partnerA: 'NC', marksA: [['y', ['selected', 'other']]], boxes: ['#todo', '#y'] },
             }
           )
+        }
+
+        // (14) Shift+j and Shift+k: same walk as j/k with force_other for saved rows (like Shift+click)
+        {
+          const unesc = s => String(s ?? '').replace(/&amp;/g, '&').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"')
+          const mkClickEv = (target, more = {}) => ({
+            type: 'click',
+            altKey: false,
+            ctrlKey: false,
+            metaKey: false,
+            shiftKey: false,
+            button: 0,
+            pageX: 120,
+            pageY: 240,
+            clientX: 120,
+            clientY: 240,
+            target,
+            stopPropagation() {},
+            preventDefault() {},
+            ...more,
+          })
+          const wireKeys = w => {
+            const prior = []
+            w.win._on_key = (code, e) => { prior.push(code); return 'prior:' + code }
+            w.env._row_keys()
+            const press = (code, opts = {}) => {
+              let prevented = false
+              w.fireWin('keydown', { code, ...opts })
+              const res = w.win._on_key(code, { ...opts, preventDefault: () => (prevented = true) })
+              return { prevented, res }
+            }
+            return { prior, press }
+          }
+          const stripMsg = m => {
+            const { n, at, until, ...rest } = m
+            return rest
+          }
+          const lastSelectedFrom = (bus, fromId, startIdx) =>
+            bus.sent.slice(startIdx).filter(s => s.from == fromId && s.data.type == 'selected').map(s => s.data)
+
+          // (14a) Linked partner (including targeted A with targetless B so force_other is required):
+          //       Shift+j / Shift+k outgoing `selected` message matches Shift+click on the same row
+          //       (todo row and waiting row) apart from `n`, `at`, and `until`
+          {
+            const bus = makeBus()
+            const a = makeWindow(bus, { id: 'SJA', now: 1_700_002_000_000, scrollTop: 595, headerTop: 595 })
+            const b = makeWindow(bus, { id: 'SJB', now: 1_700_002_000_000, scrollTop: 595, headerTop: 595 })
+            for (const w of [a, b]) {
+              w.makeItem('t1', { saved_id: 's_t1', name: '#t1', text: '#t1\n#todo first', tags: ['#todo'], tags_visible: ['#todo'] })
+              w.makeItem('t2', { saved_id: 's_t2', name: '#t2', text: '#t2\n#todo second', tags: ['#todo'], tags_visible: ['#todo'] })
+              w.makeItem('wr', { saved_id: 's_wr', name: '#wr', text: 'chat reply', tags: [], tags_visible: [] })
+              w.env._start_windows()
+            }
+            bus.flush()
+            const widgetEl = a.body.appendChild(new WinDomNode('div', { id: 'w_sj', className: 'todoer-widget' }))
+            const widgetItem = { store: { w_sj: { options: {} } }, _global_store: {} }
+            a.env._waits = it => (it.id == 'wr' ? 'reply' : null)
+            a.env._waiting_parts = it => [it.name, 'hello', 'hello']
+            a.env._wait_key_of = () => 'k_wr'
+            a.env._link_waiting_wiki = s => s
+            a.env._mark_tags = s => s
+            a.env._ = { escape: s => s, unescape: unesc }
+            a.env._resolve_tag = (l, t) => t
+            a.env._wire_row_links = () => {}
+            a.env.dispatch_task = () => {}
+            a.env.__render(widgetEl, widgetItem)
+            const rowDiv = id => widgetEl.querySelectorAll('.list-item-container').find(r => r.getAttribute('data-id') == id)?.querySelector('.list-item')
+            const { press } = wireKeys(a)
+            a.env._send_toggle(true); bus.flush()
+            const order = widgetEl.querySelectorAll('.list-item-container').map(r => r.getAttribute('data-id'))
+            const [firstId, secondId] = [order[0], order[1]]
+            const thirdId = order[2]
+            const captureAction = (startBox, targetId, fn) => {
+              a.setBox(startBox); a.setTargetItem(targetId)
+              b.setBox('#todo'); b.env._on_search('#todo'); bus.flush()
+              const idx = bus.sent.length
+              const out = fn()
+              bus.flush()
+              return { out, msgs: lastSelectedFrom(bus, 'SJA', idx), boxA: a.getBox(), boxB: b.getBox() }
+            }
+            const clickSecond = captureAction('#' + firstId, firstId, () => rowDiv(secondId).onclick(mkClickEv(rowDiv(secondId), { shiftKey: true })))
+            const keyJSecond = captureAction('#' + firstId, firstId, () => press('KeyJ', { shiftKey: true }))
+            const clickFirst = captureAction('#' + secondId, secondId, () => rowDiv(firstId).onclick(mkClickEv(rowDiv(firstId), { shiftKey: true })))
+            const keyKFirst = captureAction('#' + secondId, secondId, () => press('KeyK', { shiftKey: true }))
+            const clickThird = captureAction('#' + secondId, secondId, () => rowDiv(thirdId).onclick(mkClickEv(rowDiv(thirdId), { shiftKey: true })))
+            const keyJThird = captureAction('#' + secondId, secondId, () => press('KeyJ', { shiftKey: true }))
+            check(
+              'Shift+j/k linked: outgoing selected message equals Shift+click on the same row (apart from n, at, until), and forces list window when partner has no target',
+              {
+                orderLen: order.length,
+                jCount: [clickSecond.msgs.length, keyJSecond.msgs.length],
+                jSame: stripMsg(keyJSecond.msgs[0] ?? {}),
+                jDiffMeta: keyJSecond.msgs.length === 1 && keyJSecond.msgs[0].n !== clickSecond.msgs[0].n && keyJSecond.msgs[0].at > clickSecond.msgs[0].at && typeof keyJSecond.msgs[0].until == 'number',
+                jBoxes: [keyJSecond.out.prevented, keyJSecond.boxA, keyJSecond.boxB],
+                kCount: [clickFirst.msgs.length, keyKFirst.msgs.length],
+                kSame: stripMsg(keyKFirst.msgs[0] ?? {}),
+                kDiffMeta: keyKFirst.msgs.length === 1 && keyKFirst.msgs[0].n !== clickFirst.msgs[0].n && keyKFirst.msgs[0].at > clickFirst.msgs[0].at && typeof keyKFirst.msgs[0].until == 'number',
+                kBoxes: [keyKFirst.out.prevented, keyKFirst.boxA, keyKFirst.boxB],
+                thirdSame: stripMsg(keyJThird.msgs[0] ?? {}),
+                thirdBoxes: [keyJThird.out.prevented, keyJThird.boxA, keyJThird.boxB],
+              },
+              {
+                orderLen: 3,
+                jCount: [1, 1],
+                jSame: stripMsg(clickSecond.msgs[0]),
+                jDiffMeta: true,
+                jBoxes: [true, '#todo', '#' + secondId],
+                kCount: [1, 1],
+                kSame: stripMsg(clickFirst.msgs[0]),
+                kDiffMeta: true,
+                kBoxes: [true, '#todo', '#' + firstId],
+                thirdSame: stripMsg(clickThird.msgs[0]),
+                thirdBoxes: [true, '#todo', '#' + thirdId],
+              }
+            )
+          }
+
+          // (14b) Unlinked with live peer: links provisionally as Shift+click does, keeps search when targetless,
+          //       gives up own target to #todo when targeted, confirms ask_link on took
+          {
+            const bus = makeBus()
+            const a = makeWindow(bus, { id: 'SUA', now: 1_700_002_010_000 })
+            const b = makeWindow(bus, { id: 'SUB', now: 1_700_002_010_000 })
+            for (const w of [a, b]) {
+              for (const id of ['t1', 't2', 't3', 'other']) w.makeItem(id, { saved_id: 's_' + id, name: '#' + id, text: `#${id}\n#todo ${id}` })
+              w.env._start_windows()
+            }
+            const wA = a.makeWidget({ rows: [{ id: 't1' }, { id: 't2' }, { id: 't3' }] })
+            const { press } = wireKeys(a)
+            a.setBox('#todo')
+            b.setBox('#other'); b.env._on_search('#other')
+            bus.flush()
+            const before = [a.win._todoer_windows.linked(), b.win._todoer_windows.linked()]
+            const r1 = press('KeyJ', { shiftKey: true })
+            const midProv = [a.env._send_on(), a.win._todoer_windows.ask_link > 0, a.getBox()]
+            bus.flush()
+            const after1 = [r1.prevented, a.env._send_on(), a.win._todoer_windows.ask_link, b.env._send_partner(), a.getBox(), b.getBox(), marksOf(wA)]
+            const r2 = press('KeyJ', { shiftKey: true }); bus.flush()
+            const after2 = [r2.prevented, a.getBox(), b.getBox(), marksOf(wA)]
+            const r3 = press('KeyK', { shiftKey: true }); bus.flush()
+            const after3 = [r3.prevented, a.getBox(), b.getBox(), marksOf(wA)]
+            // Unlink, target #t1 in A while B is targetless -> Shift+j links, A becomes #todo, B opens #t2
+            a.env._send_toggle(false); bus.flush()
+            a.setBox('#t1'); a.setTargetItem('t1')
+            b.setBox('#todo'); b.env._on_search('#todo'); bus.flush()
+            const r4 = press('KeyJ', { shiftKey: true }); bus.flush()
+            const afterTargeted = [r4.prevented, a.env._send_on(), a.win._todoer_windows.ask_link, b.env._send_partner(), a.getBox(), b.getBox(), marksOf(wA)]
+            check(
+              'Shift+j/k unlinked with live peer: links provisionally as Shift+click does, keeps search when targetless, gives up own target to #todo when targeted, confirms on took',
+              { before, midProv, after1, after2, after3, afterTargeted },
+              {
+                before: [false, false],
+                midProv: [true, true, '#todo'],
+                after1: [true, true, 0, 'SUA', '#todo', '#t1', [['t1', ['selected', 'other']]]],
+                after2: [true, '#todo', '#t2', [['t2', ['selected', 'other']]]],
+                after3: [true, '#todo', '#t1', [['t1', ['selected', 'other']]]],
+                afterTargeted: [true, true, 0, 'SUA', '#todo', '#t2', [['t2', ['selected', 'other']]]],
+              }
+            )
+          }
+
+          // (14c) Alone (no other window): opens locally like j and k without linking
+          {
+            const bus = makeBus()
+            const a = makeWindow(bus, { id: 'SAA', now: 1_700_002_020_000 })
+            for (const id of ['t1', 't2', 't3']) a.makeItem(id, { saved_id: 's_' + id, name: '#' + id, text: `#${id}\n#todo ${id}` })
+            a.env._start_windows()
+            a.makeWidget({ rows: [{ id: 't1' }, { id: 't2' }, { id: 't3' }] })
+            const { press } = wireKeys(a)
+            bus.flush()
+            const sentBefore = bus.sent.length
+            const steps = [
+              ['KeyJ', { shiftKey: true }],
+              ['KeyJ', { shiftKey: true }],
+              ['KeyJ', { shiftKey: true }],
+              ['KeyK', { shiftKey: true }],
+              ['KeyK', { shiftKey: true }],
+            ].map(([c, o]) => { const r = press(c, o); bus.flush(); return [r.prevented, a.getBox(), a.env._send_on()] })
+            check(
+              'Shift+j/k alone (no other window): opens locally like j and k without linking',
+              { steps, posted: bus.sent.slice(sentBefore).filter(s => s.data.type == 'selected').length },
+              {
+                steps: [[true, '#t1', false], [true, '#t2', false], [true, '#t3', false], [true, '#t2', false], [true, '#t1', false]],
+                posted: 0,
+              }
+            )
+          }
+
+          // (14d) Unsaved next row: force_other is false; acts like plain j and k in every link state
+          {
+            const bus = makeBus()
+            const a = makeWindow(bus, { id: 'SNA', now: 1_700_002_030_000 })
+            const b = makeWindow(bus, { id: 'SNB', now: 1_700_002_030_000 })
+            for (const w of [a, b]) {
+              w.makeItem('t1', { saved_id: 's_t1', name: '#t1', text: '#t1\n#todo saved 1' })
+              w.makeItem('t2', { saved_id: 's_t2', name: '#t2', text: '#t2\n#todo saved 2' })
+              w.env._start_windows()
+            }
+            a.makeItem('u1', { saved_id: null, name: '#u1', text: '#u1\n#todo unsaved' })
+            a.makeWidget({ rows: [{ id: 't1' }, { id: 'u1' }, { id: 't2' }] })
+            const { press } = wireKeys(a)
+            bus.flush()
+            // Unlinked, A targeted #t1 -> Shift+j lands on unsaved #u1: no link, opens locally
+            a.setBox('#t1'); a.setTargetItem('t1')
+            b.setBox('#todo'); b.env._on_search('#todo'); bus.flush()
+            const idxUnlinked = bus.sent.length
+            const rUnlinked = press('KeyJ', { shiftKey: true }); bus.flush()
+            const unlinkedUnsaved = [rUnlinked.prevented, a.env._send_on(), a.getBox(), b.getBox(), lastSelectedFrom(bus, 'SNA', idxUnlinked).length]
+            // Linked, A targeted #t1, B targetless -> Shift+j lands on unsaved #u1: opens locally like plain j
+            a.env._send_toggle(true); bus.flush()
+            a.setBox('#t1'); a.setTargetItem('t1')
+            b.setBox('#todo'); b.env._on_search('#todo'); bus.flush()
+            const rLinkedTarget = press('KeyJ', { shiftKey: true }); bus.flush()
+            const linkedTargetUnsaved = [rLinkedTarget.prevented, a.getBox(), b.getBox(), a.win._todoer_windows.pending?.kind ?? null, !!a.win._todoer_windows.pending?.ask]
+            a.setBox('#t1'); a.setTargetItem('t1'); a.env._on_search('#t1'); bus.flush()
+            const rLinkedTargetPlain = press('KeyJ', {}); bus.flush()
+            const linkedTargetPlain = [rLinkedTargetPlain.prevented, a.getBox(), b.getBox(), a.win._todoer_windows.pending?.kind ?? null, !!a.win._todoer_windows.pending?.ask]
+            // Linked list (targetless A, B showing #t1) -> Shift+j lands on unsaved #u1: waits for save like plain j
+            a.setBox('#todo'); a.env._on_search('#todo')
+            b.setBox('#t1'); b.setTargetItem('t1'); b.env._on_search('#t1'); bus.flush()
+            const rLinkedList = press('KeyJ', { shiftKey: true }); bus.flush()
+            const linkedListUnsaved = [rLinkedList.prevented, a.getBox(), a.win._todoer_windows.pending?.kind ?? null, a.win._todoer_windows.pending?.item?.id ?? null]
+            // Exact force_other 4th argument passed to _select_item
+            const calls = []
+            const origSel = a.env._select_item
+            a.env._select_item = (item, selection, checked, force_other) => { calls.push([item?.id, !!force_other]); return true }
+            a.setBox('#t1'); press('KeyJ', { shiftKey: true }) // -> u1 (unsaved): false
+            a.setBox('#t1'); press('KeyK', { shiftKey: true }) // -> t2 (saved): true
+            a.setBox('#u1'); press('KeyJ', { shiftKey: true }) // -> t2 (saved): true
+            a.setBox('#u1'); press('KeyJ', {}) // -> t2 (saved), plain j: false
+            a.env._select_item = origSel
+            check(
+              'Shift+j/k unsaved next row: passes force_other=false and acts like plain j and k (no link when unlinked, local when targeted with targetless partner, wait-for-save when linked list)',
+              { unlinkedUnsaved, linkedTargetUnsaved, linkedTargetMatchesPlain: linkedTargetPlain, linkedListUnsaved, calls },
+              {
+                unlinkedUnsaved: [true, false, '#u1', '#todo', 0],
+                linkedTargetUnsaved: [true, '#u1', '#todo', 'save', false],
+                linkedTargetMatchesPlain: [true, '#u1', '#todo', 'save', false],
+                linkedListUnsaved: [true, '#todo', 'save', 'u1'],
+                calls: [['u1', false], ['t2', true], ['t2', true], ['t2', false]],
+              }
+            )
+          }
+
+          // (14e) Wrapping at both ends, no-row start, unlisted target, sole row & empty list return values
+          {
+            const bus = makeBus()
+            const a = makeWindow(bus, { id: 'SWA', now: 1_700_002_040_000 })
+            const b = makeWindow(bus, { id: 'SWB', now: 1_700_002_040_000 })
+            for (const w of [a, b]) {
+              for (const id of ['sn1', 'm1', 'm2', 'note']) w.makeItem(id, { saved_id: 's_' + id, name: '#' + id, text: `#${id}\n#todo ${id}` })
+              w.env._start_windows()
+            }
+            a.makeWidget({ snoozed: true, rows: [{ id: 'sn1' }] })
+            a.makeWidget({ rows: [{ id: 'm1' }, { id: 'm2' }] })
+            const { press } = wireKeys(a)
+            a.setBox(''); b.setBox(''); bus.flush()
+            const fromEmptyJ = [press('KeyJ', { shiftKey: true }).prevented, (bus.flush(), b.getBox())]
+            const wrapTopK = [press('KeyK', { shiftKey: true }).prevented, (bus.flush(), b.getBox())]
+            const wrapBotJ = [press('KeyJ', { shiftKey: true }).prevented, (bus.flush(), b.getBox())]
+            // Unlink & clear B so no row is selected; Shift+k from empty selects last (#m2)
+            a.env._send_toggle(false); bus.flush()
+            a.setBox(''); b.setBox(''); bus.flush()
+            const fromEmptyK = [press('KeyK', { shiftKey: true }).prevented, (bus.flush(), b.getBox())]
+            // Unlisted item in box -> treated as no row selected; Shift+j starts at first (#sn1)
+            a.env._send_toggle(false); bus.flush()
+            a.setBox('#note'); a.setTargetItem('note'); b.setBox('#todo'); bus.flush()
+            const fromUnlistedJ = [press('KeyJ', { shiftKey: true }).prevented, (bus.flush(), a.getBox()), b.getBox()]
+            // Sole row selected -> claimed (prevented: true, not forwarded), stays put; empty lists -> forwarded
+            const bus2 = makeBus()
+            const aSole = makeWindow(bus2, { id: 'SSA', now: 1_700_002_040_000 })
+            aSole.makeItem('only', { saved_id: 's_only', name: '#only', text: '#only\n#todo only' })
+            aSole.env._start_windows()
+            aSole.makeWidget({ rows: [{ id: 'only' }] })
+            const soleK = wireKeys(aSole)
+            aSole.setBox('#only')
+            const soleRes = [soleK.press('KeyJ', { shiftKey: true }), soleK.press('KeyK', { shiftKey: true }), aSole.getBox(), soleK.prior]
+            const aEmpty = makeWindow(bus2, { id: 'SEA', now: 1_700_002_040_000 })
+            aEmpty.env._start_windows()
+            aEmpty.makeWidget({ rows: [] })
+            const emptyK = wireKeys(aEmpty)
+            const emptyRes = [emptyK.press('KeyJ', { shiftKey: true }), emptyK.press('KeyK', { shiftKey: true }), emptyK.prior]
+            check(
+              'Shift+j/k walk order, wrapping at both ends, no-row start, and nothing-to-go-to return value match j and k',
+              { fromEmptyJ, wrapTopK, wrapBotJ, fromEmptyK, fromUnlistedJ, soleRes, emptyRes },
+              {
+                fromEmptyJ: [true, '#sn1'],
+                wrapTopK: [true, '#m2'],
+                wrapBotJ: [true, '#sn1'],
+                fromEmptyK: [true, '#m2'],
+                fromUnlistedJ: [true, '#todo', '#sn1'],
+                soleRes: [{ prevented: true, res: undefined }, { prevented: true, res: undefined }, '#only', []],
+                emptyRes: [{ prevented: false, res: 'prior:KeyJ' }, { prevented: false, res: 'prior:KeyK' }, ['KeyJ', 'KeyK']],
+              }
+            )
+          }
+
+          // (14f) Guards: Shift+Meta/Ctrl/Alt, focused fields, other shifted row keys (e.g. d) forward; Shift+h unchanged
+          {
+            const bus = makeBus()
+            const a = makeWindow(bus, { id: 'SGA', now: 1_700_002_050_000 })
+            const b = makeWindow(bus, { id: 'SGB', now: 1_700_002_050_000 })
+            for (const w of [a, b]) {
+              w.makeItem('t1', { saved_id: 's_t1', name: '#t1', text: '#t1\n#todo one' })
+              w.makeItem('t2', { saved_id: 's_t2', name: '#t2', text: '#t2\n#todo two' })
+              w.env._start_windows()
+            }
+            a.makeWidget({ rows: [{ id: 't1', bell: true }, { id: 't2' }] })
+            const opened = []
+            a.win.open = (...args) => opened.push(args)
+            a.env._history_url = it => (it?.saved_id ? `https://example.test/history/${it.saved_id}` : null)
+            const { press } = wireKeys(a)
+            a.setBox('#t1'); a.setTargetItem('t1')
+            b.setBox('#todo'); bus.flush()
+            const extraModCombos = [
+              ['KeyJ', { shiftKey: true, metaKey: true }],
+              ['KeyJ', { shiftKey: true, ctrlKey: true }],
+              ['KeyJ', { shiftKey: true, altKey: true }],
+              ['KeyK', { shiftKey: true, metaKey: true }],
+              ['KeyK', { shiftKey: true, ctrlKey: true }],
+              ['KeyK', { shiftKey: true, altKey: true }],
+            ]
+            const extraMods = extraModCombos.map(([c, o]) => press(c, o))
+            const fieldBlocked = []
+            for (const el of [{ tagName: 'TEXTAREA' }, { tagName: 'INPUT' }, { tagName: 'SELECT' }, { tagName: 'DIV', isContentEditable: true }]) {
+              a.doc.activeElement = el
+              fieldBlocked.push([press('KeyJ', { shiftKey: true }), press('KeyK', { shiftKey: true })])
+            }
+            a.doc.activeElement = { tagName: 'DIV', isContentEditable: false }
+            const otherKeys = ['KeyA', 'KeyD', 'KeyS', 'KeyX', 'KeyB', 'KeyU', 'KeyW', 'KeyZ']
+            const otherShifted = otherKeys.map(c => press(c, { shiftKey: true }))
+            const stillUnlinked = [a.env._send_on(), a.getBox(), b.getBox()]
+            const shiftH1 = press('KeyH', { shiftKey: true })
+            const shiftHRep = press('KeyH', { shiftKey: true, repeat: true })
+            // Non-editable activeElement still allows Shift+j
+            const plainDivJ = press('KeyJ', { shiftKey: true }); bus.flush()
+            check(
+              'Shift+j/k guards: Shift with Meta/Ctrl/Alt, focused fields, and other shifted row keys forward to prior hook; Shift+h still opens history',
+              {
+                extraModsOk: extraMods.every((r, i) => !r.prevented && r.res == 'prior:' + extraModCombos[i][0]),
+                fieldsOk: fieldBlocked.every(([rj, rk]) => !rj.prevented && rj.res == 'prior:KeyJ' && !rk.prevented && rk.res == 'prior:KeyK'),
+                otherOk: otherShifted.every((r, i) => !r.prevented && r.res == 'prior:' + otherKeys[i]),
+                stillUnlinked,
+                shiftH: [shiftH1.prevented, shiftHRep.prevented, opened],
+                plainDivJ: [plainDivJ.prevented, a.env._send_on(), b.getBox()],
+              },
+              {
+                extraModsOk: true,
+                fieldsOk: true,
+                otherOk: true,
+                stillUnlinked: [false, '#t1', '#todo'],
+                shiftH: [true, true, [['https://example.test/history/s_t1', '_blank', 'noopener,noreferrer']]],
+                plainDivJ: [true, true, '#t2'],
+              }
+            )
+          }
+
+          // (14g) Held Shift+j repeat (point 3): repeats step optimistically like j, supersede pending asks
+          //       keeping provisional ask_link, ignore stale took, and fall back locally only for the final row
+          {
+            // Live partner with paused delivery
+            const bus1 = makeBus()
+            const a1 = makeWindow(bus1, { id: 'SRA', now: 1_700_002_060_000 })
+            const b1 = makeWindow(bus1, { id: 'SRB', now: 1_700_002_060_000 })
+            for (const w of [a1, b1]) {
+              for (const id of ['t1', 't2', 't3']) w.makeItem(id, { saved_id: 's_' + id, name: '#' + id, text: `#${id}\n#todo ${id}` })
+              w.env._start_windows()
+            }
+            const wA1 = a1.makeWidget({ rows: [{ id: 't1' }, { id: 't2' }, { id: 't3' }] })
+            const k1 = wireKeys(a1)
+            a1.setBox('#todo'); b1.setBox('#todo'); bus1.flush()
+            b1.win._todoer_windows.channel.paused = true
+            const idx1 = bus1.sent.length
+            const p1 = k1.press('KeyJ', { shiftKey: true, repeat: false })
+            const linkAfter1 = a1.win._todoer_windows.ask_link
+            const p2 = k1.press('KeyJ', { shiftKey: true, repeat: true })
+            const linkAfter2 = a1.win._todoer_windows.ask_link
+            const p3 = k1.press('KeyJ', { shiftKey: true, repeat: true })
+            const linkAfter3 = a1.win._todoer_windows.ask_link
+            const asks = lastSelectedFrom(bus1, 'SRA', idx1)
+            const pendingBeforeTook = a1.win._todoer_windows.pending?.n ?? null
+            // Stale took for first ask is ignored: provisional link and final pending stay intact
+            if (asks[0]) bus1.inject(a1.win._todoer_windows.channel, { type: 'took', id: 'SRB', uid: 'u1', on: false, since: 0, used: b1.win._todoer_windows.used, target: 's_t1', n: asks[0].n })
+            const afterStaleTook = [a1.win._todoer_windows.ask_link === linkAfter1 && linkAfter1 > 0, a1.win._todoer_windows.pending?.n === asks[2]?.n]
+            // Unpause B: delivers queued asks in order, B settles on #t3 and confirms link with took(n3)
+            b1.win._todoer_windows.channel.unpause()
+            bus1.flush()
+            const liveFinal = [a1.env._send_on(), a1.win._todoer_windows.ask_link, a1.getBox(), b1.getBox(), marksOf(wA1)]
+
+            // Silent partner: earlier cancelled asks never trigger local fallback; only final row falls back after SEND_ACK_MS
+            const bus2 = makeBus()
+            const a2 = makeWindow(bus2, { id: 'SLA', now: 1_700_002_070_000 })
+            const b2 = makeWindow(bus2, { id: 'SLB', now: 1_700_002_070_000 })
+            for (const w of [a2, b2]) {
+              for (const id of ['t1', 't2', 't3']) w.makeItem(id, { saved_id: 's_' + id, name: '#' + id, text: `#${id}\n#todo ${id}` })
+              w.env._start_windows()
+            }
+            const openedIds = []
+            for (const id of ['t1', 't2', 't3']) {
+              const it = a2.items.get(id)
+              const orig = it.select
+              it.select = () => { openedIds.push(id); return orig() }
+            }
+            a2.makeWidget({ rows: [{ id: 't1' }, { id: 't2' }, { id: 't3' }] })
+            const k2 = wireKeys(a2)
+            a2.setBox('#todo'); b2.setBox('#todo'); bus2.flush()
+            b2.win._todoer_windows.channel.muted = true
+            k2.press('KeyJ', { shiftKey: true, repeat: false }); bus2.flush()
+            k2.press('KeyJ', { shiftKey: true, repeat: true }); bus2.flush()
+            a2.advance(2000)
+            k2.press('KeyJ', { shiftKey: true, repeat: true }); bus2.flush()
+            // t = 3500 ms: past t1 and t2's 3000 ms deadlines, 1500 ms before t3's
+            a2.advance(1500)
+            await Promise.resolve(); await Promise.resolve()
+            const midSilent = [openedIds.slice(), a2.env._send_on(), a2.win._todoer_windows.ask_link > 0, a2.getBox()]
+            // t = 5000 ms: t3's 3000 ms deadline expires -> only t3 opens locally once, temp link dropped
+            a2.advance(1500)
+            await Promise.resolve(); await Promise.resolve()
+            const endSilent = [openedIds.slice(), a2.env._send_on(), a2.win._todoer_windows.ask_link, a2.getBox(), a2.win._todoer_windows.peers.has('SLB')]
+            check(
+              'Shift+j/k held repeat (point 3): repeats step optimistically, supersede earlier pending asks keeping provisional ask_link, ignore stale took, and fall back locally only for the final unanswered row',
+              {
+                prevented: [p1.prevented, p2.prevented, p3.prevented],
+                askItems: asks.map(m => m.item),
+                monotonicAt: asks.length === 3 && asks[1].at > asks[0].at && asks[2].at > asks[1].at,
+                distinctN: new Set(asks.map(m => m.n)).size,
+                sameAskLink: linkAfter1 > 0 && linkAfter2 === linkAfter1 && linkAfter3 === linkAfter1,
+                pendingIsLast: pendingBeforeTook === asks[2]?.n,
+                afterStaleTook,
+                liveFinal,
+                midSilent,
+                endSilent,
+              },
+              {
+                prevented: [true, true, true],
+                askItems: ['s_t1', 's_t2', 's_t3'],
+                monotonicAt: true,
+                distinctN: 3,
+                sameAskLink: true,
+                pendingIsLast: true,
+                afterStaleTook: [true, true],
+                liveFinal: [true, 0, '#todo', '#t3', [['t3', ['selected', 'other']]]],
+                midSilent: [[], true, true, '#todo'],
+                endSilent: [['t3'], false, 0, '#t3', false],
+              }
+            )
+          }
+
+          // (14h) _ROW_SHORTCUTS entries for Shift+j and Shift+k
+          {
+            const bus = makeBus()
+            const a = makeWindow(bus, { id: 'SKA', now: 1_700_002_080_000 })
+            a.makeItem('t1', { saved_id: 's_t1', name: '#t1', text: '#t1\n#todo 1' })
+            a.makeItem('u1', { saved_id: null, name: '#u1', text: '#u1\n#todo unsaved' })
+            a.makeItem('t2', { saved_id: 's_t2', name: '#t2', text: '#t2\n#todo 2' })
+            a.env._start_windows()
+            a.env._row_keys()
+            a.makeWidget({ rows: [{ id: 't1' }, { id: 'u1' }, { id: 't2' }] })
+            const sk = () => a.win._shortcuts.todoer.filter(e => e.keys == 'Shift+j' || e.keys == 'Shift+k').map(e => [e.keys, e.active()])
+            a.setBox('#t2')
+            const alone = sk()
+            a.env._send_toggle(true)
+            const aloneOn = sk()
+            a.env._send_toggle(false)
+            const b = makeWindow(bus, { id: 'SKB', now: 1_700_002_080_000 })
+            b.env._start_windows()
+            bus.flush()
+            a.setBox('') // no row selected -> next is t1 (saved), prev is t2 (saved)
+            const unlinkedEmpty = sk()
+            a.setBox('#t1') // next is u1 (unsaved), prev wraps to t2 (saved)
+            const nextUnsaved = sk()
+            a.env._send_toggle(true); bus.flush()
+            a.setBox('#u1') // next is t2 (saved), prev is t1 (saved)
+            const linkedBothSaved = sk()
+            // Sole saved row with live peer -> both inactive
+            const busSole = makeBus()
+            const as = makeWindow(busSole, { id: 'SKS1', now: 1_700_002_080_000 })
+            const bs = makeWindow(busSole, { id: 'SKS2', now: 1_700_002_080_000 })
+            as.makeItem('only', { saved_id: 's_only', name: '#only', text: '#only\n#todo only' })
+            as.env._start_windows(); bs.env._start_windows(); as.env._row_keys()
+            as.makeWidget({ rows: [{ id: 'only' }] }); busSole.flush()
+            as.setBox('#only')
+            const soleRow = as.win._shortcuts.todoer.filter(e => e.keys == 'Shift+j' || e.keys == 'Shift+k').map(e => [e.keys, e.active()])
+            // Fixed view with live peer -> both inactive
+            const aFixed = makeWindow(bus, { id: 'SKF', now: 1_700_002_080_000, search: '?shared=u1/demo' })
+            aFixed.makeItem('t1', { saved_id: 's_t1', name: '#t1', text: '#t1\n#todo 1' })
+            aFixed.makeItem('t2', { saved_id: 's_t2', name: '#t2', text: '#t2\n#todo 2' })
+            aFixed.env._start_windows(); aFixed.env._row_keys()
+            aFixed.makeWidget({ rows: [{ id: 't1' }, { id: 't2' }] }); bus.flush()
+            aFixed.setBox('#t1')
+            const fixedView = aFixed.win._shortcuts.todoer.filter(e => e.keys == 'Shift+j' || e.keys == 'Shift+k').map(e => [e.keys, e.active()])
+            check(
+              'Shift+j/k _ROW_SHORTCUTS: active iff another window is reachable and next/previous row is saved',
+              { alone, aloneOn, unlinkedEmpty, nextUnsaved, linkedBothSaved, soleRow, fixedView },
+              {
+                alone: [['Shift+j', false], ['Shift+k', false]],
+                aloneOn: [['Shift+j', false], ['Shift+k', false]],
+                unlinkedEmpty: [['Shift+j', true], ['Shift+k', true]],
+                nextUnsaved: [['Shift+j', false], ['Shift+k', true]],
+                linkedBothSaved: [['Shift+j', true], ['Shift+k', true]],
+                soleRow: [['Shift+j', false], ['Shift+k', false]],
+                fixedView: [['Shift+j', false], ['Shift+k', false]],
+              }
+            )
+          }
         }
       }
     }
