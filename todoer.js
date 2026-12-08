@@ -2207,7 +2207,14 @@ function _run_deferred_renders() {
     const item = w._renderPendingDragging
     if (!item) return
     delete w._renderPendingDragging
-    setTimeout(() => __render(w, item))
+    setTimeout(() => {
+      try {
+        __render(w, item)
+      } catch (e) {
+        if (typeof window != 'undefined') window._todoer_after_render?.(w, null)
+        throw e
+      }
+    })
   })
 }
 
@@ -3097,18 +3104,41 @@ function _selection_now() {
 // `next` is the item to select, or for a deletion the ids to choose from (_next_rows): the first
 // whose item is still there, since a subtree's deletion can take the following rows with it
 // `clear`: true (local) or 'remote' (linked) when `origin`'s next completed render is empty
-function _select_next(next, outcome, answered = outcome?._answered, clear = false, origin = null, clear_id = null) {
+// `mark`: request and link snapshot taken in _bin_press; any change drops the follow-up
+function _select_next(next, outcome, answered = outcome?._answered, clear = false, origin = null, clear_id = null, mark = null) {
+  const same_mark = () => {
+    if (!mark) return true
+    const windows = typeof window != 'undefined' ? window._todoer_windows : null
+    if (windows !== mark.windows) return false
+    if ((windows?.n ?? 0) !== mark.n) return false
+    if ((windows?.ask_link ?? 0) !== mark.ask_link) return false
+    const link = typeof _send_link == 'function' ? _send_link(windows) : null
+    if (!mark.link) return !link
+    if (typeof _send_same_link == 'function') return _send_same_link(mark.link, link)
+    return !!link && mark.link.id === link.id && mark.link.since === link.since
+  }
   const run = (item, no_other) => {
-    if (item) return void (no_other ? _select_item(item, undefined, false, false, false, true) : _select_item(item))
+    if (!same_mark()) return
+    if (item) {
+      if (no_other) _select_item(item, undefined, false, false, false, true)
+      else _select_item(item)
+      return
+    }
     const top = document.querySelector('.header')?.offsetTop ?? 0
     if (clear == 'remote') {
-      if (document.body.scrollTop > top && typeof _hold_scroll == 'function') _hold_scroll(document.body.scrollTop)
+      if (document.body.scrollTop > top && typeof _hold_scroll == 'function') {
+        _hold_scroll(document.body.scrollTop)
+      }
       const cid = typeof clear_id == 'function' ? clear_id(answered) : clear_id
-      return void (cid && !window._todoer_windows?.hidden && typeof _send_ask == 'function' && _send_ask(cid, { query: '', clear: true }))
+      if (cid && !window._todoer_windows?.hidden && typeof _send_ask == 'function') {
+        _send_ask(cid, { query: '', clear: true })
+      }
+      return
     }
     MindBox.clear()
     window._todoer_windows?.hold?.()
-    typeof _scroll_to == 'function' ? _scroll_to(top) : document.body.scrollTo(0, top)
+    if (typeof _scroll_to == 'function') _scroll_to(top)
+    else document.body.scrollTo(0, top)
   }
   const carried = typeof window._carry_input == 'function' ? window._carry_input(run) : run
   const waited = typeof outcome?.then == 'function'
@@ -3116,35 +3146,121 @@ function _select_next(next, outcome, answered = outcome?._answered, clear = fals
   return Promise.resolve(outcome)
     .catch(() => false)
     .then(ok => {
+      if (ok !== true) return ok
       const after = !waited ? null : answered?.said !== undefined ? answered : _selection_now()
       const same = !waited || (after.said === before.said && after.sel === before.sel)
-      const ids = ok === true && same ? (Array.isArray(next) ? next : next ? [next.id] : []) : []
-      if (ok !== true || !same) return ok
-      let defer = false, timer = null, seen = null, yielded = false; const has_timer = typeof setTimeout == 'function'
+      if (!same) return ok
+      if (!same_mark()) return ok
+      const ids = Array.isArray(next) ? next : next ? [next.id] : []
+      let defer = false
+      let timer = null
+      let seen = null
+      let yielded = false
+      const has_timer = typeof setTimeout == 'function'
       const choose = members => {
         let item = null
-        for (const id of ids) if ((!members || members.has(id)) && (item = _item(id, { silent: true }))) break
-        item ? carried(item, defer) : clear && (!members || !members.size) && carried(null)
+        for (const id of ids) {
+          if (members && !members.has(id)) continue
+          const found = _item(id, { silent: true })
+          if (found) {
+            item = found
+            break
+          }
+        }
+        if (item) carried(item, defer)
+        else if (clear && (!members || !members.size)) carried(null)
       }
-      if (!origin) return choose(null), ok
-      const target = () => { const m = _mounted_lists(); return m.includes(origin) ? origin : (origin.id && m.find(w => w.id == origin.id)) || null }
-      const first = target(); if (!first) return ok
-      const at = _selection_now(), live = () => { const c = target(), n = _selection_now(); return c && n.said === at.said && n.sel === at.sel ? c : null }
-      const disarm = () => { if (timer != null && typeof clearTimeout == 'function') clearTimeout(timer); timer = null; if (window._todoer_after_render === settle) window._todoer_after_render = null }
-      const redraw = cur => { try { if (typeof _rerender_todoer_widgets == 'function') _rerender_todoer_widgets(cur) } catch {}; if (window._todoer_after_render === settle && timer == null && !target()?._renderOwed && !(typeof _todoer != 'undefined' && _todoer.store?.loading)) disarm() }
-      const wait = () => {
-        yielded = defer = true; seen = null
+      if (!origin) {
+        choose(null)
+        return ok
+      }
+      const target = () => {
+        const mounted = _mounted_lists()
+        if (mounted.includes(origin)) return origin
+        if (origin.id) return mounted.find(w => w.id == origin.id) || null
+        return null
+      }
+      const first = target()
+      if (!first) return ok
+      const at = _selection_now()
+      const live = () => {
+        if (!same_mark()) return null
+        const cur = target()
+        if (!cur) return null
+        const now = _selection_now()
+        if (now.said !== at.said || now.sel !== at.sel) return null
+        return cur
+      }
+      const disarm = () => {
+        if (timer != null && typeof clearTimeout == 'function') clearTimeout(timer)
+        timer = null
+        if (window._todoer_after_render === on_render) window._todoer_after_render = null
+      }
+      const fallback_redraw = cur => {
+        try {
+          if (typeof _rerender_todoer_widgets == 'function') _rerender_todoer_widgets(cur)
+        } catch {
+          disarm()
+          return
+        }
+        if (window._todoer_after_render !== on_render) return
+        if (timer != null) return
+        const loading = typeof _todoer != 'undefined' && _todoer.store?.loading
+        if (!target()?._renderOwed && !loading) disarm()
+      }
+      const wait_for_queued_changes = () => {
+        yielded = true
+        defer = true
+        seen = null
         timer = setTimeout(() => {
-          timer = null; const c = window._todoer_after_render === settle ? live() : null
-          if (!c) disarm(); else if (c._renderOwed) seen = null; else if (seen?.[0] === c) { const m = seen[1]; disarm(); choose(m) } else redraw(c)
+          timer = null
+          const cur = window._todoer_after_render === on_render ? live() : null
+          if (!cur) {
+            disarm()
+            return
+          }
+          if (cur._renderOwed) {
+            seen = null
+            return
+          }
+          if (seen && seen[0] === cur) {
+            const members = seen[1]
+            disarm()
+            choose(members)
+            return
+          }
+          fallback_redraw(cur)
         })
       }
-      const settle = (w, members) => {
-        const cur = live(); if (!cur) return disarm()
-        if (w === cur) timer != null ? (seen = [cur, members]) : !yielded && clear && members && !members.size && has_timer ? wait() : (disarm(), choose(members))
+      const on_render = (widget, members) => {
+        const cur = live()
+        if (!cur) {
+          disarm()
+          return
+        }
+        if (widget !== cur) return
+        if (members === null) {
+          disarm()
+          return
+        }
+        if (timer != null) {
+          seen = [cur, members]
+          return
+        }
+        if (!yielded && clear && members && !members.size && has_timer) {
+          wait_for_queued_changes()
+          return
+        }
+        disarm()
+        choose(members)
       }
-      window._todoer_after_render = settle
-      if (!ids.length && clear && has_timer) wait(); else { redraw(first); defer = true }
+      window._todoer_after_render = on_render
+      if (!ids.length && clear && has_timer) {
+        wait_for_queued_changes()
+      } else {
+        fallback_redraw(first)
+        defer = true
+      }
       return ok
     })
 }
@@ -3176,7 +3292,15 @@ function _bin_press(name, id, bell_count) {
   if (!found && !list && name != 'history') return void console.warn(`todoer: the press on "${name}" was not taken: its item is in no list`)
   if (!found && name != 'history' && !_todo_buttons(item, list).some(b => b.name == name))
     return void console.warn(`todoer: the press on "${name}" was not taken: its list has no "${name}" button now`)
-  window._todoer_bin_busy = true; window._todoer_after_render = null
+  window._todoer_bin_busy = true
+  window._todoer_after_render = null
+  const windows = typeof window != 'undefined' ? window._todoer_windows : null
+  const mark = {
+    windows,
+    n: windows?.n ?? 0,
+    ask_link: windows?.ask_link ?? 0,
+    link: typeof _send_link == 'function' ? _send_link(windows) : null,
+  }
   // the row that follows is selected after a press that takes the row out of its list, and only
   // then (the owner, 2026-11-24: "it should only advance if the action removes the row"). The
   // bell's press removes a reply's row (it waits by its bell alone) and leaves a todo's row
@@ -3193,7 +3317,7 @@ function _bin_press(name, id, bell_count) {
   try {
     acted = _bin_act(name, item, found?.row ?? null, found ? !!found.widget._snoozed : list == 'snoozed', bell_count) // within the press: a delegation reads the gesture
   } finally {
-    acted = _select_next(next, acted, undefined, clear, stays ? null : found.widget, clear_id).then(() => {
+    acted = _select_next(next, acted, undefined, clear, stays ? null : found.widget, clear_id, mark).then(() => {
       window._todoer_bin_busy = false
       if (!found || name == 'bell' || name == 'history') _bin_buttons(_selected_item())
     })

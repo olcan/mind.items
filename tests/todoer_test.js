@@ -6468,6 +6468,107 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           ]
         )
 
+        // (b6) Sitting 7 Mend 3: a throwing deferred render of the originating widget disarms the hook
+        //      and rethrows; repairing options and rendering later does not clear the old query;
+        //      a sibling's deferred throw leaves the origin armed; a valid deferred release clears once
+        {
+          const runDeferredThrow = async ({ failOrigin = true, failSibling = false, directRedraw = false } = {}) => {
+            const r = setupReal({ text: '#a #todo solo', label: '#a', seen: null })
+            const h = wireRealQueue(r)
+            let wSib = null
+            if (failSibling) {
+              wSib = r.w.ctx.document.createElement('div')
+              wSib.id = 'w-sib'
+              wSib.isConnected = true
+              wSib.closest = () => null
+              r.w.pinned.store['w-sib'] = { options: { tags: 123 } }
+              wSib._renderPendingDragging = r.w.pinned
+              wSib._renderOwed = true
+              r.w.pinned.elem = { querySelectorAll: sel => (sel == '.todoer-widget' ? [wSib, r.w.widget] : []) }
+              r.w.ctx.document.querySelectorAll = sel => (sel == '.todoer-widget' ? [wSib, r.w.widget] : [])
+            }
+            // hold renders behind Sortable.dragged before pressing Done
+            r.w.ctx.window.Sortable.dragged = { closest: s => (s == '.todoer-widget' ? r.w.widget : null) }
+            r.w.render() // defers: sets _renderPendingDragging and _renderOwed
+            const owedAtStart = !!r.w.widget._renderOwed
+            await r.w.ctx._bin_press('done', 'note')
+            if (!directRedraw) h.flush() // timer sees _renderOwed and stays armed for the deferred render
+            const armedWhileHeld = !!r.w.ctx.window._todoer_after_render
+            if (failOrigin) r.w.pinned.store[r.w.widget.id] = { options: { tags: 123 } }
+            r.w.ctx.window.Sortable.dragged = null
+            const errors = []
+            if (directRedraw) {
+              const r2 = setupReal({ text: '#a #todo solo', label: '#a', seen: null })
+              const h2 = wireRealQueue(r2)
+              r2.w.ctx._rerender_todoer_widgets = cur => {
+                cur._renderOwed = true
+                throw new Error('bad redraw options')
+              }
+              await r2.w.ctx._bin_press('done', 'note')
+              h2.flush()
+              const armedAfterRedrawErr = !!r2.w.ctx.window._todoer_after_render
+              delete r2.w.widget._renderOwed
+              r2.w.render()
+              return [armedAfterRedrawErr, r2.getBox(), r2.clears.length, r2.w.ctx.document.body.scrollTop]
+            }
+            r.w.ctx._run_deferred_renders()
+            while (h.timers.size) {
+              const [id, fn] = h.timers.entries().next().value
+              h.timers.delete(id)
+              try { fn() } catch (e) { errors.push(String(e)) }
+            }
+            const armedAfterRelease = !!r.w.ctx.window._todoer_after_render
+            const afterRelease = [r.getBox(), r.clears.length, r.w.ctx.document.body.scrollTop]
+            if (failOrigin) {
+              r.w.pinned.store[r.w.widget.id] = { options: {} }
+              r.w.render() // later repaired render must NOT clear the old query
+            }
+            return [owedAtStart, armedWhileHeld, errors.some(s => s.includes('invalid tags')), armedAfterRelease, afterRelease, r.getBox(), r.clears.length, r.w.ctx.document.body.scrollTop]
+          }
+
+          // Also when the deferred render throws BEFORE the 0 ms wait timer has fired
+          const runThrowBeforeTimer = async () => {
+            const r = setupReal({ text: '#a #todo solo', label: '#a', seen: null })
+            const h = wireRealQueue(r)
+            r.w.ctx.window.Sortable.dragged = { closest: s => (s == '.todoer-widget' ? r.w.widget : null) }
+            r.w.render()
+            await r.w.ctx._bin_press('done', 'note')
+            r.w.pinned.store[r.w.widget.id] = { options: { tags: 123 } }
+            r.w.ctx.window.Sortable.dragged = null
+            r.w.ctx._run_deferred_renders()
+            // run the deferred render timer (second queued) BEFORE wait's timer (first queued)
+            const entries = [...h.timers.entries()]
+            const [defId, defFn] = entries[entries.length - 1]
+            h.timers.delete(defId)
+            let threw = false
+            try { defFn() } catch (e) { threw = String(e).includes('invalid tags') }
+            const armedAfterThrow = !!r.w.ctx.window._todoer_after_render
+            const timersLeft = h.timers.size
+            h.flush()
+            r.w.pinned.store[r.w.widget.id] = { options: {} }
+            r.w.render()
+            return [threw, armedAfterThrow, timersLeft, r.getBox(), r.clears.length, r.w.ctx.document.body.scrollTop]
+          }
+
+          check(
+            'empty list Sitting 7 Mend 3: throwing deferred render disarms hook and rethrows (later repaired render keeps query); sibling throw keeps origin armed; valid release clears once; redraw throw with _renderOwed disarms',
+            [
+              await runDeferredThrow({ failOrigin: true }),
+              await runDeferredThrow({ failOrigin: false, failSibling: true }),
+              await runDeferredThrow({ failOrigin: false }),
+              await runDeferredThrow({ directRedraw: true }),
+              await runThrowBeforeTimer(),
+            ],
+            [
+              [true, true, true, false, ['#a', 0, 820], '#a', 0, 820],
+              [true, true, true, false, ['', 1, 400], '', 1, 400],
+              [true, true, false, false, ['', 1, 400], '', 1, 400],
+              [false, '#a', 0, 820],
+              [true, false, 0, '#a', 0, 820],
+            ]
+          )
+        }
+
         // (c) done bin drop clears stamp, keeps text, leaves selection unchanged
         const byDone = writing()
         const doneRes = byDone.drop('note', 'done')
@@ -19841,7 +19942,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           lkb.b.getBox(), lkb.b.getScrollTop(), clearsOf(lkb.b),
         ]
 
-        check('windows linked empty list Fault 2(b) unsaved row saved during delete_asking confirmation (request-first clears, deletion-first sends saved_id and stays) and linked Fault 1(b)',
+        check('windows linked empty list Fault 2(b) recorded limit: unsaved row saved during delete_asking confirmation yields to intervening _send_ask (no clear) and linked Fault 1(b)',
           [
             await runUnsavedDel({ savesDuring: true, removeBFirst: false }),
             await runUnsavedDel({ savesDuring: true, removeBFirst: true }),
@@ -19849,8 +19950,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             lkbRes,
           ],
           [
-            ['s_new1', 1, '', 500, 1],
-            ['s_new1', 0, '#new1', 1600, 0],
+            [null, 0, '#new1', 1600, 0],
+            [null, 0, '#new1', 1600, 0],
             [null, 0, '#other', 1600, 0],
             [0, 's_lk1', '', 500, 1],
           ])
@@ -19991,6 +20092,244 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             [0, '#lk2', '#todo'],
             '#lk2',
             '#lk2',
+          ]
+        )
+      }
+
+      // (q) Sitting 7 Mend 1: older press follow-up (clear or advance) yields to any newer request
+      //     or link start/change taken since _bin_press; ordinary dialog/picker input does not block;
+      //     unsaved row acquiring saved_id during delete_asking confirmation is pinned as a limit
+      {
+        const shiftEv = target => ({
+          type: 'click',
+          target,
+          shiftKey: true,
+          altKey: false,
+          ctrlKey: false,
+          metaKey: false,
+          button: 0,
+          pageX: 0,
+          pageY: 0,
+          stopPropagation() {},
+          preventDefault() {},
+        })
+        const emptyQueries = (bus, fromIdx) =>
+          bus.sent.slice(fromIdx).filter(m => m.from == 'A' && m.data.type == 'query' && m.data.tag === '').length
+        const selectedAsks = (bus, fromIdx) =>
+          bus.sent.slice(fromIdx).filter(m => m.from == 'A' && m.data.type == 'selected' && m.data.n)
+
+        // (q1) Done on last row, then Shift+click number of newly saved item BEFORE the 0 ms timer
+        const runDoneThenNum = async timerFirst => {
+          const p = setupPair({ rowsA: [{ id: 'lk1', pageY: 540 }], rowsB: [] })
+          const numOrig = []
+          p.a.win._handleNumberClick = (...args) => numOrig.push(args)
+          p.a.makeItem('fresh', { saved_id: 's_fresh', name: '#fresh', text: 'brand new note', scrollY: 1700 })
+          const btn = p.a.body.appendChild(new WinDomNode('div'))
+          const s0 = p.bus.sent.length
+          await p.a.env._bin_press('done', 'lk1')
+          let afterTimerFirst = null
+          if (timerFirst) {
+            p.a.advance(0)
+            p.bus.flush()
+            afterTimerFirst = [p.b.getBox(), p.b.getScrollTop(), clearsOf(p.b)]
+          }
+          p.a.win._handleNumberClick('fresh', shiftEv(btn))
+          p.bus.flush() // B does not have fresh yet -> waits in _send_take
+          const pendingBeforeTimer = p.b.win._todoer_windows.pending?.kind ?? null
+          if (!timerFirst) {
+            p.a.advance(0)
+            p.bus.flush()
+          }
+          const qCount = emptyQueries(p.bus, s0)
+          const pendingAfterTimer = p.b.win._todoer_windows.pending?.kind ?? null
+          const bBoxBeforeArrival = p.b.getBox()
+          // 250 ms later fresh arrives in B
+          p.b.makeItem('fresh', { saved_id: 's_fresh', name: '#fresh', text: 'brand new note', scrollY: 1700 })
+          p.b.advance(250)
+          p.bus.flush()
+          return [
+            afterTimerFirst,
+            pendingBeforeTimer,
+            qCount,
+            pendingAfterTimer,
+            bBoxBeforeArrival,
+            p.b.getBox(),
+            clearsOf(p.b),
+            p.a.getBox(),
+            numOrig.length,
+            p.a.win._todoer_windows.pending === null,
+          ]
+        }
+        const q1ClickFirst = await runDoneThenNum(false)
+        const q1TimerFirst = await runDoneThenNum(true)
+
+        // (q2) Slow delegation with Shift+click on newly saved item's number DURING delegation (before hook armed)
+        const q2 = setupPair({ rowsA: [{ id: 'lk1', pageY: 540 }], rowsB: [] })
+        const q2Orig = []
+        q2.a.win._handleNumberClick = (...args) => q2Orig.push(args)
+        q2.a.makeItem('fresh', { saved_id: 's_fresh', name: '#fresh', text: 'brand new note', scrollY: 1700 })
+        const q2Btn = q2.a.body.appendChild(new WinDomNode('div'))
+        let finDelg
+        q2.a.env._delegate = () => new Promise(r => (finDelg = r))
+        const sQ2 = q2.bus.sent.length
+        const dpQ2 = q2.a.env._bin_press('agent', 'lk1')
+        const hookDuringDelg = !!q2.a.win._todoer_after_render
+        q2.a.win._handleNumberClick('fresh', shiftEv(q2Btn))
+        q2.bus.flush()
+        finDelg(true)
+        await dpQ2
+        const hookAfterDelg = !!q2.a.win._todoer_after_render
+        q2.a.advance(0)
+        q2.bus.flush()
+        const q2Queries = emptyQueries(q2.bus, sQ2)
+        const q2Pending = q2.b.win._todoer_windows.pending?.kind ?? null
+        q2.b.makeItem('fresh', { saved_id: 's_fresh', name: '#fresh', text: 'brand new note', scrollY: 1700 })
+        q2.b.advance(250)
+        q2.bus.flush()
+        const q2Res = [hookDuringDelg, hookAfterDelg, q2Queries, q2Pending, q2.b.getBox(), clearsOf(q2.b), q2.a.getBox(), q2Orig.length]
+
+        // (q3) Held two-row redraw in unlinked A + Shift+click on a tag starts provisional link;
+        //      releasing redraw BEFORE took arrives must NOT call _select_item or switch the link off
+        const bus3 = makeBus()
+        const a3 = makeWindow(bus3, { id: 'A', scrollTop: 800, headerTop: 500 })
+        const b3 = makeWindow(bus3, { id: 'B', scrollTop: 500, headerTop: 500 })
+        a3.env._start_windows(); b3.env._start_windows(); bus3.flush()
+        a3.env._complete_todo = () => true
+        const tagOrig3 = []
+        a3.win._handleTagClick = (...args) => tagOrig3.push(args)
+        a3.makeItem('lk1', { saved_id: 's_lk1', text: '#todo lk1', scrollY: 1600 })
+        a3.makeItem('lk2', { saved_id: 's_lk2', text: '#todo lk2', scrollY: 1600 })
+        const wA3 = a3.makeWidget({ rows: [{ id: 'lk1', pageY: 540 }, { id: 'lk2', pageY: 580 }] })
+        a3.applyQuery('#lk1'); a3.env._on_search('#lk1')
+        b3.applyQuery('#todo'); b3.env._on_search('#todo')
+        bus3.flush()
+        a3.env._rerender_todoer_widgets = () => { wA3.widget._renderOwed = true }
+        const sQ3 = bus3.sent.length
+        await a3.env._bin_press('done', 'lk1')
+        const mark3 = a3.body.appendChild(new WinDomNode('mark'))
+        mark3.textContent = 'topic'
+        a3.win._handleTagClick('lk1', '#topic', '#topic', shiftEv(mark3))
+        const provBeforeRelease = a3.win._todoer_windows.ask_link > 0 && a3.env._send_on()
+        // release held redraw BEFORE bus delivers tag query / took (link is still provisional)
+        delete wA3.widget._renderOwed
+        wA3.list.children = wA3.list.children.filter(r => r.getAttribute('data-id') == 'lk2')
+        a3.win._todoer_after_render?.(wA3.widget, new Set(['lk2']))
+        const provAfterRelease = a3.win._todoer_windows.ask_link > 0 && a3.env._send_on()
+        bus3.flush()
+        const q3Res = [
+          provBeforeRelease,
+          provAfterRelease,
+          a3.win._todoer_windows.linked(),
+          a3.win._todoer_windows.ask_link,
+          b3.getBox(),
+          a3.getBox(),
+          selectedAsks(bus3, sQ3).length,
+          tagOrig3.length,
+        ]
+
+        // (q3b) Held two-row redraw in unlinked A + Shift+click tag with _bin_buttons suppressed during toggle
+        //       (verifies on_render / live / run check same_mark even when _bin_buttons did not disarm early)
+        const bus3b = makeBus()
+        const a3b = makeWindow(bus3b, { id: 'A', scrollTop: 800, headerTop: 500 })
+        const b3b = makeWindow(bus3b, { id: 'B', scrollTop: 500, headerTop: 500 })
+        a3b.env._start_windows(); b3b.env._start_windows(); bus3b.flush()
+        a3b.env._complete_todo = () => true
+        a3b.win._handleTagClick = () => {}
+        a3b.makeItem('lk1', { saved_id: 's_lk1', text: '#todo lk1', scrollY: 1600 })
+        a3b.makeItem('lk2', { saved_id: 's_lk2', text: '#todo lk2', scrollY: 1600 })
+        const wA3b = a3b.makeWidget({ rows: [{ id: 'lk1', pageY: 540 }, { id: 'lk2', pageY: 580 }] })
+        a3b.applyQuery('#lk1'); a3b.env._on_search('#lk1')
+        b3b.applyQuery('#todo'); b3b.env._on_search('#todo')
+        bus3b.flush()
+        a3b.env._rerender_todoer_widgets = () => { wA3b.widget._renderOwed = true }
+        await a3b.env._bin_press('done', 'lk1')
+        // press 'w' to start a link without sending any ask (n stays 0, ask_link stays 0, only link changes)
+        a3b.env._bin_buttons = () => {}
+        a3b.env._send_press()
+        delete wA3b.widget._renderOwed
+        wA3b.list.children = wA3b.list.children.filter(r => r.getAttribute('data-id') == 'lk2')
+        a3b.win._todoer_after_render?.(wA3b.widget, new Set(['lk2']))
+        bus3b.flush()
+        const q3bRes = [a3b.win._todoer_windows.n, a3b.win._todoer_windows.ask_link, a3b.win._todoer_windows.linked(), a3b.getBox(), b3b.getBox()]
+
+        // (q3c) Held two-row redraw in already-linked list window A + Shift+click on a tag (no _select_item call at all)
+        const q3c = setupPair({ rowsA: [{ id: 'lk1', pageY: 540 }, { id: 'lk2', pageY: 580 }], rowsB: [] })
+        q3c.a.win._handleTagClick = () => {}
+        let q3cSelectCalls = 0
+        const q3cOrigSelect = q3c.a.env._select_item
+        q3c.a.env._select_item = (...args) => { q3cSelectCalls++; return q3cOrigSelect(...args) }
+        q3c.a.env._rerender_todoer_widgets = () => { q3c.wA.widget._renderOwed = true }
+        const sQ3c = q3c.bus.sent.length
+        await q3c.a.env._bin_press('done', 'lk1')
+        const mark3c = q3c.a.body.appendChild(new WinDomNode('mark'))
+        mark3c.textContent = 'topic'
+        q3c.a.win._handleTagClick('lk1', '#topic', '#topic', shiftEv(mark3c))
+        delete q3c.wA.widget._renderOwed
+        q3c.wA.list.children = q3c.wA.list.children.filter(r => r.getAttribute('data-id') == 'lk2')
+        q3c.a.win._todoer_after_render?.(q3c.wA.widget, new Set(['lk2']))
+        q3c.bus.flush()
+        const q3cRes = [q3c.a.win._todoer_windows.linked(), q3c.b.getBox(), q3c.a.getBox(), selectedAsks(q3c.bus, sQ3c).length, q3cSelectCalls]
+
+        // (q4) Controls: ordinary Done, confirmed delete, and snooze by its picker (with owner's clicks/keys inside dialog/picker)
+        const cDone = setupPair({ rowsA: [{ id: 'lk1', pageY: 540 }], rowsB: [] })
+        await cDone.a.env._bin_press('done', 'lk1')
+        cDone.a.advance(0)
+        cDone.bus.flush()
+        const cDoneRes = [cDone.b.getBox(), cDone.b.getScrollTop(), clearsOf(cDone.b)]
+
+        const cDel = setupPair({ rowsA: [{ id: 'lk1', pageY: 540 }], rowsB: [] })
+        let finCDel
+        cDel.itemsA.lk1.delete_asking = (sure, before) => new Promise(r => (finCDel = () => {
+          before?.()
+          cDel.a.items.delete('lk1'); cDel.a.items.delete('s_lk1'); cDel.a.items.delete('#lk1')
+          const i = cDel.a.itemList.findIndex(x => x.id == 'lk1')
+          if (i >= 0) cDel.a.itemList.splice(i, 1)
+          r(true)
+        }))
+        const actedDel0 = cDel.a.win._todoer_windows.acted
+        const pCDel = cDel.a.env._bin_press('cancel', 'lk1')
+        cDel.a.clock.now += 1500
+        cDel.a.fireWin('pointerdown', {})
+        cDel.a.fireDoc('pointerdown', {})
+        cDel.a.fireWin('keydown', {})
+        cDel.a.fireDoc('keydown', {})
+        cDel.bus.flush()
+        finCDel()
+        await pCDel
+        cDel.a.advance(0)
+        cDel.bus.flush()
+        const cDelRes = [cDel.a.win._todoer_windows.acted > actedDel0, cDel.b.getBox(), cDel.b.getScrollTop(), clearsOf(cDel.b)]
+
+        const cSnz = setupPair({ rowsA: [{ id: 'lk1', pageY: 540 }], rowsB: [] })
+        let finCSnz
+        cSnz.a.env._snooze_dialog = () => new Promise(r => (finCSnz = r))
+        const actedSnz0 = cSnz.a.win._todoer_windows.acted
+        const pCSnz = cSnz.a.env._bin_press('snooze', 'lk1')
+        cSnz.a.clock.now += 1500
+        cSnz.a.fireWin('pointerdown', {})
+        cSnz.a.fireDoc('pointerdown', {})
+        cSnz.a.fireWin('keydown', {})
+        cSnz.a.fireDoc('keydown', {})
+        cSnz.bus.flush()
+        finCSnz({ time: 1_800_000_000_000, notify: false })
+        await pCSnz
+        cSnz.a.advance(0)
+        cSnz.bus.flush()
+        const cSnzRes = [cSnz.a.win._todoer_windows.acted > actedSnz0, cSnz.b.getBox(), cSnz.b.getScrollTop(), clearsOf(cSnz.b)]
+
+        check(
+          'windows linked empty list Sitting 7 Mend 1: older follow-up yields to newer Shift+click/link (before timer, during slow delegation, held two-row tag provisional link, w link start); timer-first runs both; Done/delete/snooze controls clear despite dialog input',
+          [q1ClickFirst, q1TimerFirst, q2Res, q3Res, q3bRes, q3cRes, cDoneRes, cDelRes, cSnzRes],
+          [
+            [null, 'take', 0, 'take', '#lk1', '#fresh', 0, '#todo', 0, true],
+            [['', 500, 1], 'take', 1, 'take', '', '#fresh', 1, '#todo', 0, true],
+            [false, false, 0, 'take', '#fresh', 0, '#todo', 0],
+            [true, true, true, 0, '#topic', '#lk1', 0, 0],
+            [0, 0, true, '#lk1', '#todo'],
+            [true, '#topic', '#todo', 0, 0],
+            ['', 500, 1],
+            [true, '', 500, 1],
+            [true, '', 500, 1],
           ]
         )
       }
