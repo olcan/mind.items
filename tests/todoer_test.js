@@ -34998,10 +34998,10 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           ctxPrefixDropsFarTiny: typeof pCtxPrefix.prompt == 'string' && !pCtxPrefix.prompt.includes('FAR_3:') && !pCtxPrefix.prompt.includes('TINY_4') && pCtxPrefix.prompt.includes('NEAR_0:'),
           hugeTextUncut: typeof pHuge.prompt == 'string' && pHuge.prompt.includes(huge) && !pHuge.prompt.includes('[cut]'),
           secExact: pSecExact.prompt === sOldExact + '\n---\n' + sNew,
-          secOver: [pSecOver.prompt === sNew + '\n[cut]', pSecOver.sections.length === 2, pSecOver.sections[0] === sOldOver],
-          secBreak: pSecBreak.prompt === 'L'.repeat(5000) + '\n[cut]',
+          secOver: [pSecOver.prompt === '[cut]\n---\n' + sNew, pSecOver.sections.length === 2, pSecOver.sections[0] === sOldOver],
+          secBreak: pSecBreak.prompt === '[cut]\n---\n' + 'L'.repeat(5000),
           secOneBig: pSecOneBig.prompt === bigLast,
-          secTwoBig: pSecTwoBig.prompt === bigLast + '\n[cut]',
+          secTwoBig: pSecTwoBig.prompt === '[cut]\n---\n' + bigLast,
         },
         {
           consts: [4000, 1500, 6000, 12000],

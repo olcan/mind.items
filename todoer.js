@@ -175,7 +175,8 @@ const _todoer = _item('$id')
 //   6,000 characters total with the farthest items left out first (or `none` when empty);
 //   `{sections}` oldest first separated by a line of three hyphens (`---`), at most 12,000
 //   characters with the oldest left out first, whole sections only, the last section always kept
-//   whole; a line saying only `[cut]` follows anything cut; `{text}` is never cut. Lines beginning
+//   whole; a line saying only `[cut]` follows anything cut, and leads the sections where older
+//   ones are left out; `{text}` is never cut. Lines beginning
 //   with `SHOW:` are a convention of the default template alone: the list does nothing with what
 //   the function's model answers.
 
@@ -2819,7 +2820,7 @@ function _voice_fmt_sections(sections) {
     len += add
   }
   const out = kept.reverse().join('\n---\n')
-  return dropped ? _voice_mark_cut(out) : out
+  return dropped ? '[cut]\n---\n' + out : out // (older sections left out: the mark leads)
 }
 function _voice_template() {
   const custom = _item('#' + 'voice', { silent: true })?.read?.('prompt')
