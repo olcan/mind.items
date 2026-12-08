@@ -4568,6 +4568,22 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           dropped_select(() => world(), 'long', 'owner', taking(false)),
         ]),
         [[], [], [], [], [], [], [], [], [], [], [], [], []])
+      const droppedSole = async bin => {
+        const w = world()
+        const events = []
+        for (const id of ALL) if (id != 'task') w.item(id).text = '#done ' + id
+        w.render()
+        const before = w.ids()
+        w.ctx.MindBox.get = () => 'id:task'
+        w.ctx.MindBox.clear = () => events.push('clear')
+        w.ctx._scroll_to = y => events.push(['scroll', y])
+        w.drop('task', bin)
+        await settle()
+        return [before, selected_of(w), events]
+      }
+      check('drop on sole row: done and cancel drops neither select, clear MindBox, nor scroll',
+        [await droppedSole('done'), await droppedSole('cancel')],
+        [[['task'], [], []], [['task'], [], []]])
       // snooze drop opens the dialog without capturing input carry; an accepted time snoozes
       // without changing selection, while a declined dialog puts the row back at its index
       const dropSnoozeDeferred = async answer => {
@@ -7641,6 +7657,10 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       const body = root.appendChild(new DomNode('body'))
       const items = new Map()
       const selected = []
+      const clears = []
+      const scrolls = []
+      body.scrollTop = 0
+      body.scrollTo = (x, y) => { body.scrollTop = y; scrolls.push(['body', x, y]) }
       const warns = []
       const errors = []
       const alerts = []
@@ -7721,7 +7741,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         error: () => {},
         warn: () => {},
         _item: ref => items.get(ref) ?? null,
-        MindBox: { get: () => boxText, set: t => ((boxText = t), selected.push('set:' + t)) },
+        MindBox: { get: () => boxText, set: t => ((boxText = t), selected.push('set:' + t)), clear: () => ((boxText = ''), clears.push(1)) },
         _complete_todo: (it, log) => (actions.push(['complete', it.id, log]), true),
         _delegate: it => (actions.push(['delegate', it.id]), Promise.resolve(true)),
         _takeback: it => (actions.push(['takeback', it.id]), Promise.resolve(true)),
@@ -7734,7 +7754,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       vm.createContext(env)
       vm.runInContext(binCode, env)
       return {
-        env, win, doc, body, head, items, selected, warns, errors, alerts, actions,
+        env, win, doc, body, head, items, selected, clears, scrolls, warns, errors, alerts, actions,
         eval: code => vm.runInContext(code, env),
         makeItem, makeWidget, setBox: t => (boxText = t), getBox: () => boxText, DomNode,
       }
@@ -8684,6 +8704,262 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           { box: '#d1', selected: [], actions: [['delegate', 'd1']], busy: false },
           { box: '#d2', selected: ['d2'], actions: [['delegate', 'd1'], ['takeback', 'd1']], busy: false },
         ])
+    }
+
+    // 5e. empty list after an advancing press: clear MindBox and scroll to top (carried as user input);
+    //     non-empty lists, stays cases, failed/declined/rejected actions, and changed selection leave box and scroll alone
+    {
+      const withHeader = (s, headerTop = 480, scrollTop = 900) => {
+        const h = s.body.appendChild(new s.DomNode('div', { className: 'header' }))
+        h.offsetTop = headerTop
+        s.body.scrollTop = scrollTop
+        return h
+      }
+
+      // (a) sole row done by button: clears MindBox, scrolls via _scroll_to (when defined) or body.scrollTo,
+      //     defaults top to 0 when .header is absent, and carries the clear via window._carry_input
+      const sBtn = makeStage()
+      withHeader(sBtn, 480, 900)
+      const solo = sBtn.makeItem('solo')
+      sBtn.makeWidget({ rows: [{ id: 'solo' }] })
+      sBtn.env._scroll_to = y => { sBtn.body.scrollTop = y; sBtn.scrolls.push(['fn', y]) }
+      const carryTrace = []
+      sBtn.win._carry_input = fn => {
+        const idx = carryTrace.length
+        carryTrace.push(['capture', idx])
+        return (...args) => {
+          carryTrace.push(['run', idx, args[0]?.id ?? null])
+          return fn(...args)
+        }
+      }
+      sBtn.win._key_buttons = { guest: () => {} }
+      sBtn.setBox('#solo')
+      sBtn.env._bin_buttons(solo)
+      await sBtn.win._key_buttons_guests.buttons.find(b => b.name == 'done').press()
+
+      // without _scroll_to and without .header: falls back to body.scrollTo(0, 0)
+      const sFallback = makeStage()
+      sFallback.body.scrollTop = 640
+      sFallback.makeItem('fb')
+      sFallback.makeWidget({ rows: [{ id: 'fb' }] })
+      sFallback.setBox('#fb')
+      await sFallback.env._bin_press('done', 'fb')
+
+      check('empty list done by button: clears MindBox, scrolls to header via _scroll_to (or body.scrollTo(0, 0) fallback), carries input, selects nothing',
+        [
+          [sBtn.getBox(), sBtn.clears, sBtn.scrolls, sBtn.body.scrollTop, sBtn.selected, carryTrace, !!sBtn.win._todoer_bin_busy],
+          [sFallback.getBox(), sFallback.clears, sFallback.scrolls, sFallback.body.scrollTop, sFallback.selected, !!sFallback.win._todoer_bin_busy],
+        ],
+        [
+          ['', [1], [['fn', 480]], 480, [], [['capture', 0], ['run', 0, null]], false],
+          ['', [1], [['body', 0, 0]], 0, [], false],
+        ])
+
+      // (b) sole row done by key (KeyD), while another list still has a row: clears and scrolls to top
+      const sKey = makeStage()
+      withHeader(sKey, 480, 950)
+      sKey.makeItem('only'); sKey.makeItem('otherSnz')
+      sKey.makeWidget({ rows: [{ id: 'only' }] })
+      sKey.makeWidget({ snoozed: true, rows: [{ id: 'otherSnz' }] })
+      sKey.setBox('#only')
+      const handledKey = sKey.env._on_row_key('KeyD', {})
+      await new Promise(r => setImmediate(r))
+      check('empty list done by key: clears MindBox and scrolls to header even when another list still has rows',
+        [handledKey, sKey.getBox(), sKey.clears, sKey.scrolls, sKey.body.scrollTop, sKey.selected, !!sKey.win._todoer_bin_busy],
+        [true, '', [1], [['body', 0, 480]], 480, [], false])
+
+      // (c) cancel whose candidate ids are all gone: sync delete, asked subtree delete, child backup to parent,
+      //     versus declined cancel and selection moved during the question
+      const sSyncDel = makeStage()
+      withHeader(sSyncDel, 400, 820)
+      const sdOnly = sSyncDel.makeItem('sdOnly')
+      sdOnly.delete = sure => {
+        sSyncDel.actions.push(['delete', 'sdOnly', !!sure])
+        Promise.resolve().then(() => sSyncDel.setBox(''))
+        return true
+      }
+      sSyncDel.makeWidget({ rows: [{ id: 'sdOnly' }] })
+      sSyncDel.setBox('#sdOnly')
+      await sSyncDel.env._bin_press('cancel', 'sdOnly')
+
+      const runAskedEmpty = async (went, { rows = ['P', 'K'], gone = ['P', 'K'], moved = null, afterBox = '' } = {}) => {
+        const s = makeStage()
+        withHeader(s, 400, 820)
+        const made = Object.fromEntries(rows.map(id => [id, s.makeItem(id)]))
+        if (moved) s.makeItem(moved.slice(1))
+        let answer
+        made[rows[0]].delete_asking = (sure, before) => new Promise(r => (answer = () => {
+          if (went) {
+            before?.()
+            for (const id of gone) for (const ref of [id, 's-' + id, '#' + id]) s.items.delete(ref)
+            if (!moved) s.setBox(afterBox)
+          }
+          r(went)
+        }))
+        s.makeWidget({ rows: rows.map(id => ({ id })) })
+        s.setBox('#' + rows[0])
+        const p = s.env._bin_press('cancel', rows[0])
+        if (moved) s.setBox(moved)
+        answer()
+        await p
+        return [s.getBox(), s.clears, s.scrolls, s.body.scrollTop, s.selected, !!s.win._todoer_bin_busy]
+      }
+      check('empty list cancel: clears and scrolls when sync delete or asked subtree delete leaves no live id (also over parent backup); declined or moved leaves box and scroll alone',
+        [
+          [sSyncDel.getBox(), sSyncDel.clears, sSyncDel.scrolls, sSyncDel.body.scrollTop, sSyncDel.selected, !!sSyncDel.win._todoer_bin_busy],
+          await runAskedEmpty(true),
+          await runAskedEmpty(true, { rows: ['C'], gone: ['C'], afterBox: '#parent' }),
+          await runAskedEmpty(false),
+          await runAskedEmpty(true, { moved: '#away' }),
+        ],
+        [
+          ['', [1], [['body', 0, 400]], 400, [], false],
+          ['', [1], [['body', 0, 400]], 400, [], false],
+          ['', [1], [['body', 0, 400]], 400, [], false],
+          ['#P', [], [], 820, [], false],
+          ['#away', [], [], 820, [], false],
+        ])
+
+      // (d) async non-cancel action where the only neighbour disappears during the wait: clears and scrolls
+      const sGoneNext = makeStage()
+      withHeader(sGoneNext, 400, 820)
+      sGoneNext.makeItem('g1'); sGoneNext.makeItem('g2')
+      sGoneNext.makeWidget({ rows: [{ id: 'g1' }, { id: 'g2' }] })
+      let finishGone
+      sGoneNext.env._delegate = () => new Promise(r => (finishGone = r))
+      sGoneNext.setBox('#g1')
+      const pGone = sGoneNext.env._bin_press('agent', 'g1')
+      for (const ref of ['g2', 's-g2', '#g2']) sGoneNext.items.delete(ref)
+      finishGone(true)
+      await pGone
+
+      // (e) list with another row: advances as today, no clearing or scroll
+      const sNext = makeStage()
+      withHeader(sNext, 400, 820)
+      sNext.makeItem('n1'); sNext.makeItem('n2')
+      sNext.makeWidget({ rows: [{ id: 'n1' }, { id: 'n2' }] })
+      sNext.setBox('#n1')
+      await sNext.env._bin_press('done', 'n1')
+
+      check('empty list vs advancing: clears when neighbour vanished during wait; advances with no clear or scroll when neighbour remains',
+        [
+          [sGoneNext.getBox(), sGoneNext.clears, sGoneNext.scrolls, sGoneNext.selected],
+          [sNext.getBox(), sNext.clears, sNext.scrolls, sNext.selected],
+        ],
+        [
+          ['', [1], [['body', 0, 400]], []],
+          ['#n2', [], [], ['n2']],
+        ])
+
+      // (f) every stays case on a sole row (history, bell on todo, re-delegate on delegated list, off-list todo)
+      //     must NOT clear or scroll; contrast bell on a sole waiting reply row DOES clear and scroll
+      const sHist = makeStage()
+      withHeader(sHist, 400, 820)
+      sHist.makeItem('h1')
+      sHist.makeWidget({ rows: [{ id: 'h1' }] })
+      sHist.win.open = () => {}
+      sHist.env._history_url = () => 'https://example.test/h1'
+      sHist.setBox('#h1')
+      await sHist.env._bin_press('history', 'h1')
+
+      const sTodoBell = makeStage()
+      withHeader(sTodoBell, 400, 820)
+      sTodoBell.makeItem('tb1')
+      sTodoBell.makeWidget({ rows: [{ id: 'tb1', bell: true }] })
+      sTodoBell.setBox('#tb1')
+      await sTodoBell.env._bin_press('bell', 'tb1')
+
+      const sRedel = makeStage()
+      withHeader(sRedel, 400, 820)
+      sRedel.makeItem('rd1')
+      sRedel.makeWidget({ delegated: true, rows: [{ id: 'rd1' }] })
+      sRedel.setBox('#rd1')
+      await sRedel.env._bin_press('agent', 'rd1')
+
+      const sOff = makeStage()
+      withHeader(sOff, 400, 820)
+      sOff.makeItem('off1', { tags: ['#todo'] })
+      sOff.setBox('#off1')
+      await sOff.env._bin_press('done', 'off1')
+
+      const sReplyBell = makeStage()
+      withHeader(sReplyBell, 400, 820)
+      sReplyBell.makeItem('rb1')
+      sReplyBell.makeWidget({ rows: [{ id: 'rb1', waits: 'reply', bell: true }] })
+      sReplyBell.setBox('#rb1')
+      await sReplyBell.env._bin_press('bell', 'rb1')
+
+      check('empty list stays cases: history, todo bell, re-delegation, and off-list todo do not clear or scroll; sole reply bell does',
+        [sHist, sTodoBell, sRedel, sOff, sReplyBell].map(s => [s.getBox(), s.clears, s.scrolls, s.body.scrollTop, s.selected]),
+        [
+          ['#h1', [], [], 820, []],
+          ['#tb1', [], [], 820, []],
+          ['#rd1', [], [], 820, []],
+          ['#off1', [], [], 820, []],
+          ['', [1], [['body', 0, 400]], 400, []],
+        ])
+
+      // (g) failed, non-boolean, declined, and rejected actions on a sole row: nothing cleared or scrolled
+      const runFail = async (bin, setup) => {
+        const s = makeStage()
+        withHeader(s, 400, 820)
+        s.makeItem('f1')
+        s.makeWidget({ rows: [{ id: 'f1' }] })
+        setup(s)
+        s.setBox('#f1')
+        await s.env._bin_press(bin, 'f1')
+        return [s.getBox(), s.clears, s.scrolls, s.body.scrollTop, !!s.win._todoer_bin_busy]
+      }
+      check('empty list failed/declined/rejected actions: leave box and scroll alone and release busy',
+        [
+          await runFail('done', s => { s.env._complete_todo = () => false }),
+          await runFail('done', s => { s.env._complete_todo = () => undefined }),
+          await runFail('done', s => { s.env._complete_todo = () => 'yes' }),
+          await runFail('snooze', s => { s.env._snooze_dialog = () => Promise.resolve(null) }),
+          await runFail('agent', s => { s.env._delegate = () => Promise.reject(new Error('fail')) }),
+        ],
+        [
+          ['#f1', [], [], 820, false],
+          ['#f1', [], [], 820, false],
+          ['#f1', [], [], 820, false],
+          ['#f1', [], [], 820, false],
+          ['#f1', [], [], 820, false],
+        ])
+
+      // (h) selection changed during async wait on a sole row (to another item or to empty): nothing cleared or scrolled
+      const runMoved = async toBox => {
+        const s = makeStage()
+        withHeader(s, 400, 820)
+        s.makeItem('mv1'); s.makeItem('other')
+        s.makeWidget({ rows: [{ id: 'mv1' }] })
+        let finish
+        s.env._delegate = () => new Promise(r => (finish = r))
+        s.setBox('#mv1')
+        const p = s.env._bin_press('agent', 'mv1')
+        s.setBox(toBox)
+        finish(true)
+        await p
+        return [s.getBox(), s.clears, s.scrolls, s.body.scrollTop, s.selected]
+      }
+      check('empty list changed selection during wait: leaves new selection and scroll untouched',
+        [await runMoved('#other'), await runMoved('')],
+        [
+          ['#other', [], [], 820, []],
+          ['', [], [], 820, []],
+        ])
+
+      // (i) direct _select_next: default (stays) leaves box alone; clear=true clears and scrolls
+      const sDir = makeStage()
+      withHeader(sDir, 300, 700)
+      sDir.makeItem('d1')
+      sDir.setBox('#d1')
+      await sDir.env._select_next(null, true)
+      const afterStay = [sDir.getBox(), [...sDir.clears], [...sDir.scrolls], sDir.body.scrollTop]
+      await sDir.env._select_next(null, true, undefined, true)
+      const afterClear = [sDir.getBox(), [...sDir.clears], [...sDir.scrolls], sDir.body.scrollTop]
+      check('_select_next clear flag: default false does not clear on null next; explicit true clears and scrolls',
+        [afterStay, afterClear],
+        [['#d1', [], [], 700], ['', [1], [['body', 0, 300]], 300]])
     }
 
     // 6. _on_row_key: every branch (selected row, ends, none selected -> first/last mounted row,
@@ -13398,6 +13674,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         MindBox: {
           get: () => boxText,
           set: (t, opts) => { apply(t); selects.push({ set: t, opts }) },
+          clear: () => { apply(''); selects.push({ clear: true }) },
           select_in_target: t => marks.push(t),
           edit_target: t => {
             env._update_dom().then(() => {
@@ -17523,6 +17800,59 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           [['bk2'], '#todo', '#bk3', 'bk3', true],
         ]
       )
+    }
+
+    // 56a2. Linked windows: sole-row action leaves both list and viewer windows untouched (protocol unchanged);
+    //       alone with the link switch stored (no live partner) behaves as one window and clears to headerTop
+    {
+      const bus = makeBus()
+      const a = makeWindow(bus, { id: 'A', scrollTop: 800, headerTop: 500 })
+      const b = makeWindow(bus, { id: 'B', scrollTop: 500, headerTop: 500 })
+      a.env._start_windows()
+      b.env._start_windows()
+      bus.flush()
+      a.env._complete_todo = () => true
+      b.env._complete_todo = () => true
+      const itemA = a.makeItem('lk1', { saved_id: 's_lk1', text: '#todo sole linked', scrollY: 1600 })
+      a.makeWidget({ rows: [{ id: 'lk1', pageY: 540 }] })
+      b.makeItem('lk1', { saved_id: 's_lk1', text: '#todo sole linked', scrollY: 1600 })
+      b.makeWidget({ rows: [{ id: 'lk1', pageY: 540 }] })
+      a.setBox('#todo')
+      b.setBox('')
+      a.env._send_press()
+      bus.flush()
+      a.env._select_item(itemA)
+      bus.flush()
+      a.setScrollTop(800)
+      b.setScrollTop(1600)
+      const clearsOf = w => w.selects.filter(s => s.clear).length
+      await a.env._bin_press('done', 'lk1')
+      bus.flush()
+      const afterListPress = [a.getBox(), a.getScrollTop(), clearsOf(a), b.getBox(), b.getScrollTop(), clearsOf(b)]
+      await b.env._bin_press('done', 'lk1')
+      bus.flush()
+      const afterViewerPress = [a.getBox(), a.getScrollTop(), clearsOf(a), b.getBox(), b.getScrollTop(), clearsOf(b)]
+
+      // alone with link switch on (no live peer): clears and scrolls to headerTop
+      const busAlone = makeBus()
+      const solo = makeWindow(busAlone, { id: 'S', scrollTop: 900, headerTop: 500 })
+      solo.env._start_windows()
+      solo.env._complete_todo = () => true
+      solo.makeItem('al1', { saved_id: 's_al1', text: '#todo alone', scrollY: 1200 })
+      solo.makeWidget({ rows: [{ id: 'al1', pageY: 540 }] })
+      solo.env._send_toggle(true)
+      solo.setBox('#al1')
+      solo.setScrollTop(900)
+      await solo.env._bin_press('done', 'al1')
+      const afterAlone = [solo.getBox(), solo.getScrollTop(), clearsOf(solo)]
+
+      check('windows linked sole row: press in list or viewer leaves both windows unchanged; alone with switch on clears to headerTop',
+        [afterListPress, afterViewerPress, afterAlone],
+        [
+          ['#todo', 800, 0, '#lk1', 1600, 0],
+          ['#todo', 800, 0, '#lk1', 1600, 0],
+          ['', 500, 1],
+        ])
     }
 
     // 56b. Two-window list window walks across main, unbelled delegated, and snoozed lists with j/k

@@ -3089,12 +3089,21 @@ function _selection_now() {
 // above), so the page afterwards tells nothing, while a Back or a notification's click during the
 // question is the owner's and stays (the review, 2026-11-30).
 // `next` is the item to select, or for a deletion the ids to choose from (_next_rows): the first
-// whose item is still there, since a subtree's deletion can take the following rows with it
-function _select_next(next, outcome, answered = outcome?._answered) {
-  const select = item => void _select_item(item)
-  const carried = typeof window._carry_input == 'function' ? window._carry_input(select) : select
+// whose item is still there, since a subtree's deletion can take the following rows with it.
+// `clear` distinguishes an advancing press that emptied its list (clear MindBox and scroll to the
+// app's top through the carried user input when unlinked) from a press that stays where it is
+function _select_next(next, outcome, answered = outcome?._answered, clear = false) {
+  const run = item => {
+    if (item) return void _select_item(item)
+    MindBox.clear()
+    const top = document.querySelector('.header')?.offsetTop ?? 0
+    window._todoer_windows?.hold?.()
+    typeof _scroll_to == 'function' ? _scroll_to(top) : document.body.scrollTo(0, top)
+  }
+  const carried = typeof window._carry_input == 'function' ? window._carry_input(run) : run
   const waited = typeof outcome?.then == 'function'
   const before = waited ? _selection_now() : null
+  const linked = () => !window._todoer_windows?.hidden && typeof _send_partner == 'function' && !!_send_partner()
   return Promise.resolve(outcome)
     .catch(() => false)
     .then(ok => {
@@ -3104,6 +3113,7 @@ function _select_next(next, outcome, answered = outcome?._answered) {
       let item = null
       for (const id of ids) if ((item = _item(id, { silent: true }))) break // (the first that is still there: no item is looked up past it)
       if (item) carried(item)
+      else if (clear && ok === true && same && !linked()) carried(null)
       return ok
     })
 }
@@ -3144,12 +3154,15 @@ function _bin_press(name, id, bell_count) {
   const rows = found ? [...(found.row.parentElement?.children ?? [])] : []
   const stays = !found || name == 'history' || (name == 'bell' && !found.row.getAttribute('data-waits')) || (name == 'agent' && !!found.widget._delegated)
   const next = stays ? null : (name == 'cancel' ? _next_rows : _next_listed)({ children: rows.filter(row => row != found.row) }, rows.indexOf(found.row))
+  // linked-window clearing is left unchanged: query asks reject empty strings and do not scroll to top
+  const own = typeof _window_target != 'function' || !!_window_target(MindBox.get())
+  const clear = !stays && own && (window._todoer_windows?.hidden || typeof _send_partner != 'function' || !_send_partner())
   if (name == 'bell' && bell_count == null && typeof _shown_bell == 'function') bell_count = _shown_bell(item.id)
   let acted
   try {
     acted = _bin_act(name, item, found?.row ?? null, found ? !!found.widget._snoozed : list == 'snoozed', bell_count) // within the press: a delegation reads the gesture
   } finally {
-    acted = _select_next(next, acted).then(() => {
+    acted = _select_next(next, acted, undefined, clear).then(() => {
       window._todoer_bin_busy = false
       if (!found || name == 'bell' || name == 'history') _bin_buttons(_selected_item())
     })
