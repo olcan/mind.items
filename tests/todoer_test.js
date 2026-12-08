@@ -5645,21 +5645,29 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         bDef.w.ctx.window.Sortable.dragged = { closest: s => (s == '.todoer-widget' ? bDef.w.widget : null) }
         await bDef.w.ctx._bin_press('bell', 'note')
         const bDefBoth = [bDef.w.ctx._waits(bDef.w.note), bDef.getBox(), bDef.clears.length, bDef.w.ctx.document.body.scrollTop]
+        bDef.w.ctx.window.Sortable.dragged = null
+        bDef.w.render()
+        const bDefBothAfter = [bDef.w.ids(), bDef.w.rows()[0]?.getAttribute('data-waits'), bDef.getBox(), bDef.clears.length, bDef.w.ctx.document.body.scrollTop]
         const bDefOne = setupSoleBoth({ wrote: {} })
         bDefOne.w.ctx.window.Sortable.dragged = { closest: s => (s == '.todoer-widget' ? bDefOne.w.widget : null) }
         await bDefOne.w.ctx._bin_press('bell', 'note')
         const bDefSingle = [bDefOne.w.ctx._waits(bDefOne.w.note), bDefOne.getBox(), bDefOne.clears.length, bDefOne.w.ctx.document.body.scrollTop]
+        bDefOne.w.ctx.window.Sortable.dragged = null
+        bDefOne.w.render()
+        const bDefSingleAfter = [bDefOne.w.ids(), bDefOne.getBox(), bDefOne.clears.length, bDefOne.w.ctx.document.body.scrollTop]
 
         check(
-          'empty list doubly-waiting chat (real render and press): first bell/done switches reply to item without clearing; second bell empties and clears; deferred render behind _renderOwed declines clear',
-          [b1Before, b1After1, b1After2, bDoneAfter, bDefBoth, bDefSingle],
+          'empty list doubly-waiting chat (real render and press): first bell/done switches reply to item without clearing; second bell empties and clears; deferred render behind _renderOwed waits then decides on render',
+          [b1Before, b1After1, b1After2, bDoneAfter, bDefBoth, bDefBothAfter, bDefSingle, bDefSingleAfter],
           [
             [['note'], 'reply'],
             [['note'], 'item', '#e2e_chatty/0', 0, 820, 0],
             [[], '', 1, 400, [[0, 400]]],
             [['note'], 'item', '#e2e_chatty/0', 0, 820],
             ['item', '#e2e_chatty/0', 0, 820],
+            [['note'], 'item', '#e2e_chatty/0', 0, 820],
             [null, '#e2e_chatty/0', 0, 820],
+            [[], '', 1, 400],
           ]
         )
 
@@ -5701,7 +5709,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           w.ctx.document.body = { scrollTop: 820, scrollTo: (x, y) => { w.ctx.document.body.scrollTop = y; scrolls.push([x, y]) } }
           w.widget.isConnected = true
           w.render()
-          return { w, extras, mkTodo, selected, clears, scrolls, getBox: () => box }
+          return { w, extras, mkTodo, selected, clears, scrolls, getBox: () => box, setBox: t => { box = t } }
         }
 
         // (a) ordinary Done on sole chat #todo with unacknowledged reply: immediate, setTimeout-deferred, and Sortable.dragged-deferred
@@ -5826,6 +5834,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           repl.closest = () => null
           if (hasRow) r.w.ctx._items().push(r.mkTodo('c', '#c #todo newcomer'))
           r.w.ctx.__render(repl, r.w.pinned)
+          r.w.pinned.elem = { querySelectorAll: sel => (sel == '.todoer-widget' ? [repl] : []) }
           r.w.ctx.document.querySelectorAll = sel => (sel == '.todoer-widget' ? [r.w.widget, repl] : [])
           fin({ time: 1_800_000_000_000, notify: false })
           await pr
@@ -5870,11 +5879,325 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         }
 
         check(
-          'empty list Fault 1(d) arrival deferred behind _renderOwed: declines clear while owed (with drag still held or awaiting deferred render); later render displays arrived row',
+          'empty list Fault 1(d) arrival deferred behind _renderOwed: does not clear while held (shows arrival on deferred render) or after release (settle render already shows arrival)',
           [await runOwed(false), await runOwed(true)],
           [
             [[true, ['note'], '#a', 0, 820], ['b'], false],
-            [[true, ['note'], '#a', 0, 820], ['b'], false],
+            [[true, ['b'], '#a', 0, 820], ['b'], false],
+          ]
+        )
+
+        // (b4) Sitting 5 Part 1: decide once from the originating mounted widget's first completed post-action render
+        const wireHooks = r => {
+          const timers = []
+          r.w.ctx.setTimeout = fn => (timers.push(fn), timers.length)
+          r.w.ctx._notify_reply = () => {}
+          r.w.ctx._item_writes = () => null
+          r.w.ctx._held_listed = () => false
+          r.w.ctx._listed = (pin, id) => Object.values(pin.store._todoer?.items ?? {}).some(s => s.has(id))
+          r.w.ctx._notify_account_left = () => false
+          vm.runInContext(pick(['_on_item_change', '_on_search', '_run_deferred_renders', '_select_item']).join('\n'), r.w.ctx)
+          return {
+            timers,
+            flush: () => {
+              while (timers.length) timers.shift()()
+            },
+          }
+        }
+        const holdDrag = r => {
+          r.w.ctx.window.Sortable.dragged = { closest: s => (s == '.todoer-widget' ? r.w.widget : null) }
+        }
+        const freeDrag = r => {
+          r.w.ctx.window.Sortable.dragged = null
+        }
+
+        // P1(a): arrival whose ordinary item-change render is queued (no drag, _renderOwed is false) when snooze accepted
+        const p1a = setupReal({ text: '#a #todo solo', label: '#a', seen: null })
+        const p1aH = wireHooks(p1a)
+        let finP1a
+        p1a.w.ctx._snooze_dialog = () => new Promise(res => (finP1a = res))
+        const prP1a = p1a.w.ctx._bin_press('snooze', 'note')
+        p1a.w.ctx._items().push(p1a.mkTodo('b', '#b #todo arrived'))
+        const queuedChange = []
+        queuedChange.push(() => p1a.w.ctx._on_item_change('b', '#b', '', false, true, false))
+        const p1aOwedBefore = !!p1a.w.widget._renderOwed
+        finP1a({ time: 1_800_000_000_000, notify: false })
+        await prP1a
+        const p1aAtSettle = [p1aOwedBefore, p1a.getBox(), p1a.clears.length, p1a.w.ctx.document.body.scrollTop, p1a.w.ids()]
+        queuedChange.shift()()
+        const p1aAfterQueue = [p1a.getBox(), p1a.clears.length, p1a.w.ctx.document.body.scrollTop, p1a.w.ids()]
+        // One-shot check: once the arrival render consumed the decision, a later remote removal of B must not clear #a
+        const bItem = p1a.w.ctx._items().find(x => x.id == 'b')
+        bItem.text = '#b #done arrived'
+        p1a.w.render()
+        const p1aAfterLaterEmpty = [p1a.getBox(), p1a.clears.length, p1a.w.ctx.document.body.scrollTop, p1a.w.ids()]
+
+        // P1(a) queued-settle variant (no drag; _rerender_todoer_widgets itself queued onto timer)
+        const p1aQ = setupReal({ text: '#a #todo solo', label: '#a', seen: null })
+        const p1aQH = wireHooks(p1aQ)
+        const origRerP1aQ = p1aQ.w.ctx._rerender_todoer_widgets
+        p1aQ.w.ctx._rerender_todoer_widgets = () => p1aQH.timers.push(() => origRerP1aQ())
+        let finP1aQ
+        p1aQ.w.ctx._snooze_dialog = () => new Promise(res => (finP1aQ = res))
+        const prP1aQ = p1aQ.w.ctx._bin_press('snooze', 'note')
+        p1aQ.w.ctx._items().push(p1aQ.mkTodo('b', '#b #todo arrived'))
+        finP1aQ({ time: 1_800_000_000_000, notify: false })
+        await prP1aQ
+        const p1aQSettle = [!!p1aQ.w.widget._renderOwed, p1aQ.getBox(), p1aQ.clears.length, p1aQ.w.ctx.document.body.scrollTop, p1aQ.w.ids()]
+        p1aQH.flush()
+        const p1aQAfter = [p1aQ.getBox(), p1aQ.clears.length, p1aQ.w.ctx.document.body.scrollTop, p1aQ.w.ids()]
+
+        check(
+          'empty list Part 1(a) arrival with queued ordinary render (no drag): nothing cleared and render shows arrival',
+          [p1aAtSettle, p1aAfterQueue, p1aAfterLaterEmpty, p1aQSettle, p1aQAfter],
+          [
+            [false, '#a', 0, 820, ['b']],
+            ['#a', 0, 820, ['b']],
+            ['#a', 0, 820, []],
+            [false, '#a', 0, 820, ['note']],
+            ['#a', 0, 820, ['b']],
+          ]
+        )
+
+        // P1(b): neighbour hidden behind Do Not Disturb (still _todo_list == 'main' before redraw) -> not selected, cleared on empty render;
+        //        plus 64-row neighbour read count check (no per-row text reads after __render)
+        const runDndHidden = async deferred => {
+          const r = setupReal({ text: '#a #todo first', label: '#a', seen: null, extra: [['b', '#b #todo second']] })
+          const h = wireHooks(r)
+          let fin
+          r.w.ctx._snooze_dialog = () => new Promise(res => (fin = res))
+          const pr = r.w.ctx._bin_press('snooze', 'note')
+          // Enable DND and mark B as waiting behind DND without redrawing yet
+          r.w.ctx._todoer.store.dnd_val = { on: true, at: 5000 }
+          r.w.ctx._todoer.store.dnd_k = r.w.ctx._dnd_storage_key()
+          r.w.ctx._todoer.store.dnd_mem = true
+          r.extras[0]._global_store._todoer = { snoozed: 0, unsnoozed: 5001, wake: { by: 'wait', at: 5001 } }
+          const listBefore = r.w.ctx._todo_list(r.extras[0])
+          const domBefore = r.w.ids()
+          if (deferred) holdDrag(r)
+          fin({ time: 1_800_000_000_000, notify: false })
+          await pr
+          const atSettle = [listBefore, domBefore, [...r.selected], r.getBox(), r.clears.length, r.w.ctx.document.body.scrollTop, r.w.ids()]
+          if (!deferred) return [atSettle, r.w.pinned.store._todoer.held[r.w.widget.id]?.has('b') === true]
+          freeDrag(r)
+          r.w.ctx._run_deferred_renders()
+          h.flush()
+          return [atSettle, [...r.selected], r.getBox(), r.clears.length, r.w.ctx.document.body.scrollTop, r.w.ids(), r.w.pinned.store._todoer.held[r.w.widget.id]?.has('b') === true]
+        }
+        const many = Array.from({ length: 64 }, (_, i) => [`n${i}`, `#n${i} #todo row ${i}`])
+        const p1bMany = setupReal({ text: '#a #todo first', label: '#a', seen: null, extra: many })
+        let inRender = false, textReadsOutside = 0
+        const origRenderMany = p1bMany.w.ctx.__render
+        p1bMany.w.ctx.__render = (wd, wi) => {
+          inRender = true
+          try { return origRenderMany(wd, wi) } finally { inRender = false }
+        }
+        for (const it of p1bMany.extras) {
+          let raw = it.text
+          Object.defineProperty(it, 'text', {
+            get: () => { if (!inRender) textReadsOutside++; return raw },
+            set: v => { raw = v },
+          })
+        }
+        await p1bMany.w.ctx._bin_press('done', 'note')
+
+        check(
+          'empty list Part 1(b) neighbour hidden by Do Not Disturb: never selected, clears once empty list renders; zero per-row text reads outside __render on 64-row list',
+          [await runDndHidden(false), await runDndHidden(true), [p1bMany.selected, textReadsOutside]],
+          [
+            [['main', ['note', 'b'], [], '', 1, 400, []], true],
+            [['main', ['note', 'b'], [], '#a', 0, 820, ['note', 'b']], [], '', 1, 400, [], true],
+            [['n0'], 0],
+          ]
+        )
+
+        // P1(c): ordinary Done and timed snooze of a sole row clear at the render, once (immediate, deferred behind drag, and ignoring pre-accept picker render)
+        const runSoleOnce = async (kind, deferred, pickerRender = false) => {
+          const r = setupReal({ text: '#a #todo solo', label: '#a', seen: null })
+          const h = wireHooks(r)
+          const carry = []
+          r.w.ctx.window._carry_input = fn => {
+            carry.push('cap')
+            return (...a) => (carry.push('run'), fn(...a))
+          }
+          let fin
+          if (kind == 'snooze') r.w.ctx._snooze_dialog = () => new Promise(res => (fin = res))
+          if (deferred && kind == 'done') holdDrag(r)
+          const pr = r.w.ctx._bin_press(kind, 'note')
+          if (pickerRender) {
+            r.w.render() // precedes accepted snooze: must not satisfy decision
+          }
+          if (kind == 'snooze') {
+            if (deferred) holdDrag(r)
+            fin({ time: 1_800_000_000_000, notify: false })
+          }
+          await pr
+          const atSettle = [r.w.ids(), r.getBox(), r.clears.length, r.w.ctx.document.body.scrollTop, !!r.w.ctx.window._todoer_bin_busy]
+          if (deferred) {
+            freeDrag(r)
+            r.w.ctx._run_deferred_renders()
+            h.flush()
+          }
+          const atRender = [r.w.ids(), r.getBox(), r.clears.length, r.w.ctx.document.body.scrollTop, [...carry]]
+          r.setBox('#after')
+          r.w.ctx._on_item_change('note', '#a', '#a', false, false, false)
+          const afterSecond = [r.getBox(), r.clears.length, [...carry]]
+          return [atSettle, atRender, afterSecond]
+        }
+
+        check(
+          'empty list Part 1(c) ordinary Done and timed snooze of sole row: cleared at render once (immediate, drag-deferred, and after pre-accept picker render)',
+          [
+            await runSoleOnce('done', false),
+            await runSoleOnce('snooze', false, true),
+            await runSoleOnce('done', true),
+            await runSoleOnce('snooze', true, true),
+          ],
+          [
+            [[[], '', 1, 400, false], [[], '', 1, 400, ['cap', 'run']], ['#after', 1, ['cap', 'run']]],
+            [[[], '', 1, 400, false], [[], '', 1, 400, ['cap', 'run']], ['#after', 1, ['cap', 'run']]],
+            [[['note'], '#a', 0, 820, false], [[], '', 1, 400, ['cap', 'run']], ['#after', 1, ['cap', 'run']]],
+            [[['note'], '#a', 0, 820, false], [[], '', 1, 400, ['cap', 'run']], ['#after', 1, ['cap', 'run']]],
+          ]
+        )
+
+        // P1(d): newer navigation or press between settle and deferred render drops carried decision; deletion answer snapshot preserved
+        const runIntervene = async (mode, extra = []) => {
+          const r = setupReal({ text: '#a #todo solo', label: '#a', seen: null, extra })
+          const h = wireHooks(r)
+          const other = r.mkTodo('other', '#other note')
+          r.w.ctx._items().push(other)
+          r.w.ctx.window.open = () => {}
+          r.w.ctx._history_url = () => 'https://example.test/a'
+          holdDrag(r)
+          await r.w.ctx._bin_press('done', 'note')
+          if (mode == 'nav') r.setBox('#other')
+          else if (mode == 'away-search') {
+            r.setBox('#other'); r.w.ctx._on_search('#other')
+            r.setBox('#a'); r.w.ctx._on_search('#a')
+          } else if (mode == 'away-select') {
+            r.w.note.select = () => (r.setBox(r.w.note.name), true)
+            r.w.ctx._select_item(other)
+            r.w.ctx._select_item(r.w.note)
+          } else if (mode == 'press') {
+            await r.w.ctx._bin_press('history', 'note')
+          }
+          freeDrag(r)
+          r.w.ctx._run_deferred_renders()
+          h.flush()
+          return [r.getBox(), r.clears.length, r.w.ctx.document.body.scrollTop, r.selected, r.w.ids()]
+        }
+        const runDelDeferred = async moveAfter => {
+          const r = setupReal({ text: '#a #todo solo', label: '#a', seen: null })
+          const h = wireHooks(r)
+          const parent = r.mkTodo('parent', '#parent note')
+          const other = r.mkTodo('other', '#other note')
+          r.w.ctx._items().push(parent, other)
+          let fin
+          r.w.note.delete_asking = (sure, before) => new Promise(res => (fin = () => {
+            before?.()
+            const arr = r.w.ctx._items()
+            arr.splice(arr.indexOf(r.w.note), 1)
+            r.setBox('#parent') // deletion backs up to parent
+            res(true)
+          }))
+          const pr = r.w.ctx._bin_press('cancel', 'note')
+          holdDrag(r)
+          fin()
+          await pr
+          r.w.ctx._on_search('#parent') // deletion's own search callback must NOT drop carried decision
+          if (moveAfter) { r.setBox('#other'); r.w.ctx._on_search('#other') }
+          freeDrag(r)
+          r.w.ctx._run_deferred_renders()
+          h.flush()
+          return [r.getBox(), r.clears.length, r.w.ctx.document.body.scrollTop]
+        }
+
+        check(
+          'empty list Part 1(d) newer navigation or press between settle and render drops decision; asked deletion backup preserved until newer nav',
+          [
+            await runIntervene('nav'),
+            await runIntervene('away-search'),
+            await runIntervene('away-select'),
+            await runIntervene('press'),
+            await runIntervene('nav', [['b', '#b #todo next']]),
+            await runDelDeferred(false),
+            await runDelDeferred(true),
+          ],
+          [
+            ['#other', 0, 820, [], []],
+            ['#a', 0, 820, [], []],
+            ['#a', 0, 820, ['other'], []],
+            ['#a', 0, 820, [], []],
+            ['#other', 0, 820, [], ['b']],
+            ['', 1, 400],
+            ['#other', 0, 820],
+          ]
+        )
+
+        // P1(e): widget gone before deferred render drops decision; sibling ignored; mounted same-id replacement followed
+        const runGone = async mode => {
+          const r = setupReal({ text: '#a #todo solo', label: '#a', seen: null })
+          wireHooks(r)
+          holdDrag(r)
+          await r.w.ctx._bin_press('done', 'note')
+          if (mode == 'park') {
+            r.w.widget.closest = sel => (sel.includes('#cache-div') ? { id: 'cache-div' } : null)
+            freeDrag(r)
+            r.w.render()
+            const whileParked = [r.getBox(), r.clears.length, r.w.ctx.document.body.scrollTop]
+            r.w.widget.closest = () => null
+            r.w.render() // unparked later: decision already dropped
+            return [whileParked, [r.getBox(), r.clears.length, r.w.ctx.document.body.scrollTop]]
+          }
+          if (mode == 'fold') {
+            r.w.widget.closest = sel => (sel.includes('.super-container.hidden') ? { hidden: true } : null)
+            freeDrag(r)
+            r.w.render()
+            return [r.getBox(), r.clears.length, r.w.ctx.document.body.scrollTop]
+          }
+          const otherW = r.w.ctx.document.createElement('div')
+          otherW.id = mode == 'repl-empty' || mode == 'repl-row' ? r.w.widget.id : 'w-sibling'
+          otherW.isConnected = true
+          otherW.closest = () => null
+          if (mode == 'sibling' || mode == 'sibling-parked') {
+            r.w.pinned.store[otherW.id] = { options: { snoozed: true } }
+            r.w.ctx.document.querySelectorAll = sel => (sel == '.todoer-widget' ? [r.w.widget, otherW] : [])
+            if (mode == 'sibling-parked') r.w.widget.closest = sel => (sel.includes('#cache-div') ? { id: 'cache-div' } : null)
+            freeDrag(r)
+            r.w.ctx.__render(otherW, r.w.pinned)
+            const afterSib = [r.getBox(), r.clears.length, r.w.ctx.document.body.scrollTop]
+            if (mode == 'sibling-parked') r.w.widget.closest = () => null
+            r.w.render()
+            return [afterSib, [r.getBox(), r.clears.length, r.w.ctx.document.body.scrollTop]]
+          }
+          r.w.widget.closest = sel => (sel.includes('#cache-div') ? { id: 'cache-div' } : null)
+          r.w.ctx.document.querySelectorAll = sel => (sel == '.todoer-widget' ? [r.w.widget, otherW] : [])
+          if (mode == 'repl-row') r.w.ctx._items().push(r.mkTodo('c', '#c #todo newcomer'))
+          freeDrag(r)
+          r.w.render() // stale parked widget's render must be ignored without clearing or consuming
+          const afterStale = [r.getBox(), r.clears.length, r.w.ctx.document.body.scrollTop]
+          r.w.ctx.__render(otherW, r.w.pinned)
+          return [afterStale, [r.getBox(), r.clears.length, r.w.ctx.document.body.scrollTop]]
+        }
+
+        check(
+          'empty list Part 1(e) widget gone before deferred render: parked/folded dropped (stays dropped on restore); sibling ignored; same-id replacement followed',
+          [
+            await runGone('park'),
+            await runGone('fold'),
+            await runGone('sibling'),
+            await runGone('sibling-parked'),
+            await runGone('repl-empty'),
+            await runGone('repl-row'),
+          ],
+          [
+            [['#a', 0, 820], ['#a', 0, 820]],
+            ['#a', 0, 820],
+            [['#a', 0, 820], ['', 1, 400]],
+            [['#a', 0, 820], ['#a', 0, 820]],
+            [['#a', 0, 820], ['', 1, 400]],
+            [['#a', 0, 820], ['#a', 0, 820]],
           ]
         )
 
@@ -8013,10 +8336,26 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         _snooze: (it, ans) => actions.push(['snooze', it.id, ans.time]),
         _unsnooze: (it, manual) => actions.push(['unsnooze', it.id, manual]),
         _clear_waiting: (it, key) => (actions.push(['clear-waiting', it.id, key]), true),
-        _rerender_todoer_widgets: () => actions.push(['rerender']),
+        _rerender_todoer_widgets: () => {
+          if (!win._todoer_after_render) return void actions.push(['rerender'])
+          for (const w of env._mounted_lists()) {
+            const members = new Set(
+              [...w.querySelectorAll('.list-item-container')]
+                .map(r => r.getAttribute('data-id'))
+                .filter(rid => rid && rid !== pressedId && env._item(rid, { silent: true }))
+            )
+            win._todoer_after_render?.(w, members)
+          }
+        },
       }
+      let pressedId = null
       vm.createContext(env)
       vm.runInContext(binCode, env)
+      const origStagePress = env._bin_press
+      env._bin_press = (name, id, bell_count) => {
+        pressedId = id
+        return origStagePress(name, id, bell_count)
+      }
       return {
         env, win, doc, body, head, items, selected, clears, scrolls, warns, errors, alerts, actions,
         eval: code => vm.runInContext(code, env),
@@ -12188,7 +12527,17 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
                   })
                 },
               },
-              _rerender_todoer_widgets: () => {},
+              _rerender_todoer_widgets: () => {
+                if (!win._todoer_after_render) return
+                for (const w of dEnv._mounted_lists()) {
+                  const members = new Set(
+                    [...w.querySelectorAll('.list-item-container')]
+                      .map(r => r.getAttribute('data-id'))
+                      .filter(rid => rid && resolve(rid)?.tags_visible?.includes('#todo'))
+                  )
+                  win._todoer_after_render?.(w, members)
+                }
+              },
               _render_todoer_widget: () => {},
             }
             vm.createContext(dEnv)
@@ -14062,7 +14411,17 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         _run_deferred_renders: () => {},
         _listed: () => false,
         _render_todoer_widget: () => {},
-        _rerender_todoer_widgets: () => {},
+        _rerender_todoer_widgets: () => {
+          if (!win._todoer_after_render) return
+          for (const w of env._mounted_lists()) {
+            const members = new Set(
+              [...w.querySelectorAll('.list-item-container')]
+                .map(r => r.getAttribute('data-id'))
+                .filter(rid => rid && rid !== winPressedId && env._item(rid, { silent: true }))
+            )
+            win._todoer_after_render?.(w, members)
+          }
+        },
         _complete_todo: () => true,
         _delegate: () => Promise.resolve(true),
         _takeback: () => Promise.resolve(true),
@@ -14073,8 +14432,14 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         _delete_listed: () => true,
         _select_range: () => {},
       }
+      let winPressedId = null
       vm.createContext(env)
       vm.runInContext(winCode, env)
+      const origWinPress = env._bin_press
+      env._bin_press = (name, id, bell_count) => {
+        winPressedId = id
+        return origWinPress(name, id, bell_count)
+      }
       const origBinButtons = env._bin_buttons
       env._bin_buttons = target => {
         binCalls.push(target?.id ?? null)
@@ -19023,6 +19388,45 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           removeFrom(p.b, 'lk1')
           p.b.applyQuery('#lk1'); p.b.env._on_search('#lk1')
         })
+        // Sitting 5 Part 2: away-and-back with queued delayed search callbacks (reading live editorText) — bound clear delivered on each side
+        const runAwayBackDelayed = async deliverAfterCallbacks => {
+          const p = setupPair({ rowsA: [{ id: 'lk1', pageY: 540 }], rowsB: [] })
+          p.b.makeItem('other', { saved_id: 's_other', text: 'other note', scrollY: 1700 })
+          let blurs = 0
+          p.b.env.MindBox.elem = { blur: () => { blurs++ } }
+          p.b.env._hold_scroll(1600)
+          let fin
+          p.itemsA.lk1.delete_asking = (sure, before) => new Promise(r => (fin = () => {
+            before?.()
+            removeFrom(p.a, 'lk1')
+            r(true)
+          }))
+          const s0 = p.bus.sent.length
+          const dp = p.a.env._bin_press('cancel', 'lk1')
+          p.b.applyQuery('#other', { callbackDelay: 10 })
+          removeFrom(p.b, 'lk1')
+          p.b.applyQuery('#lk1', { callbackDelay: 10 })
+          if (deliverAfterCallbacks) {
+            p.a.win._todoer_windows.channel.paused = true
+            p.b.advance(20) // runs both queued callbacks reading then-current boxText '#lk1'
+            p.bus.flush() // drain B's callback message while A is paused so A still sends the bound clear query
+            p.a.win._todoer_windows.channel.paused = false
+            p.a.win._todoer_windows.channel.held.length = 0
+            p.a.clock.now += 20 // keep wall clocks aligned so A's clear stamp is newer than B's callback report
+          }
+          fin()
+          await dp
+          const qSent = p.bus.sent.slice(s0).filter(m => m.from == 'A' && m.data.type == 'query' && m.data.tag === '' && m.data.item === 's_lk1').length
+          p.bus.flush()
+          if (!deliverAfterCallbacks) p.b.advance(20) // flush queued search callbacks afterwards too
+          return [
+            qSent,
+            p.bus.sent.slice(s0).filter(m => m.from == 'B' && m.data.type == 'took').length,
+            p.b.getBox(), p.b.getScrollTop(), clearsOf(p.b), blurs, !!p.b.win._todoer_windows.hold,
+          ]
+        }
+        const gAwayBackBeforeSearch = await runAwayBackDelayed(false)
+        const gAwayBackAfterSearch = await runAwayBackDelayed(true)
         const gFocused = await runGuardAfterRem(p => { removeFrom(p.b, 'lk1'); p.b.doc.activeElement = p.b.env.MindBox.elem })
         const gRenamed = await runGuardAfterRem(p => {
           p.b.items.delete('#lk1')
@@ -19063,22 +19467,24 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         gNever.b.applyQuery('#lk1'); gNever.b.env._on_search('#lk1')
         const neverShown = gNever.b.env._send_take_query({ id: 'A', tag: '', item: 's_lk1', to: 'B', n: 'A:902', at: (bW.seen_at ?? 0) + 20, until: gNever.b.clock.now + 2000 })
 
-        check('windows linked empty list Fault 2(a) remote deletion in both delivery orders and guards: clears exact unchanged departed view, refuses drafts/edits/re-entry/focus/rename/reused label/wrong id',
+        check('windows linked empty list Fault 2(a) live saved-id match only: request-first clears; deletion-first stays (recorded limit); away-and-back refuses on both sides of delayed search callbacks',
           [
             resOrd1, resOrd2, resOrd2Hb, resOrd2Pre, resOrd2Unnamed,
-            gDraft, gMissing, gSuffix, gAwayBack, gFocused, gRenamed, gRenamedThenDel, gReusedLabel, gAwayNoPeer,
+            gDraft, gMissing, gSuffix, gAwayBack, gAwayBackBeforeSearch, gAwayBackAfterSearch, gFocused, gRenamed, gRenamedThenDel, gReusedLabel, gAwayNoPeer,
             [wrongDeleted, neverShown, gNever.b.getBox(), gNever.b.getScrollTop()],
           ],
           [
             [1, '', 500, 1, '#todo', 800, null],
-            [1, '', 500, 1, '#todo', 800, null],
-            [1, '', 500, 1, '#todo', 800, null],
-            [1, '', 500, 1, '#todo', 800, null],
-            [1, '', 500, 1, '#todo', 800, null],
+            [0, '#lk1', 1600, 0, '#todo', 800, 's_lk1'],
+            [0, '#lk1', 1600, 0, '#todo', 800, null],
+            [0, '#lk1', 1600, 0, '#todo', 800, 's_lk1'],
+            [0, 'id:s_lk1', 1600, 0, '#todo', 800, 's_lk1'],
             [0, '#draft', 1600, 0, 0, true],
             [0, '#missing', 1600, 0, 0, true],
             [0, '#lk1 extra', 1600, 0, 0, true],
             [0, '#lk1', 1600, 0, 0, true],
+            [1, 0, '#lk1', 1600, 0, 0, true],
+            [1, 0, '#lk1', 1600, 0, 0, true],
             [0, '#lk1', 1600, 0, 0, true],
             [0, '#lk1', 1600, 0, 0, true],
             [0, '#lk1', 1600, 0, 0, true],
@@ -19143,7 +19549,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           lkb.b.getBox(), lkb.b.getScrollTop(), clearsOf(lkb.b),
         ]
 
-        check('windows linked empty list Fault 2(b) unsaved row saved during delete_asking confirmation (both orders) and linked Fault 1(b)',
+        check('windows linked empty list Fault 2(b) unsaved row saved during delete_asking confirmation (request-first clears, deletion-first sends saved_id and stays) and linked Fault 1(b)',
           [
             await runUnsavedDel({ savesDuring: true, removeBFirst: false }),
             await runUnsavedDel({ savesDuring: true, removeBFirst: true }),
@@ -19152,7 +19558,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           ],
           [
             ['s_new1', 1, '', 500, 1],
-            ['s_new1', 1, '', 500, 1],
+            ['s_new1', 0, '#new1', 1600, 0],
             [null, 0, '#other', 1600, 0],
             [0, 's_lk1', '', 500, 1],
           ])

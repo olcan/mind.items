@@ -396,7 +396,6 @@ function __render(widget, widget_item) {
 
   widget._snoozed = snoozed // read by a bin button's press (its snooze button brings a snoozed todo back)
   widget._delegated = delegated // read by a bin button's press (re-delegating from the delegated list leaves the row in it)
-  widget._tags = tags // read by a bin button's press (tag-filtered widgets carry no waits rows)
   if (typeof _watch_list_visibility == 'function') _watch_list_visibility(widget)
 
   // the bins: the AGENT bin (a delegation) comes FIRST on every widget, followed by
@@ -1131,6 +1130,7 @@ function __render(widget, widget_item) {
 
   // the bin buttons follow the list as drawn: a row that came or went for the selected item
   if (typeof _bin_buttons == 'function') _bin_buttons(_selected_item())
+  if (typeof window != 'undefined' && window._todoer_after_render) window._todoer_after_render(widget, members)
 
   // NOTE: this is no longer needed w/ 'dragging' class moved to onStart instead of onChoose, preventing the list item div from being shrunk under the cursor prematurely, sending clicks to the widget instead
   // widget.onclick = e => {
@@ -2273,7 +2273,6 @@ function _on_item_change(id, label, prev_label, deleted, remote, dependency) {
   // reconcile the strip on every item change (a remote rename leaving the box naming nobody,
   // another item taking the selected label and making it ambiguous, or an off-list todo's edit):
   // __bin_buttons compares `drawn` and writes nothing when the displayed buttons did not change
-  if (typeof window != 'undefined') window._todoer_windows?.sync_view?.()
   if (typeof _bin_buttons == 'function') _bin_buttons(_selected_item())
 }
 
@@ -2398,9 +2397,9 @@ function _on_search(text) {
   const live = typeof window != 'undefined' && window._mindboxDebounced ? undefined : text
   const target_item = _window_target(live)
   const windows = typeof window != 'undefined' ? window._todoer_windows : null
+  if (typeof window != 'undefined') window._todoer_after_render?.()
   if (typeof _send_selected == 'function') _send_selected(target_item)
   if (windows) {
-    windows.sync_view?.()
     if (target_item) windows.shown = null
     else if (!((windows.pending?.kind == 'ask' && windows.pending.fallback === true) || (windows.pending?.kind == 'save' && windows.pending.ask))) {
       const pt = typeof _send_partner == 'function' ? windows.peers.get(_send_partner())?.target : null
@@ -2468,6 +2467,7 @@ const _BIN_BUTTONS_CSS = `
 // todo's (a reply's) has its bell and none of the bins' buttons (_row_buttons)
 function _bin_buttons(target) {
   try {
+    if (typeof window != 'undefined') window._todoer_after_render?.()
     _row_keys()
     __bin_buttons(target)
   } catch (e) {
@@ -3095,11 +3095,9 @@ function _selection_now() {
 // above), so the page afterwards tells nothing, while a Back or a notification's click during the
 // question is the owner's and stays (the review, 2026-11-30).
 // `next` is the item to select, or for a deletion the ids to choose from (_next_rows): the first
-// whose item is still there, since a subtree's deletion can take the following rows with it.
-// `clear` distinguishes an advancing press that emptied its list (true: clear locally and scroll
-// to the app's top; 'remote': ask the linked counterpart to clear `clear_id` with an empty query)
-// from a stays press; `state` reads the originating mounted widget's surviving row ids and owed flag
-function _select_next(next, outcome, answered = outcome?._answered, clear = false, state = null, clear_id = null) {
+// whose item is still there, since a subtree's deletion can take the following rows with it
+// `clear`: true (local) or 'remote' (linked) when `origin`'s next completed render is empty
+function _select_next(next, outcome, answered = outcome?._answered, clear = false, origin = null, clear_id = null) {
   const run = item => {
     if (item) return void _select_item(item)
     const top = document.querySelector('.header')?.offsetTop ?? 0
@@ -3120,12 +3118,25 @@ function _select_next(next, outcome, answered = outcome?._answered, clear = fals
     .then(ok => {
       const after = !waited ? null : answered?.said !== undefined ? answered : _selection_now()
       const same = !waited || (after.said === before.said && after.sel === before.sel)
-      const list = ok === true && same && state ? state() : null
-      const ids = ok === true && same && (!state || list) ? (Array.isArray(next) ? next : next ? [next.id] : []) : []
-      let item = null
-      for (const id of ids) if ((!list || list.ids.has(id)) && (item = _item(id, { silent: true }))) break // (the first still listed: no item is looked up past it)
-      if (item) carried(item)
-      else if (clear && ok === true && same && (!state || (list && !list.owed && !list.ids.size))) carried(null)
+      const ids = ok === true && same ? (Array.isArray(next) ? next : next ? [next.id] : []) : []
+      if (ok !== true || !same) return ok
+      const choose = members => {
+        let item = null
+        for (const id of ids) if ((!members || members.has(id)) && (item = _item(id, { silent: true }))) break
+        if (item) carried(item)
+        else if (clear && (!members || !members.size)) carried(null)
+      }
+      if (!origin) return choose(null), ok
+      const target = () => { const m = _mounted_lists(); return m.includes(origin) ? origin : (origin.id && m.find(w => w.id == origin.id)) || null }
+      if (!target()) return ok
+      const at = _selection_now(), settle = (w, members) => {
+        const cur = target(), now = _selection_now()
+        if (!cur || now.said !== at.said || now.sel !== at.sel) return void (window._todoer_after_render = null)
+        if (w === cur) { window._todoer_after_render = null; choose(members) }
+      }
+      window._todoer_after_render = settle
+      try { if (typeof _rerender_todoer_widgets == 'function') _rerender_todoer_widgets() }
+      catch { if (window._todoer_after_render === settle && !target()?._renderOwed && !(typeof _todoer != 'undefined' && _todoer.store?.loading)) window._todoer_after_render = null }
       return ok
     })
 }
@@ -3157,7 +3168,7 @@ function _bin_press(name, id, bell_count) {
   if (!found && !list && name != 'history') return void console.warn(`todoer: the press on "${name}" was not taken: its item is in no list`)
   if (!found && name != 'history' && !_todo_buttons(item, list).some(b => b.name == name))
     return void console.warn(`todoer: the press on "${name}" was not taken: its list has no "${name}" button now`)
-  window._todoer_bin_busy = true
+  window._todoer_bin_busy = true; window._todoer_after_render = null
   // the row that follows is selected after a press that takes the row out of its list, and only
   // then (the owner, 2026-11-24: "it should only advance if the action removes the row"). The
   // bell's press removes a reply's row (it waits by its bell alone) and leaves a todo's row
@@ -3166,31 +3177,15 @@ function _bin_press(name, id, bell_count) {
   const rows = found ? [...(found.row.parentElement?.children ?? [])] : []
   const stays = !found || name == 'history' || (name == 'bell' && !found.row.getAttribute('data-waits')) || (name == 'agent' && !!found.widget._delegated)
   const next = stays ? null : (name == 'cancel' ? _next_rows : _next_listed)({ children: rows.filter(row => row != found.row) }, rows.indexOf(found.row))
-  const own = typeof _window_target != 'function' || !!_window_target(MindBox.get())
-  const clear = stays ? false : own ? true : 'remote'
+  const clear = stays ? false : typeof _window_target != 'function' || _window_target(MindBox.get()) ? true : 'remote'
   const item_id = item.id, saved_id = item.saved_id ?? null
-  const state = stays ? null : () => {
-    const mounted = _mounted_lists()
-    const widget = mounted.includes(found.widget) ? found.widget : (found.widget.id && mounted.find(w => w.id == found.widget.id)) || null
-    if (!widget) return null
-    const kind = widget._delegated ? 'delegated' : widget._snoozed ? 'snoozed' : 'main', rendered = widget._storage_key !== undefined, ids = new Set()
-    for (const r of widget.querySelectorAll('.list-item-container')) {
-      const rid = r.getAttribute('data-id'), cur = rid && _item(rid, { silent: true })
-      if (!cur) continue
-      const keeps = cur.tags_visible?.includes('#todo')
-        ? rendered && (typeof _todo_list != 'function' || _todo_list(cur) == kind) && (!widget._tags || widget._tags.every(t => (t[0] == '#' ? cur.tags?.includes(t) : !cur.tags?.includes(t.slice(1)))))
-        : kind == 'main' && (!widget._tags || widget._tags.length == 1) && typeof _waits == 'function' && !!_waits(cur)
-      if (rid === item_id ? keeps : !rendered || keeps) ids.add(rid)
-    }
-    return { ids, owed: !!widget._renderOwed }
-  }
   const clear_id = clear == 'remote' ? a => _item(item_id, { silent: true })?.saved_id || a?.saved_id || saved_id : null
   if (name == 'bell' && bell_count == null && typeof _shown_bell == 'function') bell_count = _shown_bell(item.id)
   let acted
   try {
     acted = _bin_act(name, item, found?.row ?? null, found ? !!found.widget._snoozed : list == 'snoozed', bell_count) // within the press: a delegation reads the gesture
   } finally {
-    acted = _select_next(next, acted, undefined, clear, state, clear_id).then(() => {
+    acted = _select_next(next, acted, undefined, clear, stays ? null : found.widget, clear_id).then(() => {
       window._todoer_bin_busy = false
       if (!found || name == 'bell' || name == 'history') _bin_buttons(_selected_item())
     })
@@ -5338,7 +5333,6 @@ function _send_retire(windows) {
   windows.last = null
   windows.reported = null
   windows.shown = null
-  windows.view = null
   window._todoer_lc_rows = null
   if (window._todoer_last_change && typeof _prefetch_last_change == 'function') _prefetch_last_change()
   _sync_marks(_window_target())
@@ -5646,7 +5640,7 @@ function _send_take(message, asked, until = null) {
 // blurs MindBox, applies MindBox.set(tag, { scroll: true }), reconciles marks and bin buttons,
 // and answers `took` with this window's own target ONLY after applying succeeds (each window
 // resolves the tag in its own items). An empty tag (`tag: ''`) requires `item` (pressed saved id)
-// and runs only while this window shows that item (or its exact unchanged deleted query) without editing (checked
+// and runs only while this window still shows that item with MindBox not being edited (checked
 // before cancelling work or blurring). If apply throws, restores the five saved bookkeeping fields
 // (last, reported, sel, seen_at, shown) without undoing cancel, hold release, blur, or clear
 function _send_take_query(message, until = null) {
@@ -5669,9 +5663,8 @@ function _send_take_query(message, until = null) {
   }
   if (!allowed()) return false
   if (clearing) {
-    const box = MindBox.get(), cur = _window_target(box)
-    const same = cur ? cur.saved_id === message.item : windows.view?.item === message.item && windows.view.box === box && !_item(message.item, { silent: true })
-    if (window._mindboxDebounced || (typeof window._mindboxApplied == 'string' && box !== window._mindboxApplied) || (MindBox.elem && document.activeElement === MindBox.elem) || !same) return false
+    const box = MindBox.get()
+    if (window._mindboxDebounced || (typeof window._mindboxApplied == 'string' && box !== window._mindboxApplied) || (MindBox.elem && document.activeElement === MindBox.elem) || _window_target(box)?.saved_id !== message.item) return false
   }
   _send_cancel(windows)
   if (!allowed()) return false
@@ -5686,7 +5679,6 @@ function _send_take_query(message, until = null) {
     MindBox.elem?.blur?.()
     if (clearing) {
       MindBox.clear()
-      windows.view = null
       const top = document.querySelector('.header')?.offsetTop ?? 0
       typeof _scroll_to == 'function' ? _scroll_to(top) : document.body.scrollTo(0, top)
     } else MindBox.set(message.tag, { scroll: true })
@@ -5889,15 +5881,7 @@ function _wrap_click(windows, prop, slot, handler) {
 // last use time, and `bye` at pagehide. Another account's message or a left account is ignored
 function _start_windows() {
   if (typeof BroadcastChannel != 'function' || _notify_fixed_view()) return
-  const sync_view = () => {
-    const w = window._todoer_windows, has = typeof window._mindboxApplied == 'string'
-    const q = !w || (window._mindboxDebounced && !has) ? null : has ? window._mindboxApplied : typeof MindBox != 'undefined' ? MindBox.get?.() : null
-    if (typeof q != 'string') return
-    const cur = _window_target(q)
-    if (cur) w.view = cur.saved_id ? { item: cur.saved_id, box: q } : null
-    else if (w.view && (w.view.box !== q || _item(w.view.item, { silent: true }))) w.view = null
-  }
-  const api = { show: item => _send_ask(item), linked: _send_linked, toggle: _send_press, sync_view }
+  const api = { show: item => _send_ask(item), linked: _send_linked, toggle: _send_press }
   const install_wrappers = w => {
     w.wrap_tag = () => typeof _wrap_click == 'function' && _wrap_click(w, '_handleTagClick', 'tag', _handle_tag_click)
     w.wrap_num = () => typeof _wrap_click == 'function' && _wrap_click(w, '_handleNumberClick', 'num', _handle_number_click)
@@ -5935,7 +5919,6 @@ function _start_windows() {
       const holderTo = prov && windows.pending?.kind == 'ask' ? windows.pending.to : since > 0 ? _send_partner() : null
       windows.channel.postMessage({ type, id: me, uid: _send_account(), used: windows.used, on: since > 0, ...(prov ? { prov: true } : {}), ...(type == 'who' && !prov ? { probe: `${me}:${replies}` } : {}), since, to: holderTo, ...lc, ...more, target })
       if (type != 'bye' && type != 'unlink') {
-        windows.sync_view()
         replies++
         const told = target == null ? '' : target
         windows.reported = told
@@ -6281,6 +6264,7 @@ function _open_here(item, selection, checked = false) {
 // and asks the partner to show it; otherwise opens locally (and tells a no-target partner
 // unasked, or asks `who` when alone & on)
 function _select_item(item, selection, checked = false, force_other = false, edit_fallback = false) {
+  if (typeof window != 'undefined') window._todoer_after_render = null
   const windows = typeof window != 'undefined' ? window._todoer_windows : null
   const can_link = !!windows && !windows.hidden && !_notify_fixed_view() && !_notify_account_left()
   const listed = !!item && typeof _bin_row == 'function' && !!_bin_row(item)
