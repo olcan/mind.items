@@ -92,14 +92,17 @@ const _todoer = _item('$id')
 //   bin does, except that the delete button always asks first (refused while text typed in the
 //   item's open editor is not saved). A deletion of an item that has items under it, by drag or by
 //   button, asks the app's own question about them instead: the item alone, its whole subtree, or
-//   nothing (since 2026-11-30). After any action that takes a row out of its list, by drag or
-//   by button, the next row is selected (or the one before it after the last row; with no row on
-//   the page, the todo stays selected and its buttons update for its list now).
-// - **Up** and **down** buttons stand first among a selected item's buttons, and plain **`k`** and
-//   **`j`** do the same when no field has the focus: they cycle in page order through every row of
-//   every mounted list, each item once at its first place, wrapping at the ends (with no row on
-//   the page, **`j`** / **down** selects the first row and **`k`** / **up** the last; the two
-//   buttons are dimmed only where their press would select nothing). With
+//   nothing (since 2026-11-30). After an action via a keyboard shortcut or a tool bar button that
+//   takes a row out of its list, the next row is selected (or the one before it after the last
+//   row; with no row on the page, the todo stays selected and its buttons update for its list now).
+//   Dropping a row on a bin or the do-not-disturb row no longer changes selection (since 2026-12-07).
+// - **Up** and **down** buttons show whenever a mounted list holds a row — also with no selection
+//   and for a selected item without a row (beside its **history** button where it has one, since
+//   2026-12-07) — and plain **`k`** and **`j`** do the same when no field has the focus: they cycle
+//   in page order through every row of every mounted list, each item once at its first place,
+//   wrapping at the ends (with no row on the page, **`j`** / **down** selects the first row and
+//   **`k`** / **up** the last; the two buttons are dimmed only where their press would select
+//   nothing). With
 //   a listed row or any todo selected and no field focused, plain keys press the buttons it has
 //   (shown in their tooltips, once per press while held): **`a`** delegates to the agent, **`d`**
 //   marks a todo done, **`s`** snoozes (or unsnoozes when snoozed), **`x`** deletes after asking,
@@ -1046,14 +1049,18 @@ function __render(widget, widget_item) {
         // a delegation (or a re-delegation from the delegated list): the command document is
         // the acceptance; the row moves through the overlay once it is enqueued
         agent_bin.firstChild.remove()
-        _delegate(item).then(ok => {
-          if (!ok) list.insertBefore(e.item, list.children[e.oldIndex])
-        })
+        Promise.resolve(
+          _delegate(item).then(ok => {
+            if (!ok) list.insertBefore(e.item, list.children[e.oldIndex])
+          })
+        ).catch(() => {})
       } else if (e.to == owner_bin) {
         owner_bin.firstChild.remove()
-        _takeback(item).then(ok => {
-          if (!ok) list.insertBefore(e.item, list.children[e.oldIndex])
-        })
+        Promise.resolve(
+          _takeback(item).then(ok => {
+            if (!ok) list.insertBefore(e.item, list.children[e.oldIndex])
+          })
+        ).catch(() => {})
       } else if (e.to == cancel_bin) {
         cancel_bin.firstChild.remove()
         // (a deletion refused or declined leaves the item: its row goes back, as a reply's row does)
@@ -1074,11 +1081,14 @@ function __render(widget, widget_item) {
           _unsnooze(item, true, { wake: 'owner' }) // the owner's own drag out of the snoozed list
         } else {
           // the answer is {time, notify} for a snooze or {wait: true} for an explicit wait (see _snooze_close)
-          _snooze_dialog().then(answer => {
-            if (answer?.wait) return void (_dnd_wait(id) || restore())
-            if (!is_number(answer?.time)) return void list.insertBefore(e.item, list.children[e.oldIndex])
-            _snooze(item, answer)
-          })
+          Promise.resolve(
+            _snooze_dialog().then(answer => {
+              if (answer?.wait) return void (_dnd_wait(id) || restore())
+              if (!is_number(answer?.time)) return void list.insertBefore(e.item, list.children[e.oldIndex])
+              const cur = id != null && id !== '' ? _item(id, { silent: true }) : null
+              if (cur) _snooze(cur, answer)
+            })
+          ).catch(() => {})
         }
       } else if (dnd_row && e.to == dnd_row) {
         e.item.remove()
@@ -3285,7 +3295,7 @@ function _delete_listed(item, sure = false) {
 // the item is answered
 function _after_delete(outcome, back) {
   if (typeof outcome?.then != 'function') return void (outcome || back())
-  outcome.then(went => void (went || back()), () => {})
+  Promise.resolve(outcome.then(went => void (went || back()))).catch(() => {})
 }
 
 // shows the piece of their own where it has buttons and room at the lower left: all of the edge
