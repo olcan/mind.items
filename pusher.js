@@ -777,7 +777,12 @@ function delete_paths(paths, message) {
           `delete failed due to unknown (external) commits in ${dest}; ` +
             `retrying after fetching latest commit ...`
         )
-        adopt_head(await branch_head(github, owner, repo, dest))
+        try {
+          adopt_head(await branch_head(github, owner, repo, dest))
+        } catch (err) {
+          _this.error(`delete failed for ${paths.length} paths in ${dest}: ${err}`)
+          throw err
+        }
       }
     }
   })

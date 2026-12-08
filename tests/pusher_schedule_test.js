@@ -2282,7 +2282,7 @@ async function run() {
       await flush()
       await w.sandbox._this.store._push
     }
-    w.externalCommit('items/other1.md', 'ext1')
+    const warmedHead = w.externalCommit('items/other1.md', 'ext1')
     // t0: refused push recovers (branch read populates cache when default fetch is used)
     w.text = 'A1'
     w.change(false, false, 'session1')
@@ -2299,9 +2299,16 @@ async function run() {
     await w.sandbox._this.store._push
     // +36s: external commit of another file
     await w.advance(5_000)
-    w.externalCommit('items/other2.md', 'ext2')
-    // +40s: three local changes at once (one pushed at t0, two others)
+    const newerHead = w.externalCommit('items/other2.md', 'ext2')
+    // +40s: control read confirms default-mode getBranch still returns the warmed head
     await w.advance(4_000)
+    const control = await w.github.repos.getBranch({ owner: 'o', repo: 'r', branch: 'master' })
+    check(
+      'F1 control: default-mode getBranch at +40s returns warmed head while repo is newer',
+      [control.data.commit.sha, w.repo.head, control.data.commit.sha === w.repo.head],
+      [warmedHead, newerHead, false]
+    )
+    // +40s: three local changes at once (one pushed at t0, two others)
     const pushedBefore = w.pushed.length
     const logsBefore = w.logs.length
     w.text = 'A3'
@@ -2400,6 +2407,47 @@ async function run() {
       'F2 refused deletion recovery getBranch uses fresh fetch (cache: no-cache)',
       [w.branchFetches.length, typeof delFetch, delFetch === w.sandbox.fresh_octokit_fetch, delCache],
       [2, 'function', true, 'no-cache']
+    )
+  }
+  // F2b: refused deletion whose recovery branch_head rejects logs one error with its cause,
+  // rethrows, leaves the remote file and branch head unchanged, and releases the reload hold
+  {
+    const w = makeWorld()
+    w.item.saved_id = 'doc1'
+    w.item.name = '#note'
+    w.text = 'A0'
+    w.change(false)
+    await flush()
+    await w.sandbox._this.store._push
+    const extHead = w.externalCommit('items/other.md', 'ext')
+    w.holds.length = 0
+    w.logs.length = 0
+    w.getBranchError = new Error('Bad Gateway')
+    w.deleted.add('session1')
+    w.change(false, true)
+    await flush()
+    let pushErr = null
+    await w.sandbox._this.store._push.catch(e => {
+      pushErr = e
+    })
+    await flush()
+    const errs = w.logs.filter(([k]) => k === 'error').map(([, m]) => m)
+    const deletedLogs = w.logs.filter(([k, m]) => k === 'log' && m.includes('deleted'))
+    check(
+      'F2b refused deletion when branch_head rejects: error logged once with cause, rethrown, file/head kept, hold released',
+      [
+        errs.length,
+        Boolean(errs[0]?.includes('delete failed') && errs[0]?.includes('Bad Gateway')),
+        pushErr?.message ?? null,
+        deletedLogs.length,
+        w.heads,
+        w.fileAtHead('items/doc1.md'),
+        w.repo.head,
+        w.holds.length,
+        w.holds[0]?.releases,
+        w.activeHolds(),
+      ],
+      [1, true, 'Bad Gateway', 0, 1, 'A0', extHead, 1, 1, []]
     )
   }
   // F3: per-push verification getContent at heads/master after adoption uses fresh fetch
