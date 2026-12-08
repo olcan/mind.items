@@ -1024,8 +1024,6 @@ function __render(widget, widget_item) {
         restore(true)
         return
       }
-      // (the dragged row has left the list by now: the row at its old place is the one that followed it)
-      const next = e.to == list ? null : _next_listed(list, e.oldIndex)
       if (e.item.getAttribute('data-waits')) {
         // a row that is not a todo. The done bin clears it, with nothing written into the item.
         // The cancel bin deletes the item, always after the app's question. The snooze and the
@@ -1036,8 +1034,8 @@ function __render(widget, widget_item) {
         if (!item) return // gone while its row was held: the list is drawn again without it
         const back = () => void list.insertBefore(e.item, list.children[e.oldIndex])
         const key = e.item.getAttribute('data-wait-key') // the reply the row showed
-        if (e.to == done_bin) _clear_waiting(item, key) ? _select_next(next, true) : back()
-        else if (e.to == cancel_bin) _after_delete(_delete_listed(item, true), _next_rows(list, e.oldIndex), back)
+        if (e.to == done_bin) _clear_waiting(item, key) || back()
+        else if (e.to == cancel_bin) _after_delete(_delete_listed(item, true), back)
         else {
           if (e.to == agent_bin || e.to == snooze_bin) _task_target(item, e.to == agent_bin ? 'delegate' : 'snooze')
           back()
@@ -1048,64 +1046,44 @@ function __render(widget, widget_item) {
         // a delegation (or a re-delegation from the delegated list): the command document is
         // the acceptance; the row moves through the overlay once it is enqueued
         agent_bin.firstChild.remove()
-        _select_next(
-          delegated ? null : next, // (asked again from the delegated list, the row stays in it: nothing to select after it)
-          _delegate(item).then(ok => {
-            if (!ok) list.insertBefore(e.item, list.children[e.oldIndex])
-            return ok
-          })
-        )
+        _delegate(item).then(ok => {
+          if (!ok) list.insertBefore(e.item, list.children[e.oldIndex])
+        })
       } else if (e.to == owner_bin) {
         owner_bin.firstChild.remove()
-        _select_next(
-          next,
-          _takeback(item).then(ok => {
-            if (!ok) list.insertBefore(e.item, list.children[e.oldIndex])
-            return ok
-          })
-        )
+        _takeback(item).then(ok => {
+          if (!ok) list.insertBefore(e.item, list.children[e.oldIndex])
+        })
       } else if (e.to == cancel_bin) {
         cancel_bin.firstChild.remove()
         // (a deletion refused or declined leaves the item: its row goes back, as a reply's row does)
-        _after_delete(_delete_listed(item), _next_rows(list, e.oldIndex), () => void list.insertBefore(e.item, list.children[e.oldIndex]))
+        _after_delete(_delete_listed(item), () => void list.insertBefore(e.item, list.children[e.oldIndex]))
         // alternative (not enabled): delete only a todo whose snippet is whole, else keep it:
         // item.write(item.text.replace(/#todo\b/g, '#cancelled'), '')
         // // log if logger exists
         // if (_exists('#logger'))
         //   MindBox.create('/log cancelled ' + e.item._log_text)
       } else if (e.to == done_bin) {
-        _select_next(
-          next,
-          _complete_todo(item, e.item._log_text, {
-            back: () => void list.insertBefore(e.item, list.children[e.oldIndex]),
-            gone: () => void done_bin.firstChild.remove(),
-          })
-        )
+        _complete_todo(item, e.item._log_text, {
+          back: () => void list.insertBefore(e.item, list.children[e.oldIndex]),
+          gone: () => void done_bin.firstChild.remove(),
+        })
       } else if (e.to == snooze_bin) {
         snooze_bin.firstChild.remove()
         if (snoozed) {
           _unsnooze(item, true, { wake: 'owner' }) // the owner's own drag out of the snoozed list
-          _select_next(next, true)
         } else {
-          // the answer is {time, notify} for a snooze or {wait: true} for an explicit wait (see
-          // _snooze_close). The next row's selection is asked for here, at the drop, with the dialog's
-          // outcome to come (as the agent's and the owner's bin do): asked for after the dialog, it
-          // would take the gesture's intent when the drop is long over
-          _select_next(
-            next,
-            _snooze_dialog().then(answer => {
-              if (answer?.wait) return _dnd_wait(id) || (restore(), false)
-              if (!is_number(answer?.time)) return void list.insertBefore(e.item, list.children[e.oldIndex]) ?? false
-              _snooze(item, answer)
-              return true
-            })
-          )
+          // the answer is {time, notify} for a snooze or {wait: true} for an explicit wait (see _snooze_close)
+          _snooze_dialog().then(answer => {
+            if (answer?.wait) return void (_dnd_wait(id) || restore())
+            if (!is_number(answer?.time)) return void list.insertBefore(e.item, list.children[e.oldIndex])
+            _snooze(item, answer)
+          })
         }
       } else if (dnd_row && e.to == dnd_row) {
         e.item.remove()
         const on = _dnd_on()
-        if (on && _dnd_wait(id, { require_on: true })) _select_next(next, true)
-        else if (restore(true) && !on) setTimeout(_rerender_todoer_widgets)
+        if (!(on && _dnd_wait(id, { require_on: true })) && restore(true) && !on) setTimeout(_rerender_todoer_widgets)
       }
     },
   })
@@ -2493,7 +2471,12 @@ function __bin_buttons(target) {
   const found = target ? _bin_row(target) : null
   const list = found ? null : target ? _todo_list(target) : null
   const snoozed = found ? !!found.widget._snoozed : list == 'snoozed'
-  const shown = found ? _row_buttons(found) : list ? _todo_buttons(target, list) : _history_can(target) ? _BIN_BUTTONS.filter(b => b.name == 'history') : []
+  const walk = _row_sequence()
+  const base = found ? _row_buttons(found) : list ? _todo_buttons(target, list) : _history_can(target) ? _BIN_BUTTONS.filter(b => b.name == 'history') : []
+  // show up and down wherever j/k would move: also with no selection or a non-todo item when a
+  // mounted list holds a row (the owner, 2026-12-07: "prev/next buttons only appear when there is
+  // a selection, but they could appear globally just like j/k are handled globally")
+  const shown = base.some(b => b.name in _ROW_STEP) || !walk.seq.length ? base : [...base, ..._BIN_BUTTONS.filter(b => b.name in _ROW_STEP)]
   const bell_mark = found?.row.querySelector('mark.waits')
   const reply = !!found?.row.getAttribute('data-waits')
   const has_bell = shown.some(b => b.name == 'bell')
@@ -2504,11 +2487,11 @@ function __bin_buttons(target) {
   const own = typeof _send_linked == 'function' && _send_linked() && typeof _window_target == 'function' && !_window_target() ? null : target
   if (typeof _sync_last_change == 'function') _sync_last_change(own)
   const lc_on = has_lc && !!window._todoer_last_change
-  const walk = shown.some(b => b.name in _ROW_STEP) ? _row_sequence() : null
+  const step_id = target?.id ?? null
   // (a row button is dim exactly where its press would select nothing)
   const specs = shown.map(b =>
     b.name in _ROW_STEP
-      ? { ...b, color: _row_beside(found?.row ?? null, _ROW_STEP[b.name], walk) ? b.color : 'rgba(255, 255, 255, 0.25)', press: () => void (_pressed_item(b.name, target.id) && _row_step(target.id, _ROW_STEP[b.name])) }
+      ? { ...b, color: _row_beside(found?.row ?? null, _ROW_STEP[b.name], walk) ? b.color : 'rgba(255, 255, 255, 0.25)', press: () => void (_pressed_item(b.name, step_id) && _row_step(step_id, _ROW_STEP[b.name])) }
       : {
           ...b,
           title:
@@ -2884,8 +2867,9 @@ function _row_beside(row, by, walk = _row_sequence()) {
 // from the item's mounted row, or from no row on the page to the sequence's first/last; nothing
 // where the walk has nowhere to go. True where it moved
 function _row_step(id, by) {
-  const item = _item(id, { silent: true })
-  const next = item ? _row_beside(_bin_row(item)?.row ?? null, by) : null
+  const item = id === null ? null : _item(id, { silent: true })
+  if (id !== null && !item) return false
+  const next = _row_beside(item ? _bin_row(item)?.row ?? null : null, by)
   if (!next) return false
   _select_item(next)
   return true
@@ -3067,10 +3051,14 @@ function _selection_now() {
   return { said: MindBox.get(), sel: _selected_item(undefined, { mounted: false })?.id ?? null }
 }
 
-// after an action that took an item out of its list (a drop of its row on a bin, a press of a
-// bin's button), the box names the item that followed it, so that the next action is one press
-// away (the owner, 2026-11-24: "when i take an action (via drag or button) on a todoer item,
-// select the next one"). `outcome` is the action's own result or a promise of it, and only
+// after an action that took an item out of its list (a press of a bin's button or its key; no
+// longer a drop of a row on a bin), the box names the item that followed it, so that the next
+// action is one press away (the owner, 2026-11-24: "when i take an action (via drag or button) on
+// a todoer item, select the next one"; 2026-12-07: "restrict todoer auto-advance to keyboard
+// shortcuts since selecting another item after a mouse gesture on the widget can be too
+// disruptive", then "i think both taps and clicks on the tool bar can still advance. i was only
+// worried about gestures directly on the todoer widget."). `outcome` is the action's own result
+// or a promise of it, and only
 // true counts: a refusal, a declined question and a row that stays where it is change nothing.
 // The selection is the gesture's own: its intent is taken here, at the gesture, and carried over
 // the action's wait (the app's window._carry_input, as _carried_write does for a delegation's
@@ -3113,11 +3101,13 @@ function _select_next(next, outcome, answered = outcome?._answered) {
 // or linked-window selection). The buttons are drawn when the app reports a search, which for a
 // name typed into the box is half a second after the typing: until then the buttons on the page
 // are those of the item selected before, and a press on them is not taken, and says so (the
-// review, 2026-11-24: Done completed the earlier item). Null where another item or none is selected
+// review, 2026-11-24: Done completed the earlier item). When `id` is null (drawn with no item
+// selected), returns true while no item is selected and null with a warning once one is. Null
+// where another item or none is selected
 function _pressed_item(name, id) {
   const named = _selected_item(MindBox.get())
-  if (named?.id === id) return named
-  console.warn(`todoer: the press on "${name}" was not taken: the box ${named ? 'names another item now' : 'no longer names its item'}`)
+  if (id === null ? !named : id != null && named?.id === id) return named ?? true
+  console.warn(`todoer: the press on "${name}" was not taken: the box ${named ? (id === null ? 'names an item now' : 'names another item now') : 'no longer names its item'}`)
   return null
 }
 
@@ -3290,13 +3280,12 @@ function _delete_listed(item, sure = false) {
   return typeof deleted?.then == 'function' ? Object.assign(deleted.then(went => went === true), { _answered: answered }) : deleted === true
 }
 
-// what follows a drop on the delete bin: of the rows that stood around it (`next`: _next_rows)
-// the first still there is selected where the item went, and the dropped row goes `back` where
-// it did not (refused, declined). At once, as it always was, or once the app's question about
-// the items under the item is answered
-function _after_delete(outcome, next, back) {
-  if (typeof outcome?.then != 'function') return void (outcome ? _select_next(next, true) : back())
-  _select_next(next, outcome.then(went => (went || back(), went)), outcome._answered)
+// what follows a drop on the delete bin: the dropped row goes `back` where the item did not go
+// (refused, declined). At once, as it always was, or once the app's question about the items under
+// the item is answered
+function _after_delete(outcome, back) {
+  if (typeof outcome?.then != 'function') return void (outcome || back())
+  outcome.then(went => void (went || back()), () => {})
 }
 
 // shows the piece of their own where it has buttons and room at the lower left: all of the edge
@@ -5132,14 +5121,14 @@ function _notify_show(facts, onclick, wait = NOTIFY_SW_WAIT_MS, { automatic = fa
   })()
 }
 
-// LINKED WINDOWS, ONE SELECTION (2026-11-25, 2026-11-26, and 2026-12-08 all-window rule): while
-// the link is on, it covers every open window of the account in this browser. A window is linked
-// while it holds the switch or hears a live window that does (an unconfirmed provisional Shift ask
-// carries `prov: true` and names only its target until `took`). Each linked window's counterpart is
-// the other live window reporting a target (used last if several), else the live window used last;
-// every window without a target marks its counterpart's item cyan (keeping its own query and place,
-// with its buttons and keys acting on that item). Pressing w or the two-panes button in any linked
-// window ends the link for all windows (_send_press). One window of an account holds the account-owned sessionStorage
+// TWO WINDOWS, ONE SELECTION (the owner, 2026-11-25 and 2026-11-26): while two windows are
+// linked, after a row's selection one window shows the item as its target, and the other has no
+// target and marks the row (keeping its own query and place, so lists that stand on the page
+// under that query stay, and its buttons and keys act on the item the other window shows where
+// this window has a row for it). Other items reach the link through window._todoer_windows.
+// Pressing w or the two-panes button in either window links this window with the other window
+// (the one used last), lighting the whole button in both; pressing w or the button in either ends
+// the link for both (_send_press). One window of an account holds the account-owned sessionStorage
 // record once messages have settled (later `since` wins, ties go to greater id; yielding is not
 // unlinking). Every message carries `target` (the window's own target saved_id, `true` when
 // unsaved, or `null` when the query has no target).
@@ -5239,14 +5228,10 @@ function _send_peer(now = Date.now(), match = null) {
   return best?.id ?? null
 }
 
-// this window's live counterpart (its id) while linked: among other live windows, the one
-// reporting a target (used last if several), else the live window used last; during another
-// window's unconfirmed provisional ask (`prov`), only that caller when it names this window.
-// Null when unlinked or alone
+// the live partner linked with this window (its id), or null when unlinked or alone
 function _send_partner(now = Date.now()) {
-  if (_send_on() || _send_peer(now, p => p.on && !p.prov)) return _send_peer(now, p => !!p.target) ?? _send_peer(now)
   const me = window._todoer_windows?.me
-  return me ? _send_peer(now, p => p.on && p.prov && p.to === me) : null
+  return _send_on() ? _send_peer(now) : me ? _send_peer(now, p => p.on && p.to === me) : null
 }
 
 const _send_linked = () => _send_on() || !!_send_partner() // link on (including alone while switch is stored)
@@ -5255,9 +5240,7 @@ const _send_linked = () => _send_on() || !!_send_partner() // link on (including
 // pending save whenever the link ends or is replaced
 function _send_link(windows) {
   if (_send_on()) return { id: windows?.me ?? null, since: _send_since() }
-  const me = windows?.me
-  const now = Date.now()
-  const id = _send_peer(now, p => p.on && !p.prov) ?? (me ? _send_peer(now, p => p.on && p.prov && p.to === me) : null)
+  const id = _send_partner()
   return id ? { id, since: windows?.peers.get(id)?.since ?? 0 } : null
 }
 function _send_same_link(a, b) {
@@ -5272,11 +5255,8 @@ function _send_cancel(windows, match = null, took = false, keep_link = false) {
   if (!p || (match && !match(p))) return
   clearTimeout(p.timer)
   windows.pending = null
-  if (took) {
-    const confirm = !!windows.ask_link && windows.ask_link === _send_since()
-    windows.ask_link = 0
-    if (confirm && windows.peers?.size > 1) windows.say?.('hello')
-  } else if (!keep_link && windows.ask_link && windows.ask_link === _send_since()) _send_toggle(false)
+  if (took) windows.ask_link = 0
+  else if (!keep_link && windows.ask_link && windows.ask_link === _send_since()) _send_toggle(false)
   p.resolve?.(took)
 }
 
@@ -5311,14 +5291,15 @@ function _send_sync_shown(windows, partner = _send_partner()) {
   return _set_shown(windows, typeof pt == 'string' ? pt : null)
 }
 
-// the button's press, the w key, and window._todoer_windows.toggle(): links every open window
-// when unlinked (and another window is open), or ends the link for all windows from any linked one
+// the button's press, the w key, and window._todoer_windows.toggle(): links with the other window
+// when unlinked (and another window is open), or ends the link for both from either window
 function _send_press() {
   if (_notify_fixed_view() || _notify_account_left()) return false
   const windows = window._todoer_windows
   if (!_send_linked()) return _send_peer() ? _send_toggle(true) : false
   const now = Date.now()
-  const targets = [...(windows?.peers ?? [])].filter(([, p]) => p.on && now - p.seen <= SEND_STALE_MS).map(([id]) => id)
+  const peer = _send_on() ? _send_peer(now) : null
+  const targets = [...(windows?.peers ?? [])].filter(([id, p]) => p.on && (p.to === windows.me || id === peer) && now - p.seen <= SEND_STALE_MS).map(([id]) => id)
   if (_send_on()) _send_toggle(false)
   else _send_retire(windows)
   targets.forEach(to => windows?.say('unlink', { to }))
@@ -5328,14 +5309,14 @@ function _send_press() {
 // turns this window's stored switch on or off; redraws buttons and announces the change (syncing
 // this window's mark with the partner's target when turning on without a target, or retiring
 // deferred work and the linked mark when turning off)
-function _send_toggle(on = !_send_on(), provisional = false) {
+function _send_toggle(on = !_send_on()) {
   if (_notify_fixed_view()) return false
   const windows = window._todoer_windows
   try {
     if (on) sessionStorage.setItem(SEND_KEY, JSON.stringify({ uid: _send_account(), since: Date.now() }))
     else sessionStorage.removeItem(SEND_KEY)
   } catch (e) {}
-  if (on && windows) windows.ask_link = provisional ? _send_since() : 0
+  if (on && windows) windows.ask_link = 0
   if (!on && windows) _send_retire(windows)
   windows?.say(on ? 'who' : 'hello') // (every message says what this window is now: _start_windows)
   if (on && windows) _send_sync_shown(windows)
@@ -5394,9 +5375,7 @@ function _send_ask(item, { fallback = false, acted_at = null, selection = null, 
         if (_notify_account_left() || _send_account() !== uid || (was_on && !_send_on())) return
         const cur = _send_partner()
         const drop_link = !!windows.ask_link && windows.ask_link === _send_since()
-        const toPeer = windows.peers.get(to)
-        const curPeer = cur ? windows.peers.get(cur) : null
-        if (!req.gone && cur && cur !== to && toPeer && Date.now() - toPeer.seen <= SEND_STALE_MS && (curPeer?.used ?? 0) > (toPeer.used ?? 0)) {
+        if (!req.gone && cur && cur !== to) {
           if (drop_link) _send_toggle(false)
           return
         }
@@ -5411,7 +5390,6 @@ function _send_ask(item, { fallback = false, acted_at = null, selection = null, 
         }
         const keep_on = was_on && !drop_link
         const after = _send_partner()
-        const alt = after ?? _send_peer(Date.now(), p => !!p.target) ?? _send_peer()
         windows.say('who')
         const clear = () => { _send_sync_shown(windows); _bin_buttons(_selected_item()) }
         if (tag_fallback) {
@@ -5425,7 +5403,7 @@ function _send_ask(item, { fallback = false, acted_at = null, selection = null, 
         _update_dom().then(() => {
           if (!ok() || _notify_account_left() || _send_account() !== uid || (keep_on && !_send_on())) return clear()
           const now = _send_partner()
-          if (!req.gone && now && now !== to && now !== after && now !== alt) return
+          if (!req.gone && now && now !== to && now !== after) return
           windows.hold?.()
           windows.shown = null
           const live = _item(target.id, { silent: true })
@@ -5545,14 +5523,13 @@ function _send_take(message, asked, until = null) {
   const req = { kind: 'take', id: message.id, item: message.item, asked, uid, until: end, stamp, timer: null }
   windows.pending = req
   if (!asked) windows.shown = message.item
-  const still_linked = () => {
-    const now = Date.now()
-    const peer = windows.peers.get(message.id)
-    if (windows.pending !== req || _notify_fixed_view() || _notify_account_left() || _send_account() !== uid || !peer || now - peer.seen > SEND_STALE_MS) return false
-    if (!asked) return _send_partner(now) === message.id && peer.target === message.item
-    const since = _send_since()
-    return (since > 0 && windows.ask_link !== since) || !!_send_peer(now, p => p.on && !p.prov) || _send_partner(now) === message.id
-  }
+  const still_linked = () =>
+    windows.pending === req &&
+    !_notify_fixed_view() &&
+    !_notify_account_left() &&
+    _send_account() === uid &&
+    _send_partner() === message.id &&
+    (asked || windows.peers.get(message.id)?.target === message.item)
   const attempt = first => {
     if (!still_linked() || Date.now() > end || !_send_beats(stamp, windows.sel) || (!asked && _window_target())) {
       if (windows.pending === req) windows.pending = null
@@ -5609,16 +5586,9 @@ function _send_take_query(message, until = null) {
   const stamp = { at: Number(message.at) || 0, id: message.id }
   const cur = windows.pending?.kind == 'take' && _send_beats(windows.pending.stamp, windows.sel) ? windows.pending.stamp : windows.sel
   if (!_send_beats(stamp, cur)) return false
-  const allowed = () => {
-    const now = Date.now()
-    const peer = windows.peers.get(message.id)
-    if (!peer || now - peer.seen > SEND_STALE_MS) return false
-    const since = _send_since()
-    return (since > 0 && windows.ask_link !== since) || !!_send_peer(now, p => p.on && !p.prov) || _send_partner(now) === message.id
-  }
-  if (!allowed()) return false
+  if (_send_partner() !== message.id) return false
   _send_cancel(windows)
-  if (!allowed()) return false
+  if (_send_partner() !== message.id) return false
   const prev = [windows.last, windows.reported, windows.sel, windows.seen_at, windows.shown]
   windows.hold?.()
   windows.shown = null
@@ -5711,7 +5681,7 @@ function _send_open_other(item, fallback, query = null) {
   let to = _send_partner()
   if (!to) {
     if (_send_linked() || !_send_peer()) return false
-    _send_toggle(true, true)
+    _send_toggle(true)
     to = _send_partner()
     if (!to) return false
     windows.ask_link = _send_since()
@@ -5862,9 +5832,7 @@ function _start_windows() {
         type != 'bye' && type != 'unlink' && lcAt > 0
           ? { lc: !!window._todoer_last_change, lc_at: lcAt, ...(lcRows !== null ? { lc_rows: lcRows } : {}) }
           : {}
-      const prov = since > 0 && windows.ask_link === since
-      const holderTo = prov && windows.pending?.kind == 'ask' ? windows.pending.to : since > 0 ? _send_partner() : null
-      windows.channel.postMessage({ type, id: me, uid: _send_account(), used: windows.used, on: since > 0, ...(prov ? { prov: true } : {}), since, to: holderTo, ...lc, ...more, target })
+      windows.channel.postMessage({ type, id: me, uid: _send_account(), used: windows.used, on: since > 0, since, to: since > 0 ? _send_peer() : null, ...lc, ...more, target })
       if (type != 'bye' && type != 'unlink') {
         replies++
         const told = target == null ? '' : target
@@ -5882,28 +5850,17 @@ function _start_windows() {
     const wasLinked = _send_linked()
     const prevPartner = _send_partner()
     const prevShown = windows.shown
+    const shows = _send_on() ? _send_peer() : null
     const saidBefore = replies
-    const nowAt = Date.now()
-    const is_live = (id, now = Date.now()) => {
-      const p = windows.peers.get(id)
-      return !!p && now - p.seen <= SEND_STALE_MS
-    }
-    const accepts = (id, now = Date.now()) => {
-      if (!is_live(id, now)) return false
-      const s = _send_since()
-      if ((s > 0 && windows.ask_link !== s) || _send_peer(now, p => p.on && !p.prov)) return true
-      if (s > 0 && windows.ask_link === s && windows.pending?.kind == 'ask') return windows.pending.to === id
-      return _send_partner(now) === id
-    }
     const prevPeer = windows.peers.get(message.id)
     let nextTarget = message.target ?? null
-    if ((message.type == 'selected' || message.type == 'query') && accepts(message.id, nowAt) && (message.type == 'query' || message.n ? message.to == me : true)) {
+    if ((message.type == 'selected' || message.type == 'query') && message.to == me && message.id == prevPartner) {
       const stamp = { at: Number(message.at) || 0, id: message.id }
       const cur = windows.pending?.kind == 'take' && _send_beats(windows.pending.stamp, windows.sel) ? windows.pending.stamp : windows.sel
       if (!_send_beats(stamp, cur)) nextTarget = prevPeer?.target ?? null
     }
     if (message.type == 'bye') windows.peers.delete(message.id)
-    else windows.peers.set(message.id, { used: Number(message.used) || 0, seen: nowAt, on: !!message.on, prov: !!message.prov, to: message.to ?? null, since: Number(message.since) || 0, target: nextTarget })
+    else windows.peers.set(message.id, { used: Number(message.used) || 0, seen: Date.now(), on: !!message.on, to: message.to ?? null, since: Number(message.since) || 0, target: nextTarget })
     // ONE stored record per account once the messages have settled: of two windows holding it,
     // the later `since` stays (ties: greater id). Giving it up is not unlinking: an ask this
     // window sent can still take its `took`. What does not survive giving it up: a selection
@@ -5912,6 +5869,7 @@ function _start_windows() {
     const mine = _send_since()
     const leaving = message.type == 'bye' && windows.pending?.kind == 'ask' && windows.pending.fallback && windows.pending.to == message.id
     if (leaving && windows.pending.shift) windows.pending.gone = true
+    const temp_link = !!windows.ask_link && windows.ask_link === mine
     let yielded = false
     let lcChanged = false
     if (message.type == 'unlink' && message.to == me && mine > 0) _send_toggle(false)
@@ -5926,17 +5884,18 @@ function _start_windows() {
       }
       if (message.type != 'who') windows.say('hello')
     }
-    // retire deferred work if the link ended/changed or the counterpart was replaced (keeping a
-    // pending ask when its sole counterpart left via bye, or a Shift ask when its recipient left
-    // via bye even with another window open, so its local action still runs)
+    else if (_send_on() && _send_peer() != shows && message.type != 'who' && !temp_link) windows.say('hello')
+    // retire deferred work if the link ended/changed or the partner was replaced (keeping a
+    // pending ask when its sole partner left via bye, or a Shift ask when its recipient left via
+    // bye even with another window open, so its local action still runs)
     let partner = _send_partner()
     if (wasLinked && !_send_linked()) {
       if (!leaving) _send_retire(windows)
     } else {
       _send_cancel(windows, p => {
         if (p.kind == 'save') return !_send_same_link(p.link, _send_link(windows)) || (p.ask && !partner)
-        if (p.kind == 'take') return p.asked ? !accepts(p.id) : partner !== p.id || (message.id == partner && nextTarget !== p.item)
-        if (p.kind == 'ask') return !p.gone && !!partner && partner !== p.to && (!is_live(p.to) || (windows.peers.get(partner)?.used ?? 0) > (windows.peers.get(p.to)?.used ?? 0))
+        if (p.kind == 'take') return partner !== p.id || (!p.asked && message.id == partner && nextTarget !== p.item)
+        if (p.kind == 'ask') return !p.gone && !!partner && partner !== p.to
         return false
       })
       partner = _send_partner()
@@ -5947,9 +5906,8 @@ function _start_windows() {
       if (window._todoer_last_change && typeof _prefetch_last_change == 'function') _prefetch_last_change()
     }
     if (message.type != 'bye' && message.type != 'unlink') {
-      const linkedFrom = accepts(message.id)
-      if (linkedFrom && message.at != null && Number.isFinite(Number(message.at))) windows.seen_at = Math.max(windows.seen_at ?? 0, Number(message.at))
-      if (linkedFrom && Number(message.lc_at) > 0) {
+      if (message.id == partner && message.at != null && Number.isFinite(Number(message.at))) windows.seen_at = Math.max(windows.seen_at ?? 0, Number(message.at))
+      if (message.id == partner && Number(message.lc_at) > 0) {
         const theirAt = Number(message.lc_at)
         const myAt = Number(window._todoer_last_change_at) || 0
         if (!myAt || theirAt > myAt || (theirAt == myAt && message.id < me)) {
@@ -5966,12 +5924,12 @@ function _start_windows() {
           }
         }
       }
-      if (linkedFrom && window._todoer_last_change && Array.isArray(message.lc_rows)) {
+      if (message.id == partner && window._todoer_last_change && Array.isArray(message.lc_rows)) {
         window._todoer_lc_rows = message.lc_rows
         if (typeof _prefetch_last_change == 'function') _prefetch_last_change()
       }
       if (message.type == 'who') windows.say('hello')
-      else if (message.type == 'selected' && linkedFrom && (message.n ? message.to == me : message.id == partner)) {
+      else if (message.type == 'selected' && message.to == me && message.id == partner) {
         const end = message.until != null && Number.isFinite(Number(message.until)) ? Number(message.until) : Date.now() + SEND_TAKE_MS
         const stamp = { at: Number(message.at) || 0, id: message.id }
         const asked = !!message.n
@@ -5984,7 +5942,7 @@ function _start_windows() {
             } else {
               _send_cancel(windows)
               partner = _send_partner()
-              if (asked ? accepts(message.id) : partner === message.id) {
+              if (partner === message.id) {
                 if (!asked && !message.item) { windows.sel = stamp; _set_shown(windows, null) }
                 else _send_take(message, asked, end)
               }
@@ -5992,7 +5950,7 @@ function _start_windows() {
           }
         }
       }
-      else if (message.type == 'query' && message.to == me && linkedFrom) {
+      else if (message.type == 'query' && message.to == me && message.id == partner) {
         const end = message.until != null && Number.isFinite(Number(message.until)) ? Number(message.until) : Date.now() + SEND_TAKE_MS
         const stamp = { at: Number(message.at) || 0, id: message.id }
         windows.seen_at = Math.max(windows.seen_at ?? 0, stamp.at)
@@ -6002,7 +5960,7 @@ function _start_windows() {
       else if (message.type == 'took' && windows.pending?.kind == 'ask' && windows.pending.n == message.n && windows.pending.to == message.id) _send_cancel(windows, null, true)
     }
     const still_temp = !!windows.ask_link && windows.ask_link === _send_since()
-    if (partner && (!prevPartner || (_send_on() && partner !== prevPartner)) && replies === saidBefore && !still_temp) windows.say('hello')
+    if (partner && partner !== prevPartner && replies === saidBefore && !still_temp) windows.say('hello')
     if (partner && !still_temp) _send_sync_shown(windows, partner)
     if (lcChanged || yielded || look() != before || windows.shown !== prevShown) _bin_buttons(_selected_item())
   }
@@ -6194,7 +6152,7 @@ function _select_item(item, selection, checked = false, force_other = false, edi
     _send_cancel(windows)
   let to = can_link && typeof _send_partner == 'function' ? _send_partner() : null
   if (shift && !to && listed && can_link && typeof _send_linked == 'function' && !_send_linked() && typeof _send_peer == 'function' && _send_peer() && typeof _send_toggle == 'function') {
-    _send_toggle(true, true)
+    _send_toggle(true)
     to = _send_partner()
     if (to) windows.ask_link = _send_since()
   }
