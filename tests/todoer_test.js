@@ -5651,7 +5651,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         const bDefSingle = [bDefOne.w.ctx._waits(bDefOne.w.note), bDefOne.getBox(), bDefOne.clears.length, bDefOne.w.ctx.document.body.scrollTop]
 
         check(
-          'empty list doubly-waiting chat (real render and press): first bell/done switches reply to item without clearing; second bell empties and clears; deferred render honours _waits',
+          'empty list doubly-waiting chat (real render and press): first bell/done switches reply to item without clearing; second bell empties and clears; deferred render behind _renderOwed declines clear',
           [b1Before, b1After1, b1After2, bDoneAfter, bDefBoth, bDefSingle],
           [
             [['note'], 'reply'],
@@ -5659,7 +5659,222 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             [[], '', 1, 400, [[0, 400]]],
             [['note'], 'item', '#e2e_chatty/0', 0, 820],
             ['item', '#e2e_chatty/0', 0, 820],
-            [null, '', 1, 400],
+            [null, '#e2e_chatty/0', 0, 820],
+          ]
+        )
+
+        // (b3) Sitting 4 Fault 1 (real __render, _bin_press, _bin_act, _complete_todo, _snooze, _mounted_lists):
+        //      (a) ordinary Done on sole chat #todo with unacknowledged reply keeps row (immediate & deferred);
+        //          Done with no reply, or in tag-filtered / snoozed widget, clears;
+        //      (b) snooze picker with neighbour finished elsewhere (still resolvable via _item) does not select it and clears;
+        //      (c) deferred press with widget parked under #cache-div (isConnected === true, _mounted_lists empty) declines clear;
+        //      (d) arrival deferred behind _renderOwed (held Sortable.dragged) declines clear at settle
+        const CHAT_TODO = REPLY.replace('#e2e_chatty/0', '#e2e_chatty/0 #todo follow up')
+        const setupReal = ({ text = CHAT_TODO, label = '#e2e_chatty/0', seen = SEEN, wrote = {}, options = null, snooze = null, immediateWrite = false, extra = [] } = {}) => {
+          const w = writing({ text, label, name: label, seen, wrote, options, snooze, render: false })
+          w.note.read = (t, o) => app_read(w.note.text)(t, o)
+          w.note.write = t => {
+            w.called.push('write')
+            w.note.text = t
+            if (immediateWrite) w.ctx._rerender_todoer_widgets()
+            return true
+          }
+          const mkTodo = (id, body, store = {}) => {
+            const it = { id, saved_id: 's-' + id, name: '#' + id, label: '#' + id, text: body, time: 2000, _global_store: store }
+            Object.defineProperty(it, 'tags', { get: () => parsed(it.text).all })
+            Object.defineProperty(it, 'tags_visible', { get: () => parsed(it.text).visible })
+            Object.defineProperty(it, 'global_store', { get: () => it._global_store })
+            it.read = (t, o) => app_read(it.text)(t, o)
+            it.write = t => ((it.text = t), true)
+            it.select = () => (selected.push(id), (box = it.name), true)
+            return it
+          }
+          const selected = []
+          const clears = []
+          const scrolls = []
+          let box = label
+          const extras = extra.map(([id, body, st]) => mkTodo(id, body, st))
+          w.ctx._items().splice(0, w.ctx._items().length, w.note, ...extras)
+          w.ctx.MindBox = { get: () => box, set: t => { box = t }, clear: () => { box = ''; clears.push(1) } }
+          const origQs = w.ctx.document.querySelector?.bind(w.ctx.document)
+          w.ctx.document.querySelector = sel => (sel == '.header' ? { offsetTop: 400 } : origQs ? origQs(sel) : null)
+          w.ctx.document.body = { scrollTop: 820, scrollTo: (x, y) => { w.ctx.document.body.scrollTop = y; scrolls.push([x, y]) } }
+          w.widget.isConnected = true
+          w.render()
+          return { w, extras, mkTodo, selected, clears, scrolls, getBox: () => box }
+        }
+
+        // (a) ordinary Done on sole chat #todo with unacknowledged reply: immediate, setTimeout-deferred, and Sortable.dragged-deferred
+        const aImm = setupReal({ immediateWrite: true })
+        const aImmBefore = [aImm.w.ids(), aImm.w.rows()[0]?.getAttribute('data-waits')]
+        await aImm.w.ctx._bin_press('done', 'note')
+        const aImmAfterDone = [aImm.w.ids(), aImm.w.rows()[0]?.getAttribute('data-waits'), aImm.getBox(), aImm.clears.length, aImm.w.ctx.document.body.scrollTop]
+        await aImm.w.ctx._bin_press('bell', 'note')
+        const aImmAfterBell = [aImm.w.ids(), aImm.getBox(), aImm.clears.length, aImm.w.ctx.document.body.scrollTop]
+
+        const aDef = setupReal({ immediateWrite: false })
+        await aDef.w.ctx._bin_press('done', 'note')
+        const aDefAtSettle = [aDef.getBox(), aDef.clears.length, aDef.w.ctx.document.body.scrollTop]
+        aDef.w.render()
+        const aDefRendered = [aDef.w.ids(), aDef.w.rows()[0]?.getAttribute('data-waits')]
+
+        const aDrag = setupReal({ immediateWrite: true })
+        aDrag.w.ctx.window.Sortable.dragged = { closest: s => (s == '.todoer-widget' ? aDrag.w.widget : null) }
+        await aDrag.w.ctx._bin_press('done', 'note')
+        const aDragAfter = [!!aDrag.w.widget._renderOwed, aDrag.getBox(), aDrag.clears.length, aDrag.w.ctx.document.body.scrollTop]
+
+        // contrasts: plain chat #todo (no reply), tag-filtered widget, and snoozed widget DO clear on Done
+        const aPlain = setupReal({ seen: null, immediateWrite: false })
+        await aPlain.w.ctx._bin_press('done', 'note')
+        const aTagged = setupReal({ text: CHAT_TODO.replace('#todo', '#todo #work'), options: { tags: ['#work'] }, immediateWrite: false })
+        await aTagged.w.ctx._bin_press('done', 'note')
+        const aSnoozed = setupReal({ snooze: { snoozed: 1_800_000_000_000 }, immediateWrite: false })
+        aSnoozed.w.note._global_store._todoer = { snoozed: 1_800_000_000_000 }
+        aSnoozed.w.render()
+        await aSnoozed.w.ctx._bin_press('done', 'note')
+
+        check(
+          'empty list Fault 1(a) ordinary Done on chat todo with unacknowledged reply: stays with immediate, setTimeout-deferred, and drag-deferred render; no-reply, tag-filtered, and snoozed clear',
+          [
+            aImmBefore, aImmAfterDone, aImmAfterBell,
+            aDefAtSettle, aDefRendered, aDragAfter,
+            [aPlain.getBox(), aPlain.clears.length, aPlain.w.ctx.document.body.scrollTop],
+            [aTagged.getBox(), aTagged.clears.length, aTagged.w.ctx.document.body.scrollTop],
+            [aSnoozed.getBox(), aSnoozed.clears.length, aSnoozed.w.ctx.document.body.scrollTop],
+          ],
+          [
+            [['note'], null],
+            [['note'], 'reply', '#e2e_chatty/0', 0, 820],
+            [[], '', 1, 400],
+            ['#e2e_chatty/0', 0, 820],
+            [['note'], 'reply'],
+            [true, '#e2e_chatty/0', 0, 820],
+            ['', 1, 400],
+            ['', 1, 400],
+            ['', 1, 400],
+          ]
+        )
+
+        // (b) snooze picker open on [A, B]; B completed elsewhere (still exists in _item as #done); A snoozed -> clears (never selects B)
+        const bSnzDef = setupReal({ text: '#a #todo first', label: '#a', seen: null, extra: [['b', '#b #todo second']] })
+        let finSnzB1
+        bSnzDef.w.ctx._snooze_dialog = () => new Promise(r => (finSnzB1 = r))
+        const pSnzB1 = bSnzDef.w.ctx._bin_press('snooze', 'note')
+        bSnzDef.extras[0].text = '#b #done second'
+        bSnzDef.w.render() // B left list via remote completion, still exists via _item('b')
+        const bStillExists = !!bSnzDef.w.ctx._item('b', { silent: true })
+        finSnzB1({ time: 1_800_000_000_000, notify: false }) // before A's own save_global_store render
+        await pSnzB1
+
+        const bSnzImm = setupReal({ text: '#a #todo first', label: '#a', seen: null, extra: [['b', '#b #todo second']] })
+        let finSnzB2
+        bSnzImm.w.ctx._snooze_dialog = () => new Promise(r => (finSnzB2 = r))
+        const origSnoozeB2 = bSnzImm.w.ctx._snooze
+        bSnzImm.w.ctx._snooze = (it, ans) => { origSnoozeB2(it, ans); bSnzImm.w.render() }
+        const pSnzB2 = bSnzImm.w.ctx._bin_press('snooze', 'note')
+        bSnzImm.extras[0].text = '#b #done second'
+        bSnzImm.w.render()
+        finSnzB2({ time: 1_800_000_000_000, notify: false })
+        await pSnzB2
+
+        // contrast: B still belongs -> selects B without clearing
+        const bSnzKeep = setupReal({ text: '#a #todo first', label: '#a', seen: null, extra: [['b', '#b #todo second']] })
+        let finSnzB3
+        bSnzKeep.w.ctx._snooze_dialog = () => new Promise(r => (finSnzB3 = r))
+        const pSnzB3 = bSnzKeep.w.ctx._bin_press('snooze', 'note')
+        finSnzB3({ time: 1_800_000_000_000, notify: false })
+        await pSnzB3
+
+        check(
+          'empty list Fault 1(b) snooze picker with neighbour completed elsewhere: ignores completed still-resolvable B and clears (deferred and immediate A render); live listed B still selected',
+          [
+            bStillExists,
+            [bSnzDef.selected, bSnzDef.getBox(), bSnzDef.clears.length, bSnzDef.w.ctx.document.body.scrollTop],
+            [bSnzImm.selected, bSnzImm.getBox(), bSnzImm.clears.length, bSnzImm.w.ctx.document.body.scrollTop],
+            [bSnzKeep.selected, bSnzKeep.getBox(), bSnzKeep.clears.length, bSnzKeep.w.ctx.document.body.scrollTop],
+          ],
+          [
+            true,
+            [[], '', 1, 400],
+            [[], '', 1, 400],
+            [['b'], '#b', 0, 820],
+          ]
+        )
+
+        // (c) deferred press with widget parked under #cache-div (isConnected stays true, _mounted_lists returns [])
+        const cPark = setupReal({ text: '#a #todo solo', label: '#a', seen: null })
+        let finPark
+        cPark.w.ctx._snooze_dialog = () => new Promise(r => (finPark = r))
+        const pPark = cPark.w.ctx._bin_press('snooze', 'note')
+        cPark.w.widget.isConnected = true
+        cPark.w.widget.closest = sel => (sel.includes('#cache-div') ? { id: 'cache-div' } : null)
+        const mountedWhileParked = cPark.w.ctx._mounted_lists().length
+        finPark({ time: 1_800_000_000_000, notify: false })
+        await pPark
+
+        // parked with a fresh mounted replacement of the same id: empty clears, non-empty keeps
+        const runParkedReplaced = async hasRow => {
+          const r = setupReal({ text: '#a #todo solo', label: '#a', seen: null })
+          let fin
+          r.w.ctx._snooze_dialog = () => new Promise(res => (fin = res))
+          const pr = r.w.ctx._bin_press('snooze', 'note')
+          r.w.widget.isConnected = true
+          r.w.widget.closest = sel => (sel.includes('#cache-div') ? { id: 'cache-div' } : null)
+          const repl = r.w.ctx.document.createElement('div')
+          repl.id = r.w.widget.id
+          repl.isConnected = true
+          repl.closest = () => null
+          if (hasRow) r.w.ctx._items().push(r.mkTodo('c', '#c #todo newcomer'))
+          r.w.ctx.__render(repl, r.w.pinned)
+          r.w.ctx.document.querySelectorAll = sel => (sel == '.todoer-widget' ? [r.w.widget, repl] : [])
+          fin({ time: 1_800_000_000_000, notify: false })
+          await pr
+          return [r.getBox(), r.clears.length, r.w.ctx.document.body.scrollTop]
+        }
+
+        check(
+          'empty list Fault 1(c) parked widget (#cache-div, still isConnected): declines clear when no mounted list exists; follows mounted replacement with same id',
+          [
+            mountedWhileParked,
+            cPark.w.widget.isConnected,
+            [cPark.getBox(), cPark.clears.length, cPark.w.ctx.document.body.scrollTop],
+            await runParkedReplaced(false),
+            await runParkedReplaced(true),
+          ],
+          [
+            0,
+            true,
+            ['#a', 0, 820],
+            ['', 1, 400],
+            ['#a', 0, 820],
+          ]
+        )
+
+        // (d) arrival deferred behind _renderOwed (held row via Sortable.dragged while snooze picker is open)
+        const runOwed = async releaseBeforeFinish => {
+          const d = setupReal({ text: '#a #todo solo', label: '#a', seen: null })
+          let fin
+          d.w.ctx._snooze_dialog = () => new Promise(r => (fin = r))
+          const pd = d.w.ctx._bin_press('snooze', 'note')
+          d.w.ctx.window.Sortable.dragged = { closest: s => (s == '.todoer-widget' ? d.w.widget : null) }
+          d.w.ctx._items().push(d.mkTodo('b', '#b #todo arrived'))
+          d.w.render() // real __render defers and sets _renderOwed = true
+          const owedDuring = !!d.w.widget._renderOwed
+          if (releaseBeforeFinish) d.w.ctx.window.Sortable.dragged = null // _run_deferred_renders timer not fired yet
+          fin({ time: 1_800_000_000_000, notify: false })
+          await pd
+          const atSettle = [owedDuring, d.w.ids(), d.getBox(), d.clears.length, d.w.ctx.document.body.scrollTop]
+          d.w.ctx.window.Sortable.dragged = null
+          d.w.render()
+          return [atSettle, d.w.ids(), !!d.w.widget._renderOwed]
+        }
+
+        check(
+          'empty list Fault 1(d) arrival deferred behind _renderOwed: declines clear while owed (with drag still held or awaiting deferred render); later render displays arrived row',
+          [await runOwed(false), await runOwed(true)],
+          [
+            [[true, ['note'], '#a', 0, 820], ['b'], false],
+            [[true, ['note'], '#a', 0, 820], ['b'], false],
           ]
         )
 
@@ -18712,6 +18927,232 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             [false, 1, '', 500],
             [false, 0, 1, '', true],
             ['', 500, null, null, false],
+          ])
+      }
+
+      // (o) Sitting 4 Fault 2: linked deletion clears its own departed view in BOTH delivery orders
+      //     (remote removal before or after empty query), still rejects intervening viewer edits / failed lookups alone,
+      //     and captures saved_id acquired during delete_asking confirmation in the before-delete callback;
+      //     plus linked Fault 1(b) (completed neighbour leaves list -> sends clear instead of selecting it)
+      {
+        const removeFrom = (w, id, savedId = 's_' + id, name = '#' + id) => {
+          for (const ref of [id, savedId, name]) w.items.delete(ref)
+          const idx = w.itemList.findIndex(it => it.id == id)
+          if (idx >= 0) w.itemList.splice(idx, 1)
+          // mirrors index.svelte:12233-12234: remote remove keeps editorText unchanged and reranks without _on_search
+        }
+
+        // Order 1: empty query delivered BEFORE Firestore removes item from viewer B
+        const ord1 = setupPair({ rowsA: [{ id: 'lk1', pageY: 540 }], rowsB: [] })
+        ord1.itemsA.lk1.delete = () => { removeFrom(ord1.a, 'lk1'); return true }
+        const sOrd1 = ord1.bus.sent.length
+        await ord1.a.env._bin_press('cancel', 'lk1')
+        ord1.bus.flush()
+        const took1 = ord1.bus.sent.slice(sOrd1).filter(m => m.from == 'B' && m.data.type == 'took').length
+        removeFrom(ord1.b, 'lk1')
+        const resOrd1 = [took1, ord1.b.getBox(), ord1.b.getScrollTop(), clearsOf(ord1.b), ord1.a.getBox(), ord1.a.getScrollTop(), ord1.a.win._todoer_windows.shown]
+
+        // Order 2: Firestore removes item from viewer B BEFORE empty query arrives (also after a heartbeat hello)
+        const runRemFirst = async ({ heartbeat = false, preLinked = false, unnamed = false } = {}) => {
+          const bus = makeBus()
+          const a = makeWindow(bus, { id: 'A', scrollTop: 800, headerTop: 500 })
+          const b = makeWindow(bus, { id: 'B', scrollTop: 1600, headerTop: 500 })
+          a.env._start_windows(); b.env._start_windows(); bus.flush()
+          const name = unnamed ? 'id:s_lk1' : '#lk1'
+          const itA = a.makeItem('lk1', { saved_id: 's_lk1', name, text: '#todo lk1', scrollY: 1600 })
+          b.makeItem('lk1', { saved_id: 's_lk1', name, text: '#todo lk1', scrollY: 1600 })
+          a.makeWidget({ rows: [{ id: 'lk1', pageY: 540 }] })
+          a.setBox('#todo')
+          if (preLinked) {
+            b.setBox(name)
+            a.env._send_press(); bus.flush()
+          } else {
+            b.setBox('')
+            a.env._send_press(); bus.flush()
+            a.env._select_item(itA); bus.flush()
+          }
+          a.setScrollTop(800); b.setScrollTop(1600)
+          itA.delete = () => {
+            removeFrom(a, 'lk1', 's_lk1', name)
+            removeFrom(b, 'lk1', 's_lk1', name) // Firestore reaches viewer first
+            if (heartbeat) b.win._todoer_windows.say('hello')
+            return true
+          }
+          const s0 = bus.sent.length
+          await a.env._bin_press('cancel', 'lk1')
+          bus.flush()
+          const took = bus.sent.slice(s0).filter(m => m.from == 'B' && m.data.type == 'took').length
+          return [took, b.getBox(), b.getScrollTop(), clearsOf(b), a.getBox(), a.getScrollTop(), a.win._todoer_windows.shown]
+        }
+        const resOrd2 = await runRemFirst()
+        const resOrd2Hb = await runRemFirst({ heartbeat: true })
+        const resOrd2Pre = await runRemFirst({ preLinked: true })
+        const resOrd2Unnamed = await runRemFirst({ unnamed: true })
+
+        // Intervening viewer edits and failed-lookup-alone guards when item is removed in B first
+        const runGuardAfterRem = async mutateB => {
+          const p = setupPair({ rowsA: [{ id: 'lk1', pageY: 540 }], rowsB: [] })
+          p.b.makeItem('other', { saved_id: 's_other', text: 'other note', scrollY: 1700 })
+          let blurs = 0
+          p.b.env.MindBox.elem = { blur: () => { blurs++ } }
+          p.b.env._hold_scroll(1600)
+          let fin
+          p.itemsA.lk1.delete_asking = (sure, before) => new Promise(r => (fin = () => {
+            before?.()
+            removeFrom(p.a, 'lk1')
+            r(true)
+          }))
+          const s0 = p.bus.sent.length
+          const dp = p.a.env._bin_press('cancel', 'lk1')
+          mutateB(p)
+          fin()
+          await dp
+          p.bus.flush()
+          return [
+            p.bus.sent.slice(s0).filter(m => m.from == 'B' && m.data.type == 'took').length,
+            p.b.getBox(), p.b.getScrollTop(), clearsOf(p.b), blurs, !!p.b.win._todoer_windows.hold,
+          ]
+        }
+        const gDraft = await runGuardAfterRem(p => { removeFrom(p.b, 'lk1'); p.b.typeDraft('#draft') })
+        const gMissing = await runGuardAfterRem(p => { removeFrom(p.b, 'lk1'); p.b.applyQuery('#missing', { callbackDelay: 50 }) })
+        const gSuffix = await runGuardAfterRem(p => { removeFrom(p.b, 'lk1'); p.b.applyQuery('#lk1 extra', { callbackDelay: 50 }) })
+        const gAwayBack = await runGuardAfterRem(p => {
+          p.b.applyQuery('#other'); p.b.env._on_search('#other')
+          removeFrom(p.b, 'lk1')
+          p.b.applyQuery('#lk1'); p.b.env._on_search('#lk1')
+        })
+        const gFocused = await runGuardAfterRem(p => { removeFrom(p.b, 'lk1'); p.b.doc.activeElement = p.b.env.MindBox.elem })
+        const gRenamed = await runGuardAfterRem(p => {
+          p.b.items.delete('#lk1')
+          p.itemsB.lk1.name = '#lk1_renamed'; p.itemsB.lk1.label = '#lk1_renamed'
+          p.b.items.set('#lk1_renamed', p.itemsB.lk1) // lookup #lk1 fails, s_lk1 still exists!
+        })
+        const gRenamedThenDel = await runGuardAfterRem(p => {
+          vm.runInContext(pick(['_on_item_change'])[0], p.b.env)
+          p.b.env._notify_reply = () => {}
+          p.b.env._item_writes = () => null
+          p.b.env._held_listed = () => false
+          p.b.items.delete('#lk1')
+          p.itemsB.lk1.name = '#lk1_renamed'; p.itemsB.lk1.label = '#lk1_renamed'
+          p.b.items.set('#lk1_renamed', p.itemsB.lk1)
+          p.b.env._on_item_change('lk1', '#lk1_renamed', '#lk1', false, true, false)
+          removeFrom(p.b, 'lk1', 's_lk1', '#lk1_renamed')
+        })
+        const gReusedLabel = await runGuardAfterRem(p => {
+          removeFrom(p.b, 'lk1')
+          p.b.makeItem('reused', { saved_id: 's_reused', name: '#lk1', text: 'new item with same label' })
+        })
+        // navigated away via _on_search while temporarily without a partner (no windows.say), then back after deletion
+        const gAwayNoPeer = await runGuardAfterRem(p => {
+          const savedPeer = p.b.win._todoer_windows.peers.get('A')
+          p.b.win._todoer_windows.peers.clear()
+          p.b.applyQuery('#other'); p.b.env._on_search('#other')
+          removeFrom(p.b, 'lk1')
+          p.b.applyQuery('#lk1'); p.b.env._on_search('#lk1')
+          p.b.win._todoer_windows.peers.set('A', savedPeer)
+        })
+
+        // Failed lookup alone: viewer already sits on missing #lk1 (never showed s_lk1), or receives wrong deleted item id
+        const gNever = setupPair({ rowsA: [{ id: 'lk1', pageY: 540 }], rowsB: [] })
+        const bW = gNever.b.win._todoer_windows
+        removeFrom(gNever.b, 'lk1')
+        const wrongDeleted = gNever.b.env._send_take_query({ id: 'A', tag: '', item: 's_other_gone', to: 'B', n: 'A:901', at: (bW.seen_at ?? 0) + 10, until: gNever.b.clock.now + 2000 })
+        gNever.b.applyQuery('#other_missing'); gNever.b.env._on_search('#other_missing')
+        gNever.b.applyQuery('#lk1'); gNever.b.env._on_search('#lk1')
+        const neverShown = gNever.b.env._send_take_query({ id: 'A', tag: '', item: 's_lk1', to: 'B', n: 'A:902', at: (bW.seen_at ?? 0) + 20, until: gNever.b.clock.now + 2000 })
+
+        check('windows linked empty list Fault 2(a) remote deletion in both delivery orders and guards: clears exact unchanged departed view, refuses drafts/edits/re-entry/focus/rename/reused label/wrong id',
+          [
+            resOrd1, resOrd2, resOrd2Hb, resOrd2Pre, resOrd2Unnamed,
+            gDraft, gMissing, gSuffix, gAwayBack, gFocused, gRenamed, gRenamedThenDel, gReusedLabel, gAwayNoPeer,
+            [wrongDeleted, neverShown, gNever.b.getBox(), gNever.b.getScrollTop()],
+          ],
+          [
+            [1, '', 500, 1, '#todo', 800, null],
+            [1, '', 500, 1, '#todo', 800, null],
+            [1, '', 500, 1, '#todo', 800, null],
+            [1, '', 500, 1, '#todo', 800, null],
+            [1, '', 500, 1, '#todo', 800, null],
+            [0, '#draft', 1600, 0, 0, true],
+            [0, '#missing', 1600, 0, 0, true],
+            [0, '#lk1 extra', 1600, 0, 0, true],
+            [0, '#lk1', 1600, 0, 0, true],
+            [0, '#lk1', 1600, 0, 0, true],
+            [0, '#lk1', 1600, 0, 0, true],
+            [0, '#lk1', 1600, 0, 0, true],
+            [0, '#lk1', 1600, 0, 0, true],
+            [0, '#lk1', 1600, 0, 0, true],
+            [false, false, '#lk1', 1600],
+          ])
+
+        // Fault 2(b): unsaved row acquires saved_id DURING delete_asking confirmation (both delivery orders) + still-unsaved contrast
+        const runUnsavedDel = async ({ savesDuring = true, removeBFirst = false } = {}) => {
+          const bus = makeBus()
+          const a = makeWindow(bus, { id: 'A', scrollTop: 800, headerTop: 500 })
+          const b = makeWindow(bus, { id: 'B', scrollTop: 1600, headerTop: 500 })
+          a.env._start_windows(); b.env._start_windows(); bus.flush()
+          a.makeItem('other', { saved_id: 's_other', text: 'other', scrollY: 1600 })
+          b.makeItem('other', { saved_id: 's_other', text: 'other', scrollY: 1600 })
+          const itA = a.makeItem('new1', { saved_id: null, text: '#todo brand new', scrollY: 1600 })
+          a.makeWidget({ rows: [{ id: 'new1', pageY: 540 }] })
+          a.setBox('#todo'); b.setBox('#other'); b.env._on_search('#other')
+          a.env._send_press(); bus.flush()
+          b.setScrollTop(1600)
+          a.env._select_item(itA); bus.flush() // starts _send_when_saved
+          let fin
+          itA.delete_asking = (sure, before) => new Promise(r => (fin = () => {
+            before?.()
+            removeFrom(a, 'new1', 's_new1', '#new1')
+            if (removeBFirst) removeFrom(b, 'new1', 's_new1', '#new1')
+            r(true)
+          }))
+          const dp = a.env._bin_press('cancel', 'new1')
+          if (savesDuring) {
+            itA.saved_id = 's_new1'
+            a.items.set('s_new1', itA)
+            b.makeItem('new1', { saved_id: 's_new1', text: '#todo brand new', scrollY: 1600 })
+            a.advance(300)
+            bus.flush()
+            b.setScrollTop(1600)
+          }
+          const s0 = bus.sent.length
+          fin()
+          await dp
+          bus.flush()
+          const q = bus.sent.slice(s0).find(m => m.from == 'A' && m.data.type == 'query')?.data ?? null
+          const took = bus.sent.slice(s0).filter(m => m.from == 'B' && m.data.type == 'took').length
+          return [q?.item ?? null, took, b.getBox(), b.getScrollTop(), clearsOf(b)]
+        }
+
+        // linked Fault 1(b): [lk1, lk2] in A; lk2 leaves A's list while remaining a valid item; snooze of lk1 clears B
+        const lkb = setupPair({ rowsA: [{ id: 'lk1', pageY: 540 }, { id: 'lk2', pageY: 580 }], rowsB: [] })
+        let finLkb
+        lkb.a.env._snooze_dialog = () => new Promise(r => (finLkb = r))
+        const sLkb = lkb.bus.sent.length
+        const pLkb = lkb.a.env._bin_press('snooze', 'lk1')
+        lkb.itemsA.lk2.tags_visible = ['#done']
+        lkb.wA.list.children = lkb.wA.list.children.filter(r => r.getAttribute('data-id') != 'lk2')
+        finLkb({ time: 1_800_000_000_000, notify: false })
+        await pLkb
+        lkb.bus.flush()
+        const lkbRes = [
+          lkb.bus.sent.slice(sLkb).filter(m => m.from == 'A' && m.data.type == 'selected').length,
+          lkb.bus.sent.slice(sLkb).find(m => m.from == 'A' && m.data.type == 'query')?.data?.item ?? null,
+          lkb.b.getBox(), lkb.b.getScrollTop(), clearsOf(lkb.b),
+        ]
+
+        check('windows linked empty list Fault 2(b) unsaved row saved during delete_asking confirmation (both orders) and linked Fault 1(b)',
+          [
+            await runUnsavedDel({ savesDuring: true, removeBFirst: false }),
+            await runUnsavedDel({ savesDuring: true, removeBFirst: true }),
+            await runUnsavedDel({ savesDuring: false }),
+            lkbRes,
+          ],
+          [
+            ['s_new1', 1, '', 500, 1],
+            ['s_new1', 1, '', 500, 1],
+            [null, 0, '#other', 1600, 0],
+            [0, 's_lk1', '', 500, 1],
           ])
       }
     }
