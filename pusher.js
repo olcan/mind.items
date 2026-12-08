@@ -412,7 +412,9 @@ function push_item(item, manual = false, retried = false) {
       const tree_sha = _this.global_store.tree_sha
       let verified = _this.store.verified
       if (!manual && _this.store.external_base && !verified[path]) {
-        const blob = await remote_blob_sha(github, owner, repo, path, 'heads/master')
+        const blob = await remote_blob_sha(github, owner, repo, path, 'heads/master', {
+          request: { fetch: fresh_octokit_fetch },
+        })
         if (blob != state.remote_sha) {
           _this.warn(
             `push failed for ${item.name}: ${path} changed by unknown (external) ` +
@@ -605,14 +607,19 @@ function adopt_head(head) {
 
 // returns { commit_sha, tree_sha } of master's head in repo (throws on an empty repo)
 async function branch_head(github, owner, repo, dest) {
-  const resp = await github.repos.getBranch({ owner, repo, branch: 'master' })
+  const resp = await github.repos.getBranch({
+    owner,
+    repo,
+    branch: 'master',
+    request: { fetch: fresh_octokit_fetch },
+  })
   const commit_sha = resp.data.commit?.sha
   const tree_sha = resp.data.commit?.commit?.tree?.sha
   if (!commit_sha || !tree_sha) throw new Error(`can not push to empty repo ${dest}`)
   return { commit_sha, tree_sha }
 }
 
-// fetch wrapper that revalidates through the browser HTTP cache for read-only mark checks
+// fetch wrapper that revalidates through the browser HTTP cache for live-branch reads
 function fresh_octokit_fetch(url, init) {
   return octokit_fetch(url, { ...init, cache: 'no-cache' })
 }

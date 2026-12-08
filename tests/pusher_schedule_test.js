@@ -24,8 +24,9 @@ const flush = () => new Promise(resolve => setImmediate(resolve))
 // createCommit records the parent, updateRef refuses a commit whose parent is not the head,
 // getBranch reports the real head and getContent a path's blob at a commit (404 when absent);
 // externalCommit(path, content) is a commit this tab did not make (the vault's item tool)
-function makeWorld({ holdTree = false, items = ['session1'], holdReload = true } = {}) {
+function makeWorld({ holdTree = false, items = ['session1'], holdReload = true, branchCacheMs = 0 } = {}) {
   const taskMap = {}
+  let branchCache = null // { at, resp } when branchCacheMs > 0 (models browser max-age cache)
   const runningTasks = {}
   const scheduled = [] // [{ at, seq, fn }]
   let seq = 0
@@ -174,8 +175,25 @@ function makeWorld({ holdTree = false, items = ['session1'], holdReload = true }
     repos: {
       getBranch: async opts => {
         world.heads++
-        world.branchFetches.push(opts?.request?.fetch ?? null)
+        const customFetch = opts?.request?.fetch ?? null
+        world.branchFetches.push(customFetch)
         if (world.getBranchError) throw world.getBranchError
+        if (branchCacheMs > 0) {
+          let cacheMode = null
+          if (typeof customFetch === 'function') {
+            const before = world.fetchCalls.length
+            await customFetch('https://api.github.com/repos/o/r/branches/master', { method: 'GET' })
+            if (world.fetchCalls.length > before)
+              cacheMode = world.fetchCalls[world.fetchCalls.length - 1]?.init?.cache ?? null
+          }
+          const bypass = cacheMode === 'no-cache' || cacheMode === 'no-store' || cacheMode === 'reload'
+          if (!bypass && branchCache && world.now - branchCache.at < branchCacheMs)
+            return branchCache.resp
+          const head = world.repo.head
+          const resp = { data: { commit: { sha: head, commit: { tree: { sha: world.repo.commits[head].tree } } } } }
+          if (cacheMode !== 'no-store') branchCache = { at: world.now, resp }
+          return resp
+        }
         const head = world.repo.head
         return { data: { commit: { sha: head, commit: { tree: { sha: world.repo.commits[head].tree } } } } }
       },
@@ -1497,8 +1515,8 @@ async function run() {
     await w.advance(100_000)
     check('O3 recovery at 130s clears mark and ends', [w.item.pushable, w.sandbox._this.pending_task('pushable:doc1')], [false, false])
   }
-  // O4: single fresh getContent at heads/master with cache: 'no-cache' (0 getBranch calls),
-  // while pre-write check at line 333 keeps default fetch (null)
+  // O4: the decision makes a single fresh getContent at heads/master with cache: 'no-cache' (0 getBranch
+  // calls); the pre-write check of an unverified item reads the same name fresh too (2026-12-07)
   {
     const w = await adoptedWorld()
     const B = w.items.session2
@@ -1506,14 +1524,14 @@ async function run() {
     B.text = 'B-local'
     const headsBefore = w.heads
     const fetchesBefore = w.contentFetches.length
-    w.change(false, false, 'session2') // P1: line 333 getContent (default fetch), then arms 30s
+    w.change(false, false, 'session2') // P1: the pre-write getContent (fresh), then arms 30s
     await flush()
     await w.sandbox._this.store._push
     await w.advance(30_000) // decision: 1 getContent at heads/master with fresh_octokit_fetch, 0 getBranch
     const [preWriteFetch, decisionFetch] = w.contentFetches.slice(fetchesBefore)
     if (typeof decisionFetch == 'function')
       await decisionFetch('https://api.github.com/repos/o/r/contents/items/doc2.md?ref=heads/master', { method: 'GET' })
-    check('O4 0 getBranch in decision; line 333 default fetch, decision uses cache: no-cache at heads/master', [w.heads - headsBefore, w.lastContentRef, preWriteFetch, typeof decisionFetch, w.fetchCalls[w.fetchCalls.length - 1]?.init?.cache ?? null], [0, 'heads/master', null, 'function', 'no-cache'])
+    check('O4 0 getBranch in decision; the pre-write check and the decision read heads/master fresh (cache: no-cache)', [w.heads - headsBefore, w.lastContentRef, typeof preWriteFetch, typeof decisionFetch, w.fetchCalls[w.fetchCalls.length - 1]?.init?.cache ?? null], [0, 'heads/master', 'function', 'function', 'no-cache'])
   }
   // O5: deletion and real push/pull settlements retire pending decision cleanly
   {
@@ -2245,6 +2263,166 @@ async function run() {
       'H16 the editor closed: this tab pushed C, and the hold is released once',
       [w.fileAtHead('items/doc1.md'), w.holds.length, w.holds[0]?.releases, w.activeHolds()],
       [C, 1, 1, []]
+    )
+  }
+  // F1: schedule of 2026-12-07 with a 60s browser HTTP cache on default getBranch reads:
+  // refused push recovers at t0 (branch read), fast-forward push at +31s, external commit of
+  // another file at +36s, three local changes at +40s (item pushed at t0 plus two others).
+  {
+    const w = makeWorld({ items: ['session1', 'session2', 'session3'], branchCacheMs: 60_000 })
+    const A = w.items.session1, B = w.items.session2, C = w.items.session3
+    A.saved_id = 'doc1'
+    B.saved_id = 'doc2'
+    C.saved_id = 'doc3'
+    w.text = 'A0'
+    B.text = 'B0'
+    C.text = 'C0'
+    for (const id of ['session1', 'session2', 'session3']) {
+      w.change(false, false, id)
+      await flush()
+      await w.sandbox._this.store._push
+    }
+    w.externalCommit('items/other1.md', 'ext1')
+    // t0: refused push recovers (branch read populates cache when default fetch is used)
+    w.text = 'A1'
+    w.change(false, false, 'session1')
+    await flush()
+    await w.sandbox._this.store._push
+    w.timers.splice(0).forEach(t => t())
+    await flush()
+    await w.sandbox._this.store._push
+    // +31s: fast-forward push on the tab's own commit
+    await w.advance(31_000)
+    w.text = 'A2'
+    w.change(false, false, 'session1')
+    await flush()
+    await w.sandbox._this.store._push
+    // +36s: external commit of another file
+    await w.advance(5_000)
+    w.externalCommit('items/other2.md', 'ext2')
+    // +40s: three local changes at once (one pushed at t0, two others)
+    await w.advance(4_000)
+    const pushedBefore = w.pushed.length
+    const logsBefore = w.logs.length
+    w.text = 'A3'
+    w.change(false, false, 'session1')
+    B.text = 'B1'
+    w.change(false, false, 'session2')
+    C.text = 'C1'
+    w.change(false, false, 'session3')
+    await flush()
+    await w.sandbox._this.store._push
+    for (let i = 0; i < 5 && w.timers.length; i++) {
+      w.timers.splice(0).forEach(t => t())
+      await flush()
+      await w.sandbox._this.store._push
+    }
+    const stopWarns = w.logs
+      .slice(logsBefore)
+      .filter(([k, m]) => k === 'warn' && m.includes('manual /push or /pull'))
+      .map(([, m]) => m)
+    check(
+      'F1 schedule of 2026-12-07: three commits pushed, none stopped',
+      [
+        w.pushed.length - pushedBefore,
+        [w.fileAtHead('items/doc1.md'), w.fileAtHead('items/doc2.md'), w.fileAtHead('items/doc3.md')],
+        ['doc1', 'doc2', 'doc3'].map(id => Boolean(w.sandbox._this.store.items[id].remote_sha)),
+        stopWarns,
+      ],
+      [3, ['A3', 'B1', 'C1'], [true, true, true], []]
+    )
+    await w.advance(30_000) // +70s
+    check(
+      'F1 schedule of 2026-12-07: nothing marked at +70s',
+      [
+        A.pushable,
+        B.pushable,
+        C.pushable,
+        w.sandbox._this.pending_task('pushable:doc1'),
+        w.sandbox._this.pending_task('pushable:doc2'),
+        w.sandbox._this.pending_task('pushable:doc3'),
+      ],
+      [false, false, false, false, false, false]
+    )
+    await w.advance(100_000) // +170s
+    check(
+      'F1 schedule of 2026-12-07: nothing marked at +170s',
+      [
+        A.pushable,
+        B.pushable,
+        C.pushable,
+        w.sandbox._this.pending_task('pushable:doc1'),
+        w.sandbox._this.pending_task('pushable:doc2'),
+        w.sandbox._this.pending_task('pushable:doc3'),
+      ],
+      [false, false, false, false, false, false]
+    )
+  }
+  // F2: branch_head passes fresh_octokit_fetch (cache: 'no-cache') after refused push and deletion
+  {
+    const w = makeWorld()
+    w.item.saved_id = 'doc1'
+    w.text = 'A0'
+    w.change(false)
+    await flush()
+    await w.sandbox._this.store._push
+    w.externalCommit('items/other1.md', 'ext1')
+    w.text = 'A1'
+    w.change(false)
+    await flush()
+    await w.sandbox._this.store._push
+    const pushFetch = w.branchFetches[w.branchFetches.length - 1]
+    let pushCache = null
+    if (typeof pushFetch === 'function') {
+      await pushFetch('https://api.github.com/repos/o/r/branches/master', { method: 'GET' })
+      pushCache = w.fetchCalls[w.fetchCalls.length - 1]?.init?.cache ?? null
+    }
+    check(
+      'F2 refused push recovery getBranch uses fresh fetch (cache: no-cache)',
+      [w.branchFetches.length, typeof pushFetch, pushFetch === w.sandbox.fresh_octokit_fetch, pushCache],
+      [1, 'function', true, 'no-cache']
+    )
+    w.timers.splice(0).forEach(t => t())
+    await flush()
+    await w.sandbox._this.store._push
+    w.externalCommit('items/other2.md', 'ext2')
+    w.deleted.add('session1')
+    w.change(false, true)
+    await flush()
+    await w.sandbox._this.store._push
+    const delFetch = w.branchFetches[w.branchFetches.length - 1]
+    let delCache = null
+    if (typeof delFetch === 'function') {
+      await delFetch('https://api.github.com/repos/o/r/branches/master', { method: 'GET' })
+      delCache = w.fetchCalls[w.fetchCalls.length - 1]?.init?.cache ?? null
+    }
+    check(
+      'F2 refused deletion recovery getBranch uses fresh fetch (cache: no-cache)',
+      [w.branchFetches.length, typeof delFetch, delFetch === w.sandbox.fresh_octokit_fetch, delCache],
+      [2, 'function', true, 'no-cache']
+    )
+  }
+  // F3: per-push verification getContent at heads/master after adoption uses fresh fetch
+  {
+    const w = await adoptedWorld()
+    const B = w.items.session2
+    const refsBefore = w.contentRefs.length
+    const fetchesBefore = w.contentFetches.length
+    B.text = 'B1'
+    w.change(false, false, 'session2')
+    await flush()
+    await w.sandbox._this.store._push
+    const [ref] = w.contentRefs.slice(refsBefore)
+    const [preWriteFetch] = w.contentFetches.slice(fetchesBefore)
+    let cacheMode = null
+    if (typeof preWriteFetch === 'function') {
+      await preWriteFetch('https://api.github.com/repos/o/r/contents/items/doc2.md?ref=heads/master', { method: 'GET' })
+      cacheMode = w.fetchCalls[w.fetchCalls.length - 1]?.init?.cache ?? null
+    }
+    check(
+      'F3 per-push check getContent at heads/master uses fresh fetch (cache: no-cache)',
+      [ref, typeof preWriteFetch, preWriteFetch === w.sandbox.fresh_octokit_fetch, cacheMode],
+      ['heads/master', 'function', true, 'no-cache']
     )
   }
   if (failures) {
