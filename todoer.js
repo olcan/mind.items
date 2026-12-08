@@ -92,14 +92,18 @@ const _todoer = _item('$id')
 //   bin does, except that the delete button always asks first (refused while text typed in the
 //   item's open editor is not saved). A deletion of an item that has items under it, by drag or by
 //   button, asks the app's own question about them instead: the item alone, its whole subtree, or
-//   nothing (since 2026-11-30). After any action that takes a row out of its list, by drag or
-//   by button, the next row is selected (or the one before it after the last row; with no row on
-//   the page, the todo stays selected and its buttons update for its list now).
-// - **Up** and **down** buttons stand first among a selected item's buttons, and plain **`k`** and
-//   **`j`** do the same when no field has the focus: they cycle in page order through every row of
-//   every mounted list, each item once at its first place, wrapping at the ends (with no row on
-//   the page, **`j`** / **down** selects the first row and **`k`** / **up** the last; the two
-//   buttons are dimmed only where their press would select nothing). With
+//   nothing (since 2026-11-30). After an action via a keyboard shortcut or a tool bar button that
+//   takes a row out of its list, the next row is selected (or the one before it after the last
+//   row; with no row on the page, the todo stays selected and its buttons update for its list now).
+//   Dropping a row on a bin or the do-not-disturb row no longer selects a neighbour (since 2026-12-07);
+//   after a deletion the app itself still backs the box up to the parent's label, or clears it.
+// - **Up** and **down** buttons show whenever a mounted list holds a row — also with no selection
+//   and for a selected item without a row (beside its **history** button where it has one, since
+//   2026-12-07) — and plain **`k`** and **`j`** do the same when no field has the focus: they cycle
+//   in page order through every row of every mounted list, each item once at its first place,
+//   wrapping at the ends (with no row selected, **`j`** / **down** selects the first row and
+//   **`k`** / **up** the last; the two buttons are dimmed only where their press would select
+//   nothing). With
 //   a listed row or any todo selected and no field focused, plain keys press the buttons it has
 //   (shown in their tooltips, once per press while held): **`a`** delegates to the agent, **`d`**
 //   marks a todo done, **`s`** snoozes (or unsnoozes when snoozed), **`x`** deletes after asking,
@@ -1024,8 +1028,6 @@ function __render(widget, widget_item) {
         restore(true)
         return
       }
-      // (the dragged row has left the list by now: the row at its old place is the one that followed it)
-      const next = e.to == list ? null : _next_listed(list, e.oldIndex)
       if (e.item.getAttribute('data-waits')) {
         // a row that is not a todo. The done bin clears it, with nothing written into the item.
         // The cancel bin deletes the item, always after the app's question. The snooze and the
@@ -1036,8 +1038,8 @@ function __render(widget, widget_item) {
         if (!item) return // gone while its row was held: the list is drawn again without it
         const back = () => void list.insertBefore(e.item, list.children[e.oldIndex])
         const key = e.item.getAttribute('data-wait-key') // the reply the row showed
-        if (e.to == done_bin) _clear_waiting(item, key) ? _select_next(next, true) : back()
-        else if (e.to == cancel_bin) _after_delete(_delete_listed(item, true), _next_rows(list, e.oldIndex), back)
+        if (e.to == done_bin) _clear_waiting(item, key) || back()
+        else if (e.to == cancel_bin) _after_delete(_delete_listed(item, true), back)
         else {
           if (e.to == agent_bin || e.to == snooze_bin) _task_target(item, e.to == agent_bin ? 'delegate' : 'snooze')
           back()
@@ -1048,64 +1050,51 @@ function __render(widget, widget_item) {
         // a delegation (or a re-delegation from the delegated list): the command document is
         // the acceptance; the row moves through the overlay once it is enqueued
         agent_bin.firstChild.remove()
-        _select_next(
-          delegated ? null : next, // (asked again from the delegated list, the row stays in it: nothing to select after it)
+        Promise.resolve(
           _delegate(item).then(ok => {
             if (!ok) list.insertBefore(e.item, list.children[e.oldIndex])
-            return ok
           })
-        )
+        ).catch(() => {})
       } else if (e.to == owner_bin) {
         owner_bin.firstChild.remove()
-        _select_next(
-          next,
+        Promise.resolve(
           _takeback(item).then(ok => {
             if (!ok) list.insertBefore(e.item, list.children[e.oldIndex])
-            return ok
           })
-        )
+        ).catch(() => {})
       } else if (e.to == cancel_bin) {
         cancel_bin.firstChild.remove()
         // (a deletion refused or declined leaves the item: its row goes back, as a reply's row does)
-        _after_delete(_delete_listed(item), _next_rows(list, e.oldIndex), () => void list.insertBefore(e.item, list.children[e.oldIndex]))
+        _after_delete(_delete_listed(item), () => void list.insertBefore(e.item, list.children[e.oldIndex]))
         // alternative (not enabled): delete only a todo whose snippet is whole, else keep it:
         // item.write(item.text.replace(/#todo\b/g, '#cancelled'), '')
         // // log if logger exists
         // if (_exists('#logger'))
         //   MindBox.create('/log cancelled ' + e.item._log_text)
       } else if (e.to == done_bin) {
-        _select_next(
-          next,
-          _complete_todo(item, e.item._log_text, {
-            back: () => void list.insertBefore(e.item, list.children[e.oldIndex]),
-            gone: () => void done_bin.firstChild.remove(),
-          })
-        )
+        _complete_todo(item, e.item._log_text, {
+          back: () => void list.insertBefore(e.item, list.children[e.oldIndex]),
+          gone: () => void done_bin.firstChild.remove(),
+        })
       } else if (e.to == snooze_bin) {
         snooze_bin.firstChild.remove()
         if (snoozed) {
           _unsnooze(item, true, { wake: 'owner' }) // the owner's own drag out of the snoozed list
-          _select_next(next, true)
         } else {
-          // the answer is {time, notify} for a snooze or {wait: true} for an explicit wait (see
-          // _snooze_close). The next row's selection is asked for here, at the drop, with the dialog's
-          // outcome to come (as the agent's and the owner's bin do): asked for after the dialog, it
-          // would take the gesture's intent when the drop is long over
-          _select_next(
-            next,
+          // the answer is {time, notify} for a snooze or {wait: true} for an explicit wait (see _snooze_close)
+          Promise.resolve(
             _snooze_dialog().then(answer => {
-              if (answer?.wait) return _dnd_wait(id) || (restore(), false)
-              if (!is_number(answer?.time)) return void list.insertBefore(e.item, list.children[e.oldIndex]) ?? false
-              _snooze(item, answer)
-              return true
+              if (answer?.wait) return void (_dnd_wait(id) || restore())
+              if (!is_number(answer?.time)) return void list.insertBefore(e.item, list.children[e.oldIndex])
+              const cur = id != null && id !== '' ? _item(id, { silent: true }) : null
+              if (cur) _snooze(cur, answer)
             })
-          )
+          ).catch(() => {})
         }
       } else if (dnd_row && e.to == dnd_row) {
         e.item.remove()
         const on = _dnd_on()
-        if (on && _dnd_wait(id, { require_on: true })) _select_next(next, true)
-        else if (restore(true) && !on) setTimeout(_rerender_todoer_widgets)
+        if (!(on && _dnd_wait(id, { require_on: true })) && restore(true) && !on) setTimeout(_rerender_todoer_widgets)
       }
     },
   })
@@ -2493,7 +2482,12 @@ function __bin_buttons(target) {
   const found = target ? _bin_row(target) : null
   const list = found ? null : target ? _todo_list(target) : null
   const snoozed = found ? !!found.widget._snoozed : list == 'snoozed'
-  const shown = found ? _row_buttons(found) : list ? _todo_buttons(target, list) : _history_can(target) ? _BIN_BUTTONS.filter(b => b.name == 'history') : []
+  const walk = _row_sequence()
+  const base = found ? _row_buttons(found) : list ? _todo_buttons(target, list) : _history_can(target) ? _BIN_BUTTONS.filter(b => b.name == 'history') : []
+  // show up and down wherever j/k would move: also with no selection or a non-todo item when a
+  // mounted list holds a row (the owner, 2026-12-07: "prev/next buttons only appear when there is
+  // a selection, but they could appear globally just like j/k are handled globally")
+  const shown = base.some(b => b.name in _ROW_STEP) || !walk.seq.length ? base : [...base, ..._BIN_BUTTONS.filter(b => b.name in _ROW_STEP)]
   const bell_mark = found?.row.querySelector('mark.waits')
   const reply = !!found?.row.getAttribute('data-waits')
   const has_bell = shown.some(b => b.name == 'bell')
@@ -2504,11 +2498,11 @@ function __bin_buttons(target) {
   const own = typeof _send_linked == 'function' && _send_linked() && typeof _window_target == 'function' && !_window_target() ? null : target
   if (typeof _sync_last_change == 'function') _sync_last_change(own)
   const lc_on = has_lc && !!window._todoer_last_change
-  const walk = shown.some(b => b.name in _ROW_STEP) ? _row_sequence() : null
+  const step_id = target?.id ?? null
   // (a row button is dim exactly where its press would select nothing)
   const specs = shown.map(b =>
     b.name in _ROW_STEP
-      ? { ...b, color: _row_beside(found?.row ?? null, _ROW_STEP[b.name], walk) ? b.color : 'rgba(255, 255, 255, 0.25)', press: () => void (_pressed_item(b.name, target.id) && _row_step(target.id, _ROW_STEP[b.name])) }
+      ? { ...b, color: _row_beside(found?.row ?? null, _ROW_STEP[b.name], walk) ? b.color : 'rgba(255, 255, 255, 0.25)', press: () => void (_pressed_item(b.name, step_id) && _row_step(step_id, _ROW_STEP[b.name])) }
       : {
           ...b,
           title:
@@ -2884,8 +2878,9 @@ function _row_beside(row, by, walk = _row_sequence()) {
 // from the item's mounted row, or from no row on the page to the sequence's first/last; nothing
 // where the walk has nowhere to go. True where it moved
 function _row_step(id, by) {
-  const item = _item(id, { silent: true })
-  const next = item ? _row_beside(_bin_row(item)?.row ?? null, by) : null
+  const item = id === null ? null : _item(id, { silent: true })
+  if (id !== null && !item) return false
+  const next = _row_beside(item ? _bin_row(item)?.row ?? null : null, by)
   if (!next) return false
   _select_item(next)
   return true
@@ -3067,10 +3062,14 @@ function _selection_now() {
   return { said: MindBox.get(), sel: _selected_item(undefined, { mounted: false })?.id ?? null }
 }
 
-// after an action that took an item out of its list (a drop of its row on a bin, a press of a
-// bin's button), the box names the item that followed it, so that the next action is one press
-// away (the owner, 2026-11-24: "when i take an action (via drag or button) on a todoer item,
-// select the next one"). `outcome` is the action's own result or a promise of it, and only
+// after an action that took an item out of its list (a press of a bin's button or its key; no
+// longer a drop of a row on a bin), the box names the item that followed it, so that the next
+// action is one press away (the owner, 2026-11-24: "when i take an action (via drag or button) on
+// a todoer item, select the next one"; 2026-12-07: "restrict todoer auto-advance to keyboard
+// shortcuts since selecting another item after a mouse gesture on the widget can be too
+// disruptive", then "i think both taps and clicks on the tool bar can still advance. i was only
+// worried about gestures directly on the todoer widget."). `outcome` is the action's own result
+// or a promise of it, and only
 // true counts: a refusal, a declined question and a row that stays where it is change nothing.
 // The selection is the gesture's own: its intent is taken here, at the gesture, and carried over
 // the action's wait (the app's window._carry_input, as _carried_write does for a delegation's
@@ -3113,11 +3112,13 @@ function _select_next(next, outcome, answered = outcome?._answered) {
 // or linked-window selection). The buttons are drawn when the app reports a search, which for a
 // name typed into the box is half a second after the typing: until then the buttons on the page
 // are those of the item selected before, and a press on them is not taken, and says so (the
-// review, 2026-11-24: Done completed the earlier item). Null where another item or none is selected
+// review, 2026-11-24: Done completed the earlier item). When `id` is null (drawn with no item
+// selected), returns true while no item is selected and null with a warning once one is. Null
+// where another item or none is selected
 function _pressed_item(name, id) {
   const named = _selected_item(MindBox.get())
-  if (named?.id === id) return named
-  console.warn(`todoer: the press on "${name}" was not taken: the box ${named ? 'names another item now' : 'no longer names its item'}`)
+  if (id === null ? !named : id != null && named?.id === id) return named ?? true
+  console.warn(`todoer: the press on "${name}" was not taken: the box ${named ? (id === null ? 'names an item now' : 'names another item now') : 'no longer names its item'}`)
   return null
 }
 
@@ -3290,13 +3291,12 @@ function _delete_listed(item, sure = false) {
   return typeof deleted?.then == 'function' ? Object.assign(deleted.then(went => went === true), { _answered: answered }) : deleted === true
 }
 
-// what follows a drop on the delete bin: of the rows that stood around it (`next`: _next_rows)
-// the first still there is selected where the item went, and the dropped row goes `back` where
-// it did not (refused, declined). At once, as it always was, or once the app's question about
-// the items under the item is answered
-function _after_delete(outcome, next, back) {
-  if (typeof outcome?.then != 'function') return void (outcome ? _select_next(next, true) : back())
-  _select_next(next, outcome.then(went => (went || back(), went)), outcome._answered)
+// what follows a drop on the delete bin: the dropped row goes `back` where the item did not go
+// (refused, declined). At once, as it always was, or once the app's question about the items under
+// the item is answered
+function _after_delete(outcome, back) {
+  if (typeof outcome?.then != 'function') return void (outcome || back())
+  Promise.resolve(outcome.then(went => void (went || back()))).catch(() => {})
 }
 
 // shows the piece of their own where it has buttons and room at the lower left: all of the edge

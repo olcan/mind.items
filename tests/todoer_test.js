@@ -1707,7 +1707,7 @@ delete context.__todos.p
   context.__now = prevSnoozeNow
   // the drop's handler and the dialog's markup (the render, which the table cannot run): pinned by the sources
   const modal_html = fs.readFileSync(path.join(__dirname, '..', 'todoer-snooze-modal.html'), 'utf8')
-  check('confirm: the handler writes the answer, Enter and the buttons answer through the box\'s reader', [/\n {14}_snooze\(item, answer\)\n/.test(src), /\n {6}onConfirm: \(\) => _snooze_close\(_snooze_input\(\)\),\n/.test(src), /\n {2}else _snooze_close\(time, label == 'snooze' \? null : label\)\n/.test(src)], [true, true, true])
+  check('confirm: Enter and the buttons answer through the box\'s reader', [/\n {6}onConfirm: \(\) => _snooze_close\(_snooze_input\(\)\),\n/.test(src), /\n {2}else _snooze_close\(time, label == 'snooze' \? null : label\)\n/.test(src)], [true, true])
   check('dialog: the box (unchecked) with its note inside its label and the someday button beside it, its change wired to _on_snooze_notify', [/<div class="notify">\s*<label><input type="checkbox" onchange="__onnotify__" \/>notify on unsnooze<span class="hint"><\/span><\/label>\s*<div class="button" onclick="__onclick__">someday<\/div>\s*<\/div>/.test(modal_html), /'__onnotify__',\s*`_item\('#todoer'\)\.eval\('_on_snooze_notify\(event\)'\)`/.test(src)], [true, true])
   check('dialog: the date field hands an edit to _on_snooze_input_change at input (a browser may hold change back until the field loses the focus)', [/\n {4}<input type="datetime-local" oninput="__onchange__" \/>\n/.test(modal_html), /<input type="datetime-local"[^>]*\sonchange=/.test(modal_html), src.includes(".replaceAll('__onchange__', `_item('#todoer').eval('_on_snooze_input_change(event)')`)")], [true, false, true])
   const first_row = modal_html.match(/<div class="row">([\s\S]*?)<\/div>\s*<div class="row">/)?.[1] ?? ''
@@ -4529,7 +4529,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     idle.ctx._delegate = async () => void idle.called.push('delegate')
     idle.ctx._snooze_dialog = () => (idle.called.push('picker'), { then: f => f({ time: T, notify: false }) })
     check('press: the agent\'s and the snooze action do nothing for a reply\'s row', [idle.press('chat', 'agent').store, idle.press('chat', 'snooze').store, idle.called, idle.calls], [undefined, undefined, [], []])
-    // drag drops select the next row (or previous after the last, none when sole or refused/declined)
+    // drag drops do not change selection (2026-12-07: keys and tool bar buttons advance; drops do not)
     async_rows.push((async () => {
       const settle = () => new Promise(r => setImmediate(r))
       const selected_of = w => w.calls.filter(c => c[0] == 'select').map(c => c[1])
@@ -4551,7 +4551,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         w.ctx.is_number = x => typeof x == 'number'
         w.ctx._snooze_dialog = () => Promise.resolve(answer)
       }
-      check('drop select-next: done, cancel, snooze, unsnooze, delegate and takeback select the following row; the last row selects the previous; refused or declined changes nothing',
+      check('drop no-advance: done, cancel, snooze, unsnooze, delegate and takeback select nothing (nor on last row, refused or declined)',
         await Promise.all([
           dropped_select(() => world(), 'task', 'done'),
           dropped_select(() => world(), 'named', 'done'),
@@ -4567,10 +4567,9 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           dropped_select(() => world(), 'long', 'owner', taking(true)),
           dropped_select(() => world(), 'long', 'owner', taking(false)),
         ]),
-        [['long'], ['long'], [], [], ['task'], [], ['task'], [], ['long'], ['task'], [], ['named'], []])
-      // snooze drop asks for selection at the drop (before the dialog answers), capturing input
-      // carry synchronously; an accepted time snoozes and selects next through the carry, while
-      // a declined dialog puts the row back at its index and selects nothing
+        [[], [], [], [], [], [], [], [], [], [], [], [], []])
+      // snooze drop opens the dialog without capturing input carry; an accepted time snoozes
+      // without changing selection, while a declined dialog puts the row back at its index
       const dropSnoozeDeferred = async answer => {
         const order = []
         let finish
@@ -4593,21 +4592,21 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         }
       }
       check(
-        'drop select-next: snooze drop asks for selection at the drop (captures carry before dialog answers), selecting next on time and putting row back on decline',
+        'drop no-advance: snooze drop opens dialog without capturing carry or selecting next on time, and puts row back on decline',
         await Promise.all([dropSnoozeDeferred({ time: T, notify: true }), dropSnoozeDeferred(null)]),
         [
           {
-            atDrop: ['dialog', 'carry'],
+            atDrop: ['dialog'],
             rowsBeforeAnswer: ['task', 'long', 'named'],
-            order: ['dialog', 'carry', 'carried-select'],
-            selected: ['task'],
+            order: ['dialog'],
+            selected: [],
             rows: ['task', 'long', 'named'],
             store: { snoozed: T, notify: true, snooze_count: 1, snooze_first: true },
           },
           {
-            atDrop: ['dialog', 'carry'],
+            atDrop: ['dialog'],
             rowsBeforeAnswer: ['task', 'long', 'named'],
-            order: ['dialog', 'carry'],
+            order: ['dialog'],
             selected: [],
             rows: ['short', 'task', 'long', 'named'],
             store: undefined,
@@ -4618,7 +4617,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       // about children that would be left behind and suggest deleting subtree"): an app with
       // delete_asking is asked through it and never through delete, with what delete was passed
       // (nothing for a todo's drop, true for a press) and a call for the moment before it deletes.
-      // An outcome at once is acted on at once, as delete's own: the row gone and the next one
+      // An outcome at once is acted on at once, as delete's own: the row gone with nothing
       // selected, or the row back in its place
       const asks = outcome => {
         const w = world()
@@ -4629,11 +4628,11 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       const at_once = [asks(true), asks(false), asks(true)]
       const at_once_rows = [at_once[0].drop('short', 'cancel').rows, at_once[1].drop('short', 'cancel').rows, (at_once[2].press('short', 'cancel'), at_once[2].ids())]
       await settle()
-      check('cancel: an app with delete_asking is asked through it, never through delete (a todo\'s drop passes no confirm, a press true, each a call for the moment before the deletion); an outcome at once is acted on at once: the row gone and the next selected, or the row back',
+      check('cancel: an app with delete_asking is asked through it, never through delete (a todo\'s drop passes no confirm, a press true, each a call for the moment before the deletion); an outcome at once is acted on at once: the row gone with nothing selected, or the row back',
         [at_once.map(asked_of), at_once_rows, at_once.map(selected_of)],
-        [[[['delete_asking', 'before']], [['delete_asking', 'before']], [['delete_asking', true, 'before']]], [['task', 'long', 'named'], ALL, ALL], [['task'], [], []]])
-      // a promise is the app's question about the items under the item: the selection is asked for at
-      // the drop, the row stays out of the list while the question is open, and the answer decides.
+        [[[['delete_asking', 'before']], [['delete_asking', 'before']], [['delete_asking', true, 'before']]], [['task', 'long', 'named'], ALL, ALL], [[], [], []]])
+      // a promise is the app's question about the items under the item: no selection carry is
+      // captured at the drop, the row stays out of the list while the question is open, and the answer decides.
       // The app's part, as it does it: at a deletion it calls `before`, then deletes (`gone`: the
       // item, and with its subtree the rows of the items under it), which clears the box of an item
       // that was selected. `moved` is the owner's own Back while the question is open
@@ -4664,18 +4663,17 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         return { atDrop, rowsBeforeAnswer, order, selected: selected_of(w), rows: w.ids() }
       }
       const REST = ['task', 'long', 'named']
-      check('cancel: where the app asks about the items under the item, the drop waits for its answer: the selection asked for at the drop, the row out of the list meanwhile; a deletion selects the next row though it changed the box itself, a Cancel puts the row back, and a Back during the question keeps the owner\'s own selection',
+      check('cancel: where the app asks about the items under the item, the drop waits for its answer without capturing carry: the row out of the list meanwhile, a deletion selects nothing, a Cancel puts the row back, and a Back during the question keeps the owner\'s own selection',
         await Promise.all([dropAskedDeferred(true), dropAskedDeferred(false), dropAskedDeferred(true, { moved: true })]),
         [
-          { atDrop: ['asked', 'carry'], rowsBeforeAnswer: REST, order: ['asked', 'carry', 'carried-select'], selected: ['task'], rows: REST },
-          { atDrop: ['asked', 'carry'], rowsBeforeAnswer: REST, order: ['asked', 'carry'], selected: [], rows: ALL },
-          { atDrop: ['asked', 'carry'], rowsBeforeAnswer: REST, order: ['asked', 'carry'], selected: [], rows: REST },
+          { atDrop: ['asked'], rowsBeforeAnswer: REST, order: ['asked'], selected: [], rows: REST },
+          { atDrop: ['asked'], rowsBeforeAnswer: REST, order: ['asked'], selected: [], rows: ALL },
+          { atDrop: ['asked'], rowsBeforeAnswer: REST, order: ['asked'], selected: [], rows: REST },
         ])
-      check('cancel: a subtree\'s deletion that takes the following row with it selects the first row still there, and the nearest one before it where none follows',
+      check('cancel: a subtree\'s deletion by drop selects nothing even when neighboring rows remain',
         (await Promise.all([dropAskedDeferred(true, { gone: ['short', 'task'] }), dropAskedDeferred(true, { id: 'long', gone: ['long', 'named'] }), dropAskedDeferred(true, { id: 'task', gone: ['task', 'long', 'named', 'short'] })])).map(run => run.selected),
-        [['long'], ['task'], []])
-      // drop begun while the box names another item selects next when nothing changed during the
-      // wait, and does not when the box changed meanwhile
+        [[], [], []])
+      // drop begun while the box names another item selects nothing whether or not the box changed during the wait
       const dropWithBox = async changeDuringWait => {
         let box = '#named'
         let release
@@ -4689,9 +4687,9 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         return selected_of(w)
       }
       check(
-        'drop select-next: a drop begun while the box names another item selects next when the box is unchanged during the wait, and does not when the box changed',
+        'drop no-advance: a drop begun while the box names another item selects nothing whether or not the box changed during the wait',
         await Promise.all([dropWithBox(false), dropWithBox(true)]),
-        [['task'], []]
+        [[], []]
       )
       // re-delegating the first of two delegated rows via drop on the delegated list's agent bin
       // enqueues one delegate command and keeps the selection (does not advance to the second row)
@@ -4714,14 +4712,14 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           [['short', 'task'], [{ name: 'task_command_rd1', task: 's-short', kind: 'delegate' }], '#todo [delegated] fix the cache\n#_agent/vault\n', []]
         )
       }
-      // reply row drops: done and cancel select the neighbor (previous when last); snooze/agent and declined cancel select nothing
+      // reply row drops: done and cancel select nothing (as do declined cancel and bounced snooze/agent)
       const chat_drop_sel = async (bin, options) => {
         const w = chatting(options)
         w.drop('chat', bin)
         await settle()
         return selected_of(w)
       }
-      check('drop select-next: reply row done and cancel select the previous row (chat is last); declined cancel and bounced snooze/agent select nothing',
+      check('drop no-advance: reply row done and cancel select nothing (as do declined cancel and bounced snooze/agent)',
         await Promise.all([
           chat_drop_sel('done'),
           chat_drop_sel('cancel'),
@@ -4729,7 +4727,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           chat_drop_sel('snooze'),
           chat_drop_sel('agent'),
         ]),
-        [['named'], ['named'], [], [], []])
+        [[], [], [], [], []])
     })())
     const clicked = chatting()
     clicked.click('chat')
@@ -5600,18 +5598,18 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           ]
         )
 
-        // (c) done bin drop clears stamp, keeps text, advances selection
+        // (c) done bin drop clears stamp, keeps text, leaves selection unchanged
         const byDone = writing()
         const doneRes = byDone.drop('note', 'done')
         await settle()
         byDone.render()
         check(
-          'item waits clear (done bin drop): clears stamp in item store, keeps text, removes row, advances selection',
+          'item waits clear (done bin drop): clears stamp in item store, keeps text, removes row, leaves selection unchanged',
           [doneRes.text == NOTE_TEXT, doneRes.rows, doneRes.left, doneRes.store, byDone.ids(), byDone.called.filter(c => c == 'write'), byDone.calls.filter(c => c[0] == 'select').map(c => c[1])],
-          [true, ALL, 0, { cleared_items: [STAMP_KEY] }, ALL, [], ['named']]
+          [true, ALL, 0, { cleared_items: [STAMP_KEY] }, ALL, [], []]
         )
 
-        // (d) delete bin drop deletes with confirmation and advances; decline and unsaved draft put row back
+        // (d) delete bin drop deletes with confirmation without advancing selection; decline and unsaved draft put row back
         const byDel = writing()
         const delRes = byDel.drop('note', 'cancel')
         await settle()
@@ -5622,14 +5620,14 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         const draftRes = byDraft.drop('note', 'cancel')
         await settle()
         check(
-          'item waits delete bin: deletes asking first and advances; declined or unsaved draft puts row back without deleting',
+          'item waits delete bin: deletes asking first without advancing selection; declined or unsaved draft puts row back without deleting',
           [
             [delRes.rows, delRes.left, byDel.called, byDel.calls.filter(c => c[0] == 'select').map(c => c[1])],
             [decRes.rows, byDecline.called, byDecline.calls.filter(c => c[0] == 'select').map(c => c[1])],
             [draftRes.rows, byDraft.called, byDraft.calls.filter(c => c[0] == 'alert').map(c => c[1])],
           ],
           [
-            [ALL, 0, [['delete', true]], ['named']],
+            [ALL, 0, [['delete', true]], []],
             [[...ALL, 'note'], [['delete', true]], []],
             [[...ALL, 'note'], [], ['can not delete #notes/a with unsaved changes: save or cancel your edit first']],
           ]
@@ -7943,7 +7941,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           ],
           '#fff',
         ])
-      check('bin buttons: snoozed row titles snooze as Unsnooze and lights up/down when sequence is non-empty; delegated row with bell gets up/down/bell/agent/owner lit; unlisted and null hand over none',
+      check('bin buttons: snoozed row titles snooze as Unsnooze and lights up/down when sequence is non-empty; delegated row with bell gets up/down/bell/agent/owner lit; unlisted and null show dnd plus lit up/down while rows are mounted',
         [
           snoozeBtns.map(x => [x[0], x[1], x[2]]),
           delegBtns.map(x => [x[0], x[1], x[2]]),
@@ -7968,8 +7966,16 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             ['up', 'Previous row (k)', '#fff'],
             ['down', 'Next row (j)', '#fff'],
           ],
-          [['dnd', 'Do not disturb (z)', 'rgba(255, 255, 255, 0.25)', false, 16]],
-          [['dnd', 'Do not disturb (z)', 'rgba(255, 255, 255, 0.25)', false, 16]],
+          [
+            ['dnd', 'Do not disturb (z)', 'rgba(255, 255, 255, 0.25)', false, 16],
+            ['up', 'Previous row (k)', '#fff', false, 16],
+            ['down', 'Next row (j)', '#fff', false, 16],
+          ],
+          [
+            ['dnd', 'Do not disturb (z)', 'rgba(255, 255, 255, 0.25)', false, 16],
+            ['up', 'Previous row (k)', '#fff', false, 16],
+            ['down', 'Next row (j)', '#fff', false, 16],
+          ],
         ])
       // _row_buttons directly for each row kind (with and without bell) agrees with drawn buttons
       const dlPlain = s.makeItem('dlPlain')
@@ -8083,7 +8089,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           [['bell', null], ['agent', null], ['owner', null], ['dnd', null], ['up', true], ['down', true]],
           [['bell', null], ['agent', null], ['done', null], ['snooze', null], ['cancel', null], ['dnd', null], ['window', null], ['up', true], ['down', true]],
           [['bell', null], ['agent', null], ['owner', null], ['dnd', null], ['window', null], ['up', true], ['down', true]],
-          [['dnd', null], ['window', null]],
+          [['dnd', null], ['window', null], ['up', true], ['down', true]],
         ])
       // Largest group count (_BIN_BUTTONS_MAX): derived from tables, handed as `max`, never exceeded by any row
       const binMax = s.eval('_BIN_BUTTONS_MAX')
@@ -8141,7 +8147,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           [[['up', '1'], ['down', '1'], ['bell', null], ['agent', null], ['done', null], ['snooze', null], ['cancel', null], ['dnd', null]], ['bell', 'agent', 'done', 'snooze', 'cancel', 'dnd', 'up', 'down']],
           [[['up', '1'], ['down', '1'], ['agent', null], ['owner', null], ['dnd', null]], ['agent', 'owner', 'dnd', 'up', 'down']],
           [[['up', '1'], ['down', '1'], ['bell', null], ['agent', null], ['done', null], ['snooze', null], ['cancel', null], ['dnd', null], ['window', null]], ['bell', 'agent', 'done', 'snooze', 'cancel', 'dnd', 'window', 'up', 'down']],
-          [[['dnd', null], ['window', null]], ['dnd', 'window']],
+          [[['up', '1'], ['down', '1'], ['dnd', null], ['window', null]], ['dnd', 'window', 'up', 'down']],
           true,
           false,
           false,
@@ -8177,7 +8183,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       sPO.makeItem('a'); sPO.makeItem('b')
       sPO.makeWidget({ parked: true, rows: [{ id: 'a' }, { id: 'b' }] })
       const parkedOnlyStep = [sPO.env._row_step('a', 1), sPO.env._row_step('a', -1)]
-      check('parked lists (_bin_row): parked-only item gets no row/buttons, never walks parked peers, and refuses press; parked widget ahead of mounted one holding same item is passed over',
+      check('parked lists (_bin_row): parked-only item gets no row/bin buttons (still gets global up/down while a mounted list has rows), never walks parked peers, and refuses press; parked widget ahead of mounted one holding same item is passed over',
         [
           parkedRow,
           parkedBtns,
@@ -8192,7 +8198,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         ],
         [
           null,
-          ['dnd'],
+          ['dnd', 'up', 'down'],
           [true, true],
           ['both', 'liveNext'],
           [false, false],
@@ -8202,6 +8208,174 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           true,
           ['liveNext'],
         ])
+    }
+
+    // 4c. Global step buttons without a selection or on a non-todo item, and toolbar button press() auto-advance (2026-12-07)
+    {
+      const DIM = 'rgba(255, 255, 255, 0.25)'
+      const s = makeStage()
+      s.win._key_buttons = { guest: () => {} }
+      s.makeItem('pusher', { name: '#pusher', tags: ['#pusher'], tags_raw: ['#pusher', '#_listen'], store: { dest: 'olcan/vault' } })
+      const note = s.makeItem('note', { saved_id: 's-note', tags: [], tags_visible: [] })
+      const unsaved = s.makeItem('unsaved', { saved_id: null, tags: [], tags_visible: [] })
+      const m1 = s.makeItem('m1')
+      s.makeItem('m2')
+      s.makeItem('d1')
+      const snap = target => {
+        s.env._bin_buttons(target)
+        return (s.win._key_buttons_guests?.buttons ?? []).map(b => [b.name, b.color, !!b.fixed])
+      }
+      // No widgets at all: no up/down for empty selection or non-todo saved item
+      const emptyNull = snap(null)
+      const emptyNote = snap(note)
+      // Empty mounted widget, parked-only widget, folded widget, and widget with unresolvable row: still no up/down
+      const emptyW = s.makeWidget({ rows: [] })
+      const emptyWidgetNull = snap(null)
+      s.makeWidget({ parked: true, rows: [{ id: 'm1' }] })
+      const foldedW = s.makeWidget({ rows: [{ id: 'm1' }] })
+      foldedW.widget.closest = sel => (sel.includes('.super-container.hidden') ? {} : null)
+      const ghostW = s.makeWidget({ rows: [{ id: 'missing-id' }] })
+      const noLiveNull = snap(null)
+      const noLiveNote = snap(note)
+      emptyW.widget.remove(); foldedW.widget.remove(); ghostW.widget.remove()
+      // Add a single live row: up/down appear and are both lit for null/note, then dim once sole row is selected
+      const wMain = s.makeWidget({ rows: [{ id: 'm1' }] })
+      const soleNull = snap(null)
+      const soleSelected = snap(m1).filter(([n]) => n == 'up' || n == 'down')
+      // Add more rows across two lists: down selects first (m1), up selects last (d1)
+      wMain.list.appendChild(new s.DomNode('div', { className: 'list-item-container', 'data-id': 'm2' }))
+      const wDel = s.makeWidget({ delegated: true, rows: [{ id: 'd1' }] })
+      s.setBox('')
+      const multiNull = snap(null)
+      const nullBtns = s.win._key_buttons_guests.buttons
+      nullBtns.find(b => b.name == 'down')?.press()
+      s.setBox('')
+      nullBtns.find(b => b.name == 'up')?.press()
+      const nullStepped = s.selected.splice(0)
+      // Selected non-todo saved item: up/down beside history (after dnd), both lit, down->first, up->last
+      s.setBox('#note')
+      const multiNote = snap(note)
+      const noteBtns = s.win._key_buttons_guests.buttons
+      noteBtns.find(b => b.name == 'down')?.press()
+      s.setBox('#note')
+      noteBtns.find(b => b.name == 'up')?.press()
+      const noteStepped = s.selected.splice(0)
+      // Selected unsaved non-todo item: dnd + lit up/down
+      s.setBox('#unsaved')
+      const multiUnsaved = snap(unsaved)
+      // Stale-box press guard (_pressed_item): drawn with no selection, box then names #m1 -> refused with warn
+      s.setBox('')
+      s.env._bin_buttons(null)
+      const staleNullBtns = s.win._key_buttons_guests.buttons
+      s.setBox('#m1')
+      s.warns.length = 0
+      staleNullBtns.find(b => b.name == 'down')?.press()
+      staleNullBtns.find(b => b.name == 'up')?.press()
+      const staleNullRes = [s.selected.splice(0), s.warns.splice(0)]
+      // Drawn for #note, box then cleared or switched to #m2 -> refused with warn
+      s.setBox('#note')
+      s.env._bin_buttons(note)
+      const staleNoteBtns = s.win._key_buttons_guests.buttons
+      s.setBox('')
+      staleNoteBtns.find(b => b.name == 'down')?.press()
+      s.setBox('#m2')
+      staleNoteBtns.find(b => b.name == 'up')?.press()
+      const staleNoteRes = [s.selected.splice(0), s.warns.splice(0)]
+      // Undefined id with empty box is refused (only explicit null permits no selection)
+      s.setBox('')
+      const undefRes = [s.env._pressed_item('done', undefined), s.warns.splice(0)]
+      // Automatic redraw with box FIXED at '' via the visibility MutationObserver hook across 0 -> 1 -> 0 live rows
+      // (no direct _bin_buttons calls on transitions)
+      wMain.widget.remove(); wDel.widget.remove()
+      const afterRemoveNote = snap(note)
+      const visObs = []
+      class AutoMO {
+        constructor(cb) { this.cb = cb }
+        observe(target) { visObs.push({ target, cb: this.cb }) }
+      }
+      const autoWin = { innerWidth: 1000 }
+      let autoDraws = 0
+      autoWin._key_buttons = { guest: () => autoDraws++ }
+      const sa = makeStage({ sharedWin: autoWin })
+      sa.env.MutationObserver = AutoMO
+      sa.makeItem('a1')
+      const autoW = sa.makeWidget({ folded: true, rows: [{ id: 'a1' }] })
+      sa.setBox('')
+      sa.env._bin_buttons(null)
+      const autoNames = () => (autoWin._key_buttons_guests?.buttons ?? []).map(b => [b.name, b.color, !!b.fixed])
+      const autoStart = [autoDraws, autoNames()]
+      // Unfold -> first live row appears; visibility hook redraws automatically with box still ''
+      autoW.host.className = 'super-container'
+      visObs[0].cb()
+      const autoAfterUnfold = [autoDraws, autoNames()]
+      // Unchanged re-fire is deduped
+      visObs[0].cb()
+      const autoAfterDup = autoDraws
+      // Refold -> last live row disappears; visibility hook drops up/down automatically with box still ''
+      autoW.host.className = 'super-container hidden'
+      visObs[0].cb()
+      const autoAfterRefold = [autoDraws, autoNames()]
+      check(
+        'global step buttons: shown and lit whenever mounted lists have a row (null, saved non-todo beside history, unsaved), omitted when empty/parked/folded/unresolvable, down->first and up->last, stale box refused with warning, auto-redrawn via visibility hook with fixed box',
+        {
+          emptyNull, emptyNote, emptyWidgetNull, noLiveNull, noLiveNote,
+          soleNull, soleSelected, multiNull, nullStepped, multiNote, noteStepped, multiUnsaved,
+          staleNullRes, staleNoteRes, undefRes, afterRemoveNote,
+          autoStart, autoAfterUnfold, autoAfterDup, autoAfterRefold,
+        },
+        {
+          emptyNull: [['dnd', DIM, false]],
+          emptyNote: [['history', '#ccc', false], ['dnd', DIM, false]],
+          emptyWidgetNull: [['dnd', DIM, false]],
+          noLiveNull: [['dnd', DIM, false]],
+          noLiveNote: [['history', '#ccc', false], ['dnd', DIM, false]],
+          soleNull: [['dnd', DIM, false], ['up', '#fff', true], ['down', '#fff', true]],
+          soleSelected: [['up', DIM, true], ['down', DIM, true]],
+          multiNull: [['dnd', DIM, false], ['up', '#fff', true], ['down', '#fff', true]],
+          nullStepped: ['m1', 'd1'],
+          multiNote: [['history', '#ccc', false], ['dnd', DIM, false], ['up', '#fff', true], ['down', '#fff', true]],
+          noteStepped: ['m1', 'd1'],
+          multiUnsaved: [['dnd', DIM, false], ['up', '#fff', true], ['down', '#fff', true]],
+          staleNullRes: [[], ['todoer: the press on "down" was not taken: the box names an item now', 'todoer: the press on "up" was not taken: the box names an item now']],
+          staleNoteRes: [[], ['todoer: the press on "down" was not taken: the box no longer names its item', 'todoer: the press on "up" was not taken: the box names another item now']],
+          undefRes: [null, ['todoer: the press on "done" was not taken: the box no longer names its item']],
+          afterRemoveNote: [['history', '#ccc', false], ['dnd', DIM, false]],
+          autoStart: [1, [['dnd', DIM, false]]],
+          autoAfterUnfold: [2, [['dnd', DIM, false], ['up', '#fff', true], ['down', '#fff', true]]],
+          autoAfterDup: 2,
+          autoAfterRefold: [3, [['dnd', DIM, false]]],
+        }
+      )
+      // Toolbar button press() callbacks advance selection for every removing action (key path tested in 8a; drops tested above)
+      const pressBtn = async (listKind, btnName, opts = {}) => {
+        const ps = makeStage()
+        ps.win._key_buttons = { guest: () => {} }
+        const first = ps.makeItem('f1', opts.first ?? {})
+        ps.makeItem('f2')
+        ps.makeWidget({
+          snoozed: listKind == 'snoozed',
+          delegated: listKind == 'delegated',
+          rows: [{ id: 'f1', ...(opts.row ?? {}) }, { id: 'f2' }],
+        })
+        ps.setBox('#f1')
+        ps.env._bin_buttons(first)
+        const btn = ps.win._key_buttons_guests.buttons.find(b => b.name == btnName)
+        await btn.press()
+        return ps.selected
+      }
+      check(
+        'toolbar button press: drawn button press() advances to the following row on every removing action (done, cancel, snooze, unsnooze, agent, owner, reply bell)',
+        await Promise.all([
+          pressBtn('main', 'done'),
+          pressBtn('main', 'cancel'),
+          pressBtn('main', 'snooze'),
+          pressBtn('snoozed', 'snooze'),
+          pressBtn('main', 'agent'),
+          pressBtn('delegated', 'owner'),
+          pressBtn('main', 'bell', { row: { waits: 'reply', bell: true } }),
+        ]),
+        [['f2'], ['f2'], ['f2'], ['f2'], ['f2'], ['f2'], ['f2']]
+      )
     }
 
     // 5. _bin_press and _bin_act('bell'): busy mark, refusals with console.warn, bell rule (todo stays,
@@ -11850,15 +12024,15 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             ['#note', ['bell', 'history', 'dnd', 'up', 'down']],
             ['#offTodo', ['history', 'agent', 'done', 'snooze', 'cancel', 'dnd', 'up', 'down']],
             ['#offTodoBell', ['bell', 'history', 'agent', 'done', 'snooze', 'cancel', 'dnd', 'up', 'down']],
-            ['#unlisted', ['history', 'dnd']],
-            ['', ['dnd']],
+            ['#unlisted', ['history', 'dnd', 'up', 'down']],
+            ['', ['dnd', 'up', 'down']],
           ]
-          // plain item with a second window peer: history, dnd, then window, no up/down
+          // plain item with a second window peer: history, dnd, window, then fixed-end up/down while rows exist
           h.s.win._todoer_windows = { peers: new Map([['peer', { seen: Date.now(), used: Date.now() }]]) }
           const plainWithWin = guestOrder('#unlisted')
           h.s.win._todoer_windows = null
           check(
-            'history all items: exact button order for main/snoozed/delegated todos (with and without bell), reply, off-list todo, and plain item alone',
+            'history all items: exact button order for main/snoozed/delegated todos (with and without bell), reply, off-list todo, plain item, and empty box with mounted rows',
             [
               rows.map(([box]) => [box, guestOrder(box)]),
               ownOrder('#t1'),
@@ -11870,8 +12044,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               rows,
               ['up', 'down', 'bell', 'history', 'agent', 'done', 'snooze', 'cancel', 'dnd'],
               ['up', 'down', 'history', 'agent', 'done', 'snooze', 'cancel', 'dnd'],
-              ['history', 'dnd'],
-              ['history', 'dnd', 'window'],
+              ['up', 'down', 'history', 'dnd'],
+              ['history', 'dnd', 'window', 'up', 'down'],
             ]
           )
         }
@@ -11901,7 +12075,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               fiveKinds.map(box => [box, false, false, { prevented: false, res: 'prior:KeyH' }]),
               0,
               [
-                ['#unsaved', ['dnd'], false, { prevented: false, res: 'prior:KeyH' }],
+                ['#unsaved', ['dnd', 'up', 'down'], false, { prevented: false, res: 'prior:KeyH' }],
                 ['#unsavedTodo', ['agent', 'done', 'snooze', 'cancel', 'dnd', 'up', 'down'], false, { prevented: false, res: 'prior:KeyH' }],
               ],
               0,
@@ -12187,16 +12361,16 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             [savedStartsNone, beforeGuest, stillUnsaved, afterGuest, hG.opened, beforeFallback, afterFallback, armed, afterSwitchDraw, afterSilentSwitch, afterSecondUnsaved, afterLostDest, afterDeleted],
             [
               [0, 0],
-              [['dnd'], false, 1],
-              [['dnd'], 1],
-              [['history', 'dnd'], 1, 0, true],
+              [['dnd', 'up', 'down'], false, 1],
+              [['dnd', 'up', 'down'], 1],
+              [['history', 'dnd', 'up', 'down'], 1, 0, true],
               ['https://github.com/olcan/vault/commits/master/items/s-unsaved-1.md'],
-              [['dnd'], 1],
-              [false, ['history', 'dnd'], 0],
+              [['up', 'down', 'dnd'], 1],
+              [false, ['up', 'down', 'history', 'dnd'], 0],
               1,
               0,
               0,
-              [['history', 'dnd'], 0, ['https://github.com/olcan/vault/commits/master/items/s-unsaved-2b.md']],
+              [['history', 'dnd', 'up', 'down'], 0, ['https://github.com/olcan/vault/commits/master/items/s-unsaved-2b.md']],
               0,
               0,
             ]
@@ -12243,8 +12417,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               1,
               40,
               10,
-              [['dnd'], 1, true, false],
-              [['history', 'dnd'], 1, 0, false, true],
+              [['dnd', 'up', 'down'], 1, true, false],
+              [['history', 'dnd', 'up', 'down'], 1, 0, false, true],
               ['https://github.com/olcan/vault/commits/master/items/s-unsaved-late.md'],
             ]
           )
@@ -12299,9 +12473,16 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           const t320 = snapAt(320)
           const t420Back = snapAt(420)
 
-          // Plain item alone (#unlisted, 1 button = 53 px): shows at 60 px, hides whole bar at 40 px (no empty pill)
+          // Plain item with mounted rows (#unlisted: up, down, history, dnd): drops dnd at 140 px, drops history at 100 px leaving up/down, hides whole bar at 60 px
           h.s.win._todoer_windows = null
           h.s.setBox('#unlisted')
+          h.s.env._bin_buttons(h.s.env._item('#unlisted'))
+          attachCssWidth(piece)
+          const pr140 = snapAt(140)
+          const pr100 = snapAt(100)
+          const pr60 = snapAt(60)
+          // Plain item alone with no mounted rows (#unlisted, history = 53 px after dnd dropped): shows at 60 px, hides whole bar at 40 px (no empty pill)
+          for (const w of [...h.s.doc.querySelectorAll('.todoer-widget')]) w.remove()
           h.s.env._bin_buttons(h.s.env._item('#unlisted'))
           attachCssWidth(piece)
           const p60 = snapAt(60)
@@ -12314,7 +12495,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
 
           check(
             'history fallback room: drops dnd first and history second when tight so released controls stay visible, restores on widen, keeps h active, hides sole history when too tight',
-            [s360, s320, hKeyAt320, s300, canAt300, t420, t360, hKeyAt360, t320, t420Back, p60, p40, h.opened, hiddenButtonDisplay],
+            [s360, s320, hKeyAt320, s300, canAt300, t420, t360, hKeyAt360, t320, t420Back, pr140, pr100, pr60, p60, p40, h.opened, hiddenButtonDisplay],
             [
               [false, ['up', 'down', 'bell', 'history', 'agent', 'done', 'snooze', 'cancel'], ['dnd'], true],
               [false, ['up', 'down', 'bell', 'agent', 'done', 'snooze', 'cancel'], ['history', 'dnd'], true],
@@ -12326,6 +12507,9 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               { prevented: true, res: null },
               [true, ['up', 'down', 'bell', 'agent', 'done', 'snooze', 'cancel', 'window'], ['history', 'dnd'], true],
               [false, ['up', 'down', 'bell', 'history', 'agent', 'done', 'snooze', 'cancel', 'window'], ['dnd'], true],
+              [false, ['up', 'down', 'history'], ['dnd'], true],
+              [false, ['up', 'down'], ['history', 'dnd'], true],
+              [true, ['up', 'down'], ['history', 'dnd'], true],
               [false, ['history'], ['dnd'], true],
               [true, ['history'], ['dnd'], true],
               [
@@ -12495,8 +12679,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             [plainOffSnap, unsavedBefore, unsavedAfter, afterOnSnap, afterFreshMove, afterClearAndBack, afterOnClose, afterPusherToggle, refusedSnap, anonNoPusher, leftWithPusher],
             [
               ['history', 'Show last change (h)', '#ccc', true, ['show last change']],
-              [['dnd'], 1],
-              [['history', 'dnd'], 0],
+              [['dnd', 'up', 'down'], 1],
+              [['history', 'dnd', 'up', 'down'], 0],
               [true, true, 'Showing last change. Hide (h)', 'rgb(102, 255, 255)', ['hide last change'], ['t1', null]],
               [true, [['t2', null]], 'rgb(102, 255, 255)'],
               [true, [[null, null], [null, null], ['t1', null]]],
@@ -13573,9 +13757,9 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       a.env._bin_buttons(null)
       const drawnNoRow = a.win._key_buttons_guests.buttons.map(x => x.name)
       check(
-        'windows button: _row_buttons omits window on every list type, and __bin_buttons places window before fixed-end up/down (or alone without a row)',
+        'windows button: _row_buttons omits window on every list type, and __bin_buttons places window before fixed-end up/down (also with no selection while rows exist)',
         [rowBtnNames(t1).includes('window'), rowBtnNames(rep).includes('window'), rowBtnNames(del).includes('window'), drawnWithRow, drawnNoRow],
-        [false, false, false, ['bell', 'agent', 'done', 'snooze', 'cancel', 'dnd', 'window', 'up', 'down'], ['dnd', 'window']]
+        [false, false, false, ['bell', 'agent', 'done', 'snooze', 'cancel', 'dnd', 'window', 'up', 'down'], ['dnd', 'window', 'up', 'down']]
       )
     }
 
@@ -17615,11 +17799,11 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         a.win._key_buttons_guests?.buttons?.map(x => x.name) ?? [],
       ]
       check(
-        'windows partner tells none clears mark: clearing partner target unmarks row and drops row buttons while list box stays #todo',
+        'windows partner tells none clears mark: clearing partner target unmarks row and drops row buttons (keeping dnd, window, and global up/down) while list box stays #todo',
         [before, afterClear],
         [
           [true, 'cl1'],
-          ['#todo', false, null, ['dnd', 'window']],
+          ['#todo', false, null, ['dnd', 'window', 'up', 'down']],
         ]
       )
     }
@@ -28737,19 +28921,37 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       b.resetSaves()
       const list = w.mainW.querySelector('.list')
       const snzBin = w.mainW.querySelector('.snooze.bin')
+      w.setBox('#a')
       const rowA = list.children.find(el => el.getAttribute('data-id') == 'a')
       snzBin.appendChild(rowA)
       list.sortable.options.onEnd({ item: rowA, to: snzBin, oldIndex: 0 })
-      await Promise.resolve()
-      await Promise.resolve()
-      const afterDrop = [w.env._dnd_on(), a.saves, a._global_store._todoer?.wake?.by ?? null, 'snooze_count' in (a._global_store._todoer ?? {}), w.count(w.mainW)]
+      await new Promise(r => setImmediate(r))
+      const afterDrop = [w.env._dnd_on(), a.saves, a._global_store._todoer?.wake?.by ?? null, 'snooze_count' in (a._global_store._todoer ?? {}), w.count(w.mainW), w.getBox()]
       const rowB = w.mainW.querySelector('.list').children.find(el => el.getAttribute('data-id') == 'b')
       const actOk = await w.env._bin_act('snooze', b, rowB, false)
       const afterAct = [actOk, b.saves, b._global_store._todoer?.wake?.by ?? null, 'snooze_count' in (b._global_store._todoer ?? {}), w.count(w.mainW)]
       check(
-        'wait: dialog answer { wait: true } reaches both callers (snooze_bin drop and _bin_act)',
+        'wait: dialog answer { wait: true } reaches both callers (snooze_bin drop leaves selection unchanged; _bin_act returns true)',
         { afterDrop, afterAct },
-        { afterDrop: [true, 1, 'wait', false, '1'], afterAct: [true, 1, 'wait', false, '2'] }
+        { afterDrop: [true, 1, 'wait', false, '1', '#a'], afterAct: [true, 1, 'wait', false, '2'] }
+      )
+      // Drop onto orange do-not-disturb row also leaves selection unchanged after microtasks settle
+      const wd = mkDnd({ now: T0, pinnedStore: { _todoer: { '#todo': 's_x,s_y', version: 1 } } })
+      wd.makeItem('x', '#x\n#todo first', { todo: true, time: T0 })
+      wd.makeItem('y', '#y\n#todo second', { todo: true, time: T0 - 1 })
+      wd.render()
+      wd.env._dnd_toggle(true)
+      wd.setBox('#x')
+      const dList = wd.mainW.querySelector('.list')
+      const dBanner = wd.banner(wd.mainW)
+      const rowX = dList.children.find(el => el.getAttribute('data-id') == 'x')
+      dBanner.appendChild(rowX)
+      dList.sortable.options.onEnd({ item: rowX, to: dBanner, oldIndex: 0 })
+      await new Promise(r => setImmediate(r))
+      check(
+        'drop no-advance: dropping a todo onto the orange do-not-disturb row leaves selection unchanged',
+        [wd.rows(wd.mainW), wd.count(wd.mainW), wd.getBox()],
+        [['y'], '1', '#x']
       )
     })())
 
@@ -28844,6 +29046,44 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       resG({ wait: true })
       await Promise.resolve(); await Promise.resolve(); await Promise.resolve()
       const resDropGone = [w.env._dnd_on(), g.saves, w.getBox(), w.rows(w.mainW).includes('g')]
+      // Same snooze_bin drop when deleted mid-dialog, followed by a TIME answer, using a handle
+      // whose store getters throw after deletion: zero selections, zero writes, zero unhandled rejections
+      const gt = w.makeItem('gt', '#gt\n#todo drop-gone-time', { todo: true, time: T0 - 4 })
+      w.render()
+      w.setBox('#gt')
+      let gtSelects = 0
+      const origSelGt = w.env._select_item
+      w.env._select_item = it => (gtSelects++, origSelGt(it))
+      const gtUnhandled = []
+      const onGtRej = err => gtUnhandled.push(err?.message ?? String(err))
+      process.on('unhandledRejection', onGtRej)
+      let resGt
+      let gtThrows = 0
+      try {
+        w.env._snooze_dialog = () => new Promise(r => { resGt = r })
+        const listGt = w.mainW.querySelector('.list')
+        const snzBinGt = w.mainW.querySelector('.snooze.bin')
+        const rowGt = listGt.children.find(el => el.getAttribute('data-id') == 'gt')
+        snzBinGt.appendChild(rowGt)
+        listGt.sortable.options.onEnd({ item: rowGt, to: snzBinGt, oldIndex: 0 })
+        w.removeItem('gt')
+        gt.resetSaves()
+        Object.defineProperty(gt, 'global_store', {
+          configurable: true,
+          get() { gtThrows++; throw new Error('deleted item handle: global_store') },
+        })
+        Object.defineProperty(gt, '_global_store', {
+          configurable: true,
+          get() { gtThrows++; throw new Error('deleted item handle: _global_store') },
+        })
+        resGt({ time: T0 + 3_600_000, notify: false })
+        await new Promise(r => setImmediate(r))
+        await new Promise(r => setImmediate(r))
+      } finally {
+        process.off('unhandledRejection', onGtRej)
+        w.env._select_item = origSelGt
+      }
+      const resDropGoneTime = [gtSelects, gt.saves, gtThrows, w.getBox(), w.rows(w.mainW).includes('gt'), gtUnhandled]
       // Banner drop when item deleted mid-drag: must not throw, leaves banner intact, no sync destroy
       const z = w.makeItem('z', '#z\n#todo banner-gone', { todo: true, time: T0 - 5 })
       w.render()
@@ -28865,15 +29105,106 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       }
       const resBannerGone = [bannerErr, z.saves, dnd.children.length, dnd.firstChild?.className ?? '', w.rows(w.mainW).includes('z'), syncDestroyed]
       check(
-        'wait s2: deferred dialog refused on delegation, tag removal, or deletion, and banner drop on deleted item does not throw',
-        { resDel, resUntag, resGone, resDropGone, resBannerGone },
+        'wait s2: deferred dialog refused on delegation, tag removal, or deletion (wait and timed answers), and banner drop on deleted item does not throw',
+        { resDel, resUntag, resGone, resDropGone, resDropGoneTime, resBannerGone },
         {
           resDel: [false, false, 0, null],
           resUntag: [false, false, 0, null],
           resGone: [false, false, 0, null],
           resDropGone: [false, 0, '#g', false],
+          resDropGoneTime: [0, 0, 0, '#gt', false, []],
           resBannerGone: [null, 0, 1, 'list-item', false, false],
         }
+      )
+      // Detached drop chains (delegate, takeback, snooze, delete) swallow both promise rejections
+      // and synchronous throws inside their .then callbacks without emitting unhandledRejection
+      const rejW = mkDnd({ now: T0 })
+      const rSnz = rejW.makeItem('rs', '#rs\n#todo snooze rej', { todo: true, time: T0 })
+      const rSnzCb = rejW.makeItem('rsc', '#rsc\n#todo snooze cb', { todo: true, time: T0 - 1 })
+      rejW.makeItem('ra', '#ra\n#todo agent rej', { todo: true, time: T0 - 2 })
+      rejW.makeItem('rac', '#rac\n#todo agent cb', { todo: true, time: T0 - 3 })
+      rejW.makeItem('ro', '#ro\n#todo owner rej', {
+        todo: true, time: T0 - 4,
+        store: { _agent: { state: { held: 'agent', reason: 'working', epoch: 1, rev: 1, surfaced: 0, updated: T0 } } },
+      })
+      rejW.makeItem('roc', '#roc\n#todo owner cb', {
+        todo: true, time: T0 - 5,
+        store: { _agent: { state: { held: 'agent', reason: 'working', epoch: 1, rev: 1, surfaced: 0, updated: T0 } } },
+      })
+      rejW.makeItem('rx', '#rx\n#todo del rej', { todo: true, time: T0 - 6 })
+      rejW.makeItem('rxc', '#rxc\n#todo del cb', { todo: true, time: T0 - 7 })
+      rejW.render()
+      let rejSelects = 0
+      const origRejSel = rejW.env._select_item
+      rejW.env._select_item = it => (rejSelects++, origRejSel(it))
+      const dropUnhandled = []
+      const onDropRej = err => dropUnhandled.push(err?.message ?? String(err))
+      process.on('unhandledRejection', onDropRej)
+      try {
+        const dropOn = (widget, itemId, binSel) => {
+          const l = widget.querySelector('.list')
+          const b = widget.querySelector(binSel)
+          const row = l.children.find(el => el.getAttribute('data-id') == itemId)
+          const idx = l.children.indexOf(row)
+          b.appendChild(row)
+          l.sortable.options.onEnd({ item: row, to: b, oldIndex: idx })
+          return l
+        }
+        rejW.env._snooze_dialog = () => Promise.reject(new Error('snooze-rej'))
+        dropOn(rejW.mainW, rSnz.id, '.snooze.bin')
+        Object.defineProperty(rSnzCb, 'global_store', {
+          configurable: true,
+          get() { throw new Error('snooze-cb-throw') },
+        })
+        rejW.env._snooze_dialog = () => Promise.resolve({ time: T0 + 3_600_000, notify: false })
+        dropOn(rejW.mainW, rSnzCb.id, '.snooze.bin')
+        rejW.env._delegate = () => Promise.reject(new Error('delegate-rej'))
+        dropOn(rejW.mainW, 'ra', '.agent.bin')
+        rejW.env._delegate = () => Promise.resolve(false)
+        const mainList = rejW.mainW.querySelector('.list')
+        const origInsertMain = mainList.insertBefore.bind(mainList)
+        mainList.insertBefore = () => { throw new Error('main-cb-throw') }
+        dropOn(rejW.mainW, 'rac', '.agent.bin')
+        rejW.env._delete_listed = () => Promise.reject(new Error('delete-rej'))
+        dropOn(rejW.mainW, 'rx', '.cancel.bin')
+        rejW.env._delete_listed = () => Promise.resolve(false)
+        dropOn(rejW.mainW, 'rxc', '.cancel.bin')
+        rejW.env._takeback = () => Promise.reject(new Error('takeback-rej'))
+        dropOn(rejW.delW, 'ro', '.owner.bin')
+        rejW.env._takeback = () => Promise.resolve(false)
+        const delList = rejW.delW.querySelector('.list')
+        delList.insertBefore = () => { throw new Error('del-cb-throw') }
+        dropOn(rejW.delW, 'roc', '.owner.bin')
+        await new Promise(r => setImmediate(r))
+        await new Promise(r => setImmediate(r))
+        mainList.insertBefore = origInsertMain
+      } finally {
+        process.off('unhandledRejection', onDropRej)
+        rejW.env._select_item = origRejSel
+      }
+      check(
+        'drop detached chains: delegate, takeback, snooze, and delete swallow promise rejections and callback throws without unhandledRejection or selection',
+        [rejSelects, dropUnhandled],
+        [0, []]
+      )
+      // Automatic redraw with fixed empty box via _on_item_change -> __render across 0 -> 1 -> 0 live rows
+      const rw = mkDnd({ now: T0 })
+      let rDraws = 0
+      rw.win._key_buttons = { guest: () => rDraws++ }
+      rw.setBox('')
+      rw.render()
+      const rNames = () => rw.btns().map(b => b.name)
+      const r0 = [rDraws, rNames()]
+      rw.makeItem('only', '#only\n#todo first live row', { todo: true, time: T0 })
+      rw.env._on_item_change('only')
+      const r1 = [rDraws, rNames()]
+      rw.removeItem('only')
+      rw.env._on_item_change('only')
+      const r2 = [rDraws, rNames()]
+      check(
+        'global step buttons auto-redraw: _on_item_change -> __render adds and removes up/down across 0 -> 1 -> 0 live rows while box stays empty',
+        [rw.getBox(), r0, r1, r2],
+        ['', [1, ['dnd']], [2, ['dnd', 'up', 'down']], [3, ['dnd']]]
       )
     })())
     {
