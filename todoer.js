@@ -2448,8 +2448,8 @@ const _BIN_BUTTONS = [
   { name: 'window', title: 'Link with the other window (w)', color: 'rgba(255, 255, 255, 0.25)', icon: 'M1.5 3.5h5.5v9h-5.5zM9 3.5h5.5v9H9z' },
   // the row before and the row after the selected one, across the lists on the page (the keys k and j do the same):
   // handed last and marked `fixed` so they stay at the group's fixed end (right inline, left on a second row or own piece)
-  { name: 'up', title: 'Previous row (k)', color: '#fff', fixed: true, icon: 'M3.5 10l4.5-4.5 4.5 4.5' },
-  { name: 'down', title: 'Next row (j)', color: '#fff', fixed: true, icon: 'M3.5 6l4.5 4.5 4.5-4.5' },
+  { name: 'up', title: 'Previous row (k; Shift+k in other window)', color: '#fff', fixed: true, icon: 'M3.5 10l4.5-4.5 4.5 4.5' },
+  { name: 'down', title: 'Next row (j; Shift+j in other window)', color: '#fff', fixed: true, icon: 'M3.5 6l4.5 4.5 4.5-4.5' },
 ]
 const _BIN_BUTTONS_CSS = `
 .todoer-bin-buttons { position: fixed; left: 0; bottom: 0; z-index: 88; display: flex; align-items: center; gap: 18px; box-sizing: border-box; height: 44px; margin: 0; padding: 0 14px; border-top: 1px solid rgba(255, 255, 255, 0.09); border-right: 1px solid rgba(255, 255, 255, 0.09); border-top-right-radius: 12px; background: rgba(17, 17, 17, 0.65); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); box-shadow: 0 0 12px rgba(0, 0, 0, 1) }
@@ -2902,15 +2902,16 @@ function _row_step(id, by) {
 // and the done key never becomes the way to clear a bell (the owner, 2026-11-25: "i don't want to
 // accidentally remove an actual task row, since clearing a notification is a much lighter
 // operation"). Only a plain press counts (except Shift+h, which follows the selected saved item's
-// history link whenever available, whether last-change view is on or off), and never while a field
-// has the focus. True where the key was the rows'
+// history link whenever available, whether last-change view is on or off, and Shift+j/k, which
+// step and select saved rows with force_other like Shift+click, repeating while held), and never
+// while a field has the focus. True where the key was the rows'
 function _on_row_key(key, e) {
   const shift_history = key == 'KeyH' && !!e?.shiftKey
   const by = !shift_history && (key == 'KeyJ' ? 1 : key == 'KeyK' ? -1 : 0)
   const bin = !shift_history && !by && Object.hasOwn(_BIN_KEYS, key) ? _BIN_KEYS[key] : null
   const dnd = !shift_history && key == 'KeyZ' // do-not-disturb switch, on every non-fixed view
   const win = !shift_history && key == 'KeyW' // the window's switch, wherever its button shows
-  if ((!shift_history && !by && !bin && !dnd && !win) || e?.metaKey || e?.ctrlKey || e?.altKey || (!shift_history && e?.shiftKey)) return false
+  if ((!shift_history && !by && !bin && !dnd && !win) || e?.metaKey || e?.ctrlKey || e?.altKey || (!shift_history && !by && e?.shiftKey)) return false
   const active = document.activeElement
   if (active && (active.isContentEditable || ['TEXTAREA', 'INPUT', 'SELECT'].includes(active.tagName))) return false
   if (shift_history) {
@@ -2947,7 +2948,7 @@ function _on_row_key(key, e) {
   const found = named ? _bin_row(named) : null
   const next = _row_beside(found?.row ?? null, by)
   if (!next) return !!found // (with a row selected, nothing to go to is still the rows'; with none, it goes on)
-  _select_item(next)
+  _select_item(next, null, false, !!e?.shiftKey && !!next.saved_id)
   return true
 }
 
@@ -3006,6 +3007,8 @@ const _ROW_SHORTCUTS = [
   { keys: 'j', does: 'the first row', when: 'no row is selected: of the lists on the page', active: () => _row_goes(1, false) },
   { keys: 'k', does: 'the previous row', when: 'a row is selected: through every list on the page, round and round', active: () => _row_goes(-1, true) },
   { keys: 'k', does: 'the last row', when: 'no row is selected: of the lists on the page', active: () => _row_goes(-1, false) },
+  { keys: 'Shift+j', does: 'the next row in the other window', when: 'another window of the app is open, and the next or first row is saved (links if needed)', active: () => typeof _send_can_open_other == 'function' && _send_can_open_other() && !!_row_beside(_row_now().found?.row ?? null, 1)?.saved_id },
+  { keys: 'Shift+k', does: 'the previous row in the other window', when: 'another window of the app is open, and the previous or last row is saved (links if needed)', active: () => typeof _send_can_open_other == 'function' && _send_can_open_other() && !!_row_beside(_row_now().found?.row ?? null, -1)?.saved_id },
   { keys: 'a', does: 'delegate to the agent', when: 'a todo is selected' + _ROW_SAVED, active: () => _row_can('agent') },
   { keys: 'd', does: 'done', when: 'a todo of the main or the snoozed list is selected' + _ROW_SAVED, active: () => _row_can('done') },
   { keys: 's', does: 'snooze', when: 'a todo of the main list is selected', active: () => _row_can('snooze') && !_row_now().snoozed },
