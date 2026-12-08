@@ -14130,7 +14130,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       )
     }
 
-    // 13. who takes what (3 windows): addressed always taken; unaddressed taken only by switch-on window from its _send_peer, not another window, and never when switch is off
+    // 13. who takes what (3 windows): all three windows share the link; counterpart prefers showing peer (used last), else last used; ignored when switch is off
     {
       const bus = makeBus()
       const a = makeWindow(bus, { id: 'A', now: 1_700_000_000_000 })
@@ -14155,7 +14155,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       b.env._send_selected(b.items.get('k1'), true)
       bus.flush()
       const offMarks = [a.env._row_now().named?.id ?? null, c.getBox()]
-      // turn A's switch ON: B's unasked selection marks A's row (box stays ''), C ignored
+      // turn A's switch ON: B (used last) marks A's row (box stays ''); C has lower used so B stays A's counterpart
       a.env._send_toggle(true)
       bus.flush()
       b.env._send_selected(b.items.get('k2'), true)
@@ -14172,7 +14172,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       c.env._send_selected(c.items.get('k3'), true)
       bus.flush()
       const afterCNowPeer = [a.getBox(), a.env._row_now().named?.id ?? null]
-      // asked message from A to C is taken by C (and B stays untouched), and asked selection from C is taken by A
+      // asked message from A to C is taken by C (B untouched); asked selection from C goes to showing counterpart B
       c.makeWidget({ rows: [{ id: 'k4' }, { id: 'k1' }] })
       a.env._send_selected(a.items.get('k4'), true, null, true)
       bus.flush()
@@ -14181,9 +14181,9 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       bus.flush()
       const afterCAskedA = [a.getBox(), b.getBox()]
       check(
-        'windows routing (3 windows): only the linked pair exchange selections (both directions, asked and unasked), partner shifts to window used last, unlinked third window ignored',
+        'windows routing (3 windows): all three windows are linked, counterpart prefers showing peer then last used, and third window exchanges selections',
         [offMarks, afterB, afterCWhilePeerB, peerNow, afterCNowPeer, afterAddressed, afterCAskedA],
-        [[null, ''], ['', 'k2', ''], 'k2', 'C', ['', 'k3'], ['#k4', ''], ['#k1', '']]
+        [[null, ''], ['', 'k2', ''], 'k2', 'C', ['', 'k3'], ['#k4', ''], ['', '#k1']]
       )
     }
 
@@ -14656,11 +14656,11 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       check(
         'windows _send_partner: none, peer naming me, naming another, stale boundary, newest when multiple, and own switch using _send_peer',
         [beforeStart, empty, peerOff, toOther, atBoundary, pastStale, newestNaming, ownOnUsesPeer],
-        [null, null, null, null, 'pMe', null, 'pNewer', 'pNewer']
+        [null, null, null, 'pOther', 'pMe', 'pOther', 'pNewer', 'pNewer']
       )
     }
 
-    // 20. two looks of _window_button in two windows and three (plain dim vs whole-lit cyan, following _send_peer changes via hello)
+    // 20. two looks of _window_button in two windows and three (plain dim unlinked vs identical whole-lit cyan across all three linked windows)
     {
       const OUTLINE = 'M1.5 3.5h5.5v9h-5.5zM9 3.5h5.5v9H9z'
       const lookOf = btn => (!btn ? null : [btn.title, btn.color, btn.icon == OUTLINE ? (btn.color == 'rgb(102, 255, 255)' ? 'lit' : 'plain') : 'bad'])
@@ -14679,11 +14679,11 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       a.env._send_press()
       bus.flush()
       const linked2 = [lookOf(a.env._window_button()), lookOf(b.env._window_button())]
-      // C joins (unfocused, used=0 < B's used): A lit, B STILL lit, C plain!
+      // C joins (unfocused, used=0 < B's used): all three windows are lit cyan
       c.env._start_windows()
       bus.flush()
       const withThird = [lookOf(a.env._window_button())[2], lookOf(b.env._window_button())[2], lookOf(c.env._window_button())[2]]
-      // C is focused -> A sees _send_peer change B -> C and sends hello with to:'C' -> B becomes plain, C becomes lit!
+      // C is focused (no targets) -> A updates counterpart to:'C' via hello -> all three stay lit cyan
       bus.sent.length = 0
       advanceAll(bus, [a, b, c], 2000)
       c.fireWin('focus')
@@ -14691,7 +14691,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       const helloFromA = bus.sent.filter(m => m.from == 'A' && m.data.type == 'hello').map(m => m.data.to)
       const afterCFocus = [lookOf(a.env._window_button())[2], lookOf(b.env._window_button())[2], lookOf(c.env._window_button())[2]]
       check(
-        'windows button looks (2 and 3 windows): plain dim and identical whole-lit cyan follow _send_peer changes via hello',
+        'windows button looks (2 and 3 windows): plain dim unlinked and identical whole-lit cyan across all three windows once linked',
         [unlinked2, linked2, withThird, helloFromA, afterCFocus],
         [
           [
@@ -14702,9 +14702,9 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             ['Linked with the other window. Unlink (w)', 'rgb(102, 255, 255)', 'lit'],
             ['Linked with the other window. Unlink (w)', 'rgb(102, 255, 255)', 'lit'],
           ],
-          ['lit', 'lit', 'plain'],
+          ['lit', 'lit', 'lit'],
           ['C'],
-          ['lit', 'plain', 'lit'],
+          ['lit', 'lit', 'lit'],
         ]
       )
     }
@@ -14742,7 +14742,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       c.env._start_windows()
       bus.flush()
       const afterCJoin = [a.binCalls.length, b.binCalls.length]
-      // C focused -> A switches to:'C' -> B draws (right->plain), C draws (plain->right), A does NOT draw!
+      // C focused -> all three stay lit -> none of A, B, C redraws
       a.binCalls.length = 0
       b.binCalls.length = 0
       c.binCalls.length = 0
@@ -14750,7 +14750,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       c.fireWin('focus')
       bus.flush()
       const afterTargetSwitch = [a.binCalls.length, b.binCalls.length, c.binCalls.length]
-      // A unlinks -> C draws (right->plain), B does NOT draw (already plain)!
+      // A unlinks -> both B and C redraw from lit to plain
       b.binCalls.length = 0
       c.binCalls.length = 0
       a.env._send_press()
@@ -14759,7 +14759,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       check(
         'windows look redraw: buttons redrawn exactly when look changes and not on unchanged messages',
         [aAfterBJoin, bAfterAOn, bAfterSameHello, afterCJoin, afterTargetSwitch, afterUnlink],
-        [1, 1, 0, [0, 0], [0, 1, 1], [0, 1]]
+        [1, 1, 0, [0, 0], [0, 0, 0], [1, 1]]
       )
     }
 
@@ -14782,7 +14782,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       advanceAll(bus, [a, b, c], 2000)
       b.fireWin('focus')
       bus.flush()
-      // (a) unlinked A presses w -> A and B linked (C unlinked), targetless B marks ux
+      // (a) unlinked A presses w -> all three (A, B, C) linked, targetless B marks ux
       const pAOn = pressW(a)
       const afterAOn = [a.win._todoer_windows.linked(), b.win._todoer_windows.linked(), b.env._send_partner(), c.env._send_partner(), wB.rowNodes.get('ux').classList.contains('selected')]
       // (b) targetless non-holder B presses w -> sends unlink to A, does NOT turn B on; link ends in both AND B's row highlight clears!
@@ -14807,7 +14807,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         [pAOn, afterAOn, pBOff, bSentTypes, afterBOff, pBOn, afterBOn, pAOff, afterAOff],
         [
           true,
-          [true, true, 'A', null, true],
+          [true, true, 'A', 'A', true],
           true,
           [['unlink', 'A']],
           [false, false, null, null, false],
@@ -15485,7 +15485,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       bus.sent.length = 0
       const showingPrev = pressW(b)
       const showingUnlinked = [a.env._send_on(), b.env._send_on(), bus.sent.filter(m => m.from == 'B').map(m => [m.data.type, m.data.to])]
-      // re-link A -> B, then third window C joins (unfocused) -> in C, entry 1 (link) active alone while A and B list unlink
+      // re-link A -> B, then third window C joins (unfocused) -> all three (A, B, C) list unlink active alone
       advanceAll(bus, [a, b], 100)
       pressW(a)
       const c = makeWindow(bus, { id: 'C', now: a.clock.now })
@@ -15521,7 +15521,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           [[[LINK, false], [UNLINK, false]], false, [false, 1]],
           [[[[LINK, true], [UNLINK, false]], [[LINK, true], [UNLINK, false]]], true],
           [[[[LINK, false], [UNLINK, true]], [[LINK, false], [UNLINK, true]]], true, [false, false, [['unlink', 'A']]]],
-          [[[LINK, false], [UNLINK, true]], [[LINK, false], [UNLINK, true]], [[LINK, true], [UNLINK, false]]],
+          [[[LINK, false], [UNLINK, true]], [[LINK, false], [UNLINK, true]], [[LINK, false], [UNLINK, true]]],
           [true, [false, false, [[LINK, true], [UNLINK, false]]]],
           [[[LINK, false], [UNLINK, true]], true, [false, [[LINK, false], [UNLINK, false]]]],
         ]
@@ -17309,14 +17309,14 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         await Promise.resolve()
         return [holders, linkedFlags, partners, [r1, r2, r3], [partner?.getBox(), holder?.getBox()]]
       }
-      const dupHigher = await runDup('C') // C > A: C holds record, B + C linked, A unlinked
-      const dupLower = await runDup('0') // 0 < A: A keeps record, A + B linked, 0 unlinked
+      const dupHigher = await runDup('C') // C > A: C holds record, all three linked
+      const dupLower = await runDup('0') // 0 < A: A keeps record, all three linked
       check(
-        "windows duplicated tab: C copying A's stored record leaves one holder, linked pair takes each other's show, third window is unlinked",
+        "windows duplicated tab: C copying A's stored record leaves one holder and all three windows are linked and accept show",
         [dupHigher, dupLower],
         [
-          [['C'], [false, true, true], [null, 'C', 'B'], [true, true, false], ['#dp1', '#dp2']],
-          [['A'], [true, true, false], ['B', 'A', null], [true, true, false], ['#dp1', '#dp2']],
+          [['C'], [true, true, true], ['B', 'A', 'B'], [true, true, true], ['#dp1', '#dp2']],
+          [['A'], [true, true, true], ['B', 'A', 'B'], [true, true, true], ['#dp1', '#dp2']],
         ]
       )
     }
@@ -20678,7 +20678,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             unlinkedBye: [['#one'], false, null, '#startC', null],
             linkedBye: [['#one'], true, 'C3B', '#startC'],
             superseded: [0, 0, 0],
-            afterUnlinked3: ['#startA', '#one', '#startC', 'W3A', null],
+            afterUnlinked3: ['#startA', '#one', '#startC', 'W3C', 'W3B'],
             afterHolderB3: ['#startA', '#two', '#startC'],
           }
         )
@@ -21584,11 +21584,15 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           const tooks = busT.sent.slice(sent0).filter(m => m.from == 'TB' && m.data.type == 'took').length
           return [ret, tB.getBox() === box0, tooks]
         }
-        // (1) Not partner: C sends query to B; unlinked window refuses; wrong `to` refuses
+        // (1) Live same-account third window TC accepted while linked (Point 5); direct call from unknown peer refused; other account refused
+        const savedSelBeforeC = bW.sel
+        const savedSeenBeforeC = bW.seen_at
         const refNotPartner = checkRefuse('non-partner', () => {
           busT.inject(tB.win._todoer_windows.channel, { type: 'query', id: 'TC', uid: 'u1', tag: '#evil', to: 'TB', n: 'TC:1', at: baseAt + 100, until: tB.clock.now + 2000 })
-          return tB.env._send_take_query({ id: 'TC', tag: '#evil', to: 'TB', n: 'TC:2', at: baseAt + 100, until: tB.clock.now + 2000 })
+          return tB.env._send_take_query({ id: 'TU_UNKNOWN', tag: '#evil', to: 'TB', n: 'TU:2', at: baseAt + 200, until: tB.clock.now + 2000 })
         })
+        bW.sel = savedSelBeforeC
+        bW.seen_at = savedSeenBeforeC
         const refWrongTo = checkRefuse('wrong-to', () =>
           tB.env._send_take_query({ id: 'TA', tag: '#wrong', to: 'TC', n: 'TA:9', at: baseAt + 100, until: tB.clock.now + 2000 })
         )
@@ -21671,7 +21675,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               order: ['blur', ['set', '#search', { scroll: true }], ['post', 'took', 'TA:1', null]],
               echoSelected: 0,
             },
-            refNotPartner: [false, true, 0],
+            refNotPartner: [false, false, 1],
             refWrongTo: [false, true, 0],
             refPastUntil: [false, true, 0],
             refOlderStamp: [false, true, 0],
@@ -22486,6 +22490,12 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           at: (rB.win._todoer_windows.seen_at ?? 0) + 100, until: rB.clock.now + 2000, user: true,
         })
         const qNonPartnerCheck = [rB.getBox(), seamLog.slice()]
+        seamLog.length = 0
+        busR.inject(rB.win._todoer_windows.channel, {
+          type: 'query', id: 'RD', uid: 'u2', tag: '#q_other_acct', to: 'RB', n: 'RD:1',
+          at: (rB.win._todoer_windows.seen_at ?? 0) + 100, until: rB.clock.now + 2000, user: true,
+        })
+        const qOtherAcctCheck = [rB.getBox() === '#q_other_acct', seamLog.slice()]
 
         // (7) Unasked `selected` (target window B tells list window A): carries NO `user` field, and A never calls seam
         const seamLogA = []
@@ -22514,7 +22524,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           'relayed channel input: asks carry window._user_input() (carried across _send_when_saved), unasked carries none, and takes use window._carry_channel_input only for user asks during onmessage (including late items and queries)',
           {
             noApiCheck, falseUserCheck, trueUserCheck, lateBeforeArrival, lateAfterArrival,
-            unsavedClickCheck, unsavedPassiveCheck, qTrueCheck, qFalseCheck, qNonPartnerCheck,
+            unsavedClickCheck, unsavedPassiveCheck, qTrueCheck, qFalseCheck, qNonPartnerCheck, qOtherAcctCheck,
             unaskedCheck, olderAppCheck,
           },
           {
@@ -22527,7 +22537,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             unsavedPassiveCheck: [false, 'id:u2', []],
             qTrueCheck: [true, '#q_user', [['capture', true], ['run', true]]],
             qFalseCheck: [false, '#q_passive', []],
-            qNonPartnerCheck: ['#q_passive', []],
+            qNonPartnerCheck: ['#q_evil', [['capture', true], ['run', true]]],
+            qOtherAcctCheck: [false, []],
             unaskedCheck: [false, false, []],
             olderAppCheck: [true, true, '#q_old'],
           }
@@ -22537,7 +22548,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       // 49b. Linked-window last-change toggle over mindpage_todoer_windows:
       //      pressing history in the list window (A) lights both strips, shows the view ONLY in
       //      the displaying partner (B), follows selection changes in B, closes both on B's
-      //      on_close, and leaves an unlinked third window (C) independent.
+      //      on_close, across all three linked windows (A, B, C).
       {
         const busLC = makeBus()
         const wA = makeWindow(busLC, { id: 'LCA', now: 1_700_000_270_000 })
@@ -22563,12 +22574,12 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         wB.advance(500); wB.fireWin('focus', {}); busLC.flush()
         wA.advance(500)
         wA.makeWidget({ rows: [{ id: 'x1', pageY: 600 }, { id: 'x2', pageY: 640 }] })
-        wA.env._send_press(); busLC.flush() // A linked with B; C unlinked
+        wA.env._send_press(); busLC.flush() // links all three (A, B, C)
         wA.setBox('#todo'); wA.env._on_search('#todo'); busLC.flush()
         wB.setBox('#x1'); wB.env._on_search('#x1'); busLC.flush()
         wC.setBox('#x1'); wC.env._on_search('#x1'); busLC.flush()
 
-        // Toggle ON from list window A -> A stays off-screen-clear, B shows x1, C stays off
+        // Toggle ON from list window A -> A stays off-screen-clear, B and linked C both show x1
         await wA.env._bin_press('history', 'x1')
         busLC.flush()
         const afterOnFromA = [
@@ -22594,7 +22605,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           lcState.get(wB).shown,
         ]
 
-        // Toggle ON in unlinked C -> C opens x1 without affecting linked A or B
+        // Toggle ON in linked C -> all three (C, A, B) turn ON
         await wC.env._bin_press('history', 'x1')
         busLC.flush()
         const afterUnlinkedC = [
@@ -22604,10 +22615,11 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           !!wB.win._todoer_last_change,
         ]
 
-        // Pre-link disagreement: unlink, C turns OFF, A turns ON while unlinked (newer decision),
-        // B stays OFF, then B links with A (A was focused more recently than C) -> both ON, B shows x2, C stays OFF
+        await wC.env._bin_press('history', 'x1'); busLC.flush() // reset all three OFF before testing pre-link disagreement
+        // Pre-link disagreement: unlink, C stays OFF, A turns ON while unlinked (newer decision),
+        // B stays OFF, then B links -> all three ON, B shows x2, C shows x1
         wA.env._send_press(); busLC.flush() // unlink A and B
-        await wC.env._bin_press('history', 'x1'); busLC.flush() // C is OFF so any leak from A/B would flip it ON
+        // C is already OFF while unlinked
         wA.advance(1000); wA.fireWin('focus', {}); busLC.flush()
         wA.setBox('#x1'); wA.env._on_search('#x1')
         await wA.env._bin_press('history', 'x1') // A decides ON while unlinked
@@ -22623,7 +22635,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         ]
 
         // Reader reload while toggle is ON: B leaves and fresh B2 reloads (keeping B's sessionStorage,
-        // focused, with no toggle state yet) -> B2 rejoins A, adopts ON, shows x2; C stays OFF untouched.
+        // focused, with no toggle state yet) -> B2 rejoins, adopts ON, shows x2; linked C stays ON on x1.
         // Also check non-holder reader reload on a dedicated pair (A holds SEND_KEY, B reloads fresh).
         wB.fireWin('pagehide', {}); busLC.flush()
         const wB2 = makeWindow(busLC, { id: 'LCB2', now: 1_700_000_272_000, focused: true, storage: wB.storage })
@@ -22671,7 +22683,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         rB2.setBox('#x1'); rB2.env._start_windows(); rB2.env._on_search('#x1'); busRel.flush()
         const afterNonHolderReload = [!!rA.win._todoer_last_change, !!rB2.win._todoer_last_change, rB2Shown]
 
-        // Crossed presses before delivery (synchronized clocks): A presses OFF then ON while B2 presses OFF -> both converge on ON, B2 shows x2, C stays OFF
+        // Crossed presses before delivery (synchronized clocks): A presses OFF then ON while B2 presses OFF -> all three converge on ON, B2 shows x2, C shows x1
         const crossAt = Math.max(wA.env.Date.now(), wB2.env.Date.now()) + 1000
         wA.advance(crossAt - wA.env.Date.now())
         wB2.advance(crossAt - wB2.env.Date.now())
@@ -22689,7 +22701,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         ]
 
         // Unlink keeps each window's state independent; C turns ON; equal-time disagreement on re-link
-        // breaks by lower window id ('LCA' < 'LCB2') -> both OFF, B2 clears x2, C stays ON untouched
+        // breaks by lower window id ('LCA' < 'LCB2') -> all three OFF, B2 clears x2, C clears x1
         wB2.env._send_press(); busLC.flush() // unlink: both stay ON
         const afterUnlink = [!!wA.win._todoer_last_change, !!wB2.win._todoer_last_change, recB2.shown]
         await wC.env._bin_press('history', 'x1'); busLC.flush() // C is ON so any leak from A/B2 going OFF would flip it OFF
@@ -22701,7 +22713,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         await wA.env._bin_press('history', 'x1') // LCA decides OFF at exact tieAt
         await wB2.env._bin_press('history', 'x2') // LCB2 decides ON at exact tieAt
         wA.setBox('#todo'); wA.env._on_search('#todo')
-        wA.env._send_press(); busLC.flush() // re-link: equal time -> 'LCA' < 'LCB2' -> both OFF, B2 clears x2, C stays ON
+        wA.env._send_press(); busLC.flush() // re-link: equal time -> 'LCA' < 'LCB2' -> all three OFF, B2 clears x2, C clears x1
         const afterEqualTimeTie = [
           wA.win._todoer_last_change_at === wB2.win._todoer_last_change_at,
           !!wA.win._todoer_last_change,
@@ -22727,16 +22739,16 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             afterEqualTimeTie,
           },
           {
-            afterOnFromA: [true, null, true, 'x1', false, null],
+            afterOnFromA: [true, null, true, 'x1', true, 'x1'],
             afterStepToX2: [null, '#x2', 'x2'],
             afterCloseInB: [false, false, null],
-            afterUnlinkedC: [true, 'x1', false, false],
-            afterPreLinkDisagree: [true, null, true, 'x2', false, null],
-            afterReaderReload: [true, null, true, 'x2', false, null],
+            afterUnlinkedC: [true, 'x1', true, true],
+            afterPreLinkDisagree: [true, null, true, 'x2', true, 'x1'],
+            afterReaderReload: [true, null, true, 'x2', true, 'x1'],
             afterNonHolderReload: [true, true, 'x1'],
-            afterCrossedOffOn: [true, null, true, 'x2', false, null],
+            afterCrossedOffOn: [true, null, true, 'x2', true, 'x1'],
             afterUnlink: [true, true, 'x2'],
-            afterEqualTimeTie: [true, false, null, false, null, true, 'x1'],
+            afterEqualTimeTie: [true, false, null, false, null, false, null],
           }
         )
       }
@@ -22806,6 +22818,1089 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             afterPartnerLoss: [null, []],
           }
         )
+      }
+      // 49d. Link covers every open window of the account (3 & 4 windows): counterpart rule, cyan
+      //      row & bin buttons in every no-target window, routing from third/fourth window, both-
+      //      show-items, no-window-shows-item, tie-break by last use, focus moving nothing, link
+      //      button from any window, counterpart closure, all timing rules, and mixed versions.
+      {
+        const marksOf = w =>
+          [...w.widget.querySelectorAll('.list-item-container')]
+            .map(n => [n.getAttribute('data-id'), ['selected', 'other'].filter(c => n.classList.contains(c))])
+            .filter(([, cs]) => cs.length > 0)
+        const btnLook = w => {
+          const b = w.env._window_button()
+          return !b ? null : b.color == 'rgb(102, 255, 255)' ? 'lit' : 'plain'
+        }
+        const btnTarget = w => JSON.parse(w.win._key_buttons_guests?.drawn ?? '[]')[1] ?? null
+        const setupWins = (ids, itemIds, { now = 1_700_001_000_000 } = {}) => {
+          const bus = makeBus()
+          const wins = ids.map(id => makeWindow(bus, { id, now }))
+          const widgets = new Map()
+          for (const w of wins) {
+            for (const iid of itemIds) w.makeItem(iid, { saved_id: 's_' + iid, name: '#' + iid, text: `#${iid}\n#todo ${iid}` })
+            w.env._start_windows()
+            widgets.set(w, w.makeWidget({ rows: itemIds.map((iid, i) => ({ id: iid, pageY: 540 + i * 40 })) }))
+          }
+          bus.flush()
+          return { bus, wins, widgets }
+        }
+
+        // (1) Cyan row and bin buttons in every no-target window (4 windows), plus unasked broadcast to non-addressed list window
+        {
+          const { bus, wins: [a, b, c, d], widgets } = setupWins(['LA', 'LB', 'LC', 'LD'], ['m1', 'm2'])
+          a.setBox('#todo'); a.env._on_search('#todo')
+          b.setBox('#m1'); b.env._on_search('#m1')
+          c.setBox('#listC'); c.env._on_search('#listC')
+          d.setBox('#listD'); d.env._on_search('#listD')
+          advanceAll(bus, [a, b, c, d], 1500); d.fireWin('focus', {}); bus.flush()
+          a.env._send_press(); bus.flush()
+          const linkedAll = [a, b, c, d].map(w => [w.win._todoer_windows.linked(), btnLook(w)])
+          const cyanAll = [a, b, c, d].map(w => [w.getBox(), marksOf(widgets.get(w)), btnTarget(w)])
+          // B opens m2 (only showing window -> opens locally, sends unasked selected addressed to D only); A and C also update cyan row
+          b.env._select_item(b.items.get('m2')); bus.flush()
+          const afterUnasked = [a, b, c, d].map(w => [w.getBox(), marksOf(widgets.get(w)), btnTarget(w)])
+          // Unasked brand-new item whose row mounts late in non-addressed list window A and C within SEND_TAKE_MS
+          for (const w of [a, b, c, d]) w.makeItem('m3', { saved_id: 's_m3', name: '#m3', text: '#m3\n#todo m3' })
+          b.setBox('#m3'); b.env._on_search('#m3'); bus.flush()
+          const beforeMount = [marksOf(widgets.get(a)), marksOf(widgets.get(c))]
+          for (const w of [a, c]) {
+            const row = new WinDomNode('div', { className: 'list-item-container', 'data-id': 'm3' })
+            row.appendChild(new WinDomNode('div', { className: 'list-item' }))
+            widgets.get(w).list.appendChild(row)
+          }
+          advanceAll(bus, [a, b, c, d], 300)
+          const afterLateMount = [marksOf(widgets.get(a)), marksOf(widgets.get(c)), btnTarget(a), btnTarget(c)]
+          // Bin buttons act on counterpart's item (m3) in third and fourth windows C and D
+          const selInLists = [a, c, d].map(w => w.env._selected_item()?.id ?? null)
+          check(
+            'windows link all (4 windows): cyan row and bin buttons follow counterpart in every no-target window, queries untouched, unasked sync reaches non-addressed windows',
+            { linkedAll, cyanAll, afterUnasked, beforeMount, afterLateMount, selInLists },
+            {
+              linkedAll: [[true, 'lit'], [true, 'lit'], [true, 'lit'], [true, 'lit']],
+              cyanAll: [
+                ['#todo', [['m1', ['selected', 'other']]], 'm1'],
+                ['#m1', [['m1', ['selected']]], 'm1'],
+                ['#listC', [['m1', ['selected', 'other']]], 'm1'],
+                ['#listD', [['m1', ['selected', 'other']]], 'm1'],
+              ],
+              afterUnasked: [
+                ['#todo', [['m2', ['selected', 'other']]], 'm2'],
+                ['#m2', [['m2', ['selected']]], 'm2'],
+                ['#listC', [['m2', ['selected', 'other']]], 'm2'],
+                ['#listD', [['m2', ['selected', 'other']]], 'm2'],
+              ],
+              beforeMount: [[], []],
+              afterLateMount: [[['m3', ['selected', 'other']]], [['m3', ['selected', 'other']]], 'm3', 'm3'],
+              selInLists: ['m3', 'm3', null],
+            }
+          )
+        }
+
+        // (2) Row selected & tag query in third window open in showing window even when third window is NOT showing window's counterpart
+        {
+          const { bus, wins: [a, b, c], widgets } = setupWins(['RA', 'RB', 'RC'], ['m1', 'm2'])
+          installAppHandler(c)
+          a.setBox('#todo'); a.env._on_search('#todo')
+          b.setBox('#m1'); b.env._on_search('#m1')
+          c.setBox('#listC'); c.env._on_search('#listC')
+          advanceAll(bus, [a, b, c], 1500); c.fireWin('focus', {}); bus.flush()
+          advanceAll(bus, [a, b, c], 1500); b.fireWin('focus', {}); bus.flush()
+          advanceAll(bus, [a, b, c], 1500); a.fireWin('focus', {}); bus.flush()
+          a.env._send_press(); bus.flush()
+          const bCounterpart = b.env._send_partner() // RA (used last), NOT RC
+          c.env._select_item(c.items.get('m2')); bus.flush()
+          const afterSelectFromC = [a.getBox(), b.getBox(), c.getBox(), marksOf(widgets.get(a)), marksOf(widgets.get(b)), marksOf(widgets.get(c))]
+          const m = c.body.appendChild(new WinDomNode('mark'))
+          c.win._handleTagClick('src', '#search', '#search', mkEv(m)); bus.flush()
+          const afterQueryFromC = [a.getBox(), b.getBox(), c.getBox(), marksOf(widgets.get(a)), marksOf(widgets.get(c))]
+          check(
+            'windows link all (3 windows): row and query from third non-counterpart window open in showing window with queries untouched',
+            { bCounterpart, afterSelectFromC, afterQueryFromC },
+            {
+              bCounterpart: 'RA',
+              afterSelectFromC: ['#todo', '#m2', '#listC', [['m2', ['selected', 'other']]], [['m2', ['selected']]], [['m2', ['selected', 'other']]]],
+              afterQueryFromC: ['#todo', '#search', '#listC', [], []],
+            }
+          )
+        }
+
+        // (3) Both-show-items from third/fourth window, no-window-shows-item, and sole-showing-window local open
+        {
+          const { bus, wins: [a, b, c, d], widgets } = setupWins(['BA', 'BB', 'BC', 'BD'], ['m1', 'm2', 'm3', 'm4'])
+          a.setBox('#todo'); a.env._on_search('#todo')
+          b.setBox('#m1'); b.env._on_search('#m1')
+          c.setBox('#m2'); c.env._on_search('#m2')
+          d.setBox('#m3'); d.env._on_search('#m3')
+          advanceAll(bus, [a, b, c, d], 1500); b.fireWin('focus', {}); bus.flush()
+          advanceAll(bus, [a, b, c, d], 1500); d.fireWin('focus', {}); bus.flush()
+          advanceAll(bus, [a, b, c, d], 1500); c.fireWin('focus', {}); bus.flush()
+          a.env._send_press(); bus.flush()
+          // C shows m2, both B (older) and D (newer) also show items -> C drops to #todo and asks D
+          c.env._select_item(c.items.get('m4')); bus.flush()
+          const bothShow4 = [a.getBox(), b.getBox(), c.getBox(), d.getBox(), marksOf(widgets.get(a)), marksOf(widgets.get(c))]
+          // Now clear B too; D is sole showing window -> selecting m1 in D opens locally in D
+          b.setBox('#todo'); b.env._on_search('#todo'); bus.flush()
+          d.env._select_item(d.items.get('m1')); bus.flush()
+          const soleShows = [a.getBox(), b.getBox(), c.getBox(), d.getBox(), marksOf(widgets.get(a)), marksOf(widgets.get(b)), marksOf(widgets.get(c))]
+          // Clear D so NO window shows an item -> A asks last-used window (C, then B after B focuses)
+          d.setBox('#todo'); d.env._on_search('#todo'); bus.flush()
+          a.env._select_item(a.items.get('m2')); bus.flush()
+          const noneShowsFirst = [a.getBox(), b.getBox(), c.getBox(), d.getBox()]
+          c.setBox('#todo'); c.env._on_search('#todo'); bus.flush()
+          advanceAll(bus, [a, b, c, d], 1500); b.fireWin('focus', {}); bus.flush()
+          a.env._select_item(a.items.get('m3')); bus.flush()
+          const noneShowsAfterFocus = [a.getBox(), b.getBox(), c.getBox(), d.getBox()]
+          check(
+            'windows link all (4 windows): both-show-items gives up own query to newest showing peer, sole showing opens locally, none showing picks last used',
+            { bothShow4, soleShows, noneShowsFirst, noneShowsAfterFocus },
+            {
+              bothShow4: ['#todo', '#m1', '#todo', '#m4', [['m4', ['selected', 'other']]], [['m4', ['selected', 'other']]]],
+              soleShows: ['#todo', '#todo', '#todo', '#m1', [['m1', ['selected', 'other']]], [['m1', ['selected', 'other']]], [['m1', ['selected', 'other']]]],
+              noneShowsFirst: ['#todo', '#todo', '#m2', '#todo'],
+              noneShowsAfterFocus: ['#todo', '#m3', '#todo', '#todo'],
+            }
+          )
+        }
+
+        // (4) Tie-break by last use among two showing windows, and using a no-target window moves nothing
+        {
+          const { bus, wins: [a, b, c, d], widgets } = setupWins(['TA', 'TB', 'TC', 'TD'], ['m1', 'm2', 'm3', 'm4'])
+          a.setBox('#todo'); a.env._on_search('#todo')
+          b.setBox('#m1'); b.env._on_search('#m1')
+          c.setBox('#m2'); c.env._on_search('#m2')
+          d.setBox('#todo'); d.env._on_search('#todo')
+          advanceAll(bus, [a, b, c, d], 1500); b.fireWin('focus', {}); bus.flush()
+          advanceAll(bus, [a, b, c, d], 1500); c.fireWin('focus', {}); bus.flush()
+          advanceAll(bus, [a, b, c, d], 1500); a.fireWin('focus', {}); bus.flush()
+          advanceAll(bus, [a, b, c, d], 1500); d.fireWin('focus', {}); bus.flush()
+          a.env._send_press(); bus.flush()
+          const tieC = [a.env._send_partner(), d.env._send_partner(), marksOf(widgets.get(a)), marksOf(widgets.get(d))]
+          d.env._select_item(d.items.get('m3')); bus.flush()
+          const sentToC = [b.getBox(), c.getBox()]
+          // Focus C first so holder A's _send_peer is TC, then focus no-target window D so _send_peer flips TC -> TD:
+          // holder A sends no hello and counterpart stays on showing window TC
+          advanceAll(bus, [a, b, c, d], 1500); c.fireWin('focus', {}); bus.flush()
+          bus.sent.length = 0
+          advanceAll(bus, [a, b, c, d], 1500); d.fireWin('focus', {}); bus.flush()
+          const holderHellosOnListFocus = bus.sent.filter(m => m.from == 'TA' && m.data.type == 'hello').length
+          const linksAfterListFocus = [a, b, c, d].map(w => btnLook(w))
+          const partnerAfterListFocus = [a.env._send_partner(), d.env._send_partner()]
+          // Focusing showing window B moves tie-break to B (m1)
+          advanceAll(bus, [a, b, c, d], 1500); b.fireWin('focus', {}); bus.flush()
+          const tieB = [a.env._send_partner(), d.env._send_partner(), marksOf(widgets.get(a)), marksOf(widgets.get(d))]
+          d.env._select_item(d.items.get('m4')); bus.flush()
+          const sentToB = [b.getBox(), c.getBox()]
+          check(
+            'windows link all (4 windows): tie-break among showing windows follows last use and focusing a no-target window moves nothing',
+            { tieC, sentToC, holderHellosOnListFocus, linksAfterListFocus, partnerAfterListFocus, tieB, sentToB },
+            {
+              tieC: ['TC', 'TC', [['m2', ['selected', 'other']]], [['m2', ['selected', 'other']]]],
+              sentToC: ['#m1', '#m3'],
+              holderHellosOnListFocus: 0,
+              linksAfterListFocus: ['lit', 'lit', 'lit', 'lit'],
+              partnerAfterListFocus: ['TC', 'TC'],
+              tieB: ['TB', 'TB', [['m1', ['selected', 'other']]], [['m1', ['selected', 'other']]]],
+              sentToB: ['#m4', '#m3'],
+            }
+          )
+        }
+
+        // (5) Link button turns link on and off for all windows from each window (holder and both non-holders)
+        {
+          const { bus, wins: [a, b, c], widgets } = setupWins(['PA', 'PB', 'PC'], ['m1'])
+          a.setBox('#todo'); a.env._on_search('#todo')
+          b.setBox('#m1'); b.env._on_search('#m1')
+          c.setBox('#todo'); c.env._on_search('#todo')
+          advanceAll(bus, [a, b, c], 1500); b.fireWin('focus', {}); bus.flush()
+          const snap = () => [[a, b, c].map(w => btnLook(w)), marksOf(widgets.get(a)), marksOf(widgets.get(c))]
+          c.env._send_press(); bus.flush()
+          const onByC = snap()
+          a.env._send_press(); bus.flush() // non-holder A turns off for all
+          const offByA = snap()
+          a.env._send_press(); bus.flush()
+          const onByA = snap()
+          b.env._send_press(); bus.flush() // non-holder B turns off for all
+          const offByB = snap()
+          b.env._send_press(); bus.flush()
+          const onByB = snap()
+          b.env._send_press(); bus.flush() // holder B turns off for all
+          const offByHolderB = snap()
+          check(
+            'windows link all (3 windows): link button toggles all windows on and off from every window',
+            { onByC, offByA, onByA, offByB, onByB, offByHolderB },
+            {
+              onByC: [['lit', 'lit', 'lit'], [['m1', ['selected', 'other']]], [['m1', ['selected', 'other']]]],
+              offByA: [['plain', 'plain', 'plain'], [], []],
+              onByA: [['lit', 'lit', 'lit'], [['m1', ['selected', 'other']]], [['m1', ['selected', 'other']]]],
+              offByB: [['plain', 'plain', 'plain'], [], []],
+              onByB: [['lit', 'lit', 'lit'], [['m1', ['selected', 'other']]], [['m1', ['selected', 'other']]]],
+              offByHolderB: [['plain', 'plain', 'plain'], [], []],
+            }
+          )
+        }
+
+        // (6) Counterpart closes: marks clear (or move to next showing peer), next selection finds next window; holder close ends link
+        {
+          const { bus, wins: [a, b, c, d], widgets } = setupWins(['CA', 'CB', 'CC', 'CD'], ['m1', 'm2', 'm3', 'm4'])
+          a.setBox('#todo'); a.env._on_search('#todo')
+          b.setBox('#m1'); b.env._on_search('#m1')
+          c.setBox('#m2'); c.env._on_search('#m2')
+          d.setBox('#todo'); d.env._on_search('#todo')
+          advanceAll(bus, [a, b, c, d], 1500); c.fireWin('focus', {}); bus.flush()
+          advanceAll(bus, [a, b, c, d], 1500); b.fireWin('focus', {}); bus.flush()
+          advanceAll(bus, [a, b, c, d], 1500); d.fireWin('focus', {}); bus.flush()
+          a.env._send_press(); bus.flush()
+          b.fireWin('pagehide', {}); bus.flush() // counterpart B closes -> C (showing m2) takes over despite D used last
+          const afterBClose = [a.env._send_partner(), d.env._send_partner(), marksOf(widgets.get(a)), marksOf(widgets.get(d))]
+          d.env._select_item(d.items.get('m3')); bus.flush()
+          const nextToC = [a.getBox(), c.getBox(), d.getBox()]
+          c.fireWin('pagehide', {}); bus.flush() // last showing peer C closes -> marks clear, next opens in D
+          const afterCClose = [a.env._send_partner(), marksOf(widgets.get(a)), marksOf(widgets.get(d)), btnTarget(a)]
+          a.env._select_item(a.items.get('m4')); bus.flush()
+          const nextToD = [a.getBox(), d.getBox(), marksOf(widgets.get(a))]
+          a.fireWin('pagehide', {}); bus.flush() // holder A closes -> D unlinks while keeping m4 green
+          const afterHolderClose = [d.win._todoer_windows.linked(), btnLook(d), d.getBox(), marksOf(widgets.get(d))]
+          check(
+            'windows link all (4 windows): counterpart close updates or clears marks and routes next selection by rule; holder close unlinks',
+            { afterBClose, nextToC, afterCClose, nextToD, afterHolderClose },
+            {
+              afterBClose: ['CC', 'CC', [['m2', ['selected', 'other']]], [['m2', ['selected', 'other']]]],
+              nextToC: ['#todo', '#m3', '#todo'],
+              afterCClose: ['CD', [], [], null],
+              nextToD: ['#todo', '#m4', [['m4', ['selected', 'other']]]],
+              afterHolderClose: [false, null, '#m4', [['m4', ['selected']]]],
+            }
+          )
+        }
+
+        // (7) Every timing rule with a third window open
+        {
+          // (7a) Provisional Shift+click (ask_link): fallback when B muted; C never links or shows wrong cyan row; confirms across all 3 when B replies
+          const p1 = setupWins(['PA1', 'PB1', 'PC1'], ['m1', 'm2'])
+          const [pa1, pb1, pc1] = p1.wins
+          pa1.setBox('#todo'); pa1.env._on_search('#todo')
+          pb1.setBox('#m1'); pb1.env._on_search('#m1')
+          pc1.setBox('#todo'); pc1.env._on_search('#todo')
+          advanceAll(p1.bus, p1.wins, 1500); pb1.fireWin('focus', {}); p1.bus.flush()
+          let pa1Opens = 0
+          const origSelPA1 = pa1.items.get('m2').select
+          pa1.items.get('m2').select = () => { pa1Opens++; return origSelPA1() }
+          pb1.win._todoer_windows.channel.muted = true
+          pa1.env._select_item(pa1.items.get('m2'), null, false, true)
+          p1.bus.flush()
+          const provDuringWait = [pc1.win._todoer_windows.linked(), marksOf(p1.widgets.get(pc1)), pc1.getBox(), btnLook(pc1)]
+          pa1.advance(2999); await Promise.resolve()
+          const provAt2999 = [pa1.getBox(), pa1Opens, pc1.getBox()]
+          pa1.advance(1); await Promise.resolve(); await Promise.resolve()
+          const provAt3000 = [pa1.getBox(), pa1Opens, pa1.env._send_on(), pb1.getBox(), pc1.getBox(), pc1.win._todoer_windows.linked(), marksOf(p1.widgets.get(pc1))]
+          pa1.advance(5000); await Promise.resolve()
+          const provOpensAfter = pa1Opens
+
+          // Provisional confirm with C holding a target opened while unlinked (lower used than B): C's hello reply to who must not cancel B's ask
+          const p2 = setupWins(['PA2', 'PB2', 'PC2'], ['m1', 'm2', 'm9'])
+          const [pa2, pb2, pc2] = p2.wins
+          pa2.setBox('#todo'); pb2.setBox('#todo'); pc2.setBox('#todo')
+          advanceAll(p2.bus, p2.wins, 1500); pc2.fireWin('focus', {}); p2.bus.flush()
+          advanceAll(p2.bus, p2.wins, 1500); pb2.fireWin('focus', {}); p2.bus.flush()
+          pc2.setBox('#m9'); pc2.env._on_search('#m9') // unlinked: sends nothing, PA2 still sees PC2 target null
+          pa2.env._select_item(pa2.items.get('m2'), null, false, true)
+          p2.bus.flush()
+          const provConfirmed = [pa2.env._send_on(), pa2.win._todoer_windows.ask_link, pb2.getBox(), pc2.getBox(), pc2.win._todoer_windows.linked(), marksOf(p2.widgets.get(pa2))]
+
+          // (7b) Pre-linked 3s wait & single fallback from non-holder A when showing peer B is silent without bye (holder C open)
+          const f1 = setupWins(['FA', 'FB', 'FC'], ['m1', 'm2'])
+          const [fa, fb, fc] = f1.wins
+          fa.setBox('#todo'); fa.env._on_search('#todo')
+          fb.setBox('#m1'); fb.env._on_search('#m1')
+          fc.setBox('#todo'); fc.env._on_search('#todo')
+          fc.env._send_press(); f1.bus.flush()
+          let faOpens = 0
+          const origSelFA = fa.items.get('m2').select
+          fa.items.get('m2').select = () => { faOpens++; return origSelFA() }
+          fb.win._todoer_windows.channel.muted = true
+          fa.env._select_item(fa.items.get('m2')); f1.bus.flush()
+          const waitMid = [fa.getBox(), fc.getBox(), marksOf(f1.widgets.get(fa)), marksOf(f1.widgets.get(fc))]
+          fa.advance(2999); await Promise.resolve()
+          const waitAt2999 = [fa.getBox(), faOpens, fc.getBox()]
+          fa.advance(1); await Promise.resolve(); await Promise.resolve(); f1.bus.flush()
+          const waitAt3000 = [fa.getBox(), faOpens, fb.getBox(), fc.getBox(), marksOf(f1.widgets.get(fc))]
+          fa.advance(5000); await Promise.resolve()
+
+          // Pre-linked ask to showing window B: focusing no-target third window C mid-wait neither cancels ask nor loses 3s fallback
+          const fp = setupWins(['FPA', 'FPB', 'FPC'], ['m1', 'm2'])
+          const [fpa, fpb, fpc] = fp.wins
+          fpa.setBox('#todo'); fpb.setBox('#m1'); fpc.setBox('#todo')
+          advanceAll(fp.bus, fp.wins, 1500); fpc.fireWin('focus', {}); fp.bus.flush()
+          advanceAll(fp.bus, fp.wins, 1500); fpb.fireWin('focus', {}); fp.bus.flush()
+          advanceAll(fp.bus, fp.wins, 1500); fpa.fireWin('focus', {}); fp.bus.flush()
+          fpa.env._send_press(); fp.bus.flush()
+          fpb.win._todoer_windows.channel.muted = true
+          fpa.env._select_item(fpa.items.get('m2')); fp.bus.flush()
+          advanceAll(fp.bus, [fpa, fpc], 1200); fpc.fireWin('focus', {}); fp.bus.flush()
+          const focusMidPending = fpa.win._todoer_windows.pending?.to ?? null
+          advanceAll(fp.bus, [fpa, fpc], 1800)
+          await Promise.resolve(); await Promise.resolve(); fp.bus.flush()
+          const focusMidFallback = [focusMidPending, fpa.getBox(), fpb.getBox(), fpc.getBox(), marksOf(fp.widgets.get(fpc))]
+
+          // Holder briefly muted during ask, then replies to fallback's `who` alongside already-known peer -> fallback still opens once (not dropped)
+          const fh = setupWins(['FHA', 'FHB', 'FHC'], ['m1', 'm2'])
+          const [fha, fhb, fhc] = fh.wins
+          fha.setBox('#todo'); fhb.setBox('#todo'); fhc.setBox('#todo')
+          fha.env._send_press(); fh.bus.flush()
+          fha.win._todoer_windows.channel.muted = true
+          fhc.env._select_item(fhc.items.get('m2')); fh.bus.flush()
+          fha.win._todoer_windows.channel.muted = false // replies to FHC's timeout `who`
+          advanceAll(fh.bus, fh.wins, 3000)
+          await Promise.resolve(); await Promise.resolve(); fh.bus.flush()
+          const holderWhoFallback = [fha.getBox(), fhb.getBox(), fhc.getBox(), marksOf(fh.widgets.get(fha)), marksOf(fh.widgets.get(fhb))]
+
+          // (7c) Silent close near stale bound: B was last heard 118s ago, crosses 120s during 3s wait while C is live -> fallback still opens once in A
+          const f2 = setupWins(['SA1', 'SB1', 'SC1'], ['m1', 'm2'])
+          const [sa1, sb1, sc1] = f2.wins
+          sa1.setBox('#todo'); sa1.env._on_search('#todo')
+          sb1.setBox('#m1'); sb1.env._on_search('#m1')
+          sc1.setBox('#todo'); sc1.env._on_search('#todo')
+          sc1.env._send_press(); f2.bus.flush()
+          sb1.win._todoer_windows.channel.close()
+          advanceAll(f2.bus, [sa1, sc1], 118_000)
+          sa1.env._select_item(sa1.items.get('m2')); f2.bus.flush()
+          advanceAll(f2.bus, [sa1, sc1], 3000)
+          await Promise.resolve(); await Promise.resolve(); f2.bus.flush()
+          const silentNearStale = [sa1.getBox(), sc1.getBox(), marksOf(f2.widgets.get(sc1))]
+
+          // (7d) Close midway with bye: plain row cancels & clears cyan; Shift row falls back once in A; C stays untouched
+          const runBye = async shift => {
+            const b = setupWins(['BA1', 'BB1', 'BC1'], ['m1', 'm2'])
+            const [wa, wb, wc] = b.wins
+            wa.setBox('#todo'); wa.env._on_search('#todo')
+            wb.setBox('#m1'); wb.env._on_search('#m1')
+            wc.setBox('#todo'); wc.env._on_search('#todo')
+            wc.env._send_press(); b.bus.flush()
+            wb.win._todoer_windows.channel.muted = true
+            wa.env._select_item(wa.items.get('m2'), null, false, shift); b.bus.flush()
+            wb.win._todoer_windows.channel.muted = false
+            wb.fireWin('pagehide', {}); b.bus.flush()
+            const mid = [wa.getBox(), wc.getBox(), marksOf(b.widgets.get(wc))]
+            wa.advance(3000); await Promise.resolve(); await Promise.resolve(); b.bus.flush()
+            return [mid, wa.getBox(), wc.getBox(), marksOf(b.widgets.get(wa)), marksOf(b.widgets.get(wc))]
+          }
+          const byePlain = await runBye(false)
+          const byeShift = await runBye(true)
+
+          // (7e) Sleep past stale bound (3 windows): silent close of B clears cyan in both awake A & C (still linked), and sleeping non-holder clears cyan on wake
+          const sl = setupWins(['SLA', 'SLB', 'SLC'], ['m1'])
+          const [sla, slb, slc] = sl.wins
+          sla.setBox('#todo'); sla.env._on_search('#todo')
+          slb.setBox('#m1'); slb.env._on_search('#m1')
+          slc.setBox('#todo'); slc.env._on_search('#todo')
+          sla.env._send_press(); sl.bus.flush()
+          slb.win._todoer_windows.channel.close()
+          advanceAll(sl.bus, [sla, slc], 150_000)
+          const awakeAfterStale = [sla.win._todoer_windows.linked(), slc.win._todoer_windows.linked(), marksOf(sl.widgets.get(sla)), marksOf(sl.widgets.get(slc))]
+          const sl2 = setupWins(['S2A', 'S2B', 'S2C'], ['m1'])
+          const [s2a, s2b, s2c] = sl2.wins
+          s2a.setBox('#todo'); s2a.env._on_search('#todo')
+          s2b.setBox('#m1'); s2b.env._on_search('#m1')
+          s2c.setBox('#todo'); s2c.env._on_search('#todo')
+          s2b.env._send_press(); sl2.bus.flush()
+          s2b.win._todoer_windows.channel.close()
+          s2a.stall(160_000)
+          const sleeperWoke = [s2a.env._send_partner(), marksOf(sl2.widgets.get(s2a)), btnTarget(s2a)]
+
+          // (7f) Unsaved row hand-over (3 windows): C focus keeps pending save; saves -> opens in B only; B bye mid-save -> hands off to C; timeout reverts to B
+          const us = setupWins(['UA', 'UB', 'UC'], ['m1'])
+          const [ua, ub, uc] = us.wins
+          for (const w of us.wins) {
+            w.makeItem('mu', { saved_id: null, name: '#mu', text: '#mu\n#todo unsaved' })
+            const row = new WinDomNode('div', { className: 'list-item-container', 'data-id': 'mu' })
+            row.appendChild(new WinDomNode('div', { className: 'list-item' }))
+            us.widgets.get(w).list.appendChild(row)
+          }
+          ua.setBox('#todo'); ua.env._on_search('#todo')
+          ub.setBox('#m1'); ub.env._on_search('#m1')
+          uc.setBox('#todo'); uc.env._on_search('#todo')
+          uc.env._send_press(); us.bus.flush()
+          ua.env._select_item(ua.items.get('mu')); us.bus.flush()
+          advanceAll(us.bus, us.wins, 1500); uc.fireWin('focus', {}); us.bus.flush()
+          const unsavedMid = [marksOf(us.widgets.get(ua)), ub.getBox(), uc.getBox(), marksOf(us.widgets.get(uc)), ua.win._todoer_windows.pending?.kind ?? null]
+          for (const w of us.wins) w.items.get('mu').saved_id = 's_mu'
+          advanceAll(us.bus, us.wins, 300)
+          const unsavedSaved = [ua.getBox(), ub.getBox(), uc.getBox(), marksOf(us.widgets.get(ua)), marksOf(us.widgets.get(uc))]
+          // Unsaved row when B closes midway -> saves -> opens in C
+          for (const w of us.wins) {
+            w.makeItem('mu2', { saved_id: null, name: '#mu2', text: '#mu2\n#todo unsaved2' })
+            const row = new WinDomNode('div', { className: 'list-item-container', 'data-id': 'mu2' })
+            row.appendChild(new WinDomNode('div', { className: 'list-item' }))
+            us.widgets.get(w).list.appendChild(row)
+          }
+          ua.env._select_item(ua.items.get('mu2')); us.bus.flush()
+          ub.fireWin('pagehide', {}); us.bus.flush()
+          for (const w of [ua, uc]) w.items.get('mu2').saved_id = 's_mu2'
+          advanceAll(us.bus, [ua, uc], 300)
+          const unsavedAfterBye = [ua.getBox(), uc.getBox(), marksOf(us.widgets.get(ua))]
+          // Unsaved row that never saves (10s deadline) drops pending save and reverts cyan mark to current showing peer (uc: mu2)
+          for (const w of [ua, uc]) {
+            w.makeItem('mu3', { saved_id: null, name: '#mu3', text: '#mu3\n#todo never saved' })
+            const row = new WinDomNode('div', { className: 'list-item-container', 'data-id': 'mu3' })
+            row.appendChild(new WinDomNode('div', { className: 'list-item' }))
+            us.widgets.get(w).list.appendChild(row)
+          }
+          ua.env._select_item(ua.items.get('mu3')); us.bus.flush()
+          advanceAll(us.bus, [ua, uc], 10_001)
+          const unsavedTimeout = [ua.win._todoer_windows.pending, ua.getBox(), uc.getBox(), marksOf(us.widgets.get(ua))]
+
+          // (7g) Heartbeat guard during provisional link: C is a no-target list window and must stay unlinked & unmarked across the 60s beat
+          const hb = setupWins(['HBA', 'HBB', 'HBC'], ['m1', 'one'])
+          const [hba, hbb, hbc] = hb.wins
+          const hHBA = installAppHandler(hba)
+          hba.setBox('#todo'); hba.env._on_search('#todo')
+          hbb.setBox('#m1'); hbb.env._on_search('#m1')
+          hbc.setBox('#todo'); hbc.env._on_search('#todo')
+          advanceAll(hb.bus, hb.wins, 59_500)
+          hbb.win._todoer_windows.channel.muted = true
+          hba.win._handleTagClick('src', '#one', '#one', mkEv(hba.body.appendChild(new WinDomNode('mark'))))
+          hb.bus.flush()
+          hbb.win._todoer_windows.channel.muted = false
+          hbb.fireWin('pagehide', {}); hb.bus.flush()
+          hba.advance(500) // 60s heartbeat
+          const hbAtBeat = [marksOf(hb.widgets.get(hba)), btnTarget(hba), hbc.win._todoer_windows.linked(), marksOf(hb.widgets.get(hbc))]
+          hba.advance(2500) // 62.5s deadline
+          const hbAtEnd = [marksOf(hb.widgets.get(hba)), hba.env._send_on(), hHBA.calls.map(x => x.tag), hbc.win._todoer_windows.linked(), marksOf(hb.widgets.get(hbc))]
+
+          check(
+            'windows link all (3 windows) timing: provisional ask_link, 3s fallback once, close with/without word, stale sleep, unsaved hand-over, heartbeat guard',
+            {
+              provDuringWait, provAt2999, provAt3000, provOpensAfter, provConfirmed,
+              waitMid, waitAt2999, waitAt3000, waitOpensAfter: faOpens, focusMidFallback, holderWhoFallback,
+              silentNearStale, byePlain, byeShift,
+              awakeAfterStale, sleeperWoke,
+              unsavedMid, unsavedSaved, unsavedAfterBye, unsavedTimeout,
+              hbAtBeat, hbAtEnd,
+            },
+            {
+              provDuringWait: [false, [], '#todo', 'plain'],
+              provAt2999: ['#todo', 0, '#todo'],
+              provAt3000: ['#m2', 1, false, '#m1', '#todo', false, []],
+              provOpensAfter: 1,
+              provConfirmed: [true, 0, '#m2', '#m9', true, [['m2', ['selected', 'other']]]],
+              waitMid: ['#todo', '#todo', [['m2', ['selected', 'other']]], [['m1', ['selected', 'other']]]],
+              waitAt2999: ['#todo', 0, '#todo'],
+              waitAt3000: ['#m2', 1, '#m1', '#todo', [['m2', ['selected', 'other']]]],
+              waitOpensAfter: 1,
+              focusMidFallback: ['FPB', '#m2', '#m1', '#todo', [['m2', ['selected', 'other']]]],
+              holderWhoFallback: ['#todo', '#todo', '#m2', [['m2', ['selected', 'other']]], [['m2', ['selected', 'other']]]],
+              silentNearStale: ['#m2', '#todo', [['m2', ['selected', 'other']]]],
+              byePlain: [['#todo', '#todo', []], '#todo', '#todo', [], []],
+              byeShift: [['#todo', '#todo', []], '#m2', '#todo', [['m2', ['selected']]], [['m2', ['selected', 'other']]]],
+              awakeAfterStale: [true, true, [], []],
+              sleeperWoke: [null, [], null],
+              unsavedMid: [[['mu', ['selected', 'other']]], '#m1', '#todo', [['m1', ['selected', 'other']]], 'save'],
+              unsavedSaved: ['#todo', '#mu', '#todo', [['mu', ['selected', 'other']]], [['mu', ['selected', 'other']]]],
+              unsavedAfterBye: ['#todo', '#mu2', [['mu2', ['selected', 'other']]]],
+              unsavedTimeout: [null, '#todo', '#mu2', [['mu2', ['selected', 'other']]]],
+              hbAtBeat: [[['m1', ['selected', 'other']]], 'm1', false, []],
+              hbAtEnd: [[], false, ['#one'], false, []],
+            }
+          )
+        }
+
+        // (8) Mixed versions: a peer following released 8cf28f7's p.on && p.to === me wire rule beside a new window
+        {
+          const bus = makeBus()
+          const nw = makeWindow(bus, { id: 'NEW', now: 1_700_001_050_000 })
+          nw.makeItem('m1', { saved_id: 's_m1', name: '#m1', text: '#m1\n#todo m1' })
+          nw.makeItem('m2', { saved_id: 's_m2', name: '#m2', text: '#m2\n#todo m2' })
+          nw.env._start_windows()
+          const wN = nw.makeWidget({ rows: [{ id: 'm1', pageY: 540 }, { id: 'm2', pageY: 580 }] })
+          const OldCh = bus.makeChannelClass('OLD')
+          const oldCh = new OldCh('mindpage_todoer_windows')
+          const oldState = { opened: [], partner: null, target: null, on: false }
+          oldCh.onmessage = ({ data: m }) => {
+            if (m.type == 'who') {
+              oldState.partner = m.on && m.to === 'OLD' ? m.id : null
+              oldCh.postMessage({ type: 'hello', id: 'OLD', uid: 'u1', used: 10, on: oldState.on, since: 0, to: null, target: oldState.target })
+            } else if (m.type == 'hello') {
+              oldState.partner = m.on && m.to === 'OLD' ? m.id : null
+            } else if (m.type == 'selected' && m.n && m.to === 'OLD' && m.id === oldState.partner) {
+              oldState.opened.push(m.item)
+              oldState.target = m.item
+              oldCh.postMessage({ type: 'took', id: 'OLD', uid: 'u1', used: 10, on: false, since: 0, to: null, n: m.n, target: m.item })
+            }
+          }
+          oldCh.postMessage({ type: 'who', id: 'OLD', uid: 'u1', used: 10, on: false, since: 0, to: null, target: null })
+          bus.flush()
+          nw.setBox('#todo'); nw.env._on_search('#todo')
+          // New window holds link -> sets to: 'OLD' so released OLD links & takes m1 once
+          nw.env._send_press(); bus.flush()
+          nw.env._select_item(nw.items.get('m1')); bus.flush()
+          nw.advance(3500); await Promise.resolve()
+          const newToOld = [oldState.partner, oldState.opened.slice(), nw.getBox(), marksOf(wN)]
+          // Released OLD asks NEW to show m2 -> NEW accepts & replies; unlinks cleanly via unlink naming NEW
+          oldCh.postMessage({ type: 'selected', id: 'OLD', uid: 'u1', used: 10, on: false, since: 0, to: 'NEW', item: 's_m2', n: 'OLD:1', at: nw.clock.now + 10, until: nw.clock.now + 2000, target: null })
+          bus.flush()
+          const oldToNew = [nw.getBox(), oldState.opened.length]
+          oldCh.postMessage({ type: 'unlink', id: 'OLD', uid: 'u1', used: 10, on: false, since: 0, to: 'NEW', target: null })
+          bus.flush()
+          const afterOldUnlink = [nw.env._send_on(), oldState.partner]
+          check(
+            'windows link all (mixed versions): new holder interoperates with released to===me peer without double open or lost selection',
+            { newToOld, oldToNew, afterOldUnlink },
+            {
+              newToOld: ['NEW', ['s_m1'], '#todo', [['m1', ['selected', 'other']]]],
+              oldToNew: ['#m2', 1],
+              afterOldUnlink: [false, null],
+            }
+          )
+        }
+
+        // (9) Review 0 finding 1a: a newer selection in A must not hide C clearing its target;
+        //     once B also clears, no window shows Y, A clears cyan, and A's Done button cannot act on Y
+        {
+          const { bus, wins: [a, b, c], widgets } = setupWins(['R1A', 'R1B', 'R1C'], ['x', 'y', 'z'])
+          const doneHits = []
+          a.env._complete_todo = it => (doneHits.push(it.id), false)
+          a.setBox('#todo'); a.env._on_search('#todo')
+          b.setBox('#x'); b.env._on_search('#x')
+          c.setBox('#y'); c.env._on_search('#y')
+          advanceAll(bus, [a, b, c], 1500); c.fireWin('focus', {}); bus.flush()
+          advanceAll(bus, [a, b, c], 1500); b.fireWin('focus', {}); bus.flush()
+          a.env._send_press(); bus.flush()
+          // Hold A's incoming delivery so C clears to #todo before A clicks Z with a newer stamp
+          a.win._todoer_windows.channel.paused = true
+          c.setBox('#todo'); c.env._on_search('#todo')
+          bus.flush()
+          advanceAll(bus, [a, b, c], 10)
+          a.env._select_item(a.items.get('z'))
+          a.win._todoer_windows.channel.unpause()
+          bus.flush()
+          const afterClickZ = [a.getBox(), b.getBox(), c.getBox(), marksOf(widgets.get(a))]
+          b.setBox('#todo'); b.env._on_search('#todo')
+          bus.flush()
+          const doneBtn = a.win._key_buttons_guests?.buttons?.find(x => x.name == 'done') ?? null
+          await doneBtn?.press?.()
+          const afterClearAll = [a.getBox(), b.getBox(), c.getBox(), marksOf(widgets.get(a)), a.env._selected_item()?.id ?? null, !!doneBtn, doneHits.slice()]
+          // Same-peer out-of-order older report is still ignored (per-peer ordering)
+          c.setBox('#y'); c.env._on_search('#y'); bus.flush()
+          const cCurAt = a.win._todoer_windows.peers.get('R1C')?.targetAt ?? 0
+          bus.inject(a.win._todoer_windows.channel, {
+            type: 'selected', id: 'R1C', uid: 'u1', used: c.win._todoer_windows.used,
+            on: false, since: 0, to: 'R1A', item: 's_x', target: 's_x',
+            at: cCurAt - 1, until: a.clock.now + 2000,
+          })
+          const afterOlderSamePeer = [a.win._todoer_windows.peers.get('R1C')?.target ?? null, marksOf(widgets.get(a))]
+          check(
+            'windows link all review 1a: newer selection in A never hides C clearing its target, Done clears when no window shows Y, and older same-peer report is still ignored',
+            { afterClickZ, afterClearAll, afterOlderSamePeer },
+            {
+              afterClickZ: ['#todo', '#z', '#todo', [['z', ['selected', 'other']]]],
+              afterClearAll: ['#todo', '#todo', '#todo', [], null, false, []],
+              afterOlderSamePeer: ['s_y', [['y', ['selected', 'other']]]],
+            }
+          )
+        }
+
+        // (10) Review 0 finding 1b: B selects unsaved item, A returns to its list (newer sel), then B's save completes (no overlap)
+        {
+          const { bus, wins: [a, b, c], widgets } = setupWins(['U1A', 'U1B', 'U1C'], ['x'])
+          const doneHits = []
+          a.env._complete_todo = it => (doneHits.push(it.id), false)
+          for (const w of [a, b, c]) {
+            w.makeItem('u', { saved_id: null, name: '#u', text: '#u\n#todo unsaved' })
+            const row = new WinDomNode('div', { className: 'list-item-container', 'data-id': 'u' })
+            row.getBoundingClientRect = () => ({ top: 1500 - w.getScrollTop(), bottom: 1532 - w.getScrollTop(), left: 0, right: 400, height: 32, width: 400 })
+            row.appendChild(new WinDomNode('div', { className: 'list-item' }))
+            widgets.get(w).list.appendChild(row)
+          }
+          a.setBox('#x'); a.env._on_search('#x')
+          b.setBox('#todo'); b.env._on_search('#todo')
+          c.setBox('#todo'); c.env._on_search('#todo')
+          a.env._send_press(); bus.flush()
+          // B opens unsaved u directly; A then returns to #todo (newer A.sel); u finishes saving
+          b.setBox('#u'); b.env._on_search('#u'); bus.flush()
+          advanceAll(bus, [a, b, c], 100)
+          a.setBox('#todo'); a.env._on_search('#todo'); bus.flush()
+          for (const w of [a, b, c]) w.items.get('u').saved_id = 's_u'
+          advanceAll(bus, [a, b, c], 300)
+          const scrollA = a.getScrollTop()
+          const doneBtn = a.win._key_buttons_guests?.buttons?.find(x => x.name == 'done') ?? null
+          await doneBtn?.press?.()
+          check(
+            'windows link all review 1b: unsaved save completing after A returns to list updates A mark and Done without scrolling',
+            [
+              a.getBox(), b.getBox(), c.getBox(),
+              a.win._todoer_windows.peers.get('U1B')?.target ?? null,
+              marksOf(widgets.get(a)), marksOf(widgets.get(c)),
+              doneHits.slice(),
+              scrollA,
+            ],
+            [
+              '#todo', '#u', '#todo',
+              's_u',
+              [['u', ['selected', 'other']]], [['u', ['selected', 'other']]],
+              ['u'],
+              595,
+            ]
+          )
+        }
+
+        // (11) Review 0 finding 2a: provisional Shift-click query survives matching took(target: null) when C is the most recently used list
+        {
+          const { bus, wins: [a, b, c], widgets } = setupWins(['Q2A', 'Q2B', 'Q2C'], ['x'])
+          const hA = installAppHandler(a)
+          a.setBox('#todo'); a.env._on_search('#todo')
+          b.setBox('#x'); b.env._on_search('#x')
+          c.setBox('#todo'); c.env._on_search('#todo')
+          advanceAll(bus, [a, b, c], 1500); b.fireWin('focus', {}); bus.flush()
+          advanceAll(bus, [a, b, c], 1500); c.fireWin('focus', {}); bus.flush()
+          const mark = a.body.appendChild(new WinDomNode('mark'))
+          a.win._handleTagClick('src', '#search', '#search', mkEv(mark))
+          bus.flush()
+          const rightAfter = [
+            a.env._send_on(), a.win._todoer_windows.ask_link,
+            [a, b, c].map(w => w.win._todoer_windows.linked()),
+            [a, b, c].map(w => btnLook(w)),
+            [a.getBox(), b.getBox(), c.getBox()],
+            marksOf(widgets.get(a)), marksOf(widgets.get(c)),
+          ]
+          advanceAll(bus, [a, b, c], 3500)
+          check(
+            'windows link all review 2a: provisional Shift-click query survives matching took with target null when C was used last',
+            { rightAfter, fallbacks: hA.calls.length, onAfter: a.env._send_on() },
+            {
+              rightAfter: [true, 0, [true, true, true], ['lit', 'lit', 'lit'], ['#todo', '#search', '#todo'], [], []],
+              fallbacks: 0,
+              onAfter: true,
+            }
+          )
+        }
+
+        // (12) Review 0 finding 2b: provisional Shift-click row survives C's who reply revealing an older target with higher used (C.used > B.used)
+        {
+          const run2b = async ({ muteB = false } = {}) => {
+            const { bus, wins: [a, b, c] } = setupWins(['P2A', 'P2B', 'P2C'], ['x', 'y'])
+            const opens = [0, 0, 0]
+            const addZ = (w, idx) => {
+              const it = w.makeItem('z', { saved_id: 's_z', name: '#z', text: '#z\n#todo z' })
+              const orig = it.select
+              it.select = () => { opens[idx]++; return orig() }
+              return it
+            }
+            const zA = addZ(a, 0)
+            const wA = a.body.querySelector('.todoer-widget .list')
+            const rowZ = new WinDomNode('div', { className: 'list-item-container', 'data-id': 'z' })
+            rowZ.appendChild(new WinDomNode('div', { className: 'list-item' }))
+            wA.appendChild(rowZ)
+            addZ(c, 2)
+            a.setBox('#todo'); b.setBox('#x'); c.setBox('#todo')
+            advanceAll(bus, [a, b, c], 1500); b.fireWin('focus', {}); bus.flush()
+            advanceAll(bus, [a, b, c], 1500); c.fireWin('focus', {}); bus.flush()
+            // C navigates to #y while unlinked (within throttle / no broadcast -> A still sees C.target = null, C.used > B.used)
+            c.setBox('#y'); c.env._on_search('#y')
+            if (muteB) b.win._todoer_windows.channel.muted = true
+            a.env._select_item(zA, null, false, true)
+            bus.flush()
+            const mid = [a.env._send_on(), a.win._todoer_windows.ask_link > 0, a.win._todoer_windows.pending?.kind ?? null, b.win._todoer_windows.pending?.kind ?? null, c.win._todoer_windows.linked()]
+            if (!muteB) {
+              advanceAll(bus, [a, b, c], 400)
+              addZ(b, 1) // z finishes replicating to B within SEND_TAKE_MS
+              advanceAll(bus, [a, b, c], 300)
+            }
+            advanceAll(bus, [a, b, c], 3500)
+            await Promise.resolve(); await Promise.resolve(); bus.flush()
+            return { mid, opens, boxes: [a.getBox(), b.getBox(), c.getBox()], on: a.env._send_on(), askLink: a.win._todoer_windows.ask_link, linked: [a, b, c].map(w => w.win._todoer_windows.linked()) }
+          }
+          check(
+            'windows link all review 2b: provisional Shift-click row survives C who reply revealing older target with C.used > B.used',
+            { delayedReplicate: await run2b({ muteB: false }), mutedFallback: await run2b({ muteB: true }) },
+            {
+              delayedReplicate: { mid: [true, true, 'ask', 'take', false], opens: [0, 1, 0], boxes: ['#todo', '#z', '#y'], on: true, askLink: 0, linked: [true, true, true] },
+              mutedFallback: { mid: [true, true, 'ask', null, false], opens: [1, 0, 0], boxes: ['#z', '#x', '#y'], on: false, askLink: 0, linked: [false, false, false] },
+            }
+          )
+          // Review 1 issue 1: pre-click focus from C (2,200 ms) delivered at 2,350 ms after A clicks Z at 2,300 ms must not drop fallback
+          const runPreClickFocus = async ({ provisional }) => {
+            const { bus, wins: [a, b, c] } = setupWins(['F2A', 'F2B', 'F2C'], ['x', 'y'], { now: 1_700_001_000_000 })
+            const opens = [0, 0, 0]
+            const addZ = (w, idx) => {
+              const it = w.makeItem('z', { saved_id: 's_z', name: '#z', text: '#z\n#todo z' })
+              const orig = it.select
+              it.select = () => { opens[idx]++; return orig() }
+              return it
+            }
+            const zA = addZ(a, 0)
+            const rowZ = new WinDomNode('div', { className: 'list-item-container', 'data-id': 'z' })
+            rowZ.appendChild(new WinDomNode('div', { className: 'list-item' }))
+            a.body.querySelector('.todoer-widget .list').appendChild(rowZ)
+            addZ(c, 2)
+            a.setBox('#todo'); a.env._on_search('#todo')
+            b.setBox('#x'); b.env._on_search('#x')
+            c.setBox('#y'); c.env._on_search('#y')
+            bus.flush()
+            advanceAll(bus, [a, b, c], 1000); c.fireWin('focus', {}); bus.flush()
+            advanceAll(bus, [a, b, c], 100); b.fireWin('focus', {}); bus.flush()
+            if (!provisional) { a.env._send_press(); bus.flush() }
+            advanceAll(bus, [a, b, c], 1100) // t = +2,200 ms: C focuses; delay delivery to A until +2,350 ms
+            a.win._todoer_windows.channel.paused = true
+            c.fireWin('focus', {})
+            bus.flush()
+            const heldFocus = a.win._todoer_windows.channel.held.splice(0)
+            a.win._todoer_windows.channel.paused = false
+            advanceAll(bus, [a, b, c], 100) // t = +2,300 ms: A clicks Z -> asks B (Z never replicates to B)
+            if (provisional) a.win._todoer_windows.channel.paused = true
+            a.env._select_item(zA, null, false, provisional)
+            bus.flush()
+            const heldAfterClick = provisional ? a.win._todoer_windows.channel.held.splice(0) : []
+            if (provisional) {
+              a.win._todoer_windows.channel.paused = false
+              for (const m of heldAfterClick) if (m.id === 'F2B') bus.inject(a.win._todoer_windows.channel, m)
+              bus.flush()
+            }
+            advanceAll(bus, [a, b, c], 50) // t = +2,350 ms: deliver C's +2,200 focus (keeping C's messages in order)
+            for (const m of heldFocus) bus.inject(a.win._todoer_windows.channel, m)
+            for (const m of heldAfterClick) if (m.id === 'F2C') bus.inject(a.win._todoer_windows.channel, m)
+            bus.flush()
+            const mid = [a.win._todoer_windows.pending?.kind ?? null, b.win._todoer_windows.pending?.kind ?? null, a.env._send_partner()]
+            advanceAll(bus, [a, b, c], 3500)
+            await Promise.resolve(); await Promise.resolve(); bus.flush()
+            return { mid, opens, boxes: [a.getBox(), b.getBox(), c.getBox()], on: a.env._send_on(), askLink: a.win._todoer_windows.ask_link, linked: [a, b, c].map(w => w.win._todoer_windows.linked()) }
+          }
+          check(
+            'windows link all review 2b (delayed pre-click focus): plain and provisional ask fallback survive pre-click focus delivered after ask',
+            { plain: await runPreClickFocus({ provisional: false }), provisional: await runPreClickFocus({ provisional: true }) },
+            {
+              plain: { mid: ['ask', 'take', 'F2C'], opens: [1, 0, 0], boxes: ['#z', '#x', '#y'], on: true, askLink: 0, linked: [true, true, true] },
+              provisional: { mid: ['ask', 'take', 'F2C'], opens: [1, 0, 0], boxes: ['#z', '#x', '#y'], on: false, askLink: 0, linked: [false, false, false] },
+            }
+          )
+        }
+
+        // (13) Review 0 two-window point 1: during reloading holder's initial who(on: true, to: null), B opens a clicked row locally once in both schedules
+        {
+          const runReloadClick = async schedule => {
+            const bus = makeBus()
+            const store = new Map()
+            const a1 = makeWindow(bus, { id: 'D1A', now: 1_700_002_000_000, storage: store })
+            const b = makeWindow(bus, { id: 'D1B', now: 1_700_002_000_000 })
+            for (const w of [a1, b]) {
+              w.makeItem('y', { saved_id: 's_y', name: '#y', text: '#y\n#todo y' })
+              w.env._start_windows()
+            }
+            b.makeWidget({ rows: [{ id: 'y', pageY: 540 }] })
+            a1.setBox('#todo'); b.setBox('#todo')
+            bus.flush()
+            a1.env._send_press(); bus.flush()
+            a1.fireWin('pagehide', {}); a1.win._todoer_windows.channel.close(); bus.flush()
+            advanceAll(bus, [b], 1000)
+            const a2 = makeWindow(bus, { id: 'D2A', now: b.clock.now, storage: store })
+            const opens = [0, 0]
+            const yA = a2.makeItem('y', { saved_id: 's_y', name: '#y', text: '#y\n#todo y' })
+            const origYA = yA.select; yA.select = () => { opens[0]++; return origYA() }
+            const yB = b.items.get('y')
+            const origYB = yB.select; yB.select = () => { opens[1]++; return origYB() }
+            const wgA2 = a2.makeWidget({ rows: [{ id: 'y', pageY: 540 }] })
+            a2.setBox('#todo')
+            a2.env._start_windows()
+            a2.win._todoer_windows.channel.paused = true
+            bus.flush() // B receives A2's initial who(on: true, to: null); B's hello is held at A2
+            b.env._select_item(yB)
+            if (schedule === 'scrollLate') {
+              bus.flush()
+              advanceAll(bus, [a2, b], 800)
+              b.fireWin('wheel', {})
+              advanceAll(bus, [a2, b], 1400) // 2.2s (> SEND_TAKE_MS)
+              a2.win._todoer_windows.channel.unpause(); bus.flush()
+              advanceAll(bus, [a2, b], 2000)
+            } else {
+              b.win._todoer_windows.channel.paused = true
+              bus.flush()
+              advanceAll(bus, [a2, b], 900)
+              a2.win._todoer_windows.channel.unpause(); bus.flush()
+              advanceAll(bus, [a2, b], 2200) // 3.1s (> SEND_ACK_MS)
+              b.win._todoer_windows.channel.unpause(); bus.flush()
+              advanceAll(bus, [a2, b], 1000)
+            }
+            await Promise.resolve(); await Promise.resolve(); bus.flush()
+            return { opens, boxes: [a2.getBox(), b.getBox()], marksA2: marksOf(wgA2) }
+          }
+          check(
+            'windows link all review 3: two-window click during reloading holder initial who(to: null) opens locally once in both schedules',
+            { scrollLate: await runReloadClick('scrollLate'), heldTook: await runReloadClick('heldTook') },
+            {
+              scrollLate: { opens: [0, 1], boxes: ['#todo', '#y'], marksA2: [['y', ['selected', 'other']]] },
+              heldTook: { opens: [0, 1], boxes: ['#todo', '#y'], marksA2: [['y', ['selected', 'other']]] },
+            }
+          )
+        }
+
+        // (14) Review 0 two-window point 2: silently closed viewer B must not beat focused replacement B1;
+        //      living idle viewer answering who stays preferred (including when reply arrives before who)
+        {
+          const runReplace = advanceBeforeFocus => {
+            const bus = makeBus()
+            const a = makeWindow(bus, { id: 'RA0', now: 1_700_003_000_000 })
+            const b = makeWindow(bus, { id: 'RB0', now: 1_700_003_000_000 })
+            for (const w of [a, b]) {
+              for (const iid of ['x', 'y']) w.makeItem(iid, { saved_id: 's_' + iid, name: '#' + iid, text: `#${iid}\n#todo ${iid}` })
+              w.env._start_windows()
+            }
+            const wgA = a.makeWidget({ rows: [{ id: 'x', pageY: 540 }, { id: 'y', pageY: 580 }] })
+            const doneHits = []
+            a.env._complete_todo = it => (doneHits.push(it.id), false)
+            bus.flush()
+            a.setBox('#todo'); a.env._on_search('#todo')
+            b.setBox('#x'); b.env._on_search('#x')
+            advanceAll(bus, [a, b], 1500); b.fireWin('focus', {}); bus.flush()
+            a.env._send_press(); bus.flush()
+            // Close B silently (no bye), open replacement B1 on #todo, focus it, drain channel
+            b.win._todoer_windows.channel.close()
+            if (advanceBeforeFocus) a.advance(advanceBeforeFocus)
+            const b1 = makeWindow(bus, { id: 'RB1', now: a.clock.now })
+            for (const iid of ['x', 'y']) b1.makeItem(iid, { saved_id: 's_' + iid, name: '#' + iid, text: `#${iid}\n#todo ${iid}` })
+            b1.setBox('#todo')
+            b1.env._start_windows()
+            b1.fireWin('focus', {})
+            bus.flush()
+            const doneBtn = a.win._key_buttons_guests?.buttons?.find(x => x.name == 'done') ?? null
+            doneBtn?.press?.()
+            const beforeClick = [a.env._send_partner(), marksOf(wgA), a.env._selected_item()?.id ?? null, !!doneBtn, doneHits.slice()]
+            const opens = [0, 0]
+            const yA = a.items.get('y'); const oA = yA.select; yA.select = () => { opens[0]++; return oA() }
+            const yB1 = b1.items.get('y'); const oB1 = yB1.select; yB1.select = () => { opens[1]++; return oB1() }
+            a.env._select_item(yA); bus.flush()
+            return { beforeClick, opens, boxes: [a.getBox(), b1.getBox()], marksA: marksOf(wgA) }
+          }
+          // Living idle viewer stays preferred when C joins & focuses
+          const busL = makeBus()
+          const la = makeWindow(busL, { id: 'LA0', now: 1_700_003_100_000 })
+          const lb = makeWindow(busL, { id: 'LB0', now: 1_700_003_100_000 })
+          for (const w of [la, lb]) {
+            for (const iid of ['x', 'y']) w.makeItem(iid, { saved_id: 's_' + iid, name: '#' + iid, text: `#${iid}\n#todo ${iid}` })
+            w.env._start_windows()
+          }
+          const wgLA = la.makeWidget({ rows: [{ id: 'x', pageY: 540 }, { id: 'y', pageY: 580 }] })
+          busL.flush()
+          la.setBox('#todo'); la.env._on_search('#todo')
+          lb.setBox('#x'); lb.env._on_search('#x')
+          la.env._send_press(); busL.flush()
+          advanceAll(busL, [la, lb], 90_000) // B stays idle in background, still answering heartbeats/who
+          const lc = makeWindow(busL, { id: 'LC0', now: la.clock.now })
+          for (const iid of ['x', 'y']) lc.makeItem(iid, { saved_id: 's_' + iid, name: '#' + iid, text: `#${iid}\n#todo ${iid}` })
+          lc.setBox('#todo'); lc.env._start_windows(); lc.fireWin('focus', {}); busL.flush()
+          const liveIdle = [la.env._send_partner(), marksOf(wgLA)]
+          // Cross-process reorder: B's hello reply to LD0 arrives at LA0 BEFORE LD0's who
+          busL.inject(la.win._todoer_windows.channel, { type: 'hello', id: 'LB0', uid: 'u1', used: 0, on: false, since: 0, to: null, target: 's_x', reply: 'LD0' })
+          busL.inject(la.win._todoer_windows.channel, { type: 'who', id: 'LD0', uid: 'u1', used: la.clock.now + 10, on: false, since: 0, to: null, target: null })
+          const afterReorderedReply = [la.env._send_partner(), marksOf(wgLA)]
+          check(
+            'windows link all review 4: dead viewer B without bye yields to replacement B1 immediately while living idle viewer stays preferred',
+            { laterMs: runReplace(100), sameMs: runReplace(0), liveIdle, afterReorderedReply },
+            {
+              laterMs: { beforeClick: ['RB1', [], null, false, []], opens: [0, 1], boxes: ['#todo', '#y'], marksA: [['y', ['selected', 'other']]] },
+              sameMs: { beforeClick: ['RB1', [], null, false, []], opens: [0, 1], boxes: ['#todo', '#y'], marksA: [['y', ['selected', 'other']]] },
+              liveIdle: ['LB0', [['x', ['selected', 'other']]]],
+              afterReorderedReply: ['LB0', [['x', ['selected', 'other']]]],
+            }
+          )
+          // Review 1 issue 2: holder and viewer roles reversed — silently closing switch-holder A and opening fresh A1 without switch
+          const runSilentHolder = async holderBox => {
+            const bus = makeBus()
+            const a = makeWindow(bus, { id: 'HA0', now: 1_700_003_200_000 })
+            const b = makeWindow(bus, { id: 'HB0', now: 1_700_003_200_000 })
+            for (const w of [a, b]) {
+              for (const iid of ['x', 'y']) w.makeItem(iid, { saved_id: 's_' + iid, name: '#' + iid, text: `#${iid}\n#todo ${iid}` })
+              w.env._start_windows()
+            }
+            b.makeWidget({ rows: [{ id: 'x', pageY: 540 }, { id: 'y', pageY: 580 }] })
+            bus.flush()
+            a.setBox(holderBox); a.env._on_search(holderBox)
+            b.setBox('#todo'); b.env._on_search('#todo')
+            a.env._send_press(); bus.flush()
+            // Close switch-holder A without bye, open fresh focused A1 without stored switch, drain channel
+            a.win._todoer_windows.channel.close()
+            b.advance(100)
+            const a1 = makeWindow(bus, { id: 'HA1', now: b.clock.now })
+            for (const iid of ['x', 'y']) a1.makeItem(iid, { saved_id: 's_' + iid, name: '#' + iid, text: `#${iid}\n#todo ${iid}` })
+            a1.makeWidget({ rows: [{ id: 'x', pageY: 540 }, { id: 'y', pageY: 580 }] })
+            a1.setBox('#todo')
+            a1.env._start_windows()
+            a1.fireWin('focus', {})
+            bus.flush()
+            const opens1 = [0, 0]
+            const yB = b.items.get('y'); const oyB = yB.select; yB.select = () => { opens1[0]++; return oyB() }
+            const yA1 = a1.items.get('y'); const oyA1 = yA1.select; yA1.select = () => { opens1[1]++; return oyA1() }
+            b.env._select_item(yB); bus.flush()
+            advanceAll(bus, [b, a1], 3500)
+            await Promise.resolve(); await Promise.resolve(); bus.flush()
+            const afterFirst = { opens1, boxes1: [b.getBox(), a1.getBox()], linked1: [b.win._todoer_windows.linked(), a1.win._todoer_windows.linked()], btns1: [btnLook(b), btnLook(a1)] }
+            // Return B to list, click X, then scroll 800 ms later
+            b.setBox('#todo'); b.env._on_search('#todo'); bus.flush()
+            const btnsOnList = [btnLook(b), btnLook(a1)]
+            const opens2 = [0, 0]
+            const xB = b.items.get('x'); const oxB = xB.select; xB.select = () => { opens2[0]++; return oxB() }
+            const xA1 = a1.items.get('x'); const oxA1 = xA1.select; xA1.select = () => { opens2[1]++; return oxA1() }
+            b.env._select_item(xB); bus.flush()
+            const immediate2 = [opens2.slice(), b.getBox()]
+            advanceAll(bus, [b, a1], 800)
+            b.fireWin('wheel', {})
+            advanceAll(bus, [b, a1], 3000)
+            await Promise.resolve(); await Promise.resolve(); bus.flush()
+            return { afterFirst, btnsOnList, immediate2, opens2, boxes2: [b.getBox(), a1.getBox()], linked2: [b.win._todoer_windows.linked(), a1.win._todoer_windows.linked()], btns2: [btnLook(b), btnLook(a1)] }
+          }
+          check(
+            'windows link all review 4 (silent holder close): failed handoff backed only by unheard holder unlinks both survivors and second click opens immediately',
+            { holderViewer: await runSilentHolder('#x'), holderList: await runSilentHolder('#todo') },
+            {
+              holderViewer: {
+                afterFirst: { opens1: [1, 0], boxes1: ['#y', '#todo'], linked1: [false, false], btns1: ['plain', 'plain'] },
+                btnsOnList: ['plain', 'plain'],
+                immediate2: [[1, 0], '#x'],
+                opens2: [1, 0],
+                boxes2: ['#x', '#todo'],
+                linked2: [false, false],
+                btns2: ['plain', 'plain'],
+              },
+              holderList: {
+                afterFirst: { opens1: [1, 0], boxes1: ['#y', '#todo'], linked1: [false, false], btns1: ['plain', 'plain'] },
+                btnsOnList: ['plain', 'plain'],
+                immediate2: [[1, 0], '#x'],
+                opens2: [1, 0],
+                boxes2: ['#x', '#todo'],
+                linked2: [false, false],
+                btns2: ['plain', 'plain'],
+              },
+            }
+          )
+          // Review 1 issue 3: two overlapping joins with real early replies, interleaved join, and repeat probes after silent close
+          const runTwoJoins = () => {
+            const { bus, wins: [a, b], widgets } = setupWins(['OA', 'OB'], ['x', 'y'], { now: 1_700_003_300_000 })
+            a.setBox('#todo'); a.env._on_search('#todo')
+            b.setBox('#x'); b.env._on_search('#x')
+            a.env._send_press(); bus.flush()
+            a.win._todoer_windows.channel.paused = true
+            const addList = id => {
+              const w = makeWindow(bus, { id, now: a.clock.now })
+              for (const iid of ['x', 'y']) w.makeItem(iid, { saved_id: 's_' + iid, name: '#' + iid, text: `#${iid}\n#todo ${iid}` })
+              w.setBox('#todo')
+              w.env._start_windows()
+              widgets.set(w, w.makeWidget({ rows: [{ id: 'x', pageY: 540 }, { id: 'y', pageY: 580 }] }))
+              return w
+            }
+            const c = addList('OC')
+            const d = addList('OD')
+            bus.flush()
+            const held = a.win._todoer_windows.channel.held.splice(0)
+            a.win._todoer_windows.channel.paused = false
+            // Deliver B's real replies first (in B's order), then C's and D's messages (each sender in order), then drain
+            for (const m of held) if (m.id === 'OB') bus.inject(a.win._todoer_windows.channel, m)
+            for (const m of held) if (m.id === 'OC') bus.inject(a.win._todoer_windows.channel, m)
+            for (const m of held) if (m.id === 'OD') bus.inject(a.win._todoer_windows.channel, m)
+            bus.flush()
+            const beforeClick = [a.env._send_partner(), marksOf(widgets.get(a)), marksOf(widgets.get(c)), marksOf(widgets.get(d))]
+            const opens = [0, 0, 0, 0]
+            ;[a, b, c, d].forEach((w, idx) => {
+              const y = w.items.get('y'); const orig = y.select; y.select = () => { opens[idx]++; return orig() }
+            })
+            a.env._select_item(a.items.get('y')); bus.flush()
+            return { beforeClick, opens, boxes: [a, b, c, d].map(w => w.getBox()) }
+          }
+          const runInterleavedJoin = () => {
+            const { bus, wins: [a, b], widgets } = setupWins(['IA', 'IB'], ['x', 'y'], { now: 1_700_003_350_000 })
+            a.setBox('#todo'); a.env._on_search('#todo')
+            b.setBox('#x'); b.env._on_search('#x')
+            a.env._send_press(); bus.flush()
+            a.win._todoer_windows.channel.paused = true
+            b.win._todoer_windows.channel.paused = true
+            const addList = id => {
+              const w = makeWindow(bus, { id, now: a.clock.now })
+              for (const iid of ['x', 'y']) w.makeItem(iid, { saved_id: 's_' + iid, name: '#' + iid, text: `#${iid}\n#todo ${iid}` })
+              w.setBox('#todo')
+              w.env._start_windows()
+              widgets.set(w, w.makeWidget({ rows: [{ id: 'x', pageY: 540 }, { id: 'y', pageY: 580 }] }))
+              return w
+            }
+            const c = addList('IC')
+            const d = addList('ID')
+            bus.flush()
+            const heldB = b.win._todoer_windows.channel.held.splice(0)
+            b.win._todoer_windows.channel.paused = false
+            // B receives ID's who before IC's who, so B emits reply(ID) then reply(IC)
+            for (const m of heldB) if (m.id === 'ID') bus.inject(b.win._todoer_windows.channel, m)
+            for (const m of heldB) if (m.id === 'IC') bus.inject(b.win._todoer_windows.channel, m)
+            bus.flush()
+            const heldA = a.win._todoer_windows.channel.held.splice(0)
+            a.win._todoer_windows.channel.paused = false
+            // A receives IC first (marking IB unheard), then IB's reply(ID) and reply(IC), then ID last
+            for (const m of heldA) if (m.id === 'IC') bus.inject(a.win._todoer_windows.channel, m)
+            for (const m of heldA) if (m.id === 'IB') bus.inject(a.win._todoer_windows.channel, m)
+            for (const m of heldA) if (m.id === 'ID') bus.inject(a.win._todoer_windows.channel, m)
+            bus.flush()
+            const opens = [0, 0, 0, 0]
+            ;[a, b, c, d].forEach((w, idx) => {
+              const y = w.items.get('y'); const orig = y.select; y.select = () => { opens[idx]++; return orig() }
+            })
+            const partner = a.env._send_partner()
+            const marksA = marksOf(widgets.get(a))
+            a.env._select_item(a.items.get('y')); bus.flush()
+            return { partner, marksA, opens, boxes: [a, b, c, d].map(w => w.getBox()) }
+          }
+          const runRepeatProbe = async provisionalFirst => {
+            if (provisionalFirst) {
+              const { bus, wins: [a, b, c], widgets } = setupWins(['PA', 'PB', 'PC'], ['x', 'y', 'z'], { now: 1_700_003_400_000 })
+              a.setBox('#todo'); a.env._on_search('#todo')
+              b.setBox('#x'); b.env._on_search('#x')
+              c.setBox('#todo'); c.env._on_search('#todo')
+              advanceAll(bus, [a, b, c], 1500); b.fireWin('focus', {}); bus.flush()
+              // C Shift-clicks z (provisional who -> B replies and opens z; C confirms link with hello, no new who)
+              c.env._select_item(c.items.get('z'), null, false, true); bus.flush()
+              // Close B silently, then C clicks y -> 3 s timeout sends non-provisional who
+              b.win._todoer_windows.channel.close()
+              c.env._select_item(c.items.get('y')); bus.flush()
+              advanceAll(bus, [a, c], 3500)
+              await Promise.resolve(); await Promise.resolve(); bus.flush()
+              return { partnerA: a.env._send_partner(), marksA: marksOf(widgets.get(a)), boxes: [a.getBox(), c.getBox()] }
+            }
+            const { bus, wins: [a, b], widgets } = setupWins(['NA', 'NB'], ['x', 'y'], { now: 1_700_003_500_000 })
+            a.setBox('#todo'); a.env._on_search('#todo')
+            b.setBox('#x'); b.env._on_search('#x')
+            a.env._send_press(); bus.flush()
+            // Hold NC's who#1 at B so B's focus hello reaches A first (clearing unheard), then B's reply to who#1 arrives
+            b.win._todoer_windows.channel.paused = true
+            const c = makeWindow(bus, { id: 'NC', now: a.clock.now })
+            for (const iid of ['x', 'y']) c.makeItem(iid, { saved_id: 's_' + iid, name: '#' + iid, text: `#${iid}\n#todo ${iid}` })
+            c.setBox('#todo'); c.env._start_windows()
+            widgets.set(c, c.makeWidget({ rows: [{ id: 'x', pageY: 540 }, { id: 'y', pageY: 580 }] }))
+            bus.flush()
+            advanceAll(bus, [a, b, c], 1500)
+            b.fireWin('focus', {}); bus.flush()
+            b.win._todoer_windows.channel.unpause(); bus.flush()
+            // Close B silently, then C clicks y -> 3 s timeout sends non-provisional who#2
+            b.win._todoer_windows.channel.close()
+            c.env._select_item(c.items.get('y')); bus.flush()
+            advanceAll(bus, [a, c], 3500)
+            await Promise.resolve(); await Promise.resolve(); bus.flush()
+            return { partnerA: a.env._send_partner(), marksA: marksOf(widgets.get(a)), boxes: [a.getBox(), c.getBox()] }
+          }
+          check(
+            'windows link all review 4 (overlapping early replies): two simultaneous joins and repeat probes keep live viewer as destination and catch silent close',
+            { twoJoins: runTwoJoins(), interleavedJoin: runInterleavedJoin(), repeatProv: await runRepeatProbe(true), repeatNonProv: await runRepeatProbe(false) },
+            {
+              twoJoins: {
+                beforeClick: ['OB', [['x', ['selected', 'other']]], [['x', ['selected', 'other']]], [['x', ['selected', 'other']]]],
+                opens: [0, 1, 0, 0],
+                boxes: ['#todo', '#y', '#todo', '#todo'],
+              },
+              interleavedJoin: {
+                partner: 'IB',
+                marksA: [['x', ['selected', 'other']]],
+                opens: [0, 1, 0, 0],
+                boxes: ['#todo', '#y', '#todo', '#todo'],
+              },
+              repeatProv: { partnerA: 'PC', marksA: [['y', ['selected', 'other']]], boxes: ['#todo', '#y'] },
+              repeatNonProv: { partnerA: 'NC', marksA: [['y', ['selected', 'other']]], boxes: ['#todo', '#y'] },
+            }
+          )
+        }
       }
     }
   })())

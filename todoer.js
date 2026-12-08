@@ -5132,14 +5132,14 @@ function _notify_show(facts, onclick, wait = NOTIFY_SW_WAIT_MS, { automatic = fa
   })()
 }
 
-// TWO WINDOWS, ONE SELECTION (the owner, 2026-11-25 and 2026-11-26): while two windows are
-// linked, after a row's selection one window shows the item as its target, and the other has no
-// target and marks the row (keeping its own query and place, so lists that stand on the page
-// under that query stay, and its buttons and keys act on the item the other window shows where
-// this window has a row for it). Other items reach the link through window._todoer_windows.
-// Pressing w or the two-panes button in either window links this window with the other window
-// (the one used last), lighting the whole button in both; pressing w or the button in either ends
-// the link for both (_send_press). One window of an account holds the account-owned sessionStorage
+// LINKED WINDOWS, ONE SELECTION (2026-11-25, 2026-11-26, and 2026-12-08 all-window rule): while
+// the link is on, it covers every open window of the account in this browser. A window is linked
+// while it holds the switch or hears a live window that does (an unconfirmed provisional Shift ask
+// carries `prov: true` and names only its target until `took`). Each linked window's counterpart is
+// the other live window reporting a target (used last if several), else the live window used last;
+// every window without a target marks its counterpart's item cyan (keeping its own query and place,
+// with its buttons and keys acting on that item). Pressing w or the two-panes button in any linked
+// window ends the link for all windows (_send_press). One window of an account holds the account-owned sessionStorage
 // record once messages have settled (later `since` wins, ties go to greater id; yielding is not
 // unlinking). Every message carries `target` (the window's own target saved_id, `true` when
 // unsaved, or `null` when the query has no target).
@@ -5239,10 +5239,15 @@ function _send_peer(now = Date.now(), match = null) {
   return best?.id ?? null
 }
 
-// the live partner linked with this window (its id), or null when unlinked or alone
+// this window's live counterpart (its id) while linked: among other live windows (preferring
+// peers confirmed since the last `who` over unheard ones), the one reporting a target (used last
+// if several), else the live window used last. A holder whose `to` is null has not yet confirmed
+// any peer; during a provisional ask (`prov`), only the named peer links. Null when unlinked/alone
 function _send_partner(now = Date.now()) {
+  if (_send_on() || _send_peer(now, p => p.on && !p.prov && p.to != null))
+    return _send_peer(now, p => !!p.target && !p.unheard) ?? _send_peer(now, p => !p.unheard) ?? _send_peer(now)
   const me = window._todoer_windows?.me
-  return _send_on() ? _send_peer(now) : me ? _send_peer(now, p => p.on && p.to === me) : null
+  return me ? _send_peer(now, p => p.on && p.prov && p.to === me) : null
 }
 
 const _send_linked = () => _send_on() || !!_send_partner() // link on (including alone while switch is stored)
@@ -5251,7 +5256,9 @@ const _send_linked = () => _send_on() || !!_send_partner() // link on (including
 // pending save whenever the link ends or is replaced
 function _send_link(windows) {
   if (_send_on()) return { id: windows?.me ?? null, since: _send_since() }
-  const id = _send_partner()
+  const me = windows?.me
+  const now = Date.now()
+  const id = _send_peer(now, p => p.on && !p.prov && p.to != null) ?? (me ? _send_peer(now, p => p.on && p.prov && p.to === me) : null)
   return id ? { id, since: windows?.peers.get(id)?.since ?? 0 } : null
 }
 function _send_same_link(a, b) {
@@ -5266,8 +5273,11 @@ function _send_cancel(windows, match = null, took = false, keep_link = false) {
   if (!p || (match && !match(p))) return
   clearTimeout(p.timer)
   windows.pending = null
-  if (took) windows.ask_link = 0
-  else if (!keep_link && windows.ask_link && windows.ask_link === _send_since()) _send_toggle(false)
+  if (took) {
+    const confirm = !!windows.ask_link && windows.ask_link === _send_since()
+    windows.ask_link = 0
+    if (confirm && windows.peers?.size > 1) windows.say?.('hello')
+  } else if (!keep_link && windows.ask_link && windows.ask_link === _send_since()) _send_toggle(false)
   p.resolve?.(took)
 }
 
@@ -5302,15 +5312,14 @@ function _send_sync_shown(windows, partner = _send_partner()) {
   return _set_shown(windows, typeof pt == 'string' ? pt : null)
 }
 
-// the button's press, the w key, and window._todoer_windows.toggle(): links with the other window
-// when unlinked (and another window is open), or ends the link for both from either window
+// the button's press, the w key, and window._todoer_windows.toggle(): links every open window
+// when unlinked (and another window is open), or ends the link for all windows from any linked one
 function _send_press() {
   if (_notify_fixed_view() || _notify_account_left()) return false
   const windows = window._todoer_windows
   if (!_send_linked()) return _send_peer() ? _send_toggle(true) : false
   const now = Date.now()
-  const peer = _send_on() ? _send_peer(now) : null
-  const targets = [...(windows?.peers ?? [])].filter(([id, p]) => p.on && (p.to === windows.me || id === peer) && now - p.seen <= SEND_STALE_MS).map(([id]) => id)
+  const targets = [...(windows?.peers ?? [])].filter(([, p]) => p.on && now - p.seen <= SEND_STALE_MS).map(([id]) => id)
   if (_send_on()) _send_toggle(false)
   else _send_retire(windows)
   targets.forEach(to => windows?.say('unlink', { to }))
@@ -5320,14 +5329,14 @@ function _send_press() {
 // turns this window's stored switch on or off; redraws buttons and announces the change (syncing
 // this window's mark with the partner's target when turning on without a target, or retiring
 // deferred work and the linked mark when turning off)
-function _send_toggle(on = !_send_on()) {
+function _send_toggle(on = !_send_on(), provisional = false) {
   if (_notify_fixed_view()) return false
   const windows = window._todoer_windows
   try {
     if (on) sessionStorage.setItem(SEND_KEY, JSON.stringify({ uid: _send_account(), since: Date.now() }))
     else sessionStorage.removeItem(SEND_KEY)
   } catch (e) {}
-  if (on && windows) windows.ask_link = 0
+  if (on && windows) windows.ask_link = provisional ? _send_since() : 0
   if (!on && windows) _send_retire(windows)
   windows?.say(on ? 'who' : 'hello') // (every message says what this window is now: _start_windows)
   if (on && windows) _send_sync_shown(windows)
@@ -5372,9 +5381,10 @@ function _send_ask(item, { fallback = false, acted_at = null, selection = null, 
   const opener = row_fallback || tag_fallback ? (open ?? (typeof window._carry_input == 'function' ? window._carry_input(open_raw) : open_raw)) : null
   if (ask_query) windows.say('query', { tag: ask_query, target: _send_target_id(), to, n, at, until: Date.now() + SEND_TAKE_MS, user: ask_user })
   else windows.say('selected', { item: id, target: _send_target_id(), to, n, at, until: Date.now() + SEND_TAKE_MS, user: ask_user })
+  const sentAt = Date.now()
   return new Promise(resolve => {
     const req = {
-      kind: 'ask', fallback, n, to, uid, stamp, resolve, shift: !!shift, gone: false,
+      kind: 'ask', fallback, n, to, uid, stamp, sentAt, resolve, shift: !!shift, gone: false,
       timer: setTimeout(() => {
         if (windows.pending !== req) return
         windows.pending = null
@@ -5386,7 +5396,9 @@ function _send_ask(item, { fallback = false, acted_at = null, selection = null, 
         if (_notify_account_left() || _send_account() !== uid || (was_on && !_send_on())) return
         const cur = _send_partner()
         const drop_link = !!windows.ask_link && windows.ask_link === _send_since()
-        if (!req.gone && cur && cur !== to) {
+        const toPeer = windows.peers.get(to)
+        const curPeer = cur ? windows.peers.get(cur) : null
+        if (!req.gone && cur && cur !== to && toPeer && Date.now() - toPeer.seen <= SEND_STALE_MS && (curPeer?.usedBump ?? 0) > sentAt && (curPeer?.used ?? 0) > (toPeer.used ?? 0)) {
           if (drop_link) _send_toggle(false)
           return
         }
@@ -5400,7 +5412,10 @@ function _send_ask(item, { fallback = false, acted_at = null, selection = null, 
           windows.last = null
         }
         const keep_on = was_on && !drop_link
-        const after = _send_partner()
+        const t = Date.now()
+        const alt = _send_partner(t) ?? _send_peer(t, p => !!p.target && !p.unheard) ?? _send_peer(t, p => !p.unheard) ?? _send_peer(t)
+        if (!_send_on() && !_send_peer(t, p => p.on && !p.prov && p.to != null && !p.unheard))
+          for (const [pid, p] of windows.peers) if (p.on && p.unheard) windows.peers.delete(pid)
         windows.say('who')
         const clear = () => { _send_sync_shown(windows); _bin_buttons(_selected_item()) }
         if (tag_fallback) {
@@ -5414,7 +5429,7 @@ function _send_ask(item, { fallback = false, acted_at = null, selection = null, 
         _update_dom().then(() => {
           if (!ok() || _notify_account_left() || _send_account() !== uid || (keep_on && !_send_on())) return clear()
           const now = _send_partner()
-          if (!req.gone && now && now !== to && now !== after) return
+          if (!req.gone && now && now !== to && now !== alt) return
           windows.hold?.()
           windows.shown = null
           const live = _item(target.id, { silent: true })
@@ -5534,13 +5549,14 @@ function _send_take(message, asked, until = null) {
   const req = { kind: 'take', id: message.id, item: message.item, asked, uid, until: end, stamp, timer: null }
   windows.pending = req
   if (!asked) windows.shown = message.item
-  const still_linked = () =>
-    windows.pending === req &&
-    !_notify_fixed_view() &&
-    !_notify_account_left() &&
-    _send_account() === uid &&
-    _send_partner() === message.id &&
-    (asked || windows.peers.get(message.id)?.target === message.item)
+  const still_linked = () => {
+    const now = Date.now()
+    const peer = windows.peers.get(message.id)
+    if (windows.pending !== req || _notify_fixed_view() || _notify_account_left() || _send_account() !== uid || !peer || now - peer.seen > SEND_STALE_MS) return false
+    if (!asked) return _send_partner(now) === message.id && peer.target === message.item
+    const since = _send_since()
+    return (since > 0 && windows.ask_link !== since) || !!_send_peer(now, p => p.on && !p.prov && p.to != null) || _send_partner(now) === message.id
+  }
   const attempt = first => {
     if (!still_linked() || Date.now() > end || !_send_beats(stamp, windows.sel) || (!asked && _window_target())) {
       if (windows.pending === req) windows.pending = null
@@ -5597,9 +5613,16 @@ function _send_take_query(message, until = null) {
   const stamp = { at: Number(message.at) || 0, id: message.id }
   const cur = windows.pending?.kind == 'take' && _send_beats(windows.pending.stamp, windows.sel) ? windows.pending.stamp : windows.sel
   if (!_send_beats(stamp, cur)) return false
-  if (_send_partner() !== message.id) return false
+  const allowed = () => {
+    const now = Date.now()
+    const peer = windows.peers.get(message.id)
+    if (!peer || now - peer.seen > SEND_STALE_MS) return false
+    const since = _send_since()
+    return (since > 0 && windows.ask_link !== since) || !!_send_peer(now, p => p.on && !p.prov && p.to != null) || _send_partner(now) === message.id
+  }
+  if (!allowed()) return false
   _send_cancel(windows)
-  if (_send_partner() !== message.id) return false
+  if (!allowed()) return false
   const prev = [windows.last, windows.reported, windows.sel, windows.seen_at, windows.shown]
   windows.hold?.()
   windows.shown = null
@@ -5692,7 +5715,7 @@ function _send_open_other(item, fallback, query = null) {
   let to = _send_partner()
   if (!to) {
     if (_send_linked() || !_send_peer()) return false
-    _send_toggle(true)
+    _send_toggle(true, true)
     to = _send_partner()
     if (!to) return false
     windows.ask_link = _send_since()
@@ -5843,7 +5866,9 @@ function _start_windows() {
         type != 'bye' && type != 'unlink' && lcAt > 0
           ? { lc: !!window._todoer_last_change, lc_at: lcAt, ...(lcRows !== null ? { lc_rows: lcRows } : {}) }
           : {}
-      windows.channel.postMessage({ type, id: me, uid: _send_account(), used: windows.used, on: since > 0, since, to: since > 0 ? _send_peer() : null, ...lc, ...more, target })
+      const prov = since > 0 && windows.ask_link === since
+      const holderTo = prov && windows.pending?.kind == 'ask' ? windows.pending.to : since > 0 ? _send_partner() : null
+      windows.channel.postMessage({ type, id: me, uid: _send_account(), used: windows.used, on: since > 0, ...(prov ? { prov: true } : {}), ...(type == 'who' && !prov ? { probe: `${me}:${replies}` } : {}), since, to: holderTo, ...lc, ...more, target })
       if (type != 'bye' && type != 'unlink') {
         replies++
         const told = target == null ? '' : target
@@ -5861,17 +5886,45 @@ function _start_windows() {
     const wasLinked = _send_linked()
     const prevPartner = _send_partner()
     const prevShown = windows.shown
-    const shows = _send_on() ? _send_peer() : null
     const saidBefore = replies
+    const nowAt = Date.now()
+    const is_live = (id, now = Date.now()) => {
+      const p = windows.peers.get(id)
+      return !!p && now - p.seen <= SEND_STALE_MS
+    }
+    const accepts = (id, now = Date.now()) => {
+      if (!is_live(id, now)) return false
+      const s = _send_since()
+      if ((s > 0 && windows.ask_link !== s) || _send_peer(now, p => p.on && !p.prov && p.to != null)) return true
+      if (s > 0 && windows.ask_link === s && windows.pending?.kind == 'ask') return windows.pending.to === id
+      return _send_partner(now) === id
+    }
+    if (message.type == 'who' && !message.prov) {
+      const key = typeof message.probe == 'string' && message.probe ? message.probe : message.id
+      for (const [pid, p] of windows.peers) {
+        if (pid != message.id && !p.replied?.delete(key)) p.unheard = true
+      }
+    }
     const prevPeer = windows.peers.get(message.id)
-    let nextTarget = message.target ?? null
-    if ((message.type == 'selected' || message.type == 'query') && message.to == me && message.id == prevPartner) {
-      const stamp = { at: Number(message.at) || 0, id: message.id }
-      const cur = windows.pending?.kind == 'take' && _send_beats(windows.pending.stamp, windows.sel) ? windows.pending.stamp : windows.sel
-      if (!_send_beats(stamp, cur)) nextTarget = prevPeer?.target ?? null
+    const prevTargetAt = prevPeer?.targetAt ?? null
+    const msgAt = message.at != null && Number.isFinite(Number(message.at)) ? Number(message.at) : null
+    const nextTarget = msgAt !== null && prevTargetAt !== null && msgAt < prevTargetAt ? (prevPeer?.target ?? null) : (message.target ?? null)
+    const matchedTook = message.type == 'took' && windows.pending?.kind == 'ask' && windows.pending.n == message.n && windows.pending.to == message.id
+    const nextTargetAt = matchedTook
+      ? Math.max(prevTargetAt ?? -Infinity, windows.pending.stamp.at)
+      : msgAt !== null && (prevTargetAt === null || msgAt > prevTargetAt)
+        ? msgAt
+        : prevTargetAt
+    const nextUsed = Number(message.used) || 0
+    const activeUse = !message.reply && nextUsed > (prevPeer?.used ?? 0)
+    const usedBump = activeUse ? nextUsed : (prevPeer?.usedBump ?? 0)
+    const replied = prevPeer?.replied ?? new Set()
+    if (message.type == 'hello' && typeof message.reply == 'string' && message.reply && (!prevPeer?.unheard || !windows.peers.has(message.reply))) {
+      replied.add(message.reply)
+      if (replied.size > 32) replied.delete(replied.values().next().value)
     }
     if (message.type == 'bye') windows.peers.delete(message.id)
-    else windows.peers.set(message.id, { used: Number(message.used) || 0, seen: Date.now(), on: !!message.on, to: message.to ?? null, since: Number(message.since) || 0, target: nextTarget })
+    else windows.peers.set(message.id, { used: nextUsed, usedBump, seen: nowAt, on: !!message.on, prov: !!message.prov, to: message.to ?? null, since: Number(message.since) || 0, target: nextTarget, targetAt: nextTargetAt, unheard: false, replied })
     // ONE stored record per account once the messages have settled: of two windows holding it,
     // the later `since` stays (ties: greater id). Giving it up is not unlinking: an ask this
     // window sent can still take its `took`. What does not survive giving it up: a selection
@@ -5880,7 +5933,6 @@ function _start_windows() {
     const mine = _send_since()
     const leaving = message.type == 'bye' && windows.pending?.kind == 'ask' && windows.pending.fallback && windows.pending.to == message.id
     if (leaving && windows.pending.shift) windows.pending.gone = true
-    const temp_link = !!windows.ask_link && windows.ask_link === mine
     let yielded = false
     let lcChanged = false
     if (message.type == 'unlink' && message.to == me && mine > 0) _send_toggle(false)
@@ -5895,18 +5947,21 @@ function _start_windows() {
       }
       if (message.type != 'who') windows.say('hello')
     }
-    else if (_send_on() && _send_peer() != shows && message.type != 'who' && !temp_link) windows.say('hello')
-    // retire deferred work if the link ended/changed or the partner was replaced (keeping a
-    // pending ask when its sole partner left via bye, or a Shift ask when its recipient left via
-    // bye even with another window open, so its local action still runs)
+    // retire deferred work if the link ended/changed or the counterpart was replaced (keeping a
+    // pending ask when its sole counterpart left via bye, or a Shift ask when its recipient left
+    // via bye even with another window open, so its local action still runs)
     let partner = _send_partner()
     if (wasLinked && !_send_linked()) {
       if (!leaving) _send_retire(windows)
     } else {
       _send_cancel(windows, p => {
         if (p.kind == 'save') return !_send_same_link(p.link, _send_link(windows)) || (p.ask && !partner)
-        if (p.kind == 'take') return partner !== p.id || (!p.asked && message.id == partner && nextTarget !== p.item)
-        if (p.kind == 'ask') return !p.gone && !!partner && partner !== p.to
+        if (p.kind == 'take') return p.asked ? !accepts(p.id) : partner !== p.id || (message.id == partner && nextTarget !== p.item)
+        if (p.kind == 'ask') {
+          if (p.gone || !partner || partner === p.to) return false
+          if (!is_live(p.to)) return true
+          return message.id === partner && activeUse && nextUsed > (windows.peers.get(p.to)?.used ?? 0) && nextUsed > p.sentAt
+        }
         return false
       })
       partner = _send_partner()
@@ -5917,8 +5972,9 @@ function _start_windows() {
       if (window._todoer_last_change && typeof _prefetch_last_change == 'function') _prefetch_last_change()
     }
     if (message.type != 'bye' && message.type != 'unlink') {
-      if (message.id == partner && message.at != null && Number.isFinite(Number(message.at))) windows.seen_at = Math.max(windows.seen_at ?? 0, Number(message.at))
-      if (message.id == partner && Number(message.lc_at) > 0) {
+      const linkedFrom = accepts(message.id)
+      if (linkedFrom && message.at != null && Number.isFinite(Number(message.at))) windows.seen_at = Math.max(windows.seen_at ?? 0, Number(message.at))
+      if (linkedFrom && Number(message.lc_at) > 0) {
         const theirAt = Number(message.lc_at)
         const myAt = Number(window._todoer_last_change_at) || 0
         if (!myAt || theirAt > myAt || (theirAt == myAt && message.id < me)) {
@@ -5935,12 +5991,12 @@ function _start_windows() {
           }
         }
       }
-      if (message.id == partner && window._todoer_last_change && Array.isArray(message.lc_rows)) {
+      if (linkedFrom && window._todoer_last_change && Array.isArray(message.lc_rows)) {
         window._todoer_lc_rows = message.lc_rows
         if (typeof _prefetch_last_change == 'function') _prefetch_last_change()
       }
-      if (message.type == 'who') windows.say('hello')
-      else if (message.type == 'selected' && message.to == me && message.id == partner) {
+      if (message.type == 'who') windows.say('hello', { reply: message.prov ? true : typeof message.probe == 'string' && message.probe ? message.probe : message.id })
+      else if (message.type == 'selected' && linkedFrom && (message.n ? message.to == me : message.id == partner)) {
         const end = message.until != null && Number.isFinite(Number(message.until)) ? Number(message.until) : Date.now() + SEND_TAKE_MS
         const stamp = { at: Number(message.at) || 0, id: message.id }
         const asked = !!message.n
@@ -5953,7 +6009,7 @@ function _start_windows() {
             } else {
               _send_cancel(windows)
               partner = _send_partner()
-              if (partner === message.id) {
+              if (asked ? accepts(message.id) : partner === message.id) {
                 if (!asked && !message.item) { windows.sel = stamp; _set_shown(windows, null) }
                 else _send_take(message, asked, end)
               }
@@ -5961,7 +6017,7 @@ function _start_windows() {
           }
         }
       }
-      else if (message.type == 'query' && message.to == me && message.id == partner) {
+      else if (message.type == 'query' && message.to == me && linkedFrom) {
         const end = message.until != null && Number.isFinite(Number(message.until)) ? Number(message.until) : Date.now() + SEND_TAKE_MS
         const stamp = { at: Number(message.at) || 0, id: message.id }
         windows.seen_at = Math.max(windows.seen_at ?? 0, stamp.at)
@@ -5971,7 +6027,7 @@ function _start_windows() {
       else if (message.type == 'took' && windows.pending?.kind == 'ask' && windows.pending.n == message.n && windows.pending.to == message.id) _send_cancel(windows, null, true)
     }
     const still_temp = !!windows.ask_link && windows.ask_link === _send_since()
-    if (partner && partner !== prevPartner && replies === saidBefore && !still_temp) windows.say('hello')
+    if (partner && (!prevPartner || (_send_on() && partner !== prevPartner)) && replies === saidBefore && !still_temp) windows.say('hello')
     if (partner && !still_temp) _send_sync_shown(windows, partner)
     if (lcChanged || yielded || look() != before || windows.shown !== prevShown) _bin_buttons(_selected_item())
   }
@@ -6163,7 +6219,7 @@ function _select_item(item, selection, checked = false, force_other = false, edi
     _send_cancel(windows)
   let to = can_link && typeof _send_partner == 'function' ? _send_partner() : null
   if (shift && !to && listed && can_link && typeof _send_linked == 'function' && !_send_linked() && typeof _send_peer == 'function' && _send_peer() && typeof _send_toggle == 'function') {
-    _send_toggle(true)
+    _send_toggle(true, true)
     to = _send_partner()
     if (to) windows.ask_link = _send_since()
   }
