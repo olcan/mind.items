@@ -3098,8 +3098,8 @@ function _selection_now() {
 // whose item is still there, since a subtree's deletion can take the following rows with it
 // `clear`: true (local) or 'remote' (linked) when `origin`'s next completed render is empty
 function _select_next(next, outcome, answered = outcome?._answered, clear = false, origin = null, clear_id = null) {
-  const run = item => {
-    if (item) return void _select_item(item)
+  const run = (item, no_other) => {
+    if (item) return void (no_other ? _select_item(item, undefined, false, false, false, true) : _select_item(item))
     const top = document.querySelector('.header')?.offsetTop ?? 0
     if (clear == 'remote') {
       if (document.body.scrollTop > top && typeof _hold_scroll == 'function') _hold_scroll(document.body.scrollTop)
@@ -3120,23 +3120,31 @@ function _select_next(next, outcome, answered = outcome?._answered, clear = fals
       const same = !waited || (after.said === before.said && after.sel === before.sel)
       const ids = ok === true && same ? (Array.isArray(next) ? next : next ? [next.id] : []) : []
       if (ok !== true || !same) return ok
+      let defer = false, timer = null, seen = null, yielded = false; const has_timer = typeof setTimeout == 'function'
       const choose = members => {
         let item = null
         for (const id of ids) if ((!members || members.has(id)) && (item = _item(id, { silent: true }))) break
-        if (item) carried(item)
-        else if (clear && (!members || !members.size)) carried(null)
+        item ? carried(item, defer) : clear && (!members || !members.size) && carried(null)
       }
       if (!origin) return choose(null), ok
       const target = () => { const m = _mounted_lists(); return m.includes(origin) ? origin : (origin.id && m.find(w => w.id == origin.id)) || null }
-      if (!target()) return ok
-      const at = _selection_now(), settle = (w, members) => {
-        const cur = target(), now = _selection_now()
-        if (!cur || now.said !== at.said || now.sel !== at.sel) return void (window._todoer_after_render = null)
-        if (w === cur) { window._todoer_after_render = null; choose(members) }
+      const first = target(); if (!first) return ok
+      const at = _selection_now(), live = () => { const c = target(), n = _selection_now(); return c && n.said === at.said && n.sel === at.sel ? c : null }
+      const disarm = () => { if (timer != null && typeof clearTimeout == 'function') clearTimeout(timer); timer = null; if (window._todoer_after_render === settle) window._todoer_after_render = null }
+      const redraw = cur => { try { if (typeof _rerender_todoer_widgets == 'function') _rerender_todoer_widgets(cur) } catch {}; if (window._todoer_after_render === settle && timer == null && !target()?._renderOwed && !(typeof _todoer != 'undefined' && _todoer.store?.loading)) disarm() }
+      const wait = () => {
+        yielded = defer = true; seen = null
+        timer = setTimeout(() => {
+          timer = null; const c = window._todoer_after_render === settle ? live() : null
+          if (!c) disarm(); else if (c._renderOwed) seen = null; else if (seen?.[0] === c) { const m = seen[1]; disarm(); choose(m) } else redraw(c)
+        })
+      }
+      const settle = (w, members) => {
+        const cur = live(); if (!cur) return disarm()
+        if (w === cur) timer != null ? (seen = [cur, members]) : !yielded && clear && members && !members.size && has_timer ? wait() : (disarm(), choose(members))
       }
       window._todoer_after_render = settle
-      try { if (typeof _rerender_todoer_widgets == 'function') _rerender_todoer_widgets() }
-      catch { if (window._todoer_after_render === settle && !target()?._renderOwed && !(typeof _todoer != 'undefined' && _todoer.store?.loading)) window._todoer_after_render = null }
+      if (!ids.length && clear && has_timer) wait(); else { redraw(first); defer = true }
       return ok
     })
 }
@@ -3732,12 +3740,13 @@ function _review_anchor_builder() {
 }
 
 // re-render every todoer widget (the overlay changed)
-function _rerender_todoer_widgets() {
+function _rerender_todoer_widgets(only = null) {
   let first_error = null
   let threw = false
   each(_todoer.dependents, dep => {
     const item = _item(dep)
     item.elem?.querySelectorAll('.todoer-widget').forEach(widget => {
+      if (only && widget !== only) return
       try {
         _render_todoer_widget(widget, item)
       } catch (e) {
@@ -6263,7 +6272,7 @@ function _open_here(item, selection, checked = false) {
 // to SEND_LIST_QUERY or '' if it names a target with a short hold against no-target scroll-up,
 // and asks the partner to show it; otherwise opens locally (and tells a no-target partner
 // unasked, or asks `who` when alone & on)
-function _select_item(item, selection, checked = false, force_other = false, edit_fallback = false) {
+function _select_item(item, selection, checked = false, force_other = false, edit_fallback = false, no_other = false) {
   if (typeof window != 'undefined') window._todoer_after_render = null
   const windows = typeof window != 'undefined' ? window._todoer_windows : null
   const can_link = !!windows && !windows.hidden && !_notify_fixed_view() && !_notify_account_left()
@@ -6279,6 +6288,7 @@ function _select_item(item, selection, checked = false, force_other = false, edi
   }
   const mine = typeof _window_target == 'function' && !!_window_target()
   if (to && listed && (shift || !mine || windows.peers.get(to)?.target)) {
+    if (no_other) return false
     const acted = windows.acted
     const top = document.body.scrollTop
     const uid = _send_account()
