@@ -3135,6 +3135,8 @@ function _select_next(next, outcome, answered = outcome?._answered, clear = fals
       }
       return
     }
+    const active = document.activeElement
+    if (active && active !== MindBox.elem && (active.isContentEditable || ['TEXTAREA', 'INPUT', 'SELECT'].includes(active.tagName))) return
     MindBox.clear()
     window._todoer_windows?.hold?.()
     if (typeof _scroll_to == 'function') _scroll_to(top)
@@ -5773,7 +5775,7 @@ function _send_take(message, asked, until = null) {
 // blurs MindBox, applies MindBox.set(tag, { scroll: true }), reconciles marks and bin buttons,
 // and answers `took` with this window's own target ONLY after applying succeeds (each window
 // resolves the tag in its own items). An empty tag (`tag: ''`) requires `item` (pressed saved id)
-// and runs only while this window still shows that item with MindBox not being edited (checked
+// and runs only while this window still shows that item with no field focused or box edit (checked
 // before cancelling work or blurring). If apply throws, restores the five saved bookkeeping fields
 // (last, reported, sel, seen_at, shown) without undoing cancel, hold release, blur, or clear
 function _send_take_query(message, until = null) {
@@ -5797,7 +5799,8 @@ function _send_take_query(message, until = null) {
   if (!allowed()) return false
   if (clearing) {
     const box = MindBox.get()
-    if (window._mindboxDebounced || (typeof window._mindboxApplied == 'string' && box !== window._mindboxApplied) || (MindBox.elem && document.activeElement === MindBox.elem) || _window_target(box)?.saved_id !== message.item) return false
+    const active = document.activeElement
+    if (window._mindboxDebounced || (typeof window._mindboxApplied == 'string' && box !== window._mindboxApplied) || (active && (active.isContentEditable || ['TEXTAREA', 'INPUT', 'SELECT'].includes(active.tagName))) || _window_target(box)?.saved_id !== message.item) return false
   }
   _send_cancel(windows)
   if (!allowed()) return false

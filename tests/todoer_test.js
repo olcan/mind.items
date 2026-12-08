@@ -19471,7 +19471,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           const p = setupPair()
           p.b.makeItem('lk2', { saved_id: 's_lk2', text: '#todo lk2', scrollY: 1700 })
           let blurs = 0
-          p.b.env.MindBox.elem = { blur: () => { blurs++ } }
+          p.b.env.MindBox.elem = { tagName: 'TEXTAREA', blur: () => { blurs++ } }
           p.b.env._hold_scroll(1600)
           let fin
           p.a.env._delegate = () => new Promise(r => (fin = r))
@@ -19750,7 +19750,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           const p = setupPair({ rowsA: [{ id: 'lk1', pageY: 540 }], rowsB: [] })
           p.b.makeItem('other', { saved_id: 's_other', text: 'other note', scrollY: 1700 })
           let blurs = 0
-          p.b.env.MindBox.elem = { blur: () => { blurs++ } }
+          p.b.env.MindBox.elem = { tagName: 'TEXTAREA', blur: () => { blurs++ } }
           p.b.env._hold_scroll(1600)
           let fin
           p.itemsA.lk1.delete_asking = (sure, before) => new Promise(r => (fin = () => {
@@ -20330,6 +20330,128 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             ['', 500, 1],
             [true, '', 500, 1],
             [true, '', 500, 1],
+          ]
+        )
+      }
+
+      // (r) Sitting 8/9 editable-field guard: remote clear refuses while any editable field has
+      //     focus (TEXTAREA, INPUT, SELECT, or isContentEditable); local clear skips only for an
+      //     editable field other than MindBox (row buttons keep focus via mousedown preventDefault;
+      //     typing into the focused MindBox before the follow-up is caught by the selection check)
+      {
+        const runRemote = async makeActive => {
+          const p = setupPair({ rowsA: [{ id: 'lk1', pageY: 540 }], rowsB: [] })
+          const c = makeWindow(p.bus, { id: 'C', scrollTop: 700, headerTop: 500 })
+          c.env._start_windows()
+          c.setBox('#todo')
+          p.bus.flush()
+          const freshY = c.makeItem('freshY', { saved_id: 's_freshY', text: '#todo freshY', scrollY: 1800 })
+          c.env._send_ask(freshY)
+          p.bus.flush()
+          p.a.clock.now += 20; p.b.clock.now += 20; c.clock.now += 20
+          let boxBlurs = 0, edBlurs = 0, holdCalls = 0
+          p.b.env.MindBox.elem = { tagName: 'TEXTAREA', blur: () => { boxBlurs++ } }
+          p.b.env._hold_scroll(1600)
+          const origHold = p.b.win._todoer_windows.hold
+          p.b.win._todoer_windows.hold = () => { holdCalls++; p.b.win._todoer_windows.hold = origHold; origHold() }
+          const wb = p.b.win._todoer_windows
+          const snap = [wb.sel, wb.last, wb.reported, wb.shown]
+          const activeEl = makeActive(() => { edBlurs++ })
+          p.b.doc.activeElement = activeEl
+          const s0 = p.bus.sent.length
+          await p.a.env._bin_press('done', 'lk1')
+          p.a.advance(0)
+          p.bus.flush()
+          const qSent = p.bus.sent.slice(s0).filter(m => m.from == 'A' && m.data.type == 'query' && m.data.tag === '' && m.data.item === 's_lk1').length
+          const tooks = p.bus.sent.slice(s0).filter(m => m.from == 'B' && m.data.type == 'took').length
+          const sameState = snap[0] === wb.sel && snap[1] === wb.last && snap[2] === wb.reported && snap[3] === wb.shown
+          return [
+            qSent, tooks, p.b.getBox(), p.b.getScrollTop(), clearsOf(p.b),
+            boxBlurs, edBlurs, p.b.doc.activeElement === activeEl,
+            wb.pending?.kind ?? null, holdCalls, !!wb.hold, sameState,
+          ]
+        }
+        const remEditor = await runRemote(blur => ({ tagName: 'TEXTAREA', isContentEditable: false, blur }))
+        const remContentEd = await runRemote(blur => ({ tagName: 'DIV', isContentEditable: true, blur }))
+        const remInput = await runRemote(blur => ({ tagName: 'INPUT', isContentEditable: false, blur }))
+        const remSelect = await runRemote(blur => ({ tagName: 'SELECT', isContentEditable: false, blur }))
+        const remQuietNull = await runRemote(() => null)
+        const remQuietDiv = await runRemote(blur => ({ tagName: 'DIV', isContentEditable: false, blur }))
+
+        const refusedRem = [1, 0, '#lk1', 1600, 0, 0, 0, true, 'take', 0, true, true]
+        const clearedRem = [1, 1, '', 500, 1, 1, 0, true, null, 1, false, false]
+        check(
+          'windows linked empty list Sitting 8 (receiver field guard): focused item TEXTAREA, contentEditable, INPUT, and SELECT refuse remote clear without took, cancel, hold release, or blur; quiet viewer controls clear',
+          [remEditor, remContentEd, remInput, remSelect, remQuietNull, remQuietDiv],
+          [refusedRem, refusedRem, refusedRem, refusedRem, clearedRem, clearedRem]
+        )
+
+        const runLocal = async (makeActive, afterPress) => {
+          const p = setupPair()
+          let edBlurs = 0, holdCalls = 0, scrollCalls = 0
+          p.b.env.MindBox.elem = { tagName: 'TEXTAREA', blur: () => { edBlurs++ } }
+          p.b.env._scroll_to = y => { scrollCalls++; p.b.setScrollTop(y) }
+          p.b.env._hold_scroll(1600)
+          const origHold = p.b.win._todoer_windows.hold
+          p.b.win._todoer_windows.hold = () => { holdCalls++; p.b.win._todoer_windows.hold = origHold; origHold() }
+          delete p.b.win._key_buttons
+          p.b.env._bin_buttons(p.itemsB.lk1)
+          const doneBtn = p.b.doc.querySelector('.todoer-bin-buttons').children.find(el => el.classList.contains('done'))
+          const activeEl = makeActive(p.b, () => { edBlurs++ })
+          p.b.doc.activeElement = activeEl
+          const s0 = p.bus.sent.length
+          const md = { defaultPrevented: false, preventDefault() { this.defaultPrevented = true } }
+          doneBtn.onmousedown(md)
+          if (!md.defaultPrevented) p.b.doc.activeElement = doneBtn
+          await doneBtn.onclick()
+          afterPress?.(p.b)
+          p.b.advance(0)
+          p.bus.flush()
+          const selNull = p.bus.sent.slice(s0).filter(m => m.from == 'B' && m.data.type == 'selected' && !m.data.item).length
+          return [
+            md.defaultPrevented, p.b.getBox(), clearsOf(p.b), p.b.getScrollTop(), scrollCalls,
+            holdCalls, !!p.b.win._todoer_windows.hold,
+            edBlurs, p.b.doc.activeElement === activeEl, selNull,
+          ]
+        }
+        const locEditor = await runLocal((_, blur) => ({ tagName: 'TEXTAREA', isContentEditable: false, blur }))
+        const locMindBox = await runLocal(b => b.env.MindBox.elem)
+        const locMindBoxTyped = await runLocal(b => b.env.MindBox.elem, b => b.typeDraft('#lk1 extra'))
+        const locContentEd = await runLocal((_, blur) => ({ tagName: 'DIV', isContentEditable: true, blur }))
+        const locInput = await runLocal((_, blur) => ({ tagName: 'INPUT', isContentEditable: false, blur }))
+        const locSelect = await runLocal((_, blur) => ({ tagName: 'SELECT', isContentEditable: false, blur }))
+
+        const runLocalKey = async activeEl => {
+          const p = setupPair()
+          let holdCalls = 0, scrollCalls = 0, completed = 0
+          p.b.env._complete_todo = () => { completed++; return true }
+          p.b.env._scroll_to = y => { scrollCalls++; p.b.setScrollTop(y) }
+          p.b.env._hold_scroll(1600)
+          const origHold = p.b.win._todoer_windows.hold
+          p.b.win._todoer_windows.hold = () => { holdCalls++; p.b.win._todoer_windows.hold = origHold; origHold() }
+          p.b.doc.activeElement = activeEl
+          const handled = p.b.env._on_row_key('KeyD', {})
+          await Promise.resolve()
+          await Promise.resolve()
+          p.b.advance(0)
+          p.bus.flush()
+          return [handled, completed, p.b.getBox(), clearsOf(p.b), p.b.getScrollTop(), scrollCalls, holdCalls, !!p.b.win._todoer_windows.hold]
+        }
+        const locKeyQuiet = await runLocalKey(null)
+        const locKeyDiv = await runLocalKey({ tagName: 'DIV', isContentEditable: false })
+        const locKeyEditor = await runLocalKey({ tagName: 'TEXTAREA', isContentEditable: false })
+
+        const keptLocal = [true, '#lk1', 0, 1600, 0, 0, true, 0, true, 0]
+        const clearedLocal = [true, '', 1, 500, 1, 1, false, 0, true, 1]
+        check(
+          'windows linked empty list Sitting 8/9 (local clear field guard): focused MindBox kept by row button clears unless typed in before follow-up; focused editor, contentEditable, INPUT, and SELECT skip; key press control clears only when unfocused',
+          [locEditor, locMindBox, locMindBoxTyped, locContentEd, locInput, locSelect, locKeyQuiet, locKeyDiv, locKeyEditor],
+          [
+            keptLocal, clearedLocal, [true, '#lk1 extra', 0, 1600, 0, 0, true, 0, true, 0],
+            keptLocal, keptLocal, keptLocal,
+            [true, 1, '', 1, 500, 1, 1, false],
+            [true, 1, '', 1, 500, 1, 1, false],
+            [false, 0, '#lk1', 0, 1600, 0, 0, true],
           ]
         )
       }
