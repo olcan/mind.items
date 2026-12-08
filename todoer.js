@@ -5414,6 +5414,8 @@ function _send_ask(item, { fallback = false, acted_at = null, selection = null, 
         const keep_on = was_on && !drop_link
         const t = Date.now()
         const alt = _send_partner(t) ?? _send_peer(t, p => !!p.target && !p.unheard) ?? _send_peer(t, p => !p.unheard) ?? _send_peer(t)
+        if (!_send_on() && !_send_peer(t, p => p.on && !p.prov && p.to != null && !p.unheard))
+          for (const [pid, p] of windows.peers) if (p.on && p.unheard) windows.peers.delete(pid)
         windows.say('who')
         const clear = () => { _send_sync_shown(windows); _bin_buttons(_selected_item()) }
         if (tag_fallback) {
@@ -5866,7 +5868,7 @@ function _start_windows() {
           : {}
       const prov = since > 0 && windows.ask_link === since
       const holderTo = prov && windows.pending?.kind == 'ask' ? windows.pending.to : since > 0 ? _send_partner() : null
-      windows.channel.postMessage({ type, id: me, uid: _send_account(), used: windows.used, on: since > 0, ...(prov ? { prov: true } : {}), since, to: holderTo, ...lc, ...more, target })
+      windows.channel.postMessage({ type, id: me, uid: _send_account(), used: windows.used, on: since > 0, ...(prov ? { prov: true } : {}), ...(type == 'who' && !prov ? { probe: `${me}:${replies}` } : {}), since, to: holderTo, ...lc, ...more, target })
       if (type != 'bye' && type != 'unlink') {
         replies++
         const told = target == null ? '' : target
@@ -5898,10 +5900,9 @@ function _start_windows() {
       return _send_partner(now) === id
     }
     if (message.type == 'who' && !message.prov) {
+      const key = typeof message.probe == 'string' && message.probe ? message.probe : message.id
       for (const [pid, p] of windows.peers) {
-        if (pid == message.id) continue
-        if (p.replied === message.id) p.replied = null
-        else p.unheard = true
+        if (pid != message.id && !p.replied?.delete(key)) p.unheard = true
       }
     }
     const prevPeer = windows.peers.get(message.id)
@@ -5916,8 +5917,12 @@ function _start_windows() {
         : prevTargetAt
     const nextUsed = Number(message.used) || 0
     const activeUse = !message.reply && nextUsed > (prevPeer?.used ?? 0)
-    const usedBump = activeUse ? nowAt : (prevPeer?.usedBump ?? 0)
-    const replied = message.type == 'hello' && typeof message.reply == 'string' ? (prevPeer?.unheard ? null : message.reply) : (prevPeer?.replied ?? null)
+    const usedBump = activeUse ? nextUsed : (prevPeer?.usedBump ?? 0)
+    const replied = prevPeer?.replied ?? new Set()
+    if (message.type == 'hello' && typeof message.reply == 'string' && message.reply && (!prevPeer?.unheard || !windows.peers.has(message.reply))) {
+      replied.add(message.reply)
+      if (replied.size > 32) replied.delete(replied.values().next().value)
+    }
     if (message.type == 'bye') windows.peers.delete(message.id)
     else windows.peers.set(message.id, { used: nextUsed, usedBump, seen: nowAt, on: !!message.on, prov: !!message.prov, to: message.to ?? null, since: Number(message.since) || 0, target: nextTarget, targetAt: nextTargetAt, unheard: false, replied })
     // ONE stored record per account once the messages have settled: of two windows holding it,
@@ -5990,7 +5995,7 @@ function _start_windows() {
         window._todoer_lc_rows = message.lc_rows
         if (typeof _prefetch_last_change == 'function') _prefetch_last_change()
       }
-      if (message.type == 'who') windows.say('hello', { reply: message.id })
+      if (message.type == 'who') windows.say('hello', { reply: message.prov ? true : typeof message.probe == 'string' && message.probe ? message.probe : message.id })
       else if (message.type == 'selected' && linkedFrom && (message.n ? message.to == me : message.id == partner)) {
         const end = message.until != null && Number.isFinite(Number(message.until)) ? Number(message.until) : Date.now() + SEND_TAKE_MS
         const stamp = { at: Number(message.at) || 0, id: message.id }

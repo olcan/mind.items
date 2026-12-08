@@ -23518,6 +23518,61 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               mutedFallback: { mid: [true, true, 'ask', null, false], opens: [1, 0, 0], boxes: ['#z', '#x', '#y'], on: false, askLink: 0, linked: [false, false, false] },
             }
           )
+          // Review 1 issue 1: pre-click focus from C (2,200 ms) delivered at 2,350 ms after A clicks Z at 2,300 ms must not drop fallback
+          const runPreClickFocus = async ({ provisional }) => {
+            const { bus, wins: [a, b, c] } = setupWins(['F2A', 'F2B', 'F2C'], ['x', 'y'], { now: 1_700_001_000_000 })
+            const opens = [0, 0, 0]
+            const addZ = (w, idx) => {
+              const it = w.makeItem('z', { saved_id: 's_z', name: '#z', text: '#z\n#todo z' })
+              const orig = it.select
+              it.select = () => { opens[idx]++; return orig() }
+              return it
+            }
+            const zA = addZ(a, 0)
+            const rowZ = new WinDomNode('div', { className: 'list-item-container', 'data-id': 'z' })
+            rowZ.appendChild(new WinDomNode('div', { className: 'list-item' }))
+            a.body.querySelector('.todoer-widget .list').appendChild(rowZ)
+            addZ(c, 2)
+            a.setBox('#todo'); a.env._on_search('#todo')
+            b.setBox('#x'); b.env._on_search('#x')
+            c.setBox('#y'); c.env._on_search('#y')
+            bus.flush()
+            advanceAll(bus, [a, b, c], 1000); c.fireWin('focus', {}); bus.flush()
+            advanceAll(bus, [a, b, c], 100); b.fireWin('focus', {}); bus.flush()
+            if (!provisional) { a.env._send_press(); bus.flush() }
+            advanceAll(bus, [a, b, c], 1100) // t = +2,200 ms: C focuses; delay delivery to A until +2,350 ms
+            a.win._todoer_windows.channel.paused = true
+            c.fireWin('focus', {})
+            bus.flush()
+            const heldFocus = a.win._todoer_windows.channel.held.splice(0)
+            a.win._todoer_windows.channel.paused = false
+            advanceAll(bus, [a, b, c], 100) // t = +2,300 ms: A clicks Z -> asks B (Z never replicates to B)
+            if (provisional) a.win._todoer_windows.channel.paused = true
+            a.env._select_item(zA, null, false, provisional)
+            bus.flush()
+            const heldAfterClick = provisional ? a.win._todoer_windows.channel.held.splice(0) : []
+            if (provisional) {
+              a.win._todoer_windows.channel.paused = false
+              for (const m of heldAfterClick) if (m.id === 'F2B') bus.inject(a.win._todoer_windows.channel, m)
+              bus.flush()
+            }
+            advanceAll(bus, [a, b, c], 50) // t = +2,350 ms: deliver C's +2,200 focus (keeping C's messages in order)
+            for (const m of heldFocus) bus.inject(a.win._todoer_windows.channel, m)
+            for (const m of heldAfterClick) if (m.id === 'F2C') bus.inject(a.win._todoer_windows.channel, m)
+            bus.flush()
+            const mid = [a.win._todoer_windows.pending?.kind ?? null, b.win._todoer_windows.pending?.kind ?? null, a.env._send_partner()]
+            advanceAll(bus, [a, b, c], 3500)
+            await Promise.resolve(); await Promise.resolve(); bus.flush()
+            return { mid, opens, boxes: [a.getBox(), b.getBox(), c.getBox()], on: a.env._send_on(), askLink: a.win._todoer_windows.ask_link, linked: [a, b, c].map(w => w.win._todoer_windows.linked()) }
+          }
+          check(
+            'windows link all review 2b (delayed pre-click focus): plain and provisional ask fallback survive pre-click focus delivered after ask',
+            { plain: await runPreClickFocus({ provisional: false }), provisional: await runPreClickFocus({ provisional: true }) },
+            {
+              plain: { mid: ['ask', 'take', 'F2C'], opens: [1, 0, 0], boxes: ['#z', '#x', '#y'], on: true, askLink: 0, linked: [true, true, true] },
+              provisional: { mid: ['ask', 'take', 'F2C'], opens: [1, 0, 0], boxes: ['#z', '#x', '#y'], on: false, askLink: 0, linked: [false, false, false] },
+            }
+          )
         }
 
         // (13) Review 0 two-window point 1: during reloading holder's initial who(on: true, to: null), B opens a clicked row locally once in both schedules
@@ -23645,6 +23700,204 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               sameMs: { beforeClick: ['RB1', [], null, false, []], opens: [0, 1], boxes: ['#todo', '#y'], marksA: [['y', ['selected', 'other']]] },
               liveIdle: ['LB0', [['x', ['selected', 'other']]]],
               afterReorderedReply: ['LB0', [['x', ['selected', 'other']]]],
+            }
+          )
+          // Review 1 issue 2: holder and viewer roles reversed — silently closing switch-holder A and opening fresh A1 without switch
+          const runSilentHolder = async holderBox => {
+            const bus = makeBus()
+            const a = makeWindow(bus, { id: 'HA0', now: 1_700_003_200_000 })
+            const b = makeWindow(bus, { id: 'HB0', now: 1_700_003_200_000 })
+            for (const w of [a, b]) {
+              for (const iid of ['x', 'y']) w.makeItem(iid, { saved_id: 's_' + iid, name: '#' + iid, text: `#${iid}\n#todo ${iid}` })
+              w.env._start_windows()
+            }
+            b.makeWidget({ rows: [{ id: 'x', pageY: 540 }, { id: 'y', pageY: 580 }] })
+            bus.flush()
+            a.setBox(holderBox); a.env._on_search(holderBox)
+            b.setBox('#todo'); b.env._on_search('#todo')
+            a.env._send_press(); bus.flush()
+            // Close switch-holder A without bye, open fresh focused A1 without stored switch, drain channel
+            a.win._todoer_windows.channel.close()
+            b.advance(100)
+            const a1 = makeWindow(bus, { id: 'HA1', now: b.clock.now })
+            for (const iid of ['x', 'y']) a1.makeItem(iid, { saved_id: 's_' + iid, name: '#' + iid, text: `#${iid}\n#todo ${iid}` })
+            a1.makeWidget({ rows: [{ id: 'x', pageY: 540 }, { id: 'y', pageY: 580 }] })
+            a1.setBox('#todo')
+            a1.env._start_windows()
+            a1.fireWin('focus', {})
+            bus.flush()
+            const opens1 = [0, 0]
+            const yB = b.items.get('y'); const oyB = yB.select; yB.select = () => { opens1[0]++; return oyB() }
+            const yA1 = a1.items.get('y'); const oyA1 = yA1.select; yA1.select = () => { opens1[1]++; return oyA1() }
+            b.env._select_item(yB); bus.flush()
+            advanceAll(bus, [b, a1], 3500)
+            await Promise.resolve(); await Promise.resolve(); bus.flush()
+            const afterFirst = { opens1, boxes1: [b.getBox(), a1.getBox()], linked1: [b.win._todoer_windows.linked(), a1.win._todoer_windows.linked()], btns1: [btnLook(b), btnLook(a1)] }
+            // Return B to list, click X, then scroll 800 ms later
+            b.setBox('#todo'); b.env._on_search('#todo'); bus.flush()
+            const btnsOnList = [btnLook(b), btnLook(a1)]
+            const opens2 = [0, 0]
+            const xB = b.items.get('x'); const oxB = xB.select; xB.select = () => { opens2[0]++; return oxB() }
+            const xA1 = a1.items.get('x'); const oxA1 = xA1.select; xA1.select = () => { opens2[1]++; return oxA1() }
+            b.env._select_item(xB); bus.flush()
+            const immediate2 = [opens2.slice(), b.getBox()]
+            advanceAll(bus, [b, a1], 800)
+            b.fireWin('wheel', {})
+            advanceAll(bus, [b, a1], 3000)
+            await Promise.resolve(); await Promise.resolve(); bus.flush()
+            return { afterFirst, btnsOnList, immediate2, opens2, boxes2: [b.getBox(), a1.getBox()], linked2: [b.win._todoer_windows.linked(), a1.win._todoer_windows.linked()], btns2: [btnLook(b), btnLook(a1)] }
+          }
+          check(
+            'windows link all review 4 (silent holder close): failed handoff backed only by unheard holder unlinks both survivors and second click opens immediately',
+            { holderViewer: await runSilentHolder('#x'), holderList: await runSilentHolder('#todo') },
+            {
+              holderViewer: {
+                afterFirst: { opens1: [1, 0], boxes1: ['#y', '#todo'], linked1: [false, false], btns1: ['plain', 'plain'] },
+                btnsOnList: ['plain', 'plain'],
+                immediate2: [[1, 0], '#x'],
+                opens2: [1, 0],
+                boxes2: ['#x', '#todo'],
+                linked2: [false, false],
+                btns2: ['plain', 'plain'],
+              },
+              holderList: {
+                afterFirst: { opens1: [1, 0], boxes1: ['#y', '#todo'], linked1: [false, false], btns1: ['plain', 'plain'] },
+                btnsOnList: ['plain', 'plain'],
+                immediate2: [[1, 0], '#x'],
+                opens2: [1, 0],
+                boxes2: ['#x', '#todo'],
+                linked2: [false, false],
+                btns2: ['plain', 'plain'],
+              },
+            }
+          )
+          // Review 1 issue 3: two overlapping joins with real early replies, interleaved join, and repeat probes after silent close
+          const runTwoJoins = () => {
+            const { bus, wins: [a, b], widgets } = setupWins(['OA', 'OB'], ['x', 'y'], { now: 1_700_003_300_000 })
+            a.setBox('#todo'); a.env._on_search('#todo')
+            b.setBox('#x'); b.env._on_search('#x')
+            a.env._send_press(); bus.flush()
+            a.win._todoer_windows.channel.paused = true
+            const addList = id => {
+              const w = makeWindow(bus, { id, now: a.clock.now })
+              for (const iid of ['x', 'y']) w.makeItem(iid, { saved_id: 's_' + iid, name: '#' + iid, text: `#${iid}\n#todo ${iid}` })
+              w.setBox('#todo')
+              w.env._start_windows()
+              widgets.set(w, w.makeWidget({ rows: [{ id: 'x', pageY: 540 }, { id: 'y', pageY: 580 }] }))
+              return w
+            }
+            const c = addList('OC')
+            const d = addList('OD')
+            bus.flush()
+            const held = a.win._todoer_windows.channel.held.splice(0)
+            a.win._todoer_windows.channel.paused = false
+            // Deliver B's real replies first (in B's order), then C's and D's messages (each sender in order), then drain
+            for (const m of held) if (m.id === 'OB') bus.inject(a.win._todoer_windows.channel, m)
+            for (const m of held) if (m.id === 'OC') bus.inject(a.win._todoer_windows.channel, m)
+            for (const m of held) if (m.id === 'OD') bus.inject(a.win._todoer_windows.channel, m)
+            bus.flush()
+            const beforeClick = [a.env._send_partner(), marksOf(widgets.get(a)), marksOf(widgets.get(c)), marksOf(widgets.get(d))]
+            const opens = [0, 0, 0, 0]
+            ;[a, b, c, d].forEach((w, idx) => {
+              const y = w.items.get('y'); const orig = y.select; y.select = () => { opens[idx]++; return orig() }
+            })
+            a.env._select_item(a.items.get('y')); bus.flush()
+            return { beforeClick, opens, boxes: [a, b, c, d].map(w => w.getBox()) }
+          }
+          const runInterleavedJoin = () => {
+            const { bus, wins: [a, b], widgets } = setupWins(['IA', 'IB'], ['x', 'y'], { now: 1_700_003_350_000 })
+            a.setBox('#todo'); a.env._on_search('#todo')
+            b.setBox('#x'); b.env._on_search('#x')
+            a.env._send_press(); bus.flush()
+            a.win._todoer_windows.channel.paused = true
+            b.win._todoer_windows.channel.paused = true
+            const addList = id => {
+              const w = makeWindow(bus, { id, now: a.clock.now })
+              for (const iid of ['x', 'y']) w.makeItem(iid, { saved_id: 's_' + iid, name: '#' + iid, text: `#${iid}\n#todo ${iid}` })
+              w.setBox('#todo')
+              w.env._start_windows()
+              widgets.set(w, w.makeWidget({ rows: [{ id: 'x', pageY: 540 }, { id: 'y', pageY: 580 }] }))
+              return w
+            }
+            const c = addList('IC')
+            const d = addList('ID')
+            bus.flush()
+            const heldB = b.win._todoer_windows.channel.held.splice(0)
+            b.win._todoer_windows.channel.paused = false
+            // B receives ID's who before IC's who, so B emits reply(ID) then reply(IC)
+            for (const m of heldB) if (m.id === 'ID') bus.inject(b.win._todoer_windows.channel, m)
+            for (const m of heldB) if (m.id === 'IC') bus.inject(b.win._todoer_windows.channel, m)
+            bus.flush()
+            const heldA = a.win._todoer_windows.channel.held.splice(0)
+            a.win._todoer_windows.channel.paused = false
+            // A receives IC first (marking IB unheard), then IB's reply(ID) and reply(IC), then ID last
+            for (const m of heldA) if (m.id === 'IC') bus.inject(a.win._todoer_windows.channel, m)
+            for (const m of heldA) if (m.id === 'IB') bus.inject(a.win._todoer_windows.channel, m)
+            for (const m of heldA) if (m.id === 'ID') bus.inject(a.win._todoer_windows.channel, m)
+            bus.flush()
+            const opens = [0, 0, 0, 0]
+            ;[a, b, c, d].forEach((w, idx) => {
+              const y = w.items.get('y'); const orig = y.select; y.select = () => { opens[idx]++; return orig() }
+            })
+            const partner = a.env._send_partner()
+            const marksA = marksOf(widgets.get(a))
+            a.env._select_item(a.items.get('y')); bus.flush()
+            return { partner, marksA, opens, boxes: [a, b, c, d].map(w => w.getBox()) }
+          }
+          const runRepeatProbe = async provisionalFirst => {
+            if (provisionalFirst) {
+              const { bus, wins: [a, b, c], widgets } = setupWins(['PA', 'PB', 'PC'], ['x', 'y', 'z'], { now: 1_700_003_400_000 })
+              a.setBox('#todo'); a.env._on_search('#todo')
+              b.setBox('#x'); b.env._on_search('#x')
+              c.setBox('#todo'); c.env._on_search('#todo')
+              advanceAll(bus, [a, b, c], 1500); b.fireWin('focus', {}); bus.flush()
+              // C Shift-clicks z (provisional who -> B replies and opens z; C confirms link with hello, no new who)
+              c.env._select_item(c.items.get('z'), null, false, true); bus.flush()
+              // Close B silently, then C clicks y -> 3 s timeout sends non-provisional who
+              b.win._todoer_windows.channel.close()
+              c.env._select_item(c.items.get('y')); bus.flush()
+              advanceAll(bus, [a, c], 3500)
+              await Promise.resolve(); await Promise.resolve(); bus.flush()
+              return { partnerA: a.env._send_partner(), marksA: marksOf(widgets.get(a)), boxes: [a.getBox(), c.getBox()] }
+            }
+            const { bus, wins: [a, b], widgets } = setupWins(['NA', 'NB'], ['x', 'y'], { now: 1_700_003_500_000 })
+            a.setBox('#todo'); a.env._on_search('#todo')
+            b.setBox('#x'); b.env._on_search('#x')
+            a.env._send_press(); bus.flush()
+            // Hold NC's who#1 at B so B's focus hello reaches A first (clearing unheard), then B's reply to who#1 arrives
+            b.win._todoer_windows.channel.paused = true
+            const c = makeWindow(bus, { id: 'NC', now: a.clock.now })
+            for (const iid of ['x', 'y']) c.makeItem(iid, { saved_id: 's_' + iid, name: '#' + iid, text: `#${iid}\n#todo ${iid}` })
+            c.setBox('#todo'); c.env._start_windows()
+            widgets.set(c, c.makeWidget({ rows: [{ id: 'x', pageY: 540 }, { id: 'y', pageY: 580 }] }))
+            bus.flush()
+            advanceAll(bus, [a, b, c], 1500)
+            b.fireWin('focus', {}); bus.flush()
+            b.win._todoer_windows.channel.unpause(); bus.flush()
+            // Close B silently, then C clicks y -> 3 s timeout sends non-provisional who#2
+            b.win._todoer_windows.channel.close()
+            c.env._select_item(c.items.get('y')); bus.flush()
+            advanceAll(bus, [a, c], 3500)
+            await Promise.resolve(); await Promise.resolve(); bus.flush()
+            return { partnerA: a.env._send_partner(), marksA: marksOf(widgets.get(a)), boxes: [a.getBox(), c.getBox()] }
+          }
+          check(
+            'windows link all review 4 (overlapping early replies): two simultaneous joins and repeat probes keep live viewer as destination and catch silent close',
+            { twoJoins: runTwoJoins(), interleavedJoin: runInterleavedJoin(), repeatProv: await runRepeatProbe(true), repeatNonProv: await runRepeatProbe(false) },
+            {
+              twoJoins: {
+                beforeClick: ['OB', [['x', ['selected', 'other']]], [['x', ['selected', 'other']]], [['x', ['selected', 'other']]]],
+                opens: [0, 1, 0, 0],
+                boxes: ['#todo', '#y', '#todo', '#todo'],
+              },
+              interleavedJoin: {
+                partner: 'IB',
+                marksA: [['x', ['selected', 'other']]],
+                opens: [0, 1, 0, 0],
+                boxes: ['#todo', '#y', '#todo', '#todo'],
+              },
+              repeatProv: { partnerA: 'PC', marksA: [['y', ['selected', 'other']]], boxes: ['#todo', '#y'] },
+              repeatNonProv: { partnerA: 'NC', marksA: [['y', ['selected', 'other']]], boxes: ['#todo', '#y'] },
             }
           )
         }
