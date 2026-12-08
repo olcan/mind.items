@@ -810,6 +810,10 @@ check('hook: a tagged chat referencing a #done item by hidden tag gets a task ch
 check('hook: a tagged chat referencing another todo by hidden tag gets a task chat', customize(define('cv8t', '#chat/vault/8', '#chat/vault/8 #_agent/vault #_work\n<<user>> #todo x', ['chat', 'chat_vault', 'work']), '#chat/vault/8/0 '), ' #_chat/vault #_autodep\n<<user>> ')
 // condition 4 (unambiguous inherited route: two distinct route tags decline inheritance on the bridge)
 check('hook: a first /vault chat whose turn mentions #agent/vault visibly gets the released task-chat header (review 1)', customize(define('cv7t', '#chat/vault/7', '#chat/vault/7 #_agent/vault\n<<user>> explain #agent/vault #todo', ['chat', 'chat_vault']), '#chat/vault/7/0 '), ' #_chat/vault #_autodep\n<<user>> ')
+// review 2: only the default persona's route can answer a continued reply
+check('hook: a first /vault chat with the explicit default route and the todo tag continues', customize(define('cv_default', '#chat/vault/16', '#chat/vault/16 #_agent/vault/default\n<<user>> #todo explicit', ['chat', 'chat_vault']), '#chat/vault/16/0 '), '\n<<user>> ')
+check('hook: a first /vault chat whose turn names a worker route gets the released task-chat header (review 2)', customize(define('cv_worker', '#chat/vault/17', '#chat/vault/17\n<<user>> #todo explain #agent/vault/worker', ['chat', 'chat_vault']), '#chat/vault/17/0 '), ' #_chat/vault #_autodep\n<<user>> ')
+check('hook: a first /vault chat with a retired persona in its header gets the released task-chat header (review 2)', customize(define('cv_fable', '#chat/vault/18', '#chat/vault/18 #_agent/vault/fable\n<<user>> #todo retired', ['chat', 'chat_vault']), '#chat/vault/18/0 '), ' #_chat/vault #_autodep\n<<user>> ')
 // condition 5 (retained task binding compared against saved_id, not in-tab id)
 const cv12t = define('task_old', '#chat/vault/12', '#chat/vault/12 #_agent/vault\n<<user>> #todo bound', ['chat', 'chat_vault'])
 cv12t.saved_id = 's12'

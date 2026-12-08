@@ -156,7 +156,8 @@ function _init() {
   }
   // line-start delimiter (opener escaped for macros); narrow exception for a todo item (2026-12-07):
   // first item under chat/vault with no other chat parent, own turn, no hidden tag to another
-  // todo or done item, an unambiguous route the child inherits, and no retained other-task binding
+  // todo or done item, one route of the default persona for the child to inherit (a worker's or a
+  // retired persona's route could not answer), and no retained other-task binding
   const TURN = /^ *\<< *(system|user|_?agent|tool)(?: *\([^\n]*\))? *>>/im
   const has_turn = item => TURN.test(String((typeof item.read == 'function' ? item.read() : item.text) ?? ''))
   const task_tagged = item => (item?.tags_raw ?? item?.tags ?? []).some(t => /^#(?:todo|done)$/i.test(t))
@@ -165,7 +166,7 @@ function _init() {
       if (!Array.isArray(item?.tags_raw)) return false
       const hits = [...new Set(item.tags_raw.map(t => t.toLowerCase()))].filter(t => /^#_?agent\/vault(?:\/|$)/.test(t))
       if (hits.length > 1) return false
-      if (hits.length == 1) return /^#_?agent\/vault(?:\/\w+)?$/.test(hits[0])
+      if (hits.length == 1) return /^#_?agent\/vault(?:\/default)?$/.test(hits[0])
     }
     return false
   }
