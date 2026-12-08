@@ -3091,14 +3091,16 @@ function _selection_now() {
 // `next` is the item to select, or for a deletion the ids to choose from (_next_rows): the first
 // whose item is still there, since a subtree's deletion can take the following rows with it.
 // `clear` distinguishes an advancing press that emptied its list (true: clear locally and scroll
-// to the app's top; 'remote': ask the linked counterpart with an empty query) from a stays press
-function _select_next(next, outcome, answered = outcome?._answered, clear = false) {
+// to the app's top; 'remote': ask the linked counterpart to clear `clear_id` with an empty query)
+// from a stays press; `empty` verifies the originating widget holds no live row at settle
+function _select_next(next, outcome, answered = outcome?._answered, clear = false, empty = null, clear_id = null) {
   const run = item => {
     if (item) return void _select_item(item)
     const top = document.querySelector('.header')?.offsetTop ?? 0
     if (clear == 'remote') {
       if (document.body.scrollTop > top && typeof _hold_scroll == 'function') _hold_scroll(document.body.scrollTop)
-      return void (!window._todoer_windows?.hidden && typeof _send_ask == 'function' && _send_ask(null, { query: '', clear: true }))
+      const cid = typeof clear_id == 'function' ? clear_id() : clear_id
+      return void (cid && !window._todoer_windows?.hidden && typeof _send_ask == 'function' && _send_ask(cid, { query: '', clear: true }))
     }
     MindBox.clear()
     window._todoer_windows?.hold?.()
@@ -3116,7 +3118,7 @@ function _select_next(next, outcome, answered = outcome?._answered, clear = fals
       let item = null
       for (const id of ids) if ((item = _item(id, { silent: true }))) break // (the first that is still there: no item is looked up past it)
       if (item) carried(item)
-      else if (clear && ok === true && same) carried(null)
+      else if (clear && ok === true && same && (!empty || empty())) carried(null)
       return ok
     })
 }
@@ -3155,16 +3157,33 @@ function _bin_press(name, id, bell_count) {
   // where it is, selected; a delegation asked again from the delegated list leaves its row in
   // that list (the review, 2026-11-24); and with no row on the page there is nothing to follow
   const rows = found ? [...(found.row.parentElement?.children ?? [])] : []
-  const stays = !found || name == 'history' || (name == 'bell' && !found.row.getAttribute('data-waits')) || (name == 'agent' && !!found.widget._delegated)
+  const waits = !!found?.row.getAttribute('data-waits')
+  const stays = !found || name == 'history' || (name == 'bell' && !waits) || (name == 'agent' && !!found.widget._delegated)
   const next = stays ? null : (name == 'cancel' ? _next_rows : _next_listed)({ children: rows.filter(row => row != found.row) }, rows.indexOf(found.row))
   const own = typeof _window_target != 'function' || !!_window_target(MindBox.get())
   const clear = stays ? false : own ? true : 'remote'
+  const item_id = item.id, saved_id = item.saved_id ?? null
+  const kind = found && (found.widget._delegated ? 'delegated' : found.widget._snoozed ? 'snoozed' : 'main')
+  const empty = !clear ? null : () => {
+    const widget = found.widget.isConnected === false ? _mounted_lists().find(w => w.id && w.id == found.widget.id) : found.widget
+    if (!widget) return false
+    return ![...widget.querySelectorAll('.list-item-container')].some(r => {
+      const rid = r.getAttribute('data-id')
+      const cur = rid && _item(rid, { silent: true })
+      if (!cur) return false
+      if (rid !== item_id) return true
+      return r !== found.row
+        ? waits || name == 'agent' || name == 'owner' || (typeof _todo_list == 'function' && _todo_list(cur) == kind)
+        : waits && name != 'cancel' && typeof _waits == 'function' && !!_waits(cur)
+    })
+  }
+  const clear_id = clear == 'remote' ? () => _item(item_id, { silent: true })?.saved_id || saved_id : null
   if (name == 'bell' && bell_count == null && typeof _shown_bell == 'function') bell_count = _shown_bell(item.id)
   let acted
   try {
     acted = _bin_act(name, item, found?.row ?? null, found ? !!found.widget._snoozed : list == 'snoozed', bell_count) // within the press: a delegation reads the gesture
   } finally {
-    acted = _select_next(next, acted, undefined, clear).then(() => {
+    acted = _select_next(next, acted, undefined, clear, empty, clear_id).then(() => {
       window._todoer_bin_busy = false
       if (!found || name == 'bell' || name == 'history') _bin_buttons(_selected_item())
     })
@@ -5363,7 +5382,8 @@ function _send_toggle(on = !_send_on(), provisional = false) {
 // named) without selecting or moving this window; resolves true when the other window answers
 // `took` within SEND_ACK_MS, else false (no partner, no saved id for an item, no answer in time,
 // or settled early by a cancel from either side: a newer request of this window, a newer selection
-// that came in, an unlink, the partner replaced — the other window may still have shown it). A
+// that came in, an unlink, the partner replaced — on timeout no acknowledgement arrived in time,
+// and the other window may still have shown or cleared it). A
 // plain `show` (no `fallback`) that times out changes nothing else; with `fallback: true` (a row's
 // selection in this window), a timeout forgets the peer (dropping an unconfirmed ask-opened link
 // `windows.ask_link`), asks `who` so a live partner is back at once, and opens or edits
@@ -5372,7 +5392,8 @@ function _send_toggle(on = !_send_on(), provisional = false) {
 // runs the regular click callback once if nothing intervened
 function _send_ask(item, { fallback = false, acted_at = null, selection = null, checked = false, acted = null, open = null, user = null, edit = false, shift = false, query = null, clear = false } = {}) {
   const windows = window._todoer_windows
-  const ask_query = typeof query == 'string' && ((query.startsWith('#') && query.length > 1) || (clear && query === '')) ? query : null
+  const clear_id = clear && query === '' && typeof item == 'string' && item ? item : null
+  const ask_query = typeof query == 'string' && ((query.startsWith('#') && query.length > 1) || clear_id) ? query : null
   const is_query = ask_query !== null
   const target = is_query ? null : typeof item == 'string' ? _item(item, { silent: true }) : item
   if (!windows || (!is_query && !target) || _notify_fixed_view() || _notify_account_left()) return Promise.resolve(false)
@@ -5395,7 +5416,7 @@ function _send_ask(item, { fallback = false, acted_at = null, selection = null, 
   const ask_user = typeof user == 'boolean' ? user : _send_user_input()
   const open_raw = tag_fallback ? fallback : live => (edit ? _edit_item(live, selection, checked) : _open_here(live, selection, checked))
   const opener = row_fallback || tag_fallback ? (open ?? (typeof window._carry_input == 'function' ? window._carry_input(open_raw) : open_raw)) : null
-  if (is_query) windows.say('query', { tag: ask_query, target: _send_target_id(), to, n, at, until: Date.now() + SEND_TAKE_MS, user: ask_user })
+  if (is_query) windows.say('query', { tag: ask_query, ...(clear_id ? { item: clear_id } : {}), target: _send_target_id(), to, n, at, until: Date.now() + SEND_TAKE_MS, user: ask_user })
   else windows.say('selected', { item: id, target: _send_target_id(), to, n, at, until: Date.now() + SEND_TAKE_MS, user: ask_user })
   const sentAt = Date.now()
   return new Promise(resolve => {
@@ -5616,15 +5637,16 @@ function _send_take(message, asked, until = null) {
 // window's pending handoff, releases any hold, sets no-target bookkeeping (shown, last, reported),
 // blurs MindBox, applies MindBox.set(tag, { scroll: true }), reconciles marks and bin buttons,
 // and answers `took` with this window's own target ONLY after applying succeeds (each window
-// resolves the tag in its own items). If MindBox.set throws, restores the five saved bookkeeping
-// fields (last, reported, sel, seen_at, shown) and returns false without answering (the cancel,
-// hold release, and blur are not undone)
+// resolves the tag in its own items). An empty tag (`tag: ''`) requires `item` (pressed saved id)
+// and runs only while this window still shows that item with MindBox not being edited (checked
+// before cancelling work or blurring). If apply throws, restores the five saved bookkeeping fields
+// (last, reported, sel, seen_at, shown) without undoing cancel, hold release, blur, or clear
 function _send_take_query(message, until = null) {
   const windows = window._todoer_windows
   const clearing = message?.tag === ''
-  if (!windows || typeof message?.id != 'string' || typeof message?.tag != 'string' || (!clearing && (!message.tag.startsWith('#') || message.tag.length < 2)) || !message.n || _notify_fixed_view() || _notify_account_left()) return false
+  if (!windows || typeof message?.id != 'string' || typeof message?.tag != 'string' || (clearing ? typeof message.item != 'string' || !message.item : !message.tag.startsWith('#') || message.tag.length < 2) || !message.n || _notify_fixed_view() || _notify_account_left()) return false
   if (message.to != null && message.to !== windows.me) return false
-  if (typeof MindBox == 'undefined' || typeof (clearing ? MindBox.clear : MindBox.set) != 'function') return false
+  if (typeof MindBox == 'undefined' || typeof (clearing ? MindBox.clear : MindBox.set) != 'function' || (clearing && typeof MindBox.get != 'function')) return false
   const end = until ?? (message.until != null && Number.isFinite(Number(message.until)) ? Number(message.until) : Date.now() + SEND_TAKE_MS)
   if (Date.now() > end) return false
   const stamp = { at: Number(message.at) || 0, id: message.id }
@@ -5638,6 +5660,10 @@ function _send_take_query(message, until = null) {
     return (since > 0 && windows.ask_link !== since) || !!_send_peer(now, p => p.on && !p.prov && p.to != null) || _send_partner(now) === message.id
   }
   if (!allowed()) return false
+  if (clearing) {
+    const box = MindBox.get()
+    if (window._mindboxDebounced || (typeof window._mindboxApplied == 'string' && box !== window._mindboxApplied) || (MindBox.elem && document.activeElement === MindBox.elem) || _window_target(box)?.saved_id !== message.item) return false
+  }
   _send_cancel(windows)
   if (!allowed()) return false
   const prev = [windows.last, windows.reported, windows.sel, windows.seen_at, windows.shown]
@@ -6050,6 +6076,10 @@ function _start_windows() {
     const still_temp = !!windows.ask_link && windows.ask_link === _send_since()
     if (partner && (!prevPartner || (_send_on() && partner !== prevPartner)) && replies === saidBefore && !still_temp) windows.say('hello')
     if (partner && !still_temp) _send_sync_shown(windows, partner)
+    if (prevPeer?.target != null && nextTarget == null && !_window_target() && accepts(message.id) && ((message.type == 'selected' && !message.n && !message.item) || (message.type == 'took' && !matchedTook && !windows.shown))) {
+      const top = document.querySelector('.header')?.offsetTop ?? 0
+      if (document.body.scrollTop > top) _hold_scroll(document.body.scrollTop)
+    }
     if (lcChanged || yielded || look() != before || windows.shown !== prevShown) _bin_buttons(_selected_item())
   }
   const acted = () => { windows.acted++ }
