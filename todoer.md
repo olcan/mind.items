@@ -25,7 +25,8 @@
 ```js:js_init_removed
 // the child-customization hook (the vault's notes/design/mind_task_chat.md, section 3): the app
 // calls window._customize_child(parent, text) after it allocates a child's label (Ctrl/Shift+Enter
-// on a unique label) and APPENDS what it returns after the label. A child of a #todo becomes a
+// on a unique label) and APPENDS what it returns after the label. A child of a todo item (unless
+// it is a first chat item under chat/vault passing tagged_first_chat below) becomes a
 // TASK CHAT (the route tag and #_autodep on the label's line, the first user turn on the next:
 // the app's #_autodep applies to the carrier's DESCENDANTS, 2026-09-27, so the chat's own tag
 // never makes it depend on the todo; only the todo or one of its unique label ancestors
@@ -153,13 +154,45 @@ function _init() {
     }
     return false
   }
+  // line-start delimiter (opener escaped for macros); narrow exception for a todo item (2026-12-07):
+  // first item under chat/vault with no other chat parent, own turn, no hidden tag to another
+  // todo or done item, one route of the default persona for the child to inherit (a worker's or a
+  // retired persona's route could not answer), and no retained other-task binding
+  const TURN = /^ *\<< *(system|user|_?agent|tool)(?: *\([^\n]*\))? *>>/im
+  const has_turn = item => TURN.test(String((typeof item.read == 'function' ? item.read() : item.text) ?? ''))
+  const task_tagged = item => (item?.tags_raw ?? item?.tags ?? []).some(t => /^#(?:todo|done)$/i.test(t))
+  const inherits_route = (parent, route) => {
+    for (const item of [parent, route]) {
+      if (!Array.isArray(item?.tags_raw)) return false
+      const hits = [...new Set(item.tags_raw.map(t => t.toLowerCase()))].filter(t => /^#_?agent\/vault(?:\/|$)/.test(t))
+      if (hits.length > 1) return false
+      if (hits.length == 1) return /^#_?agent\/vault(?:\/default)?$/.test(hits[0])
+    }
+    return false
+  }
+  const tagged_first_chat = (parent, budget) => {
+    if (!/^chat\/vault\/[^/]+$/.test(label_of(parent)) || !has_turn(parent)) return false
+    const bound = parent._global_store?._task_chat?.task
+    if (bound != null && bound !== '' && String(bound) != String(parent.saved_id ?? '')) return false
+    const root = chat_root(budget)
+    const route = root ? lookup('#chat/vault', budget) : null
+    if (!route || !vault_chat(parent, budget)) return false
+    if (direct_parent(parent, root, budget)?.id != route.id || direct_parent(route, root, budget) !== null) return false
+    if (task_tagged(route) || !inherits_route(parent, route)) return false
+    for (const ref of parent.tags_hidden ?? []) {
+      const cand = lookup(ref.toLowerCase(), budget)
+      if (budget.exhausted || (cand && cand.id != parent.id && task_tagged(cand))) return false
+    }
+    return true
+  }
   window._customize_child = (parent, text) => {
     if (!parent || typeof text != 'string') return null
     // the macro opener is escaped for the app (an item's text is a macro source, code blocks
     // included: an unescaped opener here evaluated `user` in the todoer's own context on every
     // render, 2026-09-26); JavaScript reads `\<` as `<`, so the appended text is the plain turn
-    if ((parent.tags ?? []).includes('#todo')) return ' #_chat/vault #_autodep\n\<<user>> '
-    const budget = { left: LOOKUPS, seen: new Map(), exhausted: false } // both walks share it
+    const budget = { left: LOOKUPS, seen: new Map(), exhausted: false } // all walks share it
+    if ((parent.tags ?? []).includes('#todo') && !tagged_first_chat(parent, budget))
+      return ' #_chat/vault #_autodep\n\<<user>> '
     if (vault_chat(parent, budget)) {
       // under an autodep ancestor the app makes the parent the child's first dependency by
       // itself; a chat made before the tag keeps the explicit reference to its parent

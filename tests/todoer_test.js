@@ -741,7 +741,8 @@ const customize = init_ctx.window._customize_child
 const define = (id, label, text, dependencies, tags = []) => {
   const all = [label, ...text.split(/\s+/).filter(w => w.startsWith('#') && w != label).map(t => t.replace(/^#_/, '#'))]
   const hidden = text.split(/\s+/).filter(w => w.startsWith('#_')).map(t => t.replace(/^#_/, '#'))
-  corpus[id] = { id, label, text, tags: [...new Set([...all, ...tags])], tags_hidden: hidden, dependencies }
+  const raw = [label, ...text.split(/\s+/).filter(w => w.startsWith('#')), ...tags].map(t => t.toLowerCase())
+  corpus[id] = { id, label, text, tags: [...new Set([...all, ...tags])], tags_hidden: hidden, tags_raw: [...new Set(raw)], dependencies }
   return corpus[id]
 }
 const reset = () => {
@@ -754,22 +755,83 @@ check('hook: defined by _init', typeof customize, 'function')
 reset()
 check('hook: a child of a #todo becomes a task chat (the route tag and #_autodep, the first user turn)', customize(define('work', '#work', '#work #todo fix', []), '#work/0 '), ' #_chat/vault #_autodep\n<<user>> ')
 reset(); chat(); vault()
-const task_chat = define('work0', '#work/0', '#work/0 #_chat/vault #_autodep <<user>> hi', ['chat', 'chat_vault'])
+const task_chat = define('work0', '#work/0', '#work/0 #_chat/vault #_autodep\n<<user>> hi', ['chat', 'chat_vault'])
 check('hook: a child of a task chat (an autodep carrier) continues it with the turn alone (the app makes the dependency)', customize(task_chat, '#work/0/0 '), '\n<<user>> ')
-const continued = define('work00', '#work/0/0', '#work/0/0 <<user>> more', ['chat', 'chat_vault', 'work0'])
+const continued = define('work00', '#work/0/0', '#work/0/0\n<<user>> more', ['chat', 'chat_vault', 'work0'])
 check('hook: a continuation\'s child continues it (the walk through the autodep prefix; the carrier two levels up)', customize(continued, '#work/0/0/0 '), '\n<<user>> ')
-const legacy_chat = define('legacy0', '#legacy/0', '#legacy/0 #_chat/vault <<user>> hi', ['chat', 'chat_vault'])
+const legacy_chat = define('legacy0', '#legacy/0', '#legacy/0 #_chat/vault\n<<user>> hi', ['chat', 'chat_vault'])
 check('hook: a child of a task chat made BEFORE the tag names its parent (no autodep ancestor)', customize(legacy_chat, '#legacy/0/0 '), ' #_legacy/0\n<<user>> ')
-const legacy_continued = define('legacy00', '#legacy/0/0', '#legacy/0/0 #_legacy/0 <<user>> more', ['chat', 'chat_vault', 'legacy0'])
+const legacy_continued = define('legacy00', '#legacy/0/0', '#legacy/0/0 #_legacy/0\n<<user>> more', ['chat', 'chat_vault', 'legacy0'])
 check('hook: a continuation\'s child continues it (the walk through the hidden tag)', customize(legacy_continued, '#legacy/0/0/0 '), ' #_legacy/0/0\n<<user>> ')
 check('hook: an ordinary item under a legacy chat by label prefix alone (no dependency) gets nothing', customize(define('plain', '#legacy/0/plain', '#legacy/0/plain notes', []), '#legacy/0/plain/0 '), null)
 check('hook: an item under an autodep chat by label prefix (the app\'s dependency) is a chat by dependency: its child continues', customize(define('plain2', '#work/0/plain', '#work/0/plain notes', ['chat', 'chat_vault', 'work0']), '#work/0/plain/0 '), '\n<<user>> ')
 define('chat_gpt', '#chat/gpt', '#chat/gpt', ['chat'])
-check('hook: a chat of another route under a legacy vault chat\'s label gets nothing (under an autodep chat the app would add the chat too: two direct parents, nothing either)', [customize(define('gpt', '#legacy/0/gpt', '#legacy/0/gpt #_chat/gpt <<user>> q', ['chat', 'chat_gpt']), '#legacy/0/gpt/0 '), customize(define('gpt2', '#work/0/gpt', '#work/0/gpt #_chat/gpt <<user>> q', ['chat', 'chat_vault', 'work0', 'chat_gpt']), '#work/0/gpt/0 ')], [null, null])
-const conversation = define('conv', '#conversation', '#conversation #_chat/vault <<user>> a', ['chat', 'chat_vault'])
-check('hook: a continuation named by a hidden tag without a slash continues', customize(define('followup', '#followup', '#followup #_conversation <<user>> b', ['chat', 'chat_vault', 'conv']), '#followup/0 '), ' #_followup\n<<user>> ')
-check('hook: the stock /vault chat (an #_agent/vault route, under #chat/vault by autodep) continues with the turn alone (the #chat root carries the tag)', customize(define('cv0', '#chat/vault/0', '#chat/vault/0 #_agent/vault <<user>> c', ['chat', 'chat_vault']), '#chat/vault/0/0 '), '\n<<user>> ')
-check('hook: an automatic-prefix continuation (the app\'s autodep dependency, no tag) continues', customize(define('cv00', '#chat/vault/0/0', '#chat/vault/0/0 <<user>> d', ['chat', 'chat_vault', 'cv0']), '#chat/vault/0/0/0 '), '\n<<user>> ')
+check('hook: a chat of another route under a legacy vault chat\'s label gets nothing (under an autodep chat the app would add the chat too: two direct parents, nothing either)', [customize(define('gpt', '#legacy/0/gpt', '#legacy/0/gpt #_chat/gpt\n<<user>> q', ['chat', 'chat_gpt']), '#legacy/0/gpt/0 '), customize(define('gpt2', '#work/0/gpt', '#work/0/gpt #_chat/gpt\n<<user>> q', ['chat', 'chat_vault', 'work0', 'chat_gpt']), '#work/0/gpt/0 ')], [null, null])
+const conversation = define('conv', '#conversation', '#conversation #_chat/vault\n<<user>> a', ['chat', 'chat_vault'])
+check('hook: a continuation named by a hidden tag without a slash continues', customize(define('followup', '#followup', '#followup #_conversation\n<<user>> b', ['chat', 'chat_vault', 'conv']), '#followup/0 '), ' #_followup\n<<user>> ')
+check('hook: the stock /vault chat (an #_agent/vault route, under #chat/vault by autodep) continues with the turn alone (the #chat root carries the tag)', customize(define('cv0', '#chat/vault/0', '#chat/vault/0 #_agent/vault\n<<user>> c', ['chat', 'chat_vault']), '#chat/vault/0/0 '), '\n<<user>> ')
+check('hook: an automatic-prefix continuation (the app\'s autodep dependency, no tag) continues', customize(define('cv00', '#chat/vault/0/0', '#chat/vault/0/0\n<<user>> d', ['chat', 'chat_vault', 'cv0']), '#chat/vault/0/0/0 '), '\n<<user>> ')
+// narrow exception for a todo item (the owner, 2026-12-07: "shift+enter is behaving differently
+// on `105` because it is also a todo item"): only a first item directly under #chat/vault with
+// no other chat parent, a line-start turn, no hidden tag to another todo/done item, an unambiguous
+// route the child inherits, and no retained other-task binding continues; everything else gets the
+// released task-chat header
+const both = define('cvt', '#chat/vault/5', '#chat/vault/5 #_agent/vault\n<<user>> c #todo keep', ['chat', 'chat_vault'])
+check('hook: a /vault chat that also carries the todo tag continues with the turn alone', customize(both, '#chat/vault/5/0 '), '\n<<user>> ')
+check('hook: a /vault chat with only an agent turn and the todo tag continues', customize(define('cv6t', '#chat/vault/6', '#chat/vault/6 #_agent/vault\n<<agent(\'vault/vault\')>>\nreply\n#todo keep', ['chat', 'chat_vault']), '#chat/vault/6/0 '), '\n<<user>> ')
+check('hook: a tagged chat naming itself by a hidden tag is still the only todo and continues', customize(define('cv10t', '#chat/vault/10', '#chat/vault/10 #_agent/vault #_chat/vault/10\n<<user>> #todo self', ['chat', 'chat_vault']), '#chat/vault/10/0 '), '\n<<user>> ')
+check('hook: a first /vault chat with no own route tag inherits #chat/vault\'s route and continues', customize(define('cv7t_inh', '#chat/vault/15', '#chat/vault/15\n<<user>> #todo inherit', ['chat', 'chat_vault']), '#chat/vault/15/0 '), '\n<<user>> ')
+// condition 1 (first item under #chat/vault with no other chat parent): narrow by design
+check('hook: a tagged reply under an untagged /vault chat gets the released task-chat header (narrow by design)', customize(define('cv01t', '#chat/vault/0/1', '#chat/vault/0/1\n<<user>> d #todo keep', ['chat', 'chat_vault', 'cv0']), '#chat/vault/0/1/0 '), ' #_chat/vault #_autodep\n<<user>> ')
+check('hook: a legacy continuation carrying the todo tag gets the released task-chat header (narrow by design)', customize(define('legacy00t', '#legacy/0/1', '#legacy/0/1 #_legacy/0\n<<user>> more #todo y', ['chat', 'chat_vault', 'legacy0']), '#legacy/0/1/0 '), ' #_chat/vault #_autodep\n<<user>> ')
+const ren0 = define('ren0', '#ren/0', '#ren/0 #_chat/vault #_autodep\n<<user>> hi', ['chat', 'chat_vault'])
+const ren00 = define('ren00', '#ren/0/0', '#ren/0/0\n<<user>> more', ['chat', 'chat_vault', 'ren0'])
+const ren_t = define('renpb', '#ren/plan-b', '#ren/plan-b #_ren/0/0\n<<user>> #todo plan', ['chat', 'chat_vault', 'ren0', 'ren00'])
+ren_t.ancestors = ['#ren/0/0', '#ren/0', '#ren']
+check('hook: a renamed chat carrying the todo tag gets the released task-chat header (narrow by design)', customize(ren_t, '#ren/plan-b/0 '), ' #_chat/vault #_autodep\n<<user>> ')
+check('hook: a slashless continuation carrying the todo tag gets the released task-chat header (narrow by design)', customize(define('followupt', '#followup_t', '#followup_t #_conversation\n<<user>> #todo b', ['chat', 'chat_vault', 'conv']), '#followup_t/0 '), ' #_chat/vault #_autodep\n<<user>> ')
+const work0_saved = corpus.work0
+check('hook: a former task chat (#work/0) whose todo is gone, tagged, gets the released task-chat header (review 1)', customize(define('work0', '#work/0', '#work/0 #_chat/vault #_autodep\n<<user>> hi #todo keep', ['chat', 'chat_vault']), '#work/0/0 '), ' #_chat/vault #_autodep\n<<user>> ')
+corpus.work0 = work0_saved
+check('hook: a #chat/vault child reparented to another chat by hidden tag gets the released task-chat header', customize(define('cv_reparent', '#chat/vault/11', '#chat/vault/11 #_agent/vault #_conversation\n<<user>> #todo reparented', ['chat', 'chat_vault', 'conv']), '#chat/vault/11/0 '), ' #_chat/vault #_autodep\n<<user>> ')
+check('hook: a #chat/vault child missing #chat prefix in deps gets the released task-chat header', customize(define('cv_nochat', '#chat/vault/14', '#chat/vault/14 #_agent/vault\n<<user>> #todo no chat root', ['chat_vault']), '#chat/vault/14/0 '), ' #_chat/vault #_autodep\n<<user>> ')
+// condition 2 (own turn at line start, read from grammar view): placed directly under #chat/vault to isolate turn check
+check('hook: a filed todo under #chat/vault without a turn stays a task chat', customize(define('errand', '#chat/vault/errand', '#chat/vault/errand #_agent/vault\n#todo book the room', ['chat', 'chat_vault']), '#chat/vault/errand/0 '), ' #_chat/vault #_autodep\n<<user>> ')
+check('hook: a mid-line role marker alone is no turn (stays a task chat)', customize(define('midline', '#chat/vault/midline', '#chat/vault/midline #_agent/vault #todo <<user>> inline', ['chat', 'chat_vault']), '#chat/vault/midline/0 '), ' #_chat/vault #_autodep\n<<user>> ')
+const quoted = define('quoted', '#chat/vault/quoted', '#chat/vault/quoted #_agent/vault\n#todo note\n<!--inert-->\n<<user>> quoted\n<!--/inert-->', ['chat', 'chat_vault'])
+quoted.read = () => '#chat/vault/quoted #_agent/vault\n#todo note\n__INERT__'
+check('hook: a delimiter quoted inside an inert block alone is no turn (grammar view; stays a task chat)', customize(quoted, '#chat/vault/quoted/0 '), ' #_chat/vault #_autodep\n<<user>> ')
+// condition 3 (single link: hidden tags naming #todo or #done) and two-todo controls
+check('hook: a tagged reply under an already-tagged chat gets the released task-chat header (two todos would be refused)', customize(define('cvt0', '#chat/vault/5/0', '#chat/vault/5/0\n<<user>> d #todo x', ['chat', 'chat_vault', 'cvt']), '#chat/vault/5/0/0 '), ' #_chat/vault #_autodep\n<<user>> ')
+define('work', '#work', '#work #todo fix', []) // real todo parent (earlier reset removed it)
+check('hook: a task chat carrying the todo tag (its parent #work is #todo) stays a task chat', customize(define('work1', '#work/1', '#work/1 #_chat/vault #_autodep\n<<user>> hi #todo z', ['chat', 'chat_vault']), '#work/1/0 '), ' #_chat/vault #_autodep\n<<user>> ')
+define('done_work', '#done_work', '#done_work #done finished', [])
+check('hook: a tagged chat referencing a #done item by hidden tag gets a task chat (retained record)', customize(define('cv9t', '#chat/vault/9', '#chat/vault/9 #_agent/vault #_done_work\n<<user>> #todo revisit', ['chat', 'chat_vault', 'done_work']), '#chat/vault/9/0 '), ' #_chat/vault #_autodep\n<<user>> ')
+check('hook: a tagged chat referencing another todo by hidden tag gets a task chat', customize(define('cv8t', '#chat/vault/8', '#chat/vault/8 #_agent/vault #_work\n<<user>> #todo x', ['chat', 'chat_vault', 'work']), '#chat/vault/8/0 '), ' #_chat/vault #_autodep\n<<user>> ')
+// condition 4 (unambiguous inherited route: two distinct route tags decline inheritance on the bridge)
+check('hook: a first /vault chat whose turn mentions #agent/vault visibly gets the released task-chat header (review 1)', customize(define('cv7t', '#chat/vault/7', '#chat/vault/7 #_agent/vault\n<<user>> explain #agent/vault #todo', ['chat', 'chat_vault']), '#chat/vault/7/0 '), ' #_chat/vault #_autodep\n<<user>> ')
+// review 2: only the default persona's route can answer a continued reply
+check('hook: a first /vault chat with the explicit default route and the todo tag continues', customize(define('cv_default', '#chat/vault/16', '#chat/vault/16 #_agent/vault/default\n<<user>> #todo explicit', ['chat', 'chat_vault']), '#chat/vault/16/0 '), '\n<<user>> ')
+check('hook: a first /vault chat whose turn names a worker route gets the released task-chat header (review 2)', customize(define('cv_worker', '#chat/vault/17', '#chat/vault/17\n<<user>> #todo explain #agent/vault/worker', ['chat', 'chat_vault']), '#chat/vault/17/0 '), ' #_chat/vault #_autodep\n<<user>> ')
+check('hook: a first /vault chat with a retired persona in its header gets the released task-chat header (review 2)', customize(define('cv_fable', '#chat/vault/18', '#chat/vault/18 #_agent/vault/fable\n<<user>> #todo retired', ['chat', 'chat_vault']), '#chat/vault/18/0 '), ' #_chat/vault #_autodep\n<<user>> ')
+// condition 5 (retained task binding compared against saved_id, not in-tab id)
+const cv12t = define('task_old', '#chat/vault/12', '#chat/vault/12 #_agent/vault\n<<user>> #todo bound', ['chat', 'chat_vault'])
+cv12t.saved_id = 's12'
+cv12t._global_store = { _task_chat: { task: 'task_old' } }
+check('hook: a first /vault chat carrying a retained binding to another task (saved_id differs) gets a task chat', customize(cv12t, '#chat/vault/12/0 '), ' #_chat/vault #_autodep\n<<user>> ')
+const cv13t = define('tmp13', '#chat/vault/13', '#chat/vault/13 #_agent/vault\n<<user>> #todo self-bound', ['chat', 'chat_vault'])
+cv13t.saved_id = 's13'
+cv13t._global_store = { _task_chat: { task: 's13' } }
+check('hook: a first /vault chat whose retained binding matches its own saved_id continues', customize(cv13t, '#chat/vault/13/0 '), '\n<<user>> ')
+// controls with real app dependencies: a visible tag makes none; #_agent/vault brings only the agent chain
+define('agent', '#agent', '#agent #_autodep', [])
+define('agent_vault', '#agent/vault', '#agent/vault', ['agent'])
+check('hook: a todo mentioning a chat visibly (no route, no deps) gets a task chat', customize(define('made_vis', '#made_vis', '#made_vis #todo fix #chat/vault/5', []), '#made_vis/0 '), ' #_chat/vault #_autodep\n<<user>> ')
+check('hook: a todo that mentions a chat visibly and carries #_agent/vault (agent chain only) still gets a task chat', customize(define('made', '#made', '#made #todo fix #chat/vault/5 #_agent/vault', ['agent', 'agent_vault']), '#made/0 '), ' #_chat/vault #_autodep\n<<user>> ')
+define('proj', '#proj', '#proj notes', [])
+check('hook: so does such a todo whose label sits under an ordinary item', customize(define('proj_t', '#proj/t', '#proj/t #todo fix #chat/vault/5 #_agent/vault', ['agent', 'agent_vault']), '#proj/t/0 '), ' #_chat/vault #_autodep\n<<user>> ')
+// condition 1 (routed vault chat): an unrouted chat carrying #todo keeps the released task-chat header
+check('hook: a chat of another route carrying the todo tag keeps the released task-chat header', customize(define('gpt3', '#chat/gpt/3', '#chat/gpt/3\n<<user>> q #todo w', ['chat', 'chat_gpt']), '#chat/gpt/3/0 '), ' #_chat/vault #_autodep\n<<user>> ')
 let last = task_chat
 for (let n = 1; n <= 12; n++) last = define(`deep${n}`, `${last.label}/0`, `${last.label}/0 #_${last.label.slice(1)} <<user>> ${n}`, [...last.dependencies, last.id])
 lookups.count = 0
@@ -817,6 +879,10 @@ const fillers = Array.from({ length: 62 }, (_, i) => define(`u${i}`, `#u${i}`, `
 const heavy = define('heavy', '#heavy', `#heavy #_chat/vault ${fillers.map(f => '#_' + f.label.slice(1)).join(' ')} #_later <<user>> i`, ['chat', 'chat_vault', ...fillers.map(f => f.id), 'later'])
 lookups.count = 0
 check('hook: the bound met with a parent in hand decides nothing (one warning, the scan cut short)', [customize(heavy, '#heavy/0 '), warned.length, lookups.count <= 64], [null, 1, true])
+const miss_tags = Array.from({ length: 64 }, (_, i) => `#_miss${i}`).join(' ')
+const heavy_t = define('heavyt', '#chat/vault/heavy', `#chat/vault/heavy #_agent/vault ${miss_tags}\n<<user>> #todo x`, ['chat', 'chat_vault'])
+lookups.count = 0
+check('hook: exhausting the lookup bound inside the todo-uniqueness scan falls back to a task chat', [customize(heavy_t, '#chat/vault/heavy/0 '), lookups.count <= 64], [' #_chat/vault #_autodep\n<<user>> ', true])
 // parent tags (2026-09-28): a renamed node (`#p/plan-b #_p/0/0`) sits under its tag parent in
 // the app's tree; the item view's `ancestors` carries that ancestry, and the hook's ancestor
 // walk follows it, so a child of the renamed node continues with the turn alone; the chat
