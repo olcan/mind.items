@@ -23,9 +23,14 @@ const pick = names => names.map(name => {
   return m[0]
 })
 const optPickTop = names => names.filter(name => new RegExp(`\\n(?:async )?function ${name}\\(`).test(src)).flatMap(name => pick([name]))
+const voicePick = () => [
+  ...(src.match(/(?<=^|\n)const (?:_VOICE_\w+|_voice_\w+) = (?:`[\s\S]*?`|[^\n]*)(?=\n|$)/g) ?? []).map(s => s.replace(/^const /, 'var ')),
+  ...optPickTop(['_inert_sections', ...(src.match(/\nfunction _voice_\w+\(/g) ?? []).map(s => s.slice(s.indexOf('_voice_'), -1))]),
+]
 const dndPick = () => [
   ...(src.match(/(?<=^|\n)const (?:DND_KEY|_dnd_\w+) = (?:[^\n]*\{\n[\s\S]*?\n\}|[^\n]*)(?=\n|$)/g) ?? []).map(s => s.replace(/^const /, 'var ')),
   ...optPickTop(['_widget_options', '_notify_fixed_view', '_held_listed', ...(src.match(/\n(?:async )?function _dnd_\w+\(/g) ?? []).map(s => s.slice(s.indexOf('_dnd_'), -1))]),
+  ...voicePick(),
 ]
 const optConsts = names => names.map(name => src.match(new RegExp(`\\nconst ${name} = [^\\n]*\\n`))?.[0] ?? '').join('')
 const snoozePairConsts = optConsts(['SNOOZE_SOMEDAY', '_is_someday', '_snooze_count'])
@@ -9082,31 +9087,55 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           [['bell', null], ['agent', null], ['owner', null], ['dnd', null], ['window', null], ['up', true], ['down', true]],
           [['dnd', null], ['window', null], ['up', true], ['down', true]],
         ])
-      // Largest group count (_BIN_BUTTONS_MAX): derived from tables, handed as `max`, never exceeded by any row
+      // Largest group count (_BIN_BUTTONS_MAX): 10 without window._voice function, 11 with it, never exceeded by any row
       const binMax = s.eval('_BIN_BUTTONS_MAX')
-      const handedCases = []
-      for (const withPusher of [false, true]) {
-        if (withPusher) s.makeItem('pusher', { name: '#pusher', tags: ['#pusher'], tags_raw: ['#pusher', '#_listen'], store: { dest: 'olcan/vault' } })
-        for (const peer of [false, true]) {
-          for (const it of [t1, t2, rep, snz, dlPlain, dlg, null]) {
-            const btns = hand(it, peer)
-            handedCases.push([btns.length, s.win._key_buttons_guests?.max])
+      const handedByMode = { off: [], nonFn: [], on: [] }
+      const origT2Text = t2.text
+      for (const mode of ['off', 'nonFn', 'on']) {
+        if (mode == 'on') { s.win._voice = () => {}; t2.text = origT2Text + '\n<!--inert-->\nhi\n<!--/inert-->' }
+        else if (mode == 'nonFn') { s.win._voice = { notFn: true }; t2.text = origT2Text + '\n<!--inert-->\nhi\n<!--/inert-->' }
+        else { delete s.win._voice; t2.text = origT2Text }
+        for (const withPusher of [false, true]) {
+          if (withPusher) s.makeItem('pusher', { name: '#pusher', tags: ['#pusher'], tags_raw: ['#pusher', '#_listen'], store: { dest: 'olcan/vault' } })
+          for (const peer of [false, true]) {
+            for (const it of [t1, t2, rep, snz, dlPlain, dlg, null]) {
+              const btns = hand(it, peer)
+              handedByMode[mode].push([btns.length, s.win._key_buttons_guests?.max])
+            }
+          }
+          if (withPusher) {
+            s.items.delete('pusher')
+            s.items.delete('s-pusher')
+            s.items.delete('#pusher')
           }
         }
-        if (withPusher) {
-          s.items.delete('pusher')
-          s.items.delete('s-pusher')
-          s.items.delete('#pusher')
-        }
       }
-      check('bin buttons max: hands _BIN_BUTTONS_MAX derived from tables (10) and no handed group exceeds it',
-        [
+      // Toggling window._voice on the same item without inert sections updates handed max too
+      delete s.win._voice
+      t2.text = origT2Text
+      hand(t1, false)
+      const maxSameOff = s.win._key_buttons_guests?.max
+      s.win._voice = () => {}
+      hand(t1, false)
+      const maxSameOn = s.win._key_buttons_guests?.max
+      delete s.win._voice
+      hand(t1, false)
+      const maxSameOff2 = s.win._key_buttons_guests?.max
+      check('bin buttons max: hands 10 without _voice (and non-function), 11 with _voice function, and no handed group exceeds its count',
+        {
           binMax,
-          handedCases.every(([, m]) => m === binMax),
-          handedCases.every(([n, m]) => n <= m),
-          Math.max(...handedCases.map(([n]) => n)),
-        ],
-        [10, true, true, 10])
+          off: [handedByMode.off.every(([, m]) => m === 10), handedByMode.off.every(([n, m]) => n <= m), Math.max(...handedByMode.off.map(([n]) => n))],
+          nonFn: [handedByMode.nonFn.every(([, m]) => m === 10), handedByMode.nonFn.every(([n, m]) => n <= m), Math.max(...handedByMode.nonFn.map(([n]) => n))],
+          on: [handedByMode.on.every(([, m]) => m === 11), handedByMode.on.every(([n, m]) => n <= m), Math.max(...handedByMode.on.map(([n]) => n))],
+          toggleSame: [maxSameOff, maxSameOn, maxSameOff2],
+        },
+        {
+          binMax: 10,
+          off: [true, true, 10],
+          nonFn: [true, true, 10],
+          on: [true, true, 11],
+          toggleSame: [10, 11, 10],
+        })
       // Own piece (without #key_buttons): puts fixed buttons first (left) with data-fixed="1",
       // while window._key_buttons_guests still hands them last; keeps its own 18 px gap with no extra margin
       delete s.win._key_buttons
@@ -11320,7 +11349,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         const rowShortcuts = s.eval('_ROW_SHORTCUTS')
         const binKeysObj = s.eval('_BIN_KEYS')
         const binKeyLetters = Object.keys(binKeysObj).map(k => k.replace(/^Key/, '').toLowerCase())
-        const expectedKeys = [...new Set(['j', 'k', 'Shift+j', 'Shift+k', 'w', 'z', 'Shift+h', ...binKeyLetters])].sort()
+        const expectedKeys = [...new Set(['j', 'k', 'Shift+j', 'Shift+k', 'v', 'w', 'z', 'Shift+h', ...binKeyLetters])].sort()
         const listedKeys = [...new Set(rowShortcuts.map(e => e.keys))].sort()
         const shapesOk = rowShortcuts.every(e =>
           typeof e.keys == 'string' && e.keys.length > 0 &&
@@ -11329,9 +11358,9 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           typeof e.active == 'function' &&
           e.context === undefined,
         )
-        check('_ROW_SHORTCUTS: 19 entries cover every key of _BIN_KEYS plus j, k, Shift+j, Shift+k, w, z, and Shift+h, with no extra keys, and valid shapes',
+        check('_ROW_SHORTCUTS: 21 entries cover every key of _BIN_KEYS plus j, k, Shift+j, Shift+k, v, w, z, and Shift+h, with no extra keys, and valid shapes',
           [rowShortcuts.length, listedKeys, shapesOk],
-          [19, expectedKeys, true])
+          [21, expectedKeys, true])
 
         // Build widgets covering every mounted row state:
         // main: m1 (start, plain), m2 (middle, bell), repMid (reply with bell, middle), m3 (end, plain), repEnd (reply without bell, end)
@@ -11568,6 +11597,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               'h:a saved item is selected, and the pusher has a destination',
               'Shift+h:a saved item is selected, and the pusher has a destination',
               'u:a delegated todo is selected, with no unsaved edit in it',
+              'v:a voice function is set, the selected item has an inert section, and voice is off',
+              'v:a voice function is set, the selected item has an inert section, and voice is on',
               'z:do not disturb is off',
               'z:do not disturb is on',
               'w:another window of the app is open, and this window is not linked',
@@ -34530,6 +34561,902 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       )
     }
   }
+  // Voice mode (experimental): _inert_sections, _voice_payload, button offering/placement/look,
+  // plain v key with modifier/focus/repeat guards, promise settle/reject/sync-throw, abort by
+  // press/Escape/selection-change, late settle isolation, code update listener cleanup, hostile text
+  async_rows.push((async () => {
+    const VOICE_BG =
+      "An item is one note of the owner's notebook. Its first line usually begins with a label: a hash sign and a path. An inert section is text that an agent wrote into the item, as Markdown, most often a tree of bullets with bold lead-ins and tick boxes, links, and inline code. The items above an item are the levels of its label that are notes of their own, nearest first."
+    const VOICE_PROMPT = [
+      'You are the voice of an agent that works for one person on their notes. Below is what the agent last wrote into one of their notes. Turn it into a short spoken message for that person, as the agent would say it to them in person.',
+      '',
+      'How to speak:',
+      '- Say first what they most need to know or to decide, in one or two plain sentences.',
+      '- Then the few things that matter, in the order they would ask about them. Leave out what they would not miss.',
+      '- Whole sentences, in the first person, to "you". No lists, no headings, no symbols.',
+      '- Do not read out links, addresses, file paths, code, ids or long numbers. Name the thing instead ("the diff", "the second question").',
+      '- Keep the numbers that matter, rounded the way a person would say them.',
+      '- If the text asks them something, end with that question.',
+      '- At most 120 words, unless the text holds several separate questions: then one or two sentences for each.',
+      '',
+      'What to show while speaking:',
+      '- Before a sentence that is about one passage of the note, write a line of its own that begins with SHOW: and then 2 to 8 words of that passage, as they read on the page: the words alone, without the Markdown marks around them and without a link\'s address.',
+      '- For a longer passage, write its first words, three dots and its last words on that line.',
+      '- Several SHOW lines in a row before one sentence show several passages at once.',
+      '- A line that says only SHOW: clears what is shown. Write it before a sentence that sums up or leaves the note.',
+      '- Copy only from the text under "What the agent wrote". Where no passage fits, write no SHOW line.',
+      '',
+      'Write only the spoken sentences and the SHOW lines, nothing before or after them. The spoken sentences are plain prose; where a short pause helps, write [pause].',
+      '',
+      'About these notes: {background}',
+      '',
+      'The note: {label}',
+      '',
+      'The notes above it, nearest first:',
+      '{context}',
+      '',
+      'What the person wrote in the note themselves:',
+      '{own}',
+      '',
+      'What the agent wrote (turn THIS into speech):',
+      '{text}',
+    ].join('\n')
+    const readBlock = (text, type) => {
+      let inside = false
+      const re = new RegExp('^\\s*```(?:\\S+:)?(?:' + type + ')(?:_hidden|_removed)?(?::\\S*\\.\\S*)?(?:\\s|$)', 'ui')
+      const out = []
+      for (const line of String(text ?? '').split('\n')) {
+        if (!inside) { if (re.test(line)) inside = true; continue }
+        if (/^\s*```/.test(line)) { inside = false; out.push(''); continue }
+        out.push(line)
+      }
+      return out.join('\n').replace(/\n$/, '')
+    }
+    const voiceCode =
+      [
+        src.match(/\nconst _LIST_BINS = [^\n]*\n/)[0],
+        src.match(/\nconst _BIN_BUTTONS = \[[\s\S]*?\n\]\n/)[0],
+        src.match(/\nconst _BIN_BUTTONS_CSS = `[\s\S]*?\n`\n/)[0],
+        src.match(/\nconst _ROW_STEP = [^\n]*\n/)[0],
+        src.match(/\nconst _BIN_BUTTONS_MAX = [^\n]*\n/)[0],
+        src.match(/\nconst _BIN_KEYS = [^\n]*\n/)[0],
+        src.match(/\nconst _BIN_DRAFT = [^\n]*\n/)[0],
+        src.match(/\nconst _BIN_REFUSAL = [^\n]*\n/)[0],
+        src.match(/\nconst _ROW_SAVED = [^\n]*\n/)[0],
+        src.match(/\nconst _row_has = [^\n]*\n/)[0],
+        src.match(/\nconst _ROW_SHORTCUTS = \[[\s\S]*?\n\]\n/)[0],
+        src.match(/\nconst _send_linked = [^\n]*\n/)[0],
+        ...pick([
+          '_reply_raw', '_window_target', '_selected_item', '_shown_bell',
+          '_bin_buttons', '__bin_buttons', '_bin_buttons_room', '_mounted_lists',
+          '_bin_row', '_window_button', '_history_url', '_last_change_can',
+          '_history_can', '_row_buttons', '_todo_list', '_todo_buttons',
+          '_row_sequence', '_row_beside', '_on_row_key', '_row_now', '_row_can',
+          '_row_goes', '_row_keys', '_pressed_item',
+        ]),
+        ...dndPick(),
+      ].join('\n')
+    const makeWin = () => {
+      const listeners = []
+      const win = {
+        innerWidth: 1280,
+        _grammar: { version: 2 },
+        _key_buttons: { guest: () => {} },
+        _show_last_change: () => false,
+        addEventListener: (type, fn, opts) => {
+          const cap = typeof opts == 'boolean' ? opts : !!opts?.capture
+          if (!listeners.some(l => l.type == type && l.fn === fn && l.cap == cap)) listeners.push({ type, fn, cap })
+        },
+        removeEventListener: (type, fn, opts) => {
+          const cap = typeof opts == 'boolean' ? opts : !!opts?.capture
+          const i = listeners.findIndex(l => l.type == type && l.fn === fn && l.cap == cap)
+          if (i >= 0) listeners.splice(i, 1)
+        },
+        _listeners: listeners,
+        _keyListeners: () => listeners.filter(l => l.type == 'keydown').length,
+        _dispatchKey: ev => {
+          const flags = { prevented: false, stopped: false, stoppedImm: false }
+          const e = {
+            ...ev,
+            preventDefault: () => { flags.prevented = true },
+            stopPropagation: () => { flags.stopped = true },
+            stopImmediatePropagation: () => { flags.stoppedImm = true },
+          }
+          for (const l of [...listeners]) if (l.type == 'keydown') l.fn(e)
+          return flags
+        },
+      }
+      return win
+    }
+    const makeVoiceStage = ({ win = makeWin(), items = new Map(), box = { text: '' }, todoer = { deephash: 101, store: {} }, rows = [], withPeer = false, withHistory = true } = {}) => {
+      const warns = [], errors = [], lookups = []
+      let draws = 0
+      const makeRow = r => ({
+        getAttribute: a => (a == 'data-id' ? r.id : a == 'data-waits' ? (r.waits ?? null) : null),
+        querySelector: s => (s == 'mark.waits' && r.bell ? { _came_up: 1 } : null),
+      })
+      const rowEls = rows.map(makeRow)
+      const widget = {
+        _snoozed: false,
+        _delegated: false,
+        closest: () => null,
+        querySelector: s => (['.bin.agent', '.bin.done', '.bin.snooze', '.bin.cancel'].includes(s) ? {} : null),
+        querySelectorAll: s => (s.includes('.list-item-container') ? rowEls : []),
+      }
+      const doc = {
+        activeElement: null,
+        head: { appendChild: () => {} },
+        body: { appendChild: () => {} },
+        getElementById: () => null,
+        querySelector: () => null,
+        querySelectorAll: s => (s == '.todoer-widget' && rows.length ? [widget] : []),
+      }
+      if (!withHistory) delete win._show_last_change
+      const origGuest = win._key_buttons?.guest
+      win._key_buttons = { guest: () => { draws++; origGuest?.() } }
+      const env = {
+        window: win,
+        document: doc,
+        AbortController,
+        console: { warn: m => warns.push(m), error: m => errors.push(m) },
+        _todoer: todoer,
+        _item: (ref, silent) => {
+          lookups.push([ref, silent === true || silent?.silent === true])
+          return items.has(ref) ? items.get(ref) : null
+        },
+        MindBox: { get: () => box.text, set: t => { box.text = t } },
+        _send_on: () => false,
+        _send_peer: () => (withPeer ? 'peer-1' : null),
+        _send_press: () => {},
+        _send_partner: () => null,
+        localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+        _send_account: () => 'acct',
+        _notify_fixed_view: () => false,
+        _dnd_on: () => false,
+        _dnd_toggle: () => {},
+        _extract_todo_snippet: () => null,
+        _task_state: () => null,
+        _list_of: () => null,
+        _bell: () => false,
+        _bin_press: () => {},
+        _row_step: () => {},
+        _select_item: () => {},
+        _sync_last_change: () => {},
+        _delegate_refusal: () => false,
+        _complete_refusal: () => false,
+        _delete_refusal: () => false,
+        _takeback_refusal: () => false,
+      }
+      vm.createContext(env)
+      vm.runInContext(voiceCode, env)
+      const addItem = (id, props = {}) => {
+        const name = 'name' in props ? props.name : '#' + id
+        const it = {
+          id,
+          saved_id: 'saved_id' in props ? props.saved_id : 's-' + id,
+          label: 'label' in props ? props.label : name,
+          name,
+          text: props.text ?? '#todo ' + id,
+          tags: props.tags ?? ['#todo'],
+          tags_visible: props.tags_visible ?? ['#todo'],
+          ancestors: 'ancestors' in props ? props.ancestors : [],
+          elem: 'elem' in props ? props.elem : { id: 'super-container-' + id },
+          read: type => (type ? readBlock(it.text, type) : it.text),
+        }
+        items.set(id, it)
+        items.set('id:' + id, it)
+        if (it.saved_id) items.set(it.saved_id, it)
+        if (it.label) items.set(it.label, it)
+        return it
+      }
+      const specs = () => win._key_buttons_guests?.buttons ?? []
+      const voiceSpec = () => specs().find(b => b.name == 'voice') ?? null
+      const flush = async () => { await Promise.resolve(); await Promise.resolve(); await Promise.resolve() }
+      return { win, doc, env, items, box, todoer, warns, errors, lookups, addItem, specs, voiceSpec, flush, getDraws: () => draws }
+    }
+    const defer = () => { let resolve, reject; const promise = new Promise((res, rej) => { resolve = res; reject = rej }); return { promise, resolve, reject } }
+
+    // 1. _inert_sections
+    {
+      const st = makeVoiceStage()
+      const fn = st.env._inert_sections
+      const raw = st.env._reply_raw
+      const unclosed = 'before\n<!--inert-->\nfirst line\nsecond line'
+      const inline = 'see <!--inert-->\nnot a section\n<!--/inert-->'
+      const indented = '  <!--inert-->\nindented\n<!--/inert-->'
+      const inlineThenReal = 'x <!--inert-->\n<!--inert-->\nreal body\n<!--/inert-->\ntail'
+      const three = '#t\nfirst\n<!--inert-->\none\n<!--/inert-->\nmid\n<!--inert-->\ntwo\n<!--/inert-->\n<!--inert-->\nthree\n<!--/inert-->\nafter'
+      const cr = '<!--inert-->\r\ncr body\r\n<!--/inert-->'
+      const empty = 'a\n<!--inert-->\n\n<!--/inert-->\nb'
+      check('voice _inert_sections: none, one, empty, three in order, inline/indented/CR ignored, unclosed to end matching _reply_raw, and outside text',
+        typeof fn == 'function' && {
+          none: fn('#t\nplain text'),
+          nullish: fn(null),
+          one: fn('#t\nctx\n<!--inert-->\nhello\nworld\n<!--/inert-->'),
+          empty: fn(empty),
+          three: fn(three),
+          inline: fn(inline),
+          indented: fn(indented),
+          inlineThenReal: fn(inlineThenReal),
+          cr: fn(cr),
+          unclosed: [fn(unclosed), raw(unclosed)],
+          closedThenUnclosed: fn('top\n<!--inert-->\na\n<!--/inert-->\nbetween\n<!--inert-->\nb'),
+        },
+        {
+          none: { sections: [], outside: '#t\nplain text' },
+          nullish: { sections: [], outside: '' },
+          one: { sections: ['hello\nworld'], outside: '#t\nctx\n' },
+          empty: { sections: [''], outside: 'a\nb' },
+          three: { sections: ['one', 'two', 'three'], outside: '#t\nfirst\nmid\nafter' },
+          inline: { sections: [], outside: inline },
+          indented: { sections: [], outside: indented },
+          inlineThenReal: { sections: ['real body'], outside: 'x <!--inert-->\ntail' },
+          cr: { sections: [], outside: cr },
+          unclosed: [{ sections: ['first line\nsecond line'], outside: 'before\n' }, 'first line'],
+          closedThenUnclosed: { sections: ['a', 'b'], outside: 'top\nbetween\n' },
+        })
+    }
+
+    // 2. _voice_payload: exact 9 members, own rename, context array, prompt string, null defaults, exact background
+    {
+      const st = makeVoiceStage()
+      const elem = { tagName: 'DIV', id: 'super-container-v1' }
+      const it = st.addItem('v1', {
+        saved_id: 'sv1', label: '#v1', name: '#v1', elem,
+        text: '  #v1 owner top  \n<!--inert-->\n  first  \n<!--/inert-->\nmiddle\n<!--inert-->\n  last line 1\nlast line 2  \n<!--/inert-->\n  owner bottom  ',
+      })
+      const bare = st.addItem('v2', { saved_id: undefined, label: '', name: undefined, elem: undefined, text: '<!--inert-->\nonly\n<!--/inert-->' })
+      const named = st.addItem('v3', { label: '', name: 'id:v3', text: '<!--inert-->\nhi\n<!--/inert-->' })
+      const ctrl = new AbortController()
+      const p = typeof st.env._voice_payload == 'function' ? st.env._voice_payload(it, ctrl.signal) : null
+      const pb = typeof st.env._voice_payload == 'function' ? st.env._voice_payload(bare, ctrl.signal) : null
+      const pn = typeof st.env._voice_payload == 'function' ? st.env._voice_payload(named, ctrl.signal) : null
+      check('voice payload: exact 9 top-level keys, exact 4 item keys, own rename, values and null defaults, exact background',
+        p && pb && pn && {
+          keys: Object.keys(p).sort(),
+          itemKeys: Object.keys(p.item).sort(),
+          item: p.item,
+          text: p.text,
+          sections: p.sections,
+          own: p.own,
+          context: p.context,
+          backgroundMatch: p.background === VOICE_BG,
+          promptIsStr: typeof p.prompt == 'string',
+          sameElem: p.element === elem,
+          sameSignal: p.signal === ctrl.signal,
+          bareItem: pb.item,
+          bareElem: pb.element,
+          bareOwn: pb.own,
+          bareContext: pb.context,
+          bareLabelLine: typeof pb.prompt == 'string' && pb.prompt.includes('The note: \n'),
+          namedLabelLine: typeof pn.prompt == 'string' && pn.prompt.includes('The note: id:v3\n'),
+          noHashVoiceInSrc: !new RegExp('#' + 'voice\\b').test(src),
+        },
+        {
+          keys: ['background', 'context', 'element', 'item', 'own', 'prompt', 'sections', 'signal', 'text'],
+          itemKeys: ['id', 'label', 'name', 'saved_id'],
+          item: { id: 'v1', saved_id: 'sv1', label: '#v1', name: '#v1' },
+          text: '  last line 1\nlast line 2  ',
+          sections: ['  first  ', '  last line 1\nlast line 2  '],
+          own: '#v1 owner top  \nmiddle\n  owner bottom',
+          context: [],
+          backgroundMatch: true,
+          promptIsStr: true,
+          sameElem: true,
+          sameSignal: true,
+          bareItem: { id: 'v2', saved_id: null, label: null, name: null },
+          bareElem: null,
+          bareOwn: '',
+          bareContext: [],
+          bareLabelLine: true,
+          namedLabelLine: true,
+          noHashVoiceInSrc: true,
+        })
+    }
+
+    // 2b. context: ancestor lookup nearest first, missing middle level skipped, no levels, unresolved lookup, silent _item
+    {
+      const st = makeVoiceStage()
+      st.addItem('top', { label: '#p', name: '#p', text: '#p\ntop note' })
+      st.addItem('near', { label: '#p/m/n', name: '#p/m/n', text: '#p/m/n\nnearest note' })
+      st.items.set('#p/ambig', null) // lookup returns null (e.g. ambiguous label)
+      st.items.set('#p/undef', undefined) // lookup returns undefined
+      const leaf = st.addItem('leaf', {
+        label: '#p/m/n/leaf',
+        ancestors: ['#p/m/n', '#p/m', '#p'],
+        text: '#p/m/n/leaf\n<!--inert-->\nbody\n<!--/inert-->',
+      })
+      const noLevels = st.addItem('nl', { label: '#nl', ancestors: [], text: '#nl\n<!--inert-->\nx\n<!--/inert-->' })
+      const undefLevels = st.addItem('ul', { label: '#ul', ancestors: undefined, text: '#ul\n<!--inert-->\nx\n<!--/inert-->' })
+      const unresolved = st.addItem('ur', {
+        label: '#ur',
+        ancestors: ['#p/ambig', '#p/undef', '#p/missing', '#p'],
+        text: '#ur\n<!--inert-->\nx\n<!--/inert-->',
+      })
+      const sig = new AbortController().signal
+      st.lookups.length = 0
+      const pLeaf = st.env._voice_payload(leaf, sig)
+      const ancLookups = st.lookups.filter(([r]) => r.startsWith('#p'))
+      const pNo = st.env._voice_payload(noLevels, sig)
+      const pUndef = st.env._voice_payload(undefLevels, sig)
+      const pUnres = st.env._voice_payload(unresolved, sig)
+      check('voice context: three levels with missing middle gives two nearest-first {id,label,text}, empty when none, unresolved skipped silently',
+        {
+          leafCtx: pLeaf.context,
+          entryKeys: Array.isArray(pLeaf.context) ? pLeaf.context.map(e => Object.keys(e).sort()) : null,
+          ancLookups,
+          noLevels: pNo.context,
+          undefLevels: pUndef.context,
+          unresolved: pUnres.context,
+        },
+        {
+          leafCtx: [
+            { id: 'near', label: '#p/m/n', text: '#p/m/n\nnearest note' },
+            { id: 'top', label: '#p', text: '#p\ntop note' },
+          ],
+          entryKeys: [['id', 'label', 'text'], ['id', 'label', 'text']],
+          ancLookups: [['#p/m/n', true], ['#p/m', true], ['#p', true]],
+          noLevels: [],
+          undefLevels: [],
+          unresolved: [{ id: 'top', label: '#p', text: '#p\ntop note' }],
+        })
+    }
+
+    // 2c. prompt with default template and exact bounds (at limit, just over, farthest/oldest dropped first, last section whole, [cut], {text} never cut)
+    {
+      const st = makeVoiceStage()
+      const sig = new AbortController().signal
+      const fillExpected = (tpl, map) => tpl.replace(/\{([a-z]+)\}/g, (m, k) => (Object.hasOwn(map, k) ? map[k] : m))
+      st.addItem('anc1', { label: '#g/a', text: 'near body' })
+      st.addItem('anc0', { label: '#g', text: 'far body' })
+      const plain = st.addItem('plain', {
+        label: '#g/a/t',
+        ancestors: ['#g/a', '#g'],
+        text: '#g/a/t\nmy note\n<!--inert-->\nagent reply\n<!--/inert-->',
+      })
+      const pPlain = st.env._voice_payload(plain, sig)
+      const expPlain = fillExpected(VOICE_PROMPT, {
+        background: VOICE_BG,
+        label: '#g/a/t',
+        context: '#g/a\nnear body\n\n#g\nfar body',
+        own: '#g/a/t\nmy note',
+        text: 'agent reply',
+      })
+      const noCtxItem = st.addItem('nc', { label: '#nc', text: '#nc\n<!--inert-->\nrep\n<!--/inert-->' })
+      const pNoCtx = st.env._voice_payload(noCtxItem, sig)
+      const expNoCtx = fillExpected(VOICE_PROMPT, {
+        background: VOICE_BG,
+        label: '#nc',
+        context: 'none',
+        own: '#nc',
+        text: 'rep',
+      })
+      // {own} bound: 4000 uncut vs 4001 cut (payload.own stays whole); trailing \n at index 3999 gets single [cut] line
+      const own4000 = 'o'.repeat(4000)
+      const own4001 = 'o'.repeat(4000) + 'X'
+      const ownNl = 'n'.repeat(3999) + '\nTAIL'
+      const pOwnExact = st.env._voice_payload(st.addItem('oe', { label: '#oe', text: own4000 + '\n<!--inert-->\nt\n<!--/inert-->' }), sig)
+      const pOwnOver = st.env._voice_payload(st.addItem('oo', { label: '#oo', text: own4001 + '\n<!--inert-->\nt\n<!--/inert-->' }), sig)
+      const pOwnNl = st.env._voice_payload(st.addItem('onl', { label: '#onl', text: ownNl + '\n<!--inert-->\nt\n<!--/inert-->' }), sig)
+      // {context} per-item bound: 1500 uncut vs 1501 cut (payload.context stays whole)
+      const ciLabel = '#c1' // length 3, + '\n' = 4 -> text 1496 hits 1500, 1497 hits 1501
+      st.addItem('c1e', { label: ciLabel, text: 'a'.repeat(1496) })
+      const pCiExact = st.env._voice_payload(st.addItem('xce', { label: '#xce', ancestors: [ciLabel], text: '<!--inert-->\nt\n<!--/inert-->' }), sig)
+      st.addItem('c1o', { label: ciLabel, text: 'a'.repeat(1496) + 'Z' })
+      const pCiOver = st.env._voice_payload(st.addItem('xco', { label: '#xco', ancestors: [ciLabel], text: '<!--inert-->\nt\n<!--/inert-->' }), sig)
+      // {context} total bound: 6000 exact (1498+2+1498+2+1498+2+1500 = 6000) vs 6001 (drops FAR_3, keeps NEAR_0..MID_2)
+      const mkCtx = (id, lbl, tag, totalLen) => st.addItem(id, { label: lbl, text: tag + 'c'.repeat(totalLen - lbl.length - 1 - tag.length) })
+      mkCtx('k0', '#k0', 'NEAR_0:', 1498)
+      mkCtx('k1', '#k1', 'MID_1:', 1498)
+      mkCtx('k2', '#k2', 'MID_2:', 1498)
+      mkCtx('k3', '#k3', 'FAR_3:', 1500)
+      const pCtxExact = st.env._voice_payload(st.addItem('kex', { label: '#kex', ancestors: ['#k0', '#k1', '#k2', '#k3'], text: '<!--inert-->\nt\n<!--/inert-->' }), sig)
+      mkCtx('k2b', '#k2b', 'MID_2:', 1499) // total 6001
+      const pCtxOver = st.env._voice_payload(st.addItem('kov', { label: '#kov', ancestors: ['#k0', '#k1', '#k2b', '#k3'], text: '<!--inert-->\nt\n<!--/inert-->' }), sig)
+      // Even-farther tiny item after an overflowing nearer item is also dropped (farthest dropped first, prefix only)
+      st.addItem('k4', { label: '#k4', text: 'TINY_4' })
+      const pCtxPrefix = st.env._voice_payload(st.addItem('kpf', { label: '#kpf', ancestors: ['#k0', '#k1', '#k2b', '#k3', '#k4'], text: '<!--inert-->\nt\n<!--/inert-->' }), sig)
+      // {text} never cut even at 20,000 chars
+      const huge = 'H'.repeat(20000)
+      const pHuge = st.env._voice_payload(st.addItem('hg', { label: '#hg', text: '#hg\n<!--inert-->\n' + huge + '\n<!--/inert-->' }), sig)
+      // {sections} bound: 12000 exact (5995+5+6000 = 12000) vs 12001 (oldest dropped), prefix/suffix contiguity, single huge section kept whole
+      const vLabel = '#' + 'voice'
+      st.addItem('voice_item', { label: vLabel, name: vLabel, text: vLabel + '\n```prompt\n{sections}\n```' })
+      const mkSec = arr => arr.map(s => '<!--inert-->\n' + s + '\n<!--/inert-->').join('\n')
+      const sOldExact = 'O' + 'a'.repeat(5994)
+      const sOldOver = 'O' + 'a'.repeat(5995)
+      const sNew = 'N' + 'b'.repeat(5999)
+      const pSecExact = st.env._voice_payload(st.addItem('se', { label: '#se', text: mkSec([sOldExact, sNew]) }), sig)
+      const pSecOver = st.env._voice_payload(st.addItem('so', { label: '#so', text: mkSec([sOldOver, sNew]) }), sig)
+      const pSecBreak = st.env._voice_payload(st.addItem('sb', { label: '#sb', text: mkSec(['TINY_OLD', 'M'.repeat(10000), 'L'.repeat(5000)]) }), sig)
+      const bigLast = 'B'.repeat(15000)
+      const pSecOneBig = st.env._voice_payload(st.addItem('s1', { label: '#s1', text: mkSec([bigLast]) }), sig)
+      const pSecTwoBig = st.env._voice_payload(st.addItem('s2', { label: '#s2', text: mkSec(['DROP_OLD', bigLast]) }), sig)
+      check('voice prompt: default template and exact bounds (own 4000, context item 1500, context total 6000, sections 12000, text uncut, [cut] line)',
+        {
+          consts: [st.env._VOICE_OWN_MAX, st.env._VOICE_CTX_ITEM_MAX, st.env._VOICE_CTX_MAX, st.env._VOICE_SECTIONS_MAX],
+          plainMatch: pPlain.prompt === expPlain,
+          noCtxMatch: pNoCtx.prompt === expNoCtx,
+          ownExact: pOwnExact.prompt === fillExpected(VOICE_PROMPT, { background: VOICE_BG, label: '#oe', context: 'none', own: own4000, text: 't' }),
+          ownOver: [
+            pOwnOver.prompt === fillExpected(VOICE_PROMPT, { background: VOICE_BG, label: '#oo', context: 'none', own: own4000 + '\n[cut]', text: 't' }),
+            pOwnOver.own === own4001,
+          ],
+          ownNl: typeof pOwnNl.prompt == 'string' && pOwnNl.prompt.includes('n'.repeat(3999) + '\n[cut]\n\nWhat the agent wrote'),
+          ciExact: typeof pCiExact.prompt == 'string' && pCiExact.prompt.includes(ciLabel + '\n' + 'a'.repeat(1496)) && !pCiExact.prompt.includes('[cut]'),
+          ciOver: [
+            typeof pCiOver.prompt == 'string' && pCiOver.prompt.includes(ciLabel + '\n' + 'a'.repeat(1496) + '\n[cut]') && !pCiOver.prompt.includes('Z'),
+            pCiOver.context?.[0]?.text?.length === 1497,
+          ],
+          ctxExact: typeof pCtxExact.prompt == 'string' && ['NEAR_0:', 'MID_1:', 'MID_2:', 'FAR_3:'].every(t => pCtxExact.prompt.includes(t)) && !pCtxExact.prompt.includes('[cut]'),
+          ctxOver: [
+            typeof pCtxOver.prompt == 'string' && ['NEAR_0:', 'MID_1:', 'MID_2:'].every(t => pCtxOver.prompt.includes(t)),
+            typeof pCtxOver.prompt == 'string' && !pCtxOver.prompt.includes('FAR_3:'),
+            typeof pCtxOver.prompt == 'string' && pCtxOver.prompt.includes('\n[cut]\n\nWhat the person wrote'),
+            Array.isArray(pCtxOver.context) && pCtxOver.context.length === 4,
+          ],
+          ctxPrefixDropsFarTiny: typeof pCtxPrefix.prompt == 'string' && !pCtxPrefix.prompt.includes('FAR_3:') && !pCtxPrefix.prompt.includes('TINY_4') && pCtxPrefix.prompt.includes('NEAR_0:'),
+          hugeTextUncut: typeof pHuge.prompt == 'string' && pHuge.prompt.includes(huge) && !pHuge.prompt.includes('[cut]'),
+          secExact: pSecExact.prompt === sOldExact + '\n---\n' + sNew,
+          secOver: [pSecOver.prompt === sNew + '\n[cut]', pSecOver.sections.length === 2, pSecOver.sections[0] === sOldOver],
+          secBreak: pSecBreak.prompt === 'L'.repeat(5000) + '\n[cut]',
+          secOneBig: pSecOneBig.prompt === bigLast,
+          secTwoBig: pSecTwoBig.prompt === bigLast + '\n[cut]',
+        },
+        {
+          consts: [4000, 1500, 6000, 12000],
+          plainMatch: true,
+          noCtxMatch: true,
+          ownExact: true,
+          ownOver: [true, true],
+          ownNl: true,
+          ciExact: true,
+          ciOver: [true, true],
+          ctxExact: true,
+          ctxOver: [true, true, true, true],
+          ctxPrefixDropsFarTiny: true,
+          hugeTextUncut: true,
+          secExact: true,
+          secOver: [true, true, true],
+          secBreak: true,
+          secOneBig: true,
+          secTwoBig: true,
+        })
+    }
+
+    // 2d. custom template lookup per press (never kept), empty/missing fallback, missing & unknown slots, ONE PASS expansion
+    {
+      const st = makeVoiceStage({ rows: [{ id: 't' }] })
+      const vLabel = '#' + 'voice'
+      st.addItem('anc', { label: '#root', text: 'anc has {text} {own} {label}' })
+      const ownSlots = '#root/t\nown has {text} {background} {label} {sections} {context} $& $1 $$'
+      const sec1Slots = 'sec1 has {own} {text} $&'
+      const sec2Slots = 'sec2 has {own} {background} {label} {sections} {context} $& $1 $$'
+      const t = st.addItem('t', {
+        label: '#root/t',
+        ancestors: ['#root'],
+        text: ownSlots + '\n<!--inert-->\n' + sec1Slots + '\n<!--/inert-->\n<!--inert-->\n' + sec2Slots + '\n<!--/inert-->',
+      })
+      st.box.text = '#root/t'
+      const prompts = []
+      st.win._voice = p => { prompts.push(p.prompt); return new Promise(() => {}) }
+      const pressOnce = () => { st.env._on_row_key('KeyV', {}); st.env._on_row_key('KeyV', {}) }
+
+      // 0: no voice item -> default template, one pass preserved inside own/text/context
+      st.lookups.length = 0
+      pressOnce()
+      const voiceLookupSilent = st.lookups.some(([r, s]) => r === vLabel && s === true)
+      const defHasRawSlots = typeof prompts[0] == 'string' && prompts[0].includes(ownSlots) && prompts[0].includes(sec2Slots) && prompts[0].includes('anc has {text} {own} {label}') && prompts[0].startsWith('You are the voice of an agent')
+
+      // 1: voice item without prompt block -> default
+      const vi = st.addItem('vi', { label: vLabel, name: vLabel, text: vLabel + '\njust a note' })
+      pressOnce()
+      const noBlockDefault = prompts[1] === prompts[0]
+
+      // 2: empty prompt block -> default
+      vi.text = vLabel + '\n```prompt\n```'
+      pressOnce()
+      const emptyBlockDefault = prompts[2] === prompts[0]
+
+      // 3: whitespace-only prompt block -> default
+      vi.text = vLabel + '\n```prompt\n   \n```'
+      pressOnce()
+      const wsBlockDefault = prompts[3] === prompts[0]
+
+      // 4: custom v1 template
+      vi.text = vLabel + '\n```prompt\nV1 {label} => {text}\n```'
+      pressOnce()
+      const customV1 = prompts[4]
+
+      // 5: edit prompt block -> next press picks up v2 without re-eval
+      vi.text = vLabel + '\n```prompt\nV2 {own} | {text} | {sections} | {context}\n```'
+      pressOnce()
+      const customV2 = prompts[5]
+
+      // 6: template lacking all slots
+      vi.text = vLabel + '\n```prompt\nNo slots here.\n```'
+      pressOnce()
+      const lackSlots = prompts[6]
+
+      // 7: unknown names in braces (incl. Object.prototype names) stay as written
+      vi.text = vLabel + '\n```prompt\n{unknown} {toString} {constructor} {FOO} {a_b} {} {label}\n```'
+      pressOnce()
+      const unknownSlots = prompts[7]
+
+      // 8: removing voice item falls back to default on next press
+      st.items.delete(vLabel)
+      pressOnce()
+      const removedDefault = prompts[8] === prompts[0]
+
+      check('voice template: per-press lookup, empty/missing fallback, missing & unknown slots, single-pass replacement',
+        {
+          voiceLookupSilent,
+          defHasRawSlots,
+          noBlockDefault,
+          emptyBlockDefault,
+          wsBlockDefault,
+          customV1,
+          customV2Match: customV2 === `V2 ${ownSlots} | ${sec2Slots} | ${sec1Slots}\n---\n${sec2Slots} | #root\nanc has {text} {own} {label}`,
+          lackSlots,
+          unknownSlots,
+          removedDefault,
+        },
+        {
+          voiceLookupSilent: true,
+          defHasRawSlots: true,
+          noBlockDefault: true,
+          emptyBlockDefault: true,
+          wsBlockDefault: true,
+          customV1: `V1 #root/t => ${sec2Slots}`,
+          customV2Match: true,
+          lackSlots: 'No slots here.',
+          unknownSlots: '{unknown} {toString} {constructor} {FOO} {a_b} {} #root/t',
+          removedDefault: true,
+        })
+    }
+
+    // 3. Button offering and placement (after history when shown, else first among extras)
+    {
+      const st = makeVoiceStage({ rows: [{ id: 't_in', bell: true }, { id: 't_no' }, { id: 't_un' }, { id: 'r_in', waits: 'reply', bell: true }], withPeer: true })
+      const tIn = st.addItem('t_in', { text: '#t_in\n#todo a\n<!--inert-->\nbody\n<!--/inert-->' })
+      const tNo = st.addItem('t_no', { text: '#t_no\n#todo plain' })
+      const tUn = st.addItem('t_un', { saved_id: null, text: '#t_un\n#todo unsaved\n<!--inert-->\nbody\n<!--/inert-->' })
+      const rIn = st.addItem('r_in', { text: '#r_in\n<!--inert-->\nrep\n<!--/inert-->' })
+      const pIn = st.addItem('p_in', { tags: [], tags_visible: [], text: '#p_in\n<!--inert-->\nnote\n<!--/inert-->' })
+      const pUn = st.addItem('p_un', { saved_id: null, tags: [], tags_visible: [], text: '#p_un\n<!--inert-->\nnote\n<!--/inert-->' })
+      const names = it => { st.env._bin_buttons(it); return st.specs().map(b => b.name) }
+      const noFn = names(tIn)
+      st.win._voice = { notFn: true }
+      const objFn = names(tIn)
+      st.win._voice = () => {}
+      const noSec = names(tNo)
+      const noSel = names(null)
+      const todoHist = names(tIn)
+      const look = st.voiceSpec()
+      const replyHist = names(rIn)
+      const plainHist = names(pIn)
+      const todoNoHist = names(tUn)
+      const plainNoHist = names(pUn)
+      check('voice button: offered only when typeof window._voice == function AND item has inert section; placed after history else first among extras',
+        {
+          noFn: noFn.includes('voice'),
+          objFn: objFn.includes('voice'),
+          noSec: noSec.includes('voice'),
+          noSel: noSel.includes('voice'),
+          todoHist,
+          replyHist,
+          plainHist,
+          todoNoHist,
+          plainNoHist,
+          look: look && [look.name, look.title, look.color, typeof look.icon == 'string' && look.icon.length > 0],
+          errors: st.errors,
+        },
+        {
+          noFn: false,
+          objFn: false,
+          noSec: false,
+          noSel: false,
+          todoHist: ['bell', 'history', 'voice', 'agent', 'done', 'snooze', 'cancel', 'dnd', 'window', 'up', 'down'],
+          replyHist: ['bell', 'history', 'voice', 'dnd', 'window', 'up', 'down'],
+          plainHist: ['history', 'voice', 'dnd', 'window', 'up', 'down'],
+          todoNoHist: ['agent', 'done', 'snooze', 'cancel', 'voice', 'dnd', 'window', 'up', 'down'],
+          plainNoHist: ['voice', 'dnd', 'window', 'up', 'down'],
+          look: ['voice', 'Voice (v)', 'rgb(204, 204, 204)', true],
+          errors: [],
+        })
+    }
+
+    // 4. Key v guards (no fn, no section, no selection, modifiers, focused fields, repeat)
+    {
+      const st = makeVoiceStage({ rows: [{ id: 'a' }, { id: 'b' }] })
+      const a = st.addItem('a', { text: '#a\n#todo a\n<!--inert-->\nhi\n<!--/inert-->' })
+      st.addItem('b', { text: '#b\n#todo b plain' })
+      const calls = []
+      const d1 = defer()
+      st.box.text = '#a'
+      const withoutFn = st.env._on_row_key('KeyV', {})
+      st.win._voice = (...args) => { calls.push(args); return d1.promise }
+      st.box.text = ''
+      const noSel = st.env._on_row_key('KeyV', {})
+      st.box.text = '#b'
+      const noSec = st.env._on_row_key('KeyV', {})
+      st.box.text = '#a'
+      const mods = [
+        st.env._on_row_key('KeyV', { metaKey: true }),
+        st.env._on_row_key('KeyV', { ctrlKey: true }),
+        st.env._on_row_key('KeyV', { altKey: true }),
+        st.env._on_row_key('KeyV', { shiftKey: true }),
+      ]
+      const focusBlocked = []
+      for (const el of [{ tagName: 'INPUT' }, { tagName: 'TEXTAREA' }, { tagName: 'SELECT' }, { tagName: 'DIV', isContentEditable: true }]) {
+        st.doc.activeElement = el
+        focusBlocked.push(st.env._on_row_key('KeyV', {}))
+      }
+      st.doc.activeElement = null
+      const repBefore = st.env._on_row_key('KeyV', { repeat: true })
+      const plain = st.env._on_row_key('KeyV', {})
+      const repDuring = st.env._on_row_key('KeyV', { repeat: true })
+      const onLook = st.voiceSpec()
+      const shortcutsOn = vm.runInContext('_ROW_SHORTCUTS', st.env).filter(e => e.keys == 'v').map(e => [e.does, e.active()])
+      // Press v again while on: aborts and calls nothing
+      const stopKey = st.env._on_row_key('KeyV', {})
+      const abortedAfterStop = calls[0]?.[0]?.signal?.aborted ?? null
+      const offLook = st.voiceSpec()
+      const shortcutsOff = vm.runInContext('_ROW_SHORTCUTS', st.env).filter(e => e.keys == 'v').map(e => [e.does, e.active()])
+      // Second press after abort calls again with fresh non-aborted signal
+      const d2 = defer()
+      st.win._voice = (...args) => { calls.push(args); return d2.promise }
+      const second = st.env._on_row_key('KeyV', {})
+      const secondFresh = calls[1]?.[0]?.signal && calls[1][0].signal !== calls[0][0].signal && !calls[1][0].signal.aborted
+      // Late resolve AND late reject of aborted call do not end newer call
+      d1.resolve('late')
+      await st.flush()
+      const stillOnAfterLateRes = [st.win._todoer_voice?.id === a.id, !calls[1]?.[0]?.signal?.aborted, st.warns.length]
+      // Abort second, start third, late-reject second
+      st.env._on_row_key('KeyV', {})
+      const d3 = defer()
+      st.win._voice = (...args) => { calls.push(args); return d3.promise }
+      st.env._on_row_key('KeyV', {})
+      if (calls.length >= 2) d2.reject(new Error('late abort err'))
+      await st.flush()
+      const stillOnAfterLateRej = [st.win._todoer_voice?.id === a.id, !calls[2]?.[0]?.signal?.aborted, st.warns.length]
+      d3.resolve()
+      await st.flush()
+      check('voice key v: guards, single arg call, repeat once, toggle stop/restart, shortcuts active, late settle isolation',
+        {
+          withoutFn, noSel, noSec, mods, focusBlocked, repBefore, plain, repDuring,
+          argLen: calls[0]?.length ?? null,
+          onLook: onLook && [onLook.title, onLook.color],
+          shortcutsOn,
+          stopKey, abortedAfterStop,
+          offLook: offLook && [offLook.title, offLook.color],
+          shortcutsOff,
+          second, secondFresh: !!secondFresh,
+          callCount: calls.length,
+          stillOnAfterLateRes, stillOnAfterLateRej,
+          ended: st.win._todoer_voice ?? null,
+          listenersLeft: st.win._keyListeners(),
+          warns: st.warns.length,
+        },
+        {
+          withoutFn: false, noSel: false, noSec: false,
+          mods: [false, false, false, false],
+          focusBlocked: [false, false, false, false],
+          repBefore: true, plain: true, repDuring: true,
+          argLen: 1,
+          onLook: ['Stop the voice (v)', 'rgb(102, 255, 255)'],
+          shortcutsOn: [['start voice', false], ['stop voice', true]],
+          stopKey: true, abortedAfterStop: true,
+          offLook: ['Voice (v)', 'rgb(204, 204, 204)'],
+          shortcutsOff: [['start voice', true], ['stop voice', false]],
+          second: true, secondFresh: true,
+          callCount: 3,
+          stillOnAfterLateRes: [true, true, 0],
+          stillOnAfterLateRej: [true, true, 0],
+          ended: null, listenersLeft: 0, warns: 0,
+        })
+    }
+
+    // 5. Settle by resolve, non-promise return, reject (incl undefined), and synchronous throw
+    {
+      const st = makeVoiceStage({ rows: [{ id: 'a' }] })
+      st.addItem('a', { text: '#a\n#todo a\n<!--inert-->\nhi\n<!--/inert-->' })
+      st.box.text = '#a'
+      // non-promise sync value -> Promise.resolve
+      let sig1 = null
+      st.win._voice = p => { sig1 = p.signal; return 'sync-ok' }
+      st.env._on_row_key('KeyV', {})
+      const onSync = st.voiceSpec()?.title ?? null
+      await st.flush()
+      const afterSync = [st.win._todoer_voice ?? null, st.voiceSpec()?.title ?? null, sig1?.aborted ?? null, st.warns.length, st.win._keyListeners()]
+      // reject with Error
+      const dr = defer()
+      let sig2 = null
+      st.win._voice = p => { sig2 = p.signal; return dr.promise }
+      st.env._on_row_key('KeyV', {})
+      if (sig2) dr.reject(new Error('boom'))
+      await st.flush()
+      const afterRej = [st.win._todoer_voice ?? null, st.voiceSpec()?.title ?? null, sig2?.aborted ?? null, st.warns.length, /boom/.test(st.warns[0] ?? ''), st.win._keyListeners()]
+      // reject with undefined still warns once
+      st.win._voice = () => Promise.reject(undefined)
+      st.env._on_row_key('KeyV', {})
+      await st.flush()
+      const warnUndef = st.warns.length
+      // synchronous throw counts as rejection, never thrown
+      let threw = false
+      let sig3 = null
+      st.win._voice = p => { sig3 = p.signal; throw new Error('sync-boom') }
+      try { st.env._on_row_key('KeyV', {}) } catch { threw = true }
+      await st.flush()
+      const afterThrow = [threw, st.win._todoer_voice ?? null, st.voiceSpec()?.title ?? null, sig3?.aborted ?? null, st.warns.length, /sync-boom/.test(st.warns[2] ?? ''), st.win._keyListeners()]
+      check('voice settle: non-promise resolve, reject, undefined reject, and synchronous throw all clean up and warn once per failure',
+        { onSync, afterSync, afterRej, warnUndef, afterThrow },
+        {
+          onSync: 'Stop the voice (v)',
+          afterSync: [null, 'Voice (v)', false, 0, 0],
+          afterRej: [null, 'Voice (v)', false, 1, true, 0],
+          warnUndef: 2,
+          afterThrow: [false, null, 'Voice (v)', false, 3, true, 0],
+        })
+    }
+
+    // 6. Abort on button click, stale button click refusal, selection change (other item & null), and Escape (neither prevented nor stopped)
+    {
+      const st = makeVoiceStage({ rows: [{ id: 'a' }, { id: 'b' }] })
+      const a = st.addItem('a', { text: '#a\n#todo a\n<!--inert-->\nhi\n<!--/inert-->' })
+      const b = st.addItem('b', { text: '#b\n#todo b\n<!--inert-->\nbye\n<!--/inert-->' })
+      const sigs = []
+      st.win._voice = p => { sigs.push(p.signal); return new Promise(() => {}) }
+      st.box.text = '#a'
+      st.env._bin_buttons(a)
+      // Stale start button click after box moved to #b refuses without calling _voice
+      const staleBtn = st.voiceSpec()
+      st.box.text = '#b'
+      staleBtn?.press()
+      const staleCount = sigs.length
+      // Normal button click starts and stops
+      st.box.text = '#a'
+      st.env._bin_buttons(a)
+      st.voiceSpec()?.press()
+      const btnOn = [sigs.length, st.voiceSpec()?.title ?? null, !sigs[0]?.aborted]
+      st.voiceSpec()?.press()
+      const btnOff = [sigs.length, st.voiceSpec()?.title ?? null, !!sigs[0]?.aborted, st.win._keyListeners()]
+      // Change selected item to another item aborts
+      st.env._on_row_key('KeyV', {})
+      st.box.text = '#b'
+      st.env._bin_buttons(b)
+      const afterOther = [!!sigs[1]?.aborted, st.win._todoer_voice ?? null, st.voiceSpec()?.title ?? null, st.win._keyListeners()]
+      // Change selected item to null aborts
+      st.env._on_row_key('KeyV', {})
+      st.box.text = ''
+      st.env._bin_buttons(null)
+      const afterNone = [!!sigs[2]?.aborted, st.win._todoer_voice ?? null, st.win._keyListeners()]
+      // Escape aborts without preventDefault / stopPropagation / stopImmediatePropagation; remapped dictation key ignored
+      st.box.text = '#a'
+      st.env._bin_buttons(a)
+      st.env._on_row_key('KeyV', {})
+      const dictFlags = st.win._dispatchKey({ key: 'a', code: 'Escape' })
+      const afterDict = [!sigs[3]?.aborted, st.win._todoer_voice?.id === 'a']
+      const escFlags = st.win._dispatchKey({ key: 'Escape', code: 'Escape' })
+      const afterEsc = [!!sigs[3]?.aborted, st.win._todoer_voice ?? null, st.voiceSpec()?.title ?? null, st.win._keyListeners()]
+      check('voice abort: stale click refused, button toggle, selection change (other & none), Escape unstopped/unprevented, remapped key ignored',
+        { staleCount, btnOn, btnOff, afterOther, afterNone, dictFlags, afterDict, escFlags, afterEsc },
+        {
+          staleCount: 0,
+          btnOn: [1, 'Stop the voice (v)', true],
+          btnOff: [1, 'Voice (v)', true, 0],
+          afterOther: [true, null, 'Voice (v)', 0],
+          afterNone: [true, null, 0],
+          dictFlags: { prevented: false, stopped: false, stoppedImm: false },
+          afterDict: [true, true],
+          escFlags: { prevented: false, stopped: false, stoppedImm: false },
+          afterEsc: [true, null, 'Voice (v)', 0],
+        })
+    }
+
+    // 7. Re-evaluation (same deephash keeps call; new deephash aborts & detaches listener; removed voice code self-detaches)
+    {
+      const win = makeWin(), items = new Map(), box = { text: '#a' }, todoer = { deephash: 1, store: {} }
+      const s1 = makeVoiceStage({ win, items, box, todoer, rows: [{ id: 'a' }] })
+      const a = s1.addItem('a', { text: '#a\n#todo a\n<!--inert-->\nhi\n<!--/inert-->' })
+      const sigs = []
+      win._voice = p => { sigs.push(p.signal); return new Promise(() => {}) }
+      s1.env._on_row_key('KeyV', {})
+      const s1b = makeVoiceStage({ win, items, box, todoer, rows: [{ id: 'a' }] })
+      s1b.env._bin_buttons(a)
+      const sameHashKept = [win._todoer_voice?.id === 'a', !sigs[0]?.aborted, win._keyListeners()]
+      s1b.env._on_row_key('KeyV', {})
+      const crossEvalStop = [win._todoer_voice ?? null, !!sigs[0]?.aborted, win._keyListeners()]
+      // Start again, update code (new deephash) with voice code -> _bin_buttons aborts & detaches
+      s1.env._on_row_key('KeyV', {})
+      todoer.deephash = 2
+      const s2 = makeVoiceStage({ win, items, box, todoer, rows: [{ id: 'a' }] })
+      s2.env._bin_buttons(a)
+      const afterUpdate = [win._todoer_voice ?? null, !!sigs[1]?.aborted, win._keyListeners(), s2.voiceSpec()?.title ?? null]
+      // Start in s2, update code to deephash 3 WITHOUT running new voice code -> next keydown self-detaches without stale redraw
+      s2.env._on_row_key('KeyV', {})
+      const drawsBefore = s2.getDraws()
+      todoer.deephash = 3
+      win._dispatchKey({ key: 'x', code: 'KeyX' })
+      const afterDrop = [win._todoer_voice ?? null, !!sigs[2]?.aborted, win._keyListeners(), s2.getDraws() === drawsBefore]
+      check('voice code update: same hash survives & stops across evals; new hash aborts and leaves zero listeners (with or without new voice code)',
+        { sameHashKept, crossEvalStop, afterUpdate, afterDrop },
+        {
+          sameHashKept: [true, true, 1],
+          crossEvalStop: [null, true, 0],
+          afterUpdate: [null, true, 0, 'Voice (v)'],
+          afterDrop: [null, true, 0, true],
+        })
+    }
+
+    // 8. Hostile case: markup with event handler, script tag, same-line macro, quoted closer lines
+    //    in the item's text, a context item's text, AND the owner's template: all stay plain strings in prompt, specs unchanged
+    {
+      const st = makeVoiceStage({ rows: [{ id: 'safe' }, { id: 'evil' }] })
+      const hostileBody = [
+        '<img src=x onerror="alert(1)">',
+        '<script>alert(2)</script>',
+        '<' + '<alert(3)>' + '>',
+        '> <!--/inert-->',
+        '<!--\\/inert-->',
+        '<!--/inert--> trailing',
+      ].join('\n')
+      const hostileCtx = 'CTX\n' + hostileBody
+      const hostileTpl = 'TPL\n' + hostileBody + '\n[C]\n{context}\n[O]\n{own}\n[T]\n{text}'
+      st.addItem('hanc', { label: '#h', text: hostileCtx })
+      const safe = st.addItem('safe', { text: '#safe\n#todo harmless\n<!--inert-->\nhello\n<!--/inert-->' })
+      const evil = st.addItem('evil', {
+        label: '#h/evil',
+        name: '#h/evil',
+        ancestors: ['#h'],
+        text: '#h/evil\n#todo ' + hostileBody + '\n<!--inert-->\n' + hostileBody + '\n<!--/inert-->',
+      })
+      const vLabel = '#' + 'voice'
+      const received = []
+      st.win._voice = p => { received.push(p); return new Promise(() => {}) }
+      const snap = () => st.specs().map(b => [b.name, b.title, b.color, b.icon])
+      st.box.text = '#safe'; st.env._bin_buttons(safe)
+      const safeOff = snap()
+      st.env._on_row_key('KeyV', {})
+      const safeOn = snap()
+      // Evil with default template
+      st.box.text = '#h/evil'; st.env._bin_buttons(evil)
+      const evilOff = snap()
+      st.env._on_row_key('KeyV', {})
+      const evilOn = snap()
+      st.env._on_row_key('KeyV', {})
+      // Evil with hostile owner template
+      st.addItem('hvoice', { label: vLabel, name: vLabel, text: vLabel + '\n```prompt\n' + hostileTpl + '\n```' })
+      st.env._bin_buttons(evil)
+      const evilTplOff = snap()
+      st.env._on_row_key('KeyV', {})
+      const evilTplOn = snap()
+      st.env._on_row_key('KeyV', {})
+      const expOwn = '#h/evil\n#todo ' + hostileBody
+      const expTplPrompt = 'TPL\n' + hostileBody + '\n[C]\n#h\n' + hostileCtx + '\n[O]\n' + expOwn + '\n[T]\n' + hostileBody
+      check('voice hostile: markup, script, same-line macro and quoted closers stay raw text in item, context, template, and prompt; strip specs identical',
+        {
+          gotText: received[1]?.text === hostileBody,
+          gotSections: received[1]?.sections,
+          gotOwn: received[1]?.own === expOwn,
+          gotContext: received[1]?.context,
+          defPromptHasAll: typeof received[1]?.prompt == 'string' && received[1].prompt.includes(hostileCtx) && received[1].prompt.includes(expOwn) && received[1].prompt.includes(hostileBody),
+          tplPromptExact: received[2]?.prompt === expTplPrompt,
+          offEqual: JSON.stringify(evilOff) === JSON.stringify(safeOff) && JSON.stringify(evilTplOff) === JSON.stringify(safeOff),
+          onEqual: JSON.stringify(evilOn) === JSON.stringify(safeOn) && JSON.stringify(evilTplOn) === JSON.stringify(safeOn),
+        },
+        {
+          gotText: true,
+          gotSections: [hostileBody],
+          gotOwn: true,
+          gotContext: [{ id: 'hanc', label: '#h', text: hostileCtx }],
+          defPromptHasAll: true,
+          tplPromptExact: true,
+          offEqual: true,
+          onEqual: true,
+        })
+    }
+  })())
   // the item's files are embedded in the #todoer item's own text, where the app expands every
   // macro opener that no backslash escapes, also in code and comments (a preview of another item
   // broke its page that way, 2026-11-23): none may stand unescaped in the script or the widget's file
@@ -34549,15 +35476,48 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       'Chrome wakes a hidden tab about once a minute',
       'the way to grant a second device without resetting a custom set',
       'the snooze and agent bins are for todos and put the row back',
+      'window._voice',
+      'canonical inert section',
+      '**`v`**',
+      'Escape',
+      'selection change',
+      'code update',
+      '`item`',
+      '`text`',
+      '`sections`',
+      '`own`',
+      '`context`',
+      '`background`',
+      '`prompt`',
+      '`element`',
+      '`signal`',
+      'one pass',
+      '4,000',
+      '1,500',
+      '6,000',
+      '12,000',
+      '[cut]',
+      "read('prompt')",
+      'hash sign followed by `voice`',
+      '{label}',
+      '{background}',
+      '{text}',
+      '{own}',
+      '{sections}',
+      '{context}',
+      'hidden context tag',
+      'SHOW:',
+      'default template alone',
     ]
     check(
-      'todoer.md & todoer.js: short visible text, js_table(/^[a-z]/) filter, and reference block keeps old bullets',
+      'todoer.md & todoer.js: short visible text, js_table(/^[a-z]/) filter, and reference block keeps old bullets and voice reference',
       {
         functionsPattern: /<<\s*js_table\(\/\^\[a-z\]\/\)\s*>>/.test(visible),
         visibleUnder1500: visible.length < 1500,
-        refPhrases: phrases.map(p => ref.includes(p)),
+        noVoiceVisible: !visible.includes('Voice (experimental)'),
+        missingRef: phrases.filter(p => !ref.includes(p)),
       },
-      { functionsPattern: true, visibleUnder1500: true, refPhrases: [true, true, true] }
+      { functionsPattern: true, visibleUnder1500: true, noVoiceVisible: true, missingRef: [] }
     )
   }
 }
