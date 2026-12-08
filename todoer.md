@@ -25,8 +25,9 @@
 ```js:js_init_removed
 // the child-customization hook (the vault's notes/design/mind_task_chat.md, section 3): the app
 // calls window._customize_child(parent, text) after it allocates a child's label (Ctrl/Shift+Enter
-// on a unique label) and APPENDS what it returns after the label. A child of a #todo (one that
-// is no chat by its own label: a chat that also carries the todo tag stays a chat) becomes a
+// on a unique label) and APPENDS what it returns after the label. A child of a todo item (unless
+// it is a routed vault chat with a turn of its own and the only todo its child's chain names)
+// becomes a
 // TASK CHAT (the route tag and #_autodep on the label's line, the first user turn on the next:
 // the app's #_autodep applies to the carrier's DESCENDANTS, 2026-09-27, so the chat's own tag
 // never makes it depend on the todo; only the todo or one of its unique label ancestors
@@ -110,23 +111,25 @@ function _init() {
   }
   const vault_chat = (parent, budget) => {
     const root = chat_root(budget)
-    if (!root || !is_chat_item(parent, root)) return false
+    if (!root || !is_chat_item(parent, root)) return null
+    const chain = []
     const visited = new Set()
     let item = parent
     let routed = false
     while (item) {
-      if (visited.has(item.id)) return false // a cycle: no lineage the bridge could resolve
+      if (visited.has(item.id)) return null // a cycle: no lineage the bridge could resolve
       visited.add(item.id)
+      chain.push(item)
       routed = routed || !!window._grammar?.routed?.(item.text ?? '')
       const next = direct_parent(item, root, budget)
-      if (next === AMBIGUOUS) return false // two direct parents anywhere: nothing
+      if (next === AMBIGUOUS) return null // two direct parents anywhere: nothing
       if (next === EXHAUSTED) {
         console.warn(`_customize_child: the chat lineage of ${parent.label} needs more than ${LOOKUPS} lookups; left as the app makes it`)
-        return false
+        return null
       }
       item = next // null: the chain's root
     }
-    return routed // the whole chain valid: a vault chat when a link of it is routed
+    return routed ? chain : null // the whole chain valid: a vault chat when a link of it is routed
   }
   // whether a child of `parent` adopts it as its first dependency by the app's autodep rule: an
   // ancestor of the child in the app's tree (the parent, or one of the parent's own: the item
@@ -154,14 +157,31 @@ function _init() {
     }
     return false
   }
-  // whether `parent` is a chat by its own LABEL: the label's parent by one segment is a chat
-  // item among its dependencies (a routed chat under its route item, a reply under its chat)
-  const chat_by_label = (parent, budget) => {
-    const root = chat_root(budget)
-    const label = label_of(parent)
-    if (!root || !label.includes('/') || !is_chat_item(parent, root)) return false
-    const up = lookup('#' + label.slice(0, label.lastIndexOf('/')), budget)
-    return !!up && (parent.dependencies ?? []).includes(up.id) && is_chat_item(up, root)
+  // a chat delimiter at a line start (as chat.js and todoer.js parse it); opener escaped for the
+  // app's macro pass; read from the grammar view where offered so inert quotes do not count
+  const TURN = /^ *\<< *(system|user|_?agent|tool)(?: *\([^\n]*\))? *>>/im
+  const has_turn = item => TURN.test(String((typeof item.read == 'function' ? item.read() : item.text) ?? ''))
+  // candidate tag check for the bridge's task_binding rule: todo, or done (retained record)
+  const task_tagged = item =>
+    (item?.tags_raw ?? item?.tags ?? []).some(tag => {
+      const lc = tag.toLowerCase()
+      return lc == '#todo' || lc == '#done'
+    })
+  // whether parent is the only todo the child's chain names: no link of chain (parent included)
+  // has a label parent or hidden-tag referent carrying todo or done other than parent itself;
+  // exhausting the shared lookup bound answers no
+  const only_todo = (chain, parent, budget) => {
+    for (const link of chain) {
+      const label = label_of(link)
+      const refs = (link.tags_hidden ?? []).map(tag => tag.toLowerCase())
+      if (label.includes('/')) refs.unshift('#' + label.slice(0, label.lastIndexOf('/')))
+      for (const ref of refs) {
+        const cand = lookup(ref, budget)
+        if (budget.exhausted) return false
+        if (cand && cand.id != parent.id && task_tagged(cand)) return false
+      }
+    }
+    return true
   }
   window._customize_child = (parent, text) => {
     if (!parent || typeof text != 'string') return null
@@ -169,12 +189,12 @@ function _init() {
     // included: an unescaped opener here evaluated `user` in the todoer's own context on every
     // render, 2026-09-26); JavaScript reads `\<` as `<`, so the appended text is the plain turn
     const budget = { left: LOOKUPS, seen: new Map(), exhausted: false } // all walks share it
-    // a todo's child is a task chat. A CHAT that also carries the todo tag (the owner tags a
-    // chat to keep it in the list, 2026-12-07) stays a chat: one whose label sits under a chat
-    // item. A todo that only mentions a chat (a visible tag, as a todo made from a chat has)
-    // has no such label
-    if ((parent.tags ?? []).includes('#todo') && !chat_by_label(parent, budget)) return ' #_chat/vault #_autodep\n\<<user>> '
-    if (vault_chat(parent, budget)) {
+    const chain = vault_chat(parent, budget)
+    // a todo's child is a task chat unless parent is a routed vault chat with a turn of its own
+    // and would be the only todo the child's chain names (2026-12-07)
+    if ((parent.tags ?? []).includes('#todo') && (!chain || !has_turn(parent) || !only_todo(chain, parent, budget)))
+      return ' #_chat/vault #_autodep\n\<<user>> '
+    if (chain) {
       // under an autodep ancestor the app makes the parent the child's first dependency by
       // itself; a chat made before the tag keeps the explicit reference to its parent
       if (autodep_ancestor(parent, budget)) return '\n\<<user>> '
