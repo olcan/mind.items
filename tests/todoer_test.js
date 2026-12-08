@@ -770,6 +770,19 @@ const conversation = define('conv', '#conversation', '#conversation #_chat/vault
 check('hook: a continuation named by a hidden tag without a slash continues', customize(define('followup', '#followup', '#followup #_conversation <<user>> b', ['chat', 'chat_vault', 'conv']), '#followup/0 '), ' #_followup\n<<user>> ')
 check('hook: the stock /vault chat (an #_agent/vault route, under #chat/vault by autodep) continues with the turn alone (the #chat root carries the tag)', customize(define('cv0', '#chat/vault/0', '#chat/vault/0 #_agent/vault <<user>> c', ['chat', 'chat_vault']), '#chat/vault/0/0 '), '\n<<user>> ')
 check('hook: an automatic-prefix continuation (the app\'s autodep dependency, no tag) continues', customize(define('cv00', '#chat/vault/0/0', '#chat/vault/0/0 <<user>> d', ['chat', 'chat_vault', 'cv0']), '#chat/vault/0/0/0 '), '\n<<user>> ')
+// a chat that the owner also tags as a todo stays a chat (the owner, 2026-12-07: "shift+enter is
+// behaving differently on `105` because it is also a todo item (i manually added `#todo` on it)"):
+// its label sits under a chat item, so its child continues it; a todo that only MENTIONS a chat (a
+// visible tag, as a todo made from a chat has) has no such label and still gets a task chat
+const both = define('cvt', '#chat/vault/5', '#chat/vault/5 #_agent/vault <<user>> c #todo keep', ['chat', 'chat_vault'])
+check('hook: a /vault chat that also carries the todo tag continues with the turn alone (a chat by its label)', customize(both, '#chat/vault/5/0 '), '\n<<user>> ')
+check('hook: a reply under it that carries the todo tag continues too', customize(define('cvt0', '#chat/vault/5/0', '#chat/vault/5/0 <<user>> d #todo x', ['chat', 'chat_vault', 'cvt']), '#chat/vault/5/0/0 '), '\n<<user>> ')
+check('hook: a legacy continuation that carries the todo tag names its parent, as without the tag', customize(define('legacy00t', '#legacy/0/1', '#legacy/0/1 #_legacy/0 <<user>> more #todo y', ['chat', 'chat_vault', 'legacy0']), '#legacy/0/1/0 '), ' #_legacy/0/1\n<<user>> ')
+check('hook: a todo that mentions a chat and is routed (as a todo made from a chat is) still gets a task chat', customize(define('made', '#made', '#made #todo fix #chat/vault/5 #_agent/vault', ['chat', 'chat_vault', 'cvt']), '#made/0 '), ' #_chat/vault #_autodep\n<<user>> ')
+define('proj', '#proj', '#proj notes', [])
+check('hook: so does such a todo whose label sits under an ordinary item', customize(define('proj_t', '#proj/t', '#proj/t #todo fix #chat/vault/5 #_agent/vault', ['chat', 'chat_vault', 'cvt']), '#proj/t/0 '), ' #_chat/vault #_autodep\n<<user>> ')
+check('hook: a task chat that also carries the todo tag (its label under a todo, no chat) is a todo: a task chat of its own, as before', customize(define('work1', '#work/1', '#work/1 #_chat/vault #_autodep <<user>> hi #todo z', ['chat', 'chat_vault']), '#work/1/0 '), ' #_chat/vault #_autodep\n<<user>> ')
+check('hook: a chat of another route that carries the todo tag is left as the app makes it, as without the tag', customize(define('gpt3', '#chat/gpt/3', '#chat/gpt/3 <<user>> q #todo w', ['chat', 'chat_gpt']), '#chat/gpt/3/0 '), null)
 let last = task_chat
 for (let n = 1; n <= 12; n++) last = define(`deep${n}`, `${last.label}/0`, `${last.label}/0 #_${last.label.slice(1)} <<user>> ${n}`, [...last.dependencies, last.id])
 lookups.count = 0

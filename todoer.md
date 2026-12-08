@@ -25,7 +25,8 @@
 ```js:js_init_removed
 // the child-customization hook (the vault's notes/design/mind_task_chat.md, section 3): the app
 // calls window._customize_child(parent, text) after it allocates a child's label (Ctrl/Shift+Enter
-// on a unique label) and APPENDS what it returns after the label. A child of a #todo becomes a
+// on a unique label) and APPENDS what it returns after the label. A child of a #todo (one that
+// is no chat by its own label: a chat that also carries the todo tag stays a chat) becomes a
 // TASK CHAT (the route tag and #_autodep on the label's line, the first user turn on the next:
 // the app's #_autodep applies to the carrier's DESCENDANTS, 2026-09-27, so the chat's own tag
 // never makes it depend on the todo; only the todo or one of its unique label ancestors
@@ -153,13 +154,26 @@ function _init() {
     }
     return false
   }
+  // whether `parent` is a chat by its own LABEL: the label's parent by one segment is a chat
+  // item among its dependencies (a routed chat under its route item, a reply under its chat)
+  const chat_by_label = (parent, budget) => {
+    const root = chat_root(budget)
+    const label = label_of(parent)
+    if (!root || !label.includes('/') || !is_chat_item(parent, root)) return false
+    const up = lookup('#' + label.slice(0, label.lastIndexOf('/')), budget)
+    return !!up && (parent.dependencies ?? []).includes(up.id) && is_chat_item(up, root)
+  }
   window._customize_child = (parent, text) => {
     if (!parent || typeof text != 'string') return null
     // the macro opener is escaped for the app (an item's text is a macro source, code blocks
     // included: an unescaped opener here evaluated `user` in the todoer's own context on every
     // render, 2026-09-26); JavaScript reads `\<` as `<`, so the appended text is the plain turn
-    if ((parent.tags ?? []).includes('#todo')) return ' #_chat/vault #_autodep\n\<<user>> '
-    const budget = { left: LOOKUPS, seen: new Map(), exhausted: false } // both walks share it
+    const budget = { left: LOOKUPS, seen: new Map(), exhausted: false } // all walks share it
+    // a todo's child is a task chat. A CHAT that also carries the todo tag (the owner tags a
+    // chat to keep it in the list, 2026-12-07) stays a chat: one whose label sits under a chat
+    // item. A todo that only mentions a chat (a visible tag, as a todo made from a chat has)
+    // has no such label
+    if ((parent.tags ?? []).includes('#todo') && !chat_by_label(parent, budget)) return ' #_chat/vault #_autodep\n\<<user>> '
     if (vault_chat(parent, budget)) {
       // under an autodep ancestor the app makes the parent the child's first dependency by
       // itself; a chat made before the tag keeps the explicit reference to its parent
