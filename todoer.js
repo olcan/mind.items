@@ -166,18 +166,25 @@ const _todoer = _item('$id')
 //   `history` in the own toolbar). Where the own toolbar or the strip hides the voice button or its
 //   bar (or clips the button outside the viewport in the strip) while a call is under way, the call
 //   is stopped. A call ends when its returned promise settles (a rejection or synchronous throw
-//   warns once), or aborts on the button or **`v`**, `Escape` (neither prevented nor stopped),
-//   selection change to another item or none, loss of the spoken section or `window._voice` at the
-//   next draw, loss of a visible stop, or a change of the list's code noticed at the next draw or
-//   the next key (never at once). The rule on a visible stop does not cover three cases: with
+//   warns once), or aborts on the button or **`v`**, `Escape`, selection change to another item or
+//   none, loss of the spoken section or `window._voice` at the next draw, loss of a visible stop,
+//   or a change of the list's code noticed at the next draw or the next key (never at once). When
+//   an `Escape` stops this run's call (also after a code hash change, without a draw), it is
+//   prevented and stopped immediately where no modifier is held, `window._modal_visible` is a
+//   function returning false without throwing, and focus is not in a field (`_in_field`), along
+//   with its `repeat` keydowns until the next other keydown, keyup or blur; elsewhere `Escape`
+//   (and any non-`Escape` that stops a stale call) goes on untouched. The rule on a visible stop
+//   does not cover three cases: with
 //   linked windows the strip of the window that started the voice is hidden by the app's own style
 //   while the other window has the focus, and the voice goes on; the strip's check looks at the
 //   window's width alone; at a width where the list's own toolbar cannot show the stop, **`v`**
 //   still calls the function, and that call is ended at the next draw. Nothing is promised about a
-//   closing tab. Each start calls `window._voice` once with a plain object holding nine members:
+//   closing tab. Each start calls `window._voice` once with a plain object holding eleven members:
 //   `item` (`{ id, saved_id, label, name }`, `null` where absent), `text` (spoken section as above),
-//   `sections` (every valid section in the order of the text, decoded, first line included), `own`
-//   (the text elsewhere in the note: raw
+//   `sections` (every valid section in the order of the text, decoded, first line included),
+//   `asked` (array of strings: for every valid section whose first line is exactly `request` or
+//   `parent` and whose text after that line holds more than white space, the text after the first
+//   line, in the order of the text; empty array when none), `own` (the text elsewhere in the note: raw
 //   text without any candidate's range, valid or not, and without the one line break that follows a
 //   range, trimmed; it can hold log lines and more, not only the owner's words), `context` (the
 //   levels of the label that are notes of their own, nearest first, each `{ id, label, text }`,
@@ -185,16 +192,21 @@ const _todoer = _item('$id')
 //   the app's wider rule for items carrying the hidden context tag at `index.svelte` near line 3535
 //   is not rebuilt here), `background` (fixed notebook description), `prompt` (one string, the
 //   template with its slots filled), `element` (`null` where the selection is the other window's —
-//   linked and this window has no target of its own — else `item.elem` or `null`), and `signal`
+//   linked and this window has no target of its own — else `item.elem` or `null`), `section` (the
+//   spoken section's own frame in this window's drawing of the item: when `element` is an element,
+//   the unique descendant whose `data-vault-marker` attribute equals the spoken candidate's
+//   `marker`, compared in code without building a selector; `null` when none, several, or `element`
+//   is `null`; a frame drawn closed has no visible text for a highlight), and `signal`
 //   (`AbortSignal`). The prompt is built in one pass over the template (so slot names inside text
 //   stay literal; missing slots are ignored; unknown brace names stay as written) using slots
-//   `{label}` (label, else name, else empty string), `{background}`, `{text}`, `{own}`,
+//   `{label}` (label, else name, else empty string), `{background}`, `{text}`, `{asked}`, `{own}`,
 //   `{sections}`, and `{context}`. An item whose label is a hash sign followed by `voice` with a
 //   non-empty block named `prompt` (`read('prompt')`) replaces the default template at the next
-//   press (looked up on every press, never kept). Bounds apply to `prompt` alone (`own`, `context`,
-//   and `sections` stay whole on the object) and are budgets of content: a cut adds its `[cut]` line
-//   on top (following cut content, and leading `{sections}` when earlier ones are left out), and the
-//   last section is always whole: `{own}` 4,000 characters cut at its end; `{context}` each item as
+//   press (looked up on every press, never kept). Bounds apply to `prompt` alone (`asked`, `own`,
+//   `context`, and `sections` stay whole on the object) and are budgets of content: a cut adds its
+//   `[cut]` line on top (following cut content, and leading `{sections}` when earlier ones are left
+//   out), and the last section is always whole: `{asked}` entries separated by an empty line (or
+//   `none` when empty), 4,000 characters cut at its end; `{own}` 4,000 characters cut at its end; `{context}` each item as
 //   its label then its text, 1,500 per item, separated by an empty line, 6,000 total with farthest
 //   left out first (or `none` when empty); `{sections}` in the order of the text separated by `---`,
 //   12,000 total with the earliest left out first, whole sections only; `{text}` is never cut. Lines beginning
@@ -2747,6 +2759,7 @@ function _window_button() {
 
 const _VOICE_BG = "An item is one note of the owner's notebook. Its first line usually begins with a label: a hash sign and a path. An inert section is text that an agent wrote into the item, as Markdown, most often a tree of bullets with bold lead-ins and tick boxes, links, and inline code. The items above an item are the levels of its label that are notes of their own, nearest first."
 const _VOICE_OWN_MAX = 4000
+const _VOICE_ASKED_MAX = 4000
 const _VOICE_CTX_ITEM_MAX = 1500
 const _VOICE_CTX_MAX = 6000
 const _VOICE_SECTIONS_MAX = 12000
@@ -2780,6 +2793,9 @@ The notes above it, nearest first:
 The rest of the note, outside the agent's sections:
 {own}
 
+What was asked for (the person's request, or a parent task's instruction). Use it to tell what matters in the answer, and do not read it out:
+{asked}
+
 What the agent wrote (turn THIS into speech):
 {text}`
 // region first-line heads from the bridge's writer (lib/mindpage_task_edit.py: TREE_HEAD, INSTRUCTION_HEAD, REQUEST_HEAD)
@@ -2802,17 +2818,18 @@ function _voice_cands(item) {
 function _voice_read(item, full = true) {
   const cands = _voice_cands(item)
   if (!cands) return null
-  let text = null, fallback = null
-  const sections = full ? [] : null
+  let text = null, fallback = null, cand = null, fallback_cand = null
+  const sections = full ? [] : null, asked = full ? [] : null
   for (const c of cands) {
     if (c.canonical !== true || typeof c.value != 'string') continue
     const s = c.value, nl = s.indexOf('\n'), head = nl < 0 ? s : s.slice(0, nl)
     if (sections) sections.push(s)
-    if (head == _VOICE_TREE_HEAD) { if (nl >= 0) { if (!full) return true; text = s.slice(nl + 1) } }
-    else if (head != _VOICE_PARENT_HEAD && head != _VOICE_REQUEST_HEAD) { if (!full) return true; fallback = s }
+    if (head == _VOICE_TREE_HEAD) { if (nl >= 0) { if (!full) return true; text = s.slice(nl + 1); cand = c } }
+    else if (head == _VOICE_PARENT_HEAD || head == _VOICE_REQUEST_HEAD) { const b = asked && nl >= 0 ? s.slice(nl + 1) : ''; if (b.trim()) asked.push(b) }
+    else { if (!full) return true; fallback = s; fallback_cand = c }
   }
-  text = text ?? fallback
-  return text === null ? null : { cands, sections, text }
+  if (text === null) { text = fallback; cand = fallback_cand }
+  return text === null ? null : { cands, sections, asked, text, cand }
 }
 const _voice_has = () => typeof window != 'undefined' && typeof window._voice == 'function'
 const _voice_hash = () => { try { return typeof _todoer != 'undefined' ? _todoer?.deephash ?? null : null } catch { return undefined } }
@@ -2860,17 +2877,24 @@ function _voice_template() {
   const custom = _item('#' + 'voice', { silent: true })?.read?.('prompt')
   return typeof custom == 'string' && custom.trim() ? custom : _VOICE_PROMPT
 }
-function _voice_build_prompt(item, text, sections, own, context) {
-  const slots = { label: item.label || item.name || '', background: _VOICE_BG, text, own: _voice_cut(own, _VOICE_OWN_MAX), sections: _voice_fmt_sections(sections), context: _voice_fmt_context(context) }
+function _voice_build_prompt(item, text, sections, asked, own, context) {
+  const slots = { label: item.label || item.name || '', background: _VOICE_BG, text, asked: asked.length ? _voice_cut(asked.join('\n\n'), _VOICE_ASKED_MAX) : 'none', own: _voice_cut(own, _VOICE_OWN_MAX), sections: _voice_fmt_sections(sections), context: _voice_fmt_context(context) }
   return _voice_template().replace(/\{([a-z]+)\}/g, (m, k) => (Object.hasOwn(slots, k) ? slots[k] : m))
+}
+function _voice_section(element, marker) {
+  if (!element || typeof element.querySelectorAll != 'function' || (element.nodeType != null && element.nodeType !== 1) || typeof marker != 'string' || !marker) return null
+  let hit = null
+  for (const el of element.querySelectorAll('[data-vault-marker]') ?? []) if (el?.getAttribute?.('data-vault-marker') === marker) { if (hit) return null; hit = el }
+  return hit
 }
 function _voice_payload(item, signal, read = _voice_read(item)) {
   if (!read) return null
   let pos = 0, out = ''
   for (const c of read.cands) { out += item.text.slice(pos, c.start); pos = c.end + (item.text[c.end] == '\n' ? 1 : 0) }
-  const { sections, text } = read, own = (out + item.text.slice(pos)).trim(), context = _voice_context(item)
+  const { sections, asked, text, cand } = read, own = (out + item.text.slice(pos)).trim(), context = _voice_context(item)
   const element = _voice_own_target(item) ? item.elem ?? null : null
-  return { item: { id: item.id || null, saved_id: item.saved_id || null, label: item.label || null, name: item.name || null }, text, sections, own, context, background: _VOICE_BG, prompt: _voice_build_prompt(item, text, sections, own, context), element, signal }
+  const section = _voice_section(element, cand?.marker)
+  return { item: { id: item.id || null, saved_id: item.saved_id || null, label: item.label || null, name: item.name || null }, text, sections, asked, own, context, background: _VOICE_BG, prompt: _voice_build_prompt(item, text, sections, asked, own, context), element, section, signal }
 }
 function _voice_check_strip(sync = false) {
   if (typeof window == 'undefined' || !window._todoer_voice) return
@@ -2893,6 +2917,15 @@ function _voice_stop(redraw = true, abort = true) {
   if (redraw) _bin_buttons(_selected_item())
 }
 const _voice_sync = (target, can = _voice_can(target)) => { const cur = typeof window != 'undefined' ? window._todoer_voice : null; if (cur && (cur.id !== target?.id || !can || (cur.hash != null && _voice_hash() !== cur.hash))) _voice_stop(false) }
+const _in_field = () => { const a = document.activeElement; return !!(a && (a.isContentEditable || ['TEXTAREA', 'INPUT', 'SELECT'].includes(a.tagName))) }
+const _voice_is_esc = e => e?.key == 'Escape' || (e?.key == null && e?.code == 'Escape')
+const _voice_take = e => { e.preventDefault?.(); e.stopImmediatePropagation?.() }
+const _voice_no_modal = () => { try { return typeof window._modal_visible == 'function' && !window._modal_visible() } catch { return false } }
+function _voice_hold_esc() {
+  const evs = ['keydown', 'keyup', 'blur']
+  const drop = e => { if (e?.type == 'keydown' && _voice_is_esc(e) && e.repeat === true) _voice_take(e); else for (const t of evs) window.removeEventListener(t, drop, true) }
+  for (const t of evs) window.addEventListener(t, drop, true)
+}
 function _voice_press(item = _selected_item(), read = null) {
   if (typeof window == 'undefined') return
   if (window._todoer_voice) return _voice_stop()
@@ -2903,9 +2936,11 @@ function _voice_press(item = _selected_item(), read = null) {
   const on_esc = e => {
     if (window._todoer_voice !== run) return void run.off()
     const stale = hash != null && _voice_hash() !== hash
-    if (!stale && e?.key != 'Escape' && !(e?.key == null && e?.code == 'Escape')) return
+    const esc = _voice_is_esc(e)
+    if (!stale && !esc) return
     if (e) window._todoer_voice_stopped_event = e
     _voice_stop(!stale)
+    if (esc && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && _voice_no_modal() && !_in_field()) { _voice_take(e); _voice_hold_esc() }
   }
   const on_room = () => { if (window._todoer_voice !== run) return void run.off(); if (hash != null && _voice_hash() !== hash) return void _voice_stop(false); _bin_buttons_room() }
   const run = { id: item.id, ctrl, hash, off: () => { window.removeEventListener('keydown', on_esc, true); window.removeEventListener('resize', on_room); window.visualViewport?.removeEventListener?.('resize', on_room); document.removeEventListener?.('focusin', on_room) } }
@@ -3168,8 +3203,7 @@ function _on_row_key(key, e) {
   const win = !shift_history && key == 'KeyW' // the window's switch, wherever its button shows
   const voice = !shift_history && key == 'KeyV' // voice hook, wherever its button shows
   if ((!shift_history && !by && !bin && !dnd && !win && !voice) || e?.metaKey || e?.ctrlKey || e?.altKey || (!shift_history && !by && e?.shiftKey)) return false
-  const active = document.activeElement
-  if (active && (active.isContentEditable || ['TEXTAREA', 'INPUT', 'SELECT'].includes(active.tagName))) return false
+  if (_in_field()) return false
   if (shift_history) {
     const url = _history_url(_selected_item())
     if (!url) return false
