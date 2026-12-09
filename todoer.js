@@ -169,10 +169,15 @@ const _todoer = _item('$id')
 //   warns once), or aborts on the button or **`v`**, `Escape` (neither prevented nor stopped),
 //   selection change to another item or none, loss of the spoken section or `window._voice` at the
 //   next draw, loss of a visible stop, or a change of the list's code noticed at the next draw or
-//   the next key (never at once). Nothing is promised about a closing tab. Each start calls
-//   `window._voice` once with a plain object holding nine members: `item` (`{ id, saved_id, label,
-//   name }`, `null` where absent), `text` (spoken section as above), `sections` (every valid section
-//   in document order, decoded, first line included), `own` (the text elsewhere in the note: raw
+//   the next key (never at once). The rule on a visible stop does not cover three cases: with
+//   linked windows the strip of the window that started the voice is hidden by the app's own style
+//   while the other window has the focus, and the voice goes on; the strip's check looks at the
+//   window's width alone; at a width where the list's own toolbar cannot show the stop, **`v`**
+//   still calls the function, and that call is ended at the next draw. Nothing is promised about a
+//   closing tab. Each start calls `window._voice` once with a plain object holding nine members:
+//   `item` (`{ id, saved_id, label, name }`, `null` where absent), `text` (spoken section as above),
+//   `sections` (every valid section in the order of the text, decoded, first line included), `own`
+//   (the text elsewhere in the note: raw
 //   text without any candidate's range, valid or not, and without the one line break that follows a
 //   range, trimmed; it can hold log lines and more, not only the owner's words), `context` (the
 //   levels of the label that are notes of their own, nearest first, each `{ id, label, text }`,
@@ -188,11 +193,11 @@ const _todoer = _item('$id')
 //   non-empty block named `prompt` (`read('prompt')`) replaces the default template at the next
 //   press (looked up on every press, never kept). Bounds apply to `prompt` alone (`own`, `context`,
 //   and `sections` stay whole on the object) and are budgets of content: a cut adds its `[cut]` line
-//   on top (following cut content, and leading `{sections}` when older ones are left out), and the
+//   on top (following cut content, and leading `{sections}` when earlier ones are left out), and the
 //   last section is always whole: `{own}` 4,000 characters cut at its end; `{context}` each item as
 //   its label then its text, 1,500 per item, separated by an empty line, 6,000 total with farthest
-//   left out first (or `none` when empty); `{sections}` oldest first separated by `---`, 12,000
-//   total with oldest left out first, whole sections only; `{text}` is never cut. Lines beginning
+//   left out first (or `none` when empty); `{sections}` in the order of the text separated by `---`,
+//   12,000 total with the earliest left out first, whole sections only; `{text}` is never cut. Lines beginning
 //   with `SHOW:` are a convention of the default template alone: the list does nothing with what
 //   the function's model answers.
 
@@ -2772,7 +2777,7 @@ The note: {label}
 The notes above it, nearest first:
 {context}
 
-What the person wrote in the note themselves:
+The rest of the note, outside the agent's sections:
 {own}
 
 What the agent wrote (turn THIS into speech):
@@ -2877,7 +2882,8 @@ function _voice_check_strip(sync = false) {
   if (g.hidden || !b || b.hidden || (r && r.width > 0 && (r.right > window.innerWidth || r.left < 0))) _voice_stop(true)
 }
 // single controller on window._todoer_voice ({ id, ctrl, hash, off }): any eval detaches prior
-// listeners on stop, selection/eligibility loss or code update; handlers self-detach if code drops
+// listeners on stop, selection/eligibility loss or code update; handlers self-detach if code drops;
+// window._todoer_voice_stopped_event holds the last keydown event that ended a call in capture
 function _voice_stop(redraw = true, abort = true) {
   const cur = typeof window != 'undefined' ? window._todoer_voice : null
   if (!cur) return
@@ -2896,8 +2902,10 @@ function _voice_press(item = _selected_item(), read = null) {
   const fn = window._voice, ctrl = new AbortController(), hash = _voice_hash()
   const on_esc = e => {
     if (window._todoer_voice !== run) return void run.off()
-    if (hash != null && _voice_hash() !== hash) return void _voice_stop(false)
-    if (e?.key == 'Escape' || (e?.key == null && e?.code == 'Escape')) _voice_stop(true)
+    const stale = hash != null && _voice_hash() !== hash
+    if (!stale && e?.key != 'Escape' && !(e?.key == null && e?.code == 'Escape')) return
+    if (e) window._todoer_voice_stopped_event = e
+    _voice_stop(!stale)
   }
   const on_room = () => { if (window._todoer_voice !== run) return void run.off(); if (hash != null && _voice_hash() !== hash) return void _voice_stop(false); _bin_buttons_room() }
   const run = { id: item.id, ctrl, hash, off: () => { window.removeEventListener('keydown', on_esc, true); window.removeEventListener('resize', on_room); window.visualViewport?.removeEventListener?.('resize', on_room); document.removeEventListener?.('focusin', on_room) } }
@@ -2915,8 +2923,11 @@ function _voice_press(item = _selected_item(), read = null) {
 function _voice_button(target, can = _voice_can(target)) {
   const spec = can && _BIN_BUTTONS.find(b => b.name == 'voice')
   if (!spec) return null
-  const on = _voice_on(target)
-  return { ...spec, ...(on ? { title: 'Stop the voice (v)', color: 'rgb(102, 255, 255)', optional: false } : { optional: true }), press: () => { if (_voice_on(target)) return void _voice_stop(); const live = _pressed_item('voice', target.id); if (live) _voice_press(live) } }
+  const run = _voice_on(target) ? window._todoer_voice : null
+  const press = run
+    ? () => void (window._todoer_voice === run ? _voice_stop() : _bin_buttons(_selected_item()))
+    : () => { if (typeof window != 'undefined' && window._todoer_voice) return void _voice_stop(); const live = _pressed_item('voice', target.id); if (live) _voice_press(live) }
+  return { ...spec, ...(run ? { title: 'Stop the voice (v)', color: 'rgb(102, 255, 255)', optional: false } : { optional: true }), press }
 }
 
 // the row buttons and their keys: which way each goes in the walk
@@ -3190,6 +3201,7 @@ function _on_row_key(key, e) {
     return true
   }
   if (voice) {
+    if (e && window._todoer_voice_stopped_event === e) return true
     if (window._todoer_voice) {
       if (!e?.repeat) _voice_stop()
       return true

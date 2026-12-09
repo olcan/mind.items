@@ -34734,7 +34734,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       'The notes above it, nearest first:',
       '{context}',
       '',
-      'What the person wrote in the note themselves:',
+      'The rest of the note, outside the agent\'s sections:',
       '{own}',
       '',
       'What the agent wrote (turn THIS into speech):',
@@ -35287,7 +35287,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           ctxOver: [
             typeof pCtxOver.prompt == 'string' && ['NEAR_0:', 'MID_1:', 'MID_2:'].every(t => pCtxOver.prompt.includes(t)),
             typeof pCtxOver.prompt == 'string' && !pCtxOver.prompt.includes('FAR_3:'),
-            typeof pCtxOver.prompt == 'string' && pCtxOver.prompt.includes('\n[cut]\n\nWhat the person wrote'),
+            typeof pCtxOver.prompt == 'string' && pCtxOver.prompt.includes('\n[cut]\n\nThe rest of the note, outside the agent\'s sections:'),
             Array.isArray(pCtxOver.context) && pCtxOver.context.length === 4,
           ],
           ctxPrefixDropsFarTiny: typeof pCtxPrefix.prompt == 'string' && !pCtxPrefix.prompt.includes('FAR_3:') && !pCtxPrefix.prompt.includes('TINY_4') && pCtxPrefix.prompt.includes('NEAR_0:'),
@@ -35837,13 +35837,150 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       todoer.deephash = 3
       win._dispatchKey({ key: 'x', code: 'KeyX' })
       const afterDrop = [win._todoer_voice ?? null, !!sigs[2]?.aborted, win._keyListeners(), s2.getDraws() === drawsBefore]
-      check('voice code update: same hash survives & stops across evals; new hash aborts and leaves zero listeners (with or without new voice code)',
-        { sameHashKept, crossEvalStop, afterUpdate, afterDrop },
+      const dispatchOne = (w, key, props) => {
+        const flags = { prevented: false, stopped: false, stoppedImm: false }
+        const e = {
+          ...props,
+          preventDefault: () => { flags.prevented = true },
+          stopPropagation: () => { flags.stopped = true },
+          stopImmediatePropagation: () => { flags.stoppedImm = true },
+        }
+        for (const l of [...w._listeners]) if (l.type == 'keydown' && l.cap) l.fn(e)
+        w._on_key?.(key, e)
+        return { e, flags }
+      }
+      // Sequence 1: plain v after hash change, ONE keydown through capture AND installed row-key hook
+      const wV = makeWin(), tV = { deephash: 1, store: {} }, boxV = { text: '#a' }
+      let priorV = 0
+      wV._on_key = () => { priorV++ }
+      const stV = makeVoiceStage({ win: wV, box: boxV, todoer: tV, rows: [{ id: 'a' }] })
+      stV.addItem('a', { text: '#a\n#todo a\n<!--inert-->\nhi\n<!--/inert-->' })
+      stV.env._row_keys()
+      const sigsV = []
+      wV._voice = p => { sigsV.push(p.signal); return new Promise(() => {}) }
+      dispatchOne(wV, 'KeyV', { key: 'v', code: 'KeyV' })
+      tV.deephash = 2
+      const vStop = dispatchOne(wV, 'KeyV', { key: 'v', code: 'KeyV' })
+      const afterSameEventV = [
+        sigsV.length,
+        !!sigsV[0]?.aborted,
+        wV._todoer_voice ?? null,
+        wV._voiceListeners(),
+        wV.visualViewport._count(),
+        stV.doc._count(),
+        vStop.flags.prevented,
+        priorV,
+      ]
+      // Cross-eval variant: old capturing listener + new eval's installed row-key hook share window marker
+      const wX = makeWin(), itemsX = new Map(), tX = { deephash: 1, store: {} }, boxX = { text: '#a' }
+      const stX1 = makeVoiceStage({ win: wX, items: itemsX, box: boxX, todoer: tX, rows: [{ id: 'a' }] })
+      stX1.addItem('a', { text: '#a\n#todo a\n<!--inert-->\nhi\n<!--/inert-->' })
+      stX1.env._row_keys()
+      const sigsX = []
+      wX._voice = p => { sigsX.push(p.signal); return new Promise(() => {}) }
+      dispatchOne(wX, 'KeyV', { key: 'v', code: 'KeyV' })
+      tX.deephash = 2
+      const stX2 = makeVoiceStage({ win: wX, items: itemsX, box: boxX, todoer: tX, rows: [{ id: 'a' }] })
+      stX2.env._row_keys()
+      const xStop = dispatchOne(wX, 'KeyV', { key: 'v', code: 'KeyV' })
+      const afterCrossEvalV = [
+        sigsX.length,
+        !!sigsX[0]?.aborted,
+        wX._todoer_voice ?? null,
+        wX._voiceListeners(),
+        wX.visualViewport._count(),
+        stX1.doc._count(),
+        stX2.doc._count(),
+        xStop.flags.prevented,
+      ]
+      // Sequence 2: unrelated key q through capture (no redraw), then still-displayed Stop button's press callback
+      const wB = makeWin(), tB = { deephash: 1, store: {} }, boxB = { text: '#a' }
+      const stB = makeVoiceStage({ win: wB, box: boxB, todoer: tB, rows: [{ id: 'a' }] })
+      stB.addItem('a', { text: '#a\n#todo a\n<!--inert-->\nhi\n<!--/inert-->' })
+      stB.env._row_keys()
+      const sigsB = []
+      wB._voice = p => { sigsB.push(p.signal); return new Promise(() => {}) }
+      stB.env._on_row_key('KeyV', {})
+      const staleStopBtn = stB.voiceSpec()
+      const drawsBeforeQ = stB.getDraws()
+      tB.deephash = 2
+      dispatchOne(wB, 'KeyQ', { key: 'q', code: 'KeyQ' })
+      const stopStillShown = [
+        staleStopBtn?.title ?? null,
+        stB.voiceSpec() === staleStopBtn,
+        stB.getDraws() === drawsBeforeQ,
+      ]
+      staleStopBtn?.press()
+      const afterStaleStop = [
+        sigsB.length,
+        !!sigsB[0]?.aborted,
+        wB._todoer_voice ?? null,
+        wB._voiceListeners(),
+        wB.visualViewport._count(),
+        stB.doc._count(),
+        stB.getDraws() > drawsBeforeQ,
+        stB.voiceSpec()?.title ?? null,
+      ]
+      check('voice code update: same hash survives & stops across evals; new hash aborts and leaves zero listeners (with or without new voice code); v and stale stop do not restart',
+        { sameHashKept, crossEvalStop, afterUpdate, afterDrop, afterSameEventV, afterCrossEvalV, stopStillShown, afterStaleStop },
         {
           sameHashKept: [true, true, 1],
           crossEvalStop: [null, true, 0],
           afterUpdate: [null, true, 0, 'Voice (v)'],
           afterDrop: [null, true, 0, true],
+          afterSameEventV: [1, true, null, 0, 0, 0, true, 0],
+          afterCrossEvalV: [1, true, null, 0, 0, 0, 0, true],
+          stopStillShown: ['Stop the voice (v)', true, true],
+          afterStaleStop: [1, true, null, 0, 0, 0, true, 'Voice (v)'],
+        })
+
+      // 7b. Later different keydown of v still starts a new call; Escape unprevented & guards same-event KeyV; stale stop/start button rules
+      const vNext = dispatchOne(wV, 'KeyV', { key: 'v', code: 'KeyV' })
+      const nextVStarts = [
+        vNext.e !== vStop.e,
+        sigsV.length,
+        !sigsV[1]?.aborted,
+        wV._todoer_voice?.id === 'a',
+        wV._keyListeners(),
+      ]
+      const escEv = dispatchOne(wV, 'Escape', { key: 'Escape', code: 'Escape' })
+      const escFree = [
+        escEv.flags.prevented,
+        escEv.flags.stopped,
+        escEv.flags.stoppedImm,
+        !!sigsV[1]?.aborted,
+        wV._todoer_voice ?? null,
+      ]
+      // Remapped Escape carrying code KeyV stops and does not restart on the same event
+      dispatchOne(wV, 'KeyV', { key: 'v', code: 'KeyV' })
+      const escRemap = dispatchOne(wV, 'KeyV', { key: 'Escape', code: 'KeyV' })
+      const escRemapNoRestart = [sigsV.length, !!sigsV[2]?.aborted, wV._todoer_voice ?? null, escRemap.flags.prevented]
+      // Stale stop button does not end a newer call; stale start button ends a recorded call without starting another
+      const wR = makeWin(), boxR = { text: '#a' }
+      const stR = makeVoiceStage({ win: wR, box: boxR, rows: [{ id: 'a' }, { id: 'b' }] })
+      const ra = stR.addItem('a', { text: '#a\n#todo a\n<!--inert-->\nhi\n<!--/inert-->' })
+      stR.addItem('b', { text: '#b\n#todo b\n<!--inert-->\nbye\n<!--/inert-->' })
+      const sigsR = []
+      wR._voice = p => { sigsR.push(p.signal); return new Promise(() => {}) }
+      stR.env._bin_buttons(ra)
+      const startBtnA = stR.voiceSpec()
+      startBtnA?.press()
+      const stopBtn1 = stR.voiceSpec()
+      stR.env._on_row_key('KeyV', {})
+      stR.env._on_row_key('KeyV', {})
+      stopBtn1?.press()
+      const oldStopLeavesNew = [sigsR.length, !!sigsR[0]?.aborted, !sigsR[1]?.aborted, wR._todoer_voice?.id === 'a']
+      boxR.text = '#b'
+      startBtnA?.press()
+      const staleStartStopsRecorded = [sigsR.length, !!sigsR[1]?.aborted, wR._todoer_voice ?? null, stR.voiceSpec()?.title ?? null, stR.warns.length]
+      check('voice next v starts after stopped keydown; Escape stays unprevented; stale stop keeps newer call and stale start stops recorded call',
+        { nextVStarts, escFree, escRemapNoRestart, oldStopLeavesNew, staleStartStopsRecorded },
+        {
+          nextVStarts: [true, 2, true, true, 1],
+          escFree: [false, false, false, true, null],
+          escRemapNoRestart: [3, true, null, true],
+          oldStopLeavesNew: [2, true, true, true],
+          staleStartStopsRecorded: [2, true, null, 'Voice (v)', 0],
         })
     }
 
