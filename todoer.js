@@ -169,11 +169,16 @@ const _todoer = _item('$id')
 //   warns once), or aborts on the button or **`v`**, `Escape`, selection change to another item or
 //   none, loss of the spoken section or `window._voice` at the next draw, loss of a visible stop,
 //   or a change of the list's code noticed at the next draw or the next key (never at once). When
-//   an `Escape` stops this run's call (also after a code hash change, without a draw), it is
-//   prevented and stopped immediately where no modifier is held, `window._modal_visible` is a
-//   function returning false without throwing, and focus is not in a field (`_in_field`), along
-//   with its `repeat` keydowns until the next other keydown, keyup or blur; elsewhere `Escape`
-//   (and any non-`Escape` that stops a stale call) goes on untouched. The rule on a visible stop
+//   an `Escape` stops this run's call (also after a code hash change, without a draw), whether it
+//   may be taken is decided before the stop: no modifier held, `window._modal_visible` is a
+//   function returning false without throwing, and focus is not in a field (`_in_field`). If so, a
+//   one-shot bubble-phase `keydown` listener on `document` takes that same event object
+//   (`preventDefault` and `stopImmediatePropagation`) and arms the capture guard for its `repeat`
+//   keydowns (until the next other keydown, keyup or blur) only when it reaches `document` with
+//   `defaultPrevented` still false, so any handler under `document` that stops propagation or
+//   prevents the default keeps it while the app's window bubble handler does not see an unclaimed
+//   key; any other keydown clears the waiting listener untouched. Elsewhere `Escape` (and any
+//   non-`Escape` that stops a stale call) goes on untouched. The rule on a visible stop
 //   does not cover three cases: with
 //   linked windows the strip of the window that started the voice is hidden by the app's own style
 //   while the other window has the focus, and the voice goes on; the strip's check looks at the
@@ -2938,9 +2943,10 @@ function _voice_press(item = _selected_item(), read = null) {
     const stale = hash != null && _voice_hash() !== hash
     const esc = _voice_is_esc(e)
     if (!stale && !esc) return
+    const take = esc && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && _voice_no_modal() && !_in_field()
     if (e) window._todoer_voice_stopped_event = e
     _voice_stop(!stale)
-    if (esc && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && _voice_no_modal() && !_in_field()) { _voice_take(e); _voice_hold_esc() }
+    if (take) document.addEventListener('keydown', ev => { if (ev === e && !ev.defaultPrevented) { _voice_take(ev); _voice_hold_esc() } }, { once: true })
   }
   const on_room = () => { if (window._todoer_voice !== run) return void run.off(); if (hash != null && _voice_hash() !== hash) return void _voice_stop(false); _bin_buttons_room() }
   const run = { id: item.id, ctrl, hash, off: () => { window.removeEventListener('keydown', on_esc, true); window.removeEventListener('resize', on_room); window.visualViewport?.removeEventListener?.('resize', on_room); document.removeEventListener?.('focusin', on_room) } }

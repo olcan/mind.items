@@ -34780,6 +34780,18 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       ].join('\n')
     const makeWin = () => {
       const listeners = []
+      const runPhase = (list, match, e, flags) => {
+        if (flags.stopped || flags.stoppedImm) return
+        for (const l of [...list]) {
+          if (!match(l) || !list.includes(l)) continue
+          if (l.once) {
+            const i = list.indexOf(l)
+            if (i >= 0) list.splice(i, 1)
+          }
+          l.fn(e)
+          if (flags.stoppedImm) break
+        }
+      }
       const win = {
         innerWidth: 1280,
         _grammar: { version: 2 },
@@ -34788,7 +34800,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         _modal_visible: () => false,
         addEventListener: (type, fn, opts) => {
           const cap = typeof opts == 'boolean' ? opts : !!opts?.capture
-          if (!listeners.some(l => l.type == type && l.fn === fn && l.cap == cap)) listeners.push({ type, fn, cap })
+          const once = typeof opts == 'object' && !!opts?.once
+          if (!listeners.some(l => l.type == type && l.fn === fn && l.cap == cap)) listeners.push({ type, fn, cap, once })
         },
         removeEventListener: (type, fn, opts) => {
           const cap = typeof opts == 'boolean' ? opts : !!opts?.capture
@@ -34799,24 +34812,29 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         _keyListeners: () => listeners.filter(l => l.type == 'keydown').length,
         _voiceListeners: () => listeners.filter(l => l.type == 'keydown' || l.type == 'resize').length,
         _holdCounts: () => ['keydown', 'keyup', 'blur'].map(t => listeners.filter(l => l.type == t && l.cap).length),
-        _dispatch: (type, ev = {}) => {
+        _dispatch: (type, ev = {}, targetHandlers = []) => {
+          let preventCount = 0
           const flags = { prevented: false, stopped: false, stoppedImm: false }
           const e = {
             ...ev,
             type,
             defaultPrevented: false,
-            preventDefault: () => { flags.prevented = true; e.defaultPrevented = true },
+            preventDefault: () => { flags.prevented = true; preventCount++; e.defaultPrevented = true },
             stopPropagation: () => { flags.stopped = true },
             stopImmediatePropagation: () => { flags.stoppedImm = true },
           }
-          for (const l of [...listeners]) {
-            if (l.type != type) continue
-            l.fn(e)
-            if (flags.stoppedImm) break
+          runPhase(listeners, l => l.type == type && l.cap, e, flags)
+          if (!flags.stopped && !flags.stoppedImm) {
+            for (const fn of [...targetHandlers]) {
+              fn(e)
+              if (flags.stoppedImm) break
+            }
           }
-          return { e, flags }
+          if (win._doc) runPhase(win._doc._listeners, l => l.t == type && !l.cap, e, flags)
+          runPhase(listeners, l => l.type == type && !l.cap, e, flags)
+          return { e, flags, preventCount }
         },
-        _dispatchKey: ev => win._dispatch('keydown', ev).flags,
+        _dispatchKey: (ev, targetHandlers = []) => win._dispatch('keydown', ev, targetHandlers).flags,
       }
       return win
     }
@@ -34853,11 +34871,22 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         getElementById: () => null,
         querySelector: s => (s == '.key-buttons-guests' ? stripEl : null),
         querySelectorAll: s => (s == '.todoer-widget' && rows.length ? [widget] : []),
-        addEventListener: (t, fn) => { if (!docListeners.some(l => l.t == t && l.fn === fn)) docListeners.push({ t, fn }) },
-        removeEventListener: (t, fn) => { const i = docListeners.findIndex(l => l.t == t && l.fn === fn); if (i >= 0) docListeners.splice(i, 1) },
+        addEventListener: (t, fn, opts) => {
+          const cap = typeof opts == 'boolean' ? opts : !!opts?.capture
+          const once = typeof opts == 'object' && !!opts?.once
+          if (!docListeners.some(l => l.t == t && l.fn === fn && l.cap == cap)) docListeners.push({ t, fn, cap, once })
+        },
+        removeEventListener: (t, fn, opts) => {
+          const cap = typeof opts == 'boolean' ? opts : !!opts?.capture
+          const i = docListeners.findIndex(l => l.t == t && l.fn === fn && l.cap == cap)
+          if (i >= 0) docListeners.splice(i, 1)
+        },
+        _listeners: docListeners,
+        _keyListeners: () => docListeners.filter(l => l.t == 'keydown').map(l => [l.cap, l.once]),
         _dispatch: t => { for (const l of [...docListeners]) if (l.t == t) l.fn({}) },
         _count: () => docListeners.length,
       }
+      win._doc = doc
       if (withAccessor && !('__item' in win)) {
         win._scanReads = 0
         win._scans = new Map()
@@ -36075,22 +36104,10 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       win._dispatchKey({ key: 'x', code: 'KeyX' })
       const afterDrop = [win._todoer_voice ?? null, !!sigs[2]?.aborted, win._keyListeners(), s2.getDraws() === drawsBefore]
       const dispatchOne = (w, key, props) => {
-        const flags = { prevented: false, stopped: false, stoppedImm: false }
-        const e = {
-          ...props,
-          type: 'keydown',
-          defaultPrevented: false,
-          preventDefault: () => { flags.prevented = true; e.defaultPrevented = true },
-          stopPropagation: () => { flags.stopped = true },
-          stopImmediatePropagation: () => { flags.stoppedImm = true },
-        }
-        for (const l of [...w._listeners]) {
-          if (l.type != 'keydown' || !l.cap) continue
-          l.fn(e)
-          if (flags.stoppedImm) break
-        }
-        if (!flags.stoppedImm) w._on_key?.(key, e)
-        return { e, flags }
+        const onBub = e => w._on_key?.(key, e)
+        w.addEventListener('keydown', onBub)
+        try { return w._dispatch('keydown', props) }
+        finally { w.removeEventListener('keydown', onBub) }
       }
       // Sequence 1: plain v after hash change, ONE keydown through capture AND installed row-key hook
       const wV = makeWin(), tV = { deephash: 1, store: {} }, boxV = { text: '#a' }
@@ -36279,12 +36296,15 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         st.box.text = '#a'
         st.env._bin_buttons(a)
         st.env._on_row_key('KeyV', {})
-        let laterSaw = 0
-        const later = () => { laterSaw++ }
-        st.win.addEventListener('keydown', later, true)
+        let capSaw = 0, bubSaw = 0
+        const onCap = () => { capSaw++ }
+        const onBub = () => { bubSaw++ }
+        st.win.addEventListener('keydown', onCap, true)
+        st.win.addEventListener('keydown', onBub, false)
         st.doc.activeElement = active
         const { e, flags } = st.win._dispatch('keydown', ev)
-        st.win.removeEventListener('keydown', later, true)
+        st.win.removeEventListener('keydown', onCap, true)
+        st.win.removeEventListener('keydown', onBub, false)
         return {
           aborted: !!sigs[0]?.aborted,
           activeVoice: st.win._todoer_voice ?? null,
@@ -36293,7 +36313,9 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           prevented: flags.prevented,
           stopped: flags.stopped,
           stoppedImm: flags.stoppedImm,
-          laterSaw,
+          capSaw,
+          bubSaw,
+          docKeys: st.doc._keyListeners(),
           hold: st.win._holdCounts(),
           modalArgs,
         }
@@ -36310,9 +36332,9 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       ].map(([k, active]) => [k, runEscCase({ active })])
       const modalCases = ['true', 'truthy', 'missing', 'nonfn', 'throw'].map(modal => [modal, runEscCase({ modal })])
       const modCases = ['metaKey', 'ctrlKey', 'altKey', 'shiftKey'].map(m => [m, runEscCase({ ev: { key: 'Escape', code: 'Escape', [m]: true } })])
-      const expTaken = (modalArgs = [0]) => ({ aborted: true, activeVoice: null, title: 'Voice (v)', defaultPrevented: true, prevented: true, stopped: false, stoppedImm: true, laterSaw: 0, hold: [1, 1, 1], modalArgs })
-      const expFree = (modalArgs = [0]) => ({ aborted: true, activeVoice: null, title: 'Voice (v)', defaultPrevented: false, prevented: false, stopped: false, stoppedImm: false, laterSaw: 1, hold: [0, 0, 0], modalArgs })
-      check('voice escape: plain Escape without dialog or field aborts, draws off, prevents default, and stops later capture listener; fields, modals, and modifiers stop without taking',
+      const expTaken = (modalArgs = [0]) => ({ aborted: true, activeVoice: null, title: 'Voice (v)', defaultPrevented: true, prevented: true, stopped: false, stoppedImm: true, capSaw: 1, bubSaw: 0, docKeys: [], hold: [1, 1, 1], modalArgs })
+      const expFree = (modalArgs = [0]) => ({ aborted: true, activeVoice: null, title: 'Voice (v)', defaultPrevented: false, prevented: false, stopped: false, stoppedImm: false, capSaw: 1, bubSaw: 1, docKeys: [], hold: [0, 0, 0], modalArgs })
+      check('voice escape: plain Escape without dialog or field aborts, draws off, prevents default at document bubble and keeps window bubble from seeing it (later capture still sees it); fields, modals, and modifiers stop without taking',
         {
           takenPlain,
           takenButton,
@@ -36405,7 +36427,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           freshEsc: [false, false, 1, 0, 0, 0],
         })
 
-      // Stale hash: Escape stops without redraw and IS taken (unless guarded); non-Escape stops without redraw untouched
+      // Stale hash: Escape stops without redraw and IS taken at document bubble (unless guarded); non-Escape stops without redraw untouched
       const runStale = (ev, active = null) => {
         const todoer = { deephash: 1, store: {} }
         const st = makeVoiceStage({ todoer, rows: [{ id: 'a' }] })
@@ -36415,17 +36437,20 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         st.box.text = '#a'
         st.env._bin_buttons(a)
         st.env._on_row_key('KeyV', {})
-        let laterSaw = 0
-        const later = () => { laterSaw++ }
-        st.win.addEventListener('keydown', later, true)
+        let capSaw = 0, bubSaw = 0
+        const onCap = () => { capSaw++ }
+        const onBub = () => { bubSaw++ }
+        st.win.addEventListener('keydown', onCap, true)
+        st.win.addEventListener('keydown', onBub, false)
         const drawsBefore = st.getDraws()
         todoer.deephash = 2
         st.doc.activeElement = active
         const { e, flags } = st.win._dispatch('keydown', ev)
-        st.win.removeEventListener('keydown', later, true)
+        st.win.removeEventListener('keydown', onCap, true)
+        st.win.removeEventListener('keydown', onBub, false)
         const holdBeforeUp = st.win._holdCounts()
         st.win._dispatch('keyup', ev)
-        return [!!sigs[0]?.aborted, st.win._todoer_voice ?? null, st.getDraws() === drawsBefore, e.defaultPrevented, flags.stoppedImm, laterSaw, holdBeforeUp, st.win._holdCounts()]
+        return [!!sigs[0]?.aborted, st.win._todoer_voice ?? null, st.getDraws() === drawsBefore, e.defaultPrevented, flags.stoppedImm, capSaw, bubSaw, st.doc._keyListeners(), holdBeforeUp, st.win._holdCounts()]
       }
       // Leftover listener of an ended run: removes itself and takes nothing (both when voice is null and when replaced by another run)
       const runLeftover = replacement => {
@@ -36435,16 +36460,19 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         st.box.text = '#a'
         st.env._bin_buttons(a)
         st.env._on_row_key('KeyV', {})
-        let laterSaw = 0
-        const later = () => { laterSaw++ }
-        st.win.addEventListener('keydown', later, true)
+        let capSaw = 0, bubSaw = 0
+        const onCap = () => { capSaw++ }
+        const onBub = () => { bubSaw++ }
+        st.win.addEventListener('keydown', onCap, true)
+        st.win.addEventListener('keydown', onBub, false)
         st.win._todoer_voice = replacement // ended without calling run.off(), leaving on_esc attached
         const { e, flags } = st.win._dispatch('keydown', { key: 'Escape', code: 'Escape' })
-        st.win.removeEventListener('keydown', later, true)
-        return [e.defaultPrevented, flags.stoppedImm, laterSaw, st.win._holdCounts(), st.win._todoer_voice === replacement]
+        st.win.removeEventListener('keydown', onCap, true)
+        st.win.removeEventListener('keydown', onBub, false)
+        return [e.defaultPrevented, flags.stoppedImm, capSaw, bubSaw, st.doc._keyListeners(), st.win._holdCounts(), st.win._todoer_voice === replacement]
       }
       const otherRun = { id: 'other' }
-      check('voice escape stale and leftover: hash-changed Escape stops without draw and is taken unless guarded; hash-changed non-Escape untouched; leftover listener removes itself untouched',
+      check('voice escape stale and leftover: hash-changed Escape stops without draw and is taken at document bubble unless guarded; hash-changed non-Escape untouched; leftover listener removes itself untouched',
         {
           staleEsc: runStale({ key: 'Escape', code: 'Escape' }),
           staleEscField: runStale({ key: 'Escape', code: 'Escape' }, { tagName: 'INPUT' }),
@@ -36453,11 +36481,213 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           leftoverOther: runLeftover(otherRun),
         },
         {
-          staleEsc: [true, null, true, true, true, 0, [1, 1, 1], [0, 0, 0]],
-          staleEscField: [true, null, true, false, false, 1, [0, 0, 0], [0, 0, 0]],
-          staleOther: [true, null, true, false, false, 1, [0, 0, 0], [0, 0, 0]],
-          leftoverNull: [false, false, 1, [0, 0, 0], true],
-          leftoverOther: [false, false, 1, [0, 0, 0], true],
+          staleEsc: [true, null, true, true, true, 1, 0, [], [1, 1, 1], [0, 0, 0]],
+          staleEscField: [true, null, true, false, false, 1, 1, [], [0, 0, 0], [0, 0, 0]],
+          staleOther: [true, null, true, false, false, 1, 1, [], [0, 0, 0], [0, 0, 0]],
+          leftoverNull: [false, false, 1, 1, [], [0, 0, 0], true],
+          leftoverOther: [false, false, 1, 1, [], [0, 0, 0], true],
+        })
+
+      // 7d. Document-bubble claiming: shipped sparkle menu handler (menu focus & button focus),
+      //     preventDefault-only target handler, and pre-stop decision when stop/redraw moves focus or modal
+      const vaultSrc = fs.readFileSync(path.join(__dirname, '..', 'vault.md'), 'utf8')
+      const sparkleKeyMatch = vaultSrc.match(/menu\.addEventListener\('keydown',\s*(e => \{[\s\S]*?\n    \})\)/)
+      if (!sparkleKeyMatch) throw new Error('sparkle menu keydown handler not found in vault.md')
+      const runSparkleEsc = (focusKind, followKind = 'repeatThenFresh') => {
+        const st = makeVoiceStage({ rows: [{ id: 'a' }] })
+        const a = st.addItem('a', { text: '#a\n#todo a\n<!--inert-->\nhi\n<!--/inert-->' })
+        const sigs = []
+        st.win._voice = p => { sigs.push(p.signal); return new Promise(() => {}) }
+        st.box.text = '#a'
+        st.env._bin_buttons(a)
+        st.env._on_row_key('KeyV', {})
+        const sparkleNode = { tagName: 'BUTTON', isContentEditable: false }
+        const menu = { tagName: 'DIV', isContentEditable: false, getAttribute: k => (k == 'role' ? 'menu' : null) }
+        const btn = { tagName: 'BUTTON', isContentEditable: false, getAttribute: k => (k == 'role' ? 'menuitem' : null), focus: () => { st.doc.activeElement = btn } }
+        const buttons = [btn]
+        let closed = false, closedRefocus = null
+        const self = { close: (refocus = false) => { closed = true; closedRefocus = refocus; st.doc.activeElement = focusKind == 'button' && refocus ? sparkleNode : null } }
+        const shippedMenuKey = vm.runInNewContext(`(${sparkleKeyMatch[1]})`, {
+          window: st.win,
+          document: st.doc,
+          self,
+          buttons,
+          entries: [['start', 'Start']],
+          act: () => {},
+        })
+        let preventedBeforeMenu = null
+        const menuHandler = e => { preventedBeforeMenu = e.defaultPrevented; shippedMenuKey(e) }
+        let capSaw = 0, bubSaw = 0
+        const onCap = () => { capSaw++ }
+        const onBub = () => { bubSaw++ }
+        const holdCounts = () => ['keydown', 'keyup', 'blur'].map(t => st.win._listeners.filter(l => l.type == t && l.cap && l.fn !== onCap).length)
+        st.win.addEventListener('keydown', onCap, true)
+        st.win.addEventListener('keydown', onBub, false)
+        st.doc.activeElement = focusKind == 'button' ? btn : menu
+        const first = st.win._dispatch('keydown', { key: 'Escape', code: 'Escape' }, [menuHandler])
+        const afterFirst = {
+          aborted: !!sigs[0]?.aborted,
+          activeVoice: st.win._todoer_voice ?? null,
+          title: st.voiceSpec()?.title ?? null,
+          closed,
+          closedRefocus,
+          preventedBeforeMenu,
+          preventCount: first.preventCount,
+          stopped: first.flags.stopped,
+          stoppedImm: first.flags.stoppedImm,
+          capSaw,
+          bubSaw,
+          hold: holdCounts(),
+          docKeys: st.doc._keyListeners(),
+        }
+        const fireUnclaimed = ev => {
+          const b0 = bubSaw
+          const r = st.win._dispatch('keydown', ev)
+          return [r.e.defaultPrevented, r.flags.stopped, r.flags.stoppedImm, bubSaw - b0, holdCounts(), st.doc._keyListeners()]
+        }
+        let follow
+        if (followKind == 'repeatThenFresh') {
+          const rep = fireUnclaimed({ key: 'Escape', code: 'Escape', repeat: true })
+          const fresh = fireUnclaimed({ key: 'Escape', code: 'Escape', repeat: false })
+          follow = { rep, fresh }
+        } else if (followKind == 'directFresh') {
+          follow = { fresh: fireUnclaimed({ key: 'Escape', code: 'Escape', repeat: false }) }
+        } else {
+          const other = fireUnclaimed({ key: 'a', code: 'KeyA', repeat: false })
+          const fresh = fireUnclaimed({ key: 'Escape', code: 'Escape', repeat: false })
+          follow = { other, fresh }
+        }
+        st.win.removeEventListener('keydown', onCap, true)
+        st.win.removeEventListener('keydown', onBub, false)
+        return { afterFirst, follow }
+      }
+      const expSparkleFirst = {
+        aborted: true,
+        activeVoice: null,
+        title: 'Voice (v)',
+        closed: true,
+        closedRefocus: true,
+        preventedBeforeMenu: false,
+        preventCount: 1,
+        stopped: true,
+        stoppedImm: false,
+        capSaw: 1,
+        bubSaw: 0,
+        hold: [0, 0, 0],
+        docKeys: [[false, true]],
+      }
+      const expUntouched = [false, false, false, 1, [0, 0, 0], []]
+      check('voice escape sparkle menu: shipped menu handler closes menu and aborts voice on menu or button focus; list does not prevent default or arm hold; repeat and later Escape reach window untouched and clear waiting listener',
+        {
+          menuFocus: runSparkleEsc('menu', 'repeatThenFresh'),
+          buttonFocus: runSparkleEsc('button', 'repeatThenFresh'),
+          menuDirectFresh: runSparkleEsc('menu', 'directFresh'),
+          buttonDirectFresh: runSparkleEsc('button', 'directFresh'),
+          menuOtherThenFresh: runSparkleEsc('menu', 'otherThenFresh'),
+        },
+        {
+          menuFocus: { afterFirst: expSparkleFirst, follow: { rep: expUntouched, fresh: expUntouched } },
+          buttonFocus: { afterFirst: expSparkleFirst, follow: { rep: expUntouched, fresh: expUntouched } },
+          menuDirectFresh: { afterFirst: expSparkleFirst, follow: { fresh: expUntouched } },
+          buttonDirectFresh: { afterFirst: expSparkleFirst, follow: { fresh: expUntouched } },
+          menuOtherThenFresh: { afterFirst: expSparkleFirst, follow: { other: expUntouched, fresh: expUntouched } },
+        })
+
+      // Element handler calls preventDefault() and lets Escape travel: list does not take it or arm hold, window bubble sees it
+      {
+        const st = makeVoiceStage({ rows: [{ id: 'a' }] })
+        const a = st.addItem('a', { text: '#a\n#todo a\n<!--inert-->\nhi\n<!--/inert-->' })
+        const sigs = []
+        st.win._voice = p => { sigs.push(p.signal); return new Promise(() => {}) }
+        st.box.text = '#a'
+        st.env._bin_buttons(a)
+        st.env._on_row_key('KeyV', {})
+        let capSaw = 0, bubSaw = 0, bubDefaultPrevented = null
+        const onCap = () => { capSaw++ }
+        const onBub = e => { bubSaw++; bubDefaultPrevented = e.defaultPrevented }
+        st.win.addEventListener('keydown', onCap, true)
+        st.win.addEventListener('keydown', onBub, false)
+        const holdCounts = () => ['keydown', 'keyup', 'blur'].map(t => st.win._listeners.filter(l => l.type == t && l.cap && l.fn !== onCap).length)
+        const first = st.win._dispatch('keydown', { key: 'Escape', code: 'Escape' }, [e => e.preventDefault()])
+        const firstCapSaw = capSaw, firstBubSaw = bubSaw, firstBubDefaultPrevented = bubDefaultPrevented, firstHold = holdCounts(), firstDocKeys = st.doc._keyListeners()
+        const rep = st.win._dispatch('keydown', { key: 'Escape', code: 'Escape', repeat: true })
+        const repHold = holdCounts()
+        st.win.removeEventListener('keydown', onCap, true)
+        st.win.removeEventListener('keydown', onBub, false)
+        check('voice escape preventDefault-only target: element handler that prevents default and lets key travel is not taken by list, hold is not armed, window bubble sees it',
+          {
+            aborted: !!sigs[0]?.aborted,
+            activeVoice: st.win._todoer_voice ?? null,
+            title: st.voiceSpec()?.title ?? null,
+            defaultPrevented: first.e.defaultPrevented,
+            preventCount: first.preventCount,
+            stopped: first.flags.stopped,
+            stoppedImm: first.flags.stoppedImm,
+            capSaw: firstCapSaw,
+            bubSaw: firstBubSaw,
+            bubDefaultPrevented: firstBubDefaultPrevented,
+            hold: firstHold,
+            docKeys: firstDocKeys,
+            repAfter: [rep.e.defaultPrevented, rep.flags.stoppedImm, bubSaw - firstBubSaw, repHold],
+          },
+          {
+            aborted: true,
+            activeVoice: null,
+            title: 'Voice (v)',
+            defaultPrevented: true,
+            preventCount: 1,
+            stopped: false,
+            stoppedImm: false,
+            capSaw: 1,
+            bubSaw: 1,
+            bubDefaultPrevented: true,
+            hold: [0, 0, 0],
+            docKeys: [],
+            repAfter: [false, false, 1, [0, 0, 0]],
+          })
+      }
+
+      // Conditions decided BEFORE _voice_stop: focus or modal changes during stop redraw or abort listener do not change decision
+      const runBeforeStop = ({ startActive = null, endActive = null, startModal = false, endModal = startModal, via = 'redraw' }) => {
+        const st = makeVoiceStage({ rows: [{ id: 'a' }] })
+        const a = st.addItem('a', { text: '#a\n#todo a\n<!--inert-->\nhi\n<!--/inert-->' })
+        let modalNow = startModal, hookRan = 0
+        st.win._modal_visible = () => modalNow
+        const sigs = []
+        st.win._voice = p => {
+          sigs.push(p.signal)
+          if (via == 'abort') p.signal.addEventListener('abort', () => { hookRan++; st.doc.activeElement = endActive; modalNow = endModal })
+          return new Promise(() => {})
+        }
+        st.box.text = '#a'
+        st.env._bin_buttons(a)
+        st.env._on_row_key('KeyV', {})
+        if (via == 'redraw') {
+          const prevGuest = st.win._key_buttons.guest
+          st.win._key_buttons.guest = (...args) => { hookRan++; st.doc.activeElement = endActive; modalNow = endModal; return prevGuest(...args) }
+        }
+        let bubSaw = 0
+        const onBub = () => { bubSaw++ }
+        st.win.addEventListener('keydown', onBub, false)
+        st.doc.activeElement = startActive
+        const { e, flags } = st.win._dispatch('keydown', { key: 'Escape', code: 'Escape' })
+        st.win.removeEventListener('keydown', onBub, false)
+        return [!!sigs[0]?.aborted, hookRan, e.defaultPrevented, flags.stoppedImm, bubSaw, st.win._holdCounts(), st.doc._keyListeners(), st.doc.activeElement?.tagName ?? null]
+      }
+      check('voice escape pre-stop decision: focus or modal changed by stop redraw or abort handler does not alter whether Escape is taken',
+        {
+          redrawToInput: runBeforeStop({ startActive: null, endActive: { tagName: 'INPUT' }, via: 'redraw' }),
+          abortToInput: runBeforeStop({ startActive: null, endActive: { tagName: 'INPUT' }, via: 'abort' }),
+          redrawFromInput: runBeforeStop({ startActive: { tagName: 'INPUT' }, endActive: null, via: 'redraw' }),
+          redrawOpensModal: runBeforeStop({ startModal: false, endModal: true, via: 'redraw' }),
+          redrawClosesModal: runBeforeStop({ startModal: true, endModal: false, via: 'redraw' }),
+        },
+        {
+          redrawToInput: [true, 1, true, true, 0, [1, 1, 1], [], 'INPUT'],
+          abortToInput: [true, 1, true, true, 0, [1, 1, 1], [], 'INPUT'],
+          redrawFromInput: [true, 1, false, false, 1, [0, 0, 0], [], null],
+          redrawOpensModal: [true, 1, true, true, 0, [1, 1, 1], [], null],
+          redrawClosesModal: [true, 1, false, false, 1, [0, 0, 0], [], null],
         })
     }
 
