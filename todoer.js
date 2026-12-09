@@ -2925,7 +2925,7 @@ function _voice_button(target, can = _voice_can(target)) {
   if (!spec) return null
   const run = _voice_on(target) ? window._todoer_voice : null
   const press = run
-    ? () => void (window._todoer_voice === run ? _voice_stop() : _bin_buttons(_selected_item()))
+    ? () => { if (window._todoer_voice === run) _voice_stop(run.hash == null || _voice_hash() === run.hash) }
     : () => { if (typeof window != 'undefined' && window._todoer_voice) return void _voice_stop(); const live = _pressed_item('voice', target.id); if (live) _voice_press(live) }
   return { ...spec, ...(run ? { title: 'Stop the voice (v)', color: 'rgb(102, 255, 255)', optional: false } : { optional: true }), press }
 }

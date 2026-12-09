@@ -34808,7 +34808,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       }
       return win
     }
-    const makeVoiceStage = ({ win = makeWin(), items = new Map(), box = { text: '' }, todoer = { deephash: 101, store: {} }, rows = [], withPeer = false, withHistory = true, linked = false, partner = null, withAccessor = true } = {}) => {
+    const makeVoiceStage = ({ win = makeWin(), items = new Map(), box = { text: '' }, todoer = { deephash: 101, store: {} }, rows = [], withPeer = false, withHistory = true, linked = false, partner = null, withAccessor = true, code = voiceCode } = {}) => {
       const warns = [], errors = [], lookups = []
       let draws = 0
       const makeRow = r => ({
@@ -34894,7 +34894,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         _takeback_refusal: () => false,
       }
       vm.createContext(env)
-      vm.runInContext(voiceCode, env)
+      vm.runInContext(code, env)
       const addItem = (id, props = {}) => {
         const name = 'name' in props ? props.name : '#' + id
         const it = {
@@ -35893,36 +35893,72 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         stX2.doc._count(),
         xStop.flags.prevented,
       ]
-      // Sequence 2: unrelated key q through capture (no redraw), then still-displayed Stop button's press callback
-      const wB = makeWin(), tB = { deephash: 1, store: {} }, boxB = { text: '#a' }
-      const stB = makeVoiceStage({ win: wB, box: boxB, todoer: tB, rows: [{ id: 'a' }] })
-      stB.addItem('a', { text: '#a\n#todo a\n<!--inert-->\nhi\n<!--/inert-->' })
-      stB.env._row_keys()
-      const sigsB = []
-      wB._voice = p => { sigsB.push(p.signal); return new Promise(() => {}) }
-      stB.env._on_row_key('KeyV', {})
-      const staleStopBtn = stB.voiceSpec()
-      const drawsBeforeQ = stB.getDraws()
-      tB.deephash = 2
-      dispatchOne(wB, 'KeyQ', { key: 'q', code: 'KeyQ' })
-      const stopStillShown = [
-        staleStopBtn?.title ?? null,
-        stB.voiceSpec() === staleStopBtn,
-        stB.getDraws() === drawsBeforeQ,
-      ]
-      staleStopBtn?.press()
-      const afterStaleStop = [
-        sigsB.length,
-        !!sigsB[0]?.aborted,
-        wB._todoer_voice ?? null,
-        wB._voiceListeners(),
-        wB.visualViewport._count(),
-        stB.doc._count(),
-        stB.getDraws() > drawsBeforeQ,
-        stB.voiceSpec()?.title ?? null,
-      ]
-      check('voice code update: same hash survives & stops across evals; new hash aborts and leaves zero listeners (with or without new voice code); v and stale stop do not restart',
-        { sameHashKept, crossEvalStop, afterUpdate, afterDrop, afterSameEventV, afterCrossEvalV, stopStillShown, afterStaleStop },
+      // Sequence 2: stale Stop after hash change — (a) unrelated key q then Stop, (b) direct Stop —
+      // leaves drawing to the new eval (whose default template differs in one line) so its next Start runs new code
+      const oldTplLine = "The rest of the note, outside the agent's sections:"
+      const newTplLine = 'The rest of the note (updated evaluation):'
+      const newVoiceCode = voiceCode.replace(oldTplLine, newTplLine)
+      const runStaleStop = withKey => {
+        const w = makeWin(), map = new Map(), t = { deephash: 1, store: {} }, boxS = { text: '#a' }
+        const st1 = makeVoiceStage({ win: w, items: map, box: boxS, todoer: t, rows: [{ id: 'a' }] })
+        const itA = st1.addItem('a', { text: '#a\n#todo a\n<!--inert-->\nhi\n<!--/inert-->' })
+        st1.env._row_keys()
+        const calls = []
+        w._voice = p => { calls.push(p); return new Promise(() => {}) }
+        st1.env._on_row_key('KeyV', {})
+        const staleStopBtn = st1.voiceSpec()
+        const drawsBefore = st1.getDraws()
+        t.deephash = 2
+        if (withKey) dispatchOne(w, 'KeyQ', { key: 'q', code: 'KeyQ' })
+        const stopStillShown = [
+          staleStopBtn?.title ?? null,
+          st1.voiceSpec() === staleStopBtn,
+          st1.getDraws() === drawsBefore,
+        ]
+        staleStopBtn?.press()
+        const afterStaleStop = [
+          calls.length,
+          !!calls[0]?.signal?.aborted,
+          w._todoer_voice ?? null,
+          w._voiceListeners(),
+          w.visualViewport._count(),
+          st1.doc._count(),
+          st1.getDraws() === drawsBefore,
+          st1.voiceSpec() === staleStopBtn,
+        ]
+        const st2 = makeVoiceStage({ win: w, items: map, box: boxS, todoer: t, rows: [{ id: 'a' }], code: newVoiceCode })
+        st2.env._bin_buttons(itA)
+        const startBtn = st2.voiceSpec()
+        const afterNewDraw = [
+          calls.length,
+          st2.getDraws(),
+          startBtn?.title ?? null,
+          w._on_key?._todoer_keys === st2.env._on_row_key,
+        ]
+        startBtn?.press()
+        const afterNewStart = [
+          newVoiceCode !== voiceCode,
+          calls.length,
+          !!calls[0]?.signal?.aborted,
+          !calls[1]?.signal?.aborted,
+          !!calls[0]?.prompt.includes(oldTplLine) && !calls[0]?.prompt.includes(newTplLine),
+          !!calls[1]?.prompt.includes(newTplLine) && !calls[1]?.prompt.includes(oldTplLine),
+          w._on_key?._todoer_keys === st2.env._on_row_key,
+          w._on_key?._todoer_keys !== st1.env._on_row_key,
+          st2.voiceSpec()?.title ?? null,
+        ]
+        return { stopStillShown, afterStaleStop, afterNewDraw, afterNewStart }
+      }
+      const staleStopAfterKey = runStaleStop(true)
+      const staleStopDirect = runStaleStop(false)
+      const expectStaleStop = {
+        stopStillShown: ['Stop the voice (v)', true, true],
+        afterStaleStop: [1, true, null, 0, 0, 0, true, true],
+        afterNewDraw: [1, 1, 'Voice (v)', true],
+        afterNewStart: [true, 2, true, true, true, true, true, true, 'Stop the voice (v)'],
+      }
+      check('voice code update: same hash survives & stops across evals; new hash aborts and leaves zero listeners (with or without new voice code); v and stale stop do not restart or keep old code',
+        { sameHashKept, crossEvalStop, afterUpdate, afterDrop, afterSameEventV, afterCrossEvalV, staleStopAfterKey, staleStopDirect },
         {
           sameHashKept: [true, true, 1],
           crossEvalStop: [null, true, 0],
@@ -35930,8 +35966,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           afterDrop: [null, true, 0, true],
           afterSameEventV: [1, true, null, 0, 0, 0, true, 0],
           afterCrossEvalV: [1, true, null, 0, 0, 0, 0, true],
-          stopStillShown: ['Stop the voice (v)', true, true],
-          afterStaleStop: [1, true, null, 0, 0, 0, true, 'Voice (v)'],
+          staleStopAfterKey: expectStaleStop,
+          staleStopDirect: expectStaleStop,
         })
 
       // 7b. Later different keydown of v still starts a new call; Escape unprevented & guards same-event KeyV; stale stop/start button rules
