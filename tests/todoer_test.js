@@ -28,7 +28,7 @@ const voicePick = () => [
   ...optPickTop((src.match(/\nfunction _voice_\w+\(/g) ?? []).map(s => s.slice(s.indexOf('_voice_'), -1))),
 ]
 const dndPick = () => [
-  ...(src.match(/(?<=^|\n)const (?:DND_KEY|_dnd_\w+) = (?:[^\n]*\{\n[\s\S]*?\n\}|[^\n]*)(?=\n|$)/g) ?? []).map(s => s.replace(/^const /, 'var ')),
+  ...(src.match(/(?<=^|\n)const (?:DND_KEY|_dnd_\w+|_in_field) = (?:[^\n]*\{\n[\s\S]*?\n\}|[^\n]*)(?=\n|$)/g) ?? []).map(s => s.replace(/^const /, 'var ')),
   ...optPickTop(['_widget_options', '_notify_fixed_view', '_held_listed', ...(src.match(/\n(?:async )?function _dnd_\w+\(/g) ?? []).map(s => s.slice(s.indexOf('_dnd_'), -1))]),
   ...voicePick(),
 ]
@@ -34737,6 +34737,9 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       'The rest of the note, outside the agent\'s sections:',
       '{own}',
       '',
+      "What was asked for (the person's request, or a parent task's instruction). Use it to tell what matters in the answer, and do not read it out:",
+      '{asked}',
+      '',
       'What the agent wrote (turn THIS into speech):',
       '{text}',
     ].join('\n')
@@ -34782,6 +34785,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         _grammar: { version: 2 },
         _key_buttons: { guest: () => {} },
         _show_last_change: () => false,
+        _modal_visible: () => false,
         addEventListener: (type, fn, opts) => {
           const cap = typeof opts == 'boolean' ? opts : !!opts?.capture
           if (!listeners.some(l => l.type == type && l.fn === fn && l.cap == cap)) listeners.push({ type, fn, cap })
@@ -34794,17 +34798,25 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         _listeners: listeners,
         _keyListeners: () => listeners.filter(l => l.type == 'keydown').length,
         _voiceListeners: () => listeners.filter(l => l.type == 'keydown' || l.type == 'resize').length,
-        _dispatchKey: ev => {
+        _holdCounts: () => ['keydown', 'keyup', 'blur'].map(t => listeners.filter(l => l.type == t && l.cap).length),
+        _dispatch: (type, ev = {}) => {
           const flags = { prevented: false, stopped: false, stoppedImm: false }
           const e = {
             ...ev,
-            preventDefault: () => { flags.prevented = true },
+            type,
+            defaultPrevented: false,
+            preventDefault: () => { flags.prevented = true; e.defaultPrevented = true },
             stopPropagation: () => { flags.stopped = true },
             stopImmediatePropagation: () => { flags.stoppedImm = true },
           }
-          for (const l of [...listeners]) if (l.type == 'keydown') l.fn(e)
-          return flags
+          for (const l of [...listeners]) {
+            if (l.type != type) continue
+            l.fn(e)
+            if (flags.stoppedImm) break
+          }
+          return { e, flags }
         },
+        _dispatchKey: ev => win._dispatch('keydown', ev).flags,
       }
       return win
     }
@@ -35092,7 +35104,72 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         })
     }
 
-    // 2. _voice_payload: exact 9 members, own rename, context array, prompt string, null defaults, exact background
+    // 1c. asked: request/parent valid sections with more than the first line, in text order; empty array & 'none' in prompt when none
+    {
+      const st = makeVoiceStage()
+      const sig = new AbortController().signal
+      const todoReq = st.addItem('ar1', { text: '#ar1\n#todo do x\n' + encodeInert('agent\n- Tree result.') + '\n' + encodeInert('request\nPlease do x.\nLine 2.') })
+      const childPar = st.addItem('ar2', { text: '#ar2\n#todo child\n' + encodeInert('agent\n- Ready.') + '\n' + encodeInert('parent\nFollow the spec.') })
+      const parThenReq = st.addItem('ar3', { text: '#ar3\n' + encodeInert('parent\nFirst parent.') + '\n' + encodeInert('agent\n- Done.') + '\n' + encodeInert('request\nSecond request.') })
+      const reqThenPar = st.addItem('ar4', { text: '#ar4\n' + encodeInert('request\nFirst request.') + '\n' + encodeInert('parent\nSecond parent.') + '\n' + encodeInert('agent\n- Done.') })
+      const bareReqWithTree = st.addItem('ar5', { text: '#ar5\n' + encodeInert('agent\n- Tree.') + '\n' + encodeInert('request') + '\n' + encodeInert('parent') })
+      const replyAlone = st.addItem('ar6', { text: '#ar6\n' + encodeInert('Chat reply alone.') })
+      const invalidReq = st.addItem('ar7', { text: '#ar7\n' + encodeInert('agent\n- Tree.') + '\n<!--inert-->\nrequest\n> <!--/inert-->\n<!--/inert-->\n' + encodeInert('request \nnot exact') })
+      const pTodo = st.env._voice_payload(todoReq, sig)
+      const pChild = st.env._voice_payload(childPar, sig)
+      const pPR = st.env._voice_payload(parThenReq, sig)
+      const pRP = st.env._voice_payload(reqThenPar, sig)
+      const pBare = st.env._voice_payload(bareReqWithTree, sig)
+      const pReply = st.env._voice_payload(replyAlone, sig)
+      const pInv = st.env._voice_payload(invalidReq, sig)
+      const askedHeader = "What was asked for (the person's request, or a parent task's instruction). Use it to tell what matters in the answer, and do not read it out:\n"
+      check('voice asked: valid request/parent bodies without first line in text order; bare word skipped; reply alone gives [] and none in prompt',
+        {
+          todoReq: pTodo && { asked: pTodo.asked, text: pTodo.text, sections: pTodo.sections },
+          childPar: pChild?.asked,
+          parThenReq: pPR?.asked,
+          parThenReqInPrompt: typeof pPR?.prompt == 'string' && pPR.prompt.includes(askedHeader + 'First parent.\n\nSecond request.\n\nWhat the agent wrote'),
+          reqThenPar: pRP?.asked,
+          bareReqWithTree: pBare?.asked,
+          replyAlone: pReply?.asked,
+          replyAloneNone: typeof pReply?.prompt == 'string' && pReply.prompt.includes(askedHeader + 'none\n\nWhat the agent wrote'),
+          invalidReq: pInv?.asked,
+        },
+        {
+          todoReq: { asked: ['Please do x.\nLine 2.'], text: '- Tree result.', sections: ['agent\n- Tree result.', 'request\nPlease do x.\nLine 2.'] },
+          childPar: ['Follow the spec.'],
+          parThenReq: ['First parent.', 'Second request.'],
+          parThenReqInPrompt: true,
+          reqThenPar: ['First request.', 'Second parent.'],
+          bareReqWithTree: [],
+          replyAlone: [],
+          replyAloneNone: true,
+          invalidReq: [],
+        })
+      const emptyReq = st.addItem('ar8', { text: '#ar8\n' + encodeInert('agent\n- Tree.') + '\n' + encodeInert('request\n') })
+      const emptyPar = st.addItem('ar9', { text: '#ar9\n' + encodeInert('agent\n- Tree.') + '\n' + encodeInert('parent\n') })
+      const wsOnly = st.addItem('ar10', { text: '#ar10\n' + encodeInert('agent\n- Tree.') + '\n' + encodeInert('request\n   \t\n  ') + '\n' + encodeInert('parent\n \u00a0 ') })
+      const mixed = st.addItem('ar11', { text: '#ar11\n' + encodeInert('agent\n- Tree.') + '\n' + encodeInert('request\n') + '\n' + encodeInert('request\n   ') + '\n' + encodeInert('request\n  keep spaces  ') + '\n' + encodeInert('parent\n\t\n') + '\n' + encodeInert('parent\nreal parent') })
+      const pEmptyReq = st.env._voice_payload(emptyReq, sig)
+      const pEmptyPar = st.env._voice_payload(emptyPar, sig)
+      const pWsOnly = st.env._voice_payload(wsOnly, sig)
+      const pMixed = st.env._voice_payload(mixed, sig)
+      check('voice asked blank: empty and whitespace-only request/parent entries are omitted, prompt says none when none left, non-blank kept raw',
+        {
+          emptyReq: pEmptyReq && { asked: pEmptyReq.asked, none: pEmptyReq.prompt.includes(askedHeader + 'none\n\nWhat the agent wrote'), sections: pEmptyReq.sections },
+          emptyPar: pEmptyPar && { asked: pEmptyPar.asked, none: pEmptyPar.prompt.includes(askedHeader + 'none\n\nWhat the agent wrote') },
+          wsOnly: pWsOnly && { asked: pWsOnly.asked, none: pWsOnly.prompt.includes(askedHeader + 'none\n\nWhat the agent wrote') },
+          mixed: pMixed?.asked,
+        },
+        {
+          emptyReq: { asked: [], none: true, sections: ['agent\n- Tree.', 'request\n'] },
+          emptyPar: { asked: [], none: true },
+          wsOnly: { asked: [], none: true },
+          mixed: ['  keep spaces  ', 'real parent'],
+        })
+    }
+
+    // 2. _voice_payload: exact 11 members, own rename, context array, prompt string, null defaults, exact background
     {
       const st = makeVoiceStage()
       const elem = { tagName: 'DIV', id: 'super-container-v1' }
@@ -35106,21 +35183,25 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       const p = typeof st.env._voice_payload == 'function' ? st.env._voice_payload(it, ctrl.signal) : null
       const pb = typeof st.env._voice_payload == 'function' ? st.env._voice_payload(bare, ctrl.signal) : null
       const pn = typeof st.env._voice_payload == 'function' ? st.env._voice_payload(named, ctrl.signal) : null
-      check('voice payload: exact 9 top-level keys, exact 4 item keys, own rename, values and null defaults, exact background',
+      check('voice payload: exact 11 top-level keys, exact 4 item keys, own rename, values and null defaults, exact background',
         p && pb && pn && {
           keys: Object.keys(p).sort(),
           itemKeys: Object.keys(p.item).sort(),
           item: p.item,
           text: p.text,
           sections: p.sections,
+          asked: p.asked,
           own: p.own,
           context: p.context,
           backgroundMatch: p.background === VOICE_BG,
           promptIsStr: typeof p.prompt == 'string',
           sameElem: p.element === elem,
+          section: p.section,
           sameSignal: p.signal === ctrl.signal,
           bareItem: pb.item,
+          bareAsked: pb.asked,
           bareElem: pb.element,
+          bareSection: pb.section,
           bareOwn: pb.own,
           bareContext: pb.context,
           bareLabelLine: typeof pb.prompt == 'string' && pb.prompt.includes('The note: \n'),
@@ -35128,19 +35209,23 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           noHashVoiceInSrc: !new RegExp('#' + 'voice\\b').test(src),
         },
         {
-          keys: ['background', 'context', 'element', 'item', 'own', 'prompt', 'sections', 'signal', 'text'],
+          keys: ['asked', 'background', 'context', 'element', 'item', 'own', 'prompt', 'section', 'sections', 'signal', 'text'],
           itemKeys: ['id', 'label', 'name', 'saved_id'],
           item: { id: 'v1', saved_id: 'sv1', label: '#v1', name: '#v1' },
           text: '  last line 1\nlast line 2  ',
           sections: ['  first  ', '  last line 1\nlast line 2  '],
+          asked: [],
           own: '#v1 owner top  \nmiddle\n  owner bottom',
           context: [],
           backgroundMatch: true,
           promptIsStr: true,
           sameElem: true,
+          section: null,
           sameSignal: true,
           bareItem: { id: 'v2', saved_id: null, label: null, name: null },
+          bareAsked: [],
           bareElem: null,
+          bareSection: null,
           bareOwn: '',
           bareContext: [],
           bareLabelLine: true,
@@ -35215,6 +35300,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         label: '#g/a/t',
         context: '#g/a\nnear body\n\n#g\nfar body',
         own: '#g/a/t\nmy note',
+        asked: 'none',
         text: 'agent reply',
       })
       const noCtxItem = st.addItem('nc', { label: '#nc', text: '#nc\n<!--inert-->\nrep\n<!--/inert-->' })
@@ -35224,6 +35310,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         label: '#nc',
         context: 'none',
         own: '#nc',
+        asked: 'none',
         text: 'rep',
       })
       // {own} bound: 4000 uncut vs 4001 cut (payload.own stays whole); trailing \n at index 3999 gets single [cut] line
@@ -35233,6 +35320,18 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       const pOwnExact = st.env._voice_payload(st.addItem('oe', { label: '#oe', text: own4000 + '\n<!--inert-->\nt\n<!--/inert-->' }), sig)
       const pOwnOver = st.env._voice_payload(st.addItem('oo', { label: '#oo', text: own4001 + '\n<!--inert-->\nt\n<!--/inert-->' }), sig)
       const pOwnNl = st.env._voice_payload(st.addItem('onl', { label: '#onl', text: ownNl + '\n<!--inert-->\nt\n<!--/inert-->' }), sig)
+      // {asked} bound: 3999 & 4000 uncut vs 4001 cut (payload.asked stays whole); trailing \n at 3999; multi-entry join bound
+      const ask3999 = 'q'.repeat(3999)
+      const ask4000 = 'q'.repeat(4000)
+      const ask4001 = 'q'.repeat(4000) + 'X'
+      const askNl = 'm'.repeat(3999) + '\nTAIL'
+      const pAskUnder = st.env._voice_payload(st.addItem('au', { label: '#au', text: encodeInert('agent\nt') + '\n' + encodeInert('request\n' + ask3999) }), sig)
+      const pAskExact = st.env._voice_payload(st.addItem('ae', { label: '#ae', text: encodeInert('agent\nt') + '\n' + encodeInert('request\n' + ask4000) }), sig)
+      const pAskOver = st.env._voice_payload(st.addItem('ao', { label: '#ao', text: encodeInert('agent\nt') + '\n' + encodeInert('request\n' + ask4001) }), sig)
+      const pAskNl = st.env._voice_payload(st.addItem('anl', { label: '#anl', text: encodeInert('agent\nt') + '\n' + encodeInert('request\n' + askNl) }), sig)
+      const askA = 'A'.repeat(1999), askBExact = 'B'.repeat(1999), askBOver = 'B'.repeat(2000)
+      const pAskJoinExact = st.env._voice_payload(st.addItem('aje', { label: '#aje', text: encodeInert('agent\nt') + '\n' + encodeInert('parent\n' + askA) + '\n' + encodeInert('request\n' + askBExact) }), sig)
+      const pAskJoinOver = st.env._voice_payload(st.addItem('ajo', { label: '#ajo', text: encodeInert('agent\nt') + '\n' + encodeInert('parent\n' + askA) + '\n' + encodeInert('request\n' + askBOver) }), sig)
       // {context} per-item bound: 1500 uncut vs 1501 cut (payload.context stays whole)
       const ciLabel = '#c1' // length 3, + '\n' = 4 -> text 1496 hits 1500, 1497 hits 1501
       st.addItem('c1e', { label: ciLabel, text: 'a'.repeat(1496) })
@@ -35267,17 +35366,29 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       const bigLast = 'B'.repeat(15000)
       const pSecOneBig = st.env._voice_payload(st.addItem('s1', { label: '#s1', text: mkSec([bigLast]) }), sig)
       const pSecTwoBig = st.env._voice_payload(st.addItem('s2', { label: '#s2', text: mkSec(['DROP_OLD', bigLast]) }), sig)
-      check('voice prompt: default template and exact bounds (own 4000, context item 1500, context total 6000, sections 12000, text uncut, [cut] line)',
+      check('voice prompt: default template and exact bounds (own 4000, asked 4000, context item 1500, context total 6000, sections 12000, text uncut, [cut] line)',
         {
-          consts: [st.env._VOICE_OWN_MAX, st.env._VOICE_CTX_ITEM_MAX, st.env._VOICE_CTX_MAX, st.env._VOICE_SECTIONS_MAX],
+          consts: [st.env._VOICE_OWN_MAX, st.env._VOICE_ASKED_MAX, st.env._VOICE_CTX_ITEM_MAX, st.env._VOICE_CTX_MAX, st.env._VOICE_SECTIONS_MAX],
           plainMatch: pPlain.prompt === expPlain,
           noCtxMatch: pNoCtx.prompt === expNoCtx,
-          ownExact: pOwnExact.prompt === fillExpected(VOICE_PROMPT, { background: VOICE_BG, label: '#oe', context: 'none', own: own4000, text: 't' }),
+          ownExact: pOwnExact.prompt === fillExpected(VOICE_PROMPT, { background: VOICE_BG, label: '#oe', context: 'none', own: own4000, asked: 'none', text: 't' }),
           ownOver: [
-            pOwnOver.prompt === fillExpected(VOICE_PROMPT, { background: VOICE_BG, label: '#oo', context: 'none', own: own4000 + '\n[cut]', text: 't' }),
+            pOwnOver.prompt === fillExpected(VOICE_PROMPT, { background: VOICE_BG, label: '#oo', context: 'none', own: own4000 + '\n[cut]', asked: 'none', text: 't' }),
             pOwnOver.own === own4001,
           ],
-          ownNl: typeof pOwnNl.prompt == 'string' && pOwnNl.prompt.includes('n'.repeat(3999) + '\n[cut]\n\nWhat the agent wrote'),
+          ownNl: typeof pOwnNl.prompt == 'string' && pOwnNl.prompt.includes('n'.repeat(3999) + '\n[cut]\n\nWhat was asked for'),
+          askUnder: pAskUnder.prompt === fillExpected(VOICE_PROMPT, { background: VOICE_BG, label: '#au', context: 'none', own: '', asked: ask3999, text: 't' }),
+          askExact: pAskExact.prompt === fillExpected(VOICE_PROMPT, { background: VOICE_BG, label: '#ae', context: 'none', own: '', asked: ask4000, text: 't' }),
+          askOver: [
+            pAskOver.prompt === fillExpected(VOICE_PROMPT, { background: VOICE_BG, label: '#ao', context: 'none', own: '', asked: ask4000 + '\n[cut]', text: 't' }),
+            Array.isArray(pAskOver.asked) && pAskOver.asked.length === 1 && pAskOver.asked[0] === ask4001,
+          ],
+          askNl: typeof pAskNl.prompt == 'string' && pAskNl.prompt.includes('m'.repeat(3999) + '\n[cut]\n\nWhat the agent wrote'),
+          askJoinExact: pAskJoinExact.prompt === fillExpected(VOICE_PROMPT, { background: VOICE_BG, label: '#aje', context: 'none', own: '', asked: askA + '\n\n' + askBExact, text: 't' }),
+          askJoinOver: [
+            pAskJoinOver.prompt === fillExpected(VOICE_PROMPT, { background: VOICE_BG, label: '#ajo', context: 'none', own: '', asked: askA + '\n\n' + askBExact + '\n[cut]', text: 't' }),
+            Array.isArray(pAskJoinOver.asked) && pAskJoinOver.asked[0] === askA && pAskJoinOver.asked[1] === askBOver,
+          ],
           ciExact: typeof pCiExact.prompt == 'string' && pCiExact.prompt.includes(ciLabel + '\n' + 'a'.repeat(1496)) && !pCiExact.prompt.includes('[cut]'),
           ciOver: [
             typeof pCiOver.prompt == 'string' && pCiOver.prompt.includes(ciLabel + '\n' + 'a'.repeat(1496) + '\n[cut]') && !pCiOver.prompt.includes('Z'),
@@ -35299,12 +35410,18 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           secTwoBig: pSecTwoBig.prompt === '[cut]\n---\n' + bigLast,
         },
         {
-          consts: [4000, 1500, 6000, 12000],
+          consts: [4000, 4000, 1500, 6000, 12000],
           plainMatch: true,
           noCtxMatch: true,
           ownExact: true,
           ownOver: [true, true],
           ownNl: true,
+          askUnder: true,
+          askExact: true,
+          askOver: [true, true],
+          askNl: true,
+          askJoinExact: true,
+          askJoinOver: [true, true],
           ciExact: true,
           ciOver: [true, true],
           ctxExact: true,
@@ -35323,14 +35440,15 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     {
       const st = makeVoiceStage({ rows: [{ id: 't' }] })
       const vLabel = '#' + 'voice'
-      st.addItem('anc', { label: '#root', text: 'anc has {text} {own} {label}' })
-      const ownSlots = '#root/t\nown has {text} {background} {label} {sections} {context} $& $1 $$'
-      const sec1Slots = 'sec1 has {own} {text} $&'
-      const sec2Slots = 'sec2 has {own} {background} {label} {sections} {context} $& $1 $$'
+      st.addItem('anc', { label: '#root', text: 'anc has {text} {own} {asked} {label}' })
+      const ownSlots = '#root/t\nown has {text} {asked} {background} {label} {sections} {context} $& $1 $$'
+      const sec1Slots = 'sec1 has {own} {asked} {text} $&'
+      const sec2Slots = 'sec2 has {own} {asked} {background} {label} {sections} {context} $& $1 $$'
+      const reqSlots = 'req has {text} {own} {asked} {background} {label} {sections} {context} $& $1 $$'
       const t = st.addItem('t', {
         label: '#root/t',
         ancestors: ['#root'],
-        text: ownSlots + '\n<!--inert-->\n' + sec1Slots + '\n<!--/inert-->\n<!--inert-->\n' + sec2Slots + '\n<!--/inert-->',
+        text: ownSlots + '\n' + encodeInert(sec1Slots) + '\n' + encodeInert(sec2Slots) + '\n' + encodeInert('request\n' + reqSlots),
       })
       st.box.text = '#root/t'
       const prompts = []
@@ -35341,7 +35459,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       st.lookups.length = 0
       pressOnce()
       const voiceLookupSilent = st.lookups.some(([r, s]) => r === vLabel && s === true)
-      const defHasRawSlots = typeof prompts[0] == 'string' && prompts[0].includes(ownSlots) && prompts[0].includes(sec2Slots) && prompts[0].includes('anc has {text} {own} {label}') && prompts[0].startsWith('You are the voice of an agent')
+      const defHasRawSlots = typeof prompts[0] == 'string' && prompts[0].includes(ownSlots) && prompts[0].includes("What was asked for (the person's request, or a parent task's instruction). Use it to tell what matters in the answer, and do not read it out:\n" + reqSlots + '\n\nWhat the agent wrote (turn THIS into speech):\n' + sec2Slots) && prompts[0].includes('anc has {text} {own} {asked} {label}') && prompts[0].startsWith('You are the voice of an agent') && prompts[0].split(reqSlots).length === 2
 
       // 1: voice item without prompt block -> default
       const vi = st.addItem('vi', { label: vLabel, name: vLabel, text: vLabel + '\njust a note' })
@@ -35378,10 +35496,15 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       pressOnce()
       const unknownSlots = prompts[7]
 
-      // 8: removing voice item falls back to default on next press
+      // 8: custom template containing {asked} fills it once in the same pass as other slots
+      vi.text = vLabel + '\n```prompt\nV3 {asked} || {text} || {own}\n```'
+      pressOnce()
+      const customV3 = prompts[8]
+
+      // 9: removing voice item falls back to default on next press
       st.items.delete(vLabel)
       pressOnce()
-      const removedDefault = prompts[8] === prompts[0]
+      const removedDefault = prompts[9] === prompts[0]
 
       check('voice template: per-press lookup, empty/missing fallback, missing & unknown slots, single-pass replacement',
         {
@@ -35391,7 +35514,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           emptyBlockDefault,
           wsBlockDefault,
           customV1,
-          customV2Match: customV2 === `V2 ${ownSlots} | ${sec2Slots} | ${sec1Slots}\n---\n${sec2Slots} | #root\nanc has {text} {own} {label}`,
+          customV2Match: customV2 === `V2 ${ownSlots} | ${sec2Slots} | ${sec1Slots}\n---\n${sec2Slots}\n---\nrequest\n${reqSlots} | #root\nanc has {text} {own} {asked} {label}`,
+          customV3Match: customV3 === `V3 ${reqSlots} || ${sec2Slots} || ${ownSlots}`,
           lackSlots,
           unknownSlots,
           removedDefault,
@@ -35404,6 +35528,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           wsBlockDefault: true,
           customV1: `V1 #root/t => ${sec2Slots}`,
           customV2Match: true,
+          customV3Match: true,
           lackSlots: 'No slots here.',
           unknownSlots: '{unknown} {toString} {constructor} {FOO} {a_b} {} #root/t',
           removedDefault: true,
@@ -35435,6 +35560,115 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       check('voice element (linked windows): null when selection is the other window\'s, item.elem when this window\'s own',
         { directPeerElem, viaKeyPeer: seen[0], viaClickPeer: seen[1], viaKeyOwnIsElem: seen[2] === ownElem },
         { directPeerElem: null, viaKeyPeer: null, viaClickPeer: null, viaKeyOwnIsElem: true })
+    }
+
+    // 2f. section: unique descendant matching spoken candidate's data-vault-marker (compared in code, no selector built from marker)
+    {
+      const st = makeVoiceStage()
+      const sig = new AbortController().signal
+      const selectors = []
+      const mkFrame = m => ({ tagName: 'SPAN', getAttribute: a => (a === 'data-vault-marker' ? m : null) })
+      const mkElem = (frames, nodeType = 1) => ({
+        nodeType,
+        querySelectorAll: sel => { selectors.push(sel); return sel === '[data-vault-marker]' ? frames : [] },
+      })
+      // Todo with agent first and request LAST: section is the agent frame, NOT the last frame
+      const todoText = '#s1\n#todo check\n' + encodeInert('agent\n- Tree.') + '\n' + encodeInert('request\nAsk.')
+      const todoScan = scanInert(todoText)
+      const [fAgent, fReq] = todoScan.candidates.map(c => mkFrame(c.marker))
+      const todoIt = st.addItem('s1', { text: todoText, elem: mkElem([fAgent, fReq]) })
+      const pTodo = st.env._voice_payload(todoIt, sig)
+      // Fallback plain reply followed by request (last frame is request)
+      const repText = '#s2\n' + encodeInert('Reply.') + '\n' + encodeInert('request\nAsk.')
+      const repScan = scanInert(repText)
+      const [fRep, fRepReq] = repScan.candidates.map(c => mkFrame(c.marker))
+      const pRep = st.env._voice_payload(st.addItem('s2', { text: repText, elem: mkElem([fRep, fRepReq]) }), sig)
+      // Two agent sections then request -> second (last) agent wins; agent before plain reply -> agent wins
+      const taText = '#s2b\n' + encodeInert('agent\n- first') + '\n' + encodeInert('agent\n- second') + '\n' + encodeInert('request\nAsk.')
+      const [fTa1, fTa2, fTaReq] = scanInert(taText).candidates.map(c => mkFrame(c.marker))
+      const pTa = st.env._voice_payload(st.addItem('s2b', { text: taText, elem: mkElem([fTa1, fTa2, fTaReq]) }), sig)
+      const apText = '#s2c\n' + encodeInert('agent\n- tree') + '\n' + encodeInert('Plain.')
+      const [fApA, fApP] = scanInert(apText).candidates.map(c => mkFrame(c.marker))
+      const pAp = st.env._voice_payload(st.addItem('s2c', { text: apText, elem: mkElem([fApA, fApP]) }), sig)
+      // Agent with empty body ('agent\n') followed by plain reply -> empty agent wins
+      const empText = '#s3\n' + encodeInert('agent\n') + '\n' + encodeInert('Plain.')
+      const empScan = scanInert(empText)
+      const [fEmpA, fEmpP] = empScan.candidates.map(c => mkFrame(c.marker))
+      const pEmp = st.env._voice_payload(st.addItem('s3', { text: empText, elem: mkElem([fEmpA, fEmpP]) }), sig)
+      // No frame with marker (empty, and only request's frame)
+      const pNone0 = st.env._voice_payload(st.addItem('s4', { text: todoText, elem: mkElem([]) }), sig)
+      const pNoneOther = st.env._voice_payload(st.addItem('s5', { text: todoText, elem: mkElem([fReq]) }), sig)
+      // Two frames with the same spoken marker -> null
+      const fAgentDup = mkFrame(todoScan.candidates[0].marker)
+      const pDup = st.env._voice_payload(st.addItem('s6', { text: todoText, elem: mkElem([fAgent, fReq, fAgentDup]) }), sig)
+      // Marker with selector-hostile characters compared in code without building a selector
+      const oddMarker = 'm"] [data-x="1\\'
+      const fOdd = mkFrame(oddMarker)
+      const oddText = '#s7\n' + encodeInert('odd')
+      const oddIt = st.addItem('s7', { text: oddText, elem: mkElem([fOdd]) })
+      const oddScan = scanInert(oddText)
+      st.win._scans.set('s7', { vaultScan: { ...oddScan, candidates: [{ ...oddScan.candidates[0], marker: oddMarker }] } })
+      const pOdd = st.env._voice_payload(oddIt, sig)
+      // Missing / empty marker never falsely matches a null/empty attribute
+      const badText = '#s8\n' + encodeInert('bad')
+      const badIt = st.addItem('s8', { text: badText, elem: mkElem([mkFrame(null), mkFrame('')]) })
+      const badScan = scanInert(badText)
+      st.win._scans.set('s8', { vaultScan: { ...badScan, candidates: [{ ...badScan.candidates[0], marker: '' }] } })
+      const pEmptyMarker = st.env._voice_payload(badIt, sig)
+      st.win._scans.set('s8', { vaultScan: { ...badScan, candidates: [{ ...badScan.candidates[0], marker: undefined }] } })
+      const pUndefMarker = st.env._voice_payload(badIt, sig)
+      // Undrawn item (elem null / undefined) and non-element (nodeType 9 / plain object) -> null
+      const pNullElem = st.env._voice_payload(st.addItem('s9', { text: todoText, elem: null }), sig)
+      const pUndefElem = st.env._voice_payload(st.addItem('s10', { text: todoText, elem: undefined }), sig)
+      const pDocNode = st.env._voice_payload(st.addItem('s11', { text: todoText, elem: mkElem([fAgent], 9) }), sig)
+      // Linked window: other window's selection gives element null and section null even when item.elem has matching frame
+      const stLink = makeVoiceStage({ rows: [{ id: 'lp' }], linked: true, partner: 'win-2' })
+      const lpIt = stLink.addItem('lp', { text: todoText, elem: mkElem([fAgent, fReq]) })
+      stLink.win._todoer_windows = { peers: new Map([['win-2', { target: 'lp' }]]) }
+      stLink.box.text = ''
+      const pLinkPeer = stLink.env._voice_payload(lpIt, sig)
+      const loIt = stLink.addItem('lo', { text: todoText, elem: mkElem([fAgent, fReq]) })
+      stLink.box.text = '#lo'
+      const pLinkOwn = stLink.env._voice_payload(loIt, sig)
+      check('voice section: unique descendant by data-vault-marker equals spoken candidate marker (not last frame); null on 0/2/non-element/undrawn/peer',
+        {
+          todoIsAgent: pTodo?.section === fAgent && pTodo?.section !== fReq,
+          repIsReply: pRep?.section === fRep && pRep?.section !== fRepReq,
+          twoAgentIsSecond: pTa?.section === fTa2,
+          agentOverPlain: pAp?.section === fApA,
+          empIsAgent: pEmp?.section === fEmpA && pEmp?.text === '',
+          none0: pNone0?.section === null,
+          noneOther: pNoneOther?.section === null,
+          dup: pDup?.section === null,
+          oddIsFrame: pOdd?.section === fOdd,
+          emptyMarker: pEmptyMarker?.section === null,
+          undefMarker: pUndefMarker?.section === null,
+          nullElem: pNullElem?.element === null && pNullElem?.section === null,
+          undefElem: pUndefElem?.element === null && pUndefElem?.section === null,
+          docNode: pDocNode?.section === null,
+          linkPeer: pLinkPeer?.element === null && pLinkPeer?.section === null,
+          linkOwnIsAgent: pLinkOwn?.section === fAgent,
+          onlyFixedSelector: selectors.length > 0 && selectors.every(s => s === '[data-vault-marker]'),
+        },
+        {
+          todoIsAgent: true,
+          repIsReply: true,
+          twoAgentIsSecond: true,
+          agentOverPlain: true,
+          empIsAgent: true,
+          none0: true,
+          noneOther: true,
+          dup: true,
+          oddIsFrame: true,
+          emptyMarker: true,
+          undefMarker: true,
+          nullElem: true,
+          undefElem: true,
+          docNode: true,
+          linkPeer: true,
+          linkOwnIsAgent: true,
+          onlyFixedSelector: true,
+        })
     }
 
     // 3. Button offering and placement (after history when shown, else first among extras)
@@ -35653,7 +35887,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       st.box.text = ''
       st.env._bin_buttons(null)
       const afterNone = [!!sigs[2]?.aborted, st.win._todoer_voice ?? null, st.win._keyListeners()]
-      // Escape aborts without preventDefault / stopPropagation / stopImmediatePropagation; remapped dictation key ignored
+      // Plain Escape (no modal, no field) aborts and is taken with repeat hold cleared on keyup; remapped dictation key ignored
       st.box.text = '#a'
       st.env._bin_buttons(a)
       st.env._on_row_key('KeyV', {})
@@ -35661,8 +35895,10 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       const afterDict = [!sigs[3]?.aborted, st.win._todoer_voice?.id === 'a']
       const escFlags = st.win._dispatchKey({ key: 'Escape', code: 'Escape' })
       const afterEsc = [!!sigs[3]?.aborted, st.win._todoer_voice ?? null, st.voiceSpec()?.title ?? null, st.win._keyListeners()]
-      check('voice abort: stale click refused, button toggle, selection change (other & none), Escape unstopped/unprevented, remapped key ignored',
-        { staleCount, btnOn, btnOff, afterOther, afterNone, dictFlags, afterDict, escFlags, afterEsc },
+      st.win._dispatch('keyup', { key: 'Escape', code: 'Escape' })
+      const afterEscUp = st.win._holdCounts()
+      check('voice abort: stale click refused, button toggle, selection change (other & none), Escape taken when rows keys are live, remapped key ignored',
+        { staleCount, btnOn, btnOff, afterOther, afterNone, dictFlags, afterDict, escFlags, afterEsc, afterEscUp },
         {
           staleCount: 0,
           btnOn: [1, 'Stop the voice (v)', true],
@@ -35671,8 +35907,9 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           afterNone: [true, null, 0],
           dictFlags: { prevented: false, stopped: false, stoppedImm: false },
           afterDict: [true, true],
-          escFlags: { prevented: false, stopped: false, stoppedImm: false },
-          afterEsc: [true, null, 'Voice (v)', 0],
+          escFlags: { prevented: true, stopped: false, stoppedImm: true },
+          afterEsc: [true, null, 'Voice (v)', 1],
+          afterEscUp: [0, 0, 0],
         })
     }
 
@@ -35841,12 +36078,18 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         const flags = { prevented: false, stopped: false, stoppedImm: false }
         const e = {
           ...props,
-          preventDefault: () => { flags.prevented = true },
+          type: 'keydown',
+          defaultPrevented: false,
+          preventDefault: () => { flags.prevented = true; e.defaultPrevented = true },
           stopPropagation: () => { flags.stopped = true },
           stopImmediatePropagation: () => { flags.stoppedImm = true },
         }
-        for (const l of [...w._listeners]) if (l.type == 'keydown' && l.cap) l.fn(e)
-        w._on_key?.(key, e)
+        for (const l of [...w._listeners]) {
+          if (l.type != 'keydown' || !l.cap) continue
+          l.fn(e)
+          if (flags.stoppedImm) break
+        }
+        if (!flags.stoppedImm) w._on_key?.(key, e)
         return { e, flags }
       }
       // Sequence 1: plain v after hash change, ONE keydown through capture AND installed row-key hook
@@ -36009,14 +36252,212 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       boxR.text = '#b'
       startBtnA?.press()
       const staleStartStopsRecorded = [sigsR.length, !!sigsR[1]?.aborted, wR._todoer_voice ?? null, stR.voiceSpec()?.title ?? null, stR.warns.length]
-      check('voice next v starts after stopped keydown; Escape stays unprevented; stale stop keeps newer call and stale start stops recorded call',
+      check('voice next v starts after stopped keydown; Escape taken when rows keys are live; stale stop keeps newer call and stale start stops recorded call',
         { nextVStarts, escFree, escRemapNoRestart, oldStopLeavesNew, staleStartStopsRecorded },
         {
           nextVStarts: [true, 2, true, true, 1],
-          escFree: [false, false, false, true, null],
+          escFree: [true, false, true, true, null],
           escRemapNoRestart: [3, true, null, true],
           oldStopLeavesNew: [2, true, true, true],
           staleStartStopsRecorded: [2, true, null, 'Voice (v)', 0],
+        })
+    }
+
+    // 7c. Escape taking rules, held-key repeat suppression, stale hash Escape, and leftover listener
+    {
+      const runEscCase = ({ ev = { key: 'Escape', code: 'Escape' }, active = null, modal = 'false' } = {}) => {
+        const st = makeVoiceStage({ rows: [{ id: 'a' }] })
+        const a = st.addItem('a', { text: '#a\n#todo a\n<!--inert-->\nhi\n<!--/inert-->' })
+        const sigs = [], modalArgs = []
+        if (modal == 'false') st.win._modal_visible = function () { modalArgs.push(arguments.length); return false }
+        else if (modal == 'true') st.win._modal_visible = function () { modalArgs.push(arguments.length); return true }
+        else if (modal == 'truthy') st.win._modal_visible = () => 1
+        else if (modal == 'missing') delete st.win._modal_visible
+        else if (modal == 'nonfn') st.win._modal_visible = false
+        else if (modal == 'throw') st.win._modal_visible = () => { throw new Error('modal boom') }
+        st.win._voice = p => { sigs.push(p.signal); return new Promise(() => {}) }
+        st.box.text = '#a'
+        st.env._bin_buttons(a)
+        st.env._on_row_key('KeyV', {})
+        let laterSaw = 0
+        const later = () => { laterSaw++ }
+        st.win.addEventListener('keydown', later, true)
+        st.doc.activeElement = active
+        const { e, flags } = st.win._dispatch('keydown', ev)
+        st.win.removeEventListener('keydown', later, true)
+        return {
+          aborted: !!sigs[0]?.aborted,
+          activeVoice: st.win._todoer_voice ?? null,
+          title: st.voiceSpec()?.title ?? null,
+          defaultPrevented: e.defaultPrevented,
+          prevented: flags.prevented,
+          stopped: flags.stopped,
+          stoppedImm: flags.stoppedImm,
+          laterSaw,
+          hold: st.win._holdCounts(),
+          modalArgs,
+        }
+      }
+      const takenPlain = runEscCase()
+      const takenButton = runEscCase({ active: { tagName: 'BUTTON', isContentEditable: false } })
+      const takenNullKey = runEscCase({ ev: { key: null, code: 'Escape' } })
+      const takenCodeOnly = runEscCase({ ev: { code: 'Escape' } })
+      const fieldCases = [
+        ['editable', { isContentEditable: true, tagName: 'DIV' }],
+        ['TEXTAREA', { tagName: 'TEXTAREA' }],
+        ['INPUT', { tagName: 'INPUT' }],
+        ['SELECT', { tagName: 'SELECT' }],
+      ].map(([k, active]) => [k, runEscCase({ active })])
+      const modalCases = ['true', 'truthy', 'missing', 'nonfn', 'throw'].map(modal => [modal, runEscCase({ modal })])
+      const modCases = ['metaKey', 'ctrlKey', 'altKey', 'shiftKey'].map(m => [m, runEscCase({ ev: { key: 'Escape', code: 'Escape', [m]: true } })])
+      const expTaken = (modalArgs = [0]) => ({ aborted: true, activeVoice: null, title: 'Voice (v)', defaultPrevented: true, prevented: true, stopped: false, stoppedImm: true, laterSaw: 0, hold: [1, 1, 1], modalArgs })
+      const expFree = (modalArgs = [0]) => ({ aborted: true, activeVoice: null, title: 'Voice (v)', defaultPrevented: false, prevented: false, stopped: false, stoppedImm: false, laterSaw: 1, hold: [0, 0, 0], modalArgs })
+      check('voice escape: plain Escape without dialog or field aborts, draws off, prevents default, and stops later capture listener; fields, modals, and modifiers stop without taking',
+        {
+          takenPlain,
+          takenButton,
+          takenNullKey,
+          takenCodeOnly,
+          fields: Object.fromEntries(fieldCases),
+          modals: Object.fromEntries(modalCases),
+          mods: Object.fromEntries(modCases),
+        },
+        {
+          takenPlain: expTaken([0]),
+          takenButton: expTaken([0]),
+          takenNullKey: expTaken([0]),
+          takenCodeOnly: expTaken([0]),
+          fields: { editable: expFree([0]), TEXTAREA: expFree([0]), INPUT: expFree([0]), SELECT: expFree([0]) },
+          modals: { true: expFree([0]), truthy: expFree([]), missing: expFree([]), nonfn: expFree([]), throw: expFree([]) },
+          mods: { metaKey: expFree([]), ctrlKey: expFree([]), altKey: expFree([]), shiftKey: expFree([]) },
+        })
+
+      // Held-key repeat suppression: one capture listener on keydown/keyup/blur, no state on window
+      const startHeld = () => {
+        const st = makeVoiceStage({ rows: [{ id: 'a' }] })
+        const a = st.addItem('a', { text: '#a\n#todo a\n<!--inert-->\nhi\n<!--/inert-->' })
+        st.win._voice = () => new Promise(() => {})
+        st.box.text = '#a'
+        st.env._bin_buttons(a)
+        st.win._todoer_voice = null
+        st.win._todoer_voice_stopped_event = null
+        const keysBefore = Object.keys(st.win).sort()
+        st.env._on_row_key('KeyV', {})
+        st.win._dispatch('keydown', { key: 'Escape', code: 'Escape' })
+        const keysAfter = Object.keys(st.win).sort()
+        const holdFns = ['keydown', 'keyup', 'blur'].map(t => st.win._listeners.find(l => l.type == t && l.cap)?.fn ?? null)
+        const seen = []
+        const later = e => seen.push([e.type, e.key ?? null, !!e.repeat])
+        for (const t of ['keydown', 'keyup', 'blur']) st.win.addEventListener(t, later, true)
+        const fire = (type, ev = {}) => {
+          const before = seen.length
+          const { e, flags } = st.win._dispatch(type, ev)
+          return [e.defaultPrevented, flags.stoppedImm, seen.length - before, ...st.win._holdCounts().map(n => n - 1)]
+        }
+        return { st, sameWinKeys: JSON.stringify(keysBefore) === JSON.stringify(keysAfter), oneFn: !!holdFns[0] && holdFns[0] === holdFns[1] && holdFns[1] === holdFns[2], fire }
+      }
+      const hUp = startHeld()
+      const rep1 = hUp.fire('keydown', { key: 'Escape', code: 'Escape', repeat: true })
+      const rep2 = hUp.fire('keydown', { key: 'Escape', code: 'Escape', repeat: true })
+      const repCode = hUp.fire('keydown', { code: 'Escape', repeat: true })
+      const upEv = hUp.fire('keyup', { key: 'Escape', code: 'Escape' })
+      const afterUpFresh = hUp.fire('keydown', { key: 'Escape', code: 'Escape', repeat: false })
+      const afterUpRep = hUp.fire('keydown', { key: 'Escape', code: 'Escape', repeat: true })
+      const hOther = startHeld()
+      const otherDown = hOther.fire('keydown', { key: 'a', code: 'KeyA', repeat: false })
+      const afterOtherRep = hOther.fire('keydown', { key: 'Escape', code: 'Escape', repeat: true })
+      const hBlur = startHeld()
+      const blurEv = hBlur.fire('blur', {})
+      const afterBlurRep = hBlur.fire('keydown', { key: 'Escape', code: 'Escape', repeat: true })
+      const hOtherRep = startHeld()
+      const otherRep = hOtherRep.fire('keydown', { key: 'a', code: 'KeyA', repeat: true })
+      const afterOtherRep2 = hOtherRep.fire('keydown', { key: 'Escape', code: 'Escape', repeat: true })
+      const hDictRep = startHeld()
+      const dictRep = hDictRep.fire('keydown', { key: 'a', code: 'Escape', repeat: true })
+      const hFreshEsc = startHeld()
+      const freshEsc = hFreshEsc.fire('keydown', { key: 'Escape', code: 'Escape', repeat: false })
+      check('voice escape hold: two repeats (and code-only repeat) taken by one capture listener with no window state; keyup, other keydown, blur, other-key repeat, remapped repeat, and fresh Escape each end hold untouched',
+        {
+          sameWinKeys: hUp.sameWinKeys,
+          oneFn: hUp.oneFn,
+          rep1, rep2, repCode, upEv, afterUpFresh, afterUpRep,
+          otherDown, afterOtherRep,
+          blurEv, afterBlurRep,
+          otherRep, afterOtherRep2,
+          dictRep, freshEsc,
+        },
+        {
+          sameWinKeys: true,
+          oneFn: true,
+          rep1: [true, true, 0, 1, 1, 1],
+          rep2: [true, true, 0, 1, 1, 1],
+          repCode: [true, true, 0, 1, 1, 1],
+          upEv: [false, false, 1, 0, 0, 0],
+          afterUpFresh: [false, false, 1, 0, 0, 0],
+          afterUpRep: [false, false, 1, 0, 0, 0],
+          otherDown: [false, false, 1, 0, 0, 0],
+          afterOtherRep: [false, false, 1, 0, 0, 0],
+          blurEv: [false, false, 1, 0, 0, 0],
+          afterBlurRep: [false, false, 1, 0, 0, 0],
+          otherRep: [false, false, 1, 0, 0, 0],
+          afterOtherRep2: [false, false, 1, 0, 0, 0],
+          dictRep: [false, false, 1, 0, 0, 0],
+          freshEsc: [false, false, 1, 0, 0, 0],
+        })
+
+      // Stale hash: Escape stops without redraw and IS taken (unless guarded); non-Escape stops without redraw untouched
+      const runStale = (ev, active = null) => {
+        const todoer = { deephash: 1, store: {} }
+        const st = makeVoiceStage({ todoer, rows: [{ id: 'a' }] })
+        const a = st.addItem('a', { text: '#a\n#todo a\n<!--inert-->\nhi\n<!--/inert-->' })
+        const sigs = []
+        st.win._voice = p => { sigs.push(p.signal); return new Promise(() => {}) }
+        st.box.text = '#a'
+        st.env._bin_buttons(a)
+        st.env._on_row_key('KeyV', {})
+        let laterSaw = 0
+        const later = () => { laterSaw++ }
+        st.win.addEventListener('keydown', later, true)
+        const drawsBefore = st.getDraws()
+        todoer.deephash = 2
+        st.doc.activeElement = active
+        const { e, flags } = st.win._dispatch('keydown', ev)
+        st.win.removeEventListener('keydown', later, true)
+        const holdBeforeUp = st.win._holdCounts()
+        st.win._dispatch('keyup', ev)
+        return [!!sigs[0]?.aborted, st.win._todoer_voice ?? null, st.getDraws() === drawsBefore, e.defaultPrevented, flags.stoppedImm, laterSaw, holdBeforeUp, st.win._holdCounts()]
+      }
+      // Leftover listener of an ended run: removes itself and takes nothing (both when voice is null and when replaced by another run)
+      const runLeftover = replacement => {
+        const st = makeVoiceStage({ rows: [{ id: 'a' }] })
+        const a = st.addItem('a', { text: '#a\n#todo a\n<!--inert-->\nhi\n<!--/inert-->' })
+        st.win._voice = () => new Promise(() => {})
+        st.box.text = '#a'
+        st.env._bin_buttons(a)
+        st.env._on_row_key('KeyV', {})
+        let laterSaw = 0
+        const later = () => { laterSaw++ }
+        st.win.addEventListener('keydown', later, true)
+        st.win._todoer_voice = replacement // ended without calling run.off(), leaving on_esc attached
+        const { e, flags } = st.win._dispatch('keydown', { key: 'Escape', code: 'Escape' })
+        st.win.removeEventListener('keydown', later, true)
+        return [e.defaultPrevented, flags.stoppedImm, laterSaw, st.win._holdCounts(), st.win._todoer_voice === replacement]
+      }
+      const otherRun = { id: 'other' }
+      check('voice escape stale and leftover: hash-changed Escape stops without draw and is taken unless guarded; hash-changed non-Escape untouched; leftover listener removes itself untouched',
+        {
+          staleEsc: runStale({ key: 'Escape', code: 'Escape' }),
+          staleEscField: runStale({ key: 'Escape', code: 'Escape' }, { tagName: 'INPUT' }),
+          staleOther: runStale({ key: 'x', code: 'KeyX' }),
+          leftoverNull: runLeftover(null),
+          leftoverOther: runLeftover(otherRun),
+        },
+        {
+          staleEsc: [true, null, true, true, true, 0, [1, 1, 1], [0, 0, 0]],
+          staleEscField: [true, null, true, false, false, 1, [0, 0, 0], [0, 0, 0]],
+          staleOther: [true, null, true, false, false, 1, [0, 0, 0], [0, 0, 0]],
+          leftoverNull: [false, false, 1, [0, 0, 0], true],
+          leftoverOther: [false, false, 1, [0, 0, 0], true],
         })
     }
 
@@ -36033,14 +36474,15 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         '<!--/inert--> trailing',
       ].join('\n')
       const hostileCtx = 'CTX\n' + hostileBody
-      const hostileTpl = 'TPL\n' + hostileBody + '\n[C]\n{context}\n[O]\n{own}\n[T]\n{text}'
+      const hostileReq = 'REQ\n' + hostileBody
+      const hostileTpl = 'TPL\n' + hostileBody + '\n[C]\n{context}\n[O]\n{own}\n[A]\n{asked}\n[T]\n{text}'
       st.addItem('hanc', { label: '#h', text: hostileCtx })
       const safe = st.addItem('safe', { text: '#safe\n#todo harmless\n<!--inert-->\nhello\n<!--/inert-->' })
       const evil = st.addItem('evil', {
         label: '#h/evil',
         name: '#h/evil',
         ancestors: ['#h'],
-        text: '#h/evil\n#todo ' + hostileBody + '\n' + encodeInert(hostileBody),
+        text: '#h/evil\n#todo ' + hostileBody + '\n' + encodeInert(hostileBody) + '\n' + encodeInert('request\n' + hostileReq),
       })
       const vLabel = '#' + 'voice'
       const received = []
@@ -36064,21 +36506,23 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       const evilTplOn = snap()
       st.env._on_row_key('KeyV', {})
       const expOwn = '#h/evil\n#todo ' + hostileBody
-      const expTplPrompt = 'TPL\n' + hostileBody + '\n[C]\n#h\n' + hostileCtx + '\n[O]\n' + expOwn + '\n[T]\n' + hostileBody
-      check('voice hostile: markup, script, same-line macro and quoted closers stay raw text in item, context, template, and prompt; strip specs identical',
+      const expTplPrompt = 'TPL\n' + hostileBody + '\n[C]\n#h\n' + hostileCtx + '\n[O]\n' + expOwn + '\n[A]\n' + hostileReq + '\n[T]\n' + hostileBody
+      check('voice hostile: markup, script, same-line macro and quoted closers stay raw text in item, request, context, template, and prompt; strip specs identical',
         {
           gotText: received[1]?.text === hostileBody,
+          gotAsked: received[1]?.asked,
           gotSections: received[1]?.sections,
           gotOwn: received[1]?.own === expOwn,
           gotContext: received[1]?.context,
-          defPromptHasAll: typeof received[1]?.prompt == 'string' && received[1].prompt.includes(hostileCtx) && received[1].prompt.includes(expOwn) && received[1].prompt.includes(hostileBody),
+          defPromptHasAll: typeof received[1]?.prompt == 'string' && received[1].prompt.includes(hostileCtx) && received[1].prompt.includes(expOwn) && received[1].prompt.includes(hostileReq) && received[1].prompt.includes(hostileBody),
           tplPromptExact: received[2]?.prompt === expTplPrompt,
           offEqual: JSON.stringify(evilOff) === JSON.stringify(safeOff) && JSON.stringify(evilTplOff) === JSON.stringify(safeOff),
           onEqual: JSON.stringify(evilOn) === JSON.stringify(safeOn) && JSON.stringify(evilTplOn) === JSON.stringify(safeOn),
         },
         {
           gotText: true,
-          gotSections: [hostileBody],
+          gotAsked: [hostileReq],
+          gotSections: [hostileBody, 'request\n' + hostileReq],
           gotOwn: true,
           gotContext: [{ id: 'hanc', label: '#h', text: hostileCtx }],
           defPromptHasAll: true,
@@ -36123,12 +36567,17 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       'selection change',
       '`item`',
       '`text`',
+      'eleven members',
       '`sections`',
+      '`asked`',
       '`own`',
       '`context`',
       '`background`',
       '`prompt`',
       '`element`',
+      '`section`',
+      'data-vault-marker',
+      'closed has no visible text for a highlight',
       '`signal`',
       'one pass',
       '4,000',
@@ -36141,6 +36590,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       '{label}',
       '{background}',
       '{text}',
+      '{asked}',
       '{own}',
       '{sections}',
       '{context}',
