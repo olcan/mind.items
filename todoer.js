@@ -159,7 +159,7 @@ const _todoer = _item('$id')
 //   `window._voice` appears on the next draw) or press plain **`v`** (no modifier, no focused field,
 //   once per press while held). While any call is recorded, **`v`** stops it and counts as the rows'
 //   key before testing whether a new call could start. Counted into the bar's largest group count
-//   only while `window._voice` is a function (10 and 664 px without it; 11 and 694 px with it).
+//   only while `window._voice` or `window._voice_talk` is a function (10 and 664 px with neither; 11 and 694 px with one; 12 and 724 px with both).
 //   While off, `voice` is the first button left out when room is short (`optional: true` before
 //   `dnd` in the strip; before `dnd` and `history` in the list's own toolbar). While on for the
 //   selected item, it is the stop (not optional in the strip; last of the three after `dnd` and
@@ -217,6 +217,16 @@ const _todoer = _item('$id')
 //   12,000 total with the earliest left out first, whole sections only; `{text}` is never cut. Lines beginning
 //   with `SHOW:` are a convention of the default template alone: the list does nothing with what
 //   the function's model answers.
+// - Voice chat (experimental): active while `window._voice_talk` is a function. `_talk_kind(item)` uses
+//   `chatty` (`window._customize_child(item, label + '/0 ')` returns a non-empty string) and `named`
+//   (`item.saved_id` and a hash-prefixed label unique under `_exists(label, false)`): `follow` if both,
+//   `new` if no item or not `chatty`, else `held` (including missing or throwing hook or `_exists`; does
+//   nothing). Button `talk` (`optional: true`, grey, placed before `voice` so the strip drops `talk` first,
+//   else in `voice`'s slot; +1 to `max` while set) shows only on `follow`. **`Shift+v`** (alone, outside a
+//   field, once while held, deduped on `window._todoer_talk_event` across updates) or the button calls
+//   `window._voice_talk` synchronously once with `{ item }` (`null` for `new`, else `{ id, saved_id, label,
+//   name }`, `null` where absent); return ignored, throw/rejection logged once via `console.error`. Stateless;
+//   leaves any active `window._voice` call alone.
 
 function _extract_template_options(options = {}) {
   const props = ['height', 'style', 'styles', 'classes']
@@ -2519,6 +2529,8 @@ const _BIN_BUTTONS = [
   { name: 'owner', title: 'Take back from the agent (u)', color: '#ccc', icon: 'M6.2 3.4L3 6.6l3.2 3.2M3 6.6h6.2a3.4 3.4 0 0 1 0 6.8H7.4' },
   // voice (_voice_button): calls window._voice with the selected item's spoken canonical inert section
   { name: 'voice', title: 'Voice (v)', color: 'rgb(204, 204, 204)', optional: true, icon: 'M2.5 6.2H5l3.5-3v9.6L5 9.8H2.5zM10.8 5.6a3.4 3.4 0 0 1 0 4.8M12.7 3.8a6 6 0 0 1 0 8.4' },
+  // voice chat (_talk_button): calls window._voice_talk to follow up on a saved uniquely named chatty item
+  { name: 'talk', title: 'Voice chat (Shift+v)', color: 'rgb(204, 204, 204)', optional: true, icon: 'M6 3.1a2.1 2.1 0 1 0 0 4.2a2.1 2.1 0 1 0 0-4.2M2.2 13a3.8 3.8 0 0 1 7.6 0M11.2 4.2a3 3 0 0 1 0 4.2M13 2.6a5.6 5.6 0 0 1 0 7.4' },
   // do-not-disturb (_dnd_button): holds new waiting rows, due snoozes, agent hand-backs, and desktop
   // notifications; dim while off, orange (fa4) while on; shown on every non-fixed view whether or not a row is selected
   { name: 'dnd', title: 'Do not disturb (z)', color: 'rgba(255, 255, 255, 0.25)', optional: true, icon: 'M14 8.5A6 6 0 1 1 7.5 2a4.7 4.7 0 0 0 6.5 6.5z' },
@@ -2603,8 +2615,8 @@ function __bin_buttons(target) {
           press: () => _bin_press(b.name, target.id),
         }
   )
-  const voice = _voice_button(target, can_voice)
-  if (voice) { const hi = specs.findIndex(s => s.name == 'history'), at = hi >= 0 ? hi + 1 : specs.findIndex(s => s.fixed); specs.splice(at < 0 ? specs.length : at, 0, voice) }
+  const voice_btns = [_talk_button(target), _voice_button(target, can_voice)].filter(Boolean)
+  if (voice_btns.length) { const hi = specs.findIndex(s => s.name == 'history'), at = hi >= 0 ? hi + 1 : specs.findIndex(s => s.fixed); specs.splice(at < 0 ? specs.length : at, 0, ...voice_btns) }
   const dnd = _dnd_button()
   const link = _window_button()
   for (const extra of [dnd, link]) {
@@ -2643,7 +2655,7 @@ function __bin_buttons(target) {
       250
     )
   }
-  const max = _BIN_BUTTONS_MAX + (_voice_has() ? 1 : 0)
+  const max = _BIN_BUTTONS_MAX + (_voice_has() ? 1 : 0) + (_talk_has() ? 1 : 0)
   const changed = window._key_buttons_guests?.drawn !== drawn || window._key_buttons_guests?.max !== max
   if (changed) window._key_buttons_guests = { drawn, buttons: specs, max, taken: () => void document.querySelector('.todoer-bin-buttons')?.remove() }
   const strip = window._key_buttons
@@ -2970,6 +2982,31 @@ function _voice_button(target, can = _voice_can(target)) {
     : () => { if (typeof window != 'undefined' && window._todoer_voice) return void _voice_stop(); const live = _pressed_item('voice', target.id); if (live) _voice_press(live) }
   return { ...spec, ...(run ? { title: 'Stop the voice (v)', color: 'rgb(102, 255, 255)', optional: false } : { optional: true }), press }
 }
+const _talk_has = () => typeof window != 'undefined' && typeof window._voice_talk == 'function'
+function _talk_kind(item) {
+  if (!item) return 'new'
+  const fn = typeof window != 'undefined' ? window._customize_child : null, label = typeof item.label == 'string' ? item.label : ''
+  if (typeof fn != 'function') return 'held'
+  try {
+    const out = fn.call(window, item, label + '/0 ')
+    if (typeof out != 'string' || !out) return 'new'
+    return item.saved_id && label.startsWith('#') && typeof _exists == 'function' && _exists(label, false) ? 'follow' : 'held'
+  } catch { return 'held' }
+}
+function _talk_press(item) {
+  const fn = typeof window != 'undefined' ? window._voice_talk : null
+  if (typeof fn != 'function') return
+  const arg = { item: item ? { id: item.id || null, saved_id: item.saved_id || null, label: item.label || null, name: item.name || null } : null }
+  const fail = err => console.error(`todoer: voice talk failed: ${err?.message ?? String(err)}`)
+  try { const out = fn.call(window, arg); if (out && typeof out.then == 'function') Promise.resolve(out).then(undefined, fail) } catch (err) { fail(err) }
+}
+function _talk_button(target) {
+  const spec = _talk_has() && target && _talk_kind(target) == 'follow' && _BIN_BUTTONS.find(b => b.name == 'talk')
+  if (!spec) return null
+  const hash = _voice_hash()
+  let used = false
+  return { ...spec, press: () => { const stale = hash != null && _voice_hash() !== hash; if (stale && used) return; if (stale) used = true; if (!_talk_has()) return; const live = _pressed_item('talk', target.id); if (live && _talk_kind(live) == 'follow') _talk_press(live) } }
+}
 
 // the row buttons and their keys: which way each goes in the walk
 const _ROW_STEP = { up: -1, down: 1 }
@@ -3207,9 +3244,19 @@ function _on_row_key(key, e) {
   const bin = !shift_history && !by && Object.hasOwn(_BIN_KEYS, key) ? _BIN_KEYS[key] : null
   const dnd = !shift_history && key == 'KeyZ' // do-not-disturb switch, on every non-fixed view
   const win = !shift_history && key == 'KeyW' // the window's switch, wherever its button shows
-  const voice = !shift_history && key == 'KeyV' // voice hook, wherever its button shows
-  if ((!shift_history && !by && !bin && !dnd && !win && !voice) || e?.metaKey || e?.ctrlKey || e?.altKey || (!shift_history && !by && e?.shiftKey)) return false
+  const talk = key == 'KeyV' && !!e?.shiftKey
+  const voice = key == 'KeyV' && !talk // voice hook, wherever its button shows
+  if ((!shift_history && !talk && !by && !bin && !dnd && !win && !voice) || e?.metaKey || e?.ctrlKey || e?.altKey || (!shift_history && !talk && !by && e?.shiftKey)) return false
+  if (talk && e && window._todoer_talk_event === e) return true
   if (_in_field()) return false
+  if (talk) {
+    if (!_talk_has()) return false
+    const named = _selected_item(), kind = _talk_kind(named)
+    if (kind == 'held') return false
+    if (e) window._todoer_talk_event = e
+    if (!e?.repeat) _talk_press(kind == 'follow' ? named : null)
+    return true
+  }
   if (shift_history) {
     const url = _history_url(_selected_item())
     if (!url) return false
@@ -3335,6 +3382,8 @@ const _ROW_SHORTCUTS = [
   { keys: 'u', does: 'take back from the agent', when: 'a delegated todo is selected' + _ROW_SAVED, active: () => _row_can('owner') },
   { keys: 'v', does: 'start voice', when: 'a voice function is set, the selected item has a spoken inert section, and voice is off', active: () => _voice_can(_selected_item()) && !window._todoer_voice },
   { keys: 'v', does: 'stop voice', when: 'voice is on', active: () => typeof window != 'undefined' && !!window._todoer_voice },
+  { keys: 'Shift+v', does: 'talk in this chat', when: 'a voice chat function is set and the selected item is a saved, uniquely named chat or todo', active: () => _talk_has() && _talk_kind(_selected_item()) == 'follow' },
+  { keys: 'Shift+v', does: 'start a new voice chat', when: 'a voice chat function is set and no chatty item is selected', active: () => _talk_has() && _talk_kind(_selected_item()) == 'new' },
   // (do-not-disturb key, as _on_row_key and _dnd_toggle decide it: no row need be selected)
   { keys: 'z', does: 'turn on do not disturb', when: 'do not disturb is off', active: () => !_notify_fixed_view() && !_dnd_on() },
   { keys: 'z', does: 'turn off do not disturb', when: 'do not disturb is on', active: () => !_notify_fixed_view() && _dnd_on() },
@@ -3780,9 +3829,11 @@ function _after_delete(outcome, back) {
 function _bin_buttons_room() {
   const piece = document.querySelector('.todoer-bin-buttons')
   if (!piece) return void _voice_check_strip(true)
+  const talk = piece.querySelector('button.talk')
   const voice = piece.querySelector('button.voice')
   const dnd = piece.querySelector('button.dnd')
   const history = piece.querySelector('button.history')
+  if (talk) talk.hidden = false
   if (voice) voice.hidden = false
   if (dnd) dnd.hidden = false
   if (history) history.hidden = false
@@ -3793,7 +3844,7 @@ function _bin_buttons_room() {
   const room = window.innerWidth - taken
   let fits = piece.getBoundingClientRect().width <= room
   let shown = piece.childElementCount
-  for (const b of _voice_on(_selected_item()) ? [dnd, history, voice] : [voice, dnd, history]) {
+  for (const b of _voice_on(_selected_item()) ? [talk, dnd, history, voice] : [talk, voice, dnd, history]) {
     if (fits || !b || shown <= 1) continue
     b.hidden = true
     shown--

@@ -24,8 +24,8 @@ const pick = names => names.map(name => {
 })
 const optPickTop = names => names.filter(name => new RegExp(`\\n(?:async )?function ${name}\\(`).test(src)).flatMap(name => pick([name]))
 const voicePick = () => [
-  ...(src.match(/(?<=^|\n)const (?:_VOICE_\w+|_voice_\w+) = (?:`[\s\S]*?`|[^\n]*)(?=\n|$)/g) ?? []).map(s => s.replace(/^const /, 'var ')),
-  ...optPickTop((src.match(/\nfunction _voice_\w+\(/g) ?? []).map(s => s.slice(s.indexOf('_voice_'), -1))),
+  ...(src.match(/(?<=^|\n)const (?:_VOICE_\w+|_voice_\w+|_talk_\w+) = (?:`[\s\S]*?`|[^\n]*)(?=\n|$)/g) ?? []).map(s => s.replace(/^const /, 'var ')),
+  ...optPickTop((src.match(/\nfunction (?:_voice_|_talk_)\w+\(/g) ?? []).map(s => s.slice(s.indexOf('_'), -1))),
 ]
 const dndPick = () => [
   ...(src.match(/(?<=^|\n)const (?:DND_KEY|_dnd_\w+|_in_field) = (?:[^\n]*\{\n[\s\S]*?\n\}|[^\n]*)(?=\n|$)/g) ?? []).map(s => s.replace(/^const /, 'var ')),
@@ -11376,7 +11376,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         const rowShortcuts = s.eval('_ROW_SHORTCUTS')
         const binKeysObj = s.eval('_BIN_KEYS')
         const binKeyLetters = Object.keys(binKeysObj).map(k => k.replace(/^Key/, '').toLowerCase())
-        const expectedKeys = [...new Set(['j', 'k', 'Shift+j', 'Shift+k', 'v', 'w', 'z', 'Shift+h', ...binKeyLetters])].sort()
+        const expectedKeys = [...new Set(['j', 'k', 'Shift+j', 'Shift+k', 'v', 'Shift+v', 'w', 'z', 'Shift+h', ...binKeyLetters])].sort()
         const listedKeys = [...new Set(rowShortcuts.map(e => e.keys))].sort()
         const shapesOk = rowShortcuts.every(e =>
           typeof e.keys == 'string' && e.keys.length > 0 &&
@@ -11385,9 +11385,9 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           typeof e.active == 'function' &&
           e.context === undefined,
         )
-        check('_ROW_SHORTCUTS: 21 entries cover every key of _BIN_KEYS plus j, k, Shift+j, Shift+k, v, w, z, and Shift+h, with no extra keys, and valid shapes',
+        check('_ROW_SHORTCUTS: 23 entries cover every key of _BIN_KEYS plus j, k, Shift+j, Shift+k, v, Shift+v, w, z, and Shift+h, with no extra keys, and valid shapes',
           [rowShortcuts.length, listedKeys, shapesOk],
-          [21, expectedKeys, true])
+          [23, expectedKeys, true])
 
         // Build widgets covering every mounted row state:
         // main: m1 (start, plain), m2 (middle, bell), repMid (reply with bell, middle), m3 (end, plain), repEnd (reply without bell, end)
@@ -11626,6 +11626,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               'u:a delegated todo is selected, with no unsaved edit in it',
               'v:a voice function is set, the selected item has a spoken inert section, and voice is off',
               'v:voice is on',
+              'Shift+v:a voice chat function is set and the selected item is a saved, uniquely named chat or todo',
+              'Shift+v:a voice chat function is set and no chatty item is selected',
               'z:do not disturb is off',
               'z:do not disturb is on',
               'w:another window of the app is open, and this window is not linked',
@@ -36761,6 +36763,600 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           onEqual: true,
         })
     }
+
+    // ---- voice chat (window._voice_talk, Shift+v) ---------------------------------------------
+    {
+      const initSrc = fs.readFileSync(path.join(__dirname, '..', 'todoer.md'), 'utf8').match(/```js:js_init_removed\n([\s\S]*?)\n```/)[1]
+      const makeTalkStage = ({ win = makeWin(), rows = [], withPeer = false, withHistory = true, withHook = 'real', withExists = true, deephash = 101 } = {}) => {
+        const list = []
+        const existsCalls = []
+        const hookCalls = []
+        const byLabel = ref => list.filter(it => typeof it.label == 'string' && it.label.toLowerCase() == String(ref).toLowerCase())
+        const existsFn = (ref, multiple = true) => {
+          existsCalls.push([ref, multiple])
+          if (withExists == 'throw') throw new Error('exists boom')
+          if (!ref) return false
+          if (String(ref).startsWith('#')) return multiple ? byLabel(ref).length > 0 : byLabel(ref).length == 1
+          return list.some(it => it.id == ref || it.saved_id == ref)
+        }
+        const st = makeVoiceStage({ win, rows, withPeer, withHistory, todoer: { deephash, store: {} } })
+        if (withExists) st.env._exists = existsFn
+        const add = (id, props = {}) => {
+          const text = props.text ?? `${props.label === undefined ? '#' + id : props.label} #todo ${id}`.trim()
+          const it = st.addItem(id, { text, ...props })
+          it.tags_hidden = props.tags_hidden ?? []
+          it.tags_raw = props.tags_raw ?? [...(it.tags ?? [])]
+          it.dependencies = props.dependencies ?? []
+          list.push(it)
+          if (it.label && byLabel(it.label).length > 1) st.items.delete(it.label)
+          return it
+        }
+        if (withHook == 'real') {
+          const ic = vm.createContext({
+            console: { warn: m => st.warns.push(m) },
+            window: { _grammar: { routed: t => /(^|\s)#_agent\/vault(\s|$)/.test(t) } },
+            _exists: existsFn,
+            _item: ref => list.find(it => it.id == ref || it.saved_id == ref) ?? (byLabel(ref).length == 1 ? byLabel(ref)[0] : null),
+          })
+          vm.runInContext(initSrc + '\n_init()', ic)
+          const realCustomize = ic.window._customize_child
+          win._customize_child = (parent, text) => {
+            hookCalls.push([parent, text])
+            return realCustomize(parent, text)
+          }
+        } else if (withHook == 'throw') {
+          win._customize_child = () => { throw new Error('hook boom') }
+        } else if (typeof withHook == 'function') {
+          win._customize_child = (parent, text) => (hookCalls.push([parent, text]), withHook(parent, text))
+        } else if (withHook != 'missing') {
+          win._customize_child = withHook
+        }
+        const kindOf = it => (typeof st.env._talk_kind == 'function' ? st.env._talk_kind(it) : 'MISSING')
+        const talkSpec = () => st.specs().find(b => b.name == 'talk') ?? null
+        const prior = []
+        win._on_key = (k, e) => (prior.push(k), 'prior:' + k)
+        st.env._row_keys()
+        const send = (key, extra = {}) => {
+          let prevented = false
+          const ev = { ...extra, preventDefault: () => { prevented = true } }
+          const ret = win._on_key(key, ev)
+          return { ret, prevented, ev }
+        }
+        return { ...st, list, add, existsCalls, hookCalls, kindOf, talkSpec, prior, send }
+      }
+
+      // 1. _talk_kind across all item categories using todoer.md's real _customize_child
+      {
+        const s = makeTalkStage()
+        const chatRoot = s.add('chat', { label: '#chat', name: '#chat', tags: ['#chat'], tags_visible: ['#chat'], text: '#chat root' })
+        const vaultRoute = s.add('cv', { label: '#chat/vault', name: '#chat/vault', tags: ['#chat/vault', '#agent/vault'], tags_visible: ['#chat/vault'], tags_raw: ['#chat/vault', '#_agent/vault'], text: '#chat/vault #_agent/vault #_autodep', tags_hidden: ['#agent/vault', '#autodep'], dependencies: [chatRoot.id] })
+        const vaultChat = s.add('vc1', { label: '#chat/vault/1', name: '#chat/vault/1', tags: ['#chat/vault/1'], tags_visible: [], text: '#chat/vault/1 hi', dependencies: [chatRoot.id, vaultRoute.id] })
+        const unsavedChat = s.add('vc2', { saved_id: null, label: '#chat/vault/2', name: '#chat/vault/2', tags: ['#chat/vault/2'], tags_visible: [], text: '#chat/vault/2 hi', dependencies: [chatRoot.id, vaultRoute.id] })
+        const plainChat = s.add('pc1', { label: '#chat/other', name: '#chat/other', tags: ['#chat/other'], tags_visible: [], text: '#chat/other hi', dependencies: [chatRoot.id] })
+        const note = s.add('n1', { label: '#note1', name: '#note1', tags: ['#note1'], tags_visible: ['#note1'], text: '#note1 plain note' })
+        const unsavedNote = s.add('n2', { saved_id: null, label: '#note2', name: '#note2', tags: ['#note2'], tags_visible: ['#note2'], text: '#note2 unsaved note' })
+        const namedTodo = s.add('t1', { label: '#todo1', name: '#todo1', tags: ['#todo'], text: '#todo1 #todo task' })
+        const unnamedTodo = s.add('t2', { label: '', name: 'unnamed', tags: ['#todo'], text: 'unnamed #todo task' })
+        const nullLabelTodo = s.add('t3', { label: null, name: null, tags: ['#todo'], text: 'null label #todo' })
+        const dupTodoA = s.add('d1', { label: '#dup', name: '#dup', tags: ['#todo'], text: '#dup #todo one' })
+        s.add('d2', { label: '#DUP', name: '#DUP', tags: ['#todo'], text: '#DUP #todo two' })
+        const unsavedTodo = s.add('u1', { saved_id: null, label: '#unsaved', name: '#unsaved', tags: ['#todo'], text: '#unsaved #todo' })
+        s.hookCalls.length = 0
+        s.existsCalls.length = 0
+        const kTodo = s.kindOf(namedTodo)
+        const todoHookText = s.hookCalls[0]?.[1] ?? null
+        const todoExistsArg = s.existsCalls[0] ?? null
+        const sMiss = makeTalkStage({ withHook: 'missing' })
+        const mTodo = sMiss.add('mt', { label: '#mt', tags: ['#todo'] })
+        const mNote = sMiss.add('mn', { label: '#mn', tags: [] })
+        const sNonFn = makeTalkStage({ withHook: 42 })
+        const nfTodo = sNonFn.add('nft', { label: '#nft', tags: ['#todo'] })
+        const sThrow = makeTalkStage({ withHook: 'throw' })
+        const thTodo = sThrow.add('tht', { label: '#tht', tags: ['#todo'] })
+        const sEmpty = makeTalkStage({ withHook: () => '' })
+        const eTodo = sEmpty.add('et', { label: '#et', tags: ['#todo'] })
+        const sNum = makeTalkStage({ withHook: () => 99 })
+        const numTodo = sNum.add('nt', { label: '#nt', tags: ['#todo'] })
+        const sNoEx = makeTalkStage({ withExists: false })
+        const neTodo = sNoEx.add('net', { label: '#net', tags: ['#todo'] })
+        const sThrowEx = makeTalkStage({ withExists: 'throw' })
+        const teTodo = sThrowEx.add('tet', { label: '#tet', tags: ['#todo'] })
+        check(
+          'voice talk kind: real _customize_child, missing/throwing hook, uniqueness via _exists(label, false), and saved_id',
+          {
+            none: s.kindOf(null),
+            undef: s.kindOf(undefined),
+            noneNoHook: sMiss.kindOf(null),
+            note: s.kindOf(note),
+            unsavedNote: s.kindOf(unsavedNote),
+            plainChat: s.kindOf(plainChat),
+            namedTodo: kTodo,
+            todoHookText,
+            todoExistsArg,
+            unnamedTodo: s.kindOf(unnamedTodo),
+            nullLabelTodo: s.kindOf(nullLabelTodo),
+            dupTodo: s.kindOf(dupTodoA),
+            unsavedTodo: s.kindOf(unsavedTodo),
+            vaultChat: s.kindOf(vaultChat),
+            unsavedChat: s.kindOf(unsavedChat),
+            missTodo: sMiss.kindOf(mTodo),
+            missNote: sMiss.kindOf(mNote),
+            nonFnHook: sNonFn.kindOf(nfTodo),
+            throwHook: sThrow.kindOf(thTodo),
+            emptyHook: sEmpty.kindOf(eTodo),
+            numHook: sNum.kindOf(numTodo),
+            noExists: sNoEx.kindOf(neTodo),
+            throwExists: sThrowEx.kindOf(teTodo),
+          },
+          {
+            none: 'new',
+            undef: 'new',
+            noneNoHook: 'new',
+            note: 'new',
+            unsavedNote: 'new',
+            plainChat: 'new',
+            namedTodo: 'follow',
+            todoHookText: '#todo1/0 ',
+            todoExistsArg: ['#todo1', false],
+            unnamedTodo: 'held',
+            nullLabelTodo: 'held',
+            dupTodo: 'held',
+            unsavedTodo: 'held',
+            vaultChat: 'follow',
+            unsavedChat: 'held',
+            missTodo: 'held',
+            missNote: 'held',
+            nonFnHook: 'held',
+            throwHook: 'held',
+            emptyHook: 'new',
+            numHook: 'new',
+            noExists: 'held',
+            throwExists: 'held',
+          }
+        )
+      }
+
+      // 2. Button gating, look, placement (before voice so key_buttons drops talk first, else voice's slot), always optional, stale press
+      {
+        const s = makeTalkStage({ rows: [{ id: 't1' }] })
+        const spoken = '#t1 #todo say\n' + encodeInert('agent\nhello there')
+        const t1 = s.add('t1', { label: '#t1', name: '#t1', text: spoken, tags: ['#todo'] })
+        const note = s.add('n1', { label: '#n1', tags: ['#n1'], tags_visible: [], text: '#n1 body' })
+        const unnamed = s.add('u1', { label: '', name: 'u1', tags: ['#todo'], text: 'u1 #todo' })
+        const dup = s.add('d1', { label: '#dup', tags: ['#todo'], text: '#dup #todo' })
+        s.add('d2', { label: '#dup', tags: ['#todo'], text: '#dup #todo' })
+        const unsaved = s.add('us1', { saved_id: null, label: '#us1', tags: ['#todo'], text: '#us1 #todo' })
+        const names = () => s.specs().map(b => b.name)
+        s.env._bin_buttons(t1)
+        const noFn = !!s.talkSpec()
+        s.win._voice_talk = { notFn: true }
+        s.env._bin_buttons(t1)
+        const nonFn = !!s.talkSpec()
+        const calls = []
+        s.win._voice_talk = arg => calls.push(arg)
+        s.env._bin_buttons(t1)
+        const orderNoVoice = names()
+        const spec = s.talkSpec()
+        s.win._voice = () => new Promise(() => {})
+        s.env._bin_buttons(t1)
+        const orderWithVoice = names()
+        const vIcon = s.voiceSpec()?.icon ?? null
+        const sNoHist = makeTalkStage({ rows: [{ id: 't1' }], withHistory: false })
+        const nhTodo = sNoHist.add('t1', { label: '#t1', text: spoken, tags: ['#todo'] })
+        sNoHist.win._voice_talk = () => {}
+        sNoHist.env._bin_buttons(nhTodo)
+        const orderNoHistNoVoice = sNoHist.specs().map(b => b.name)
+        sNoHist.win._voice = () => new Promise(() => {})
+        sNoHist.env._bin_buttons(nhTodo)
+        const orderNoHistWithVoice = sNoHist.specs().map(b => b.name)
+        const shownFor = it => (s.env._bin_buttons(it), !!s.talkSpec())
+        const sMiss = makeTalkStage({ rows: [{ id: 't1' }], withHook: 'missing' })
+        sMiss.win._voice_talk = () => {}
+        sMiss.env._bin_buttons(sMiss.add('t1', { label: '#t1', tags: ['#todo'] }))
+        const sThrow = makeTalkStage({ rows: [{ id: 't1' }], withHook: 'throw' })
+        sThrow.win._voice_talk = () => {}
+        sThrow.env._bin_buttons(sThrow.add('t1', { label: '#t1', tags: ['#todo'] }))
+        // Click gating: live repeated click works; wrong selection, held item, missing fn blocked; stale button calls at most once
+        s.env._bin_buttons(t1)
+        const freshBtn = s.talkSpec()
+        s.box.text = '#t1'
+        freshBtn?.press?.()
+        freshBtn?.press?.()
+        const afterTwoFresh = calls.length
+        s.box.text = '#n1'
+        freshBtn?.press?.()
+        const afterWrongSel = calls.length
+        s.box.text = '#t1'
+        const savedFn = s.win._voice_talk
+        delete s.win._voice_talk
+        freshBtn?.press?.()
+        const afterNoFn = calls.length
+        s.win._voice_talk = savedFn
+        const extraDup = { id: 't1dup', saved_id: 's-t1dup', label: '#t1', tags: ['#todo'] }
+        s.list.push(extraDup)
+        freshBtn?.press?.()
+        const afterBecameHeld = calls.length
+        s.list.pop()
+        s.todoer.deephash = 102 // button is now stale
+        freshBtn?.press?.()
+        freshBtn?.press?.()
+        const afterTwoStale = calls.length
+        s.env._bin_buttons(t1)
+        const staleNoFnBtn = s.talkSpec()
+        s.todoer.deephash = 103
+        delete s.win._voice_talk
+        staleNoFnBtn?.press?.()
+        s.win._voice_talk = savedFn
+        staleNoFnBtn?.press?.()
+        const afterStaleNoFn = calls.length
+        check(
+          'voice talk button: gating, look, distinct stroke icon, placement before voice, always optional, and stale button press guard',
+          {
+            noFn,
+            nonFn,
+            look: spec && [spec.name, spec.title, spec.color, spec.optional === true, !spec.fill, 'fixed' in spec, typeof spec.icon == 'string' && spec.icon.length > 0 && spec.icon !== vIcon],
+            orderNoVoice,
+            orderWithVoice,
+            orderNoHistNoVoice,
+            orderNoHistWithVoice,
+            forNone: shownFor(null),
+            forNote: shownFor(note),
+            forUnnamed: shownFor(unnamed),
+            forDup: shownFor(dup),
+            forUnsaved: shownFor(unsaved),
+            forMissHook: !!sMiss.talkSpec(),
+            forThrowHook: !!sThrow.talkSpec(),
+            counts: [afterTwoFresh, afterWrongSel, afterNoFn, afterBecameHeld, afterTwoStale, afterStaleNoFn],
+          },
+          {
+            noFn: false,
+            nonFn: false,
+            look: ['talk', 'Voice chat (Shift+v)', 'rgb(204, 204, 204)', true, true, false, true],
+            orderNoVoice: ['history', 'talk', 'agent', 'done', 'snooze', 'cancel', 'dnd', 'up', 'down'],
+            orderWithVoice: ['history', 'talk', 'voice', 'agent', 'done', 'snooze', 'cancel', 'dnd', 'up', 'down'],
+            orderNoHistNoVoice: ['agent', 'done', 'snooze', 'cancel', 'talk', 'dnd', 'up', 'down'],
+            orderNoHistWithVoice: ['agent', 'done', 'snooze', 'cancel', 'talk', 'voice', 'dnd', 'up', 'down'],
+            forNone: false,
+            forNote: false,
+            forUnnamed: false,
+            forDup: false,
+            forUnsaved: false,
+            forMissHook: false,
+            forThrowHook: false,
+            counts: [2, 2, 2, 2, 3, 3],
+          }
+        )
+      }
+
+      // 3. Payload shape, synchronous invocation, throw and rejected promise logged once via console.error
+      {
+        const s = makeTalkStage({ rows: [{ id: 't1' }] })
+        const t1 = s.add('t1', { label: '#t1', name: '', saved_id: 'sv-1', tags: ['#todo'], extra: 'secret' })
+        s.add('n1', { label: '#n1', tags: ['#n1'], tags_visible: [], text: '#n1 note' })
+        const seen = []
+        let inHandler = false
+        s.win._voice_talk = arg => {
+          seen.push({ arg, sync: inHandler, keys: Object.keys(arg), itemKeys: arg.item ? Object.keys(arg.item).sort() : null })
+          return 'ignored-value'
+        }
+        s.box.text = '#t1'
+        s.env._bin_buttons(t1)
+        const btn = s.talkSpec()
+        inHandler = true; btn?.press?.(); inHandler = false
+        inHandler = true; const kFollow = s.send('KeyV', { shiftKey: true }); inHandler = false
+        s.box.text = ''
+        inHandler = true; const kEmpty = s.send('KeyV', { shiftKey: true }); inHandler = false
+        s.box.text = '#n1'
+        inHandler = true; const kNote = s.send('KeyV', { shiftKey: true }); inHandler = false
+        // Sync throw
+        s.win._voice_talk = () => { throw new Error('sync talk boom') }
+        let threw = false
+        try { s.send('KeyV', { shiftKey: true }) } catch { threw = true }
+        const errAfterThrow = [...s.errors]
+        // Rejected promise
+        let unhandled = 0
+        const onUnh = () => { unhandled++ }
+        process.on('unhandledRejection', onUnh)
+        s.win._voice_talk = () => Promise.reject(new Error('async talk boom'))
+        s.send('KeyV', { shiftKey: true })
+        await s.flush()
+        process.removeListener('unhandledRejection', onUnh)
+        check(
+          'voice talk call: synchronous invocation, exact { item } payload (4 keys or null), return ignored, throw/rejection logged once via console.error',
+          {
+            seen,
+            taken: [kFollow.prevented, kEmpty.prevented, kNote.prevented],
+            threw,
+            errAfterThrow: errAfterThrow.length === 1 && errAfterThrow[0].includes('sync talk boom'),
+            errAfterReject: s.errors.length === 2 && s.errors[1].includes('async talk boom'),
+            warns: s.warns.length,
+            unhandled,
+            noVoiceState: s.win._todoer_voice ?? null,
+          },
+          {
+            seen: [
+              { arg: { item: { id: 't1', saved_id: 'sv-1', label: '#t1', name: null } }, sync: true, keys: ['item'], itemKeys: ['id', 'label', 'name', 'saved_id'] },
+              { arg: { item: { id: 't1', saved_id: 'sv-1', label: '#t1', name: null } }, sync: true, keys: ['item'], itemKeys: ['id', 'label', 'name', 'saved_id'] },
+              { arg: { item: null }, sync: true, keys: ['item'], itemKeys: null },
+              { arg: { item: null }, sync: true, keys: ['item'], itemKeys: null },
+            ],
+            taken: [true, true, true],
+            threw: false,
+            errAfterThrow: true,
+            errAfterReject: true,
+            warns: 0,
+            unhandled: 0,
+            noVoiceState: null,
+          }
+        )
+      }
+
+      // 4. Key modifiers, focused fields, repeat while held, held kind, absent function
+      {
+        const s = makeTalkStage({ rows: [{ id: 't1' }] })
+        s.add('t1', { label: '#t1', name: '#t1', tags: ['#todo'] })
+        s.add('u1', { label: '', name: 'u1', tags: ['#todo'], text: 'u1 #todo' })
+        s.box.text = '#t1'
+        const noFn = s.send('KeyV', { shiftKey: true })
+        let count = 0
+        s.win._voice_talk = () => { count++ }
+        const plain = s.send('KeyV', {})
+        const meta = s.send('KeyV', { shiftKey: true, metaKey: true })
+        const ctrl = s.send('KeyV', { shiftKey: true, ctrlKey: true })
+        const alt = s.send('KeyV', { shiftKey: true, altKey: true })
+        const fieldRes = []
+        for (const active of [{ tagName: 'INPUT' }, { tagName: 'TEXTAREA' }, { tagName: 'SELECT' }, { tagName: 'DIV', isContentEditable: true }]) {
+          s.doc.activeElement = active
+          fieldRes.push(s.send('KeyV', { shiftKey: true }).prevented)
+        }
+        s.doc.activeElement = null
+        const first = s.send('KeyV', { shiftKey: true })
+        const rep = s.send('KeyV', { shiftKey: true, repeat: true })
+        s.box.text = ''
+        const newFirst = s.send('KeyV', { shiftKey: true })
+        const newRep = s.send('KeyV', { shiftKey: true, repeat: true })
+        s.box.text = 'id:u1'
+        const held = s.send('KeyV', { shiftKey: true })
+        const heldRep = s.send('KeyV', { shiftKey: true, repeat: true })
+        check(
+          'voice talk key: Shift+KeyV alone, blocked in fields, repeats taken without extra call, untouched on held or absent function',
+          {
+            noFn: [noFn.prevented, noFn.ret],
+            mods: [plain.prevented, meta.prevented, ctrl.prevented, alt.prevented],
+            fieldRes,
+            follow: [first.prevented, rep.prevented],
+            fresh: [newFirst.prevented, newRep.prevented],
+            held: [held.prevented, held.ret, heldRep.prevented],
+            count,
+          },
+          {
+            noFn: [false, 'prior:KeyV'],
+            mods: [false, false, false, false],
+            fieldRes: [false, false, false, false],
+            follow: [true, true],
+            fresh: [true, true],
+            held: [false, 'prior:KeyV', false],
+            count: 2,
+          }
+        )
+      }
+
+      // 5. Leaves an active window._voice call untouched; plain v still stops voice
+      {
+        const s = makeTalkStage({ rows: [{ id: 't1' }] })
+        const t1 = s.add('t1', { label: '#t1', name: '#t1', tags: ['#todo'], text: '#t1 #todo\n' + encodeInert('agent\nspoken line') })
+        const voiceSigs = []
+        const talkArgs = []
+        s.win._voice = p => { voiceSigs.push(p.signal); return new Promise(() => {}) }
+        s.win._voice_talk = p => talkArgs.push(p)
+        s.box.text = '#t1'
+        s.env._bin_buttons(t1)
+        s.send('KeyV', {})
+        const runRef = s.win._todoer_voice
+        const optWhileOn = s.specs().filter(b => b.optional).map(b => b.name)
+        s.talkSpec()?.press?.()
+        s.send('KeyV', { shiftKey: true })
+        const during = [s.win._todoer_voice === runRef, voiceSigs.length, voiceSigs[0]?.aborted, talkArgs.length, s.voiceSpec()?.title, s.voiceSpec()?.color, !!s.voiceSpec()?.optional]
+        s.send('KeyV', {})
+        check(
+          'voice talk leaves active window._voice untouched on click and Shift+v while plain v still stops it',
+          { optWhileOn, during, afterV: [voiceSigs[0]?.aborted, s.win._todoer_voice ?? null, talkArgs.length] },
+          { optWhileOn: ['talk', 'dnd'], during: [true, 1, false, 2, 'Stop the voice (v)', 'rgb(102, 255, 255)', false], afterV: [true, null, 2] }
+        )
+      }
+
+      // 6. One key event across a code update (old hook + new hook) calls window._voice_talk once
+      {
+        const win = makeWin()
+        const s1 = makeTalkStage({ win, rows: [{ id: 't1' }], deephash: 101 })
+        const hook1 = win._on_key
+        const s2 = makeTalkStage({ win, rows: [{ id: 't1' }], deephash: 102 })
+        const hook2 = win._on_key
+        s1.add('t1', { label: '#t1', name: '#t1', tags: ['#todo'] })
+        s2.add('t1', { label: '#t1', name: '#t1', tags: ['#todo'] })
+        s1.box.text = '#t1'
+        s2.box.text = '#t1'
+        const calls = []
+        let shiftFocus = false
+        win._voice_talk = arg => {
+          calls.push(arg)
+          if (shiftFocus) s2.doc.activeElement = { tagName: 'INPUT' }
+        }
+        let p1 = false, p2 = false
+        const sharedEv = { shiftKey: true, preventDefault: () => { if (!p1) p1 = true; else p2 = true } }
+        hook1('KeyV', sharedEv)
+        const after1 = calls.length
+        hook2('KeyV', sharedEv)
+        const after2 = calls.length
+        let p3 = false, p4 = false
+        shiftFocus = true
+        const focusEv = { shiftKey: true, preventDefault: () => { if (!p3) p3 = true; else p4 = true } }
+        hook1('KeyV', focusEv)
+        hook2('KeyV', focusEv)
+        check(
+          'voice talk cross-update dedupe: same key event through old and new hooks calls once and both preventDefault; next event acts',
+          [hook1 !== hook2, after1, after2, calls.length, p1, p2, p3, p4, s1.prior.length, s2.prior.length],
+          [true, 1, 1, 2, true, true, true, true, 0, 0]
+        )
+      }
+
+      // 7. Shortcuts menu active predicates
+      {
+        const s = makeTalkStage({ rows: [{ id: 't1' }] })
+        s.add('t1', { label: '#t1', name: '#t1', tags: ['#todo'] })
+        s.add('n1', { label: '#n1', name: '#n1', tags: ['#n1'], tags_visible: [], text: '#n1 plain' })
+        s.add('u1', { label: '', name: 'u1', tags: ['#todo'], text: 'u1 #todo' })
+        const rows = s.win._shortcuts.todoer.filter(e => e.keys == 'Shift+v')
+        const act = box => (s.box.text = box, rows.map(r => r.active()))
+        const off = [act('#t1'), act(''), act('#n1'), act('id:u1')]
+        s.win._voice_talk = () => {}
+        const on = [act('#t1'), act(''), act('#n1'), act('id:u1')]
+        check(
+          'voice talk shortcuts: two Shift+v rows gated on window._voice_talk and _talk_kind',
+          { does: rows.map(r => r.does), off, on },
+          {
+            does: ['talk in this chat', 'start a new voice chat'],
+            off: [[false, false], [false, false], [false, false], [false, false]],
+            on: [[true, false], [false, true], [false, true], [false, false]],
+          }
+        )
+      }
+
+      // 8. Layout widths and optional drop order with both functions (key_buttons geometry + fallback toolbar)
+      {
+        const kbSrc = fs.readFileSync(path.join(__dirname, '..', 'key_buttons.js'), 'utf8')
+        const kbCtx = vm.createContext({ window: {}, document: {}, _this: { id: 'kb', deephash: 'h' }, _item: () => null })
+        vm.runInContext(kbSrc.slice(0, kbSrc.indexOf('\nfunction key_buttons_create')) + '; globalThis._L = KEY_BUTTONS_LOOK; globalThis._g = key_buttons_backdrop_geom; globalThis._rt = key_buttons_reload_touch', kbCtx)
+        const L = kbCtx._L
+        const s = makeTalkStage({ rows: [{ id: 't1', bell: true }], withPeer: true, withHistory: true })
+        const t1 = s.add('t1', { label: '#t1', name: '#t1', tags: ['#todo'], text: '#t1 #todo\n' + encodeInert('agent\nhi') })
+        const maxAndInline = (v, t) => {
+          if (v) s.win._voice = () => new Promise(() => {}); else delete s.win._voice
+          if (t) s.win._voice_talk = () => {}; else delete s.win._voice_talk
+          s.env._bin_buttons(t1)
+          const m = s.win._key_buttons_guests.max
+          return [m, kbCtx._g(L, m, 0, true).w_piece]
+        }
+        const modes = [maxAndInline(false, false), maxAndInline(true, false), maxAndInline(false, true), maxAndInline(true, true)]
+        const dropAt = (specs, limit, mobile) => {
+          const size = mobile ? L.size : L.reload.size
+          const left = mobile ? kbCtx._rt(L).left : L.reload.left
+          const fw = list => {
+            const n = list.length, f = list.filter(b => b.fixed).length
+            return 2 * left + n * size + (n - 1) * L.gap + (f > 0 && f < n ? L.group - L.gap : 0)
+          }
+          const vis = [...specs.filter(b => !b.fixed), ...specs.filter(b => b.fixed)]
+          const hid = []
+          while (vis.length > 1 && fw(vis) > limit) {
+            const pickIdx = vis.findIndex(b => b.optional)
+            if (pickIdx < 0) break
+            hid.push(vis.splice(pickIdx, 1)[0].name)
+          }
+          return [hid, vis.length, fw(vis)]
+        }
+        const fullSpecs = s.specs()
+        const mob = [482, 481, 444, 443, 406, 405, 390, 375].map(w => [w, ...dropAt(fullSpecs, w, true)])
+        const desk = [394, 393, 364, 363, 334, 333, 304].map(w => [w, ...dropAt(fullSpecs, w, false)])
+        s.box.text = '#t1'
+        s.send('KeyV', {}) // voice on (non-optional)
+        const mobVoiceOn = [482, 481, 444, 443, 406].map(w => [w, ...dropAt(s.specs(), w, true)])
+        s.send('KeyV', {}) // voice off
+        // Fallback own toolbar (_bin_buttons_room): drops talk before voice, dnd, history (and talk before dnd, history, voice while voice is on)
+        const makeBtn = name => ({ name, hidden: false })
+        const runRoom = (room, voiceOn) => {
+          const btns = ['up', 'history', 'talk', 'voice', 'dnd', 'agent'].map(makeBtn)
+          const piece = {
+            hidden: false,
+            childElementCount: btns.length,
+            querySelector: sel => btns.find(b => sel == 'button.' + b.name) ?? null,
+            getBoundingClientRect: () => ({ width: btns.filter(b => !b.hidden).length * 42 + 28 }),
+          }
+          const origQS = s.doc.querySelector
+          s.win.innerWidth = room
+          s.doc.querySelector = sel => (sel == '.todoer-bin-buttons' ? piece : null)
+          if (voiceOn) s.send('KeyV', {})
+          s.env._bin_buttons_room()
+          const stopped = voiceOn ? !s.win._todoer_voice : null
+          if (s.win._todoer_voice) s.win._todoer_voice = null
+          s.doc.querySelector = origQS
+          return [btns.filter(b => b.hidden).map(b => b.name), stopped]
+        }
+        check(
+          'voice talk widths: max 10/11/12 (664/694/724 px), strip drops talk before voice and dnd, fallback toolbar drops talk first',
+          {
+            fullLen: fullSpecs.length,
+            modes,
+            mob,
+            desk,
+            mobVoiceOn,
+            roomOff: [280, 238, 196, 154, 112].map(w => runRoom(w, false)[0]),
+            roomOn: [238, 196, 154, 112].map(w => runRoom(w, true)),
+          },
+          {
+            fullLen: 12,
+            modes: [[10, 664], [11, 694], [11, 694], [12, 724]],
+            mob: [
+              [482, [], 12, 482],
+              [481, ['talk'], 11, 444],
+              [444, ['talk'], 11, 444],
+              [443, ['talk', 'voice'], 10, 406],
+              [406, ['talk', 'voice'], 10, 406],
+              [405, ['talk', 'voice', 'dnd'], 9, 368],
+              [390, ['talk', 'voice', 'dnd'], 9, 368],
+              [375, ['talk', 'voice', 'dnd'], 9, 368],
+            ],
+            desk: [
+              [394, [], 12, 394],
+              [393, ['talk'], 11, 364],
+              [364, ['talk'], 11, 364],
+              [363, ['talk', 'voice'], 10, 334],
+              [334, ['talk', 'voice'], 10, 334],
+              [333, ['talk', 'voice', 'dnd'], 9, 304],
+              [304, ['talk', 'voice', 'dnd'], 9, 304],
+            ],
+            mobVoiceOn: [
+              [482, [], 12, 482],
+              [481, ['talk'], 11, 444],
+              [444, ['talk'], 11, 444],
+              [443, ['talk', 'dnd'], 10, 406],
+              [406, ['talk', 'dnd'], 10, 406],
+            ],
+            roomOff: [[], ['talk'], ['talk', 'voice'], ['talk', 'voice', 'dnd'], ['history', 'talk', 'voice', 'dnd']],
+            roomOn: [[['talk'], false], [['talk', 'dnd'], false], [['history', 'talk', 'dnd'], false], [['history', 'talk', 'voice', 'dnd'], true]],
+          }
+        )
+      }
+
+      // 9. Hostile label and text stay raw text; strip specs match a harmless item identically
+      {
+        const macro = '<' + '<alert(3)>>'
+        const evilLabel = `#evil<img src=x onerror="alert(1)"><script>alert(2)</script>${macro}`
+        const s = makeTalkStage({ rows: [{ id: 'safe' }, { id: 'evil' }] })
+        const safe = s.add('safe', { label: '#safe', name: '#safe', tags: ['#todo'], text: '#safe #todo plain' })
+        const evil = s.add('evil', { label: evilLabel, name: evilLabel, tags: ['#todo'], text: `${evilLabel} #todo ${macro}` })
+        const got = []
+        s.win._voice_talk = arg => got.push(arg)
+        const snap = () => s.specs().map(b => [b.name, b.title, b.color, !!b.optional, !!b.fixed, b.icon])
+        s.env._bin_buttons(safe)
+        const safeSnap = snap()
+        s.env._bin_buttons(evil)
+        const evilSnap = snap()
+        s.box.text = 'id:evil'
+        s.talkSpec()?.press?.()
+        s.send('KeyV', { shiftKey: true })
+        check(
+          'voice talk hostile: markup, script tag, and macro opener passed as raw strings and strip specs match harmless item',
+          [got, JSON.stringify(evilSnap) === JSON.stringify(safeSnap)],
+          [
+            [
+              { item: { id: 'evil', saved_id: 's-evil', label: evilLabel, name: evilLabel } },
+              { item: { id: 'evil', saved_id: 's-evil', label: evilLabel, name: evilLabel } },
+            ],
+            true,
+          ]
+        )
+      }
+    }
   })())
   // the item's files are embedded in the #todoer item's own text, where the app expands every
   // macro opener that no backslash escapes, also in code and comments (a preview of another item
@@ -36827,13 +37423,16 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       'hidden context tag',
       'SHOW:',
       'default template alone',
+      'Voice chat (experimental)',
+      'window._voice_talk',
+      '_talk_kind',
     ]
     check(
       'todoer.md & todoer.js: short visible text, js_table(/^[a-z]/) filter, and reference block keeps old bullets and voice reference',
       {
         functionsPattern: /<<\s*js_table\(\/\^\[a-z\]\/\)\s*>>/.test(visible),
         visibleUnder1500: visible.length < 1500,
-        noVoiceVisible: !visible.includes('Voice (experimental)'),
+        noVoiceVisible: !visible.includes('Voice (experimental)') && !visible.includes('Voice chat (experimental)'),
         missingRef: phrases.filter(p => !ref.includes(p)),
       },
       { functionsPattern: true, visibleUnder1500: true, noVoiceVisible: true, missingRef: [] }
