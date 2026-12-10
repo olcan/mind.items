@@ -2999,7 +2999,7 @@ function _voice_button(target, can = _voice_can(target)) {
   return { ...spec, ...(run ? { title: 'Stop the voice (v)', color: 'rgb(102, 255, 255)', optional: false } : { optional: true }), press }
 }
 const _talk_has = () => typeof window != 'undefined' && typeof window._voice_talk == 'function'
-const _talk_notify = { action: 'talk', title: 'Talk about this', prefix: "[voice] (from a notification's button, not spoken) Tell me about this:" }
+const _talk_notify = { action: 'talk', title: 'Talk about this', prefix: "[voice] Tell me about this:" }
 const _talk_can_bg_text = () => _talk_has() && window._voice_talk.supportsText === true && window._voice_talk.supportsBackgroundText === true && !window._readonly
 // the talk button's saved-item lookup and text (see the header): reason, then strict name without hash sign or `id:` and saved id
 const _talk_notify_safe = /^[A-Za-z0-9_/-]{1,120}$/

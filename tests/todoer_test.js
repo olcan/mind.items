@@ -8421,7 +8421,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     // 7. Notification "Talk about this" action button (supportsText + supportsBackgroundText, worker talk flag, saved item, delivery-time text, dedicated types)
     {
       const wantAction = [{ action: 'talk', title: 'Talk about this' }]
-      const prefix = "[voice] (from a notification's button, not spoken) Tell me about this:"
+      const prefix = "[voice] Tell me about this:"
       const NOTIFY_CLICK_TALK_TYPE = 'mindpage:notificationclick:talk'
       const NOTIFY_CLICK_TALK_QUERY = 'mindpage:notificationclick:talk:query'
       const makeTalkFn = (fn = () => {}) => Object.assign(fn, { supportsText: true, supportsBackgroundText: true })
@@ -23364,7 +23364,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         vm.runInContext(oldSrc, oldCtx)
         w.env._on_notify_message = oldCtx._on_notify_message
       }
-      const talkPrefix = "[voice] (from a notification's button, not spoken) Tell me about this:"
+      const talkPrefix = "[voice] Tell me about this:"
 
       check('notify relay exports dedicated talk click and query message types',
         [ncMod.NOTIFICATION_CLICK_TALK_TYPE, ncMod.NOTIFICATION_CLICK_TALK_QUERY],
