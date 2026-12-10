@@ -35,8 +35,8 @@ const dndPick = () => [
 ]
 const optConsts = names => names.map(name => src.match(new RegExp(`\\nconst ${name} = [^\\n]*\\n`))?.[0] ?? '').join('')
 const snoozePairConsts = optConsts(['SNOOZE_SOMEDAY', '_is_someday', '_snooze_count'])
-const notifyTalkConsts = optConsts(['NOTIFY_CLICK_TALK_TYPE', 'NOTIFY_CLICK_TALK_QUERY', 'NOTIFY_CLICK_DONE_TYPE', 'NOTIFY_CLICK_DONE_QUERY', 'NOTIFY_CLICK_BELL_TYPE', 'NOTIFY_CLICK_BELL_QUERY', '_NOTIFY_WAIT_RE', '_NOTIFY_TODO_TAG'])
-const notifyBtnPick = () => optPickTop(['_notify_is_todo', '_notify_write_caps', '_notify_can_quiet', '_notify_bell_count', '_notify_wait_mark', '_notify_second', '_notify_quiet_kind', '_notify_bell_match', '_notify_done_refused', '_notify_done_notice', '_notify_log_refusal', '_notify_log_done'])
+const notifyTalkConsts = optConsts(['NOTIFY_CLICK_TALK_TYPE', 'NOTIFY_CLICK_TALK_QUERY', 'NOTIFY_CLICK_DONE_TYPE', 'NOTIFY_CLICK_DONE_QUERY', 'NOTIFY_CLICK_BELL_TYPE', 'NOTIFY_CLICK_BELL_QUERY', 'NOTIFY_CLICK_SNOOZE_TYPE', 'NOTIFY_CLICK_SNOOZE_QUERY', '_NOTIFY_WAIT_RE', '_NOTIFY_TODO_TAG'])
+const notifyBtnPick = () => optPickTop(['_notify_is_todo', '_notify_write_caps', '_notify_snooze_busy', '_notify_snooze_blocks', '_notify_can_quiet', '_notify_nonneg', '_notify_bell_count', '_notify_snooze_id', '_notify_snooze_spec', '_notify_snooze_match', '_notify_wait_mark', '_notify_list_has', '_notify_second', '_notify_quiet_kind', '_notify_bell_match', '_notify_done_refused', '_notify_done_notice', '_notify_log_refusal', '_notify_log_done', '_notify_open_snooze'])
 const consts = ['_LIST_BINS', '_pending_commands', 'TODOER_VERSION', 'HGRAB_RADIUS', 'HGRAB_RATIO', 'SAVE_WAIT_MS', 'SAVE_POLL_MS', 'RESUME_GAP_MS', 'RESUME_HOLD_MS', 'SWEEP_PERIOD_MS', 'SWEEP_HIDDEN_MS', '_url_char', 'SNOOZE_LAST_KEY', 'NOTIFY_ATTENTION', 'NOTIFY_REASONS', 'NOTIFIER_KEY', 'NOTIFIER_STALE_MS', 'NOTIFIER_REFRESH_MS', '_notify_text', '_notify_permission', '_notifier_id', '_seen_record', 'CHAT_DELIMITER', 'REPLY_FOOTER', 'UNSNOOZE_SKEW_MS', 'ITEM_STAMP_MAX_AGE_MS', '_snooze_record', '_wait_key', '_item_wait_key', '_wait_key_of', 'NOTIFY_CLICK_TYPE', 'NOTIFY_CLICK_QUERY', 'NOTIFY_CLICK_STATUS', 'NOTIFY_CLICK_RELAY', 'NOTIFY_CLICK_READY', 'NOTIFY_CLICK_RECEIVED', 'NOTIFY_SW_WAIT_MS', '_notify_tag', 'NOTIFY_TEST_DELAY_MS', '_BIN_DRAFT', '_BIN_REFUSAL', 'SEND_KEY', 'SEND_CHANNEL', 'SEND_LIST_QUERY', 'SEND_ACK_MS', 'SEND_TAKE_MS', 'SEND_SAVE_MS', 'SEND_HELLO_MS', 'SEND_STALE_MS', '_send_account', '_send_beats', '_send_target_id', '_send_user_input', '_send_linked', 'SEND_HOLD_MS', 'SEND_HOLD_STEP_MS', 'SEND_ROW_EDGE', 'SEND_ROW_FOOT', 'SEND_ROW_DEPTH', '_ROW_STRIP_SEL'].map(name => src.match(new RegExp(`\\nconst ${name} = [^\\n]*\\n`))[0]).join('') + snoozePairConsts + notifyTalkConsts
 const delimiter = '[\\s<>&?!,.;:"\'`(){}\\[\\]]'
 // the clock the evaluated source reads: live, or frozen at __now by the callback rows below
@@ -1134,20 +1134,22 @@ check('replies: a quoted vault opener inside the body counts nothing', _vault_re
 check('reply line: the first text line of the last inert region, the frame dropped', _reply_line(REPLY), 'Two parts: alpha and beta.')
 check('reply line: the real reply\'s first line, not the quoted opener', _reply_line(QUOTING_AGENT), 'Like this line:')
 check('reply line: the last region (an earlier reply\'s body is not it)', _reply_line(REPLY + `\n<<user>> go on\n${FOOTER2}\n${inert('The second answer.')}`), 'The second answer.')
-check('reply line: default 120 for rows (150 clipped), explicit 200 for notifications (150 and 200 kept, 201 and 250 clipped)', [
+check('reply line: default 120 for rows (150 clipped), explicit 500 for notifications (150, 499, and 500 kept, 501 and 550 clipped)', [
   _reply_line(inert('x'.repeat(120))),
   _reply_line(inert('x'.repeat(150))),
-  _reply_line(inert('x'.repeat(150)), undefined, 200),
-  _reply_line(inert('x'.repeat(200)), undefined, 200),
-  _reply_line(inert('x'.repeat(201)), undefined, 200),
-  _reply_line(inert('x'.repeat(250)), undefined, 200),
+  _reply_line(inert('x'.repeat(150)), undefined, 500),
+  _reply_line(inert('x'.repeat(499)), undefined, 500),
+  _reply_line(inert('x'.repeat(500)), undefined, 500),
+  _reply_line(inert('x'.repeat(501)), undefined, 500),
+  _reply_line(inert('x'.repeat(550)), undefined, 500),
 ], [
   'x'.repeat(120),
   'x'.repeat(119) + '…',
   'x'.repeat(150),
-  'x'.repeat(200),
-  'x'.repeat(199) + '…',
-  'x'.repeat(199) + '…',
+  'x'.repeat(499),
+  'x'.repeat(500),
+  'x'.repeat(499) + '…',
+  'x'.repeat(499) + '…',
 ])
 check('reply line: none', _reply_line('<<user>> hi'), '')
 // the flow: the baseline at welcome, a remote change with one more reply notifies with the chat's
@@ -1306,20 +1308,22 @@ check('item preview: duplicate non-todo label and unlabeled items use first visi
   preview_of({ name: 'id:u2', label: '', text: 'Only line' }),
   preview_of({ name: 'id:u3', label: '', text: '<!-- leading comment -->\nFirst visible\nSecond visible' }),
 ], [['[item] #dup first line', 'Second line'], ['[item] Title line', 'Second line'], ['[item] Only line', ''], ['[item] First visible', 'Second visible']])
-check('item preview: default 120 for rows (150 clipped), explicit 200 for notifications while title stays 80', [
+check('item preview: default 120 for rows (150 clipped), explicit 500 for notifications while title stays 80', [
   preview_of({ name: '#note/a', label: '#note/a', text: '#note/a\n' + 'z'.repeat(150) }),
-  _item_preview({ name: '#note/a', label: '#note/a', text: '#note/a\n' + 'z'.repeat(150) }, 200).body,
-  _item_preview({ name: '#note/a', label: '#note/a', text: '#note/a\n' + 'z'.repeat(200) }, 200).body,
-  _item_preview({ name: '#note/a', label: '#note/a', text: '#note/a\n' + 'z'.repeat(201) }, 200).body,
-  preview_of({ name: 'id:u4', label: '', text: 't'.repeat(100) + '\n' + 'y'.repeat(210) }),
-  _item_preview({ name: 'id:u4', label: '', text: 't'.repeat(100) + '\n' + 'y'.repeat(210) }, 200).body,
+  _item_preview({ name: '#note/a', label: '#note/a', text: '#note/a\n' + 'z'.repeat(150) }, 500).body,
+  _item_preview({ name: '#note/a', label: '#note/a', text: '#note/a\n' + 'z'.repeat(499) }, 500).body,
+  _item_preview({ name: '#note/a', label: '#note/a', text: '#note/a\n' + 'z'.repeat(500) }, 500).body,
+  _item_preview({ name: '#note/a', label: '#note/a', text: '#note/a\n' + 'z'.repeat(501) }, 500).body,
+  preview_of({ name: 'id:u4', label: '', text: 't'.repeat(100) + '\n' + 'y'.repeat(510) }),
+  _item_preview({ name: 'id:u4', label: '', text: 't'.repeat(100) + '\n' + 'y'.repeat(510) }, 500).body,
 ], [
   ['[item] #note/a', 'z'.repeat(119) + '…'],
   'z'.repeat(150),
-  'z'.repeat(200),
-  'z'.repeat(199) + '…',
+  'z'.repeat(499),
+  'z'.repeat(500),
+  'z'.repeat(499) + '…',
   ['[item] ' + 't'.repeat(79) + '…', 'y'.repeat(119) + '…'],
-  'y'.repeat(199) + '…',
+  'y'.repeat(499) + '…',
 ])
 // three triggers, baseline, both arrival orders (creation + edit whose first visible line changes)
 const saved_now = context.__now
@@ -4385,6 +4389,80 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     check('delivery: the delisting renders again and the marker is plain', [deliver(), shown()], [[4, false], '<mark>#todo</mark> [proposal] fix the cache'])
     mounted.pinned.tags = []
     check('delivery: another item\'s store renders nothing, as before', [ctx._on_global_store_change('pinned', true), renders], [undefined, 4])
+  }
+  // order save task scheduled by __render on a delegated list after one of its rows' items is deleted
+  // locally before the next render detaches the old list element: must look up silently (no _item error
+  // log), exit cleanly with null (no TypeError reading saved_id), skip saving, and keep _orderAfterDrag
+  // for the subsequent render
+  {
+    const del = world({
+      extra: {
+        d1: { text: '#del_keep #todo keep delegated row', label: '#del_keep' },
+        d2: { text: '#del_gone #todo deleted delegated chat row', label: '#del_gone' },
+      },
+    })
+    const { ctx, widget, pinned } = del
+    const delState = { held: 'agent', reason: 'checkin', epoch: 1, surfaced: 1 }
+    const d1 = del.item('d1')
+    const d2 = del.item('d2')
+    d1._global_store = { _agent: { state: delState } }
+    d2._global_store = { _agent: { state: delState } }
+    let live = [d1, d2]
+    const timers = []
+    const tasks = new Map()
+    const itemErrors = []
+    let saves = 0
+    pinned.store.w = { options: { delegated: true } }
+    pinned._global_store = {}
+    pinned.save_global_store = () => { saves++ }
+    widget._orderAfterDrag = ['d2', 'd1']
+    ctx.window._server_confirmed = true
+    ctx.window._server_current = true
+    ctx._items = () => live
+    ctx._item = (ref, opts) => {
+      const found = live.find(it => it.id == ref || it.saved_id == ref) ?? null
+      if (!found && !opts?.silent) itemErrors.push(`_item '${ref}' not found`)
+      return found
+    }
+    ctx.setTimeout = fn => (timers.push(fn), timers.length)
+    ctx.dispatch_task = (name, fn) => void tasks.set(name, fn)
+    ctx.Sortable = {
+      dragged: null,
+      create: (elem, options) => {
+        const inst = {
+          options,
+          toArray: () => elem.children.map(c => c.getAttribute('data-id')),
+          save() { options.store?.set?.(inst) },
+          sort() {},
+          destroy() {},
+        }
+        return inst
+      },
+    }
+    ctx.clone_deep = v => JSON.parse(JSON.stringify(v))
+    ctx.equal = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+    ctx.pick_by = (o, fn) => Object.fromEntries(Object.entries(o).filter(([, v]) => fn(v)))
+    vm.runInContext(optPickTop(['_order_kept', '_merged_order', '_order_save_step', '_order_blocked', '_held', '_corpus_current']).join('\n'), ctx)
+    del.render()
+    const renderedBefore = del.ids()
+    timers.splice(0).forEach(fn => fn())
+    const taskNames = [...tasks.keys()]
+    live = [d1]
+    let threw = null
+    let resStale = 'unset'
+    try {
+      resStale = tasks.get('save.w.delegated')()
+    } catch (e) {
+      threw = `${e.name}: ${e.message}`
+    }
+    const afterStale = [renderedBefore, taskNames, threw, [...itemErrors], resStale, saves, { ...pinned._global_store }, [...widget._orderAfterDrag]]
+    // subsequent render drops d2 and its save task persists the surviving row order
+    del.render()
+    timers.splice(0).forEach(fn => fn())
+    const resFresh = tasks.get('save.w.delegated')()
+    check('order save (delegated row deleted before re-render): exits silently with null and leaves pending drag order for next render',
+      [...afterStale, del.ids(), itemErrors, resFresh, saves, pinned._global_store._todoer?.delegated, widget._orderAfterDrag],
+      [['d1', 'd2'], ['save.w.delegated'], null, [], null, 0, {}, ['d2', 'd1'], ['d1'], [], null, 1, 's-d1', undefined])
   }
   // ROWS THAT ARE NOT TODOS (the owner's list of what waits on them, 2026-11-23): a chat whose LAST
   // turn is a bridge reply that the owner has not cleared has a row in the main list: a bell mark
@@ -8768,7 +8846,9 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         const DONE_QUERY = 'mindpage:notificationclick:done:query'
         const BELL_TYPE = 'mindpage:notificationclick:bell'
         const BELL_QUERY = 'mindpage:notificationclick:bell:query'
-        const ALL_QUIET = ['talk', 'done', 'bell']
+        const SNOOZE_TYPE = 'mindpage:notificationclick:snooze'
+        const SNOOZE_QUERY = 'mindpage:notificationclick:snooze:query'
+        const ALL_QUIET = ['talk', 'done', 'bell', 'snooze']
         const WAIT_MARK_RE = /^[ri]:[0-9a-f]{1,8}:[0-9a-f]{1,8}$/
         const F_UNI = "'vault/supervisor · run-1 · 2026-12-10 08:00 ✓'"
         const F_TWO = "'vault/supervisor · run-2 · 2026-12-10 08:05 ✓'"
@@ -8913,7 +8993,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         check('notify button matrix (without talk): picks exact second button per reason and list and omits on delegated non-checkin',
           [noTalk.uns.actions, noTalk.uns.data, noTalk.rep.actions, WAIT_MARK_RE.test(noTalk.rep.data.bell), noTalk.rep.data.bell?.[0], noTalk.itm.actions, WAIT_MARK_RE.test(noTalk.itm.data.bell), noTalk.itm.data.bell?.[0], noTalk.todoItm.actions, noTalk.delTodoItm.actions, noTalk.chatTodo.actions, 'bell' in noTalk.chatTodo.data, noTalk.delChatTodo.actions, noTalk.hiddenTodoChat.actions, noTalk.chk.actions, noTalk.chk.data, noTalk.question.actions, noTalk.question.data, noTalk.proposal.actions, noTalk.done.actions, noTalk.snoozed.actions, noTalk.delChild.actions, noTalk.delOther.actions, noTalk.bad.actions],
           [
-            undefined, { source: 'todoer', item: 's-u1' },
+            [{ action: 'snooze', title: 'Snooze' }], { source: 'todoer', item: 's-u1', snooze: { count: 2, surfaced: 0 } },
             [{ action: 'bell', title: 'Clear bell' }], true, 'r',
             [{ action: 'bell', title: 'Clear bell' }], true, 'i',
             [{ action: 'done', title: 'Done' }],
@@ -8936,7 +9016,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         check('notify button matrix (with talk): talk first, second after, never more than two',
           [withTalk.uns.actions, withTalk.rep.actions, withTalk.itm.actions, withTalk.chk.actions, withTalk.question.actions, withTalk.proposal.actions, withTalk.done.actions, withTalk.delChild.actions, withTalk.delOther.actions],
           [
-            [T],
+            [T, { action: 'snooze', title: 'Snooze' }],
             [T, { action: 'bell', title: 'Clear bell' }],
             [T, { action: 'bell', title: 'Clear bell' }],
             [T, { action: 'bell', title: 'Clear bell' }],
@@ -8947,15 +9027,18 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             [T],
           ])
 
-        for (const [label, q] of [
-          ['quietActions: [talk]', ['talk']],
-          ['legacy talk: true only', null],
+        for (const [label, q, hasDB] of [
+          ['quietActions: [talk]', ['talk'], false],
+          ['quietActions without snooze', ['talk', 'done', 'bell'], true],
+          ['legacy talk: true only', null, false],
         ]) {
           const limited = await actionsOf(true, q, true)
           const limitedNoExt = await actionsOf(false, q, true)
-          check(`notify button matrix (${label}): suppresses unadvertised quiet actions, keeping talk where enabled`,
+          const D = { action: 'done', title: 'Done' }
+          const B = { action: 'bell', title: 'Clear bell' }
+          check(`notify button matrix (${label}): suppresses snooze (and unadvertised quiet actions), keeping talk where enabled`,
             [limited.question.actions, limited.rep.actions, limited.itm.actions, limited.chk.actions, limited.uns.actions, limitedNoExt.question.actions, limitedNoExt.rep.actions, limitedNoExt.chk.actions, limitedNoExt.uns.actions],
-            [[T], [T], [T], [T], [T], undefined, undefined, undefined, undefined])
+            [hasDB ? [T, D] : [T], hasDB ? [T, B] : [T], hasDB ? [T, B] : [T], hasDB ? [T, B] : [T], [T], hasDB ? [D] : undefined, hasDB ? [B] : undefined, hasDB ? [B] : undefined, undefined])
         }
 
         // read-only, unsaved, itemless, missing bell identity, and page fallbacks omit second button
@@ -9119,6 +9202,152 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           check('notify bell hostile data: every malformed value rejected with zero store writes or alerts',
             [badResults.every(r => r === false), dc._saves() - savesBefore, ctx.s.alerts],
             [true, 0, []])
+        }
+
+        // Receipt: snooze uses its own message types strictly, ignoring ordinary messages with action: 'snooze', and selects/focuses before opening dialog
+        {
+          const ctx = setup()
+          const { env } = ctx.s
+          const todo = ctx.wireTodo('sn-ok', null, '#todo snooze me', { todoer: { notify: true } })
+          const noFlag = ctx.wireTodo('sn-nf', null, '#todo no opt in')
+          const del = ctx.wireTodo('sn-del', { held: 'agent', reason: 'working', epoch: 1 }, '#todo delegated', { todoer: { notify: true } })
+          const doneIt = ctx.wireTodo('sn-done', null, '#done already', { todoer: { notify: true } })
+          doneIt.tags = ['#done']; doneIt.tags_visible = ['#done']
+          const noSel = ctx.wireTodo('sn-no', null, '#todo unselectable', { selectResult: false, todoer: { notify: true } })
+          const snId = { count: 0, surfaced: 0 }
+          const data = { source: 'todoer', item: 's-sn-ok', snooze: snId }
+          const qRes = env._on_notify_message({ source: ctx.sw.worker, data: { type: SNOOZE_QUERY, id: 'qs1', tag: 'todoer:s-sn-ok', data, action: 'snooze' } })
+          ctx.sw.postedToWorker.length = 0
+          const ordQuery = env._on_notify_message({ source: ctx.sw.worker, data: { type: NOTIFY_CLICK_QUERY, id: 'qs-oq', tag: 'todoer:s-sn-ok', data, action: 'snooze' } })
+          const ordClick = env._on_notify_message({ source: ctx.sw.worker, data: { type: NOTIFY_CLICK_TYPE, id: 'qs-oc', tag: 'todoer:s-sn-ok', data, action: 'snooze' } })
+          const misAction = env._on_notify_message({ source: ctx.sw.worker, data: { type: SNOOZE_TYPE, id: 'qs-ma', tag: 'todoer:s-sn-ok', data, action: 'done' } })
+          const ordPosted = ctx.sw.postedToWorker.length
+          const itemless = env._on_notify_message({ source: ctx.sw.worker, data: { type: SNOOZE_TYPE, id: 'qs-0', tag: 'todoer:test', data: { source: 'todoer', item: null, snooze: snId }, action: 'snooze' } })
+          const failSel = env._on_notify_message({ source: ctx.sw.worker, data: { type: SNOOZE_TYPE, id: 'qs-f', tag: 'todoer:s-sn-no', data: { source: 'todoer', item: 's-sn-no', snooze: snId }, action: 'snooze' } })
+          const badSnoozes = [undefined, null, '0:0', 0, [], {}, { count: 0 }, { surfaced: 0 }, { count: -1, surfaced: 0 }, { count: 0, surfaced: -1 }, { count: 1.5, surfaced: 0 }, { count: 0, surfaced: 1.5 }, { count: '0', surfaced: 0 }, { count: NaN, surfaced: 0 }, { count: Infinity, surfaced: 0 }, { count: Number.MAX_SAFE_INTEGER + 1, surfaced: 0 }, { count: 0, surfaced: Number.MAX_SAFE_INTEGER + 1 }, { count: 0, surfaced: 0, extra: 1 }, Object.create({ count: 0, surfaced: 0 })]
+          const badSnOk = badSnoozes.every((snooze, i) => {
+            ctx.sw.postedToWorker.length = 0
+            const d = snooze === undefined ? { source: 'todoer', item: 's-sn-ok' } : { source: 'todoer', item: 's-sn-ok', snooze }
+            const q = env._on_notify_message({ source: ctx.sw.worker, data: { type: SNOOZE_QUERY, id: 'qsb-' + i, tag: 'todoer:s-sn-ok', data: d, action: 'snooze' } })
+            const c = env._on_notify_message({ source: ctx.sw.worker, data: { type: SNOOZE_TYPE, id: 'csb-' + i, tag: 'todoer:s-sn-ok', data: d, action: 'snooze' } })
+            return q === true && ctx.sw.postedToWorker.length === 1 && ctx.sw.postedToWorker[0].canHandle === false && c === false
+          })
+          // Delegated, non-todo, missing notify opt-in, read-only, and stale corpus decline in discovery and click before select/ack
+          ctx.sw.postedToWorker.length = 0
+          ctx.s.selects.length = 0
+          env._on_notify_message({ source: ctx.sw.worker, data: { type: SNOOZE_QUERY, id: 'qs-del', tag: 'todoer:s-sn-del', data: { source: 'todoer', item: 's-sn-del', snooze: snId }, action: 'snooze' } })
+          env._on_notify_message({ source: ctx.sw.worker, data: { type: SNOOZE_QUERY, id: 'qs-done', tag: 'todoer:s-sn-done', data: { source: 'todoer', item: 's-sn-done', snooze: snId }, action: 'snooze' } })
+          env._on_notify_message({ source: ctx.sw.worker, data: { type: SNOOZE_QUERY, id: 'qs-nf', tag: 'todoer:s-sn-nf', data: { source: 'todoer', item: 's-sn-nf', snooze: snId }, action: 'snooze' } })
+          ctx.s.win._readonly = true
+          env._on_notify_message({ source: ctx.sw.worker, data: { type: SNOOZE_QUERY, id: 'qs-ro', tag: 'todoer:s-sn-ok', data, action: 'snooze' } })
+          const rRo = env._on_notify_message({ source: ctx.sw.worker, data: { type: SNOOZE_TYPE, id: 'cs-ro', tag: 'todoer:s-sn-ok', data, action: 'snooze' } })
+          delete ctx.s.win._readonly
+          ctx.s.win._server_current = false
+          env._on_notify_message({ source: ctx.sw.worker, data: { type: SNOOZE_QUERY, id: 'qs-st', tag: 'todoer:s-sn-ok', data, action: 'snooze' } })
+          const rSt = env._on_notify_message({ source: ctx.sw.worker, data: { type: SNOOZE_TYPE, id: 'cs-st', tag: 'todoer:s-sn-ok', data, action: 'snooze' } })
+          ctx.s.win._server_current = true
+          const ineligStatus = ctx.sw.postedToWorker.map(m => [m.id, m.canHandle])
+          const rDel = env._on_notify_message({ source: ctx.sw.worker, data: { type: SNOOZE_TYPE, id: 'cs2', tag: 'todoer:s-sn-del', data: { source: 'todoer', item: 's-sn-del', snooze: snId }, action: 'snooze' } })
+          const rDone = env._on_notify_message({ source: ctx.sw.worker, data: { type: SNOOZE_TYPE, id: 'cs3', tag: 'todoer:s-sn-done', data: { source: 'todoer', item: 's-sn-done', snooze: snId }, action: 'snooze' } })
+          const rNf = env._on_notify_message({ source: ctx.sw.worker, data: { type: SNOOZE_TYPE, id: 'cs-nf', tag: 'todoer:s-sn-nf', data: { source: 'todoer', item: 's-sn-nf', snooze: snId }, action: 'snooze' } })
+          check('notify snooze guards: ordinary action ignored; query, mismatched action, itemless, failed select, bad identity, readonly, stale, missing notify, delegated, and non-todo decline before select/ack',
+            [qRes, ordQuery, ordClick, misAction, ordPosted, itemless, failSel, badSnOk, ineligStatus, rRo, rSt, rDel, rDone, rNf, ctx.s.selects, ctx.dialogCalls(), noSel.id, del.id, noFlag.id],
+            [true, false, false, false, 0, false, false, true, [['qs-del', false], ['qs-done', false], ['qs-nf', false], ['qs-ro', false], ['qs-st', false]], false, false, false, false, false, [], 0, 'sn-no', 'sn-del', 'sn-nf'])
+
+          ctx.seq.length = 0
+          ctx.setDialog({ time: 500_000, notify: true })
+          const ok = env._on_notify_message({ source: ctx.sw.worker, data: { type: SNOOZE_TYPE, id: 'cs1', tag: 'todoer:s-sn-ok', data, action: 'snooze' } })
+          const dup = env._on_notify_message({ source: ctx.sw.worker, data: { type: SNOOZE_TYPE, id: 'cs1', tag: 'todoer:s-sn-ok', data, action: 'snooze' } })
+          await tick()
+          // Wait choice routes to _dnd_wait
+          ctx.setDialog({ wait: true })
+          env._on_notify_message({ source: ctx.sw.worker, data: { type: SNOOZE_TYPE, id: 'cs4', tag: 'todoer:s-sn-ok', data, action: 'snooze' } })
+          await tick()
+          // Delegated while dialog is open: confirming does not snooze
+          let resolveLate
+          env._snooze_dialog = () => { const p = new Promise(r => { resolveLate = r }); env._todoer.store._snooze_active = p; p.finally(() => { if (env._todoer.store._snooze_active === p) delete env._todoer.store._snooze_active }); return p }
+          env._on_notify_message({ source: ctx.sw.worker, data: { type: SNOOZE_TYPE, id: 'cs5', tag: 'todoer:s-sn-ok', data, action: 'snooze' } })
+          todo._global_store._agent = { state: { held: 'agent', reason: 'working', epoch: 1 } }
+          resolveLate?.({ time: 600_000, notify: false })
+          await tick()
+          check('notify snooze click: selects and focuses before dialog, snoozes once, supports wait, skips re-delegated',
+            [ok, dup, ctx.seq.slice(0, 4), ctx.snoozed, ctx.waited, ctx.dialogCalls()],
+            [true, true, ['select:sn-ok', 'focus', 'dialog', 'snooze:sn-ok'], [['sn-ok', { time: 500_000, notify: true }]], ['sn-ok'], 2])
+        }
+
+        // Review 1 point 1 & Review 2 points 3-4: real reminder card binding before press (re-snooze, hand-back, expired second snooze, raw deadline, real Wait before and after cleanup, stale discovery)
+        {
+          const realSnoozeSrc = pick(['_snooze', '_dnd_wait']).join('\n')
+          const makeCard = async (mutateBefore, { initCount = 1, initSurfaced = 1 } = {}) => {
+            const ctx = setup()
+            ctx.s.env._dnd_can_wait = () => true
+            ctx.s.env._dnd_pending_takeback = () => false
+            ctx.s.env._dnd_toggle = () => false
+            ctx.s.env._dnd_schedule_render = () => {}
+            vm.runInContext(realSnoozeSrc, ctx.s.env)
+            const it = ctx.wireTodo('rb1', { held: 'owner', reason: 'question', epoch: 1, surfaced: initSurfaced }, '#todo check back', { todoer: { snoozed: 90_000, notify: true, snooze_count: initCount } })
+            ctx.s.env._start_notifier()
+            await tick()
+            it._global_store._todoer = { snoozed: 0, unsnoozed: 95_000, notify: true, snooze_count: initCount, wake: { by: 'timer', at: 95_000 } }
+            await ctx.s.env._notify_unsnooze(it)
+            const card = (await ctx.sw.reg.getNotifications({ tag: 'todoer:s-rb1' })).at(-1)?.options
+            mutateBefore(it, ctx)
+            return { ctx, it, card }
+          }
+          const reSn = await makeCard((it, ctx) => { ctx.s.env._snooze(it, { time: 404_000, notify: false }) })
+          const hb = await makeCard(it => { it._global_store._agent.state = { held: 'owner', reason: 'question', epoch: 2, surfaced: 2 } })
+          const reExp = await makeCard(it => { it._global_store._todoer = { snoozed: 0, notify: true, snooze_count: 2 } })
+          const rawDl = await makeCard(it => { it._global_store._todoer.snoozed = 404_000 })
+          const waited = await makeCard((it, ctx) => { ctx.s.env._dnd_wait(it) })
+          const waitedClean = await makeCard((it, ctx) => { ctx.s.env._dnd_wait(it); delete it._global_store._todoer.unsnoozed; delete it._global_store._todoer.wake })
+          const staleLive = await makeCard((_it, ctx) => { ctx.s.win._server_current = false })
+          const staleConf = await makeCard((_it, ctx) => { ctx.s.win._server_confirmed = false })
+          const clean = await makeCard(it => { delete it._global_store._todoer.unsnoozed; delete it._global_store._todoer.wake })
+          const press = ({ ctx, card }, id) => {
+            ctx.sw.postedToWorker.length = 0
+            ctx.s.selects.length = 0
+            ctx.setDialog({ time: 303_000, notify: false })
+            ctx.s.env._on_notify_message({ source: ctx.sw.worker, data: { type: SNOOZE_QUERY, id: 'q-' + id, tag: 'todoer:s-rb1', data: card.data, action: 'snooze' } })
+            const can = ctx.sw.postedToWorker[0]?.canHandle
+            const r = ctx.s.env._on_notify_message({ source: ctx.sw.worker, data: { type: SNOOZE_TYPE, id: 'c-' + id, tag: 'todoer:s-rb1', data: card.data, action: 'snooze' } })
+            return [can, r, ctx.s.selects.length, ctx.dialogCalls()]
+          }
+          const pReSn = press(reSn, 're')
+          const pHb = press(hb, 'hb')
+          const pReExp = press(reExp, 'exp')
+          const pRawDl = press(rawDl, 'dl')
+          const pWaited = press(waited, 'wt')
+          const pWaitedClean = press(waitedClean, 'wtc')
+          const pStaleLive = press(staleLive, 'stl')
+          const pStaleConf = press(staleConf, 'stc')
+          const pClean = press(clean, 'ok')
+          await tick()
+          // Invalid surfaced / unsafe snooze_count omits Snooze button at creation
+          const badS = await makeCard(() => {}, { initCount: 1, initSurfaced: -1 })
+          const badC = await makeCard(() => {}, { initCount: Number.MAX_SAFE_INTEGER + 1, initSurfaced: 0 })
+          check('notify snooze card binding (before press): re-snooze, hand-back, expired second snooze, raw deadline, Wait (with and without cleanup), and stale copy rejected; unsnoozed/wake cleanup allowed; invalid counts omit button',
+            [
+              reSn.card.data, pReSn, reSn.it._global_store._todoer.snoozed, reSn.it._global_store._todoer.snooze_count,
+              pHb, hb.it._global_store._todoer.bell,
+              pReExp, reExp.it._global_store._todoer.snoozed,
+              pRawDl, rawDl.it._global_store._todoer.snoozed,
+              pWaited, waited.it._global_store._todoer.wake?.by, waited.it._global_store._todoer.snoozed,
+              pWaitedClean, waitedClean.it._global_store._todoer.snoozed,
+              pStaleLive, pStaleConf,
+              pClean, clean.it._global_store._todoer.snoozed, clean.it._global_store._todoer.snooze_count,
+              badS.card.actions, badC.card.actions,
+            ],
+            [
+              { source: 'todoer', item: 's-rb1', snooze: { count: 1, surfaced: 1 } }, [false, false, 0, 0], 404_000, 2,
+              [false, false, 0, 0], undefined,
+              [false, false, 0, 0], 0,
+              [false, false, 0, 0], 404_000,
+              [false, false, 0, 0], 'wait', 0,
+              [false, false, 0, 0], 0,
+              [false, false, 0, 0], [false, false, 0, 0],
+              [true, true, 1, 1], 303_000, 2,
+              undefined, undefined,
+            ])
         }
 
         // Review 0 point 2: cached / non-current receiver declines done and bell in discovery and at execution
@@ -9312,6 +9541,72 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             ])
         }
 
+        // Review 0 point 4: real _snooze_dialog busy guard rejects second Snooze before select/ack; held answer checks snoozed, surfaced, and account departure
+        {
+          const realDialogSrc = pick(['_snooze_dialog'])[0]
+          const makeModalCtx = () => {
+            const ctx = setup()
+            const modals = []
+            ctx.s.env._modal = () => {
+              let resolve
+              const pr = new Promise(r => { resolve = r })
+              const entry = { pr, resolve }
+              modals.push(entry)
+              return pr
+            }
+            ctx.s.env._modal_visible = () => true
+            ctx.s.env._update_dom = () => Promise.resolve()
+            ctx.s.env.document.querySelector = () => null
+            ctx.s.env._todoer.read = () => '<div class="snooze-modal"></div>'
+            ctx.s.win.addEventListener = () => {}
+            ctx.s.win.removeEventListener = () => {}
+            vm.runInContext(realDialogSrc, ctx.s.env)
+            return { ctx, modals }
+          }
+          const m = makeModalCtx()
+          const a = m.ctx.wireTodo('sa', { held: 'owner', reason: 'question', epoch: 1, surfaced: 1 }, '#todo first', { todoer: { snoozed: 0, unsnoozed: 90_000, notify: true } })
+          m.ctx.wireTodo('sb', { held: 'owner', reason: 'question', epoch: 1, surfaced: 1 }, '#todo second', { todoer: { snoozed: 0, unsnoozed: 90_000, notify: true } })
+          const modalSn = { count: 0, surfaced: 1 }
+          const rA = m.ctx.s.env._on_notify_message({ source: m.ctx.sw.worker, data: { type: SNOOZE_TYPE, id: 'sn-a', tag: 'todoer:s-sa', data: { source: 'todoer', item: 's-sa', snooze: modalSn }, action: 'snooze' } })
+          m.ctx.sw.postedToWorker.length = 0
+          const qB = m.ctx.s.env._on_notify_message({ source: m.ctx.sw.worker, data: { type: SNOOZE_QUERY, id: 'sn-qb', tag: 'todoer:s-sb', data: { source: 'todoer', item: 's-sb', snooze: modalSn }, action: 'snooze' } })
+          const rB = m.ctx.s.env._on_notify_message({ source: m.ctx.sw.worker, data: { type: SNOOZE_TYPE, id: 'sn-b', tag: 'todoer:s-sb', data: { source: 'todoer', item: 's-sb', snooze: modalSn }, action: 'snooze' } })
+          // Order save clearing unsnoozed while notify, counts, and unsnoozed state stay equal still lets A commit
+          delete a._global_store._todoer.unsnoozed
+          m.modals[0].resolve({ time: 303, notify: true })
+          await tick()
+          const rBAfter = m.ctx.s.env._on_notify_message({ source: m.ctx.sw.worker, data: { type: SNOOZE_TYPE, id: 'sn-b2', tag: 'todoer:s-sb', data: { source: 'todoer', item: 's-sb', snooze: modalSn }, action: 'snooze' } })
+          m.modals[1]?.resolve(undefined)
+          await tick()
+          check('notify snooze real modal busy guard: B declined in query and click before select/ack while A is open, A still applies after unsnoozed cleared, B accepted once closed',
+            [rA, qB, rB, m.ctx.sw.postedToWorker.slice(0, 1), m.ctx.s.selects, m.ctx.snoozed, rBAfter],
+            [true, true, false, [{ type: NOTIFY_CLICK_STATUS, id: 'sn-qb', showing: false, canHandle: false }], [['select', 'sa'], ['select', 'sb']], [['sa', { time: 303, notify: true }]], true])
+
+          for (const [label, mutate, answer] of [
+            ['re-snoozed to 404', it => { it._global_store._todoer.snoozed = 404 }, { time: 303, notify: false }],
+            ['second snooze expired before answer', it => { it._global_store._todoer.snooze_count = 2; it._global_store._todoer.snoozed = 0 }, { time: 303, notify: false }],
+            ['surfaced advanced 1 -> 2', it => { it._global_store._agent.state.surfaced = 2 }, { time: 303, notify: false }],
+            ['stale corpus at confirmation (time)', (_it, w) => { w._server_current = false }, { time: 303, notify: false }],
+            ['stale corpus at confirmation (wait)', (_it, w) => { w._server_current = false }, { wait: true }],
+            ['unconfirmed corpus at confirmation (time)', (_it, w) => { w._server_confirmed = false }, { time: 303, notify: false }],
+            ['notify opt-in cleared by Wait (time)', it => { delete it._global_store._todoer.notify }, { time: 303, notify: false }],
+            ['notify opt-in cleared by Wait (wait)', it => { delete it._global_store._todoer.notify }, { wait: true }],
+            ['became read-only', (_it, w) => { w._readonly = true }, { time: 303, notify: false }],
+            ['account left (time)', (_it, w) => { w._notification_account_left = true }, { time: 303, notify: false }],
+            ['account left (wait)', (_it, w) => { w._notification_account_left = true }, { wait: true }],
+          ]) {
+            const h = makeModalCtx()
+            const it = h.ctx.wireTodo('sh', { held: 'owner', reason: 'question', epoch: 1, surfaced: 1 }, '#todo held', { todoer: { snoozed: 0, snooze_count: 1, notify: true } })
+            h.ctx.s.env._on_notify_message({ source: h.ctx.sw.worker, data: { type: SNOOZE_TYPE, id: 'sn-h', tag: 'todoer:s-sh', data: { source: 'todoer', item: 's-sh', snooze: { count: 1, surfaced: 1 } }, action: 'snooze' } })
+            mutate(it, h.ctx.s.win)
+            h.modals[0].resolve(answer)
+            await tick()
+            check(`notify snooze held dialog (${label}): answer ignored with zero snooze or wait call`,
+              [h.ctx.snoozed, h.ctx.waited, it._global_store._todoer.bell],
+              [[], [], undefined])
+          }
+        }
+
         // Review 0 point 5 receipt transitions: waiting chat becoming a todo declines reply bell; delegated check-in losing todo tag declines numeric bell
         {
           const ctx = setup()
@@ -9338,34 +9633,44 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             [false, 0, false, 0])
         }
 
-        // Review 0 point 7 end-to-end boundary: 150-char reply and item clip at 120 in waiting rows and stay 150 in notifications (201 -> 200)
+        // Review 0 point 7 end-to-end boundary: reply and item clip at 120 in waiting rows and keep 500 in notifications (501 -> 500)
         {
           const ctx = setup()
           const { env } = ctx.s
           const line150 = 'r'.repeat(150)
-          const line201 = 'r'.repeat(201)
+          const line499 = 'r'.repeat(499)
+          const line500 = 'r'.repeat(500)
+          const line501 = 'r'.repeat(501)
+          const F_THREE = "'vault/supervisor · run-3 · 2026-12-10 08:10 ✓'"
           const chat = ctx.s.makeChat('b150', '#chat\n<<user>> hi')
-          const note = ctx.makeNote('n150', '#n_n150\n' + line150, 'h-150')
+          const note = ctx.makeNote('n150', '#n_n150\n' + line500, 'h-500')
+          const noteOver = ctx.makeNote('n501', '#n_n501\n' + line501, 'h-501')
           env._start_notifier()
           await tick()
           chat.text = `#chat\n<<user>> hi\n<<agent (${F_UNI})>>\n<!--inert-->\n${line150}\n<!--/inert-->`
           await env._notify_reply(chat, true)
-          const repNotif150 = (await ctx.sw.reg.getNotifications({ tag: 'todoer:s-b150' }))[0].options.body
           const repRow150 = env._waiting_parts(chat, 'reply')[1]
-          chat.text = `#chat\n<<user>> hi\n<<agent (${F_TWO})>>\n<!--inert-->\n${line201}\n<!--/inert-->`
+          chat.text = `#chat\n<<user>> hi\n<<agent (${F_TWO})>>\n<!--inert-->\n${line500}\n<!--/inert-->`
           await env._notify_reply(chat, true)
-          const repNotif201 = (await ctx.sw.reg.getNotifications({ tag: 'todoer:s-b150' }))[0].options.body
-          env._todoer._global_store._agent = { wrote: { 's-n150': { by: 'a', at: 99_500, hash: 'h-150' } } }
+          const repNotif500 = (await ctx.sw.reg.getNotifications({ tag: 'todoer:s-b150' }))[0].options.body
+          chat.text = `#chat\n<<user>> hi\n<<agent (${F_THREE})>>\n<!--inert-->\n${line501}\n<!--/inert-->`
+          await env._notify_reply(chat, true)
+          const repNotif501 = (await ctx.sw.reg.getNotifications({ tag: 'todoer:s-b150' }))[0].options.body
+          env._todoer._global_store._agent = { wrote: { 's-n150': { by: 'a', at: 99_500, hash: 'h-500' }, 's-n501': { by: 'a', at: 99_500, hash: 'h-501' } } }
           await env._notify_item('s-n150', note)
-          const itmNotif150 = (await ctx.sw.reg.getNotifications({ tag: 'todoer:s-n150' }))[0].options.body
-          const itmRow150 = env._waiting_parts(note, 'item')[1]
+          const itmNotif500 = (await ctx.sw.reg.getNotifications({ tag: 'todoer:s-n150' }))[0].options.body
+          const itmRow500 = env._waiting_parts(note, 'item')[1]
+          await env._notify_item('s-n501', noteOver)
+          const itmNotif501 = (await ctx.sw.reg.getNotifications({ tag: 'todoer:s-n501' }))[0].options.body
           await env._notify_test(chat)
-          const testRep201 = (await ctx.sw.reg.getNotifications({ tag: 'todoer:s-b150' }))[0].options.body
+          const testRep501 = (await ctx.sw.reg.getNotifications({ tag: 'todoer:s-b150' }))[0].options.body
           await env._notify_test(note)
-          const testItm150 = (await ctx.sw.reg.getNotifications({ tag: 'todoer:s-n150' }))[0].options.body
-          check('notify preview vs waiting row: waiting rows clip 150 at 120 while notification bodies keep 150 and clip 201 at 200',
-            [repRow150, repNotif150, repNotif201, testRep201, itmRow150, itmNotif150, testItm150],
-            ['r'.repeat(119) + '…', line150, 'r'.repeat(199) + '…', 'r'.repeat(199) + '…', 'r'.repeat(119) + '…', line150, line150])
+          const testItm500 = (await ctx.sw.reg.getNotifications({ tag: 'todoer:s-n150' }))[0].options.body
+          await env._notify_test(noteOver)
+          const testItm501 = (await ctx.sw.reg.getNotifications({ tag: 'todoer:s-n501' }))[0].options.body
+          check('notify preview vs waiting row: waiting rows clip at 120 while notification bodies keep 500 and clip 501 at 500',
+            [repRow150, repNotif500, repNotif501, testRep501, itmRow500, itmNotif500, itmNotif501, testItm500, testItm501],
+            ['r'.repeat(119) + '…', line500, line499 + '…', line499 + '…', 'r'.repeat(119) + '…', line500, line499 + '…', line500, line499 + '…'])
         }
 
         // Review 0 point 8: _notify_todo reads _extract_todo_snippet only once
@@ -24190,7 +24495,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
 
       // 71v. Real relay + handshake: quiet done and bell route without focus or storage; legacy worker
       //      ({ version: 2, talk: true }) suppresses done/bell across initial probe and downgrade; ea06bf6-shaped
-      //      and 6a4c7b4 tabs ignore done/bell (never firing talk).
+      //      and 6a4c7b4 tabs ignore done/bell (never firing talk) and ea06bf6 ignores focusing snooze.
       {
         const prod = makeTalkProducer({
           relayReply: { type: NOTIFICATION_CLICK_RELAY, version: NOTIFICATION_CLICK_RELAY_VERSION, talk: true },
@@ -24200,23 +24505,36 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         prod.env._replace_tags = context._replace_tags
         await prod.env._notify_show({ reason: 'question', shown: '#todo relay check', label: '#nb_task', parent: null, id: 's_nb' }, () => {}, 50)
         const cardTalkOnly = prod.cards.at(-1).options
+        await prod.env._notify_show({ reason: 'unsnoozed', shown: '#todo relay check', label: '#nb_task', parent: null, id: 's_nb' }, () => {}, 50)
+        const snTalkOnly = prod.cards.at(-1).options
         const markTalkOnly = prod.win._notification_click_quiet_actions
 
         prod.switchWorker({ type: NOTIFICATION_CLICK_RELAY, version: NOTIFICATION_CLICK_RELAY_VERSION, talk: true, quietActions: ['talk', 'done', 'bell'] })
+        await prod.env._notify_show({ reason: 'unsnoozed', shown: '#todo relay check', label: '#nb_task', parent: null, id: 's_nb' }, () => {}, 50)
+        const snNoSupport = prod.cards.at(-1).options
+
+        prod.switchWorker({ type: NOTIFICATION_CLICK_RELAY, version: NOTIFICATION_CLICK_RELAY_VERSION, talk: true, quietActions: ['talk', 'done', 'bell', 'snooze'] })
         await prod.env._notify_show({ reason: 'question', shown: '#todo relay check', label: '#nb_task', parent: null, id: 's_nb' }, () => {}, 50)
         const cardFull = prod.cards.at(-1).options
+        await prod.env._notify_show({ reason: 'unsnoozed', shown: '#todo relay check', label: '#nb_task', parent: null, id: 's_nb' }, () => {}, 50)
+        const snFull = prod.cards.at(-1).options
         const markFull = prod.win._notification_click_quiet_actions
 
         prod.switchWorker({ type: NOTIFICATION_CLICK_RELAY, version: NOTIFICATION_CLICK_RELAY_VERSION, talk: true })
         await prod.env._notify_show({ reason: 'question', shown: '#todo relay check', label: '#nb_task', parent: null, id: 's_nb' }, () => {}, 50)
         const cardDown = prod.cards.at(-1).options
+        await prod.env._notify_show({ reason: 'unsnoozed', shown: '#todo relay check', label: '#nb_task', parent: null, id: 's_nb' }, () => {}, 50)
+        const snDown = prod.cards.at(-1).options
 
-        check('notify buttons 71v: real handshake gates done on quietActions across upgrade and downgrade to talk-only worker',
-          [markTalkOnly, cardTalkOnly.actions, markFull, cardFull.actions, prod.win._notification_click_quiet_actions, cardDown.actions],
+        check('notify buttons 71v: real handshake gates done and snooze on quietActions across upgrade and downgrade to talk-only worker',
+          [markTalkOnly, cardTalkOnly.actions, snTalkOnly.actions, snNoSupport.actions, markFull, cardFull.actions, snFull.actions, prod.win._notification_click_quiet_actions, cardDown.actions, snDown.actions],
           [
-            undefined, [{ action: 'talk', title: 'Talk about this' }],
-            ['talk', 'done', 'bell'], [{ action: 'talk', title: 'Talk about this' }, { action: 'done', title: 'Done' }],
-            undefined, [{ action: 'talk', title: 'Talk about this' }],
+            undefined, [{ action: 'talk', title: 'Talk about this' }], [{ action: 'talk', title: 'Talk about this' }],
+            [{ action: 'talk', title: 'Talk about this' }],
+            ['talk', 'done', 'bell', 'snooze'],
+            [{ action: 'talk', title: 'Talk about this' }, { action: 'done', title: 'Done' }],
+            [{ action: 'talk', title: 'Talk about this' }, { action: 'snooze', title: 'Snooze' }],
+            undefined, [{ action: 'talk', title: 'Talk about this' }], [{ action: 'talk', title: 'Talk about this' }],
           ])
 
         // ea06bf6-shaped listener (handles talk type without inspecting msg.action; ignores non-empty action on ordinary messages)
@@ -24294,6 +24612,49 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           [upBell._global_store._todoer?.bell, bTalk, hBell.focused, hBell.store.rows.length, hBell.probed.every(p => p.type === 'mindpage:notificationclick:bell' || p.type === 'mindpage:notificationclick:bell:query')],
           [3, [], [], 0, true])
 
+        const busSn = makeBus()
+        const sOld6 = makeWindow(busSn, { id: 'OLD6', focused: true })
+        const sOld = makeWindow(busSn, { id: 'OLDP', focused: false })
+        const sNew = makeWindow(busSn, { id: 'NEW', focused: false })
+        const sOrder = []
+        prepWin(sOld6, 's_nb_s', null, '#todo relay snooze')
+        prepWin(sOld, 's_nb_s', null, '#todo relay snooze')
+        prepWin(sNew, 's_nb_s', null, '#todo relay snooze', { todoer: { notify: true } })
+        loadReleasedNotifyHandler(sOld6)
+        attachEa06bf6(sOld, [])
+        sNew.env._snooze_dialog = () => { sOrder.push('dialog'); const p = Promise.resolve(); sNew.env._todoer.store._snooze_active = p; p.finally(() => { if (sNew.env._todoer.store._snooze_active === p) delete sNew.env._todoer.store._snooze_active }); return p }
+        const hSn = makeRelayHarness({ windows: [sOld6, sOld, sNew], ackTimeoutMs: 50, totalAckBudgetMs: 500 })
+        const pSn = hSn.clickCard('todoer:s_nb_s', { source: 'todoer', item: 's_nb_s', snooze: { count: 0, surfaced: 0 } }, 'snooze')
+        await hSn.runUntilIdle()
+        await pSn
+        // When only older/ineligible tabs exist, updated worker falls back with same id to ordinary body click (selects and focuses, zero dialog)
+        const busSnFb = makeBus()
+        const fbOld6 = makeWindow(busSnFb, { id: 'OLD6', focused: true })
+        prepWin(fbOld6, 's_nb_sfb', null, '#todo relay snooze fb')
+        loadReleasedNotifyHandler(fbOld6)
+        const hSnFb = makeRelayHarness({ windows: [fbOld6], ackTimeoutMs: 50, totalAckBudgetMs: 500 })
+        const pSnFb = hSnFb.clickCard('todoer:s_nb_sfb', { source: 'todoer', item: 's_nb_sfb', snooze: { count: 0, surfaced: 0 } }, 'snooze')
+        await hSnFb.runUntilIdle()
+        await pSnFb
+        // Rolled-back talk-only worker delivers ordinary message with action: 'snooze' to two delayed updated lists -> neither selects, acks, or opens a dialog
+        const busRb = makeBus()
+        const rbDialogs = []
+        const rbA = makeWindow(busRb, { id: 'A', focused: true })
+        const rbB = makeWindow(busRb, { id: 'B', focused: false })
+        prepWin(rbA, 's_rb_sn', null, '#todo rollback snooze', { todoer: { notify: true } })
+        prepWin(rbB, 's_rb_sn', null, '#todo rollback snooze', { todoer: { notify: true } })
+        for (const w of [rbA, rbB]) {
+          w.env._snooze_dialog = () => { rbDialogs.push(w.id); return new Promise(() => {}) }
+        }
+        const rbData = { source: 'todoer', item: 's_rb_sn', snooze: { count: 0, surfaced: 0 } }
+        const rbRes = [
+          rbB.env._on_notify_message({ source: { postMessage() { rbDialogs.push('ack-B') } }, data: { type: NOTIFICATION_CLICK_TYPE, id: 'rb-1', tag: 'todoer:s_rb_sn', data: rbData, action: 'snooze' } }),
+          rbA.env._on_notify_message({ source: { postMessage() { rbDialogs.push('ack-A') } }, data: { type: NOTIFICATION_CLICK_TYPE, id: 'rb-1', tag: 'todoer:s_rb_sn', data: rbData, action: 'snooze' } }),
+        ]
+        check('notify buttons 71v (snooze): typed relay skips 6a4c7b4 and ea06bf6, falls back to body click when only 6a4c7b4 exists, and rejects legacy ordinary action:snooze on two windows',
+          [sOld6.selects, sOld.selects, sNew.selects.map(s => s.id), sOrder, hSn.focused, hSn.store.rows.length, hSn.probed.every(p => p.type === 'mindpage:notificationclick:snooze' || p.type === 'mindpage:notificationclick:snooze:query'), fbOld6.selects.map(s => s.id), hSnFb.focused, hSnFb.store.rows.length, rbRes, rbA.selects, rbB.selects, rbDialogs],
+          [[], [], ['t1'], ['dialog'], ['NEW'], 0, true, ['t1'], ['OLD6'], 0, [false, false], [], [], []])
+
         // 71w. Two current windows with click to A delayed 300 ms (past ackTimeoutMs = 50): done writes and logs once; bell saves once
         {
           const busD = makeBus()
@@ -24322,15 +24683,37 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           await pB
           await hB.advance(400)
 
-          check('notify buttons 71w: slow first window (300 ms > 50 ms ack wait) executes done once (1 write, 1 log) and bell once (1 save) with zero post to second window',
+          const busS = makeBus()
+          const sDialogs = []
+          const sA = makeWindow(busS, { id: 'A', focused: true })
+          const sB = makeWindow(busS, { id: 'B', focused: false })
+          prepWin(sA, 's_slow_s', null, '#todo slow snooze', { todoer: { notify: true } })
+          prepWin(sB, 's_slow_s', null, '#todo slow snooze', { todoer: { notify: true } })
+          for (const w of [sA, sB]) {
+            w.env._snooze_dialog = () => { sDialogs.push(w.id); const p = new Promise(() => {}); w.env._todoer.store._snooze_active = p; return p }
+          }
+          const hS = makeRelayHarness({ windows: [sA, sB], ackTimeoutMs: 50, totalAckBudgetMs: 500 })
+          hS.setDelay('A', 300, 0)
+          const pS = hS.clickCard('todoer:s_slow_s', { source: 'todoer', item: 's_slow_s', snooze: { count: 0, surfaced: 0 } }, 'snooze')
+          await hS.runUntilIdle()
+          await pS
+          await hS.sendReady('B')
+          await hS.advance(400)
+
+          check('notify buttons 71w: slow first window (300 ms > 50 ms ack wait) executes done once (1 write, 1 log), bell once (1 save), and snooze once (1 dialog, focus on recipient, no body fallback) with zero post to second window',
             [
               hD.probed.filter(p => p.type === 'mindpage:notificationclick:done').map(p => p.id),
               cD.writes,
               cD.logs.length,
               hB.probed.filter(p => p.type === 'mindpage:notificationclick:bell').map(p => p.id),
               cB.saves,
+              hS.probed.filter(p => p.type === 'mindpage:notificationclick:snooze').map(p => p.id),
+              hS.clicks(),
+              sDialogs,
+              hS.focused,
+              hS.store.rows.length,
             ],
-            [['A'], ['A'], 1, ['A'], ['A']])
+            [['A'], ['A'], 1, ['A'], ['A'], ['A'], [], ['A'], ['A'], 0])
         }
 
         // 71x. Cached focused window showing target beside current unfocused sibling: current sibling writes once, cached window never writes
@@ -24358,12 +24741,27 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           await hCB.runUntilIdle()
           await pCB
 
-          check('notify buttons 71x: cached focused window reports ineligible and never writes; current sibling acts once for done and bell',
-            [cD.writes, cD.logs.length, liveTodo.text, cB.saves, liveBell._global_store._todoer?.bell],
-            [['LIVE'], 1, '#done fresh copy', ['LIVE'], 2])
+          const busCS = makeBus()
+          const csDialogs = []
+          const cachedS = makeWindow(busCS, { id: 'CACHE', focused: true })
+          const liveS = makeWindow(busCS, { id: 'LIVE', focused: false })
+          prepWin(cachedS, 's_stale_s', null, '#todo stale snooze', { confirmed: true, current: false, todoer: { notify: true } })
+          cachedS.applyQuery('#nb_task', { targets: ['t1'] })
+          prepWin(liveS, 's_stale_s', null, '#todo fresh snooze', { confirmed: true, current: true, todoer: { notify: true } })
+          for (const w of [cachedS, liveS]) {
+            w.env._snooze_dialog = () => { csDialogs.push(w.id); return Promise.resolve() }
+          }
+          const hCS = makeRelayHarness({ windows: [cachedS, liveS], ackTimeoutMs: 50, totalAckBudgetMs: 500 })
+          const pCS = hCS.clickCard('todoer:s_stale_s', { source: 'todoer', item: 's_stale_s', snooze: { count: 0, surfaced: 0 } }, 'snooze')
+          await hCS.runUntilIdle()
+          await pCS
+
+          check('notify buttons 71x: cached focused window reports ineligible and never acts; current sibling acts once for done, bell, and snooze',
+            [cD.writes, cD.logs.length, liveTodo.text, cB.saves, liveBell._global_store._todoer?.bell, cachedS.selects, csDialogs, hCS.focused],
+            [['LIVE'], 1, '#done fresh copy', ['LIVE'], 2, [], ['LIVE'], ['LIVE']])
         }
 
-        // 71y. Mixed-page quiet done skips legacy 5f86d6f page (no _write_confirm_length, 262,144-unit cap) with zero confirms so updated sibling writes once
+        // 71y. Mixed-page quiet done skips legacy 5f86d6f page (no _write_confirm_length, 262,144-unit cap) with zero confirms so updated sibling writes once; snooze skips read-only and delegated windows
         {
           const bigText = '#todo big task\n\n```_log\n' + 'x'.repeat(300_000) + '\n```'
           const busM = makeBus()
@@ -24378,9 +24776,301 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           await hM.runUntilIdle()
           await pM
 
-          check('notify buttons 71y: mixed-page quiet done skips legacy 262,144-unit page without confirm',
-            [cM.writes, cM.logs.length, cM.confirms, oldTodo.text.startsWith('#todo'), newTodo.text.startsWith('#done')],
-            [['NEW_PAGE'], 1, [], true, true])
+          const busSR = makeBus()
+          const srDialogs = []
+          const roWin = makeWindow(busSR, { id: 'RO', focused: true })
+          const delWin = makeWindow(busSR, { id: 'DEL', focused: false })
+          const okWin = makeWindow(busSR, { id: 'OK', focused: false })
+          prepWin(roWin, 's_sr', null, '#todo snooze target', { readonly: true, todoer: { notify: true } })
+          prepWin(delWin, 's_sr', { held: 'agent', reason: 'working', epoch: 1 }, '#todo snooze target', { todoer: { notify: true } })
+          prepWin(okWin, 's_sr', null, '#todo snooze target', { todoer: { notify: true } })
+          for (const w of [roWin, delWin, okWin]) {
+            w.env._snooze_dialog = () => { srDialogs.push(w.id); const p = Promise.resolve(); w.env._todoer.store._snooze_active = p; return p }
+          }
+          const hSR = makeRelayHarness({ windows: [roWin, delWin, okWin], ackTimeoutMs: 50, totalAckBudgetMs: 500 })
+          const pSR = hSR.clickCard('todoer:s_sr', { source: 'todoer', item: 's_sr', snooze: { count: 0, surfaced: 0 } }, 'snooze')
+          await hSR.runUntilIdle()
+          await pSR
+
+          check('notify buttons 71y: mixed-page quiet done skips legacy 262,144-unit page without confirm; snooze skips read-only and delegated siblings',
+            [cM.writes, cM.logs.length, cM.confirms, oldTodo.text.startsWith('#todo'), newTodo.text.startsWith('#done'), roWin.selects, delWin.selects, srDialogs, hSR.focused],
+            [['NEW_PAGE'], 1, [], true, true, [], [], ['OK'], ['OK']])
+        }
+
+        // 71z. One window joining the real relay, real _on_notify_message, real _snooze_dialog held open,
+        //      real _bin_act, real _dnd_wait, and real page-owned _notify_show/_notify_show_page/_notify_click:
+        //      any open snooze picker for A keeps A selected against B's worker fallback, replay, ordinary discovery,
+        //      and page-owned body click until the picker closes, then writes A (time or Wait) and leaves B untouched.
+        {
+          const initStore = () => ({ snoozed: 0, unsnoozed: 49_000, notify: true, snooze_count: 1 })
+          const snSpec = { count: 1, surfaced: 0 }
+          const makeSnoozeWin = (extraPick = []) => {
+            const busZ = makeBus()
+            const winZ = makeWindow(busZ, { id: 'W1', focused: true })
+            const modals = []
+            winZ.win._server_confirmed = true
+            winZ.win._server_current = true
+            winZ.env._todoer._global_store = { rows_base: {}, bells_base: {}, items_base: {} }
+            winZ.env.is_number = x => typeof x == 'number'
+            winZ.env._todoer.read = () => '<div class="snooze-modal"></div>'
+            winZ.env._modal = () => {
+              let resolve
+              const pr = new Promise(r => { resolve = r })
+              modals.push({ pr, resolve })
+              return pr
+            }
+            winZ.env._modal_visible = () => true
+            winZ.env._update_dom = () => Promise.resolve()
+            vm.runInContext(pick(['_task_state', '_task_list', '_snooze_dialog', '_snooze', ...extraPick]).join('\n'), winZ.env)
+            const itemA = winZ.makeItem('a', { saved_id: 's_sn_a', name: '#sn_a', text: '#todo first reminder' })
+            const itemB = winZ.makeItem('b', { saved_id: 's_sn_b', name: '#sn_b', text: '#todo second reminder' })
+            itemA._global_store = { _todoer: initStore() }
+            itemB._global_store = { _todoer: initStore() }
+            const hZ = makeRelayHarness({ windows: [winZ], ackTimeoutMs: 50, totalAckBudgetMs: 150 })
+            return { winZ, modals, itemA, itemB, hZ }
+          }
+
+          // (a) Notification Snooze on A, then notification Snooze on B (time answer)
+          const { winZ, modals, itemA, itemB, hZ } = makeSnoozeWin()
+          const pA = hZ.clickCard('todoer:s_sn_a', { source: 'todoer', item: 's_sn_a', snooze: snSpec }, 'snooze')
+          await hZ.runUntilIdle()
+          await pA
+          const pB = hZ.clickCard('todoer:s_sn_b', { source: 'todoer', item: 's_sn_b', snooze: snSpec }, 'snooze')
+          await hZ.runUntilIdle()
+          await pB
+          const selBefore = winZ.selects.map(s => s.id)
+          const boxBefore = winZ.env.MindBox.get()
+          const targetsBefore = [itemA.elem.classList.contains('target'), itemB.elem.classList.contains('target')]
+          const storedBefore = hZ.store.rows.map(r => [r.message.type, r.message.data.item, r.message.action, r.clientId])
+          const modalsBefore = modals.length
+          const bId = hZ.store.rows[0]?.message.id
+          const bReplies = hZ.replies.filter(r => r.id === bId)
+
+          // Replaying B's stored ordinary fallback while A's picker is still open also declines B
+          await hZ.sendReady('W1')
+          await hZ.runUntilIdle()
+          const selDuringReplay = winZ.selects.map(s => s.id)
+          const storedDuringReplay = hZ.store.rows.length
+
+          // Ordinary discovery declines B while A's picker is open; discovery and click for A (saved or local id) proceed
+          const directReplies = []
+          const directSrc = { postMessage: m => directReplies.push(m) }
+          winZ.env._on_notify_message({ source: directSrc, data: { type: NOTIFICATION_CLICK_QUERY, id: 'qz-b', tag: 'todoer:s_sn_b', data: { source: 'todoer', item: 's_sn_b' } } })
+          winZ.env._on_notify_message({ source: directSrc, data: { type: NOTIFICATION_CLICK_QUERY, id: 'qz-a', tag: 'todoer:s_sn_a', data: { source: 'todoer', item: 's_sn_a' } } })
+          const sameSavedOk = winZ.env._on_notify_message({ source: directSrc, data: { type: NOTIFICATION_CLICK_TYPE, id: 'cz-a1', tag: 'todoer:s_sn_a', data: { source: 'todoer', item: 's_sn_a' } } })
+          const sameLocalOk = winZ.env._on_notify_message({ source: directSrc, data: { type: NOTIFICATION_CLICK_TYPE, id: 'cz-a2', tag: 'todoer:a', data: { source: 'todoer', item: 'a' } } })
+
+          modals[0].resolve({ time: 303_000, notify: false })
+          await hZ.runUntilIdle()
+          const aAfter = [itemA._global_store._todoer.snoozed, itemA._global_store._todoer.snooze_count, itemA._global_store._todoer.notify]
+          const bAfter = { ...itemB._global_store._todoer }
+          await hZ.sendReady('W1')
+          await hZ.runUntilIdle()
+
+          check('notify buttons 71z: single window with real relay and held snooze modal on A declines fallback ordinary click for B before release, then writes A and leaves B untouched',
+            [selBefore, boxBefore, targetsBefore, modalsBefore, storedBefore, bReplies, aAfter, bAfter, selDuringReplay, storedDuringReplay, directReplies, sameSavedOk, sameLocalOk, winZ.selects.map(s => s.id), hZ.store.rows.length],
+            [
+              ['a'], '#sn_a', [true, false], 1,
+              [[NOTIFICATION_CLICK_TYPE, 's_sn_b', undefined, null]],
+              [{ winId: 'W1', type: NOTIFICATION_CLICK_STATUS, id: bId, showing: false, canHandle: false }],
+              [303_000, 2, undefined],
+              initStore(),
+              ['a'], 1,
+              [
+                { type: NOTIFICATION_CLICK_STATUS, id: 'qz-b', showing: false, canHandle: false },
+                { type: NOTIFICATION_CLICK_STATUS, id: 'qz-a', showing: true, canHandle: true },
+                { type: NOTIFICATION_CLICK_RECEIVED, id: 'cz-a1' },
+                { type: NOTIFICATION_CLICK_RECEIVED, id: 'cz-a2' },
+              ],
+              true, true,
+              ['a', 'b'], 0,
+            ])
+
+          // (b) List action (_bin_act) opens snooze picker on A, then notification Snooze pressed on B (Wait answer);
+          //     also confirms an unsaved list item keeps the same-item exception by local id (including once saved)
+          const listCase = makeSnoozeWin(['_bin_act', '_dnd_wait'])
+          listCase.winZ.env._dnd_can_wait = () => true
+          listCase.winZ.env._dnd_on = () => false
+          listCase.winZ.env._dnd_pending_takeback = () => false
+          listCase.winZ.env._dnd_toggle = () => true
+          listCase.winZ.env._dnd_schedule_render = () => {}
+          listCase.itemA.select()
+          const actP = listCase.winZ.env._bin_act('snooze', listCase.itemA, null, false)
+          const pListB = listCase.hZ.clickCard('todoer:s_sn_b', { source: 'todoer', item: 's_sn_b', snooze: snSpec }, 'snooze')
+          await listCase.hZ.runUntilIdle()
+          await pListB
+          const listReplies = []
+          const listSrc = { postMessage: m => listReplies.push(m) }
+          listCase.winZ.env._on_notify_message({ source: listSrc, data: { type: NOTIFICATION_CLICK_QUERY, id: 'ql-b', tag: 'todoer:s_sn_b', data: { source: 'todoer', item: 's_sn_b' } } })
+          listCase.winZ.env._on_notify_message({ source: listSrc, data: { type: NOTIFICATION_CLICK_QUERY, id: 'ql-a', tag: 'todoer:s_sn_a', data: { source: 'todoer', item: 's_sn_a' } } })
+          const listSelBefore = listCase.winZ.selects.map(s => s.id)
+          const listBoxBefore = listCase.winZ.env.MindBox.get()
+          const listTargetsBefore = [listCase.itemA.elem.classList.contains('target'), listCase.itemB.elem.classList.contains('target')]
+          const listStoredBefore = listCase.hZ.store.rows.map(r => [r.message.type, r.message.data.item, r.message.action, r.clientId])
+          const listModalsBefore = listCase.modals.length
+          listCase.modals[0].resolve({ wait: true })
+          await actP
+          await listCase.hZ.runUntilIdle()
+          const listAStore = listCase.itemA._global_store._todoer
+          const listBStore = { ...listCase.itemB._global_store._todoer }
+
+          const itemU = listCase.winZ.makeItem('u', { saved_id: null, name: '#sn_u', text: '#todo unsaved reminder' })
+          delete itemU.saved_id
+          itemU._global_store = { _todoer: {} }
+          const unsavedP = listCase.winZ.env._bin_act('snooze', itemU, null, false)
+          const unsavedReplies = []
+          const unsavedSrc = { postMessage: m => unsavedReplies.push(m) }
+          listCase.winZ.env._on_notify_message({ source: unsavedSrc, data: { type: NOTIFICATION_CLICK_QUERY, id: 'qu-b', tag: 'todoer:s_sn_b', data: { source: 'todoer', item: 's_sn_b' } } })
+          listCase.winZ.env._on_notify_message({ source: unsavedSrc, data: { type: NOTIFICATION_CLICK_QUERY, id: 'qu-u1', tag: 'todoer:u', data: { source: 'todoer', item: 'u' } } })
+          itemU.saved_id = 's_sn_u'
+          listCase.winZ.env._on_notify_message({ source: unsavedSrc, data: { type: NOTIFICATION_CLICK_QUERY, id: 'qu-u2', tag: 'todoer:s_sn_u', data: { source: 'todoer', item: 's_sn_u' } } })
+          listCase.modals[1].resolve(undefined)
+          await unsavedP
+          await listCase.hZ.runUntilIdle()
+
+          check('notify buttons 71z (list action): _bin_act snooze picker on A blocks notification Snooze fallback for B before Wait answer, updates only A, and matches unsaved targets by local id',
+            [listSelBefore, listBoxBefore, listTargetsBefore, listModalsBefore, listStoredBefore, listReplies, listAStore.snoozed, listAStore.wake?.by, listAStore.unsnoozed === listAStore.wake?.at, listAStore.notify, listAStore.snooze_count, listBStore, unsavedReplies],
+            [
+              ['a'], '#sn_a', [true, false], 1,
+              [[NOTIFICATION_CLICK_TYPE, 's_sn_b', undefined, null]],
+              [
+                { type: NOTIFICATION_CLICK_STATUS, id: 'ql-b', showing: false, canHandle: false },
+                { type: NOTIFICATION_CLICK_STATUS, id: 'ql-a', showing: true, canHandle: true },
+              ],
+              0, 'wait', true, undefined, 1,
+              initStore(),
+              [
+                { type: NOTIFICATION_CLICK_STATUS, id: 'qu-b', showing: false, canHandle: false },
+                { type: NOTIFICATION_CLICK_STATUS, id: 'qu-u1', showing: false, canHandle: true },
+                { type: NOTIFICATION_CLICK_STATUS, id: 'qu-u2', showing: false, canHandle: true },
+              ],
+            ])
+
+          // (c) Page-owned notification shown for B while no worker is confirmed, then worker Snooze opens A's picker;
+          //     clicking B's page-owned card leaves A selected until A's picker answers with a time
+          const pageCase = makeSnoozeWin(['_notify_line', '_notification_of', '_notify_show_page', '_notify_show', '_notify_click'])
+          vm.runInContext(optConsts(['NOTIFY_SW_WAIT_MS', 'NOTIFY_ATTENTION', '_notify_tag']), pageCase.winZ.env)
+          const pageCards = []
+          pageCase.winZ.env.Notification = class FakePageNotification {
+            constructor(title, options) {
+              this.title = title
+              this.options = options
+              this.closed = false
+              pageCards.push(this)
+            }
+            close() { this.closed = true }
+          }
+          pageCase.winZ.env._notify_confirmed_worker = () => null
+          pageCase.winZ.env._dnd_on = () => false
+          pageCase.winZ.env._notify_show(
+            { reason: 'unsnoozed', shown: '#todo second reminder', label: '#sn_b', parent: null, id: 's_sn_b' },
+            () => pageCase.winZ.env._notify_click(pageCase.itemB.id),
+          )
+          const pPageA = pageCase.hZ.clickCard('todoer:s_sn_a', { source: 'todoer', item: 's_sn_a', snooze: snSpec }, 'snooze')
+          await pageCase.hZ.runUntilIdle()
+          await pPageA
+          pageCards[0].onclick()
+          const pageSelBefore = pageCase.winZ.selects.map(s => s.id)
+          const pageBoxBefore = pageCase.winZ.env.MindBox.get()
+          const pageTargetsBefore = [pageCase.itemA.elem.classList.contains('target'), pageCase.itemB.elem.classList.contains('target')]
+          const pageSameOk = pageCase.winZ.env._notify_click(pageCase.itemA.id)
+          pageCase.modals[0].resolve({ time: 404_000, notify: true })
+          await pageCase.hZ.runUntilIdle()
+          const pageAStore = [pageCase.itemA._global_store._todoer.snoozed, pageCase.itemA._global_store._todoer.snooze_count, pageCase.itemA._global_store._todoer.notify, pageCase.itemA._global_store._todoer.wake]
+          const pageBStore = { ...pageCase.itemB._global_store._todoer }
+          const pageBAfterOk = pageCase.winZ.env._notify_click(pageCase.itemB.id)
+
+          check('notify buttons 71z (page-owned onclick): clicking an earlier page-owned notification for B while A snooze picker is open keeps A selected, writes only A, allows A, and permits B after close',
+            [pageCards.length, pageCards[0].closed, pageSelBefore, pageBoxBefore, pageTargetsBefore, pageCase.modals.length, pageSameOk, pageAStore, pageBStore, pageBAfterOk, pageCase.winZ.env.MindBox.get()],
+            [1, true, ['a'], '#sn_a', [true, false], 1, true, [404_000, 2, true, undefined], initStore(), true, '#sn_b'])
+
+          // (d) Two linked current windows: list window holds an earlier page-owned card for B while partner window
+          //     shows A and opens A's notification Snooze picker; clicking B's card is declined by _send_take so A
+          //     stays visible under its picker, B opens locally in the list window after SEND_ACK_MS, and confirming
+          //     writes only A while leaving B untouched
+          const busL = makeBus()
+          const listWin = makeWindow(busL, { id: 'LIST', focused: false })
+          const viewWin = makeWindow(busL, { id: 'VIEW', focused: true })
+          const viewModals = []
+          const linkedCards = []
+          for (const w of [listWin, viewWin]) {
+            w.win._server_confirmed = true
+            w.win._server_current = true
+            w.env._todoer._global_store = { rows_base: {}, bells_base: {}, items_base: {} }
+            w.env.is_number = x => typeof x == 'number'
+            vm.runInContext(pick(['_task_state', '_task_list']).join('\n'), w.env)
+          }
+          viewWin.env._todoer.read = () => '<div class="snooze-modal"></div>'
+          viewWin.env._modal = () => {
+            let resolve
+            const pr = new Promise(r => { resolve = r })
+            viewModals.push({ pr, resolve })
+            return pr
+          }
+          viewWin.env._modal_visible = () => true
+          viewWin.env._update_dom = () => Promise.resolve()
+          vm.runInContext(pick(['_snooze_dialog', '_snooze']).join('\n'), viewWin.env)
+          vm.runInContext(optConsts(['NOTIFY_SW_WAIT_MS', 'NOTIFY_ATTENTION', '_notify_tag']) + pick(['_notify_line', '_notification_of', '_notify_show_page', '_notify_show', '_notify_click']).join('\n'), listWin.env)
+          listWin.env.Notification = class FakeLinkedPageNotification {
+            constructor(title, options) {
+              this.title = title
+              this.options = options
+              this.closed = false
+              linkedCards.push(this)
+            }
+            close() { this.closed = true }
+          }
+          listWin.env._notify_confirmed_worker = () => null
+          listWin.env._dnd_on = () => false
+          listWin.env._start_windows()
+          viewWin.env._start_windows()
+          busL.flush()
+          const listA = listWin.makeItem('a', { saved_id: 's_sn_a', name: '#sn_a', text: '#todo first reminder' })
+          const listB = listWin.makeItem('b', { saved_id: 's_sn_b', name: '#sn_b', text: '#todo second reminder' })
+          const viewA = viewWin.makeItem('a', { saved_id: 's_sn_a', name: '#sn_a', text: '#todo first reminder' })
+          const viewB = viewWin.makeItem('b', { saved_id: 's_sn_b', name: '#sn_b', text: '#todo second reminder' })
+          for (const it of [listA, listB, viewA, viewB]) it._global_store = { _todoer: initStore() }
+          listWin.makeWidget({ rows: [{ id: 'a', pageY: 540 }, { id: 'b', pageY: 570 }] })
+          listWin.setBox('#todo')
+          viewA.select()
+          busL.flush()
+          listWin.env._send_press()
+          busL.flush()
+          listWin.env._notify_show(
+            { reason: 'unsnoozed', shown: '#todo second reminder', label: '#sn_b', parent: null, id: 's_sn_b' },
+            () => listWin.env._notify_click(listB.id),
+          )
+          const hLinked = makeRelayHarness({ windows: [listWin, viewWin], ackTimeoutMs: 50, totalAckBudgetMs: 150 })
+          const pLinkA = hLinked.clickCard('todoer:s_sn_a', { source: 'todoer', item: 's_sn_a', snooze: snSpec }, 'snooze')
+          await hLinked.runUntilIdle()
+          await pLinkA
+          busL.flush()
+          linkedCards[0].onclick()
+          busL.flush()
+          const duringWait = [viewWin.getBox(), viewA.elem.classList.contains('target'), viewB.elem.classList.contains('target'), listWin.getBox()]
+          advanceAll(busL, [listWin, viewWin], 3000)
+          await Promise.resolve()
+          const beforeConfirm = [
+            viewWin.getBox(), viewA.elem.classList.contains('target'), viewB.elem.classList.contains('target'),
+            listWin.getBox(), listA.elem.classList.contains('target'), listB.elem.classList.contains('target'),
+            viewModals.length,
+          ]
+          viewModals[0].resolve({ time: 303_000, notify: false })
+          await hLinked.runUntilIdle()
+          const linkedStoresAfter = [
+            [viewA._global_store._todoer.snoozed, viewA._global_store._todoer.snooze_count, viewA._global_store._todoer.notify],
+            { ...viewB._global_store._todoer },
+            { ...listA._global_store._todoer },
+            { ...listB._global_store._todoer },
+          ]
+          check('notify buttons 71z (linked partner page-owned onclick): partner with open snooze picker on A declines linked open of B so A stays visible, B opens in list window after timeout, and confirming writes only A',
+            [linkedCards.length, linkedCards[0].closed, duringWait, beforeConfirm, linkedStoresAfter],
+            [
+              1, true,
+              ['#sn_a', true, false, '#todo'],
+              ['#sn_a', true, false, '#sn_b', false, true, 1],
+              [[303_000, 2, undefined], initStore(), initStore(), initStore()],
+            ])
         }
       }
     }
