@@ -230,6 +230,19 @@ const _todoer = _item('$id')
 //   `window._todoer_talk_naming`, cleared on settle; further presses taken and ignored) and calls
 //   `_talk_press` with the reread item only if it resolves with a name while still selected as `follow`.
 //   Throws/rejections logged once via `console.error`; leaves any active `window._voice` call alone.
+// - Notification talk action (experimental): on `reg.showNotification` while the confirmed worker advertised
+//   `talk: true` (`window._notification_click_talk === true`), `window._voice_talk` is a function with both
+//   `supportsText === true` and `supportsBackgroundText === true`, the notebook is writable (`window._readonly`
+//   is not set: a read-only page could not save the chat), and `data.item` matches a saved item whose
+//   `saved_id === data.item`, adds action `talk` (`Talk about this`) and copies `reason` (only if 1 to 20
+//   lowercase letters) onto `data`, with no composed text in the card's data; itemless cards, unsaved items
+//   and the page fallback stay unchanged. Relayed via dedicated types (`mindpage:notificationclick:talk` and `:talk:query`,
+//   ignored by older list code); receipt rechecks the flags, writability and saved item in the receiving notebook, composes
+//   the text from `data.reason` and the item's unique name without its hash sign (else `id:` and `saved_id`,
+//   each strict; no item or reply text enters the chat text, where macros, markup or tags would be live),
+//   remembers the id, acks and calls `window._voice_talk({ item: null, text })` once without focus or selection
+//   (errors logged once via `console.error`). A fresh talk click declines in a fixed shared view (an id already
+//   handled can still be acknowledged); ordinary clicks or queries with any non-empty `action` are ignored.
 
 function _extract_template_options(options = {}) {
   const props = ['height', 'style', 'styles', 'classes']
@@ -2986,6 +2999,22 @@ function _voice_button(target, can = _voice_can(target)) {
   return { ...spec, ...(run ? { title: 'Stop the voice (v)', color: 'rgb(102, 255, 255)', optional: false } : { optional: true }), press }
 }
 const _talk_has = () => typeof window != 'undefined' && typeof window._voice_talk == 'function'
+const _talk_notify = { action: 'talk', title: 'Talk about this', prefix: "[voice] (from a notification's button, not spoken) Tell me about this:" }
+const _talk_can_bg_text = () => _talk_has() && window._voice_talk.supportsText === true && window._voice_talk.supportsBackgroundText === true && !window._readonly
+// the talk button's saved-item lookup and text (see the header): reason, then strict name without hash sign or `id:` and saved id
+const _talk_notify_safe = /^[A-Za-z0-9_/-]{1,120}$/
+const _talk_notify_reason = r => (typeof r == 'string' && /^[a-z]{1,20}$/.test(r) ? r : null)
+function _talk_saved_item(ref) {
+  if (typeof ref != 'string' || !ref) return null
+  const item = _item(ref, { silent: true })
+  return item && item.saved_id === ref ? item : null
+}
+function _talk_notify_text(reason, name, id) {
+  const safe = v => typeof v == 'string' && _talk_notify_safe.test(v)
+  const who = typeof name == 'string' && name[0] == '#' && safe(name.slice(1)) ? name.slice(1) : safe(id) ? 'id:' + id : ''
+  const tag = _talk_notify_reason(reason)
+  return _talk_notify.prefix + (tag ? ` [${tag}]` : '') + (who ? ' ' + who : '')
+}
 const _talk_can_name = () => typeof window != 'undefined' && typeof window._name_item == 'function'
 const _talk_titles = { name: 'Ask for a name, then voice chat (Shift+v)', new: 'Start a new voice chat (Shift+v)' }
 function _talk_kind(item) {
@@ -2998,11 +3027,11 @@ function _talk_kind(item) {
     return item.saved_id ? (typeof item.name == 'string' && item.name.startsWith('#') ? 'follow' : _talk_can_name() ? 'name' : 'held') : 'held'
   } catch { return 'held' }
 }
-function _talk_press(item) {
+function _talk_press(item, text) {
   const fn = typeof window != 'undefined' ? window._voice_talk : null
   if (typeof fn != 'function') return
-  const arg = { item: item ? { id: item.id || null, saved_id: item.saved_id || null, label: item.label || null, name: item.name || null } : null }
-  const fail = err => console.error(`todoer: voice talk failed: ${err?.message ?? String(err)}`)
+  const arg = { item: item ? { id: item.id || null, saved_id: item.saved_id || null, label: item.label || null, name: item.name || null } : null, ...(typeof text == 'string' ? { text } : {}) }
+  const fail = err => console.error(`todoer: voice talk failed: ${err?.message ?? err?.reason ?? String(err)}`)
   try { const out = fn.call(window, arg); if (out && typeof out.then == 'function') Promise.resolve(out).then(undefined, fail) } catch (err) { fail(err) }
 }
 function _talk_run(kind, item) {
@@ -4541,6 +4570,8 @@ const UNSNOOZE_SKEW_MS = 60 * 1000 // a snooze that ended this close before its 
 const ITEM_STAMP_MAX_AGE_MS = 10 * 60 * 1000 // an agent write stamp further than this from this device's clock (either direction) never notifies
 const NOTIFY_CLICK_TYPE = 'mindpage:notificationclick' // app service-worker contract: click relay
 const NOTIFY_CLICK_QUERY = 'mindpage:notificationclick:query' // app service-worker contract: side-effect-free window discovery
+const NOTIFY_CLICK_TALK_TYPE = 'mindpage:notificationclick:talk' // app service-worker contract: background talk click
+const NOTIFY_CLICK_TALK_QUERY = 'mindpage:notificationclick:talk:query' // app service-worker contract: background talk discovery
 const NOTIFY_CLICK_STATUS = 'mindpage:notificationclick:status' // app service-worker contract: discovery answer (showing, canHandle)
 const NOTIFY_CLICK_RELAY = 'mindpage:notificationclick:relay' // app service-worker contract: confirmed worker event
 const NOTIFY_CLICK_READY = 'mindpage:notificationclick:ready' // app service-worker contract: drain pending clicks
@@ -5672,8 +5703,13 @@ function _notify_show(facts, onclick, wait = NOTIFY_SW_WAIT_MS, { automatic = fa
     if (blocked()) return false
     const confirmed = _notify_confirmed_worker()
     if (reg && confirmed && reg.active === confirmed && typeof reg.showNotification == 'function') {
+      const target = window._notification_click_talk === true && _talk_can_bg_text() ? _talk_saved_item(options.data.item) : null
+      const reason = target ? _talk_notify_reason(facts.reason) : null
+      const swOptions = target
+        ? { ...options, actions: [{ action: _talk_notify.action, title: _talk_notify.title }], data: { ...options.data, ...(reason ? { reason } : {}) } }
+        : options
       try {
-        await reg.showNotification(title, options)
+        await reg.showNotification(title, swOptions)
         return true
       } catch (e) {
         console.warn(`todoer: worker notification refused: ${e?.message ?? e}`)
@@ -7060,13 +7096,38 @@ function _on_notify_message(event) {
   if (_notify_account_left()) return false
   const msg = event?.data
   if (!msg || typeof msg != 'object') return false
+  const is_talk_query = msg.type == NOTIFY_CLICK_TALK_QUERY
+  const is_talk = is_talk_query || msg.type == NOTIFY_CLICK_TALK_TYPE
   const is_query = msg.type == NOTIFY_CLICK_QUERY
-  if (!is_query && msg.type != NOTIFY_CLICK_TYPE) return false
+  if (!is_talk && !is_query && msg.type != NOTIFY_CLICK_TYPE) return false
   const data = msg.data
   if (!data || typeof data != 'object' || data.source != 'todoer') return false
   const source = event?.source ?? null
   const id = typeof msg.id == 'string' && msg.id ? msg.id : null
   const handled = (_todoer.store.notify_handled ??= new Set())
+  const remember = () => { if (id && (handled.add(id), handled.size > 50)) handled.delete(handled.values().next().value) }
+  if (is_talk) {
+    const item = _talk_saved_item(data.item)
+    const ready = !!item && _talk_can_bg_text() && !_notify_fixed_view()
+    const seen = !!id && handled.has(id)
+    if (is_talk_query) {
+      if (!id) return false
+      const showing = !seen && ready && _notify_is_target(item)
+      _notify_post({ type: NOTIFY_CLICK_STATUS, id, showing, canHandle: seen || ready }, source)
+      return true
+    }
+    if (seen) {
+      _notify_ack(id, source)
+      return true
+    }
+    if (!ready) return false
+    const text = _talk_notify_text(data.reason, item.name, item.saved_id)
+    remember()
+    _notify_ack(id, source)
+    _talk_press(null, text)
+    return true
+  }
+  if (msg.action !== undefined && msg.action !== '') return false
   if (is_query) {
     if (!id) return false
     if (handled.has(id) || !data.item) {
@@ -7082,11 +7143,6 @@ function _on_notify_message(event) {
   if (id && handled.has(id)) {
     _notify_ack(id, source)
     return true
-  }
-  const remember = () => {
-    if (!id) return
-    handled.add(id)
-    if (handled.size > 50) handled.delete(handled.values().next().value)
   }
   if (!data.item) {
     remember()
