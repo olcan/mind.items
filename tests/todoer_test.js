@@ -36767,36 +36767,82 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     // ---- voice chat (window._voice_talk, Shift+v) ---------------------------------------------
     {
       const initSrc = fs.readFileSync(path.join(__dirname, '..', 'todoer.md'), 'utf8').match(/```js:js_init_removed\n([\s\S]*?)\n```/)[1]
-      const makeTalkStage = ({ win = makeWin(), rows = [], withPeer = false, withHistory = true, withHook = 'real', withExists = true, deephash = 101 } = {}) => {
+      const makeTalkStage = ({ win = makeWin(), rows = [], withPeer = false, withHistory = true, linked = false, partner = null, withHook = 'real', withExists = true, deephash = 101 } = {}) => {
         const list = []
+        const idsFromLabel = new Map()
         const existsCalls = []
         const hookCalls = []
-        const byLabel = ref => list.filter(it => typeof it.label == 'string' && it.label.toLowerCase() == String(ref).toLowerCase())
+        // mirrors index.svelte lines 5738-5742 and 5820-5845: lowercase label index, display slice
+        // on the raw header length-indexed by the lowercase tag (leaving trailing space on `#\u0130stanbul`),
+        // `#log` never unique, and public `name` set to `labelText` iff unique else `id:<id>`
+        const reindex = () => {
+          idsFromLabel.clear()
+          st.items.clear()
+          for (const it of list) {
+            if (!it._explicitName) {
+              const header = String(it.text ?? '').split('\n')[0].trim()
+              const first = header.toLowerCase().match(/^#\S+/)?.[0] ?? ''
+              it._indexLabel = first
+              if (!it._explicitLabel) it.label = header.slice(0, first.length)
+            } else {
+              it._indexLabel = typeof it.label == 'string' ? it.label.toLowerCase() : ''
+            }
+            if (it._indexLabel) {
+              const arr = idsFromLabel.get(it._indexLabel) ?? []
+              arr.push(it.id)
+              idsFromLabel.set(it._indexLabel, arr)
+            }
+          }
+          for (const it of list) {
+            const ids = it._indexLabel ? idsFromLabel.get(it._indexLabel) : null
+            const unique = !!ids && ids.length == 1 && it._indexLabel != '#log'
+            if (!it._explicitName) it.name = unique ? it.label : 'id:' + it.id
+            st.items.set(it.id, it)
+            st.items.set('id:' + it.id, it)
+            if (it.saved_id) { st.items.set(it.saved_id, it); st.items.set('id:' + it.saved_id, it) }
+            if (it._indexLabel && ids.length == 1) {
+              st.items.set(it._indexLabel, it)
+              if (typeof it.label == 'string' && it.label) st.items.set(it.label, it)
+              const tok = typeof it.label == 'string' ? it.label.trim() : ''
+              if (tok) st.items.set(tok, it)
+            }
+          }
+        }
+        const byIndex = ref => (idsFromLabel.get(String(ref).toLowerCase()) ?? []).map(id => list.find(it => it.id == id)).filter(Boolean)
         const existsFn = (ref, multiple = true) => {
           existsCalls.push([ref, multiple])
           if (withExists == 'throw') throw new Error('exists boom')
           if (!ref) return false
-          if (String(ref).startsWith('#')) return multiple ? byLabel(ref).length > 0 : byLabel(ref).length == 1
+          if (String(ref).startsWith('#')) {
+            const ids = idsFromLabel.get(String(ref).toLowerCase())
+            return multiple ? (ids?.length ?? 0) > 0 : ids?.length == 1
+          }
           return list.some(it => it.id == ref || it.saved_id == ref)
         }
-        const st = makeVoiceStage({ win, rows, withPeer, withHistory, todoer: { deephash, store: {} } })
+        const st = makeVoiceStage({ win, rows, withPeer, withHistory, linked, partner, todoer: { deephash, store: {} } })
         if (withExists) st.env._exists = existsFn
         const add = (id, props = {}) => {
           const text = props.text ?? `${props.label === undefined ? '#' + id : props.label} #todo ${id}`.trim()
           const it = st.addItem(id, { text, ...props })
+          it._explicitLabel = 'label' in props
+          it._explicitName = 'name' in props
           it.tags_hidden = props.tags_hidden ?? []
           it.tags_raw = props.tags_raw ?? [...(it.tags ?? [])]
           it.dependencies = props.dependencies ?? []
           list.push(it)
-          if (it.label && byLabel(it.label).length > 1) st.items.delete(it.label)
+          reindex()
           return it
+        }
+        const remove = id => {
+          const idx = list.findIndex(it => it.id == id)
+          if (idx >= 0) { list.splice(idx, 1); reindex() }
         }
         if (withHook == 'real') {
           const ic = vm.createContext({
             console: { warn: m => st.warns.push(m) },
             window: { _grammar: { routed: t => /(^|\s)#_agent\/vault(\s|$)/.test(t) } },
             _exists: existsFn,
-            _item: ref => list.find(it => it.id == ref || it.saved_id == ref) ?? (byLabel(ref).length == 1 ? byLabel(ref)[0] : null),
+            _item: ref => list.find(it => it.id == ref || it.saved_id == ref) ?? (byIndex(ref).length == 1 ? byIndex(ref)[0] : null),
           })
           vm.runInContext(initSrc + '\n_init()', ic)
           const realCustomize = ic.window._customize_child
@@ -36822,7 +36868,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           const ret = win._on_key(key, ev)
           return { ret, prevented, ev }
         }
-        return { ...st, list, add, existsCalls, hookCalls, kindOf, talkSpec, prior, send }
+        return { ...st, list, add, remove, reindex, existsCalls, hookCalls, kindOf, talkSpec, prior, send }
       }
 
       // 1. _talk_kind across all item categories using todoer.md's real _customize_child
@@ -36835,34 +36881,39 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         const plainChat = s.add('pc1', { label: '#chat/other', name: '#chat/other', tags: ['#chat/other'], tags_visible: [], text: '#chat/other hi', dependencies: [chatRoot.id] })
         const note = s.add('n1', { label: '#note1', name: '#note1', tags: ['#note1'], tags_visible: ['#note1'], text: '#note1 plain note' })
         const unsavedNote = s.add('n2', { saved_id: null, label: '#note2', name: '#note2', tags: ['#note2'], tags_visible: ['#note2'], text: '#note2 unsaved note' })
-        const namedTodo = s.add('t1', { label: '#todo1', name: '#todo1', tags: ['#todo'], text: '#todo1 #todo task' })
-        const unnamedTodo = s.add('t2', { label: '', name: 'unnamed', tags: ['#todo'], text: 'unnamed #todo task' })
+        const namedTodo = s.add('t1', { tags: ['#todo'], text: '#todo1 #todo task' })
+        const istanbulTodo = s.add('ist', { tags: ['#todo'], text: '#\u0130stanbul #todo trip' })
+        const logTodo = s.add('log1', { tags: ['#todo'], text: '#log #todo today' })
+        const unnamedTodo = s.add('t2', { tags: ['#todo'], text: 'unnamed #todo task' })
         const nullLabelTodo = s.add('t3', { label: null, name: null, tags: ['#todo'], text: 'null label #todo' })
-        const dupTodoA = s.add('d1', { label: '#dup', name: '#dup', tags: ['#todo'], text: '#dup #todo one' })
-        s.add('d2', { label: '#DUP', name: '#DUP', tags: ['#todo'], text: '#DUP #todo two' })
-        const unsavedTodo = s.add('u1', { saved_id: null, label: '#unsaved', name: '#unsaved', tags: ['#todo'], text: '#unsaved #todo' })
+        const dupTodoA = s.add('d1', { tags: ['#todo'], text: '#dup #todo one' })
+        s.add('d2', { tags: ['#todo'], text: '#DUP #todo two' })
+        const unsavedTodo = s.add('u1', { saved_id: null, tags: ['#todo'], text: '#unsaved #todo' })
         s.hookCalls.length = 0
         s.existsCalls.length = 0
         const kTodo = s.kindOf(namedTodo)
         const todoHookText = s.hookCalls[0]?.[1] ?? null
-        const todoExistsArg = s.existsCalls[0] ?? null
+        const todoExistsCount = s.existsCalls.length
+        s.win._voice_talk = () => {}
+        s.env._bin_buttons(istanbulTodo)
+        const istanbulBtn = !!s.talkSpec()
+        s.env._bin_buttons(logTodo)
+        const logBtn = !!s.talkSpec()
         const sMiss = makeTalkStage({ withHook: 'missing' })
-        const mTodo = sMiss.add('mt', { label: '#mt', tags: ['#todo'] })
-        const mNote = sMiss.add('mn', { label: '#mn', tags: [] })
+        const mTodo = sMiss.add('mt', { tags: ['#todo'], text: '#mt #todo' })
+        const mNote = sMiss.add('mn', { tags: [], text: '#mn note' })
         const sNonFn = makeTalkStage({ withHook: 42 })
-        const nfTodo = sNonFn.add('nft', { label: '#nft', tags: ['#todo'] })
+        const nfTodo = sNonFn.add('nft', { tags: ['#todo'], text: '#nft #todo' })
         const sThrow = makeTalkStage({ withHook: 'throw' })
-        const thTodo = sThrow.add('tht', { label: '#tht', tags: ['#todo'] })
+        const thTodo = sThrow.add('tht', { tags: ['#todo'], text: '#tht #todo' })
         const sEmpty = makeTalkStage({ withHook: () => '' })
-        const eTodo = sEmpty.add('et', { label: '#et', tags: ['#todo'] })
+        const eTodo = sEmpty.add('et', { tags: ['#todo'], text: '#et #todo' })
         const sNum = makeTalkStage({ withHook: () => 99 })
-        const numTodo = sNum.add('nt', { label: '#nt', tags: ['#todo'] })
+        const numTodo = sNum.add('nt', { tags: ['#todo'], text: '#nt #todo' })
         const sNoEx = makeTalkStage({ withExists: false })
-        const neTodo = sNoEx.add('net', { label: '#net', tags: ['#todo'] })
-        const sThrowEx = makeTalkStage({ withExists: 'throw' })
-        const teTodo = sThrowEx.add('tet', { label: '#tet', tags: ['#todo'] })
+        const neTodo = sNoEx.add('net', { tags: ['#todo'], text: '#net #todo' })
         check(
-          'voice talk kind: real _customize_child, missing/throwing hook, uniqueness via _exists(label, false), and saved_id',
+          'voice talk kind: real _customize_child, missing/throwing hook, app-derived item.name (including dotted I, reserved log, and duplicate), and saved_id',
           {
             none: s.kindOf(null),
             undef: s.kindOf(undefined),
@@ -36872,10 +36923,12 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             plainChat: s.kindOf(plainChat),
             namedTodo: kTodo,
             todoHookText,
-            todoExistsArg,
-            unnamedTodo: s.kindOf(unnamedTodo),
+            todoExistsCount,
+            istanbulShape: [istanbulTodo.label, istanbulTodo.name, s.kindOf(istanbulTodo), istanbulBtn],
+            logShape: [logTodo.label, logTodo.name, s.kindOf(logTodo), logBtn],
+            unnamedTodo: [unnamedTodo.name, s.kindOf(unnamedTodo)],
             nullLabelTodo: s.kindOf(nullLabelTodo),
-            dupTodo: s.kindOf(dupTodoA),
+            dupTodo: [dupTodoA.name, s.kindOf(dupTodoA)],
             unsavedTodo: s.kindOf(unsavedTodo),
             vaultChat: s.kindOf(vaultChat),
             unsavedChat: s.kindOf(unsavedChat),
@@ -36885,8 +36938,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             throwHook: sThrow.kindOf(thTodo),
             emptyHook: sEmpty.kindOf(eTodo),
             numHook: sNum.kindOf(numTodo),
-            noExists: sNoEx.kindOf(neTodo),
-            throwExists: sThrowEx.kindOf(teTodo),
+            noExistsFollow: sNoEx.kindOf(neTodo),
           },
           {
             none: 'new',
@@ -36897,10 +36949,12 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             plainChat: 'new',
             namedTodo: 'follow',
             todoHookText: '#todo1/0 ',
-            todoExistsArg: ['#todo1', false],
-            unnamedTodo: 'held',
+            todoExistsCount: 0,
+            istanbulShape: ['#\u0130stanbul ', '#\u0130stanbul ', 'follow', true],
+            logShape: ['#log', 'id:log1', 'held', false],
+            unnamedTodo: ['id:t2', 'held'],
             nullLabelTodo: 'held',
-            dupTodo: 'held',
+            dupTodo: ['id:d1', 'held'],
             unsavedTodo: 'held',
             vaultChat: 'follow',
             unsavedChat: 'held',
@@ -36910,8 +36964,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             throwHook: 'held',
             emptyHook: 'new',
             numHook: 'new',
-            noExists: 'held',
-            throwExists: 'held',
+            noExistsFollow: 'follow',
           }
         )
       }
@@ -36920,12 +36973,12 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       {
         const s = makeTalkStage({ rows: [{ id: 't1' }] })
         const spoken = '#t1 #todo say\n' + encodeInert('agent\nhello there')
-        const t1 = s.add('t1', { label: '#t1', name: '#t1', text: spoken, tags: ['#todo'] })
-        const note = s.add('n1', { label: '#n1', tags: ['#n1'], tags_visible: [], text: '#n1 body' })
-        const unnamed = s.add('u1', { label: '', name: 'u1', tags: ['#todo'], text: 'u1 #todo' })
-        const dup = s.add('d1', { label: '#dup', tags: ['#todo'], text: '#dup #todo' })
-        s.add('d2', { label: '#dup', tags: ['#todo'], text: '#dup #todo' })
-        const unsaved = s.add('us1', { saved_id: null, label: '#us1', tags: ['#todo'], text: '#us1 #todo' })
+        const t1 = s.add('t1', { text: spoken, tags: ['#todo'] })
+        const note = s.add('n1', { tags: ['#n1'], tags_visible: [], text: '#n1 body' })
+        const unnamed = s.add('u1', { tags: ['#todo'], text: 'u1 #todo' })
+        const dup = s.add('d1', { tags: ['#todo'], text: '#dup #todo' })
+        s.add('d2', { tags: ['#todo'], text: '#dup #todo' })
+        const unsaved = s.add('us1', { saved_id: null, tags: ['#todo'], text: '#us1 #todo' })
         const names = () => s.specs().map(b => b.name)
         s.env._bin_buttons(t1)
         const noFn = !!s.talkSpec()
@@ -36972,11 +37025,10 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         freshBtn?.press?.()
         const afterNoFn = calls.length
         s.win._voice_talk = savedFn
-        const extraDup = { id: 't1dup', saved_id: 's-t1dup', label: '#t1', tags: ['#todo'] }
-        s.list.push(extraDup)
+        s.add('t1dup', { text: '#t1 #todo dup', tags: ['#todo'] })
         freshBtn?.press?.()
         const afterBecameHeld = calls.length
-        s.list.pop()
+        s.remove('t1dup')
         s.todoer.deephash = 102 // button is now stale
         freshBtn?.press?.()
         freshBtn?.press?.()
@@ -37031,7 +37083,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       // 3. Payload shape, synchronous invocation, throw and rejected promise logged once via console.error
       {
         const s = makeTalkStage({ rows: [{ id: 't1' }] })
-        const t1 = s.add('t1', { label: '#t1', name: '', saved_id: 'sv-1', tags: ['#todo'], extra: 'secret' })
+        const t1 = s.add('t1', { saved_id: 'sv-1', tags: ['#todo'], text: '#t1 #todo task', extra: 'secret' })
         s.add('n1', { label: '#n1', tags: ['#n1'], tags_visible: [], text: '#n1 note' })
         const seen = []
         let inHandler = false
@@ -37048,6 +37100,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         inHandler = true; const kEmpty = s.send('KeyV', { shiftKey: true }); inHandler = false
         s.box.text = '#n1'
         inHandler = true; const kNote = s.send('KeyV', { shiftKey: true }); inHandler = false
+        inHandler = true; s.env._talk_press({ id: 'x1', saved_id: '', label: '', name: '' }); inHandler = false
         // Sync throw
         s.win._voice_talk = () => { throw new Error('sync talk boom') }
         let threw = false
@@ -37075,10 +37128,11 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           },
           {
             seen: [
-              { arg: { item: { id: 't1', saved_id: 'sv-1', label: '#t1', name: null } }, sync: true, keys: ['item'], itemKeys: ['id', 'label', 'name', 'saved_id'] },
-              { arg: { item: { id: 't1', saved_id: 'sv-1', label: '#t1', name: null } }, sync: true, keys: ['item'], itemKeys: ['id', 'label', 'name', 'saved_id'] },
+              { arg: { item: { id: 't1', saved_id: 'sv-1', label: '#t1', name: '#t1' } }, sync: true, keys: ['item'], itemKeys: ['id', 'label', 'name', 'saved_id'] },
+              { arg: { item: { id: 't1', saved_id: 'sv-1', label: '#t1', name: '#t1' } }, sync: true, keys: ['item'], itemKeys: ['id', 'label', 'name', 'saved_id'] },
               { arg: { item: null }, sync: true, keys: ['item'], itemKeys: null },
               { arg: { item: null }, sync: true, keys: ['item'], itemKeys: null },
+              { arg: { item: { id: 'x1', saved_id: null, label: null, name: null } }, sync: true, keys: ['item'], itemKeys: ['id', 'label', 'name', 'saved_id'] },
             ],
             taken: [true, true, true],
             threw: false,
@@ -37354,6 +37408,75 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             ],
             true,
           ]
+        )
+      }
+
+      // 10. Pending box draft vs applied selection (debounce transitions) and linked-window agreement
+      {
+        const s = makeTalkStage({ rows: [{ id: 'alpha' }, { id: 'beta' }, { id: 'u1' }] })
+        s.add('alpha', { tags: ['#todo'], text: '#alpha #todo first' })
+        s.add('beta', { tags: ['#todo'], text: '#beta #todo second' })
+        s.add('u1', { tags: ['#todo'], text: 'unnamed #todo pending' })
+        const calls = []
+        s.win._voice_talk = arg => calls.push(arg)
+        // Applied #alpha while MindBox already holds #beta (search debounce pending)
+        s.win._mindboxDebounced = 1
+        s.win._mindboxApplied = '#alpha'
+        s.box.text = '#beta'
+        const swap = s.send('KeyV', { shiftKey: true })
+        const evAfterSwap = s.win._todoer_talk_event ?? null
+        // Applied #alpha while MindBox was cleared to ''
+        s.box.text = ''
+        const clearing = s.send('KeyV', { shiftKey: true })
+        // Empty applied query while MindBox holds live id of an unnamed todo (must not start a new chat)
+        s.win._mindboxApplied = ''
+        s.box.text = 'id:u1'
+        const toUnnamed = s.send('KeyV', { shiftKey: true })
+        const evAfterUnnamed = s.win._todoer_talk_event ?? null
+        const callsWhilePending = calls.length
+        // Query settles on #beta: fresh press (and even the earlier unrecorded event) acts once with #beta
+        s.win._mindboxDebounced = 0
+        s.win._mindboxApplied = '#beta'
+        s.box.text = '#beta'
+        let reusePrev = false
+        swap.ev.preventDefault = () => { reusePrev = true }
+        s.win._on_key('KeyV', swap.ev)
+        const settled = s.send('KeyV', { shiftKey: true })
+        // Linked window with no own target: both _selected_item() and _selected_item(MindBox.get()) fall back to partner
+        const sl = makeTalkStage({ rows: [{ id: 'lt1' }], linked: true, partner: 'peer-1' })
+        sl.add('lt1', { tags: ['#todo'], text: '#lt1 #todo linked' })
+        sl.add('other', { tags: ['#todo'], text: '#other #todo local' })
+        sl.win._todoer_windows = { peers: new Map([['peer-1', { target: 'lt1' }]]) }
+        const lCalls = []
+        sl.win._voice_talk = arg => lCalls.push(arg)
+        sl.win._mindboxDebounced = 0
+        sl.win._mindboxApplied = ''
+        sl.box.text = ''
+        const linkedIdle = sl.send('KeyV', { shiftKey: true })
+        sl.win._mindboxDebounced = 1
+        const linkedDebSame = sl.send('KeyV', { shiftKey: true })
+        sl.box.text = '#other'
+        const linkedDebDiff = sl.send('KeyV', { shiftKey: true })
+        check(
+          'voice talk key debounce and linked: refuses when applied and box selections disagree (recording no event), acts once settled and on linked partner',
+          {
+            swap: [swap.prevented, swap.ret, evAfterSwap],
+            clearing: [clearing.prevented, clearing.ret],
+            toUnnamed: [toUnnamed.prevented, toUnnamed.ret, evAfterUnnamed],
+            callsWhilePending,
+            reusePrev,
+            settled: [settled.prevented, calls.map(c => c.item?.id ?? null)],
+            linked: [linkedIdle.prevented, linkedDebSame.prevented, linkedDebDiff.prevented, lCalls.map(c => c.item?.id ?? null)],
+          },
+          {
+            swap: [false, 'prior:KeyV', null],
+            clearing: [false, 'prior:KeyV'],
+            toUnnamed: [false, 'prior:KeyV', null],
+            callsWhilePending: 0,
+            reusePrev: true,
+            settled: [true, ['beta', 'beta']],
+            linked: [true, true, false, ['lt1', 'lt1']],
+          }
         )
       }
     }

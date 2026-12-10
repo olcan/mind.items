@@ -160,8 +160,8 @@ const _todoer = _item('$id')
 //   once per press while held). While any call is recorded, **`v`** stops it and counts as the rows'
 //   key before testing whether a new call could start. Counted into the bar's largest group count
 //   only while `window._voice` or `window._voice_talk` is a function (10 and 664 px with neither; 11 and 694 px with one; 12 and 724 px with both).
-//   While off, `voice` is the first button left out when room is short (`optional: true` before
-//   `dnd` in the strip; before `dnd` and `history` in the list's own toolbar). While on for the
+//   While off, `voice` is left out after `talk` when room is short (`optional: true` after `talk`
+//   and before `dnd` in the strip; after `talk` and before `dnd` and `history` in the own toolbar). While on for the
 //   selected item, it is the stop (not optional in the strip; last of the three after `dnd` and
 //   `history` in the own toolbar). Where the own toolbar or the strip hides the voice button or its
 //   bar (or clips the button outside the viewport in the strip) while a call is under way, the call
@@ -219,8 +219,8 @@ const _todoer = _item('$id')
 //   the function's model answers.
 // - Voice chat (experimental): active while `window._voice_talk` is a function. `_talk_kind(item)` uses
 //   `chatty` (`window._customize_child(item, label + '/0 ')` returns a non-empty string) and `named`
-//   (`item.saved_id` and a hash-prefixed label unique under `_exists(label, false)`): `follow` if both,
-//   `new` if no item or not `chatty`, else `held` (including missing or throwing hook or `_exists`; does
+//   (`item.saved_id` is set and `item.name` starts with a hash sign, the app's uniqueness flag): `follow`
+//   if both, `new` if no item or not `chatty`, else `held` (including missing or throwing hook; does
 //   nothing). Button `talk` (`optional: true`, grey, placed before `voice` so the strip drops `talk` first,
 //   else in `voice`'s slot; +1 to `max` while set) shows only on `follow`. **`Shift+v`** (alone, outside a
 //   field, once while held, deduped on `window._todoer_talk_event` across updates) or the button calls
@@ -2990,7 +2990,7 @@ function _talk_kind(item) {
   try {
     const out = fn.call(window, item, label + '/0 ')
     if (typeof out != 'string' || !out) return 'new'
-    return item.saved_id && label.startsWith('#') && typeof _exists == 'function' && _exists(label, false) ? 'follow' : 'held'
+    return item.saved_id && typeof item.name == 'string' && item.name.startsWith('#') ? 'follow' : 'held'
   } catch { return 'held' }
 }
 function _talk_press(item) {
@@ -3251,7 +3251,10 @@ function _on_row_key(key, e) {
   if (_in_field()) return false
   if (talk) {
     if (!_talk_has()) return false
-    const named = _selected_item(), kind = _talk_kind(named)
+    // require box text and applied query to select the same item (like _pressed_item); with no own target, both fall back to the linked partner
+    const named = _selected_item(), drafted = _selected_item(typeof MindBox != 'undefined' ? MindBox.get?.() ?? '' : '')
+    if ((named?.id ?? null) !== (drafted?.id ?? null)) return false
+    const kind = _talk_kind(named)
     if (kind == 'held') return false
     if (e) window._todoer_talk_event = e
     if (!e?.repeat) _talk_press(kind == 'follow' ? named : null)
@@ -3823,9 +3826,9 @@ function _after_delete(outcome, back) {
 
 // shows the piece of their own where it has buttons and room at the lower left: all of the edge
 // without the key buttons, and none where their glass spans the window (a phone, a narrow
-// window) or stands in the way. Where the extra buttons tip the bar past the room, drop voice
-// first while off (then dnd, history) so the released controls stay visible; while a call is on
-// for the selected item, drop dnd, history, then voice, and stop the call if voice or bar hides
+// window) or stands in the way. Where the extra buttons tip the bar past the room, drop talk
+// first while off (then voice, dnd, history) so the released controls stay visible; while a call is on
+// for the selected item, drop talk, dnd, history, then voice, and stop the call if voice or bar hides
 function _bin_buttons_room() {
   const piece = document.querySelector('.todoer-bin-buttons')
   if (!piece) return void _voice_check_strip(true)
