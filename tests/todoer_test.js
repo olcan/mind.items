@@ -11385,9 +11385,9 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           typeof e.active == 'function' &&
           e.context === undefined,
         )
-        check('_ROW_SHORTCUTS: 23 entries cover every key of _BIN_KEYS plus j, k, Shift+j, Shift+k, v, Shift+v, w, z, and Shift+h, with no extra keys, and valid shapes',
+        check('_ROW_SHORTCUTS: 24 entries cover every key of _BIN_KEYS plus j, k, Shift+j, Shift+k, v, Shift+v, w, z, and Shift+h, with no extra keys, and valid shapes',
           [rowShortcuts.length, listedKeys, shapesOk],
-          [23, expectedKeys, true])
+          [24, expectedKeys, true])
 
         // Build widgets covering every mounted row state:
         // main: m1 (start, plain), m2 (middle, bell), repMid (reply with bell, middle), m3 (end, plain), repEnd (reply without bell, end)
@@ -11627,6 +11627,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               'v:a voice function is set, the selected item has a spoken inert section, and voice is off',
               'v:voice is on',
               'Shift+v:a voice chat function is set and the selected item is a saved, uniquely named chat or todo',
+              'Shift+v:a voice chat function and item naming are set and the selected item is a saved chat or todo without a unique name',
               'Shift+v:a voice chat function is set and no chatty item is selected',
               'z:do not disturb is off',
               'z:do not disturb is on',
@@ -37069,8 +37070,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             orderWithVoice: ['history', 'talk', 'voice', 'agent', 'done', 'snooze', 'cancel', 'dnd', 'up', 'down'],
             orderNoHistNoVoice: ['agent', 'done', 'snooze', 'cancel', 'talk', 'dnd', 'up', 'down'],
             orderNoHistWithVoice: ['agent', 'done', 'snooze', 'cancel', 'talk', 'voice', 'dnd', 'up', 'down'],
-            forNone: false,
-            forNote: false,
+            forNone: true,
+            forNote: true,
             forUnnamed: false,
             forDup: false,
             forUnsaved: false,
@@ -37266,13 +37267,20 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         const off = [act('#t1'), act(''), act('#n1'), act('id:u1')]
         s.win._voice_talk = () => {}
         const on = [act('#t1'), act(''), act('#n1'), act('id:u1')]
+        s.add('us1', { saved_id: null, label: '', name: 'id:us1', tags: ['#todo'], text: 'us1 #todo' })
+        s.win._name_item = () => Promise.resolve(null)
+        const onWithName = [act('#t1'), act(''), act('#n1'), act('id:u1'), act('id:us1')]
+        delete s.win._voice_talk
+        const offWithName = [act('#t1'), act(''), act('#n1'), act('id:u1'), act('id:us1')]
         check(
-          'voice talk shortcuts: two Shift+v rows gated on window._voice_talk and _talk_kind',
-          { does: rows.map(r => r.does), off, on },
+          'voice talk shortcuts: three Shift+v rows gated on window._voice_talk, window._name_item, and _talk_kind',
+          { does: rows.map(r => r.does), off, on, onWithName, offWithName },
           {
-            does: ['talk in this chat', 'start a new voice chat'],
-            off: [[false, false], [false, false], [false, false], [false, false]],
-            on: [[true, false], [false, true], [false, true], [false, false]],
+            does: ['talk in this chat', 'name this item, then talk', 'start a new voice chat'],
+            off: [[false, false, false], [false, false, false], [false, false, false], [false, false, false]],
+            on: [[true, false, false], [false, false, true], [false, false, true], [false, false, false]],
+            onWithName: [[true, false, false], [false, false, true], [false, false, true], [false, true, false], [false, false, false]],
+            offWithName: [[false, false, false], [false, false, false], [false, false, false], [false, false, false], [false, false, false]],
           }
         )
       }
@@ -37477,6 +37485,337 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             reusePrev: true,
             settled: [true, ['beta', 'beta']],
             linked: [true, true, false, ['lt1', 'lt1']],
+          }
+        )
+      }
+
+      // 11. Kind `name` (with/without window._name_item), button tooltips/placement on follow/name/new (none on held), press gating, async naming flow, cross-eval lock, rejection, and key guards
+      {
+        const NAME_TITLE = 'Ask for a name, then voice chat (Shift+v)'
+        const NEW_TITLE = 'Start a new voice chat (Shift+v)'
+        const s = makeTalkStage({ rows: [{ id: 't1' }, { id: 'u1' }] })
+        const t1 = s.add('t1', { tags: ['#todo'], text: '#t1 #todo named' })
+        const note = s.add('n1', { tags: ['#n1'], tags_visible: [], text: '#n1 plain' })
+        const u1 = s.add('u1', { saved_id: 'sv-u1', tags: ['#todo'], text: 'unnamed #todo task' })
+        const d1 = s.add('d1', { tags: ['#todo'], text: '#dup #todo one' })
+        s.add('d2', { tags: ['#todo'], text: '#DUP #todo two' })
+        const log1 = s.add('log1', { tags: ['#todo'], text: '#log #todo entry' })
+        const nullLbl = s.add('nl1', { label: null, name: null, tags: ['#todo'], text: 'nl1 #todo' })
+        const unsaved = s.add('us1', { saved_id: null, tags: ['#todo'], text: 'unsaved #todo' })
+        const sMiss = makeTalkStage({ rows: [{ id: 'm1' }], withHook: 'missing' })
+        const m1 = sMiss.add('m1', { tags: ['#todo'], text: 'm1 #todo' })
+        sMiss.win._name_item = () => Promise.resolve(null)
+        sMiss.win._voice_talk = arg => missCalls.push(arg)
+        const missCalls = []
+        const sThrow = makeTalkStage({ rows: [{ id: 'th1' }], withHook: 'throw' })
+        const th1 = sThrow.add('th1', { tags: ['#todo'], text: 'th1 #todo' })
+        sThrow.win._name_item = () => Promise.resolve(null)
+        sThrow.win._voice_talk = () => {}
+        const withoutFn = [s.kindOf(u1), s.kindOf(d1), s.kindOf(log1), s.kindOf(nullLbl), s.kindOf(unsaved)]
+        s.win._name_item = 'not-a-fn'
+        const nonFn = [s.kindOf(u1), s.kindOf(unsaved)]
+        const nameCalls = []
+        const talkCalls = []
+        const pending = []
+        s.win._name_item = id => new Promise((resolve, reject) => { nameCalls.push(id); pending.push({ resolve, reject }) })
+        s.win._voice_talk = arg => talkCalls.push(arg)
+        const withFn = [s.kindOf(t1), s.kindOf(null), s.kindOf(note), s.kindOf(u1), s.kindOf(d1), s.kindOf(log1), s.kindOf(nullLbl), s.kindOf(unsaved), sMiss.kindOf(m1), sThrow.kindOf(th1)]
+        const snap = (st, target) => {
+          st.env._bin_buttons(target)
+          const b = st.talkSpec()
+          return b ? { title: b.title, color: b.color, opt: b.optional === true, fill: !!b.fill, fixed: 'fixed' in b, order: st.specs().map(x => x.name) } : null
+        }
+        const sNoRows = makeTalkStage({ rows: [] })
+        sNoRows.win._voice_talk = () => {}
+        const sNoHist = makeTalkStage({ rows: [{ id: 'u1' }], withHistory: false })
+        const nhU = sNoHist.add('u1', { tags: ['#todo'], text: 'nh #todo' })
+        const nhNote = sNoHist.add('n1', { tags: ['#n1'], tags_visible: [], text: '#n1 plain' })
+        sNoHist.win._voice_talk = () => {}
+        sNoHist.win._name_item = () => Promise.resolve(null)
+        const lookFollow = snap(s, t1)
+        const lookName = snap(s, u1)
+        const lookNameNoHist = snap(sNoHist, nhU)
+        const lookNone = snap(s, null)
+        const lookNoneNoRows = snap(sNoRows, null)
+        const lookNote = snap(s, note)
+        const lookNoteNoHist = snap(sNoHist, nhNote)
+        const lookUnsaved = snap(s, unsaved)
+        const savedNameFn = s.win._name_item
+        delete s.win._name_item
+        const lookNoNameFn = snap(s, u1)
+        s.win._name_item = savedNameFn
+        const lookMissTodo = snap(sMiss, m1)
+        const lookThrowTodo = snap(sThrow, th1)
+        const lookMissNone = snap(sMiss, null)
+        sMiss.box.text = ''
+        sMiss.talkSpec()?.press?.()
+        // No-selection button: calls with { item: null } when box empty; ignored with warning when box now names an item
+        s.env._bin_buttons(null)
+        const noneBtn = s.talkSpec()
+        s.box.text = ''
+        noneBtn?.press?.()
+        const warnsBefore = s.warns.length
+        s.box.text = '#t1'
+        noneBtn?.press?.()
+        const noneStaleBlocked = [talkCalls.length, nameCalls.length, s.warns.length > warnsBefore]
+        // Plain-note button: calls with { item: null } when still selected and still kind `new`; blocked if box changes or kind changes
+        s.env._bin_buttons(note)
+        const noteBtn = s.talkSpec()
+        s.box.text = '#n1'
+        noteBtn?.press?.()
+        s.box.text = ''
+        noteBtn?.press?.()
+        s.box.text = '#t1'
+        noteBtn?.press?.()
+        note.tags = ['#todo']
+        note.text = '#n1 #todo promoted'
+        s.reindex()
+        s.box.text = '#n1'
+        noteBtn?.press?.()
+        note.tags = ['#n1']
+        note.text = '#n1 plain'
+        s.reindex()
+        const notePressCalls = talkCalls.splice(0)
+        // Name button: blocked if kind changed before press (became follow or held) or box changed
+        s.env._bin_buttons(u1)
+        const nameBtnGuard = s.talkSpec()
+        s.box.text = '#t1'
+        nameBtnGuard?.press?.()
+        s.box.text = 'id:u1'
+        delete s.win._name_item
+        nameBtnGuard?.press?.()
+        s.win._name_item = savedNameFn
+        u1.text = '#temp_named #todo task'
+        s.reindex()
+        nameBtnGuard?.press?.()
+        u1.text = 'unnamed #todo task'
+        s.reindex()
+        const nameGuardCalls = [nameCalls.length, talkCalls.length]
+        // Name button press -> resolves with name making item `follow` -> single _voice_talk with post-naming 4 members
+        s.env._bin_buttons(u1)
+        const nameBtn = s.talkSpec()
+        s.box.text = 'id:u1'
+        nameBtn?.press?.()
+        const whileOpen = [nameCalls.length, talkCalls.length, !!s.win._todoer_talk_naming]
+        // Further presses while open (same button, key on same hook) do nothing and key is taken; field input stays free
+        nameBtn?.press?.()
+        const kWhile1 = s.send('KeyV', { shiftKey: true })
+        s.doc.activeElement = { tagName: 'INPUT' }
+        const kWhileInput = s.send('KeyV', { shiftKey: true })
+        s.doc.activeElement = null
+        // Separate evaluation sharing a window also respects the open-promise marker for button and key
+        const lw = makeWin()
+        const l1 = makeTalkStage({ win: lw, rows: [{ id: 'lu1' }], deephash: 301 })
+        const l2 = makeTalkStage({ win: lw, rows: [{ id: 'lu1' }], deephash: 302 })
+        const lu1 = l1.add('lu1', { saved_id: 'sv-lu1', tags: ['#todo'], text: 'lu1 #todo' })
+        const lu2 = l2.add('lu1', { saved_id: 'sv-lu1', tags: ['#todo'], text: 'lu1 #todo' })
+        l1.box.text = 'id:lu1'
+        l2.box.text = 'id:lu1'
+        const lNameCalls = [], lTalkCalls = []
+        let lResolve
+        lw._voice_talk = arg => lTalkCalls.push(arg)
+        lw._name_item = id => new Promise(r => { lNameCalls.push(id); lResolve = r })
+        l1.env._bin_buttons(lu1)
+        l2.env._bin_buttons(lu2)
+        l1.talkSpec()?.press?.()
+        l2.talkSpec()?.press?.()
+        const kWhile2 = l2.send('KeyV', { shiftKey: true })
+        lResolve(null)
+        await l1.flush()
+        const afterDupPress = [nameCalls.length, talkCalls.length, kWhile1.prevented, kWhile2.prevented, kWhileInput.prevented, lNameCalls.length, lTalkCalls.length, lw._todoer_talk_naming ?? null]
+        u1.text = '#thread_0 unnamed #todo task'
+        u1.extra = 'secret'
+        s.reindex()
+        pending.shift()?.resolve('#thread_0')
+        await s.flush()
+        const afterAccept = {
+          nameCalls: [...nameCalls],
+          talkCalls: talkCalls.splice(0),
+          marker: s.win._todoer_talk_naming ?? null,
+        }
+        // Reset u1 unnamed; Shift+v press -> null resolves (even if item mutated to named) -> no call, marker cleared
+        u1.text = 'unnamed #todo task'
+        s.reindex()
+        const kNull = s.send('KeyV', { shiftKey: true })
+        u1.text = '#mutated_on_cancel #todo task'
+        s.reindex()
+        pending.shift()?.resolve(null)
+        await s.flush()
+        const afterNull = [kNull.prevented, nameCalls.length, talkCalls.length, s.win._todoer_talk_naming ?? null]
+        // Resolve with string while item stays non-follow (still unnamed) -> no call
+        u1.text = 'unnamed #todo task'
+        s.reindex()
+        s.send('KeyV', { shiftKey: true })
+        pending.shift()?.resolve('#not_written')
+        await s.flush()
+        const afterStillUnnamed = [nameCalls.length, talkCalls.length, s.win._todoer_talk_naming ?? null]
+        // Selection moved away (direct change, cleared, and pending debounce mismatch) -> no call
+        const moveCases = []
+        for (const move of [
+          () => { s.box.text = '#t1' },
+          () => { s.box.text = '' },
+          () => { s.win._mindboxDebounced = 1; s.win._mindboxApplied = 'id:u1'; s.box.text = '#t1' },
+        ]) {
+          s.win._mindboxDebounced = 0
+          delete s.win._mindboxApplied
+          u1.text = 'unnamed #todo task'
+          s.reindex()
+          s.box.text = 'id:u1'
+          s.send('KeyV', { shiftKey: true })
+          u1.text = '#moved_away #todo task'
+          s.reindex()
+          move()
+          pending.shift()?.resolve('#moved_away')
+          await s.flush()
+          moveCases.push([talkCalls.length, s.win._todoer_talk_naming ?? null])
+        }
+        s.win._mindboxDebounced = 0
+        delete s.win._mindboxApplied
+        u1.text = 'unnamed #todo task'
+        s.reindex()
+        s.box.text = 'id:u1'
+        // Rejection logged once via console.error, no unhandled rejection, marker cleared, next press still works
+        let unhandled = 0
+        const onUnh = () => { unhandled++ }
+        process.on('unhandledRejection', onUnh)
+        const errBefore = s.errors.length
+        s.send('KeyV', { shiftKey: true })
+        pending.shift()?.reject(new Error('name dialog boom'))
+        await s.flush()
+        process.removeListener('unhandledRejection', onUnh)
+        const afterReject = [
+          talkCalls.length,
+          s.win._todoer_talk_naming ?? null,
+          s.errors.length - errBefore,
+          s.errors.at(-1)?.includes('name dialog boom') ?? false,
+          unhandled,
+        ]
+        // Synchronous throw from _name_item logged once, marker cleared
+        s.win._name_item = () => { throw new Error('sync name boom') }
+        let syncThrew = false
+        try { s.send('KeyV', { shiftKey: true }) } catch { syncThrew = true }
+        const afterSyncThrow = [
+          syncThrew,
+          s.win._todoer_talk_naming ?? null,
+          s.errors.length - errBefore,
+          s.errors.at(-1)?.includes('sync name boom') ?? false,
+        ]
+        s.win._name_item = savedNameFn
+        // Recovery after failure: Shift+v calls _name_item again and replaces item record with post-naming object
+        s.send('KeyV', { shiftKey: true })
+        const idx = s.list.findIndex(x => x.id == 'u1')
+        s.list[idx] = { ...u1, text: '#recovered #todo task', saved_id: 'sv-u1-new', _explicitLabel: false, _explicitName: false }
+        s.reindex()
+        pending.shift()?.resolve('#recovered')
+        await s.flush()
+        const afterRecover = talkCalls.splice(0)
+        // Key guards on kind `name`
+        const u2 = s.add('u2', { saved_id: 'sv-u2', tags: ['#todo'], text: 'u2 #todo' })
+        s.box.text = 'id:u2'
+        const beforeGuards = nameCalls.length
+        const gPlain = s.send('KeyV', {}).prevented
+        const gMeta = s.send('KeyV', { shiftKey: true, metaKey: true }).prevented
+        const gCtrl = s.send('KeyV', { shiftKey: true, ctrlKey: true }).prevented
+        const gAlt = s.send('KeyV', { shiftKey: true, altKey: true }).prevented
+        const gFields = [{ tagName: 'INPUT' }, { tagName: 'TEXTAREA' }, { tagName: 'SELECT' }, { tagName: 'DIV', isContentEditable: true }].map(el => {
+          s.doc.activeElement = el
+          return s.send('KeyV', { shiftKey: true }).prevented
+        })
+        s.doc.activeElement = null
+        const gRepeat = s.send('KeyV', { shiftKey: true, repeat: true }).prevented
+        s.win._mindboxDebounced = 1
+        s.win._mindboxApplied = ''
+        const gDeb = s.send('KeyV', { shiftKey: true }).prevented
+        s.win._mindboxDebounced = 0
+        delete s.win._mindboxApplied
+        const savedTalkFn = s.win._voice_talk
+        delete s.win._voice_talk
+        const gNoTalk = s.send('KeyV', { shiftKey: true }).prevented
+        s.win._voice_talk = savedTalkFn
+        const afterGuards = nameCalls.length - beforeGuards
+        // Cross-update single-event dedupe on kind `name`
+        const dw = makeWin()
+        const dStage1 = makeTalkStage({ win: dw, rows: [{ id: 'u2' }], deephash: 201 })
+        const dh1 = dw._on_key
+        const dStage2 = makeTalkStage({ win: dw, rows: [{ id: 'u2' }], deephash: 202 })
+        const dh2 = dw._on_key
+        dStage1.add('u2', { saved_id: 'sv-u2', tags: ['#todo'], text: 'u2 #todo' })
+        dStage2.add('u2', { saved_id: 'sv-u2', tags: ['#todo'], text: 'u2 #todo' })
+        dStage1.box.text = 'id:u2'
+        dStage2.box.text = 'id:u2'
+        const dCalls = []
+        dw._voice_talk = () => {}
+        dw._name_item = id => (dCalls.push(id), Promise.resolve(null))
+        let dp1 = false, dp2 = false
+        const dEv = { shiftKey: true, preventDefault: () => { if (!dp1) dp1 = true; else dp2 = true } }
+        dh1('KeyV', dEv)
+        dh2('KeyV', dEv)
+        await dStage1.flush()
+        check(
+          'voice talk name kind and global new button: tooltips, placement, stale/mismatch gating, async naming flow, cross-eval lock, errors, and key guards',
+          {
+            withoutFn,
+            nonFn,
+            withFn,
+            lookFollow,
+            lookName,
+            lookNameNoHist,
+            lookNone,
+            lookNoneNoRows,
+            lookNote,
+            lookNoteNoHist,
+            heldButtons: [lookUnsaved, lookNoNameFn, lookMissTodo, lookThrowTodo],
+            missNone: [lookMissNone?.title ?? null, missCalls],
+            noneStaleBlocked,
+            notePressCalls,
+            notePressKeys: notePressCalls.map(c => Object.keys(c)),
+            nameGuardCalls,
+            whileOpen,
+            afterDupPress,
+            afterAccept,
+            acceptItemKeys: Object.keys(afterAccept.talkCalls[0]?.item ?? {}).sort(),
+            afterNull,
+            afterStillUnnamed,
+            moveCases,
+            afterReject,
+            afterSyncThrow,
+            afterRecover,
+            guards: [gPlain, gMeta, gCtrl, gAlt, ...gFields, gRepeat, gDeb, gNoTalk, afterGuards],
+            crossEvent: [dCalls, dp1, dp2, dw._todoer_talk_naming ?? null, u2.id],
+          },
+          {
+            withoutFn: ['held', 'held', 'held', 'held', 'held'],
+            nonFn: ['held', 'held'],
+            withFn: ['follow', 'new', 'new', 'name', 'name', 'name', 'name', 'held', 'held', 'held'],
+            lookFollow: { title: 'Voice chat (Shift+v)', color: 'rgb(204, 204, 204)', opt: true, fill: false, fixed: false, order: ['history', 'talk', 'agent', 'done', 'snooze', 'cancel', 'dnd', 'up', 'down'] },
+            lookName: { title: NAME_TITLE, color: 'rgb(204, 204, 204)', opt: true, fill: false, fixed: false, order: ['history', 'talk', 'agent', 'done', 'snooze', 'cancel', 'dnd', 'up', 'down'] },
+            lookNameNoHist: { title: NAME_TITLE, color: 'rgb(204, 204, 204)', opt: true, fill: false, fixed: false, order: ['agent', 'done', 'snooze', 'cancel', 'talk', 'dnd', 'up', 'down'] },
+            lookNone: { title: NEW_TITLE, color: 'rgb(204, 204, 204)', opt: true, fill: false, fixed: false, order: ['talk', 'dnd', 'up', 'down'] },
+            lookNoneNoRows: { title: NEW_TITLE, color: 'rgb(204, 204, 204)', opt: true, fill: false, fixed: false, order: ['talk', 'dnd'] },
+            lookNote: { title: NEW_TITLE, color: 'rgb(204, 204, 204)', opt: true, fill: false, fixed: false, order: ['history', 'talk', 'dnd', 'up', 'down'] },
+            lookNoteNoHist: { title: NEW_TITLE, color: 'rgb(204, 204, 204)', opt: true, fill: false, fixed: false, order: ['talk', 'dnd', 'up', 'down'] },
+            heldButtons: [null, null, null, null],
+            missNone: [NEW_TITLE, [{ item: null }]],
+            noneStaleBlocked: [1, 0, true],
+            notePressCalls: [{ item: null }, { item: null }],
+            notePressKeys: [['item'], ['item']],
+            nameGuardCalls: [0, 0],
+            whileOpen: [1, 0, true],
+            afterDupPress: [1, 0, true, true, false, 1, 0, null],
+            afterAccept: {
+              nameCalls: ['u1'],
+              talkCalls: [{ item: { id: 'u1', saved_id: 'sv-u1', label: '#thread_0', name: '#thread_0' } }],
+              marker: null,
+            },
+            acceptItemKeys: ['id', 'label', 'name', 'saved_id'],
+            afterNull: [true, 2, 0, null],
+            afterStillUnnamed: [3, 0, null],
+            moveCases: [[0, null], [0, null], [0, null]],
+            afterReject: [0, null, 1, true, 0],
+            afterSyncThrow: [false, null, 2, true],
+            afterRecover: [{ item: { id: 'u1', saved_id: 'sv-u1-new', label: '#recovered', name: '#recovered' } }],
+            guards: [false, false, false, false, false, false, false, false, true, false, false, 0],
+            crossEvent: [['u2'], true, true, null, 'u2'],
           }
         )
       }

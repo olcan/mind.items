@@ -220,13 +220,16 @@ const _todoer = _item('$id')
 // - Voice chat (experimental): active while `window._voice_talk` is a function. `_talk_kind(item)` uses
 //   `chatty` (`window._customize_child(item, label + '/0 ')` returns a non-empty string) and `named`
 //   (`item.saved_id` is set and `item.name` starts with a hash sign, the app's uniqueness flag): `follow`
-//   if both, `new` if no item or not `chatty`, else `held` (including missing or throwing hook; does
-//   nothing). Button `talk` (`optional: true`, grey, placed before `voice` so the strip drops `talk` first,
-//   else in `voice`'s slot; +1 to `max` while set) shows only on `follow`. **`Shift+v`** (alone, outside a
-//   field, once while held, deduped on `window._todoer_talk_event` across updates) or the button calls
-//   `window._voice_talk` synchronously once with `{ item }` (`null` for `new`, else `{ id, saved_id, label,
-//   name }`, `null` where absent); return ignored, throw/rejection logged once via `console.error`. Stateless;
-//   leaves any active `window._voice` call alone.
+//   if both, `name` when `chatty`, saved, not `named`, and `window._name_item` is a function, `new` if no
+//   item or not `chatty`, else `held` (including missing/throwing hook; does nothing). Button `talk`
+//   (`optional: true`, grey, after `history` else before the first fixed button; +1 to `max` while set) shows
+//   on `follow`, `name` (asks for a name first) and `new` (starts a new voice chat), never `held`.
+//   **`Shift+v`** (alone, outside a field, once while held, deduped on `window._todoer_talk_event` across
+//   updates) or the button calls `window._voice_talk` once with `{ item }` (`null` for `new`, else `{ id,
+//   saved_id, label, name }`); on `name`, calls `window._name_item(item.id)` once (guarded across evals by
+//   `window._todoer_talk_naming`, cleared on settle; further presses taken and ignored) and calls
+//   `_talk_press` with the reread item only if it resolves with a name while still selected as `follow`.
+//   Throws/rejections logged once via `console.error`; leaves any active `window._voice` call alone.
 
 function _extract_template_options(options = {}) {
   const props = ['height', 'style', 'styles', 'classes']
@@ -2529,7 +2532,7 @@ const _BIN_BUTTONS = [
   { name: 'owner', title: 'Take back from the agent (u)', color: '#ccc', icon: 'M6.2 3.4L3 6.6l3.2 3.2M3 6.6h6.2a3.4 3.4 0 0 1 0 6.8H7.4' },
   // voice (_voice_button): calls window._voice with the selected item's spoken canonical inert section
   { name: 'voice', title: 'Voice (v)', color: 'rgb(204, 204, 204)', optional: true, icon: 'M2.5 6.2H5l3.5-3v9.6L5 9.8H2.5zM10.8 5.6a3.4 3.4 0 0 1 0 4.8M12.7 3.8a6 6 0 0 1 0 8.4' },
-  // voice chat (_talk_button): calls window._voice_talk to follow up on a saved uniquely named chatty item
+  // voice chat (_talk_button): calls window._voice_talk (or window._name_item first on kind name)
   { name: 'talk', title: 'Voice chat (Shift+v)', color: 'rgb(204, 204, 204)', optional: true, icon: 'M6 3.1a2.1 2.1 0 1 0 0 4.2a2.1 2.1 0 1 0 0-4.2M2.2 13a3.8 3.8 0 0 1 7.6 0M11.2 4.2a3 3 0 0 1 0 4.2M13 2.6a5.6 5.6 0 0 1 0 7.4' },
   // do-not-disturb (_dnd_button): holds new waiting rows, due snoozes, agent hand-backs, and desktop
   // notifications; dim while off, orange (fa4) while on; shown on every non-fixed view whether or not a row is selected
@@ -2983,6 +2986,8 @@ function _voice_button(target, can = _voice_can(target)) {
   return { ...spec, ...(run ? { title: 'Stop the voice (v)', color: 'rgb(102, 255, 255)', optional: false } : { optional: true }), press }
 }
 const _talk_has = () => typeof window != 'undefined' && typeof window._voice_talk == 'function'
+const _talk_can_name = () => typeof window != 'undefined' && typeof window._name_item == 'function'
+const _talk_titles = { name: 'Ask for a name, then voice chat (Shift+v)', new: 'Start a new voice chat (Shift+v)' }
 function _talk_kind(item) {
   if (!item) return 'new'
   const fn = typeof window != 'undefined' ? window._customize_child : null, label = typeof item.label == 'string' ? item.label : ''
@@ -2990,7 +2995,7 @@ function _talk_kind(item) {
   try {
     const out = fn.call(window, item, label + '/0 ')
     if (typeof out != 'string' || !out) return 'new'
-    return item.saved_id && typeof item.name == 'string' && item.name.startsWith('#') ? 'follow' : 'held'
+    return item.saved_id ? (typeof item.name == 'string' && item.name.startsWith('#') ? 'follow' : _talk_can_name() ? 'name' : 'held') : 'held'
   } catch { return 'held' }
 }
 function _talk_press(item) {
@@ -3000,12 +3005,29 @@ function _talk_press(item) {
   const fail = err => console.error(`todoer: voice talk failed: ${err?.message ?? String(err)}`)
   try { const out = fn.call(window, arg); if (out && typeof out.then == 'function') Promise.resolve(out).then(undefined, fail) } catch (err) { fail(err) }
 }
+function _talk_run(kind, item) {
+  if (kind != 'name') return _talk_press(kind == 'follow' ? item : null)
+  const id = item?.id
+  if (!_talk_can_name() || !id || window._todoer_talk_naming) return
+  const token = {}, clear = () => { if (window._todoer_talk_naming === token) delete window._todoer_talk_naming }
+  const fail = err => { clear(); console.error(`todoer: voice talk naming failed: ${err?.message ?? String(err)}`) }
+  window._todoer_talk_naming = token
+  try {
+    Promise.resolve(window._name_item.call(window, id)).then(name => {
+      clear()
+      if (typeof name != 'string' || !name) return
+      const named = _selected_item(), drafted = _selected_item(typeof MindBox != 'undefined' ? MindBox.get?.() ?? '' : '')
+      if (named?.id === id && drafted?.id === id && _talk_kind(named) == 'follow') _talk_press(named)
+    }, fail)
+  } catch (err) { fail(err) }
+}
 function _talk_button(target) {
-  const spec = _talk_has() && target && _talk_kind(target) == 'follow' && _BIN_BUTTONS.find(b => b.name == 'talk')
+  const kind = _talk_has() ? _talk_kind(target) : 'held'
+  const spec = kind != 'held' && _BIN_BUTTONS.find(b => b.name == 'talk')
   if (!spec) return null
-  const hash = _voice_hash()
+  const id = target?.id ?? null, hash = _voice_hash(), title = _talk_titles[kind] ?? spec.title
   let used = false
-  return { ...spec, press: () => { const stale = hash != null && _voice_hash() !== hash; if (stale && used) return; if (stale) used = true; if (!_talk_has()) return; const live = _pressed_item('talk', target.id); if (live && _talk_kind(live) == 'follow') _talk_press(live) } }
+  return { ...spec, title, press: () => { if (window._todoer_talk_naming) return; const stale = hash != null && _voice_hash() !== hash; if (stale && used) return; if (stale) used = true; if (!_talk_has()) return; const live = _pressed_item('talk', id), item = id === null ? null : live; if (live && _talk_kind(item) == kind) _talk_run(kind, item) } }
 }
 
 // the row buttons and their keys: which way each goes in the walk
@@ -3251,13 +3273,14 @@ function _on_row_key(key, e) {
   if (_in_field()) return false
   if (talk) {
     if (!_talk_has()) return false
+    if (window._todoer_talk_naming) { if (e) window._todoer_talk_event = e; return true }
     // require box text and applied query to select the same item (like _pressed_item); with no own target, both fall back to the linked partner
     const named = _selected_item(), drafted = _selected_item(typeof MindBox != 'undefined' ? MindBox.get?.() ?? '' : '')
     if ((named?.id ?? null) !== (drafted?.id ?? null)) return false
     const kind = _talk_kind(named)
     if (kind == 'held') return false
     if (e) window._todoer_talk_event = e
-    if (!e?.repeat) _talk_press(kind == 'follow' ? named : null)
+    if (!e?.repeat) _talk_run(kind, named)
     return true
   }
   if (shift_history) {
@@ -3386,6 +3409,7 @@ const _ROW_SHORTCUTS = [
   { keys: 'v', does: 'start voice', when: 'a voice function is set, the selected item has a spoken inert section, and voice is off', active: () => _voice_can(_selected_item()) && !window._todoer_voice },
   { keys: 'v', does: 'stop voice', when: 'voice is on', active: () => typeof window != 'undefined' && !!window._todoer_voice },
   { keys: 'Shift+v', does: 'talk in this chat', when: 'a voice chat function is set and the selected item is a saved, uniquely named chat or todo', active: () => _talk_has() && _talk_kind(_selected_item()) == 'follow' },
+  { keys: 'Shift+v', does: 'name this item, then talk', when: 'a voice chat function and item naming are set and the selected item is a saved chat or todo without a unique name', active: () => _talk_has() && _talk_kind(_selected_item()) == 'name' },
   { keys: 'Shift+v', does: 'start a new voice chat', when: 'a voice chat function is set and no chatty item is selected', active: () => _talk_has() && _talk_kind(_selected_item()) == 'new' },
   // (do-not-disturb key, as _on_row_key and _dnd_toggle decide it: no row need be selected)
   { keys: 'z', does: 'turn on do not disturb', when: 'do not disturb is off', active: () => !_notify_fixed_view() && !_dnd_on() },
