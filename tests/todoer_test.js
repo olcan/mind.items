@@ -7535,7 +7535,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       const env = {
         Object, Array, Set, Map, Promise, Error, URLSearchParams, Date: Object.assign(function (...a) { return new Date(...a) }, { now: () => clock }),
         Math, Number, String, JSON, RegExp, setTimeout: fakeClock ? fakeSetTimeout : setTimeout, clearTimeout: fakeClock ? fakeClearTimeout : clearTimeout,
-        console: { warn: (...a) => warns.push(a.join(' ')), error: (...a) => consoleErrors.push(a.join(' ')), debug: () => {} },
+        console: { info: () => {}, warn: (...a) => warns.push(a.join(' ')), error: (...a) => consoleErrors.push(a.join(' ')), debug: () => {} },
         each: (xs, f) => xs.forEach(f),
         values: Object.values,
         merge: Object.assign,
@@ -8838,6 +8838,381 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         check('notify talk failure (sync throw): logged once via console.error with message',
           [s.consoleErrors.length, /sync boom/.test(s.consoleErrors[0] ?? '')],
           [1, true])
+      }
+
+      // (f) Child attachment for follow/name items (real _customize_child), silent default naming, owner decision on held/proposal/directive todos, every fallback (including resume hold on fake clock), quiet end, failures, and hostile text
+      {
+        const initSrc = fs.readFileSync(path.join(__dirname, '..', 'todoer.md'), 'utf8').match(/```js:js_init_removed\n([\s\S]*?)\n```/)[1]
+        const setupChild = ({ withCustomize = true, withPromptName = true, nameDefault = undefined, talkOnce = true, serverConfirmed = true, serverCurrent = true, manualNaming = undefined, voiceImpl = null, now = 10_000, fakeClock = false } = {}) => {
+          const calls = []
+          const promptCalls = []
+          const defaultCalls = []
+          const f = fakeSW()
+          const windowExtra = {
+            _voice_talk: makeTalkFn(arg => { calls.push(arg); return voiceImpl ? voiceImpl(arg) : undefined }),
+            _server_current: serverCurrent,
+          }
+          if (talkOnce !== undefined) windowExtra._notification_click_talk_once = talkOnce
+          if (withPromptName) windowExtra._name_item = id => { promptCalls.push(id); return Promise.reject(new Error('unexpected manual prompt')) }
+          if (nameDefault !== undefined) windowExtra._name_item_default = id => { defaultCalls.push(id); return nameDefault(id, s) }
+          if (manualNaming !== undefined) windowExtra._todoer_talk_naming = manualNaming
+          const s = makeEnv({ sw: f.sw, talkRelay: true, serverConfirmed, windowExtra, now, fakeClock })
+          const byLabel = ref => typeof ref == 'string' ? s.items.filter(it => typeof it.label == 'string' && it.label.toLowerCase() === ref.toLowerCase()) : []
+          if (withCustomize) {
+            const ic = vm.createContext({
+              console: { warn: () => {} },
+              window: { _grammar: { routed: t => /(^|\s)#_agent\/vault(\s|$)/.test(t) } },
+              _exists: ref => s.byRef.has(ref) || byLabel(ref).length > 0,
+              _item: ref => s.byRef.get(ref) ?? (byLabel(ref).length === 1 ? byLabel(ref)[0] : null),
+            })
+            vm.runInContext(initSrc + '\n_init()', ic)
+            s.win._customize_child = ic.window._customize_child
+          }
+          const sendTalk = (clickId, savedId, reason = 'done') =>
+            s.env._on_notify_message({ source: f.worker, data: { type: NOTIFY_CLICK_TALK_TYPE, id: clickId, tag: 'todoer:' + savedId, data: { source: 'todoer', item: savedId, reason }, action: 'talk' } })
+          const renameItem = (oldItem, newLabel) => {
+            const updated = { ...oldItem, name: newLabel, label: newLabel, text: `${newLabel} ${oldItem.text}` }
+            const idx = s.items.indexOf(oldItem)
+            if (idx >= 0) s.items[idx] = updated
+            s.byRef.set(updated.id, updated)
+            s.byRef.set(updated.saved_id, updated)
+            return updated
+          }
+          return { s, f, calls, promptCalls, defaultCalls, sendTalk, renameItem }
+        }
+
+        // named todo -> child chat with prefix and validated reason only (also invalid reason -> prefix alone)
+        {
+          const r = setupChild({ nameDefault: () => Promise.resolve('#thread_0') })
+          r.s.makeTodo('nt', null, '#t_nt #todo follow up')
+          const ok1 = r.sendTalk('c-nt-1', 's-nt', 'done')
+          const ok2 = r.sendTalk('c-nt-2', 's-nt', 'Bad<reason>')
+          check('notify talk child (named todo): passes named item with reason-only child text and skips naming',
+            [ok1, ok2, r.calls, r.defaultCalls, r.promptCalls, r.s.focused(), r.s.selects, r.f.postedToWorker],
+            [
+              true, true,
+              [
+                { item: { id: 'nt', saved_id: 's-nt', label: '#t_nt', name: '#t_nt' }, text: `${prefix} [done]` },
+                { item: { id: 'nt', saved_id: 's-nt', label: '#t_nt', name: '#t_nt' }, text: prefix },
+              ],
+              [], [], 0, [],
+              [{ type: NOTIFY_CLICK_RECEIVED, id: 'c-nt-1' }, { type: NOTIFY_CLICK_RECEIVED, id: 'c-nt-2' }],
+            ])
+        }
+
+        // named vault chat -> child chat with prefix and reason only
+        {
+          const r = setupChild({ nameDefault: () => Promise.resolve('#thread_0') })
+          const chatRoot = r.s.addItem({ id: 'chat', saved_id: 's-chat', name: '#chat', label: '#chat', tags: ['#chat'], tags_visible: ['#chat'], text: '#chat root', dependencies: [] })
+          const vaultRoute = r.s.addItem({ id: 'cv', saved_id: 's-cv', name: '#chat/vault', label: '#chat/vault', tags: ['#chat/vault', '#agent/vault'], tags_visible: ['#chat/vault'], tags_hidden: ['#agent/vault', '#autodep'], text: '#chat/vault #_agent/vault #_autodep', dependencies: [chatRoot.id] })
+          r.s.addItem({ id: 'vc1', saved_id: 's-vc1', name: '#chat/vault/1', label: '#chat/vault/1', tags: ['#chat/vault/1'], tags_visible: [], text: '#chat/vault/1 hi', dependencies: [chatRoot.id, vaultRoute.id] })
+          const ok = r.sendTalk('c-vc-1', 's-vc1', 'reply')
+          check('notify talk child (named chat): passes named chat item with reason-only child text',
+            [ok, r.calls, r.defaultCalls, r.promptCalls],
+            [true, [{ item: { id: 'vc1', saved_id: 's-vc1', label: '#chat/vault/1', name: '#chat/vault/1' }, text: `${prefix} [reply]` }], [], []])
+        }
+
+        // unnamed todo with _name_item_default: remembers/acks before resolution, dedups duplicate delivery during and after, rereads named record, calls once
+        {
+          let resolveName
+          let renameNow
+          const r = setupChild({
+            nameDefault: () => new Promise(res => { resolveName = res }),
+          })
+          const ut = r.s.makeTodo('ut', null, '#todo buy milk', { fields: { name: 'id:ut', label: '' } })
+          renameNow = () => r.renameItem(ut, '#thread_0')
+          const ok1 = r.sendTalk('c-ut-1', 's-ut', 'done')
+          const ackBefore = [...r.f.postedToWorker]
+          const callsBefore = r.calls.length
+          const dupPending = r.sendTalk('c-ut-1', 's-ut', 'done')
+          renameNow()
+          resolveName('#thread_0')
+          await tick()
+          const dupAfter = r.sendTalk('c-ut-1', 's-ut', 'done')
+          check('notify talk child (unnamed todo): acks before naming resolves, dedups same id, rereads fresh record, calls child once',
+            [ok1, ackBefore, callsBefore, dupPending, dupAfter, r.defaultCalls, r.promptCalls, r.calls, r.s.focused(), r.s.selects, r.s.consoleErrors],
+            [
+              true,
+              [{ type: NOTIFY_CLICK_RECEIVED, id: 'c-ut-1' }],
+              0,
+              true,
+              true,
+              ['ut'],
+              [],
+              [{ item: { id: 'ut', saved_id: 's-ut', label: '#thread_0', name: '#thread_0' }, text: `${prefix} [done]` }],
+              0,
+              [],
+              [],
+            ])
+        }
+
+        // owner decision: unnamed todos held by an agent, with a waiting proposal, or carrying /land on the first line are each named silently and then get a child chat
+        {
+          const ownerDecisionCases = [
+            ['agent-held todo', { held: 'agent', reason: 'delegated', phase: 'working', acked: {} }, '#todo monitor job', 'checkin'],
+            ['waiting proposal todo', { held: 'owner', reason: 'proposal', phase: 'idle', worktree: 'chat_1', acked: {} }, '#todo review proposal', 'proposal'],
+            ['todo with /land on first line', { held: 'owner', reason: 'done', phase: 'idle', acked: {} }, '#todo ship it /land', 'done'],
+          ]
+          for (const [label, st, body, reason] of ownerDecisionCases) {
+            let r
+            r = setupChild({
+              nameDefault: (_id, s) => { r.renameItem(s.byRef.get('od'), '#thread_0'); return Promise.resolve('#thread_0') },
+            })
+            r.s.makeTodo('od', st, body, { fields: { name: 'id:od', label: '' } })
+            r.sendTalk('c-od', 's-od', reason)
+            await tick()
+            check(`notify talk child (owner decision — ${label}): named silently then attaches child chat`,
+              [r.defaultCalls, r.calls, r.s.consoleErrors],
+              [['od'], [{ item: { id: 'od', saved_id: 's-od', label: '#thread_0', name: '#thread_0' }, text: `${prefix} [${reason}]` }], []])
+          }
+        }
+
+        // every way back to the former call (each holding all other conditions true)
+        {
+          const cases = [
+            ['function missing', { }, 0, `${prefix} [done] id:s-fb`],
+            ['naming returns null', { nameDefault: () => Promise.resolve(null) }, 1, `${prefix} [done] id:s-fb`],
+            ['naming returns empty string', { nameDefault: () => Promise.resolve('') }, 1, `${prefix} [done] id:s-fb`],
+            ['corpus not server-confirmed', { nameDefault: () => Promise.resolve('#thread_0'), serverConfirmed: false }, 0, `${prefix} [done] id:s-fb`],
+            ['corpus stream not current', { nameDefault: () => Promise.resolve('#thread_0'), serverCurrent: false }, 0, `${prefix} [done] id:s-fb`],
+            ['manual naming under way', { nameDefault: () => Promise.resolve('#thread_0'), manualNaming: {} }, 0, `${prefix} [done] id:s-fb`],
+            ['_customize_child missing (held)', { withCustomize: false, nameDefault: () => Promise.resolve('#thread_0') }, 0, `${prefix} [done] id:s-fb`],
+            ['window._name_item missing (held)', { withPromptName: false, nameDefault: () => Promise.resolve('#thread_0') }, 0, `${prefix} [done] id:s-fb`],
+          ]
+          for (const [label, opts, wantNameCalls, wantText] of cases) {
+            const r = setupChild(opts)
+            r.s.makeTodo('fb', null, '#todo fallback case', { fields: { name: 'id:fb', label: '' } })
+            const ok = r.sendTalk('c-fb', 's-fb', 'done')
+            await tick()
+            check(`notify talk child fallback (${label}): uses top-level call unchanged`,
+              [ok, r.defaultCalls.length, r.promptCalls.length, r.calls, r.s.consoleErrors],
+              [true, wantNameCalls, 0, [{ item: null, text: wantText }], []])
+          }
+
+          // copy not current on named todo -> saved id (never stale label)
+          for (const [label, opts] of [
+            ['not server-confirmed', { serverConfirmed: false }],
+            ['stream not current', { serverCurrent: false }],
+          ]) {
+            const r = setupChild(opts)
+            r.s.makeTodo('sn', null, '#t_sn #todo cached label')
+            r.sendTalk('c-sn', 's-sn', 'done')
+            check(`notify talk child fallback (named todo, ${label}): uses saved id`,
+              [r.defaultCalls.length, r.calls],
+              [0, [{ item: null, text: `${prefix} [done] id:s-sn` }]])
+          }
+
+          // resume hold on fake clock: pre-naming (named and unnamed), during hold, after hold clears, and post-naming
+          {
+            // named todo under resume hold -> id: fallback while held, child once hold clears
+            const rHoldN = setupChild({ now: 10_000, fakeClock: true })
+            rHoldN.s.makeTodo('hn', null, '#t_hn #todo held named')
+            rHoldN.s.env._held() // seed last_tick = 10_000
+            const wakeAt = 10_000 + RESUME_GAP_MS + 1_000
+            rHoldN.s.setNow(wakeAt)
+            rHoldN.sendTalk('c-hn-1', 's-hn', 'done') // triggers hold until wakeAt + RESUME_HOLD_MS
+            rHoldN.s.setNow(wakeAt + 60_000)
+            rHoldN.sendTalk('c-hn-2', 's-hn', 'done') // still inside hold
+            rHoldN.s.setNow(wakeAt + RESUME_HOLD_MS)
+            rHoldN.sendTalk('c-hn-3', 's-hn', 'done') // hold expired (60 s since last_tick <= RESUME_GAP_MS)
+            check('notify talk child fallback (resume hold on fake clock, named todo): falls back with id: while held, attaches child after hold clears',
+              rHoldN.calls,
+              [
+                { item: null, text: `${prefix} [done] id:s-hn` },
+                { item: null, text: `${prefix} [done] id:s-hn` },
+                { item: { id: 'hn', saved_id: 's-hn', label: '#t_hn', name: '#t_hn' }, text: `${prefix} [done]` },
+              ])
+
+            // unnamed todo under resume hold -> skips naming with id: fallback while held, names and attaches after hold clears
+            let rHoldU
+            rHoldU = setupChild({
+              now: 10_000, fakeClock: true,
+              nameDefault: (_id, s) => { rHoldU.renameItem(s.byRef.get('hu'), '#thread_0'); return Promise.resolve('#thread_0') },
+            })
+            rHoldU.s.makeTodo('hu', null, '#todo held unnamed', { fields: { name: 'id:hu', label: '' } })
+            rHoldU.s.env._held()
+            rHoldU.s.setNow(wakeAt)
+            rHoldU.sendTalk('c-hu-1', 's-hu', 'done')
+            await tick()
+            const nameCallsHeld = rHoldU.defaultCalls.length
+            rHoldU.s.setNow(wakeAt + 60_000)
+            rHoldU.s.env._held()
+            rHoldU.s.setNow(wakeAt + RESUME_HOLD_MS)
+            rHoldU.sendTalk('c-hu-2', 's-hu', 'done')
+            await tick()
+            check('notify talk child fallback (resume hold on fake clock, unnamed todo): skips naming while held, names and attaches after hold clears',
+              [nameCallsHeld, rHoldU.defaultCalls, rHoldU.calls],
+              [
+                0,
+                ['hu'],
+                [
+                  { item: null, text: `${prefix} [done] id:s-hu` },
+                  { item: { id: 'hu', saved_id: 's-hu', label: '#thread_0', name: '#thread_0' }, text: `${prefix} [done]` },
+                ],
+              ])
+
+            // post-naming resume hold triggered while naming is pending -> falls back with id:
+            let resolveHold
+            const rHoldPost = setupChild({ now: 10_000, fakeClock: true, nameDefault: () => new Promise(res => { resolveHold = res }) })
+            const hp = rHoldPost.s.makeTodo('hp', null, '#todo held mid-flight', { fields: { name: 'id:hp', label: '' } })
+            rHoldPost.sendTalk('c-hp', 's-hp', 'done')
+            rHoldPost.renameItem(hp, '#thread_0')
+            rHoldPost.s.setNow(10_000 + RESUME_GAP_MS + 1_000)
+            resolveHold('#thread_0')
+            await tick()
+            check('notify talk child fallback (resume hold starts mid-flight): falls back using saved id',
+              [rHoldPost.calls, rHoldPost.s.consoleErrors],
+              [[{ item: null, text: `${prefix} [done] id:s-hp` }], []])
+          }
+
+          // worker guarantee missing (talkOnce absent or non-boolean) -> degrades both named and unnamed todos
+          for (const flag of [undefined, false, 'yes']) {
+            const rF = setupChild()
+            const rN = setupChild({ nameDefault: () => Promise.resolve('#thread_0') })
+            for (const r of [rF, rN]) {
+              if (flag === undefined) delete r.s.win._notification_click_talk_once
+              else r.s.win._notification_click_talk_once = flag
+            }
+            rF.s.makeTodo('of', null, '#t_of #todo older worker named')
+            rF.sendTalk('c-of', 's-of', 'done')
+            rN.s.makeTodo('on', null, '#todo older worker unnamed', { fields: { name: 'id:on', label: '' } })
+            rN.sendTalk('c-on', 's-on', 'done')
+            await tick()
+            check(`notify talk child fallback (talkOnce=${JSON.stringify(flag)}): degrades named and unnamed todos to former call`,
+              [rF.calls, rN.defaultCalls.length, rN.calls],
+              [[{ item: null, text: `${prefix} [done] t_of` }], 0, [{ item: null, text: `${prefix} [done] id:s-on` }]])
+          }
+
+          // item that takes no chat (plain note -> kind 'new')
+          const rNote = setupChild({ nameDefault: () => Promise.resolve('#thread_0') })
+          rNote.s.addItem({ id: 'np', saved_id: 's-np', name: '#note_plain', label: '#note_plain', tags: ['#note_plain'], tags_visible: ['#note_plain'], text: '#note_plain plain text', dependencies: [] })
+          rNote.sendTalk('c-np', 's-np', 'item')
+          await tick()
+          check('notify talk child fallback (item takes no chat): uses top-level call without naming',
+            [rNote.defaultCalls.length, rNote.calls, rNote.s.consoleErrors],
+            [0, [{ item: null, text: `${prefix} [item] note_plain` }], []])
+
+          // post-naming stale corpus, deleted/changed item, non-hash name, or lost follow
+          for (const [label, onResolve] of [
+            ['corpus stream drops mid-flight', (r, ut) => { r.renameItem(ut, '#thread_0'); r.s.win._server_current = false; return '#thread_0' }],
+            ['corpus unconfirmed mid-flight', (r, ut) => { r.renameItem(ut, '#thread_0'); r.s.win._server_confirmed = false; return '#thread_0' }],
+            ['reread item renamed to another label', (r, ut) => { r.renameItem(ut, '#other_label'); return '#thread_0' }],
+            ['reread item deleted mid-flight', (r, ut) => { r.s.items.length = 0; r.s.byRef.clear(); return '#thread_0' }],
+            ['returned name lacks leading hash', (r, ut) => { r.renameItem(ut, '#thread_0'); return 'thread_0' }],
+          ]) {
+            let resolveName
+            const r = setupChild({ nameDefault: () => new Promise(res => { resolveName = res }) })
+            const ut = r.s.makeTodo('pm', null, '#todo pending move', { fields: { name: 'id:pm', label: '' } })
+            r.sendTalk('c-pm', 's-pm', 'done')
+            resolveName(onResolve(r, ut))
+            await tick()
+            check(`notify talk child fallback (${label}): falls back using saved id`,
+              [r.calls, r.s.consoleErrors],
+              [[{ item: null, text: `${prefix} [done] id:s-pm` }], []])
+          }
+
+          // named item loses chat eligibility before reread -> single top-level fallback using live name
+          let rLost
+          rLost = setupChild({
+            nameDefault: (_id, s) => {
+              const cur = s.byRef.get('fb')
+              rLost.renameItem({ ...cur, tags: [], tags_visible: [] }, '#thread_9')
+              return Promise.resolve('#thread_9')
+            },
+          })
+          rLost.s.makeTodo('fb', null, '#todo untagged mid-flight', { fields: { name: 'id:fb', label: '' } })
+          rLost.sendTalk('c-lost', 's-fb', 'done')
+          await tick()
+          check('notify talk child fallback (reread item no longer follow): single top-level fallback',
+            [rLost.defaultCalls.length, rLost.calls, rLost.s.consoleErrors],
+            [1, [{ item: null, text: `${prefix} [done] thread_9` }], []])
+        }
+
+        // quiet end's three cases while naming is pending: account left, background capability gone, fixed shared view
+        for (const [label, mutate] of [
+          ['account left', s => { s.win._notification_account_left = true }],
+          ['read-only', s => { s.win._readonly = true }],
+          ['supportsBackgroundText dropped', s => { s.win._voice_talk.supportsBackgroundText = false }],
+          ['supportsText dropped', s => { s.win._voice_talk.supportsText = false }],
+          ['_voice_talk removed', s => { delete s.win._voice_talk }],
+          ['fixed shared view', s => { s.env.location.search = '?shared=1' }],
+        ]) {
+          let resolveName
+          const r = setupChild({ nameDefault: () => new Promise(res => { resolveName = res }) })
+          const ut = r.s.makeTodo('g1', null, '#todo guarded', { fields: { name: 'id:g1', label: '' } })
+          r.sendTalk('c-g1', 's-g1', 'done')
+          r.renameItem(ut, '#thread_0')
+          mutate(r.s)
+          resolveName('#thread_0')
+          await tick()
+          check(`notify talk child quiet end (${label} while naming pending): makes no _voice_talk call`,
+            [r.calls.length, r.s.consoleErrors],
+            [0, []])
+        }
+
+        // failures during or after naming: logged once via console.error with no fallback to a second chat
+        {
+          let rRej
+          rRej = setupChild({
+            nameDefault: (_id, s) => { rRej.renameItem(s.byRef.get('fn'), '#thread_0'); return Promise.reject(new Error('name reject')) },
+          })
+          rRej.s.makeTodo('fn', null, '#todo fail name reject', { fields: { name: 'id:fn', label: '' } })
+          rRej.sendTalk('c-nr', 's-fn', 'done')
+          await tick()
+          check('notify talk child failure (naming rejects after rename): logged once, no chat fallback',
+            [rRej.calls.length, rRej.s.consoleErrors.length, /name reject/.test(rRej.s.consoleErrors[0] ?? '')],
+            [0, 1, true])
+
+          let rThrow
+          rThrow = setupChild({
+            nameDefault: (_id, s) => { rThrow.renameItem(s.byRef.get('fn'), '#thread_0'); throw new Error('name sync boom') },
+          })
+          rThrow.s.makeTodo('fn', null, '#todo fail name throw', { fields: { name: 'id:fn', label: '' } })
+          rThrow.sendTalk('c-nt-boom', 's-fn', 'done')
+          await tick()
+          check('notify talk child failure (naming throws synchronously after rename): logged once, no chat fallback',
+            [rThrow.calls.length, rThrow.s.consoleErrors.length, /name sync boom/.test(rThrow.s.consoleErrors[0] ?? '')],
+            [0, 1, true])
+
+          for (const [mode, voiceImpl] of [
+            ['voice rejects', () => Promise.reject(new Error('voice reject'))],
+            ['voice throws', () => { throw new Error('voice sync boom') }],
+          ]) {
+            let rVoice
+            rVoice = setupChild({
+              nameDefault: (_id, s) => { rVoice.renameItem(s.byRef.get('fn'), '#thread_0'); return Promise.resolve('#thread_0') },
+              voiceImpl,
+            })
+            rVoice.s.makeTodo('fn', null, '#todo fail voice', { fields: { name: 'id:fn', label: '' } })
+            rVoice.sendTalk('c-vf', 's-fn', 'done')
+            await tick()
+            check(`notify talk child failure (${mode} after naming): logged once, no fallback to a second chat`,
+              [rVoice.calls, rVoice.s.consoleErrors.length, /voice (?:reject|sync boom)/.test(rVoice.s.consoleErrors[0] ?? '')],
+              [[{ item: { id: 'fn', saved_id: 's-fn', label: '#thread_0', name: '#thread_0' }, text: `${prefix} [done]` }], 1, true])
+          }
+        }
+
+        // hostile item text, label/name, reply text, and reason: none enter the child chat text
+        {
+          const macro = '<' + '<evil()>>'
+          const replyMacro = '<' + '<reply_macro()>>'
+          const hostileLabel = '#' + macro + '<b>#ltag'
+          const hostileText = `#todo ${macro} <img src=x onerror=alert(1)> #secret_tag\n${REPLY.replace('Two parts: alpha and beta.', `${replyMacro} <b>reply</b> #reply_tag`)}`
+          const r = setupChild()
+          r.s.makeTodo('hx', null, hostileText, { fields: { name: hostileLabel, label: hostileLabel } })
+          r.sendTalk('c-hx-1', 's-hx', 'blocked')
+          r.sendTalk('c-hx-2', 's-hx', `blocked${macro}<b>#r`)
+          let rU
+          rU = setupChild({
+            nameDefault: (_id, s) => { rU.renameItem(s.byRef.get('hxu'), '#thread_0'); return Promise.resolve('#thread_0') },
+          })
+          rU.s.makeTodo('hxu', null, hostileText, { fields: { name: 'id:hxu', label: hostileLabel } })
+          rU.sendTalk('c-hxu-1', 's-hxu', 'blocked')
+          await tick()
+          check('notify talk child (hostile text, label, reply, and reason): exact child text carries only prefix and validated reason',
+            [r.calls[0].text, r.calls[1].text, rU.calls[0].text],
+            [`${prefix} [blocked]`, prefix, `${prefix} [blocked]`])
+        }
       }
 
       // ---- Second desktop notification button: offer table, quiet done/bell receipt, focusing snooze, hostile data ----
@@ -15609,7 +15984,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       src.match(/\nconst _ROW_SAVED = [^\n]*\n/)[0],
       src.match(/\nconst _row_has = [^\n]*\n/)[0],
       src.match(/\nconst _ROW_SHORTCUTS = \[[\s\S]*?\n\]\n/)[0],
-      ...['SEND_KEY', 'SEND_CHANNEL', 'SEND_LIST_QUERY', 'SEND_ACK_MS', 'SEND_TAKE_MS', 'SEND_SAVE_MS', 'SEND_HELLO_MS', 'SEND_STALE_MS', '_send_account', '_send_beats', '_send_target_id', '_send_user_input', '_send_linked', 'SEND_HOLD_MS', 'SEND_HOLD_STEP_MS', 'SEND_ROW_EDGE', 'SEND_ROW_FOOT', 'SEND_ROW_DEPTH', '_ROW_STRIP_SEL', '_notifier_id', 'NOTIFY_CLICK_TYPE', 'NOTIFY_CLICK_QUERY', 'NOTIFY_CLICK_STATUS', 'NOTIFY_CLICK_RELAY', 'NOTIFY_CLICK_READY', 'NOTIFY_CLICK_RECEIVED', '_snooze_record'].map(name => src.match(new RegExp(`\\nconst ${name} = [^\\n]*\\n`))[0]),
+      ...['RESUME_GAP_MS', 'RESUME_HOLD_MS', 'SEND_KEY', 'SEND_CHANNEL', 'SEND_LIST_QUERY', 'SEND_ACK_MS', 'SEND_TAKE_MS', 'SEND_SAVE_MS', 'SEND_HELLO_MS', 'SEND_STALE_MS', '_send_account', '_send_beats', '_send_target_id', '_send_user_input', '_send_linked', 'SEND_HOLD_MS', 'SEND_HOLD_STEP_MS', 'SEND_ROW_EDGE', 'SEND_ROW_FOOT', 'SEND_ROW_DEPTH', '_ROW_STRIP_SEL', '_notifier_id', 'NOTIFY_CLICK_TYPE', 'NOTIFY_CLICK_QUERY', 'NOTIFY_CLICK_STATUS', 'NOTIFY_CLICK_RELAY', 'NOTIFY_CLICK_READY', 'NOTIFY_CLICK_RECEIVED', '_snooze_record'].map(name => src.match(new RegExp(`\\nconst ${name} = [^\\n]*\\n`))[0]),
       snoozePairConsts,
       notifyTalkConsts,
     ].join('\n')
@@ -15627,6 +16002,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         '_draft',
         '_draft_word',
         '_corpus_current',
+        '_resume_hold',
+        '_held',
         '_notify_post',
         '_notify_ack',
         '_notify_fixed_view',
@@ -16151,7 +16528,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         setInterval: (fn, d) => setTimer(fn, d, true),
         clearInterval: clearTimer,
         BroadcastChannel: hasBC ? bus.makeChannelClass(id) : undefined,
-        console: { warn: () => {}, error: () => {}, debug: () => {} },
+        console: { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} },
         navigator: { userAgent: 'Chrome', maxTouchPoints: 0 },
         _todoer: { deephash: 1, store: { notifier_id: id } },
         _this: { dependents: [] },
@@ -24348,15 +24725,16 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         const doneB = hB.clickCard(card.options.tag, card.options.data, 'talk')
         await hB.runUntilIdle()
         await doneB
-        check('notify talk 71r (notebook B alone): card closes with zero acks, calls, focus, or stored rows',
-          [hB.closed, hB.replies, bCallsOnly, hB.focused, hB.actedWindows(), hB.store.rows.length],
-          [['todoer:s_acct_a'], [], [], [], [], 0])
+        check('notify talk 71r (notebook B alone): card closes with canHandle false status and zero talk clicks, acks, calls, focus, or stored rows',
+          [hB.closed, hB.probed.filter(p => p.type === NOTIFICATION_CLICK_TALK_TYPE), hB.replies, bCallsOnly, hB.focused, hB.actedWindows(), hB.store.rows.length],
+          [['todoer:s_acct_a'], [], [{ winId: 'B', type: NOTIFICATION_CLICK_STATUS, id: 'clk-1', showing: false, canHandle: false }], [], [], [], 0])
 
         const bus = makeBus()
         const bCalls = [], aBgCalls = [], aShowCalls = []
         const winB = makeWindow(bus, { id: 'B', uid: 'acct_b', focused: true })
         const winABg = makeWindow(bus, { id: 'A_bg', uid: 'acct_a', focused: false })
         const winAShow = makeWindow(bus, { id: 'A_show', uid: 'acct_a', focused: false })
+        winB.win._server_confirmed = winABg.win._server_confirmed = winAShow.win._server_confirmed = true
         winB.win._voice_talk = makeBgTalk(bCalls)
         winABg.win._voice_talk = makeBgTalk(aBgCalls)
         winAShow.win._voice_talk = makeBgTalk(aShowCalls)
@@ -24423,7 +24801,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           ])
       }
 
-      // 71t. Mixed versions (2): real relay sending talk against RELEASED origin/master:todoer.js (focused and
+      // 71t. Mixed versions (2): real relay sending talk against the pre-Talk-button fixture (`6a4c7b4`, focused and
       //      showing the target); the older tab ignores talk query and click completely (no selection, mark,
       //      focus, or reply) and the relay advances to the updated tab.
       {
@@ -24440,6 +24818,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           const oldCalls = [], newCalls = []
           const oldWin = makeWindow(bus, { id: 'OLD', focused: true, scrollTop: 500, headerTop: 100 })
           const newWin = makeWindow(bus, { id: 'NEW', focused: false })
+          oldWin.win._server_confirmed = newWin.win._server_confirmed = true
           oldWin.win._voice_talk = makeBgTalk(oldCalls)
           newWin.win._voice_talk = makeBgTalk(newCalls)
           oldWin.makeItem('t1', { saved_id: 's_mix', name: '#shared_task', text: '#todo mixed version', offsetTop: 1850 })
@@ -24456,9 +24835,55 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           const oldReplies = h.replies.filter(r => r.winId === 'OLD')
           const talkClicks = h.probed.filter(p => p.type === NOTIFICATION_CLICK_TALK_TYPE).map(p => p.id)
           const ordinaryMsgs = h.probed.filter(p => p.type === NOTIFICATION_CLICK_TYPE || p.type === NOTIFICATION_CLICK_QUERY)
-          check(`notify talk 71t (released origin/master tab showing target, newShows=${newShows}): old tab ignores talk completely and new tab handles it`,
+          check(`notify talk 71t (pre-Talk-button 6a4c7b4 fixture tab showing target, newShows=${newShows}): old tab ignores talk completely and new tab handles it`,
             [ordinaryMsgs, talkClicks, oldReplies, oldCalls, oldWin.focusCalls(), oldWin.selects.length, itemSel(oldWin, 't1'), newCalls, h.focused, h.store.rows.length],
-            [[], newShows ? ['NEW'] : ['OLD', 'NEW'], [], [], 0, 0, null, [{ item: null, text: `${talkPrefix} [question] shared_task` }], [], 0])
+            [[], ['NEW'], [], [], 0, 0, null, [{ item: null, text: `${talkPrefix} [question] shared_task` }], [], 0])
+        }
+
+        // 71t2. At-most-once talk delivery under real createNotificationClickRelay (fake clock,
+        //       ackTimeoutMs = 250): delaying tab A's click delivery by 300 ms leaves tab B with
+        //       zero talk clicks, zero naming calls, and zero _voice_talk calls (both unnamed and named todos).
+        for (const mode of ['unnamed', 'named']) {
+          const bus = makeBus()
+          const aCalls = [], bCalls = [], aNames = [], bNames = []
+          const winA = makeWindow(bus, { id: 'A', uid: 'acct_a', focused: true })
+          const winB = makeWindow(bus, { id: 'B', uid: 'acct_a', focused: false })
+          for (const [w, calls, names] of [[winA, aCalls, aNames], [winB, bCalls, bNames]]) {
+            w.win._server_confirmed = true
+            w.win._server_current = true
+            w.win._notification_click_talk = true
+            w.win._notification_click_talk_once = true
+            w.win._voice_talk = makeBgTalk(calls)
+            w.win._customize_child = parent => ((parent.tags ?? []).includes('#todo') ? ' #_chat/vault #_autodep\n<<user>> ' : null)
+            w.win._name_item = () => Promise.reject(new Error('unexpected prompt'))
+            w.win._name_item_default = async itemId => {
+              names.push(itemId)
+              const it = w.items.get(itemId)
+              if (it) { it.name = '#thread_0'; it.label = '#thread_0' }
+              return '#thread_0'
+            }
+            const it = w.makeItem('t1', mode === 'unnamed'
+              ? { saved_id: 's_once', name: 'id:t1', text: '#todo deliver once' }
+              : { saved_id: 's_once', name: '#named_once', text: '#named_once #todo deliver once' })
+            it.label = mode === 'unnamed' ? '' : '#named_once'
+          }
+          const h = makeRelayHarness({ windows: [winA, winB], ackTimeoutMs: 250, totalAckBudgetMs: 1500 })
+          h.setDelay('A', 300)
+          const done = h.clickCard('todoer:s_once', { source: 'todoer', item: 's_once', reason: 'done' }, 'talk')
+          await h.runUntilIdle()
+          await done
+          await flushMicrotasks()
+          const postedClicks = h.probed.filter(p => p.type === NOTIFICATION_CLICK_TALK_TYPE).map(p => p.id)
+          const wantLabel = mode === 'unnamed' ? '#thread_0' : '#named_once'
+          check(`notify talk 71t2 (${mode} todo, tab A click delayed 300 ms > 250 ms ack timeout): tab B receives nothing and tab A runs once`,
+            [postedClicks, aNames, bNames, aCalls, bCalls],
+            [
+              ['A'],
+              mode === 'unnamed' ? ['t1'] : [],
+              [],
+              [{ item: { id: 't1', saved_id: 's_once', label: wantLabel, name: wantLabel }, text: `${talkPrefix} [done]` }],
+              [],
+            ])
         }
 
         // 71u. Ordinary body click on that same talk-enabled card still selects and focuses in both released and updated list (the relay omits an
