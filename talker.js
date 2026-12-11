@@ -1300,7 +1300,7 @@ function _talker_create() {
   function hasLiveTrack(stream) {
     const tracks = audioTracks(stream)
     if (!tracks.length) return false
-    return tracks.every(t => typeof t.readyState != 'string' || t.readyState === 'live')
+    return tracks.every(t => (typeof t.readyState != 'string' || t.readyState === 'live') && t.muted !== true)
   }
 
   function captureSecrets(cap) {
@@ -1383,6 +1383,8 @@ function _talker_create() {
   function teardownCapture(cap) {
     if (!cap) return
     cap.done = true
+    cap.sonioxKey = ''
+    if (Array.isArray(cap.turnKeys)) cap.turnKeys.length = 0
     cap.turnKeys = []
     if (cap.finalizeTimer != null) {
       clearTimeout(cap.finalizeTimer)
@@ -1858,27 +1860,32 @@ function _talker_create() {
 
   // Starts audio unlock, AudioContext creation, and getUserMedia synchronously inside the caller's tap.
   function startListeningSync(keys, openEvent) {
-    const turnKeys = [keys.soniox, keys.xai].filter(k => typeof k == 'string' && k.length > 0)
-    keys.xai = ''
+    let sonioxKey = typeof keys?.soniox == 'string' ? keys.soniox : ''
+    const turnKeys = [sonioxKey, keys?.xai].filter(k => typeof k == 'string' && k.length > 0)
+    if (keys) {
+      keys.soniox = ''
+      keys.xai = ''
+    }
+    const dropOpeningKeys = () => {
+      sonioxKey = ''
+      turnKeys.length = 0
+    }
     stopActivity()
     const runGen = ++gen
     const media = typeof navigator != 'undefined' ? navigator.mediaDevices : null
     const AudioCtx = window.AudioContext || window.webkitAudioContext
     if (!media || typeof media.getUserMedia != 'function') {
-      keys.soniox = ''
-      turnKeys.length = 0
+      dropOpeningKeys()
       dispatch({ ...openEvent, type: 'OPEN_IDLE', status: 'Microphone is unavailable in this browser context.' })
       return
     }
     if (typeof AudioCtx != 'function') {
-      keys.soniox = ''
-      turnKeys.length = 0
+      dropOpeningKeys()
       dispatch({ ...openEvent, type: 'OPEN_IDLE', status: 'Audio capture is unavailable in this browser.' })
       return
     }
     if (typeof window.WebSocket != 'function') {
-      keys.soniox = ''
-      turnKeys.length = 0
+      dropOpeningKeys()
       dispatch({ ...openEvent, type: 'OPEN_IDLE', status: 'WebSocket is unavailable in this browser.' })
       return
     }
@@ -1890,7 +1897,7 @@ function _talker_create() {
         ctx.resume().catch(() => {})
       }
     } catch {
-      keys.soniox = ''
+      dropOpeningKeys()
       dispatch({ ...openEvent, type: 'OPEN_IDLE', status: 'Could not start audio.' })
       return
     }
@@ -1905,13 +1912,14 @@ function _talker_create() {
         },
       })
     } catch {
-      keys.soniox = ''
+      dropOpeningKeys()
       try {
         ctx.close()
       } catch {}
       dispatch({ ...openEvent, type: 'OPEN_IDLE', status: 'Microphone access denied.' })
       return
     }
+    // Move opening credentials exclusively onto `cap` so teardown wipes them immediately.
     const cap = {
       stream: null,
       ctx,
@@ -1926,6 +1934,7 @@ function _talker_create() {
       trackEnded: false,
       stoppingInput: false,
       trackCleanups: [],
+      sonioxKey,
       turnKeys,
       inRate: ctx.sampleRate || 48000,
       finalizing: false,
@@ -1939,6 +1948,7 @@ function _talker_create() {
       acc: _talker_empty_transcript(),
       done: false,
     }
+    sonioxKey = ''
     capture = cap
     dispatch({ ...openEvent, type: 'START_LISTEN', status: 'Starting microphone...' })
 
@@ -1948,7 +1958,6 @@ function _talker_create() {
       if (!wasDone && !cap.trackEnded && runGen === gen && !self.disposed && _talker_live() && !hidden) {
         return false
       }
-      keys.soniox = ''
       teardownCapture(cap)
       if (capture === cap) capture = null
       if (!wasDone && !cap.trackEnded && !self.disposed && _talker_live() && runGen === gen && hidden) {
@@ -1964,32 +1973,34 @@ function _talker_create() {
         const tracks = audioTracks(stream)
         if (!hasLiveTrack(stream)) {
           cap.trackEnded = true
-          keys.soniox = ''
           failIncomplete(cap, runGen)
           return
         }
-        const onTrackEnded = () => {
+        const onTrackInterrupted = () => {
           if (cap.done || cap.stoppingInput || cap.finalizing) return
           cap.trackEnded = true
-          keys.soniox = ''
           failIncomplete(cap, runGen)
         }
         for (const track of tracks) {
           if (typeof track.addEventListener == 'function') {
-            track.addEventListener('ended', onTrackEnded)
-            cap.trackCleanups.push(() => {
-              try {
-                track.removeEventListener('ended', onTrackEnded)
-              } catch {}
-            })
+            for (const type of ['ended', 'mute']) {
+              track.addEventListener(type, onTrackInterrupted)
+              cap.trackCleanups.push(() => {
+                try {
+                  track.removeEventListener(type, onTrackInterrupted)
+                } catch {}
+              })
+            }
           } else {
-            const prevOnEnded = track.onended
-            track.onended = onTrackEnded
-            cap.trackCleanups.push(() => {
-              try {
-                if (track.onended === onTrackEnded) track.onended = prevOnEnded ?? null
-              } catch {}
-            })
+            for (const prop of ['onended', 'onmute']) {
+              const prev = track[prop]
+              track[prop] = onTrackInterrupted
+              cap.trackCleanups.push(() => {
+                try {
+                  if (track[prop] === onTrackInterrupted) track[prop] = prev ?? null
+                } catch {}
+              })
+            }
           }
         }
         if (abortIfInactive()) return
@@ -2053,7 +2064,6 @@ function _talker_create() {
           if (abortIfInactive()) return
           if (!hasLiveTrack(stream)) {
             cap.trackEnded = true
-            keys.soniox = ''
             failIncomplete(cap, runGen)
             return
           }
@@ -2064,17 +2074,17 @@ function _talker_create() {
           cap.micReady = true
           dispatch({ type: 'MIC_READY', status: 'Listening...' })
         } catch {
-          keys.soniox = ''
+          const wasActive = !cap.done && runGen === gen && !self.disposed && _talker_live()
           teardownCapture(cap)
           if (capture === cap) capture = null
-          if (runGen === gen && !self.disposed && _talker_live()) {
+          if (wasActive) {
             dispatch({ type: 'FAIL', status: 'Could not capture audio.' })
           }
           return
         }
 
-        const apiKey = keys.soniox
-        keys.soniox = ''
+        const apiKey = cap.sonioxKey
+        cap.sonioxKey = ''
         if (!apiKey) {
           teardownCapture(cap)
           if (capture === cap) capture = null
@@ -2149,12 +2159,7 @@ function _talker_create() {
           }
           const combined = next.finalText + next.interimText
           const secrets = captureSecrets(cap)
-          if (
-            _talker_contains_key(next.finalText, secrets) ||
-            _talker_contains_key(next.interimText, secrets) ||
-            _talker_contains_key(combined, secrets) ||
-            _talker_contains_key(_talker_sanitize(combined), secrets)
-          ) {
+          if (_talker_contains_key(combined, secrets) || _talker_contains_key(_talker_sanitize(combined), secrets)) {
             teardownCapture(cap)
             if (capture === cap) capture = null
             dispatch({ type: 'FAIL', status: 'Not sent: transcript matched a saved API key.' })
@@ -2185,10 +2190,10 @@ function _talker_create() {
         }
       },
       () => {
-        keys.soniox = ''
+        const wasActive = !cap.done && runGen === gen && !self.disposed && _talker_live()
         teardownCapture(cap)
         if (capture === cap) capture = null
-        if (runGen === gen && !self.disposed && _talker_live()) {
+        if (wasActive) {
           dispatch({ type: 'FAIL', status: 'Microphone unavailable.' })
         }
       }

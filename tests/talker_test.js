@@ -35,10 +35,19 @@ const makeStorage = (init = {}) => {
 const makeEl = tag => {
   const attrs = new Map()
   const listeners = new Map()
+  let textContent = ''
+  const textWrites = []
   const el = {
     tagName: tag.toUpperCase(),
     className: '',
-    textContent: '',
+    textWrites,
+    get textContent() {
+      return textContent
+    },
+    set textContent(v) {
+      textContent = v
+      textWrites.push(String(v ?? ''))
+    },
     hidden: false,
     disabled: false,
     type: '',
@@ -163,6 +172,7 @@ function makeEnv({
   }
 
   let micResolve = null
+  let micReject = null
   let processor = null
   let tracksStopped = 0
   class FakeAudioContext {
@@ -260,8 +270,9 @@ function makeEnv({
       getUserMedia(constraints) {
         events.push('getUserMedia')
         env.lastConstraints = constraints
-        return new Promise(resolve => {
+        return new Promise((resolve, reject) => {
           micResolve = resolve
+          micReject = reject
         })
       },
     },
@@ -328,11 +339,18 @@ function makeEnv({
     },
     onFetch: async () => ({ ok: true, status: 200, blob: async () => new Blob([new Uint8Array([1, 2, 3])], { type: 'audio/mpeg' }) }),
     lastTrack: null,
-    resolveMic({ readyState = 'live' } = {}) {
+    resolveMic({ readyState = 'live', muted = false } = {}) {
       const listeners = new Map()
+      const dispatchTrackEvent = (type, prop) => {
+        for (const fn of [...(listeners.get(type) ?? [])]) fn({})
+        if (typeof track[prop] == 'function') track[prop]({})
+      }
       const track = {
         readyState,
+        muted,
         onended: null,
+        onmute: null,
+        onunmute: null,
         addEventListener(type, fn) {
           if (!listeners.has(type)) listeners.set(type, [])
           listeners.get(type).push(fn)
@@ -349,8 +367,15 @@ function makeEnv({
         },
         end() {
           this.readyState = 'ended'
-          for (const fn of [...(listeners.get('ended') ?? [])]) fn({})
-          if (typeof this.onended == 'function') this.onended({})
+          dispatchTrackEvent('ended', 'onended')
+        },
+        mute() {
+          this.muted = true
+          dispatchTrackEvent('mute', 'onmute')
+        },
+        unmute() {
+          this.muted = false
+          dispatchTrackEvent('unmute', 'onunmute')
         },
       }
       env.lastTrack = track
@@ -359,6 +384,9 @@ function makeEnv({
         getAudioTracks: () => [track],
       })
       return track
+    },
+    rejectMic(err = new Error('Permission denied')) {
+      micReject(err)
     },
     get tracksStopped() {
       return tracksStopped
@@ -1539,6 +1567,10 @@ async function main() {
   ], ['listening', 1])
 
   // 19. Point 6: key appearing in live transcript, forgotten turn key, direct text, or reply is blocked
+  const transcriptWrites = env => {
+    const box = env.panel().children[1]
+    return [box, ...box.children].flatMap(n => n.textWrites)
+  }
   const leakTx = await startReadyEnv()
   leakTx.sockets[0].open()
   leakTx.sockets[0].receive({ tokens: [{ text: 'my key is fake\u200B-x', is_final: true }] })
@@ -1548,22 +1580,23 @@ async function main() {
     leakTx.window._talker.state.finalText,
     leakTx.window._talker.state.interimText,
     leakTx.panel().children[1].children.map(c => c.textContent).join(''),
+    transcriptWrites(leakTx).some(t => t.includes('fake') || pure._talker_sanitize(t).includes('fake-x')),
     leakTx.sockets[0].closed,
     leakTx.createCalls.length,
     leakTx.window._talker.state.status,
-  ], ['idle', '', '', '', true, 0, 'Not sent: transcript matched a saved API key.'])
+  ], ['idle', '', '', '', false, true, 0, 'Not sent: transcript matched a saved API key.'])
   const leakInterim = await startReadyEnv()
   leakInterim.sockets[0].open()
   leakInterim.sockets[0].receive({ tokens: [{ text: 'prefix ', is_final: true }] })
   check('active controller state never exposes turn-local key', JSON.stringify(leakInterim.window._talker).includes('fake-s'), false)
   leakInterim.sockets[0].receive({ tokens: [{ text: 'token fake-s tail', is_final: false }] })
   const interimPanelText = leakInterim.panel().children[1].children.map(c => c.textContent).join('')
-  check('provisional token holding dummy key never enters state or panel DOM', [
+  check('provisional token holding dummy key never enters state or panel DOM (including transient writes)', [
     leakInterim.window._talker.state.phase,
     leakInterim.window._talker.state.finalText,
     leakInterim.window._talker.state.interimText,
     interimPanelText,
-    interimPanelText.includes('fake-s'),
+    transcriptWrites(leakInterim).some(t => t.includes('fake-s') || t.includes('token ')),
     leakInterim.sockets[0].closed,
     leakInterim.createCalls.length,
     leakInterim.window._talker.state.status,
@@ -1581,9 +1614,10 @@ async function main() {
     leakForgotten.window._talker.state.phase,
     leakForgotten.window._talker.state.finalText,
     leakForgotten.panel().children[1].children.map(c => c.textContent).join(''),
+    transcriptWrites(leakForgotten).some(t => t.includes('fake-s') || t.includes('-s')),
     leakForgotten.createCalls.length,
     leakForgotten.window._talker.state.status,
-  ], ['idle', '', '', 0, 'Not sent: transcript matched a saved API key.'])
+  ], ['idle', '', '', false, 0, 'Not sent: transcript matched a saved API key.'])
   const leakReplaced = await startReadyEnv()
   leakReplaced.sockets[0].open()
   leakReplaced.sockets[0].receive({ tokens: [{ text: 'say fake', is_final: true }] })
@@ -1592,9 +1626,10 @@ async function main() {
   check('turn opening key replaced in storage mid-turn still blocks live provisional match', [
     leakReplaced.window._talker.state.phase,
     leakReplaced.window._talker.state.interimText,
+    transcriptWrites(leakReplaced).some(t => t.includes('fake-s') || t.includes('-s')),
     leakReplaced.sockets[0].closed,
     leakReplaced.createCalls.length,
-  ], ['idle', '', true, 0])
+  ], ['idle', '', false, true, 0])
   leakTx.window._voice_talk({ item: null, text: 'send fake-s please' })
   await flush()
   check('direct text containing stored key is never sent as a chat', [
@@ -1759,6 +1794,84 @@ async function main() {
       staleMod.sockets.length,
     ], [1, true, 0])
   }
+
+  // 23. Review 3: track mute/unmute, granted-muted track, Stop while muted, late mic rejection
+  const micMute = await startReadyEnv()
+  micMute.onCreate = text => ({ id: 'mm0', saved_id: 'smm0', label: '#chat/vault/0', name: '#chat/vault/0', text })
+  const muteWs = micMute.sockets[0]
+  muteWs.open()
+  const savedMuteOnMessage = muteWs.onmessage
+  const savedMuteProc = micMute.processor.onaudioprocess
+  muteWs.receive({ tokens: [{ text: 'reserve the room', is_final: true }] })
+  micMute.lastTrack.mute()
+  savedMuteProc({ inputBuffer: { getChannelData: () => new Float32Array(4800) } })
+  micMute.lastTrack.unmute()
+  savedMuteOnMessage({ data: JSON.stringify({ tokens: [{ text: '<fin>', is_final: true }] }) })
+  savedMuteOnMessage({ data: JSON.stringify({ tokens: [], finished: true }) })
+  await flush()
+  check('track mute followed by unmute and late completion closes socket, releases track, and writes no chat', [
+    muteWs.closed,
+    micMute.tracksStopped,
+    micMute.events.includes('audioCtx.close'),
+    micMute.createCalls.length,
+    micMute.window._talker.state.phase,
+    micMute.window._talker.state.status,
+  ], [true, 1, true, 0, 'idle', INCOMPLETE])
+  const grantedMuted = makeEnv({ storageInit: { mindpage_soniox_api_key: 'fake-s', mindpage_xai_api_key: 'fake-x' } })
+  grantedMuted.load()._init()
+  grantedMuted.window._voice_talk({ item: null })
+  grantedMuted.resolveMic({ muted: true })
+  await flush()
+  await flush()
+  check('track already muted on grant fails without becoming ready or opening a socket', [
+    grantedMuted.tracksStopped,
+    grantedMuted.events.includes('audioCtx.close'),
+    grantedMuted.sockets.length,
+    grantedMuted.window._talker.state.micReady,
+    grantedMuted.window._talker.state.phase,
+    grantedMuted.window._talker.state.status,
+  ], [1, true, 0, false, 'idle', INCOMPLETE])
+  const mutedStop = await startReadyEnv()
+  const mutedWs = mutedStop.sockets[0]
+  mutedWs.open()
+  mutedWs.receive({ tokens: [{ text: 'quiet cut', is_final: true }] })
+  mutedStop.lastTrack.muted = true
+  mutedStop.clickButton('Stop and send')
+  await flush()
+  check('Stop and send on a muted track fails without finalizing or writing a chat', [
+    mutedWs.sent.includes('{"type":"finalize"}'),
+    mutedWs.closed,
+    mutedStop.createCalls.length,
+    mutedStop.window._talker.state.phase,
+    mutedStop.window._talker.state.status,
+  ], [false, true, 0, 'idle', INCOMPLETE])
+  const lateDeny = makeEnv({ storageInit: { mindpage_soniox_api_key: 'fake-s', mindpage_xai_api_key: 'fake-x' } })
+  lateDeny.load()._init()
+  lateDeny.window._voice_talk({ item: null })
+  lateDeny.clickButton('Stop and send')
+  const statusAfterEarlyStop = lateDeny.window._talker.state.status
+  lateDeny.rejectMic(new Error('NotAllowedError'))
+  await flush()
+  check('late microphone permission refusal after early Stop leaves Nothing heard intact', [
+    statusAfterEarlyStop,
+    lateDeny.window._talker.state.phase,
+    lateDeny.window._talker.state.status,
+    lateDeny.sockets.length,
+    lateDeny.createCalls.length,
+  ], ['Nothing heard.', 'idle', 'Nothing heard.', 0, 0])
+  const lateGrant = makeEnv({ storageInit: { mindpage_soniox_api_key: 'fake-s', mindpage_xai_api_key: 'fake-x' } })
+  lateGrant.load()._init()
+  lateGrant.window._voice_talk({ item: null })
+  lateGrant.clickButton('Stop and send')
+  lateGrant.resolveMic()
+  await flush()
+  await flush()
+  check('late microphone grant after early Stop stops track, opens no socket, and leaves Nothing heard', [
+    lateGrant.tracksStopped,
+    lateGrant.events.includes('audioCtx.close'),
+    lateGrant.sockets.length,
+    lateGrant.window._talker.state.status,
+  ], [1, true, 0, 'Nothing heard.'])
 
   console.log(`\n${failures ? `${failures} FAILED` : 'all ok'}`)
   process.exit(failures ? 1 : 0)
