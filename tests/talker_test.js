@@ -327,10 +327,38 @@ function makeEnv({
       return itemsCalls
     },
     onFetch: async () => ({ ok: true, status: 200, blob: async () => new Blob([new Uint8Array([1, 2, 3])], { type: 'audio/mpeg' }) }),
-    resolveMic() {
+    lastTrack: null,
+    resolveMic({ readyState = 'live' } = {}) {
+      const listeners = new Map()
+      const track = {
+        readyState,
+        onended: null,
+        addEventListener(type, fn) {
+          if (!listeners.has(type)) listeners.set(type, [])
+          listeners.get(type).push(fn)
+        },
+        removeEventListener(type, fn) {
+          const list = listeners.get(type)
+          if (!list) return
+          const idx = list.indexOf(fn)
+          if (idx >= 0) list.splice(idx, 1)
+        },
+        stop() {
+          tracksStopped++
+          this.readyState = 'ended'
+        },
+        end() {
+          this.readyState = 'ended'
+          for (const fn of [...(listeners.get('ended') ?? [])]) fn({})
+          if (typeof this.onended == 'function') this.onended({})
+        },
+      }
+      env.lastTrack = track
       micResolve({
-        getTracks: () => [{ stop: () => void tracksStopped++ }],
+        getTracks: () => [track],
+        getAudioTracks: () => [track],
       })
+      return track
     },
     get tracksStopped() {
       return tracksStopped
@@ -425,21 +453,22 @@ async function main() {
   check('sanitize keeps letters, digits, spaces, and all allowed punctuation', pure._talker_sanitize(allowedPunct), allowedPunct)
   check('sanitize drops ampersands and breaks HTML entities', pure._talker_sanitize('&lt;script&gt; &amp; &#60; &#x3c; rock & roll'), 'lt;scriptgt; amp; 60; x3c; rock roll')
   check('sanitize leaves no ampersand from named entities', pure._talker_sanitize('&nbsp;&quot;&apos;').includes('&'), false)
-  check('sanitize keeps slash strictly between letters or digits', pure._talker_sanitize('and/or 24/7 a/1 1/b ö/ü'), 'and/or 24/7 a/1 1/b ö/ü')
+  check('sanitize replaces slash between letters or digits with a single space', pure._talker_sanitize('and/or 24/7 a/1 1/b ö/ü'), 'and or 24 7 a 1 1 b ö ü')
   check(
     'sanitize keeps Unicode scripts and NFC-normalizes decomposed letters',
     pure._talker_sanitize('Merhaba dünya Cafe\u0301 こんにちは世界 Привет 42 مرحبا 𐐷'),
     'Merhaba dünya Café こんにちは世界 Привет 42 مرحبا 𐐷'
   )
   check('sanitize drops macro openers and closers', pure._talker_sanitize("<<user>> hi <<agent('x')>> @{ alert(1) }@"), "user hi agent('x') alert(1)")
-  check('sanitize drops MindPage tags', pure._talker_sanitize('buy milk #todo #_agent/vault #chat/vault/0'), 'buy milk todo agent/vault chat/vault/0')
+  check('sanitize drops MindPage tags', pure._talker_sanitize('buy milk #todo #_agent/vault #chat/vault/0'), 'buy milk todo agent vault chat vault 0')
   check('sanitize drops leading command slash', pure._talker_sanitize('/vault run something'), 'vault run something')
   check('sanitize drops install command slash', pure._talker_sanitize('/_install evil'), 'install evil')
   check('sanitize drops trailing directive slash (/land)', pure._talker_sanitize('ship the branch /land\n'), 'ship the branch land')
-  check('sanitize drops HTML and Markdown markup', pure._talker_sanitize('<script>alert(1)</script> [click](https://a.test) [[doc/x]] `rm` **bold** _em_ ~~no~~'), 'scriptalert(1)script click(https:atest) doc/x rm bold em no')
+  check('sanitize drops HTML and Markdown markup', pure._talker_sanitize('<script>alert(1)</script> [click](https://a.test) [[doc/x]] `rm` **bold** _em_ ~~no~~'), 'scriptalert(1)script click(https:atest) doc x rm bold em no')
   check('sanitize keeps full stops before space, at end, and between decimal digits', pure._talker_sanitize('First. Second. Pi is 3.14.'), 'First. Second. Pi is 3.14.')
-  check('sanitize strips dots from bare hostnames, file extensions, and smuggling', pure._talker_sanitize('www.example.org WWW.EXAMPLE.ORG/pic.png www.3.14 www.\u200Bexample.org photo.jpeg icon.svg'), 'wwwexampleorg WWWEXAMPLEORG/picpng www3.14 wwwexampleorg photojpeg iconsvg')
-  check('sanitize strips slashes after configured shortcut hosts only', pure._talker_sanitize('go/roadmap open GO/plan see(go/plan) img/cat.png and/or 24/7 İ go/x', ['go', 'img']), 'goroadmap open GOplan see(goplan) imgcatpng and/or 24/7 İ gox')
+  check('sanitize strips dots from bare hostnames, file extensions, and smuggling', pure._talker_sanitize('www.example.org WWW.EXAMPLE.ORG/pic.png www.3.14 www.\u200Bexample.org photo.jpeg icon.svg'), 'wwwexampleorg WWWEXAMPLEORG picpng www3.14 wwwexampleorg photojpeg iconsvg')
+  check('sanitize turns internal slashes into spaces independent of shortcut hosts', pure._talker_sanitize('go/roadmap open GO/plan see(go/plan) img/cat.png and/or 24/7 İ go/x'), 'go roadmap open GO plan see(go plan) img catpng and or 24 7 İ go x')
+  check('sanitize emits no slash characters in any form', pure._talker_sanitize('and/or 24/7 go/x /lead trail/ a//b a/b/c').includes('/'), false)
   check('sanitize collapses all line breaks and tabs to single space', pure._talker_sanitize('a\nb\r\nc\rd\u2028e\u2029f\t\u00A0  g'), 'a b c d e f g')
   check('sanitize drops zero-width, soft hyphen, and bidi chars', pure._talker_sanitize('hel\u200Blo\u200C wor\u200Dld\uFEFF\u2060\u00AD \u202Eok'), 'hello world ok')
   check('sanitize blocks slash smuggling across stripped chars', pure._talker_sanitize('a#/b a\u200B/land a / b a//b / foo/'), 'ab aland a b ab foo')
@@ -459,6 +488,7 @@ async function main() {
     'actually cancel message...)',
     '"cancel message"?',
     'hello   cancel\nmessage!',
+    'cancel/message',
   ]) {
     check(`cancel message matches: ${JSON.stringify(phrase)}`, pure._talker_prepare_transcript(phrase), {
       ok: false,
@@ -466,7 +496,7 @@ async function main() {
       text: '',
     })
   }
-  for (const phrase of ['uncancel message', 'cancel messages', 'cancel message please', 'cancel/message', 'cancel, message']) {
+  for (const phrase of ['uncancel message', 'cancel messages', 'cancel message please', 'cancel, message']) {
     check(`cancel message ignores: ${JSON.stringify(phrase)}`, pure._talker_prepare_transcript(phrase).ok, true)
   }
 
@@ -506,6 +536,7 @@ async function main() {
   check('soniox appends final, drops metadata tag, sets interim tail', acc, {
     finalText: 'Hello',
     interimText: ' wor',
+    sawFin: false,
     finished: false,
     error: null,
   })
@@ -523,13 +554,20 @@ async function main() {
   check('soniox keeps space token and replaces previous interim tail', acc, {
     finalText: 'Hello world',
     interimText: ' now',
+    sawFin: false,
     finished: false,
     error: null,
   })
+  const preFin = pure._talker_apply_soniox_message(acc, JSON.stringify({ tokens: [{ text: '<fin>', is_final: true }] }), { countFin: false })
+  check('soniox ignores final <fin> marker before finalize is sent', [preFin.sawFin, preFin.finalText], [false, 'Hello world'])
+  const nonFinalFin = pure._talker_apply_soniox_message(acc, JSON.stringify({ tokens: [{ text: '<fin>', is_final: false }] }), { countFin: true })
+  check('soniox ignores non-final <fin> marker', nonFinalFin.sawFin, false)
+  const preDone = pure._talker_apply_soniox_message(acc, JSON.stringify({ tokens: [], finished: true }), { countFin: false })
+  check('soniox ignores finished response before finalize is sent', preDone.finished, false)
   acc = pure._talker_apply_soniox_message(acc, JSON.stringify({ tokens: [{ text: '<fin>', is_final: true }] }))
-  check('soniox metadata-only token frame clears interim tail', acc.interimText, '')
-  acc = pure._talker_apply_soniox_message(acc, JSON.stringify({ finished: true }))
-  check('soniox finished flag sets finished without dropping finals', { f: acc.finalText, done: acc.finished }, { f: 'Hello world', done: true })
+  check('soniox metadata-only <fin> token frame clears interim tail and records sawFin', [acc.interimText, acc.sawFin], ['', true])
+  acc = pure._talker_apply_soniox_message(acc, JSON.stringify({ tokens: [], finished: true }))
+  check('soniox finished flag sets finished without dropping finals or sawFin', { f: acc.finalText, fin: acc.sawFin, done: acc.finished }, { f: 'Hello world', fin: true, done: true })
   const angleText = pure._talker_apply_soniox_message(null, JSON.stringify({ tokens: [{ text: 'a < b > c', is_final: true }] }))
   check('soniox keeps non-tag text containing angle brackets', angleText.finalText, 'a < b > c')
   check('soniox ignores remote error_message and returns fixed text', pure._talker_apply_soniox_message(acc, JSON.stringify({ error_message: 'bad auth secret-prose' })).error, 'Speech transcription failed. Tap Talk to try again.')
@@ -801,7 +839,9 @@ async function main() {
   e2e.clickButton('Stop and send')
   check('stop and send stops mic tracks and sends finalize then empty frame', [e2e.tracksStopped, e2e.sockets[0].sent.slice(-2)], [1, ['{"type":"finalize"}', '']])
 
-  e2e.sockets[0].receive({ tokens: [{ text: ' world', is_final: true }, { text: '<fin>', is_final: true }], finished: true })
+  e2e.sockets[0].receive({ tokens: [{ text: ' world', is_final: true }] })
+  e2e.sockets[0].receive({ tokens: [{ text: '<fin>', is_final: true }] })
+  e2e.sockets[0].receive({ tokens: [], finished: true })
   await flush()
   await flush()
   check('new chat calls window._create with /vault [voice] narrowed text', e2e.createCalls[0], {
@@ -990,7 +1030,8 @@ async function main() {
   check('AudioWorklet sends 16 kHz PCM buffer frame', extra.sockets[0].sent[1].byteLength, 3200)
   extra.sockets[0].receive({ tokens: [{ text: 'never mind cancel message!', is_final: true }] })
   extra.clickButton('Stop and send')
-  extra.sockets[0].receive({ finished: true })
+  extra.sockets[0].receive({ tokens: [{ text: '<fin>', is_final: true }] })
+  extra.sockets[0].receive({ tokens: [], finished: true })
   await flush()
   check('spoken cancel message sends no chat', [extra.createCalls.length, extra.window._talker.state.phase], [0, 'idle'])
 
@@ -1003,7 +1044,8 @@ async function main() {
   extra.clickButton('New chat')
   extra.sockets[1].receive({ tokens: [{ text: 'fresh topic', is_final: true }] })
   extra.clickButton('Stop and send')
-  extra.sockets[1].receive({ finished: true })
+  extra.sockets[1].receive({ tokens: [{ text: '<fin>', is_final: true }] })
+  extra.sockets[1].receive({ tokens: [], finished: true })
   await flush()
   await flush()
   check('New chat toggle sends /vault instead of child follow-up', extra.createCalls[0].text, '/vault [voice] fresh topic')
@@ -1207,7 +1249,8 @@ async function main() {
     if (!t.cleared && t.ms <= 3000) t.fn()
   }
   const stillFinishingAt3s = !finRec.cleared && p1After3s.window._talker.state.finalizing && p1After3s.window._talker.state.status === 'Finishing...'
-  p1After3s.sockets[0].receive({ finished: true })
+  p1After3s.sockets[0].receive({ tokens: [{ text: '<fin>', is_final: true }] })
+  p1After3s.sockets[0].receive({ tokens: [], finished: true })
   await flush()
   check('finished arriving after 3000 ms still creates the chat', [
     stillFinishingAt3s,
@@ -1226,16 +1269,44 @@ async function main() {
     p1Close.window._talker.state.phase,
     p1Close.window._talker.state.status,
   ], [0, 'idle', INCOMPLETE])
-  const p1Unfinal = await startReadyEnv()
-  p1Unfinal.sockets[0].open()
-  p1Unfinal.sockets[0].receive({ tokens: [{ text: 'done', is_final: true }, { text: ' maybe', is_final: false }] })
-  p1Unfinal.clickButton('Stop and send')
-  p1Unfinal.sockets[0].receive({ finished: true })
+  const p1NoFin = await startReadyEnv()
+  p1NoFin.sockets[0].open()
+  p1NoFin.sockets[0].receive({ tokens: [{ text: 'done', is_final: true }, { text: ' maybe', is_final: false }] })
+  p1NoFin.clickButton('Stop and send')
+  p1NoFin.sockets[0].receive({ tokens: [], finished: true })
   await flush()
-  check('finished with lingering non-final tail writes no chat', [
-    p1Unfinal.createCalls.length,
-    p1Unfinal.window._talker.state.status,
+  check('empty-token finished response without <fin> marker writes no chat', [
+    p1NoFin.createCalls.length,
+    p1NoFin.window._talker.state.phase,
+    p1NoFin.window._talker.state.status,
+  ], [0, 'idle', INCOMPLETE])
+  const p1EarlyFin = await startReadyEnv()
+  p1EarlyFin.sockets[0].open()
+  p1EarlyFin.sockets[0].receive({ tokens: [{ text: 'done', is_final: true }, { text: '<fin>', is_final: true }] })
+  p1EarlyFin.clickButton('Stop and send')
+  p1EarlyFin.sockets[0].receive({ tokens: [], finished: true })
+  await flush()
+  check('stray <fin> marker received before finalize does not allow submission', [
+    p1EarlyFin.createCalls.length,
+    p1EarlyFin.window._talker.state.status,
   ], [0, INCOMPLETE])
+  const p1FinNoDone = await startReadyEnv()
+  p1FinNoDone.sockets[0].open()
+  p1FinNoDone.sockets[0].receive({ tokens: [{ text: 'halfway', is_final: true }] })
+  const tBeforeFinOnly = p1FinNoDone.timeouts.length
+  p1FinNoDone.clickButton('Stop and send')
+  p1FinNoDone.sockets[0].receive({ tokens: [{ text: ' done', is_final: true }] })
+  p1FinNoDone.sockets[0].receive({ tokens: [{ text: '<fin>', is_final: true }] })
+  await flush()
+  const waitingAfterFinOnly = p1FinNoDone.window._talker.state.finalizing && p1FinNoDone.createCalls.length === 0
+  p1FinNoDone.timeouts[tBeforeFinOnly].fn()
+  await flush()
+  check('<fin> marker without finished response times out at 6000 ms without sending', [
+    waitingAfterFinOnly,
+    p1FinNoDone.timeouts[tBeforeFinOnly].ms,
+    p1FinNoDone.createCalls.length,
+    p1FinNoDone.window._talker.state.status,
+  ], [true, 6000, 0, INCOMPLETE])
   const p1Overflow = await startReadyEnv()
   // Socket left CONNECTING (readyState 0); push > 320,000 bytes (> 10 s at 16 kHz s16le -> 48000*11 samples)
   for (let i = 0; i < 11; i++) {
@@ -1259,11 +1330,13 @@ async function main() {
   const p1Ok = await startReadyEnv()
   p1Ok.onCreate = text => ({ id: 'ok1', saved_id: 'sok1', label: '#chat/vault/0', name: '#chat/vault/0', text: `#chat/vault/0 #_agent/vault\n${userTag}${text.replace(/^\/vault /, '')}` })
   p1Ok.sockets[0].open()
-  p1Ok.sockets[0].receive({ tokens: [{ text: 'all done', is_final: true }] })
+  p1Ok.sockets[0].receive({ tokens: [{ text: 'all', is_final: true }, { text: ' do', is_final: false }] })
   p1Ok.clickButton('Stop and send')
-  p1Ok.sockets[0].receive({ finished: true })
+  p1Ok.sockets[0].receive({ tokens: [{ text: ' done', is_final: true }] })
+  p1Ok.sockets[0].receive({ tokens: [{ text: '<fin>', is_final: true }] })
+  p1Ok.sockets[0].receive({ tokens: [], finished: true })
   await flush()
-  check('valid finished with empty interim tail creates chat', p1Ok.createCalls[0]?.text, '/vault [voice] all done')
+  check('documented three-frame finalize sequence creates chat', p1Ok.createCalls[0]?.text, '/vault [voice] all done')
 
   // 16. Point 2: bridge publisher reply selection (footers, user-turn, unrelated, two turns, reserved words)
   const sub0 = `#chat/vault/0 #_agent/vault\n${userTag}[voice] status`
@@ -1465,17 +1538,63 @@ async function main() {
     dupWait.events.filter(e => e === 'getUserMedia').length,
   ], ['listening', 1])
 
-  // 19. Point 6: key appearing in transcript, direct text, or reply is blocked
+  // 19. Point 6: key appearing in live transcript, forgotten turn key, direct text, or reply is blocked
   const leakTx = await startReadyEnv()
   leakTx.sockets[0].open()
   leakTx.sockets[0].receive({ tokens: [{ text: 'my key is fake\u200B-x', is_final: true }] })
-  leakTx.clickButton('Stop and send')
-  leakTx.sockets[0].receive({ finished: true })
   await flush()
-  check('transcript reassembling stored key is never sent as a chat', [
+  check('live transcript reassembling stored key fails immediately before display or chat write', [
+    leakTx.window._talker.state.phase,
+    leakTx.window._talker.state.finalText,
+    leakTx.window._talker.state.interimText,
+    leakTx.panel().children[1].children.map(c => c.textContent).join(''),
+    leakTx.sockets[0].closed,
     leakTx.createCalls.length,
     leakTx.window._talker.state.status,
-  ], [0, 'Not sent: transcript matched a saved API key.'])
+  ], ['idle', '', '', '', true, 0, 'Not sent: transcript matched a saved API key.'])
+  const leakInterim = await startReadyEnv()
+  leakInterim.sockets[0].open()
+  leakInterim.sockets[0].receive({ tokens: [{ text: 'prefix ', is_final: true }] })
+  check('active controller state never exposes turn-local key', JSON.stringify(leakInterim.window._talker).includes('fake-s'), false)
+  leakInterim.sockets[0].receive({ tokens: [{ text: 'token fake-s tail', is_final: false }] })
+  const interimPanelText = leakInterim.panel().children[1].children.map(c => c.textContent).join('')
+  check('provisional token holding dummy key never enters state or panel DOM', [
+    leakInterim.window._talker.state.phase,
+    leakInterim.window._talker.state.finalText,
+    leakInterim.window._talker.state.interimText,
+    interimPanelText,
+    interimPanelText.includes('fake-s'),
+    leakInterim.sockets[0].closed,
+    leakInterim.createCalls.length,
+    leakInterim.window._talker.state.status,
+  ], ['idle', '', '', '', false, true, 0, 'Not sent: transcript matched a saved API key.'])
+  const leakForgotten = await startReadyEnv()
+  leakForgotten.sockets[0].open()
+  leakForgotten.sockets[0].receive({ tokens: [{ text: 'say fake', is_final: true }] })
+  leakForgotten.storage.removeItem('mindpage_soniox_api_key')
+  leakForgotten.clickButton('Stop and send')
+  leakForgotten.sockets[0].receive({ tokens: [{ text: '-s', is_final: true }] })
+  leakForgotten.sockets[0].receive({ tokens: [{ text: '<fin>', is_final: true }] })
+  leakForgotten.sockets[0].receive({ tokens: [], finished: true })
+  await flush()
+  check('turn opening key forgotten from storage before Stop still blocks submission and display', [
+    leakForgotten.window._talker.state.phase,
+    leakForgotten.window._talker.state.finalText,
+    leakForgotten.panel().children[1].children.map(c => c.textContent).join(''),
+    leakForgotten.createCalls.length,
+    leakForgotten.window._talker.state.status,
+  ], ['idle', '', '', 0, 'Not sent: transcript matched a saved API key.'])
+  const leakReplaced = await startReadyEnv()
+  leakReplaced.sockets[0].open()
+  leakReplaced.sockets[0].receive({ tokens: [{ text: 'say fake', is_final: true }] })
+  leakReplaced.storage.setItem('mindpage_soniox_api_key', 'rotated-s')
+  leakReplaced.sockets[0].receive({ tokens: [{ text: '-s', is_final: false }] })
+  check('turn opening key replaced in storage mid-turn still blocks live provisional match', [
+    leakReplaced.window._talker.state.phase,
+    leakReplaced.window._talker.state.interimText,
+    leakReplaced.sockets[0].closed,
+    leakReplaced.createCalls.length,
+  ], ['idle', '', true, 0])
   leakTx.window._voice_talk({ item: null, text: 'send fake-s please' })
   await flush()
   check('direct text containing stored key is never sent as a chat', [
@@ -1567,6 +1686,79 @@ async function main() {
   missCmd.onCreate = () => 'unknown command /vault [voice] hi'
   const missRes = await missCmd.load()._talker_create_chat('hi', null)
   check('missing /vault command reports chat/vault install prerequisite', missRes, { ok: false, error: 'Cannot start a new chat: install chat/vault first.' })
+
+  // 22. Review 2 point 1: involuntary microphone track end, Stop on dead track, stale addModule cleanup
+  const micDrop = await startReadyEnv()
+  micDrop.onCreate = text => ({ id: 'md0', saved_id: 'smd0', label: '#chat/vault/0', name: '#chat/vault/0', text })
+  const dropWs = micDrop.sockets[0]
+  dropWs.open()
+  const savedDropOnMessage = dropWs.onmessage
+  dropWs.receive({ tokens: [{ text: 'partial command', is_final: true }] })
+  micDrop.lastTrack.end()
+  savedDropOnMessage({ data: JSON.stringify({ tokens: [{ text: '<fin>', is_final: true }] }) })
+  savedDropOnMessage({ data: JSON.stringify({ tokens: [], finished: true }) })
+  await flush()
+  check('involuntary track ended closes socket, releases capture, and writes no chat even if completion follows', [
+    dropWs.closed,
+    micDrop.tracksStopped,
+    micDrop.events.includes('audioCtx.close'),
+    micDrop.createCalls.length,
+    micDrop.window._talker.state.phase,
+    micDrop.window._talker.state.status,
+  ], [true, 1, true, 0, 'idle', INCOMPLETE])
+  const deadStop = await startReadyEnv()
+  deadStop.onCreate = text => ({ id: 'ds0', saved_id: 'sds0', label: '#chat/vault/0', name: '#chat/vault/0', text })
+  const deadWs = deadStop.sockets[0]
+  deadWs.open()
+  const savedDeadOnMessage = deadWs.onmessage
+  deadWs.receive({ tokens: [{ text: 'cut off silently', is_final: true }] })
+  deadStop.lastTrack.readyState = 'ended'
+  deadStop.clickButton('Stop and send')
+  savedDeadOnMessage({ data: JSON.stringify({ tokens: [{ text: '<fin>', is_final: true }] }) })
+  savedDeadOnMessage({ data: JSON.stringify({ tokens: [], finished: true }) })
+  await flush()
+  check('Stop and send on an already-ended track fails without finalizing or writing a chat', [
+    deadWs.sent.includes('{"type":"finalize"}'),
+    deadWs.closed,
+    deadStop.createCalls.length,
+    deadStop.window._talker.state.phase,
+    deadStop.window._talker.state.status,
+  ], [false, true, 0, 'idle', INCOMPLETE])
+  for (const outcome of ['resolve', 'reject']) {
+    const staleMod = makeEnv({ storageInit: { mindpage_soniox_api_key: 'fake-s', mindpage_xai_api_key: 'fake-x' } })
+    let settleModule
+    const BaseAC = staleMod.window.AudioContext
+    staleMod.window.AudioContext = class extends BaseAC {
+      constructor() {
+        super()
+        this.audioWorklet = {
+          addModule: () => new Promise((res, rej) => {
+            settleModule = outcome === 'resolve' ? res : () => rej(new Error('load failed'))
+          }),
+        }
+      }
+    }
+    staleMod.window.AudioWorkletNode = class {
+      constructor() {
+        this.port = { onmessage: null }
+      }
+      connect() {}
+      disconnect() {}
+    }
+    staleMod.load('hash-a')._init()
+    staleMod.window._voice_talk({ item: null })
+    staleMod.resolveMic()
+    await flush()
+    staleMod.thisItem.deephash = 'hash-b'
+    settleModule()
+    await flush()
+    await flush()
+    check(`deferred audioWorklet.addModule (${outcome}) on stale controller stops track and closes AudioContext`, [
+      staleMod.tracksStopped,
+      staleMod.events.includes('audioCtx.close'),
+      staleMod.sockets.length,
+    ], [1, true, 0])
+  }
 
   console.log(`\n${failures ? `${failures} FAILED` : 'all ok'}`)
   process.exit(failures ? 1 : 0)

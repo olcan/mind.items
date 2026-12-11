@@ -93,9 +93,10 @@ const _TALKER_WORD_CHAR = /^[\p{L}\p{N}]$/u
 const _TALKER_DIGIT_CHAR = /^\p{Nd}$/u
 const _TALKER_KEEP_CHAR = /^[\p{L}\p{N} ,;:?!'"()\-+%=]$/u
 const _TALKER_SPACE_RUN = /[\s\u0085\u2028\u2029]+/gu
-const _TALKER_TRAIL_PUNCT = /[ .,;:?!'"()\-+%=/]+$/g
+const _TALKER_TRAIL_PUNCT = /[ .,;:?!'"()\-+%=]+$/g
 const _TALKER_CANCEL_RE = /(?:^|[^\p{L}\p{N}])cancel message$/iu
 const _TALKER_META_TAG_RE = /^<[^<>]+>$/
+const _TALKER_FIN_TAG = '<fin>'
 // Active bridge publisher opener matching FOOTER_NAME_PATTERN (lib/mindpage_inert_bridge.py)
 // and _bridge_tail (external/mind.items/pusher.js); quantifier syntax avoids raw macro openers.
 const _TALKER_BRIDGE_OPENER_RE =
@@ -250,40 +251,15 @@ const _TALKER_CSS = `
 
 const _talker_ascii_lower = s => s.replace(/[A-Z]/g, c => c.toLowerCase())
 
-function _talker_default_shortcut_hosts() {
-  return typeof window != 'undefined' && Array.isArray(window._shortcut_hosts) ? window._shortcut_hosts : []
-}
-
-// Remove `/` directly after any configured shortcut host at a urlRegExp boundary (start, space,
-// or `(`) so Item.svelte's replaceURLs neither linkifies nor expands an image request.
-function _talker_strip_shortcut_slashes(text, shortcutHosts) {
-  const hosts = (Array.isArray(shortcutHosts) ? shortcutHosts : [])
-    .filter(h => typeof h == 'string' && h.length > 0)
-    .map(_talker_ascii_lower)
-  if (!hosts.length || !text.includes('/')) return text
-  let out = text
-  let i = 0
-  while (i < out.length) {
-    if (i === 0 || out[i - 1] === ' ' || out[i - 1] === '(') {
-      const lowerTail = _talker_ascii_lower(out.slice(i))
-      const hit = hosts.find(h => lowerTail.startsWith(h + '/'))
-      if (hit) {
-        out = out.slice(0, i + hit.length) + out.slice(i + hit.length + 1)
-        continue
-      }
-    }
-    i++
-  }
-  return out
-}
-
 // Narrow untrusted transcript text strictly to safe single-line plain text (never escape).
 // Full-stop and slash neighborhoods are checked BEFORE dropping disallowed characters so a
 // removed character (e.g. `#` or a zero-width space) cannot join punctuation to adjacent words.
 // Full stops stay only before a space, at the end, or between two decimal digits so bare host
-// forms like `www.example.org` and file extensions like `.png` cannot survive; slashes right
-// after configured `window._shortcut_hosts` entries are also dropped.
-function _talker_sanitize(raw, shortcutHosts = _talker_default_shortcut_hosts()) {
+// forms like `www.example.org` and file extensions like `.png` cannot survive. Slashes strictly
+// between two letters or digits become a single ASCII space (`and/or` -> `and or`, `24/7` ->
+// `24 7`) so saved text stays literal regardless of any device's shortcut-host configuration;
+// all other slashes are dropped.
+function _talker_sanitize(raw) {
   if (typeof raw != 'string' || !raw) return ''
   const collapsed = raw.normalize('NFC').replace(_TALKER_SPACE_RUN, ' ')
   const chars = Array.from(collapsed)
@@ -306,10 +282,10 @@ function _talker_sanitize(raw, shortcutHosts = _talker_default_shortcut_hosts())
       _TALKER_WORD_CHAR.test(chars[i - 1]) &&
       _TALKER_WORD_CHAR.test(chars[i + 1])
     ) {
-      out += ch
+      out += ' '
     }
   }
-  return _talker_strip_shortcut_slashes(out.replace(/ +/g, ' ').trim(), shortcutHosts)
+  return out.replace(/ +/g, ' ').trim()
 }
 
 function _talker_is_cancel(clean) {
@@ -451,10 +427,10 @@ function _talker_status_text(raw) {
 // ---- pure Soniox transcript accumulator
 
 function _talker_empty_transcript() {
-  return { finalText: '', interimText: '', finished: false, error: null }
+  return { finalText: '', interimText: '', sawFin: false, finished: false, error: null }
 }
 
-function _talker_apply_soniox_message(acc, raw) {
+function _talker_apply_soniox_message(acc, raw, { countFin = true } = {}) {
   const base = acc ?? _talker_empty_transcript()
   let msg
   if (typeof raw == 'string') {
@@ -478,11 +454,17 @@ function _talker_apply_soniox_message(acc, raw) {
   }
   let finalText = base.finalText
   let interimText = base.interimText
+  let sawFin = base.sawFin === true
   if (Array.isArray(msg.tokens)) {
     interimText = ''
     for (const tok of msg.tokens) {
       if (!tok || typeof tok.text != 'string') continue
-      if (_TALKER_META_TAG_RE.test(tok.text.trim())) continue
+      const trimmed = tok.text.trim()
+      if (trimmed === _TALKER_FIN_TAG) {
+        if (countFin && tok.is_final === true) sawFin = true
+        continue
+      }
+      if (_TALKER_META_TAG_RE.test(trimmed)) continue
       if (tok.is_final) finalText += tok.text
       else interimText += tok.text
     }
@@ -490,7 +472,8 @@ function _talker_apply_soniox_message(acc, raw) {
   return {
     finalText,
     interimText,
-    finished: base.finished || msg.finished === true,
+    sawFin,
+    finished: base.finished || (countFin && msg.finished === true),
     error: base.error,
   }
 }
@@ -1298,8 +1281,58 @@ function _talker_create() {
     }
   }
 
+  function audioTracks(stream) {
+    if (!stream) return []
+    const fn =
+      typeof stream.getAudioTracks == 'function'
+        ? 'getAudioTracks'
+        : typeof stream.getTracks == 'function'
+          ? 'getTracks'
+          : null
+    if (!fn) return []
+    try {
+      return Array.from(stream[fn]() ?? []).filter(Boolean)
+    } catch {
+      return []
+    }
+  }
+
+  function hasLiveTrack(stream) {
+    const tracks = audioTracks(stream)
+    if (!tracks.length) return false
+    return tracks.every(t => typeof t.readyState != 'string' || t.readyState === 'live')
+  }
+
+  function captureSecrets(cap) {
+    const live = _talker_secret_values()
+    if (!cap || !Array.isArray(cap.turnKeys) || !cap.turnKeys.length) return live
+    return [...new Set([...live, ...cap.turnKeys.filter(k => typeof k == 'string' && k.length > 0)])]
+  }
+
+  function isCompleteCapture(cap) {
+    return (
+      !cap.audioLost &&
+      !cap.sendFailed &&
+      !cap.trackEnded &&
+      cap.finalizeSent === true &&
+      cap.acc.sawFin === true &&
+      cap.acc.finished === true &&
+      cap.acc.interimText === ''
+    )
+  }
+
   function stopAudioInput(cap) {
     if (!cap) return
+    cap.stoppingInput = true
+    if (Array.isArray(cap.trackCleanups) && cap.trackCleanups.length) {
+      const cleanups = cap.trackCleanups
+      cap.trackCleanups = []
+      for (const cleanup of cleanups) {
+        try {
+          cleanup()
+        } catch {}
+      }
+    }
     if (cap.node) {
       try {
         if (cap.node.port) cap.node.port.onmessage = null
@@ -1321,10 +1354,21 @@ function _talker_create() {
       cap.gain = null
     }
     if (cap.stream) {
-      try {
-        for (const track of cap.stream.getTracks()) track.stop()
-      } catch {}
+      const stream = cap.stream
       cap.stream = null
+      const seen = new Set()
+      for (const fn of ['getAudioTracks', 'getTracks']) {
+        if (typeof stream[fn] != 'function') continue
+        try {
+          for (const track of stream[fn]() ?? []) {
+            if (!track || seen.has(track)) continue
+            seen.add(track)
+            try {
+              track.stop()
+            } catch {}
+          }
+        } catch {}
+      }
     }
     if (cap.ctx) {
       const ctx = cap.ctx
@@ -1339,6 +1383,7 @@ function _talker_create() {
   function teardownCapture(cap) {
     if (!cap) return
     cap.done = true
+    cap.turnKeys = []
     if (cap.finalizeTimer != null) {
       clearTimeout(cap.finalizeTimer)
       cap.finalizeTimer = null
@@ -1732,6 +1777,7 @@ function _talker_create() {
       return
     }
     try {
+      cap.finalizeSent = true
       cap.ws.send(JSON.stringify({ type: 'finalize' }))
       cap.ws.send('')
     } catch {
@@ -1740,7 +1786,8 @@ function _talker_create() {
     }
   }
 
-  // Submit only after Soniox confirms `finished` with no unfinalized tail and no lost audio.
+  // Submit only after Soniox emits both the post-finalize final `<fin>` marker and `finished`,
+  // with no unfinalized tail, live input throughout capture, and no lost audio.
   function completeFinalize(cap, runGen) {
     if (!cap || cap.done || runGen !== gen) return
     if (self.disposed || !_talker_live()) {
@@ -1748,15 +1795,15 @@ function _talker_create() {
       if (capture === cap) capture = null
       return
     }
-    if (cap.audioLost || cap.sendFailed || cap.acc.finished !== true || cap.acc.interimText !== '') {
+    if (!isCompleteCapture(cap)) {
       failIncomplete(cap, runGen)
       return
     }
     const rawText = cap.acc.finalText
+    const secrets = captureSecrets(cap)
     const parentThread = !self.state.thread || self.state.newChat ? null : { ...self.state.thread }
     teardownCapture(cap)
     if (capture === cap) capture = null
-    const secrets = _talker_secret_values()
     if (_talker_contains_key(rawText, secrets)) {
       dispatch({ type: 'FAIL', status: 'Not sent: transcript matched a saved API key.' })
       return
@@ -1777,16 +1824,24 @@ function _talker_create() {
     const cap = capture
     const runGen = gen
     if (!cap || cap.done || cap.finalizing) return
-    cap.finalizing = true
     const ready = !!cap.micReady
+    const hadDeadTrack = cap.trackEnded || (cap.stream != null && !hasLiveTrack(cap.stream))
+    const trackLive = ready && !hadDeadTrack && hasLiveTrack(cap.stream)
+    cap.finalizing = true
     stopAudioInput(cap)
     if (!ready) {
+      if (hadDeadTrack) {
+        cap.trackEnded = true
+        failIncomplete(cap, runGen)
+        return
+      }
       teardownCapture(cap)
       capture = null
       dispatch({ type: 'CANCEL', status: 'Nothing heard.' })
       return
     }
-    if (cap.audioLost || cap.sendFailed) {
+    if (!trackLive || cap.audioLost || cap.sendFailed) {
+      if (!trackLive) cap.trackEnded = true
       failIncomplete(cap, runGen)
       return
     }
@@ -1803,20 +1858,27 @@ function _talker_create() {
 
   // Starts audio unlock, AudioContext creation, and getUserMedia synchronously inside the caller's tap.
   function startListeningSync(keys, openEvent) {
+    const turnKeys = [keys.soniox, keys.xai].filter(k => typeof k == 'string' && k.length > 0)
     keys.xai = ''
     stopActivity()
     const runGen = ++gen
     const media = typeof navigator != 'undefined' ? navigator.mediaDevices : null
     const AudioCtx = window.AudioContext || window.webkitAudioContext
     if (!media || typeof media.getUserMedia != 'function') {
+      keys.soniox = ''
+      turnKeys.length = 0
       dispatch({ ...openEvent, type: 'OPEN_IDLE', status: 'Microphone is unavailable in this browser context.' })
       return
     }
     if (typeof AudioCtx != 'function') {
+      keys.soniox = ''
+      turnKeys.length = 0
       dispatch({ ...openEvent, type: 'OPEN_IDLE', status: 'Audio capture is unavailable in this browser.' })
       return
     }
     if (typeof window.WebSocket != 'function') {
+      keys.soniox = ''
+      turnKeys.length = 0
       dispatch({ ...openEvent, type: 'OPEN_IDLE', status: 'WebSocket is unavailable in this browser.' })
       return
     }
@@ -1861,8 +1923,13 @@ function _talker_create() {
       micReady: false,
       audioLost: false,
       sendFailed: false,
+      trackEnded: false,
+      stoppingInput: false,
+      trackCleanups: [],
+      turnKeys,
       inRate: ctx.sampleRate || 48000,
       finalizing: false,
+      finalizeSent: false,
       finalizeTimer: null,
       pendingPcm: [],
       pendingBytes: 0,
@@ -1875,24 +1942,60 @@ function _talker_create() {
     capture = cap
     dispatch({ ...openEvent, type: 'START_LISTEN', status: 'Starting microphone...' })
 
+    const abortIfInactive = () => {
+      const hidden = document.visibilityState === 'hidden'
+      const wasDone = cap.done
+      if (!wasDone && !cap.trackEnded && runGen === gen && !self.disposed && _talker_live() && !hidden) {
+        return false
+      }
+      keys.soniox = ''
+      teardownCapture(cap)
+      if (capture === cap) capture = null
+      if (!wasDone && !cap.trackEnded && !self.disposed && _talker_live() && runGen === gen && hidden) {
+        dispatch({ type: 'CANCEL', status: 'Stopped when leaving the page.' })
+      }
+      return true
+    }
+
     Promise.resolve(micPromise).then(
       async stream => {
-        if (cap.done || runGen !== gen || self.disposed || !_talker_live() || document.visibilityState === 'hidden') {
+        cap.stream = stream
+        if (abortIfInactive()) return
+        const tracks = audioTracks(stream)
+        if (!hasLiveTrack(stream)) {
+          cap.trackEnded = true
           keys.soniox = ''
-          try {
-            for (const track of stream.getTracks()) track.stop()
-          } catch {}
-          teardownCapture(cap)
-          if (capture === cap) capture = null
-          if (!self.disposed && _talker_live() && runGen === gen && document.visibilityState === 'hidden') {
-            dispatch({ type: 'CANCEL', status: 'Stopped when leaving the page.' })
-          }
+          failIncomplete(cap, runGen)
           return
         }
-        cap.stream = stream
+        const onTrackEnded = () => {
+          if (cap.done || cap.stoppingInput || cap.finalizing) return
+          cap.trackEnded = true
+          keys.soniox = ''
+          failIncomplete(cap, runGen)
+        }
+        for (const track of tracks) {
+          if (typeof track.addEventListener == 'function') {
+            track.addEventListener('ended', onTrackEnded)
+            cap.trackCleanups.push(() => {
+              try {
+                track.removeEventListener('ended', onTrackEnded)
+              } catch {}
+            })
+          } else {
+            const prevOnEnded = track.onended
+            track.onended = onTrackEnded
+            cap.trackCleanups.push(() => {
+              try {
+                if (track.onended === onTrackEnded) track.onended = prevOnEnded ?? null
+              } catch {}
+            })
+          }
+        }
+        if (abortIfInactive()) return
         cap.inRate = ctx.sampleRate || 48000
         const onSamples = chunk => {
-          if (cap.done || cap.finalizing || !chunk.length) return
+          if (cap.done || cap.finalizing || cap.trackEnded || !chunk.length) return
           if (self.disposed || !_talker_live() || document.visibilityState === 'hidden') {
             teardownCapture(cap)
             if (capture === cap) capture = null
@@ -1909,6 +2012,8 @@ function _talker_create() {
           source = ctx.createMediaStreamSource(stream)
           gain = ctx.createGain()
           gain.gain.value = 0
+          cap.source = source
+          cap.gain = gain
           if (
             ctx.audioWorklet &&
             typeof ctx.audioWorklet.addModule == 'function' &&
@@ -1921,7 +2026,7 @@ function _talker_create() {
               } finally {
                 URL.revokeObjectURL(url)
               }
-              if (cap.done || runGen !== gen || self.disposed || !_talker_live()) return
+              if (abortIfInactive()) return
               node = new window.AudioWorkletNode(ctx, 'talker-capture', {
                 numberOfInputs: 1,
                 numberOfOutputs: 1,
@@ -1931,6 +2036,7 @@ function _talker_create() {
                 if (ev.data) onSamples(new Float32Array(ev.data))
               }
             } catch {
+              if (abortIfInactive()) return
               node = null
             }
           }
@@ -1944,15 +2050,14 @@ function _talker_create() {
               onSamples(new Float32Array(ch))
             }
           }
-          if (cap.done || runGen !== gen || self.disposed || !_talker_live() || document.visibilityState === 'hidden') {
+          if (abortIfInactive()) return
+          if (!hasLiveTrack(stream)) {
+            cap.trackEnded = true
             keys.soniox = ''
-            teardownCapture(cap)
-            if (capture === cap) capture = null
+            failIncomplete(cap, runGen)
             return
           }
-          cap.source = source
           cap.node = node
-          cap.gain = gain
           source.connect(node)
           node.connect(gain)
           gain.connect(ctx.destination)
@@ -1962,7 +2067,9 @@ function _talker_create() {
           keys.soniox = ''
           teardownCapture(cap)
           if (capture === cap) capture = null
-          dispatch({ type: 'FAIL', status: 'Could not capture audio.' })
+          if (runGen === gen && !self.disposed && _talker_live()) {
+            dispatch({ type: 'FAIL', status: 'Could not capture audio.' })
+          }
           return
         }
 
@@ -2033,14 +2140,27 @@ function _talker_create() {
             if (capture === cap) capture = null
             return
           }
-          const next = _talker_apply_soniox_message(cap.acc, ev.data)
-          cap.acc = next
+          const next = _talker_apply_soniox_message(cap.acc, ev.data, { countFin: cap.finalizeSent })
           if (next.error) {
             teardownCapture(cap)
             if (capture === cap) capture = null
             dispatch({ type: 'FAIL', status: next.error })
             return
           }
+          const combined = next.finalText + next.interimText
+          const secrets = captureSecrets(cap)
+          if (
+            _talker_contains_key(next.finalText, secrets) ||
+            _talker_contains_key(next.interimText, secrets) ||
+            _talker_contains_key(combined, secrets) ||
+            _talker_contains_key(_talker_sanitize(combined), secrets)
+          ) {
+            teardownCapture(cap)
+            if (capture === cap) capture = null
+            dispatch({ type: 'FAIL', status: 'Not sent: transcript matched a saved API key.' })
+            return
+          }
+          cap.acc = next
           dispatch({ type: 'TRANSCRIPT', finalText: next.finalText, interimText: next.interimText })
           if (next.finished && cap.finalizing) completeFinalize(cap, runGen)
         }
@@ -2057,7 +2177,7 @@ function _talker_create() {
             if (capture === cap) capture = null
             return
           }
-          if (cap.finalizing && cap.acc.finished === true && cap.acc.interimText === '' && !cap.audioLost && !cap.sendFailed) {
+          if (cap.finalizing && isCompleteCapture(cap)) {
             completeFinalize(cap, runGen)
             return
           }
