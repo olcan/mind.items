@@ -102,7 +102,12 @@ function makeEnv({
   storageInit = {},
   sharedOrigin = false,
   readonly = false,
+  hostname = 'localhost',
+  search = '',
+  shortcutHosts = [],
 } = {}) {
+  const location = { hostname, search }
+  let itemsCalls = 0
   const events = []
   const storage = makeStorage(storageInit)
   const head = makeEl('head')
@@ -189,14 +194,17 @@ function makeEnv({
   }
 
   class FakeWebSocket {
-    constructor(url) {
+    constructor(url, protocols) {
+      if (env.onWsConstruct) env.onWsConstruct(url, protocols)
       this.url = url
+      this.protocols = protocols
       this.readyState = 0
       this.sent = []
       this.closed = false
       sockets.push(this)
     }
     send(data) {
+      if (env.onWsSend) env.onWsSend(this, data)
       this.sent.push(data)
     }
     close() {
@@ -215,6 +223,7 @@ function makeEnv({
   const window = {
     _shared_origin: sharedOrigin,
     _readonly: readonly,
+    _shortcut_hosts: shortcutHosts,
     AudioContext: FakeAudioContext,
     WebSocket: FakeWebSocket,
     MindBox: {
@@ -310,7 +319,13 @@ function makeEnv({
     intervals,
     timeouts,
     thisItem,
+    location,
     onCreate: null,
+    onWsConstruct: null,
+    onWsSend: null,
+    get itemsCalls() {
+      return itemsCalls
+    },
     onFetch: async () => ({ ok: true, status: 200, blob: async () => new Blob([new Uint8Array([1, 2, 3])], { type: 'audio/mpeg' }) }),
     resolveMic() {
       micResolve({
@@ -345,6 +360,8 @@ function makeEnv({
       window,
       document,
       navigator,
+      location,
+      URLSearchParams,
       localStorage: storage,
       URL,
       Blob,
@@ -374,7 +391,10 @@ function makeEnv({
       },
       _this: thisItem,
       _item: ref => lookup(ref),
-      _items: () => [...itemsById.values()],
+      _items: () => {
+        itemsCalls++
+        return [...itemsById.values()]
+      },
       _exists: ref => !!lookup(ref),
     })
     vm.runInContext(code, ctx, { filename: 'talker.js' })
@@ -416,7 +436,10 @@ async function main() {
   check('sanitize drops leading command slash', pure._talker_sanitize('/vault run something'), 'vault run something')
   check('sanitize drops install command slash', pure._talker_sanitize('/_install evil'), 'install evil')
   check('sanitize drops trailing directive slash (/land)', pure._talker_sanitize('ship the branch /land\n'), 'ship the branch land')
-  check('sanitize drops HTML and Markdown markup', pure._talker_sanitize('<script>alert(1)</script> [click](https://a.test) [[doc/x]] `rm` **bold** _em_ ~~no~~'), 'scriptalert(1)script click(https:a.test) doc/x rm bold em no')
+  check('sanitize drops HTML and Markdown markup', pure._talker_sanitize('<script>alert(1)</script> [click](https://a.test) [[doc/x]] `rm` **bold** _em_ ~~no~~'), 'scriptalert(1)script click(https:atest) doc/x rm bold em no')
+  check('sanitize keeps full stops before space, at end, and between decimal digits', pure._talker_sanitize('First. Second. Pi is 3.14.'), 'First. Second. Pi is 3.14.')
+  check('sanitize strips dots from bare hostnames, file extensions, and smuggling', pure._talker_sanitize('www.example.org WWW.EXAMPLE.ORG/pic.png www.3.14 www.\u200Bexample.org photo.jpeg icon.svg'), 'wwwexampleorg WWWEXAMPLEORG/picpng www3.14 wwwexampleorg photojpeg iconsvg')
+  check('sanitize strips slashes after configured shortcut hosts only', pure._talker_sanitize('go/roadmap open GO/plan see(go/plan) img/cat.png and/or 24/7 İ go/x', ['go', 'img']), 'goroadmap open GOplan see(goplan) imgcatpng and/or 24/7 İ gox')
   check('sanitize collapses all line breaks and tabs to single space', pure._talker_sanitize('a\nb\r\nc\rd\u2028e\u2029f\t\u00A0  g'), 'a b c d e f g')
   check('sanitize drops zero-width, soft hyphen, and bidi chars', pure._talker_sanitize('hel\u200Blo\u200C wor\u200Dld\uFEFF\u2060\u00AD \u202Eok'), 'hello world ok')
   check('sanitize blocks slash smuggling across stripped chars', pure._talker_sanitize('a#/b a\u200B/land a / b a//b / foo/'), 'ab aland a b ab foo')
@@ -509,8 +532,41 @@ async function main() {
   check('soniox finished flag sets finished without dropping finals', { f: acc.finalText, done: acc.finished }, { f: 'Hello world', done: true })
   const angleText = pure._talker_apply_soniox_message(null, JSON.stringify({ tokens: [{ text: 'a < b > c', is_final: true }] }))
   check('soniox keeps non-tag text containing angle brackets', angleText.finalText, 'a < b > c')
-  check('soniox surfaces error_message', pure._talker_apply_soniox_message(acc, JSON.stringify({ error_message: 'bad auth' })).error, 'bad auth')
-  check('soniox rejects malformed JSON', pure._talker_apply_soniox_message(acc, '{not json').error, 'Invalid response from Soniox')
+  check('soniox ignores remote error_message and returns fixed text', pure._talker_apply_soniox_message(acc, JSON.stringify({ error_message: 'bad auth secret-prose' })).error, 'Speech transcription failed. Tap Talk to try again.')
+  check('soniox maps 401 unauthenticated to fixed sentence', pure._talker_apply_soniox_message(acc, JSON.stringify({ error_code: 401, error_type: 'unauthenticated', error_message: 'bad key' })).error, 'The Soniox key was refused: check it with Keys')
+  check('soniox maps remaining error codes to fixed sentences', [
+    pure._talker_soniox_error(402, ''),
+    pure._talker_soniox_error(403, 'permission_denied'),
+    pure._talker_soniox_error(400, 'invalid_request'),
+    pure._talker_soniox_error(408, 'timeout'),
+    pure._talker_soniox_error(429, 'rate_limit_exceeded'),
+    pure._talker_soniox_error(503, 'internal'),
+  ], [
+    'Soniox rejected the request: check account billing.',
+    'The Soniox key does not have permission for transcription.',
+    'Soniox rejected the audio request.',
+    'Soniox timed out waiting for audio.',
+    'Soniox rate limit reached. Try again shortly.',
+    'Soniox service error. Try again shortly.',
+  ])
+  check('xai maps HTTP statuses to fixed sentences', [
+    pure._talker_xai_http_error(401),
+    pure._talker_xai_http_error(402),
+    pure._talker_xai_http_error(403),
+    pure._talker_xai_http_error(422),
+    pure._talker_xai_http_error(429),
+    pure._talker_xai_http_error(502),
+    pure._talker_xai_http_error(418),
+  ], [
+    'The xAI key was refused: check it with Keys',
+    'xAI rejected the request: check account billing.',
+    'The xAI key does not have permission for speech.',
+    'xAI rejected the speech text.',
+    'xAI rate limit reached. Try again shortly.',
+    'xAI service error. Try again shortly.',
+    'Speech request failed.',
+  ])
+  check('soniox rejects malformed JSON', pure._talker_apply_soniox_message(acc, '{not json').error, 'Speech service sent an unreadable message.')
 
   // 6. Resampling and 16-bit LE PCM encoding
   check('resample identity keeps sample values', Array.from(pure._talker_resample(new Float32Array([0.25, -0.5]), 16000, 16000)), [0.25, -0.5])
@@ -639,7 +695,7 @@ async function main() {
   })
   check('only the missing key is prompted', [onePrompts.length, onePrompts[0].includes('https://console.x.ai'), filled.soniox, filled.xai], [1, true, 'fake-soniox-token', 'fake-xai-token'])
   check('forget_keys removes both entries', [pure._talker_forget_keys(stSave), stSave.dump()], [true, {}])
-  check('redact replaces every secret occurrence', pure._talker_redact('err fake-soniox-token and fake-xai-token', ['fake-soniox-token', 'fake-xai-token']), 'err [redacted] and [redacted]')
+  check('contains_key matches non-empty stored secrets only', [pure._talker_contains_key('say fake-soniox-token now', ['fake-soniox-token']), pure._talker_contains_key('clean text', ['fake-soniox-token', ''])], [true, false])
 
   const sharedEnv = makeEnv({ sharedOrigin: true, storageInit: { mindpage_soniox_api_key: 'fake-s', mindpage_xai_api_key: 'fake-x' } })
   const sharedCtx = sharedEnv.load()
@@ -676,8 +732,17 @@ async function main() {
   // 10. Sync tap startup + fake end-to-end new chat (including undefined return from _chat_command_init)
   const e2e = makeEnv({ storageInit: { mindpage_soniox_api_key: 'fake-soniox-token', mindpage_xai_api_key: 'fake-xai-token' } })
   e2e.setItem({ id: 'old0', saved_id: 's0', label: '#chat/vault/0', name: '#chat/vault/0', text: '#chat/vault/0' })
+  const userTag = '<' + '<user>' + '> '
+  const agentTag = footer => '<' + `<agent('${footer}')>` + '>'
+  const PUB_FOOTER = 'vault/default · run ab12cd34 · $0.01 · 1s'
+  const makeInert = body => `<!--inert-->\n${body}\n<!--/inert-->`
+  const candFor = (full, src, value, canonical = true, from = 0, marker = null) => {
+    const start = full.indexOf(src, from)
+    return { start, end: start + src.length, source: src, canonical, value, ...(marker ? { marker } : {}) }
+  }
   e2e.onCreate = text => {
-    e2e.setItem({ id: 'new1', saved_id: 's1', label: '#chat/vault/1', name: '#chat/vault/1', text: `#chat/vault/1\n${text}`, status: 'thinking &amp; drafting' })
+    const msg = text.replace(/^\/vault /, '')
+    e2e.setItem({ id: 'new1', saved_id: 's1', label: '#chat/vault/1', name: '#chat/vault/1', text: `#chat/vault/1 #_agent/vault\n${userTag}${msg}`, status: 'thinking &amp; drafting' })
     return Promise.resolve(undefined) // matches _chat_command_init returning undefined
   }
   e2e.load()._on_welcome()
@@ -690,19 +755,41 @@ async function main() {
     ['audio.play:muted:silent', 'audioCtx.new', 'audioCtx.resume', 'getUserMedia']
   )
 
+  check('shows Starting microphone before audio graph connects', [
+    e2e.window._talker.state.micReady,
+    e2e.window._talker.state.status,
+    e2e.panel().children[1].children[1].textContent,
+    e2e.sockets.length,
+  ], [false, 'Starting microphone...', 'Starting microphone...', 0])
   e2e.resolveMic()
   await flush()
   await flush()
-  check('connects to Soniox WebSocket endpoint', e2e.sockets[0].url, 'wss://stt-rt.soniox.com/transcribe-websocket')
+  check('shows Speak now once input graph connects', [
+    e2e.window._talker.state.micReady,
+    e2e.window._talker.state.status,
+    e2e.panel().children[1].children[1].textContent,
+  ], [true, 'Listening...', 'Speak now...'])
+  check('connects to Soniox with soniox-api-key subprotocol after mic grant', [
+    e2e.sockets[0].url,
+    e2e.sockets[0].protocols,
+  ], ['wss://stt-rt.soniox.com/transcribe-websocket', ['soniox-api-key', 'fake-soniox-token']])
   e2e.sockets[0].open()
-  check('first Soniox frame matches required JSON contract', JSON.parse(e2e.sockets[0].sent[0]), {
-    api_key: 'fake-soniox-token',
-    model: 'stt-rt-v6',
-    audio_format: 'pcm_s16le',
-    sample_rate: 16000,
-    num_channels: 1,
-    enable_endpoint_detection: true,
-  })
+  const startFrame = JSON.parse(e2e.sockets[0].sent[0])
+  check('first Soniox frame omits api_key and matches required JSON contract', [
+    'api_key' in startFrame,
+    e2e.sockets[0].sent[0].includes('fake-soniox-token'),
+    startFrame,
+  ], [
+    false,
+    false,
+    {
+      model: 'stt-rt-v6',
+      audio_format: 'pcm_s16le',
+      sample_rate: 16000,
+      num_channels: 1,
+      enable_endpoint_detection: true,
+    },
+  ])
 
   // Feed 4800 mono samples at 48 kHz (100 ms -> 1600 samples -> 3200 bytes PCM s16le)
   e2e.processor.onaudioprocess({ inputBuffer: { getChannelData: () => new Float32Array(4800).fill(0.5) } })
@@ -739,30 +826,25 @@ async function main() {
   e2e.intervals[0].fn()
   check('stale vaultScan candidate is ignored', e2e.fetchCalls.length, 0)
 
-  const replyText = baseText + '\nRAW_NONCANON\nRAW_REQ\nRAW_REPLY'
+  const ncSrc = makeInert('nope')
+  const ncText = `${baseText}\n${agentTag(PUB_FOOTER)}\n${ncSrc}`
+  e2e.itemsById.get('new1').text = ncText
+  e2e.rawById.set('new1', {
+    text: ncText,
+    status: '',
+    vaultScan: { candidates: [candFor(ncText, ncSrc, 'nope', false)] },
+  })
+  e2e.intervals[0].fn()
+  check('noncanonical bridge candidate is ignored', e2e.fetchCalls.length, 0)
+
+  const repBody = '**Done** now.\n---\nIgnored footer.'
+  const repSrc = makeInert(repBody)
+  const replyText = `${baseText}\n${agentTag(PUB_FOOTER)}\n${repSrc}`
   e2e.itemsById.get('new1').text = replyText
-  const iNc = replyText.indexOf('RAW_NONCANON')
-  const iReq = replyText.indexOf('RAW_REQ')
-  const iRep = replyText.indexOf('RAW_REPLY')
   e2e.rawById.set('new1', {
     text: replyText,
     status: '',
-    vaultScan: {
-      candidates: [
-        { start: iNc, end: iNc + 12, source: 'RAW_NONCANON', canonical: false, value: 'nope' },
-        { start: iReq, end: iReq + 7, source: 'RAW_REQ', canonical: true, value: 'request\nignore me' },
-      ],
-    },
-  })
-  e2e.intervals[0].fn()
-  check('noncanonical and request candidates are ignored', e2e.fetchCalls.length, 0)
-
-  e2e.rawById.get('new1').vaultScan.candidates.push({
-    start: iRep,
-    end: iRep + 9,
-    source: 'RAW_REPLY',
-    canonical: true,
-    value: '**Done** now.\n---\nIgnored footer.',
+    vaultScan: { candidates: [candFor(replyText, repSrc, repBody, true)] },
   })
   e2e.intervals[0].fn()
   await flush()
@@ -814,15 +896,19 @@ async function main() {
     e2e.createCalls.length,
   ], ['idle', true, 1, prevCreates])
 
-  // Error message from Soniox redacts stored API key
+  // Error echoing a key that was ALREADY forgotten in another window never leaks into status (point 6)
   e2e.document.visibilityState = 'visible'
   e2e.clickButton('Talk')
   e2e.resolveMic()
   await flush()
   await flush()
   e2e.sockets[2].open()
-  e2e.sockets[2].receive({ error_message: 'rejected fake-soniox-token' })
-  check('Soniox error redacts API key in panel status', e2e.window._talker.state.status, 'Speech error: rejected [redacted]')
+  e2e.storage.removeItem('mindpage_soniox_api_key')
+  e2e.sockets[2].receive({ error_code: 401, error_type: 'unauthenticated', error_message: 'rejected fake-soniox-token' })
+  check('Soniox 401 error after key removal in another window shows fixed text with no key echo', [
+    e2e.window._talker.state.status,
+    e2e.window._talker.state.status.includes('fake-soniox-token'),
+  ], ['The Soniox key was refused: check it with Keys', false])
 
   // 11. Follow-up creation, lowest unused suffix, and _customize_child refusal + direct text mode
   const fu = makeEnv({ storageInit: { mindpage_soniox_api_key: 'fake-soniox-token', mindpage_xai_api_key: 'fake-xai-token' } })
@@ -855,19 +941,7 @@ async function main() {
   fu.setItem({ id: 'unsaved', saved_id: null, label: '#chat/vault/9', name: '#chat/vault/9', text: '#chat/vault/9' })
   const refusedUnsaved = await fuCtx._talker_create_chat('hi', { id: 'unsaved' })
   check('follow-up refused when parent lacks saved_id', refusedUnsaved.ok, false)
-
-  // Task agent-headed vaultScan region takes body after head line
-  const agText = '#t\nAGENT_TREE\nREQUEST_TAIL'
-  fu.setItem({ id: 't1', saved_id: 'st1', label: '#t', name: '#t', text: agText }, {
-    text: agText,
-    vaultScan: {
-      candidates: [
-        { start: 3, end: 13, source: 'AGENT_TREE', canonical: true, value: 'agent\nTree reply' },
-        { start: 14, end: 26, source: 'REQUEST_TAIL', canonical: true, value: 'request\nOriginal prompt' },
-      ],
-    },
-  })
-  check('read_reply extracts agent region body ahead of request region', fuCtx._talker_read_reply('t1'), 'Tree reply')
+  check('follow-up creation never snapshots whole account via _items()', fu.itemsCalls, 0)
 
   // 12. Cancel message end-to-end creates no chat, New chat toggle overrides thread, speaking->Talk,
   //     Keys dialog forget cancel vs confirm, and AudioWorklet capture path
@@ -1000,26 +1074,27 @@ async function main() {
   launcher.emit('keydown', { key: ' ', repeat: false })
   check('launcher Space opens panel idle without mic', [lEnv.window._talker.state.open, lEnv.window._talker.state.phase, lEnv.events.length === beforeSpaceEvents], [true, 'idle', true])
   lEnv.clickButton('Close')
-  // Read-only flip and missing hook hide launcher on reconcile and refuse tap
+  // Read-only flip disposes hook/launcher; returning writable remounts; cleared hook is restored by reconcile
   lEnv.window._readonly = true
   lCtx._on_welcome()
-  check('launcher hides when page becomes read-only', launcher.hidden, true)
+  check('becoming read-only hides launcher and drops window._voice_talk', [launcher.hidden, lEnv.window._voice_talk], [true, undefined])
   lEnv.window._readonly = false
   lCtx._on_welcome()
+  const launcher2 = lEnv.body.children.find(c => c.className === 'talker-launcher')
   const ownHook = lEnv.window._voice_talk
   delete lEnv.window._voice_talk
-  launcher.emit('click')
-  check('launcher hides and refuses tap when window._voice_talk is no longer its own', [launcher.hidden, lEnv.window._talker.state.open], [true, false])
-  lEnv.window._voice_talk = ownHook
+  launcher2.emit('click')
+  check('launcher hides and refuses tap when window._voice_talk is cleared before reconcile', [launcher2.hidden, lEnv.window._talker.state.open], [true, false])
   lCtx._on_welcome()
+  check('reconcile restores cleared window._voice_talk and launcher while controller lives', [lEnv.window._voice_talk === ownHook, launcher2.hidden], [true, false])
   lEnv.window._talker.dispose()
-  check('dispose hides and removes launcher from body', [launcher.hidden, lEnv.body.children.includes(launcher)], [true, false])
+  check('dispose hides and removes launcher from body', [launcher2.hidden, lEnv.body.children.includes(launcher2)], [true, false])
   const roEnv = makeEnv({ readonly: true })
   roEnv.load()._init()
-  check('launcher starts hidden on read-only page', roEnv.body.children.find(c => c.className === 'talker-launcher')?.hidden, true)
+  check('read-only page offers neither hook nor launcher', [roEnv.window._voice_talk, roEnv.body.children.filter(c => c.className === 'talker-launcher').length], [undefined, 0])
   const shEnv = makeEnv({ sharedOrigin: true })
   shEnv.load()._init()
-  check('launcher starts hidden on shared page', shEnv.body.children.find(c => c.className === 'talker-launcher')?.hidden, true)
+  check('shared origin offers neither hook nor launcher', [shEnv.window._voice_talk, shEnv.body.children.filter(c => c.className === 'talker-launcher').length], [undefined, 0])
 
   // 14. Saving keys during a talk does not start listening; direct text send still proceeds (B)
   const kVoice = makeEnv()
@@ -1086,6 +1161,412 @@ async function main() {
     kText.events.includes('getUserMedia'),
     kText.events.includes('audio.play:muted:silent'),
   ], ['waiting', '/vault [voice] check status amp; logs', false, true])
+
+  // 15. Point 1: only a completed recording (finished + final tokens + no lost/failed audio) is sent
+  const INCOMPLETE = 'Not sent: the recording did not finish. Tap Talk to try again.'
+  const startReadyEnv = async (extraOpts = {}) => {
+    const env = makeEnv({ storageInit: { mindpage_soniox_api_key: 'fake-s', mindpage_xai_api_key: 'fake-x' }, ...extraOpts })
+    env.load()._init()
+    env.window._voice_talk({ item: null })
+    env.resolveMic()
+    await flush()
+    await flush()
+    return env
+  }
+  const p1Timer = await startReadyEnv()
+  p1Timer.sockets[0].open()
+  p1Timer.sockets[0].receive({ tokens: [{ text: 'hello', is_final: true }, { text: ' world', is_final: false }] })
+  p1Timer.clickButton('Stop and send')
+  const p1FinTimer = p1Timer.timeouts[p1Timer.timeouts.length - 1]
+  check('finalize timer waits 6000 ms while showing Finishing...', [
+    p1FinTimer.ms,
+    p1Timer.window._talker.state.status,
+  ], [6000, 'Finishing...'])
+  p1FinTimer.fn()
+  await flush()
+  check('finalize timeout at 6000 ms releases mic, sets fixed status, and writes no chat', [
+    p1Timer.tracksStopped,
+    p1Timer.createCalls.length,
+    p1Timer.window._talker.state.phase,
+    p1Timer.window._talker.state.status,
+  ], [1, 0, 'idle', INCOMPLETE])
+  const p1After3s = await startReadyEnv()
+  p1After3s.onCreate = text => ({
+    id: 'ok3s',
+    saved_id: 'sok3s',
+    label: '#chat/vault/0',
+    name: '#chat/vault/0',
+    text: `#chat/vault/0 #_agent/vault\n${userTag}${text.replace(/^\/vault /, '')}`,
+  })
+  p1After3s.sockets[0].open()
+  p1After3s.sockets[0].receive({ tokens: [{ text: 'slow network', is_final: true }] })
+  const countBeforeFin = p1After3s.timeouts.length
+  p1After3s.clickButton('Stop and send')
+  const finRec = p1After3s.timeouts[countBeforeFin]
+  for (const t of p1After3s.timeouts.slice(countBeforeFin)) {
+    if (!t.cleared && t.ms <= 3000) t.fn()
+  }
+  const stillFinishingAt3s = !finRec.cleared && p1After3s.window._talker.state.finalizing && p1After3s.window._talker.state.status === 'Finishing...'
+  p1After3s.sockets[0].receive({ finished: true })
+  await flush()
+  check('finished arriving after 3000 ms still creates the chat', [
+    stillFinishingAt3s,
+    finRec.cleared,
+    p1After3s.createCalls[0]?.text,
+  ], [true, true, '/vault [voice] slow network'])
+  const p1Close = await startReadyEnv()
+  p1Close.sockets[0].open()
+  p1Close.sockets[0].receive({ tokens: [{ text: 'partial', is_final: true }, { text: ' tail', is_final: false }] })
+  p1Close.clickButton('Stop and send')
+  p1Close.sockets[0].readyState = 3
+  p1Close.sockets[0].onclose()
+  await flush()
+  check('premature socket close during finalize writes no chat', [
+    p1Close.createCalls.length,
+    p1Close.window._talker.state.phase,
+    p1Close.window._talker.state.status,
+  ], [0, 'idle', INCOMPLETE])
+  const p1Unfinal = await startReadyEnv()
+  p1Unfinal.sockets[0].open()
+  p1Unfinal.sockets[0].receive({ tokens: [{ text: 'done', is_final: true }, { text: ' maybe', is_final: false }] })
+  p1Unfinal.clickButton('Stop and send')
+  p1Unfinal.sockets[0].receive({ finished: true })
+  await flush()
+  check('finished with lingering non-final tail writes no chat', [
+    p1Unfinal.createCalls.length,
+    p1Unfinal.window._talker.state.status,
+  ], [0, INCOMPLETE])
+  const p1Overflow = await startReadyEnv()
+  // Socket left CONNECTING (readyState 0); push > 320,000 bytes (> 10 s at 16 kHz s16le -> 48000*11 samples)
+  for (let i = 0; i < 11; i++) {
+    p1Overflow.processor?.onaudioprocess?.({ inputBuffer: { getChannelData: () => new Float32Array(48000) } })
+  }
+  check('pre-open buffer overflow aborts mic/socket immediately with fixed status and writes no chat', [
+    p1Overflow.tracksStopped,
+    p1Overflow.sockets[0].closed,
+    p1Overflow.createCalls.length,
+    p1Overflow.window._talker.state.status,
+  ], [1, true, 0, INCOMPLETE])
+  const p1SendErr = await startReadyEnv()
+  p1SendErr.sockets[0].open()
+  p1SendErr.onWsSend = () => { throw new Error('socket broke') }
+  p1SendErr.processor.onaudioprocess({ inputBuffer: { getChannelData: () => new Float32Array(4800) } })
+  check('failed WebSocket send releases mic and writes no chat', [
+    p1SendErr.tracksStopped,
+    p1SendErr.createCalls.length,
+    p1SendErr.window._talker.state.status,
+  ], [1, 0, INCOMPLETE])
+  const p1Ok = await startReadyEnv()
+  p1Ok.onCreate = text => ({ id: 'ok1', saved_id: 'sok1', label: '#chat/vault/0', name: '#chat/vault/0', text: `#chat/vault/0 #_agent/vault\n${userTag}${text.replace(/^\/vault /, '')}` })
+  p1Ok.sockets[0].open()
+  p1Ok.sockets[0].receive({ tokens: [{ text: 'all done', is_final: true }] })
+  p1Ok.clickButton('Stop and send')
+  p1Ok.sockets[0].receive({ finished: true })
+  await flush()
+  check('valid finished with empty interim tail creates chat', p1Ok.createCalls[0]?.text, '/vault [voice] all done')
+
+  // 16. Point 2: bridge publisher reply selection (footers, user-turn, unrelated, two turns, reserved words)
+  const sub0 = `#chat/vault/0 #_agent/vault\n${userTag}[voice] status`
+  for (const footer of [
+    'vault/default · run ab12cd34 · $0.01 · 1s',
+    'vault/default · run ab12cd34 · $0.13 (sub) · 42s',
+    'vault/supervisor_1 · run 00000000 · 0s',
+  ]) {
+    const src = makeInert('Answer body.')
+    const doc = `${sub0}\n${agentTag(footer)}\n${src}`
+    check(`bridge reply accepts publisher footer: ${footer}`, pure._talker_extract_bridge_reply(doc, [candFor(doc, src, 'Answer body.')], sub0), 'Answer body.')
+  }
+  for (const badFooter of ['vault/default', 'default 12345678 1s $0.01', 'vault/default · run ZZZZZZZZ · 1s', 'vault/default · run ab12cd34 · $01.00 · 1s']) {
+    const src = makeInert('No')
+    const doc = `${sub0}\n${agentTag(badFooter)}\n${src}`
+    check(`bridge reply rejects non-publisher footer: ${badFooter}`, pure._talker_extract_bridge_reply(doc, [candFor(doc, src, 'No')], sub0), null)
+  }
+  const userNoteSrc = makeInert('owner note inside user turn')
+  const userNoteDoc = `${sub0} ${userNoteSrc}`
+  check('bridge reply ignores region inside user turn', pure._talker_extract_bridge_reply(userNoteDoc, [candFor(userNoteDoc, userNoteSrc, 'owner note inside user turn')], sub0), null)
+  const unrelatedDoc = `${sub0}\n${userNoteSrc}`
+  check('bridge reply ignores unrelated region without agent opener', pure._talker_extract_bridge_reply(unrelatedDoc, [candFor(unrelatedDoc, userNoteSrc, 'owner note inside user turn')], sub0), null)
+  const r1Src = makeInert('First answer')
+  const r2Src = makeInert('Second answer')
+  const extraTrailDoc = `${sub0}\n${agentTag(PUB_FOOTER)}\n${r1Src}\nstray text`
+  check('bridge reply rejects trailing prose outside inert body', pure._talker_extract_bridge_reply(extraTrailDoc, [candFor(extraTrailDoc, r1Src, 'First answer')], sub0), null)
+  const twoRegionDoc = `${sub0}\n${agentTag(PUB_FOOTER)}\n${r1Src}\n${r2Src}`
+  check('bridge reply rejects two regions in one agent turn', pure._talker_extract_bridge_reply(twoRegionDoc, [candFor(twoRegionDoc, r1Src, 'First answer'), candFor(twoRegionDoc, r2Src, 'Second answer')], sub0), null)
+  const twoTurnUnanswered = `${sub0}\n${userTag}second\n${agentTag(PUB_FOOTER)}\n${r2Src}`
+  check('bridge reply ignores second turn when submitted turn has no reply', pure._talker_extract_bridge_reply(twoTurnUnanswered, [candFor(twoTurnUnanswered, r2Src, 'Second answer')], sub0), null)
+  const twoTurnBoth = `${sub0}\n${agentTag(PUB_FOOTER)}\n${r1Src}\n${userTag}second\n${agentTag('vault/default · run deadbeef · 2s')}\n${r2Src}`
+  const twoTurnCands = [candFor(twoTurnBoth, r1Src, 'First answer'), candFor(twoTurnBoth, r2Src, 'Second answer')]
+  check('bridge reply picks submitted first turn and never second turn', pure._talker_extract_bridge_reply(twoTurnBoth, twoTurnCands, sub0), 'First answer')
+  const subTurn2 = `${sub0}\n${agentTag(PUB_FOOTER)}\n${r1Src}\n${userTag}second`
+  check('bridge reply for turn 2 ignores turn 1 reply before turn 2 finishes', pure._talker_extract_bridge_reply(subTurn2, [candFor(subTurn2, r1Src, 'First answer')], subTurn2), null)
+  check('bridge reply for turn 2 selects turn 2 reply verbatim', pure._talker_extract_bridge_reply(twoTurnBoth, twoTurnCands, subTurn2), 'Second answer')
+  for (const prose of ['request\nPlease review PR 4.', 'agent\nSummary line.', 'parent\nKeep this line.']) {
+    const src = makeInert(prose)
+    const doc = `${sub0}\n${agentTag(PUB_FOOTER)}\n${src}`
+    check(`bridge reply preserves reserved first line verbatim: ${prose.split('\n')[0]}`, pure._talker_extract_bridge_reply(doc, [candFor(doc, src, prose)], sub0), prose)
+  }
+  const dupSrc = makeInert('hi')
+  const dupDoc = `${sub0}\n${agentTag(PUB_FOOTER)}\n${dupSrc}`
+  check('bridge reply rejects duplicate marker in grammarText', pure._talker_extract_bridge_reply(dupDoc, [candFor(dupDoc, dupSrc, 'hi', true, 0, 'M1')], sub0, 'M1 M1'), null)
+
+  // 17. Point 4: stale controller cleanup on hide, deferred reply/xAI while hidden, abort during resp.blob()
+  const staleEnv = await startReadyEnv()
+  staleEnv.sockets[0].open()
+  const sentBeforeStale = staleEnv.sockets[0].sent.length
+  const savedProc = staleEnv.processor.onaudioprocess
+  staleEnv.thisItem.deephash = 'h-new'
+  staleEnv.document.visibilityState = 'hidden'
+  staleEnv.document.emit('visibilitychange')
+  check('stale hide clears onaudioprocess handler', staleEnv.processor.onaudioprocess, null)
+  savedProc({ inputBuffer: { getChannelData: () => new Float32Array(4800) } })
+  check('stale controller stops tracks, closes socket, and drops samples when page hides', [
+    staleEnv.tracksStopped,
+    staleEnv.sockets[0].closed,
+    staleEnv.sockets[0].sent.length === sentBeforeStale,
+  ], [1, true, true])
+
+  const staleSampleEnv = await startReadyEnv()
+  staleSampleEnv.sockets[0].open()
+  const beforeSample = staleSampleEnv.sockets[0].sent.length
+  staleSampleEnv.thisItem.deephash = 'h-new'
+  staleSampleEnv.processor.onaudioprocess({ inputBuffer: { getChannelData: () => new Float32Array(4800) } })
+  check('stale audio callback tears down without sending another frame', [
+    staleSampleEnv.tracksStopped,
+    staleSampleEnv.sockets[0].closed,
+    staleSampleEnv.sockets[0].sent.length === beforeSample,
+  ], [1, true, true])
+
+  const bgEnv = makeEnv({ storageInit: { mindpage_soniox_api_key: 'fake-s', mindpage_xai_api_key: 'fake-x' } })
+  const bgBase = `#chat/vault/0 #_agent/vault\n${userTag}[voice] ping`
+  bgEnv.onCreate = () => {
+    const it = { id: 'bg0', saved_id: 'sbg0', label: '#chat/vault/0', name: '#chat/vault/0', text: bgBase }
+    bgEnv.setItem(it)
+    return it
+  }
+  bgEnv.load()._init()
+  bgEnv.window._voice_talk({ item: null, text: 'ping' })
+  await flush()
+  bgEnv.document.visibilityState = 'hidden'
+  bgEnv.document.emit('visibilitychange')
+  const bgSrc = makeInert('Pong')
+  const bgFull = `${bgBase}\n${agentTag(PUB_FOOTER)}\n${bgSrc}`
+  bgEnv.itemsById.get('bg0').text = bgFull
+  bgEnv.rawById.set('bg0', { text: bgFull, vaultScan: { candidates: [candFor(bgFull, bgSrc, 'Pong')] } })
+  bgEnv.intervals[0].fn()
+  await flush()
+  check('reply arriving while hidden pauses polling and starts no xAI request', [bgEnv.intervals[0].cleared, bgEnv.fetchCalls.length], [true, 0])
+  bgEnv.audios[0].play = () => Promise.reject(new Error('autoplay blocked'))
+  bgEnv.document.visibilityState = 'visible'
+  bgEnv.document.emit('visibilitychange')
+  await flush()
+  await flush()
+  check('returning visible fetches xAI and prompts Replay when autoplay rejects', [
+    bgEnv.fetchCalls.length,
+    bgEnv.window._talker.state.phase,
+    bgEnv.window._talker.state.hasReplay,
+    bgEnv.window._talker.state.status,
+  ], [1, 'idle', true, 'Tap Replay to play the reply.'])
+
+  // Abort handle stays live through resp.blob() download
+  const dlEnv = makeEnv({ storageInit: { mindpage_soniox_api_key: 'fake-s', mindpage_xai_api_key: 'fake-x' } })
+  const dlBase = `#chat/vault/0 #_agent/vault\n${userTag}[voice] slow`
+  let resolveBlob = null
+  dlEnv.onCreate = () => {
+    const it = { id: 'dl0', saved_id: 'sdl0', label: '#chat/vault/0', name: '#chat/vault/0', text: dlBase }
+    dlEnv.setItem(it)
+    return it
+  }
+  dlEnv.onFetch = async () => ({
+    ok: true,
+    status: 200,
+    blob: () => new Promise(r => { resolveBlob = r }),
+  })
+  dlEnv.load()._init()
+  dlEnv.window._voice_talk({ item: null, text: 'slow' })
+  await flush()
+  const dlSrc = makeInert('Download me')
+  const dlFull = `${dlBase}\n${agentTag(PUB_FOOTER)}\n${dlSrc}`
+  dlEnv.itemsById.get('dl0').text = dlFull
+  dlEnv.rawById.set('dl0', { text: dlFull, vaultScan: { candidates: [candFor(dlFull, dlSrc, 'Download me')] } })
+  dlEnv.intervals[0].fn()
+  await flush()
+  const dlSignal = dlEnv.fetchCalls[0].opts.signal
+  check('abort signal not aborted while awaiting resp.blob()', dlSignal.aborted, false)
+  dlEnv.clickButton('Cancel')
+  check('Cancel during resp.blob() aborts fetch signal', dlSignal.aborted, true)
+  resolveBlob(new Blob([new Uint8Array([1, 2])], { type: 'audio/mpeg' }))
+  await flush()
+  check('resolved late blob after Cancel creates no URL and stays idle', [dlEnv.createdUrls.length, dlEnv.window._talker.state.phase], [0, 'idle'])
+
+  // Hiding mid-resp.blob() aborts the download and retries when visible again; dispose() mid-blob also aborts
+  const dlHide = makeEnv({ storageInit: { mindpage_soniox_api_key: 'fake-s', mindpage_xai_api_key: 'fake-x' } })
+  dlHide.onCreate = () => {
+    const it = { id: 'dh0', saved_id: 'sdh0', label: '#chat/vault/0', name: '#chat/vault/0', text: dlBase }
+    dlHide.setItem(it)
+    return it
+  }
+  dlHide.onFetch = async () => ({ ok: true, status: 200, blob: () => new Promise(() => {}) })
+  dlHide.load()._init()
+  dlHide.window._voice_talk({ item: null, text: 'slow' })
+  await flush()
+  dlHide.itemsById.get('dh0').text = dlFull
+  dlHide.rawById.set('dh0', { text: dlFull, vaultScan: { candidates: [candFor(dlFull, dlSrc, 'Download me')] } })
+  dlHide.intervals[0].fn()
+  await flush()
+  const firstSig = dlHide.fetchCalls[0].opts.signal
+  dlHide.document.visibilityState = 'hidden'
+  dlHide.document.emit('visibilitychange')
+  check('hiding during resp.blob() aborts signal while staying in waiting', [firstSig.aborted, dlHide.window._talker.state.phase], [true, 'waiting'])
+  dlHide.document.visibilityState = 'visible'
+  dlHide.document.emit('visibilitychange')
+  await flush()
+  const secondSig = dlHide.fetchCalls[1]?.opts?.signal
+  check('returning visible retries deferred TTS fetch', [dlHide.fetchCalls.length, secondSig?.aborted], [2, false])
+  dlHide.window._talker.dispose()
+  check('dispose during resp.blob() aborts fetch signal', secondSig?.aborted, true)
+
+  // 18. Point 5: repeated Talk press preserves listening and waiting, interrupts speaking
+  const dupListen = await startReadyEnv()
+  dupListen.sockets[0].open()
+  dupListen.sockets[0].receive({ tokens: [{ text: 'keep me', is_final: true }] })
+  dupListen.window._voice_talk({ item: null })
+  check('second hook press while listening keeps single mic call, socket, and transcript', [
+    dupListen.events.filter(e => e === 'getUserMedia').length,
+    dupListen.sockets.length,
+    dupListen.sockets[0].closed,
+    dupListen.window._talker.state.finalText,
+  ], [1, 1, false, 'keep me'])
+  const dupWait = makeEnv({ storageInit: { mindpage_soniox_api_key: 'fake-s', mindpage_xai_api_key: 'fake-x' } })
+  const dwBase = `#chat/vault/0 #_agent/vault\n${userTag}[voice] hold`
+  dupWait.onCreate = () => {
+    const it = { id: 'dw0', saved_id: 'sdw0', label: '#chat/vault/0', name: '#chat/vault/0', text: dwBase }
+    dupWait.setItem(it)
+    return it
+  }
+  dupWait.load()._init()
+  dupWait.window._voice_talk({ item: null, text: 'hold' })
+  await flush()
+  dupWait.window._voice_talk({ item: null })
+  check('second hook press while waiting starts no mic and stays waiting', [
+    dupWait.events.filter(e => e === 'getUserMedia').length,
+    dupWait.window._talker.state.phase,
+  ], [0, 'waiting'])
+  const dwSrc = makeInert('Still here')
+  const dwFull = `${dwBase}\n${agentTag(PUB_FOOTER)}\n${dwSrc}`
+  dupWait.itemsById.get('dw0').text = dwFull
+  dupWait.rawById.set('dw0', { text: dwFull, vaultScan: { candidates: [candFor(dwFull, dwSrc, 'Still here')] } })
+  dupWait.intervals[0].fn()
+  await flush()
+  await flush()
+  check('pending reply still reaches speaking after second press', dupWait.window._talker.state.phase, 'speaking')
+  dupWait.clickButton('Talk')
+  check('Talk while speaking interrupts playback and starts listening', [
+    dupWait.window._talker.state.phase,
+    dupWait.events.filter(e => e === 'getUserMedia').length,
+  ], ['listening', 1])
+
+  // 19. Point 6: key appearing in transcript, direct text, or reply is blocked
+  const leakTx = await startReadyEnv()
+  leakTx.sockets[0].open()
+  leakTx.sockets[0].receive({ tokens: [{ text: 'my key is fake\u200B-x', is_final: true }] })
+  leakTx.clickButton('Stop and send')
+  leakTx.sockets[0].receive({ finished: true })
+  await flush()
+  check('transcript reassembling stored key is never sent as a chat', [
+    leakTx.createCalls.length,
+    leakTx.window._talker.state.status,
+  ], [0, 'Not sent: transcript matched a saved API key.'])
+  leakTx.window._voice_talk({ item: null, text: 'send fake-s please' })
+  await flush()
+  check('direct text containing stored key is never sent as a chat', [
+    leakTx.createCalls.length,
+    leakTx.window._talker.state.status,
+  ], [0, 'Not sent: message matched a saved API key.'])
+  const leakRep = makeEnv({ storageInit: { mindpage_soniox_api_key: 'fake-s', mindpage_xai_api_key: 'fake-x' } })
+  const lrBase = `#chat/vault/0 #_agent/vault\n${userTag}[voice] check`
+  leakRep.onCreate = () => {
+    const it = { id: 'lr0', saved_id: 'slr0', label: '#chat/vault/0', name: '#chat/vault/0', text: lrBase }
+    leakRep.setItem(it)
+    return it
+  }
+  leakRep.load()._init()
+  leakRep.window._voice_talk({ item: null, text: 'check' })
+  await flush()
+  const lrBody = 'found fake-s in notes'
+  const lrSrc = makeInert(lrBody)
+  const lrFull = `${lrBase}\n${agentTag(PUB_FOOTER)}\n${lrSrc}`
+  leakRep.itemsById.get('lr0').text = lrFull
+  leakRep.rawById.set('lr0', { text: lrFull, vaultScan: { candidates: [candFor(lrFull, lrSrc, lrBody)] } })
+  leakRep.intervals[0].fn()
+  await flush()
+  check('reply containing stored key is never posted to xAI', [
+    leakRep.fetchCalls.length,
+    leakRep.window._talker.state.status,
+  ], [0, 'Not spoken: reply matched a saved API key.'])
+
+  // 20. Point 7: WebSocket constructor rejecting invalid subprotocol key gets fixed sentence
+  const badProto = makeEnv({ storageInit: { mindpage_soniox_api_key: 'bad key space', mindpage_xai_api_key: 'fake-x' } })
+  badProto.onWsConstruct = () => { throw new SyntaxError("The subprotocol 'bad key space' is invalid.") }
+  badProto.load()._init()
+  badProto.window._voice_talk({ item: null })
+  badProto.resolveMic()
+  await flush()
+  await flush()
+  check('invalid WebSocket subprotocol key releases mic and hides raw SyntaxError', [
+    badProto.tracksStopped,
+    badProto.window._talker.state.status,
+    badProto.window._talker.state.status.includes('bad key space'),
+  ], [1, 'The Soniox key could not be used: check it with Keys', false])
+
+  // 21. Point 8: fixed shared view (writable owner view), shared hostnames, ambiguous/intervening new chat, missing /vault
+  const fxEnv = makeEnv({ readonly: false, sharedOrigin: false, search: '?shared=owner/abc' })
+  fxEnv.load()._init()
+  check('writable fixed shared view offers neither hook nor launcher', [
+    fxEnv.window._voice_talk,
+    fxEnv.body.children.filter(c => c.className === 'talker-launcher').length,
+  ], [undefined, 0])
+  const shHost = makeEnv({ hostname: 'shared.mind.page', storageInit: { mindpage_soniox_api_key: 'fake-s', mindpage_xai_api_key: 'fake-x' } })
+  const shHostCtx = shHost.load()
+  shHostCtx._init()
+  check('shared.mind.page host blocks hook and key reads', [shHost.window._voice_talk, shHostCtx._talker_read_keys()], [undefined, { soniox: '', xai: '' }])
+  const shLocal = makeEnv({ hostname: 'shared.localhost' })
+  shLocal.load()._init()
+  check('shared.localhost host blocks hook', shLocal.window._voice_talk, undefined)
+  const navFx = makeEnv({ storageInit: { mindpage_soniox_api_key: 'fake-s', mindpage_xai_api_key: 'fake-x' } })
+  navFx.load()._init()
+  navFx.location.search = '?shared=owner/xyz'
+  navFx.window._voice_talk({ item: null })
+  check('navigating into fixed shared view refuses recording before getUserMedia', [
+    navFx.events.includes('getUserMedia'),
+    navFx.window._talker.state.status,
+  ], [false, 'Voice chat is unavailable on a read-only or shared page.'])
+
+  const recEnv = makeEnv()
+  const recCtx = recEnv.load()
+  recEnv.onCreate = () => {
+    recEnv.setItem({ id: 'other0', label: '#chat/vault/0', name: '#chat/vault/0', text: `#chat/vault/0 #_agent/vault\n${userTag}from another window` })
+    recEnv.setItem({ id: 'mine1', label: '#chat/vault/1', name: '#chat/vault/1', text: `#chat/vault/1 #_agent/vault\n${userTag}[voice] exact turn` })
+    return undefined
+  }
+  const picked = await recCtx._talker_create_chat('exact turn', null)
+  check('new-chat recovery skips intervening unrelated item at predicted label', [picked.ok, picked.item?.id], [true, 'mine1'])
+  const ambEnv = makeEnv()
+  const ambCtx = ambEnv.load()
+  ambEnv.onCreate = () => {
+    ambEnv.setItem({ id: 'd0', label: '#chat/vault/0', name: '#chat/vault/0', text: `#chat/vault/0 #_agent/vault\n${userTag}[voice] same` })
+    ambEnv.setItem({ id: 'd1', label: '#chat/vault/1', name: '#chat/vault/1', text: `#chat/vault/1 #_agent/vault\n${userTag}[voice] same` })
+    return undefined
+  }
+  const ambRes = await ambCtx._talker_create_chat('same', null)
+  check('ambiguous new-chat recovery fails mentioning chat may already exist', [ambRes.ok, ambRes.error.includes('may already exist')], [false, true])
+  const noneEnv = makeEnv()
+  noneEnv.onCreate = () => undefined
+  const noneRes = await noneEnv.load()._talker_create_chat('ghost', null)
+  check('missing new-chat recovery fails mentioning chat may already exist', [noneRes.ok, noneRes.error.includes('may already exist')], [false, true])
+  const missCmd = makeEnv()
+  missCmd.onCreate = () => 'unknown command /vault [voice] hi'
+  const missRes = await missCmd.load()._talker_create_chat('hi', null)
+  check('missing /vault command reports chat/vault install prerequisite', missRes, { ok: false, error: 'Cannot start a new chat: install chat/vault first.' })
 
   console.log(`\n${failures ? `${failures} FAILED` : 'all ok'}`)
   process.exit(failures ? 1 : 0)

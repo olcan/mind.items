@@ -5,7 +5,8 @@
 //
 // Pipeline:
 // - Listening: getUserMedia -> AudioWorklet (ScriptProcessorNode fallback) -> resampled 16 kHz
-//   mono PCM s16le -> wss://stt-rt.soniox.com/transcribe-websocket (model stt-rt-v6).
+//   mono PCM s16le -> wss://stt-rt.soniox.com/transcribe-websocket via subprotocol
+//   `['soniox-api-key', key]` (no `api_key` in the JSON start frame; model stt-rt-v6).
 // - Sending: narrows transcript strictly to plain single-line text behind the fixed `[voice] `
 //   prefix; drops empty transcripts and transcripts ending in "cancel message". New chats invoke
 //   `window._create('/vault ' + payload, { command: true, edit: false, save: true, return_alerts: true })`.
@@ -34,12 +35,14 @@ const _TALKER_XAI_VOICE = 'eve'
 const _TALKER_SAMPLE_RATE = 16000
 const _TALKER_BATCH_SEC = 0.1
 const _TALKER_PREOPEN_MAX_BYTES = 320000 // ~10 s of 16 kHz mono 16-bit PCM while socket opens
-const _TALKER_FINALIZE_MS = 2000
+const _TALKER_FINALIZE_MS = 6000
 const _TALKER_POLL_MS = 2000
 const _TALKER_WAIT_TIMEOUT_MS = 10 * 60 * 1000
 const _TALKER_SPOKEN_MAX = 1200
 const _TALKER_TICK_MS = 15000
 const _TALKER_KEYS_SAVED_MSG = 'Keys saved. Tap Talk to start.'
+const _TALKER_INCOMPLETE_MSG = 'Not sent: the recording did not finish. Tap Talk to try again.'
+const _TALKER_UNAVAILABLE_MSG = 'Voice chat is unavailable on a read-only or shared page.'
 
 const _TALKER_KEY_SPECS = [
   {
@@ -87,11 +90,18 @@ const _TALKER_PHASE_LABEL = {
 }
 
 const _TALKER_WORD_CHAR = /^[\p{L}\p{N}]$/u
-const _TALKER_KEEP_CHAR = /^[\p{L}\p{N} .,;:?!'"()\-+%=]$/u
+const _TALKER_DIGIT_CHAR = /^\p{Nd}$/u
+const _TALKER_KEEP_CHAR = /^[\p{L}\p{N} ,;:?!'"()\-+%=]$/u
 const _TALKER_SPACE_RUN = /[\s\u0085\u2028\u2029]+/gu
 const _TALKER_TRAIL_PUNCT = /[ .,;:?!'"()\-+%=/]+$/g
 const _TALKER_CANCEL_RE = /(?:^|[^\p{L}\p{N}])cancel message$/iu
 const _TALKER_META_TAG_RE = /^<[^<>]+>$/
+// Active bridge publisher opener matching FOOTER_NAME_PATTERN (lib/mindpage_inert_bridge.py)
+// and _bridge_tail (external/mind.items/pusher.js); quantifier syntax avoids raw macro openers.
+const _TALKER_BRIDGE_OPENER_RE =
+  /^<{2}agent\('vault\/[a-z0-9_]+ · run [0-9a-f]{8}(?: · \$(?:0|[1-9][0-9]*)\.[0-9][0-9](?: \(sub\))?)? · (?:0|[1-9][0-9]*)s'\)>{2}$/
+const _TALKER_ROLE_LINE_RE = /^ *<{2} *(?:system|user|_?agent|tool)(?: *\([^\n]*\))? *>{2}/i
+const _TALKER_USER_PREFIX = '<' + '<user>' + '> '
 const _TALKER_MIC_SVG =
   '<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" d="M8 2.2a2.1 2.1 0 0 1 2.1 2.1v3.4a2.1 2.1 0 1 1-4.2 0V4.3A2.1 2.1 0 0 1 8 2.2zM4.4 7.7a3.6 3.6 0 0 0 7.2 0M8 11.3v2.5M6 13.8h4"/></svg>'
 
@@ -238,10 +248,42 @@ const _TALKER_CSS = `
 
 // ---- pure text helpers
 
+const _talker_ascii_lower = s => s.replace(/[A-Z]/g, c => c.toLowerCase())
+
+function _talker_default_shortcut_hosts() {
+  return typeof window != 'undefined' && Array.isArray(window._shortcut_hosts) ? window._shortcut_hosts : []
+}
+
+// Remove `/` directly after any configured shortcut host at a urlRegExp boundary (start, space,
+// or `(`) so Item.svelte's replaceURLs neither linkifies nor expands an image request.
+function _talker_strip_shortcut_slashes(text, shortcutHosts) {
+  const hosts = (Array.isArray(shortcutHosts) ? shortcutHosts : [])
+    .filter(h => typeof h == 'string' && h.length > 0)
+    .map(_talker_ascii_lower)
+  if (!hosts.length || !text.includes('/')) return text
+  let out = text
+  let i = 0
+  while (i < out.length) {
+    if (i === 0 || out[i - 1] === ' ' || out[i - 1] === '(') {
+      const lowerTail = _talker_ascii_lower(out.slice(i))
+      const hit = hosts.find(h => lowerTail.startsWith(h + '/'))
+      if (hit) {
+        out = out.slice(0, i + hit.length) + out.slice(i + hit.length + 1)
+        continue
+      }
+    }
+    i++
+  }
+  return out
+}
+
 // Narrow untrusted transcript text strictly to safe single-line plain text (never escape).
-// Slash neighborhood is checked BEFORE dropping disallowed characters so a removed character
-// (such as a hash or zero-width space) cannot join a slash to an adjacent letter or digit.
-function _talker_sanitize(raw) {
+// Full-stop and slash neighborhoods are checked BEFORE dropping disallowed characters so a
+// removed character (e.g. `#` or a zero-width space) cannot join punctuation to adjacent words.
+// Full stops stay only before a space, at the end, or between two decimal digits so bare host
+// forms like `www.example.org` and file extensions like `.png` cannot survive; slashes right
+// after configured `window._shortcut_hosts` entries are also dropped.
+function _talker_sanitize(raw, shortcutHosts = _talker_default_shortcut_hosts()) {
   if (typeof raw != 'string' || !raw) return ''
   const collapsed = raw.normalize('NFC').replace(_TALKER_SPACE_RUN, ' ')
   const chars = Array.from(collapsed)
@@ -249,6 +291,13 @@ function _talker_sanitize(raw) {
   for (let i = 0; i < chars.length; i++) {
     const ch = chars[i]
     if (_TALKER_KEEP_CHAR.test(ch)) {
+      out += ch
+    } else if (
+      ch === '.' &&
+      (i + 1 === chars.length ||
+        chars[i + 1] === ' ' ||
+        (i > 0 && _TALKER_DIGIT_CHAR.test(chars[i - 1]) && _TALKER_DIGIT_CHAR.test(chars[i + 1])))
+    ) {
       out += ch
     } else if (
       ch === '/' &&
@@ -260,7 +309,7 @@ function _talker_sanitize(raw) {
       out += ch
     }
   }
-  return out.replace(/ +/g, ' ').trim()
+  return _talker_strip_shortcut_slashes(out.replace(/ +/g, ' ').trim(), shortcutHosts)
 }
 
 function _talker_is_cancel(clean) {
@@ -331,12 +380,48 @@ function _talker_spoken_text(raw, maxLen = _TALKER_SPOKEN_MAX) {
   return out.trimEnd()
 }
 
-function _talker_redact(text, secrets) {
-  let out = String(text ?? '')
+function _talker_contains_key(text, secrets) {
+  if (typeof text != 'string' || !text) return false
   for (const secret of secrets ?? []) {
-    if (typeof secret == 'string' && secret) out = out.split(secret).join('[redacted]')
+    if (typeof secret == 'string' && secret.length > 0 && text.includes(secret)) return true
   }
-  return out
+  return false
+}
+
+function _talker_soniox_error(code, type) {
+  const normCode = Number.isInteger(code) ? code : null
+  const normType = typeof type == 'string' ? _talker_ascii_lower(type.trim()) : ''
+  if (normCode === 401 || normType === 'unauthenticated') return 'The Soniox key was refused: check it with Keys'
+  if (normCode === 402 || normType === 'payment_required' || normType === 'insufficient_credits') {
+    return 'Soniox rejected the request: check account billing.'
+  }
+  if (normCode === 403 || normType === 'permission_denied' || normType === 'forbidden') {
+    return 'The Soniox key does not have permission for transcription.'
+  }
+  if (normCode === 400 || normType === 'invalid_request' || normType === 'bad_request') {
+    return 'Soniox rejected the audio request.'
+  }
+  if (normCode === 408 || normType === 'request_timeout' || normType === 'timeout') {
+    return 'Soniox timed out waiting for audio.'
+  }
+  if (normCode === 429 || normType === 'rate_limit_exceeded' || normType === 'too_many_requests') {
+    return 'Soniox rate limit reached. Try again shortly.'
+  }
+  if (normCode !== null && normCode >= 500 && normCode <= 599) {
+    return 'Soniox service error. Try again shortly.'
+  }
+  return 'Speech transcription failed. Tap Talk to try again.'
+}
+
+function _talker_xai_http_error(status) {
+  const code = Number.isInteger(status) ? status : null
+  if (code === 401) return 'The xAI key was refused: check it with Keys'
+  if (code === 402) return 'xAI rejected the request: check account billing.'
+  if (code === 403) return 'The xAI key does not have permission for speech.'
+  if (code === 400 || code === 422) return 'xAI rejected the speech text.'
+  if (code === 429) return 'xAI rate limit reached. Try again shortly.'
+  if (code !== null && code >= 500 && code <= 599) return 'xAI service error. Try again shortly.'
+  return 'Speech request failed.'
 }
 
 function _talker_status_text(raw) {
@@ -376,16 +461,20 @@ function _talker_apply_soniox_message(acc, raw) {
     try {
       msg = JSON.parse(raw)
     } catch {
-      return { ...base, error: 'Invalid response from Soniox' }
+      return { ...base, error: 'Speech service sent an unreadable message.' }
     }
   } else if (raw && typeof raw == 'object') {
     msg = raw
   } else {
     return base
   }
-  if (!msg || typeof msg != 'object') return { ...base, error: 'Invalid response from Soniox' }
-  if (typeof msg.error_message == 'string' && msg.error_message) {
-    return { ...base, error: msg.error_message }
+  if (!msg || typeof msg != 'object') return { ...base, error: 'Speech service sent an unreadable message.' }
+  if (
+    msg.error_code != null ||
+    (typeof msg.error_type == 'string' && msg.error_type) ||
+    (typeof msg.error_message == 'string' && msg.error_message)
+  ) {
+    return { ...base, error: _talker_soniox_error(msg.error_code, msg.error_type) }
   }
   let finalText = base.finalText
   let interimText = base.interimText
@@ -466,6 +555,7 @@ function _talker_initial_state() {
     status: '',
     chatName: '',
     chatId: null,
+    micReady: false,
     finalizing: false,
   }
 }
@@ -499,9 +589,13 @@ function _talker_transition(state, event) {
         finalText: '',
         interimText: '',
         chatId: null,
+        micReady: false,
         finalizing: false,
-        status: event.status ?? 'Listening...',
+        status: event.status ?? 'Starting microphone...',
       }
+    case 'MIC_READY':
+      if (state.phase !== 'listening' || state.finalizing) return state
+      return { ...state, micReady: true, status: event.status ?? 'Listening...' }
     case 'OPEN_IDLE':
       return {
         ...state,
@@ -513,6 +607,7 @@ function _talker_transition(state, event) {
         finalText: '',
         interimText: '',
         chatId: null,
+        micReady: false,
         finalizing: false,
         status: event.status ?? '',
       }
@@ -540,6 +635,7 @@ function _talker_transition(state, event) {
         hasReplay: threadChanged ? false : state.hasReplay,
         finalText: '',
         interimText: '',
+        micReady: false,
         finalizing: false,
         chatId: event.chatId ?? null,
         chatName: event.chatName ?? '',
@@ -580,6 +676,7 @@ function _talker_transition(state, event) {
         finalText: '',
         interimText: '',
         chatId: null,
+        micReady: false,
         finalizing: false,
         status: event.status ?? 'Cancelled.',
       }
@@ -591,6 +688,7 @@ function _talker_transition(state, event) {
         finalText: '',
         interimText: '',
         chatId: null,
+        micReady: false,
         finalizing: false,
         hasReplay: event.hasReplay !== undefined ? !!event.hasReplay : state.hasReplay,
         status: event.status ?? 'Error.',
@@ -651,8 +749,11 @@ function _talker_buttons(state) {
   return []
 }
 
-function _talker_show_launcher(state, { ownsHook = false, readonly = false, sharedOrigin = false } = {}) {
-  return !!ownsHook && !readonly && !sharedOrigin && !state?.open
+function _talker_show_launcher(
+  state,
+  { ownsHook = false, readonly = false, sharedOrigin = false, fixedShared = false } = {}
+) {
+  return !!ownsHook && !readonly && !sharedOrigin && !fixedShared && !state?.open
 }
 
 // ---- API key helpers (never stored on window or written on Cancel / Escape)
@@ -665,8 +766,29 @@ function _talker_default_storage() {
   }
 }
 
+// Matches isSharedOrigin (src/host.js) and _notify_fixed_view (todoer.js): an owner's own
+// `?shared=...` view stays on their origin with `_readonly === false` yet refuses new items.
 function _talker_is_shared_origin() {
-  return typeof window != 'undefined' && !!window._shared_origin
+  if (typeof window != 'undefined' && window._shared_origin) return true
+  try {
+    const host = typeof location != 'undefined' ? location.hostname : ''
+    return host === 'shared.mind.page' || host === 'shared.localhost'
+  } catch {
+    return false
+  }
+}
+
+function _talker_is_fixed_shared_view() {
+  try {
+    const search = typeof location != 'undefined' ? location.search : ''
+    return !!search && !!new URLSearchParams(search).get('shared')
+  } catch {
+    return false
+  }
+}
+
+function _talker_is_unavailable() {
+  return _talker_is_shared_origin() || _talker_is_fixed_shared_view() || (typeof window != 'undefined' && !!window._readonly)
 }
 
 function _talker_read_keys(storage = _talker_default_storage()) {
@@ -708,7 +830,7 @@ async function _talker_ensure_keys(
   modalFn = typeof window != 'undefined' ? window._modal : null,
   { onLastConfirm = null, shouldContinue = null } = {}
 ) {
-  if (_talker_is_shared_origin() || !storage) return null
+  if (_talker_is_shared_origin() || _talker_is_fixed_shared_view() || !storage) return null
   const current = _talker_read_keys(storage)
   const missing = _TALKER_KEY_SPECS.filter(spec => !current[spec.field])
   if (!missing.length) return current
@@ -756,18 +878,42 @@ function _talker_next_child_label(baseLabel, existsFn) {
   return base + '/' + suffix
 }
 
+function _talker_matches_new_vault_chat(item, payload) {
+  const label = String(item?.label ?? item?.labelText ?? '')
+  if (!/^#chat\/vault\/\d+$/i.test(label)) return false
+  const lines = String(item?.text ?? '').split('\n')
+  if (lines.length !== 2) return false
+  if (_talker_ascii_lower(lines[0].trim()) !== _talker_ascii_lower(label) + ' #_agent/vault') return false
+  return lines[1] === _TALKER_USER_PREFIX + payload
+}
+
+function _talker_create_alert_message(alertText, isFollowUp) {
+  if (!isFollowUp && /unknown command/i.test(alertText)) {
+    return 'Cannot start a new chat: install chat/vault first.'
+  }
+  if (/shared/i.test(alertText)) return _TALKER_UNAVAILABLE_MSG
+  return isFollowUp ? 'Could not create the follow-up chat.' : 'Could not create chat.'
+}
+
 async function _talker_create_chat(cleanText, parentThread) {
+  if (_talker_is_unavailable()) {
+    return { ok: false, error: _TALKER_UNAVAILABLE_MSG }
+  }
   if (typeof window == 'undefined' || typeof window._create != 'function') {
     return { ok: false, error: 'Item creation is unavailable.' }
   }
   const getItem = typeof _item == 'function' ? ref => _item(ref, { silent: true }) : () => null
-  const getItems = typeof _items == 'function' ? () => _items() : null
   const existsFn = typeof _exists == 'function' ? ref => !!_exists(ref) : ref => !!getItem(ref)
   const payload = _TALKER_PREFIX + cleanText
-  const beforeIds = getItems ? new Set(getItems().map(it => it.id)) : null
 
   if (!parentThread) {
-    const expected = _talker_next_child_label(_TALKER_VAULT_BASE, existsFn)
+    const useRawList = Array.isArray(window.__items)
+    const getItems = typeof _items == 'function' ? () => _items() : null
+    const beforeIds = useRawList
+      ? new Set(window.__items.map(it => it.id))
+      : getItems
+        ? new Set(getItems().map(it => it.id))
+        : null
     let res
     try {
       res = await window._create('/vault ' + payload, {
@@ -776,26 +922,42 @@ async function _talker_create_chat(cleanText, parentThread) {
         save: true,
         return_alerts: true,
       })
-    } catch (err) {
-      return { ok: false, error: err?.message ?? String(err) }
+    } catch {
+      return { ok: false, error: 'Could not create chat.' }
     }
-    if (typeof res == 'string') return { ok: false, error: res }
-    let created = res && typeof res == 'object' && res.id != null ? res : null
-    if (!created) {
-      const cand = getItem(expected)
-      if (cand && (!beforeIds || !beforeIds.has(cand.id))) created = cand
+    if (typeof res == 'string') return { ok: false, error: _talker_create_alert_message(res, false) }
+    if (res && typeof res == 'object' && res.id != null) {
+      return { ok: true, item: res, name: res.name || res.label || '', text: String(res.text ?? '') }
     }
-    if (!created && beforeIds && getItems) {
-      const vaultChildRe = /^#chat\/vault\/\d+$/i
-      created =
-        getItems().find(
-          it => !beforeIds.has(it.id) && vaultChildRe.test(String(it.label ?? '')) && String(it.text ?? '').includes(payload)
-        ) ?? null
+    if (!beforeIds) {
+      return { ok: false, error: 'Could not confirm the new chat; it may already exist.' }
     }
-    if (!created) return { ok: false, error: 'Could not locate the created chat.' }
-    return { ok: true, item: created, name: created.name || created.label || expected }
+    const matches = []
+    if (useRawList) {
+      for (const raw of window.__items) {
+        if (beforeIds.has(raw.id) || !_talker_matches_new_vault_chat(raw, payload)) continue
+        const handle = getItem(raw.id)
+        if (handle) matches.push(handle)
+      }
+    } else if (getItems) {
+      for (const it of getItems()) {
+        if (!beforeIds.has(it.id) && _talker_matches_new_vault_chat(it, payload)) matches.push(it)
+      }
+    }
+    if (matches.length !== 1) {
+      return {
+        ok: false,
+        error:
+          matches.length > 1
+            ? 'Could not confirm which new chat to follow; the chat may already exist.'
+            : 'Could not confirm the new chat; the chat may already exist.',
+      }
+    }
+    const created = matches[0]
+    return { ok: true, item: created, name: created.name || created.label || '', text: String(created.text ?? '') }
   }
 
+  // Follow-up creates a child directly without snapshotting the whole notebook.
   const ref = parentThread.id ?? parentThread.saved_id ?? parentThread.name ?? parentThread.label
   const parent = ref != null ? getItem(ref) : null
   const label = typeof parent?.label == 'string' ? parent.label : ''
@@ -807,7 +969,10 @@ async function _talker_create_chat(cleanText, parentThread) {
   }
   const customize = window._customize_child
   if (typeof customize != 'function') {
-    return { ok: false, error: 'This item cannot take a voice follow-up.' }
+    return {
+      ok: false,
+      error: 'Cannot send a follow-up: no child hook is installed. Toggle New chat to start a fresh thread.',
+    }
   }
   const childLabel = _talker_next_child_label(label, existsFn)
   let appended
@@ -830,33 +995,29 @@ async function _talker_create_chat(cleanText, parentThread) {
       mindbox_text: childLabel,
       return_alerts: true,
     })
-  } catch (err) {
-    return { ok: false, error: err?.message ?? String(err) }
+  } catch {
+    return { ok: false, error: 'Could not create the follow-up chat.' }
   }
-  if (typeof res == 'string') return { ok: false, error: res }
-  let created = res && typeof res == 'object' && res.id != null ? res : null
-  if (!created) {
-    const cand = getItem(childLabel)
-    if (cand && (!beforeIds || !beforeIds.has(cand.id))) created = cand
+  if (typeof res == 'string') return { ok: false, error: _talker_create_alert_message(res, true) }
+  if (res && typeof res == 'object' && res.id != null) {
+    return { ok: true, item: res, name: res.name || res.label || childLabel, text: String(res.text ?? fullText) }
   }
-  if (!created) return { ok: false, error: 'Could not create the follow-up chat.' }
-  return { ok: true, item: created, name: created.name || created.label || childLabel }
+  return { ok: false, error: 'Could not confirm the follow-up chat; it may already exist.' }
 }
 
-// Read the reply exclusively through the app's validated `vaultScan.candidates` (matching todoer.js).
-function _talker_read_reply(itemId) {
-  if (itemId == null || typeof window == 'undefined' || typeof window.__item != 'function') return null
-  const item = typeof _item == 'function' ? _item(itemId, { silent: true }) : null
-  let raw
-  try {
-    raw = window.__item(item?.id ?? itemId)
-  } catch {
+// Extract the bridge publisher's canonical whole-body reply attached directly after
+// `submittedText` using the app's validated `vaultScan.candidates`. Decoded body text is
+// returned intact so lines starting with words like `request`, `parent`, or `agent` remain prose.
+function _talker_extract_bridge_reply(text, cands, submittedText, grammarText = null) {
+  if (
+    typeof text != 'string' ||
+    typeof submittedText != 'string' ||
+    !submittedText ||
+    !Array.isArray(cands) ||
+    !cands.length
+  ) {
     return null
   }
-  const text = typeof item?.text == 'string' ? item.text : typeof raw?.text == 'string' ? raw.text : null
-  if (typeof text != 'string') return null
-  const cands = raw?.vaultScan?.candidates
-  if (!Array.isArray(cands) || !cands.length) return null
   let prev = 0
   for (const c of cands) {
     if (
@@ -874,20 +1035,37 @@ function _talker_read_reply(itemId) {
     }
     prev = c.end
   }
-  let agentText = null
-  let fallback = null
-  for (const c of cands) {
-    if (c.canonical !== true || typeof c.value != 'string') continue
-    const s = c.value
-    const nl = s.indexOf('\n')
-    const head = nl < 0 ? s : s.slice(0, nl)
-    if (head === 'agent') {
-      if (nl >= 0) agentText = s.slice(nl + 1)
-    } else if (head !== 'parent' && head !== 'request') {
-      fallback = s
-    }
+  const base = submittedText.endsWith('\n') ? submittedText.slice(0, -1) : submittedText
+  if (!text.startsWith(base + '\n')) return null
+  const afterBase = base.length + 1
+  const openerEnd = text.indexOf('\n', afterBase)
+  if (openerEnd < 0) return null
+  if (!_TALKER_BRIDGE_OPENER_RE.test(text.slice(afterBase, openerEnd))) return null
+  const regionStart = openerEnd + 1
+  const cand = cands.find(c => c.start === regionStart)
+  if (!cand || cand.canonical !== true || typeof cand.value != 'string') return null
+  if (typeof grammarText == 'string' && typeof cand.marker == 'string' && cand.marker) {
+    if (grammarText.split(cand.marker).length !== 2) return null
   }
-  return agentText !== null ? agentText : fallback
+  const tail = text.slice(cand.end)
+  if (tail !== '' && !(tail.startsWith('\n') && _TALKER_ROLE_LINE_RE.test(tail.slice(1)))) {
+    return null
+  }
+  return cand.value
+}
+
+// Read the reply for `submittedText` exclusively through the app's cached `vaultScan`.
+function _talker_read_reply(itemId, submittedText) {
+  if (itemId == null || typeof window == 'undefined' || typeof window.__item != 'function') return null
+  const item = typeof _item == 'function' ? _item(itemId, { silent: true }) : null
+  let raw
+  try {
+    raw = window.__item(item?.id ?? itemId)
+  } catch {
+    return null
+  }
+  const text = typeof item?.text == 'string' ? item.text : typeof raw?.text == 'string' ? raw.text : null
+  return _talker_extract_bridge_reply(text, raw?.vaultScan?.candidates, submittedText, raw?.vaultScan?.grammarText ?? null)
 }
 
 function _talker_live_status(itemId) {
@@ -928,7 +1106,7 @@ function _talker_reconcile() {
   if (typeof window == 'undefined' || typeof document == 'undefined') return
   let held = window._talker
   const foreignHook = typeof window._voice_talk == 'function' && window._voice_talk !== held?.fn
-  if (!_talker_is_current() || foreignHook) {
+  if (!_talker_is_current() || foreignHook || _talker_is_unavailable()) {
     if (held && held.item === _talker_id) held.dispose()
     return
   }
@@ -936,8 +1114,12 @@ function _talker_reconcile() {
     held.dispose()
     held = null
   }
-  if (!held) _talker_create()
-  else held.sync()
+  if (!held) {
+    _talker_create()
+    return
+  }
+  if (window._voice_talk !== held.fn) window._voice_talk = held.fn
+  held.sync()
 }
 
 function _talker_create() {
@@ -958,6 +1140,9 @@ function _talker_create() {
   let pollTimer = null
   let pollFn = null
   let ttsAbort = null
+  let activeSpeak = null
+  let pendingSpeak = null
+  let pendingPlayGen = null
   let renderedBtnKey = ''
 
   const style = document.createElement('style')
@@ -1025,7 +1210,21 @@ function _talker_create() {
   }
   const openFromLauncher = () => {
     if (self.disposed || !_talker_live()) return
-    if (!_talker_show_launcher(self.state, { ownsHook: window._voice_talk === voiceTalk, readonly: !!window._readonly, sharedOrigin: _talker_is_shared_origin() })) {
+    if (self.state.phase === 'listening' || self.state.phase === 'waiting') {
+      if (!self.state.open) {
+        self.state = { ...self.state, open: true }
+        render()
+      }
+      return
+    }
+    if (
+      !_talker_show_launcher(self.state, {
+        ownsHook: window._voice_talk === voiceTalk,
+        readonly: !!window._readonly,
+        sharedOrigin: _talker_is_shared_origin(),
+        fixedShared: _talker_is_fixed_shared_view(),
+      })
+    ) {
       render()
       return
     }
@@ -1184,6 +1383,9 @@ function _talker_create() {
       teardownCapture(capture)
       capture = null
     }
+    activeSpeak = null
+    pendingSpeak = null
+    pendingPlayGen = null
     stopPoll()
     stopTtsFetch()
     stopAudio()
@@ -1197,6 +1399,7 @@ function _talker_create() {
       ownsHook: window._voice_talk === voiceTalk,
       readonly: !!window._readonly,
       sharedOrigin: _talker_is_shared_origin(),
+      fixedShared: _talker_is_fixed_shared_view(),
     })
     if (!st.open) return
     phaseEl.textContent = _TALKER_PHASE_LABEL[st.phase] ?? 'Voice'
@@ -1213,7 +1416,7 @@ function _talker_create() {
         interimEl.textContent = st.interimText
       } else {
         finalEl.textContent = ''
-        interimEl.textContent = 'Speak now...'
+        interimEl.textContent = st.micReady ? 'Speak now...' : 'Starting microphone...'
       }
     } else {
       transcriptEl.hidden = true
@@ -1271,10 +1474,13 @@ function _talker_create() {
     render()
   }
 
-  function failRedacted(prefix, err, extra = {}) {
-    const raw = typeof err == 'string' ? err : err?.message ?? String(err ?? '')
-    const clean = _talker_redact(raw, _talker_secret_values())
-    dispatch({ type: 'FAIL', ...extra, status: prefix ? `${prefix}: ${clean}` : clean })
+  function failIncomplete(cap, runGen) {
+    if (cap) {
+      teardownCapture(cap)
+      if (capture === cap) capture = null
+    }
+    if (runGen !== gen || self.disposed || !_talker_live()) return
+    dispatch({ type: 'FAIL', status: _TALKER_INCOMPLETE_MSG })
   }
 
   function playStoredAudio() {
@@ -1309,24 +1515,41 @@ function _talker_create() {
   }
 
   async function speakReply(replyText, runGen) {
+    if (runGen !== gen || self.disposed || !_talker_live()) return
+    if (document.visibilityState === 'hidden') {
+      pendingSpeak = { text: replyText, runGen }
+      return
+    }
     const spoken = _talker_spoken_text(replyText)
     if (!spoken) {
       dispatch({ type: 'FAIL', status: 'Reply had no speakable text.' })
       return
     }
     const keys = _talker_read_keys()
-    if (!keys.xai) {
+    const secrets = [keys.soniox, keys.xai].filter(Boolean)
+    const xaiKey = keys.xai
+    keys.soniox = ''
+    keys.xai = ''
+    if (_talker_contains_key(replyText, secrets) || _talker_contains_key(spoken, secrets)) {
+      dispatch({ type: 'FAIL', status: 'Not spoken: reply matched a saved API key.' })
+      return
+    }
+    if (!xaiKey) {
       dispatch({ type: 'FAIL', status: 'Missing xAI API key.' })
       return
     }
     stopTtsFetch()
     const ac = typeof AbortController == 'function' ? new AbortController() : null
+    const entry = { text: replyText, runGen }
+    activeSpeak = entry
+    pendingSpeak = null
+    pendingPlayGen = null
     ttsAbort = ac
     dispatch({ type: 'WAIT_STATUS', status: 'Generating speech...' })
     let resp
+    let rawBlob
+    let readingBody = false
     try {
-      const xaiKey = keys.xai
-      keys.xai = ''
       resp = await fetch(_TALKER_XAI_TTS_URL, {
         method: 'POST',
         headers: {
@@ -1345,28 +1568,23 @@ function _talker_create() {
         }),
         ...(ac ? { signal: ac.signal } : {}),
       })
-    } catch (err) {
-      if (ttsAbort === ac) ttsAbort = null
-      if (!self.disposed && _talker_live() && runGen === gen && err?.name !== 'AbortError') {
-        failRedacted('Speech request failed', err)
+      if (runGen !== gen || self.disposed || !_talker_live() || ac?.signal?.aborted) return
+      if (!resp?.ok) {
+        dispatch({ type: 'FAIL', status: _talker_xai_http_error(resp?.status) })
+        return
       }
-      return
-    }
-    if (ttsAbort === ac) ttsAbort = null
-    if (runGen !== gen || self.disposed || !_talker_live()) return
-    if (!resp?.ok) {
-      dispatch({ type: 'FAIL', status: `Speech request failed (HTTP ${resp?.status ?? 'error'}).` })
-      return
-    }
-    let rawBlob
-    try {
+      readingBody = true
       rawBlob = await resp.blob()
     } catch (err) {
-      if (runGen !== gen || self.disposed || !_talker_live()) return
-      failRedacted('Could not read audio reply', err)
+      if (!self.disposed && _talker_live() && runGen === gen && err?.name !== 'AbortError' && !ac?.signal?.aborted) {
+        dispatch({ type: 'FAIL', status: readingBody ? 'Could not read audio reply.' : 'Speech request failed.' })
+      }
       return
+    } finally {
+      if (ttsAbort === ac) ttsAbort = null
+      if (activeSpeak === entry) activeSpeak = null
     }
-    if (runGen !== gen || self.disposed || !_talker_live()) return
+    if (runGen !== gen || self.disposed || !_talker_live() || ac?.signal?.aborted) return
     if (!rawBlob || rawBlob.size === 0) {
       dispatch({ type: 'FAIL', status: 'Empty audio reply.' })
       return
@@ -1375,7 +1593,8 @@ function _talker_create() {
     clearAudioUrl()
     audioUrl = URL.createObjectURL(typed)
     if (document.visibilityState === 'hidden') {
-      dispatch({ type: 'FAIL', hasReplay: true, status: 'Reply ready. Tap Replay to listen.' })
+      pendingPlayGen = runGen
+      dispatch({ type: 'WAIT_STATUS', hasReplay: true, status: 'Reply ready.' })
       return
     }
     playStoredAudio()
@@ -1388,10 +1607,11 @@ function _talker_create() {
     const res = await _talker_create_chat(cleanText, parentThread)
     if (runGen !== gen || self.disposed || !_talker_live()) return
     if (!res.ok) {
-      failRedacted('', res.error || 'Could not create chat.')
+      dispatch({ type: 'FAIL', status: res.error || 'Could not create chat.' })
       return
     }
     const created = res.item
+    const submittedText = typeof res.text == 'string' ? res.text : String(created.text ?? '')
     const thread = {
       id: created.id ?? null,
       saved_id: created.saved_id ?? null,
@@ -1405,7 +1625,7 @@ function _talker_create() {
     }
     const startedAt = Date.now()
     const check = () => {
-      if (runGen !== gen || self.disposed || !_talker_live()) return
+      if (runGen !== gen || self.disposed || !_talker_live() || document.visibilityState === 'hidden') return
       const live = _talker_live_status(thread.id)
       if (!live.exists) {
         stopPoll()
@@ -1417,7 +1637,7 @@ function _talker_create() {
         if (live.item.label) thread.label = live.item.label
         if (live.item.name) thread.name = live.item.name
       }
-      const reply = _talker_read_reply(thread.id)
+      const reply = _talker_read_reply(thread.id, submittedText)
       if (reply !== null) {
         stopPoll()
         dispatch({ type: 'WAIT_STATUS', thread: { ...thread }, chatId: thread.id, chatName: thread.name })
@@ -1447,11 +1667,13 @@ function _talker_create() {
     })
     stopPoll()
     pollFn = check
-    pollTimer = setInterval(check, _TALKER_POLL_MS)
-    check()
+    if (document.visibilityState !== 'hidden') {
+      pollTimer = setInterval(check, _TALKER_POLL_MS)
+      check()
+    }
   }
 
-  function flushRaw(cap, force) {
+  function flushRaw(cap, force, runGen) {
     if (!cap || cap.done || !cap.rawLen) return
     const batch = Math.max(128, Math.round(cap.inRate * _TALKER_BATCH_SEC))
     if (!force && cap.rawLen < batch) return
@@ -1470,42 +1692,82 @@ function _talker_create() {
     if (cap.wsOpen && cap.ws && cap.ws.readyState === 1) {
       try {
         cap.ws.send(buf)
-      } catch {}
+      } catch {
+        cap.sendFailed = true
+        failIncomplete(cap, runGen)
+      }
+      return
+    }
+    if (cap.pendingBytes + buf.byteLength > _TALKER_PREOPEN_MAX_BYTES) {
+      cap.audioLost = true
+      failIncomplete(cap, runGen)
       return
     }
     cap.pendingPcm.push(buf)
     cap.pendingBytes += buf.byteLength
-    while (cap.pendingBytes > _TALKER_PREOPEN_MAX_BYTES && cap.pendingPcm.length) {
-      cap.pendingBytes -= cap.pendingPcm.shift().byteLength
-    }
   }
 
-  function sendFinalizeFrames(cap) {
-    flushRaw(cap, true)
-    while (cap.pendingPcm.length && cap.ws && cap.ws.readyState === 1) {
+  function sendFinalizeFrames(cap, runGen) {
+    flushRaw(cap, true, runGen)
+    if (cap.done) return
+    while (cap.pendingPcm.length) {
+      if (!cap.ws || cap.ws.readyState !== 1) {
+        cap.sendFailed = true
+        failIncomplete(cap, runGen)
+        return
+      }
       const buf = cap.pendingPcm.shift()
       cap.pendingBytes -= buf.byteLength
       try {
         cap.ws.send(buf)
-      } catch {}
+      } catch {
+        cap.sendFailed = true
+        failIncomplete(cap, runGen)
+        return
+      }
     }
-    if (cap.ws && cap.ws.readyState === 1) {
-      try {
-        cap.ws.send(JSON.stringify({ type: 'finalize' }))
-        cap.ws.send('')
-      } catch {}
+    if (!cap.ws || cap.ws.readyState !== 1) {
+      cap.sendFailed = true
+      failIncomplete(cap, runGen)
+      return
+    }
+    try {
+      cap.ws.send(JSON.stringify({ type: 'finalize' }))
+      cap.ws.send('')
+    } catch {
+      cap.sendFailed = true
+      failIncomplete(cap, runGen)
     }
   }
 
+  // Submit only after Soniox confirms `finished` with no unfinalized tail and no lost audio.
   function completeFinalize(cap, runGen) {
-    if (!cap || cap.done || runGen !== gen || self.disposed || !_talker_live()) return
-    const rawText = cap.acc.finalText + cap.acc.interimText
+    if (!cap || cap.done || runGen !== gen) return
+    if (self.disposed || !_talker_live()) {
+      teardownCapture(cap)
+      if (capture === cap) capture = null
+      return
+    }
+    if (cap.audioLost || cap.sendFailed || cap.acc.finished !== true || cap.acc.interimText !== '') {
+      failIncomplete(cap, runGen)
+      return
+    }
+    const rawText = cap.acc.finalText
     const parentThread = !self.state.thread || self.state.newChat ? null : { ...self.state.thread }
     teardownCapture(cap)
     if (capture === cap) capture = null
+    const secrets = _talker_secret_values()
+    if (_talker_contains_key(rawText, secrets)) {
+      dispatch({ type: 'FAIL', status: 'Not sent: transcript matched a saved API key.' })
+      return
+    }
     const prep = _talker_prepare_transcript(rawText)
     if (!prep.ok) {
       dispatch({ type: 'CANCEL', status: prep.reason === 'cancelled' ? 'Message cancelled.' : 'Nothing heard.' })
+      return
+    }
+    if (_talker_contains_key(prep.text, secrets)) {
+      dispatch({ type: 'FAIL', status: 'Not sent: transcript matched a saved API key.' })
       return
     }
     submitText(prep.text, parentThread, runGen)
@@ -1516,22 +1778,27 @@ function _talker_create() {
     const runGen = gen
     if (!cap || cap.done || cap.finalizing) return
     cap.finalizing = true
-    const hadStream = !!cap.stream
+    const ready = !!cap.micReady
     stopAudioInput(cap)
-    if (!hadStream) {
+    if (!ready) {
       teardownCapture(cap)
       capture = null
       dispatch({ type: 'CANCEL', status: 'Nothing heard.' })
       return
     }
-    dispatch({ type: 'FINALIZE', status: 'Finishing...' })
-    if (cap.wsOpen && cap.ws && cap.ws.readyState === 1) {
-      sendFinalizeFrames(cap)
-    } else if (!cap.ws || cap.ws.readyState !== 0) {
-      completeFinalize(cap, runGen)
+    if (cap.audioLost || cap.sendFailed) {
+      failIncomplete(cap, runGen)
       return
     }
-    cap.finalizeTimer = setTimeout(() => completeFinalize(cap, runGen), _TALKER_FINALIZE_MS)
+    dispatch({ type: 'FINALIZE', status: 'Finishing...' })
+    if (cap.wsOpen && cap.ws && cap.ws.readyState === 1) {
+      sendFinalizeFrames(cap, runGen)
+      if (cap.done) return
+    } else if (!cap.ws || cap.ws.readyState !== 0) {
+      failIncomplete(cap, runGen)
+      return
+    }
+    cap.finalizeTimer = setTimeout(() => failIncomplete(cap, runGen), _TALKER_FINALIZE_MS)
   }
 
   // Starts audio unlock, AudioContext creation, and getUserMedia synchronously inside the caller's tap.
@@ -1560,9 +1827,9 @@ function _talker_create() {
       if (ctx.state === 'suspended' && typeof ctx.resume == 'function') {
         ctx.resume().catch(() => {})
       }
-    } catch (err) {
-      dispatch({ ...openEvent, type: 'OPEN_IDLE', status: '' })
-      failRedacted('Could not start audio', err)
+    } catch {
+      keys.soniox = ''
+      dispatch({ ...openEvent, type: 'OPEN_IDLE', status: 'Could not start audio.' })
       return
     }
     let micPromise
@@ -1575,12 +1842,12 @@ function _talker_create() {
           autoGainControl: true,
         },
       })
-    } catch (err) {
+    } catch {
+      keys.soniox = ''
       try {
         ctx.close()
       } catch {}
-      dispatch({ ...openEvent, type: 'OPEN_IDLE', status: '' })
-      failRedacted('Microphone access denied', err)
+      dispatch({ ...openEvent, type: 'OPEN_IDLE', status: 'Microphone access denied.' })
       return
     }
     const cap = {
@@ -1591,6 +1858,9 @@ function _talker_create() {
       gain: null,
       ws: null,
       wsOpen: false,
+      micReady: false,
+      audioLost: false,
+      sendFailed: false,
       inRate: ctx.sampleRate || 48000,
       finalizing: false,
       finalizeTimer: null,
@@ -1603,23 +1873,34 @@ function _talker_create() {
       done: false,
     }
     capture = cap
-    dispatch({ ...openEvent, type: 'START_LISTEN', status: 'Listening...' })
+    dispatch({ ...openEvent, type: 'START_LISTEN', status: 'Starting microphone...' })
 
     Promise.resolve(micPromise).then(
       async stream => {
-        if (cap.done || runGen !== gen || self.disposed || !_talker_live()) {
+        if (cap.done || runGen !== gen || self.disposed || !_talker_live() || document.visibilityState === 'hidden') {
+          keys.soniox = ''
           try {
             for (const track of stream.getTracks()) track.stop()
           } catch {}
+          teardownCapture(cap)
+          if (capture === cap) capture = null
+          if (!self.disposed && _talker_live() && runGen === gen && document.visibilityState === 'hidden') {
+            dispatch({ type: 'CANCEL', status: 'Stopped when leaving the page.' })
+          }
           return
         }
         cap.stream = stream
         cap.inRate = ctx.sampleRate || 48000
         const onSamples = chunk => {
           if (cap.done || cap.finalizing || !chunk.length) return
+          if (self.disposed || !_talker_live() || document.visibilityState === 'hidden') {
+            teardownCapture(cap)
+            if (capture === cap) capture = null
+            return
+          }
           cap.rawBuf.push(chunk)
           cap.rawLen += chunk.length
-          flushRaw(cap, false)
+          flushRaw(cap, false, runGen)
         }
         let source
         let node
@@ -1663,44 +1944,57 @@ function _talker_create() {
               onSamples(new Float32Array(ch))
             }
           }
-          if (cap.done || runGen !== gen || self.disposed || !_talker_live()) return
+          if (cap.done || runGen !== gen || self.disposed || !_talker_live() || document.visibilityState === 'hidden') {
+            keys.soniox = ''
+            teardownCapture(cap)
+            if (capture === cap) capture = null
+            return
+          }
           cap.source = source
           cap.node = node
           cap.gain = gain
           source.connect(node)
           node.connect(gain)
           gain.connect(ctx.destination)
-        } catch (err) {
+          cap.micReady = true
+          dispatch({ type: 'MIC_READY', status: 'Listening...' })
+        } catch {
+          keys.soniox = ''
           teardownCapture(cap)
           if (capture === cap) capture = null
-          failRedacted('Could not capture audio', err)
+          dispatch({ type: 'FAIL', status: 'Could not capture audio.' })
           return
         }
 
-        let ws
-        try {
-          ws = new window.WebSocket(_TALKER_SONIOX_URL)
-          ws.binaryType = 'arraybuffer'
-        } catch (err) {
+        const apiKey = keys.soniox
+        keys.soniox = ''
+        if (!apiKey) {
           teardownCapture(cap)
           if (capture === cap) capture = null
-          failRedacted('Could not connect to Soniox', err)
+          dispatch({ type: 'FAIL', status: 'Missing Soniox API key.' })
+          return
+        }
+        let ws
+        try {
+          // Soniox documented browser auth: subprotocol pair, never `api_key` in the JSON frame.
+          ws = new window.WebSocket(_TALKER_SONIOX_URL, ['soniox-api-key', apiKey])
+          ws.binaryType = 'arraybuffer'
+        } catch {
+          teardownCapture(cap)
+          if (capture === cap) capture = null
+          dispatch({ type: 'FAIL', status: 'The Soniox key could not be used: check it with Keys' })
           return
         }
         cap.ws = ws
         ws.onopen = () => {
-          if (cap.done || runGen !== gen || self.disposed || !_talker_live()) {
-            try {
-              ws.close()
-            } catch {}
+          if (cap.done || runGen !== gen || self.disposed || !_talker_live() || document.visibilityState === 'hidden') {
+            teardownCapture(cap)
+            if (capture === cap) capture = null
             return
           }
-          const apiKey = keys.soniox
-          keys.soniox = ''
           try {
             ws.send(
               JSON.stringify({
-                api_key: apiKey,
                 model: _TALKER_SONIOX_MODEL,
                 audio_format: 'pcm_s16le',
                 sample_rate: _TALKER_SAMPLE_RATE,
@@ -1708,60 +2002,75 @@ function _talker_create() {
                 enable_endpoint_detection: true,
               })
             )
-          } catch (err) {
-            teardownCapture(cap)
-            if (capture === cap) capture = null
-            failRedacted('Could not start transcription', err)
+          } catch {
+            cap.sendFailed = true
+            failIncomplete(cap, runGen)
             return
           }
           cap.wsOpen = true
-          while (cap.pendingPcm.length && ws.readyState === 1) {
+          while (cap.pendingPcm.length) {
+            if (ws.readyState !== 1) {
+              cap.sendFailed = true
+              failIncomplete(cap, runGen)
+              return
+            }
             const buf = cap.pendingPcm.shift()
             cap.pendingBytes -= buf.byteLength
             try {
               ws.send(buf)
             } catch {
-              break
+              cap.sendFailed = true
+              failIncomplete(cap, runGen)
+              return
             }
           }
-          if (cap.finalizing) sendFinalizeFrames(cap)
+          if (cap.finalizing) sendFinalizeFrames(cap, runGen)
         }
         ws.onmessage = ev => {
-          if (cap.done || runGen !== gen || self.disposed || !_talker_live()) return
+          if (cap.done || runGen !== gen) return
+          if (self.disposed || !_talker_live()) {
+            teardownCapture(cap)
+            if (capture === cap) capture = null
+            return
+          }
           const next = _talker_apply_soniox_message(cap.acc, ev.data)
           cap.acc = next
           if (next.error) {
             teardownCapture(cap)
             if (capture === cap) capture = null
-            failRedacted('Speech error', next.error)
+            dispatch({ type: 'FAIL', status: next.error })
             return
           }
           dispatch({ type: 'TRANSCRIPT', finalText: next.finalText, interimText: next.interimText })
           if (next.finished && cap.finalizing) completeFinalize(cap, runGen)
         }
         ws.onerror = () => {
-          if (cap.done || runGen !== gen || self.disposed || !_talker_live()) return
+          if (cap.done || runGen !== gen) return
           teardownCapture(cap)
           if (capture === cap) capture = null
-          dispatch({ type: 'FAIL', status: 'Speech connection error.' })
+          if (!self.disposed && _talker_live()) dispatch({ type: 'FAIL', status: 'Speech connection error.' })
         }
         ws.onclose = () => {
-          if (cap.done || runGen !== gen || self.disposed || !_talker_live()) return
-          if (cap.finalizing) {
+          if (cap.done || runGen !== gen) return
+          if (self.disposed || !_talker_live()) {
+            teardownCapture(cap)
+            if (capture === cap) capture = null
+            return
+          }
+          if (cap.finalizing && cap.acc.finished === true && cap.acc.interimText === '' && !cap.audioLost && !cap.sendFailed) {
             completeFinalize(cap, runGen)
             return
           }
-          teardownCapture(cap)
-          if (capture === cap) capture = null
-          dispatch({ type: 'FAIL', status: 'Speech connection closed.' })
+          failIncomplete(cap, runGen)
         }
       },
-      err => {
+      () => {
         keys.soniox = ''
-        if (cap.done || runGen !== gen || self.disposed || !_talker_live()) return
         teardownCapture(cap)
         if (capture === cap) capture = null
-        failRedacted('Microphone unavailable', err)
+        if (runGen === gen && !self.disposed && _talker_live()) {
+          dispatch({ type: 'FAIL', status: 'Microphone unavailable.' })
+        }
       }
     )
   }
@@ -1769,7 +2078,12 @@ function _talker_create() {
   function startTextSync(rawText, openEvent, parentThread, { skipUnlock = false } = {}) {
     stopActivity()
     const runGen = ++gen
+    const secrets = _talker_secret_values()
     const clean = _talker_prepare_input_text(rawText)
+    if (_talker_contains_key(rawText, secrets) || _talker_contains_key(clean, secrets)) {
+      dispatch({ ...openEvent, type: 'OPEN_IDLE', status: 'Not sent: message matched a saved API key.' })
+      return
+    }
     if (!clean) {
       dispatch({ ...openEvent, type: 'OPEN_IDLE', status: 'Nothing to send.' })
       return
@@ -1805,7 +2119,7 @@ function _talker_create() {
 
   function openKeysDialog() {
     if (typeof window._modal != 'function') return
-    if (_talker_is_shared_origin()) {
+    if (_talker_is_shared_origin() || _talker_is_fixed_shared_view()) {
       dispatch({ type: 'SET_STATUS', status: 'Keys are unavailable on a shared page.' })
       return
     }
@@ -1838,8 +2152,13 @@ function _talker_create() {
 
   function handleAction(action) {
     if (action === 'talk') {
-      if (_talker_is_shared_origin() || window._readonly) {
-        dispatch({ type: 'FAIL', status: 'Voice chat is unavailable on a read-only or shared page.' })
+      if (self.state.phase === 'listening' || self.state.phase === 'waiting') {
+        if (!self.state.open) self.state = { ...self.state, open: true }
+        render()
+        return
+      }
+      if (_talker_is_unavailable()) {
+        dispatch({ type: 'FAIL', status: _TALKER_UNAVAILABLE_MSG })
         return
       }
       const keys = _talker_read_keys()
@@ -1873,7 +2192,12 @@ function _talker_create() {
   }
 
   function stopForBackground() {
-    if (self.disposed || !_talker_live()) return
+    if (self.disposed) return
+    // Even after an item update flips deephash (before deferred disposal), tear down owned resources.
+    if (!_talker_live()) {
+      self.dispose()
+      return
+    }
     if (self.state.phase === 'listening') {
       gen++
       if (capture) {
@@ -1884,12 +2208,41 @@ function _talker_create() {
     } else if (self.state.phase === 'speaking') {
       stopAudio()
       dispatch({ type: 'STOP_SPEAK', status: 'Stopped when leaving the page.' })
+    } else if (self.state.phase === 'waiting') {
+      if (pollTimer != null) {
+        clearInterval(pollTimer)
+        pollTimer = null
+      }
+      if (activeSpeak && activeSpeak.runGen === gen) {
+        pendingSpeak = activeSpeak
+        stopTtsFetch()
+      }
     }
   }
 
   const onVisibility = () => {
-    if (document.visibilityState === 'hidden') stopForBackground()
-    else if (document.visibilityState === 'visible' && self.state.phase === 'waiting' && pollFn) pollFn()
+    if (self.disposed) return
+    if (document.visibilityState === 'hidden') {
+      stopForBackground()
+      return
+    }
+    if (!_talker_live()) {
+      self.dispose()
+      return
+    }
+    if (document.visibilityState === 'visible' && self.state.phase === 'waiting') {
+      if (pendingPlayGen === gen && audioUrl) {
+        pendingPlayGen = null
+        playStoredAudio()
+      } else if (pendingSpeak && pendingSpeak.runGen === gen) {
+        const next = pendingSpeak
+        pendingSpeak = null
+        speakReply(next.text, next.runGen)
+      } else if (pollFn) {
+        if (pollTimer == null) pollTimer = setInterval(pollFn, _TALKER_POLL_MS)
+        pollFn()
+      }
+    }
   }
   const onPageHide = () => stopForBackground()
   document.addEventListener('visibilitychange', onVisibility)
@@ -1897,12 +2250,17 @@ function _talker_create() {
 
   const voiceTalk = function (opts = null) {
     if (self.disposed || !_talker_live()) return
+    if (self.state.phase === 'listening' || self.state.phase === 'waiting') {
+      if (!self.state.open) self.state = { ...self.state, open: true }
+      render()
+      return
+    }
     const thread = _talker_norm_thread(opts?.item ?? null)
     const openEvent = { thread }
-    if (_talker_is_shared_origin() || window._readonly) {
+    if (_talker_is_unavailable()) {
       gen++
       stopActivity()
-      dispatch({ ...openEvent, type: 'OPEN_IDLE', status: 'Voice chat is unavailable on a read-only or shared page.' })
+      dispatch({ ...openEvent, type: 'OPEN_IDLE', status: _TALKER_UNAVAILABLE_MSG })
       return
     }
     const keys = _talker_read_keys()
