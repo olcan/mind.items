@@ -220,13 +220,85 @@ const _todoer = _item('$id')
 // - Voice chat (experimental): active while `window._voice_talk` is a function. `_talk_kind(item)` uses
 //   `chatty` (`window._customize_child(item, label + '/0 ')` returns a non-empty string) and `named`
 //   (`item.saved_id` is set and `item.name` starts with a hash sign, the app's uniqueness flag): `follow`
-//   if both, `new` if no item or not `chatty`, else `held` (including missing or throwing hook; does
-//   nothing). Button `talk` (`optional: true`, grey, placed before `voice` so the strip drops `talk` first,
-//   else in `voice`'s slot; +1 to `max` while set) shows only on `follow`. **`Shift+v`** (alone, outside a
-//   field, once while held, deduped on `window._todoer_talk_event` across updates) or the button calls
-//   `window._voice_talk` synchronously once with `{ item }` (`null` for `new`, else `{ id, saved_id, label,
-//   name }`, `null` where absent); return ignored, throw/rejection logged once via `console.error`. Stateless;
-//   leaves any active `window._voice` call alone.
+//   if both, `name` when `chatty`, saved, not `named`, and `window._name_item` is a function, `new` if no
+//   item or not `chatty`, else `held` (including missing/throwing hook; does nothing). Button `talk`
+//   (`optional: true`, grey, after `history` else before the first fixed button; +1 to `max` while set) shows
+//   on `follow`, `name` (asks for a name first) and `new` (starts a new voice chat), never `held`.
+//   **`Shift+v`** (alone, outside a field, once while held, deduped on `window._todoer_talk_event` across
+//   updates) or the button calls `window._voice_talk` once with `{ item }` (`null` for `new`, else `{ id,
+//   saved_id, label, name }`); on `name`, calls `window._name_item(item.id)` once (guarded across evals by
+//   `window._todoer_talk_naming`, cleared on settle; further presses taken and ignored) and calls
+//   `_talk_press` with the reread item only if it resolves with a name while still selected as `follow`.
+//   Throws/rejections logged once via `console.error`; leaves any active `window._voice` call alone.
+// - Notification talk action (experimental): on `reg.showNotification` while the confirmed worker advertised
+//   `talk: true` (`window._notification_click_talk === true`), `window._voice_talk` is a function with both
+//   `supportsText === true` and `supportsBackgroundText === true`, the notebook is writable (`window._readonly`
+//   is not set: a read-only page could not save the chat), and `data.item` matches a saved item whose
+//   `saved_id === data.item`, adds action `talk` (`Talk about this`) and copies `reason` (only if 1 to 20
+//   lowercase letters) onto `data`, with no composed text in the card's data; itemless cards, unsaved items
+//   and the page fallback stay unchanged. Relayed via dedicated types (`mindpage:notificationclick:talk` and `:talk:query`,
+//   ignored by older list code); receipt rechecks the flags, writability and saved item in the receiving notebook, composes
+//   the text from `data.reason` and the item's unique name without its hash sign (else `id:` and `saved_id`,
+//   each strict; no item or reply text enters the chat text, where macros, markup or tags would be live),
+//   remembers the id, acks and calls `window._voice_talk({ item: null, text })` once without focus or selection
+//   (errors logged once via `console.error`). A fresh talk click declines in a fixed shared view (an id already
+//   handled can still be acknowledged); ordinary clicks or queries with any non-empty `action` are ignored.
+//   `talk`, `done`, `bell`, and `snooze` all check `window._notification_click_quiet_actions` when it is an array
+//   (falling back to `window._notification_click_talk === true` for `talk` alone against older workers or
+//   pages from before the per-action handshake); `snooze` is the one entry in that list that focuses.
+// - Second notification action button: on `reg.showNotification`, for a saved item in a writable notebook,
+//   at most one button follows `talk` (or stands alone when `talk` is not offered; two buttons max), only when
+//   all three of worker, page handshake, and list advertise that action in `quietActions`, matching the rendered
+//   row: items with a visible todo tag are todo rows regardless of reason (`unsnoozed` on an unsnoozed list row
+//   with snooze and the reminder `notify` opt-in still set offers `snooze` / `Snooze` carrying `{ count, surfaced }`
+//   non-negative safe integers in `data.snooze` — at creation `_snooze_count` normalizes the stored count before
+//   the safe-integer check, and `surfaced` is the observed count — routed via `mindpage:notificationclick:snooze`
+//   and `:query` at most once to one discovery-selected live window and falling through to an ordinary body click
+//   with the same id and no `action` otherwise (best effort: a late answer to the `snooze` query can be taken as
+//   the ordinary discovery answer under the same id; `ready` arriving during typed discovery does not itself
+//   cause the fallback), never stored as `snooze` by the updated worker (any row a rolled-back worker left with
+//   the action is forwarded as it is by the new worker and ignored by updated lists); a delegated `checkin` offers
+//   `bell` / `Clear bell` carrying the positive safe integer `surfaced` count in `data.bell`; any other valid
+//   `NOTIFY_REASONS` entry, including `reply` and `item`, offers `done` / `Done` where `_LIST_BINS` includes
+//   `done`); items without a visible todo tag get `bell` / `Clear bell` on `reply` and `item` carrying a dual
+//   32-bit FNV-1a mark in `data.bell` (`/^[ri]:[0-9a-f]{1,8}:[0-9a-f]{1,8}$/`). All four per-action types use
+//   `mindpage:notificationclick:<action>` and `:query` and require matching `msg.action`; `done`, `bell`, and
+//   `snooze` are posted at most once to a discovery-selected live window and require `_corpus_current(window)` at
+//   discovery and receipt (and `done` additionally reads `window._write_confirm_length` normally from `window` and
+//   requires own positive finite `whole` and `block` numbers; no fallback constants). Receipt shares the per-window
+//   50-id handled set and rechecks row kind and guards: `done` captures the visible snippet before completion, calls
+//   `_complete_todo` with `_todo_log_text`, refuses whole-item writes at or above `window._write_confirm_length.whole`,
+//   checks today's log item before the logger runs (with a clock reading of its own) and skips daily logging when it
+//   is ambiguous, holds an unsaved edit, or its text plus the new line (or the new line alone when absent) reaches
+//   `window._write_confirm_length.block`, reporting either outcome with one sticky buttonless clickable notification
+//   (`refused` or `unlogged`, never `alert`); `bell` clears only when the live bell matches `data.bell` (delegated
+//   todo via `_clear_bell`, non-todo waiting line via `_clear_waiting` with the live key); `snooze` requires a
+//   strict `{ count, surfaced }` wire object in `data.snooze`, writable notebook, `_corpus_current(window)`, the
+//   reminder `notify` opt-in still set, unsnoozed saved todo on a list with snooze, matching `count` and `surfaced`,
+//   and no open snooze dialog in discovery and at receipt (before selecting or acknowledging), then opens
+//   `_snooze_dialog` after selection and focus and rechecks account departure plus that same match predicate before
+//   applying either a time or Wait. While any snooze picker stays open in this window (opened from a notification,
+//   the list action, or a drop on the snooze bin), this window declines ordinary notification clicks for another
+//   item in worker discovery (`canHandle: false`), at worker receipt (no selection or ack, whether live or
+//   replayed), and before selection in page-owned `_notify_click`; clicks for the same item (matched by `saved_id`,
+//   or local `id` when unsaved) are taken as before.
+// - Version pairings for the second button: `Snooze`, `Done`, and `Clear bell` are offered only when the confirmed
+//   worker lists the action in `quietActions` and the reloaded page forwards it onto `window`; under the talk-only
+//   worker or an un-reloaded page from before the per-action handshake none of the three buttons is shown, whereas
+//   a window still running the deployed `c66ae64` page (with `5aa7ccd` or the updated list) continues to offer
+//   `Done` and `Clear bell` and lacks `Snooze`. Neither the published talk list nor
+//   a pre-Talk list (from before 2026-12-10) sees `mindpage:notificationclick:snooze:query`; when only older lists
+//   are open, the updated worker falls through to an ordinary body click (selects and focuses, with no dialog). On a
+//   rollback to the talk-only worker, an outstanding card's `Done`, `Clear bell`, or `Snooze` action is lost: the old
+//   worker may store and send an ordinary click carrying the non-empty `action` and focus or open a window; both the
+//   updated list and the published talk list ignore ordinary messages with any non-empty `action` (no dialog, write,
+//   selection, or ack; a row a rolled-back worker left stored with the action is also forwarded as it is by the new
+//   worker and ignored by updated lists), while a pre-Talk list answers ordinary queries with a non-empty `action` for a selectable
+//   item and handles the click as a body click (no dialog). A window still running a list from before every snooze
+//   was counted (2026-12-05 release) can re-snooze without changing `snooze_count`, so an older card can match again
+//   once that second snooze expires; accepted because reloading each window is part of landing and days-old windows
+//   are outside the rollout. `_reply_line` and `_item_preview` default to 120 chars for waiting rows; notification
+//   bodies pass 500.
 
 function _extract_template_options(options = {}) {
   const props = ['height', 'style', 'styles', 'classes']
@@ -974,9 +1046,11 @@ function __render(widget, widget_item) {
                 // console.debug(`saving list ${storage_key} in ${widget.id}`)
 
                 // determine saved (permanent) ids for global store
-                const saved_ids = sortable
+                const items = sortable
                   .toArray()
-                  .map(id => _item(id).saved_id)
+                  .map(id => _item(id, { silent: true }))
+                if (items.some(it => !it)) return null // row deleted before re-render detached this list
+                const saved_ids = items.map(it => it.saved_id)
                 const gs = widget_item._global_store // saved manually below
                 gs._todoer ??= {}
                 // one decision per turn (see _order_save_step): the writes below wait for the
@@ -1165,7 +1239,7 @@ function __render(widget, widget_item) {
         } else {
           // the answer is {time, notify} for a snooze or {wait: true} for an explicit wait (see _snooze_close)
           Promise.resolve(
-            _snooze_dialog().then(answer => {
+            _snooze_dialog(item ?? (id != null && id !== '' ? { id } : null)).then(answer => {
               if (answer?.wait) return void (_dnd_wait(id) || restore())
               if (!is_number(answer?.time)) return void list.insertBefore(e.item, list.children[e.oldIndex])
               const cur = id != null && id !== '' ? _item(id, { silent: true }) : null
@@ -1248,7 +1322,7 @@ function _log_done(log_text) {
 // `log_text` is what the row logs; `back` puts a dragged row back where it was (before any word
 // to the owner) and `gone` takes it out of the bin, each called where the drop's own code did it;
 // a press has no row to move. True where the todo is completed, or was completed already
-function _complete_todo(item, log_text, { back = () => {}, gone = () => {} } = {}) {
+function _complete_todo(item, log_text, { back = () => {}, gone = () => {}, report = alert, max_whole = null, log = _log_done } = {}) {
   // a todo dropped on the done bin is NEVER deleted (the owner, 2026-11-17): its todo
   // tag becomes #done whatever its length and whether the item is named, and the item
   // stays with all it holds. until then only a row whose snippet had been cut was
@@ -1271,7 +1345,7 @@ function _complete_todo(item, log_text, { back = () => {}, gone = () => {} } = {
     // is typed differs from what is saved). Either way the dragged row is restored (the snooze
     // branch's cancellation idiom), so that the widget matches the unchanged item
     back()
-    alert(refusal)
+    report(refusal)
     return false
   }
   // over the GRAMMAR VIEW (review 149 §2): a #todo inside a vault_result candidate
@@ -1322,6 +1396,11 @@ function _complete_todo(item, log_text, { back = () => {}, gone = () => {} } = {
     gone()
     return true
   }
+  if (max_whole != null && text.length >= max_whole) {
+    back()
+    report(`item is too large to complete quietly (${text.length} chars; limit ${max_whole})`)
+    return false
+  }
   // write() returns false in read-only mode, or when the app's question before a
   // large write (above) is declined. The save is asked for: the app leaves a write into an
   // item whose editor is open unsaved by default (the owner decides when an edited item is
@@ -1329,7 +1408,7 @@ function _complete_todo(item, log_text, { back = () => {}, gone = () => {} } = {
   const completed = item.write(text, '', { skip_save: false }) === true
   if (!completed) {
     back()
-    alert(`could not complete todo (mutation refused) for ${item.name}`)
+    report(`could not complete todo (mutation refused) for ${item.name}`)
     return false
   }
   // a completed todo's snooze and its reminder (the snooze dialog's box) are cleared:
@@ -1345,7 +1424,7 @@ function _complete_todo(item, log_text, { back = () => {}, gone = () => {} } = {
   }
   gone()
   // log directly through the logger item if installed (never through MindBox command dispatch)
-  _log_done(log_text)
+  log(log_text)
   return true
 }
 
@@ -1437,7 +1516,7 @@ function _snooze_last_write(choice) {
 // the mode), or to nothing when it is dismissed.
 // While one snooze dialog is open or queued, a second request is declined with no answer so the
 // visible dialog keeps its keys, clicks, and answer
-function _snooze_dialog() {
+function _snooze_dialog(target = null) {
   if (_todoer.store._snooze_active) return Promise.resolve()
   let modal = null
   let pos = null
@@ -1538,6 +1617,9 @@ function _snooze_dialog() {
   )
   _todoer.store._snooze_active = modal
   _todoer.store._snooze_modal = modal
+  const saved_id = typeof target?.saved_id == 'string' && target.saved_id ? target.saved_id : null
+  const target_id = target?.id != null && target.id !== '' ? target.id : null
+  _todoer.store._snooze_target = { modal, saved_id, id: target_id }
   const clear_lit = () => {
     lit_el?.classList.remove('lit')
     lit_el = null
@@ -1558,6 +1640,7 @@ function _snooze_dialog() {
     const notify_box = document.querySelector('.snooze-modal .notify input')
     if (notify_box) notify_box.checked = false // the modal keeps an unchanged {@html} DOM across openings
     if (_todoer.store._snooze_active === modal) delete _todoer.store._snooze_active
+    if (_todoer.store._snooze_target?.modal === modal) delete _todoer.store._snooze_target
     if (_todoer.store._snooze_modal === modal) delete _todoer.store._snooze_modal
     if (_todoer.store._snooze_cleanup === cleanup) delete _todoer.store._snooze_cleanup
     if (_todoer.store._snooze_setup === setup) delete _todoer.store._snooze_setup
@@ -2529,7 +2612,7 @@ const _BIN_BUTTONS = [
   { name: 'owner', title: 'Take back from the agent (u)', color: '#ccc', icon: 'M6.2 3.4L3 6.6l3.2 3.2M3 6.6h6.2a3.4 3.4 0 0 1 0 6.8H7.4' },
   // voice (_voice_button): calls window._voice with the selected item's spoken canonical inert section
   { name: 'voice', title: 'Voice (v)', color: 'rgb(204, 204, 204)', optional: true, icon: 'M2.5 6.2H5l3.5-3v9.6L5 9.8H2.5zM10.8 5.6a3.4 3.4 0 0 1 0 4.8M12.7 3.8a6 6 0 0 1 0 8.4' },
-  // voice chat (_talk_button): calls window._voice_talk to follow up on a saved uniquely named chatty item
+  // voice chat (_talk_button): calls window._voice_talk (or window._name_item first on kind name)
   { name: 'talk', title: 'Voice chat (Shift+v)', color: 'rgb(204, 204, 204)', optional: true, icon: 'M6 3.1a2.1 2.1 0 1 0 0 4.2a2.1 2.1 0 1 0 0-4.2M2.2 13a3.8 3.8 0 0 1 7.6 0M11.2 4.2a3 3 0 0 1 0 4.2M13 2.6a5.6 5.6 0 0 1 0 7.4' },
   // do-not-disturb (_dnd_button): holds new waiting rows, due snoozes, agent hand-backs, and desktop
   // notifications; dim while off, orange (fa4) while on; shown on every non-fixed view whether or not a row is selected
@@ -2983,6 +3066,24 @@ function _voice_button(target, can = _voice_can(target)) {
   return { ...spec, ...(run ? { title: 'Stop the voice (v)', color: 'rgb(102, 255, 255)', optional: false } : { optional: true }), press }
 }
 const _talk_has = () => typeof window != 'undefined' && typeof window._voice_talk == 'function'
+const _talk_notify = { action: 'talk', title: 'Talk about this', prefix: "[voice] Tell me about this:" }
+const _talk_can_bg_text = () => _talk_has() && window._voice_talk.supportsText === true && window._voice_talk.supportsBackgroundText === true && !window._readonly
+// the talk button's saved-item lookup and text (see the header): reason, then strict name without hash sign or `id:` and saved id
+const _talk_notify_safe = /^[A-Za-z0-9_/-]{1,120}$/
+const _talk_notify_reason = r => (typeof r == 'string' && /^[a-z]{1,20}$/.test(r) ? r : null)
+function _talk_saved_item(ref) {
+  if (typeof ref != 'string' || !ref) return null
+  const item = _item(ref, { silent: true })
+  return item && item.saved_id === ref ? item : null
+}
+function _talk_notify_text(reason, name, id) {
+  const safe = v => typeof v == 'string' && _talk_notify_safe.test(v)
+  const who = typeof name == 'string' && name[0] == '#' && safe(name.slice(1)) ? name.slice(1) : safe(id) ? 'id:' + id : ''
+  const tag = _talk_notify_reason(reason)
+  return _talk_notify.prefix + (tag ? ` [${tag}]` : '') + (who ? ' ' + who : '')
+}
+const _talk_can_name = () => typeof window != 'undefined' && typeof window._name_item == 'function'
+const _talk_titles = { name: 'Ask for a name, then voice chat (Shift+v)', new: 'Start a new voice chat (Shift+v)' }
 function _talk_kind(item) {
   if (!item) return 'new'
   const fn = typeof window != 'undefined' ? window._customize_child : null, label = typeof item.label == 'string' ? item.label : ''
@@ -2990,22 +3091,39 @@ function _talk_kind(item) {
   try {
     const out = fn.call(window, item, label + '/0 ')
     if (typeof out != 'string' || !out) return 'new'
-    return item.saved_id && typeof item.name == 'string' && item.name.startsWith('#') ? 'follow' : 'held'
+    return item.saved_id ? (typeof item.name == 'string' && item.name.startsWith('#') ? 'follow' : _talk_can_name() ? 'name' : 'held') : 'held'
   } catch { return 'held' }
 }
-function _talk_press(item) {
+function _talk_press(item, text) {
   const fn = typeof window != 'undefined' ? window._voice_talk : null
   if (typeof fn != 'function') return
-  const arg = { item: item ? { id: item.id || null, saved_id: item.saved_id || null, label: item.label || null, name: item.name || null } : null }
-  const fail = err => console.error(`todoer: voice talk failed: ${err?.message ?? String(err)}`)
+  const arg = { item: item ? { id: item.id || null, saved_id: item.saved_id || null, label: item.label || null, name: item.name || null } : null, ...(typeof text == 'string' ? { text } : {}) }
+  const fail = err => console.error(`todoer: voice talk failed: ${err?.message ?? err?.reason ?? String(err)}`)
   try { const out = fn.call(window, arg); if (out && typeof out.then == 'function') Promise.resolve(out).then(undefined, fail) } catch (err) { fail(err) }
 }
+function _talk_run(kind, item) {
+  if (kind != 'name') return _talk_press(kind == 'follow' ? item : null)
+  const id = item?.id
+  if (!_talk_can_name() || !id || window._todoer_talk_naming) return
+  const token = {}, clear = () => { if (window._todoer_talk_naming === token) delete window._todoer_talk_naming }
+  const fail = err => { clear(); console.error(`todoer: voice talk naming failed: ${err?.message ?? String(err)}`) }
+  window._todoer_talk_naming = token
+  try {
+    Promise.resolve(window._name_item.call(window, id)).then(name => {
+      clear()
+      if (typeof name != 'string' || !name) return
+      const named = _selected_item(), drafted = _selected_item(typeof MindBox != 'undefined' ? MindBox.get?.() ?? '' : '')
+      if (named?.id === id && drafted?.id === id && _talk_kind(named) == 'follow') _talk_press(named)
+    }, fail)
+  } catch (err) { fail(err) }
+}
 function _talk_button(target) {
-  const spec = _talk_has() && target && _talk_kind(target) == 'follow' && _BIN_BUTTONS.find(b => b.name == 'talk')
+  const kind = _talk_has() ? _talk_kind(target) : 'held'
+  const spec = kind != 'held' && _BIN_BUTTONS.find(b => b.name == 'talk')
   if (!spec) return null
-  const hash = _voice_hash()
+  const id = target?.id ?? null, hash = _voice_hash(), title = _talk_titles[kind] ?? spec.title
   let used = false
-  return { ...spec, press: () => { const stale = hash != null && _voice_hash() !== hash; if (stale && used) return; if (stale) used = true; if (!_talk_has()) return; const live = _pressed_item('talk', target.id); if (live && _talk_kind(live) == 'follow') _talk_press(live) } }
+  return { ...spec, title, press: () => { if (window._todoer_talk_naming) return; const stale = hash != null && _voice_hash() !== hash; if (stale && used) return; if (stale) used = true; if (!_talk_has()) return; const live = _pressed_item('talk', id), item = id === null ? null : live; if (live && _talk_kind(item) == kind) _talk_run(kind, item) } }
 }
 
 // the row buttons and their keys: which way each goes in the walk
@@ -3128,11 +3246,11 @@ function _row_buttons(found) {
 
 // which list a todo belongs to by its own state ('main', 'snoozed', or 'delegated'), or null for
 // an item that is no todo (by its visible tags, skipping menu items, as __render decides)
-function _todo_list(item) {
+function _todo_list(item, snippet) {
   if (!item?.tags_visible?.includes('#todo') || item.tags?.includes('#menu')) return null
   // (no list has a row for an item whose todo tag yields no snippet, a tag written with capitals
   // or with a suffix: it gets no buttons of a list either)
-  if (!_extract_todo_snippet(item)) return null
+  if (!(snippet !== undefined ? snippet : _extract_todo_snippet(item))) return null
   const state = _task_state(item)
   if (_list_of(item, state) == 'delegated') return 'delegated'
   return item._global_store?._todoer?.snoozed ? 'snoozed' : 'main'
@@ -3251,13 +3369,14 @@ function _on_row_key(key, e) {
   if (_in_field()) return false
   if (talk) {
     if (!_talk_has()) return false
+    if (window._todoer_talk_naming) { if (e) window._todoer_talk_event = e; return true }
     // require box text and applied query to select the same item (like _pressed_item); with no own target, both fall back to the linked partner
     const named = _selected_item(), drafted = _selected_item(typeof MindBox != 'undefined' ? MindBox.get?.() ?? '' : '')
     if ((named?.id ?? null) !== (drafted?.id ?? null)) return false
     const kind = _talk_kind(named)
     if (kind == 'held') return false
     if (e) window._todoer_talk_event = e
-    if (!e?.repeat) _talk_press(kind == 'follow' ? named : null)
+    if (!e?.repeat) _talk_run(kind, named)
     return true
   }
   if (shift_history) {
@@ -3386,6 +3505,7 @@ const _ROW_SHORTCUTS = [
   { keys: 'v', does: 'start voice', when: 'a voice function is set, the selected item has a spoken inert section, and voice is off', active: () => _voice_can(_selected_item()) && !window._todoer_voice },
   { keys: 'v', does: 'stop voice', when: 'voice is on', active: () => typeof window != 'undefined' && !!window._todoer_voice },
   { keys: 'Shift+v', does: 'talk in this chat', when: 'a voice chat function is set and the selected item is a saved, uniquely named chat or todo', active: () => _talk_has() && _talk_kind(_selected_item()) == 'follow' },
+  { keys: 'Shift+v', does: 'name this item, then talk', when: 'a voice chat function and item naming are set and the selected item is a saved chat or todo without a unique name', active: () => _talk_has() && _talk_kind(_selected_item()) == 'name' },
   { keys: 'Shift+v', does: 'start a new voice chat', when: 'a voice chat function is set and no chatty item is selected', active: () => _talk_has() && _talk_kind(_selected_item()) == 'new' },
   // (do-not-disturb key, as _on_row_key and _dnd_toggle decide it: no row need be selected)
   { keys: 'z', does: 'turn on do not disturb', when: 'do not disturb is off', active: () => !_notify_fixed_view() && !_dnd_on() },
@@ -3765,7 +3885,7 @@ function _bin_act(name, item, row, snoozed, bell_count) {
     return true
   }
   const id = item?.id
-  return _snooze_dialog().then(answer =>
+  return _snooze_dialog(item).then(answer =>
     answer?.wait ? _dnd_wait(id) : is_number(answer?.time) ? (_snooze(item, answer), true) : false
   )
 }
@@ -4517,6 +4637,16 @@ const UNSNOOZE_SKEW_MS = 60 * 1000 // a snooze that ended this close before its 
 const ITEM_STAMP_MAX_AGE_MS = 10 * 60 * 1000 // an agent write stamp further than this from this device's clock (either direction) never notifies
 const NOTIFY_CLICK_TYPE = 'mindpage:notificationclick' // app service-worker contract: click relay
 const NOTIFY_CLICK_QUERY = 'mindpage:notificationclick:query' // app service-worker contract: side-effect-free window discovery
+const NOTIFY_CLICK_TALK_TYPE = 'mindpage:notificationclick:talk' // app service-worker contract: background talk click
+const NOTIFY_CLICK_TALK_QUERY = 'mindpage:notificationclick:talk:query' // app service-worker contract: background talk discovery
+const NOTIFY_CLICK_DONE_TYPE = 'mindpage:notificationclick:done' // app service-worker contract: background done click
+const NOTIFY_CLICK_DONE_QUERY = 'mindpage:notificationclick:done:query' // app service-worker contract: background done discovery
+const NOTIFY_CLICK_BELL_TYPE = 'mindpage:notificationclick:bell' // app service-worker contract: background clear-bell click
+const NOTIFY_CLICK_BELL_QUERY = 'mindpage:notificationclick:bell:query' // app service-worker contract: background clear-bell discovery
+const NOTIFY_CLICK_SNOOZE_TYPE = 'mindpage:notificationclick:snooze' // app service-worker contract: live focusing snooze click
+const NOTIFY_CLICK_SNOOZE_QUERY = 'mindpage:notificationclick:snooze:query' // app service-worker contract: live focusing snooze discovery
+const _NOTIFY_WAIT_RE = /^[ri]:[0-9a-f]{1,8}:[0-9a-f]{1,8}$/
+const _NOTIFY_TODO_TAG = String.fromCharCode(35) + 'todo'
 const NOTIFY_CLICK_STATUS = 'mindpage:notificationclick:status' // app service-worker contract: discovery answer (showing, canHandle)
 const NOTIFY_CLICK_RELAY = 'mindpage:notificationclick:relay' // app service-worker contract: confirmed worker event
 const NOTIFY_CLICK_READY = 'mindpage:notificationclick:ready' // app service-worker contract: drain pending clicks
@@ -4712,9 +4842,9 @@ function _reply_raw(text) {
 
 // the first text line of the last inert region (_reply_raw), shortened; '' without one
 // (`raw`, when already extracted, avoids reading the item's text a second time)
-function _reply_line(text, raw = _reply_raw(text)) {
+function _reply_line(text, raw = _reply_raw(text), limit = 120) {
   const clean = raw.replace(/\s+/g, ' ').trim()
-  return clean.length > 120 ? clean.slice(0, 119).trimEnd() + '…' : clean
+  return clean.length > limit ? clean.slice(0, limit - 1).trimEnd() + '…' : clean
 }
 
 // a chat's text change compared with the bridge replies this tab last saw in it (the baseline
@@ -4739,7 +4869,7 @@ function _notify_reply(item, remote = true) {
   if (step != 'notify') return step
   if (!_notifier_elected()) return 'another window'
   const shown = item.label || _visible(String(item.text ?? '').split('\n')[0] ?? '')
-  const facts = { reason: 'reply', shown, label: null, parent: null, id: item.saved_id ?? item.id, body: _reply_line(item.text) }
+  const facts = { reason: 'reply', shown, label: null, parent: null, id: item.saved_id ?? item.id, body: _reply_line(item.text, undefined, 500), wait: _wait_key({ replies, footer }) }
   return _notify_result(_notify_show(facts, () => _notify_click(item.id), undefined, { automatic: true }))
 }
 
@@ -5227,10 +5357,10 @@ function _item_visible(item) {
 // title text (`shown`, passed to _notification_of) and body preview for an `[item]` alert:
 // a unique label other than the bare `#todo` tag is the title and the first visible line after
 // it is the body; otherwise the first visible line (without `#todo` and a state marker) is the
-// title and the next visible line is the body, shortened to 120 chars like _reply_line
-function _item_preview(item) {
+// title and the next visible line is the body, shortened to `limit` chars (default 120; notifications pass 500)
+function _item_preview(item, limit = 120) {
   const visible = _item_visible(item)
-  const clip = s => (s.length > 120 ? s.slice(0, 119).trimEnd() + '…' : s)
+  const clip = s => (s.length > limit ? s.slice(0, limit - 1).trimEnd() + '…' : s)
   const norm = s => s.replace(/\s+/g, ' ').trim()
   const unique = typeof item.name == 'string' && item.name.startsWith('#') && item.name.toLowerCase() != '#todo'
   if (unique) {
@@ -5313,8 +5443,8 @@ function _notify_item(id, item = null, dnd = null) {
   seen[id] = at
   if (step != 'notify') return step
   if (!_notifier_elected()) return 'another window'
-  const { shown, body } = _item_preview(item)
-  const facts = { reason: 'item', shown, label: null, parent: null, id: item.saved_id ?? item.id, body }
+  const { shown, body } = _item_preview(item, 500)
+  const facts = { reason: 'item', shown, label: null, parent: null, id: item.saved_id ?? item.id, body, wait: _item_wait_key({ at, hash }) }
   return _notify_result(_notify_show(facts, () => _notify_click(item.id), undefined, { automatic: true }))
 }
 
@@ -5382,17 +5512,22 @@ function _notify_change(item, { state = _task_state(item), list = null, parent =
   const checkin = _checked_in(prev, state, list)
   const step = _notify_step({ setting: _todoer._global_store.notify, prev, key, list, reason: state?.reason, permission: _notify_permission(), checkin, dnd })
   if (step != 'notify') return step
-  return _notify_todo(item, checkin ? 'checkin' : state.reason, { state, parent })
+  return _notify_todo(item, checkin ? 'checkin' : state.reason, { state, list, parent })
 }
 
 // a todo's notification under `reason` from the device's elected window: the row's text, the
 // body naming a labelled item and a child's parent, the click targeting the item; returns the
 // step synchronously on the page path or a Promise<'notify' | 'refused'> on the worker path
-function _notify_todo(item, reason, { state = null, parent = null } = {}) {
+function _notify_todo(item, reason, { state = null, list = null, parent = null } = {}) {
   if (!_notifier_elected()) return 'another window'
   if (parent == null && state?.parent) parent = _parent_of(state.parent)
-  const shown = _visible(_extract_todo_snippet(item) ?? '').replace(/\s+/g, ' ')
-  const facts = { reason, shown, label: item.label, parent, id: item.saved_id ?? item.id }
+  const snippet = _extract_todo_snippet(item)
+  const shown = _visible(snippet ?? '').replace(/\s+/g, ' ')
+  const own_list = _todo_list(item, snippet)
+  const eff_list = own_list ? (list ?? own_list) : null
+  const bell = reason == 'checkin' ? _notify_bell_count(state?.surfaced) : null
+  const snooze = reason == 'unsnoozed' ? { snooze: _notify_snooze_id(item, state) } : null
+  const facts = { reason, shown, label: item.label, parent, id: item.saved_id ?? item.id, list: eff_list, ...(bell ? { bell } : {}), ...snooze }
   return _notify_result(_notify_show(facts, () => _notify_click(item.id), undefined, { automatic: true }))
 }
 
@@ -5441,7 +5576,7 @@ function _notify_unsnooze(item, { state = _task_state(item), list = null, parent
     dnd,
   })
   if (step != 'notify') return step
-  return _notify_todo(item, 'unsnoozed', { state, parent })
+  return _notify_todo(item, 'unsnoozed', { state, list, parent })
 }
 
 // a project's bound children compared after its own projection changed: their list follows it
@@ -5501,12 +5636,14 @@ function _notify_test(item) {
     const shown = _visible(_extract_todo_snippet(item) ?? '').replace(/\s+/g, ' ')
     return _notify_result(_notify_show({ reason, shown, label: item.label, parent: state?.parent ? _parent_of(state.parent) : null, id }, click))
   }
-  if (_vault_replies(item.read()).replies) {
+  const rep = _vault_replies(item.read())
+  if (rep.replies) {
     const shown = item.label || _visible(String(item.text ?? '').split('\n')[0] ?? '')
-    return _notify_result(_notify_show({ reason: 'reply', shown, label: null, parent: null, id, body: _reply_line(item.text) }, click))
+    return _notify_result(_notify_show({ reason: 'reply', shown, label: null, parent: null, id, body: _reply_line(item.text, undefined, 500), ...(rep.last ? { wait: _wait_key(rep) } : {}) }, click))
   }
-  const { shown, body } = _item_preview(item)
-  return _notify_result(_notify_show({ reason: 'item', shown, label: null, parent: null, id, body }, click))
+  const { shown, body } = _item_preview(item, 500)
+  const stamp = _item_stamp(item)
+  return _notify_result(_notify_show({ reason: 'item', shown, label: null, parent: null, id, body, ...(stamp ? { wait: _item_wait_key(stamp) } : {}) }, click))
 }
 
 // maps the boolean (or Promise<boolean>) returned by `_notify_show` onto `'notify'` or `'refused'`
@@ -5583,7 +5720,7 @@ function _notification_of({ reason, shown, label, parent, id, body = null, item 
       body,
       tag: _notify_tag(id),
       renotify: true,
-      requireInteraction: NOTIFY_ATTENTION.includes(reason) || reason == 'unsnoozed',
+      requireInteraction: NOTIFY_ATTENTION.includes(reason) || reason == 'unsnoozed' || reason == 'refused' || reason == 'unlogged',
       icon: '/favicon.ico',
       data: { source: 'todoer', item: item ?? null },
     },
@@ -5637,19 +5774,211 @@ function _notify_relayed() {
 // installed, no active registration arrives within `wait` ms, `reg.active` no longer matches the
 // confirmed worker, or `showNotification` refuses. Returns a boolean synchronously on the
 // synchronous paths, else a Promise<boolean> resolving to whether a notification was actually shown
+function _notify_can_quiet(action) {
+  const list = typeof window != 'undefined' ? window._notification_click_quiet_actions : null
+  if (Array.isArray(list)) return list.includes(action)
+  return action == 'talk' && typeof window != 'undefined' && window._notification_click_talk === true
+}
+function _notify_nonneg(n) {
+  return typeof n == 'number' && Number.isSafeInteger(n) && n >= 0 ? n || 0 : null
+}
+function _notify_bell_count(n) {
+  return typeof n == 'number' && Number.isSafeInteger(n) && n > 0 ? n : null
+}
+// `_snooze_count` normalizes the stored count (e.g. negative -> 0, 1.9 -> 1) before `_notify_nonneg` checks it
+function _notify_snooze_id(item, state = _task_state(item)) {
+  const count = _notify_nonneg(_snooze_count(item._global_store?._todoer))
+  const raw_s = state?.surfaced
+  const surfaced = raw_s == null ? 0 : _notify_nonneg(raw_s)
+  return count !== null && surfaced !== null ? { count, surfaced } : null
+}
+function _notify_snooze_spec(spec) {
+  if (!spec || typeof spec != 'object' || Array.isArray(spec) || Object.keys(spec).length != 2) return null
+  const count = Object.hasOwn(spec, 'count') ? _notify_nonneg(spec.count) : null
+  const surfaced = Object.hasOwn(spec, 'surfaced') ? _notify_nonneg(spec.surfaced) : null
+  return count !== null && surfaced !== null ? { count, surfaced } : null
+}
+function _notify_snooze_match(item, spec) {
+  const want = _notify_snooze_spec(spec)
+  if (!want || window._readonly || !_corpus_current(window) || !item._global_store?._todoer?.notify || !_notify_list_has(item, 'snooze') || _snooze_record(item)) return null
+  const cur = _notify_snooze_id(item)
+  return cur && cur.count === want.count && cur.surfaced === want.surfaced ? want : null
+}
+function _notify_wait_mark(kind, raw) {
+  return `${kind == 'reply' ? 'r' : 'i'}:${_key_mark(raw)}:${_key_mark([...raw].reverse().join(''))}`
+}
+function _notify_list_has(item, bin) {
+  const list = _todo_list(item)
+  return !!list && _LIST_BINS[list].includes(bin)
+}
+function _notify_is_todo(item) {
+  return !!item?.tags_visible?.includes(_NOTIFY_TODO_TAG)
+}
+// reads the outer `_write_confirm_length` property normally from `window`; requires own positive finite numbers
+function _notify_write_caps() {
+  const c = typeof window != 'undefined' ? window._write_confirm_length : null
+  const ok = k => Object.hasOwn(c, k) && typeof c[k] == 'number' && Number.isFinite(c[k]) && c[k] > 0
+  return c && typeof c == 'object' && ok('whole') && ok('block') ? { whole: c.whole, block: c.block } : null
+}
+function _notify_snooze_busy() {
+  return !!_todoer.store._snooze_active
+}
+function _notify_snooze_blocks(item) {
+  const open = _todoer.store._snooze_target
+  if (!open || !open.modal || _todoer.store._snooze_active !== open.modal) return false
+  if (open.saved_id !== null) return item.saved_id !== open.saved_id
+  if (open.id !== null) return item.id !== open.id
+  return true
+}
+function _notify_second(ref, facts) {
+  const target = _talk_saved_item(ref)
+  if (!target) return null
+  const r = facts.reason
+  if (_notify_is_todo(target)) {
+    const raw_list = facts.list !== undefined ? facts.list : _todo_list(target)
+    const list = typeof raw_list == 'string' && Object.hasOwn(_LIST_BINS, raw_list) ? raw_list : null
+    if (!list) return null
+    if (r == 'unsnoozed') {
+      const snooze = _LIST_BINS[list].includes('snooze') && !_snooze_record(target) && target._global_store?._todoer?.notify
+        ? (facts.snooze !== undefined ? _notify_snooze_spec(facts.snooze) : _notify_snooze_id(target))
+        : null
+      return snooze ? { action: 'snooze', title: 'Snooze', snooze } : null
+    }
+    if (r == 'checkin') {
+      const count = list == 'delegated' ? _notify_bell_count(facts.bell ?? _task_state(target)?.surfaced) : null
+      return count ? { action: 'bell', title: 'Clear bell', bell: count } : null
+    }
+    return NOTIFY_REASONS.includes(r) && _LIST_BINS[list].includes('done') ? { action: 'done', title: 'Done' } : null
+  }
+  if (r == 'reply') {
+    const seen = _todoer.store.reply_seen?.[target.id]
+    const raw = typeof facts.wait == 'string' && facts.wait ? facts.wait : seen?.replies && seen.last ? _wait_key(seen) : null
+    return raw ? { action: 'bell', title: 'Clear bell', bell: _notify_wait_mark('reply', raw) } : null
+  }
+  if (r == 'item') {
+    const entry = _item_stamp(target)
+    const raw = typeof facts.wait == 'string' && facts.wait ? facts.wait : entry ? _item_wait_key(entry) : null
+    return raw ? { action: 'bell', title: 'Clear bell', bell: _notify_wait_mark('item', raw) } : null
+  }
+  return null
+}
+function _notify_quiet_kind(type) {
+  if (type == NOTIFY_CLICK_TALK_TYPE) return ['talk', false]
+  if (type == NOTIFY_CLICK_TALK_QUERY) return ['talk', true]
+  if (type == NOTIFY_CLICK_DONE_TYPE) return ['done', false]
+  if (type == NOTIFY_CLICK_DONE_QUERY) return ['done', true]
+  if (type == NOTIFY_CLICK_BELL_TYPE) return ['bell', false]
+  if (type == NOTIFY_CLICK_BELL_QUERY) return ['bell', true]
+  if (type == NOTIFY_CLICK_SNOOZE_TYPE) return ['snooze', false]
+  if (type == NOTIFY_CLICK_SNOOZE_QUERY) return ['snooze', true]
+  return null
+}
+function _notify_bell_match(item, spec) {
+  if (typeof spec == 'number') {
+    if (_todo_list(item) != 'delegated') return null
+    const count = _notify_bell_count(spec)
+    if (!count) return null
+    const state = _task_state(item)
+    return _bell(item, state, 'delegated') == 'checkin' && state?.surfaced === count ? { kind: 'todo', count } : null
+  }
+  if (_notify_is_todo(item)) return null
+  if (typeof spec != 'string' || !_NOTIFY_WAIT_RE.test(spec)) return null
+  const waits = _waits(item)
+  if (waits != (spec[0] == 'r' ? 'reply' : 'item')) return null
+  const key = _wait_key_of(item, waits)
+  return key && _notify_wait_mark(waits, key) === spec ? { kind: 'wait', key } : null
+}
+function _notify_done_notice(item, reason, body, shown = '') {
+  const text = shown || _visible(item.name ?? '').replace(/\s+/g, ' ')
+  void _notify_show(
+    { reason, shown: text, label: null, parent: null, id: item.saved_id ?? item.id, body, buttons: false },
+    () => _notify_click(item.id)
+  )
+}
+// checks today's log item before the logger runs, with a clock reading of its own
+function _notify_log_refusal(log_text, now = new Date()) {
+  try {
+    const caps = _notify_write_caps()
+    if (!caps) return 'write confirmation limits are unavailable'
+    const { block } = caps
+    const pad = n => String(n).padStart(2, '0')
+    const today = `${String.fromCharCode(35)}${now.getFullYear()}/${pad(now.getMonth() + 1)}/${pad(now.getDate())}`
+    const entry = `${pad(now.getHours())}:${pad(now.getMinutes())} done ${log_text}`
+    const present = typeof _exists == 'function' ? _exists(today) : !!_item(today, { silent: true })
+    if (!present) return entry.length >= block ? `daily log entry is too large (${entry.length} chars; limit ${block})` : null
+    const log_item = _item(today, { silent: true })
+    if (!log_item) return 'daily log label is ambiguous'
+    if (_draft(log_item)) return 'daily log item has unsaved changes'
+    const size = String(log_item.text ?? '').length + entry.length
+    return size >= block ? `daily log item is too large (${size} chars; limit ${block})` : null
+  } catch (e) {
+    return `could not inspect daily log item (${e?.message ?? e})`
+  }
+}
+function _notify_log_done(item, log_text, shown = '') {
+  let fn = null
+  try {
+    const logger = _item(String.fromCharCode(35) + 'logger', { silent: true })
+    if (!logger || typeof logger.eval != 'function') return
+    fn = logger.eval("typeof _on_command_log == 'function' ? _on_command_log : null")
+  } catch (e) {
+    console.error(`todoer: logging completed todo failed: ${e?.message ?? e}`)
+    return void _notify_done_notice(item, 'unlogged', `todo was completed, but not logged: ${e?.message ?? e}`, shown)
+  }
+  if (typeof fn != 'function') return
+  const why = _notify_log_refusal(log_text)
+  if (why) return void _notify_done_notice(item, 'unlogged', `todo was completed, but not logged: ${why}`, shown)
+  try {
+    const res = fn('done ' + log_text)
+    if (res && typeof res.text == 'string') {
+      const created = window._create(res.text, { edit: false })
+      if (created && typeof res.init == 'function') res.init(created)
+    }
+  } catch (e) {
+    console.error(`todoer: logging completed todo failed: ${e?.message ?? e}`)
+    _notify_done_notice(item, 'unlogged', `todo was completed, but not logged: ${e?.message ?? e}`, shown)
+  }
+}
+function _notify_open_snooze(item, spec) {
+  const saved_id = item.saved_id
+  Promise.resolve(_snooze_dialog(item))
+    .then(answer => {
+      if (_notify_account_left()) return
+      const cur = _talk_saved_item(saved_id)
+      if (!cur || !_notify_snooze_match(cur, spec)) return
+      if (answer?.wait) return void _dnd_wait(cur.id)
+      if (is_number(answer?.time)) _snooze(cur, answer)
+    })
+    .catch(() => {})
+}
 function _notify_show(facts, onclick, wait = NOTIFY_SW_WAIT_MS, { automatic = false } = {}) {
   const blocked = () => _notify_account_left() || (automatic && _dnd_on())
   if (blocked()) return false
   const { title, options } = _notification_of(facts)
   if (typeof navigator == 'undefined' || !navigator.serviceWorker || !_notify_confirmed_worker() || !_ensure_notify_listener())
     return _notify_show_page(title, options, onclick)
+  const snap = facts.buttons === false ? null : _notify_second(options.data.item, facts)
   return (async () => {
     const reg = await _notify_registration(wait)
     if (blocked()) return false
     const confirmed = _notify_confirmed_worker()
     if (reg && confirmed && reg.active === confirmed && typeof reg.showNotification == 'function') {
+      const target = facts.buttons === false || window._readonly ? null : _talk_saved_item(options.data.item)
+      const actions = []
+      const extra = {}
+      if (target && _notify_can_quiet('talk') && _talk_can_bg_text()) {
+        actions.push({ action: _talk_notify.action, title: _talk_notify.title })
+        const reason = _talk_notify_reason(facts.reason)
+        if (reason) extra.reason = reason
+      }
+      if (target && snap && _notify_can_quiet(snap.action)) {
+        actions.push({ action: snap.action, title: snap.title })
+        if (snap.bell !== undefined) extra.bell = snap.bell
+        if (snap.snooze !== undefined) extra.snooze = snap.snooze
+      }
+      const swOptions = actions.length ? { ...options, actions, data: { ...options.data, ...extra } } : options
       try {
-        await reg.showNotification(title, options)
+        await reg.showNotification(title, swOptions)
         return true
       } catch (e) {
         console.warn(`todoer: worker notification refused: ${e?.message ?? e}`)
@@ -6112,6 +6441,7 @@ function _send_take(message, asked, until = null) {
       if (windows.acted === acted) _move_to_row(item)
       return true
     }
+    if (_notify_snooze_blocks(item)) return false
     const prev = [windows.last, windows.reported, windows.sel, windows.seen_at, windows.shown]
     windows.hold?.()
     windows.shown = null
@@ -6905,12 +7235,12 @@ function _edit_item(item, selection, checked = false) {
 // a notification's click: this window forward (the browser grants the click's activation to the
 // window that showed it), then the item targeted as its row's click does: its name (the unique
 // label, else the id reference), a todo's line selected (a chat is targeted alone); false for an
-// item deleted meanwhile
+// item deleted meanwhile or when an open snooze picker belongs to another item
 function _notify_click(id) {
   window.focus()
   if (typeof id != 'string' || !id) return false
   const item = _item(id, { silent: true })
-  if (!item) return false
+  if (!item || _notify_snooze_blocks(item)) return false
   const text = item.tags_visible?.includes('#todo') ? _extract_todo_snippet(item) : null
   return _select_item(item, text ? _todo_line(text) : null)
 }
@@ -7036,13 +7366,77 @@ function _on_notify_message(event) {
   if (_notify_account_left()) return false
   const msg = event?.data
   if (!msg || typeof msg != 'object') return false
-  const is_query = msg.type == NOTIFY_CLICK_QUERY
-  if (!is_query && msg.type != NOTIFY_CLICK_TYPE) return false
+  const quiet = _notify_quiet_kind(msg.type)
+  const is_query = quiet ? quiet[1] : msg.type == NOTIFY_CLICK_QUERY
+  if (!quiet && !is_query && msg.type != NOTIFY_CLICK_TYPE) return false
   const data = msg.data
   if (!data || typeof data != 'object' || data.source != 'todoer') return false
   const source = event?.source ?? null
   const id = typeof msg.id == 'string' && msg.id ? msg.id : null
   const handled = (_todoer.store.notify_handled ??= new Set())
+  const remember = () => { if (id && (handled.add(id), handled.size > 50)) handled.delete(handled.values().next().value) }
+  const select_item = item => {
+    const text = item.tags_visible?.includes(_NOTIFY_TODO_TAG) ? _extract_todo_snippet(item) : null
+    const line = text ? _todo_line(text) : null
+    if (_notify_is_target(item)) {
+      if (_notify_fixed_view()) return false
+      remember()
+      _notify_show_here(item, line)
+    } else if (typeof item.select == 'function') {
+      if (!item.select()) return false
+      remember()
+      if (line) {
+        try {
+          MindBox.select_in_target(line)
+        } catch (e) {}
+      }
+    } else {
+      if (_notify_fixed_view()) return false
+      MindBox.set(item.name, line ? { scroll: true, select: line } : { scroll: true })
+      remember()
+    }
+    return true
+  }
+  if (quiet) {
+    const kind = quiet[0]
+    if (msg.action !== kind) return false
+    const item = _talk_saved_item(data.item)
+    const seen = !!id && handled.has(id)
+    const writable = !!item && !window._readonly && !_notify_fixed_view() && (kind == 'talk' || _corpus_current(window))
+    const caps = writable && kind == 'done' ? _notify_write_caps() : null
+    const list = caps ? _todo_list(item) : null
+    const bell = writable && kind == 'bell' ? _notify_bell_match(item, data.bell) : null
+    const snooze = writable && kind == 'snooze' && !_notify_snooze_busy() && Object.hasOwn(data, 'snooze') ? _notify_snooze_match(item, data.snooze) : null
+    const ready = kind == 'talk' ? writable && _talk_can_bg_text() : kind == 'done' ? !!list && _LIST_BINS[list].includes('done') : kind == 'bell' ? !!bell : !!snooze
+    if (is_query) {
+      if (!id) return false
+      const showing = !seen && ready && _notify_is_target(item)
+      _notify_post({ type: NOTIFY_CLICK_STATUS, id, showing, canHandle: seen || ready }, source)
+      return true
+    }
+    if (seen) {
+      _notify_ack(id, source)
+      return true
+    }
+    if (!ready) return false
+    if (kind == 'snooze') {
+      if (!select_item(item)) return false
+      _notify_ack(id, source)
+      window.focus()
+      if (!_notify_snooze_busy() && _notify_snooze_match(item, snooze)) _notify_open_snooze(item, snooze)
+      return true
+    }
+    remember()
+    _notify_ack(id, source)
+    if (kind == 'talk') _talk_press(null, _talk_notify_text(data.reason, item.name, item.saved_id))
+    else if (kind == 'done') {
+      const shown = _visible(_extract_todo_snippet(item) ?? item.name ?? '').replace(/\s+/g, ' ')
+      _complete_todo(item, _todo_log_text(item, list == 'snoozed'), { report: why => _notify_done_notice(item, 'refused', `todo was not completed: ${why}`, shown), max_whole: caps.whole, log: text => _notify_log_done(item, text, shown) })
+    }
+    else if (bell.kind == 'todo' ? _clear_bell(item, bell.count) : _clear_waiting(item, bell.key)) _rerender_todoer_widgets()
+    return true
+  }
+  if (msg.action !== undefined && msg.action !== '') return false
   if (is_query) {
     if (!id) return false
     if (handled.has(id) || !data.item) {
@@ -7050,7 +7444,7 @@ function _on_notify_message(event) {
       return true
     }
     const item = typeof data.item == 'string' ? _item(data.item, { silent: true }) : null
-    const canHandle = !!item && !_notify_fixed_view()
+    const canHandle = !!item && !_notify_fixed_view() && !_notify_snooze_blocks(item)
     const showing = canHandle && _notify_is_target(item)
     _notify_post({ type: NOTIFY_CLICK_STATUS, id, showing, canHandle }, source)
     return true
@@ -7058,11 +7452,6 @@ function _on_notify_message(event) {
   if (id && handled.has(id)) {
     _notify_ack(id, source)
     return true
-  }
-  const remember = () => {
-    if (!id) return
-    handled.add(id)
-    if (handled.size > 50) handled.delete(handled.values().next().value)
   }
   if (!data.item) {
     remember()
@@ -7072,26 +7461,7 @@ function _on_notify_message(event) {
   }
   if (typeof data.item != 'string') return false
   const item = _item(data.item, { silent: true })
-  if (!item) return false
-  const text = item.tags_visible?.includes('#todo') ? _extract_todo_snippet(item) : null
-  const line = text ? _todo_line(text) : null
-  if (_notify_is_target(item)) {
-    if (_notify_fixed_view()) return false
-    remember()
-    _notify_show_here(item, line)
-  } else if (typeof item.select == 'function') {
-    if (!item.select()) return false
-    remember()
-    if (line) {
-      try {
-        MindBox.select_in_target(line)
-      } catch (e) {}
-    }
-  } else {
-    if (_notify_fixed_view()) return false
-    MindBox.set(item.name, line ? { scroll: true, select: line } : { scroll: true })
-    remember()
-  }
+  if (!item || _notify_snooze_blocks(item) || !select_item(item)) return false
   _notify_ack(id, source)
   window.focus()
   return true
