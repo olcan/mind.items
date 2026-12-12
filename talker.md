@@ -7,7 +7,7 @@
 - Sends new chats via `/vault` without opening the editor, and sends follow-ups as the next unused numeric child label when `window._customize_child` allows chat children on that item.
 - While the page is in the foreground, polls the created chat every two seconds (up to ten minutes) for the bridge publisher's canonical reply attached directly after the submitted user turn using the app's validated `vaultScan.candidates`, takes text above the first `---` line with light Markdown stripped (capped at 1,200 characters), requests speech from xAI (`https://api.x.ai/v1/tts`, voice `eve`), and plays it through the tap-unlocked audio element.
 - Keeps API keys only in this browser's local storage (`mindpage_soniox_api_key` and `mindpage_xai_api_key`), asking in plain-text dialogs with autofill off when missing. After saving keys during a voice talk, tap **Talk** again so recording starts inside a fresh tap (sending supplied text proceeds immediately). Use the panel's **Keys** button when idle to inspect or forget saved keys.
-- Stops recording (without sending), pauses reply polling, aborts any in-flight speech download, and stops playback if the page leaves the foreground (even if the item's code was just updated); pending waiting resumes once visible again.
+- Stops recording (without sending), pauses reply polling, aborts any in-flight speech download, and stops playback if the page leaves the foreground (even if the item's code was just updated); pending waiting resumes once visible again. With `Earbuds (try)` on, a hidden page still stops listening, and goes on waiting for a reply, fetching its speech and playing it.
 
 ```js_removed:talker.js
 // talker.js
