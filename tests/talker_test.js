@@ -3504,20 +3504,22 @@ async function main() {
       context: { terms: ['send message', 'cancel message'] },
     })
 
-    // (p) Sitting 4/7: shared prepare_transcript keeps "same message" intact on button path and cuts both variants on spoken path; unused _talker_is_send removed
-    check('Sitting 4: prepare_transcript leaves same message whole on button path while spoken option cuts both variants', [
+    // (p) Sitting 4/8: production preparation paths directly — _talker_prepare_clean (button) vs _talker_prepare_spoken_segments (spoken); unused _talker_is_send removed
+    const prepBtn = raw => pure._talker_prepare_clean(pure._talker_sanitize(raw))
+    const prepSpoken = (...segs) => pure._talker_prepare_spoken_segments(segs.map(s => pure._talker_sanitize(s)))
+    check('Sitting 4/8: production button prep leaves same message whole while spoken segments prep cuts both variants', [
       pure._talker_is_send === undefined,
-      pure._talker_prepare_transcript('I got the same message.'),
-      pure._talker_prepare_transcript('Same message.'),
-      pure._talker_prepare_transcript('check the build. Same message.', { spoken: true }),
-      pure._talker_prepare_transcript('check the build, same message!', { spoken: true }),
-      pure._talker_prepare_transcript('Same message.', { spoken: true }),
-      pure._talker_prepare_transcript('"Same message"?', { spoken: true }),
-      pure._talker_prepare_transcript('check the build. Send message.', { spoken: true }),
-      pure._talker_prepare_transcript('presame message', { spoken: true }),
-      pure._talker_prepare_transcript('same messages', { spoken: true }),
-      pure._talker_prepare_transcript('same, message', { spoken: true }),
-      pure._talker_prepare_transcript('same message please', { spoken: true }),
+      prepBtn('I got the same message.'),
+      prepBtn('Same message.'),
+      prepSpoken('check the build. Same message.'),
+      prepSpoken('check the build, same message!'),
+      prepSpoken('Same message.'),
+      prepSpoken('"Same message"?'),
+      prepSpoken('check the build. Send message.'),
+      prepSpoken('presame message'),
+      prepSpoken('same messages'),
+      prepSpoken('same, message'),
+      prepSpoken('same message please'),
     ], [
       true,
       { ok: true, reason: null, text: 'I got the same message.' },
@@ -3733,7 +3735,91 @@ async function main() {
       ['/vault [voice] keep this.'],
     ])
 
-    // (u) Sitting 7 Point 3: phrase cut at matching stretch boundary (both spellings, with and without leading space, plus 6s timeout draft)
+    // Sitting 8 Point 1: completed cancel still counts while a button or media send is collecting late words (fin/finished, 6s timeout, combined frame, ordinary late button words kept)
+    const runBtnCancel = async ({ combined = false, timeout = false, viaMedia = false } = {}) => {
+      const s = await startListen({
+        withMediaSession: viaMedia,
+        ...(viaMedia
+          ? {
+              storageInit: {
+                mindpage_soniox_api_key: 'fake-s',
+                mindpage_xai_api_key: 'fake-x',
+                mindpage_talker_earbuds: '1',
+              },
+            }
+          : {}),
+      })
+      s.env.sockets[0].receive({ tokens: [{ text: 'private cancel message.', is_final: true }] })
+      if (viaMedia) s.mediaSession.trigger('pause')
+      else s.env.clickButton('Stop and send')
+      if (combined) {
+        s.env.sockets[0].receive({
+          tokens: [
+            { text: '<end>', is_final: true },
+            { text: ' Read it.', is_final: true },
+          ],
+        })
+      } else {
+        s.env.sockets[0].receive({ tokens: [{ text: '<end>', is_final: true }] })
+        if (!s.env.sockets[0].closed) {
+          s.env.sockets[0].receive({ tokens: [{ text: ' Read it.', is_final: true }] })
+        }
+      }
+      if (!s.env.sockets[0].closed) {
+        if (timeout) {
+          s.env.timeouts.find(t => !t.cleared && t.ms === 6000)?.fn()
+        } else {
+          s.env.sockets[0].receive({ tokens: [{ text: '<fin>', is_final: true }] })
+          s.env.sockets[0].receive({ tokens: [], finished: true })
+        }
+      }
+      await flush()
+      await flush()
+      return s
+    }
+    const bcFin = await runBtnCancel({ combined: false, timeout: false })
+    const bcTo = await runBtnCancel({ combined: false, timeout: true })
+    const bcOne = await runBtnCancel({ combined: true, timeout: false })
+    const bcMediaSplit = await runBtnCancel({ combined: false, timeout: false, viaMedia: true })
+    const bcMediaOne = await runBtnCancel({ combined: true, timeout: false, viaMedia: true })
+    // Ordinary late words on a button send with an earlier non-cancel <end> are still collected
+    const bcNormalLate = await startListen()
+    bcNormalLate.env.sockets[0].receive({ tokens: [{ text: 'hello', is_final: true }] })
+    bcNormalLate.env.clickButton('Stop and send')
+    bcNormalLate.env.sockets[0].receive({ tokens: [{ text: '<end>', is_final: true }, { text: ' world.', is_final: true }] })
+    bcNormalLate.env.sockets[0].receive({ tokens: [{ text: '<fin>', is_final: true }] })
+    bcNormalLate.env.sockets[0].receive({ tokens: [], finished: true })
+    await flush()
+    await flush()
+    check('Sitting 8: completed cancel counts while button or media send is finalizing (fin/finished, timeout, combined frame) while ordinary late button words stay intact', [
+      [bcFin.env.window._talker.state.phase, bcFin.env.window._talker.state.status, bcFin.env.window._talker.state.draft, bcFin.env.createCalls.length],
+      [bcTo.env.window._talker.state.phase, bcTo.env.window._talker.state.status, bcTo.env.window._talker.state.draft, bcTo.env.createCalls.length],
+      [bcOne.env.window._talker.state.phase, bcOne.env.window._talker.state.status, bcOne.env.window._talker.state.draft, bcOne.env.createCalls.length],
+      [
+        bcMediaSplit.env.window._talker.state.phase,
+        bcMediaSplit.env.window._talker.state.status,
+        bcMediaSplit.env.window._talker.state.draft,
+        bcMediaSplit.env.createCalls.length,
+        bcMediaSplit.tapsEl().textContent.replace(/^Taps: /, '').split('; ')[0].endsWith('pause listening visible cancelled'),
+      ],
+      [
+        bcMediaOne.env.window._talker.state.phase,
+        bcMediaOne.env.window._talker.state.status,
+        bcMediaOne.env.window._talker.state.draft,
+        bcMediaOne.env.createCalls.length,
+        bcMediaOne.tapsEl().textContent.replace(/^Taps: /, '').split('; ')[0].endsWith('pause listening visible cancelled'),
+      ],
+      bcNormalLate.env.createCalls.map(c => c.text),
+    ], [
+      ['idle', 'Message cancelled.', '', 0],
+      ['idle', 'Message cancelled.', '', 0],
+      ['idle', 'Message cancelled.', '', 0],
+      ['idle', 'Message cancelled.', '', 0, true],
+      ['idle', 'Message cancelled.', '', 0, true],
+      ['/vault [voice] hello world.'],
+    ])
+
+    // (u) Sitting 7/8: phrase cut at matching stretch boundary and every prior completed boundary keeps a space
     const bSendNoSpace = await replayAllFinal([['check build.', '<end>'], ['Send message.', '<end>']])
     const bSendSpace = await replayAllFinal([['check build.', '<end>'], [' Send message.', '<end>']])
     const bSameNoSpace = await replayAllFinal([['check build.', '<end>'], ['Same message.', '<end>']])
@@ -3766,6 +3852,50 @@ async function main() {
       ['/vault [voice] check build. now.'],
       ['check build.', DRAFT_STOPPED, 0],
       ['check build now.', DRAFT_STOPPED, 0],
+    ])
+
+    // Sitting 8 Point 2: every completed boundary before spoken command keeps a space (2- and 3-segment cases, grouped in one message, split over messages, and timeout draft; tokens within one segment stay joined)
+    const runTimeoutFrames = async frames => {
+      const s = await startListen()
+      for (const frame of frames) {
+        s.env.sockets[0].receive({ tokens: frame.map(text => ({ text, is_final: true })) })
+      }
+      s.env.timeouts.find(t => !t.cleared && t.ms === 6000)?.fn()
+      await flush()
+      return [s.env.window._talker.state.draft, s.env.window._talker.state.status, s.env.createCalls.length]
+    }
+    const v2Split = await replayAllFinal([['Use version 1.', '<end>'], ['2 is broken. Send message.', '<end>']])
+    const v2One = await replayAllFinal([['Use version 1.', '<end>', '2 is broken. Send message.', '<end>']])
+    const v2To = await runTimeoutFrames([['Use version 1.', '<end>'], ['2 is broken. Send message.', '<end>']])
+    const v3Split = await replayAllFinal([['Use version 1.', '<end>'], ['2 is broken.', '<end>'], ['Send message.', '<end>']])
+    const v3One = await replayAllFinal([['Use version 1.', '<end>', '2 is broken.', '<end>', 'Send message.', '<end>']])
+    const v3To = await runTimeoutFrames([['Use version 1.', '<end>'], ['2 is broken.', '<end>'], ['Send message.', '<end>']])
+    const p3Split = await replayAllFinal([['Send a', '<end>'], ['part', '<end>'], ['Send message.', '<end>']])
+    const p3One = await replayAllFinal([['Send a', '<end>', 'part', '<end>', 'Send message.', '<end>']])
+    const p3To = await runTimeoutFrames([['Send a', '<end>'], ['part', '<end>'], ['Send message.', '<end>']])
+    const sameSegTokens = await replayAllFinal([['Use version 1.', '2 is broken.', ' Send message.', '<end>']])
+    check('Sitting 8: every completed boundary before spoken command keeps a space (grouped, split, and timeout) while tokens within one stretch stay joined', [
+      v2Split.env.createCalls.map(c => c.text),
+      v2One.env.createCalls.map(c => c.text),
+      v2To,
+      v3Split.env.createCalls.map(c => c.text),
+      v3One.env.createCalls.map(c => c.text),
+      v3To,
+      p3Split.env.createCalls.map(c => c.text),
+      p3One.env.createCalls.map(c => c.text),
+      p3To,
+      sameSegTokens.env.createCalls.map(c => c.text),
+    ], [
+      ['/vault [voice] Use version 1. 2 is broken.'],
+      ['/vault [voice] Use version 1. 2 is broken.'],
+      ['Use version 1. 2 is broken.', DRAFT_STOPPED, 0],
+      ['/vault [voice] Use version 1. 2 is broken.'],
+      ['/vault [voice] Use version 1. 2 is broken.'],
+      ['Use version 1. 2 is broken.', DRAFT_STOPPED, 0],
+      ['/vault [voice] Send a part'],
+      ['/vault [voice] Send a part'],
+      ['Send a part', DRAFT_STOPPED, 0],
+      ['/vault [voice] Use version 1.2 is broken.'],
     ])
 
     // Help text mentions spoken phrases (including same message variant), pause, and Tell me behavior
@@ -4606,7 +4736,7 @@ async function main() {
       return { ...u, rawItem, nameCalls, launcher, targetEl }
     }
 
-    // (a) Round button opens on unnamed target: target line reads 'selected item', replaces old thread, nothing named yet
+    // (a) Round button opens on unnamed target: target line reads 'item selected on open', replaces old thread, nothing named yet
     const uOpen = makeUnnamedEnv()
     const oldThread = { id: 'old-1', saved_id: 'sv-old1', label: '#chat/vault/9', name: '#chat/vault/9' }
     uOpen.env.setItem({ ...oldThread, text: '#chat/vault/9 old' })
@@ -4625,7 +4755,7 @@ async function main() {
     uBad.env.window._voice_talk_target = () => ({ id: 42, saved_id: 'sv-u1', label: null, name: null, unnamed: true })
     uBad.launcher().emit('click')
     const badUnnamedId = uBad.env.window._talker.state.thread
-    check('Sitting 5: launcher opens unnamed target as selected item without naming yet and rejects malformed unnamed targets', [
+    check('Sitting 5/8: launcher opens unnamed target as item selected on open without naming yet and rejects malformed unnamed targets', [
       uOpen.targetEl().textContent,
       uOpen.env.window._talker.state.thread,
       uOpen.env.window._talker.state.newChat,
@@ -4635,11 +4765,11 @@ async function main() {
       badUnnamedStr,
       badUnnamedId,
     ], [
-      'selected item',
+      'item selected on open',
       { id: 'u1', saved_id: 'sv-u1', label: null, name: null, unnamed: true },
       false,
       0,
-      'selected item',
+      'item selected on open',
       0,
       null,
       null,
@@ -4685,14 +4815,14 @@ async function main() {
     await flush()
     await flush()
     await flush()
-    check('Sitting 5: spoken send on unnamed target names once on write and creates child chat under new label', [
+    check('Sitting 5/8: spoken send on unnamed target names once on write and creates child chat under new label', [
       namedWhileListening,
       targetWhileListening,
       uSpeak.nameCalls.length,
       uSpeak.env.createCalls.map(c => c.text),
     ], [
       0,
-      'selected item',
+      'item selected on open',
       1,
       [`#thread_0/0 #_chat/vault #_autodep\n${userTag}[voice] follow up note`],
     ])
@@ -4804,7 +4934,7 @@ async function main() {
     uNamedKeep.launcher().emit('click')
     const namedAfterReopen = [uNamedKeep.env.window._talker.state.thread?.name, uNamedKeep.targetEl().textContent]
 
-    check('Sitting 7: unnamed pin is dropped on Close and empty reopen (no selected item or Tell me), while named pin survives', [
+    check('Sitting 7/8: unnamed pin is dropped on Close and empty reopen (no item selected on open or Tell me), while named pin survives', [
       beforeCloseTarget,
       beforeCloseBtns.includes('Tell me'),
       threadAfterClose,
@@ -4813,7 +4943,7 @@ async function main() {
       emptyReopenDropped,
       namedAfterReopen,
     ], [
-      'selected item',
+      'item selected on open',
       true,
       null,
       'new chat',
@@ -5128,7 +5258,7 @@ async function main() {
     // Help text documents default label, whole-turn wake lock, and cut-off drafts
     check('Sitting 5/6: talker.md documents default label, whole-turn screen wake lock, and cut-off drafts', [
       md.includes('window._voice_talk_name'),
-      md.includes('selected item'),
+      md.includes('item selected on open'),
       md.includes('navigator.wakeLock') || /wake lock/i.test(md),
       md.includes('draft') && md.includes('Send') && md.includes('Discard'),
     ], [true, true, true, true])
@@ -5458,7 +5588,7 @@ async function main() {
         'unnamed B #todo',
         'idle',
         'draft for A',
-        "This item could not be given a label. Use the list's talk button.",
+        'This item could not be given a label. Select it again, or turn on New chat.',
       ],
     ])
 

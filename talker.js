@@ -67,6 +67,7 @@ const _TALKER_UNAVAILABLE_MSG = 'Voice chat is unavailable on a read-only or sha
 const _TALKER_PARENT_CHANGED_MSG = 'This item changed. Close the panel and open it on the item again.'
 const _TALKER_DRAFT_PARENT_CHANGED_MSG = 'This item changed. Turn on New chat, or discard.'
 const _TALKER_NAME_FAILED_MSG = "This item could not be given a label. Use the list's talk button."
+const _TALKER_DRAFT_NAME_FAILED_MSG = 'This item could not be given a label. Select it again, or turn on New chat.'
 const _TALKER_DRAFT_STOPPED_MSG = 'Recording stopped. Send what was heard, or discard it.'
 const _TALKER_DRAFT_HIDDEN_MSG = 'Recording stopped when the page was left. Send what was heard, or discard it.'
 
@@ -480,24 +481,28 @@ function _talker_strip_send(clean, { spoken = false } = {}) {
   return cut.replace(_TALKER_TRAIL_PUNCT, '') ? cut : ''
 }
 
-function _talker_prepare_clean(text, { spoken = false } = {}) {
+function _talker_prepare_clean(text) {
   if (!text) return { ok: false, reason: 'empty', text: '' }
   if (_talker_is_cancel(text)) return { ok: false, reason: 'cancelled', text: '' }
-  const trimmed = _talker_strip_send(text, { spoken })
+  const trimmed = _talker_strip_send(text)
   if (!trimmed) return { ok: false, reason: 'empty', text: '' }
   return { ok: true, reason: null, text: trimmed }
 }
 
-function _talker_prepare_transcript(raw, opts = undefined) {
-  return _talker_prepare_clean(_talker_sanitize(raw), opts)
+function _talker_prepare_transcript(raw) {
+  return _talker_prepare_clean(_talker_sanitize(raw))
 }
 
-function _talker_prepare_spoken_send_at(finalText, endStart, endOffset) {
-  const before = _talker_sanitize(finalText.slice(0, endStart))
-  const stretch = _talker_sanitize(finalText.slice(endStart, endOffset))
-  const tail = _talker_strip_send(stretch, { spoken: true })
-  const joined = before && tail ? before + ' ' + tail : before || tail
-  const text = _talker_sanitize(joined)
+function _talker_prepare_spoken_segments(segments) {
+  if (!Array.isArray(segments) || !segments.length) return { ok: false, reason: 'empty', text: '' }
+  const parts = []
+  const lastIdx = segments.length - 1
+  for (let i = 0; i < lastIdx; i++) {
+    if (segments[i]) parts.push(segments[i])
+  }
+  const tail = _talker_strip_send(segments[lastIdx], { spoken: true })
+  if (tail) parts.push(tail)
+  const text = _talker_sanitize(parts.join(' '))
   if (!text || !text.replace(_TALKER_TRAIL_PUNCT, '')) return { ok: false, reason: 'empty', text: '' }
   return { ok: true, reason: null, text }
 }
@@ -2413,6 +2418,7 @@ function _talker_create() {
     cap.startTap = null
     cap.sendTap = null
     cap.spokenSendPrep = null
+    cap.endedSegments = []
     cap.sonioxKey = ''
     if (Array.isArray(cap.turnKeys)) cap.turnKeys.length = 0
     cap.turnKeys = []
@@ -2518,7 +2524,7 @@ function _talker_create() {
         ? st.chatName
         : st.thread && !st.newChat
           ? st.thread.unnamed === true
-            ? 'selected item'
+            ? 'item selected on open'
             : st.thread.name || st.thread.label || 'follow-up'
           : 'new chat'
     if (st.phase === 'listening') {
@@ -2803,7 +2809,7 @@ function _talker_create() {
     pendingSendTap = sendTap
     const pendingLabel = parentThread
       ? parentThread.unnamed === true
-        ? 'selected item'
+        ? 'item selected on open'
         : parentThread.name || parentThread.label || ''
       : 'new chat'
     if (updateThreadEvent) dispatch({ ...updateThreadEvent, chatName: pendingLabel })
@@ -2837,7 +2843,9 @@ function _talker_create() {
       const failStatus =
         restoreDraftOnCreateFail && res.error === _TALKER_PARENT_CHANGED_MSG
           ? _TALKER_DRAFT_PARENT_CHANGED_MSG
-          : res.error || 'Could not create chat.'
+          : restoreDraftOnCreateFail && res.error === _TALKER_NAME_FAILED_MSG
+            ? _TALKER_DRAFT_NAME_FAILED_MSG
+            : res.error || 'Could not create chat.'
       dispatch({
         type: 'FAIL',
         ...(restoreDraftOnCreateFail
@@ -3167,6 +3175,7 @@ function _talker_create() {
       startTap: tapEntry,
       sendTap: null,
       spokenSendPrep: null,
+      endedSegments: [],
       done: false,
     }
     sonioxKey = ''
@@ -3424,28 +3433,31 @@ function _talker_create() {
           if (
             self.state.phase === 'listening' &&
             !cap.done &&
-            !cap.finalizing &&
-            !self.state.finalizing &&
+            cap.spokenSendPrep == null &&
             next.sawEnd
           ) {
+            let lastStretch = ''
             for (const [segStart, segEnd] of next.endedSegments) {
-              if (_talker_is_cancel(_talker_sanitize(next.finalText.slice(segStart, segEnd)))) {
+              const segText = _talker_sanitize(next.finalText.slice(segStart, segEnd))
+              cap.endedSegments.push(segText)
+              lastStretch = segText
+              if (_talker_is_cancel(segText)) {
                 handleAction('cancel', { status: 'Message cancelled.' })
                 return
               }
             }
             if (
+              !cap.finalizing &&
+              !self.state.finalizing &&
               !next.speechAfterEnd &&
               next.interimText === '' &&
               Number.isInteger(next.endStart) &&
-              Number.isInteger(next.endOffset)
+              Number.isInteger(next.endOffset) &&
+              _talker_is_spoken_send(lastStretch)
             ) {
-              const stretch = _talker_sanitize(next.finalText.slice(next.endStart, next.endOffset))
-              if (_talker_is_spoken_send(stretch)) {
-                cap.spokenSendPrep = _talker_prepare_spoken_send_at(next.finalText, next.endStart, next.endOffset)
-                handleAction('send')
-                return
-              }
+              cap.spokenSendPrep = _talker_prepare_spoken_segments(cap.endedSegments)
+              handleAction('send')
+              return
             }
           }
           if (next.finished && cap.finalizing) completeFinalize(cap, runGen)
