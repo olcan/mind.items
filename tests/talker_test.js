@@ -566,6 +566,10 @@ async function main() {
     interimText: ' wor',
     sawFin: false,
     sawEnd: true,
+    segmentStart: 5,
+    endStart: 0,
+    endOffset: 5,
+    speechAfterEnd: true,
     finished: false,
     error: null,
   })
@@ -585,6 +589,10 @@ async function main() {
     interimText: ' now',
     sawFin: false,
     sawEnd: false,
+    segmentStart: 5,
+    endStart: null,
+    endOffset: null,
+    speechAfterEnd: false,
     finished: false,
     error: null,
   })
@@ -3328,12 +3336,148 @@ async function main() {
       hostileSent.slice(7).includes('/'),
     ], ["/vault [voice] hello bboldb lt;xgt; agent('pwn') 1+1 evil todo wwwbadorg go x", false, false, false, false])
 
-    // Help text mentions both phrases and pause
-    check('talker.md documents both spoken phrases with a pause', [
+    // (j) Sitting 2: words arriving after spoken send message are not sent (reviewer table 1)
+    const sTrailing = await startListen()
+    sTrailing.env.sockets[0].receive({
+      tokens: [
+        { text: 'check the build send message.', is_final: true },
+        { text: '<end>', is_final: true },
+      ],
+    })
+    sTrailing.env.sockets[0].receive({ tokens: [{ text: ' Another thought.', is_final: true }] })
+    sTrailing.env.sockets[0].receive({ tokens: [{ text: '<fin>', is_final: true }] })
+    sTrailing.env.sockets[0].receive({ tokens: [], finished: true })
+    await flush()
+    await flush()
+    check('spoken send binds to text at <end> so trailing words during finalize are not sent', [
+      sTrailing.env.window._talker.state.phase,
+      sTrailing.env.createCalls.map(c => c.text),
+    ], ['waiting', ['/vault [voice] check the build']])
+
+    // (k) Sitting 2: "Send message." followed by extra words creates no chat and ends Nothing heard. (reviewer table 2)
+    const sAloneTrail = await startListen()
+    sAloneTrail.env.sockets[0].receive({
+      tokens: [
+        { text: 'Send message.', is_final: true },
+        { text: '<end>', is_final: true },
+      ],
+    })
+    sAloneTrail.env.sockets[0].receive({ tokens: [{ text: ' Extra words.', is_final: true }] })
+    sAloneTrail.env.sockets[0].receive({ tokens: [{ text: '<fin>', is_final: true }] })
+    sAloneTrail.env.sockets[0].receive({ tokens: [], finished: true })
+    await flush()
+    await flush()
+    check('spoken Send message. followed by extra words creates no chat and ends Nothing heard.', [
+      sAloneTrail.env.window._talker.state.phase,
+      sAloneTrail.env.window._talker.state.status,
+      sAloneTrail.env.createCalls.length,
+    ], ['idle', 'Nothing heard.', 0])
+
+    // (l) Sitting 2: <end> in the middle of a message followed by send/cancel phrase does nothing
+    const sMidEndSend = await startListen()
+    sMidEndSend.env.sockets[0].receive({
+      tokens: [
+        { text: 'note.', is_final: true },
+        { text: '<end>', is_final: true },
+        { text: ' Send message', is_final: true },
+      ],
+    })
+    const sMidEndCancel = await startListen()
+    sMidEndCancel.env.sockets[0].receive({
+      tokens: [
+        { text: 'note.', is_final: true },
+        { text: '<end>', is_final: true },
+        { text: ' Cancel message', is_final: true },
+      ],
+    })
+    const sAfterEndSpeech = await startListen()
+    sAfterEndSpeech.env.sockets[0].receive({
+      tokens: [
+        { text: 'note send message.', is_final: true },
+        { text: '<end>', is_final: true },
+        { text: ' wait', is_final: true },
+      ],
+    })
+    check('<end> mid-message followed by send/cancel phrase or trailing speech does nothing', [
+      [sMidEndSend.env.window._talker.state.phase, sMidEndSend.env.window._talker.state.finalizing, sMidEndSend.env.createCalls.length],
+      [sMidEndCancel.env.window._talker.state.phase, sMidEndCancel.env.window._talker.state.finalizing, sMidEndCancel.env.sockets[0].closed],
+      [sAfterEndSpeech.env.window._talker.state.phase, sAfterEndSpeech.env.window._talker.state.finalizing],
+    ], [
+      ['listening', false, 0],
+      ['listening', false, false],
+      ['listening', false],
+    ])
+
+    // (m) Sitting 2: phrase split across two <end> tags does nothing (both send and cancel)
+    const sSplitSend = await startListen()
+    sSplitSend.env.sockets[0].receive({
+      tokens: [
+        { text: 'note send', is_final: true },
+        { text: '<end>', is_final: true },
+      ],
+    })
+    sSplitSend.env.sockets[0].receive({
+      tokens: [
+        { text: ' message.', is_final: true },
+        { text: '<end>', is_final: true },
+      ],
+    })
+    const sSplitCancel = await startListen()
+    sSplitCancel.env.sockets[0].receive({
+      tokens: [
+        { text: 'note cancel', is_final: true },
+        { text: '<end>', is_final: true },
+      ],
+    })
+    sSplitCancel.env.sockets[0].receive({
+      tokens: [
+        { text: ' message.', is_final: true },
+        { text: '<end>', is_final: true },
+      ],
+    })
+    check('phrase split over two <end> stretches does not act for send or cancel', [
+      [sSplitSend.env.window._talker.state.phase, sSplitSend.env.window._talker.state.finalizing, sSplitSend.env.createCalls.length],
+      [sSplitCancel.env.window._talker.state.phase, sSplitCancel.env.window._talker.state.finalizing, sSplitCancel.env.sockets[0].closed],
+    ], [
+      ['listening', false, 0],
+      ['listening', false, false],
+    ])
+
+    // (n) Sitting 2: working case kept — final phrase followed by <end>-only frame acts (both commands), and button path keeps collecting final words
+    const sEndOnlySend = await startListen()
+    sEndOnlySend.env.sockets[0].receive({ tokens: [{ text: 'check deploy send message', is_final: true }] })
+    const beforeEndOnly = sEndOnlySend.env.window._talker.state.finalizing
+    sEndOnlySend.env.sockets[0].receive({ tokens: [{ text: '<end>', is_final: true }] })
+    sEndOnlySend.env.sockets[0].receive({ tokens: [{ text: '<fin>', is_final: true }] })
+    sEndOnlySend.env.sockets[0].receive({ tokens: [], finished: true })
+    await flush()
+    await flush()
+    const sEndOnlyCancel = await startListen()
+    sEndOnlyCancel.env.sockets[0].receive({ tokens: [{ text: 'drop this cancel message', is_final: true }] })
+    sEndOnlyCancel.env.sockets[0].receive({ tokens: [{ text: '<end>', is_final: true }] })
+    const sBtnFinal = await startListen()
+    sBtnFinal.env.sockets[0].receive({ tokens: [{ text: 'hello', is_final: true }] })
+    sBtnFinal.env.clickButton('Stop and send')
+    sBtnFinal.env.sockets[0].receive({ tokens: [{ text: ' world', is_final: true }] })
+    sBtnFinal.env.sockets[0].receive({ tokens: [{ text: '<fin>', is_final: true }] })
+    sBtnFinal.env.sockets[0].receive({ tokens: [], finished: true })
+    await flush()
+    await flush()
+    check('final phrase then <end>-only frame acts for both commands, and Stop and send button still collects late final words', [
+      beforeEndOnly,
+      sEndOnlySend.env.createCalls.map(c => c.text),
+      sEndOnlyCancel.env.window._talker.state.phase,
+      sEndOnlyCancel.env.window._talker.state.status,
+      sBtnFinal.env.createCalls.map(c => c.text),
+    ], [false, ['/vault [voice] check deploy'], 'idle', 'Message cancelled.', ['/vault [voice] hello world']])
+
+    // Help text mentions both phrases, pause, and Tell me behavior
+    check('talker.md documents both spoken phrases with a pause and Tell me behavior', [
       md.includes('`send message`'),
       md.includes('`cancel message`'),
       /pause/i.test(md),
-    ], [true, true, true])
+      md.includes('`Tell me`'),
+    ], [true, true, true, true])
   }
 
   // 31. Point 2: keepalive loop reclaims playing role on every capture teardown and on external pause
@@ -3465,7 +3609,7 @@ async function main() {
       rOff.mediaSession.playbackState,
     ], [1, 'none'])
 
-    // (g) External pause event on keepalive element restarts loop once (no timer/retry) and restores playbackState
+    // (g) Sitting 2: pause event on the loop element starts nothing (no automatic recovery)
     const rPause = makeReclaimEnv({ earbudsOn: true, soundsOn: false })
     const kaP = rPause.env.audios[1]
     kaP.currentTime = 0.4
@@ -3474,46 +3618,13 @@ async function main() {
     const playsBeforePause = kaP._plays.length
     const timeoutsBeforePause = rPause.env.timeouts.length
     kaP.emit('pause')
-    check('external pause event on loop element restarts once with currentTime=0, no timer, and playbackState=playing', [
+    check('pause event on loop element starts nothing and registers no pause listener', [
+      kaP.listenerCount('pause'),
       kaP._plays.length - playsBeforePause,
-      kaP._playTimes[kaP._playTimes.length - 1],
+      kaP.currentTime,
       rPause.env.timeouts.length - timeoutsBeforePause,
       rPause.mediaSession.playbackState,
-    ], [1, 0, 0, 'playing'])
-
-    // (h) Page's own pause does NOT restart loop (both on stopKeepaliveAudio and on src swap)
-    const playsBeforeSelfPause = kaP._plays.length
-    const origKaPause = kaP.pause
-    kaP.pause = () => {
-      origKaPause.call(kaP)
-      kaP.paused = true
-      kaP.emit('pause')
-    }
-    rPause.clickSwitch('earbuds')
-    check('page own pause (turning earbuds off) does not restart keepalive loop', [
-      kaP._plays.length - playsBeforeSelfPause,
-      rPause.mediaSession.playbackState,
-    ], [0, 'none'])
-
-    // Also verify keepaliveSelfPausing guards synchronous pause fired during clip src swap while try is active
-    const rSwapPause = makeReclaimEnv({ earbudsOn: true, soundsOn: true })
-    const kaSwap = rSwapPause.env.audios[1]
-    let rawSrc = kaSwap.src
-    Object.defineProperty(kaSwap, 'src', {
-      configurable: true,
-      get: () => rawSrc,
-      set: v => {
-        rawSrc = v
-        kaSwap.emit('pause')
-      },
-    })
-    const playsBeforeSwap = kaSwap._plays.length
-    rSwapPause.env.window._voice_talk({ item: null, text: 'swap guard' })
-    await flush()
-    check('synchronous pause emitted during page own clip src swap triggers exactly one play (not double)', [
-      kaSwap._plays.length - playsBeforeSwap,
-      kaSwap.src === rSwapPause.ctx._talker_wait_tick_loop_url(),
-    ], [1, true])
+    ], [0, 0, 0.4, 0, 'paused'])
   }
 
   // 32. Point 3: waiting-tick PCM WAV clip on loop element when Earbuds (try) and Sounds are on
@@ -3526,15 +3637,20 @@ async function main() {
     for (let i = 0; i < 240; i++) startPeak = Math.max(startPeak, Math.abs(tickView.getInt16(44 + i * 2, true)))
     let tailPeak = 0
     for (let i = 240; i < sampleCount; i++) tailPeak = Math.max(tailPeak, Math.abs(tickView.getInt16(44 + i * 2, true)))
-    check('generated wait-tick WAV is 4 s 8 kHz 16-bit PCM with soft blip near start and exact silence to end', [
+    check('generated wait-tick WAV is 4 s 8 kHz mono 16-bit PCM with soft blip near start and exact silence to end', [
       tickUrl.startsWith('data:audio/wav;base64,'),
       tickBytes.slice(0, 4).toString('ascii'),
       tickBytes.slice(8, 12).toString('ascii'),
+      tickView.getUint16(20, true),
+      tickView.getUint16(22, true),
+      tickView.getUint32(24, true),
+      tickView.getUint32(28, true),
+      tickView.getUint16(32, true),
       tickView.getUint16(34, true),
       sampleCount,
       startPeak > 500 && startPeak <= 1200,
       tailPeak,
-    ], [true, 'RIFF', 'WAVE', 16, 32000, true, 0])
+    ], [true, 'RIFF', 'WAVE', 1, 1, 8000, 16000, 2, 16, 32000, true, 0])
 
     const wEnv = makeStep1Env({ withMediaSession: true })
     let wn = 0
@@ -3796,21 +3912,29 @@ async function main() {
     const badCases = [
       ['no hook', () => { delete lBad.env.window._voice_talk_target }],
       ['non-function hook', () => { lBad.env.window._voice_talk_target = 42 }],
+      ['throwing getter', () => {
+        Object.defineProperty(lBad.env.window, '_voice_talk_target', {
+          configurable: true,
+          get() { throw new Error('getter boom') },
+        })
+      }],
       ['null', () => { lBad.env.window._voice_talk_target = () => null }],
       ['throw', () => { lBad.env.window._voice_talk_target = () => { throw new Error('boom') } }],
       ['empty object', () => { lBad.env.window._voice_talk_target = () => ({}) }],
       ['array', () => { lBad.env.window._voice_talk_target = () => [t1] }],
       ['string', () => { lBad.env.window._voice_talk_target = () => '#todo1' }],
+      ['numeric id', () => { lBad.env.window._voice_talk_target = () => ({ id: 42, saved_id: 'sv-42', label: '#x', name: '#x' }) }],
       ['missing saved_id', () => { lBad.env.window._voice_talk_target = () => ({ id: 'x', saved_id: null, label: '#x', name: '#x' }) }],
       ['unnamed id: name', () => { lBad.env.window._voice_talk_target = () => ({ id: 'x', saved_id: 'sx', label: '', name: 'id:x' }) }],
     ]
     const lBad = makeLauncherEnv()
-    // Seed an existing thread + newChat=true to verify bad answers preserve existing state as today
-    lBad.env.window._voice_talk_target = () => t1
-    lBad.launcher.emit('click')
-    if (lBad.env.window._talker.state.thread) lBad.env.clickButton('New chat')
+    // Seed an existing thread + newChat=true via direct entry so this test does not depend on openFromLauncher
+    lBad.env.window._voice_talk({ item: t1 })
+    lBad.env.clickButton('Cancel')
+    lBad.env.clickButton('New chat')
     lBad.env.clickButton('Close')
     for (const [label, setup] of badCases) {
+      delete lBad.env.window._voice_talk_target
       setup()
       lBad.launcher.emit('click')
       check(`openFromLauncher ignores ${label} and keeps existing state as today`, [
@@ -3820,6 +3944,7 @@ async function main() {
       ], [true, t1, true])
       lBad.env.clickButton('Close')
     }
+    delete lBad.env.window._voice_talk_target
 
     // (c) Direct window._voice_talk({ item: null }) does not consult window._voice_talk_target
     let targetCalls = 0
@@ -3870,22 +3995,25 @@ async function main() {
       'talk',
     ])
 
-    // Pressing Tell me unlocks audio/tone, does not touch mic, creates child chat with exact sentence and nothing of item
+    // Pressing Tell me unlocks audio/tone, skips mic, and creates child chat with exact sentence and nothing of item
+    // Seeded through direct entry + Cancel so section 35 does not depend on launcher selection.
     const tme = makeStep1Env({ withMediaSession: true })
     tme.env.setItem({ ...th, text: '#project_x #todo secret body alpha <b>markup</b> <<agent>>' })
     tme.env.window._customize_child = () => ' #_chat/vault #_autodep\n' + userTag
-    tme.env.window._voice_talk_target = () => th
     tme.env.onCreate = text => {
       const it = { id: 'tm-child', saved_id: 'sv-tmc', label: '#project_x/0', name: '#project_x/0', text }
       tme.env.setItem(it)
       return it
     }
     tme.ctx._init()
-    tme.env.body.children.find(c => c.className === 'talker-launcher').emit('click')
+    tme.env.window._voice_talk({ item: th })
+    tme.env.clickButton('Cancel')
     const tellBtn = tme.env.panel().children[3].children.find(b => b.textContent === 'Tell me')
     const tellBtnTitle = tellBtn?.getAttribute('title')
     const unlockPlaysBefore = tme.env.audios[0]._plays.length
-    const toneCtxBefore = tme.toneCtxs.length
+    const toneCtx = tme.toneCtxs[tme.toneCtxs.length - 1]
+    toneCtx.state = 'suspended'
+    const micBeforeTell = tme.env.events.filter(e => e === 'getUserMedia').length
     tellBtn.emit('click')
     await flush()
     await flush()
@@ -3893,8 +4021,8 @@ async function main() {
     check('pressing Tell me unlocks audio/tone, skips mic, and creates child chat with exact sentence and nothing of item', [
       tellBtnTitle,
       tme.env.audios[0]._plays.length > unlockPlaysBefore,
-      tme.toneCtxs.length > toneCtxBefore,
-      tme.env.events.includes('getUserMedia'),
+      toneCtx.state,
+      tme.env.events.filter(e => e === 'getUserMedia').length - micBeforeTell,
       tme.env.window._talker.state.phase,
       createdText,
       createdText.includes('secret body'),
@@ -3902,8 +4030,8 @@ async function main() {
     ], [
       'Tell me about this',
       true,
-      true,
-      false,
+      'running',
+      0,
       'waiting',
       `#project_x/0 #_chat/vault #_autodep\n${userTag}[voice] Tell me about this`,
       false,
@@ -3913,13 +4041,14 @@ async function main() {
     // Media play in idle with thread runs Talk, never Tell me
     tme.env.clickButton('Cancel')
     tme.clickSwitch('earbuds')
+    const micBeforeMedia = tme.env.events.filter(e => e === 'getUserMedia').length
     const createsBeforeMedia = tme.env.createCalls.length
     tme.mediaSession.trigger('play')
     check('media play in idle with thread runs Talk (mic), never Tell me', [
       tme.env.window._talker.state.phase,
-      tme.env.events.includes('getUserMedia'),
+      tme.env.events.filter(e => e === 'getUserMedia').length - micBeforeMedia,
       tme.env.createCalls.length - createsBeforeMedia,
-    ], ['listening', true, 0])
+    ], ['listening', 1, 0])
     tme.env.clickButton('Cancel')
 
     // Nothing on read-only, shared origin, fixed shared view, or while a dialog is open
@@ -3927,10 +4056,11 @@ async function main() {
       const b = makeStep1Env({ withMediaSession: false })
       b.env.setItem({ ...th, text: '#project_x #todo body' })
       b.env.window._customize_child = () => ' #_chat/vault #_autodep\n' + userTag
-      b.env.window._voice_talk_target = () => th
       b.ctx._init()
-      b.env.body.children.find(c => c.className === 'talker-launcher').emit('click')
+      b.env.window._voice_talk({ item: th })
+      b.env.clickButton('Cancel')
       const btn = b.env.panel().children[3].children.find(x => x.textContent === 'Tell me')
+      const statusBefore = b.env.window._talker.state.status
       mutate(b)
       const playsBefore = b.env.audios[0]._plays.length
       btn.emit('click')
@@ -3940,12 +4070,89 @@ async function main() {
         b.env.audios[0]._plays.length - playsBefore,
         b.env.window._talker.state.phase,
         b.env.window._talker.state.status,
-      ], [0, 0, 'idle', ''])
+      ], [0, 0, 'idle', statusBefore])
     }
     runBlockedTellMe('on a read-only page', b => { b.env.window._readonly = true })
     runBlockedTellMe('on a shared origin', b => { b.env.window._shared_origin = true })
     runBlockedTellMe('on a fixed shared view', b => { b.ctx.location.search = '?shared=1' })
     runBlockedTellMe('while a dialog is open', b => { b.env.window._modal_visible = () => true })
+
+    // Sitting 2 Point 4: follow-up write checks pinned parent name and saved_id; panel stays pinned when selection changes
+    const PARENT_CHANGED = 'This item changed. Close the panel and open it on the item again.'
+    const makePinEnv = () => {
+      const p = makeStep1Env({ withMediaSession: false })
+      const itemA = { id: 'item-a', saved_id: 'sv-a', label: '#todo_a', name: '#todo_a', text: '#todo_a #todo alpha' }
+      const itemB = { id: 'item-b', saved_id: 'sv-b', label: '#todo_b', name: '#todo_b', text: '#todo_b #todo beta' }
+      p.env.setItem(itemA)
+      p.env.setItem(itemB)
+      p.env.window._customize_child = () => ' #_chat/vault #_autodep\n' + userTag
+      p.env.onCreate = text => {
+        const label = text.split(/\s+/)[0]
+        const it = { id: 'ch-1', saved_id: 'sv-ch1', label, name: label, text }
+        p.env.setItem(it)
+        return it
+      }
+      p.ctx._init()
+      const targetEl = () => p.env.panel().children[0].children[1]
+      return { ...p, itemA, itemB, targetEl }
+    }
+
+    // (a) Unchanged parent control + panel stays pinned even when selection changes
+    const pinOk = makePinEnv()
+    const selA = { id: 'item-a', saved_id: 'sv-a', label: '#todo_a', name: '#todo_a' }
+    const selB = { id: 'item-b', saved_id: 'sv-b', label: '#todo_b', name: '#todo_b' }
+    pinOk.env.window._voice_talk_target = () => selA
+    pinOk.env.window._voice_talk({ item: selA })
+    pinOk.env.clickButton('Cancel')
+    pinOk.env.window._voice_talk_target = () => selB
+    pinOk.env.window._talker.sync()
+    const pinnedDisplay = pinOk.targetEl().textContent
+    pinOk.env.clickButton('Tell me')
+    await flush()
+    await flush()
+    check('unchanged parent succeeds and panel stays pinned to #todo_a when selection changes to #todo_b', [
+      pinnedDisplay,
+      pinOk.env.window._talker.state.phase,
+      pinOk.env.createCalls.map(c => c.text),
+    ], ['#todo_a', 'waiting', [`#todo_a/0 #_chat/vault #_autodep\n${userTag}[voice] Tell me about this`]])
+
+    // (b) Live rename between opening and Tell me writes nothing and reports item changed
+    const pinRename = makePinEnv()
+    pinRename.env.window._voice_talk({ item: { id: 'item-a', saved_id: 'sv-a', label: '#todo_a', name: '#todo_a' } })
+    pinRename.env.clickButton('Cancel')
+    pinRename.itemA.label = '#renamed'
+    pinRename.itemA.name = '#renamed'
+    pinRename.itemA.text = '#renamed #todo alpha'
+    pinRename.env.window._talker.sync()
+    pinRename.env.clickButton('Tell me')
+    await flush()
+    await flush()
+    check('live rename before Tell me writes nothing and shows item changed status', [
+      pinRename.env.createCalls.length,
+      pinRename.env.window._talker.state.phase,
+      pinRename.env.window._talker.state.status,
+    ], [0, 'idle', PARENT_CHANGED])
+
+    // (c) Thread whose name and id belong to different items (and mismatched saved_id) writes nothing and reports item changed
+    const pinDiffId = makePinEnv()
+    pinDiffId.env.window._voice_talk({ item: { id: 'item-b', saved_id: 'sv-b', label: '#todo_a', name: '#todo_a' } })
+    pinDiffId.env.clickButton('Cancel')
+    pinDiffId.env.clickButton('Tell me')
+    await flush()
+    await flush()
+    const pinDiffSaved = makePinEnv()
+    pinDiffSaved.env.window._voice_talk({ item: { id: 'item-a', saved_id: 'sv-b', label: '#todo_a', name: '#todo_a' } })
+    pinDiffSaved.env.clickButton('Cancel')
+    pinDiffSaved.env.clickButton('Tell me')
+    await flush()
+    await flush()
+    check('mismatched thread name/id or saved_id writes nothing and shows item changed status', [
+      [pinDiffId.env.createCalls.length, pinDiffId.env.window._talker.state.phase, pinDiffId.env.window._talker.state.status],
+      [pinDiffSaved.env.createCalls.length, pinDiffSaved.env.window._talker.state.phase, pinDiffSaved.env.window._talker.state.status],
+    ], [
+      [0, 'idle', PARENT_CHANGED],
+      [0, 'idle', PARENT_CHANGED],
+    ])
   }
   console.log(`\n${failures ? `${failures} FAILED` : 'all ok'}`)
   process.exit(failures ? 1 : 0)
