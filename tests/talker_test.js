@@ -6142,6 +6142,9 @@ async function main() {
       'Running npm run check',
       'bot-1 is done',
       'worker-3 is npm run check',
+      'bot-1 is checking [notes](fake-soniox-token)',
+      'fake-*soniox*-token is working',
+      'bot-7 is reading file notes.md',
     ]
     const shownStatuses = []
     for (const line of refusedLive) {
@@ -6179,6 +6182,28 @@ async function main() {
       'run_activity: run gone is not listed (see list_runs)',
       ['checking the code', 'queued'],
     ])
+
+    // Sitting 13: early 512-char size guard before narrowing (513 chars unspoken, 512 chars spoken)
+    const wSize = await startWaitEnv()
+    const prefix = 'bot-7 is checking [the code]('
+    const status513 = prefix + 'a'.repeat(513 - prefix.length - 1) + ')'
+    const status512 = prefix + 'a'.repeat(512 - prefix.length - 1) + ')'
+    wSize.setStatus(status513)
+    wSize.poll()
+    await flush()
+    await flush()
+    const fetchesAt513 = wSize.env.fetchCalls.length
+    wSize.advance(5000)
+    wSize.setStatus(status512)
+    wSize.poll()
+    await flush()
+    await flush()
+    check('Sitting 13: decoded status over 512 chars is not spoken while 512-char status is spoken', [
+      status513.length,
+      status512.length,
+      fetchesAt513,
+      ttsTexts(wSize.env),
+    ], [513, 512, 0, ['checking the code']])
 
     // (h) Reply arriving during status fetch aborts status fetch, speaks reply, and late status resolution cannot play over reply
     let pendingStatusResolve = null

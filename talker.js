@@ -62,6 +62,7 @@ const _TALKER_WAIT_TIMEOUT_MS = 10 * 60 * 1000
 const _TALKER_SPOKEN_MAX = 1200
 const _TALKER_STATUS_SPEAK_MS = 4000
 const _TALKER_STATUS_MAX = 100
+const _TALKER_STATUS_RAW_MAX = 512
 const _TALKER_STATUS_VERBS = new Set([
   'answering',
   'working',
@@ -2875,6 +2876,7 @@ function _talker_create() {
     ) {
       return
     }
+    if (rawStatus.length > _TALKER_STATUS_RAW_MAX) return
     const narrowed = _talker_spoken_text(rawStatus)
     if (!narrowed) return
     const spoken = _talker_spoken_status(narrowed)
