@@ -236,24 +236,33 @@ const _todoer = _item('$id')
 //   `supportsText === true` and `supportsBackgroundText === true`, the notebook is writable (`window._readonly`
 //   is not set: a read-only page could not save the chat), and `data.item` matches a saved item whose
 //   `saved_id === data.item`, adds action `talk` (`Talk about this`) and copies `reason` (only if 1 to 20
-//   lowercase letters) onto `data`, with no composed text in the card's data; itemless cards, unsaved items
-//   and the page fallback stay unchanged. Relayed via dedicated types (`mindpage:notificationclick:talk` and `:talk:query`,
-//   ignored by older list code); receipt rechecks the flags, writability and saved item in the receiving notebook,
-//   remembers the id and acks before branching via `_talk_notify_run` without focus or selection: if the corpus
-//   is not current (`_corpus_current(window)` false) or the resume hold runs (`_held()`), falls back to the former
-//   new-chat call with `id:` and `saved_id`; otherwise on `_talk_kind(item)` `follow` with the worker's at-most-once
-//   guarantee (`window._notification_click_talk_once === true`), starts a child chat via `window._voice_talk({ item, text })`
-//   whose `text` is only the fixed prefix and validated `data.reason` (no item text, name, id, label or reply text
+//   lowercase letters, and omitted when `facts.talk_reason === false`, as `_notify_test` sets on a todo whose
+//   reason is only the sample `question`) onto `data`, with no composed text in the card's data; itemless cards,
+//   unsaved items and the page fallback stay unchanged. Relayed via dedicated types (`mindpage:notificationclick:talk`
+//   and `:talk:query`, ignored by older list code); receipt rechecks the flags, writability and saved item in the
+//   receiving notebook, remembers the id and acks before branching via `_talk_notify_run` without focus or selection:
+//   `_talk_notify_text` composes `[voice] ` plus one fixed sentence per known notification kind (`_talk_notify_lines`),
+//   `Tell me about this` when no kind is present, or `Tell me about this: [<kind>]` for an unknown valid kind; in the
+//   fallback new-chat form the strict item reference (`name` without `#`, else `id:` and `saved_id`) follows after `: `
+//   (or a space after `[<kind>]` for an unknown kind). If the corpus is not current (`_corpus_current(window)` false) or
+//   the resume hold runs (`_held()`), falls back to the former new-chat call with `id:` and `saved_id`; otherwise on
+//   `_talk_kind(item)` `follow` with the worker's at-most-once guarantee (`window._notification_click_talk_once === true`,
+//   or direct single-window `once: true` from `Alt+v`), starts a child chat via `window._voice_talk({ item, text })`
+//   whose `text` carries only that fixed sentence (no item text, name, id, label or reply text
 //   enters the child chat text, where macros, markup or tags would be live); on `name` when `window._name_item_default`
-//   is a function, `window._notification_click_talk_once === true` and `window._todoer_talk_naming` is unset, silently
+//   is a function, single-window delivery holds and `window._todoer_talk_naming` is unset, silently
 //   names the item with the next free `thread_<n>` label via `window._name_item_default(item.id)` (without checking
 //   task state or directive words), then ends quietly if the account was left, background talk capability is gone or
 //   the view became a fixed shared view, falls back with `id:` and `saved_id` if naming returned no `#`-prefixed name,
 //   the corpus is no longer current or `_held()` runs, else rereads the item by `saved_id` and starts the child chat
 //   if it matches the returned name and is now `follow` (otherwise falls back to the former new-chat call). Every
 //   other kind, and any unfulfilled condition above, uses the former new-chat call (`window._voice_talk({ item: null,
-//   text })` with the prefix, validated `data.reason` and the item's unique name without its hash sign when current,
-//   else `id:` and `saved_id`, each strict). Errors (throws or rejections, including after naming) are logged once via
+//   text })` with the fixed sentence and the item's unique name without its hash sign when current,
+//   else `id:` and `saved_id`, each strict). **`Alt+v`** (by code `KeyV`, Alt alone, outside a field, once while held,
+//   deduped on `window._todoer_talk_event` across updates, when applied and drafted selections agree) runs the same
+//   `_talk_notify_run` path on the selected saved item with no reason and `once: true`, under the receipt conditions
+//   (saved item, writable notebook, `supportsText` and `supportsBackgroundText`, not a fixed shared view, account not
+//   left) and does nothing where any condition fails. Errors (throws or rejections, including after naming) are logged once via
 //   `console.error` without falling back to a second chat. A fresh talk click declines in a fixed shared view (an id already
 //   handled can still be acknowledged); ordinary clicks or queries with any non-empty `action` are ignored.
 //   `talk`, `done`, `bell`, and `snooze` all check `window._notification_click_quiet_actions` when it is an array
@@ -3079,9 +3088,10 @@ function _voice_button(target, can = _voice_can(target)) {
   return { ...spec, ...(run ? { title: 'Stop the voice (v)', color: 'rgb(102, 255, 255)', optional: false } : { optional: true }), press }
 }
 const _talk_has = () => typeof window != 'undefined' && typeof window._voice_talk == 'function'
-const _talk_notify = { action: 'talk', title: 'Talk about this', prefix: "[voice] Tell me about this:" }
+const _talk_notify = { action: 'talk', title: 'Talk about this', prefix: '[voice] Tell me about this' }
+const _talk_notify_lines = { question: 'Tell me about this question', checkin: 'Tell me about this check-in', done: 'Tell me what was done here', blocked: 'Tell me what blocks this', proposal: 'Tell me about this proposal', budget: 'Tell me about this budget stop', reply: 'Tell me about this reply', item: 'Tell me about this item', interrupted: 'Tell me why this was interrupted', taken: 'Tell me about this take-back', unsnoozed: 'Tell me about this reminder' }
 const _talk_can_bg_text = () => _talk_has() && window._voice_talk.supportsText === true && window._voice_talk.supportsBackgroundText === true && !window._readonly
-// the talk button's saved-item lookup and text (see the header): reason, then strict name without hash sign or `id:` and saved id
+// the talk button's saved-item lookup and text (see the header): sentence by kind, then strict name without hash sign or `id:` and saved id
 const _talk_notify_safe = /^[A-Za-z0-9_/-]{1,120}$/
 const _talk_notify_reason = r => (typeof r == 'string' && /^[a-z]{1,20}$/.test(r) ? r : null)
 function _talk_saved_item(ref) {
@@ -3093,21 +3103,24 @@ function _talk_notify_text(reason, name, id) {
   const safe = v => typeof v == 'string' && _talk_notify_safe.test(v)
   const who = typeof name == 'string' && name[0] == '#' && safe(name.slice(1)) ? name.slice(1) : safe(id) ? 'id:' + id : ''
   const tag = _talk_notify_reason(reason)
-  return _talk_notify.prefix + (tag ? ` [${tag}]` : '') + (who ? ' ' + who : '')
+  if (tag && !Object.hasOwn(_talk_notify_lines, tag)) return `${_talk_notify.prefix}: [${tag}]${who ? ' ' + who : ''}`
+  const head = tag ? '[voice] ' + _talk_notify_lines[tag] : _talk_notify.prefix
+  return who ? `${head}: ${who}` : head
 }
 const _talk_can_name = () => typeof window != 'undefined' && typeof window._name_item == 'function'
 const _talk_can_name_default = () => typeof window != 'undefined' && typeof window._name_item_default == 'function'
 const _talk_can_deliver_once = () => typeof window != 'undefined' && window._notification_click_talk_once === true
-function _talk_notify_run(item, reason) {
+function _talk_notify_run(item, reason, { once = false } = {}) {
   const child_text = _talk_notify_text(reason)
   const ref = item.saved_id, id = item.id
   const fallback_id = () => _talk_press(null, _talk_notify_text(reason, null, ref))
   const fallback_cur = target => _talk_press(null, _talk_notify_text(reason, target?.name, target ? target.saved_id : ref))
   if (!_corpus_current(window) || _held()) return fallback_id()
   const kind = _talk_kind(item)
-  if (kind == 'follow') return _talk_can_deliver_once() ? _talk_press(item, child_text) : fallback_cur(item)
+  const one_window = once || _talk_can_deliver_once()
+  if (kind == 'follow') return one_window ? _talk_press(item, child_text) : fallback_cur(item)
   if (kind != 'name') return fallback_cur(item)
-  if (!id || !_talk_can_name_default() || !_talk_can_deliver_once() || window._todoer_talk_naming) return fallback_id()
+  if (!id || !_talk_can_name_default() || !one_window || window._todoer_talk_naming) return fallback_id()
   const fail = err => console.error(`todoer: voice talk naming failed: ${err?.message ?? err?.reason ?? String(err)}`)
   try {
     Promise.resolve(window._name_item_default.call(window, id)).then(name => {
@@ -3119,6 +3132,27 @@ function _talk_notify_run(item, reason) {
       else fallback_id()
     }).then(undefined, fail)
   } catch (err) { fail(err) }
+}
+function _talk_alt_held() {
+  const now = Date.now()
+  const { last_tick, hold_until = 0 } = _todoer?.store ?? {}
+  return now < _resume_hold({ last_tick, now, hold_until })
+}
+function _talk_alt_ready() {
+  return _talk_can_bg_text() && !_notify_account_left() && !_notify_fixed_view()
+}
+function _talk_alt_target(named = _selected_item()) {
+  if (!_talk_alt_ready()) return null
+  const item = _talk_saved_item(named?.saved_id)
+  return item && item.id === named.id ? item : null
+}
+function _talk_alt_kind(item) {
+  if (!item) return null
+  if (!_corpus_current(window) || _talk_alt_held()) return 'new'
+  const kind = _talk_kind(item)
+  if (kind == 'follow') return 'follow'
+  if (kind == 'name' && item.id && _talk_can_name_default() && !window._todoer_talk_naming) return 'name'
+  return 'new'
 }
 const _talk_titles = { name: 'Ask for a name, then voice chat (Shift+v)', new: 'Start a new voice chat (Shift+v)' }
 function _talk_kind(item) {
@@ -3390,8 +3424,9 @@ function _row_step(id, by) {
 // and the done key never becomes the way to clear a bell (the owner, 2026-11-25: "i don't want to
 // accidentally remove an actual task row, since clearing a notification is a much lighter
 // operation"). Only a plain press counts (except Shift+h, which follows the selected saved item's
-// history link whenever available, whether last-change view is on or off, and Shift+j/k, which
-// step and select saved rows with force_other like Shift+click, repeating while held), and never
+// history link whenever available, whether last-change view is on or off, Shift+j/k, which
+// step and select saved rows with force_other like Shift+click, repeating while held, Shift+v
+// for voice chat, and Alt+v for the notification talk action on the selected saved item), and never
 // while a field has the focus. True where the key was the rows'
 function _on_row_key(key, e) {
   const shift_history = key == 'KeyH' && !!e?.shiftKey
@@ -3400,9 +3435,10 @@ function _on_row_key(key, e) {
   const dnd = !shift_history && key == 'KeyZ' // do-not-disturb switch, on every non-fixed view
   const win = !shift_history && key == 'KeyW' // the window's switch, wherever its button shows
   const talk = key == 'KeyV' && !!e?.shiftKey
-  const voice = key == 'KeyV' && !talk // voice hook, wherever its button shows
-  if ((!shift_history && !talk && !by && !bin && !dnd && !win && !voice) || e?.metaKey || e?.ctrlKey || e?.altKey || (!shift_history && !talk && !by && e?.shiftKey)) return false
-  if (talk && e && window._todoer_talk_event === e) return true
+  const alt_talk = key == 'KeyV' && !!e?.altKey && !e?.shiftKey
+  const voice = key == 'KeyV' && !talk && !alt_talk // voice hook, wherever its button shows
+  if ((!shift_history && !talk && !alt_talk && !by && !bin && !dnd && !win && !voice) || e?.metaKey || e?.ctrlKey || (!alt_talk && e?.altKey) || (!shift_history && !talk && !by && e?.shiftKey)) return false
+  if ((talk || alt_talk) && e && window._todoer_talk_event === e) return true
   if (_in_field()) return false
   if (talk) {
     if (!_talk_has()) return false
@@ -3414,6 +3450,17 @@ function _on_row_key(key, e) {
     if (kind == 'held') return false
     if (e) window._todoer_talk_event = e
     if (!e?.repeat) _talk_run(kind, named)
+    return true
+  }
+  if (alt_talk) {
+    if (!_talk_alt_ready()) return false
+    // require box text and applied query to select the same item (like Shift+v and _pressed_item)
+    const named = _selected_item(), drafted = _selected_item(typeof MindBox != 'undefined' ? MindBox.get?.() ?? '' : '')
+    if ((named?.id ?? null) !== (drafted?.id ?? null)) return false
+    const item = _talk_saved_item(named?.saved_id)
+    if (!item || item.id !== named.id) return false
+    if (e) window._todoer_talk_event = e
+    if (!e?.repeat) _talk_notify_run(item, null, { once: true })
     return true
   }
   if (shift_history) {
@@ -3544,6 +3591,9 @@ const _ROW_SHORTCUTS = [
   { keys: 'Shift+v', does: 'talk in this chat', when: 'a voice chat function is set and the selected item is a saved, uniquely named chat or todo', active: () => _talk_has() && _talk_kind(_selected_item()) == 'follow' },
   { keys: 'Shift+v', does: 'name this item, then talk', when: 'a voice chat function and item naming are set and the selected item is a saved chat or todo without a unique name', active: () => _talk_has() && _talk_kind(_selected_item()) == 'name' },
   { keys: 'Shift+v', does: 'start a new voice chat', when: 'a voice chat function is set and no chatty item is selected', active: () => _talk_has() && _talk_kind(_selected_item()) == 'new' },
+  { keys: 'Alt+v', does: 'talk about this item in this chat', when: 'a background-text voice chat function is set on a writable view and the selected item is a saved, uniquely named chat or todo', active: () => _talk_alt_kind(_talk_alt_target()) == 'follow' },
+  { keys: 'Alt+v', does: 'name this item, then talk about it', when: 'a background-text voice chat function and silent item naming are set on a writable view and the selected item is a saved chat or todo without a unique name', active: () => _talk_alt_kind(_talk_alt_target()) == 'name' },
+  { keys: 'Alt+v', does: 'start a new voice chat about this item', when: 'a background-text voice chat function is set on a writable view and another saved item is selected', active: () => _talk_alt_kind(_talk_alt_target()) == 'new' },
   // (do-not-disturb key, as _on_row_key and _dnd_toggle decide it: no row need be selected)
   { keys: 'z', does: 'turn on do not disturb', when: 'do not disturb is off', active: () => !_notify_fixed_view() && !_dnd_on() },
   { keys: 'z', does: 'turn off do not disturb', when: 'do not disturb is on', active: () => !_notify_fixed_view() && _dnd_on() },
@@ -5657,7 +5707,8 @@ const NOTIFY_TEST_DELAY_MS = 5000 // a named item's test notification shows this
 // 2026-11-25: "i don't have a way to trigger them", "which i can then click and observe"): a
 // SAMPLE for the item through the real delivery and its click (_notify_click, through the
 // worker's relay or the page): a todo's under its task's reason where that is one that notifies
-// (`question` otherwise), a chat's last reply under `reply`, any other item's as an agent's write
+// (`question` otherwise, with `talk_reason: false` so the talk action carries no reason tag for
+// that sample), a chat's last reply under `reply`, any other item's as an agent's write
 // of it under `item`. A real event's card can differ: a delegated todo's check-in is one that
 // does not stay on screen, and this shows its question, which does. A todo is told as the list
 // tells one, by its VISIBLE tags: an item that only depends on the todo tag through a hidden tag
@@ -5669,9 +5720,10 @@ function _notify_test(item) {
   const click = () => _notify_click(item.id)
   if (item.tags_visible?.includes('#todo')) {
     const state = _task_state(item)
-    const reason = NOTIFY_REASONS.includes(state?.reason) && state.reason != 'reply' && state.reason != 'item' ? state.reason : 'question'
+    const task_reason = NOTIFY_REASONS.includes(state?.reason) && state.reason != 'reply' && state.reason != 'item' ? state.reason : null
+    const reason = task_reason ?? 'question'
     const shown = _visible(_extract_todo_snippet(item) ?? '').replace(/\s+/g, ' ')
-    return _notify_result(_notify_show({ reason, shown, label: item.label, parent: state?.parent ? _parent_of(state.parent) : null, id }, click))
+    return _notify_result(_notify_show({ reason, ...(task_reason ? {} : { talk_reason: false }), shown, label: item.label, parent: state?.parent ? _parent_of(state.parent) : null, id }, click))
   }
   const rep = _vault_replies(item.read())
   if (rep.replies) {
@@ -6005,7 +6057,7 @@ function _notify_show(facts, onclick, wait = NOTIFY_SW_WAIT_MS, { automatic = fa
       const extra = {}
       if (target && _notify_can_quiet('talk') && _talk_can_bg_text()) {
         actions.push({ action: _talk_notify.action, title: _talk_notify.title })
-        const reason = _talk_notify_reason(facts.reason)
+        const reason = facts.talk_reason === false ? null : _talk_notify_reason(facts.reason)
         if (reason) extra.reason = reason
       }
       if (target && snap && _notify_can_quiet(snap.action)) {
