@@ -29,7 +29,7 @@ const voicePick = () => [
 ]
 const dndPick = () => [
   ...(src.match(/(?<=^|\n)const (?:DND_KEY|_dnd_\w+|_in_field) = (?:[^\n]*\{\n[\s\S]*?\n\}|[^\n]*)(?=\n|$)/g) ?? []).map(s => s.replace(/^const /, 'var ')),
-  ...optPickTop(['_widget_options', '_notify_fixed_view', '_held_listed', ...(src.match(/\n(?:async )?function _dnd_\w+\(/g) ?? []).map(s => s.slice(s.indexOf('_dnd_'), -1))]),
+  ...optPickTop(['_widget_options', '_notify_fixed_view', '_notify_account_left', '_held_listed', ...(src.match(/\n(?:async )?function _dnd_\w+\(/g) ?? []).map(s => s.slice(s.indexOf('_dnd_'), -1))]),
   ...voicePick(),
   ...notifyBtnPick(),
 ]
@@ -8530,6 +8530,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     {
       const wantAction = [{ action: 'talk', title: 'Talk about this' }]
       const prefix = "[voice] Tell me about this:"
+      const bare = "[voice] Tell me about this"
       const NOTIFY_CLICK_TALK_TYPE = 'mindpage:notificationclick:talk'
       const NOTIFY_CLICK_TALK_QUERY = 'mindpage:notificationclick:talk:query'
       const makeTalkFn = (fn = () => {}) => Object.assign(fn, { supportsText: true, supportsBackgroundText: true })
@@ -8662,12 +8663,17 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           ])
         check('notify talk text composed at delivery (todo bell, reply, item, hostile title)',
           [rBell.text, rRep.text, rItm.text, rXss.text],
-          [`${prefix} [question] t_bell`, `${prefix} [reply] c_rep`, `${prefix} [item] t_itm`, `${prefix} [blocked] t_xss`])
+          [
+            '[voice] Tell me about this question: t_bell',
+            '[voice] Tell me about this reply: c_rep',
+            '[voice] Tell me about this item: t_itm',
+            '[voice] Tell me what blocks this: t_xss',
+          ])
 
         // renaming the receiving notebook's item after show changes the delivered text (proves delivery-time composition)
         todo.name = '#renamed_bell'
         const rRenamed = await deliverTag('todoer:s-bell', 'd-bell-2')
-        check('notify talk text reads receiving item live at delivery', rRenamed.text, `${prefix} [question] renamed_bell`)
+        check('notify talk text reads receiving item live at delivery', rRenamed.text, '[voice] Tell me about this question: renamed_bell')
 
         // tampered card reason is dropped and any injected data.talk is ignored
         const nBefore = calls.length
@@ -8703,8 +8709,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         check('notify talk text (strict parts): a name, an id or a reason of another shape is left out, never rewritten',
           [env._talk_notify_text('blocked', '#a<b>', 's-1'), env._talk_notify_text('blocked', '#t x', 'a b'), env._talk_notify_text('a b<', 'no_hash', 'ok-1'), env._talk_notify_text(null, null, null),
             env._talk_notify_text('reply', '#chat/vault/117', 's-9'), env._talk_notify_text('reply', '#' + 'a'.repeat(121), 'i'.repeat(121)), env._talk_notify_text('blocked', '#' + macro, macro), env._talk_notify_text('blocked', '#t #todo', '#todo')],
-          [`${prefix} [blocked] id:s-1`, `${prefix} [blocked]`, `${prefix} id:ok-1`, prefix,
-            `${prefix} [reply] chat/vault/117`, `${prefix} [reply]`, `${prefix} [blocked]`, `${prefix} [blocked]`])
+          ['[voice] Tell me what blocks this: id:s-1', '[voice] Tell me what blocks this', '[voice] Tell me about this: id:ok-1', bare,
+            '[voice] Tell me about this reply: chat/vault/117', '[voice] Tell me about this reply', '[voice] Tell me what blocks this', '[voice] Tell me what blocks this'])
       }
 
       // (d) Dedicated talk message handling, dedup, ordinary click/query action guards, empty-string action, flag drops, fixed shared view, left account
@@ -8719,7 +8725,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         f.postedToWorker.length = 0
         await s.env._notify_show({ reason: 'question', shown: '#todo discuss plan', label: '#t_clk', parent: null, id: 's-clk' }, () => {}, 50)
         const [card] = await f.reg.getNotifications({ tag: 'todoer:s-clk' })
-        const wantText = `${prefix} [question] t_clk`
+        const wantText = '[voice] Tell me about this question: t_clk'
 
         const qHandled = s.env._on_notify_message({ source: f.worker, data: { type: NOTIFY_CLICK_TALK_QUERY, id: 'q-talk', tag: card.options.tag, data: card.options.data, action: 'talk' } })
         check('notify talk query: answers status without calling _voice_talk, focusing, or selecting',
@@ -8892,8 +8898,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             [
               true, true,
               [
-                { item: { id: 'nt', saved_id: 's-nt', label: '#t_nt', name: '#t_nt' }, text: `${prefix} [done]` },
-                { item: { id: 'nt', saved_id: 's-nt', label: '#t_nt', name: '#t_nt' }, text: prefix },
+                { item: { id: 'nt', saved_id: 's-nt', label: '#t_nt', name: '#t_nt' }, text: '[voice] Tell me what was done here' },
+                { item: { id: 'nt', saved_id: 's-nt', label: '#t_nt', name: '#t_nt' }, text: bare },
               ],
               [], [], 0, [],
               [{ type: NOTIFY_CLICK_RECEIVED, id: 'c-nt-1' }, { type: NOTIFY_CLICK_RECEIVED, id: 'c-nt-2' }],
@@ -8909,7 +8915,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           const ok = r.sendTalk('c-vc-1', 's-vc1', 'reply')
           check('notify talk child (named chat): passes named chat item with reason-only child text',
             [ok, r.calls, r.defaultCalls, r.promptCalls],
-            [true, [{ item: { id: 'vc1', saved_id: 's-vc1', label: '#chat/vault/1', name: '#chat/vault/1' }, text: `${prefix} [reply]` }], [], []])
+            [true, [{ item: { id: 'vc1', saved_id: 's-vc1', label: '#chat/vault/1', name: '#chat/vault/1' }, text: '[voice] Tell me about this reply' }], [], []])
         }
 
         // unnamed todo with _name_item_default: remembers/acks before resolution, dedups duplicate delivery during and after, rereads named record, calls once
@@ -8939,7 +8945,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               true,
               ['ut'],
               [],
-              [{ item: { id: 'ut', saved_id: 's-ut', label: '#thread_0', name: '#thread_0' }, text: `${prefix} [done]` }],
+              [{ item: { id: 'ut', saved_id: 's-ut', label: '#thread_0', name: '#thread_0' }, text: '[voice] Tell me what was done here' }],
               0,
               [],
               [],
@@ -8949,11 +8955,11 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         // owner decision: unnamed todos held by an agent, with a waiting proposal, or carrying /land on the first line are each named silently and then get a child chat
         {
           const ownerDecisionCases = [
-            ['agent-held todo', { held: 'agent', reason: 'delegated', phase: 'working', acked: {} }, '#todo monitor job', 'checkin'],
-            ['waiting proposal todo', { held: 'owner', reason: 'proposal', phase: 'idle', worktree: 'chat_1', acked: {} }, '#todo review proposal', 'proposal'],
-            ['todo with /land on first line', { held: 'owner', reason: 'done', phase: 'idle', acked: {} }, '#todo ship it /land', 'done'],
+            ['agent-held todo', { held: 'agent', reason: 'delegated', phase: 'working', acked: {} }, '#todo monitor job', 'checkin', '[voice] Tell me about this check-in'],
+            ['waiting proposal todo', { held: 'owner', reason: 'proposal', phase: 'idle', worktree: 'chat_1', acked: {} }, '#todo review proposal', 'proposal', '[voice] Tell me about this proposal'],
+            ['todo with /land on first line', { held: 'owner', reason: 'done', phase: 'idle', acked: {} }, '#todo ship it /land', 'done', '[voice] Tell me what was done here'],
           ]
-          for (const [label, st, body, reason] of ownerDecisionCases) {
+          for (const [label, st, body, reason, wantChildText] of ownerDecisionCases) {
             let r
             r = setupChild({
               nameDefault: (_id, s) => { r.renameItem(s.byRef.get('od'), '#thread_0'); return Promise.resolve('#thread_0') },
@@ -8963,21 +8969,22 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             await tick()
             check(`notify talk child (owner decision — ${label}): named silently then attaches child chat`,
               [r.defaultCalls, r.calls, r.s.consoleErrors],
-              [['od'], [{ item: { id: 'od', saved_id: 's-od', label: '#thread_0', name: '#thread_0' }, text: `${prefix} [${reason}]` }], []])
+              [['od'], [{ item: { id: 'od', saved_id: 's-od', label: '#thread_0', name: '#thread_0' }, text: wantChildText }], []])
           }
         }
 
         // every way back to the former call (each holding all other conditions true)
         {
+          const doneText = '[voice] Tell me what was done here'
           const cases = [
-            ['function missing', { }, 0, `${prefix} [done] id:s-fb`],
-            ['naming returns null', { nameDefault: () => Promise.resolve(null) }, 1, `${prefix} [done] id:s-fb`],
-            ['naming returns empty string', { nameDefault: () => Promise.resolve('') }, 1, `${prefix} [done] id:s-fb`],
-            ['corpus not server-confirmed', { nameDefault: () => Promise.resolve('#thread_0'), serverConfirmed: false }, 0, `${prefix} [done] id:s-fb`],
-            ['corpus stream not current', { nameDefault: () => Promise.resolve('#thread_0'), serverCurrent: false }, 0, `${prefix} [done] id:s-fb`],
-            ['manual naming under way', { nameDefault: () => Promise.resolve('#thread_0'), manualNaming: {} }, 0, `${prefix} [done] id:s-fb`],
-            ['_customize_child missing (held)', { withCustomize: false, nameDefault: () => Promise.resolve('#thread_0') }, 0, `${prefix} [done] id:s-fb`],
-            ['window._name_item missing (held)', { withPromptName: false, nameDefault: () => Promise.resolve('#thread_0') }, 0, `${prefix} [done] id:s-fb`],
+            ['function missing', { }, 0, `${doneText}: id:s-fb`],
+            ['naming returns null', { nameDefault: () => Promise.resolve(null) }, 1, `${doneText}: id:s-fb`],
+            ['naming returns empty string', { nameDefault: () => Promise.resolve('') }, 1, `${doneText}: id:s-fb`],
+            ['corpus not server-confirmed', { nameDefault: () => Promise.resolve('#thread_0'), serverConfirmed: false }, 0, `${doneText}: id:s-fb`],
+            ['corpus stream not current', { nameDefault: () => Promise.resolve('#thread_0'), serverCurrent: false }, 0, `${doneText}: id:s-fb`],
+            ['manual naming under way', { nameDefault: () => Promise.resolve('#thread_0'), manualNaming: {} }, 0, `${doneText}: id:s-fb`],
+            ['_customize_child missing (held)', { withCustomize: false, nameDefault: () => Promise.resolve('#thread_0') }, 0, `${doneText}: id:s-fb`],
+            ['window._name_item missing (held)', { withPromptName: false, nameDefault: () => Promise.resolve('#thread_0') }, 0, `${doneText}: id:s-fb`],
           ]
           for (const [label, opts, wantNameCalls, wantText] of cases) {
             const r = setupChild(opts)
@@ -8999,7 +9006,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             r.sendTalk('c-sn', 's-sn', 'done')
             check(`notify talk child fallback (named todo, ${label}): uses saved id`,
               [r.defaultCalls.length, r.calls],
-              [0, [{ item: null, text: `${prefix} [done] id:s-sn` }]])
+              [0, [{ item: null, text: `${doneText}: id:s-sn` }]])
           }
 
           // resume hold on fake clock: pre-naming (named and unnamed), during hold, after hold clears, and post-naming
@@ -9018,9 +9025,9 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             check('notify talk child fallback (resume hold on fake clock, named todo): falls back with id: while held, attaches child after hold clears',
               rHoldN.calls,
               [
-                { item: null, text: `${prefix} [done] id:s-hn` },
-                { item: null, text: `${prefix} [done] id:s-hn` },
-                { item: { id: 'hn', saved_id: 's-hn', label: '#t_hn', name: '#t_hn' }, text: `${prefix} [done]` },
+                { item: null, text: `${doneText}: id:s-hn` },
+                { item: null, text: `${doneText}: id:s-hn` },
+                { item: { id: 'hn', saved_id: 's-hn', label: '#t_hn', name: '#t_hn' }, text: doneText },
               ])
 
             // unnamed todo under resume hold -> skips naming with id: fallback while held, names and attaches after hold clears
@@ -9046,8 +9053,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
                 0,
                 ['hu'],
                 [
-                  { item: null, text: `${prefix} [done] id:s-hu` },
-                  { item: { id: 'hu', saved_id: 's-hu', label: '#thread_0', name: '#thread_0' }, text: `${prefix} [done]` },
+                  { item: null, text: `${doneText}: id:s-hu` },
+                  { item: { id: 'hu', saved_id: 's-hu', label: '#thread_0', name: '#thread_0' }, text: doneText },
                 ],
               ])
 
@@ -9062,7 +9069,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             await tick()
             check('notify talk child fallback (resume hold starts mid-flight): falls back using saved id',
               [rHoldPost.calls, rHoldPost.s.consoleErrors],
-              [[{ item: null, text: `${prefix} [done] id:s-hp` }], []])
+              [[{ item: null, text: `${doneText}: id:s-hp` }], []])
           }
 
           // worker guarantee missing (talkOnce absent or non-boolean) -> degrades both named and unnamed todos
@@ -9080,7 +9087,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             await tick()
             check(`notify talk child fallback (talkOnce=${JSON.stringify(flag)}): degrades named and unnamed todos to former call`,
               [rF.calls, rN.defaultCalls.length, rN.calls],
-              [[{ item: null, text: `${prefix} [done] t_of` }], 0, [{ item: null, text: `${prefix} [done] id:s-on` }]])
+              [[{ item: null, text: `${doneText}: t_of` }], 0, [{ item: null, text: `${doneText}: id:s-on` }]])
           }
 
           // item that takes no chat (plain note -> kind 'new')
@@ -9090,7 +9097,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           await tick()
           check('notify talk child fallback (item takes no chat): uses top-level call without naming',
             [rNote.defaultCalls.length, rNote.calls, rNote.s.consoleErrors],
-            [0, [{ item: null, text: `${prefix} [item] note_plain` }], []])
+            [0, [{ item: null, text: '[voice] Tell me about this item: note_plain' }], []])
 
           // post-naming stale corpus, deleted/changed item, non-hash name, or lost follow
           for (const [label, onResolve] of [
@@ -9108,7 +9115,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             await tick()
             check(`notify talk child fallback (${label}): falls back using saved id`,
               [r.calls, r.s.consoleErrors],
-              [[{ item: null, text: `${prefix} [done] id:s-pm` }], []])
+              [[{ item: null, text: `${doneText}: id:s-pm` }], []])
           }
 
           // named item loses chat eligibility before reread -> single top-level fallback using live name
@@ -9125,7 +9132,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           await tick()
           check('notify talk child fallback (reread item no longer follow): single top-level fallback',
             [rLost.defaultCalls.length, rLost.calls, rLost.s.consoleErrors],
-            [1, [{ item: null, text: `${prefix} [done] thread_9` }], []])
+            [1, [{ item: null, text: `${doneText}: thread_9` }], []])
         }
 
         // quiet end's three cases while naming is pending: account left, background capability gone, fixed shared view
@@ -9188,7 +9195,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             await tick()
             check(`notify talk child failure (${mode} after naming): logged once, no fallback to a second chat`,
               [rVoice.calls, rVoice.s.consoleErrors.length, /voice (?:reject|sync boom)/.test(rVoice.s.consoleErrors[0] ?? '')],
-              [[{ item: { id: 'fn', saved_id: 's-fn', label: '#thread_0', name: '#thread_0' }, text: `${prefix} [done]` }], 1, true])
+              [[{ item: { id: 'fn', saved_id: 's-fn', label: '#thread_0', name: '#thread_0' }, text: '[voice] Tell me what was done here' }], 1, true])
           }
         }
 
@@ -9211,7 +9218,114 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           await tick()
           check('notify talk child (hostile text, label, reply, and reason): exact child text carries only prefix and validated reason',
             [r.calls[0].text, r.calls[1].text, rU.calls[0].text],
-            [`${prefix} [blocked]`, prefix, `${prefix} [blocked]`])
+            ['[voice] Tell me what blocks this', bare, '[voice] Tell me what blocks this'])
+        }
+
+        // (f) Bare text without colon vs colon with reason/name/id, and _notify_test card data.reason rule
+        {
+          const calls = []
+          const fn = makeTalkFn(arg => { calls.push(arg) })
+          const f = fakeSW()
+          const s = makeEnv({
+            sw: f.sw,
+            talkRelay: true,
+            windowExtra: {
+              _voice_talk: fn,
+              _notification_click_talk_once: true,
+              _notification_click_quiet_actions: ['talk', 'done', 'bell', 'snooze'],
+              _customize_child: (parent, t) => (parent?.tags?.includes('#todo') || parent?.tags?.includes('#chat') ? t : ''),
+              _name_item: () => Promise.resolve(null),
+            },
+          })
+          const REPLY_TEST = "#c_t\n<<user>> hi\n<<agent('vault/default · run ab12cd34 · 1s')>>\n<!--inert-->\nThe answer.\n<!--/inert-->"
+          const tPlain = s.makeTodo('tp', null, '#t_tp\n#todo plain task')
+          const tDeleg = s.makeTodo('td', { held: 'agent', reason: 'delegated', epoch: 1 }, '#t_td\n#todo running task')
+          const tSynthRep = s.makeTodo('tsr', { held: 'owner', reason: 'reply', epoch: 1 }, '#t_tsr\n#todo synth reply')
+          const tSynthItm = s.makeTodo('tsi', { held: 'owner', reason: 'item', epoch: 1 }, '#t_tsi\n#todo synth item')
+          const tQuestion = s.makeTodo('tq', { held: 'owner', reason: 'question', epoch: 1 }, '#t_tq\n#todo real question')
+          const tBlocked = s.makeTodo('tb', { held: 'owner', reason: 'blocked', epoch: 1 }, '#t_tb\n#todo blocked task')
+          const cRep = s.makeChat('cr', REPLY_TEST)
+          const note = s.addItem({
+            id: 'np', saved_id: 's-np', name: '#n_np', label: '#n_np',
+            tags: [], tags_visible: [], text: '#n_np\nPlain note line',
+            read: () => '#n_np\nPlain note line', _global_store: {},
+          })
+
+          // One row per notification kind (all 11 known kinds, unknown valid kind, prototype-key unknown kind, and no kind): child, name, and id forms
+          for (const [label, kind, wantChild, wantNamed, wantId] of [
+            ['question', 'question', '[voice] Tell me about this question', '[voice] Tell me about this question: thread_101/0', '[voice] Tell me about this question: id:s-1'],
+            ['checkin', 'checkin', '[voice] Tell me about this check-in', '[voice] Tell me about this check-in: thread_101/0', '[voice] Tell me about this check-in: id:s-1'],
+            ['done', 'done', '[voice] Tell me what was done here', '[voice] Tell me what was done here: thread_101/0', '[voice] Tell me what was done here: id:s-1'],
+            ['blocked', 'blocked', '[voice] Tell me what blocks this', '[voice] Tell me what blocks this: thread_101/0', '[voice] Tell me what blocks this: id:s-1'],
+            ['proposal', 'proposal', '[voice] Tell me about this proposal', '[voice] Tell me about this proposal: thread_101/0', '[voice] Tell me about this proposal: id:s-1'],
+            ['budget', 'budget', '[voice] Tell me about this budget stop', '[voice] Tell me about this budget stop: thread_101/0', '[voice] Tell me about this budget stop: id:s-1'],
+            ['reply', 'reply', '[voice] Tell me about this reply', '[voice] Tell me about this reply: thread_101/0', '[voice] Tell me about this reply: id:s-1'],
+            ['item', 'item', '[voice] Tell me about this item', '[voice] Tell me about this item: thread_101/0', '[voice] Tell me about this item: id:s-1'],
+            ['interrupted', 'interrupted', '[voice] Tell me why this was interrupted', '[voice] Tell me why this was interrupted: thread_101/0', '[voice] Tell me why this was interrupted: id:s-1'],
+            ['taken', 'taken', '[voice] Tell me about this take-back', '[voice] Tell me about this take-back: thread_101/0', '[voice] Tell me about this take-back: id:s-1'],
+            ['unsnoozed', 'unsnoozed', '[voice] Tell me about this reminder', '[voice] Tell me about this reminder: thread_101/0', '[voice] Tell me about this reminder: id:s-1'],
+            ['unknown kind', 'custom', '[voice] Tell me about this: [custom]', '[voice] Tell me about this: [custom] thread_101/0', '[voice] Tell me about this: [custom] id:s-1'],
+            ['prototype key unknown kind', 'constructor', '[voice] Tell me about this: [constructor]', '[voice] Tell me about this: [constructor] thread_101/0', '[voice] Tell me about this: [constructor] id:s-1'],
+            ['no kind (null)', null, '[voice] Tell me about this', '[voice] Tell me about this: thread_101/0', '[voice] Tell me about this: id:s-1'],
+            ['no kind (undefined)', undefined, '[voice] Tell me about this', '[voice] Tell me about this: thread_101/0', '[voice] Tell me about this: id:s-1'],
+          ]) {
+            check(`notify talk text (${label}): exact child, named fallback, and id fallback strings`,
+              [
+                s.env._talk_notify_text(kind),
+                s.env._talk_notify_text(kind, '#thread_101/0', 's-1'),
+                s.env._talk_notify_text(kind, null, 's-1'),
+              ],
+              [wantChild, wantNamed, wantId])
+          }
+
+          for (const it of [tPlain, tDeleg, tSynthRep, tSynthItm, tQuestion, tBlocked, cRep, note]) await s.env._notify_test(it)
+          const cardOf = async tag => (await f.reg.getNotifications({ tag }))[0]
+          const cPlain = await cardOf('todoer:s-tp')
+          const cDeleg = await cardOf('todoer:s-td')
+          const cSynthRep = await cardOf('todoer:s-tsr')
+          const cSynthItm = await cardOf('todoer:s-tsi')
+          const cQuestion = await cardOf('todoer:s-tq')
+          const cBlocked = await cardOf('todoer:s-tb')
+          const cChat = await cardOf('todoer:s-cr')
+          const cNote = await cardOf('todoer:s-np')
+          check('_notify_test talk card data.reason: omitted for plain/delegated/synthetic sample todos, kept for real task reasons, chat reply, and plain item; card look and buttons unchanged',
+            {
+              plain: { title: cPlain.title, body: cPlain.options.body, req: cPlain.options.requireInteraction, actions: cPlain.options.actions, hasReason: 'reason' in cPlain.options.data, data: cPlain.options.data },
+              deleg: { title: cDeleg.title, hasReason: 'reason' in cDeleg.options.data, data: cDeleg.options.data },
+              synth: ['reason' in cSynthRep.options.data, 'reason' in cSynthItm.options.data],
+              realQuestion: { title: cQuestion.title, data: cQuestion.options.data },
+              realBlocked: { title: cBlocked.title, data: cBlocked.options.data },
+              chat: { title: cChat.title, reason: cChat.options.data.reason, actions: cChat.options.actions },
+              note: { title: cNote.title, data: cNote.options.data },
+            },
+            {
+              plain: {
+                title: '[question] plain task',
+                body: '#t_tp',
+                req: true,
+                actions: [{ action: 'talk', title: 'Talk about this' }, { action: 'done', title: 'Done' }],
+                hasReason: false,
+                data: { source: 'todoer', item: 's-tp' },
+              },
+              deleg: { title: '[question] running task', hasReason: false, data: { source: 'todoer', item: 's-td' } },
+              synth: [false, false],
+              realQuestion: { title: '[question] real question', data: { source: 'todoer', item: 's-tq', reason: 'question' } },
+              realBlocked: { title: '[blocked] blocked task', data: { source: 'todoer', item: 's-tb', reason: 'blocked' } },
+              chat: { title: '[reply] #c_cr', reason: 'reply', actions: [{ action: 'talk', title: 'Talk about this' }, { action: 'bell', title: 'Clear bell' }] },
+              note: { title: '[item] #n_np', data: { source: 'todoer', item: 's-np', reason: 'item' } },
+            })
+
+          // Clicking Talk about this on the plain-todo test card delivers exact bare sentence, while real-reason test card uses its kind's sentence
+          s.env._on_notify_message({ source: f.worker, data: { type: NOTIFY_CLICK_TALK_TYPE, id: 'c-tp', tag: 'todoer:s-tp', data: cPlain.options.data, action: 'talk' } })
+          s.env._on_notify_message({ source: f.worker, data: { type: NOTIFY_CLICK_TALK_TYPE, id: 'c-tq', tag: 'todoer:s-tq', data: cQuestion.options.data, action: 'talk' } })
+          s.env._on_notify_message({ source: f.worker, data: { type: NOTIFY_CLICK_TALK_TYPE, id: 'c-np', tag: 'todoer:s-np', data: cNote.options.data, action: 'talk' } })
+          check('_notify_test talk click: plain todo sends bare sentence, real question uses question sentence, plain item uses item sentence and name',
+            calls.map(c => ({ id: c.item?.id ?? null, text: c.text })),
+            [
+              { id: 'tp', text: '[voice] Tell me about this' },
+              { id: 'tq', text: '[voice] Tell me about this question' },
+              { id: null, text: '[voice] Tell me about this item: n_np' },
+            ])
         }
       }
 
@@ -13020,7 +13134,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         const rowShortcuts = s.eval('_ROW_SHORTCUTS')
         const binKeysObj = s.eval('_BIN_KEYS')
         const binKeyLetters = Object.keys(binKeysObj).map(k => k.replace(/^Key/, '').toLowerCase())
-        const expectedKeys = [...new Set(['j', 'k', 'Shift+j', 'Shift+k', 'v', 'Shift+v', 'w', 'z', 'Shift+h', ...binKeyLetters])].sort()
+        const expectedKeys = [...new Set(['j', 'k', 'Shift+j', 'Shift+k', 'v', 'Shift+v', 'Alt+v', 'w', 'z', 'Shift+h', ...binKeyLetters])].sort()
         const listedKeys = [...new Set(rowShortcuts.map(e => e.keys))].sort()
         const shapesOk = rowShortcuts.every(e =>
           typeof e.keys == 'string' && e.keys.length > 0 &&
@@ -13029,9 +13143,9 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           typeof e.active == 'function' &&
           e.context === undefined,
         )
-        check('_ROW_SHORTCUTS: 24 entries cover every key of _BIN_KEYS plus j, k, Shift+j, Shift+k, v, Shift+v, w, z, and Shift+h, with no extra keys, and valid shapes',
+        check('_ROW_SHORTCUTS: 27 entries cover every key of _BIN_KEYS plus j, k, Shift+j, Shift+k, v, Shift+v, Alt+v, w, z, and Shift+h, with no extra keys, and valid shapes',
           [rowShortcuts.length, listedKeys, shapesOk],
-          [24, expectedKeys, true])
+          [27, expectedKeys, true])
 
         // Build widgets covering every mounted row state:
         // main: m1 (start, plain), m2 (middle, bell), repMid (reply with bell, middle), m3 (end, plain), repEnd (reply without bell, end)
@@ -13273,6 +13387,9 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               'Shift+v:a voice chat function is set and the selected item is a saved, uniquely named chat or todo',
               'Shift+v:a voice chat function and item naming are set and the selected item is a saved chat or todo without a unique name',
               'Shift+v:a voice chat function is set and no chatty item is selected',
+              'Alt+v:a background-text voice chat function is set on a writable view and the selected item is a saved, uniquely named chat or todo',
+              'Alt+v:a background-text voice chat function and silent item naming are set on a writable view and the selected item is a saved chat or todo without a unique name',
+              'Alt+v:a background-text voice chat function is set on a writable view and another saved item is selected',
               'z:do not disturb is off',
               'z:do not disturb is on',
               'w:another window of the app is open, and this window is not linked',
@@ -24763,7 +24880,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             ['A_show'],
             [],
             [],
-            [{ item: null, text: `${talkPrefix} [blocked] secret_plan` }],
+            [{ item: null, text: '[voice] Tell me what blocks this: secret_plan' }],
             [],
             [],
             0,
@@ -24837,7 +24954,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           const ordinaryMsgs = h.probed.filter(p => p.type === NOTIFICATION_CLICK_TYPE || p.type === NOTIFICATION_CLICK_QUERY)
           check(`notify talk 71t (pre-Talk-button 6a4c7b4 fixture tab showing target, newShows=${newShows}): old tab ignores talk completely and new tab handles it`,
             [ordinaryMsgs, talkClicks, oldReplies, oldCalls, oldWin.focusCalls(), oldWin.selects.length, itemSel(oldWin, 't1'), newCalls, h.focused, h.store.rows.length],
-            [[], ['NEW'], [], [], 0, 0, null, [{ item: null, text: `${talkPrefix} [question] shared_task` }], [], 0])
+            [[], ['NEW'], [], [], 0, 0, null, [{ item: null, text: '[voice] Tell me about this question: shared_task' }], [], 0])
         }
 
         // 71t2. At-most-once talk delivery under real createNotificationClickRelay (fake clock,
@@ -24881,7 +24998,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               ['A'],
               mode === 'unnamed' ? ['t1'] : [],
               [],
-              [{ item: { id: 't1', saved_id: 's_once', label: wantLabel, name: wantLabel }, text: `${talkPrefix} [done]` }],
+              [{ item: { id: 't1', saved_id: 's_once', label: wantLabel, name: wantLabel }, text: '[voice] Tell me what was done here' }],
               [],
             ])
         }
@@ -37311,7 +37428,10 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         src.match(/\nconst _row_has = [^\n]*\n/)[0],
         src.match(/\nconst _ROW_SHORTCUTS = \[[\s\S]*?\n\]\n/)[0],
         src.match(/\nconst _send_linked = [^\n]*\n/)[0],
+        src.match(/\nconst RESUME_GAP_MS = [^\n]*\n/)[0],
+        src.match(/\nconst RESUME_HOLD_MS = [^\n]*\n/)[0],
         ...pick([
+          '_corpus_current', '_resume_hold', '_held',
           '_reply_raw', '_window_target', '_selected_item', '_shown_bell',
           '_bin_buttons', '__bin_buttons', '_bin_buttons_room', '_mounted_lists',
           '_bin_row', '_window_button', '_history_url', '_last_change_can',
@@ -37448,7 +37568,9 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         window: win,
         document: doc,
         AbortController,
-        console: { warn: m => warns.push(m), error: m => errors.push(m) },
+        console: { warn: m => warns.push(m), error: m => errors.push(m), info: () => {} },
+        location: { search: '' },
+        URLSearchParams,
         _todoer: todoer,
         _item: (ref, silent) => {
           lookups.push([ref, silent === true || silent?.silent === true])
@@ -40358,6 +40480,316 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             crossEvent: [['u2'], true, true, null, 'u2'],
           }
         )
+      }
+
+      // 12. Alt+v on the selected item: same path as the notification talk button with no reason, under receipt conditions, with key/modifier/field/dedupe guards and shortcuts rows
+      {
+        const makeBgTalk = (fn = () => {}) => Object.assign(fn, { supportsText: true, supportsBackgroundText: true })
+        const makeAltStage = (opts = {}) => {
+          const s = makeTalkStage(opts)
+          s.win._server_confirmed = true
+          s.win._server_current = true
+          const calls = []
+          const nameCalls = []
+          const defaultCalls = []
+          s.win._voice_talk = makeBgTalk(arg => { calls.push(arg) })
+          s.win._name_item = id => (nameCalls.push(id), Promise.resolve(null))
+          s.win._name_item_default = id => {
+            defaultCalls.push(id)
+            const it = s.list.find(x => x.id == id)
+            if (it) { it.text = '#thread_0 ' + it.text; it._explicitLabel = false; it._explicitName = false; s.reindex() }
+            return Promise.resolve('#thread_0')
+          }
+          return { ...s, calls, nameCalls, defaultCalls }
+        }
+
+        // 12a. Every selected-item case: follow (named todo & vault chat), name (silent default naming + fallbacks), another saved item (named/unnamed/hostile/held), corpus/hold fallback, none, unsaved, linked partner
+        {
+          const s = makeAltStage({ rows: [{ id: 't1' }, { id: 'u1' }] })
+          const chatRoot = s.add('chat', { label: '#chat', name: '#chat', tags: ['#chat'], tags_visible: ['#chat'], text: '#chat root' })
+          const vaultRoute = s.add('cv', { label: '#chat/vault', name: '#chat/vault', tags: ['#chat/vault', '#agent/vault'], tags_visible: ['#chat/vault'], tags_raw: ['#chat/vault', '#_agent/vault'], text: '#chat/vault #_agent/vault #_autodep', tags_hidden: ['#agent/vault', '#autodep'], dependencies: [chatRoot.id] })
+          s.add('vc1', { saved_id: 'sv-vc1', label: '#chat/vault/1', name: '#chat/vault/1', tags: ['#chat/vault/1'], tags_visible: [], text: '#chat/vault/1 hi', dependencies: [chatRoot.id, vaultRoute.id] })
+          s.add('t1', { saved_id: 'sv-t1', tags: ['#todo'], text: '#t1 #todo named task' })
+          s.add('u1', { saved_id: 'sv-u1', tags: ['#todo'], text: 'unnamed #todo task' })
+          s.add('u2', { saved_id: 'sv-u2', tags: ['#todo'], text: 'second unnamed #todo' })
+          s.add('n1', { saved_id: 'sv-n1', label: '#note1', name: '#note1', tags: ['#note1'], tags_visible: ['#note1'], text: '#note1 plain note' })
+          s.add('n2', { saved_id: 'sv-n2', label: '', name: 'id:n2', tags: [], tags_visible: [], text: 'unnamed plain note' })
+          s.add('n3', { saved_id: 'sv-n3', label: '#bad<tag>', name: '#bad<tag>', tags: [], tags_visible: [], text: '#bad<tag> hostile' })
+          s.add('n4', { saved_id: 'bad id!', label: '#bad<tag2>', name: '#bad<tag2>', tags: [], tags_visible: [], text: '#bad<tag2> hostile' })
+          s.add('us1', { saved_id: null, tags: ['#todo'], text: '#us1 #todo unsaved null' })
+          s.add('us2', { saved_id: '', tags: ['#todo'], text: '#us2 #todo unsaved empty' })
+
+          // follow (named todo), works without _notification_click_talk_once and even when Mac Option+v reports e.key === '√'
+          s.box.text = '#t1'
+          const rFollowTodo = s.send('KeyV', { altKey: true, key: '√' })
+          // follow (named vault chat)
+          s.box.text = '#chat/vault/1'
+          const rFollowChat = s.send('KeyV', { altKey: true })
+          // name (unnamed saved todo): calls _name_item_default silently (never _name_item), then child chat with bare text
+          s.box.text = 'id:u1'
+          const rName = s.send('KeyV', { altKey: true })
+          await s.flush()
+          // name fallback when _name_item_default missing -> id:<saved_id>
+          const savedDefault = s.win._name_item_default
+          delete s.win._name_item_default
+          s.box.text = 'id:u2'
+          const rNameNoDefault = s.send('KeyV', { altKey: true })
+          // name fallback when _todoer_talk_naming is set -> id:<saved_id>
+          s.win._name_item_default = savedDefault
+          s.win._todoer_talk_naming = {}
+          const rNameBusy = s.send('KeyV', { altKey: true })
+          delete s.win._todoer_talk_naming
+          // another saved item: named note, unnamed note, hostile label (falls back to id:), hostile label + unsafe id (bare text)
+          s.box.text = '#note1'
+          const rNoteNamed = s.send('KeyV', { altKey: true })
+          s.box.text = 'id:n2'
+          const rNoteUnnamed = s.send('KeyV', { altKey: true })
+          s.box.text = '#bad<tag>'
+          const rNoteHostile = s.send('KeyV', { altKey: true })
+          s.box.text = '#bad<tag2>'
+          const rNoteBothBad = s.send('KeyV', { altKey: true })
+          // corpus not current on named todo -> id:<saved_id>
+          s.win._server_confirmed = false
+          s.box.text = '#t1'
+          const rUncurrent = s.send('KeyV', { altKey: true })
+          s.win._server_confirmed = true
+          // none selected -> does nothing, forwards to prior hook
+          s.box.text = ''
+          const rNone = s.send('KeyV', { altKey: true })
+          // unsaved (saved_id null and '') -> does nothing, forwards to prior hook
+          s.box.text = '#us1'
+          const rUnsavedNull = s.send('KeyV', { altKey: true })
+          s.box.text = '#us2'
+          const rUnsavedEmpty = s.send('KeyV', { altKey: true })
+
+          // saved item with _customize_child missing (kind 'held') -> fallback new chat with strict name
+          const sHeld = makeAltStage({ rows: [{ id: 'h1' }], withHook: 'missing' })
+          sHeld.add('h1', { saved_id: 'sv-h1', tags: ['#todo'], text: '#h1 #todo held item' })
+          sHeld.box.text = '#h1'
+          const rHeldKind = sHeld.send('KeyV', { altKey: true })
+
+          // linked window: no own target, partner showing saved todo with mounted row here
+          const sLink = makeAltStage({ rows: [{ id: 'lt1' }], linked: true, partner: 'p-1' })
+          sLink.add('lt1', { saved_id: 'sv-lt1', tags: ['#todo'], text: '#lt1 #todo linked task' })
+          sLink.win._todoer_windows = { peers: new Map([['p-1', { target: 'sv-lt1' }]]) }
+          sLink.box.text = ''
+          const rLinked = sLink.send('KeyV', { altKey: true })
+
+          // post-naming guard: account left, bg capability lost, or fixed view during _name_item_default -> ends quietly with no chat
+          const postQuiet = []
+          for (const mutate of [
+            st => { st.win._notification_account_left = true },
+            st => { st.win._voice_talk.supportsBackgroundText = false },
+            st => { st.env.location.search = '?shared=1' },
+          ]) {
+            let resolveName
+            const sp = makeAltStage({ rows: [{ id: 'pu1' }] })
+            const pu = sp.add('pu1', { saved_id: 'sv-pu1', tags: ['#todo'], text: 'post quiet #todo' })
+            sp.win._name_item_default = () => new Promise(res => { resolveName = res })
+            sp.box.text = 'id:pu1'
+            sp.send('KeyV', { altKey: true })
+            mutate(sp)
+            pu.text = '#thread_0 post quiet #todo'
+            sp.reindex()
+            resolveName?.('#thread_0')
+            await sp.flush()
+            postQuiet.push([!!resolveName, sp.calls.length])
+          }
+
+          check(
+            'Alt+v selected-item cases: follow, silent name (and fallbacks), other saved items, uncurrent, none, unsaved, held, linked, and post-naming stops',
+            {
+              prevented: [rFollowTodo.prevented, rFollowChat.prevented, rName.prevented, rNameNoDefault.prevented, rNameBusy.prevented, rNoteNamed.prevented, rNoteUnnamed.prevented, rNoteHostile.prevented, rNoteBothBad.prevented, rUncurrent.prevented],
+              ignored: [
+                [rNone.prevented, rNone.ret],
+                [rUnsavedNull.prevented, rUnsavedNull.ret],
+                [rUnsavedEmpty.prevented, rUnsavedEmpty.ret],
+              ],
+              calls: s.calls,
+              nameCalls: s.nameCalls,
+              defaultCalls: s.defaultCalls,
+              heldKind: [rHeldKind.prevented, sHeld.calls],
+              linked: [rLinked.prevented, sLink.calls],
+              postQuiet,
+              errors: s.errors,
+            },
+            {
+              prevented: [true, true, true, true, true, true, true, true, true, true],
+              ignored: [[false, 'prior:KeyV'], [false, 'prior:KeyV'], [false, 'prior:KeyV']],
+              calls: [
+                { item: { id: 't1', saved_id: 'sv-t1', label: '#t1', name: '#t1' }, text: '[voice] Tell me about this' },
+                { item: { id: 'vc1', saved_id: 'sv-vc1', label: '#chat/vault/1', name: '#chat/vault/1' }, text: '[voice] Tell me about this' },
+                { item: { id: 'u1', saved_id: 'sv-u1', label: '#thread_0', name: '#thread_0' }, text: '[voice] Tell me about this' },
+                { item: null, text: '[voice] Tell me about this: id:sv-u2' },
+                { item: null, text: '[voice] Tell me about this: id:sv-u2' },
+                { item: null, text: '[voice] Tell me about this: note1' },
+                { item: null, text: '[voice] Tell me about this: id:sv-n2' },
+                { item: null, text: '[voice] Tell me about this: id:sv-n3' },
+                { item: null, text: '[voice] Tell me about this' },
+                { item: null, text: '[voice] Tell me about this: id:sv-t1' },
+              ],
+              nameCalls: [],
+              defaultCalls: ['u1'],
+              heldKind: [true, [{ item: null, text: '[voice] Tell me about this: h1' }]],
+              linked: [true, [{ item: { id: 'lt1', saved_id: 'sv-lt1', label: '#lt1', name: '#lt1' }, text: '[voice] Tell me about this' }]],
+              postQuiet: [[true, 0], [true, 0], [true, 0]],
+              errors: [],
+            }
+          )
+        }
+
+        // 12b. Failing receipt conditions (each holding every other condition true on a saved named todo)
+        {
+          const failCases = [
+            ['voice_talk absent', st => { delete st.win._voice_talk }],
+            ['voice_talk non-function', st => { st.win._voice_talk = { supportsText: true, supportsBackgroundText: true } }],
+            ['supportsText missing', st => { st.win._voice_talk = Object.assign(() => { st.calls.push('bad') }, { supportsBackgroundText: true }) }],
+            ['supportsText false', st => { st.win._voice_talk.supportsText = false }],
+            ['supportsText truthy non-bool', st => { st.win._voice_talk.supportsText = 1 }],
+            ['supportsBackgroundText missing', st => { st.win._voice_talk = Object.assign(() => { st.calls.push('bad') }, { supportsText: true }) }],
+            ['supportsBackgroundText false', st => { st.win._voice_talk.supportsBackgroundText = false }],
+            ['supportsBackgroundText truthy non-bool', st => { st.win._voice_talk.supportsBackgroundText = 1 }],
+            ['read-only notebook', st => { st.win._readonly = true }],
+            ['fixed shared view', st => { st.env.location.search = '?shared=1' }],
+            ['account left', st => { st.win._notification_account_left = true }],
+            ['debounced selection mismatch', st => { st.win._mindboxDebounced = 1; st.win._mindboxApplied = '#t1'; st.box.text = '#other' }],
+          ]
+          const results = []
+          for (const [label, fail] of failCases) {
+            const st = makeAltStage({ rows: [{ id: 't1' }] })
+            st.add('t1', { saved_id: 'sv-t1', tags: ['#todo'], text: '#t1 #todo named task' })
+            st.add('other', { saved_id: 'sv-other', tags: ['#todo'], text: '#other #todo other' })
+            st.box.text = '#t1'
+            fail(st)
+            const r = st.send('KeyV', { altKey: true })
+            results.push([label, r.prevented, r.ret, st.calls.length, st.win._todoer_talk_event ?? null])
+          }
+          check(
+            'Alt+v failing conditions: each single failing receipt or debounce condition does nothing, forwards, and records no talk event',
+            results,
+            failCases.map(([label]) => [label, false, 'prior:KeyV', 0, null])
+          )
+        }
+
+        // 12c. Key, modifier, field, other-Alt, repeat, and cross-update dedupe guards
+        {
+          const s = makeAltStage({ rows: [{ id: 't1' }] })
+          s.add('t1', { saved_id: 'sv-t1', tags: ['#todo'], text: '#t1 #todo guard check' })
+          s.box.text = '#t1'
+          const modFails = [
+            s.send('KeyV', { altKey: true, shiftKey: true }),
+            s.send('KeyV', { altKey: true, ctrlKey: true }),
+            s.send('KeyV', { altKey: true, metaKey: true }),
+            s.send('KeyV', { altKey: true, shiftKey: true, ctrlKey: true }),
+          ].map(r => [r.prevented, r.ret])
+          const otherAlt = ['KeyJ', 'KeyK', 'KeyD', 'KeyH', 'KeyW', 'KeyZ'].map(k => {
+            const r = s.send(k, { altKey: true })
+            return [r.prevented, r.ret]
+          })
+          const fieldFails = [{ tagName: 'INPUT' }, { tagName: 'TEXTAREA' }, { tagName: 'SELECT' }, { tagName: 'DIV', isContentEditable: true }].map(el => {
+            s.doc.activeElement = el
+            const r = s.send('KeyV', { altKey: true })
+            return [r.prevented, r.ret]
+          })
+          s.doc.activeElement = null
+          const rRepeat = s.send('KeyV', { altKey: true, repeat: true })
+          const callsAfterGuards = s.calls.length
+
+          // Cross-update single-event dedupe on Alt+v
+          const dw = makeWin()
+          dw._server_confirmed = true
+          dw._server_current = true
+          const d1 = makeTalkStage({ win: dw, rows: [{ id: 't1' }], deephash: 301 })
+          const h1 = dw._on_key
+          const d2 = makeTalkStage({ win: dw, rows: [{ id: 't1' }], deephash: 302 })
+          const h2 = dw._on_key
+          d1.add('t1', { saved_id: 'sv-t1', tags: ['#todo'], text: '#t1 #todo dedupe' })
+          d2.add('t1', { saved_id: 'sv-t1', tags: ['#todo'], text: '#t1 #todo dedupe' })
+          d1.box.text = '#t1'
+          d2.box.text = '#t1'
+          const dCalls = []
+          dw._voice_talk = makeBgTalk(arg => dCalls.push(arg))
+          let p1 = false, p2 = false
+          const ev1 = { altKey: true, preventDefault: () => { if (!p1) p1 = true; else p2 = true } }
+          h1('KeyV', ev1)
+          h2('KeyV', ev1)
+          const afterSame = dCalls.length
+          let p3 = false
+          h2('KeyV', { altKey: true, preventDefault: () => { p3 = true } })
+
+          check(
+            'Alt+v guards: extra modifiers, other Alt keys, and focused fields do nothing; repeat prevents without calling; cross-update dedupes same event',
+            {
+              modFails,
+              otherAlt,
+              fieldFails,
+              repeat: [rRepeat.prevented, callsAfterGuards],
+              dedupe: [h1 !== h2, afterSame, dCalls.length, p1, p2, p3],
+            },
+            {
+              modFails: [[false, 'prior:KeyV'], [false, 'prior:KeyV'], [false, 'prior:KeyV'], [false, 'prior:KeyV']],
+              otherAlt: [[false, 'prior:KeyJ'], [false, 'prior:KeyK'], [false, 'prior:KeyD'], [false, 'prior:KeyH'], [false, 'prior:KeyW'], [false, 'prior:KeyZ']],
+              fieldFails: [[false, 'prior:KeyV'], [false, 'prior:KeyV'], [false, 'prior:KeyV'], [false, 'prior:KeyV']],
+              repeat: [true, 0],
+              dedupe: [true, 1, 2, true, true, true],
+            }
+          )
+        }
+
+        // 12d. _ROW_SHORTCUTS rows for Alt+v (and purity of resume-hold check)
+        {
+          const s = makeAltStage({ rows: [{ id: 't1' }, { id: 'u1' }] })
+          s.add('t1', { saved_id: 'sv-t1', tags: ['#todo'], text: '#t1 #todo named' })
+          s.add('u1', { saved_id: 'sv-u1', tags: ['#todo'], text: 'unnamed #todo' })
+          s.add('n1', { saved_id: 'sv-n1', label: '#n1', name: '#n1', tags: ['#n1'], tags_visible: [], text: '#n1 plain' })
+          s.add('us1', { saved_id: null, tags: ['#todo'], text: '#us1 #todo unsaved' })
+          const rows = s.win._shortcuts.todoer.filter(e => e.keys == 'Alt+v')
+          const act = box => (s.box.text = box, rows.map(r => r.active()))
+          const normal = [act('#t1'), act('id:u1'), act('#n1'), act(''), act('#us1')]
+          const savedDef = s.win._name_item_default
+          delete s.win._name_item_default
+          const noDefault = act('id:u1')
+          s.win._name_item_default = savedDef
+          s.win._todoer_talk_naming = {}
+          const whileNaming = act('id:u1')
+          delete s.win._todoer_talk_naming
+          // uncurrent corpus -> 'new' fallback
+          s.win._server_confirmed = false
+          const uncurrent = act('#t1')
+          s.win._server_confirmed = true
+          // resume hold -> 'new' fallback without mutating _todoer.store
+          const oldTick = Date.now() - 200_000
+          s.env._todoer.store = { last_tick: oldTick }
+          const duringHold = act('#t1')
+          const storeUnchanged = s.env._todoer.store.last_tick === oldTick && s.env._todoer.store.hold_until === undefined
+          s.env._todoer.store = {}
+          // failing receipt conditions -> all three rows inactive
+          s.win._readonly = true
+          const ro = act('#t1')
+          delete s.win._readonly
+          s.env.location.search = '?shared=1'
+          const fixed = act('#t1')
+          s.env.location.search = ''
+          s.win._notification_account_left = true
+          const left = act('#t1')
+          delete s.win._notification_account_left
+          s.win._voice_talk.supportsBackgroundText = false
+          const noBg = act('#t1')
+          check(
+            'Alt+v shortcuts: three Alt+v rows track follow, silent name, new fallback, receipt conditions, and pure resume-hold check',
+            { does: rows.map(r => r.does), normal, noDefault, whileNaming, uncurrent, duringHold, storeUnchanged, failing: [ro, fixed, left, noBg] },
+            {
+              does: ['talk about this item in this chat', 'name this item, then talk about it', 'start a new voice chat about this item'],
+              normal: [[true, false, false], [false, true, false], [false, false, true], [false, false, false], [false, false, false]],
+              noDefault: [false, false, true],
+              whileNaming: [false, false, true],
+              uncurrent: [false, false, true],
+              duringHold: [false, false, true],
+              storeUnchanged: true,
+              failing: [[false, false, false], [false, false, false], [false, false, false], [false, false, false]],
+            }
+          )
+        }
       }
     }
   })())
