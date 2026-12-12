@@ -573,6 +573,7 @@ async function main() {
     segmentStart: 5,
     endStart: 0,
     endOffset: 5,
+    endedSegments: [[0, 5]],
     speechAfterEnd: true,
     finished: false,
     error: null,
@@ -596,6 +597,7 @@ async function main() {
     segmentStart: 5,
     endStart: null,
     endOffset: null,
+    endedSegments: [],
     speechAfterEnd: false,
     finished: false,
     error: null,
@@ -3502,20 +3504,22 @@ async function main() {
       context: { terms: ['send message', 'cancel message'] },
     })
 
-    // (p) Sitting 4: pure preparation keeps "same message" intact on button path and cuts it on spoken-send path only
-    check('Sitting 4: prepare_transcript leaves same message whole while prepare_spoken_send cuts both variants', [
+    // (p) Sitting 4/7: shared prepare_transcript keeps "same message" intact on button path and cuts both variants on spoken path; unused _talker_is_send removed
+    check('Sitting 4: prepare_transcript leaves same message whole on button path while spoken option cuts both variants', [
+      pure._talker_is_send === undefined,
       pure._talker_prepare_transcript('I got the same message.'),
       pure._talker_prepare_transcript('Same message.'),
-      pure._talker_prepare_spoken_send('check the build. Same message.'),
-      pure._talker_prepare_spoken_send('check the build, same message!'),
-      pure._talker_prepare_spoken_send('Same message.'),
-      pure._talker_prepare_spoken_send('"Same message"?'),
-      pure._talker_prepare_spoken_send('check the build. Send message.'),
-      pure._talker_prepare_spoken_send('presame message'),
-      pure._talker_prepare_spoken_send('same messages'),
-      pure._talker_prepare_spoken_send('same, message'),
-      pure._talker_prepare_spoken_send('same message please'),
+      pure._talker_prepare_transcript('check the build. Same message.', { spoken: true }),
+      pure._talker_prepare_transcript('check the build, same message!', { spoken: true }),
+      pure._talker_prepare_transcript('Same message.', { spoken: true }),
+      pure._talker_prepare_transcript('"Same message"?', { spoken: true }),
+      pure._talker_prepare_transcript('check the build. Send message.', { spoken: true }),
+      pure._talker_prepare_transcript('presame message', { spoken: true }),
+      pure._talker_prepare_transcript('same messages', { spoken: true }),
+      pure._talker_prepare_transcript('same, message', { spoken: true }),
+      pure._talker_prepare_transcript('same message please', { spoken: true }),
     ], [
+      true,
       { ok: true, reason: null, text: 'I got the same message.' },
       { ok: true, reason: null, text: 'Same message.' },
       { ok: true, reason: null, text: 'check the build.' },
@@ -3652,6 +3656,116 @@ async function main() {
     ], [
       ['/vault [voice] I got the same message.'],
       ['/vault [voice] ship it'],
+    ])
+
+    // (t) Sitting 7 Point 2: completed cancel message ends recording regardless of what follows in the same message; incomplete cancel still ignored; two-send & frozen finalizing preserved
+    const replayAllFinal = async frames => {
+      const s = await startListen()
+      for (const frame of frames) {
+        if (s.env.sockets[0].closed) break
+        s.env.sockets[0].receive({ tokens: frame.map(text => ({ text, is_final: true })) })
+      }
+      if (!s.env.sockets[0].closed && s.env.window._talker.state.finalizing) {
+        s.env.sockets[0].receive({ tokens: [{ text: '<fin>', is_final: true }] })
+        s.env.sockets[0].receive({ tokens: [], finished: true })
+      }
+      await flush()
+      await flush()
+      return s
+    }
+    const cOrd1 = await replayAllFinal([['private cancel message.', '<end>'], [' Read it send message.', '<end>']])
+    const cOrd2 = await replayAllFinal([['private cancel message.', '<end>', ' Read it send message.', '<end>']])
+    const cOrd3 = await replayAllFinal([['private cancel message.', '<end>', ' Read it'], [' send message.', '<end>']])
+    // Interruption after first message of order 3 -> already cancelled, no draft
+    const cOrd3Cut = await startListen()
+    cOrd3Cut.env.sockets[0].receive({
+      tokens: [
+        { text: 'private cancel message.', is_final: true },
+        { text: '<end>', is_final: true },
+        { text: ' Read it', is_final: true },
+      ],
+    })
+    cOrd3Cut.env.lastTrack.end()
+    // Round 0 case: un-ended cancel after an earlier <end> still does nothing
+    const cNoEnd = await startListen()
+    cNoEnd.env.sockets[0].receive({
+      tokens: [
+        { text: 'note.', is_final: true },
+        { text: '<end>', is_final: true },
+        { text: ' Cancel message', is_final: true },
+      ],
+    })
+    // Two-send case in one message keeps today's result
+    const cTwoSend = await replayAllFinal([['review send message.', '<end>', ' next words. send message.', '<end>']])
+    // Already finalizing spoken send stays frozen even if cancel message arrives later
+    const cFrozen = await startListen()
+    cFrozen.env.sockets[0].receive({
+      tokens: [
+        { text: 'keep this. Send message.', is_final: true },
+        { text: '<end>', is_final: true },
+      ],
+    })
+    cFrozen.env.sockets[0].receive({
+      tokens: [
+        { text: ' cancel message.', is_final: true },
+        { text: '<end>', is_final: true },
+      ],
+    })
+    cFrozen.env.sockets[0].receive({ tokens: [{ text: '<fin>', is_final: true }] })
+    cFrozen.env.sockets[0].receive({ tokens: [], finished: true })
+    await flush()
+    await flush()
+    check('Sitting 7: completed cancel message ends recording in all 3 response orders (and no draft on cut), while un-ended cancel, two-send, and frozen finalize keep their rules', [
+      [cOrd1.env.window._talker.state.phase, cOrd1.env.window._talker.state.status, cOrd1.env.window._talker.state.draft, cOrd1.env.createCalls.length],
+      [cOrd2.env.window._talker.state.phase, cOrd2.env.window._talker.state.status, cOrd2.env.window._talker.state.draft, cOrd2.env.createCalls.length],
+      [cOrd3.env.window._talker.state.phase, cOrd3.env.window._talker.state.status, cOrd3.env.window._talker.state.draft, cOrd3.env.createCalls.length],
+      [cOrd3Cut.env.window._talker.state.phase, cOrd3Cut.env.window._talker.state.status, cOrd3Cut.env.window._talker.state.draft, cOrd3Cut.env.createCalls.length],
+      [cNoEnd.env.window._talker.state.phase, cNoEnd.env.window._talker.state.finalizing, cNoEnd.env.createCalls.length],
+      cTwoSend.env.createCalls.map(c => c.text),
+      cFrozen.env.createCalls.map(c => c.text),
+    ], [
+      ['idle', 'Message cancelled.', '', 0],
+      ['idle', 'Message cancelled.', '', 0],
+      ['idle', 'Message cancelled.', '', 0],
+      ['idle', 'Message cancelled.', '', 0],
+      ['listening', false, 0],
+      ['/vault [voice] review send message. next words.'],
+      ['/vault [voice] keep this.'],
+    ])
+
+    // (u) Sitting 7 Point 3: phrase cut at matching stretch boundary (both spellings, with and without leading space, plus 6s timeout draft)
+    const bSendNoSpace = await replayAllFinal([['check build.', '<end>'], ['Send message.', '<end>']])
+    const bSendSpace = await replayAllFinal([['check build.', '<end>'], [' Send message.', '<end>']])
+    const bSameNoSpace = await replayAllFinal([['check build.', '<end>'], ['Same message.', '<end>']])
+    const bSameSpace = await replayAllFinal([['check build.', '<end>'], [' Same message.', '<end>']])
+    const bJoinNoSpace = await replayAllFinal([['check build', '<end>'], ['now. Send message.', '<end>']])
+    const bJoinSameSpace = await replayAllFinal([['check build.', '<end>'], ['now. Same message.', '<end>']])
+    const bToNoSpace = await startListen()
+    bToNoSpace.env.sockets[0].receive({ tokens: [{ text: 'check build.', is_final: true }, { text: '<end>', is_final: true }] })
+    bToNoSpace.env.sockets[0].receive({ tokens: [{ text: 'Same message.', is_final: true }, { text: '<end>', is_final: true }] })
+    bToNoSpace.env.timeouts.find(t => !t.cleared && t.ms === 6000).fn()
+    const bToJoin = await startListen()
+    bToJoin.env.sockets[0].receive({ tokens: [{ text: 'check build', is_final: true }, { text: '<end>', is_final: true }] })
+    bToJoin.env.sockets[0].receive({ tokens: [{ text: 'now. Send message.', is_final: true }, { text: '<end>', is_final: true }] })
+    bToJoin.env.timeouts.find(t => !t.cleared && t.ms === 6000).fn()
+    check('Sitting 7: spoken send cuts at stretch boundary with space join for both spellings (with/without leading space) and 6s timeout draft', [
+      bSendNoSpace.env.createCalls.map(c => c.text),
+      bSendSpace.env.createCalls.map(c => c.text),
+      bSameNoSpace.env.createCalls.map(c => c.text),
+      bSameSpace.env.createCalls.map(c => c.text),
+      bJoinNoSpace.env.createCalls.map(c => c.text),
+      bJoinSameSpace.env.createCalls.map(c => c.text),
+      [bToNoSpace.env.window._talker.state.draft, bToNoSpace.env.window._talker.state.status, bToNoSpace.env.createCalls.length],
+      [bToJoin.env.window._talker.state.draft, bToJoin.env.window._talker.state.status, bToJoin.env.createCalls.length],
+    ], [
+      ['/vault [voice] check build.'],
+      ['/vault [voice] check build.'],
+      ['/vault [voice] check build.'],
+      ['/vault [voice] check build.'],
+      ['/vault [voice] check build now.'],
+      ['/vault [voice] check build. now.'],
+      ['check build.', DRAFT_STOPPED, 0],
+      ['check build now.', DRAFT_STOPPED, 0],
     ])
 
     // Help text mentions spoken phrases (including same message variant), pause, and Tell me behavior
@@ -4657,6 +4771,56 @@ async function main() {
     await runRefusedNaming('hostile unnamed true', r => {
       r.env.window._voice_talk_name = async () => ({ id: 'u1', saved_id: 'sv-u1', label: '#thread_0', name: '#thread_0', unnamed: true })
     })
+
+    // (g) Sitting 7 Point 1: unnamed pin is dropped on Close and on empty reopen, while a named pin stays across Close/reopen
+    const uCloseDrop = makeUnnamedEnv()
+    uCloseDrop.launcher().emit('click')
+    const beforeCloseTarget = uCloseDrop.targetEl().textContent
+    const beforeCloseBtns = uCloseDrop.env.panel().children[3].children.filter(c => c.tagName === 'BUTTON').map(b => b.textContent)
+    uCloseDrop.env.panel().children[0].children.find(b => b.getAttribute('aria-label') === 'Close').emit('click')
+    const threadAfterClose = uCloseDrop.env.window._talker.state.thread
+    uCloseDrop.env.window._voice_talk_target = () => null
+    uCloseDrop.launcher().emit('click')
+    const afterReopenTarget = uCloseDrop.targetEl().textContent
+    const afterReopenBtns = uCloseDrop.env.panel().children[3].children.filter(c => c.tagName === 'BUTTON').map(b => b.textContent)
+
+    // Empty reopen while state still somehow holds an unnamed pin also drops it
+    const uEmptyReopen = makeUnnamedEnv()
+    uEmptyReopen.launcher().emit('click')
+    uEmptyReopen.env.window._talker.state = { ...uEmptyReopen.env.window._talker.state, open: false }
+    uEmptyReopen.env.window._talker.sync()
+    uEmptyReopen.env.window._voice_talk_target = () => null
+    uEmptyReopen.launcher().emit('click')
+    const emptyReopenDropped = [uEmptyReopen.env.window._talker.state.thread, uEmptyReopen.targetEl().textContent]
+
+    // Control: named pin survives Close and empty reopen
+    const uNamedKeep = makeUnnamedEnv()
+    const namedItem = { id: 'n1', saved_id: 'sv-n1', label: '#todo_a', name: '#todo_a', text: '#todo_a #todo named' }
+    uNamedKeep.env.setItem(namedItem)
+    uNamedKeep.env.window._voice_talk_target = () => ({ id: 'n1', saved_id: 'sv-n1', label: '#todo_a', name: '#todo_a' })
+    uNamedKeep.launcher().emit('click')
+    uNamedKeep.env.panel().children[0].children.find(b => b.getAttribute('aria-label') === 'Close').emit('click')
+    uNamedKeep.env.window._voice_talk_target = () => null
+    uNamedKeep.launcher().emit('click')
+    const namedAfterReopen = [uNamedKeep.env.window._talker.state.thread?.name, uNamedKeep.targetEl().textContent]
+
+    check('Sitting 7: unnamed pin is dropped on Close and empty reopen (no selected item or Tell me), while named pin survives', [
+      beforeCloseTarget,
+      beforeCloseBtns.includes('Tell me'),
+      threadAfterClose,
+      afterReopenTarget,
+      afterReopenBtns.includes('Tell me'),
+      emptyReopenDropped,
+      namedAfterReopen,
+    ], [
+      'selected item',
+      true,
+      null,
+      'new chat',
+      false,
+      [null, 'new chat'],
+      ['#todo_a', '#todo_a'],
+    ])
   }
 
   // 38. Sitting 5 Point 2: coarse-pointer CSS doubles action button height and raises close/switches to >=44px while keeping fine pointer unchanged
@@ -4705,6 +4869,17 @@ async function main() {
       coarseBtnLargerText: true,
       coarseCloseSquare44: true,
       coarseSwitch44: true,
+    })
+    const panelFineBlock = fineCss.match(/\.talker-panel \{([\s\S]*?)\}/)?.[1] ?? ''
+    const panelCoarseBlock = coarseCss.match(/\.talker-panel \{([\s\S]*?)\}/)?.[1] ?? ''
+    check('Sitting 7: .talker-panel caps max-height above its offset and scrolls vertically in fine and coarse CSS', {
+      fineMaxH: /max-height:\s*calc\(100d?vh - 68px/.test(panelFineBlock),
+      fineScroll: /overflow-y:\s*auto/.test(panelFineBlock),
+      coarseMaxH: /max-height:\s*calc\(100d?vh - 100px/.test(panelCoarseBlock),
+    }, {
+      fineMaxH: true,
+      fineScroll: true,
+      coarseMaxH: true,
     })
   }
 
@@ -5001,7 +5176,7 @@ async function main() {
     dHid.s.env.document.visibilityState = 'hidden'
     dHid.s.env.document.emit('visibilitychange')
     const hidSpecs = pure._talker_buttons(dHid.s.env.window._talker.state)
-    check('Sitting 6: hidden page with final + interim words keeps draft, offers Send and Discard with no primary, releases mic, and writes no chat or storage', [
+    check('Sitting 6: hidden page with final + interim words keeps draft, offers Send and Discard with no primary and no Keys, releases mic, and writes no chat or storage', [
       dHid.s.env.window._talker.state.phase,
       dHid.s.env.window._talker.state.draft,
       dHid.transcriptEl().hidden,
@@ -5009,7 +5184,7 @@ async function main() {
       dHid.statusEl().textContent,
       dHid.actionBtns().map(b => b.textContent),
       hidSpecs.some(b => b.primary),
-      hidSpecs.some(b => ['talk', 'tell_me', 'replay'].includes(b.id)),
+      hidSpecs.some(b => ['talk', 'tell_me', 'replay', 'keys'].includes(b.id)),
       dHid.s.env.createCalls.length,
       dHid.s.env.tracksStopped,
       dHid.s.env.storage.dump(),
@@ -5124,7 +5299,7 @@ async function main() {
       ],
     })
     const dClose = await startDraftEnv()
-    dClose.s.env.sockets[0].receive({ tokens: [{ text: 'clear on close', is_final: true }] })
+    dClose.s.env.sockets[0].receive({ tokens: [{ text: 'clear on close ', is_final: true }, { text: 'leftover interim', is_final: false }] })
     dClose.s.env.lastTrack.end()
     const draftBeforeClose = dClose.s.env.window._talker.state.draft
     dClose.headClose().emit('click')
@@ -5134,15 +5309,22 @@ async function main() {
     const dispCtrl = dDisp.s.env.window._talker
     const draftBeforeDispose = dispCtrl.state.draft
     dispCtrl.dispose()
-    check('Sitting 6: owner Cancel and spoken cancel keep no draft, and Close and dispose clear held draft', [
+    check('Sitting 6/7: owner Cancel and spoken cancel keep no draft, and Close and dispose clear held draft and DOM transcript text nodes', [
       [dOwnCancel.s.env.window._talker.state.draft, dOwnCancel.s.env.window._talker.state.status],
       [dSpokenCancel.s.env.window._talker.state.draft, dSpokenCancel.s.env.window._talker.state.status],
-      [draftBeforeClose, dClose.s.env.window._talker.state.open, dClose.s.env.window._talker.state.draft],
+      [
+        draftBeforeClose,
+        dClose.s.env.window._talker.state.open,
+        dClose.s.env.window._talker.state.draft,
+        dClose.transcriptEl().hidden,
+        dClose.finalEl().textContent,
+        dClose.transcriptEl().children[1].textContent,
+      ],
       [draftBeforeDispose, dispCtrl.state.draft, dDisp.s.env.window._talker === undefined],
     ], [
       ['', 'Cancelled.'],
       ['', 'Message cancelled.'],
-      ['clear on close', false, ''],
+      ['clear on close leftover interim', false, '', true, '', ''],
       ['clear on dispose', '', true],
     ])
 
@@ -5197,19 +5379,19 @@ async function main() {
     await flush()
     await flush()
 
-    check('Sitting 6: Send submits draft under new chat, follow-up, toggled New chat, and unnamed target with sent tone and waiting phase', [
-      [dSendNew.s.env.createCalls.map(c => c.text), dSendNew.s.env.window._talker.state.phase, dSendNew.s.env.window._talker.state.draft, sendNewTones.length > 0],
+    check('Sitting 6/7: Send submits draft under new chat, follow-up, toggled New chat, and unnamed target with sent tone, unmuted unlock, and waiting phase', [
+      [dSendNew.s.env.createCalls.map(c => c.text), dSendNew.s.env.window._talker.state.phase, dSendNew.s.env.window._talker.state.draft, sendNewTones.length > 0, dSendNew.s.env.audios[0].muted],
       [dSendFollow.s.env.createCalls.map(c => c.text), dSendFollow.s.env.window._talker.state.phase, dSendFollow.s.env.window._talker.state.draft],
       [dSendToggleNew.s.env.createCalls.map(c => c.text), dSendToggleNew.s.env.window._talker.state.phase, dSendToggleNew.s.env.window._talker.state.draft],
       [namedBeforeDraftSend, uNameCalls.length, dSendUnnamed.s.env.createCalls.map(c => c.text), dSendUnnamed.s.env.window._talker.state.phase],
     ], [
-      [['/vault [voice] send from draft'], 'waiting', '', true],
+      [['/vault [voice] send from draft'], 'waiting', '', true, false],
       [[`#todo_a/0 #_chat/vault #_autodep\n${userTag}[voice] follow draft`], 'waiting', ''],
       [['/vault [voice] make it fresh'], 'waiting', ''],
       [0, 1, [`#thread_0/0 #_chat/vault #_autodep\n${userTag}[voice] name on draft send`], 'waiting'],
     ])
 
-    // (h) Refused creation leaves the draft in place with the refusal's status
+    // (h) Refused creation leaves the draft in place with the draft-safe refusal status (renamed parent AND changed selection before unnamed draft Send)
     const dRefuse = await startDraftEnv({ thread: { id: 'p-1', saved_id: 'sp-1', label: '#todo_a', name: '#todo_a' } })
     dRefuse.s.env.setItem({ id: 'p-1', saved_id: 'sp-1', label: '#renamed', name: '#renamed', text: '#renamed #todo' })
     dRefuse.s.env.sockets[0].receive({ tokens: [{ text: 'keep me on refusal', is_final: true }] })
@@ -5217,31 +5399,80 @@ async function main() {
     dRefuse.s.env.clickButton('Send')
     await flush()
     await flush()
-    check('Sitting 6: refused creation leaves draft in place with refusal status', [
-      dRefuse.s.env.createCalls.length,
-      dRefuse.s.env.window._talker.state.phase,
-      dRefuse.s.env.window._talker.state.draft,
-      dRefuse.finalEl().textContent,
-      dRefuse.s.env.window._talker.state.status,
-      dRefuse.actionBtns().map(b => b.textContent),
+
+    const dSelChange = await startDraftEnv({ thread: { id: 'u1', saved_id: 'sv-u1', label: null, name: null, unnamed: true } })
+    const selItemA = { id: 'u1', saved_id: 'sv-u1', label: '', name: 'id:u1', text: 'unnamed A #todo' }
+    const selItemB = { id: 'u2', saved_id: 'sv-u2', label: '', name: 'id:u2', text: 'unnamed B #todo' }
+    dSelChange.s.env.setItem(selItemA)
+    dSelChange.s.env.setItem(selItemB)
+    dSelChange.s.env.window._customize_child = () => ' #_chat/vault #_autodep\n' + userTag
+    let selectedId = 'u1'
+    let defaultNameCalls = 0
+    dSelChange.s.env.window._voice_talk_name = async target => {
+      if (selectedId !== target.id) return null
+      defaultNameCalls++
+      selItemA.label = '#thread_0'
+      selItemA.name = '#thread_0'
+      selItemA.text = '#thread_0 ' + selItemA.text
+      return { id: 'u1', saved_id: 'sv-u1', label: '#thread_0', name: '#thread_0' }
+    }
+    dSelChange.s.env.sockets[0].receive({ tokens: [{ text: 'draft for A', is_final: true }] })
+    dSelChange.s.env.lastTrack.end()
+    selectedId = 'u2'
+    dSelChange.s.env.clickButton('Send')
+    await flush()
+    await flush()
+    await flush()
+
+    check('Sitting 6/7: refused creation leaves draft in place (draft-safe item-changed wording, and changed selection before unnamed draft Send keeps draft with no naming or child)', [
+      [
+        dRefuse.s.env.createCalls.length,
+        dRefuse.s.env.window._talker.state.phase,
+        dRefuse.s.env.window._talker.state.draft,
+        dRefuse.finalEl().textContent,
+        dRefuse.s.env.window._talker.state.status,
+        dRefuse.actionBtns().map(b => b.textContent),
+      ],
+      [
+        defaultNameCalls,
+        dSelChange.s.env.createCalls.length,
+        selItemA.text,
+        selItemB.text,
+        dSelChange.s.env.window._talker.state.phase,
+        dSelChange.s.env.window._talker.state.draft,
+        dSelChange.s.env.window._talker.state.status,
+      ],
     ], [
-      0,
-      'idle',
-      'keep me on refusal',
-      'keep me on refusal',
-      'This item changed. Close the panel and open it on the item again.',
-      ['Send', 'Discard', 'New chat'],
+      [
+        0,
+        'idle',
+        'keep me on refusal',
+        'keep me on refusal',
+        'This item changed. Turn on New chat, or discard.',
+        ['Send', 'Discard', 'New chat'],
+      ],
+      [
+        0,
+        0,
+        'unnamed A #todo',
+        'unnamed B #todo',
+        'idle',
+        'draft for A',
+        "This item could not be given a label. Use the list's talk button.",
+      ],
     ])
 
-    // (i) Discard clears the draft and restores normal idle panel
+    // (i) Discard clears the draft and restores normal idle panel (including Keys in options)
     dRefuse.s.env.clickButton('Discard')
-    check('Sitting 6: Discard clears draft and restores normal idle panel', [
+    const optBtnsAfterDiscard = dRefuse.s.env.panel().children[4].children.filter(c => c.tagName === 'BUTTON').map(b => b.textContent)
+    check('Sitting 6/7: Discard clears draft and restores normal idle panel including Keys', [
       dRefuse.s.env.window._talker.state.phase,
       dRefuse.s.env.window._talker.state.draft,
       dRefuse.transcriptEl().hidden,
       dRefuse.s.env.window._talker.state.status,
       dRefuse.actionBtns().map(b => b.textContent),
-    ], ['idle', '', true, '', ['Talk', 'Tell me', 'New chat']])
+      optBtnsAfterDiscard.includes('Keys'),
+    ], ['idle', '', true, '', ['Talk', 'Tell me', 'New chat'], true])
 
     // (j) Media command while a draft is held does nothing, logs nothing on Taps:, and never leaks draft text onto Taps:
     const dMedia = await startDraftEnv({

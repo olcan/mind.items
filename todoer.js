@@ -235,8 +235,9 @@ const _todoer = _item('$id')
 //   `_on_welcome`, never throw/reject): `_voice_talk_target` returns `{ id, saved_id, label, name }` on
 //   `follow` or `{ id, saved_id, label, name: null, unnamed: true }` on `name` when default naming is
 //   possible (`_name_item_default`, no naming under way, current corpus, no resume hold), else `null`;
-//   `_voice_talk_name` runs default naming under `_talk_notify_run`'s conditions (taking and clearing
-//   `window._todoer_talk_naming`) and resolves to `{ id, saved_id, label, name }` or `null`.
+//   `_voice_talk_name` rechecks a fresh `_talk_target()` (unnamed with both matching IDs) immediately
+//   before taking `window._todoer_talk_naming`, runs default naming under `_talk_notify_run`'s
+//   conditions, and resolves to `{ id, saved_id, label, name }` or `null`.
 // - Notification talk action (experimental): on `reg.showNotification` while the confirmed worker advertised
 //   `talk: true` (`window._notification_click_talk === true`), `window._voice_talk` is a function with both
 //   `supportsText === true` and `supportsBackgroundText === true`, the notebook is writable (`window._readonly`
@@ -3207,6 +3208,8 @@ async function _talk_name(target) {
     if (!_talk_can_name_default() || window._todoer_talk_naming) return null
     const before = _talk_saved_item(ref)
     if (!before || before.id !== id || _talk_kind(before) != 'name') return null
+    const live = _talk_target()
+    if (!live || live.unnamed !== true || live.id !== id || live.saved_id !== ref) return null
     token = {}
     window._todoer_talk_naming = token
     const name = await window._name_item_default.call(window, id)

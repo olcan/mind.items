@@ -65,6 +65,7 @@ const _TALKER_KEYS_SAVED_MSG = 'Keys saved. Tap Talk to start.'
 const _TALKER_INCOMPLETE_MSG = 'Not sent: the recording did not finish. Tap Talk to try again.'
 const _TALKER_UNAVAILABLE_MSG = 'Voice chat is unavailable on a read-only or shared page.'
 const _TALKER_PARENT_CHANGED_MSG = 'This item changed. Close the panel and open it on the item again.'
+const _TALKER_DRAFT_PARENT_CHANGED_MSG = 'This item changed. Turn on New chat, or discard.'
 const _TALKER_NAME_FAILED_MSG = "This item could not be given a label. Use the list's talk button."
 const _TALKER_DRAFT_STOPPED_MSG = 'Recording stopped. Send what was heard, or discard it.'
 const _TALKER_DRAFT_HIDDEN_MSG = 'Recording stopped when the page was left. Send what was heard, or discard it.'
@@ -186,6 +187,10 @@ const _TALKER_CSS = `
   bottom: calc(56px + env(safe-area-inset-bottom, 0px));
   width: calc(100% - 24px);
   max-width: 460px;
+  max-height: calc(100vh - 68px - env(safe-area-inset-bottom, 0px) - env(safe-area-inset-top, 0px));
+  max-height: calc(100dvh - 68px - env(safe-area-inset-bottom, 0px) - env(safe-area-inset-top, 0px));
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
   box-sizing: border-box;
   z-index: 88;
   padding: 12px 14px;
@@ -199,7 +204,11 @@ const _TALKER_CSS = `
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
 }
 @media (pointer: coarse) {
-  .talker-panel { bottom: calc(88px + env(safe-area-inset-bottom, 0px)); }
+  .talker-panel {
+    bottom: calc(88px + env(safe-area-inset-bottom, 0px));
+    max-height: calc(100vh - 100px - env(safe-area-inset-bottom, 0px) - env(safe-area-inset-top, 0px));
+    max-height: calc(100dvh - 100px - env(safe-area-inset-bottom, 0px) - env(safe-area-inset-top, 0px));
+  }
 }
 .talker-panel[hidden] { display: none; }
 .talker-head {
@@ -453,50 +462,44 @@ function _talker_is_cancel(clean) {
   return _TALKER_CANCEL_RE.test(tail)
 }
 
-function _talker_is_send(clean) {
-  if (typeof clean != 'string' || !clean) return false
-  const tail = clean.replace(_TALKER_TRAIL_PUNCT, '')
-  return _TALKER_SEND_RE.test(tail)
-}
-
-function _talker_strip_send(clean) {
-  if (typeof clean != 'string' || !clean) return ''
-  const tail = clean.replace(_TALKER_TRAIL_PUNCT, '')
-  if (!_TALKER_SEND_RE.test(tail)) return clean
-  const cut = tail.replace(/send message$/iu, '').replace(/[ ,;:\-]+$/g, '').trim()
-  return cut.replace(_TALKER_TRAIL_PUNCT, '') ? cut : ''
-}
-
 function _talker_is_spoken_send(clean) {
   if (typeof clean != 'string' || !clean) return false
   const tail = clean.replace(_TALKER_TRAIL_PUNCT, '')
   return _TALKER_SPOKEN_SEND_RE.test(tail)
 }
 
-function _talker_strip_spoken_send(clean) {
+function _talker_strip_send(clean, { spoken = false } = {}) {
   if (typeof clean != 'string' || !clean) return ''
+  const re = spoken ? _TALKER_SPOKEN_SEND_RE : _TALKER_SEND_RE
   const tail = clean.replace(_TALKER_TRAIL_PUNCT, '')
-  if (!_TALKER_SPOKEN_SEND_RE.test(tail)) return clean
-  const cut = tail.replace(/(?:send|same) message$/iu, '').replace(/[ ,;:\-]+$/g, '').trim()
+  if (!re.test(tail)) return clean
+  const cut = tail
+    .replace(spoken ? /(?:send|same) message$/iu : /send message$/iu, '')
+    .replace(/[ ,;:\-]+$/g, '')
+    .trim()
   return cut.replace(_TALKER_TRAIL_PUNCT, '') ? cut : ''
 }
 
-function _talker_prepare_transcript(raw) {
-  const text = _talker_sanitize(raw)
+function _talker_prepare_clean(text, { spoken = false } = {}) {
   if (!text) return { ok: false, reason: 'empty', text: '' }
   if (_talker_is_cancel(text)) return { ok: false, reason: 'cancelled', text: '' }
-  const trimmed = _talker_strip_send(text)
+  const trimmed = _talker_strip_send(text, { spoken })
   if (!trimmed) return { ok: false, reason: 'empty', text: '' }
   return { ok: true, reason: null, text: trimmed }
 }
 
-function _talker_prepare_spoken_send(raw) {
-  const text = _talker_sanitize(raw)
-  if (!text) return { ok: false, reason: 'empty', text: '' }
-  if (_talker_is_cancel(text)) return { ok: false, reason: 'cancelled', text: '' }
-  const trimmed = _talker_strip_spoken_send(text)
-  if (!trimmed) return { ok: false, reason: 'empty', text: '' }
-  return { ok: true, reason: null, text: trimmed }
+function _talker_prepare_transcript(raw, opts = undefined) {
+  return _talker_prepare_clean(_talker_sanitize(raw), opts)
+}
+
+function _talker_prepare_spoken_send_at(finalText, endStart, endOffset) {
+  const before = _talker_sanitize(finalText.slice(0, endStart))
+  const stretch = _talker_sanitize(finalText.slice(endStart, endOffset))
+  const tail = _talker_strip_send(stretch, { spoken: true })
+  const joined = before && tail ? before + ' ' + tail : before || tail
+  const text = _talker_sanitize(joined)
+  if (!text || !text.replace(_TALKER_TRAIL_PUNCT, '')) return { ok: false, reason: 'empty', text: '' }
+  return { ok: true, reason: null, text }
 }
 
 function _talker_prepare_input_text(raw) {
@@ -633,6 +636,7 @@ function _talker_empty_transcript() {
     segmentStart: 0,
     endStart: null,
     endOffset: null,
+    endedSegments: [],
     speechAfterEnd: false,
     finished: false,
     error: null,
@@ -641,7 +645,7 @@ function _talker_empty_transcript() {
 
 function _talker_apply_soniox_message(acc, raw, { countFin = true } = {}) {
   const base = acc ?? _talker_empty_transcript()
-  const noEnd = { sawEnd: false, endStart: null, endOffset: null, speechAfterEnd: false }
+  const noEnd = { sawEnd: false, endStart: null, endOffset: null, endedSegments: [], speechAfterEnd: false }
   let msg
   if (typeof raw == 'string') {
     try {
@@ -672,6 +676,7 @@ function _talker_apply_soniox_message(acc, raw, { countFin = true } = {}) {
   let endStart = null
   let endOffset = null
   let speechAfterEnd = false
+  const endedSegments = []
   if (Array.isArray(msg.tokens)) {
     interimText = ''
     for (const tok of msg.tokens) {
@@ -686,6 +691,7 @@ function _talker_apply_soniox_message(acc, raw, { countFin = true } = {}) {
           sawEnd = true
           endStart = segmentStart
           endOffset = finalText.length
+          endedSegments.push([endStart, endOffset])
           segmentStart = finalText.length
           speechAfterEnd = false
         }
@@ -705,6 +711,7 @@ function _talker_apply_soniox_message(acc, raw, { countFin = true } = {}) {
     segmentStart,
     endStart,
     endOffset,
+    endedSegments,
     speechAfterEnd,
     finished: base.finished || (countFin && msg.finished === true),
     error: base.error,
@@ -947,6 +954,8 @@ function _talker_transition(state, event) {
       return {
         ...state,
         open: false,
+        thread: state.thread?.unnamed === true ? null : state.thread,
+        newChat: state.thread?.unnamed === true ? false : state.newChat,
         draft: '',
         finalText: '',
         interimText: '',
@@ -968,7 +977,6 @@ function _talker_buttons(state) {
         { id: 'discard_draft', label: 'Discard' },
       ]
       if (state.thread) out.push({ id: 'new_chat', label: 'New chat', toggle: true, pressed: !!state.newChat })
-      out.push({ id: 'keys', label: 'Keys', secondary: true, place: 'options' })
       out.push({ id: 'close', label: 'Close', place: 'head' })
       return out
     }
@@ -1806,7 +1814,13 @@ function _talker_create() {
     } catch {
       picked = null
     }
-    dispatch(picked ? { type: 'OPEN_IDLE', thread: picked } : { type: 'OPEN_IDLE' })
+    dispatch(
+      picked
+        ? { type: 'OPEN_IDLE', thread: picked }
+        : self.state.thread?.unnamed === true
+          ? { type: 'OPEN_IDLE', thread: null }
+          : { type: 'OPEN_IDLE' }
+    )
     if (self.state.open && isEarbudsActive()) startKeepaliveAudio()
   }
   for (const ev of ['pointerdown', 'mousedown', 'touchstart']) {
@@ -2380,18 +2394,12 @@ function _talker_create() {
   function extractCaptureDraft(cap) {
     if (!cap || !cap.acc) return { kind: 'none', text: '' }
     const fullText = String(cap.acc.finalText ?? '') + String(cap.acc.interimText ?? '')
-    const isSpokenSend = typeof cap.spokenSendText == 'string'
-    const rawText = isSpokenSend ? cap.spokenSendText : fullText
     const secrets = captureSecrets(cap)
-    if (
-      _talker_contains_key(fullText, secrets) ||
-      _talker_contains_key(rawText, secrets) ||
-      _talker_contains_key(_talker_sanitize(fullText), secrets) ||
-      _talker_contains_key(_talker_sanitize(rawText), secrets)
-    ) {
+    const fullSan = _talker_sanitize(fullText)
+    if (_talker_contains_key(fullText, secrets) || _talker_contains_key(fullSan, secrets)) {
       return { kind: 'key', text: '' }
     }
-    const prep = isSpokenSend ? _talker_prepare_spoken_send(rawText) : _talker_prepare_transcript(rawText)
+    const prep = cap.spokenSendPrep ?? _talker_prepare_clean(fullSan)
     if (!prep.ok || !prep.text) return { kind: 'none', text: '' }
     if (_talker_contains_key(prep.text, secrets)) return { kind: 'key', text: '' }
     return { kind: 'draft', text: prep.text }
@@ -2404,7 +2412,7 @@ function _talker_create() {
     if (!needsWakeLock()) syncWakeLock()
     cap.startTap = null
     cap.sendTap = null
-    cap.spokenSendText = null
+    cap.spokenSendPrep = null
     cap.sonioxKey = ''
     if (Array.isArray(cap.turnKeys)) cap.turnKeys.length = 0
     cap.turnKeys = []
@@ -2498,7 +2506,12 @@ function _talker_create() {
       sharedOrigin: _talker_is_shared_origin(),
       fixedShared: _talker_is_fixed_shared_view(),
     })
-    if (!st.open) return
+    if (!st.open) {
+      transcriptEl.hidden = true
+      finalEl.textContent = ''
+      interimEl.textContent = ''
+      return
+    }
     phaseEl.textContent = _TALKER_PHASE_LABEL[st.phase] ?? 'Voice'
     targetEl.textContent =
       st.phase === 'waiting' && st.chatName
@@ -2821,12 +2834,16 @@ function _talker_create() {
     }
     if (!res.ok) {
       setTapOutcome(sendTap, 'refused:Error')
+      const failStatus =
+        restoreDraftOnCreateFail && res.error === _TALKER_PARENT_CHANGED_MSG
+          ? _TALKER_DRAFT_PARENT_CHANGED_MSG
+          : res.error || 'Could not create chat.'
       dispatch({
         type: 'FAIL',
         ...(restoreDraftOnCreateFail
           ? { draft: restoreDraftOnCreateFail, newChat: restoreNewChatOnCreateFail }
           : {}),
-        status: res.error || 'Could not create chat.',
+        status: failStatus,
       })
       return
     }
@@ -2980,19 +2997,19 @@ function _talker_create() {
       return
     }
     const fullText = cap.acc.finalText
-    const isSpokenSend = typeof cap.spokenSendText == 'string'
-    const rawText = isSpokenSend ? cap.spokenSendText : fullText
+    const spokenPrep = cap.spokenSendPrep
     const secrets = captureSecrets(cap)
     const sendTap = cap.sendTap
     const parentThread = !self.state.thread || self.state.newChat ? null : { ...self.state.thread }
     teardownCapture(cap)
     if (capture === cap) capture = null
-    if (_talker_contains_key(fullText, secrets) || _talker_contains_key(rawText, secrets)) {
+    const fullSan = _talker_sanitize(fullText)
+    if (_talker_contains_key(fullText, secrets) || _talker_contains_key(fullSan, secrets)) {
       setTapOutcome(sendTap, 'refused:Error')
       dispatch({ type: 'FAIL', status: 'Not sent: transcript matched a saved API key.' })
       return
     }
-    const prep = isSpokenSend ? _talker_prepare_spoken_send(rawText) : _talker_prepare_transcript(rawText)
+    const prep = spokenPrep ?? _talker_prepare_clean(fullSan)
     if (!prep.ok) {
       setTapOutcome(sendTap, 'cancelled')
       dispatch({ type: 'CANCEL', status: prep.reason === 'cancelled' ? 'Message cancelled.' : 'Nothing heard.' })
@@ -3149,7 +3166,7 @@ function _talker_create() {
       acc: _talker_empty_transcript(),
       startTap: tapEntry,
       sendTap: null,
-      spokenSendText: null,
+      spokenSendPrep: null,
       done: false,
     }
     sonioxKey = ''
@@ -3409,21 +3426,26 @@ function _talker_create() {
             !cap.done &&
             !cap.finalizing &&
             !self.state.finalizing &&
-            next.sawEnd &&
-            !next.speechAfterEnd &&
-            next.interimText === '' &&
-            Number.isInteger(next.endStart) &&
-            Number.isInteger(next.endOffset)
+            next.sawEnd
           ) {
-            const stretch = _talker_sanitize(next.finalText.slice(next.endStart, next.endOffset))
-            if (_talker_is_spoken_send(stretch)) {
-              cap.spokenSendText = next.finalText.slice(0, next.endOffset)
-              handleAction('send')
-              return
+            for (const [segStart, segEnd] of next.endedSegments) {
+              if (_talker_is_cancel(_talker_sanitize(next.finalText.slice(segStart, segEnd)))) {
+                handleAction('cancel', { status: 'Message cancelled.' })
+                return
+              }
             }
-            if (_talker_is_cancel(stretch)) {
-              handleAction('cancel', { status: 'Message cancelled.' })
-              return
+            if (
+              !next.speechAfterEnd &&
+              next.interimText === '' &&
+              Number.isInteger(next.endStart) &&
+              Number.isInteger(next.endOffset)
+            ) {
+              const stretch = _talker_sanitize(next.finalText.slice(next.endStart, next.endOffset))
+              if (_talker_is_spoken_send(stretch)) {
+                cap.spokenSendPrep = _talker_prepare_spoken_send_at(next.finalText, next.endStart, next.endOffset)
+                handleAction('send')
+                return
+              }
             }
           }
           if (next.finished && cap.finalizing) completeFinalize(cap, runGen)
@@ -3599,9 +3621,9 @@ function _talker_create() {
       }
       const prevNewChat = !!self.state.newChat
       const parentThread = !self.state.thread || prevNewChat ? null : { ...self.state.thread }
+      stopActivity()
       unlockAudio()
       unlockToneAudio()
-      stopActivity()
       const runGen = ++gen
       submitText(draft, parentThread, runGen, null, null, {
         restoreDraftOnCreateFail: draft,

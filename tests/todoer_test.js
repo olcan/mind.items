@@ -40981,8 +40981,15 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           }
         )
 
-        // (b) window._voice_talk_name: good naming sets and clears _todoer_talk_naming token and returns reread named target
+        const selectOn = (stage, q) => {
+          stage.win._mindboxDebounced = false
+          stage.win._mindboxApplied = q
+          stage.box.text = q
+        }
+
+        // (b) window._voice_talk_name: good naming (with id:u1 actually selected) sets and clears _todoer_talk_naming token and returns reread named target
         const sg = makeNamedStage()
+        selectOn(sg, 'id:u1')
         let resolveDefault = null
         const defaultCalls = []
         sg.win._name_item_default = id => {
@@ -40991,7 +40998,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             resolveDefault = res
           })
         }
-        const targetU1 = { id: 'u1', saved_id: 'sv-u1', label: null, name: null, unnamed: true }
+        const targetU1 = sg.win._voice_talk_target()
         const goodPromise = sg.win._voice_talk_name(targetU1)
         const tokenDuring = !!sg.win._todoer_talk_naming
         // Concurrent call while naming is under way returns null without calling _name_item_default again
@@ -41029,6 +41036,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
 
         // (c) window._voice_talk_name: returns null when _name_item_default returns no valid name, item changed meanwhile, or app fn throws/rejects
         const sn = makeNamedStage()
+        selectOn(sn, 'id:u1')
         sn.win._name_item_default = async () => null
         const noNameNull = await sn.win._voice_talk_name(targetU1)
         sn.win._name_item_default = async () => 'thread_0'
@@ -41038,6 +41046,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
 
         // Item changed meanwhile: renamed to a different name, id replaced, or lost follow capability
         const sc1 = makeNamedStage()
+        selectOn(sc1, 'id:u1')
         sc1.win._name_item_default = async id => {
           const it = sc1.list.find(x => x.id == id)
           it.text = '#other_name ' + it.text
@@ -41047,6 +41056,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         const changedName = await sc1.win._voice_talk_name(targetU1)
 
         const sc2 = makeNamedStage()
+        selectOn(sc2, 'id:u1')
         sc2.win._name_item_default = async () => {
           sc2.remove('u1')
           sc2.add('u9', { saved_id: 'sv-u1', tags: ['#todo'], text: '#thread_0 #todo swapped' })
@@ -41055,6 +41065,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         const changedId = await sc2.win._voice_talk_name(targetU1)
 
         const sc3 = makeNamedStage()
+        selectOn(sc3, 'id:u1')
         sc3.win._name_item_default = async id => {
           const it = sc3.list.find(x => x.id == id)
           it.text = '#thread_0 plain note'
@@ -41066,6 +41077,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
 
         // Stale corpus, readonly, account left, fixed view, resume hold
         const sgGuard = makeNamedStage()
+        selectOn(sgGuard, 'id:u1')
         sgGuard.win._server_confirmed = false
         const guardStale = await sgGuard.win._voice_talk_name(targetU1)
         sgGuard.win._server_confirmed = true
@@ -41084,6 +41096,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
 
         // Throwing (sync) and rejecting (async) _name_item_default never throw/reject and always clear token
         const sth = makeNamedStage()
+        selectOn(sth, 'id:u1')
         sth.win._name_item_default = () => { throw new Error('sync boom') }
         const onSyncThrow = await sth.win._voice_talk_name(targetU1)
         const tokenAfterSyncThrow = sth.win._todoer_talk_naming ?? null
@@ -41126,6 +41139,63 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             tokenAfterSyncThrow: null,
             onAsyncReject: null,
             tokenAfterAsyncReject: null,
+          }
+        )
+
+        // (d) Sitting 7 Point 1: _voice_talk_name requires a fresh _talk_target() matching both IDs before taking the token
+        const sd = makeNamedStage()
+        const selCalls = []
+        sd.win._name_item_default = async id => {
+          selCalls.push(id)
+          const it = sd.list.find(x => x.id == id)
+          if (it) {
+            it.text = '#thread_0 ' + it.text
+            sd.reindex()
+          }
+          return '#thread_0'
+        }
+        selectOn(sd, 'id:u1')
+        const pickedU1 = sd.win._voice_talk_target()
+        // Changed selection to another eligible unnamed item (d1) -> 0 calls, neither renamed
+        selectOn(sd, 'id:d1')
+        const resOtherUnnamed = await sd.win._voice_talk_name(pickedU1)
+        // Changed selection to a named todo (#todo1) -> 0 calls
+        selectOn(sd, '#todo1')
+        const resNamedSel = await sd.win._voice_talk_name(pickedU1)
+        // Cleared selection -> 0 calls
+        selectOn(sd, '')
+        const resClearedSel = await sd.win._voice_talk_name(pickedU1)
+        // Applied and typed queries disagree -> 0 calls
+        sd.win._mindboxDebounced = true
+        sd.win._mindboxApplied = 'id:u1'
+        sd.box.text = '#todo1'
+        const resDisagreeOther = await sd.win._voice_talk_name(pickedU1)
+        sd.box.text = ''
+        const resDisagreeEmpty = await sd.win._voice_talk_name(pickedU1)
+        sd.win._mindboxDebounced = false
+        check(
+          'Sitting 7: window._voice_talk_name refuses with zero _name_item_default calls when selection changed, cleared, or applied/typed disagree',
+          {
+            pickedU1,
+            resOtherUnnamed,
+            resNamedSel,
+            resClearedSel,
+            resDisagreeOther,
+            resDisagreeEmpty,
+            selCalls,
+            u1Text: sd.list.find(x => x.id == 'u1').text,
+            d1Text: sd.list.find(x => x.id == 'd1').text,
+          },
+          {
+            pickedU1: { id: 'u1', saved_id: 'sv-u1', label: null, name: null, unnamed: true },
+            resOtherUnnamed: null,
+            resNamedSel: null,
+            resClearedSel: null,
+            resDisagreeOther: null,
+            resDisagreeEmpty: null,
+            selCalls: [],
+            u1Text: 'unnamed #todo item',
+            d1Text: '#dup #todo first',
           }
         )
       }
