@@ -93,7 +93,7 @@ const KEY_BUTTONS_RELOAD_QUESTION = 'Reload and discard any unsaved changes?'
 
 // the look, in CSS pixels: a row along the window's bottom edge that ends left of the #vault
 // item's sparkle (a 24 px circle at right 14 and bottom 10, vault.md) and is centred on it. The
-// sparkle's circle and shadow, white where the sparkle is yellow, and a size a thumb can hit
+// sparkle's circle and shadow, white where the sparkle is blue, and a size a thumb can hit
 const KEY_BUTTONS_LOOK = {
   size: 32, // a button's width and height (the sparkle's is 24)
   gap: 6, // between two buttons: seven buttons take 7 * 32 + 6 * 6 = 260
@@ -102,7 +102,7 @@ const KEY_BUTTONS_LOOK = {
   bottom: 6, // the row's bottom edge from the window's: 10 + (24 - 32) / 2, the sparkle's centre line
   icon: 16, // an icon's width and height
   line: 1.6, // an icon's line width, in the icon's own 16 units
-  color: '#fff', // the icons (the sparkle's are #f5e389)
+  color: '#fff', // the icons (the sparkle's are #6af)
   valid: '#9f9', // a navigation arrow that would move (the app's search-match green: .index.matching, mark.selected)
   dim: 0.25, // icon opacity for a navigation arrow that would not move (below reload's 0.45 idle)
   background: '#222', // the sparkle's
