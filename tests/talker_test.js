@@ -565,6 +565,7 @@ async function main() {
     finalText: 'Hello',
     interimText: ' wor',
     sawFin: false,
+    sawEnd: true,
     finished: false,
     error: null,
   })
@@ -583,6 +584,7 @@ async function main() {
     finalText: 'Hello world',
     interimText: ' now',
     sawFin: false,
+    sawEnd: false,
     finished: false,
     error: null,
   })
@@ -698,7 +700,7 @@ async function main() {
   check('cancel ignored while speaking', pure._talker_transition(st, { type: 'CANCEL' }).phase, 'speaking')
   check('close ignored while speaking', pure._talker_transition(st, { type: 'CLOSE' }).open, true)
   const stoppedSpeak = pure._talker_transition(st, { type: 'STOP_SPEAK' })
-  check('stop speaking keeps replay button', [stoppedSpeak.phase, btnIds(stoppedSpeak)], ['idle', ['talk', 'new_chat', 'replay', 'keys', 'close']])
+  check('stop speaking keeps replay button', [stoppedSpeak.phase, btnIds(stoppedSpeak)], ['idle', ['talk', 'tell_me', 'new_chat', 'replay', 'keys', 'close']])
   const replayed = pure._talker_transition(stoppedSpeak, { type: 'START_SPEAK' })
   check('replay re-enters speaking from idle', replayed.phase, 'speaking')
   const doneSpeak = pure._talker_transition(replayed, { type: 'SPEAK_DONE' })
@@ -2150,7 +2152,7 @@ async function main() {
       memOnly.switchBtn('sounds')?.getAttribute('aria-pressed'),
       memOnly.switchBtn('earbuds')?.getAttribute('aria-pressed'),
       memOnly.mediaSession.handlers.size,
-    ], ['false', 'true', 4])
+    ], ['false', 'true', 5])
 
     // Both switches off with full ToneAudioContext and mediaSession behaves identically to before
     const bothOff = makeStep1Env({
@@ -2490,7 +2492,7 @@ async function main() {
       mEnv.mediaSession.metadata?.title,
       Object.keys(mEnv.mediaSession.metadata ?? {}),
       [...mEnv.mediaSession.handlers.keys()].sort(),
-    ], ['Voice chat', ['title'], ['nexttrack', 'pause', 'play', 'previoustrack']])
+    ], ['Voice chat', ['title'], ['nexttrack', 'pause', 'play', 'previoustrack', 'togglemicrophone']])
 
     // idle + play -> starts listening (requested until MIC_READY -> started)
     mEnv.mediaSession.trigger('play')
@@ -2952,18 +2954,19 @@ async function main() {
       hOn.env.createCalls.length,
     ], ['idle', true, 0])
 
-    // (b) waiting stays active when hidden with Earbuds (try) ON: polls, ticks, fetches TTS, and plays reply audio
+    // (b) waiting stays active when hidden with Earbuds (try) ON: polls, keeps wait-tick audio clip (no Web Audio tick timer), fetches TTS, and plays reply audio
     hOn.env.document.visibilityState = 'visible'
     hOn.env.window._voice_talk({ item: null, text: 'bg test' })
     await flush()
     const waitPollOn = hOn.env.intervals[0]
-    const waitTickOn = hOn.env.timeouts.filter(t => !t.cleared && t.ms === 4000).pop()
+    const waitTickOn = hOn.env.timeouts.filter(t => !t.cleared && t.ms === 4000)
     hOn.env.document.visibilityState = 'hidden'
     hOn.env.document.emit('visibilitychange')
-    check('with Earbuds (try) on, hiding while waiting keeps poll and tick timers active', [
+    check('with Earbuds (try) on, hiding while waiting keeps poll active, runs no Web Audio tick timer, and keeps wait-tick clip on loop element', [
       waitPollOn.cleared,
-      waitTickOn.cleared,
-    ], [false, false])
+      waitTickOn.length,
+      hOn.env.audios[1]?.src === hOn.ctx._talker_wait_tick_loop_url(),
+    ], [false, 0, true])
     const hSrc = makeInert('Reply while hidden.')
     const hFull = `${hBase}\n${agentTag(PUB_FOOTER)}\n${hSrc}`
     hOn.env.itemsById.get('h0').text = hFull
@@ -3065,7 +3068,7 @@ async function main() {
     td.env.body.children.find(c => c.className === 'talker-launcher').emit('click')
     td.clickSwitch('earbuds')
     const ka1 = td.env.audios[1]
-    check('turning Earbuds (try) on creates and plays looping unmuted silent second audio element and registers 4 handlers', [
+    check('turning Earbuds (try) on creates and plays looping unmuted silent second audio element and registers 5 handlers', [
       td.env.audios.length,
       ka1?.loop,
       ka1?.muted,
@@ -3075,11 +3078,11 @@ async function main() {
       ka1?._plays[0]?.muted,
       td.mediaSession.handlers.size,
       td.mediaSession.metadata?.title,
-    ], [2, true, false, true, 1, true, false, 4, 'Voice chat'])
+    ], [2, true, false, true, 1, true, false, 5, 'Voice chat'])
 
     // Teardown 1: switch OFF
     td.clickSwitch('earbuds')
-    check('turning Earbuds (try) off pauses and releases silent element and removes all 4 handlers and metadata', [
+    check('turning Earbuds (try) off pauses and releases silent element and removes all 5 handlers and metadata', [
       ka1._pauses,
       ka1.loop,
       ka1.src,
@@ -3095,9 +3098,9 @@ async function main() {
       ka2?.loop,
       ka2?._plays.length,
       td.mediaSession.handlers.size,
-    ], [true, 1, 4])
+    ], [true, 1, 5])
     td.env.clickButton('Close')
-    check('closing panel pauses and releases silent element and removes all 4 handlers and metadata', [
+    check('closing panel pauses and releases silent element and removes all 5 handlers and metadata', [
       ka2._pauses,
       ka2.loop,
       ka2.src,
@@ -3115,11 +3118,11 @@ async function main() {
       ka3?.src?.startsWith('data:audio/wav;base64,'),
       td.mediaSession.handlers.size,
       td.mediaSession.metadata?.title,
-    ], [true, 1, true, 4, 'Voice chat'])
+    ], [true, 1, true, 5, 'Voice chat'])
 
     // Teardown 3: dispose()
     td.env.window._talker.dispose()
-    check('dispose pauses and releases silent element and removes all 4 handlers and metadata', [
+    check('dispose pauses and releases silent element and removes all 5 handlers and metadata', [
       ka3._pauses,
       ka3.loop,
       ka3.src,
@@ -3127,6 +3130,822 @@ async function main() {
       td.mediaSession.metadata,
       td.mediaSession.playbackState,
     ], [1, false, '', 0, null, 'none'])
+  }
+
+  // ---- Step 2 tables (Points 1 to 6) ----
+
+  // 30. Point 1: spoken "send message" and "cancel message" on final <end> token
+  {
+    // Pure accumulator and phrase helpers
+    const e1 = pure._talker_apply_soniox_message(null, { tokens: [{ text: 'hello', is_final: true }, { text: '<end>', is_final: true }] })
+    const e2 = pure._talker_apply_soniox_message(e1, { tokens: [{ text: ' world', is_final: true }] })
+    const eNonFinal = pure._talker_apply_soniox_message(null, { tokens: [{ text: '<end>', is_final: false }] })
+    const eErr = pure._talker_apply_soniox_message(e1, '{bad')
+    check('soniox sawEnd is true only on the message carrying a final <end> token', [
+      e1.sawEnd,
+      e2.sawEnd,
+      eNonFinal.sawEnd,
+      eErr.sawEnd,
+    ], [true, false, false, false])
+    check('prepare_transcript strips tail send message and rejects phrase alone', [
+      pure._talker_prepare_transcript('check deploy send message.'),
+      pure._talker_prepare_transcript('check deploy, Send Message!'),
+      pure._talker_prepare_transcript('check deploy. send message?'),
+      pure._talker_prepare_transcript('send message'),
+      pure._talker_prepare_transcript('"Send message"?'),
+      pure._talker_prepare_transcript('send/message'),
+      pure._talker_prepare_transcript('resend message'),
+      pure._talker_prepare_transcript('send messages'),
+      pure._talker_prepare_transcript('send message please'),
+      pure._talker_prepare_transcript('send, message'),
+    ], [
+      { ok: true, reason: null, text: 'check deploy' },
+      { ok: true, reason: null, text: 'check deploy' },
+      { ok: true, reason: null, text: 'check deploy.' },
+      { ok: false, reason: 'empty', text: '' },
+      { ok: false, reason: 'empty', text: '' },
+      { ok: false, reason: 'empty', text: '' },
+      { ok: true, reason: null, text: 'resend message' },
+      { ok: true, reason: null, text: 'send messages' },
+      { ok: true, reason: null, text: 'send message please' },
+      { ok: true, reason: null, text: 'send, message' },
+    ])
+
+    const startListen = async (opts = {}) => {
+      const s = makeStep1Env(opts)
+      let n = 0
+      s.env.onCreate = text => {
+        const label = `#chat/vault/${n++}`
+        const body = text.startsWith('/vault ') ? text.slice(7) : text
+        const it = { id: `p1-${n}`, saved_id: `sp1-${n}`, label, name: label, text: `${label} #_agent/vault\n${userTag}${body}` }
+        s.env.setItem(it)
+        return it
+      }
+      s.ctx._init()
+      s.env.window._voice_talk({ item: null })
+      s.env.resolveMic()
+      await flush()
+      await flush()
+      s.env.sockets[0].open()
+      s.drainTones()
+      return s
+    }
+
+    // (a) Tail phrase with <end> sends and created chat lacks the phrase
+    const sSend = await startListen()
+    sSend.env.sockets[0].receive({
+      tokens: [
+        { text: 'check the build send message.', is_final: true },
+        { text: '<end>', is_final: true },
+      ],
+    })
+    const sentFinalize = sSend.env.sockets[0].sent.slice(-2)
+    const finalizingAfterEnd = sSend.env.window._talker.state.finalizing
+    // (h) A second <end> while finalizing does nothing (no duplicate finalize frames)
+    const sentLenBeforeDup = sSend.env.sockets[0].sent.length
+    sSend.env.sockets[0].receive({ tokens: [{ text: '<end>', is_final: true }] })
+    const sentLenAfterDup = sSend.env.sockets[0].sent.length
+    sSend.env.sockets[0].receive({ tokens: [{ text: '<fin>', is_final: true }] })
+    sSend.env.sockets[0].receive({ tokens: [], finished: true })
+    await flush()
+    await flush()
+    check('spoken send message with <end> finalizes once, ignores second <end> while finalizing, and creates chat without phrase', [
+      finalizingAfterEnd,
+      sentFinalize,
+      sentLenAfterDup - sentLenBeforeDup,
+      sSend.env.window._talker.state.phase,
+      sSend.env.createCalls.map(c => c.text),
+      sSend.drainTones(),
+    ], [true, ['{"type":"finalize"}', ''], 0, 'waiting', ['/vault [voice] check the build'], ['660', '880', '1175']])
+
+    // (b) Phrase without <end> does nothing
+    const sNoEnd = await startListen()
+    sNoEnd.env.sockets[0].receive({ tokens: [{ text: 'check build send message', is_final: true }] })
+    check('send message without <end> stays listening and does not finalize', [
+      sNoEnd.env.window._talker.state.phase,
+      sNoEnd.env.window._talker.state.finalizing,
+      sNoEnd.env.sockets[0].sent.includes('{"type":"finalize"}'),
+    ], ['listening', false, false])
+    // (g) Pressing Stop and send button after saying send message still strips the phrase
+    sNoEnd.env.clickButton('Stop and send')
+    sNoEnd.env.sockets[0].receive({ tokens: [{ text: '<fin>', is_final: true }] })
+    sNoEnd.env.sockets[0].receive({ tokens: [], finished: true })
+    await flush()
+    await flush()
+    check('pressing Stop and send after tail send message strips the phrase from sent chat', [
+      sNoEnd.env.window._talker.state.phase,
+      sNoEnd.env.createCalls.map(c => c.text),
+    ], ['waiting', ['/vault [voice] check build']])
+
+    // (c) Phrase mid-text with <end> does nothing
+    const sMid = await startListen()
+    sMid.env.sockets[0].receive({
+      tokens: [
+        { text: 'send message later please', is_final: true },
+        { text: '<end>', is_final: true },
+      ],
+    })
+    check('send message mid-text with <end> stays listening and does not finalize', [
+      sMid.env.window._talker.state.phase,
+      sMid.env.window._talker.state.finalizing,
+      sMid.env.createCalls.length,
+    ], ['listening', false, 0])
+
+    // (d) Interim text present (tail phrase + interim, or phrase in interim) with <end> does nothing
+    const sInt = await startListen()
+    sInt.env.sockets[0].receive({
+      tokens: [
+        { text: 'hello send message', is_final: true },
+        { text: '<end>', is_final: true },
+        { text: ' wait', is_final: false },
+      ],
+    })
+    sInt.env.sockets[0].receive({
+      tokens: [
+        { text: ' send message', is_final: false },
+        { text: '<end>', is_final: true },
+      ],
+    })
+    check('interim text present or phrase in interim with <end> does not send or cancel', [
+      sInt.env.window._talker.state.phase,
+      sInt.env.window._talker.state.finalizing,
+      sInt.env.createCalls.length,
+    ], ['listening', false, 0])
+
+    // (e) "cancel message" with <end> cancels immediately (no finalize, no chat, Message cancelled.)
+    const sCancel = await startListen()
+    sCancel.env.sockets[0].receive({
+      tokens: [
+        { text: 'actually never mind cancel message!', is_final: true },
+        { text: '<end>', is_final: true },
+      ],
+    })
+    check('spoken cancel message with <end> cancels at once with Message cancelled. and creates no chat', [
+      sCancel.env.window._talker.state.phase,
+      sCancel.env.window._talker.state.status,
+      sCancel.env.sockets[0].closed,
+      sCancel.env.sockets[0].sent.includes('{"type":"finalize"}'),
+      sCancel.env.createCalls.length,
+      sCancel.drainTones(),
+    ], ['idle', 'Message cancelled.', true, false, 0, ['440->330']])
+
+    // (f) "send message" alone with <end> ends with Nothing heard.
+    const sAlone = await startListen()
+    sAlone.env.sockets[0].receive({
+      tokens: [
+        { text: 'Send message.', is_final: true },
+        { text: '<end>', is_final: true },
+      ],
+    })
+    sAlone.env.sockets[0].receive({ tokens: [{ text: '<fin>', is_final: true }] })
+    sAlone.env.sockets[0].receive({ tokens: [], finished: true })
+    await flush()
+    await flush()
+    check('spoken send message alone with <end> ends with Nothing heard. and creates no chat', [
+      sAlone.env.window._talker.state.phase,
+      sAlone.env.window._talker.state.status,
+      sAlone.env.createCalls.length,
+    ], ['idle', 'Nothing heard.', 0])
+
+    // (i) Hostile transcript with markup, macro opener, and tag before send message still narrows first
+    const sHostile = await startListen()
+    sHostile.env.sockets[0].receive({
+      tokens: [
+        { text: `hello <b>bold</b> &lt;x&gt; ${agentTag('pwn')} @` + '{1+1}@ #evil #todo www.bad.org go/x send message!', is_final: true },
+        { text: '<end>', is_final: true },
+      ],
+    })
+    sHostile.env.sockets[0].receive({ tokens: [{ text: '<fin>', is_final: true }] })
+    sHostile.env.sockets[0].receive({ tokens: [], finished: true })
+    await flush()
+    await flush()
+    const hostileSent = sHostile.env.createCalls[0]?.text ?? ''
+    check('hostile transcript before spoken send message stays strictly narrowed with phrase cut', [
+      hostileSent,
+      hostileSent.includes('send message'),
+      hostileSent.includes('<'),
+      hostileSent.includes('#'),
+      hostileSent.slice(7).includes('/'),
+    ], ["/vault [voice] hello bboldb lt;xgt; agent('pwn') 1+1 evil todo wwwbadorg go x", false, false, false, false])
+
+    // Help text mentions both phrases and pause
+    check('talker.md documents both spoken phrases with a pause', [
+      md.includes('`send message`'),
+      md.includes('`cancel message`'),
+      /pause/i.test(md),
+    ], [true, true, true])
+  }
+
+  // 31. Point 2: keepalive loop reclaims playing role on every capture teardown and on external pause
+  {
+    const makeReclaimEnv = ({ earbudsOn = true, soundsOn = false } = {}) => {
+      const s = makeStep1Env({
+        withMediaSession: true,
+        storageInit: {
+          mindpage_soniox_api_key: 'fake-s',
+          mindpage_xai_api_key: 'fake-x',
+          mindpage_talker_earbuds: earbudsOn ? '1' : '0',
+          mindpage_talker_sounds: soundsOn ? '1' : '0',
+        },
+      })
+      let n = 0
+      s.env.onCreate = text => {
+        const label = `#chat/vault/${n++}`
+        const body = text.startsWith('/vault ') ? text.slice(7) : text
+        const it = { id: `p2-${n}`, saved_id: `sp2-${n}`, label, name: label, text: `${label} #_agent/vault\n${userTag}${body}` }
+        s.env.setItem(it)
+        return it
+      }
+      // Track currentTime observed at each play() call
+      const origCreate = s.env.document.createElement
+      s.env.document.createElement = tag => {
+        const el = origCreate(tag)
+        if (tag === 'audio') {
+          const prevPlay = el.play
+          el.play = () => {
+            el._playTimes = el._playTimes ?? []
+            el._playTimes.push(el.currentTime)
+            el.paused = false
+            return prevPlay.call(el)
+          }
+        }
+        return el
+      }
+      s.ctx._init()
+      s.env.body.children.find(c => c.className === 'talker-launcher').emit('click')
+      return s
+    }
+
+    const armAndListen = async s => {
+      s.env.clickButton('Talk')
+      s.env.resolveMic()
+      await flush()
+      await flush()
+      const ws = s.env.sockets[s.env.sockets.length - 1]
+      ws.open()
+      const ka = s.env.audios[1]
+      if (ka) {
+        ka.paused = false
+        ka.currentTime = 0.6
+      }
+      s.mediaSession.playbackState = 'paused'
+      return { ws, ka, playsBefore: ka ? ka._plays.length : 0 }
+    }
+
+    // (a) sent path
+    const rSent = makeReclaimEnv({ earbudsOn: true, soundsOn: false })
+    const aSent = await armAndListen(rSent)
+    aSent.ws.receive({ tokens: [{ text: 'hello world', is_final: true }] })
+    rSent.env.clickButton('Stop and send')
+    aSent.ws.receive({ tokens: [{ text: '<fin>', is_final: true }] })
+    aSent.ws.receive({ tokens: [], finished: true })
+    await flush()
+    await flush()
+    check('capture teardown (sent) forces keepalive play with currentTime=0 and playbackState=playing', [
+      aSent.ka._plays.length > aSent.playsBefore,
+      aSent.ka._playTimes[aSent.ka._playTimes.length - 1],
+      rSent.mediaSession.playbackState,
+    ], [true, 0, 'playing'])
+
+    // (b) cancelled path (Cancel button)
+    const rCancel = makeReclaimEnv({ earbudsOn: true, soundsOn: false })
+    const aCancel = await armAndListen(rCancel)
+    rCancel.env.clickButton('Cancel')
+    check('capture teardown (cancelled) forces keepalive play with currentTime=0 and playbackState=playing', [
+      aCancel.ka._plays.length > aCancel.playsBefore,
+      aCancel.ka._playTimes[aCancel.ka._playTimes.length - 1],
+      rCancel.mediaSession.playbackState,
+    ], [true, 0, 'playing'])
+
+    // (c) failed path (socket error)
+    const rFail = makeReclaimEnv({ earbudsOn: true, soundsOn: false })
+    const aFail = await armAndListen(rFail)
+    aFail.ws.onerror?.()
+    check('capture teardown (failed) forces keepalive play with currentTime=0 and playbackState=playing', [
+      aFail.ka._plays.length > aFail.playsBefore,
+      aFail.ka._playTimes[aFail.ka._playTimes.length - 1],
+      rFail.mediaSession.playbackState,
+    ], [true, 0, 'playing'])
+
+    // (d) timed out path (6 s finalize timer)
+    const rTimeout = makeReclaimEnv({ earbudsOn: true, soundsOn: false })
+    const aTimeout = await armAndListen(rTimeout)
+    aTimeout.ws.receive({ tokens: [{ text: 'hello', is_final: true }] })
+    rTimeout.env.clickButton('Stop and send')
+    const finTimer = rTimeout.env.timeouts.filter(t => !t.cleared && t.ms === 6000).pop()
+    finTimer.fn()
+    check('capture teardown (timed out) forces keepalive play with currentTime=0 and playbackState=playing', [
+      aTimeout.ka._plays.length > aTimeout.playsBefore,
+      aTimeout.ka._playTimes[aTimeout.ka._playTimes.length - 1],
+      rTimeout.mediaSession.playbackState,
+    ], [true, 0, 'playing'])
+
+    // (e) nothing heard path (empty transcript at finalize + early Stop before micReady)
+    const rEmpty = makeReclaimEnv({ earbudsOn: true, soundsOn: false })
+    const aEmpty = await armAndListen(rEmpty)
+    rEmpty.env.clickButton('Stop and send')
+    aEmpty.ws.receive({ tokens: [{ text: '<fin>', is_final: true }] })
+    aEmpty.ws.receive({ tokens: [], finished: true })
+    await flush()
+    check('capture teardown (nothing heard) forces keepalive play with currentTime=0 and playbackState=playing', [
+      rEmpty.env.window._talker.state.status,
+      aEmpty.ka._plays.length > aEmpty.playsBefore,
+      aEmpty.ka._playTimes[aEmpty.ka._playTimes.length - 1],
+      rEmpty.mediaSession.playbackState,
+    ], ['Nothing heard.', true, 0, 'playing'])
+
+    // (f) With Earbuds (try) OFF: teardown creates no loop element and never touches playbackState
+    const rOff = makeReclaimEnv({ earbudsOn: false, soundsOn: false })
+    rOff.mediaSession.playbackState = 'none'
+    await armAndListen(rOff)
+    rOff.mediaSession.playbackState = 'none'
+    rOff.env.clickButton('Cancel')
+    check('with Earbuds (try) off, capture teardown creates no loop element and leaves playbackState untouched', [
+      rOff.env.audios.length,
+      rOff.mediaSession.playbackState,
+    ], [1, 'none'])
+
+    // (g) External pause event on keepalive element restarts loop once (no timer/retry) and restores playbackState
+    const rPause = makeReclaimEnv({ earbudsOn: true, soundsOn: false })
+    const kaP = rPause.env.audios[1]
+    kaP.currentTime = 0.4
+    kaP.paused = true
+    rPause.mediaSession.playbackState = 'paused'
+    const playsBeforePause = kaP._plays.length
+    const timeoutsBeforePause = rPause.env.timeouts.length
+    kaP.emit('pause')
+    check('external pause event on loop element restarts once with currentTime=0, no timer, and playbackState=playing', [
+      kaP._plays.length - playsBeforePause,
+      kaP._playTimes[kaP._playTimes.length - 1],
+      rPause.env.timeouts.length - timeoutsBeforePause,
+      rPause.mediaSession.playbackState,
+    ], [1, 0, 0, 'playing'])
+
+    // (h) Page's own pause does NOT restart loop (both on stopKeepaliveAudio and on src swap)
+    const playsBeforeSelfPause = kaP._plays.length
+    const origKaPause = kaP.pause
+    kaP.pause = () => {
+      origKaPause.call(kaP)
+      kaP.paused = true
+      kaP.emit('pause')
+    }
+    rPause.clickSwitch('earbuds')
+    check('page own pause (turning earbuds off) does not restart keepalive loop', [
+      kaP._plays.length - playsBeforeSelfPause,
+      rPause.mediaSession.playbackState,
+    ], [0, 'none'])
+
+    // Also verify keepaliveSelfPausing guards synchronous pause fired during clip src swap while try is active
+    const rSwapPause = makeReclaimEnv({ earbudsOn: true, soundsOn: true })
+    const kaSwap = rSwapPause.env.audios[1]
+    let rawSrc = kaSwap.src
+    Object.defineProperty(kaSwap, 'src', {
+      configurable: true,
+      get: () => rawSrc,
+      set: v => {
+        rawSrc = v
+        kaSwap.emit('pause')
+      },
+    })
+    const playsBeforeSwap = kaSwap._plays.length
+    rSwapPause.env.window._voice_talk({ item: null, text: 'swap guard' })
+    await flush()
+    check('synchronous pause emitted during page own clip src swap triggers exactly one play (not double)', [
+      kaSwap._plays.length - playsBeforeSwap,
+      kaSwap.src === rSwapPause.ctx._talker_wait_tick_loop_url(),
+    ], [1, true])
+  }
+
+  // 32. Point 3: waiting-tick PCM WAV clip on loop element when Earbuds (try) and Sounds are on
+  {
+    const tickUrl = pure._talker_make_wait_tick_wav_url()
+    const tickBytes = Buffer.from(tickUrl.replace(/^data:audio\/wav;base64,/, ''), 'base64')
+    const tickView = new DataView(tickBytes.buffer, tickBytes.byteOffset, tickBytes.byteLength)
+    const sampleCount = (tickBytes.length - 44) / 2
+    let startPeak = 0
+    for (let i = 0; i < 240; i++) startPeak = Math.max(startPeak, Math.abs(tickView.getInt16(44 + i * 2, true)))
+    let tailPeak = 0
+    for (let i = 240; i < sampleCount; i++) tailPeak = Math.max(tailPeak, Math.abs(tickView.getInt16(44 + i * 2, true)))
+    check('generated wait-tick WAV is 4 s 8 kHz 16-bit PCM with soft blip near start and exact silence to end', [
+      tickUrl.startsWith('data:audio/wav;base64,'),
+      tickBytes.slice(0, 4).toString('ascii'),
+      tickBytes.slice(8, 12).toString('ascii'),
+      tickView.getUint16(34, true),
+      sampleCount,
+      startPeak > 500 && startPeak <= 1200,
+      tailPeak,
+    ], [true, 'RIFF', 'WAVE', 16, 32000, true, 0])
+
+    const wEnv = makeStep1Env({ withMediaSession: true })
+    let wn = 0
+    wEnv.env.onCreate = text => {
+      const label = `#chat/vault/${wn++}`
+      const body = text.startsWith('/vault ') ? text.slice(7) : text
+      const it = { id: `w${wn}`, saved_id: `sw${wn}`, label, name: label, text: `${label} #_agent/vault\n${userTag}${body}` }
+      wEnv.env.setItem(it)
+      return it
+    }
+    wEnv.ctx._init()
+    wEnv.env.body.children.find(c => c.className === 'talker-launcher').emit('click')
+    wEnv.clickSwitch('earbuds')
+    const silentUrl = wEnv.ctx._talker_silent_loop_url()
+    const waitTickUrl = wEnv.ctx._talker_wait_tick_loop_url()
+    const ka = wEnv.env.audios[1]
+    check('idle with Earbuds (try) on and Sounds on holds silent clip', ka.src === silentUrl, true)
+
+    // listening holds silent clip
+    wEnv.env.clickButton('Talk')
+    wEnv.env.resolveMic()
+    await flush()
+    await flush()
+    check('listening with Earbuds (try) on and Sounds on holds silent clip', ka.src === silentUrl, true)
+
+    // entering waiting switches keepalive to wait-tick clip and schedules zero Web Audio tick timers
+    wEnv.env.sockets[0].open()
+    wEnv.env.sockets[0].receive({ tokens: [{ text: 'tick check', is_final: true }] })
+    wEnv.env.clickButton('Stop and send')
+    wEnv.env.sockets[0].receive({ tokens: [{ text: '<fin>', is_final: true }] })
+    wEnv.env.sockets[0].receive({ tokens: [], finished: true })
+    await flush()
+    await flush()
+    const playsInWait = ka._plays.length
+    // Status poll while waiting keeps wait-tick clip without re-calling play()
+    wEnv.env.intervals[0].fn()
+    check('waiting with Earbuds (try) on and Sounds on plays wait-tick clip, runs no Web Audio tick timer, and polls do not restart clip', [
+      wEnv.env.window._talker.state.phase,
+      ka.src === waitTickUrl,
+      ka._plays[ka._plays.length - 1]?.src === waitTickUrl,
+      wEnv.env.timeouts.filter(t => t.ms === 4000).length,
+      ka._plays.length - playsInWait,
+    ], ['waiting', true, true, 0, 0])
+
+    // Toggling Sounds OFF while waiting switches back to silent clip; toggling ON switches back to wait-tick clip with zero Web Audio timers
+    const playsBeforeSoundsOff = ka._plays.length
+    wEnv.clickSwitch('sounds')
+    const afterSoundsOff = [ka.src === silentUrl, ka._plays.length > playsBeforeSoundsOff, wEnv.env.timeouts.filter(t => !t.cleared && t.ms === 4000).length]
+    const playsBeforeSoundsOn = ka._plays.length
+    wEnv.clickSwitch('sounds')
+    const afterSoundsOn = [ka.src === waitTickUrl, ka._plays.length > playsBeforeSoundsOn, wEnv.env.timeouts.filter(t => !t.cleared && t.ms === 4000).length]
+    check('toggling Sounds off/on during waiting swaps between silent and wait-tick clips with zero Web Audio timers', [
+      afterSoundsOff,
+      afterSoundsOn,
+    ], [[true, true, 0], [true, true, 0]])
+
+    // Leaving waiting into speaking restores silent clip
+    const wItem = wEnv.env.itemsById.get('w1')
+    const wSrc = makeInert('Done.')
+    const wFull = `${wItem.text}\n${agentTag(PUB_FOOTER)}\n${wSrc}`
+    wItem.text = wFull
+    wEnv.env.rawById.set('w1', { text: wFull, vaultScan: { candidates: [candFor(wFull, wSrc, 'Done.')] } })
+    const playsBeforeSpeak = ka._plays.length
+    wEnv.env.intervals[0].fn()
+    await flush()
+    await flush()
+    check('leaving waiting into speaking restores silent clip on loop element', [
+      wEnv.env.window._talker.state.phase,
+      ka.src === silentUrl,
+      ka._plays.length > playsBeforeSpeak,
+    ], ['speaking', true, true])
+
+    // Leaving waiting into idle (Cancel) restores silent clip; play failure on swap is swallowed
+    wEnv.env.clickButton('Stop')
+    wEnv.env.window._voice_talk({ item: null, text: 'cancel tick' })
+    await flush()
+    const inWait2 = ka.src === waitTickUrl
+    const origKaPlay = ka.play
+    ka.play = () => Promise.reject(new Error('NotAllowedError'))
+    wEnv.env.clickButton('Cancel')
+    await flush()
+    ka.play = origKaPlay
+    check('leaving waiting on Cancel restores silent clip and swallows play rejection cleanly', [
+      inWait2,
+      wEnv.env.window._talker.state.phase,
+      wEnv.env.window._talker.state.status,
+      ka.src === silentUrl,
+    ], [true, 'idle', 'Cancelled (chat continues).', true])
+
+    // Toggling Earbuds (try) OFF while waiting resumes Web Audio tick; toggling ON clears it immediately (never two ticks)
+    wEnv.env.window._voice_talk({ item: null, text: 'handoff tick' })
+    await flush()
+    wEnv.clickSwitch('earbuds')
+    const webTicksWhenOff = wEnv.env.timeouts.filter(t => !t.cleared && t.ms === 4000)
+    wEnv.clickSwitch('earbuds')
+    const webTicksWhenBackOn = wEnv.env.timeouts.filter(t => !t.cleared && t.ms === 4000)
+    const kaNew = wEnv.env.audios[wEnv.env.audios.length - 1]
+    check('toggling Earbuds off/on mid-wait hands off cleanly between Web Audio tick and audio-element tick clip', [
+      webTicksWhenOff.length,
+      webTicksWhenBackOn.length,
+      kaNew.src === waitTickUrl,
+    ], [1, 0, true])
+  }
+
+  // 33. Point 4: togglemicrophone logged entry only, independent try per handler, removed on teardown
+  {
+    const tm = makeStep1Env({ withMediaSession: true })
+    const tmBase = `#chat/vault/0 #_agent/vault\n${userTag}[voice] tm test`
+    tm.env.onCreate = () => {
+      const it = { id: 'tm0', saved_id: 'stm0', label: '#chat/vault/0', name: '#chat/vault/0', text: tmBase }
+      tm.env.setItem(it)
+      return it
+    }
+    tm.ctx._init()
+    tm.env.body.children.find(c => c.className === 'talker-launcher').emit('click')
+    tm.clickSwitch('earbuds')
+    check('togglemicrophone handler is registered with Media Session', tm.mediaSession.handlers.has('togglemicrophone'), true)
+    // idle visible
+    if (tm.mediaSession.handlers.has('togglemicrophone')) tm.mediaSession.trigger('togglemicrophone')
+    const tmIdle = [tm.env.window._talker.state.phase, tm.tapsEl().textContent.endsWith('togglemicrophone idle visible nothing')]
+    check('togglemicrophone in idle logs nothing and stays idle', tmIdle, ['idle', true])
+    if (tm.env.window._talker.state.phase === 'listening') tm.env.clickButton('Cancel')
+    // listening visible
+    tm.env.clickButton('Talk')
+    tm.env.resolveMic()
+    await flush()
+    await flush()
+    if (tm.mediaSession.handlers.has('togglemicrophone')) tm.mediaSession.trigger('togglemicrophone')
+    const tmListen = [
+      tm.env.window._talker.state.phase,
+      tm.env.window._talker.state.finalizing,
+      tm.tapsEl().textContent.replace(/^Taps: /, '').split('; ')[0].endsWith('togglemicrophone listening visible nothing'),
+    ]
+    tm.env.clickButton('Cancel')
+    // waiting hidden
+    tm.env.window._voice_talk({ item: null, text: 'tm test' })
+    await flush()
+    tm.env.document.visibilityState = 'hidden'
+    if (tm.mediaSession.handlers.has('togglemicrophone')) tm.mediaSession.trigger('togglemicrophone')
+    const tmWait = [
+      tm.env.window._talker.state.phase,
+      tm.tapsEl().textContent.replace(/^Taps: /, '').split('; ')[0].endsWith('togglemicrophone waiting hidden nothing'),
+    ]
+    // speaking hidden
+    const tmSrc = makeInert('Reply.')
+    const tmFull = `${tmBase}\n${agentTag(PUB_FOOTER)}\n${tmSrc}`
+    tm.env.itemsById.get('tm0').text = tmFull
+    tm.env.rawById.set('tm0', { text: tmFull, vaultScan: { candidates: [candFor(tmFull, tmSrc, 'Reply.')] } })
+    tm.env.intervals[0].fn()
+    await flush()
+    await flush()
+    if (tm.mediaSession.handlers.has('togglemicrophone')) tm.mediaSession.trigger('togglemicrophone')
+    const tmSpeak = [
+      tm.env.window._talker.state.phase,
+      tm.tapsEl().textContent.replace(/^Taps: /, '').split('; ')[0].endsWith('togglemicrophone speaking hidden nothing'),
+    ]
+    tm.env.document.visibilityState = 'visible'
+    tm.clickSwitch('earbuds')
+    check('togglemicrophone logs nothing across all phases (visible and hidden), acts nowhere, and is removed on teardown', [
+      tmIdle,
+      tmListen,
+      tmWait,
+      tmSpeak,
+      tm.mediaSession.handlers.has('togglemicrophone'),
+      tm.mediaSession.handlers.size,
+    ], [['idle', true], ['listening', false, true], ['waiting', true], ['speaking', true], false, 0])
+
+    // Throwing on togglemicrophone registration/removal does not block the other 4 handlers
+    const tmThrow = makeStep1Env({ withMediaSession: true })
+    const origSet = tmThrow.mediaSession.setActionHandler
+    tmThrow.mediaSession.setActionHandler = (cmd, fn) => {
+      if (cmd === 'togglemicrophone') throw new TypeError('Unsupported action')
+      return origSet.call(tmThrow.mediaSession, cmd, fn)
+    }
+    tmThrow.ctx._init()
+    tmThrow.env.body.children.find(c => c.className === 'talker-launcher').emit('click')
+    tmThrow.clickSwitch('earbuds')
+    const regsWhenUnsupported = [...tmThrow.mediaSession.handlers.keys()].sort()
+    tmThrow.clickSwitch('earbuds')
+    check('throwing on togglemicrophone registration/removal leaves the other 4 handlers intact and cleanly removed', [
+      regsWhenUnsupported,
+      tmThrow.mediaSession.handlers.size,
+    ], [['nexttrack', 'pause', 'play', 'previoustrack'], 0])
+  }
+
+  // 34. Point 5 (talker side): openFromLauncher reads window._voice_talk_target safely
+  {
+    const makeLauncherEnv = () => {
+      const s = makeStep1Env({ withMediaSession: false })
+      s.ctx._init()
+      const launcher = s.env.body.children.find(c => c.className === 'talker-launcher')
+      const targetEl = () => s.env.panel().children[0].children[1]
+      return { ...s, launcher, targetEl }
+    }
+    const t1 = { id: 'todo-1', saved_id: 'sv-1', label: '#todo1', name: '#todo1' }
+    const t2 = { id: 'chat-2', saved_id: 'sv-2', label: '#chat/vault/2', name: '#chat/vault/2' }
+
+    // (a) Valid thread -> opens idle targeting that item with New chat off (even if New chat was on before close)
+    const lValid = makeLauncherEnv()
+    lValid.env.setItem({ ...t1, text: '#todo1 #todo work' })
+    lValid.env.window._customize_child = () => ' #_chat/vault #_autodep\n' + userTag
+    lValid.env.onCreate = text => {
+      const it = { id: 'c-new', saved_id: 'sc-new', label: '#todo1/0', name: '#todo1/0', text }
+      lValid.env.setItem(it)
+      return it
+    }
+    lValid.env.window._voice_talk_target = () => ({ ...t1, extra: 'ignored' })
+    lValid.launcher.emit('click')
+    const firstOpen = [
+      lValid.env.window._talker.state.phase,
+      lValid.env.window._talker.state.thread,
+      lValid.env.window._talker.state.newChat,
+      lValid.targetEl().textContent,
+      lValid.env.panel().children[3].children.map(b => b.textContent),
+    ]
+    check('openFromLauncher adopts valid window._voice_talk_target with New chat off', firstOpen, [
+      'idle',
+      t1,
+      false,
+      '#todo1',
+      ['Talk', 'Tell me', 'New chat', 'Keys', 'Close'],
+    ])
+    // Toggle New chat on, close, reopen with hook returning t2 -> switches to t2 with New chat off
+    if (lValid.env.window._talker.state.thread) lValid.env.clickButton('New chat')
+    lValid.env.clickButton('Close')
+    lValid.env.window._voice_talk_target = () => t2
+    lValid.launcher.emit('click')
+    const secondOpen = [
+      lValid.env.window._talker.state.thread,
+      lValid.env.window._talker.state.newChat,
+      lValid.targetEl().textContent,
+    ]
+    // Also verify Talk creates a follow-up under the picked thread
+    lValid.env.clickButton('Close')
+    lValid.env.window._voice_talk_target = () => t1
+    lValid.launcher.emit('click')
+    lValid.env.clickButton('Talk')
+    lValid.env.resolveMic()
+    await flush()
+    await flush()
+    lValid.env.sockets[0].open()
+    lValid.env.sockets[0].receive({ tokens: [{ text: 'follow up', is_final: true }] })
+    lValid.env.clickButton('Stop and send')
+    lValid.env.sockets[0].receive({ tokens: [{ text: '<fin>', is_final: true }] })
+    lValid.env.sockets[0].receive({ tokens: [], finished: true })
+    await flush()
+    await flush()
+    check('openFromLauncher adopts valid window._voice_talk_target with New chat off and Talk answers it', [
+      firstOpen,
+      secondOpen,
+      lValid.env.createCalls.map(c => c.text),
+    ], [
+      ['idle', t1, false, '#todo1', ['Talk', 'Tell me', 'New chat', 'Keys', 'Close']],
+      [t2, false, '#chat/vault/2'],
+      [`#todo1/0 #_chat/vault #_autodep\n${userTag}[voice] follow up`],
+    ])
+
+    // (b) Missing hook, null, throwing hook, and malformed answers behave as today (keep existing state)
+    const badCases = [
+      ['no hook', () => { delete lBad.env.window._voice_talk_target }],
+      ['non-function hook', () => { lBad.env.window._voice_talk_target = 42 }],
+      ['null', () => { lBad.env.window._voice_talk_target = () => null }],
+      ['throw', () => { lBad.env.window._voice_talk_target = () => { throw new Error('boom') } }],
+      ['empty object', () => { lBad.env.window._voice_talk_target = () => ({}) }],
+      ['array', () => { lBad.env.window._voice_talk_target = () => [t1] }],
+      ['string', () => { lBad.env.window._voice_talk_target = () => '#todo1' }],
+      ['missing saved_id', () => { lBad.env.window._voice_talk_target = () => ({ id: 'x', saved_id: null, label: '#x', name: '#x' }) }],
+      ['unnamed id: name', () => { lBad.env.window._voice_talk_target = () => ({ id: 'x', saved_id: 'sx', label: '', name: 'id:x' }) }],
+    ]
+    const lBad = makeLauncherEnv()
+    // Seed an existing thread + newChat=true to verify bad answers preserve existing state as today
+    lBad.env.window._voice_talk_target = () => t1
+    lBad.launcher.emit('click')
+    if (lBad.env.window._talker.state.thread) lBad.env.clickButton('New chat')
+    lBad.env.clickButton('Close')
+    for (const [label, setup] of badCases) {
+      setup()
+      lBad.launcher.emit('click')
+      check(`openFromLauncher ignores ${label} and keeps existing state as today`, [
+        lBad.env.window._talker.state.open,
+        lBad.env.window._talker.state.thread,
+        lBad.env.window._talker.state.newChat,
+      ], [true, t1, true])
+      lBad.env.clickButton('Close')
+    }
+
+    // (c) Direct window._voice_talk({ item: null }) does not consult window._voice_talk_target
+    let targetCalls = 0
+    const lDirect = makeLauncherEnv()
+    lDirect.env.window._voice_talk_target = () => { targetCalls++; return t1 }
+    lDirect.env.window._voice_talk({ item: null })
+    check('window._voice_talk does not call window._voice_talk_target (openFromLauncher only)', [
+      targetCalls,
+      lDirect.env.window._talker.state.thread,
+    ], [0, null])
+  }
+
+  // 35. Point 6: "Tell me" button in idle panel with thread and New chat off
+  {
+    const todoerSrc = fs.readFileSync(path.join(rootDir, 'todoer.js'), 'utf8')
+    const tellMeConst = vm.runInContext('_TALKER_TELL_ME_TEXT', pure)
+    check('Tell me constant pins exact sentence matching todoer.js _talk_notify.prefix', [
+      tellMeConst,
+      todoerSrc.includes("prefix: '[voice] Tell me about this'"),
+    ], ['[voice] Tell me about this', true])
+
+    // Visibility and non-primary rule across states
+    const th = { id: 'tm-item', saved_id: 'sv-tm', label: '#project_x', name: '#project_x' }
+    const stIdleNoThread = pure._talker_transition(pure._talker_initial_state(), { type: 'OPEN_IDLE', thread: null })
+    const stIdleThread = pure._talker_transition(pure._talker_initial_state(), { type: 'OPEN_IDLE', thread: th })
+    const stIdleNewChat = pure._talker_transition(stIdleThread, { type: 'TOGGLE_NEW_CHAT' })
+    const stListen = pure._talker_transition(stIdleThread, { type: 'START_LISTEN', thread: th })
+    const stWait = pure._talker_transition(stIdleThread, { type: 'START_WAIT', thread: th })
+    const stSpeak = pure._talker_transition({ ...stWait, hasReplay: true }, { type: 'START_SPEAK' })
+    const tellMeSpec = pure._talker_buttons(stIdleThread).find(b => b.id === 'tell_me')
+    check('Tell me button appears only in idle with thread and New chat off, with exact title and never primary', [
+      !!pure._talker_buttons(stIdleNoThread).find(b => b.id === 'tell_me'),
+      tellMeSpec,
+      !!pure._talker_buttons(stIdleNewChat).find(b => b.id === 'tell_me'),
+      !!pure._talker_buttons(stListen).find(b => b.id === 'tell_me'),
+      !!pure._talker_buttons(stWait).find(b => b.id === 'tell_me'),
+      !!pure._talker_buttons(stSpeak).find(b => b.id === 'tell_me'),
+      pure._talker_media_action('play', stIdleThread),
+      pure._talker_media_action('pause', stIdleThread),
+    ], [
+      false,
+      { id: 'tell_me', label: 'Tell me', title: 'Tell me about this' },
+      false,
+      false,
+      false,
+      false,
+      'talk',
+      'talk',
+    ])
+
+    // Pressing Tell me unlocks audio/tone, does not touch mic, creates child chat with exact sentence and nothing of item
+    const tme = makeStep1Env({ withMediaSession: true })
+    tme.env.setItem({ ...th, text: '#project_x #todo secret body alpha <b>markup</b> <<agent>>' })
+    tme.env.window._customize_child = () => ' #_chat/vault #_autodep\n' + userTag
+    tme.env.window._voice_talk_target = () => th
+    tme.env.onCreate = text => {
+      const it = { id: 'tm-child', saved_id: 'sv-tmc', label: '#project_x/0', name: '#project_x/0', text }
+      tme.env.setItem(it)
+      return it
+    }
+    tme.ctx._init()
+    tme.env.body.children.find(c => c.className === 'talker-launcher').emit('click')
+    const tellBtn = tme.env.panel().children[3].children.find(b => b.textContent === 'Tell me')
+    const tellBtnTitle = tellBtn?.getAttribute('title')
+    const unlockPlaysBefore = tme.env.audios[0]._plays.length
+    const toneCtxBefore = tme.toneCtxs.length
+    tellBtn.emit('click')
+    await flush()
+    await flush()
+    const createdText = tme.env.createCalls[0]?.text ?? ''
+    check('pressing Tell me unlocks audio/tone, skips mic, and creates child chat with exact sentence and nothing of item', [
+      tellBtnTitle,
+      tme.env.audios[0]._plays.length > unlockPlaysBefore,
+      tme.toneCtxs.length > toneCtxBefore,
+      tme.env.events.includes('getUserMedia'),
+      tme.env.window._talker.state.phase,
+      createdText,
+      createdText.includes('secret body'),
+      createdText.includes('markup'),
+    ], [
+      'Tell me about this',
+      true,
+      true,
+      false,
+      'waiting',
+      `#project_x/0 #_chat/vault #_autodep\n${userTag}[voice] Tell me about this`,
+      false,
+      false,
+    ])
+
+    // Media play in idle with thread runs Talk, never Tell me
+    tme.env.clickButton('Cancel')
+    tme.clickSwitch('earbuds')
+    const createsBeforeMedia = tme.env.createCalls.length
+    tme.mediaSession.trigger('play')
+    check('media play in idle with thread runs Talk (mic), never Tell me', [
+      tme.env.window._talker.state.phase,
+      tme.env.events.includes('getUserMedia'),
+      tme.env.createCalls.length - createsBeforeMedia,
+    ], ['listening', true, 0])
+    tme.env.clickButton('Cancel')
+
+    // Nothing on read-only, shared origin, fixed shared view, or while a dialog is open
+    const runBlockedTellMe = (label, mutate) => {
+      const b = makeStep1Env({ withMediaSession: false })
+      b.env.setItem({ ...th, text: '#project_x #todo body' })
+      b.env.window._customize_child = () => ' #_chat/vault #_autodep\n' + userTag
+      b.env.window._voice_talk_target = () => th
+      b.ctx._init()
+      b.env.body.children.find(c => c.className === 'talker-launcher').emit('click')
+      const btn = b.env.panel().children[3].children.find(x => x.textContent === 'Tell me')
+      mutate(b)
+      const playsBefore = b.env.audios[0]._plays.length
+      btn.emit('click')
+      btn.emit('keydown', { key: 'Enter' })
+      check(`Tell me does nothing ${label}`, [
+        b.env.createCalls.length,
+        b.env.audios[0]._plays.length - playsBefore,
+        b.env.window._talker.state.phase,
+        b.env.window._talker.state.status,
+      ], [0, 0, 'idle', ''])
+    }
+    runBlockedTellMe('on a read-only page', b => { b.env.window._readonly = true })
+    runBlockedTellMe('on a shared origin', b => { b.env.window._shared_origin = true })
+    runBlockedTellMe('on a fixed shared view', b => { b.ctx.location.search = '?shared=1' })
+    runBlockedTellMe('while a dialog is open', b => { b.env.window._modal_visible = () => true })
   }
   console.log(`\n${failures ? `${failures} FAILED` : 'all ok'}`)
   process.exit(failures ? 1 : 0)

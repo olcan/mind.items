@@ -40791,6 +40791,107 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           )
         }
       }
+
+      // 13. window._voice_talk_target: returns selected follow item when applied and drafted agree, else null; never throws
+      {
+        const s = makeTalkStage({ rows: [{ id: 't1' }, { id: 'vc1' }, { id: 'u1' }] })
+        s.win._name_item = () => Promise.resolve('#named')
+        const chatRoot = s.add('chat', { label: '#chat', name: '#chat', tags: ['#chat'], tags_visible: ['#chat'], text: '#chat root' })
+        const vaultRoute = s.add('cv', { label: '#chat/vault', name: '#chat/vault', tags: ['#chat/vault', '#agent/vault'], tags_visible: ['#chat/vault'], tags_raw: ['#chat/vault', '#_agent/vault'], text: '#chat/vault #_agent/vault #_autodep', tags_hidden: ['#agent/vault', '#autodep'], dependencies: [chatRoot.id] })
+        s.add('t1', { saved_id: 'sv-t1', tags: ['#todo'], text: '#todo1 #todo work item' })
+        s.add('vc1', { saved_id: 'sv-vc1', label: '#chat/vault/1', name: '#chat/vault/1', tags: ['#chat/vault/1'], tags_visible: [], text: '#chat/vault/1 hello', dependencies: [chatRoot.id, vaultRoute.id] })
+        s.add('u1', { saved_id: 'sv-u1', tags: ['#todo'], text: 'unnamed #todo item' })
+        s.add('n1', { saved_id: 'sv-n1', label: '#note1', name: '#note1', tags: ['#note1'], tags_visible: ['#note1'], text: '#note1 plain note' })
+        s.add('us1', { saved_id: null, tags: ['#todo'], text: '#unsaved1 #todo unsaved' })
+
+        const readFor = q => {
+          s.win._mindboxDebounced = false
+          s.win._mindboxApplied = q
+          s.box.text = q
+          return s.win._voice_talk_target()
+        }
+        const followTodo = readFor('#todo1')
+        const followChat = readFor('#chat/vault/1')
+        const kindName = readFor('id:u1')
+        const kindNewNote = readFor('#note1')
+        const kindNewNone = readFor('')
+        const kindHeldUnsaved = readFor('#unsaved1')
+
+        // Held from missing/throwing _customize_child
+        const origCust = s.win._customize_child
+        delete s.win._customize_child
+        const kindHeldNoHook = readFor('#todo1')
+        s.win._customize_child = () => { throw new Error('boom') }
+        const kindHeldThrowHook = readFor('#todo1')
+        s.win._customize_child = origCust
+
+        // Disagreeing applied vs drafted selection -> null
+        s.win._mindboxDebounced = true
+        s.win._mindboxApplied = '#todo1'
+        s.box.text = '#chat/vault/1'
+        const disagreeOther = s.win._voice_talk_target()
+        s.box.text = ''
+        const disagreeEmpty = s.win._voice_talk_target()
+        s.win._mindboxApplied = ''
+        s.box.text = '#todo1'
+        const disagreeDraftOnly = s.win._voice_talk_target()
+        // Agreeing while debounced -> returns item
+        s.win._mindboxApplied = '#todo1'
+        s.box.text = '#todo1'
+        const agreeDebounced = s.win._voice_talk_target()
+        s.win._mindboxDebounced = false
+
+        // Linked partner selection when box is empty and partner shows a listed follow row -> returns item
+        const sLink = makeTalkStage({ rows: [{ id: 't1' }], linked: true, partner: 'p-1' })
+        sLink.add('t1', { saved_id: 'sv-t1', tags: ['#todo'], text: '#todo1 #todo linked' })
+        sLink.win._todoer_windows = { peers: new Map([['p-1', { target: 'sv-t1' }]]) }
+        sLink.box.text = ''
+        const linkedFollow = sLink.win._voice_talk_target()
+
+        // Never throws even if MindBox.get throws
+        const origGet = s.env.MindBox.get
+        s.env.MindBox.get = () => { throw new Error('box boom') }
+        const onThrow = s.win._voice_talk_target()
+        s.env.MindBox.get = origGet
+
+        check(
+          'window._voice_talk_target returns selected follow item when applied and drafted agree, null for name/new/held/disagree, and never throws',
+          {
+            isFn: typeof s.win._voice_talk_target == 'function',
+            followTodo,
+            followChat,
+            kindName,
+            kindNewNote,
+            kindNewNone,
+            kindHeldUnsaved,
+            kindHeldNoHook,
+            kindHeldThrowHook,
+            disagreeOther,
+            disagreeEmpty,
+            disagreeDraftOnly,
+            agreeDebounced,
+            linkedFollow,
+            onThrow,
+          },
+          {
+            isFn: true,
+            followTodo: { id: 't1', saved_id: 'sv-t1', label: '#todo1', name: '#todo1' },
+            followChat: { id: 'vc1', saved_id: 'sv-vc1', label: '#chat/vault/1', name: '#chat/vault/1' },
+            kindName: null,
+            kindNewNote: null,
+            kindNewNone: null,
+            kindHeldUnsaved: null,
+            kindHeldNoHook: null,
+            kindHeldThrowHook: null,
+            disagreeOther: null,
+            disagreeEmpty: null,
+            disagreeDraftOnly: null,
+            agreeDebounced: { id: 't1', saved_id: 'sv-t1', label: '#todo1', name: '#todo1' },
+            linkedFollow: { id: 't1', saved_id: 'sv-t1', label: '#todo1', name: '#todo1' },
+            onThrow: null,
+          }
+        )
+      }
     }
   })())
   // the item's files are embedded in the #todoer item's own text, where the app expands every

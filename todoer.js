@@ -231,6 +231,8 @@ const _todoer = _item('$id')
 //   `_talk_press` with the reread item only if it resolves with a name while still selected as `follow`
 //   (manual paths only; the notification talk action below uses `window._name_item_default` silently).
 //   Throws/rejections logged once via `console.error`; leaves any active `window._voice` call alone.
+//   Also exposes `window._voice_talk_target` (set in `_row_keys` and `_on_welcome`, never throws), returning
+//   `{ id, saved_id, label, name }` when applied and drafted selections agree and `_talk_kind(item) == 'follow'`, else `null`.
 // - Notification talk action (experimental): on `reg.showNotification` while the confirmed worker advertised
 //   `talk: true` (`window._notification_click_talk === true`), `window._voice_talk` is a function with both
 //   `supportsText === true` and `supportsBackgroundText === true`, the notebook is writable (`window._readonly`
@@ -3165,6 +3167,14 @@ function _talk_kind(item) {
     return item.saved_id ? (typeof item.name == 'string' && item.name.startsWith('#') ? 'follow' : _talk_can_name() ? 'name' : 'held') : 'held'
   } catch { return 'held' }
 }
+function _talk_target() {
+  try {
+    const named = _selected_item(), drafted = _selected_item(typeof MindBox != 'undefined' ? MindBox.get?.() ?? '' : '')
+    if (!named || !drafted || named.id == null || named.id === '' || named.id !== drafted.id) return null
+    if (_talk_kind(named) != 'follow') return null
+    return { id: named.id, saved_id: named.saved_id || null, label: named.label || null, name: named.name || null }
+  } catch { return null }
+}
 function _talk_press(item, text) {
   const fn = typeof window != 'undefined' ? window._voice_talk : null
   if (typeof fn != 'function') return
@@ -3607,6 +3617,7 @@ const _ROW_SHORTCUTS = [
 function _row_keys() {
   if (typeof window == 'undefined') return
   ;(window._shortcuts ??= {}).todoer = _ROW_SHORTCUTS // (what the shortcuts item's menu lists for this item)
+  if (typeof _talk_target == 'function') window._voice_talk_target = _talk_target
   if (window._on_key?._todoer_keys === _on_row_key) return
   const before = window._on_key?._todoer_keys ? window._on_key._todoer_before : window._on_key
   const hook = (key, e) => (_on_row_key(key, e) ? void e?.preventDefault?.() : typeof before == 'function' ? before(key, e) : undefined)
@@ -4081,6 +4092,7 @@ function _on_welcome() {
     const done = _snooze_group_todos(name)
     if (done) _modal_alert(_snooze_group_message(done))
   }
+  if (typeof _talk_target == 'function') window._voice_talk_target = _talk_target
   if (!window._todoer_bin_buttons) {
     window._todoer_bin_buttons = true
     window.addEventListener('resize', () => void _bin_buttons_room())
