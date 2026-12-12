@@ -4435,6 +4435,463 @@ async function main() {
       lp.env.window._talker.state.open,
     ], [1, true, false])
   }
+
+  // 37. Sitting 5 Point 1 (talker side): unnamed selected target, silent naming on first write, hostile/refused answers
+  {
+    const NAME_FAILED = "This item could not be given a label. Use the list's talk button."
+    const makeUnnamedEnv = ({ dupLabel = false } = {}) => {
+      const u = makeStep1Env({ withMediaSession: false })
+      const rawItem = {
+        id: 'u1',
+        saved_id: 'sv-u1',
+        label: dupLabel ? '#dup' : '',
+        name: 'id:u1',
+        text: dupLabel ? '#dup #todo duplicate' : 'unnamed #todo item',
+      }
+      u.env.setItem(rawItem)
+      u.env.window._customize_child = () => ' #_chat/vault #_autodep\n' + userTag
+      let n = 0
+      u.env.onCreate = text => {
+        const label = text.startsWith('/vault ') ? `#chat/vault/${n++}` : text.split(/\s+/)[0]
+        const it = { id: `c-${n++}`, saved_id: `sc-${n}`, label, name: label, text }
+        u.env.setItem(it)
+        return it
+      }
+      const nameCalls = []
+      u.env.window._voice_talk_target = () => ({
+        id: 'u1',
+        saved_id: 'sv-u1',
+        label: dupLabel ? '#dup' : null,
+        name: null,
+        unnamed: true,
+      })
+      u.env.window._voice_talk_name = async target => {
+        nameCalls.push(target)
+        rawItem.label = '#thread_0'
+        rawItem.name = '#thread_0'
+        rawItem.text = '#thread_0 ' + rawItem.text
+        return { id: 'u1', saved_id: 'sv-u1', label: '#thread_0', name: '#thread_0' }
+      }
+      u.ctx._init()
+      const launcher = () => u.env.body.children.find(c => c.className === 'talker-launcher')
+      const targetEl = () => u.env.panel().children[0].children[1]
+      return { ...u, rawItem, nameCalls, launcher, targetEl }
+    }
+
+    // (a) Round button opens on unnamed target: target line reads 'selected item', replaces old thread, nothing named yet
+    const uOpen = makeUnnamedEnv()
+    const oldThread = { id: 'old-1', saved_id: 'sv-old1', label: '#chat/vault/9', name: '#chat/vault/9' }
+    uOpen.env.setItem({ ...oldThread, text: '#chat/vault/9 old' })
+    uOpen.env.window._voice_talk({ item: oldThread })
+    uOpen.env.clickButton('Cancel')
+    uOpen.env.panel().children[0].children.find(b => b.getAttribute('aria-label') === 'Close').emit('click')
+    uOpen.launcher().emit('click')
+    const dupOpen = makeUnnamedEnv({ dupLabel: true })
+    dupOpen.launcher().emit('click')
+    // Non-boolean unnamed or missing saved_id / non-string id are rejected by openFromLauncher
+    const uBad = makeUnnamedEnv()
+    uBad.env.window._voice_talk_target = () => ({ id: 'u1', saved_id: 'sv-u1', label: null, name: null, unnamed: 'yes' })
+    uBad.launcher().emit('click')
+    const badUnnamedStr = uBad.env.window._talker.state.thread
+    uBad.env.panel().children[0].children.find(b => b.getAttribute('aria-label') === 'Close').emit('click')
+    uBad.env.window._voice_talk_target = () => ({ id: 42, saved_id: 'sv-u1', label: null, name: null, unnamed: true })
+    uBad.launcher().emit('click')
+    const badUnnamedId = uBad.env.window._talker.state.thread
+    check('Sitting 5: launcher opens unnamed target as selected item without naming yet and rejects malformed unnamed targets', [
+      uOpen.targetEl().textContent,
+      uOpen.env.window._talker.state.thread,
+      uOpen.env.window._talker.state.newChat,
+      uOpen.nameCalls.length,
+      dupOpen.targetEl().textContent,
+      dupOpen.nameCalls.length,
+      badUnnamedStr,
+      badUnnamedId,
+    ], [
+      'selected item',
+      { id: 'u1', saved_id: 'sv-u1', label: null, name: null, unnamed: true },
+      false,
+      0,
+      'selected item',
+      0,
+      null,
+      null,
+    ])
+
+    // (b) Tell me on unnamed target names once and creates child chat under the new name
+    const uTell = makeUnnamedEnv()
+    uTell.launcher().emit('click')
+    uTell.env.clickButton('Tell me')
+    await flush()
+    await flush()
+    await flush()
+    check('Sitting 5: Tell me on unnamed target names once and writes under new label', [
+      uTell.nameCalls.length,
+      uTell.nameCalls[0],
+      uTell.env.createCalls.map(c => c.text),
+      uTell.env.window._talker.state.phase,
+    ], [
+      1,
+      { id: 'u1', saved_id: 'sv-u1', label: null, name: null, unnamed: true },
+      [`#thread_0/0 #_chat/vault #_autodep\n${userTag}[voice] Tell me about this`],
+      'waiting',
+    ])
+
+    // (c) Spoken send on unnamed target names once at write time (not during listen) and writes under new name
+    const uSpeak = makeUnnamedEnv()
+    uSpeak.launcher().emit('click')
+    uSpeak.env.clickButton('Talk')
+    uSpeak.env.resolveMic()
+    await flush()
+    await flush()
+    const namedWhileListening = uSpeak.nameCalls.length
+    const targetWhileListening = uSpeak.targetEl().textContent
+    uSpeak.env.sockets[0].open()
+    uSpeak.env.sockets[0].receive({
+      tokens: [
+        { text: 'follow up note send message.', is_final: true },
+        { text: '<end>', is_final: true },
+      ],
+    })
+    uSpeak.env.sockets[0].receive({ tokens: [{ text: '<fin>', is_final: true }] })
+    uSpeak.env.sockets[0].receive({ tokens: [], finished: true })
+    await flush()
+    await flush()
+    await flush()
+    check('Sitting 5: spoken send on unnamed target names once on write and creates child chat under new label', [
+      namedWhileListening,
+      targetWhileListening,
+      uSpeak.nameCalls.length,
+      uSpeak.env.createCalls.map(c => c.text),
+    ], [
+      0,
+      'selected item',
+      1,
+      [`#thread_0/0 #_chat/vault #_autodep\n${userTag}[voice] follow up note`],
+    ])
+
+    // (d) Naming succeeds then child write fails -> panel thread updates to named item and retry does not name again
+    const uRetry = makeUnnamedEnv()
+    let failFirstCreate = true
+    const origCreate = uRetry.env.onCreate
+    uRetry.env.onCreate = text => {
+      if (failFirstCreate) {
+        failFirstCreate = false
+        return 'Temporary create alert'
+      }
+      return origCreate(text)
+    }
+    uRetry.launcher().emit('click')
+    uRetry.env.clickButton('Tell me')
+    await flush()
+    await flush()
+    await flush()
+    const afterFirstFail = [
+      uRetry.nameCalls.length,
+      uRetry.targetEl().textContent,
+      uRetry.env.window._talker.state.thread,
+      uRetry.env.window._talker.state.phase,
+    ]
+    uRetry.env.clickButton('Tell me')
+    await flush()
+    await flush()
+    check('Sitting 5: named parent becomes panel thread even if first child create fails, so retry writes directly without re-naming', [
+      afterFirstFail,
+      uRetry.nameCalls.length,
+      uRetry.env.createCalls.length,
+      uRetry.env.createCalls[1]?.text,
+    ], [
+      [1, '#thread_0', { id: 'u1', saved_id: 'sv-u1', label: '#thread_0', name: '#thread_0' }, 'idle'],
+      1,
+      2,
+      `#thread_0/0 #_chat/vault #_autodep\n${userTag}[voice] Tell me about this`,
+    ])
+
+    // (e) Refused / missing / throwing / rejecting naming writes nothing and shows exact sentence
+    const runRefusedNaming = async (label, setupFn) => {
+      const r = makeUnnamedEnv()
+      setupFn(r)
+      r.launcher().emit('click')
+      r.env.clickButton('Tell me')
+      await flush()
+      await flush()
+      await flush()
+      check(`Sitting 5: refused naming (${label}) writes nothing and shows exact sentence`, [
+        r.env.createCalls.length,
+        r.env.window._talker.state.phase,
+        r.env.window._talker.state.status,
+      ], [0, 'idle', NAME_FAILED])
+    }
+    await runRefusedNaming('returns null', r => { r.env.window._voice_talk_name = async () => null })
+    await runRefusedNaming('missing hook', r => { delete r.env.window._voice_talk_name })
+    await runRefusedNaming('throws synchronously', r => { r.env.window._voice_talk_name = () => { throw new Error('boom') } })
+    await runRefusedNaming('rejects asynchronously', r => { r.env.window._voice_talk_name = () => Promise.reject(new Error('boom')) })
+
+    // (f) Hostile answers from window._voice_talk_name write nothing and show exact sentence
+    await runRefusedNaming('hostile different id', r => {
+      r.env.setItem({ id: 'other', saved_id: 'sv-u1', label: '#thread_0', name: '#thread_0', text: '#thread_0 #todo other' })
+      r.env.window._voice_talk_name = async () => ({ id: 'other', saved_id: 'sv-u1', label: '#thread_0', name: '#thread_0' })
+    })
+    await runRefusedNaming('hostile different saved_id', r => {
+      r.env.window._voice_talk_name = async () => ({ id: 'u1', saved_id: 'sv-other', label: '#thread_0', name: '#thread_0' })
+    })
+    await runRefusedNaming('hostile name without hash', r => {
+      r.env.window._voice_talk_name = async () => ({ id: 'u1', saved_id: 'sv-u1', label: 'thread_0', name: 'thread_0' })
+    })
+    await runRefusedNaming('hostile bare hash name', r => {
+      r.env.window._voice_talk_name = async () => ({ id: 'u1', saved_id: 'sv-u1', label: '#', name: '#' })
+    })
+    await runRefusedNaming('hostile unnamed true', r => {
+      r.env.window._voice_talk_name = async () => ({ id: 'u1', saved_id: 'sv-u1', label: '#thread_0', name: '#thread_0', unnamed: true })
+    })
+  }
+
+  // 38. Sitting 5 Point 2: coarse-pointer CSS doubles action button height and raises close/switches to >=44px while keeping fine pointer unchanged
+  {
+    const cssEnv = makeEnv()
+    cssEnv.load()._init()
+    const css = cssEnv.head.children.find(c => c.tagName === 'STYLE')?.textContent ?? ''
+    const coarseBlocks = [...css.matchAll(/@media \(pointer: coarse\) \{([\s\S]*?)\n\}/g)].map(m => m[1])
+    const coarseCss = coarseBlocks.join('\n')
+    const fineCss = css.replace(/@media \(pointer: coarse\) \{[\s\S]*?\n\}/g, '')
+    const lastCoarseIdx = css.lastIndexOf('@media (pointer: coarse)')
+    const btnFineIdx = fineCss.indexOf('.talker-btn {')
+    const btnInCssIdx = css.indexOf('.talker-btn {')
+    const closeInCssIdx = css.indexOf('.talker-close {')
+    const switchInCssIdx = css.indexOf('.talker-switch {')
+    const btnFineBlock = fineCss.match(/\.talker-btn \{([\s\S]*?)\}/)?.[1] ?? ''
+    const closeFineBlock = fineCss.match(/\.talker-close \{([\s\S]*?)\}/)?.[1] ?? ''
+    const switchFineBlock = fineCss.match(/\.talker-switch \{([\s\S]*?)\}/)?.[1] ?? ''
+    const btnCoarseBlock = coarseCss.match(/\.talker-btn \{([\s\S]*?)\}/)?.[1] ?? ''
+    const closeCoarseBlock = coarseCss.match(/\.talker-close \{([\s\S]*?)\}/)?.[1] ?? ''
+    const switchCoarseBlock = coarseCss.match(/\.talker-switch \{([\s\S]*?)\}/)?.[1] ?? ''
+    const px = (block, prop) => {
+      const m = block.match(new RegExp(`(?:^|[\\s;{])${prop}:\\s*(\\d+)px`))
+      return m ? Number(m[1]) : null
+    }
+    check('Sitting 5: fine pointer keeps existing button heights and coarse pointer doubles .talker-btn height with larger text and >=44px square close and switches', {
+      cascadeAfterFine: lastCoarseIdx > Math.max(btnInCssIdx, closeInCssIdx, switchInCssIdx) && btnFineIdx >= 0,
+      fineBtnH: px(btnFineBlock, 'min-height'),
+      fineBtnFs: px(btnFineBlock, 'font-size'),
+      fineClose: [px(closeFineBlock, 'width'), px(closeFineBlock, 'height')],
+      fineSwitchH: px(switchFineBlock, 'min-height'),
+      coarseBtnDoubled: px(btnCoarseBlock, 'min-height') === px(btnFineBlock, 'min-height') * 2,
+      coarseBtnLargerText: px(btnCoarseBlock, 'font-size') > px(btnFineBlock, 'font-size'),
+      coarseCloseSquare44:
+        px(closeCoarseBlock, 'width') >= 44 &&
+        px(closeCoarseBlock, 'height') >= 44 &&
+        px(closeCoarseBlock, 'width') === px(closeCoarseBlock, 'height'),
+      coarseSwitch44: px(switchCoarseBlock, 'min-height') >= 44,
+    }, {
+      cascadeAfterFine: true,
+      fineBtnH: 36,
+      fineBtnFs: 14,
+      fineClose: [28, 28],
+      fineSwitchH: 28,
+      coarseBtnDoubled: true,
+      coarseBtnLargerText: true,
+      coarseCloseSquare44: true,
+      coarseSwitch44: true,
+    })
+  }
+
+  // 39. Sitting 5 Point 3: screen wake lock held while listening/finalizing, re-asked on visible, released on every capture end, never held while waiting/speaking
+  {
+    const attachWakeLock = (s, { mode = 'ok', deferred = false } = {}) => {
+      const requests = []
+      const sentinels = []
+      const pending = []
+      s.ctx.navigator.wakeLock = {
+        request(type) {
+          requests.push(type)
+          if (mode === 'sync-throw') throw new Error('wl sync boom')
+          if (mode === 'reject') return Promise.reject(new Error('NotAllowedError'))
+          const makeSentinel = () => {
+            const listeners = new Map()
+            const sent = {
+              type,
+              released: false,
+              releaseCalls: 0,
+              addEventListener(ev, fn) {
+                if (!listeners.has(ev)) listeners.set(ev, [])
+                listeners.get(ev).push(fn)
+              },
+              emitRelease() {
+                sent.released = true
+                for (const fn of [...(listeners.get('release') ?? [])]) fn({})
+              },
+              release() {
+                sent.releaseCalls++
+                sent.released = true
+                if (mode === 'release-reject') return Promise.reject(new Error('release failed'))
+                return Promise.resolve()
+              },
+            }
+            sentinels.push(sent)
+            return sent
+          }
+          if (deferred) {
+            return new Promise(res => {
+              pending.push(() => res(makeSentinel()))
+            })
+          }
+          return Promise.resolve(makeSentinel())
+        },
+      }
+      return { requests, sentinels, pending }
+    }
+
+    const startWlListen = async (wlOpts = {}) => {
+      const s = makeStep1Env({ withMediaSession: false })
+      let n = 0
+      s.env.onCreate = text => {
+        const label = `#chat/vault/${n++}`
+        const body = text.startsWith('/vault ') ? text.slice(7) : text
+        const it = { id: `wl-${n}`, saved_id: `swl-${n}`, label, name: label, text: `${label} #_agent/vault\n${userTag}${body}` }
+        s.env.setItem(it)
+        return it
+      }
+      const wl = attachWakeLock(s, wlOpts)
+      s.ctx._init()
+      s.env.window._voice_talk({ item: null })
+      s.env.resolveMic()
+      await flush()
+      await flush()
+      s.env.sockets[0].open()
+      return { s, wl }
+    }
+
+    // (a) Asked once at start, stays held while finalizing, released on sent, never asked while waiting or speaking (even on visibilitychange)
+    const { s: sSent, wl: wlSent } = await startWlListen()
+    const atStart = [wlSent.requests.slice(), wlSent.sentinels.length, wlSent.sentinels[0]?.releaseCalls]
+    sSent.env.sockets[0].receive({ tokens: [{ text: 'hello wake lock', is_final: true }] })
+    sSent.env.clickButton('Stop and send')
+    await flush()
+    const whileFinalizing = [wlSent.requests.length, wlSent.sentinels[0]?.releaseCalls, sSent.env.window._talker.state.finalizing]
+    sSent.env.sockets[0].receive({ tokens: [{ text: '<fin>', is_final: true }] })
+    sSent.env.sockets[0].receive({ tokens: [], finished: true })
+    await flush()
+    await flush()
+    const inWaiting = [sSent.env.window._talker.state.phase, wlSent.requests.length, wlSent.sentinels[0]?.releaseCalls]
+    // Returning to visible while waiting must NOT request wake lock
+    sSent.env.document.visibilityState = 'visible'
+    sSent.env.document.emit('visibilitychange')
+    await flush()
+    const waitAfterVis = wlSent.requests.length
+    // Transition to speaking and verify wake lock is never asked while speaking
+    const wlItem = sSent.env.itemsById.get('wl-1')
+    const wlSrc = makeInert('All good.')
+    const wlFull = `${wlItem.text}\n${agentTag(PUB_FOOTER)}\n${wlSrc}`
+    wlItem.text = wlFull
+    sSent.env.rawById.set('wl-1', { text: wlFull, vaultScan: { candidates: [candFor(wlFull, wlSrc, 'All good.')] } })
+    sSent.env.intervals[0].fn()
+    await flush()
+    await flush()
+    sSent.env.document.emit('visibilitychange')
+    await flush()
+    const inSpeaking = [sSent.env.window._talker.state.phase, wlSent.requests.length]
+    check('Sitting 5: wake lock asked once at start, held through finalizing, released on sent, never asked while waiting or speaking', [
+      atStart,
+      whileFinalizing,
+      inWaiting,
+      waitAfterVis,
+      inSpeaking,
+    ], [
+      [['screen'], 1, 0],
+      [1, 0, true],
+      ['waiting', 1, 1],
+      1,
+      ['speaking', 1],
+    ])
+
+    // (b) Released on every other capture end path: cancel, spoken cancel, error, timeout, nothing heard, hidden, close, dispose
+    const { s: sCan, wl: wlCan } = await startWlListen()
+    sCan.env.clickButton('Cancel')
+    const { s: sSpCan, wl: wlSpCan } = await startWlListen()
+    sSpCan.env.sockets[0].receive({ tokens: [{ text: 'cancel message', is_final: true }, { text: '<end>', is_final: true }] })
+    const { s: sErr, wl: wlErr } = await startWlListen()
+    sErr.env.sockets[0].receive({ error_code: 500, error_type: 'server_error' })
+    const { s: sTo, wl: wlTo } = await startWlListen()
+    sTo.env.clickButton('Stop and send')
+    sTo.env.timeouts.find(t => !t.cleared && t.ms === 6000).fn()
+    const { s: sNh, wl: wlNh } = await startWlListen()
+    sNh.env.clickButton('Stop and send')
+    sNh.env.sockets[0].receive({ tokens: [{ text: '<fin>', is_final: true }] })
+    sNh.env.sockets[0].receive({ tokens: [], finished: true })
+    await flush()
+    const { s: sHid, wl: wlHid } = await startWlListen()
+    sHid.env.document.visibilityState = 'hidden'
+    sHid.env.document.emit('visibilitychange')
+    const { s: sDisp, wl: wlDisp } = await startWlListen()
+    sDisp.env.window._talker.dispose()
+    check('Sitting 5: wake lock released on cancel, spoken cancel, error, timeout, nothing heard, hidden, and dispose', [
+      wlCan.sentinels[0]?.releaseCalls,
+      wlSpCan.sentinels[0]?.releaseCalls,
+      wlErr.sentinels[0]?.releaseCalls,
+      wlTo.sentinels[0]?.releaseCalls,
+      wlNh.sentinels[0]?.releaseCalls,
+      wlHid.sentinels[0]?.releaseCalls,
+      wlDisp.sentinels[0]?.releaseCalls,
+    ], [1, 1, 1, 1, 1, 1, 1])
+
+    // (c) Asked again when page becomes visible while capture still listens, and late-resolving lock after teardown releases immediately
+    const { s: sVis, wl: wlVis } = await startWlListen()
+    wlVis.sentinels[0].emitRelease()
+    sVis.env.document.visibilityState = 'visible'
+    sVis.env.document.emit('visibilitychange')
+    await flush()
+    const afterVisReask = [wlVis.requests.length, wlVis.sentinels.length, wlVis.sentinels[1]?.releaseCalls]
+    sVis.env.clickButton('Cancel')
+    const afterVisCancel = wlVis.sentinels[1]?.releaseCalls
+
+    const { s: sLate, wl: wlLate } = await startWlListen({ deferred: true })
+    sLate.env.clickButton('Cancel')
+    wlLate.pending[0]()
+    await flush()
+    check('Sitting 5: wake lock re-asked on visible while listening and late-resolving lock after teardown is released immediately', [
+      afterVisReask,
+      afterVisCancel,
+      wlLate.sentinels.length,
+      wlLate.sentinels[0]?.releaseCalls,
+    ], [
+      [2, 2, 0],
+      1,
+      1,
+      1,
+    ])
+
+    // (d) Rejecting request, sync throw, rejecting release, and missing interface are all harmless with no retry timer
+    const { s: sRej, wl: wlRej } = await startWlListen({ mode: 'reject' })
+    const rejTimers = sRej.env.timeouts.filter(t => !t.cleared).length
+    const { s: sSync } = await startWlListen({ mode: 'sync-throw' })
+    const { s: sRelRej } = await startWlListen({ mode: 'release-reject' })
+    sRelRej.env.clickButton('Cancel')
+    await flush()
+    const sMissing = makeStep1Env({ withMediaSession: false })
+    delete sMissing.ctx.navigator.wakeLock
+    sMissing.ctx._init()
+    sMissing.env.window._voice_talk({ item: null })
+    sMissing.env.resolveMic()
+    await flush()
+    await flush()
+    const missingPhase = sMissing.env.window._talker.state.phase
+    sMissing.env.clickButton('Cancel')
+    check('Sitting 5: rejecting/throwing wakeLock and missing interface are harmless with no error status or retry timer', [
+      sRej.env.window._talker.state.phase,
+      sRej.env.window._talker.state.status,
+      wlRej.requests.length,
+      rejTimers,
+      sSync.env.window._talker.state.phase,
+      sRelRej.env.window._talker.state.phase,
+      missingPhase,
+    ], ['listening', 'Listening...', 1, 0, 'listening', 'idle', 'listening'])
+
+    // Help text documents default label and screen wake lock while listening
+    check('Sitting 5: talker.md documents default label for unnamed selected items and screen wake lock while listening', [
+      md.includes('window._voice_talk_name'),
+      md.includes('selected item'),
+      md.includes('navigator.wakeLock') || /wake lock/i.test(md),
+    ], [true, true, true])
+  }
   console.log(`\n${failures ? `${failures} FAILED` : 'all ok'}`)
   process.exit(failures ? 1 : 0)
 }

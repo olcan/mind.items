@@ -65,6 +65,7 @@ const _TALKER_KEYS_SAVED_MSG = 'Keys saved. Tap Talk to start.'
 const _TALKER_INCOMPLETE_MSG = 'Not sent: the recording did not finish. Tap Talk to try again.'
 const _TALKER_UNAVAILABLE_MSG = 'Voice chat is unavailable on a read-only or shared page.'
 const _TALKER_PARENT_CHANGED_MSG = 'This item changed. Close the panel and open it on the item again.'
+const _TALKER_NAME_FAILED_MSG = "This item could not be given a label. Use the list's talk button."
 
 const _TALKER_KEY_SPECS = [
   {
@@ -373,6 +374,23 @@ const _TALKER_CSS = `
   -webkit-tap-highlight-color: transparent;
 }
 @media (pointer: coarse) {
+  .talker-close {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    font-size: 20px;
+  }
+  .talker-btn {
+    font-size: 15px;
+    min-height: 72px;
+    padding: 12px 11px;
+  }
+  .talker-switch {
+    font-size: 13px;
+    min-height: 44px;
+    padding: 8px 12px;
+  }
   .talker-launcher {
     right: calc(10px + env(safe-area-inset-right, 0px));
     bottom: calc(88px + env(safe-area-inset-bottom, 0px));
@@ -758,16 +776,19 @@ function _talker_initial_state() {
 
 function _talker_norm_thread(item) {
   if (!item || typeof item != 'object' || Array.isArray(item)) return null
-  return {
+  const out = {
     id: item.id ?? null,
     saved_id: item.saved_id ?? null,
     label: item.label ?? null,
-    name: item.name ?? null,
+    name: item.unnamed === true ? null : item.name ?? null,
   }
+  if (item.unnamed === true) out.unnamed = true
+  return out
 }
 
 function _talker_is_valid_thread(thread) {
   if (!thread || typeof thread != 'object' || Array.isArray(thread)) return false
+  if (thread.unnamed === true) return false
   const hasId = typeof thread.id == 'string' && thread.id.length > 0
   const hasSaved = typeof thread.saved_id == 'string' && thread.saved_id.length > 0
   const hasName = typeof thread.name == 'string' && thread.name.startsWith('#') && thread.name.length > 1
@@ -775,7 +796,16 @@ function _talker_is_valid_thread(thread) {
   return hasId && hasSaved && hasName && hasLabel
 }
 
-const _talker_thread_key = t => (t ? `${t.id ?? ''}|${t.saved_id ?? ''}|${t.label ?? ''}` : '')
+function _talker_is_unnamed_thread(thread) {
+  if (!thread || typeof thread != 'object' || Array.isArray(thread)) return false
+  if (thread.unnamed !== true) return false
+  const hasId = typeof thread.id == 'string' && thread.id.length > 0
+  const hasSaved = typeof thread.saved_id == 'string' && thread.saved_id.length > 0
+  return hasId && hasSaved
+}
+
+const _talker_thread_key = t =>
+  t ? `${t.id ?? ''}|${t.saved_id ?? ''}|${t.label ?? ''}|${t.unnamed === true ? '1' : ''}` : ''
 
 function _talker_transition(state, event) {
   if (!event || typeof event.type != 'string') return state
@@ -1311,7 +1341,7 @@ function _talker_create_alert_message(alertText, isFollowUp) {
   return isFollowUp ? 'Could not create the follow-up chat.' : 'Could not create chat.'
 }
 
-async function _talker_create_chat(cleanText, parentThread) {
+async function _talker_create_chat(cleanText, parentThread, { onNamed = null, isAborted = null } = {}) {
   if (_talker_is_unavailable()) {
     return { ok: false, error: _TALKER_UNAVAILABLE_MSG }
   }
@@ -1374,6 +1404,33 @@ async function _talker_create_chat(cleanText, parentThread) {
   }
 
   // Follow-up creates a child directly without snapshotting the whole notebook.
+  if (parentThread.unnamed === true) {
+    if (!_talker_is_unnamed_thread(parentThread)) {
+      return { ok: false, error: _TALKER_NAME_FAILED_MSG }
+    }
+    let namedRaw = null
+    try {
+      const nameFn = window._voice_talk_name
+      if (typeof nameFn != 'function') return { ok: false, error: _TALKER_NAME_FAILED_MSG }
+      namedRaw = await nameFn({
+        id: parentThread.id,
+        saved_id: parentThread.saved_id,
+        label: parentThread.label,
+        name: null,
+        unnamed: true,
+      })
+    } catch {
+      return { ok: false, error: _TALKER_NAME_FAILED_MSG }
+    }
+    const named = _talker_norm_thread(namedRaw)
+    if (!_talker_is_valid_thread(named) || named.id !== parentThread.id || named.saved_id !== parentThread.saved_id) {
+      return { ok: false, error: _TALKER_NAME_FAILED_MSG }
+    }
+    if (typeof onNamed == 'function') onNamed(named)
+    if (typeof isAborted == 'function' && isAborted()) return { ok: false, error: 'Cancelled.' }
+    if (_talker_is_unavailable()) return { ok: false, error: _TALKER_UNAVAILABLE_MSG }
+    parentThread = named
+  }
   const ref = parentThread.id ?? parentThread.saved_id ?? parentThread.name ?? parentThread.label
   const parent = ref != null ? getItem(ref) : null
   if (parent) {
@@ -1718,7 +1775,7 @@ function _talker_create() {
       const targetFn = window._voice_talk_target
       if (typeof targetFn == 'function') {
         const norm = _talker_norm_thread(targetFn())
-        if (_talker_is_valid_thread(norm)) picked = norm
+        if (_talker_is_valid_thread(norm) || _talker_is_unnamed_thread(norm)) picked = norm
       }
     } catch {
       picked = null
@@ -2213,10 +2270,84 @@ function _talker_create() {
     }
   }
 
+  function releaseWakeLock(cap) {
+    if (!cap) return
+    cap.wakeLockPending = false
+    const lock = cap.wakeLock
+    cap.wakeLock = null
+    if (!lock || typeof lock.release != 'function') return
+    try {
+      const p = lock.release()
+      if (p && typeof p.catch == 'function') p.catch(() => {})
+    } catch {}
+  }
+
+  function requestWakeLock(cap, { force = false } = {}) {
+    if (
+      !cap ||
+      cap.done ||
+      capture !== cap ||
+      self.disposed ||
+      !_talker_live() ||
+      document.visibilityState === 'hidden'
+    ) {
+      return
+    }
+    if (!force && cap.wakeLock && cap.wakeLock.released !== true) return
+    if (cap.wakeLockPending) return
+    cap.wakeLockPending = true
+    try {
+      const wl = typeof navigator != 'undefined' ? navigator.wakeLock : null
+      if (!wl || typeof wl.request != 'function') {
+        cap.wakeLockPending = false
+        return
+      }
+      const p = wl.request('screen')
+      if (!p || typeof p.then != 'function') {
+        cap.wakeLockPending = false
+        return
+      }
+      p.then(
+        sentinel => {
+          cap.wakeLockPending = false
+          if (!sentinel || typeof sentinel != 'object') return
+          if (cap.done || capture !== cap || self.disposed || !_talker_live() || document.visibilityState === 'hidden') {
+            try {
+              const r = sentinel.release?.()
+              if (r && typeof r.catch == 'function') r.catch(() => {})
+            } catch {}
+            return
+          }
+          const prev = cap.wakeLock
+          cap.wakeLock = sentinel
+          if (prev && prev !== sentinel && prev.released !== true && typeof prev.release == 'function') {
+            try {
+              const r = prev.release()
+              if (r && typeof r.catch == 'function') r.catch(() => {})
+            } catch {}
+          }
+          if (typeof sentinel.addEventListener == 'function') {
+            try {
+              sentinel.addEventListener('release', () => {
+                if (cap.wakeLock === sentinel) cap.wakeLock = null
+              })
+            } catch {}
+          }
+        },
+        () => {
+          cap.wakeLockPending = false
+        }
+      )
+    } catch {
+      cap.wakeLockPending = false
+    }
+  }
+
   function teardownCapture(cap, { reclaimKeepalive = true } = {}) {
     if (!cap) return
     const wasDone = cap.done
     cap.done = true
+    releaseWakeLock(cap)
     cap.startTap = null
     cap.sendTap = null
     cap.spokenSendText = null
@@ -2314,7 +2445,9 @@ function _talker_create() {
       st.phase === 'waiting' && st.chatName
         ? st.chatName
         : st.thread && !st.newChat
-          ? st.thread.name || st.thread.label || 'follow-up'
+          ? st.thread.unnamed === true
+            ? 'selected item'
+            : st.thread.name || st.thread.label || 'follow-up'
           : 'new chat'
     if (st.phase === 'listening') {
       transcriptEl.hidden = false
@@ -2577,10 +2710,32 @@ function _talker_create() {
 
   async function submitText(cleanText, parentThread, runGen, updateThreadEvent = null, sendTap = null) {
     pendingSendTap = sendTap
-    const pendingLabel = parentThread ? parentThread.name || parentThread.label || '' : 'new chat'
+    const pendingLabel = parentThread
+      ? parentThread.unnamed === true
+        ? 'selected item'
+        : parentThread.name || parentThread.label || ''
+      : 'new chat'
     if (updateThreadEvent) dispatch({ ...updateThreadEvent, chatName: pendingLabel })
     else dispatch({ type: 'START_WAIT', chatName: pendingLabel, status: 'Creating chat...' })
-    const res = await _talker_create_chat(cleanText, parentThread)
+    const res = await _talker_create_chat(cleanText, parentThread, {
+      onNamed: named => {
+        if (self.disposed || !_talker_live()) return
+        if (
+          self.state.thread &&
+          self.state.thread.unnamed === true &&
+          self.state.thread.id === named.id &&
+          self.state.thread.saved_id === named.saved_id
+        ) {
+          self.state = {
+            ...self.state,
+            thread: { ...named },
+            chatName: self.state.phase === 'waiting' ? named.name : self.state.chatName,
+          }
+          render()
+        }
+      },
+      isAborted: () => runGen !== gen || self.disposed || !_talker_live(),
+    })
     if (pendingSendTap === sendTap) pendingSendTap = null
     if (runGen !== gen || self.disposed || !_talker_live()) {
       if (sendTap && sendTap.outcome === 'finalizing') setTapOutcome(sendTap, 'cancelled')
@@ -2911,12 +3066,15 @@ function _talker_create() {
       startTap: tapEntry,
       sendTap: null,
       spokenSendText: null,
+      wakeLock: null,
+      wakeLockPending: false,
       done: false,
     }
     sonioxKey = ''
     capture = cap
     setTapOutcome(tapEntry, 'requested')
     dispatch({ ...openEvent, type: 'START_LISTEN', status: 'Starting microphone...' })
+    requestWakeLock(cap)
     if (self.state.open && isEarbudsActive()) startKeepaliveAudio()
 
     const abortIfInactive = () => {
@@ -3435,6 +3593,9 @@ function _talker_create() {
     if (!_talker_live()) {
       self.dispose()
       return
+    }
+    if (document.visibilityState === 'visible' && self.state.phase === 'listening' && capture && !capture.done) {
+      requestWakeLock(capture, { force: true })
     }
     if (document.visibilityState === 'visible' && self.state.phase === 'waiting') {
       if (pendingPlayGen === gen && audioUrl) {

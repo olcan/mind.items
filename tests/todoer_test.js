@@ -25,7 +25,7 @@ const pick = names => names.map(name => {
 const optPickTop = names => names.filter(name => new RegExp(`\\n(?:async )?function ${name}\\(`).test(src)).flatMap(name => pick([name]))
 const voicePick = () => [
   ...(src.match(/(?<=^|\n)const (?:_VOICE_\w+|_voice_\w+|_talk_\w+) = (?:`[\s\S]*?`|[^\n]*)(?=\n|$)/g) ?? []).map(s => s.replace(/^const /, 'var ')),
-  ...optPickTop((src.match(/\nfunction (?:_voice_|_talk_)\w+\(/g) ?? []).map(s => s.slice(s.indexOf('_'), -1))),
+  ...optPickTop((src.match(/\n(?:async )?function (?:_voice_|_talk_)\w+\(/g) ?? []).map(s => s.slice(s.indexOf('_'), -1))),
 ]
 const dndPick = () => [
   ...(src.match(/(?<=^|\n)const (?:DND_KEY|_dnd_\w+|_in_field) = (?:[^\n]*\{\n[\s\S]*?\n\}|[^\n]*)(?=\n|$)/g) ?? []).map(s => s.replace(/^const /, 'var ')),
@@ -40889,6 +40889,243 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             agreeDebounced: { id: 't1', saved_id: 'sv-t1', label: '#todo1', name: '#todo1' },
             linkedFollow: { id: 't1', saved_id: 'sv-t1', label: '#todo1', name: '#todo1' },
             onThrow: null,
+          }
+        )
+      }
+
+      // 14. Sitting 5 Point 1: window._voice_talk_target for kind 'name' and window._voice_talk_name
+      {
+        const makeNamedStage = () => {
+          const s = makeTalkStage({ rows: [{ id: 'u1' }, { id: 'd1' }, { id: 't1' }] })
+          s.win._server_confirmed = true
+          s.win._server_current = true
+          s.win._name_item = () => Promise.resolve('#manual')
+          s.win._name_item_default = async id => {
+            const it = s.list.find(x => x.id == id)
+            if (!it) return null
+            it.text = `#thread_0 ${it.text}`
+            s.reindex()
+            return '#thread_0'
+          }
+          s.add('t1', { saved_id: 'sv-t1', tags: ['#todo'], text: '#todo1 #todo named' })
+          s.add('u1', { saved_id: 'sv-u1', tags: ['#todo'], text: 'unnamed #todo item' })
+          s.add('d1', { saved_id: 'sv-d1', tags: ['#todo'], text: '#dup #todo first' })
+          s.add('d2', { saved_id: 'sv-d2', tags: ['#todo'], text: '#DUP #todo second' })
+          return s
+        }
+
+        // (a) window._voice_talk_target on kind 'name': ready vs missing _name_item_default, naming under way, stale corpus, resume hold, disagreeing selection
+        const st = makeNamedStage()
+        const readTarget = q => {
+          st.win._mindboxDebounced = false
+          st.win._mindboxApplied = q
+          st.box.text = q
+          return st.win._voice_talk_target()
+        }
+        const readyUnnamed = readTarget('id:u1')
+        const readyDup = readTarget('id:d1')
+
+        const savedDef = st.win._name_item_default
+        delete st.win._name_item_default
+        const noDefault = readTarget('id:u1')
+        st.win._name_item_default = savedDef
+
+        st.win._todoer_talk_naming = {}
+        const whileNaming = readTarget('id:u1')
+        delete st.win._todoer_talk_naming
+
+        st.win._server_confirmed = false
+        const unconfirmed = readTarget('id:u1')
+        st.win._server_confirmed = true
+        st.win._server_current = false
+        const staleCurrent = readTarget('id:u1')
+        st.win._server_current = true
+
+        const oldTick = Date.now() - 200_000
+        st.env._todoer.store = { last_tick: oldTick }
+        const duringHold = readTarget('id:u1')
+        const holdPure = st.env._todoer.store.last_tick === oldTick && st.env._todoer.store.hold_until === undefined
+        st.env._todoer.store = {}
+
+        st.win._mindboxDebounced = true
+        st.win._mindboxApplied = 'id:u1'
+        st.box.text = '#todo1'
+        const disagreeName = st.win._voice_talk_target()
+        st.win._mindboxDebounced = false
+
+        check(
+          'Sitting 5: window._voice_talk_target returns unnamed target on kind name iff default naming is ready, else null (pure resume-hold check)',
+          {
+            hasNameFn: typeof st.win._voice_talk_name == 'function',
+            readyUnnamed,
+            readyDup,
+            noDefault,
+            whileNaming,
+            unconfirmed,
+            staleCurrent,
+            duringHold,
+            holdPure,
+            disagreeName,
+          },
+          {
+            hasNameFn: true,
+            readyUnnamed: { id: 'u1', saved_id: 'sv-u1', label: null, name: null, unnamed: true },
+            readyDup: { id: 'd1', saved_id: 'sv-d1', label: '#dup', name: null, unnamed: true },
+            noDefault: null,
+            whileNaming: null,
+            unconfirmed: null,
+            staleCurrent: null,
+            duringHold: null,
+            holdPure: true,
+            disagreeName: null,
+          }
+        )
+
+        // (b) window._voice_talk_name: good naming sets and clears _todoer_talk_naming token and returns reread named target
+        const sg = makeNamedStage()
+        let resolveDefault = null
+        const defaultCalls = []
+        sg.win._name_item_default = id => {
+          defaultCalls.push(id)
+          return new Promise(res => {
+            resolveDefault = res
+          })
+        }
+        const targetU1 = { id: 'u1', saved_id: 'sv-u1', label: null, name: null, unnamed: true }
+        const goodPromise = sg.win._voice_talk_name(targetU1)
+        const tokenDuring = !!sg.win._todoer_talk_naming
+        // Concurrent call while naming is under way returns null without calling _name_item_default again
+        const concurrentRes = await sg.win._voice_talk_name(targetU1)
+        const u1Item = sg.list.find(x => x.id == 'u1')
+        u1Item.text = '#thread_0 ' + u1Item.text
+        sg.reindex()
+        resolveDefault('#thread_0')
+        const goodRes = await goodPromise
+        const tokenAfter = sg.win._todoer_talk_naming ?? null
+        // Calling again after item is already named (kind 'follow') does not call _name_item_default
+        const callsBeforeRepeat = defaultCalls.length
+        const repeatRes = await sg.win._voice_talk_name(targetU1)
+        check(
+          'Sitting 5: window._voice_talk_name names silently, guards with _todoer_talk_naming, rereads by saved_id, and refuses already-named items',
+          {
+            defaultCalls,
+            tokenDuring,
+            concurrentRes,
+            goodRes,
+            tokenAfter,
+            callsAfterRepeat: defaultCalls.length - callsBeforeRepeat,
+            repeatRes,
+          },
+          {
+            defaultCalls: ['u1'],
+            tokenDuring: true,
+            concurrentRes: null,
+            goodRes: { id: 'u1', saved_id: 'sv-u1', label: '#thread_0', name: '#thread_0' },
+            tokenAfter: null,
+            callsAfterRepeat: 0,
+            repeatRes: null,
+          }
+        )
+
+        // (c) window._voice_talk_name: returns null when _name_item_default returns no valid name, item changed meanwhile, or app fn throws/rejects
+        const sn = makeNamedStage()
+        sn.win._name_item_default = async () => null
+        const noNameNull = await sn.win._voice_talk_name(targetU1)
+        sn.win._name_item_default = async () => 'thread_0'
+        const noNameNoHash = await sn.win._voice_talk_name(targetU1)
+        sn.win._name_item_default = async () => '#'
+        const noNameBareHash = await sn.win._voice_talk_name(targetU1)
+
+        // Item changed meanwhile: renamed to a different name, id replaced, or lost follow capability
+        const sc1 = makeNamedStage()
+        sc1.win._name_item_default = async id => {
+          const it = sc1.list.find(x => x.id == id)
+          it.text = '#other_name ' + it.text
+          sc1.reindex()
+          return '#thread_0'
+        }
+        const changedName = await sc1.win._voice_talk_name(targetU1)
+
+        const sc2 = makeNamedStage()
+        sc2.win._name_item_default = async () => {
+          sc2.remove('u1')
+          sc2.add('u9', { saved_id: 'sv-u1', tags: ['#todo'], text: '#thread_0 #todo swapped' })
+          return '#thread_0'
+        }
+        const changedId = await sc2.win._voice_talk_name(targetU1)
+
+        const sc3 = makeNamedStage()
+        sc3.win._name_item_default = async id => {
+          const it = sc3.list.find(x => x.id == id)
+          it.text = '#thread_0 plain note'
+          it.tags = ['#thread_0']
+          sc3.reindex()
+          return '#thread_0'
+        }
+        const changedKind = await sc3.win._voice_talk_name(targetU1)
+
+        // Stale corpus, readonly, account left, fixed view, resume hold
+        const sgGuard = makeNamedStage()
+        sgGuard.win._server_confirmed = false
+        const guardStale = await sgGuard.win._voice_talk_name(targetU1)
+        sgGuard.win._server_confirmed = true
+        sgGuard.win._readonly = true
+        const guardReadonly = await sgGuard.win._voice_talk_name(targetU1)
+        delete sgGuard.win._readonly
+        sgGuard.win._notification_account_left = true
+        const guardLeft = await sgGuard.win._voice_talk_name(targetU1)
+        delete sgGuard.win._notification_account_left
+        sgGuard.env.location.search = '?shared=1'
+        const guardFixed = await sgGuard.win._voice_talk_name(targetU1)
+        sgGuard.env.location.search = ''
+        sgGuard.env._todoer.store = { last_tick: Date.now() - 200_000 }
+        const guardHeld = await sgGuard.win._voice_talk_name(targetU1)
+        sgGuard.env._todoer.store = {}
+
+        // Throwing (sync) and rejecting (async) _name_item_default never throw/reject and always clear token
+        const sth = makeNamedStage()
+        sth.win._name_item_default = () => { throw new Error('sync boom') }
+        const onSyncThrow = await sth.win._voice_talk_name(targetU1)
+        const tokenAfterSyncThrow = sth.win._todoer_talk_naming ?? null
+        sth.win._name_item_default = () => Promise.reject(new Error('async boom'))
+        const onAsyncReject = await sth.win._voice_talk_name(targetU1)
+        const tokenAfterAsyncReject = sth.win._todoer_talk_naming ?? null
+
+        check(
+          'Sitting 5: window._voice_talk_name returns null on empty/bad name, changed item, failing guards, or sync/async throw and clears token',
+          {
+            noNameNull,
+            noNameNoHash,
+            noNameBareHash,
+            changedName,
+            changedId,
+            changedKind,
+            guardStale,
+            guardReadonly,
+            guardLeft,
+            guardFixed,
+            guardHeld,
+            onSyncThrow,
+            tokenAfterSyncThrow,
+            onAsyncReject,
+            tokenAfterAsyncReject,
+          },
+          {
+            noNameNull: null,
+            noNameNoHash: null,
+            noNameBareHash: null,
+            changedName: null,
+            changedId: null,
+            changedKind: null,
+            guardStale: null,
+            guardReadonly: null,
+            guardLeft: null,
+            guardFixed: null,
+            guardHeld: null,
+            onSyncThrow: null,
+            tokenAfterSyncThrow: null,
+            onAsyncReject: null,
+            tokenAfterAsyncReject: null,
           }
         )
       }
