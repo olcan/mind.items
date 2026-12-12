@@ -231,6 +231,13 @@ const _todoer = _item('$id')
 //   `_talk_press` with the reread item only if it resolves with a name while still selected as `follow`
 //   (manual paths only; the notification talk action below uses `window._name_item_default` silently).
 //   Throws/rejections logged once via `console.error`; leaves any active `window._voice` call alone.
+//   Also exposes `window._voice_talk_target` and `window._voice_talk_name` (set in `_row_keys` and
+//   `_on_welcome`, never throw/reject): `_voice_talk_target` returns `{ id, saved_id, label, name }` on
+//   `follow` or `{ id, saved_id, label, name: null, unnamed: true }` on `name` when default naming is
+//   possible (`_name_item_default`, no naming under way, current corpus, no resume hold), else `null`;
+//   `_voice_talk_name` rechecks a fresh `_talk_target()` (unnamed with both matching IDs) immediately
+//   before taking `window._todoer_talk_naming`, runs default naming under `_talk_notify_run`'s
+//   conditions, and resolves to `{ id, saved_id, label, name }` or `null`.
 // - Notification talk action (experimental): on `reg.showNotification` while the confirmed worker advertised
 //   `talk: true` (`window._notification_click_talk === true`), `window._voice_talk` is a function with both
 //   `supportsText === true` and `supportsBackgroundText === true`, the notebook is writable (`window._readonly`
@@ -3165,6 +3172,59 @@ function _talk_kind(item) {
     return item.saved_id ? (typeof item.name == 'string' && item.name.startsWith('#') ? 'follow' : _talk_can_name() ? 'name' : 'held') : 'held'
   } catch { return 'held' }
 }
+function _talk_target() {
+  try {
+    const named = _selected_item(), drafted = _selected_item(typeof MindBox != 'undefined' ? MindBox.get?.() ?? '' : '')
+    if (!named || !drafted || named.id == null || named.id === '' || named.id !== drafted.id) return null
+    const kind = _talk_kind(named)
+    if (kind == 'follow') return { id: named.id, saved_id: named.saved_id || null, label: named.label || null, name: named.name || null }
+    if (
+      kind == 'name' &&
+      typeof named.saved_id == 'string' &&
+      named.saved_id &&
+      _talk_can_name_default() &&
+      !window._todoer_talk_naming &&
+      _corpus_current(window) &&
+      !_talk_alt_held()
+    ) {
+      return { id: named.id, saved_id: named.saved_id, label: named.label || null, name: null, unnamed: true }
+    }
+    return null
+  } catch { return null }
+}
+async function _talk_name(target) {
+  let token = null
+  const clear = () => {
+    try {
+      if (token && typeof window != 'undefined' && window._todoer_talk_naming === token) delete window._todoer_talk_naming
+    } catch {}
+  }
+  try {
+    if (typeof window == 'undefined' || !target || typeof target != 'object' || Array.isArray(target)) return null
+    const id = target.id, ref = target.saved_id
+    if (typeof id != 'string' || !id || typeof ref != 'string' || !ref) return null
+    if (window._readonly || _notify_account_left() || _notify_fixed_view()) return null
+    if (!_corpus_current(window) || _held()) return null
+    if (!_talk_can_name_default() || window._todoer_talk_naming) return null
+    const before = _talk_saved_item(ref)
+    if (!before || before.id !== id || _talk_kind(before) != 'name') return null
+    const live = _talk_target()
+    if (!live || live.unnamed !== true || live.id !== id || live.saved_id !== ref) return null
+    token = {}
+    window._todoer_talk_naming = token
+    const name = await window._name_item_default.call(window, id)
+    clear()
+    if (window._readonly || _notify_account_left() || _notify_fixed_view()) return null
+    if (typeof name != 'string' || !name.startsWith('#') || name.length < 2 || !_corpus_current(window) || _held()) return null
+    const named = _talk_saved_item(ref)
+    if (!named || named.id !== id || named.name !== name || _talk_kind(named) != 'follow') return null
+    return { id: named.id, saved_id: named.saved_id || null, label: named.label || null, name: named.name || null }
+  } catch {
+    return null
+  } finally {
+    clear()
+  }
+}
 function _talk_press(item, text) {
   const fn = typeof window != 'undefined' ? window._voice_talk : null
   if (typeof fn != 'function') return
@@ -3607,6 +3667,8 @@ const _ROW_SHORTCUTS = [
 function _row_keys() {
   if (typeof window == 'undefined') return
   ;(window._shortcuts ??= {}).todoer = _ROW_SHORTCUTS // (what the shortcuts item's menu lists for this item)
+  if (typeof _talk_target == 'function') window._voice_talk_target = _talk_target
+  if (typeof _talk_name == 'function') window._voice_talk_name = _talk_name
   if (window._on_key?._todoer_keys === _on_row_key) return
   const before = window._on_key?._todoer_keys ? window._on_key._todoer_before : window._on_key
   const hook = (key, e) => (_on_row_key(key, e) ? void e?.preventDefault?.() : typeof before == 'function' ? before(key, e) : undefined)
@@ -4081,6 +4143,8 @@ function _on_welcome() {
     const done = _snooze_group_todos(name)
     if (done) _modal_alert(_snooze_group_message(done))
   }
+  if (typeof _talk_target == 'function') window._voice_talk_target = _talk_target
+  if (typeof _talk_name == 'function') window._voice_talk_name = _talk_name
   if (!window._todoer_bin_buttons) {
     window._todoer_bin_buttons = true
     window.addEventListener('resize', () => void _bin_buttons_room())

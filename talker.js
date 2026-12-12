@@ -33,7 +33,7 @@
 //   `{ title: 'Voice chat' }`, registers `play`/`pause` (running the current state's primary button
 //   when no modal is open, the page is writable/non-shared, and this item still owns `_voice_talk`;
 //   while hidden and idle, probes `getUserMedia` only and releases granted tracks without recording)
-//   and `nexttrack`/`previoustrack` (recorded only), and shows the last five taps newest-first on a
+//   and `nexttrack`/`previoustrack`/`togglemicrophone` (recorded only), and shows the last five taps newest-first on a
 //   plain-text `Taps:` line kept in memory (`requested`/`finalizing` until settled as `started`,
 //   `sent`, `stopped`, `cancelled`, `timed out`, `granted hidden`, `granted on return`, `nothing`,
 //   or `refused:<allowlisted error name>`). While this switch is on, hiding the page still stops
@@ -46,8 +46,11 @@ const _talker_id = typeof _this != 'undefined' ? _this?.id ?? null : null
 const _TALKER_LABEL = '#' + 'talker'
 const _TALKER_VAULT_BASE = '#' + 'chat/vault'
 const _TALKER_PREFIX = '[voice] '
+// Matches `_talk_notify.prefix` in todoer.js; the watching agent reads this exact sentence.
+const _TALKER_TELL_ME_TEXT = '[voice] Tell me about this'
 const _TALKER_SONIOX_URL = 'wss://stt-rt.soniox.com/transcribe-websocket'
 const _TALKER_SONIOX_MODEL = 'stt-rt-v6'
+const _TALKER_SONIOX_CONTEXT = { terms: ['send message', 'cancel message'] }
 const _TALKER_XAI_TTS_URL = 'https://api.x.ai/v1/tts'
 const _TALKER_XAI_VOICE = 'eve'
 const _TALKER_SAMPLE_RATE = 16000
@@ -57,10 +60,60 @@ const _TALKER_FINALIZE_MS = 6000
 const _TALKER_POLL_MS = 2000
 const _TALKER_WAIT_TIMEOUT_MS = 10 * 60 * 1000
 const _TALKER_SPOKEN_MAX = 1200
+const _TALKER_STATUS_SPEAK_MS = 4000
+const _TALKER_STATUS_MAX = 100
+const _TALKER_STATUS_RAW_MAX = 512
+const _TALKER_STATUS_VERBS = new Set([
+  'answering',
+  'working',
+  'thinking',
+  'starting',
+  'finishing',
+  'checking',
+  'reading',
+  'searching',
+  'writing',
+  'running',
+  'waiting',
+  'reviewing',
+  'planning',
+  'editing',
+  'updating',
+  'retrying',
+])
+const _TALKER_STATUS_PRONOUNS = new Set([
+  'this',
+  'that',
+  'it',
+  'there',
+  'nothing',
+  'everything',
+  'something',
+  'anything',
+  'someone',
+  'anyone',
+  'nobody',
+  'everyone',
+  'what',
+  'which',
+  'who',
+])
+const _TALKER_STATUS_PHASES = new Set(['reserved', 'queued', 'starting', 'executing', 'finishing'])
+const _TALKER_STATUS_CMD_RE =
+  /^(?:git|ssh|scp|rsync|sed|grep|rg|awk|cat|ls|cd|cp|mv|rm|mkdir|rmdir|chmod|chown|find|fd|python|python3|pytest|pip|uv|node|npm|npx|pnpm|yarn|bash|sh|zsh|curl|wget|jq|tar|docker|sudo|echo|xargs)(?=$|[\s;:|&<>])/i
+const _TALKER_STATUS_ACTIVITY_RE =
+  /^(?:executing\s+\S[^:]*:|searching\s+web\s*(?:\([^)]+\)\s+)?for(?:\s|$)|reading\s+web\s+page(?:\s|:|$)|(?:reading|creating|deleting)\s+file(?:\s|:|$)|checking\s+(?:\(?existence\s+of\)?\s+)?path(?:\s|:|$)|delete\s+skipped(?:\s|:|$)|terminating\s+command(?:\s|:|$)|offered\s+to(?:\s|$)|[\p{L}_][\p{L}\p{N}_.-]*\()/iu
 const _TALKER_TICK_MS = 15000
 const _TALKER_KEYS_SAVED_MSG = 'Keys saved. Tap Talk to start.'
-const _TALKER_INCOMPLETE_MSG = 'Not sent: the recording did not finish. Tap Talk to try again.'
+const _TALKER_KEYS_SAVED_NEW_MSG = 'Keys saved. Tap New to start a new chat.'
+const _TALKER_INCOMPLETE_MSG = 'Not sent: the recording did not finish. Try again.'
 const _TALKER_UNAVAILABLE_MSG = 'Voice chat is unavailable on a read-only or shared page.'
+const _TALKER_PARENT_CHANGED_MSG = 'This item changed. Close the panel and open it on the item again.'
+const _TALKER_DRAFT_PARENT_CHANGED_MSG = 'This item changed. Send as new, or discard.'
+const _TALKER_NAME_FAILED_MSG = "This item could not be given a label. Use the list's talk button."
+const _TALKER_DRAFT_NAME_FAILED_MSG = 'This item could not be given a label. Select it again, or send as new.'
+const _TALKER_DRAFT_STOPPED_MSG = 'Recording stopped. Send what was heard, or discard it.'
+const _TALKER_DRAFT_HIDDEN_MSG = 'Recording stopped when the page was left. Send what was heard, or discard it.'
 
 const _TALKER_KEY_SPECS = [
   {
@@ -75,7 +128,7 @@ const _TALKER_KEY_SPECS = [
     field: 'xai',
     storageKey: 'mindpage_xai_api_key',
     label: 'xAI',
-    purpose: 'speaking replies with Eve',
+    purpose: 'speaking replies and status updates with Eve',
     url: 'https://console.x.ai',
     host: 'console.x.ai',
   },
@@ -100,7 +153,7 @@ const _TALKER_ERROR_NAMES = new Set([
   'TypeError',
 ])
 const _TALKER_WAIT_TICK_MS = 4000
-const _TALKER_MEDIA_COMMANDS = ['play', 'pause', 'nexttrack', 'previoustrack']
+const _TALKER_MEDIA_COMMANDS = ['play', 'pause', 'nexttrack', 'previoustrack', 'togglemicrophone']
 const _TALKER_MEDIA_TITLE = 'Voice chat'
 const _TALKER_TAPS_MAX = 5
 const _TALKER_SILENT_LOOP_MS = 1000
@@ -122,10 +175,11 @@ const _TALKER_TONES = {
     { freq: 210, delay: 0.13, dur: 0.16, gain: 0.09, type: 'triangle' },
   ],
   cancel: [{ freq: 440, endFreq: 330, delay: 0, dur: 0.12, gain: 0.065, type: 'sine' }],
-  tick: [{ freq: 740, delay: 0, dur: 0.03, gain: 0.03, type: 'sine' }],
+  tick: [{ freq: 740, delay: 0, dur: 0.03, gain: 0.05, type: 'sine' }],
 }
 
 let _talker_cached_silent_loop = null
+let _talker_cached_wait_tick_loop = null
 
 const _TALKER_WORKLET_JS = [
   'class TalkerCaptureProcessor extends AudioWorkletProcessor {',
@@ -155,8 +209,11 @@ const _TALKER_KEEP_CHAR = /^[\p{L}\p{N} ,;:?!'"()\-+%=]$/u
 const _TALKER_SPACE_RUN = /[\s\u0085\u2028\u2029]+/gu
 const _TALKER_TRAIL_PUNCT = /[ .,;:?!'"()\-+%=]+$/g
 const _TALKER_CANCEL_RE = /(?:^|[^\p{L}\p{N}])cancel message$/iu
+const _TALKER_SEND_RE = /(?:^|[^\p{L}\p{N}])send message$/iu
+const _TALKER_SPOKEN_SEND_RE = /(?:^|[^\p{L}\p{N}])(?:send|same) message$/iu
 const _TALKER_META_TAG_RE = /^<[^<>]+>$/
 const _TALKER_FIN_TAG = '<fin>'
+const _TALKER_END_TAG = '<end>'
 // Active bridge publisher opener matching FOOTER_NAME_PATTERN (lib/mindpage_inert_bridge.py)
 // and _bridge_tail (external/mind.items/pusher.js); quantifier syntax avoids raw macro openers.
 const _TALKER_BRIDGE_OPENER_RE =
@@ -175,6 +232,10 @@ const _TALKER_CSS = `
   bottom: calc(56px + env(safe-area-inset-bottom, 0px));
   width: calc(100% - 24px);
   max-width: 460px;
+  max-height: calc(100vh - 68px - env(safe-area-inset-bottom, 0px) - env(safe-area-inset-top, 0px));
+  max-height: calc(100dvh - 68px - env(safe-area-inset-bottom, 0px) - env(safe-area-inset-top, 0px));
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
   box-sizing: border-box;
   z-index: 88;
   padding: 12px 14px;
@@ -188,23 +249,55 @@ const _TALKER_CSS = `
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
 }
 @media (pointer: coarse) {
-  .talker-panel { bottom: calc(88px + env(safe-area-inset-bottom, 0px)); }
+  .talker-panel {
+    bottom: calc(88px + env(safe-area-inset-bottom, 0px));
+    max-height: calc(100vh - 100px - env(safe-area-inset-bottom, 0px) - env(safe-area-inset-top, 0px));
+    max-height: calc(100dvh - 100px - env(safe-area-inset-bottom, 0px) - env(safe-area-inset-top, 0px));
+  }
 }
 .talker-panel[hidden] { display: none; }
 .talker-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 8px;
   margin: 0 0 6px 0;
 }
-.talker-phase { font-weight: 600; font-size: 13px; letter-spacing: 0.02em; }
+.talker-phase { font-weight: 600; font-size: 13px; letter-spacing: 0.02em; flex-shrink: 0; }
 .talker-target {
   font-size: 12px;
   opacity: 0.68;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  min-width: 0;
+  margin-left: auto;
+}
+.talker-close {
+  -webkit-appearance: none;
+  appearance: none;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(242, 242, 245, 0.78);
+  font: inherit;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
 }
 .talker-transcript {
   max-height: 120px;
@@ -227,19 +320,23 @@ const _TALKER_CSS = `
 }
 .talker-status[hidden] { display: none; }
 .talker-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  display: grid;
+  align-items: stretch;
   gap: 8px;
 }
 .talker-btn {
+  box-sizing: border-box;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   -webkit-appearance: none;
   appearance: none;
   font: inherit;
   font-size: 14px;
   font-weight: 500;
   min-height: 36px;
-  padding: 6px 12px;
+  padding: 6px 6px;
   border-radius: 9px;
   border: 1px solid rgba(255, 255, 255, 0.18);
   background: rgba(255, 255, 255, 0.12);
@@ -300,6 +397,7 @@ const _TALKER_CSS = `
   border-color: #5ca2ff;
   color: #fff;
 }
+.talker-switch.talker-keys { margin-left: auto; }
 .talker-switch[hidden] { display: none; }
 .talker-taps {
   margin-top: 6px;
@@ -336,6 +434,23 @@ const _TALKER_CSS = `
   -webkit-tap-highlight-color: transparent;
 }
 @media (pointer: coarse) {
+  .talker-close {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    font-size: 20px;
+  }
+  .talker-btn {
+    font-size: 15px;
+    min-height: 72px;
+    padding: 12px 6px;
+  }
+  .talker-switch {
+    font-size: 13px;
+    min-height: 44px;
+    padding: 8px 12px;
+  }
   .talker-launcher {
     right: calc(10px + env(safe-area-inset-right, 0px));
     bottom: calc(88px + env(safe-area-inset-bottom, 0px));
@@ -396,10 +511,47 @@ function _talker_is_cancel(clean) {
   return _TALKER_CANCEL_RE.test(tail)
 }
 
-function _talker_prepare_transcript(raw) {
-  const text = _talker_sanitize(raw)
+function _talker_is_spoken_send(clean) {
+  if (typeof clean != 'string' || !clean) return false
+  const tail = clean.replace(_TALKER_TRAIL_PUNCT, '')
+  return _TALKER_SPOKEN_SEND_RE.test(tail)
+}
+
+function _talker_strip_send(clean, { spoken = false } = {}) {
+  if (typeof clean != 'string' || !clean) return ''
+  const re = spoken ? _TALKER_SPOKEN_SEND_RE : _TALKER_SEND_RE
+  const tail = clean.replace(_TALKER_TRAIL_PUNCT, '')
+  if (!re.test(tail)) return clean
+  const cut = tail
+    .replace(spoken ? /(?:send|same) message$/iu : /send message$/iu, '')
+    .replace(/[ ,;:\-]+$/g, '')
+    .trim()
+  return cut.replace(_TALKER_TRAIL_PUNCT, '') ? cut : ''
+}
+
+function _talker_prepare_clean(text) {
   if (!text) return { ok: false, reason: 'empty', text: '' }
   if (_talker_is_cancel(text)) return { ok: false, reason: 'cancelled', text: '' }
+  const trimmed = _talker_strip_send(text)
+  if (!trimmed) return { ok: false, reason: 'empty', text: '' }
+  return { ok: true, reason: null, text: trimmed }
+}
+
+function _talker_prepare_transcript(raw) {
+  return _talker_prepare_clean(_talker_sanitize(raw))
+}
+
+function _talker_prepare_spoken_segments(segments) {
+  if (!Array.isArray(segments) || !segments.length) return { ok: false, reason: 'empty', text: '' }
+  const parts = []
+  const lastIdx = segments.length - 1
+  for (let i = 0; i < lastIdx; i++) {
+    if (segments[i]) parts.push(segments[i])
+  }
+  const tail = _talker_strip_send(segments[lastIdx], { spoken: true })
+  if (tail) parts.push(tail)
+  const text = _talker_sanitize(parts.join(' '))
+  if (!text || !text.replace(_TALKER_TRAIL_PUNCT, '')) return { ok: false, reason: 'empty', text: '' }
   return { ok: true, reason: null, text }
 }
 
@@ -488,7 +640,7 @@ function _talker_soniox_error(code, type) {
   if (normCode !== null && normCode >= 500 && normCode <= 599) {
     return 'Soniox service error. Try again shortly.'
   }
-  return 'Speech transcription failed. Tap Talk to try again.'
+  return 'Speech transcription failed. Try again.'
 }
 
 function _talker_xai_http_error(status) {
@@ -526,37 +678,102 @@ function _talker_status_text(raw) {
     .trim()
 }
 
+// Check whether an agent status rest should stay unspoken (second safety net inside _talker_spoken_status).
+function _talker_status_refused(text) {
+  if (typeof text != 'string' || !text || text.length > _TALKER_STATUS_MAX) return true
+  if (!/\p{L}/u.test(text)) return true
+  if (_TALKER_STATUS_ACTIVITY_RE.test(text)) return true
+  if (/^[\p{L}\p{N}_.-]+\s*:\s*ok[.!]?$/iu.test(text)) return true
+  if (/^[$>./]/.test(text) || _TALKER_STATUS_CMD_RE.test(text)) return true
+  if (/&&|\|\||[|;`$<>]/.test(text)) return true
+  if (text.includes('/') || text.includes('://')) return true
+  if (/[{}]/.test(text)) return true
+  if (/[\p{L}\p{N}_]\s*=\s*\S/u.test(text)) return true
+  if (/(?:^|\s)--?[a-zA-Z0-9]/.test(text)) return true
+  if (/[\[\]]/.test(text) && /['"]/.test(text)) return true
+  const odd = text.match(/[^\p{L}\p{N} .,'?!():\-\u2013\u2014]/gu)
+  if (odd && odd.length >= 3) return true
+  return false
+}
+
+// Prepare a narrowed live status for speech while waiting; returns '' unless it is either
+// (1) `<agent> is <verb-led rest>` passing every refusal or (2) one of the five worker phases.
+function _talker_spoken_status(raw) {
+  if (typeof raw != 'string' || !raw) return ''
+  let text = raw.replace(/\s+/g, ' ').trim()
+  text = text.replace(/^(?:\u2022\s*|[*-]\s+)+/, '').trim()
+  if (!text) return ''
+  if (_TALKER_STATUS_PHASES.has(_talker_ascii_lower(text))) return text
+  const m = text.match(/^(.+?)\s+is\s+(.+)$/i)
+  if (!m) return ''
+  const subject = m[1].trim()
+  const rest = m[2].trim()
+  const isSlug = /^[\p{L}\p{N}][\p{L}\p{N}/_.-]{0,63}$/u.test(subject) && /[-_/\d]/.test(subject)
+  const isPlainName =
+    !isSlug &&
+    /^[\p{L}\p{N}][\p{L}\p{N} ._'-]{0,47}$/u.test(subject) &&
+    /\p{L}/u.test(subject) &&
+    !_TALKER_STATUS_CMD_RE.test(subject) &&
+    !_TALKER_STATUS_PRONOUNS.has(_talker_ascii_lower(subject.split(' ')[0]))
+  if (!isSlug && !isPlainName) return ''
+  const verbMatch = rest.match(/^([a-zA-Z]+)(?![\p{L}\p{N}_])/u)
+  const verb = verbMatch ? _talker_ascii_lower(verbMatch[1]) : ''
+  if (!_TALKER_STATUS_VERBS.has(verb)) return ''
+  return _talker_status_refused(rest) ? '' : rest
+}
+
 // ---- pure Soniox transcript accumulator
 
 function _talker_empty_transcript() {
-  return { finalText: '', interimText: '', sawFin: false, finished: false, error: null }
+  return {
+    finalText: '',
+    interimText: '',
+    sawFin: false,
+    sawEnd: false,
+    segmentStart: 0,
+    endStart: null,
+    endOffset: null,
+    endedSegments: [],
+    speechAfterEnd: false,
+    finished: false,
+    error: null,
+  }
 }
 
 function _talker_apply_soniox_message(acc, raw, { countFin = true } = {}) {
   const base = acc ?? _talker_empty_transcript()
+  const noEnd = { sawEnd: false, endStart: null, endOffset: null, endedSegments: [], speechAfterEnd: false }
   let msg
   if (typeof raw == 'string') {
     try {
       msg = JSON.parse(raw)
     } catch {
-      return { ...base, error: 'Speech service sent an unreadable message.' }
+      return { ...base, ...noEnd, error: 'Speech service sent an unreadable message.' }
     }
   } else if (raw && typeof raw == 'object') {
     msg = raw
   } else {
-    return base
+    return { ...base, ...noEnd }
   }
-  if (!msg || typeof msg != 'object') return { ...base, error: 'Speech service sent an unreadable message.' }
+  if (!msg || typeof msg != 'object') {
+    return { ...base, ...noEnd, error: 'Speech service sent an unreadable message.' }
+  }
   if (
     msg.error_code != null ||
     (typeof msg.error_type == 'string' && msg.error_type) ||
     (typeof msg.error_message == 'string' && msg.error_message)
   ) {
-    return { ...base, error: _talker_soniox_error(msg.error_code, msg.error_type) }
+    return { ...base, ...noEnd, error: _talker_soniox_error(msg.error_code, msg.error_type) }
   }
   let finalText = base.finalText
   let interimText = base.interimText
   let sawFin = base.sawFin === true
+  let segmentStart = Number.isInteger(base.segmentStart) && base.segmentStart >= 0 ? base.segmentStart : 0
+  let sawEnd = false
+  let endStart = null
+  let endOffset = null
+  let speechAfterEnd = false
+  const endedSegments = []
   if (Array.isArray(msg.tokens)) {
     interimText = ''
     for (const tok of msg.tokens) {
@@ -566,15 +783,33 @@ function _talker_apply_soniox_message(acc, raw, { countFin = true } = {}) {
         if (countFin && tok.is_final === true) sawFin = true
         continue
       }
+      if (trimmed === _TALKER_END_TAG) {
+        if (tok.is_final === true) {
+          sawEnd = true
+          endStart = segmentStart
+          endOffset = finalText.length
+          endedSegments.push([endStart, endOffset])
+          segmentStart = finalText.length
+          speechAfterEnd = false
+        }
+        continue
+      }
       if (_TALKER_META_TAG_RE.test(trimmed)) continue
       if (tok.is_final) finalText += tok.text
       else interimText += tok.text
+      if (sawEnd && tok.text.length > 0) speechAfterEnd = true
     }
   }
   return {
     finalText,
     interimText,
     sawFin,
+    sawEnd,
+    segmentStart,
+    endStart,
+    endOffset,
+    endedSegments,
+    speechAfterEnd,
     finished: base.finished || (countFin && msg.finished === true),
     error: base.error,
   }
@@ -635,6 +870,7 @@ function _talker_initial_state() {
     thread: null,
     newChat: false,
     hasReplay: false,
+    draft: '',
     finalText: '',
     interimText: '',
     status: '',
@@ -646,16 +882,37 @@ function _talker_initial_state() {
 }
 
 function _talker_norm_thread(item) {
-  if (!item || typeof item != 'object') return null
-  return {
+  if (!item || typeof item != 'object' || Array.isArray(item)) return null
+  const out = {
     id: item.id ?? null,
     saved_id: item.saved_id ?? null,
     label: item.label ?? null,
-    name: item.name ?? null,
+    name: item.unnamed === true ? null : item.name ?? null,
   }
+  if (item.unnamed === true) out.unnamed = true
+  return out
 }
 
-const _talker_thread_key = t => (t ? `${t.id ?? ''}|${t.saved_id ?? ''}|${t.label ?? ''}` : '')
+function _talker_is_valid_thread(thread) {
+  if (!thread || typeof thread != 'object' || Array.isArray(thread)) return false
+  if (thread.unnamed === true) return false
+  const hasId = typeof thread.id == 'string' && thread.id.length > 0
+  const hasSaved = typeof thread.saved_id == 'string' && thread.saved_id.length > 0
+  const hasName = typeof thread.name == 'string' && thread.name.startsWith('#') && thread.name.length > 1
+  const hasLabel = typeof thread.label == 'string' && thread.label.length > 0
+  return hasId && hasSaved && hasName && hasLabel
+}
+
+function _talker_is_unnamed_thread(thread) {
+  if (!thread || typeof thread != 'object' || Array.isArray(thread)) return false
+  if (thread.unnamed !== true) return false
+  const hasId = typeof thread.id == 'string' && thread.id.length > 0
+  const hasSaved = typeof thread.saved_id == 'string' && thread.saved_id.length > 0
+  return hasId && hasSaved
+}
+
+const _talker_thread_key = t =>
+  t ? `${t.id ?? ''}|${t.saved_id ?? ''}|${t.label ?? ''}|${t.unnamed === true ? '1' : ''}` : ''
 
 function _talker_transition(state, event) {
   if (!event || typeof event.type != 'string') return state
@@ -669,8 +926,9 @@ function _talker_transition(state, event) {
         open: true,
         phase: 'listening',
         thread: nextThread,
-        newChat: hasThread ? false : state.newChat,
+        newChat: !!event.newChat,
         hasReplay: threadChanged ? false : state.hasReplay,
+        draft: '',
         finalText: '',
         interimText: '',
         chatId: null,
@@ -687,8 +945,9 @@ function _talker_transition(state, event) {
         open: true,
         phase: 'idle',
         thread: nextThread,
-        newChat: hasThread ? false : state.newChat,
+        newChat: false,
         hasReplay: threadChanged ? false : state.hasReplay,
+        draft: '',
         finalText: '',
         interimText: '',
         chatId: null,
@@ -696,10 +955,6 @@ function _talker_transition(state, event) {
         finalizing: false,
         status: event.status ?? '',
       }
-    case 'TOGGLE_NEW_CHAT':
-      if (!state.open || !state.thread) return state
-      if (state.phase !== 'idle' && (state.phase !== 'listening' || state.finalizing)) return state
-      return { ...state, newChat: !state.newChat }
     case 'TRANSCRIPT':
       if (state.phase !== 'listening') return state
       return {
@@ -718,6 +973,7 @@ function _talker_transition(state, event) {
         thread: nextThread,
         newChat: false,
         hasReplay: threadChanged ? false : state.hasReplay,
+        draft: '',
         finalText: '',
         interimText: '',
         micReady: false,
@@ -753,11 +1009,17 @@ function _talker_transition(state, event) {
     case 'STOP_SPEAK':
       if (state.phase !== 'speaking') return state
       return { ...state, phase: 'idle', status: event.status ?? 'Stopped.' }
-    case 'CANCEL':
+    case 'DISCARD_DRAFT':
+      if (state.phase !== 'idle' || !state.draft) return state
+      return { ...state, draft: '', newChat: false, status: event.status ?? '' }
+    case 'CANCEL': {
       if (state.phase !== 'listening' && state.phase !== 'waiting') return state
+      const draft = typeof event.draft == 'string' ? event.draft : ''
       return {
         ...state,
         phase: 'idle',
+        draft,
+        newChat: draft ? (event.newChat !== undefined ? !!event.newChat : state.newChat) : false,
         finalText: '',
         interimText: '',
         chatId: null,
@@ -765,11 +1027,15 @@ function _talker_transition(state, event) {
         finalizing: false,
         status: event.status ?? 'Cancelled.',
       }
-    case 'FAIL':
+    }
+    case 'FAIL': {
+      const draft = typeof event.draft == 'string' ? event.draft : ''
       return {
         ...state,
         open: true,
         phase: 'idle',
+        draft,
+        newChat: draft ? (event.newChat !== undefined ? !!event.newChat : state.newChat) : false,
         finalText: '',
         interimText: '',
         chatId: null,
@@ -778,6 +1044,7 @@ function _talker_transition(state, event) {
         hasReplay: event.hasReplay !== undefined ? !!event.hasReplay : state.hasReplay,
         status: event.status ?? 'Error.',
       }
+    }
     case 'SET_STATUS':
       return state.open ? { ...state, status: event.status ?? '' } : state
     case 'CLOSE':
@@ -785,6 +1052,9 @@ function _talker_transition(state, event) {
       return {
         ...state,
         open: false,
+        thread: state.thread?.unnamed === true ? null : state.thread,
+        newChat: false,
+        draft: '',
         finalText: '',
         interimText: '',
         chatId: null,
@@ -799,36 +1069,56 @@ function _talker_transition(state, event) {
 function _talker_buttons(state) {
   if (!state?.open) return []
   if (state.phase === 'idle') {
-    const out = [{ id: 'talk', label: 'Talk', primary: true }]
-    if (state.thread) out.push({ id: 'new_chat', label: 'New chat', toggle: true, pressed: !!state.newChat })
-    if (state.hasReplay) out.push({ id: 'replay', label: 'Replay' })
-    out.push({ id: 'keys', label: 'Keys', secondary: true })
-    out.push({ id: 'close', label: 'Close' })
+    if (state.draft) {
+      const out = [{ id: 'send_draft', label: 'Send', weight: 2 }]
+      if (state.thread && !state.newChat) {
+        out.push({
+          id: 'send_draft_new',
+          label: 'As new',
+          ariaLabel: 'Send as new chat',
+          title: 'Send as new chat',
+          weight: 1,
+        })
+      }
+      out.push({ id: 'discard_draft', label: 'Discard', weight: 1 })
+      out.push({ id: 'close', label: 'Close', place: 'head' })
+      return out
+    }
+    const out = [{ id: 'talk', label: 'Talk', primary: true, weight: 2 }]
+    if (state.thread) {
+      out.push({
+        id: 'tell_me',
+        label: 'Tell',
+        ariaLabel: 'Tell me about this',
+        title: 'Tell me about this',
+        weight: 1,
+      })
+      out.push({
+        id: 'new_chat',
+        label: 'New',
+        ariaLabel: 'New chat',
+        title: 'New chat',
+        weight: 1,
+      })
+    }
+    if (state.hasReplay) out.push({ id: 'replay', label: 'Replay', weight: 1 })
+    out.push({ id: 'keys', label: 'Keys', secondary: true, place: 'options' })
+    out.push({ id: 'close', label: 'Close', place: 'head' })
     return out
   }
   if (state.phase === 'listening') {
-    const out = [
-      { id: 'send', label: 'Stop and send', primary: true, disabled: !!state.finalizing },
-      { id: 'cancel', label: 'Cancel' },
+    return [
+      { id: 'send', label: 'Stop and send', primary: true, disabled: !!state.finalizing, weight: 2 },
+      { id: 'cancel', label: 'Cancel', weight: 1 },
     ]
-    if (state.thread) {
-      out.push({
-        id: 'new_chat',
-        label: 'New chat',
-        toggle: true,
-        pressed: !!state.newChat,
-        disabled: !!state.finalizing,
-      })
-    }
-    return out
   }
   if (state.phase === 'waiting') {
-    return [{ id: 'cancel', label: 'Cancel' }]
+    return [{ id: 'cancel', label: 'Cancel', weight: 1 }]
   }
   if (state.phase === 'speaking') {
     return [
-      { id: 'stop', label: 'Stop', primary: true },
-      { id: 'talk', label: 'Talk' },
+      { id: 'stop', label: 'Stop', primary: true, weight: 2 },
+      { id: 'talk', label: 'Talk', weight: 1 },
     ]
   }
   return []
@@ -996,6 +1286,46 @@ function _talker_silent_loop_url() {
   return _talker_cached_silent_loop
 }
 
+function _talker_make_wait_tick_wav_url(durationMs = _TALKER_WAIT_TICK_MS, sampleRate = 8000) {
+  const note = _TALKER_TONES.tick[0]
+  const samples = Math.max(8, Math.round((sampleRate * durationMs) / 1000))
+  const dataBytes = samples * 2
+  const bytes = new Uint8Array(44 + dataBytes)
+  const view = new DataView(bytes.buffer)
+  const put = (offset, s) => {
+    for (let i = 0; i < s.length; i++) view.setUint8(offset + i, s.charCodeAt(i))
+  }
+  put(0, 'RIFF')
+  view.setUint32(4, 36 + dataBytes, true)
+  put(8, 'WAVE')
+  put(12, 'fmt ')
+  view.setUint32(16, 16, true)
+  view.setUint16(20, 1, true)
+  view.setUint16(22, 1, true)
+  view.setUint32(24, sampleRate, true)
+  view.setUint32(28, sampleRate * 2, true)
+  view.setUint16(32, 2, true)
+  view.setUint16(34, 16, true)
+  put(36, 'data')
+  view.setUint32(40, dataBytes, true)
+  const dur = note.dur
+  const atk = Math.min(0.008, dur * 0.25)
+  const blipSamples = Math.min(samples, Math.round(sampleRate * dur))
+  for (let i = 0; i < blipSamples; i++) {
+    const t = i / sampleRate
+    const env = t < atk ? (atk > 0 ? t / atk : 1) : Math.max(0, (dur - t) / (dur - atk))
+    const val = Math.sin(2 * Math.PI * note.freq * t) * note.gain * env
+    const int16 = Math.max(-0x8000, Math.min(0x7fff, Math.round(val * 0x7fff)))
+    view.setInt16(44 + i * 2, int16, true)
+  }
+  return 'data:audio/wav;base64,' + _talker_bytes_to_base64(bytes)
+}
+
+function _talker_wait_tick_loop_url() {
+  if (!_talker_cached_wait_tick_loop) _talker_cached_wait_tick_loop = _talker_make_wait_tick_wav_url()
+  return _talker_cached_wait_tick_loop
+}
+
 function _talker_play_tone_on(ctx, kind) {
   const notes = _TALKER_TONES[kind]
   if (!notes || !ctx || typeof ctx.createOscillator != 'function' || typeof ctx.createGain != 'function') return false
@@ -1148,7 +1478,7 @@ function _talker_create_alert_message(alertText, isFollowUp) {
   return isFollowUp ? 'Could not create the follow-up chat.' : 'Could not create chat.'
 }
 
-async function _talker_create_chat(cleanText, parentThread) {
+async function _talker_create_chat(cleanText, parentThread, { onNamed = null, isAborted = null } = {}) {
   if (_talker_is_unavailable()) {
     return { ok: false, error: _TALKER_UNAVAILABLE_MSG }
   }
@@ -1211,20 +1541,60 @@ async function _talker_create_chat(cleanText, parentThread) {
   }
 
   // Follow-up creates a child directly without snapshotting the whole notebook.
+  if (parentThread.unnamed === true) {
+    if (!_talker_is_unnamed_thread(parentThread)) {
+      return { ok: false, error: _TALKER_NAME_FAILED_MSG }
+    }
+    let namedRaw = null
+    try {
+      const nameFn = window._voice_talk_name
+      if (typeof nameFn != 'function') return { ok: false, error: _TALKER_NAME_FAILED_MSG }
+      namedRaw = await nameFn({
+        id: parentThread.id,
+        saved_id: parentThread.saved_id,
+        label: parentThread.label,
+        name: null,
+        unnamed: true,
+      })
+    } catch {
+      return { ok: false, error: _TALKER_NAME_FAILED_MSG }
+    }
+    const named = _talker_norm_thread(namedRaw)
+    if (!_talker_is_valid_thread(named) || named.id !== parentThread.id || named.saved_id !== parentThread.saved_id) {
+      return { ok: false, error: _TALKER_NAME_FAILED_MSG }
+    }
+    if (typeof onNamed == 'function') onNamed(named)
+    if (typeof isAborted == 'function' && isAborted()) return { ok: false, error: 'Cancelled.' }
+    if (_talker_is_unavailable()) return { ok: false, error: _TALKER_UNAVAILABLE_MSG }
+    parentThread = named
+  }
   const ref = parentThread.id ?? parentThread.saved_id ?? parentThread.name ?? parentThread.label
   const parent = ref != null ? getItem(ref) : null
+  if (parent) {
+    const pinnedName =
+      typeof parentThread.name == 'string' && parentThread.name
+        ? parentThread.name
+        : typeof parentThread.label == 'string' && parentThread.label
+          ? parentThread.label
+          : null
+    const pinnedSavedId =
+      typeof parentThread.saved_id == 'string' && parentThread.saved_id ? parentThread.saved_id : null
+    if ((pinnedName && parent.name !== pinnedName) || (pinnedSavedId && parent.saved_id !== pinnedSavedId)) {
+      return { ok: false, error: _TALKER_PARENT_CHANGED_MSG }
+    }
+  }
   const label = typeof parent?.label == 'string' ? parent.label : ''
   if (!parent || !label || typeof parent.name != 'string' || !parent.name.startsWith('#')) {
-    return { ok: false, error: 'Parent chat needs a unique label. Toggle New chat to start a fresh thread.' }
+    return { ok: false, error: 'Parent chat needs a unique label.' }
   }
   if (!parent.saved_id) {
-    return { ok: false, error: 'Parent chat is not saved yet. Toggle New chat to start a fresh thread.' }
+    return { ok: false, error: 'Parent chat is not saved yet.' }
   }
   const customize = window._customize_child
   if (typeof customize != 'function') {
     return {
       ok: false,
-      error: 'Cannot send a follow-up: no child hook is installed. Toggle New chat to start a fresh thread.',
+      error: 'Cannot send a follow-up: no child hook is installed.',
     }
   }
   const childLabel = _talker_next_child_label(label, existsFn)
@@ -1235,7 +1605,7 @@ async function _talker_create_chat(cleanText, parentThread) {
     return { ok: false, error: 'This item cannot take a voice follow-up.' }
   }
   if (typeof appended != 'string' || !appended) {
-    return { ok: false, error: 'This item does not accept chat follow-ups. Toggle New chat to start one.' }
+    return { ok: false, error: 'This item does not accept chat follow-ups.' }
   }
   if (!/^\s/.test(appended)) appended = '\n' + appended
   const fullText = childLabel + appended + payload
@@ -1322,7 +1692,7 @@ function _talker_read_reply(itemId, submittedText) {
 }
 
 function _talker_live_status(itemId) {
-  if (itemId == null || typeof window == 'undefined') return { exists: false, text: '' }
+  if (itemId == null || typeof window == 'undefined') return { exists: false, status: '', text: '' }
   const item = typeof _item == 'function' ? _item(itemId, { silent: true }) : null
   let raw = null
   if (typeof window.__item == 'function') {
@@ -1332,11 +1702,12 @@ function _talker_live_status(itemId) {
       raw = null
     }
   }
-  if (!item && !raw) return { exists: false, text: '' }
+  if (!item && !raw) return { exists: false, status: '', text: '' }
   const status = _talker_status_text(typeof raw?.status == 'string' && raw.status ? raw.status : item?.status ?? '')
   return {
     exists: true,
     item,
+    status,
     text: status || (raw?.saving ? 'Saving chat...' : 'Waiting for reply...'),
   }
 }
@@ -1396,7 +1767,13 @@ function _talker_create() {
   let activeSpeak = null
   let pendingSpeak = null
   let pendingPlayGen = null
+  let statusGen = 0
+  let statusAbort = null
+  let statusFetching = false
+  let statusAudioUrl = null
+  let statusAudioPlayId = null
   let renderedBtnKey = ''
+  const placedBtns = []
   let toneCtx = null
   let toneUnlocked = false
   let waitTickTimer = null
@@ -1410,6 +1787,9 @@ function _talker_create() {
   let earbudsSwitchMounted = false
   let hiddenProbePending = false
   let pendingSendTap = null
+  let wakeLock = null
+  let wakeLockPending = false
+  let wakeLockAttempted = false
   const tapLog = []
 
   const style = document.createElement('style')
@@ -1536,7 +1916,23 @@ function _talker_create() {
       render()
       return
     }
-    dispatch({ type: 'OPEN_IDLE' })
+    let picked = null
+    try {
+      const targetFn = window._voice_talk_target
+      if (typeof targetFn == 'function') {
+        const norm = _talker_norm_thread(targetFn())
+        if (_talker_is_valid_thread(norm) || _talker_is_unnamed_thread(norm)) picked = norm
+      }
+    } catch {
+      picked = null
+    }
+    dispatch(
+      picked
+        ? { type: 'OPEN_IDLE', thread: picked }
+        : self.state.thread?.unnamed === true
+          ? { type: 'OPEN_IDLE', thread: null }
+          : { type: 'OPEN_IDLE' }
+    )
     if (self.state.open && isEarbudsActive()) startKeepaliveAudio()
   }
   for (const ev of ['pointerdown', 'mousedown', 'touchstart']) {
@@ -1567,14 +1963,41 @@ function _talker_create() {
     } catch {}
   }
 
+  function clearStatusAudioUrl() {
+    if (!statusAudioUrl) return
+    const prev = statusAudioUrl
+    statusAudioUrl = null
+    try {
+      URL.revokeObjectURL(prev)
+    } catch {}
+  }
+
   function stopAudio() {
     audioGen++
+    statusAudioPlayId = null
     audio.onended = null
     audio.onerror = null
     try {
       audio.pause()
       audio.currentTime = 0
     } catch {}
+    clearStatusAudioUrl()
+  }
+
+  function stopStatusSpeech() {
+    statusGen++
+    statusFetching = false
+    if (statusAbort) {
+      const ac = statusAbort
+      statusAbort = null
+      try {
+        ac.abort()
+      } catch {}
+    }
+    const wasPlaying = statusAudioPlayId != null
+    statusAudioPlayId = null
+    if (wasPlaying) stopAudio()
+    clearStatusAudioUrl()
   }
 
   // Must run synchronously inside a user tap handler on iOS WebKit so later async playback works.
@@ -1681,23 +2104,51 @@ function _talker_create() {
     }
   }
 
+  function desiredKeepaliveUrl() {
+    return self.state.phase === 'waiting' && isSoundsOn() ? _talker_wait_tick_loop_url() : _talker_silent_loop_url()
+  }
+
+  function setMediaPlaybackPlaying() {
+    if (!_talker_has_media_session()) return
+    try {
+      navigator.mediaSession.playbackState = 'playing'
+    } catch {}
+  }
+
   function startWaitTick() {
     stopWaitTick()
-    if (self.disposed || !_talker_live() || self.state.phase !== 'waiting' || pauseForHidden() || !isSoundsOn()) return
+    if (
+      self.disposed ||
+      !_talker_live() ||
+      self.state.phase !== 'waiting' ||
+      pauseForHidden() ||
+      !isSoundsOn() ||
+      isEarbudsActive()
+    ) {
+      return
+    }
     const tickGen = gen
     waitTickTimer = setTimeout(() => {
       waitTickTimer = null
-      if (tickGen !== gen || self.disposed || !_talker_live() || self.state.phase !== 'waiting' || pauseForHidden()) {
+      if (
+        tickGen !== gen ||
+        self.disposed ||
+        !_talker_live() ||
+        self.state.phase !== 'waiting' ||
+        pauseForHidden() ||
+        isEarbudsActive()
+      ) {
         return
       }
       playTone('tick')
-      if (isSoundsOn()) startWaitTick()
+      if (isSoundsOn() && !isEarbudsActive()) startWaitTick()
     }, _TALKER_WAIT_TICK_MS)
   }
 
-  function startKeepaliveAudio() {
-    if (self.disposed || !_talker_live() || !self.state.open || !isEarbudsActive()) return
-    if (keepaliveAudio && keepaliveStarted && keepaliveAudio.paused !== true) return
+  function startKeepaliveAudio({ force = false, src = null } = {}) {
+    if (self.disposed || !_talker_live() || !self.state.open || !isEarbudsActive() || _talker_is_unavailable()) return
+    const wantSrc = src ?? desiredKeepaliveUrl()
+    let srcChanged = false
     if (!keepaliveAudio) {
       const el = document.createElement('audio')
       el.playsInline = true
@@ -1705,14 +2156,24 @@ function _talker_create() {
       el.preload = 'auto'
       el.loop = true
       el.muted = false
-      el.src = _talker_silent_loop_url()
+      el.src = wantSrc
       keepaliveAudio = el
+      srcChanged = true
     } else {
       keepaliveAudio.loop = true
       keepaliveAudio.muted = false
-      if (!keepaliveAudio.src) keepaliveAudio.src = _talker_silent_loop_url()
+      if (keepaliveAudio.src !== wantSrc) {
+        keepaliveAudio.src = wantSrc
+        srcChanged = true
+      }
     }
+    if (!force && !srcChanged && keepaliveStarted && keepaliveAudio.paused !== true) return
     const el = keepaliveAudio
+    if (force || srcChanged) {
+      try {
+        el.currentTime = 0
+      } catch {}
+    }
     keepaliveStarted = true
     try {
       const p = el.play()
@@ -1724,6 +2185,14 @@ function _talker_create() {
     } catch {
       keepaliveStarted = false
     }
+  }
+
+  function syncKeepaliveClip() {
+    if (self.disposed || !_talker_live() || !self.state.open || !isEarbudsActive() || _talker_is_unavailable()) return
+    if (!keepaliveAudio) return
+    const wantSrc = desiredKeepaliveUrl()
+    if (keepaliveAudio.src === wantSrc) return
+    startKeepaliveAudio({ force: true, src: wantSrc })
   }
 
   function stopKeepaliveAudio() {
@@ -1980,11 +2449,110 @@ function _talker_create() {
     }
   }
 
-  function teardownCapture(cap) {
+  const needsWakeLock = () =>
+    !self.disposed &&
+    _talker_live() &&
+    self.state.open &&
+    self.state.phase !== 'idle' &&
+    document.visibilityState !== 'hidden'
+
+  function releaseWakeLock() {
+    wakeLockPending = false
+    const lock = wakeLock
+    wakeLock = null
+    if (!lock || typeof lock.release != 'function') return
+    try {
+      const p = lock.release()
+      if (p && typeof p.catch == 'function') p.catch(() => {})
+    } catch {}
+  }
+
+  function requestWakeLock({ force = false } = {}) {
+    if (!needsWakeLock()) return
+    if (!force && wakeLock && wakeLock.released !== true) return
+    if (wakeLockPending) return
+    wakeLockPending = true
+    try {
+      const wl = typeof navigator != 'undefined' ? navigator.wakeLock : null
+      if (!wl || typeof wl.request != 'function') {
+        wakeLockPending = false
+        return
+      }
+      const p = wl.request('screen')
+      if (!p || typeof p.then != 'function') {
+        wakeLockPending = false
+        return
+      }
+      p.then(
+        sentinel => {
+          wakeLockPending = false
+          if (!sentinel || typeof sentinel != 'object') return
+          if (!needsWakeLock()) {
+            try {
+              const r = sentinel.release?.()
+              if (r && typeof r.catch == 'function') r.catch(() => {})
+            } catch {}
+            return
+          }
+          const prev = wakeLock
+          wakeLock = sentinel
+          if (prev && prev !== sentinel && prev.released !== true && typeof prev.release == 'function') {
+            try {
+              const r = prev.release()
+              if (r && typeof r.catch == 'function') r.catch(() => {})
+            } catch {}
+          }
+          if (typeof sentinel.addEventListener == 'function') {
+            try {
+              sentinel.addEventListener('release', () => {
+                if (wakeLock === sentinel) wakeLock = null
+              })
+            } catch {}
+          }
+        },
+        () => {
+          wakeLockPending = false
+        }
+      )
+    } catch {
+      wakeLockPending = false
+    }
+  }
+
+  function syncWakeLock({ force = false } = {}) {
+    if (!needsWakeLock()) {
+      wakeLockAttempted = false
+      releaseWakeLock()
+      return
+    }
+    if (!force && wakeLockAttempted) return
+    wakeLockAttempted = true
+    requestWakeLock({ force })
+  }
+
+  function extractCaptureDraft(cap) {
+    if (!cap || !cap.acc) return { kind: 'none', text: '' }
+    const fullText = String(cap.acc.finalText ?? '') + String(cap.acc.interimText ?? '')
+    const secrets = captureSecrets(cap)
+    const fullSan = _talker_sanitize(fullText)
+    if (_talker_contains_key(fullText, secrets) || _talker_contains_key(fullSan, secrets)) {
+      return { kind: 'key', text: '' }
+    }
+    const prep = cap.spokenSendPrep ?? _talker_prepare_clean(fullSan)
+    if (!prep.ok || !prep.text) return { kind: 'none', text: '' }
+    if (_talker_contains_key(prep.text, secrets)) return { kind: 'key', text: '' }
+    return { kind: 'draft', text: prep.text }
+  }
+
+  function teardownCapture(cap, { reclaimKeepalive = true } = {}) {
     if (!cap) return
+    const wasDone = cap.done
     cap.done = true
+    if (!needsWakeLock()) syncWakeLock()
     cap.startTap = null
     cap.sendTap = null
+    cap.spokenSendPrep = null
+    cap.endedSegments = []
     cap.sonioxKey = ''
     if (Array.isArray(cap.turnKeys)) cap.turnKeys.length = 0
     cap.turnKeys = []
@@ -2008,6 +2576,18 @@ function _talker_create() {
         if (ws.readyState === 0 || ws.readyState === 1) ws.close()
       } catch {}
     }
+    if (
+      !wasDone &&
+      reclaimKeepalive &&
+      !self.disposed &&
+      _talker_live() &&
+      self.state.open &&
+      isEarbudsActive() &&
+      !_talker_is_unavailable()
+    ) {
+      startKeepaliveAudio({ force: true })
+      setMediaPlaybackPlaying()
+    }
   }
 
   function stopPoll() {
@@ -2027,11 +2607,11 @@ function _talker_create() {
     } catch {}
   }
 
-  function stopActivity() {
+  function stopActivity({ reclaimKeepalive = true } = {}) {
     if (capture) {
       setTapOutcome(capture.startTap, 'cancelled')
       setTapOutcome(capture.sendTap, 'cancelled')
-      teardownCapture(capture)
+      teardownCapture(capture, { reclaimKeepalive })
       capture = null
     }
     if (pendingSendTap) {
@@ -2043,14 +2623,22 @@ function _talker_create() {
     pendingPlayGen = null
     stopPoll()
     stopWaitTick()
+    stopStatusSpeech()
     stopTtsFetch()
     stopAudio()
   }
 
   function render() {
-    if (self.disposed || !_talker_live()) return
+    if (self.disposed || !_talker_live()) {
+      wakeLockAttempted = false
+      releaseWakeLock()
+      return
+    }
     const st = self.state
     syncMediaSession()
+    syncWakeLock()
+    if (isEarbudsActive()) stopWaitTick()
+    syncKeepaliveClip()
     if (!st.open || !isSoundsOn()) closeToneAudio()
     panel.hidden = !st.open
     launcher.hidden = !_talker_show_launcher(st, {
@@ -2059,13 +2647,20 @@ function _talker_create() {
       sharedOrigin: _talker_is_shared_origin(),
       fixedShared: _talker_is_fixed_shared_view(),
     })
-    if (!st.open) return
+    if (!st.open) {
+      transcriptEl.hidden = true
+      finalEl.textContent = ''
+      interimEl.textContent = ''
+      return
+    }
     phaseEl.textContent = _TALKER_PHASE_LABEL[st.phase] ?? 'Voice'
     targetEl.textContent =
       st.phase === 'waiting' && st.chatName
         ? st.chatName
         : st.thread && !st.newChat
-          ? st.thread.name || st.thread.label || 'follow-up'
+          ? st.thread.unnamed === true
+            ? 'item selected on open'
+            : st.thread.name || st.thread.label || 'follow-up'
           : 'new chat'
     if (st.phase === 'listening') {
       transcriptEl.hidden = false
@@ -2076,6 +2671,10 @@ function _talker_create() {
         finalEl.textContent = ''
         interimEl.textContent = st.micReady ? 'Speak now...' : 'Starting microphone...'
       }
+    } else if (st.phase === 'idle' && st.draft) {
+      transcriptEl.hidden = false
+      finalEl.textContent = st.draft
+      interimEl.textContent = ''
     } else {
       transcriptEl.hidden = true
       finalEl.textContent = ''
@@ -2091,6 +2690,12 @@ function _talker_create() {
     if (hasMedia && !earbudsSwitchMounted) {
       optionsEl.appendChild(earbudsBtn)
       earbudsSwitchMounted = true
+      for (const el of placedBtns) {
+        if (el.dataset.talkerPlace === 'options') {
+          el.remove()
+          optionsEl.appendChild(el)
+        }
+      }
     } else if (!hasMedia && earbudsSwitchMounted) {
       earbudsBtn.remove()
       earbudsSwitchMounted = false
@@ -2109,16 +2714,37 @@ function _talker_create() {
     if (key === renderedBtnKey) return
     renderedBtnKey = key
     while (actionsEl.firstChild) actionsEl.removeChild(actionsEl.firstChild)
+    for (const el of placedBtns) el.remove()
+    placedBtns.length = 0
+    const actionWeights = []
     for (const spec of buttons) {
       const btn = document.createElement('button')
       btn.type = 'button'
-      btn.className =
-        'talker-btn' +
-        (spec.primary ? ' primary' : '') +
-        (spec.pressed ? ' on' : '') +
-        (spec.secondary ? ' secondary' : '')
-      btn.textContent = spec.label
-      if (spec.toggle) btn.setAttribute('aria-pressed', spec.pressed ? 'true' : 'false')
+      if (spec.place === 'head') {
+        btn.className = 'talker-close'
+        btn.textContent = '\u00d7'
+        btn.setAttribute('aria-label', spec.label)
+        btn.setAttribute('title', spec.title || spec.label)
+        btn.dataset.talkerPlace = 'head'
+      } else if (spec.place === 'options') {
+        btn.className = 'talker-switch talker-keys'
+        btn.textContent = spec.label
+        if (spec.title) btn.setAttribute('title', spec.title)
+        btn.dataset.talkerPlace = 'options'
+      } else {
+        const weight = Number.isInteger(spec.weight) && spec.weight > 0 ? spec.weight : 1
+        actionWeights.push(weight)
+        btn.className =
+          'talker-btn' +
+          (spec.primary ? ' primary' : '') +
+          (spec.pressed ? ' on' : '') +
+          (spec.secondary ? ' secondary' : '')
+        btn.textContent = spec.label
+        btn.dataset.talkerWeight = String(weight)
+        if (spec.ariaLabel) btn.setAttribute('aria-label', spec.ariaLabel)
+        if (spec.title) btn.setAttribute('title', spec.title)
+        if (spec.toggle) btn.setAttribute('aria-pressed', spec.pressed ? 'true' : 'false')
+      }
       if (spec.disabled) btn.disabled = true
       const action = spec.id
       const runAction = () => {
@@ -2140,7 +2766,18 @@ function _talker_create() {
       btn.addEventListener('keyup', e => {
         if (e.key === 'Enter' || e.key === ' ') e.stopPropagation()
       })
-      actionsEl.appendChild(btn)
+      if (spec.place === 'head') {
+        headEl.appendChild(btn)
+        placedBtns.push(btn)
+      } else if (spec.place === 'options') {
+        optionsEl.appendChild(btn)
+        placedBtns.push(btn)
+      } else {
+        actionsEl.appendChild(btn)
+      }
+    }
+    if (actionsEl.style) {
+      actionsEl.style.gridTemplateColumns = actionWeights.map(w => `minmax(0, ${w}fr)`).join(' ')
     }
   }
 
@@ -2150,7 +2787,10 @@ function _talker_create() {
     const hadReplay = prev.hasReplay
     self.state = _talker_transition(prev, event)
     if (hadReplay && !self.state.hasReplay) clearAudioUrl()
-    if (self.state.phase !== 'waiting') stopWaitTick()
+    if (self.state.phase !== 'waiting') {
+      stopWaitTick()
+      stopStatusSpeech()
+    }
     render()
     let tone = opts?.tone ?? null
     if (!tone && event?.type === 'MIC_READY' && prev.phase === 'listening' && !prev.finalizing && self.state.micReady) {
@@ -2164,7 +2804,9 @@ function _talker_create() {
   }
 
   function failIncomplete(cap, runGen, tapOutcome = 'refused:Error') {
+    let kept = { kind: 'none', text: '' }
     if (cap) {
+      kept = extractCaptureDraft(cap)
       const startTap = cap.startTap
       const sendTap = cap.sendTap
       teardownCapture(cap)
@@ -2175,11 +2817,18 @@ function _talker_create() {
       }
     }
     if (runGen !== gen || self.disposed || !_talker_live()) return
-    dispatch({ type: 'FAIL', status: _TALKER_INCOMPLETE_MSG })
+    if (kept.kind === 'key') {
+      dispatch({ type: 'FAIL', status: 'Not sent: transcript matched a saved API key.' })
+    } else if (kept.kind === 'draft') {
+      dispatch({ type: 'FAIL', draft: kept.text, status: _TALKER_DRAFT_STOPPED_MSG })
+    } else {
+      dispatch({ type: 'FAIL', status: _TALKER_INCOMPLETE_MSG })
+    }
   }
 
   function playStoredAudio() {
     if (self.disposed || !_talker_live() || !audioUrl) return
+    stopStatusSpeech()
     stopAudio()
     const playId = audioGen
     audio.muted = false
@@ -2210,8 +2859,156 @@ function _talker_create() {
     }
   }
 
+  async function speakStatus(rawStatus, runGen, waitSpeech) {
+    if (
+      !rawStatus ||
+      runGen !== gen ||
+      self.disposed ||
+      !_talker_live() ||
+      self.state.phase !== 'waiting' ||
+      !isSoundsOn() ||
+      pauseForHidden() ||
+      activeSpeak ||
+      pendingSpeak ||
+      pendingPlayGen != null ||
+      statusFetching ||
+      statusAudioPlayId != null
+    ) {
+      return
+    }
+    if (rawStatus.length > _TALKER_STATUS_RAW_MAX) return
+    const narrowed = _talker_spoken_text(rawStatus)
+    if (!narrowed) return
+    const spoken = _talker_spoken_status(narrowed)
+    if (!spoken) return
+    const key = spoken.toLowerCase()
+    if (key === waitSpeech.lastKey) return
+    const now = Date.now()
+    if (waitSpeech.lastAt != null && now - waitSpeech.lastAt < _TALKER_STATUS_SPEAK_MS) return
+    const keys = _talker_read_keys()
+    const secrets = [keys.soniox, keys.xai].filter(Boolean)
+    const xaiKey = keys.xai
+    keys.soniox = ''
+    keys.xai = ''
+    if (
+      !xaiKey ||
+      _talker_contains_key(rawStatus, secrets) ||
+      _talker_contains_key(narrowed, secrets) ||
+      _talker_contains_key(spoken, secrets)
+    ) {
+      return
+    }
+    waitSpeech.lastKey = key
+    waitSpeech.lastAt = now
+    const ac = typeof AbortController == 'function' ? new AbortController() : null
+    const reqId = ++statusGen
+    statusAbort = ac
+    statusFetching = true
+    let rawBlob = null
+    try {
+      const resp = await fetch(_TALKER_XAI_TTS_URL, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer ' + xaiKey,
+        },
+        body: JSON.stringify({
+          text: spoken,
+          voice_id: _TALKER_XAI_VOICE,
+          language: 'auto',
+          output_format: {
+            codec: 'mp3',
+            sample_rate: 24000,
+            bit_rate: 128000,
+          },
+        }),
+        ...(ac ? { signal: ac.signal } : {}),
+      })
+      if (
+        reqId !== statusGen ||
+        runGen !== gen ||
+        self.disposed ||
+        !_talker_live() ||
+        ac?.signal?.aborted ||
+        self.state.phase !== 'waiting' ||
+        !isSoundsOn() ||
+        pauseForHidden() ||
+        activeSpeak ||
+        pendingSpeak ||
+        pendingPlayGen != null
+      ) {
+        return
+      }
+      if (!resp?.ok) return
+      rawBlob = await resp.blob()
+    } catch {
+      return
+    } finally {
+      if (statusAbort === ac) statusAbort = null
+      if (reqId === statusGen) statusFetching = false
+    }
+    if (
+      reqId !== statusGen ||
+      runGen !== gen ||
+      self.disposed ||
+      !_talker_live() ||
+      ac?.signal?.aborted ||
+      self.state.phase !== 'waiting' ||
+      !isSoundsOn() ||
+      pauseForHidden() ||
+      activeSpeak ||
+      pendingSpeak ||
+      pendingPlayGen != null ||
+      !rawBlob ||
+      rawBlob.size === 0
+    ) {
+      return
+    }
+    let url = null
+    try {
+      const typed = rawBlob.type ? rawBlob : new Blob([rawBlob], { type: 'audio/mpeg' })
+      url = URL.createObjectURL(typed)
+    } catch {
+      return
+    }
+    stopAudio()
+    const playId = audioGen
+    statusAudioUrl = url
+    statusAudioPlayId = playId
+    audio.muted = false
+    audio.src = url
+    try {
+      audio.currentTime = 0
+    } catch {}
+    audio.onended = () => {
+      if (audioGen !== playId) return
+      if (statusAudioPlayId === playId) statusAudioPlayId = null
+      clearStatusAudioUrl()
+      if (!self.disposed && _talker_live() && self.state.open && isEarbudsActive()) startKeepaliveAudio()
+    }
+    audio.onerror = () => {
+      if (audioGen !== playId) return
+      if (statusAudioPlayId === playId) statusAudioPlayId = null
+      clearStatusAudioUrl()
+    }
+    try {
+      const p = audio.play()
+      if (p && typeof p.catch == 'function') {
+        p.catch(() => {
+          if (audioGen !== playId) return
+          if (statusAudioPlayId === playId) statusAudioPlayId = null
+          clearStatusAudioUrl()
+        })
+      }
+    } catch {
+      if (statusAudioPlayId === playId) statusAudioPlayId = null
+      clearStatusAudioUrl()
+    }
+  }
+
   async function speakReply(replyText, runGen) {
     if (runGen !== gen || self.disposed || !_talker_live()) return
+    stopStatusSpeech()
     if (pauseForHidden()) {
       pendingSpeak = { text: replyText, runGen }
       return
@@ -2296,12 +3093,41 @@ function _talker_create() {
     playStoredAudio()
   }
 
-  async function submitText(cleanText, parentThread, runGen, updateThreadEvent = null, sendTap = null) {
+  async function submitText(
+    cleanText,
+    parentThread,
+    runGen,
+    updateThreadEvent = null,
+    sendTap = null,
+    { restoreDraftOnCreateFail = '', restoreNewChatOnCreateFail = false } = {}
+  ) {
     pendingSendTap = sendTap
-    const pendingLabel = parentThread ? parentThread.name || parentThread.label || '' : 'new chat'
+    const pendingLabel = parentThread
+      ? parentThread.unnamed === true
+        ? 'item selected on open'
+        : parentThread.name || parentThread.label || ''
+      : 'new chat'
     if (updateThreadEvent) dispatch({ ...updateThreadEvent, chatName: pendingLabel })
     else dispatch({ type: 'START_WAIT', chatName: pendingLabel, status: 'Creating chat...' })
-    const res = await _talker_create_chat(cleanText, parentThread)
+    const res = await _talker_create_chat(cleanText, parentThread, {
+      onNamed: named => {
+        if (self.disposed || !_talker_live()) return
+        if (
+          self.state.thread &&
+          self.state.thread.unnamed === true &&
+          self.state.thread.id === named.id &&
+          self.state.thread.saved_id === named.saved_id
+        ) {
+          self.state = {
+            ...self.state,
+            thread: { ...named },
+            chatName: self.state.phase === 'waiting' ? named.name : self.state.chatName,
+          }
+          render()
+        }
+      },
+      isAborted: () => runGen !== gen || self.disposed || !_talker_live(),
+    })
     if (pendingSendTap === sendTap) pendingSendTap = null
     if (runGen !== gen || self.disposed || !_talker_live()) {
       if (sendTap && sendTap.outcome === 'finalizing') setTapOutcome(sendTap, 'cancelled')
@@ -2309,7 +3135,19 @@ function _talker_create() {
     }
     if (!res.ok) {
       setTapOutcome(sendTap, 'refused:Error')
-      dispatch({ type: 'FAIL', status: res.error || 'Could not create chat.' })
+      const failStatus =
+        restoreDraftOnCreateFail && res.error === _TALKER_PARENT_CHANGED_MSG
+          ? _TALKER_DRAFT_PARENT_CHANGED_MSG
+          : restoreDraftOnCreateFail && res.error === _TALKER_NAME_FAILED_MSG
+            ? _TALKER_DRAFT_NAME_FAILED_MSG
+            : res.error || 'Could not create chat.'
+      dispatch({
+        type: 'FAIL',
+        ...(restoreDraftOnCreateFail
+          ? { draft: restoreDraftOnCreateFail, newChat: restoreNewChatOnCreateFail }
+          : {}),
+        status: failStatus,
+      })
       return
     }
     const created = res.item
@@ -2326,11 +3164,13 @@ function _talker_create() {
       } catch {}
     }
     const startedAt = Date.now()
+    const waitSpeech = { lastKey: '', lastAt: null }
     const check = () => {
       if (runGen !== gen || self.disposed || !_talker_live() || pauseForHidden()) return
       const live = _talker_live_status(thread.id)
       if (!live.exists) {
         stopPoll()
+        stopStatusSpeech()
         dispatch({ type: 'FAIL', status: 'Chat item was removed.' })
         return
       }
@@ -2342,12 +3182,14 @@ function _talker_create() {
       const reply = _talker_read_reply(thread.id, submittedText)
       if (reply !== null) {
         stopPoll()
+        stopStatusSpeech()
         dispatch({ type: 'WAIT_STATUS', thread: { ...thread }, chatId: thread.id, chatName: thread.name })
         speakReply(reply, runGen)
         return
       }
       if (Date.now() - startedAt >= _TALKER_WAIT_TIMEOUT_MS) {
         stopPoll()
+        stopStatusSpeech()
         dispatch({ type: 'FAIL', status: 'Timed out waiting for reply (chat continues).' })
         return
       }
@@ -2358,6 +3200,7 @@ function _talker_create() {
         chatName: thread.name,
         status: live.text,
       })
+      speakStatus(live.status, runGen, waitSpeech)
     }
     setTapOutcome(sendTap, 'sent')
     dispatch(
@@ -2461,18 +3304,20 @@ function _talker_create() {
       failIncomplete(cap, runGen)
       return
     }
-    const rawText = cap.acc.finalText
+    const fullText = cap.acc.finalText
+    const spokenPrep = cap.spokenSendPrep
     const secrets = captureSecrets(cap)
     const sendTap = cap.sendTap
     const parentThread = !self.state.thread || self.state.newChat ? null : { ...self.state.thread }
     teardownCapture(cap)
     if (capture === cap) capture = null
-    if (_talker_contains_key(rawText, secrets)) {
+    const fullSan = _talker_sanitize(fullText)
+    if (_talker_contains_key(fullText, secrets) || _talker_contains_key(fullSan, secrets)) {
       setTapOutcome(sendTap, 'refused:Error')
       dispatch({ type: 'FAIL', status: 'Not sent: transcript matched a saved API key.' })
       return
     }
-    const prep = _talker_prepare_transcript(rawText)
+    const prep = spokenPrep ?? _talker_prepare_clean(fullSan)
     if (!prep.ok) {
       setTapOutcome(sendTap, 'cancelled')
       dispatch({ type: 'CANCEL', status: prep.reason === 'cancelled' ? 'Message cancelled.' : 'Nothing heard.' })
@@ -2629,6 +3474,8 @@ function _talker_create() {
       acc: _talker_empty_transcript(),
       startTap: tapEntry,
       sendTap: null,
+      spokenSendPrep: null,
+      endedSegments: [],
       done: false,
     }
     sonioxKey = ''
@@ -2643,6 +3490,7 @@ function _talker_create() {
       if (!wasDone && !cap.trackEnded && runGen === gen && !self.disposed && _talker_live() && !hidden) {
         return false
       }
+      const kept = hidden ? extractCaptureDraft(cap) : { kind: 'none', text: '' }
       const startTap = cap.startTap
       const sendTap = cap.sendTap
       teardownCapture(cap)
@@ -2650,7 +3498,13 @@ function _talker_create() {
       if (!wasDone && !cap.trackEnded && !self.disposed && _talker_live() && runGen === gen && hidden) {
         setTapOutcome(startTap, 'cancelled')
         setTapOutcome(sendTap, 'cancelled')
-        dispatch({ type: 'CANCEL', status: 'Stopped when leaving the page.' })
+        if (kept.kind === 'key') {
+          dispatch({ type: 'FAIL', status: 'Not sent: transcript matched a saved API key.' })
+        } else if (kept.kind === 'draft') {
+          dispatch({ type: 'CANCEL', draft: kept.text, status: _TALKER_DRAFT_HIDDEN_MSG })
+        } else {
+          dispatch({ type: 'CANCEL', status: 'Stopped when leaving the page.' })
+        }
       }
       return true
     }
@@ -2814,6 +3668,7 @@ function _talker_create() {
                 sample_rate: _TALKER_SAMPLE_RATE,
                 num_channels: 1,
                 enable_endpoint_detection: true,
+                context: _TALKER_SONIOX_CONTEXT,
               })
             )
           } catch {
@@ -2849,11 +3704,18 @@ function _talker_create() {
           }
           const next = _talker_apply_soniox_message(cap.acc, ev.data, { countFin: cap.finalizeSent })
           if (next.error) {
+            const kept = extractCaptureDraft(cap)
             const sendTap = cap.sendTap
             teardownCapture(cap)
             if (capture === cap) capture = null
             setTapOutcome(sendTap, 'refused:Error')
-            dispatch({ type: 'FAIL', status: next.error })
+            if (kept.kind === 'key') {
+              dispatch({ type: 'FAIL', status: 'Not sent: transcript matched a saved API key.' })
+            } else if (kept.kind === 'draft') {
+              dispatch({ type: 'FAIL', draft: kept.text, status: _TALKER_DRAFT_STOPPED_MSG })
+            } else {
+              dispatch({ type: 'FAIL', status: next.error })
+            }
             return
           }
           const combined = next.finalText + next.interimText
@@ -2868,16 +3730,53 @@ function _talker_create() {
           }
           cap.acc = next
           dispatch({ type: 'TRANSCRIPT', finalText: next.finalText, interimText: next.interimText })
+          if (
+            self.state.phase === 'listening' &&
+            !cap.done &&
+            cap.spokenSendPrep == null &&
+            next.sawEnd
+          ) {
+            let lastStretch = ''
+            for (const [segStart, segEnd] of next.endedSegments) {
+              const segText = _talker_sanitize(next.finalText.slice(segStart, segEnd))
+              cap.endedSegments.push(segText)
+              lastStretch = segText
+              if (_talker_is_cancel(segText)) {
+                handleAction('cancel', { status: 'Message cancelled.' })
+                return
+              }
+            }
+            if (
+              !cap.finalizing &&
+              !self.state.finalizing &&
+              !next.speechAfterEnd &&
+              next.interimText === '' &&
+              Number.isInteger(next.endStart) &&
+              Number.isInteger(next.endOffset) &&
+              _talker_is_spoken_send(lastStretch)
+            ) {
+              cap.spokenSendPrep = _talker_prepare_spoken_segments(cap.endedSegments)
+              handleAction('send')
+              return
+            }
+          }
           if (next.finished && cap.finalizing) completeFinalize(cap, runGen)
         }
         ws.onerror = () => {
           if (cap.done || runGen !== gen) return
+          const kept = extractCaptureDraft(cap)
           const sendTap = cap.sendTap
           teardownCapture(cap)
           if (capture === cap) capture = null
           if (!self.disposed && _talker_live()) {
             setTapOutcome(sendTap, 'refused:Error')
-            dispatch({ type: 'FAIL', status: 'Speech connection error.' })
+            if (kept.kind === 'key') {
+              dispatch({ type: 'FAIL', status: 'Not sent: transcript matched a saved API key.' })
+            } else if (kept.kind === 'draft') {
+              dispatch({ type: 'FAIL', draft: kept.text, status: _TALKER_DRAFT_STOPPED_MSG })
+            } else {
+              dispatch({ type: 'FAIL', status: 'Speech connection error.' })
+            }
           }
         }
         ws.onclose = () => {
@@ -3013,8 +3912,50 @@ function _talker_create() {
         // Do not start AudioContext/getUserMedia outside the user's tap after the modal closes.
         promptKeysThen({}, () => dispatch({ type: 'SET_STATUS', status: _TALKER_KEYS_SAVED_MSG }))
       }
+    } else if (action === 'tell_me') {
+      if (window._modal_visible?.()) return
+      if (_talker_is_unavailable()) return
+      if (self.state.phase !== 'idle' || !self.state.thread || self.state.draft) return
+      voiceTalk({ item: { ...self.state.thread }, text: _TALKER_TELL_ME_TEXT })
     } else if (action === 'new_chat') {
-      dispatch({ type: 'TOGGLE_NEW_CHAT' })
+      if (self.state.phase !== 'idle' || self.state.draft || !self.state.thread) return
+      if (_talker_is_unavailable()) {
+        dispatch({ type: 'FAIL', status: _TALKER_UNAVAILABLE_MSG })
+        return
+      }
+      const keys = _talker_read_keys()
+      if (keys.soniox && keys.xai) {
+        startListeningSync(keys, { newChat: true })
+      } else {
+        promptKeysThen({}, () => dispatch({ type: 'SET_STATUS', status: _TALKER_KEYS_SAVED_NEW_MSG }))
+      }
+    } else if (action === 'send_draft' || action === 'send_draft_new') {
+      if (self.state.phase !== 'idle' || !self.state.draft) return
+      const draft = self.state.draft
+      if (_talker_is_unavailable()) {
+        dispatch({ type: 'FAIL', draft, status: _TALKER_UNAVAILABLE_MSG })
+        return
+      }
+      const secrets = _talker_secret_values()
+      if (_talker_contains_key(draft, secrets)) {
+        dispatch({ type: 'FAIL', draft: '', status: 'Not sent: transcript matched a saved API key.' })
+        return
+      }
+      const prevNewChat = !!self.state.newChat
+      const forceNew = action === 'send_draft_new'
+      const parentThread = forceNew || !self.state.thread || prevNewChat ? null : { ...self.state.thread }
+      stopActivity()
+      unlockAudio()
+      unlockToneAudio()
+      const runGen = ++gen
+      submitText(draft, parentThread, runGen, null, null, {
+        restoreDraftOnCreateFail: draft,
+        restoreNewChatOnCreateFail: prevNewChat,
+      })
+      if (self.state.open && isEarbudsActive()) startKeepaliveAudio()
+    } else if (action === 'discard_draft') {
+      if (self.state.phase !== 'idle' || !self.state.draft) return
+      dispatch({ type: 'DISCARD_DRAFT', status: '' })
     } else if (action === 'send') {
       resumeToneAudio()
       finalizeListening(tapEntry)
@@ -3024,10 +3965,14 @@ function _talker_create() {
       const wasWaiting = self.state.phase === 'waiting'
       gen++
       stopActivity()
-      dispatch({ type: 'CANCEL', status: wasWaiting ? 'Cancelled (chat continues).' : 'Cancelled.' })
+      dispatch({
+        type: 'CANCEL',
+        status: typeof opts?.status == 'string' ? opts.status : wasWaiting ? 'Cancelled (chat continues).' : 'Cancelled.',
+      })
       if (self.state.open && isEarbudsActive()) startKeepaliveAudio()
     } else if (action === 'stop') {
       resumeToneAudio()
+      stopStatusSpeech()
       stopAudio()
       setTapOutcome(tapEntry, 'stopped')
       dispatch({ type: 'STOP_SPEAK', status: 'Stopped.' })
@@ -3048,6 +3993,7 @@ function _talker_create() {
         if (self.state.phase === 'waiting' && !pauseForHidden()) startWaitTick()
       } else {
         stopWaitTick()
+        stopStatusSpeech()
         closeToneAudio()
       }
       render()
@@ -3061,17 +4007,19 @@ function _talker_create() {
       earbudsMemoryOnly = !wrote
       if (!wrote) earbudsFallback = next
       if (next) {
-        if (self.state.phase !== 'speaking') unlockAudio()
+        stopWaitTick()
+        if (self.state.phase !== 'speaking' && statusAudioPlayId == null) unlockAudio()
         unlockToneAudio()
         syncMediaSession()
         startKeepaliveAudio()
       } else {
         teardownMediaSession()
+        if (self.state.phase === 'waiting' && !pauseForHidden() && isSoundsOn()) startWaitTick()
       }
       render()
     } else if (action === 'close') {
       gen++
-      stopActivity()
+      stopActivity({ reclaimKeepalive: false })
       closeToneAudio()
       dispatch({ type: 'CLOSE' })
     }
@@ -3084,15 +4032,25 @@ function _talker_create() {
       self.dispose()
       return
     }
+    wakeLockAttempted = false
+    releaseWakeLock()
     if (self.state.phase === 'listening') {
       gen++
+      let kept = { kind: 'none', text: '' }
       if (capture) {
+        kept = extractCaptureDraft(capture)
         setTapOutcome(capture.startTap, 'cancelled')
         setTapOutcome(capture.sendTap, 'cancelled')
         teardownCapture(capture)
         capture = null
       }
-      dispatch({ type: 'CANCEL', status: 'Stopped when leaving the page.' })
+      if (kept.kind === 'key') {
+        dispatch({ type: 'FAIL', status: 'Not sent: transcript matched a saved API key.' })
+      } else if (kept.kind === 'draft') {
+        dispatch({ type: 'CANCEL', draft: kept.text, status: _TALKER_DRAFT_HIDDEN_MSG })
+      } else {
+        dispatch({ type: 'CANCEL', status: 'Stopped when leaving the page.' })
+      }
     } else if (self.state.phase === 'speaking') {
       if (keepAliveInBackground()) return
       stopAudio()
@@ -3104,6 +4062,7 @@ function _talker_create() {
         pollTimer = null
       }
       stopWaitTick()
+      stopStatusSpeech()
       if (activeSpeak && activeSpeak.runGen === gen) {
         pendingSpeak = activeSpeak
         stopTtsFetch()
@@ -3120,6 +4079,9 @@ function _talker_create() {
     if (!_talker_live()) {
       self.dispose()
       return
+    }
+    if (document.visibilityState === 'visible' && self.state.open && self.state.phase !== 'idle') {
+      syncWakeLock({ force: true })
     }
     if (document.visibilityState === 'visible' && self.state.phase === 'waiting') {
       if (pendingPlayGen === gen && audioUrl) {
@@ -3178,6 +4140,9 @@ function _talker_create() {
     if (self.disposed) return
     self.disposed = true
     gen++
+    wakeLockAttempted = false
+    releaseWakeLock()
+    self.state = { ...self.state, draft: '', open: false, phase: 'idle' }
     stopActivity()
     teardownMediaSession()
     closeToneAudio()
