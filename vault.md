@@ -1514,9 +1514,9 @@ const VAULT_SPARKLE_CSS = `
 .vault-sparkle-menu > div[data-vault-tip="line"] { max-width: min(330px, calc(100vw - 64px)); padding: 0 12px 3px 22px }
 @media (hover: none) { .vault-sparkle-menu, .vault-sparkle-menu > button, .vault-sparkle-backdrop { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none } }
 @media (pointer: coarse) { .vault-sparkle { right: 10px; bottom: 6px; width: 32px; height: 32px } .vault-sparkle-menu { bottom: 46px } }
-.vault-sparkle-badge { position: absolute; top: -3px; right: -3px; display: flex; align-items: center; justify-content: center; box-sizing: border-box; min-width: 14px; height: 14px; padding: 0 3px; border-radius: 999px; background: #4af; color: #0b1622; font: 700 9px/1 sans-serif; font-variant-numeric: tabular-nums; box-shadow: 0 0 0 1.5px #222, 0 1px 2px rgba(0, 0, 0, 0.5); user-select: none; -webkit-user-select: none; -webkit-touch-callout: none }
+.vault-sparkle-badge { position: absolute; top: -3px; right: -3px; display: flex; align-items: center; justify-content: center; box-sizing: border-box; min-width: 14px; height: 14px; padding: 0 3px; color: #4af; font: 700 10px/1 sans-serif; font-variant-numeric: tabular-nums; text-shadow: 0 0 2px #000, 0 0 2px #000; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none }
 .vault-sparkle-badge[hidden] { display: none }
-@media (pointer: coarse) { .vault-sparkle-badge { top: -2px; right: -2px; min-width: 16px; height: 16px; padding: 0 4px; font-size: 10px } }
+@media (pointer: coarse) { .vault-sparkle-badge { top: -2px; right: -2px; min-width: 16px; height: 16px; padding: 0 4px; font-size: 11px } }
 `
 const VAULT_SPARKLE_SVG =
   '<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 0.5l1.9 5.6 5.6 1.9-5.6 1.9L8 15.5l-1.9-5.6L0.5 8l5.6-1.9z"/></svg>'
