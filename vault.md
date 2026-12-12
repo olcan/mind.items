@@ -1396,7 +1396,7 @@ const vault_status_items = () => (Array.isArray(window.__items) ? window.__items
 // kept the room until then stay, now reading the same property (on the app that keeps the room
 // itself they set what it sets). They go once no tab runs the older app
 const vault_sparkle_data_url = px =>
-  `url("data:image/svg+xml,${encodeURIComponent(VAULT_SPARKLE_SVG.replace('<svg ', `<svg xmlns="http://www.w3.org/2000/svg" width="${px}" height="${px}" `).replace('currentColor', '#f5e389'))}")`
+  `url("data:image/svg+xml,${encodeURIComponent(VAULT_SPARKLE_SVG.replace('<svg ', `<svg xmlns="http://www.w3.org/2000/svg" width="${px}" height="${px}" `).replace('currentColor', '#6af'))}")`
 
 const vault_watched_css = (ids, all = false) => {
   if (!all && !ids.length) return ''
@@ -1488,12 +1488,12 @@ const vault_watched_changed = () => {
 // SECOND, as a turn of the app's rings does, which has twelve steps as well: begun at the same
 // moment (vault_sparkle_create puts the pulse there), the two step together
 const VAULT_SPARKLE_CSS = `
-.vault-sparkle { position: fixed; right: 14px; bottom: 10px; z-index: 90; display: flex; align-items: center; justify-content: center; width: 24px; height: 24px; margin: 0; padding: 0; border: 0; border-radius: 50%; background: #222; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5); color: #f5e389; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: manipulation; -webkit-tap-highlight-color: transparent }
+.vault-sparkle { position: fixed; right: 14px; bottom: 10px; z-index: 90; display: flex; align-items: center; justify-content: center; width: 24px; height: 24px; margin: 0; padding: 0; border: 0; border-radius: 50%; background: #222; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5); color: #6af; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: manipulation; -webkit-tap-highlight-color: transparent }
 .vault-sparkle[hidden] { display: none }
 .vault-sparkle:focus { outline: none }
-.vault-sparkle:focus-visible { outline: 1px solid #f5e389 }
-.vault-sparkle.idle { color: rgba(245, 227, 137, 0.45) }
-@media (hover: hover) { .vault-sparkle.idle:hover { color: rgba(245, 227, 137, 0.9) } }
+.vault-sparkle:focus-visible { outline: 1px solid #6af }
+.vault-sparkle.idle { color: rgba(102, 170, 255, 0.45) }
+@media (hover: hover) { .vault-sparkle.idle:hover { color: rgba(102, 170, 255, 0.9) } }
 .vault-sparkle > svg { display: block; width: 16px; height: 16px }
 .vault-sparkle.answering > svg { animation: vault-sparkle-pulse 1s steps(6) infinite }
 @keyframes vault-sparkle-pulse { 50% { opacity: 0.3 } }
@@ -1514,9 +1514,9 @@ const VAULT_SPARKLE_CSS = `
 .vault-sparkle-menu > div[data-vault-tip="line"] { max-width: min(330px, calc(100vw - 64px)); padding: 0 12px 3px 22px }
 @media (hover: none) { .vault-sparkle-menu, .vault-sparkle-menu > button, .vault-sparkle-backdrop { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none } }
 @media (pointer: coarse) { .vault-sparkle { right: 10px; bottom: 6px; width: 32px; height: 32px } .vault-sparkle-menu { bottom: 46px } }
-.vault-sparkle-badge { position: absolute; top: -3px; right: -3px; display: flex; align-items: center; justify-content: center; box-sizing: border-box; min-width: 14px; height: 14px; padding: 0 3px; border-radius: 999px; background: #1d76d8; color: #fff; font: 700 9px/1 sans-serif; font-variant-numeric: tabular-nums; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.5); user-select: none; -webkit-user-select: none; -webkit-touch-callout: none }
+.vault-sparkle-badge { position: absolute; top: -3px; right: -3px; display: flex; align-items: center; justify-content: center; box-sizing: border-box; min-width: 14px; height: 14px; padding: 0 3px; color: #6af; font: 700 10px/1 sans-serif; font-variant-numeric: tabular-nums; text-shadow: 0 0 2px #000, 0 0 2px #000; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none }
 .vault-sparkle-badge[hidden] { display: none }
-@media (pointer: coarse) { .vault-sparkle-badge { top: -2px; right: -2px; min-width: 16px; height: 16px; padding: 0 4px; font-size: 10px } }
+@media (pointer: coarse) { .vault-sparkle-badge { top: -2px; right: -2px; min-width: 16px; height: 16px; padding: 0 4px; font-size: 11px } }
 `
 const VAULT_SPARKLE_SVG =
   '<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 0.5l1.9 5.6 5.6 1.9-5.6 1.9L8 15.5l-1.9-5.6L0.5 8l5.6-1.9z"/></svg>'

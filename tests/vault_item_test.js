@@ -1474,8 +1474,8 @@ if (realMarked) {
     [[false, true], [false, 'watching #todo']])
   // the owner's approved look, exactly (the preview of 2026-11-16): a 15px sparkle by the number,
   // lowered by two whole pixels, and a 23px one left of the edit menu's buttons, in the sparkle's
-  // yellow, from rules that name the items' boxes by id
-  const sparkle_svg = px => encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${px}" height="${px}" viewBox="0 0 16 16" aria-hidden="true"><path fill="#f5e389" d="M8 0.5l1.9 5.6 5.6 1.9-5.6 1.9L8 15.5l-1.9-5.6L0.5 8l5.6-1.9z"/></svg>`)
+  // blue (#6af; yellow in that preview), from rules that name the items' boxes by id
+  const sparkle_svg = px => encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${px}" height="${px}" viewBox="0 0 16 16" aria-hidden="true"><path fill="#6af" d="M8 0.5l1.9 5.6 5.6 1.9-5.6 1.9L8 15.5l-1.9-5.6L0.5 8l5.6-1.9z"/></svg>`)
   const BOXES = ids => `:is(${ids.map(id => `.container[data-item-id="${id}"]`).join(', ')})`
   const EVERY = '.container[data-item-id]' // every item's box: it names no item
   // (by the number the sparkle takes no room of the number's box, which is as wide as its digits:
