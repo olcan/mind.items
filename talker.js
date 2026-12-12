@@ -50,6 +50,7 @@ const _TALKER_PREFIX = '[voice] '
 const _TALKER_TELL_ME_TEXT = '[voice] Tell me about this'
 const _TALKER_SONIOX_URL = 'wss://stt-rt.soniox.com/transcribe-websocket'
 const _TALKER_SONIOX_MODEL = 'stt-rt-v6'
+const _TALKER_SONIOX_CONTEXT = { terms: ['send message', 'cancel message'] }
 const _TALKER_XAI_TTS_URL = 'https://api.x.ai/v1/tts'
 const _TALKER_XAI_VOICE = 'eve'
 const _TALKER_SAMPLE_RATE = 16000
@@ -160,6 +161,7 @@ const _TALKER_SPACE_RUN = /[\s\u0085\u2028\u2029]+/gu
 const _TALKER_TRAIL_PUNCT = /[ .,;:?!'"()\-+%=]+$/g
 const _TALKER_CANCEL_RE = /(?:^|[^\p{L}\p{N}])cancel message$/iu
 const _TALKER_SEND_RE = /(?:^|[^\p{L}\p{N}])send message$/iu
+const _TALKER_SPOKEN_SEND_RE = /(?:^|[^\p{L}\p{N}])(?:send|same) message$/iu
 const _TALKER_META_TAG_RE = /^<[^<>]+>$/
 const _TALKER_FIN_TAG = '<fin>'
 const _TALKER_END_TAG = '<end>'
@@ -199,18 +201,46 @@ const _TALKER_CSS = `
 .talker-panel[hidden] { display: none; }
 .talker-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 8px;
   margin: 0 0 6px 0;
 }
-.talker-phase { font-weight: 600; font-size: 13px; letter-spacing: 0.02em; }
+.talker-phase { font-weight: 600; font-size: 13px; letter-spacing: 0.02em; flex-shrink: 0; }
 .talker-target {
   font-size: 12px;
   opacity: 0.68;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  min-width: 0;
+  margin-left: auto;
+}
+.talker-close {
+  -webkit-appearance: none;
+  appearance: none;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(242, 242, 245, 0.78);
+  font: inherit;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
 }
 .talker-transcript {
   max-height: 120px;
@@ -306,6 +336,7 @@ const _TALKER_CSS = `
   border-color: #5ca2ff;
   color: #fff;
 }
+.talker-switch.talker-keys { margin-left: auto; }
 .talker-switch[hidden] { display: none; }
 .talker-taps {
   margin-top: 6px;
@@ -416,11 +447,34 @@ function _talker_strip_send(clean) {
   return cut.replace(_TALKER_TRAIL_PUNCT, '') ? cut : ''
 }
 
+function _talker_is_spoken_send(clean) {
+  if (typeof clean != 'string' || !clean) return false
+  const tail = clean.replace(_TALKER_TRAIL_PUNCT, '')
+  return _TALKER_SPOKEN_SEND_RE.test(tail)
+}
+
+function _talker_strip_spoken_send(clean) {
+  if (typeof clean != 'string' || !clean) return ''
+  const tail = clean.replace(_TALKER_TRAIL_PUNCT, '')
+  if (!_TALKER_SPOKEN_SEND_RE.test(tail)) return clean
+  const cut = tail.replace(/(?:send|same) message$/iu, '').replace(/[ ,;:\-]+$/g, '').trim()
+  return cut.replace(_TALKER_TRAIL_PUNCT, '') ? cut : ''
+}
+
 function _talker_prepare_transcript(raw) {
   const text = _talker_sanitize(raw)
   if (!text) return { ok: false, reason: 'empty', text: '' }
   if (_talker_is_cancel(text)) return { ok: false, reason: 'cancelled', text: '' }
   const trimmed = _talker_strip_send(text)
+  if (!trimmed) return { ok: false, reason: 'empty', text: '' }
+  return { ok: true, reason: null, text: trimmed }
+}
+
+function _talker_prepare_spoken_send(raw) {
+  const text = _talker_sanitize(raw)
+  if (!text) return { ok: false, reason: 'empty', text: '' }
+  if (_talker_is_cancel(text)) return { ok: false, reason: 'cancelled', text: '' }
+  const trimmed = _talker_strip_spoken_send(text)
   if (!trimmed) return { ok: false, reason: 'empty', text: '' }
   return { ok: true, reason: null, text: trimmed }
 }
@@ -871,8 +925,8 @@ function _talker_buttons(state) {
     }
     if (state.thread) out.push({ id: 'new_chat', label: 'New chat', toggle: true, pressed: !!state.newChat })
     if (state.hasReplay) out.push({ id: 'replay', label: 'Replay' })
-    out.push({ id: 'keys', label: 'Keys', secondary: true })
-    out.push({ id: 'close', label: 'Close' })
+    out.push({ id: 'keys', label: 'Keys', secondary: true, place: 'options' })
+    out.push({ id: 'close', label: 'Close', place: 'head' })
     return out
   }
   if (state.phase === 'listening') {
@@ -1519,6 +1573,7 @@ function _talker_create() {
   let pendingSpeak = null
   let pendingPlayGen = null
   let renderedBtnKey = ''
+  const placedBtns = []
   let toneCtx = null
   let toneUnlocked = false
   let waitTickTimer = null
@@ -2285,6 +2340,12 @@ function _talker_create() {
     if (hasMedia && !earbudsSwitchMounted) {
       optionsEl.appendChild(earbudsBtn)
       earbudsSwitchMounted = true
+      for (const el of placedBtns) {
+        if (el.dataset.talkerPlace === 'options') {
+          el.remove()
+          optionsEl.appendChild(el)
+        }
+      }
     } else if (!hasMedia && earbudsSwitchMounted) {
       earbudsBtn.remove()
       earbudsSwitchMounted = false
@@ -2303,17 +2364,32 @@ function _talker_create() {
     if (key === renderedBtnKey) return
     renderedBtnKey = key
     while (actionsEl.firstChild) actionsEl.removeChild(actionsEl.firstChild)
+    for (const el of placedBtns) el.remove()
+    placedBtns.length = 0
     for (const spec of buttons) {
       const btn = document.createElement('button')
       btn.type = 'button'
-      btn.className =
-        'talker-btn' +
-        (spec.primary ? ' primary' : '') +
-        (spec.pressed ? ' on' : '') +
-        (spec.secondary ? ' secondary' : '')
-      btn.textContent = spec.label
-      if (spec.title) btn.setAttribute('title', spec.title)
-      if (spec.toggle) btn.setAttribute('aria-pressed', spec.pressed ? 'true' : 'false')
+      if (spec.place === 'head') {
+        btn.className = 'talker-close'
+        btn.textContent = '\u00d7'
+        btn.setAttribute('aria-label', spec.label)
+        btn.setAttribute('title', spec.title || spec.label)
+        btn.dataset.talkerPlace = 'head'
+      } else if (spec.place === 'options') {
+        btn.className = 'talker-switch talker-keys'
+        btn.textContent = spec.label
+        if (spec.title) btn.setAttribute('title', spec.title)
+        btn.dataset.talkerPlace = 'options'
+      } else {
+        btn.className =
+          'talker-btn' +
+          (spec.primary ? ' primary' : '') +
+          (spec.pressed ? ' on' : '') +
+          (spec.secondary ? ' secondary' : '')
+        btn.textContent = spec.label
+        if (spec.title) btn.setAttribute('title', spec.title)
+        if (spec.toggle) btn.setAttribute('aria-pressed', spec.pressed ? 'true' : 'false')
+      }
       if (spec.disabled) btn.disabled = true
       const action = spec.id
       const runAction = () => {
@@ -2335,7 +2411,15 @@ function _talker_create() {
       btn.addEventListener('keyup', e => {
         if (e.key === 'Enter' || e.key === ' ') e.stopPropagation()
       })
-      actionsEl.appendChild(btn)
+      if (spec.place === 'head') {
+        headEl.appendChild(btn)
+        placedBtns.push(btn)
+      } else if (spec.place === 'options') {
+        optionsEl.appendChild(btn)
+        placedBtns.push(btn)
+      } else {
+        actionsEl.appendChild(btn)
+      }
     }
   }
 
@@ -2657,7 +2741,8 @@ function _talker_create() {
       return
     }
     const fullText = cap.acc.finalText
-    const rawText = typeof cap.spokenSendText == 'string' ? cap.spokenSendText : fullText
+    const isSpokenSend = typeof cap.spokenSendText == 'string'
+    const rawText = isSpokenSend ? cap.spokenSendText : fullText
     const secrets = captureSecrets(cap)
     const sendTap = cap.sendTap
     const parentThread = !self.state.thread || self.state.newChat ? null : { ...self.state.thread }
@@ -2668,7 +2753,7 @@ function _talker_create() {
       dispatch({ type: 'FAIL', status: 'Not sent: transcript matched a saved API key.' })
       return
     }
-    const prep = _talker_prepare_transcript(rawText)
+    const prep = isSpokenSend ? _talker_prepare_spoken_send(rawText) : _talker_prepare_transcript(rawText)
     if (!prep.ok) {
       setTapOutcome(sendTap, 'cancelled')
       dispatch({ type: 'CANCEL', status: prep.reason === 'cancelled' ? 'Message cancelled.' : 'Nothing heard.' })
@@ -3011,6 +3096,7 @@ function _talker_create() {
                 sample_rate: _TALKER_SAMPLE_RATE,
                 num_channels: 1,
                 enable_endpoint_detection: true,
+                context: _TALKER_SONIOX_CONTEXT,
               })
             )
           } catch {
@@ -3077,7 +3163,7 @@ function _talker_create() {
             Number.isInteger(next.endOffset)
           ) {
             const stretch = _talker_sanitize(next.finalText.slice(next.endStart, next.endOffset))
-            if (_talker_is_send(stretch)) {
+            if (_talker_is_spoken_send(stretch)) {
               cap.spokenSendText = next.finalText.slice(0, next.endOffset)
               handleAction('send')
               return

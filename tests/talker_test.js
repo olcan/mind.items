@@ -403,9 +403,13 @@ function makeEnv({
     },
     clickButton(label) {
       const panel = env.panel()
-      const actions = panel.children[3]
-      const btn = actions.children.find(b => b.textContent === label)
-      if (!btn) throw new Error(`Button not found: ${label} (have: ${actions.children.map(b => b.textContent).join(', ')})`)
+      const containers = [panel.children[3], panel.children[0], panel.children[4]]
+      const btns = containers.flatMap(c => (c?.children ?? []).filter(b => b.tagName === 'BUTTON'))
+      const btn = btns.find(b => b.textContent === label || b.getAttribute('aria-label') === label)
+      if (!btn) {
+        const have = btns.map(b => b.getAttribute('aria-label') || b.textContent).join(', ')
+        throw new Error(`Button not found: ${label} (have: ${have})`)
+      }
       btn.emit('click')
     },
   }
@@ -864,6 +868,7 @@ async function main() {
       sample_rate: 16000,
       num_channels: 1,
       enable_endpoint_detection: true,
+      context: { terms: ['send message', 'cancel message'] },
     },
   ])
 
@@ -3471,13 +3476,178 @@ async function main() {
       sBtnFinal.env.createCalls.map(c => c.text),
     ], [false, ['/vault [voice] check deploy'], 'idle', 'Message cancelled.', ['/vault [voice] hello world']])
 
-    // Help text mentions both phrases, pause, and Tell me behavior
-    check('talker.md documents both spoken phrases with a pause and Tell me behavior', [
+    // (o) Sitting 4: Soniox start frame pins context.terms with exact phrases
+    const sCtx = await startListen()
+    const ctxFrame = JSON.parse(sCtx.env.sockets[0].sent[0])
+    check('Sitting 4: Soniox start frame includes exact context.terms alongside unchanged members', ctxFrame, {
+      model: 'stt-rt-v6',
+      audio_format: 'pcm_s16le',
+      sample_rate: 16000,
+      num_channels: 1,
+      enable_endpoint_detection: true,
+      context: { terms: ['send message', 'cancel message'] },
+    })
+
+    // (p) Sitting 4: pure preparation keeps "same message" intact on button path and cuts it on spoken-send path only
+    check('Sitting 4: prepare_transcript leaves same message whole while prepare_spoken_send cuts both variants', [
+      pure._talker_prepare_transcript('I got the same message.'),
+      pure._talker_prepare_transcript('Same message.'),
+      pure._talker_prepare_spoken_send('check the build. Same message.'),
+      pure._talker_prepare_spoken_send('check the build, same message!'),
+      pure._talker_prepare_spoken_send('Same message.'),
+      pure._talker_prepare_spoken_send('"Same message"?'),
+      pure._talker_prepare_spoken_send('check the build. Send message.'),
+      pure._talker_prepare_spoken_send('presame message'),
+      pure._talker_prepare_spoken_send('same messages'),
+      pure._talker_prepare_spoken_send('same, message'),
+      pure._talker_prepare_spoken_send('same message please'),
+    ], [
+      { ok: true, reason: null, text: 'I got the same message.' },
+      { ok: true, reason: null, text: 'Same message.' },
+      { ok: true, reason: null, text: 'check the build.' },
+      { ok: true, reason: null, text: 'check the build' },
+      { ok: false, reason: 'empty', text: '' },
+      { ok: false, reason: 'empty', text: '' },
+      { ok: true, reason: null, text: 'check the build.' },
+      { ok: true, reason: null, text: 'presame message' },
+      { ok: true, reason: null, text: 'same messages' },
+      { ok: true, reason: null, text: 'same, message' },
+      { ok: true, reason: null, text: 'same message please' },
+    ])
+
+    // (q) Sitting 4: spoken "same message" with <end> sends without the phrase (and drops late words); alone ends Nothing heard.
+    const sSameSend = await startListen()
+    sSameSend.env.sockets[0].receive({
+      tokens: [
+        { text: 'check the build. Same message.', is_final: true },
+        { text: '<end>', is_final: true },
+      ],
+    })
+    const sameSendFin = sSameSend.env.window._talker.state.finalizing
+    sSameSend.env.sockets[0].receive({ tokens: [{ text: ' trailing words', is_final: true }] })
+    sSameSend.env.sockets[0].receive({ tokens: [{ text: '<fin>', is_final: true }] })
+    sSameSend.env.sockets[0].receive({ tokens: [], finished: true })
+    await flush()
+    await flush()
+
+    const sSameTwoStretch = await startListen()
+    sSameTwoStretch.env.sockets[0].receive({
+      tokens: [
+        { text: 'ship it', is_final: true },
+        { text: '<end>', is_final: true },
+      ],
+    })
+    sSameTwoStretch.env.sockets[0].receive({
+      tokens: [
+        { text: ' Same message.', is_final: true },
+        { text: '<end>', is_final: true },
+      ],
+    })
+    sSameTwoStretch.env.sockets[0].receive({ tokens: [{ text: '<fin>', is_final: true }] })
+    sSameTwoStretch.env.sockets[0].receive({ tokens: [], finished: true })
+    await flush()
+    await flush()
+
+    const sSameAlone = await startListen()
+    sSameAlone.env.sockets[0].receive({
+      tokens: [
+        { text: 'Same message.', is_final: true },
+        { text: '<end>', is_final: true },
+      ],
+    })
+    sSameAlone.env.sockets[0].receive({ tokens: [{ text: ' extra words', is_final: true }] })
+    sSameAlone.env.sockets[0].receive({ tokens: [{ text: '<fin>', is_final: true }] })
+    sSameAlone.env.sockets[0].receive({ tokens: [], finished: true })
+    await flush()
+    await flush()
+    check('Sitting 4: spoken same message with <end> sends without phrase and alone ends Nothing heard.', [
+      sameSendFin,
+      sSameSend.env.createCalls.map(c => c.text),
+      sSameTwoStretch.env.createCalls.map(c => c.text),
+      sSameAlone.env.createCalls.length,
+      sSameAlone.env.window._talker.state.phase,
+      sSameAlone.env.window._talker.state.status,
+    ], [
+      true,
+      ['/vault [voice] check the build.'],
+      ['/vault [voice] ship it'],
+      0,
+      'idle',
+      'Nothing heard.',
+    ])
+
+    // (r) Sitting 4: "same message" mid-stretch, without <end>, or split across <end> stretches does nothing
+    const sSameMid = await startListen()
+    sSameMid.env.sockets[0].receive({
+      tokens: [
+        { text: 'use the same message again', is_final: true },
+        { text: '<end>', is_final: true },
+      ],
+    })
+    const sSameNoEnd = await startListen()
+    sSameNoEnd.env.sockets[0].receive({
+      tokens: [{ text: 'check the build same message', is_final: true }],
+    })
+    const sSameSplit = await startListen()
+    sSameSplit.env.sockets[0].receive({
+      tokens: [
+        { text: 'same', is_final: true },
+        { text: '<end>', is_final: true },
+      ],
+    })
+    sSameSplit.env.sockets[0].receive({
+      tokens: [
+        { text: ' message.', is_final: true },
+        { text: '<end>', is_final: true },
+      ],
+    })
+    check('Sitting 4: same message mid-stretch, without <end>, or split over <end> stretches does nothing', [
+      [sSameMid.env.window._talker.state.phase, sSameMid.env.window._talker.state.finalizing, sSameMid.env.createCalls.length],
+      [sSameNoEnd.env.window._talker.state.phase, sSameNoEnd.env.window._talker.state.finalizing, sSameNoEnd.env.createCalls.length],
+      [sSameSplit.env.window._talker.state.phase, sSameSplit.env.window._talker.state.finalizing, sSameSplit.env.createCalls.length],
+    ], [
+      ['listening', false, 0],
+      ['listening', false, 0],
+      ['listening', false, 0],
+    ])
+
+    // (s) Sitting 4: button path sends transcript ending in "the same message" whole, while still cutting "send message"
+    const sBtnSame = await startListen()
+    sBtnSame.env.sockets[0].receive({
+      tokens: [{ text: 'I got the same message.', is_final: true }],
+    })
+    sBtnSame.env.clickButton('Stop and send')
+    sBtnSame.env.sockets[0].receive({ tokens: [{ text: '<fin>', is_final: true }] })
+    sBtnSame.env.sockets[0].receive({ tokens: [], finished: true })
+    await flush()
+    await flush()
+
+    const sBtnSendStillCut = await startListen()
+    sBtnSendStillCut.env.sockets[0].receive({
+      tokens: [{ text: 'ship it send message.', is_final: true }],
+    })
+    sBtnSendStillCut.env.clickButton('Stop and send')
+    sBtnSendStillCut.env.sockets[0].receive({ tokens: [{ text: '<fin>', is_final: true }] })
+    sBtnSendStillCut.env.sockets[0].receive({ tokens: [], finished: true })
+    await flush()
+    await flush()
+
+    check('Sitting 4: button send keeps trailing "the same message" whole while still cutting "send message"', [
+      sBtnSame.env.createCalls.map(c => c.text),
+      sBtnSendStillCut.env.createCalls.map(c => c.text),
+    ], [
+      ['/vault [voice] I got the same message.'],
+      ['/vault [voice] ship it'],
+    ])
+
+    // Help text mentions spoken phrases (including same message variant), pause, and Tell me behavior
+    check('talker.md documents spoken phrases (with same message variant), pause, and Tell me behavior', [
       md.includes('`send message`'),
+      md.includes('`same message`'),
       md.includes('`cancel message`'),
       /pause/i.test(md),
       md.includes('`Tell me`'),
-    ], [true, true, true, true])
+    ], [true, true, true, true, true])
   }
 
   // 31. Point 2: keepalive loop reclaims playing role on every capture teardown and on external pause
@@ -3871,7 +4041,7 @@ async function main() {
       t1,
       false,
       '#todo1',
-      ['Talk', 'Tell me', 'New chat', 'Keys', 'Close'],
+      ['Talk', 'Tell me', 'New chat'],
     ])
     // Toggle New chat on, close, reopen with hook returning t2 -> switches to t2 with New chat off
     if (lValid.env.window._talker.state.thread) lValid.env.clickButton('New chat')
@@ -3903,7 +4073,7 @@ async function main() {
       secondOpen,
       lValid.env.createCalls.map(c => c.text),
     ], [
-      ['idle', t1, false, '#todo1', ['Talk', 'Tell me', 'New chat', 'Keys', 'Close']],
+      ['idle', t1, false, '#todo1', ['Talk', 'Tell me', 'New chat']],
       [t2, false, '#chat/vault/2'],
       [`#todo1/0 #_chat/vault #_autodep\n${userTag}[voice] follow up`],
     ])
@@ -4153,6 +4323,117 @@ async function main() {
       [0, 'idle', PARENT_CHANGED],
       [0, 'idle', PARENT_CHANGED],
     ])
+  }
+
+  // 36. Sitting 3: Close in panel head, Keys in options row, actions row holds only actions across every state
+  {
+    const lp = makeStep1Env({ withMediaSession: true })
+    const lpBase = `#chat/vault/0 #_agent/vault\n${userTag}[voice] layout check`
+    lp.env.onCreate = () => {
+      const it = { id: 'lp0', saved_id: 'slp0', label: '#chat/vault/0', name: '#chat/vault/0', text: lpBase }
+      lp.env.setItem(it)
+      return it
+    }
+    lp.ctx._init()
+    const snap = () => {
+      const panel = lp.env.panel()
+      const headBtns = panel.children[0].children.filter(c => c.tagName === 'BUTTON')
+      const actionBtns = panel.children[3].children.filter(c => c.tagName === 'BUTTON')
+      const optBtns = panel.children[4].children.filter(c => c.tagName === 'BUTTON')
+      return {
+        head: headBtns.map(b => [b.textContent, b.getAttribute('aria-label'), b.getAttribute('title'), b.className]),
+        actions: actionBtns.map(b => b.textContent),
+        options: optBtns.map(b => [b.textContent, b.className]),
+      }
+    }
+
+    // Idle without thread
+    lp.env.body.children.find(c => c.className === 'talker-launcher').emit('click')
+    const sIdleBare = snap()
+
+    // Listening -> head has no Close, options has no Keys, actions holds Stop and send + Cancel
+    lp.env.clickButton('Talk')
+    lp.env.resolveMic()
+    await flush()
+    await flush()
+    const sListen = snap()
+
+    // Waiting -> head has no Close, options has no Keys, actions holds Cancel
+    lp.env.sockets[0].open()
+    lp.env.sockets[0].receive({ tokens: [{ text: 'layout check', is_final: true }] })
+    lp.env.clickButton('Stop and send')
+    lp.env.sockets[0].receive({ tokens: [{ text: '<fin>', is_final: true }] })
+    lp.env.sockets[0].receive({ tokens: [], finished: true })
+    await flush()
+    await flush()
+    const sWait = snap()
+
+    // Speaking -> head has no Close, options has no Keys, actions holds Stop + Talk
+    const lpSrc = makeInert('Done.')
+    const lpFull = `${lpBase}\n${agentTag(PUB_FOOTER)}\n${lpSrc}`
+    lp.env.itemsById.get('lp0').text = lpFull
+    lp.env.rawById.set('lp0', { text: lpFull, vaultScan: { candidates: [candFor(lpFull, lpSrc, 'Done.')] } })
+    lp.env.intervals[0].fn()
+    await flush()
+    await flush()
+    const sSpeak = snap()
+
+    // Idle with thread and Replay -> actions holds only Talk, Tell me, New chat, Replay; head holds Close; options holds Keys at right end
+    lp.env.clickButton('Stop')
+    const sIdleFull = snap()
+
+    check('actions row holds neither Keys nor Close in any state', [
+      sIdleBare.actions,
+      sListen.actions,
+      sWait.actions,
+      sSpeak.actions,
+      sIdleFull.actions,
+    ], [
+      ['Talk'],
+      ['Stop and send', 'Cancel'],
+      ['Cancel'],
+      ['Stop', 'Talk'],
+      ['Talk', 'Tell me', 'New chat', 'Replay'],
+    ])
+    check('head holds Close (multiplication sign, aria-label/title Close) in idle state alone', [
+      sIdleBare.head,
+      sListen.head,
+      sWait.head,
+      sSpeak.head,
+      sIdleFull.head,
+    ], [
+      [['\u00d7', 'Close', 'Close', 'talker-close']],
+      [],
+      [],
+      [],
+      [['\u00d7', 'Close', 'Close', 'talker-close']],
+    ])
+    check('options row holds Keys at right end in switches look in idle state alone', [
+      sIdleBare.options,
+      sListen.options,
+      sWait.options,
+      sSpeak.options,
+      sIdleFull.options,
+    ], [
+      [['Sounds', 'talker-switch on'], ['Earbuds (try)', 'talker-switch'], ['Keys', 'talker-switch talker-keys']],
+      [['Sounds', 'talker-switch on'], ['Earbuds (try)', 'talker-switch']],
+      [['Sounds', 'talker-switch on'], ['Earbuds (try)', 'talker-switch']],
+      [['Sounds', 'talker-switch on'], ['Earbuds (try)', 'talker-switch']],
+      [['Sounds', 'talker-switch on'], ['Earbuds (try)', 'talker-switch'], ['Keys', 'talker-switch talker-keys']],
+    ])
+
+    // Direct press on Keys in options row opens keys dialog; direct press on Close in head closes panel
+    const modalSeen = []
+    lp.env.window._modal = async content => { modalSeen.push(content); return false }
+    const keysBtn = lp.env.panel().children[4].children.find(b => b.textContent === 'Keys')
+    const closeBtn = lp.env.panel().children[0].children.find(b => b.getAttribute('aria-label') === 'Close')
+    keysBtn?.emit('click')
+    closeBtn?.emit('click')
+    check('pressing Keys in options row opens keys dialog and pressing Close in head closes panel', [
+      modalSeen.length,
+      modalSeen[0]?.includes('Forget saved voice chat API keys'),
+      lp.env.window._talker.state.open,
+    ], [1, true, false])
   }
   console.log(`\n${failures ? `${failures} FAILED` : 'all ok'}`)
   process.exit(failures ? 1 : 0)
