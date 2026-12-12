@@ -1873,6 +1873,1261 @@ async function main() {
     lateGrant.window._talker.state.status,
   ], [1, true, 0, 'Nothing heard.'])
 
+
+  // ---- Step 1 & Sitting 2: Feedback sounds and Earbuds (try) tables ----
+
+  const makeMediaSession = () => {
+    const handlers = new Map()
+    const calls = []
+    return {
+      metadata: null,
+      playbackState: 'none',
+      handlers,
+      calls,
+      setActionHandler(cmd, fn) {
+        calls.push([cmd, fn === null ? null : typeof fn])
+        if (fn === null) handlers.delete(cmd)
+        else handlers.set(cmd, fn)
+      },
+      trigger(cmd) {
+        const fn = handlers.get(cmd)
+        if (!fn) throw new Error(`No mediaSession handler for ${cmd}`)
+        fn({ action: cmd })
+      },
+    }
+  }
+
+  const makeStep1Env = ({
+    storageInit = { mindpage_soniox_api_key: 'fake-s', mindpage_xai_api_key: 'fake-x' },
+    withMediaSession = false,
+    toneAudio = true,
+    keepSuspended = false,
+    toneThrow = false,
+    sharedOrigin = false,
+  } = {}) => {
+    const env = makeEnv({ storageInit, sharedOrigin })
+    // Wrap createElement to record per-element play/pause calls without modifying untouched makeEnv.
+    const origCreateEl = env.document.createElement.bind(env.document)
+    env.document.createElement = tag => {
+      const el = origCreateEl(tag)
+      if (tag === 'audio') {
+        el._plays = []
+        el._pauses = 0
+        const origPlay = el.play
+        const origPause = el.pause
+        el.play = () => {
+          el._plays.push({ muted: !!el.muted, src: String(el.src ?? ''), loop: !!el.loop })
+          return origPlay.call(el)
+        }
+        el.pause = () => {
+          el._pauses++
+          return origPause.call(el)
+        }
+      }
+      return el
+    }
+    const toneNotes = []
+    const toneCtxs = []
+    let ctxIdx = 0
+    if (toneAudio) {
+      const BaseAC = env.window.AudioContext
+      env.window.AudioContext = class ToneAudioContext extends BaseAC {
+        constructor() {
+          super()
+          this._idx = ctxIdx++
+          this.currentTime = 10
+          // Real Web Audio initial state is 'suspended' until resumed.
+          this.state = 'suspended'
+          this._closed = false
+          toneCtxs.push(this)
+        }
+        resume() {
+          env.events.push('audioCtx.resume')
+          if (!keepSuspended) this.state = 'running'
+          return Promise.resolve()
+        }
+        close() {
+          this._closed = true
+          this.state = 'closed'
+          return super.close()
+        }
+        createOscillator() {
+          if (toneThrow) throw new Error('oscillator blocked')
+          const rec = {
+            ctxIdx: this._idx,
+            type: 'sine',
+            freq: null,
+            endFreq: null,
+            gainNode: null,
+            start: null,
+            stop: null,
+          }
+          const osc = {
+            get type() {
+              return rec.type
+            },
+            set type(v) {
+              rec.type = v
+            },
+            frequency: {
+              setValueAtTime(v) {
+                rec.freq = v
+              },
+              linearRampToValueAtTime(v) {
+                rec.endFreq = v
+              },
+            },
+            connect(dest) {
+              rec.gainNode = dest?._rec ?? null
+            },
+            disconnect() {},
+            start(t) {
+              rec.start = t
+              toneNotes.push(rec)
+            },
+            stop(t) {
+              rec.stop = t
+            },
+            onended: null,
+          }
+          return osc
+        }
+        createGain() {
+          const ctxDest = this.destination
+          const gRec = {
+            setValues: [],
+            ramps: [],
+            peak: 0,
+            destConnected: false,
+          }
+          return {
+            _rec: gRec,
+            gain: {
+              value: 1,
+              setValueAtTime(v, t) {
+                gRec.setValues.push([v, t])
+              },
+              linearRampToValueAtTime(v, t) {
+                gRec.ramps.push([v, t])
+                if (v > gRec.peak) gRec.peak = v
+              },
+            },
+            connect(dest) {
+              if (dest === ctxDest) gRec.destConnected = true
+            },
+            disconnect() {},
+          }
+        }
+      }
+    }
+    const ctx = env.load()
+    let mediaSession = null
+    if (withMediaSession) {
+      mediaSession = makeMediaSession()
+      ctx.navigator.mediaSession = mediaSession
+      env.window.MediaMetadata = class FakeMediaMetadata {
+        constructor(init) {
+          Object.assign(this, init)
+        }
+      }
+    }
+    const switchBtn = id => {
+      const opts = env.panel()?.children[4]
+      return opts?.children.find(b => b.dataset?.talkerSwitch === id) ?? null
+    }
+    const clickSwitch = id => {
+      const btn = switchBtn(id)
+      if (!btn) throw new Error(`Switch not found: ${id}`)
+      btn.emit('click')
+    }
+    const tapsEl = () => env.panel()?.children[5] ?? null
+    const drainToneRecords = () => toneNotes.splice(0, toneNotes.length)
+    const drainTones = () =>
+      drainToneRecords().map(n => {
+        const g = n.gainNode
+        if (!g || !g.destConnected || !(g.peak >= 0.01 && g.peak <= 0.1) || !(g.ramps[0]?.[0] >= 0.01) || g.ramps.length < 2 || !(n.stop > n.start)) {
+          return `BAD_TONE(dest=${!!g?.destConnected},peak=${g?.peak ?? null},ramps=${g?.ramps?.length ?? 0})`
+        }
+        return n.endFreq != null ? `${n.freq}->${n.endFreq}` : String(n.freq)
+      })
+    return {
+      env,
+      ctx,
+      mediaSession,
+      toneNotes,
+      toneCtxs,
+      switchBtn,
+      clickSwitch,
+      tapsEl,
+      drainToneRecords,
+      drainTones,
+    }
+  }
+
+  // 24. Switches: defaults, storage, read on demand, missing/throwing storage, mediaSession guard, both-off parity
+  {
+    const sDef = makeStorage()
+    check('switch defaults: Sounds is on and Earbuds (try) is off when storage empty', [
+      pure._talker_read_sounds_enabled(sDef),
+      pure._talker_read_earbuds_enabled(sDef),
+    ], [true, false])
+    check('switch write and read back persist in localStorage', [
+      pure._talker_write_bool_pref('mindpage_talker_sounds', false, sDef),
+      pure._talker_write_bool_pref('mindpage_talker_earbuds', true, sDef),
+      pure._talker_read_sounds_enabled(sDef),
+      pure._talker_read_earbuds_enabled(sDef),
+      sDef.dump(),
+    ], [true, true, false, true, { mindpage_talker_earbuds: '1', mindpage_talker_sounds: '0' }])
+    check('switch missing storage falls back to defaults and write returns false', [
+      pure._talker_read_sounds_enabled(null),
+      pure._talker_read_earbuds_enabled(null),
+      pure._talker_write_bool_pref('mindpage_talker_sounds', false, null),
+    ], [true, false, false])
+    const badStorage = {
+      getItem() { throw new Error('denied') },
+      setItem() { throw new Error('quota') },
+    }
+    check('switch throwing storage falls back to defaults safely', [
+      pure._talker_read_sounds_enabled(badStorage),
+      pure._talker_read_earbuds_enabled(badStorage),
+      pure._talker_write_bool_pref('mindpage_talker_earbuds', true, badStorage),
+    ], [true, false, false])
+    const shPref = makeStep1Env({ sharedOrigin: true, storageInit: { mindpage_talker_sounds: '0', mindpage_talker_earbuds: '1' } })
+    check('switch shared origin ignores storage and refuses writes', [
+      shPref.ctx._talker_read_sounds_enabled(),
+      shPref.ctx._talker_read_earbuds_enabled(),
+      shPref.ctx._talker_write_bool_pref('mindpage_talker_sounds', true),
+    ], [true, false, false])
+
+    // Panel switches without mediaSession -> Earbuds (try) omitted
+    const noMs = makeStep1Env({ withMediaSession: false })
+    noMs.ctx._init()
+    noMs.env.body.children.find(c => c.className === 'talker-launcher').emit('click')
+    check('Earbuds (try) switch is omitted when navigator.mediaSession is missing', [
+      noMs.switchBtn('sounds')?.textContent,
+      noMs.switchBtn('sounds')?.getAttribute('aria-pressed'),
+      noMs.switchBtn('earbuds') === null,
+      noMs.tapsEl()?.hidden,
+    ], ['Sounds', 'true', true, true])
+
+    // Panel switches with mediaSession -> defaults, toggle persistence, read on demand
+    const withMs = makeStep1Env({ withMediaSession: true })
+    withMs.ctx._init()
+    withMs.env.body.children.find(c => c.className === 'talker-launcher').emit('click')
+    check('with mediaSession, Sounds starts on and Earbuds (try) starts off', [
+      withMs.switchBtn('sounds')?.getAttribute('aria-pressed'),
+      withMs.switchBtn('earbuds')?.textContent,
+      withMs.switchBtn('earbuds')?.getAttribute('aria-pressed'),
+      withMs.tapsEl()?.hidden,
+    ], ['true', 'Earbuds (try)', 'false', true])
+    withMs.clickSwitch('sounds')
+    withMs.clickSwitch('earbuds')
+    check('toggling panel switches persists to localStorage and updates aria-pressed', [
+      withMs.env.storage.getItem('mindpage_talker_sounds'),
+      withMs.env.storage.getItem('mindpage_talker_earbuds'),
+      withMs.switchBtn('sounds')?.getAttribute('aria-pressed'),
+      withMs.switchBtn('earbuds')?.getAttribute('aria-pressed'),
+    ], ['0', '1', 'false', 'true'])
+    // External storage mutation is read on demand
+    withMs.env.storage.setItem('mindpage_talker_sounds', '1')
+    withMs.env.storage.setItem('mindpage_talker_earbuds', '0')
+    withMs.env.window._talker.sync()
+    check('external localStorage changes are read on demand on sync', [
+      withMs.switchBtn('sounds')?.getAttribute('aria-pressed'),
+      withMs.switchBtn('earbuds')?.getAttribute('aria-pressed'),
+      withMs.mediaSession.handlers.size,
+      withMs.tapsEl()?.hidden,
+    ], ['true', 'false', 0, true])
+
+    // Missing/throwing storage still lets switches toggle in memory
+    const memOnly = makeStep1Env({ withMediaSession: true })
+    memOnly.ctx.localStorage = badStorage
+    memOnly.ctx._init()
+    memOnly.env.body.children.find(c => c.className === 'talker-launcher').emit('click')
+    memOnly.clickSwitch('sounds')
+    memOnly.clickSwitch('earbuds')
+    check('throwing storage still lets switches toggle cleanly in memory', [
+      memOnly.switchBtn('sounds')?.getAttribute('aria-pressed'),
+      memOnly.switchBtn('earbuds')?.getAttribute('aria-pressed'),
+      memOnly.mediaSession.handlers.size,
+    ], ['false', 'true', 4])
+
+    // Both switches off with full ToneAudioContext and mediaSession behaves identically to before
+    const bothOff = makeStep1Env({
+      withMediaSession: true,
+      storageInit: {
+        mindpage_soniox_api_key: 'fake-s',
+        mindpage_xai_api_key: 'fake-x',
+        mindpage_talker_sounds: '0',
+        mindpage_talker_earbuds: '0',
+      },
+    })
+    bothOff.ctx._init()
+    bothOff.env.window._voice_talk({ item: null })
+    check('both switches off preserves exact capture startup order, single audio element, zero tones, zero media handlers', [
+      bothOff.env.events.filter(e => e !== 'audio.pause'),
+      bothOff.env.audios.length,
+      bothOff.toneCtxs.length,
+      bothOff.drainTones(),
+      bothOff.mediaSession.handlers.size,
+    ], [
+      ['audio.play:muted:silent', 'audioCtx.new', 'audioCtx.resume', 'getUserMedia'],
+      1,
+      1,
+      [],
+      0,
+    ])
+  }
+
+  // 25. Feedback sounds: distinct patterns, gain/dest wiring, no tone before tap, exact event mapping, lifetime, silent drop
+  {
+    const tonesTable = vm.runInContext('_TALKER_TONES', pure)
+    const toneKeys = Object.keys(tonesTable).sort()
+    const sigs = toneKeys.map(k =>
+      tonesTable[k].map(n => `${n.type}:${n.freq}${n.endFreq ? '->' + n.endFreq : ''}:${n.dur}`).join(',')
+    )
+    const maxGain = Math.max(...toneKeys.flatMap(k => tonesTable[k].map(n => n.gain)))
+    check('five distinct low-volume Web Audio tone patterns defined', [
+      toneKeys,
+      new Set(sigs).size === 5,
+      maxGain <= 0.1,
+    ], [['cancel', 'fail', 'listen', 'sent', 'tick'], true, true])
+
+    // Before any unlock tap, no tone is attempted and no tone AudioContext is created
+    const preTap = makeStep1Env({ withMediaSession: false })
+    preTap.ctx._init()
+    preTap.env.body.children.find(c => c.className === 'talker-launcher').emit('click')
+    preTap.env.window._readonly = true
+    preTap.env.clickButton('Talk')
+    check('no tone and no tone AudioContext attempted before an unlock tap', [
+      preTap.toneCtxs.length,
+      preTap.drainTones(),
+      preTap.env.window._talker.state.status,
+    ], [0, [], 'Voice chat is unavailable on a read-only or shared page.'])
+
+    // Full turn with Sounds ON: verify pipeline order untouched, gain/dest wiring, listen -> sent -> tick -> stop on speak
+    const tEnv = makeStep1Env({ withMediaSession: false })
+    const tBase = `#chat/vault/0 #_agent/vault\n${userTag}[voice] hello`
+    tEnv.env.onCreate = () => {
+      const it = { id: 't0', saved_id: 'st0', label: '#chat/vault/0', name: '#chat/vault/0', text: tBase }
+      tEnv.env.setItem(it)
+      return it
+    }
+    tEnv.ctx._init()
+    tEnv.env.window._voice_talk({ item: null })
+    const evAfterTap = tEnv.env.events.filter(e => e !== 'audio.pause')
+    check('tone AudioContext unlocks synchronously after getUserMedia without reordering capture pipeline', [
+      evAfterTap.slice(0, 4),
+      tEnv.toneCtxs.length,
+      tEnv.drainTones(),
+    ], [['audio.play:muted:silent', 'audioCtx.new', 'audioCtx.resume', 'getUserMedia'], 2, []])
+    tEnv.env.resolveMic()
+    await flush()
+    await flush()
+    const listenRecs = tEnv.drainToneRecords()
+    check('MIC_READY plays listen tone (520, 780 Hz) connected to destination with gain ramps', [
+      listenRecs.map(n => n.freq),
+      listenRecs.every(n => n.gainNode?.destConnected === true),
+      listenRecs.map(n => n.gainNode?.peak),
+      listenRecs.every(n => (n.gainNode?.ramps?.length ?? 0) >= 2 && n.stop > n.start),
+    ], [[520, 780], true, [0.08, 0.08], true])
+    tEnv.env.sockets[0].open()
+    tEnv.env.sockets[0].receive({ tokens: [{ text: 'hello', is_final: true }] })
+    tEnv.env.clickButton('Stop and send')
+    tEnv.env.sockets[0].receive({ tokens: [{ text: '<fin>', is_final: true }] })
+    tEnv.env.sockets[0].receive({ tokens: [], finished: true })
+    await flush()
+    await flush()
+    check('confirmed chat creation plays sent tone (660, 880, 1175 Hz)', tEnv.drainTones(), ['660', '880', '1175'])
+    const waitTick1 = tEnv.env.timeouts.find(t => !t.cleared && t.ms === 4000)
+    check('waiting schedules 4000 ms soft tick timer', !!waitTick1, true)
+    waitTick1.fn()
+    const tickRecs = tEnv.drainToneRecords()
+    check('first waiting tick plays soft 740 Hz blip connected to destination at 0.03 gain', [
+      tickRecs.map(n => n.freq),
+      tickRecs[0]?.gainNode?.destConnected,
+      tickRecs[0]?.gainNode?.peak,
+      tickRecs[0]?.gainNode?.ramps?.length >= 2,
+    ], [[740], true, 0.03, true])
+    const waitTick2 = tEnv.env.timeouts.filter(t => !t.cleared && t.ms === 4000).pop()
+    waitTick2.fn()
+    check('waiting tick repeats every 4000 ms while waiting', tEnv.drainTones(), ['740'])
+    const waitTick3 = tEnv.env.timeouts.filter(t => !t.cleared && t.ms === 4000).pop()
+    // Reply arrives -> speaking stops wait tick timer without playing an extra tone
+    const tSrc = makeInert('All good.')
+    const tFull = `${tBase}\n${agentTag(PUB_FOOTER)}\n${tSrc}`
+    tEnv.env.itemsById.get('t0').text = tFull
+    tEnv.env.rawById.set('t0', { text: tFull, vaultScan: { candidates: [candFor(tFull, tSrc, 'All good.')] } })
+    tEnv.env.intervals[0].fn()
+    await flush()
+    await flush()
+    check('entering speaking clears wait tick timer and plays no tone of its own', [
+      tEnv.env.window._talker.state.phase,
+      waitTick3.cleared,
+      tEnv.drainTones(),
+    ], ['speaking', true, []])
+
+    // Cancel while listening & waiting, spoken cancel message, hide while listening -> cancel tone
+    tEnv.env.clickButton('Stop')
+    check('Stop speaking plays no tone', tEnv.drainTones(), [])
+    tEnv.env.clickButton('Talk')
+    tEnv.env.resolveMic()
+    await flush()
+    await flush()
+    tEnv.drainTones()
+    tEnv.env.clickButton('Cancel')
+    check('Cancel while listening plays cancel tone (440->330 Hz)', tEnv.drainTones(), ['440->330'])
+
+    // Spoken "cancel message" plays cancel tone
+    tEnv.env.clickButton('Talk')
+    tEnv.env.resolveMic()
+    await flush()
+    await flush()
+    tEnv.drainTones()
+    tEnv.env.sockets[2].open()
+    tEnv.env.sockets[2].receive({ tokens: [{ text: 'oops cancel message', is_final: true }] })
+    tEnv.env.clickButton('Stop and send')
+    tEnv.env.sockets[2].receive({ tokens: [{ text: '<fin>', is_final: true }] })
+    tEnv.env.sockets[2].receive({ tokens: [], finished: true })
+    await flush()
+    check('spoken cancel message plays cancel tone', tEnv.drainTones(), ['440->330'])
+
+    // Hide while listening plays cancel tone
+    tEnv.env.clickButton('Talk')
+    tEnv.env.resolveMic()
+    await flush()
+    await flush()
+    tEnv.drainTones()
+    tEnv.env.document.visibilityState = 'hidden'
+    tEnv.env.document.emit('visibilitychange')
+    check('hiding page while listening plays cancel tone', tEnv.drainTones(), ['440->330'])
+    tEnv.env.document.visibilityState = 'visible'
+
+    // Cancel while waiting plays cancel tone and stops tick
+    tEnv.env.window._voice_talk({ item: null, text: 'wait cancel' })
+    await flush()
+    tEnv.drainTones()
+    const tickBeforeCancel = tEnv.env.timeouts.filter(t => !t.cleared && t.ms === 4000).pop()
+    tEnv.env.clickButton('Cancel')
+    check('Cancel while waiting plays cancel tone and clears tick timer', [
+      tEnv.drainTones(),
+      tickBeforeCancel.cleared,
+    ], [['440->330'], true])
+
+    // Failure tones across FAIL and non-FAIL failure statuses
+    tEnv.env.clickButton('Talk')
+    tEnv.env.rejectMic(Object.assign(new Error('denied'), { name: 'NotAllowedError' }))
+    await flush()
+    check('microphone rejection plays fail tone (300, 210 Hz)', tEnv.drainTones(), ['300', '210'])
+
+    tEnv.env.clickButton('Talk')
+    tEnv.env.resolveMic()
+    await flush()
+    await flush()
+    tEnv.drainTones()
+    tEnv.env.sockets[4].open()
+    tEnv.env.sockets[4].receive({ error_code: 500 })
+    check('Soniox error plays fail tone', tEnv.drainTones(), ['300', '210'])
+
+    tEnv.env.onCreate = () => 'could not create'
+    tEnv.env.window._voice_talk({ item: null, text: 'fail create' })
+    await flush()
+    check('chat creation failure plays fail tone without sent tone', tEnv.drainTones(), ['300', '210'])
+
+    tEnv.env.window._voice_talk({ item: null, text: 'leak fake-s here' })
+    await flush()
+    check('non-FAIL key-match status plays fail tone after unlock', tEnv.drainTones(), ['300', '210'])
+
+    // Toggle Sounds off mid-wait closes tone AudioContext & stops ticks; turning back on recreates & resumes
+    tEnv.env.onCreate = () => {
+      const it = { id: 't1', saved_id: 'st1', label: '#chat/vault/1', name: '#chat/vault/1', text: tBase }
+      tEnv.env.setItem(it)
+      return it
+    }
+    tEnv.env.window._voice_talk({ item: null, text: 'toggle ticks' })
+    await flush()
+    tEnv.drainTones()
+    const toneCtxBeforeOff = tEnv.toneCtxs[1]
+    const tickActive = tEnv.env.timeouts.filter(t => !t.cleared && t.ms === 4000).pop()
+    tEnv.clickSwitch('sounds')
+    check('turning Sounds off mid-wait clears wait tick timer and closes tone AudioContext', [
+      tickActive.cleared,
+      toneCtxBeforeOff._closed,
+    ], [true, true])
+    tEnv.clickSwitch('sounds')
+    const recreatedToneCtx = tEnv.toneCtxs[tEnv.toneCtxs.length - 1]
+    const tickResumed = tEnv.env.timeouts.filter(t => !t.cleared && t.ms === 4000).pop()
+    tickResumed.fn()
+    check('turning Sounds back on mid-wait creates fresh tone AudioContext and resumes tick timer', [
+      recreatedToneCtx !== toneCtxBeforeOff,
+      recreatedToneCtx._closed,
+      tEnv.drainTones(),
+    ], [true, false, ['740']])
+
+    // Closing the panel also closes tone AudioContext
+    tEnv.env.clickButton('Cancel')
+    tEnv.drainTones()
+    tEnv.env.clickButton('Close')
+    check('closing panel closes tone AudioContext', recreatedToneCtx._closed, true)
+
+    // Reopen, unlock, and verify dispose closes tone AudioContext and clears wait tick timer
+    tEnv.env.window._voice_talk({ item: null, text: 'dispose ticks' })
+    await flush()
+    tEnv.drainTones()
+    const tickBeforeDispose = tEnv.env.timeouts.filter(t => !t.cleared && t.ms === 4000).pop()
+    const toneCtxBeforeDispose = tEnv.toneCtxs[tEnv.toneCtxs.length - 1]
+    tEnv.env.window._talker.dispose()
+    check('dispose closes tone AudioContext and clears wait tick timer', [
+      toneCtxBeforeDispose._closed,
+      tickBeforeDispose.cleared,
+    ], [true, true])
+
+    // Stale onLastConfirm callback after dispose creates no tone AudioContext and unlocks no audio
+    const staleConfirm = makeStep1Env({ storageInit: {} })
+    let capturedConfirm = null
+    let resolveModalPrompt = null
+    staleConfirm.env.window._modal = (content, opts) => {
+      if (opts?.onConfirm) capturedConfirm = opts.onConfirm
+      if (content.includes('Soniox')) return Promise.resolve('fake-s')
+      return new Promise(r => { resolveModalPrompt = r })
+    }
+    staleConfirm.ctx._init()
+    staleConfirm.env.window._voice_talk({ item: null, text: 'late confirm' })
+    await flush()
+    const playsBeforeDispose = staleConfirm.env.audios[0]._plays.length
+    staleConfirm.env.window._talker.dispose()
+    capturedConfirm()
+    resolveModalPrompt('fake-x')
+    await flush()
+    check('stale onLastConfirm after dispose creates no tone AudioContext and unlocks no audio', [
+      staleConfirm.toneCtxs.length,
+      staleConfirm.env.audios[0]._plays.length === playsBeforeDispose,
+    ], [0, true])
+
+    // Sounds OFF from start: zero tones, zero wait ticks, no tone AudioContext created
+    const silentEnv = makeStep1Env({
+      storageInit: { mindpage_soniox_api_key: 'fake-s', mindpage_xai_api_key: 'fake-x', mindpage_talker_sounds: '0' },
+    })
+    silentEnv.env.onCreate = () => {
+      const it = { id: 's0', saved_id: 'ss0', label: '#chat/vault/0', name: '#chat/vault/0', text: tBase }
+      silentEnv.env.setItem(it)
+      return it
+    }
+    silentEnv.ctx._init()
+    silentEnv.env.window._voice_talk({ item: null })
+    silentEnv.env.resolveMic()
+    await flush()
+    await flush()
+    silentEnv.env.sockets[0].open()
+    silentEnv.env.sockets[0].receive({ tokens: [{ text: 'hello', is_final: true }] })
+    silentEnv.env.clickButton('Stop and send')
+    silentEnv.env.sockets[0].receive({ tokens: [{ text: '<fin>', is_final: true }] })
+    silentEnv.env.sockets[0].receive({ tokens: [], finished: true })
+    await flush()
+    await flush()
+    silentEnv.env.clickButton('Cancel')
+    check('Sounds off plays zero tones, creates no tone AudioContext, and schedules no 4000 ms tick', [
+      silentEnv.drainTones(),
+      silentEnv.toneCtxs.length,
+      silentEnv.env.timeouts.filter(t => t.ms === 4000).length,
+    ], [[], 1, 0])
+
+    // Truly 'suspended' AudioContext (exact Web Audio state string) drops tones silently
+    const suspEnv = makeStep1Env({ keepSuspended: true })
+    suspEnv.ctx._init()
+    suspEnv.env.window._voice_talk({ item: null })
+    suspEnv.env.resolveMic()
+    await flush()
+    await flush()
+    check('suspended tone AudioContext drops listen tone silently with normal status', [
+      suspEnv.toneCtxs[1]?.state,
+      suspEnv.drainTones(),
+      suspEnv.env.window._talker.state.phase,
+      suspEnv.env.window._talker.state.status,
+    ], ['suspended', [], 'listening', 'Listening...'])
+
+    const errToneEnv = makeStep1Env({ toneThrow: true })
+    errToneEnv.ctx._init()
+    errToneEnv.env.window._voice_talk({ item: null })
+    errToneEnv.env.resolveMic()
+    await flush()
+    await flush()
+    check('throwing oscillator drops tone silently without breaking state or status', [
+      errToneEnv.drainTones(),
+      errToneEnv.env.window._talker.state.phase,
+      errToneEnv.env.window._talker.state.status,
+    ], [[], 'listening', 'Listening...'])
+  }
+
+  // 26. Media Session command mapping in each state, modal/unavailable/ownership guards, and hidden mic probe
+  {
+    const mkState = (phase, extra = {}) => ({ ...pure._talker_initial_state(), open: true, phase, ...extra })
+    check('pure _talker_media_action maps commands in every state', [
+      pure._talker_media_action('play', mkState('idle')),
+      pure._talker_media_action('pause', mkState('idle')),
+      pure._talker_media_action('play', mkState('listening')),
+      pure._talker_media_action('pause', mkState('listening')),
+      pure._talker_media_action('pause', mkState('listening', { finalizing: true })),
+      pure._talker_media_action('play', mkState('waiting')),
+      pure._talker_media_action('pause', mkState('waiting')),
+      pure._talker_media_action('play', mkState('speaking')),
+      pure._talker_media_action('pause', mkState('speaking')),
+      pure._talker_media_action('nexttrack', mkState('idle')),
+      pure._talker_media_action('previoustrack', mkState('listening')),
+    ], ['talk', 'talk', 'send', 'send', null, null, null, 'stop', 'stop', null, null])
+
+    const mEnv = makeStep1Env({ withMediaSession: true })
+    const mBase = `#chat/vault/0 #_agent/vault\n${userTag}[voice] earbud check`
+    mEnv.env.onCreate = () => {
+      const it = { id: 'm0', saved_id: 'sm0', label: '#chat/vault/0', name: '#chat/vault/0', text: mBase }
+      mEnv.env.setItem(it)
+      return it
+    }
+    mEnv.ctx._init()
+    mEnv.env.body.children.find(c => c.className === 'talker-launcher').emit('click')
+    mEnv.clickSwitch('earbuds')
+    check('Media Session metadata has title Voice chat and nothing of item text', [
+      mEnv.mediaSession.metadata?.title,
+      Object.keys(mEnv.mediaSession.metadata ?? {}),
+      [...mEnv.mediaSession.handlers.keys()].sort(),
+    ], ['Voice chat', ['title'], ['nexttrack', 'pause', 'play', 'previoustrack']])
+
+    // idle + play -> starts listening (requested until MIC_READY -> started)
+    mEnv.mediaSession.trigger('play')
+    check('media play in idle logs requested before MIC_READY and starts mic request', [
+      mEnv.env.window._talker.state.phase,
+      mEnv.env.events.filter(e => e === 'getUserMedia').length,
+      mEnv.tapsEl().textContent.endsWith('play idle visible requested'),
+    ], ['listening', 1, true])
+    mEnv.env.resolveMic()
+    await flush()
+    await flush()
+    check('media play updates entry to started on MIC_READY', mEnv.tapsEl().textContent.endsWith('play idle visible started'), true)
+    mEnv.env.sockets[0].open()
+    mEnv.env.sockets[0].receive({ tokens: [{ text: 'earbud check', is_final: true }] })
+
+    // nexttrack/previoustrack in listening do nothing
+    mEnv.mediaSession.trigger('nexttrack')
+    mEnv.mediaSession.trigger('previoustrack')
+    check('nexttrack/previoustrack in listening leave phase listening and finalizing false', [
+      mEnv.env.window._talker.state.phase,
+      mEnv.env.window._talker.state.finalizing,
+    ], ['listening', false])
+
+    // listening + pause -> finalizing until chat created; second pause while finalizing -> nothing
+    mEnv.mediaSession.trigger('pause')
+    check('media pause in listening triggers Stop and send and logs finalizing before send completes', [
+      mEnv.env.window._talker.state.finalizing,
+      mEnv.env.sockets[0].sent.slice(-2),
+      mEnv.tapsEl().textContent.replace(/^Taps: /, '').split('; ')[0].endsWith('pause listening visible finalizing'),
+    ], [true, ['{"type":"finalize"}', ''], true])
+    mEnv.mediaSession.trigger('pause')
+    const afterSecondPause = mEnv.tapsEl().textContent.replace(/^Taps: /, '').split('; ')
+    check('media pause while finalizing logs nothing and leaves original entry finalizing', [
+      afterSecondPause[0].endsWith('pause listening visible nothing'),
+      afterSecondPause[1].endsWith('pause listening visible finalizing'),
+    ], [true, true])
+
+    mEnv.env.sockets[0].receive({ tokens: [{ text: '<fin>', is_final: true }] })
+    mEnv.env.sockets[0].receive({ tokens: [], finished: true })
+    await flush()
+    await flush()
+    const afterSend = mEnv.tapsEl().textContent.replace(/^Taps: /, '').split('; ')
+    check('earbud send reaches waiting and updates originating pause entry to sent even after later tap', [
+      mEnv.env.window._talker.state.phase,
+      afterSend[0].endsWith('pause listening visible nothing'),
+      afterSend[1].endsWith('pause listening visible sent'),
+    ], ['waiting', true, true])
+
+    // waiting + play/pause/nexttrack/previoustrack -> nothing, waiting stays active (including while hidden)
+    mEnv.mediaSession.trigger('play')
+    mEnv.mediaSession.trigger('pause')
+    mEnv.mediaSession.trigger('nexttrack')
+    mEnv.mediaSession.trigger('previoustrack')
+    mEnv.env.document.visibilityState = 'hidden'
+    mEnv.mediaSession.trigger('play')
+    mEnv.env.document.visibilityState = 'visible'
+    check('media play/pause/nexttrack/previoustrack in waiting (visible or hidden) do nothing and stay waiting', [
+      mEnv.env.window._talker.state.phase,
+      mEnv.env.events.filter(e => e === 'getUserMedia').length,
+      mEnv.tapsEl().textContent.replace(/^Taps: /, '').split('; ')[0].endsWith('play waiting hidden nothing'),
+    ], ['waiting', 1, true])
+
+    // Reply arrives -> speaking; hidden pause stops playback keeping Replay
+    const mSrc = makeInert('Secret reply text never in taps.')
+    const mFull = `${mBase}\n${agentTag(PUB_FOOTER)}\n${mSrc}`
+    mEnv.env.itemsById.get('m0').text = mFull
+    mEnv.env.rawById.set('m0', { text: mFull, vaultScan: { candidates: [candFor(mFull, mSrc, 'Secret reply text never in taps.')] } })
+    mEnv.env.intervals[0].fn()
+    await flush()
+    await flush()
+    check('reply reaches speaking', mEnv.env.window._talker.state.phase, 'speaking')
+    mEnv.mediaSession.trigger('nexttrack')
+    mEnv.mediaSession.trigger('previoustrack')
+    check('nexttrack/previoustrack in speaking keep speaking active and metadata strictly Voice chat', [
+      mEnv.env.window._talker.state.phase,
+      mEnv.mediaSession.metadata?.title,
+      mEnv.tapsEl().textContent.includes('earbud check'),
+      mEnv.tapsEl().textContent.includes('Secret reply'),
+      mEnv.tapsEl().textContent.includes('#chat/vault/0'),
+    ], ['speaking', 'Voice chat', false, false, false])
+    mEnv.env.document.visibilityState = 'hidden'
+    const pausesBeforeSpeakStop = mEnv.env.audios[0]._pauses
+    mEnv.mediaSession.trigger('pause')
+    mEnv.env.document.visibilityState = 'visible'
+    check('hidden media pause in speaking stops playback keeping Replay', [
+      mEnv.env.window._talker.state.phase,
+      mEnv.env.window._talker.state.hasReplay,
+      mEnv.env.audios[0]._pauses > pausesBeforeSpeakStop,
+      mEnv.tapsEl().textContent.replace(/^Taps: /, '').split('; ')[0].endsWith('pause speaking hidden stopped'),
+    ], ['idle', true, true, true])
+
+    // Speaking + play also stops playback; idle + pause also starts listening
+    mEnv.env.clickButton('Replay')
+    mEnv.mediaSession.trigger('play')
+    check('media play in speaking also stops playback', mEnv.env.window._talker.state.phase, 'idle')
+    mEnv.mediaSession.trigger('pause')
+    check('media pause in idle also starts listening', mEnv.env.window._talker.state.phase, 'listening')
+    mEnv.env.clickButton('Cancel')
+
+    // nexttrack and previoustrack never act in idle
+    const gBefore = mEnv.env.events.filter(e => e === 'getUserMedia').length
+    mEnv.mediaSession.trigger('nexttrack')
+    mEnv.mediaSession.trigger('previoustrack')
+    check('nexttrack and previoustrack do nothing and are recorded on Taps line', [
+      mEnv.env.window._talker.state.phase,
+      mEnv.env.events.filter(e => e === 'getUserMedia').length === gBefore,
+      mEnv.tapsEl().textContent.includes('previoustrack idle visible nothing'),
+      mEnv.tapsEl().textContent.includes('nexttrack idle visible nothing'),
+    ], ['idle', true, true, true])
+
+    // Sitting 2 Point 1: Hidden media command in idle is a PROBE (never records in either grant order)
+    const probeHiddenGrant = makeStep1Env({ withMediaSession: true })
+    probeHiddenGrant.ctx._init()
+    probeHiddenGrant.env.body.children.find(c => c.className === 'talker-launcher').emit('click')
+    probeHiddenGrant.clickSwitch('earbuds')
+    probeHiddenGrant.env.document.visibilityState = 'hidden'
+    probeHiddenGrant.mediaSession.trigger('play')
+    const probePendingText = probeHiddenGrant.tapsEl().textContent
+    probeHiddenGrant.env.resolveMic()
+    await flush()
+    await flush()
+    check('hidden media play granted while hidden releases track, opens no graph/socket/chat, stays idle, logs granted hidden', [
+      probePendingText.endsWith('play idle hidden requested'),
+      probeHiddenGrant.env.tracksStopped,
+      probeHiddenGrant.env.processor,
+      probeHiddenGrant.env.sockets.length,
+      probeHiddenGrant.env.createCalls.length,
+      probeHiddenGrant.env.window._talker.state.phase,
+      probeHiddenGrant.tapsEl().textContent.endsWith('play idle hidden granted hidden'),
+    ], [true, 1, null, 0, 0, 'idle', true])
+
+    // Deferred mic granted only AFTER page returns to visible: still never records, logs granted on return
+    const probeReturnGrant = makeStep1Env({ withMediaSession: true })
+    probeReturnGrant.ctx._init()
+    probeReturnGrant.env.body.children.find(c => c.className === 'talker-launcher').emit('click')
+    probeReturnGrant.clickSwitch('earbuds')
+    probeReturnGrant.env.document.visibilityState = 'hidden'
+    probeReturnGrant.mediaSession.trigger('play')
+    probeReturnGrant.env.document.visibilityState = 'visible'
+    probeReturnGrant.env.document.emit('visibilitychange')
+    probeReturnGrant.env.resolveMic()
+    await flush()
+    await flush()
+    check('hidden media play granted after returning visible releases track, opens no graph/socket/chat, stays idle, logs granted on return', [
+      probeReturnGrant.env.tracksStopped,
+      probeReturnGrant.env.processor,
+      probeReturnGrant.env.sockets.length,
+      probeReturnGrant.env.createCalls.length,
+      probeReturnGrant.env.window._talker.state.phase,
+      probeReturnGrant.tapsEl().textContent.endsWith('play idle hidden granted on return'),
+    ], [1, null, 0, 0, 'idle', true])
+    // Fresh foreground command after return DOES start recording
+    probeReturnGrant.mediaSession.trigger('play')
+    probeReturnGrant.env.resolveMic()
+    await flush()
+    await flush()
+    check('fresh visible media play after probe starts normal foreground recording', [
+      probeReturnGrant.env.window._talker.state.phase,
+      probeReturnGrant.env.sockets.length,
+      probeReturnGrant.tapsEl().textContent.replace(/^Taps: /, '').split('; ')[0].endsWith('play idle visible started'),
+    ], ['listening', 1, true])
+
+    // Sitting 2 Point 2: Modal open -> media command logs nothing and does not defeat deferred Forget keys
+    const modalGuard = makeStep1Env({ withMediaSession: true })
+    let resolveForget = null
+    let modalOpen = false
+    modalGuard.env.window._modal_visible = () => modalOpen
+    modalGuard.env.window._modal = () => {
+      modalOpen = true
+      return new Promise(r => {
+        resolveForget = v => {
+          modalOpen = false
+          r(v)
+        }
+      })
+    }
+    modalGuard.ctx._init()
+    modalGuard.env.body.children.find(c => c.className === 'talker-launcher').emit('click')
+    modalGuard.clickSwitch('earbuds')
+    modalGuard.env.clickButton('Keys')
+    modalGuard.mediaSession.trigger('pause')
+    resolveForget(true)
+    await flush()
+    check('media command while Keys modal is open logs nothing, starts no mic, and Forget keys clears both keys', [
+      modalGuard.env.events.filter(e => e === 'getUserMedia').length,
+      modalGuard.env.storage.getItem('mindpage_soniox_api_key'),
+      modalGuard.env.storage.getItem('mindpage_xai_api_key'),
+      modalGuard.tapsEl().textContent.endsWith('pause idle visible nothing'),
+      modalGuard.env.window._talker.state.status,
+    ], [0, null, null, true, 'Keys forgotten.'])
+
+    // Sitting 2 Point 2: Read-only mid-recording and lost window._voice_talk ownership both log nothing without acting
+    const guardEnv = makeStep1Env({ withMediaSession: true })
+    guardEnv.ctx._init()
+    guardEnv.env.body.children.find(c => c.className === 'talker-launcher').emit('click')
+    guardEnv.clickSwitch('earbuds')
+    guardEnv.mediaSession.trigger('play')
+    guardEnv.env.resolveMic()
+    await flush()
+    await flush()
+    guardEnv.env.sockets[0].open()
+    guardEnv.env.window._readonly = true
+    guardEnv.mediaSession.trigger('pause')
+    check('media pause on read-only page mid-recording logs nothing and does not finalize socket', [
+      guardEnv.env.window._talker.state.finalizing,
+      guardEnv.env.sockets[0].sent.includes('{"type":"finalize"}'),
+      guardEnv.env.createCalls.length,
+      guardEnv.tapsEl().textContent.replace(/^Taps: /, '').split('; ')[0].endsWith('pause listening visible nothing'),
+    ], [false, false, 0, true])
+    guardEnv.env.window._readonly = false
+    guardEnv.env.clickButton('Cancel')
+    const gumsBeforeTakeover = guardEnv.env.events.filter(e => e === 'getUserMedia').length
+    guardEnv.env.window._voice_talk = () => 'extension'
+    guardEnv.mediaSession.trigger('play')
+    check('media play after another function takes window._voice_talk logs nothing and makes no mic call', [
+      guardEnv.env.events.filter(e => e === 'getUserMedia').length === gumsBeforeTakeover,
+      guardEnv.env.window._talker.state.phase,
+      guardEnv.tapsEl().textContent.replace(/^Taps: /, '').split('; ')[0].endsWith('play idle visible nothing'),
+    ], [true, 'idle', true])
+  }
+
+  // 27. Taps: line — allowlist, truthful outcomes across all failures/cancellations, cap of 5, memory persistence, zero leakage
+  {
+    const allowedErrs = [
+      'NotAllowedError',
+      'NotFoundError',
+      'NotReadableError',
+      'AbortError',
+      'SecurityError',
+      'InvalidStateError',
+      'OverconstrainedError',
+      'TypeError',
+    ]
+    check('error-name allowlist preserves exact 8 names and maps unknown/custom names to Error', [
+      allowedErrs.map(name => pure._talker_error_name({ name })),
+      ['CustomSecretToken', 'SyntaxError', 'FakeKeyName', ''].map(name => pure._talker_error_name({ name })),
+    ], [allowedErrs, ['Error', 'Error', 'Error', 'Error']])
+
+    const tapEnv = makeStep1Env({ withMediaSession: true })
+    tapEnv.ctx._init()
+    tapEnv.env.body.children.find(c => c.className === 'talker-launcher').emit('click')
+    tapEnv.clickSwitch('earbuds')
+    check('Taps line starts as "Taps: none" when enabled', tapEnv.tapsEl().textContent, 'Taps: none')
+
+    // 7 taps -> only latest 5 kept, newest first
+    const seq = ['nexttrack', 'previoustrack', 'nexttrack', 'previoustrack', 'nexttrack', 'previoustrack', 'nexttrack']
+    for (const cmd of seq) tapEnv.mediaSession.trigger(cmd)
+    const parts = tapEnv.tapsEl().textContent.replace(/^Taps: /, '').split('; ')
+    const tapRe = /^\d\d:\d\d:\d\d (play|pause|nexttrack|previoustrack) (idle|listening|waiting|speaking) (visible|hidden) (requested|finalizing|started|sent|stopped|cancelled|timed out|granted hidden|granted on return|nothing|refused:(NotAllowedError|NotFoundError|NotReadableError|AbortError|SecurityError|InvalidStateError|OverconstrainedError|TypeError|Error))$/
+    check('Taps keeps at most 5 entries newest first matching exact field shape', [
+      parts.length,
+      parts.every(p => tapRe.test(p)),
+      parts.map(p => p.split(' ')[1]),
+    ], [5, true, ['nexttrack', 'previoustrack', 'nexttrack', 'previoustrack', 'nexttrack']])
+
+    // Locked-screen tap where getUserMedia rejects -> visible=hidden, outcome=refused:NotAllowedError, no prose/key leak
+    tapEnv.env.document.visibilityState = 'hidden'
+    tapEnv.mediaSession.trigger('play')
+    tapEnv.env.rejectMic(Object.assign(new Error('denied secret fake-s transcript'), { name: 'NotAllowedError' }))
+    await flush()
+    const lockedNewest = tapEnv.tapsEl().textContent.replace(/^Taps: /, '').split('; ')[0]
+    check('locked tap rejection records hidden and refused:NotAllowedError without leaking message prose or keys', [
+      lockedNewest.endsWith('play idle hidden refused:NotAllowedError'),
+      tapEnv.tapsEl().textContent.includes('fake-s'),
+      tapEnv.tapsEl().textContent.includes('secret'),
+      tapEnv.tapsEl().children.length,
+    ], [true, false, false, 0])
+
+    // Sync getUserMedia throw -> refused:SecurityError (and non-allowlisted name -> refused:Error)
+    const origGUM = tapEnv.ctx.navigator.mediaDevices.getUserMedia
+    tapEnv.ctx.navigator.mediaDevices.getUserMedia = () => {
+      throw Object.assign(new Error('raw error text fake-x'), { name: 'SecurityError' })
+    }
+    tapEnv.env.document.visibilityState = 'visible'
+    tapEnv.mediaSession.trigger('pause')
+    const syncNewest = tapEnv.tapsEl().textContent.replace(/^Taps: /, '').split('; ')[0]
+    tapEnv.ctx.navigator.mediaDevices.getUserMedia = () => {
+      throw Object.assign(new Error('other'), { name: 'CustomSecretName' })
+    }
+    tapEnv.mediaSession.trigger('pause')
+    tapEnv.ctx.navigator.mediaDevices.getUserMedia = origGUM
+    const customNewest = tapEnv.tapsEl().textContent.replace(/^Taps: /, '').split('; ')[0]
+    check('sync getUserMedia throw records allowlisted SecurityError and clamps custom name to Error', [
+      syncNewest.endsWith('pause idle visible refused:SecurityError'),
+      customNewest.endsWith('pause idle visible refused:Error'),
+      tapEnv.tapsEl().textContent.includes('fake-x'),
+      tapEnv.tapsEl().textContent.includes('CustomSecretName'),
+    ], [true, true, false, false])
+
+    // Kept in memory across close/reopen and switch off/on, never written to localStorage
+    const savedTaps = tapEnv.tapsEl().textContent
+    tapEnv.clickSwitch('earbuds')
+    const hiddenWhenOff = tapEnv.tapsEl().hidden && tapEnv.tapsEl().textContent === ''
+    tapEnv.clickSwitch('earbuds')
+    const keptAfterToggle = !tapEnv.tapsEl().hidden && tapEnv.tapsEl().textContent === savedTaps
+    tapEnv.env.clickButton('Close')
+    tapEnv.env.body.children.find(c => c.className === 'talker-launcher').emit('click')
+    check('Taps hides when off, survives toggle and close/reopen in memory, and never touches localStorage', [
+      hiddenWhenOff,
+      keptAfterToggle,
+      tapEnv.tapsEl().textContent === savedTaps,
+      JSON.stringify(tapEnv.env.storage.dump()).includes('SecurityError'),
+      JSON.stringify(tapEnv.env.storage.dump()).includes('NotAllowedError'),
+    ], [true, true, true, false, false])
+
+    // Sitting 2 Point 3 rows: pending start (+ intervening tap), muted grant, cancel message, 6s timeout,
+    // hidden during finalizing, refused creation, and successful finish
+    const makeOutcomeEnv = async () => {
+      const o = makeStep1Env({ withMediaSession: true })
+      o.ctx._init()
+      o.env.body.children.find(c => c.className === 'talker-launcher').emit('click')
+      o.clickSwitch('earbuds')
+      return o
+    }
+    const entriesOf = o => o.tapsEl().textContent.replace(/^Taps: /, '').split('; ')
+
+    // Pending start + intervening nexttrack -> updates originating play entry to started
+    const oPending = await makeOutcomeEnv()
+    oPending.mediaSession.trigger('play')
+    const beforeReady = entriesOf(oPending)[0]
+    oPending.mediaSession.trigger('nexttrack')
+    oPending.env.resolveMic()
+    await flush()
+    await flush()
+    const afterReady = entriesOf(oPending)
+    check('pending start stays requested until MIC_READY and updates originating entry behind later tap', [
+      beforeReady.endsWith('play idle visible requested'),
+      afterReady[0].endsWith('nexttrack listening visible nothing'),
+      afterReady[1].endsWith('play idle visible started'),
+    ], [true, true, true])
+
+    // Muted grant -> refused:Error (never started), no socket, no chat
+    const oMuted = await makeOutcomeEnv()
+    oMuted.mediaSession.trigger('play')
+    oMuted.env.resolveMic({ muted: true })
+    await flush()
+    await flush()
+    check('muted mic grant updates start entry to refused:Error (not started) with no socket or chat', [
+      entriesOf(oMuted)[0].endsWith('play idle visible refused:Error'),
+      oMuted.env.sockets.length,
+      oMuted.env.createCalls.length,
+    ], [true, 0, 0])
+
+    const startReadyMedia = async () => {
+      const o = await makeOutcomeEnv()
+      o.mediaSession.trigger('play')
+      o.env.resolveMic()
+      await flush()
+      await flush()
+      o.env.sockets[0].open()
+      return o
+    }
+
+    // Cancelled finish ("cancel message") -> finalizing -> cancelled, 0 chats
+    const oCancelMsg = await startReadyMedia()
+    oCancelMsg.env.sockets[0].receive({ tokens: [{ text: 'never mind cancel message', is_final: true }] })
+    oCancelMsg.mediaSession.trigger('pause')
+    const cancelDuringFin = entriesOf(oCancelMsg)[0]
+    oCancelMsg.env.sockets[0].receive({ tokens: [{ text: '<fin>', is_final: true }] })
+    oCancelMsg.env.sockets[0].receive({ tokens: [], finished: true })
+    await flush()
+    check('spoken cancel message updates finalizing entry to cancelled with zero chats', [
+      cancelDuringFin.endsWith('pause listening visible finalizing'),
+      entriesOf(oCancelMsg)[0].endsWith('pause listening visible cancelled'),
+      oCancelMsg.env.createCalls.length,
+    ], [true, true, 0])
+
+    // 6-second finalize timeout -> finalizing -> timed out, 0 chats
+    const oTimeout = await startReadyMedia()
+    oTimeout.env.sockets[0].receive({ tokens: [{ text: 'slow', is_final: true }] })
+    const tBefore = oTimeout.env.timeouts.length
+    oTimeout.mediaSession.trigger('pause')
+    const finTimer = oTimeout.env.timeouts[tBefore]
+    finTimer.fn()
+    await flush()
+    check('six-second finalize timeout updates entry to timed out with zero chats', [
+      finTimer.ms,
+      entriesOf(oTimeout)[0].endsWith('pause listening visible timed out'),
+      oTimeout.env.createCalls.length,
+    ], [6000, true, 0])
+
+    // Hidden page during finalizing -> finalizing -> cancelled, 0 chats
+    const oHideFin = await startReadyMedia()
+    oHideFin.env.sockets[0].receive({ tokens: [{ text: 'half sent', is_final: true }] })
+    oHideFin.mediaSession.trigger('pause')
+    oHideFin.env.document.visibilityState = 'hidden'
+    oHideFin.env.document.emit('visibilitychange')
+    check('hiding page during finalizing updates entry to cancelled with zero chats', [
+      entriesOf(oHideFin)[0].endsWith('pause listening visible cancelled'),
+      oHideFin.env.createCalls.length,
+    ], [true, 0])
+
+    // Refused chat creation -> finalizing -> refused:Error (never sent)
+    const oRefCreate = await startReadyMedia()
+    oRefCreate.env.onCreate = () => 'unknown command /vault'
+    oRefCreate.env.sockets[0].receive({ tokens: [{ text: 'ship it', is_final: true }] })
+    oRefCreate.mediaSession.trigger('pause')
+    oRefCreate.env.sockets[0].receive({ tokens: [{ text: '<fin>', is_final: true }] })
+    oRefCreate.env.sockets[0].receive({ tokens: [], finished: true })
+    await flush()
+    await flush()
+    check('refused chat creation updates finalizing entry to refused:Error (not sent)', [
+      entriesOf(oRefCreate)[0].endsWith('pause listening visible refused:Error'),
+      oRefCreate.env.window._talker.state.phase,
+    ], [true, 'idle'])
+
+    // Successful finish -> finalizing -> sent (even with intervening tap)
+    const oOkFin = await startReadyMedia()
+    oOkFin.env.onCreate = text => {
+      const it = { id: 'okf0', saved_id: 'sokf0', label: '#chat/vault/0', name: '#chat/vault/0', text }
+      oOkFin.env.setItem(it)
+      return it
+    }
+    oOkFin.env.sockets[0].receive({ tokens: [{ text: 'ship it', is_final: true }] })
+    oOkFin.mediaSession.trigger('pause')
+    oOkFin.mediaSession.trigger('nexttrack')
+    oOkFin.env.sockets[0].receive({ tokens: [{ text: '<fin>', is_final: true }] })
+    oOkFin.env.sockets[0].receive({ tokens: [], finished: true })
+    await flush()
+    await flush()
+    const okFinEntries = entriesOf(oOkFin)
+    check('successful finish updates originating finalizing entry to sent behind intervening tap', [
+      okFinEntries[0].endsWith('nexttrack listening visible nothing'),
+      okFinEntries[1].endsWith('pause listening visible sent'),
+      oOkFin.env.createCalls.length,
+    ], [true, true, 1])
+  }
+
+  // 28. Hidden-page behavior with Earbuds (try) ON vs OFF (checking real per-element play/pause calls)
+  {
+    const hOn = makeStep1Env({ withMediaSession: true })
+    const hBase = `#chat/vault/0 #_agent/vault\n${userTag}[voice] bg test`
+    let resolveBgBlob = null
+    hOn.env.onCreate = () => {
+      const it = { id: 'h0', saved_id: 'sh0', label: '#chat/vault/0', name: '#chat/vault/0', text: hBase }
+      hOn.env.setItem(it)
+      return it
+    }
+    hOn.env.onFetch = async () => ({
+      ok: true,
+      status: 200,
+      blob: () => new Promise(r => { resolveBgBlob = r }),
+    })
+    hOn.ctx._init()
+    hOn.env.body.children.find(c => c.className === 'talker-launcher').emit('click')
+    hOn.clickSwitch('earbuds')
+
+    // (a) listening STILL stops when hidden with Earbuds (try) ON
+    hOn.env.clickButton('Talk')
+    hOn.env.resolveMic()
+    await flush()
+    await flush()
+    hOn.env.sockets[0].open()
+    hOn.env.document.visibilityState = 'hidden'
+    hOn.env.document.emit('visibilitychange')
+    check('with Earbuds (try) on, hiding while listening still stops capture without sending', [
+      hOn.env.window._talker.state.phase,
+      hOn.env.sockets[0].closed,
+      hOn.env.createCalls.length,
+    ], ['idle', true, 0])
+
+    // (b) waiting stays active when hidden with Earbuds (try) ON: polls, ticks, fetches TTS, and plays reply audio
+    hOn.env.document.visibilityState = 'visible'
+    hOn.env.window._voice_talk({ item: null, text: 'bg test' })
+    await flush()
+    const waitPollOn = hOn.env.intervals[0]
+    const waitTickOn = hOn.env.timeouts.filter(t => !t.cleared && t.ms === 4000).pop()
+    hOn.env.document.visibilityState = 'hidden'
+    hOn.env.document.emit('visibilitychange')
+    check('with Earbuds (try) on, hiding while waiting keeps poll and tick timers active', [
+      waitPollOn.cleared,
+      waitTickOn.cleared,
+    ], [false, false])
+    const hSrc = makeInert('Reply while hidden.')
+    const hFull = `${hBase}\n${agentTag(PUB_FOOTER)}\n${hSrc}`
+    hOn.env.itemsById.get('h0').text = hFull
+    hOn.env.rawById.set('h0', { text: hFull, vaultScan: { candidates: [candFor(hFull, hSrc, 'Reply while hidden.')] } })
+    waitPollOn.fn()
+    await flush()
+    const bgSig = hOn.env.fetchCalls[0]?.opts?.signal
+    // Second hidden event mid-fetch does NOT abort TTS fetch
+    hOn.env.document.emit('visibilitychange')
+    check('with Earbuds (try) on, reply arriving while hidden fetches TTS and hide does not abort fetch', [
+      hOn.env.fetchCalls.length,
+      bgSig?.aborted,
+    ], [1, false])
+    const ttsPlaysBefore = hOn.env.audios[0]._plays.filter(p => !p.muted && p.src.startsWith('blob:')).length
+    resolveBgBlob(new Blob([new Uint8Array([1, 2, 3])], { type: 'audio/mpeg' }))
+    await flush()
+    await flush()
+    const ttsPlaysAfter = hOn.env.audios[0]._plays.filter(p => !p.muted && p.src.startsWith('blob:')).length
+    check('with Earbuds (try) on, completed TTS enters speaking and plays reply audio element while hidden', [
+      hOn.env.window._talker.state.phase,
+      ttsPlaysAfter - ttsPlaysBefore,
+    ], ['speaking', 1])
+
+    // (c) speaking does NOT stop or pause reply audio element when hidden with Earbuds (try) ON
+    const ttsPausesBefore = hOn.env.audios[0]._pauses
+    hOn.env.document.emit('visibilitychange')
+    check('with Earbuds (try) on, hiding while speaking keeps playback running without pausing TTS element', [
+      hOn.env.window._talker.state.phase,
+      hOn.env.audios[0]._pauses === ttsPausesBefore,
+    ], ['speaking', true])
+
+    // Paired OFF check with mediaSession present: hiding pauses waiting, aborts TTS, stops & pauses speaking
+    hOn.env.document.visibilityState = 'visible'
+    hOn.clickSwitch('earbuds')
+    const ttsPausesOffBefore = hOn.env.audios[0]._pauses
+    hOn.env.document.visibilityState = 'hidden'
+    hOn.env.document.emit('visibilitychange')
+    check('with Earbuds (try) off, hiding while speaking stops and pauses TTS element keeping Replay', [
+      hOn.env.window._talker.state.phase,
+      hOn.env.window._talker.state.hasReplay,
+      hOn.env.audios[0]._pauses > ttsPausesOffBefore,
+    ], ['idle', true, true])
+
+    hOn.env.document.visibilityState = 'visible'
+    hOn.env.onCreate = () => {
+      const it = { id: 'h1', saved_id: 'sh1', label: '#chat/vault/1', name: '#chat/vault/1', text: hBase }
+      hOn.env.setItem(it)
+      return it
+    }
+    hOn.env.window._voice_talk({ item: null, text: 'bg off test' })
+    await flush()
+    const pollOff = hOn.env.intervals[hOn.env.intervals.length - 1]
+    const tickOff = hOn.env.timeouts.filter(t => !t.cleared && t.ms === 4000).pop()
+    hOn.env.document.visibilityState = 'hidden'
+    hOn.env.document.emit('visibilitychange')
+    check('with Earbuds (try) off, hiding while waiting pauses poll and clears wait tick', [
+      pollOff.cleared,
+      tickOff.cleared,
+    ], [true, true])
+
+    // Stored ON without navigator.mediaSession -> still behaves as OFF on hide
+    const noMsBg = makeStep1Env({
+      withMediaSession: false,
+      storageInit: { mindpage_soniox_api_key: 'fake-s', mindpage_xai_api_key: 'fake-x', mindpage_talker_earbuds: '1' },
+    })
+    noMsBg.env.onCreate = () => {
+      const it = { id: 'nm0', saved_id: 'snm0', label: '#chat/vault/0', name: '#chat/vault/0', text: hBase }
+      noMsBg.env.setItem(it)
+      return it
+    }
+    noMsBg.ctx._init()
+    noMsBg.env.window._voice_talk({ item: null, text: 'no ms' })
+    await flush()
+    noMsBg.env.document.visibilityState = 'hidden'
+    noMsBg.env.document.emit('visibilitychange')
+    check('without navigator.mediaSession, stored earbuds pref does not disable background pause', noMsBg.env.intervals[0].cleared, true)
+  }
+
+  // 29. Silent keepalive audio element & Media Session teardown on OFF, Close, and Dispose (with per-element play/pause)
+  {
+    const wavUrl = pure._talker_make_silent_wav_url(1000, 8000)
+    const wavBytes = Buffer.from(wavUrl.replace(/^data:audio\/wav;base64,/, ''), 'base64')
+    check('generated silent loop WAV is valid 1 s 8 kHz PCM data URL (not blob:)', [
+      wavUrl.startsWith('data:audio/wav;base64,'),
+      wavBytes.slice(0, 4).toString('ascii'),
+      wavBytes.slice(8, 12).toString('ascii'),
+      wavBytes.length,
+      wavBytes[44],
+      wavBytes[wavBytes.length - 1],
+    ], [true, 'RIFF', 'WAVE', 8044, 0x80, 0x80])
+
+    const td = makeStep1Env({ withMediaSession: true })
+    td.ctx._init()
+    check('closed panel registers no Media Session handlers and creates only TTS audio element', [
+      td.env.audios.length,
+      td.mediaSession.handlers.size,
+    ], [1, 0])
+
+    td.env.body.children.find(c => c.className === 'talker-launcher').emit('click')
+    td.clickSwitch('earbuds')
+    const ka1 = td.env.audios[1]
+    check('turning Earbuds (try) on creates and plays looping unmuted silent second audio element and registers 4 handlers', [
+      td.env.audios.length,
+      ka1?.loop,
+      ka1?.muted,
+      ka1?.src?.startsWith('data:audio/wav;base64,'),
+      ka1?._plays.length,
+      ka1?._plays[0]?.loop,
+      ka1?._plays[0]?.muted,
+      td.mediaSession.handlers.size,
+      td.mediaSession.metadata?.title,
+    ], [2, true, false, true, 1, true, false, 4, 'Voice chat'])
+
+    // Teardown 1: switch OFF
+    td.clickSwitch('earbuds')
+    check('turning Earbuds (try) off pauses and releases silent element and removes all 4 handlers and metadata', [
+      ka1._pauses,
+      ka1.loop,
+      ka1.src,
+      td.mediaSession.handlers.size,
+      td.mediaSession.metadata,
+      td.mediaSession.playbackState,
+    ], [1, false, '', 0, null, 'none'])
+
+    // Turn back ON, then Teardown 2: panel Close
+    td.clickSwitch('earbuds')
+    const ka2 = td.env.audios[2]
+    check('re-enabling Earbuds (try) creates and plays fresh keepalive audio element and handlers', [
+      ka2?.loop,
+      ka2?._plays.length,
+      td.mediaSession.handlers.size,
+    ], [true, 1, 4])
+    td.env.clickButton('Close')
+    check('closing panel pauses and releases silent element and removes all 4 handlers and metadata', [
+      ka2._pauses,
+      ka2.loop,
+      ka2.src,
+      td.mediaSession.handlers.size,
+      td.mediaSession.metadata,
+      td.mediaSession.playbackState,
+    ], [1, false, '', 0, null, 'none'])
+
+    // Reopen panel via launcher with Earbuds (try) still saved ON -> restarts keepalive + handlers in tap
+    td.env.body.children.find(c => c.className === 'talker-launcher').emit('click')
+    const ka3 = td.env.audios[3]
+    check('reopening panel with Earbuds (try) saved on restarts and plays silent element and handlers in tap', [
+      ka3?.loop,
+      ka3?._plays.length,
+      ka3?.src?.startsWith('data:audio/wav;base64,'),
+      td.mediaSession.handlers.size,
+      td.mediaSession.metadata?.title,
+    ], [true, 1, true, 4, 'Voice chat'])
+
+    // Teardown 3: dispose()
+    td.env.window._talker.dispose()
+    check('dispose pauses and releases silent element and removes all 4 handlers and metadata', [
+      ka3._pauses,
+      ka3.loop,
+      ka3.src,
+      td.mediaSession.handlers.size,
+      td.mediaSession.metadata,
+      td.mediaSession.playbackState,
+    ], [1, false, '', 0, null, 'none'])
+  }
   console.log(`\n${failures ? `${failures} FAILED` : 'all ok'}`)
   process.exit(failures ? 1 : 0)
 }
