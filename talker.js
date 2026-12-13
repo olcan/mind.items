@@ -2714,9 +2714,9 @@ function _talker_create() {
       ) {
         return
       }
+      if (self.state.phase === 'waiting' && !pauseForHidden() && isSoundsOn()) startWaitTick()
       if (isMediaActive()) playWaitTickClip()
       else playTone('tick')
-      if (self.state.phase === 'waiting' && !pauseForHidden() && isSoundsOn()) startWaitTick()
     }, _TALKER_WAIT_TICK_MS)
   }
 
@@ -3227,7 +3227,7 @@ function _talker_create() {
       return
     }
     const on = !!self.state.open
-    const title = on ? 'Close voice chat' : 'Open voice chat'
+    const title = !on ? 'Open voice chat' : self.state.phase === 'idle' ? 'Close voice chat' : 'Voice chat'
     const sig = `${on ? 1 : 0}|${title}`
     if (!ownPill) {
       ownPill = {

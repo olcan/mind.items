@@ -1961,14 +1961,21 @@ async function main() {
       if (tag === 'audio') {
         el._plays = []
         el._pauses = 0
+        el._ops = []
+        el.paused = true
         const origPlay = el.play
         const origPause = el.pause
         el.play = () => {
-          el._plays.push({ muted: !!el.muted, src: String(el.src ?? ''), loop: !!el.loop })
+          el.paused = false
+          const rec = { op: 'play', muted: !!el.muted, src: String(el.src ?? ''), loop: !!el.loop }
+          el._plays.push({ muted: rec.muted, src: rec.src, loop: rec.loop })
+          el._ops.push(rec)
           return origPlay.call(el)
         }
         el.pause = () => {
+          el.paused = true
           el._pauses++
+          el._ops.push({ op: 'pause', muted: !!el.muted, src: String(el.src ?? ''), loop: !!el.loop })
           return origPause.call(el)
         }
       }
@@ -3927,66 +3934,100 @@ async function main() {
     const kaPlaysAtWait = ka._plays.length
     // Fire 1st 4 s tick while visible (keepalive NOT paused -> keepalive not restarted)
     const ticksBeforeVis = countTickPlays()
+    const opsBeforeVis = mainAudio._ops.length
     fireNextTick()
+    const visOps = mainAudio._ops.slice(opsBeforeVis).map(o => o.op)
+    const visLive = [!mainAudio.paused, !mainAudio.muted, mainAudio.src === waitTickClipUrl, typeof mainAudio.onended]
+    if (typeof mainAudio.onended === 'function') mainAudio.onended()
     const afterVisTick = [
       countTickPlays() - ticksBeforeVis,
+      visOps,
+      visLive,
       wEnv.drainTones(),
       ka.src === silentUrl,
       ka._plays.length - kaPlaysAtWait,
       activeTickTimers().length,
     ]
-    // Hide page -> fire 2nd 4 s tick while hidden -> plays 1 tick clip, zero Web Audio tones, silent loop untouched
+    // Hide page -> fire 2nd 4 s tick while hidden -> stays playing unmuted with live end handler, zero Web Audio tones
     wEnv.env.document.visibilityState = 'hidden'
     wEnv.env.document.emit('visibilitychange')
     const ticksBeforeHid1 = countTickPlays()
+    const opsBeforeHid1 = mainAudio._ops.length
     fireNextTick()
+    const hid1Ops = mainAudio._ops.slice(opsBeforeHid1).map(o => o.op)
+    const hid1Live = [!mainAudio.paused, !mainAudio.muted, mainAudio.src === waitTickClipUrl, typeof mainAudio.onended]
+    if (typeof mainAudio.onended === 'function') mainAudio.onended()
     const afterHidTick = [
       countTickPlays() - ticksBeforeHid1,
+      hid1Ops,
+      hid1Live,
       wEnv.drainTones(),
       ka.src === silentUrl,
       ka._plays.length - kaPlaysAtWait,
+      activeTickTimers().length,
     ]
     // Paused keepalive loop while hidden -> restarted ONCE per tick at most (even if tick clip onended fires)
     ka.paused = true
     const kaPlaysBeforePaused = ka._plays.length
     const ticksBeforeHid2 = countTickPlays()
     fireNextTick()
+    const hid2Live = [!mainAudio.paused, typeof mainAudio.onended]
     const kaPlaysRightAfterTick = ka._plays.length - kaPlaysBeforePaused
     // Simulate keepalive staying paused when tick clip ends -> must NOT trigger a second keepalive play in the same tick
     ka.paused = true
-    mainAudio.onended?.()
+    if (typeof mainAudio.onended === 'function') mainAudio.onended()
     const kaPlaysAfterEnded = ka._plays.length - kaPlaysBeforePaused
     ka.paused = false
     wEnv.env.document.visibilityState = 'visible'
     wEnv.env.document.emit('visibilitychange')
-    check('waiting with Earbuds and Sounds on plays 1 short tick clip per 4 s (visible & hidden, no Web Audio), keeps loop silent, and restarts paused loop at most once per tick', [
+    check('waiting with Earbuds and Sounds on plays 1 live unmuted tick clip per 4 s (visible & hidden, no self-pause, live onended, no Web Audio), keeps loop silent, and restarts paused loop at most once per tick', [
       afterVisTick,
       afterHidTick,
       countTickPlays() - ticksBeforeHid2,
+      hid2Live,
       kaPlaysRightAfterTick,
       kaPlaysAfterEnded,
       ka.src === silentUrl,
     ], [
-      [1, [], true, 0, 1],
-      [1, [], true, 0],
+      [1, ['pause', 'play'], [true, true, true, 'function'], [], true, 0, 1],
+      [1, ['pause', 'play'], [true, true, true, 'function'], [], true, 0, 1],
       1,
+      [true, 'function'],
       1,
       1,
       true,
     ])
 
-    // Toggling Sounds OFF while waiting clears tick timer and keeps silent loop untouched; toggling ON resumes 4 s tick clip
+    // Toggling Sounds OFF while a tick clip is actively playing stops that clip and clears timer; toggling ON resumes live tick clips
     const kaPlaysBeforeSounds = ka._plays.length
+    fireNextTick()
+    const playingBeforeSoundsOff = [!mainAudio.paused, typeof mainAudio.onended]
     wEnv.clickSwitch('sounds')
-    const afterSoundsOff = [ka.src === silentUrl, ka._plays.length === kaPlaysBeforeSounds, activeTickTimers().length]
+    const afterSoundsOff = [
+      mainAudio.paused,
+      mainAudio.onended,
+      ka.src === silentUrl,
+      ka._plays.length === kaPlaysBeforeSounds,
+      activeTickTimers().length,
+    ]
     wEnv.clickSwitch('sounds')
     const ticksBeforeResumed = countTickPlays()
+    const opsBeforeResumed = mainAudio._ops.length
     fireNextTick()
-    const afterSoundsOn = [ka.src === silentUrl, ka._plays.length === kaPlaysBeforeSounds, countTickPlays() - ticksBeforeResumed]
-    check('toggling Sounds off/on during waiting stops/resumes 4 s tick clips while keeping silent loop unchanged', [
+    const afterSoundsOn = [
+      ka.src === silentUrl,
+      ka._plays.length === kaPlaysBeforeSounds,
+      countTickPlays() - ticksBeforeResumed,
+      mainAudio._ops.slice(opsBeforeResumed).map(o => o.op),
+      !mainAudio.paused,
+      typeof mainAudio.onended,
+    ]
+    if (typeof mainAudio.onended === 'function') mainAudio.onended()
+    check('toggling Sounds off/on during waiting stops active tick clip and resumes live 4 s tick clips while keeping silent loop unchanged', [
+      playingBeforeSoundsOff,
       afterSoundsOff,
       afterSoundsOn,
-    ], [[true, true, 0], [true, true, 1]])
+    ], [[true, 'function'], [true, null, true, true, 0], [true, true, 1, ['pause', 'play'], true, 'function']])
 
     // Leaving waiting into speaking clears tick timer and keeps silent loop
     const wItem = wEnv.env.itemsById.get('w1')
@@ -4003,20 +4044,23 @@ async function main() {
       activeTickTimers().length,
     ], ['speaking', true, 0])
 
-    // Leaving waiting into idle (Cancel) clears tick timer and keeps silent loop
+    // Leaving waiting into idle (Cancel) stops an active tick clip, clears tick timer, and keeps silent loop
     wEnv.env.clickButton('Stop')
     wEnv.env.window._voice_talk({ item: null, text: 'cancel tick' })
     await flush()
-    const inWait2 = [ka.src === silentUrl, activeTickTimers().length]
+    fireNextTick()
+    const inWait2 = [ka.src === silentUrl, activeTickTimers().length, !mainAudio.paused, typeof mainAudio.onended]
     wEnv.env.clickButton('Cancel')
     await flush()
-    check('leaving waiting on Cancel clears tick timer and keeps silent loop', [
+    check('leaving waiting on Cancel stops active tick clip, clears tick timer, and keeps silent loop', [
       inWait2,
       wEnv.env.window._talker.state.phase,
       wEnv.env.window._talker.state.status,
+      mainAudio.paused,
+      mainAudio.onended,
       ka.src === silentUrl,
       activeTickTimers().length,
-    ], [[true, 1], 'idle', 'Cancelled (chat continues).', true, 0])
+    ], [[true, 1, true, 'function'], 'idle', 'Cancelled (chat continues).', true, null, true, 0])
 
     // Toggling Earbuds OFF mid-wait hands off cleanly to Web Audio tick; toggling ON hands back to audio-element clip (never both)
     wEnv.env.window._voice_talk({ item: null, text: 'handoff tick' })
@@ -7561,15 +7605,35 @@ async function main() {
     await flush()
     pTickHand.drainTones()
     pTickHand.clickSwitch('pocket')
-    // While Pocket is on, 4 s timer plays short tick clip on audio element (2 plays in 8 s), zero Web Audio tones
+    // While Pocket is on, 4 s timer plays live unmuted tick clip on audio element (2 plays in 8 s), zero Web Audio tones
     const pocketTickClip = pTickHand.ctx._talker_wait_tick_clip_url()
-    const clipsBeforePocket = pTickHand.env.audios[0]._plays.filter(p => !p.muted && p.src === pocketTickClip).length
-    pTickHand.clock.advance(8000)
+    const pAudio = pTickHand.env.audios[0]
+    const clipsBeforePocket = pAudio._plays.filter(p => !p.muted && p.src === pocketTickClip).length
+    const opsBeforeP1 = pAudio._ops.length
+    pTickHand.clock.advance(4000)
+    const p1State = [
+      pAudio._ops.slice(opsBeforeP1).map(o => o.op),
+      !pAudio.paused,
+      !pAudio.muted,
+      pAudio.src === pocketTickClip,
+      typeof pAudio.onended,
+    ]
+    if (typeof pAudio.onended === 'function') pAudio.onended()
+    const opsBeforeP2 = pAudio._ops.length
+    pTickHand.clock.advance(4000)
+    const p2State = [
+      pAudio._ops.slice(opsBeforeP2).map(o => o.op),
+      !pAudio.paused,
+      !pAudio.muted,
+      pAudio.src === pocketTickClip,
+      typeof pAudio.onended,
+    ]
     const tonesInPocket = pTickHand.drainTones()
-    const clipsInPocket = pTickHand.env.audios[0]._plays.filter(p => !p.muted && p.src === pocketTickClip).length - clipsBeforePocket
-    // Leave Pocket mid-wait -> Web Audio tick resumes, wake lock stays held because still waiting!
+    const clipsInPocket = pAudio._plays.filter(p => !p.muted && p.src === pocketTickClip).length - clipsBeforePocket
+    // Leave Pocket mid-wait while tick clip is active -> stops active tick clip, hands off to Web Audio, wake lock stays held!
     pTickHand.leaveBtn().emit('pointerdown', { pointerType: 'touch', isPrimary: true, pointerId: 1 })
     pTickHand.clock.advance(750)
+    const afterPocketLeaveClip = [pAudio.paused, pAudio.onended]
     pTickHand.clock.advance(4000)
     const tonesAfterLeave = pTickHand.drainTones()
     const wlStillHeldInWait = pTickHand.wl.sentinels[0]?.releaseCalls
@@ -7582,7 +7646,10 @@ async function main() {
     pWithEb.clickSwitch('pocket')
     pWithEb.leaveBtn().emit('pointerdown', { pointerType: 'touch', isPrimary: true, pointerId: 2 })
     pWithEb.clock.advance(750)
-    check('Pocket: mid-wait plays audio tick clips (no Web Audio), hands off to Web Audio on leave; with Earbuds on, Pocket writes no storage and leaves Media Session active', [
+    check('Pocket: mid-wait plays live unmuted audio tick clips (no self-pause, no Web Audio), stops clip and hands off to Web Audio on leave; with Earbuds on, Pocket writes no storage and leaves Media Session active', [
+      p1State,
+      p2State,
+      afterPocketLeaveClip,
       tonesInPocket,
       clipsInPocket,
       tonesAfterLeave,
@@ -7590,6 +7657,9 @@ async function main() {
       pWithEb.storageWrites.length - writesAfterEarbuds,
       pWithEb.mediaSession.handlers.size,
     ], [
+      [['pause', 'play'], true, true, true, 'function'],
+      [['pause', 'play'], true, true, true, 'function'],
+      [true, null],
       [],
       2,
       ['740'],
@@ -7996,10 +8066,14 @@ async function main() {
     // Toolbar gains second floor of guests -> height updates 44 -> 88
     dockEnv.env.window._key_buttons_pill.change({ drawn: true, height: 88, glass: customGlass })
     const drawn88 = [panelEl().className, panelEl().style.bottom, styleEl().textContent.includes('bottom: 88px;')]
-    // Press pill while listening -> does NOT close or corrupt active turn
+    // Press pill while listening -> does NOT close or corrupt active turn, and title is neutral 'Voice chat'
     dockEnv.env.clickButton('Talk')
     dockEnv.env.window._key_buttons_pill.press()
-    const pressWhileListening = [dockEnv.env.window._talker.state.open, dockEnv.env.window._talker.state.phase]
+    const pressWhileListening = [
+      dockEnv.env.window._talker.state.open,
+      dockEnv.env.window._talker.state.phase,
+      dockEnv.env.window._key_buttons_pill.title,
+    ]
     dockEnv.env.clickButton('Cancel')
     // Second press on pill while open & idle -> closes panel by same path as Close, unlights pill
     dockEnv.env.window._key_buttons_pill.press()
@@ -8026,9 +8100,57 @@ async function main() {
       [true, 'talker-panel docked', '44px', true, true, true, true],
       [true, 'idle', false, true, 'Close voice chat', true],
       ['talker-panel docked', '88px', true],
-      [true, 'listening'],
+      [true, 'listening', 'Voice chat'],
       [false, true, false, 'Open voice chat', true],
       [false, 'talker-panel', ''],
+    ])
+
+    // (b2) Pill title across every phase: Open voice chat (closed), Close voice chat (open idle), neutral Voice chat (listening/waiting/speaking)
+    const titleEnv = makeStep1Env({ withMediaSession: false })
+    const tBase = `#chat/vault/0 #_agent/vault\n${userTag}[voice] title check`
+    titleEnv.env.onCreate = () => {
+      const it = { id: 'pt0', saved_id: 'spt0', label: '#chat/vault/0', name: '#chat/vault/0', text: tBase }
+      titleEnv.env.setItem(it)
+      return it
+    }
+    titleEnv.ctx._init()
+    const titleClosed = titleEnv.env.window._key_buttons_pill.title
+    titleEnv.env.window._key_buttons_pill.press()
+    const titleIdleOpen = titleEnv.env.window._key_buttons_pill.title
+    titleEnv.env.clickButton('Talk')
+    const titleListening = titleEnv.env.window._key_buttons_pill.title
+    titleEnv.env.clickButton('Cancel')
+    titleEnv.env.window._voice_talk({ item: null, text: 'title check' })
+    await flush()
+    const titleWaiting = titleEnv.env.window._key_buttons_pill.title
+    const tSrc = makeInert('Hi.')
+    const tFull = `${tBase}\n${agentTag(PUB_FOOTER)}\n${tSrc}`
+    titleEnv.env.itemsById.get('pt0').text = tFull
+    titleEnv.env.rawById.set('pt0', { text: tFull, vaultScan: { candidates: [candFor(tFull, tSrc, 'Hi.')] } })
+    titleEnv.env.intervals[0].fn()
+    await flush()
+    await flush()
+    const titleSpeaking = titleEnv.env.window._key_buttons_pill.title
+    titleEnv.env.clickButton('Stop')
+    const titleBackIdle = titleEnv.env.window._key_buttons_pill.title
+    titleEnv.env.window._key_buttons_pill.press()
+    const titleBackClosed = titleEnv.env.window._key_buttons_pill.title
+    check('Pill title matches press action across every phase (Open / Close in idle / neutral Voice chat when active)', [
+      titleClosed,
+      titleIdleOpen,
+      titleListening,
+      titleWaiting,
+      titleSpeaking,
+      titleBackIdle,
+      titleBackClosed,
+    ], [
+      'Open voice chat',
+      'Close voice chat',
+      'Voice chat',
+      'Voice chat',
+      'Voice chat',
+      'Close voice chat',
+      'Open voice chat',
     ])
 
     // (c) Part B small cleanups: options row drops border-top while keeping 8px margin-top + 8px padding-top; close uses SVG
@@ -8060,21 +8182,27 @@ async function main() {
     stEnv.env.intervals[0].fn()
     await flush()
     await flush()
-    const statusSrc = stEnv.env.audios[0].src
+    const stAudio = stEnv.env.audios[0]
+    const statusSrc = stAudio.src
+    const stPausesBefore = stAudio._pauses
+    const stPlaysBefore = stAudio._plays.length
     const kaSt = stEnv.env.audios[1]
     kaSt.paused = true
     const kaPlaysBefore = kaSt._plays.length
     const tickTimer = stEnv.env.timeouts.find(t => !t.cleared && t.ms === 4000)
     tickTimer?.fn()
-    check('Part C: 4 s tick does not interrupt active spoken status on audio element while still restarting paused keepalive once', [
-      stEnv.env.audios[0].src === statusSrc && statusSrc.startsWith('blob:'),
+    check('Part C: 4 s tick does not pause or replace active spoken status on audio element while still restarting paused keepalive once', [
+      stAudio.src === statusSrc && statusSrc.startsWith('blob:'),
+      stAudio.paused,
+      stAudio._pauses - stPausesBefore,
+      stAudio._plays.length - stPlaysBefore,
       kaSt._plays.length - kaPlaysBefore,
-    ], [true, 1])
+    ], [true, false, 0, 0, 1])
 
     // (e) Part D: talker.md mentions lower toolbar + fallback round button, says Earbuds without (try); header documents contract
     check('Part D: talker.md and talker.js header document pill contract and drop (try)', [
       md.includes('lower toolbar'),
-      md.includes('round button at the lower right'),
+      md.includes('round button at the lower right when the pill is not shown'),
       md.includes('**Earbuds**'),
       md.includes('(try)'),
       jsHeader.includes('_key_buttons_pill'),
