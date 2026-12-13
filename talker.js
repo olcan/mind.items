@@ -1,32 +1,89 @@
 // talker.js
 // First-version in-page voice chat for MindPage (designed for iPhone home-screen WebKit, where no
 // browser extension runs). Registers `window._voice_talk` (with `supportsText = true`, and without
-// `supportsBackgroundText`) when no function is already present on `window` so an extension wins.
+// `supportsBackgroundText`) on writable non-shared pages only when no function is already present
+// on `window` so an extension wins. Prerequisites (not declared as automatic dependencies so
+// `talker` stays standalone): install `chat/vault` for new chats, and an item that defines
+// `window._customize_child` (such as `todoer`) for follow-ups.
 //
 // Pipeline:
+// - Launcher: shows a small round launcher button fixed near the bottom right above the key strip
+//   while the panel is closed and `talker` owns `window._voice_talk` (hidden on read-only or
+//   shared pages). Tapping it opens the panel idle without starting the microphone.
 // - Listening: getUserMedia -> AudioWorklet (ScriptProcessorNode fallback) -> resampled 16 kHz
 //   mono PCM s16le -> wss://stt-rt.soniox.com/transcribe-websocket via subprotocol
-//   `['soniox-api-key', key]` (no `api_key` in the JSON start frame; model stt-rt-v6).
+//   `['soniox-api-key', key]` (no `api_key` in the JSON start frame; model stt-rt-v6). Checks
+//   incoming live tokens against both saved keys and the active turn's keys before updating state
+//   or the panel; fails without sending if the microphone track ends or is muted involuntarily (a
+//   later unmute does not resume the turn); submits only after Soniox returns both its
+//   post-finalize final `<fin>` marker and its `finished` response within 6 s, in whichever frames
+//   they arrive (with no unfinalized tail and no lost audio; the one exception is an interrupted
+//   recording kept only as an in-memory draft requiring a deliberate `Send`).
+// - Spoken phrases: ending a sentence with `send message` (or `same message`, as heard for
+//   `send message` on spoken send only) followed by a pause sends the message without the phrase;
+//   ending with `cancel message` followed by a pause cancels it at once.
 // - Sending: narrows transcript strictly to plain single-line text behind the fixed `[voice] `
-//   prefix; drops empty transcripts and transcripts ending in "cancel message". New chats invoke
-//   `window._create('/vault ' + payload, { command: true, edit: false, save: true, return_alerts: true })`.
-//   Follow-ups allocate the lowest unused `/<n>` child label under the thread's last chat only
-//   when `window._customize_child` returns a non-empty string for that item.
-// - Reply: polls every 2 s (up to 10 min) reading ONLY the app's validated `vaultScan.candidates`
-//   via `window.__item(id)` while showing the item's live status text.
+//   prefix (no bare domains; every slash between letters or digits becomes a space — `and/or` ->
+//   `and or`, `24/7` -> `24 7` — and all other slashes are dropped so saved text stays literal
+//   regardless of any device's shortcut hosts); drops empty transcripts and transcripts ending in
+//   `cancel message`. New chats invoke
+//   `window._create('/vault ' + payload, { command: true, edit: false, save: true, return_alerts: true })`
+//   without opening the editor. Follow-ups allocate the lowest unused `/<n>` child label under the
+//   thread's last chat only when `window._customize_child` returns a non-empty string for that
+//   item. When idle on a thread with no draft, `Tell` (`Tell me about this`) asks about the item
+//   the panel names as a child chat (with no naming prompt and no fresh chat fallback), and `New`
+//   (`New chat`) starts listening for a new chat at once when both keys are saved (and after the
+//   keys dialog only on the next tap of `New`).
+// - Unnamed target: when the round launcher opens on a selected item that accepts chat children
+//   but has no unique label yet (and default naming is ready), the panel shows
+//   `item selected on open` without naming it on open (the unnamed pin clears on Close or an empty
+//   reopen); on the first write (`Tell` or a spoken/typed follow-up), `window._voice_talk_name`
+//   rechecks that the same item is still selected and silently assigns the default label before
+//   creating the child chat. A refused naming creates no child (a cancel observed before child
+//   creation prevents the child while leaving the assigned label).
+// - Interrupted-recording draft: if a recording stops because the page was left or capture failed
+//   after words were heard (and none matched a saved API key), keeps the narrowed partial text as
+//   an in-memory draft with `Send` (to that recording's destination), `As new` (`Send as new chat`,
+//   when the recording targeted a thread), and `Discard` (`Keys` is omitted while a draft is held;
+//   never stored; cleared on send, discard, Close, or disposal; never triggered by media commands).
+// - Wake lock: requests a screen wake lock (`navigator.wakeLock.request('screen')`) in every
+//   active phase (listening, finalizing, waiting, speaking, and replay), re-requested if the page
+//   becomes visible again and released when idle, closed, or disposed.
+// - Reply: while the page is in the foreground (or hidden with `Earbuds (try)` / `Pocket` on),
+//   polls every 2 s (up to 10 min) for the bridge publisher's canonical reply attached directly
+//   after the submitted user turn, reading ONLY the app's validated `vaultScan.candidates` via
+//   `window.__item(id)` while showing the item's live status text.
 // - Speaking: takes text above the first line containing only `---`, strips light Markdown, caps
 //   at 1,200 UTF-16 code units, posts JSON to https://api.x.ai/v1/tts (voice `eve`), and plays
 //   through the single <audio> element unlocked synchronously during the user's tap.
 // - Keys: `mindpage_soniox_api_key` and `mindpage_xai_api_key` in localStorage, prompted via one
 //   native `window._modal` plain-text dialog per missing key (`autocomplete: 'off'`). Keys are
 //   read only on demand, never kept on `window._talker`, never logged, and never put into item
-//   text or panel messages.
+//   text or panel messages. After saving keys during a voice talk, tap `Talk` or `New` again so
+//   recording starts inside a fresh tap (sending supplied text proceeds immediately); use `Keys`
+//   when idle to inspect or forget saved keys.
+// - Background: leaving the foreground stops recording without sending (keeping narrowed key-free
+//   words as an in-memory draft if any were heard), pauses reply polling, aborts any in-flight
+//   speech download, and stops playback (even if the item's code was just updated); pending
+//   waiting resumes once visible again. With `Earbuds (try)` or `Pocket` on, a hidden page still
+//   stops listening, and goes on waiting for a reply, fetching its speech, and playing it.
 // - Feedback sounds (`Sounds` switch, default on, `mindpage_talker_sounds`): low-volume Web Audio
 //   tones generated by the page (no sound files, no network) for listening started, message sent,
 //   waiting ticks every 4 s after chat creation, cancelled, and failures. The tone AudioContext is
 //   created or resumed inside unlock taps (and resumed on Send/Cancel/Stop/Replay taps), closed on
 //   Sounds off, panel Close, and dispose; tones before unlock or on unavailable/suspended contexts
 //   drop silently.
+// - Spoken status (while waiting with `Sounds` on and not paused in the background): speaks a
+//   status only when it has the form `<name> is <verb> ...` with one of the known verbs (whoever
+//   wrote it, with `<name>` left out; Markdown is removed first so words in backticks are spoken
+//   as plain words) or is a worker's phase (`reserved`, `queued`, `starting`, `executing`,
+//   `finishing`); every other status is shown in the panel but not spoken. At most one at a time,
+//   requests start at least 4 s apart, never queued, only an immediate repeat of the same text is
+//   skipped (so a status that comes back after another one is spoken again), never stored for
+//   `Replay`, sent to xAI's speech service like a reply's text with fetch and playback errors
+//   swallowed, and immediately aborted or stopped when the reply arrives, on `Cancel`/`Stop`/
+//   `Close`, or when leaving the page pauses the wait (with `Earbuds (try)` or `Pocket` on it can
+//   continue).
 // - Earbud tap trial (`Earbuds (try)` switch, default off, `mindpage_talker_earbuds`; hidden when
 //   `navigator.mediaSession` is absent): while on and the panel is open, best-effort loops a
 //   generated silent WAV on a second `<audio>` element, sets Media Session metadata to
@@ -40,14 +97,20 @@
 //   listening but does not pause waiting or stop speaking. Turning it off, closing the panel, or
 //   disposing releases the silent audio element and removes all Media Session handlers.
 // - Pocket mode (`Pocket` switch, in memory only, off whenever the panel opens, offered in every
-//   phase): mounts a translucent blurred dark full-viewport cover (60% black with 12 px backdrop
-//   blur, falling back to 85% black) above every app layer (z-index 1100) that swallows pointer,
-//   touch, mouse, wheel, selection, drag, and context-menu events without capturing the keyboard,
-//   displays only the phase word, status line, and an optional wake-lock warning in light grey,
-//   keeps the screen wake lock requested even in idle, and activates Media Session and background
-//   keepalive as if `Earbuds (try)` were on without writing storage or changing its switch look or
-//   `Taps:`. Left by holding the cover's button for 750 ms (cancelled once moved > 10 px) or
-//   swiping up >= 120 px from the button, or by closing or disposal.
+//   phase; writes no pocket or voice-switch preference to storage and adds nothing to `Taps:`):
+//   mounts a translucent blurred dark full-viewport cover (60% black with 12 px backdrop blur,
+//   falling back to 85% black) above every app layer (z-index 1100) that swallows pointer, touch,
+//   mouse, wheel, selection, drag, and context-menu events without capturing the keyboard (earlier
+//   page capture listeners can still observe events), displays only the phase word, the panel's
+//   status line verbatim (including any names in it, while omitting the thread, transcript, and
+//   kept draft; adds no new network send, though existing `Sounds` status speech still runs), and
+//   `The screen may lock.` in light grey when wake lock is unavailable or refused, keeps the
+//   screen wake lock requested even in idle (leaving releases it only when idle), and activates
+//   Media Session and background keepalive as if `Earbuds (try)` were on without changing its
+//   switch look, running hidden mic probes when `Earbuds (try)` is off, or writing preferences.
+//   Left from one contact starting inside `Hold or swipe up to leave` by holding 750 ms (cancelled
+//   if moved > 10 px or off the button) or swiping up >= 120 px, or by closing or disposal. It
+//   cannot stop the phone's own edge swipes, and keeping the screen awake uses more battery.
 
 const _talker_code = typeof _this != 'undefined' ? _this?.deephash ?? null : null
 const _talker_id = typeof _this != 'undefined' ? _this?.id ?? null : null
