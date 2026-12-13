@@ -11,8 +11,8 @@
 //   (window._shortcuts ??= {})['my section'] = [{ keys: 'g', does: 'what the key does', when: 'when it applies', active: () => true, context: 'window' }]
 // A section's name and an entry's `keys`, `does` and `when` are shown as text and as nothing
 // else: no markup, no link, and no address made into one. `context`, `active` and `when` are
-// optional. A context is one of _SHORTCUTS_CONTEXTS, `all`, or a list of them; an entry without
-// one belongs to the window (where the app hands items the keys nothing else took). `active` is
+// optional. A context is `window` (the default, where the app hands items the keys nothing else
+// took), `box`, `editor` (_SHORTCUTS_CONTEXTS), `all`, or a list of them. `active` is
 // the item's own test of whether the key would do something at this moment: the menu opens on
 // what the keys do NOW (the owner, 2026-11-25: "just list keys that actually do something in the
 // current context") and asks it ONCE, at the key that opens it, while the page still is as its
