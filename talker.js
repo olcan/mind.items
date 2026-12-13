@@ -8,16 +8,22 @@
 //
 // Pipeline:
 // - Toolbar pill and fallback launcher: offers one button as data (`{ name, icon, box, label,
-//   title, on, press, change }`) on `window._key_buttons_pill` and calls
+//   title, on, sheet, press, change }`) on `window._key_buttons_pill` and calls
 //   `window._key_buttons?.pill?.()` whenever `talker` owns `window._voice_talk` on a writable
 //   non-shared page (withdrawing it otherwise or on disposal). `key_buttons` draws the pill in
-//   the full-width bottom strip and reports `{ drawn, height, glass }` through `change` whenever
-//   drawn state, toolbar height (one or two floors), or backdrop glass changes (including
-//   `drawn: false` on desktop lower-right layout, keyboard up, too-narrow width, or disposal).
-//   Neither item reads the other's elements or classes. While the pill is drawn, the round
-//   launcher hides, the pill lights while open and closes an idle panel by the same path as
-//   Close, and the panel docks full-width on top of the toolbar in its glass; otherwise the
-//   round launcher at the lower right and the floating card stay in use in the same glass.
+//   the full-width bottom strip and reports `{ drawn, height, glass, layer }` through `change`
+//   whenever drawn state, toolbar height (one or two floors), backdrop glass, or glass `layer`
+//   changes (including `drawn: false` on desktop lower-right layout, keyboard up, too-narrow
+//   width, or disposal). Neither item reads the other's elements or classes. While the pill is
+//   drawn, the round launcher hides, the pill lights while open and closes an idle panel by the
+//   same path as Close, and the panel docks full-width on top of the toolbar: while open and
+//   docked, `sheet` is true on the registration and a single `.talker-sheet` element on the
+//   reported `layer` carries the unified frosted glass (tint, blur, top border, upward shadow)
+//   from the panel's top edge to the window's bottom (following panel height via synchronous
+//   measurement and ResizeObserver), while `.talker-panel.docked` sits above it (`layer + 1`)
+//   with no fill, blur, border, or shadow of its own and `key_buttons` drops its own glass.
+//   Otherwise the round launcher at the lower right and the floating card stay in use in the
+//   same glass.
 // - Listening: getUserMedia -> AudioWorklet (ScriptProcessorNode fallback) -> resampled 16 kHz
 //   mono PCM s16le -> wss://stt-rt.soniox.com/transcribe-websocket via subprotocol
 //   `['soniox-api-key', key]` (no `api_key` in the JSON start frame; model stt-rt-v6). Checks
@@ -369,9 +375,17 @@ function _talker_sanitize_glass(raw) {
   }
 }
 
-function _talker_css(glass = _TALKER_GLASS_DEFAULT, barHeight = 44) {
+const _TALKER_LAYER_DEFAULT = 87
+
+function _talker_sanitize_layer(raw) {
+  const n = Number(raw)
+  return Number.isFinite(n) && n >= 0 && n <= 1000 ? Math.round(n) : _TALKER_LAYER_DEFAULT
+}
+
+function _talker_css(glass = _TALKER_GLASS_DEFAULT, barHeight = 44, sheetLayer = _TALKER_LAYER_DEFAULT) {
   const g = _talker_sanitize_glass(glass)
   const bh = Number.isFinite(barHeight) && barHeight >= 0 && barHeight <= 400 ? Math.round(barHeight) : 44
+  const sl = _talker_sanitize_layer(sheetLayer)
   const pad = Math.max(24, Math.ceil(g.shadow_blur * 3))
   return `
 .talker-panel {
@@ -415,12 +429,34 @@ function _talker_css(glass = _TALKER_GLASS_DEFAULT, barHeight = 44) {
   max-width: none;
   max-height: calc(100vh - ${bh}px - env(safe-area-inset-top, 0px));
   max-height: calc(100dvh - ${bh}px - env(safe-area-inset-top, 0px));
+  z-index: ${sl + 1};
+  padding-top: 13px;
   border-radius: 0;
-  border-right: 0;
-  border-bottom: 0;
-  border-left: 0;
+  border: 0;
+  background: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: none;
+  -webkit-clip-path: none;
+  clip-path: none;
+}
+.talker-sheet {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  width: 100%;
+  box-sizing: border-box;
+  z-index: ${sl};
+  border: 0;
+  border-top: 1px solid ${g.border};
+  background: ${g.fill};
+  -webkit-backdrop-filter: blur(${g.blur});
+  backdrop-filter: blur(${g.blur});
+  box-shadow: 0 0 ${g.shadow_blur}px ${g.shadow};
   -webkit-clip-path: inset(-${pad}px 0 0 0);
   clip-path: inset(-${pad}px 0 0 0);
+  pointer-events: none;
 }
 .talker-panel[hidden] { display: none; }
 .talker-head {
@@ -2066,14 +2102,21 @@ function _talker_create() {
   let pocketHoldTouchId = null
   let pocketStartX = null
   let pocketStartY = null
-  let pillHost = { drawn: false, height: 0, glass: { ..._TALKER_GLASS_DEFAULT } }
+  let pillHost = { drawn: false, height: 0, glass: { ..._TALKER_GLASS_DEFAULT }, layer: _TALKER_LAYER_DEFAULT }
   let ownPill = null
   let lastPillSig = ''
+  let sheetMounted = false
+  let sheetObserver = null
 
   const style = document.createElement('style')
   style.dataset.talker = 'style'
   style.textContent = _TALKER_CSS
   document.head.appendChild(style)
+
+  const sheet = document.createElement('div')
+  sheet.className = 'talker-sheet'
+  sheet.dataset.talker = 'sheet'
+  sheet.setAttribute('aria-hidden', 'true')
 
   const panel = document.createElement('div')
   panel.className = 'talker-panel'
@@ -3228,22 +3271,86 @@ function _talker_create() {
     openFromLauncher()
   }
 
+  function measurePanelHeight() {
+    if (typeof panel.getBoundingClientRect == 'function') {
+      const r = panel.getBoundingClientRect()
+      if (r && Number.isFinite(r.height) && r.height > 0) return r.height
+    }
+    const oh = Number(panel.offsetHeight)
+    return Number.isFinite(oh) && oh > 0 ? oh : 0
+  }
+
+  function syncSheetRect() {
+    if (!sheetMounted || self.disposed || !self.state.open || !pillHost.drawn) return
+    const nextH = pillHost.height + measurePanelHeight() + 'px'
+    if (sheet.style && sheet.style.height !== nextH) sheet.style.height = nextH
+  }
+
+  function unmountSheet() {
+    if (sheetObserver) {
+      try {
+        sheetObserver.disconnect()
+      } catch {}
+      sheetObserver = null
+    }
+    if (sheetMounted) {
+      sheet.remove()
+      sheetMounted = false
+    }
+    if (sheet.style) sheet.style.height = ''
+  }
+
+  function syncSheet() {
+    const active = !self.disposed && _talker_live() && self.state.open && pillHost.drawn
+    if (!active) {
+      unmountSheet()
+      return
+    }
+    if (!sheetMounted) {
+      if (panel.parentNode === document.body && typeof document.body.insertBefore == 'function') {
+        document.body.insertBefore(sheet, panel)
+      } else {
+        document.body.appendChild(sheet)
+      }
+      sheetMounted = true
+      const RO =
+        typeof window.ResizeObserver == 'function'
+          ? window.ResizeObserver
+          : typeof ResizeObserver == 'function'
+            ? ResizeObserver
+            : null
+      if (RO) {
+        try {
+          sheetObserver = new RO(() => {
+            syncSheetRect()
+          })
+          sheetObserver.observe(panel)
+        } catch {
+          sheetObserver = null
+        }
+      }
+    }
+    syncSheetRect()
+  }
+
   function onPillChange(info) {
     if (self.disposed) return
     const drawn = !!info?.drawn
     const rawH = Number(info?.height)
     const height = drawn && Number.isFinite(rawH) && rawH > 0 ? Math.min(400, Math.round(rawH)) : 0
     const glass = _talker_sanitize_glass(info?.glass)
+    const layer = _talker_sanitize_layer(info?.layer)
     const same =
       pillHost.drawn === drawn &&
       pillHost.height === height &&
+      pillHost.layer === layer &&
       pillHost.glass.fill === glass.fill &&
       pillHost.glass.blur === glass.blur &&
       pillHost.glass.border === glass.border &&
       pillHost.glass.shadow === glass.shadow &&
       pillHost.glass.shadow_blur === glass.shadow_blur
     if (same) return
-    pillHost = { drawn, height, glass }
+    pillHost = { drawn, height, glass, layer }
     if (_talker_live()) render()
   }
 
@@ -3251,13 +3358,15 @@ function _talker_create() {
     const prev = ownPill
     ownPill = null
     lastPillSig = ''
-    pillHost = { drawn: false, height: 0, glass: pillHost.glass }
+    pillHost = { drawn: false, height: 0, glass: pillHost.glass, layer: pillHost.layer }
+    if (prev) prev.sheet = false
     if (prev && window._key_buttons_pill === prev) {
       delete window._key_buttons_pill
       try {
         if (!window._key_buttons?.disposed) window._key_buttons?.pill?.()
       } catch {}
     }
+    unmountSheet()
   }
 
   function syncPill() {
@@ -3275,8 +3384,9 @@ function _talker_create() {
       return
     }
     const on = !!self.state.open
+    const sheetOn = !!(on && pillHost.drawn)
     const title = !on ? 'Open voice chat' : self.state.phase === 'idle' ? 'Close voice chat' : 'Voice chat'
-    const sig = `${on ? 1 : 0}|${title}`
+    const sig = `${on ? 1 : 0}|${sheetOn ? 1 : 0}|${title}`
     if (!ownPill) {
       ownPill = {
         name: 'voice',
@@ -3285,12 +3395,14 @@ function _talker_create() {
         label: 'Voice',
         title,
         on,
+        sheet: sheetOn,
         press: onPillPress,
         change: onPillChange,
       }
     } else {
       ownPill.title = title
       ownPill.on = on
+      ownPill.sheet = sheetOn
     }
     const hostMissing = window._key_buttons_pill !== ownPill
     if (hostMissing) window._key_buttons_pill = ownPill
@@ -3305,6 +3417,7 @@ function _talker_create() {
   function render() {
     if (self.disposed || !_talker_live()) {
       withdrawPill()
+      unmountSheet()
       pocketOn = false
       cancelPocketHold()
       if (coverMounted) {
@@ -3328,10 +3441,11 @@ function _talker_create() {
     if (!st.open || !isSoundsOn()) closeToneAudio()
     const g = pillHost.glass
     const barH = pillHost.drawn ? pillHost.height : 44
-    const cssKey = `${g.fill}|${g.blur}|${g.border}|${g.shadow}|${g.shadow_blur}|${barH}`
+    const sl = pillHost.layer
+    const cssKey = `${g.fill}|${g.blur}|${g.border}|${g.shadow}|${g.shadow_blur}|${barH}|${sl}`
     if (cssKey !== renderedCssKey) {
       renderedCssKey = cssKey
-      style.textContent = _talker_css(g, barH)
+      style.textContent = _talker_css(g, barH, sl)
     }
     panel.className = pillHost.drawn ? 'talker-panel docked' : 'talker-panel'
     if (panel.style) panel.style.bottom = pillHost.drawn ? barH + 'px' : ''
@@ -3345,6 +3459,7 @@ function _talker_create() {
     })
     renderCover()
     if (!st.open) {
+      unmountSheet()
       transcriptEl.hidden = true
       finalEl.textContent = ''
       interimEl.textContent = ''
@@ -3405,7 +3520,10 @@ function _talker_create() {
 
     const buttons = _talker_buttons(st)
     const key = JSON.stringify(buttons)
-    if (key === renderedBtnKey) return
+    if (key === renderedBtnKey) {
+      syncSheet()
+      return
+    }
     renderedBtnKey = key
     while (actionsEl.firstChild) actionsEl.removeChild(actionsEl.firstChild)
     for (const el of placedBtns) el.remove()
@@ -3473,6 +3591,7 @@ function _talker_create() {
     if (actionsEl.style) {
       actionsEl.style.gridTemplateColumns = actionWeights.map(w => `minmax(0, ${w}fr)`).join(' ')
     }
+    syncSheet()
   }
 
   function dispatch(event, opts = null) {
@@ -4886,6 +5005,7 @@ function _talker_create() {
     coverPhaseEl.textContent = ''
     coverStatusEl.textContent = ''
     coverWakeEl.textContent = ''
+    unmountSheet()
     launcher.hidden = true
     launcher.remove()
     panel.remove()
