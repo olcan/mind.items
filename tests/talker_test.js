@@ -6928,7 +6928,7 @@ async function main() {
         return origRem(k)
       }
 
-      // Deterministic fake clock for timers (1499 ms vs 1500 ms hold boundary).
+      // Deterministic fake clock for timers (749 ms vs 750 ms hold boundary).
       let now = 1000
       const timers = []
       s.ctx.setTimeout = (fn, ms) => {
@@ -7248,9 +7248,9 @@ async function main() {
       pTurn.wl.requests.length,
       pTurn.wl.sentinels[0]?.releaseCalls,
     ]
-    // Leave pocket mode in idle via 1500 ms hold -> cover goes and wake lock is released!
+    // Leave pocket mode in idle via 750 ms hold -> cover goes and wake lock is released!
     pTurn.leaveBtn().emit('pointerdown', { pointerType: 'touch', isPrimary: true, pointerId: 1 })
-    pTurn.clock.advance(1500)
+    pTurn.clock.advance(750)
     const afterLeaveSnap = [
       pTurn.cover() === null,
       pTurn.switchBtn('pocket')?.getAttribute('aria-pressed'),
@@ -7312,7 +7312,7 @@ async function main() {
       pSwallow.leaveBtn().listenerCount('keyup'),
     ], [[], [], 0, 0, 0, 0])
 
-    // (e) Hold to leave timing (fake clock): tap does nothing, 1499 ms does nothing, 1500 ms leaves, leaving button first does nothing
+    // (e) Hold to leave timing (fake clock): tap does nothing, 749 ms does nothing, 750 ms leaves, leaving button first does nothing
     const pHold = makePocketEnv({ withMediaSession: false })
     pHold.ctx._init()
     pHold.launcher().emit('click')
@@ -7327,51 +7327,51 @@ async function main() {
     pHold.clock.advance(50)
     lbtn.emit('pointerup', { pointerType: 'touch', isPrimary: true, pointerId: 10, clientX: 170, clientY: 720 })
     lbtn.emit('click')
-    pHold.clock.advance(2000)
+    pHold.clock.advance(1000)
     const afterTap = [labelWhileTap, lbtn.textContent, pHold.cover() !== null]
-    // 2. Hold for 1499 ms then release does nothing
+    // 2. Hold for 749 ms then release does nothing
     lbtn.emit('pointerdown', { pointerType: 'touch', isPrimary: true, pointerId: 11, clientX: 170, clientY: 720 })
-    pHold.clock.advance(1499)
-    const at1499 = [pHold.cover() !== null, lbtn.textContent]
+    pHold.clock.advance(749)
+    const at749 = [pHold.cover() !== null, lbtn.textContent]
     lbtn.emit('pointerup', { pointerType: 'touch', isPrimary: true, pointerId: 11, clientX: 170, clientY: 720 })
     pHold.clock.advance(500)
-    const afterRelease1499 = [pHold.cover() !== null, lbtn.textContent]
-    // 3. Hold that leaves the button via pointerleave does nothing even past 1500 ms
+    const afterRelease749 = [pHold.cover() !== null, lbtn.textContent]
+    // 3. Hold that leaves the button via pointerleave does nothing even past 750 ms
     lbtn.emit('pointerdown', { pointerType: 'mouse', button: 0, isPrimary: true, pointerId: 12, clientX: 170, clientY: 720 })
-    pHold.clock.advance(800)
+    pHold.clock.advance(400)
     lbtn.emit('pointerleave', { pointerType: 'mouse', isPrimary: true, pointerId: 12, clientX: 50, clientY: 720 })
-    pHold.clock.advance(2000)
+    pHold.clock.advance(1000)
     const afterPointerLeave = [pHold.cover() !== null, lbtn.textContent]
     pHold.cover()?.emit('pointerup', { type: 'pointerup', pointerType: 'mouse', isPrimary: true, pointerId: 12, clientX: 50, clientY: 720 })
     // 4. Hold that slides finger off button via pointermove outside rect (<120 px up) does nothing
     lbtn.emit('pointerdown', { pointerType: 'touch', isPrimary: true, pointerId: 13, clientX: 170, clientY: 720 })
-    pHold.clock.advance(700)
+    pHold.clock.advance(350)
     lbtn.emit('pointermove', { pointerType: 'touch', isPrimary: true, pointerId: 13, clientX: 170, clientY: 650 })
-    pHold.clock.advance(2000)
+    pHold.clock.advance(1000)
     const afterMoveOff = [pHold.cover() !== null, lbtn.textContent]
     lbtn.emit('pointerup', { pointerType: 'touch', isPrimary: true, pointerId: 13, clientX: 170, clientY: 650 })
     // 5. Hold via touch-only events that moves sideways off button does nothing
     lbtn.emit('touchstart', { changedTouches: [{ identifier: 5, clientX: 170, clientY: 720 }] })
-    pHold.clock.advance(500)
+    pHold.clock.advance(300)
     lbtn.emit('touchmove', { touches: [{ identifier: 5, clientX: 300, clientY: 720 }] })
-    pHold.clock.advance(2000)
+    pHold.clock.advance(1000)
     const afterTouchMoveOff = [pHold.cover() !== null, lbtn.textContent]
     lbtn.emit('touchend', { changedTouches: [{ identifier: 5, clientX: 300, clientY: 720 }] })
-    // 6. Hold 1499 ms (still up), then 1 more ms = 1500 ms leaves!
+    // 6. Hold 749 ms (still up), then 1 more ms = 750 ms leaves!
     lbtn.emit('pointerdown', { pointerType: 'touch', isPrimary: true, pointerId: 14, clientX: 170, clientY: 720 })
-    pHold.clock.advance(1499)
-    const justBefore1500 = [pHold.cover() !== null, lbtn.textContent]
+    pHold.clock.advance(749)
+    const justBefore750 = [pHold.cover() !== null, lbtn.textContent]
     pHold.clock.advance(1)
-    const at1500 = [pHold.cover() === null, lbtn.textContent, pHold.switchBtn('pocket')?.getAttribute('aria-pressed'), pHold.wl.sentinels[0]?.releaseCalls]
-    check('Pocket: tap, 1499 ms hold, and moving off button do nothing; 1500 ms hold leaves (fake clock)', [
+    const at750 = [pHold.cover() === null, lbtn.textContent, pHold.switchBtn('pocket')?.getAttribute('aria-pressed'), pHold.wl.sentinels[0]?.releaseCalls]
+    check('Pocket: tap, 749 ms hold, and moving off button do nothing; 750 ms hold leaves (fake clock)', [
       afterTap,
-      at1499,
-      afterRelease1499,
+      at749,
+      afterRelease749,
       afterPointerLeave,
       afterMoveOff,
       afterTouchMoveOff,
-      justBefore1500,
-      at1500,
+      justBefore750,
+      at750,
     ], [
       ['Keep holding...', 'Hold or swipe up to leave', true],
       [true, 'Keep holding...'],
@@ -7461,30 +7461,30 @@ async function main() {
       afterCoverMouseSwipe,
     ], [true, true, true])
 
-    // 3. Moving > 10 px (11 px still inside button) cancels hold even past 1500 ms; <= 10 px or unmoved hold still leaves at 1500 ms
+    // 3. Moving > 10 px (11 px still inside button) cancels hold even past 750 ms; <= 10 px or unmoved hold still leaves at 750 ms
     const swMoveHold = await makeSwipeCase()
     swMoveHold.btn?.emit('pointerdown', { pointerType: 'touch', isPrimary: true, pointerId: 30, clientX: 195, clientY: 722 })
     const labelBeforeMove = swMoveHold.btn?.textContent
-    swMoveHold.ps.clock.advance(400)
+    swMoveHold.ps.clock.advance(200)
     swMoveHold.btn?.emit('pointermove', { pointerType: 'touch', isPrimary: true, pointerId: 30, clientX: 206, clientY: 722 })
     const labelAfter11px = swMoveHold.btn?.textContent
-    swMoveHold.ps.clock.advance(2000)
+    swMoveHold.ps.clock.advance(1000)
     const staysAfter11pxHold = swMoveHold.ps.cover() !== null
     swMoveHold.btn?.emit('pointerup', { pointerType: 'touch', isPrimary: true, pointerId: 30, clientX: 206, clientY: 722 })
-    // Small <= 10 px jitter inside button still leaves at 1500 ms (and not 1499 ms)
+    // Small <= 10 px jitter inside button still leaves at 750 ms (and not 749 ms)
     const swStill = await makeSwipeCase()
     swStill.btn?.emit('pointerdown', { pointerType: 'touch', isPrimary: true, pointerId: 31, clientX: 195, clientY: 722 })
     swStill.btn?.emit('pointermove', { pointerType: 'touch', isPrimary: true, pointerId: 31, clientX: 205, clientY: 722 })
-    swStill.ps.clock.advance(1499)
-    const jitterAt1499 = swStill.ps.cover() !== null
+    swStill.ps.clock.advance(749)
+    const jitterAt749 = swStill.ps.cover() !== null
     swStill.ps.clock.advance(1)
-    const jitterAt1500 = swStill.ps.cover() === null
-    check('Pocket: press moved 11 px inside button cancels hold past 1500 ms; hold within 10 px still leaves at 1500 ms', [
+    const jitterAt750 = swStill.ps.cover() === null
+    check('Pocket: press moved 11 px inside button cancels hold past 750 ms; hold within 10 px still leaves at 750 ms', [
       labelBeforeMove,
       labelAfter11px,
       staysAfter11pxHold,
-      jitterAt1499,
-      jitterAt1500,
+      jitterAt749,
+      jitterAt750,
     ], [
       'Keep holding...',
       'Hold or swipe up to leave',
@@ -7498,7 +7498,7 @@ async function main() {
     swNear.btn?.emit('pointerdown', { pointerType: 'touch', isPrimary: true, pointerId: 40, clientX: 84, clientY: 722 })
     swNear.btn?.emit('touchstart', { touches: [{ identifier: 40, clientX: 84, clientY: 722 }], changedTouches: [{ identifier: 40, clientX: 84, clientY: 722 }] })
     const nearLabel = swNear.btn?.textContent
-    swNear.ps.clock.advance(1500)
+    swNear.ps.clock.advance(750)
     const nearAfterHold = swNear.ps.cover() !== null
     swNear.btn?.emit('pointermove', { pointerType: 'touch', isPrimary: true, pointerId: 40, clientX: 84, clientY: 594 })
     swNear.btn?.emit('touchmove', { touches: [{ identifier: 40, clientX: 84, clientY: 594 }], changedTouches: [{ identifier: 40, clientX: 84, clientY: 594 }] })
@@ -7508,7 +7508,7 @@ async function main() {
     // Touch-only near miss at (84, 722)
     const swNearTouch = await makeSwipeCase()
     swNearTouch.btn?.emit('touchstart', { touches: [{ identifier: 41, clientX: 84, clientY: 722 }], changedTouches: [{ identifier: 41, clientX: 84, clientY: 722 }] })
-    swNearTouch.ps.clock.advance(1500)
+    swNearTouch.ps.clock.advance(750)
     const nearTouchHold = swNearTouch.ps.cover() !== null
     swNearTouch.btn?.emit('touchmove', { touches: [{ identifier: 41, clientX: 84, clientY: 594 }], changedTouches: [{ identifier: 41, clientX: 84, clientY: 594 }] })
     const nearTouchSwipe = swNearTouch.ps.cover() !== null
@@ -7529,7 +7529,7 @@ async function main() {
     swSeq.btn?.emit('pointerdown', { pointerType: 'touch', isPrimary: false, pointerId: 51, clientX: 195, clientY: 722 })
     swSeq.btn?.emit('touchstart', { touches: [contactA, contactB], changedTouches: [contactB] })
     const seqLabel = swSeq.btn?.textContent
-    swSeq.ps.clock.advance(1500)
+    swSeq.ps.clock.advance(750)
     const seqAfterHold = swSeq.ps.cover() !== null
     swSeq.btn?.emit('touchmove', { touches: [contactA, { identifier: 51, clientX: 195, clientY: 594 }], changedTouches: [{ identifier: 51, clientX: 195, clientY: 594 }] })
     const seqAfterSwipe = swSeq.ps.cover() !== null
@@ -7541,7 +7541,7 @@ async function main() {
     const grpLabel = swGrp.btn?.textContent
     swGrp.ps.clock.advance(55)
     swGrp.btn?.emit('touchend', { touches: [gA], changedTouches: [gB] })
-    swGrp.ps.clock.advance(1500)
+    swGrp.ps.clock.advance(750)
     const grpAfterHold = swGrp.ps.cover() !== null
     swGrp.cov?.emit('touchmove', { type: 'touchmove', touches: [{ identifier: 60, clientX: 20, clientY: 594 }], changedTouches: [{ identifier: 60, clientX: 20, clientY: 594 }] })
     const grpAfterSwipe = swGrp.ps.cover() !== null
@@ -7608,6 +7608,26 @@ async function main() {
       swDrag.ps.cover() !== null,
     ], [1, 0, 0, 0, true])
 
+    // 8. Sitting 4 (review 1): center press A (both event families) ignores second contact B's 128 px swipe and release on cover, and exits immediately on A's 120 px pointer move
+    const swTwoIds = await makeSwipeCase()
+    const tA = { identifier: 91, clientX: 195, clientY: 722 }
+    const tB = { identifier: 92, clientX: 20, clientY: 722 }
+    swTwoIds.btn?.emit('pointerdown', { pointerType: 'touch', isPrimary: true, pointerId: 101, clientX: 195, clientY: 722 })
+    swTwoIds.btn?.emit('touchstart', { touches: [tA], changedTouches: [tA] })
+    swTwoIds.cov?.emit('pointerdown', { type: 'pointerdown', pointerType: 'touch', isPrimary: false, pointerId: 102, clientX: 20, clientY: 722 })
+    swTwoIds.cov?.emit('touchstart', { type: 'touchstart', touches: [tA, tB], changedTouches: [tB] })
+    swTwoIds.cov?.emit('pointermove', { type: 'pointermove', pointerType: 'touch', isPrimary: false, pointerId: 102, clientX: 20, clientY: 594 })
+    swTwoIds.cov?.emit('touchmove', { type: 'touchmove', touches: [tA, { identifier: 92, clientX: 20, clientY: 594 }], changedTouches: [{ identifier: 92, clientX: 20, clientY: 594 }] })
+    swTwoIds.cov?.emit('pointerup', { type: 'pointerup', pointerType: 'touch', isPrimary: false, pointerId: 102, clientX: 20, clientY: 594 })
+    swTwoIds.cov?.emit('touchend', { type: 'touchend', touches: [tA], changedTouches: [{ identifier: 92, clientX: 20, clientY: 594 }] })
+    const stillCoveredAfterB = swTwoIds.ps.cover() !== null
+    swTwoIds.cov?.emit('pointermove', { type: 'pointermove', pointerType: 'touch', isPrimary: true, pointerId: 101, clientX: 195, clientY: 602 })
+    const leftOnAPointerMove = swTwoIds.ps.cover() === null
+    check('Pocket: center press A ignores second contact B swipe and release on cover, and exits immediately on A 120 px pointer move', [
+      stillCoveredAfterB,
+      leftOnAPointerMove,
+    ], [true, true])
+
     // (f) Media commands with Earbuds (try) OFF and Pocket ON: play starts listening, pause sends, background wait continues,
     //     Earbuds switch look & storage untouched, Taps: hidden/empty; leaving Pocket restores switch state so play is not handled
     const pMedia = makePocketEnv({ withMediaSession: true })
@@ -7663,7 +7683,7 @@ async function main() {
     // Capture a stale reference to the play handler before leaving Pocket
     const stalePlayHandler = pMedia.mediaSession.handlers.get('play')
     pMedia.leaveBtn()?.emit('pointerdown', { pointerType: 'touch', isPrimary: true, pointerId: 1 })
-    pMedia.clock.advance(1500)
+    pMedia.clock.advance(750)
     const afterPocketOff = [
       [...pMedia.mediaSession.handlers.keys()],
       pMedia.mediaSession.metadata,
@@ -7736,7 +7756,7 @@ async function main() {
     const tonesInPocket = pTickHand.drainTones()
     // Leave Pocket mid-wait -> Web Audio tick resumes, wake lock stays held because still waiting!
     pTickHand.leaveBtn().emit('pointerdown', { pointerType: 'touch', isPrimary: true, pointerId: 1 })
-    pTickHand.clock.advance(1500)
+    pTickHand.clock.advance(750)
     pTickHand.clock.advance(4000)
     const tonesAfterLeave = pTickHand.drainTones()
     const wlStillHeldInWait = pTickHand.wl.sentinels[0]?.releaseCalls
@@ -7748,7 +7768,7 @@ async function main() {
     const writesAfterEarbuds = pWithEb.storageWrites.length
     pWithEb.clickSwitch('pocket')
     pWithEb.leaveBtn().emit('pointerdown', { pointerType: 'touch', isPrimary: true, pointerId: 2 })
-    pWithEb.clock.advance(1500)
+    pWithEb.clock.advance(750)
     check('Pocket: mid-wait tick hands off to Web Audio on leave; with Earbuds on, Pocket writes no storage or Taps: entry and leaves Media Session active', [
       tonesInPocket,
       tonesAfterLeave,
@@ -7830,7 +7850,7 @@ async function main() {
     await flush()
     const staleRelBeforeExit = pStale.wl.sentinels.map(s => s.releaseCalls)
     pStale.leaveBtn()?.emit('pointerdown', { pointerType: 'touch', isPrimary: true, pointerId: 1 })
-    pStale.clock.advance(1500)
+    pStale.clock.advance(750)
     const staleRelAfterExit = pStale.wl.sentinels.map(s => s.releaseCalls)
 
     // Stale A rejection while B is still pending keeps warning hidden
@@ -7900,10 +7920,10 @@ async function main() {
     pVis.clickSwitch('pocket')
     await flush()
     pVis.leaveBtn().emit('pointerdown', { pointerType: 'touch', isPrimary: true, pointerId: 1 })
-    pVis.clock.advance(500)
+    pVis.clock.advance(300)
     pVis.env.document.visibilityState = 'hidden'
     pVis.env.document.emit('visibilitychange')
-    pVis.clock.advance(2000)
+    pVis.clock.advance(1000)
     const whileHidden = [
       pVis.cover() !== null,
       pVis.leaveBtn()?.textContent,
@@ -7940,7 +7960,7 @@ async function main() {
       pVis.env.window._talker.state.draft,
     ]
     pVis.leaveBtn().emit('pointerdown', { pointerType: 'touch', isPrimary: true, pointerId: 2 })
-    pVis.clock.advance(1500)
+    pVis.clock.advance(750)
     const draftAfterLeave = [
       pVis.cover() === null,
       pVis.env.panel().children[1].children[0].textContent,

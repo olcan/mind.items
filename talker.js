@@ -46,7 +46,7 @@
 //   displays only the phase word, status line, and an optional wake-lock warning in light grey,
 //   keeps the screen wake lock requested even in idle, and activates Media Session and background
 //   keepalive as if `Earbuds (try)` were on without writing storage or changing its switch look or
-//   `Taps:`. Left by holding the cover's button for 1500 ms (cancelled once moved > 10 px) or
+//   `Taps:`. Left by holding the cover's button for 750 ms (cancelled once moved > 10 px) or
 //   swiping up >= 120 px from the button, or by closing or disposal.
 
 const _talker_code = typeof _this != 'undefined' ? _this?.deephash ?? null : null
@@ -166,7 +166,7 @@ const _TALKER_MEDIA_COMMANDS = ['play', 'pause', 'nexttrack', 'previoustrack', '
 const _TALKER_MEDIA_TITLE = 'Voice chat'
 const _TALKER_TAPS_MAX = 5
 const _TALKER_SILENT_LOOP_MS = 1000
-const _TALKER_POCKET_HOLD_MS = 1500
+const _TALKER_POCKET_HOLD_MS = 750
 const _TALKER_POCKET_SWIPE_PX = 120
 const _TALKER_POCKET_HOLD_SLOP_PX = 10
 const _TALKER_POCKET_LEAVE_LABEL = 'Hold or swipe up to leave'
