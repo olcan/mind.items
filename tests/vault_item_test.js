@@ -2288,7 +2288,7 @@ if (realMarked) {
     // reopening starts back at six rows plus `and 2 more`
     const evEighth = firstMenu.children.find(c => c.textContent == '#e4: claude: step 4')?.fire('click')
     const afterEighth = [parts('menu').length, evEighth?.prevented, evEighth?.stopped, selected.at(-1)]
-    spark.fire('click')
+    if (!parts('menu').length) spark.fire('click')
     const cappedAgain = menu().children.filter(c => c.dataset.vaultStatus).map(c => [c.dataset.vaultStatus, c.textContent])
     check('status rows controller: expanded ticks stay uncapped, clicking a revealed row closes and selects it, and reopening resets to six rows plus the count',
       [expandedWithNinth.length, expandedWithNinth.at(-1), afterEighth, cappedAgain.length, cappedAgain.at(-1)],
