@@ -106,7 +106,7 @@
 //   closing the panel, or disposing releases the silent audio element and removes all Media
 //   Session handlers.
 // - Pocket mode (`Pocket` switch, in memory only, off whenever the panel opens, offered in every
-//   phase; writes no pocket or voice-switch preference to storage):
+//   phase; writes no preference unless turning `Media` off):
 //   mounts a translucent blurred dark full-viewport cover (60% black with 12 px backdrop blur,
 //   falling back to 85% black) above every app layer (z-index 1100) that swallows pointer, touch,
 //   mouse, wheel, selection, drag, and context-menu events without capturing the keyboard (earlier
@@ -116,10 +116,19 @@
 //   `The screen may lock.` in light grey when wake lock is unavailable or refused, keeps the
 //   screen wake lock requested even in idle (leaving releases it only when idle), and activates
 //   Media Session and background keepalive as if `Earbuds` were on without changing its
-//   switch look or writing preferences.
+//   switch look or writing its preference (turning `Media` off if it was on).
 //   Left from one contact starting inside `Hold or swipe up to leave` by holding 750 ms (cancelled
 //   if moved > 10 px or off the button) or swiping up >= 120 px, or by closing or disposal. It
 //   cannot stop the phone's own edge swipes, and keeping the screen awake uses more battery.
+// - Quiet waiting (`Media` switch, default off, `mindpage_talker_media`, offered in every phase
+//   on every device): while on, waiting stays quiet (no 4 s tick of either kind and no spoken
+//   status, making no status speech request at all; the panel's status text still updates and
+//   `Sounds` still governs the short feedback tones) and the page does not claim the phone's
+//   player (no keepalive loop and no Media Session handlers; a hidden page behaves as without
+//   `Earbuds` and `Pocket`). Mutually exclusive with `Earbuds` and `Pocket`: turning `Media` on
+//   turns `Earbuds` off (its stored state too), leaves pocket mode, stops any playing tick or
+//   status announcement, and tears down keepalive and Media Session; turning `Earbuds` on or
+//   entering pocket mode turns `Media` off (its stored state too).
 
 const _talker_code = typeof _this != 'undefined' ? _this?.deephash ?? null : null
 const _talker_id = typeof _this != 'undefined' ? _this?.id ?? null : null
@@ -221,8 +230,10 @@ const _TALKER_SILENT_WAV =
 
 const _TALKER_SOUNDS_KEY = 'mindpage_talker_sounds'
 const _TALKER_EARBUDS_KEY = 'mindpage_talker_earbuds'
+const _TALKER_MEDIA_KEY = 'mindpage_talker_media'
 const _TALKER_SOUNDS_DEFAULT = true
 const _TALKER_EARBUDS_DEFAULT = false
+const _TALKER_MEDIA_DEFAULT = false
 const _TALKER_WAIT_TICK_MS = 4000
 const _TALKER_WAIT_TICK_CLIP_MS = 50
 const _TALKER_MEDIA_COMMANDS = ['play', 'pause', 'nexttrack', 'previoustrack', 'togglemicrophone']
@@ -1491,6 +1502,10 @@ function _talker_read_earbuds_enabled(storage = _talker_default_storage()) {
   return _talker_read_bool_pref(_TALKER_EARBUDS_KEY, _TALKER_EARBUDS_DEFAULT, storage)
 }
 
+function _talker_read_media_enabled(storage = _talker_default_storage()) {
+  return _talker_read_bool_pref(_TALKER_MEDIA_KEY, _TALKER_MEDIA_DEFAULT, storage)
+}
+
 function _talker_has_media_session() {
   try {
     return (
@@ -2023,8 +2038,10 @@ function _talker_create() {
   let waitTickTimer = null
   let soundsFallback = _TALKER_SOUNDS_DEFAULT
   let earbudsFallback = _TALKER_EARBUDS_DEFAULT
+  let mediaFallback = _TALKER_MEDIA_DEFAULT
   let soundsMemoryOnly = false
   let earbudsMemoryOnly = false
+  let mediaMemoryOnly = false
   let keepaliveAudio = null
   let keepaliveStarted = false
   let mediaSessionActive = false
@@ -2118,8 +2135,10 @@ function _talker_create() {
   const soundsBtn = makeSwitch('Sounds', 'sounds')
   const earbudsBtn = makeSwitch('Earbuds', 'earbuds')
   const pocketBtn = makeSwitch('Pocket', 'pocket')
+  const mediaBtn = makeSwitch('Media', 'media')
   optionsEl.appendChild(soundsBtn)
   optionsEl.appendChild(pocketBtn)
+  optionsEl.appendChild(mediaBtn)
 
   panel.appendChild(headEl)
   panel.appendChild(transcriptEl)
@@ -2218,7 +2237,7 @@ function _talker_create() {
       }
       if (self.state.open && self.state.phase === 'waiting') {
         if (pauseForHidden()) stopWaitTick()
-        else if (isSoundsOn() && waitTickTimer == null) startWaitTick()
+        else if (isSoundsOn() && !isMediaSwitchOn() && waitTickTimer == null) startWaitTick()
       }
     }
     render()
@@ -2557,6 +2576,18 @@ function _talker_create() {
     }
   }
 
+  function setEarbudsEnabled(next) {
+    const wrote = _talker_write_bool_pref(_TALKER_EARBUDS_KEY, next)
+    earbudsMemoryOnly = !wrote
+    if (!wrote) earbudsFallback = next
+  }
+
+  function setMediaSwitchEnabled(next) {
+    const wrote = _talker_write_bool_pref(_TALKER_MEDIA_KEY, next)
+    mediaMemoryOnly = !wrote
+    if (!wrote) mediaFallback = next
+  }
+
   function isSoundsOn() {
     if (soundsMemoryOnly) return soundsFallback
     return _talker_read_sounds_enabled()
@@ -2567,12 +2598,17 @@ function _talker_create() {
     return _talker_read_earbuds_enabled()
   }
 
+  function isMediaSwitchOn() {
+    if (mediaMemoryOnly) return mediaFallback
+    return _talker_read_media_enabled()
+  }
+
   function isPocketActive() {
     return pocketOn && self.state.open && !self.disposed && _talker_live() && !_talker_is_unavailable()
   }
 
   function isMediaActive() {
-    return _talker_has_media_session() && (isEarbudsOn() || isPocketActive())
+    return !isMediaSwitchOn() && _talker_has_media_session() && (isEarbudsOn() || isPocketActive())
   }
 
   function keepAliveInBackground() {
@@ -2652,6 +2688,7 @@ function _talker_create() {
       !_talker_live() ||
       self.state.phase !== 'waiting' ||
       !isSoundsOn() ||
+      isMediaSwitchOn() ||
       !isMediaActive()
     ) {
       return
@@ -2697,7 +2734,8 @@ function _talker_create() {
       !_talker_live() ||
       self.state.phase !== 'waiting' ||
       pauseForHidden() ||
-      !isSoundsOn()
+      !isSoundsOn() ||
+      isMediaSwitchOn()
     ) {
       return
     }
@@ -2710,11 +2748,12 @@ function _talker_create() {
         !_talker_live() ||
         self.state.phase !== 'waiting' ||
         pauseForHidden() ||
-        !isSoundsOn()
+        !isSoundsOn() ||
+        isMediaSwitchOn()
       ) {
         return
       }
-      if (self.state.phase === 'waiting' && !pauseForHidden() && isSoundsOn()) startWaitTick()
+      if (self.state.phase === 'waiting' && !pauseForHidden() && isSoundsOn() && !isMediaSwitchOn()) startWaitTick()
       if (isMediaActive()) playWaitTickClip()
       else playTone('tick')
     }, _TALKER_WAIT_TICK_MS)
@@ -3338,8 +3377,10 @@ function _talker_create() {
     const hasMedia = _talker_has_media_session()
     if (hasMedia && !earbudsSwitchMounted) {
       pocketBtn.remove()
+      mediaBtn.remove()
       optionsEl.appendChild(earbudsBtn)
       optionsEl.appendChild(pocketBtn)
+      optionsEl.appendChild(mediaBtn)
       earbudsSwitchMounted = true
       for (const el of placedBtns) {
         if (el.dataset.talkerPlace === 'options') {
@@ -3359,6 +3400,9 @@ function _talker_create() {
     const pocketActive = isPocketActive()
     pocketBtn.className = 'talker-switch' + (pocketActive ? ' on' : '')
     pocketBtn.setAttribute('aria-pressed', pocketActive ? 'true' : 'false')
+    const mediaOn = isMediaSwitchOn()
+    mediaBtn.className = 'talker-switch' + (mediaOn ? ' on' : '')
+    mediaBtn.setAttribute('aria-pressed', mediaOn ? 'true' : 'false')
 
     const buttons = _talker_buttons(st)
     const key = JSON.stringify(buttons)
@@ -3516,6 +3560,7 @@ function _talker_create() {
       !_talker_live() ||
       self.state.phase !== 'waiting' ||
       !isSoundsOn() ||
+      isMediaSwitchOn() ||
       pauseForHidden() ||
       activeSpeak ||
       pendingSpeak ||
@@ -3581,6 +3626,7 @@ function _talker_create() {
         ac?.signal?.aborted ||
         self.state.phase !== 'waiting' ||
         !isSoundsOn() ||
+        isMediaSwitchOn() ||
         pauseForHidden() ||
         activeSpeak ||
         pendingSpeak ||
@@ -3604,6 +3650,7 @@ function _talker_create() {
       ac?.signal?.aborted ||
       self.state.phase !== 'waiting' ||
       !isSoundsOn() ||
+      isMediaSwitchOn() ||
       pauseForHidden() ||
       activeSpeak ||
       pendingSpeak ||
@@ -4613,9 +4660,10 @@ function _talker_create() {
         return
       }
       const next = !isEarbudsOn()
-      const wrote = _talker_write_bool_pref(_TALKER_EARBUDS_KEY, next)
-      earbudsMemoryOnly = !wrote
-      if (!wrote) earbudsFallback = next
+      if (next && (isMediaSwitchOn() || _talker_read_media_enabled())) {
+        setMediaSwitchEnabled(false)
+      }
+      setEarbudsEnabled(next)
       if (next) {
         if (self.state.phase !== 'speaking' && statusAudioPlayId == null) unlockAudio()
         unlockToneAudio()
@@ -4632,7 +4680,7 @@ function _talker_create() {
         }
         if (self.state.phase === 'waiting') {
           if (pauseForHidden()) stopWaitTick()
-          else if (isSoundsOn() && waitTickTimer == null) startWaitTick()
+          else if (isSoundsOn() && !isMediaSwitchOn() && waitTickTimer == null) startWaitTick()
         }
       }
       render()
@@ -4651,6 +4699,8 @@ function _talker_create() {
         render()
         return
       }
+      const mediaWasOn = isMediaSwitchOn() || _talker_read_media_enabled()
+      if (mediaWasOn) setMediaSwitchEnabled(false)
       pocketOn = true
       try {
         if (typeof document.activeElement?.blur == 'function') document.activeElement.blur()
@@ -4660,11 +4710,31 @@ function _talker_create() {
         unlockToneAudio()
         syncMediaSession()
         startKeepaliveAudio()
-        if (self.state.phase === 'waiting' && !pauseForHidden() && isSoundsOn() && waitTickTimer == null) {
-          startWaitTick()
-        }
+      } else if (mediaWasOn) {
+        unlockToneAudio()
+      }
+      if (self.state.phase === 'waiting' && !pauseForHidden() && isSoundsOn() && waitTickTimer == null) {
+        startWaitTick()
       }
       if (!wakeLock || wakeLock.released === true) syncWakeLock({ force: true })
+      render()
+    } else if (action === 'media') {
+      const next = !isMediaSwitchOn()
+      setMediaSwitchEnabled(next)
+      if (next) {
+        if (isEarbudsOn() || _talker_read_earbuds_enabled()) {
+          setEarbudsEnabled(false)
+        }
+        if (pocketOn) {
+          exitPocketMode()
+        }
+        teardownMediaSession()
+        stopWaitTick()
+        stopStatusSpeech()
+      } else if (self.state.phase === 'waiting' && !pauseForHidden() && isSoundsOn()) {
+        unlockToneAudio()
+        if (waitTickTimer == null) startWaitTick()
+      }
       render()
     } else if (action === 'close') {
       if (self.state.phase !== 'idle') return

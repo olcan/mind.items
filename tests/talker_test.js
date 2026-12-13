@@ -4554,18 +4554,18 @@ async function main() {
       [],
       [['', true, 'Close', 'Close', 'talker-close']],
     ])
-    check('options row holds Keys at right end in switches look with Earbuds label in idle state alone', [
+    check('options row holds Keys at right end in switches look with Earbuds and Media labels in idle state alone', [
       sIdleBare.options,
       sListen.options,
       sWait.options,
       sSpeak.options,
       sIdleFull.options,
     ], [
-      [['Sounds', 'talker-switch on'], ['Earbuds', 'talker-switch'], ['Pocket', 'talker-switch'], ['Keys', 'talker-switch talker-keys']],
-      [['Sounds', 'talker-switch on'], ['Earbuds', 'talker-switch'], ['Pocket', 'talker-switch']],
-      [['Sounds', 'talker-switch on'], ['Earbuds', 'talker-switch'], ['Pocket', 'talker-switch']],
-      [['Sounds', 'talker-switch on'], ['Earbuds', 'talker-switch'], ['Pocket', 'talker-switch']],
-      [['Sounds', 'talker-switch on'], ['Earbuds', 'talker-switch'], ['Pocket', 'talker-switch'], ['Keys', 'talker-switch talker-keys']],
+      [['Sounds', 'talker-switch on'], ['Earbuds', 'talker-switch'], ['Pocket', 'talker-switch'], ['Media', 'talker-switch'], ['Keys', 'talker-switch talker-keys']],
+      [['Sounds', 'talker-switch on'], ['Earbuds', 'talker-switch'], ['Pocket', 'talker-switch'], ['Media', 'talker-switch']],
+      [['Sounds', 'talker-switch on'], ['Earbuds', 'talker-switch'], ['Pocket', 'talker-switch'], ['Media', 'talker-switch']],
+      [['Sounds', 'talker-switch on'], ['Earbuds', 'talker-switch'], ['Pocket', 'talker-switch'], ['Media', 'talker-switch']],
+      [['Sounds', 'talker-switch on'], ['Earbuds', 'talker-switch'], ['Pocket', 'talker-switch'], ['Media', 'talker-switch'], ['Keys', 'talker-switch talker-keys']],
     ])
 
     // Direct press on Keys in options row opens keys dialog; direct press on Close in head closes panel
@@ -8209,6 +8209,896 @@ async function main() {
       jsHeader.includes('Earbuds (try)'),
       jsHeader.includes('Taps:'),
     ], [true, true, true, false, true, false, false])
+  }
+
+  // ---- Media switch: quiet waiting, no player claim, exclusions, and persistence ----
+  {
+    const attachWakeLock = s => {
+      const sentinels = []
+      let reqCount = 0
+      s.ctx.navigator.wakeLock = {
+        request(kind) {
+          reqCount++
+          const listeners = new Map()
+          const s = {
+            kind,
+            released: false,
+            releaseCalls: 0,
+            addEventListener(t, fn) {
+              if (!listeners.has(t)) listeners.set(t, [])
+              listeners.get(t).push(fn)
+            },
+            release() {
+              this.releaseCalls++
+              this.released = true
+              return Promise.resolve()
+            },
+          }
+          sentinels.push(s)
+          return Promise.resolve(s)
+        },
+      }
+      return { sentinels, getReqCount: () => reqCount }
+    }
+    const activeTickTimers = env => env.timeouts.filter(t => !t.cleared && !t._fired && t.ms === 4000)
+    const fireNextTick = env => {
+      const list = activeTickTimers(env)
+      if (!list.length) return false
+      const t = list[list.length - 1]
+      t._fired = true
+      t.fn()
+      return true
+    }
+    const fireEnded = el => {
+      if (typeof el.onended !== 'function') throw new Error('Expected live callable audio.onended handler')
+      el.onended()
+    }
+    const coverOf = env => env.body.children.find(c => c.dataset?.talker === 'pocket-cover') ?? null
+
+    // (a) Storage helpers, defaults, missing/throwing storage, shared origin, memory fallback, and availability across all phases & devices
+    const mStore = makeStorage()
+    const badStorage = {
+      getItem() { throw new Error('denied') },
+      setItem() { throw new Error('quota') },
+    }
+    const shMedia = makeStep1Env({ sharedOrigin: true, storageInit: { mindpage_talker_media: '1' } })
+    const memMedia = makeStep1Env({ withMediaSession: false })
+    memMedia.ctx._init()
+    memMedia.env.body.children.find(c => c.className === 'talker-launcher').emit('click')
+    memMedia.env.storage.setItem = () => { throw new Error('quota') }
+    memMedia.clickSwitch('media')
+    const memOn = memMedia.switchBtn('media')?.getAttribute('aria-pressed')
+    memMedia.clickSwitch('media')
+    const memOff = memMedia.switchBtn('media')?.getAttribute('aria-pressed')
+    check('Media switch storage: default off, persists to mindpage_talker_media, safe on null/throwing/shared storage, memory-only fallback', [
+      pure._talker_read_media_enabled(mStore),
+      pure._talker_write_bool_pref('mindpage_talker_media', true, mStore),
+      pure._talker_read_media_enabled(mStore),
+      mStore.dump(),
+      pure._talker_read_media_enabled(null),
+      pure._talker_write_bool_pref('mindpage_talker_media', true, null),
+      pure._talker_read_media_enabled(badStorage),
+      pure._talker_write_bool_pref('mindpage_talker_media', true, badStorage),
+      shMedia.ctx._talker_read_media_enabled(),
+      shMedia.ctx._talker_write_bool_pref('mindpage_talker_media', true),
+      memOn,
+      memOff,
+    ], [
+      false,
+      true,
+      true,
+      { mindpage_talker_media: '1' },
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      'true',
+      'false',
+    ])
+
+    // Offered in every phase on devices without navigator.mediaSession (Earbuds absent)
+    const noMsPh = makeStep1Env({ withMediaSession: false })
+    const noMsBase = `#chat/vault/0 #_agent/vault\n${userTag}[voice] phase check`
+    noMsPh.env.onCreate = () => {
+      const it = { id: 'nm0', saved_id: 'snm0', label: '#chat/vault/0', name: '#chat/vault/0', text: noMsBase }
+      noMsPh.env.setItem(it)
+      return it
+    }
+    noMsPh.ctx._init()
+    noMsPh.env.body.children.find(c => c.className === 'talker-launcher').emit('click')
+    const phIdle = [noMsPh.switchBtn('media')?.textContent, noMsPh.switchBtn('media')?.getAttribute('aria-pressed'), noMsPh.switchBtn('earbuds') === null]
+    noMsPh.env.clickButton('Talk')
+    noMsPh.env.resolveMic()
+    await flush()
+    await flush()
+    const phListen = [noMsPh.env.window._talker.state.phase, noMsPh.switchBtn('media')?.textContent, noMsPh.switchBtn('media')?.getAttribute('aria-pressed')]
+    noMsPh.env.sockets[0].open()
+    noMsPh.env.sockets[0].receive({ tokens: [{ text: 'phase check', is_final: true }] })
+    noMsPh.env.clickButton('Stop and send')
+    noMsPh.env.sockets[0].receive({ tokens: [{ text: '<fin>', is_final: true }] })
+    noMsPh.env.sockets[0].receive({ tokens: [], finished: true })
+    await flush()
+    await flush()
+    const phWait = [noMsPh.env.window._talker.state.phase, noMsPh.switchBtn('media')?.textContent, noMsPh.switchBtn('media')?.getAttribute('aria-pressed')]
+    const nmSrc = makeInert('Done.')
+    const nmFull = `${noMsBase}\n${agentTag(PUB_FOOTER)}\n${nmSrc}`
+    noMsPh.env.itemsById.get('nm0').text = nmFull
+    noMsPh.env.rawById.set('nm0', { text: nmFull, vaultScan: { candidates: [candFor(nmFull, nmSrc, 'Done.')] } })
+    noMsPh.env.intervals[0].fn()
+    await flush()
+    await flush()
+    const phSpeak = [noMsPh.env.window._talker.state.phase, noMsPh.switchBtn('media')?.textContent, noMsPh.switchBtn('media')?.getAttribute('aria-pressed')]
+    check('Media switch is offered in every phase without navigator.mediaSession (default off)', [
+      phIdle,
+      phListen,
+      phWait,
+      phSpeak,
+    ], [
+      ['Media', 'false', true],
+      ['listening', 'Media', 'false'],
+      ['waiting', 'Media', 'false'],
+      ['speaking', 'Media', 'false'],
+    ])
+
+    // (b) Quiet waiting with Media ON and Sounds ON: no tick timer, no tick sound of either kind, no status speech request/audio;
+    //     panel status text updates; feedback tones (listen, sent, cancel, fail) still play; reply and Replay work normally.
+    const qOn = makeStep1Env({ withMediaSession: true })
+    let qn = 0
+    qOn.env.onCreate = text => {
+      const label = `#chat/vault/${qn++}`
+      const body = text.startsWith('/vault ') ? text.slice(7) : text
+      const it = { id: `qm${qn}`, saved_id: `sqm${qn}`, label, name: label, text: `${label} #_agent/vault\n${userTag}${body}` }
+      qOn.env.setItem(it)
+      return it
+    }
+    qOn.ctx._init()
+    qOn.env.body.children.find(c => c.className === 'talker-launcher').emit('click')
+    qOn.clickSwitch('media')
+    const waitTickClipUrl = qOn.ctx._talker_wait_tick_clip_url()
+    const qAudio = qOn.env.audios[0]
+    const statusElOf = env => env.panel().children[2]
+
+    qOn.env.clickButton('Talk')
+    qOn.env.resolveMic()
+    await flush()
+    await flush()
+    const listenTones = qOn.drainTones()
+
+    qOn.env.sockets[0].open()
+    qOn.env.sockets[0].receive({ tokens: [{ text: 'quiet wait', is_final: true }] })
+    qOn.env.clickButton('Stop and send')
+    qOn.env.sockets[0].receive({ tokens: [{ text: '<fin>', is_final: true }] })
+    qOn.env.sockets[0].receive({ tokens: [], finished: true })
+    await flush()
+    await flush()
+    const sentTones = qOn.drainTones()
+    const playsAfterWaitStart = qAudio._plays.length
+    const opsAfterWaitStart = qAudio._ops.length
+
+    // Live status updates show in panel, make zero fetch calls and zero audio plays
+    const qItem = qOn.env.itemsById.get('qm1')
+    qOn.env.rawById.set('qm1', { text: qItem.text, status: 'vault is checking files', vaultScan: { candidates: [] } })
+    qOn.env.intervals[0].fn()
+    await flush()
+    await flush()
+    const panelStatus1 = statusElOf(qOn.env).textContent
+    qOn.env.rawById.set('qm1', { text: qItem.text, status: 'executing', vaultScan: { candidates: [] } })
+    qOn.env.intervals[0].fn()
+    await flush()
+    await flush()
+    const panelStatus2 = statusElOf(qOn.env).textContent
+    const quietSnap = [
+      activeTickTimers(qOn.env).length,
+      qOn.drainTones(),
+      qAudio._plays.filter(p => !p.muted && p.src === waitTickClipUrl).length,
+      qOn.env.fetchCalls.length,
+      qAudio._plays.length - playsAfterWaitStart,
+      qAudio._ops.length - opsAfterWaitStart,
+      qOn.env.audios.length,
+      qOn.mediaSession.handlers.size,
+      panelStatus1,
+      panelStatus2,
+    ]
+
+    // Reply arrives -> TTS fetch and playback + Replay still work
+    const qSrc = makeInert('Reply works normally.')
+    const qFull = `${qItem.text}\n${agentTag(PUB_FOOTER)}\n${qSrc}`
+    qItem.text = qFull
+    qOn.env.rawById.set('qm1', { text: qFull, vaultScan: { candidates: [candFor(qFull, qSrc, 'Reply works normally.')] } })
+    const opsBeforeReply = qAudio._ops.length
+    qOn.env.intervals[0].fn()
+    await flush()
+    await flush()
+    const replyOps = qAudio._ops.slice(opsBeforeReply).map(o => o.op)
+    const replyLive = [qOn.env.window._talker.state.phase, qOn.env.fetchCalls.length, !qAudio.paused, typeof qAudio.onended]
+    fireEnded(qAudio)
+    const opsBeforeReplay = qAudio._ops.length
+    qOn.env.clickButton('Replay')
+    const replayOps = qAudio._ops.slice(opsBeforeReplay).map(o => o.op)
+    const replayLive = [qOn.env.window._talker.state.phase, !qAudio.paused, typeof qAudio.onended]
+    fireEnded(qAudio)
+
+    // Cancel and Fail feedback tones still play with Sounds on and Media on
+    qOn.env.clickButton('New')
+    qOn.env.resolveMic()
+    await flush()
+    await flush()
+    qOn.drainTones()
+    qOn.env.clickButton('Cancel')
+    const cancelTones = qOn.drainTones()
+
+    qOn.env.onCreate = () => null
+    qOn.env.window._voice_talk({ item: null, text: 'trigger create failure' })
+    await flush()
+    await flush()
+    const failTones = qOn.drainTones()
+
+    check('Media on with Sounds on: quiet wait (no ticks, no status fetch/audio, status shown), feedback tones and reply/Replay work, no player claim', [
+      listenTones,
+      sentTones,
+      quietSnap,
+      replyOps,
+      replyLive,
+      replayOps,
+      replayLive,
+      cancelTones,
+      failTones,
+    ], [
+      ['520', '780'],
+      ['660', '880', '1175'],
+      [0, [], 0, 0, 0, 0, 1, 0, 'vault is checking files', 'executing'],
+      ['pause', 'play'],
+      ['speaking', 1, true, 'function'],
+      ['pause', 'play'],
+      ['speaking', true, 'function'],
+      ['440->330'],
+      ['300', '210'],
+    ])
+
+    // (c) Quiet waiting with Media ON and Sounds OFF: zero toneCtx, zero tones, zero ticks, zero status fetch/audio;
+    //     turning Sounds back ON mid-wait while Media stays ON still schedules no tick and makes no status fetch (but enables Cancel tone).
+    const qOff = makeStep1Env({
+      withMediaSession: true,
+      storageInit: {
+        mindpage_soniox_api_key: 'fake-s',
+        mindpage_xai_api_key: 'fake-x',
+        mindpage_talker_sounds: '0',
+        mindpage_talker_media: '1',
+      },
+    })
+    qOff.env.onCreate = () => {
+      const it = { id: 'qo1', saved_id: 'sqo1', label: '#chat/vault/0', name: '#chat/vault/0', text: `#chat/vault/0 #_agent/vault\n${userTag}[voice] silent` }
+      qOff.env.setItem(it)
+      return it
+    }
+    qOff.ctx._init()
+    qOff.env.window._voice_talk({ item: null, text: 'silent' })
+    await flush()
+    qOff.env.rawById.set('qo1', { text: qOff.env.itemsById.get('qo1').text, status: 'vault is checking files', vaultScan: { candidates: [] } })
+    qOff.env.intervals[0].fn()
+    await flush()
+    await flush()
+    const offSnap = [
+      qOff.toneCtxs.length,
+      qOff.drainTones(),
+      activeTickTimers(qOff.env).length,
+      qOff.env.fetchCalls.length,
+      qOff.env.audios.length,
+      qOff.env.audios[0]._plays.filter(p => !p.muted).length,
+      statusElOf(qOff.env).textContent,
+    ]
+    qOff.clickSwitch('sounds')
+    qOff.env.rawById.set('qo1', { text: qOff.env.itemsById.get('qo1').text, status: 'vault is reading docs', vaultScan: { candidates: [] } })
+    qOff.env.intervals[0].fn()
+    await flush()
+    await flush()
+    const afterSoundsBackOn = [
+      activeTickTimers(qOff.env).length,
+      qOff.env.fetchCalls.length,
+      qOff.env.audios[0]._plays.filter(p => !p.muted).length,
+      statusElOf(qOff.env).textContent,
+    ]
+    qOff.env.clickButton('Cancel')
+    check('Media on with Sounds off: no toneCtx/ticks/status requests; turning Sounds on mid-wait keeps wait quiet while enabling feedback tones', [
+      offSnap,
+      afterSoundsBackOn,
+      qOff.drainTones(),
+    ], [
+      [0, [], 0, 0, 1, 0, 'vault is checking files'],
+      [0, 0, 0, 'vault is reading docs'],
+      ['440->330'],
+    ])
+
+    // (d) Hidden page with Media ON behaves as without Earbuds and Pocket (pauses wait polling & stops speaking keeping Replay)
+    const qHid = makeStep1Env({
+      withMediaSession: true,
+      storageInit: {
+        mindpage_soniox_api_key: 'fake-s',
+        mindpage_xai_api_key: 'fake-x',
+        mindpage_talker_media: '1',
+      },
+    })
+    const qHidBase = `#chat/vault/0 #_agent/vault\n${userTag}[voice] hidden test`
+    qHid.env.onCreate = () => {
+      const it = { id: 'qh1', saved_id: 'sqh1', label: '#chat/vault/0', name: '#chat/vault/0', text: qHidBase }
+      qHid.env.setItem(it)
+      return it
+    }
+    qHid.ctx._init()
+    qHid.env.window._voice_talk({ item: null, text: 'hidden test' })
+    await flush()
+    qHid.env.document.visibilityState = 'hidden'
+    qHid.env.document.emit('visibilitychange')
+    const qHidSrc = makeInert('Hidden reply.')
+    const qHidFull = `${qHidBase}\n${agentTag(PUB_FOOTER)}\n${qHidSrc}`
+    qHid.env.itemsById.get('qh1').text = qHidFull
+    qHid.env.rawById.set('qh1', { text: qHidFull, status: 'vault is writing reply', vaultScan: { candidates: [candFor(qHidFull, qHidSrc, 'Hidden reply.')] } })
+    const hiddenWaitSnap = [
+      qHid.env.intervals.filter(iv => !iv.cleared).length,
+      qHid.env.fetchCalls.length,
+      activeTickTimers(qHid.env).length,
+    ]
+    qHid.env.document.visibilityState = 'visible'
+    qHid.env.document.emit('visibilitychange')
+    await flush()
+    await flush()
+    const visibleReturnSnap = [
+      qHid.env.window._talker.state.phase,
+      qHid.env.fetchCalls.length,
+      activeTickTimers(qHid.env).length,
+      !qHid.env.audios[0].paused,
+      typeof qHid.env.audios[0].onended,
+    ]
+    const opsBeforeHideSpeak = qHid.env.audios[0]._ops.length
+    qHid.env.document.visibilityState = 'hidden'
+    qHid.env.document.emit('visibilitychange')
+    const hiddenSpeakSnap = [
+      qHid.env.window._talker.state.phase,
+      qHid.env.window._talker.state.hasReplay,
+      qHid.env.audios[0].paused,
+      qHid.env.audios[0].onended,
+      qHid.env.audios[0]._ops.slice(opsBeforeHideSpeak).map(o => o.op),
+    ]
+    check('Media on: hidden page pauses wait polling (resuming quietly on visible) and stops speaking while keeping Replay', [
+      hiddenWaitSnap,
+      visibleReturnSnap,
+      hiddenSpeakSnap,
+    ], [
+      [0, 0, 0],
+      ['speaking', 1, 0, true, 'function'],
+      ['idle', true, true, null, ['pause']],
+    ])
+
+    // (e) Mid-wait: turning Media ON stops an actively playing tick clip (and keepalive/Media Session);
+    //     turning Media OFF brings the 4 s Web Audio tick back at the next 4 s.
+    const mtTick = makeStep1Env({ withMediaSession: true })
+    mtTick.env.onCreate = () => {
+      const it = { id: 'mt1', saved_id: 'smt1', label: '#chat/vault/0', name: '#chat/vault/0', text: `#chat/vault/0 #_agent/vault\n${userTag}[voice] mid tick` }
+      mtTick.env.setItem(it)
+      return it
+    }
+    mtTick.ctx._init()
+    mtTick.env.body.children.find(c => c.className === 'talker-launcher').emit('click')
+    mtTick.clickSwitch('earbuds')
+    const mtAudio = mtTick.env.audios[0]
+    const mtKa = mtTick.env.audios[1]
+    mtTick.env.window._voice_talk({ item: null, text: 'mid tick' })
+    await flush()
+    mtTick.drainTones()
+    const opsBeforeClip = mtAudio._ops.length
+    fireNextTick(mtTick.env)
+    const playingClipSnap = [
+      mtAudio._ops.slice(opsBeforeClip).map(o => o.op),
+      !mtAudio.paused,
+      !mtAudio.muted,
+      mtAudio.src === mtTick.ctx._talker_wait_tick_clip_url(),
+      typeof mtAudio.onended,
+      activeTickTimers(mtTick.env).length,
+      !mtKa.paused,
+      mtKa.loop,
+      mtTick.mediaSession.handlers.size,
+    ]
+    const opsBeforeMediaOn = mtAudio._ops.length
+    const kaOpsBeforeMediaOn = mtKa._ops.length
+    mtTick.clickSwitch('media')
+    const afterMediaOnMidTick = [
+      mtAudio._ops.slice(opsBeforeMediaOn).map(o => o.op),
+      mtAudio.paused,
+      mtAudio.onended,
+      activeTickTimers(mtTick.env).length,
+      mtTick.switchBtn('media')?.getAttribute('aria-pressed'),
+      mtTick.switchBtn('earbuds')?.getAttribute('aria-pressed'),
+      mtTick.env.storage.getItem('mindpage_talker_media'),
+      mtTick.env.storage.getItem('mindpage_talker_earbuds'),
+      mtKa._ops.slice(kaOpsBeforeMediaOn).map(o => o.op),
+      mtKa.paused,
+      mtKa.loop,
+      mtKa.src,
+      mtTick.mediaSession.handlers.size,
+      mtTick.mediaSession.metadata,
+      mtTick.mediaSession.playbackState,
+    ]
+    // Turn Media OFF while still waiting -> 4 s Web Audio tick comes back at the next 4 s (no tick clip, no keepalive)
+    const clipPlaysBeforeOff = mtAudio._plays.length
+    mtTick.clickSwitch('media')
+    const timersAfterMediaOff = activeTickTimers(mtTick.env).length
+    mtTick.drainTones()
+    const firedBack = fireNextTick(mtTick.env)
+    const afterMediaOffTick = [
+      mtTick.switchBtn('media')?.getAttribute('aria-pressed'),
+      mtTick.switchBtn('earbuds')?.getAttribute('aria-pressed'),
+      mtTick.env.storage.getItem('mindpage_talker_media'),
+      mtTick.env.storage.getItem('mindpage_talker_earbuds'),
+      timersAfterMediaOff,
+      firedBack,
+      mtTick.drainTones(),
+      mtAudio._plays.length - clipPlaysBeforeOff,
+      activeTickTimers(mtTick.env).length,
+      mtTick.env.audios.length,
+      mtTick.mediaSession.handlers.size,
+    ]
+    check('Mid-wait Media on stops playing tick clip + keepalive + Media Session; Media off brings 4 s Web Audio tick back', [
+      playingClipSnap,
+      afterMediaOnMidTick,
+      afterMediaOffTick,
+    ], [
+      [['pause', 'play'], true, true, true, 'function', 1, true, true, 5],
+      [['pause'], true, null, 0, 'true', 'false', '1', '0', ['pause'], true, false, '', 0, null, 'none'],
+      ['false', 'false', '0', '0', 1, true, ['740'], 0, 1, 2, 0],
+    ])
+
+    // (f) Mid-wait: turning Media ON stops a playing status announcement and aborts an in-flight status fetch;
+    //     turning Media OFF brings ticks back and lets subsequent status speech run again.
+    const mtStat = makeStep1Env({ withMediaSession: false })
+    mtStat.env.onCreate = () => {
+      const it = { id: 'ms1', saved_id: 'sms1', label: '#chat/vault/0', name: '#chat/vault/0', text: `#chat/vault/0 #_agent/vault\n${userTag}[voice] mid status` }
+      mtStat.env.setItem(it)
+      return it
+    }
+    mtStat.ctx._init()
+    mtStat.env.window._voice_talk({ item: null, text: 'mid status' })
+    await flush()
+    const msAudio = mtStat.env.audios[0]
+    mtStat.env.rawById.set('ms1', { text: mtStat.env.itemsById.get('ms1').text, status: 'vault is checking files', vaultScan: { candidates: [] } })
+    const opsBeforeStatusPlay = msAudio._ops.length
+    mtStat.env.intervals[0].fn()
+    await flush()
+    await flush()
+    const playingStatusSnap = [
+      msAudio._ops.slice(opsBeforeStatusPlay).map(o => o.op),
+      !msAudio.paused,
+      msAudio.src.startsWith('blob:'),
+      typeof msAudio.onended,
+      activeTickTimers(mtStat.env).length,
+      mtStat.env.fetchCalls.length,
+    ]
+    const statusBlobUrl = msAudio.src
+    const opsBeforeStatMediaOn = msAudio._ops.length
+    mtStat.clickSwitch('media')
+    const afterStatMediaOn = [
+      msAudio._ops.slice(opsBeforeStatMediaOn).map(o => o.op),
+      msAudio.paused,
+      msAudio.onended,
+      mtStat.env.revokedUrls.includes(statusBlobUrl),
+      activeTickTimers(mtStat.env).length,
+    ]
+    // Poll another status while Media is ON -> zero additional fetch calls, panel text updates
+    mtStat.env.rawById.set('ms1', { text: mtStat.env.itemsById.get('ms1').text, status: 'vault is reading docs', vaultScan: { candidates: [] } })
+    mtStat.env.intervals[0].fn()
+    await flush()
+    await flush()
+    const whileMediaStillOn = [mtStat.env.fetchCalls.length, statusElOf(mtStat.env).textContent]
+
+    // Turn Media OFF -> tick timer returns and plays at 4 s
+    mtStat.clickSwitch('media')
+    mtStat.drainTones()
+    const timersAfterStatOff = activeTickTimers(mtStat.env).length
+    fireNextTick(mtStat.env)
+    const tonesAfterStatOff = mtStat.drainTones()
+
+    // In-flight status fetch aborted when Media turns ON (resolving fetch afterwards plays nothing)
+    const mtInflight = makeStep1Env({ withMediaSession: false })
+    mtInflight.env.onCreate = () => {
+      const it = { id: 'mi1', saved_id: 'smi1', label: '#chat/vault/0', name: '#chat/vault/0', text: `#chat/vault/0 #_agent/vault\n${userTag}[voice] inflight` }
+      mtInflight.env.setItem(it)
+      return it
+    }
+    let resolveFetch = null
+    let seenSignal = null
+    mtInflight.env.onFetch = (_url, init) => {
+      seenSignal = init.signal
+      return new Promise(res => { resolveFetch = res })
+    }
+    mtInflight.ctx._init()
+    mtInflight.env.window._voice_talk({ item: null, text: 'inflight' })
+    await flush()
+    const playsBeforeInflight = mtInflight.env.audios[0]._plays.length
+    mtInflight.env.rawById.set('mi1', { text: mtInflight.env.itemsById.get('mi1').text, status: 'vault is planning edits', vaultScan: { candidates: [] } })
+    mtInflight.env.intervals[0].fn()
+    await flush()
+    mtInflight.clickSwitch('media')
+    const abortedOnMedia = !!seenSignal?.aborted
+    resolveFetch({ ok: true, status: 200, blob: async () => ({ size: 12, type: 'audio/mpeg' }) })
+    await flush()
+    await flush()
+    const inflightSnap = [
+      abortedOnMedia,
+      mtInflight.env.audios[0]._plays.length - playsBeforeInflight,
+      mtInflight.env.audios[0].paused,
+    ]
+    check('Mid-wait Media on stops playing status announcement and aborts in-flight status fetch; Media off resumes 4 s tick', [
+      playingStatusSnap,
+      afterStatMediaOn,
+      whileMediaStillOn,
+      timersAfterStatOff,
+      tonesAfterStatOff,
+      inflightSnap,
+    ], [
+      [['pause', 'play'], true, true, 'function', 1, 1],
+      [['pause'], true, null, true, 0],
+      [1, 'vault is reading docs'],
+      1,
+      ['740'],
+      [true, 0, true],
+    ])
+
+    // (g) Exclusion 1 (both directions): Earbuds <-> Media with stored states, keepalive loop, Media Session handlers, and mid-wait tick clip
+    const exEb = makeStep1Env({ withMediaSession: true })
+    exEb.ctx._init()
+    exEb.env.body.children.find(c => c.className === 'talker-launcher').emit('click')
+    exEb.clickSwitch('earbuds')
+    const ebKa1 = exEb.env.audios[1]
+    const eb1On = [
+      exEb.switchBtn('earbuds')?.getAttribute('aria-pressed'),
+      exEb.switchBtn('media')?.getAttribute('aria-pressed'),
+      exEb.env.storage.getItem('mindpage_talker_earbuds'),
+      exEb.env.storage.getItem('mindpage_talker_media'),
+      !ebKa1.paused && ebKa1.loop,
+      exEb.mediaSession.handlers.size,
+      exEb.mediaSession.metadata?.title,
+      exEb.mediaSession.playbackState,
+    ]
+    // Direction 1: Earbuds ON -> Media ON
+    exEb.clickSwitch('media')
+    const ebToMedia = [
+      exEb.switchBtn('earbuds')?.getAttribute('aria-pressed'),
+      exEb.switchBtn('media')?.getAttribute('aria-pressed'),
+      exEb.env.storage.getItem('mindpage_talker_earbuds'),
+      exEb.env.storage.getItem('mindpage_talker_media'),
+      ebKa1.paused,
+      ebKa1.loop,
+      ebKa1.src,
+      ebKa1._ops.map(o => o.op),
+      exEb.mediaSession.handlers.size,
+      exEb.mediaSession.metadata,
+      exEb.mediaSession.playbackState,
+    ]
+    // Direction 2: Media ON -> Earbuds ON
+    exEb.clickSwitch('earbuds')
+    const ebKa2 = exEb.env.audios[2]
+    const mediaToEb = [
+      exEb.switchBtn('earbuds')?.getAttribute('aria-pressed'),
+      exEb.switchBtn('media')?.getAttribute('aria-pressed'),
+      exEb.env.storage.getItem('mindpage_talker_earbuds'),
+      exEb.env.storage.getItem('mindpage_talker_media'),
+      Boolean(ebKa2 && !ebKa2.paused && ebKa2.loop),
+      ebKa2?._ops.map(o => o.op) ?? null,
+      exEb.mediaSession.handlers.size,
+      exEb.mediaSession.metadata?.title,
+      exEb.mediaSession.playbackState,
+    ]
+    // Also mid-wait Media ON -> Earbuds ON starts 4 s waiting tick clip
+    const exEbWait = makeStep1Env({
+      withMediaSession: true,
+      storageInit: { mindpage_soniox_api_key: 'fake-s', mindpage_xai_api_key: 'fake-x', mindpage_talker_media: '1' },
+    })
+    exEbWait.env.onCreate = () => {
+      const it = { id: 'ew1', saved_id: 'sew1', label: '#chat/vault/0', name: '#chat/vault/0', text: `#chat/vault/0 #_agent/vault\n${userTag}[voice] eb wait` }
+      exEbWait.env.setItem(it)
+      return it
+    }
+    exEbWait.ctx._init()
+    exEbWait.env.window._voice_talk({ item: null, text: 'eb wait' })
+    await flush()
+    const ebWaitBefore = activeTickTimers(exEbWait.env).length
+    exEbWait.clickSwitch('earbuds')
+    const ewAudio = exEbWait.env.audios[0]
+    const opsBeforeEwTick = ewAudio._ops.length
+    fireNextTick(exEbWait.env)
+    const ewTickLive = [
+      ebWaitBefore,
+      exEbWait.env.storage.getItem('mindpage_talker_media'),
+      exEbWait.env.storage.getItem('mindpage_talker_earbuds'),
+      ewAudio._ops.slice(opsBeforeEwTick).map(o => o.op),
+      !ewAudio.paused,
+      typeof ewAudio.onended,
+    ]
+    fireEnded(ewAudio)
+    check('Exclusion 1 (Earbuds <-> Media both directions): stored states, keepalive loop, Media Session handlers, and mid-wait tick clip', [
+      eb1On,
+      ebToMedia,
+      mediaToEb,
+      ewTickLive,
+    ], [
+      ['true', 'false', '1', null, true, 5, 'Voice chat', 'playing'],
+      ['false', 'true', '0', '1', true, false, '', ['play', 'pause'], 0, null, 'none'],
+      ['true', 'false', '1', '0', true, ['play'], 5, 'Voice chat', 'playing'],
+      [0, '0', '1', ['pause', 'play'], true, 'function'],
+    ])
+
+    // (h) Exclusion 2 (both directions): Pocket <-> Media (with Earbuds OFF) — stored states, cover, wake lock, keepalive, Media Session
+    const exPk = makeStep1Env({ withMediaSession: true })
+    const pkWl = attachWakeLock(exPk)
+    exPk.ctx._init()
+    exPk.env.body.children.find(c => c.className === 'talker-launcher').emit('click')
+    exPk.clickSwitch('pocket')
+    await flush()
+    const pkKa1 = exPk.env.audios[1]
+    const pk1On = [
+      exPk.switchBtn('pocket')?.getAttribute('aria-pressed'),
+      exPk.switchBtn('media')?.getAttribute('aria-pressed'),
+      coverOf(exPk.env) !== null,
+      pkWl.sentinels.length === 1 && !pkWl.sentinels[0].released,
+      !pkKa1.paused && pkKa1.loop,
+      exPk.mediaSession.handlers.size,
+    ]
+    // Direction 1: Pocket ON -> Media ON
+    exPk.clickSwitch('media')
+    const pkToMedia = [
+      exPk.switchBtn('pocket')?.getAttribute('aria-pressed'),
+      exPk.switchBtn('media')?.getAttribute('aria-pressed'),
+      exPk.env.storage.getItem('mindpage_talker_media'),
+      exPk.env.storage.getItem('mindpage_talker_earbuds'),
+      coverOf(exPk.env) === null,
+      pkWl.sentinels[0].released,
+      pkKa1.paused,
+      pkKa1.loop,
+      pkKa1.src,
+      pkKa1._ops.map(o => o.op),
+      exPk.mediaSession.handlers.size,
+      exPk.mediaSession.metadata,
+      exPk.mediaSession.playbackState,
+    ]
+    // Direction 2: Media ON -> Pocket ON
+    exPk.clickSwitch('pocket')
+    await flush()
+    const pkKa2 = exPk.env.audios[2]
+    const mediaToPk = [
+      exPk.switchBtn('pocket')?.getAttribute('aria-pressed'),
+      exPk.switchBtn('media')?.getAttribute('aria-pressed'),
+      exPk.switchBtn('earbuds')?.getAttribute('aria-pressed'),
+      exPk.env.storage.getItem('mindpage_talker_media'),
+      exPk.env.storage.getItem('mindpage_talker_earbuds'),
+      coverOf(exPk.env) !== null,
+      pkWl.sentinels.length === 2 && !pkWl.sentinels[1].released,
+      Boolean(pkKa2 && !pkKa2.paused && pkKa2.loop),
+      pkKa2?._ops.map(o => o.op) ?? null,
+      exPk.mediaSession.handlers.size,
+      exPk.mediaSession.metadata?.title,
+      exPk.mediaSession.playbackState,
+    ]
+    // Leaving Pocket tears down keepalive/Media Session and keeps Media OFF ('0')
+    exPk.clickSwitch('pocket')
+    const afterLeavePk = [
+      exPk.switchBtn('pocket')?.getAttribute('aria-pressed'),
+      exPk.switchBtn('media')?.getAttribute('aria-pressed'),
+      exPk.env.storage.getItem('mindpage_talker_media'),
+      coverOf(exPk.env) === null,
+      pkKa2?.paused ?? null,
+      exPk.mediaSession.handlers.size,
+    ]
+    // Mid-wait Pocket ON with playing tick clip -> Media ON stops active tick clip, clears timer, leaves Pocket, tears down keepalive & Media Session
+    const pkWaitClip = makeStep1Env({ withMediaSession: true })
+    pkWaitClip.env.onCreate = () => {
+      const it = { id: 'pw1', saved_id: 'spw1', label: '#chat/vault/0', name: '#chat/vault/0', text: `#chat/vault/0 #_agent/vault\n${userTag}[voice] pk wait` }
+      pkWaitClip.env.setItem(it)
+      return it
+    }
+    pkWaitClip.ctx._init()
+    pkWaitClip.env.body.children.find(c => c.className === 'talker-launcher').emit('click')
+    pkWaitClip.clickSwitch('pocket')
+    const pwAudio = pkWaitClip.env.audios[0]
+    const pwKa = pkWaitClip.env.audios[1]
+    pkWaitClip.env.window._voice_talk({ item: null, text: 'pk wait' })
+    await flush()
+    const opsBeforePwClip = pwAudio._ops.length
+    fireNextTick(pkWaitClip.env)
+    const pwPlayingSnap = [
+      pwAudio._ops.slice(opsBeforePwClip).map(o => o.op),
+      !pwAudio.paused,
+      typeof pwAudio.onended,
+      !pwKa.paused && pwKa.loop,
+      pkWaitClip.mediaSession.handlers.size,
+    ]
+    const opsBeforePwMedia = pwAudio._ops.length
+    pkWaitClip.clickSwitch('media')
+    const pwAfterMediaSnap = [
+      pwAudio._ops.slice(opsBeforePwMedia).map(o => o.op),
+      pwAudio.paused,
+      pwAudio.onended,
+      activeTickTimers(pkWaitClip.env).length,
+      coverOf(pkWaitClip.env) === null,
+      pwKa.paused,
+      pwKa.loop,
+      pkWaitClip.mediaSession.handlers.size,
+    ]
+
+    // Media ON -> Pocket ON without mediaSession during wait resumes Web Audio tick and persists Media off
+    const pkNoMs = makeStep1Env({
+      withMediaSession: false,
+      storageInit: { mindpage_soniox_api_key: 'fake-s', mindpage_xai_api_key: 'fake-x', mindpage_talker_media: '1' },
+    })
+    pkNoMs.env.onCreate = () => {
+      const it = { id: 'pn1', saved_id: 'spn1', label: '#chat/vault/0', name: '#chat/vault/0', text: `#chat/vault/0 #_agent/vault\n${userTag}[voice] pk noms` }
+      pkNoMs.env.setItem(it)
+      return it
+    }
+    pkNoMs.ctx._init()
+    pkNoMs.env.window._voice_talk({ item: null, text: 'pk noms' })
+    await flush()
+    const pkNoMsBefore = activeTickTimers(pkNoMs.env).length
+    pkNoMs.clickSwitch('pocket')
+    pkNoMs.drainTones()
+    const pkNoMsTimers = activeTickTimers(pkNoMs.env).length
+    fireNextTick(pkNoMs.env)
+    const pkNoMsSnap = [
+      pkNoMsBefore,
+      pkNoMs.env.storage.getItem('mindpage_talker_media'),
+      coverOf(pkNoMs.env) !== null,
+      pkNoMsTimers,
+      pkNoMs.drainTones(),
+    ]
+    check('Exclusion 2 (Pocket <-> Media both directions): stored states, cover, wake lock, keepalive loop, Media Session, mid-wait clip stop, and tick resume without mediaSession', [
+      pk1On,
+      pkToMedia,
+      mediaToPk,
+      afterLeavePk,
+      pwPlayingSnap,
+      pwAfterMediaSnap,
+      pkNoMsSnap,
+    ], [
+      ['true', 'false', true, true, true, 5],
+      ['false', 'true', '1', null, true, true, true, false, '', ['play', 'pause'], 0, null, 'none'],
+      ['true', 'false', 'false', '0', null, true, true, true, ['play'], 5, 'Voice chat', 'playing'],
+      ['false', 'false', '0', true, true, 0],
+      [['pause', 'play'], true, 'function', true, 5],
+      [['pause'], true, null, 0, true, true, false, 0],
+      [0, '0', true, 1, ['740']],
+    ])
+
+    // (i) Exclusion 3 (both directions): Earbuds + Pocket BOTH on <-> Media
+    const exBoth = makeStep1Env({ withMediaSession: true })
+    const bWl = attachWakeLock(exBoth)
+    exBoth.ctx._init()
+    exBoth.env.body.children.find(c => c.className === 'talker-launcher').emit('click')
+    exBoth.clickSwitch('earbuds')
+    exBoth.clickSwitch('pocket')
+    await flush()
+    const bKa1 = exBoth.env.audios[1]
+    // Direction 1: Earbuds + Pocket BOTH on -> Media ON clears BOTH, cover, wake lock, keepalive, Media Session
+    exBoth.clickSwitch('media')
+    const bothToMedia = [
+      exBoth.switchBtn('media')?.getAttribute('aria-pressed'),
+      exBoth.switchBtn('earbuds')?.getAttribute('aria-pressed'),
+      exBoth.switchBtn('pocket')?.getAttribute('aria-pressed'),
+      exBoth.env.storage.getItem('mindpage_talker_media'),
+      exBoth.env.storage.getItem('mindpage_talker_earbuds'),
+      coverOf(exBoth.env) === null,
+      bWl.sentinels[0].released,
+      bKa1.paused,
+      bKa1.loop,
+      bKa1.src,
+      exBoth.mediaSession.handlers.size,
+      exBoth.mediaSession.metadata,
+      exBoth.mediaSession.playbackState,
+    ]
+    // Direction 2a: Media ON -> Earbuds ON -> Pocket ON
+    exBoth.clickSwitch('earbuds')
+    exBoth.clickSwitch('pocket')
+    await flush()
+    const bKa2 = exBoth.env.audios[2]
+    const mediaToEbPk = [
+      exBoth.switchBtn('media')?.getAttribute('aria-pressed'),
+      exBoth.switchBtn('earbuds')?.getAttribute('aria-pressed'),
+      exBoth.switchBtn('pocket')?.getAttribute('aria-pressed'),
+      exBoth.env.storage.getItem('mindpage_talker_media'),
+      exBoth.env.storage.getItem('mindpage_talker_earbuds'),
+      coverOf(exBoth.env) !== null,
+      Boolean(bKa2 && !bKa2.paused && bKa2.loop),
+      exBoth.mediaSession.handlers.size,
+    ]
+    // Direction 2b: Media ON -> Pocket ON -> Earbuds ON
+    const exBoth2 = makeStep1Env({ withMediaSession: true })
+    exBoth2.ctx._init()
+    exBoth2.env.body.children.find(c => c.className === 'talker-launcher').emit('click')
+    exBoth2.clickSwitch('media')
+    exBoth2.clickSwitch('pocket')
+    exBoth2.clickSwitch('earbuds')
+    const b2Ka = exBoth2.env.audios[1]
+    const mediaToPkEb = [
+      exBoth2.switchBtn('media')?.getAttribute('aria-pressed'),
+      exBoth2.switchBtn('earbuds')?.getAttribute('aria-pressed'),
+      exBoth2.switchBtn('pocket')?.getAttribute('aria-pressed'),
+      exBoth2.env.storage.getItem('mindpage_talker_media'),
+      exBoth2.env.storage.getItem('mindpage_talker_earbuds'),
+      coverOf(exBoth2.env) !== null,
+      Boolean(b2Ka && !b2Ka.paused && b2Ka.loop),
+      exBoth2.mediaSession.handlers.size,
+    ]
+    check('Exclusion 3 (Earbuds + Pocket <-> Media both directions): clears both switches, cover, wake lock, keepalive, Media Session, and restores both ways', [
+      bothToMedia,
+      mediaToEbPk,
+      mediaToPkEb,
+    ], [
+      ['true', 'false', 'false', '1', '0', true, true, true, false, '', 0, null, 'none'],
+      ['false', 'true', 'true', '0', '1', true, true, 5],
+      ['false', 'true', 'true', '0', '1', true, true, 5],
+    ])
+
+    // (j) Stored state survives a new controller (both Media ON after clearing Earbuds, and Media OFF after Pocket)
+    const c1 = makeStep1Env({ withMediaSession: true })
+    c1.ctx._init()
+    c1.env.body.children.find(c => c.className === 'talker-launcher').emit('click')
+    c1.clickSwitch('earbuds')
+    c1.clickSwitch('media')
+    const snap1 = c1.env.storage.dump()
+    c1.env.window._talker.dispose()
+
+    const c2 = makeStep1Env({ withMediaSession: true, storageInit: snap1 })
+    c2.env.onCreate = () => {
+      const it = { id: 'c2-1', saved_id: 'sc2-1', label: '#chat/vault/0', name: '#chat/vault/0', text: `#chat/vault/0 #_agent/vault\n${userTag}[voice] persist` }
+      c2.env.setItem(it)
+      return it
+    }
+    c2.ctx._init()
+    c2.env.body.children.find(c => c.className === 'talker-launcher').emit('click')
+    const c2OpenSnap = [
+      c2.switchBtn('media')?.getAttribute('aria-pressed'),
+      c2.switchBtn('media')?.className,
+      c2.switchBtn('earbuds')?.getAttribute('aria-pressed'),
+      c2.env.audios.length,
+      c2.mediaSession.handlers.size,
+    ]
+    c2.env.window._voice_talk({ item: null, text: 'persist' })
+    await flush()
+    c2.env.rawById.set('c2-1', { text: c2.env.itemsById.get('c2-1').text, status: 'vault is checking files', vaultScan: { candidates: [] } })
+    c2.env.intervals[0].fn()
+    await flush()
+    await flush()
+    const c2WaitSnap = [activeTickTimers(c2.env).length, c2.env.fetchCalls.length]
+    c2.clickSwitch('pocket')
+    const snap2 = c2.env.storage.dump()
+    c2.env.window._talker.dispose()
+
+    const c3 = makeStep1Env({ withMediaSession: true, storageInit: snap2 })
+    c3.ctx._init()
+    c3.env.body.children.find(c => c.className === 'talker-launcher').emit('click')
+    const c3OpenSnap = [
+      c3.switchBtn('media')?.getAttribute('aria-pressed'),
+      c3.switchBtn('earbuds')?.getAttribute('aria-pressed'),
+      c3.switchBtn('pocket')?.getAttribute('aria-pressed'),
+      c3.env.audios.length,
+      c3.mediaSession.handlers.size,
+    ]
+    check('Media stored state survives a new controller (quiet wait & no player claim on reload; Pocket clearing Media persists too)', [
+      c2OpenSnap,
+      c2WaitSnap,
+      c3OpenSnap,
+    ], [
+      ['true', 'talker-switch on', 'false', 1, 0],
+      [0, 0],
+      ['false', 'false', 'false', 1, 0],
+    ])
+
+    // (k) talker.md and talker.js header document Media switch within the visible text cap
+    const switchLine = md.split(/\r?\n/).find(l => l.includes('**Sounds**')) ?? ''
+    check('Media documentation: talker.md names Media in switches line within caps; talker.js header documents Media', [
+      switchLine.includes('**Media**'),
+      jsHeader.includes('mindpage_talker_media'),
+      jsHeader.includes('`Media`'),
+    ], [true, true, true])
   }
 
   console.log(`\n${failures ? `${failures} FAILED` : 'all ok'}`)
