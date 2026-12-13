@@ -13,6 +13,7 @@ const vm = require('vm')
 const rootDir = path.join(__dirname, '..')
 const code = fs.readFileSync(path.join(rootDir, 'talker.js'), 'utf8')
 const md = fs.readFileSync(path.join(rootDir, 'talker.md'), 'utf8')
+const jsHeader = code.match(/^(?:\/\/.*\r?\n)+/)?.[0] ?? ''
 new vm.Script(code, { filename: 'talker.js' })
 
 let failures = 0
@@ -478,6 +479,20 @@ async function main() {
   const mdStripped = md.replace(/```[\s\S]*?```/g, '').replace(/`[^`]*`/g, '')
   const mdTags = (mdStripped.match(/(?:^|\s)#[a-zA-Z0-9_/-]+/g) ?? []).map(s => s.trim())
   check('talker.md declares only #talker, #_init, #_welcome tags', mdTags, ['#talker', '#_init', '#_welcome'])
+  const fenceMatch = /^```js_removed:talker\.js\r?$/m.exec(md)
+  const visibleMd = fenceMatch ? md.slice(0, fenceMatch.index) : md
+  const visibleLines = visibleMd.split(/\r?\n/).filter(line => line.trim().length > 0)
+  const visibleHashes = visibleMd.match(/#/g) ?? []
+  check(
+    'talker.md visible part stays minimal (<= 6 non-blank lines, <= 900 chars, only the label hash)',
+    [
+      Boolean(fenceMatch),
+      visibleLines.length <= 6,
+      visibleMd.length <= 900,
+      visibleHashes.length === 1 && /^#talker(?:\s|$)/.test(visibleMd),
+    ],
+    [true, true, true, true]
+  )
 
   const pure = makeEnv().load()
 
@@ -3915,13 +3930,13 @@ async function main() {
       ['/vault [voice] Use version 1.2 is broken.'],
     ])
 
-    // Help text mentions spoken phrases (including same message variant), pause, and Tell me behavior
-    check('talker.md documents spoken phrases (with same message variant), pause, and Tell me behavior', [
-      md.includes('`send message`'),
-      md.includes('`same message`'),
-      md.includes('`cancel message`'),
-      /pause/i.test(md),
-      md.includes('Tell me about this'),
+    // Header comment mentions spoken phrases (including same message variant), pause, and Tell me behavior
+    check('talker.js header documents spoken phrases (with same message variant), pause, and Tell me behavior', [
+      jsHeader.includes('`send message`'),
+      jsHeader.includes('`same message`'),
+      jsHeader.includes('`cancel message`'),
+      /pause/i.test(jsHeader),
+      jsHeader.includes('Tell me about this'),
     ], [true, true, true, true, true])
   }
 
@@ -5273,12 +5288,12 @@ async function main() {
       missingPhase,
     ], ['listening', 'Listening...', 1, 0, 'listening', 'idle', 'listening'])
 
-    // Help text documents default label, whole-turn wake lock, and cut-off drafts
-    check('Sitting 5/6: talker.md documents default label, whole-turn screen wake lock, and cut-off drafts', [
-      md.includes('window._voice_talk_name'),
-      md.includes('item selected on open'),
-      md.includes('navigator.wakeLock') || /wake lock/i.test(md),
-      md.includes('draft') && md.includes('Send') && md.includes('Discard'),
+    // Header comment documents default label, whole-turn wake lock, and cut-off drafts
+    check('Sitting 5/6: talker.js header documents default label, whole-turn screen wake lock, and cut-off drafts', [
+      jsHeader.includes('window._voice_talk_name'),
+      jsHeader.includes('item selected on open'),
+      jsHeader.includes('navigator.wakeLock') || /wake lock/i.test(jsHeader),
+      jsHeader.includes('draft') && jsHeader.includes('Send') && jsHeader.includes('Discard'),
     ], [true, true, true, true])
   }
 
@@ -6419,7 +6434,7 @@ async function main() {
       wFailPlay.drainTones(),
     ], ['waiting', 'bot-1 is checking deploy', 1, []])
 
-    // (m) Point 2 CSS + talker.md documentation check (updated in Sitting 10 to proportional grid row)
+    // (m) Point 2 CSS + talker.js header documentation check (updated in Sitting 10 to proportional grid row)
     const css = vm.runInContext('_TALKER_CSS', pure)
     const actionsBlock = css.match(/\.talker-actions\s*\{[^}]*\}/)?.[0] ?? ''
     const btnBlock = css.match(/\.talker-btn\s*\{[^}]*\}/)?.[0] ?? ''
@@ -6431,8 +6446,8 @@ async function main() {
       closeBlock.includes('flex: none;'),
       !switchBlock.includes('flex: 1'),
     ], [true, true, true, true])
-    check('Sitting 9: talker.md documents spoken status updates under Sounds', [
-      md.includes('status') && md.includes('Sounds') && md.includes('xAI'),
+    check('Sitting 9: talker.js header documents spoken status updates under Sounds', [
+      /spoken status/i.test(jsHeader) && jsHeader.includes('Sounds') && jsHeader.includes('xAI'),
     ], [true])
   }
 
@@ -8065,13 +8080,13 @@ async function main() {
       ['660', '880', '1175'],
     ])
 
-    // (l) talker.md documents Pocket mode
-    check('Pocket: talker.md documents Pocket mode, translucent blurred cover, hold or swipe up to leave, edge swipes, and battery/screen-on cost', [
-      /Pocket/.test(md),
-      /Hold or swipe up to leave/.test(md),
-      /blur/i.test(md),
-      /edge swipe/i.test(md),
-      /battery/i.test(md),
+    // (l) talker.js header documents Pocket mode
+    check('Pocket: talker.js header documents Pocket mode, translucent blurred cover, hold or swipe up to leave, edge swipes, and battery/screen-on cost', [
+      /Pocket/.test(jsHeader),
+      /Hold or swipe up to leave/.test(jsHeader),
+      /blur/i.test(jsHeader),
+      /edge swipe/i.test(jsHeader),
+      /battery/i.test(jsHeader),
     ], [true, true, true, true, true])
   }
 
