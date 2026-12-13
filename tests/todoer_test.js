@@ -40482,6 +40482,602 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         )
       }
 
+      // 11b. Selection quote forwarding on _talk_press and _talk_run (naming path), never with text, never unchecked
+      {
+        const macroOpen = String.fromCharCode(60, 60)
+        const macroClose = String.fromCharCode(62, 62)
+        const hashCh = String.fromCharCode(35)
+        const s = makeTalkStage({ rows: [{ id: 't1' }, { id: 'u1' }] })
+        const t1 = s.add('t1', { saved_id: 'sv-1', tags: ['#todo'], text: '#t1 #todo named task' })
+        const u1 = s.add('u1', { saved_id: 'sv-u1', tags: ['#todo'], text: 'unnamed #todo task' })
+        const calls = []
+        let selQuoteCalls = 0
+        let liveQuote = 'quoted selection 3.14'
+        s.win._voice_talk = arg => calls.push({ arg, keys: Object.keys(arg).sort() })
+        s.win._selection_quote = () => { selQuoteCalls++; return liveQuote }
+
+        // With selection: follow-up and new chat include { item, quote }
+        s.box.text = '#t1'
+        s.env._bin_buttons(t1)
+        s.talkSpec()?.press?.()
+        s.send('KeyV', { shiftKey: true })
+        s.box.text = ''
+        s.send('KeyV', { shiftKey: true })
+
+        // Without selection (empty, missing fn, throwing fn): quote field absent
+        liveQuote = ''
+        s.box.text = '#t1'
+        s.send('KeyV', { shiftKey: true })
+        const savedSq = s.win._selection_quote
+        delete s.win._selection_quote
+        s.send('KeyV', { shiftKey: true })
+        s.win._selection_quote = () => { throw new Error('sq boom') }
+        s.send('KeyV', { shiftKey: true })
+        s.win._selection_quote = savedSq
+
+        // Failing _selection_quote values are never forwarded unchecked
+        const badValues = [
+          macroOpen + 'window.x=1' + macroClose,
+          'with ' + hashCh + 'todo',
+          'a'.repeat(2001),
+          'www.evil.org',
+          '   ',
+          123,
+          { q: 'obj' },
+        ]
+        const badStart = calls.length
+        for (const bad of badValues) {
+          liveQuote = bad
+          s.env._talk_press(t1)
+        }
+        const badCalls = calls.slice(badStart)
+
+        // Direct _talk_press with `text` gets NO quote and does not call _selection_quote
+        liveQuote = 'should not attach to text'
+        const sqBeforeText = selQuoteCalls
+        s.env._talk_press(t1, '[voice] Tell me about this question')
+        const sqAfterText = selQuoteCalls
+        const textCall = calls[calls.length - 1]
+
+        // Naming path (_talk_run kind 'name'): captures quote BEFORE _name_item opens
+        const pending = []
+        s.win._name_item = id => new Promise(resolve => pending.push({ id, resolve }))
+        liveQuote = 'before naming dialog'
+        s.box.text = 'id:u1'
+        s.send('KeyV', { shiftKey: true })
+        // Selection changes while dialog is open
+        liveQuote = 'during dialog changed'
+        u1.text = '#thread_0 unnamed #todo task'
+        s.reindex()
+        pending.shift().resolve('#thread_0')
+        await s.flush()
+        const namedWithQuote = calls[calls.length - 1]
+
+        // Naming path with NO selection before dialog: selection appearing later is NOT read
+        const u2 = s.add('u2', { saved_id: 'sv-u2', tags: ['#todo'], text: 'second unnamed #todo' })
+        liveQuote = ''
+        s.box.text = 'id:u2'
+        s.send('KeyV', { shiftKey: true })
+        liveQuote = 'selected while dialog open'
+        u2.text = '#thread_1 second unnamed #todo'
+        s.reindex()
+        pending.shift().resolve('#thread_1')
+        await s.flush()
+        const namedWithoutQuote = calls[calls.length - 1]
+
+        // Naming path with invalid selection before dialog -> no quote field
+        const u3 = s.add('u3', { saved_id: 'sv-u3', tags: ['#todo'], text: 'third unnamed #todo' })
+        liveQuote = 'bad ' + hashCh + 'tag'
+        s.box.text = 'id:u3'
+        s.send('KeyV', { shiftKey: true })
+        liveQuote = 'valid later'
+        u3.text = '#thread_2 third unnamed #todo'
+        s.reindex()
+        pending.shift().resolve('#thread_2')
+        await s.flush()
+        const namedWithBadQuote = calls[calls.length - 1]
+
+        // Naming path cancelled -> no _voice_talk call
+        const u4 = s.add('u4', { saved_id: 'sv-u4', tags: ['#todo'], text: 'fourth unnamed #todo' })
+        const beforeCancelCount = calls.length
+        liveQuote = 'cancelled quote'
+        s.box.text = 'id:u4'
+        s.send('KeyV', { shiftKey: true })
+        pending.shift().resolve(null)
+        await s.flush()
+        const afterCancelCount = calls.length
+
+        // Notification talk path (_talk_notify_run) and Alt+v never attach quote
+        const sBg = makeTalkStage({ rows: [{ id: 't1' }] })
+        const bt1 = sBg.add('t1', { saved_id: 'sv-b1', tags: ['#todo'], text: '#t1 #todo bg task' })
+        sBg.win._server_confirmed = true
+        sBg.win._server_current = true
+        const bgCalls = []
+        let bgSqCalls = 0
+        sBg.win._selection_quote = () => { bgSqCalls++; return 'bg should ignore' }
+        sBg.win._voice_talk = Object.assign(arg => bgCalls.push({ arg, keys: Object.keys(arg).sort() }), {
+          supportsText: true,
+          supportsBackgroundText: true,
+        })
+        sBg.box.text = '#t1'
+        sBg.send('KeyV', { altKey: true })
+        sBg.env._talk_notify_run(bt1, 'question', { once: true })
+
+        check(
+          'voice talk selection quote: passed when valid, omitted when empty/missing/invalid, never with text or Alt+v/notify, captured before naming dialog',
+          {
+            firstSix: calls.slice(0, 6),
+            badAllOmitted: badCalls.length === badValues.length && badCalls.every(c => !('quote' in c.arg) && c.keys.join(',') === 'item'),
+            textCall,
+            sqUnchangedOnText: sqAfterText === sqBeforeText,
+            namedWithQuote,
+            namedWithoutQuote,
+            namedWithBadQuote,
+            cancelNoCall: afterCancelCount === beforeCancelCount,
+            bgCalls,
+            bgSqCalls,
+          },
+          {
+            firstSix: [
+              { arg: { item: { id: 't1', saved_id: 'sv-1', label: '#t1', name: '#t1' }, quote: 'quoted selection 3.14' }, keys: ['item', 'quote'] },
+              { arg: { item: { id: 't1', saved_id: 'sv-1', label: '#t1', name: '#t1' }, quote: 'quoted selection 3.14' }, keys: ['item', 'quote'] },
+              { arg: { item: null, quote: 'quoted selection 3.14' }, keys: ['item', 'quote'] },
+              { arg: { item: { id: 't1', saved_id: 'sv-1', label: '#t1', name: '#t1' } }, keys: ['item'] },
+              { arg: { item: { id: 't1', saved_id: 'sv-1', label: '#t1', name: '#t1' } }, keys: ['item'] },
+              { arg: { item: { id: 't1', saved_id: 'sv-1', label: '#t1', name: '#t1' } }, keys: ['item'] },
+            ],
+            badAllOmitted: true,
+            textCall: { arg: { item: { id: 't1', saved_id: 'sv-1', label: '#t1', name: '#t1' }, text: '[voice] Tell me about this question' }, keys: ['item', 'text'] },
+            sqUnchangedOnText: true,
+            namedWithQuote: { arg: { item: { id: 'u1', saved_id: 'sv-u1', label: '#thread_0', name: '#thread_0' }, quote: 'before naming dialog' }, keys: ['item', 'quote'] },
+            namedWithoutQuote: { arg: { item: { id: 'u2', saved_id: 'sv-u2', label: '#thread_1', name: '#thread_1' } }, keys: ['item'] },
+            namedWithBadQuote: { arg: { item: { id: 'u3', saved_id: 'sv-u3', label: '#thread_2', name: '#thread_2' } }, keys: ['item'] },
+            cancelNoCall: true,
+            bgCalls: [
+              { arg: { item: { id: 't1', saved_id: 'sv-b1', label: '#t1', name: '#t1' }, text: '[voice] Tell me about this' }, keys: ['item', 'text'] },
+              { arg: { item: { id: 't1', saved_id: 'sv-b1', label: '#t1', name: '#t1' }, text: '[voice] Tell me about this question' }, keys: ['item', 'text'] },
+            ],
+            bgSqCalls: 0,
+          }
+        )
+      }
+
+      // 11c. End-to-end handoff between makeTalkStage (real todoer) and real talker.js hook (selectionQuote + final empty quote) plus spy contract checks
+      {
+        const talkerCode = fs.readFileSync(path.join(__dirname, '..', 'talker.js'), 'utf8')
+        const macroOpen = String.fromCharCode(60, 60)
+        const macroClose = String.fromCharCode(62, 62)
+        const hashCh = String.fromCharCode(35)
+        const userTag = macroOpen + 'user' + macroClose + ' '
+
+        const makeDomEl = tag => {
+          const attrs = new Map()
+          const listeners = new Map()
+          let tc = ''
+          const el = {
+            tagName: tag.toUpperCase(),
+            className: '',
+            get textContent() { return tc },
+            set textContent(v) { tc = String(v ?? '') },
+            hidden: false,
+            disabled: false,
+            type: '',
+            src: '',
+            muted: false,
+            preload: '',
+            playsInline: false,
+            currentTime: 0,
+            style: {},
+            dataset: {},
+            children: [],
+            parent: null,
+            get firstChild() { return this.children[0] ?? null },
+            appendChild(child) { child.parent = this; this.children.push(child); return child },
+            // (the voice item places a button before another inside its options' end container)
+            insertBefore(child, ref) {
+              if (child.parent) child.parent.removeChild(child)
+              const i = ref ? this.children.indexOf(ref) : -1
+              child.parent = this
+              if (i >= 0) this.children.splice(i, 0, child)
+              else this.children.push(child)
+              return child
+            },
+            removeChild(child) {
+              const i = this.children.indexOf(child)
+              if (i >= 0) this.children.splice(i, 1)
+              child.parent = null
+              return child
+            },
+            remove() { if (this.parent) this.parent.removeChild(this) },
+            contains(node) {
+              let cur = node
+              while (cur) { if (cur === this) return true; cur = cur.parentNode ?? cur.parent ?? null }
+              return false
+            },
+            setAttribute(k, v) { attrs.set(k, String(v)) },
+            getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null },
+            addEventListener(type, fn) {
+              if (!listeners.has(type)) listeners.set(type, [])
+              listeners.get(type).push(fn)
+            },
+            removeEventListener(type, fn) {
+              const list = listeners.get(type)
+              if (!list) return
+              const i = list.indexOf(fn)
+              if (i >= 0) list.splice(i, 1)
+            },
+            emit(type, ev = {}) {
+              const event = { stopPropagation() {}, preventDefault() {}, ...ev }
+              for (const fn of [...(listeners.get(type) ?? [])]) fn(event)
+            },
+          }
+          return el
+        }
+
+        const makeWiredTalkStage = () => {
+          const s = makeTalkStage({ rows: [{ id: 't1' }, { id: 'u1' }, { id: 'u2' }, { id: 'u3' }, { id: 'u4' }] })
+          const t1 = s.add('t1', { saved_id: 'sv-1', tags: ['#todo'], text: '#t1 #todo named task' })
+          const u1 = s.add('u1', { saved_id: 'sv-u1', tags: ['#todo'], text: 'u1 #todo' })
+          const u2 = s.add('u2', { saved_id: 'sv-u2', tags: ['#todo'], text: 'u2 #todo' })
+          const u3 = s.add('u3', { saved_id: 'sv-u3', tags: ['#todo'], text: 'u3 #todo' })
+          const u4 = s.add('u4', { saved_id: 'sv-u4', tags: ['#todo'], text: 'u4 #todo' })
+
+          const head = makeDomEl('head')
+          const body = makeDomEl('body')
+          const docListeners = new Map()
+          const document = {
+            head,
+            body,
+            visibilityState: 'visible',
+            createElement(tag) {
+              if (tag === 'template') return { content: null }
+              const el = makeDomEl(tag)
+              if (tag === 'audio') { el.play = () => Promise.resolve(); el.pause = () => {} }
+              return el
+            },
+            addEventListener(type, fn) {
+              if (!docListeners.has(type)) docListeners.set(type, [])
+              docListeners.get(type).push(fn)
+            },
+            removeEventListener(type, fn) {
+              const list = docListeners.get(type)
+              if (!list) return
+              const i = list.indexOf(fn)
+              if (i >= 0) list.splice(i, 1)
+            },
+          }
+
+          const storageMap = new Map([
+            ['mindpage_soniox_api_key', 'fake-soniox-key'],
+            ['mindpage_xai_api_key', 'fake-xai-key'],
+          ])
+          const storage = {
+            getItem: k => (storageMap.has(k) ? storageMap.get(k) : null),
+            setItem: (k, v) => void storageMap.set(String(k), String(v)),
+            removeItem: k => void storageMap.delete(k),
+          }
+
+          let micResolve = null
+          const sockets = []
+          const createdTexts = []
+          class FakeAudioContext {
+            constructor() { this.sampleRate = 48000; this.state = 'running'; this.destination = {} }
+            resume() { return Promise.resolve() }
+            createMediaStreamSource() { return { connect() {}, disconnect() {} } }
+            createGain() { return { gain: { value: 1 }, connect() {}, disconnect() {} } }
+            createScriptProcessor() { return { onaudioprocess: null, connect() {}, disconnect() {} } }
+            close() { return Promise.resolve() }
+          }
+          class FakeWebSocket {
+            constructor(url, protocols) {
+              this.url = url; this.protocols = protocols; this.readyState = 0; this.sent = []; this.closed = false
+              sockets.push(this)
+            }
+            open() { this.readyState = 1; this.onopen?.({}) }
+            send(d) { this.sent.push(d) }
+            receive(obj) { this.onmessage?.({ data: typeof obj == 'string' ? obj : JSON.stringify(obj) }) }
+            close() { this.readyState = 3; this.closed = true }
+          }
+
+          const win = s.win
+          win.localStorage = storage
+          win.location = { hostname: 'localhost', search: '' }
+          win.AudioContext = FakeAudioContext
+          win.WebSocket = FakeWebSocket
+          win.addEventListener = () => {}
+          win.removeEventListener = () => {}
+          win.getSelection = () => ({ isCollapsed: true, anchorNode: null, focusNode: null })
+          win._create = text => {
+            createdTexts.push(text)
+            const isVault = text.startsWith('/vault ')
+            const label = isVault ? '#chat/vault/' + createdTexts.length : text.split(/\s+/)[0]
+            const id = 'created-' + createdTexts.length
+            const full = isVault ? `${label} #_agent/vault\n${userTag}${text.slice(7)}` : text
+            const it = { id, saved_id: 'sv-' + id, label, name: label, text: full }
+            s.list.push(it)
+            s.reindex()
+            return it
+          }
+
+          const talkerItem = { id: 'talker-wired', deephash: 'h-wired', dispatch_task: () => ({}) }
+          const findItem = ref => {
+            if (ref === '#talker' || ref === 'talker-wired') return talkerItem
+            return s.list.find(it => it.id === ref || it.saved_id === ref || it.name === ref || it.label === ref) ?? null
+          }
+          win.__item = id => {
+            const it = findItem(id)
+            return it ? { text: it.text, status: '', vaultScan: { candidates: [] } } : null
+          }
+          const ctx = vm.createContext({
+            window: win,
+            document,
+            navigator: {
+              mediaDevices: {
+                getUserMedia: () => new Promise(resolve => { micResolve = resolve }),
+              },
+            },
+            location: win.location,
+            URLSearchParams,
+            localStorage: storage,
+            URL: { createObjectURL: () => 'blob:mock', revokeObjectURL: () => {} },
+            Blob,
+            Float32Array,
+            Uint8Array,
+            DataView,
+            AbortController,
+            fetch: () => Promise.resolve({ ok: true, blob: () => Promise.resolve(new Blob(['x'])) }),
+            setTimeout: () => 1,
+            clearTimeout: () => {},
+            setInterval: () => 1,
+            clearInterval: () => {},
+            console: { error: m => s.errors.push(String(m)), warn: m => s.warns.push(String(m)), log() {} },
+            _this: talkerItem,
+            _item: ref => findItem(ref),
+            _exists: ref => !!findItem(ref),
+            _items: () => s.list,
+          })
+          vm.runInContext(talkerCode, ctx, { filename: 'talker.js' })
+          ctx._init()
+
+          const panel = () => body.children.find(c => (c.className ?? '').split(' ').includes('talker-panel'))
+          const launcher = () => body.children.find(c => c.className === 'talker-launcher')
+          const clickPanelBtn = label => {
+            const p = panel()
+            const btns = [p.children[3], p.children[0], p.children[4]].flatMap(c => (c?.children ?? []).filter(b => b.tagName === 'BUTTON'))
+            const btn = btns.find(b => b.textContent === label || b.getAttribute('aria-label') === label)
+            if (!btn) throw new Error('talker button not found: ' + label)
+            btn.emit('click')
+          }
+          const finishTurn = async spoken => {
+            const track = { readyState: 'live', muted: false, addEventListener() {}, removeEventListener() {}, stop() { this.readyState = 'ended' } }
+            micResolve({ getTracks: () => [track], getAudioTracks: () => [track] })
+            await s.flush()
+            await s.flush()
+            const ws = sockets[sockets.length - 1]
+            ws.open()
+            ws.receive({ tokens: [{ text: spoken, is_final: true }] })
+            await s.flush()
+            clickPanelBtn('Stop and send')
+            ws.receive({ tokens: [{ text: '<fin>', is_final: true }] })
+            ws.receive({ tokens: [], finished: true })
+            await s.flush()
+            await s.flush()
+            const msg = createdTexts[createdTexts.length - 1]
+            clickPanelBtn('Cancel')
+            return msg
+          }
+          return { s, t1, u1, u2, u3, u4, panel, launcher, finishTurn }
+        }
+
+        const w = makeWiredTalkStage()
+        let appReads = 0
+        let liveQuote = ''
+        w.s.win._selection_quote = () => { appReads++; return liveQuote }
+        const pendingNames = []
+        w.s.win._name_item = id => new Promise(resolve => pendingNames.push({ id, resolve }))
+
+        const runNamedCase = async (item, assignedLabel, setupPress, duringDialog) => {
+          const beforeReads = appReads
+          setupPress()
+          w.s.box.text = 'id:' + item.id
+          w.s.send('KeyV', { shiftKey: true })
+          duringDialog()
+          item.text = `${assignedLabel} ${item.id} #todo`
+          w.s.reindex()
+          pendingNames.shift().resolve(assignedLabel)
+          await w.s.flush()
+          const msg = await w.finishTurn('check the date')
+          return { reads: appReads - beforeReads, msg }
+        }
+
+        // Case 1: nothing selected at press, valid text selected while dialog open -> 1 app read, NO quote
+        const rEmpty = await runNamedCase(
+          w.u1,
+          '#thread_0',
+          () => {
+            liveQuote = ''
+            w.s.win.getSelection = () => ({ isCollapsed: true, anchorNode: null, focusNode: null })
+          },
+          () => { liveQuote = 'selected while dialog open' }
+        )
+
+        // Case 2: selection rejected by check at press, valid text selected while dialog open -> 1 app read, NO quote
+        const rRejected = await runNamedCase(
+          w.u2,
+          '#thread_1',
+          () => {
+            liveQuote = 'bad ' + hashCh + 'todo'
+            w.s.win.getSelection = () => ({ isCollapsed: true, anchorNode: null, focusNode: null })
+          },
+          () => { liveQuote = 'selected while dialog open' }
+        )
+
+        // Case 3: voice panel's own phase label selected at press, valid page text selected while dialog open -> <=1 read (0), NO quote
+        w.launcher().emit('click')
+        const phaseEl = w.panel().children[0].children[0]
+        const rPanel = await runNamedCase(
+          w.u3,
+          '#thread_2',
+          () => {
+            liveQuote = 'Voice'
+            w.s.win.getSelection = () => ({ isCollapsed: false, anchorNode: phaseEl, focusNode: phaseEl })
+          },
+          () => {
+            liveQuote = 'selected while dialog open'
+            w.s.win.getSelection = () => ({ isCollapsed: true, anchorNode: null, focusNode: null })
+          }
+        )
+
+        // Case 4: ordinary page text at press, changed while dialog open -> 1 app read, press-time quote kept
+        const rPage = await runNamedCase(
+          w.u4,
+          '#thread_3',
+          () => {
+            liveQuote = 'before naming dialog'
+            w.s.win.getSelection = () => ({ isCollapsed: true, anchorNode: null, focusNode: null })
+          },
+          () => { liveQuote = 'selected while dialog open' }
+        )
+
+        // Plain paths `follow` and `new` with nothing selected -> 1 app read each (no double read), NO quote
+        liveQuote = ''
+        w.s.win.getSelection = () => ({ isCollapsed: true, anchorNode: null, focusNode: null })
+        const readsBeforeFollow = appReads
+        w.s.box.text = '#t1'
+        w.s.send('KeyV', { shiftKey: true })
+        const followMsg = await w.finishTurn('check the date')
+        const followReads = appReads - readsBeforeFollow
+
+        const readsBeforeNew = appReads
+        w.s.box.text = ''
+        w.s.send('KeyV', { shiftKey: true })
+        const newMsg = await w.finishTurn('check the date')
+        const newReads = appReads - readsBeforeNew
+
+        // Spy hook WITH selectionQuote: verifies todoer prefers selectionQuote, still validates via _talk_valid_quote,
+        // sends quote: '' when empty/rejected/throwing, never reads after dialog, and never sends quote with text
+        const sr = makeTalkStage({ rows: [{ id: 't1' }, { id: 'u1' }] })
+        const srt1 = sr.add('t1', { saved_id: 'sv-1', tags: ['#todo'], text: '#t1 #todo named' })
+        const sru1 = sr.add('u1', { saved_id: 'sv-u1', tags: ['#todo'], text: 'u1 #todo' })
+        let srAppReads = 0
+        let srReaderReads = 0
+        let srReaderVal = ''
+        const srCalls = []
+        sr.win._selection_quote = () => { srAppReads++; return 'should not be read' }
+        const srHook = arg => srCalls.push({ arg, keys: Object.keys(arg).sort() })
+        srHook.selectionQuote = () => {
+          srReaderReads++
+          if (srReaderVal === '__THROW__') throw new Error('reader boom')
+          return srReaderVal
+        }
+        sr.win._voice_talk = srHook
+        const srPending = []
+        sr.win._name_item = id => new Promise(resolve => srPending.push({ id, resolve }))
+
+        srReaderVal = ''
+        sr.box.text = '#t1'
+        sr.send('KeyV', { shiftKey: true }) // follow empty -> { item, quote: '' }
+        sr.box.text = ''
+        sr.send('KeyV', { shiftKey: true }) // new empty -> { item: null, quote: '' }
+        srReaderVal = 'bad ' + hashCh + 'tag'
+        sr.box.text = '#t1'
+        sr.send('KeyV', { shiftKey: true }) // reader returns invalid -> list rejects -> { item, quote: '' }
+        srReaderVal = '__THROW__'
+        sr.send('KeyV', { shiftKey: true }) // reader throws -> { item, quote: '' } without falling back to app fn
+        srReaderVal = 'from hook reader'
+        sr.send('KeyV', { shiftKey: true }) // reader returns valid -> { item, quote: 'from hook reader' }
+        const srReaderBeforeText = srReaderReads
+        sr.env._talk_press(srt1, '[voice] Tell me about this question') // text -> no quote key, 0 reader calls
+        const srReaderAfterText = srReaderReads
+
+        // Naming path with reader hook: 1 reader call before dialog, 0 after dialog, 0 app calls
+        srReaderVal = ''
+        const srReaderBeforeName = srReaderReads
+        sr.box.text = 'id:u1'
+        sr.send('KeyV', { shiftKey: true })
+        srReaderVal = 'late reader value'
+        sru1.text = '#thread_0 u1 #todo'
+        sr.reindex()
+        srPending.shift().resolve('#thread_0')
+        await sr.flush()
+        const srReaderAfterName = srReaderReads
+
+        // Hook WITHOUT selectionQuote: 1 app read on follow, new, and name (0 after dialog); no quote key when empty, quote when valid
+        const sn = makeTalkStage({ rows: [{ id: 't1' }, { id: 'u1' }] })
+        sn.add('t1', { saved_id: 'sv-1', tags: ['#todo'], text: '#t1 #todo named' })
+        const snu1 = sn.add('u1', { saved_id: 'sv-u1', tags: ['#todo'], text: 'u1 #todo' })
+        let snAppReads = 0
+        let snLive = ''
+        const snCalls = []
+        sn.win._selection_quote = () => { snAppReads++; return snLive }
+        sn.win._voice_talk = arg => snCalls.push({ arg, keys: Object.keys(arg).sort() })
+        const snPending = []
+        sn.win._name_item = id => new Promise(resolve => snPending.push({ id, resolve }))
+
+        snLive = ''
+        sn.box.text = '#t1'
+        sn.send('KeyV', { shiftKey: true })
+        sn.box.text = ''
+        sn.send('KeyV', { shiftKey: true })
+        sn.box.text = 'id:u1'
+        sn.send('KeyV', { shiftKey: true })
+        snLive = 'late non-reader'
+        snu1.text = '#thread_0 u1 #todo'
+        sn.reindex()
+        snPending.shift().resolve('#thread_0')
+        await sn.flush()
+        const snReadsAfterThreeEmpty = snAppReads
+        snLive = 'plain hook quote'
+        sn.box.text = '#t1'
+        sn.send('KeyV', { shiftKey: true })
+        const snReadsAfterValid = snAppReads
+
+        check(
+          'wired todoer+talker handoff: name path (empty, rejected, panel label, page text), plain follow/new 1-read, reader-hook contract, and non-reader shape',
+          {
+            rEmpty,
+            rRejected,
+            rPanelOk: rPanel.reads <= 1 && rPanel.msg === `#thread_2/0 #_chat/vault #_autodep\n${userTag}[voice] check the date`,
+            rPage,
+            follow: { reads: followReads, msg: followMsg },
+            fresh: { reads: newReads, msg: newMsg },
+            srAppReads,
+            srReaderDeltaText: srReaderAfterText - srReaderBeforeText,
+            srReaderDeltaName: srReaderAfterName - srReaderBeforeName,
+            srCalls,
+            snReads: [snReadsAfterThreeEmpty, snReadsAfterValid],
+            snCalls,
+          },
+          {
+            rEmpty: { reads: 1, msg: `#thread_0/0 #_chat/vault #_autodep\n${userTag}[voice] check the date` },
+            rRejected: { reads: 1, msg: `#thread_1/0 #_chat/vault #_autodep\n${userTag}[voice] check the date` },
+            rPanelOk: true,
+            rPage: { reads: 1, msg: `#thread_3/0 #_chat/vault #_autodep\n${userTag}[voice] "before naming dialog" check the date` },
+            follow: { reads: 1, msg: `#t1/0 #_chat/vault #_autodep\n${userTag}[voice] check the date` },
+            fresh: { reads: 1, msg: '/vault [voice] check the date' },
+            srAppReads: 0,
+            srReaderDeltaText: 0,
+            srReaderDeltaName: 1,
+            srCalls: [
+              { arg: { item: { id: 't1', saved_id: 'sv-1', label: '#t1', name: '#t1' }, quote: '' }, keys: ['item', 'quote'] },
+              { arg: { item: null, quote: '' }, keys: ['item', 'quote'] },
+              { arg: { item: { id: 't1', saved_id: 'sv-1', label: '#t1', name: '#t1' }, quote: '' }, keys: ['item', 'quote'] },
+              { arg: { item: { id: 't1', saved_id: 'sv-1', label: '#t1', name: '#t1' }, quote: '' }, keys: ['item', 'quote'] },
+              { arg: { item: { id: 't1', saved_id: 'sv-1', label: '#t1', name: '#t1' }, quote: 'from hook reader' }, keys: ['item', 'quote'] },
+              { arg: { item: { id: 't1', saved_id: 'sv-1', label: '#t1', name: '#t1' }, text: '[voice] Tell me about this question' }, keys: ['item', 'text'] },
+              { arg: { item: { id: 'u1', saved_id: 'sv-u1', label: '#thread_0', name: '#thread_0' }, quote: '' }, keys: ['item', 'quote'] },
+            ],
+            snReads: [3, 4],
+            snCalls: [
+              { arg: { item: { id: 't1', saved_id: 'sv-1', label: '#t1', name: '#t1' } }, keys: ['item'] },
+              { arg: { item: null }, keys: ['item'] },
+              { arg: { item: { id: 'u1', saved_id: 'sv-u1', label: '#thread_0', name: '#thread_0' } }, keys: ['item'] },
+              { arg: { item: { id: 't1', saved_id: 'sv-1', label: '#t1', name: '#t1' }, quote: 'plain hook quote' }, keys: ['item', 'quote'] },
+            ],
+          }
+        )
+      }
+
       // 12. Alt+v on the selected item: same path as the notification talk button with no reason, under receipt conditions, with key/modifier/field/dedupe guards and shortcuts rows
       {
         const makeBgTalk = (fn = () => {}) => Object.assign(fn, { supportsText: true, supportsBackgroundText: true })

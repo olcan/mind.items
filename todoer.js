@@ -230,6 +230,12 @@ const _todoer = _item('$id')
 //   `window._todoer_talk_naming`, cleared on settle; further presses taken and ignored) and calls
 //   `_talk_press` with the reread item only if it resolves with a name while still selected as `follow`
 //   (manual paths only; the notification talk action below uses `window._name_item_default` silently).
+//   When `_talk_press` is called without `text`, it reads `window._voice_talk.selectionQuote()` when
+//   offered (falling back to `window._selection_quote?.()` otherwise) synchronously and checks the
+//   plain-quote allowlist. When the hook offers `selectionQuote`, an empty/rejected result is sent as
+//   `quote: ''` so the hook treats it as final without re-reading; hooks without `selectionQuote` keep
+//   the `{ item }` shape when empty and `{ item, quote }` when valid (never together with `text`).
+//   `_talk_run` captures the snapshot once before opening `_name_item` on `name` and never reads again.
 //   Throws/rejections logged once via `console.error`; leaves any active `window._voice` call alone.
 //   Also exposes `window._voice_talk_target` and `window._voice_talk_name` (set in `_row_keys` and
 //   `_on_welcome`, never throw/reject): `_voice_talk_target` returns `{ id, saved_id, label, name }` on
@@ -3320,10 +3326,36 @@ async function _talk_ensure_name(ref) {
     return { ok: false, reason: 'cannot-name' }
   }
 }
-function _talk_press(item, text) {
+const _talk_quote_re = /^[\p{L}\p{N} ,;:?!'()\-+%=.]+$/u
+const _talk_digit_re = /^\p{Nd}$/u
+function _talk_valid_quote(q) {
+  if (typeof q != 'string' || q.length < 1 || q.length > 2000 || !_talk_quote_re.test(q) || q.trim() !== q) return false
+  const chars = Array.from(q)
+  for (let i = 0; i < chars.length; i++) {
+    if (chars[i] !== '.') continue
+    if (!(i + 1 === chars.length || chars[i + 1] === ' ' || (i > 0 && _talk_digit_re.test(chars[i - 1]) && _talk_digit_re.test(chars[i + 1])))) return false
+  }
+  return true
+}
+function _talk_selection_quote(fn = typeof window != 'undefined' ? window._voice_talk : null) {
+  try {
+    const hasReader = typeof fn?.selectionQuote == 'function'
+    const reader = hasReader ? fn.selectionQuote : typeof window != 'undefined' ? window._selection_quote : null
+    if (typeof reader != 'function') return ''
+    const q = hasReader ? reader.call(fn) : reader.call(window)
+    return _talk_valid_quote(q) ? q : ''
+  } catch {
+    return ''
+  }
+}
+function _talk_press(item, text, quote) {
   const fn = typeof window != 'undefined' ? window._voice_talk : null
   if (typeof fn != 'function') return
-  const arg = { item: item ? { id: item.id || null, saved_id: item.saved_id || null, label: item.label || null, name: item.name || null } : null, ...(typeof text == 'string' ? { text } : {}) }
+  const hasText = typeof text == 'string'
+  const hasReader = typeof fn.selectionQuote == 'function'
+  const q = hasText ? '' : quote !== undefined ? (_talk_valid_quote(quote) ? quote : '') : _talk_selection_quote(fn)
+  const quoteProp = hasText ? {} : q ? { quote: q } : hasReader ? { quote: '' } : {}
+  const arg = { item: item ? { id: item.id || null, saved_id: item.saved_id || null, label: item.label || null, name: item.name || null } : null, ...(hasText ? { text } : quoteProp) }
   const fail = err => console.error(`todoer: voice talk failed: ${err?.message ?? err?.reason ?? String(err)}`)
   try { const out = fn.call(window, arg); if (out && typeof out.then == 'function') Promise.resolve(out).then(undefined, fail) } catch (err) { fail(err) }
 }
@@ -3331,6 +3363,7 @@ function _talk_run(kind, item) {
   if (kind != 'name') return _talk_press(kind == 'follow' ? item : null)
   const id = item?.id
   if (!_talk_can_name() || !id || window._todoer_talk_naming) return
+  const quote = _talk_selection_quote()
   const token = {}, clear = () => { if (window._todoer_talk_naming === token) delete window._todoer_talk_naming }
   const fail = err => { clear(); console.error(`todoer: voice talk naming failed: ${err?.message ?? String(err)}`) }
   window._todoer_talk_naming = token
@@ -3339,7 +3372,7 @@ function _talk_run(kind, item) {
       clear()
       if (typeof name != 'string' || !name) return
       const named = _selected_item(), drafted = _selected_item(typeof MindBox != 'undefined' ? MindBox.get?.() ?? '' : '')
-      if (named?.id === id && drafted?.id === id && _talk_kind(named) == 'follow') _talk_press(named)
+      if (named?.id === id && drafted?.id === id && _talk_kind(named) == 'follow') _talk_press(named, undefined, quote)
     }, fail)
   } catch (err) { fail(err) }
 }

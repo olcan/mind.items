@@ -9432,6 +9432,590 @@ async function main() {
         ['-webkit-clip-path', 'clip-path'].map(prop => sheet.includes(`\n  ${prop}: ${clip};`)), [true, true])
     }
   }
+
+  // ---- Selection quote (2026-12-12) ----
+  {
+    const macroOpen = String.fromCharCode(60, 60)
+    const macroClose = String.fromCharCode(62, 62)
+    const hashCh = String.fromCharCode(35)
+    const keysInit = { mindpage_soniox_api_key: 'fake-s', mindpage_xai_api_key: 'fake-x' }
+    const childHook = (_parent, _prefix) => ' ' + hashCh + '_chat/vault ' + hashCh + '_autodep\n' + userTag
+
+    const makeQuoteEnv = ({ quoteFn = () => '', target = null, withParent = true } = {}) => {
+      const env = makeEnv({ storageInit: keysInit })
+      env.window._selection_quote = quoteFn
+      env.window._customize_child = childHook
+      if (withParent) {
+        env.setItem({
+          id: 'qp0',
+          saved_id: 'sqp0',
+          label: '#todo_q',
+          name: '#todo_q',
+          text: '#todo_q #todo source item',
+        })
+      }
+      if (target) env.window._voice_talk_target = () => target
+      env.onCreate = text => {
+        const isVault = text.startsWith('/vault ')
+        const id = 'qc-' + env.createCalls.length
+        const label = isVault ? '#chat/vault/' + env.createCalls.length : text.split(/\s+/)[0]
+        const full = isVault ? `${label} #_agent/vault\n${userTag}${text.slice(7)}` : text
+        const it = { id, saved_id: 's' + id, label, name: label, text: full }
+        env.setItem(it)
+        return it
+      }
+      env.load()._init()
+      return env
+    }
+
+    const completeTurn = async (env, spokenTokens, { stopByButton = true } = {}) => {
+      env.resolveMic()
+      await flush()
+      await flush()
+      const ws = env.sockets[env.sockets.length - 1]
+      ws.open()
+      for (const tok of spokenTokens) ws.receive(tok)
+      await flush()
+      if (stopByButton) {
+        env.clickButton('Stop and send')
+        ws.receive({ tokens: [{ text: '<fin>', is_final: true }] })
+        ws.receive({ tokens: [], finished: true })
+        await flush()
+        await flush()
+      } else {
+        ws.receive({ tokens: [{ text: '<fin>', is_final: true }] })
+        ws.receive({ tokens: [], finished: true })
+        await flush()
+        await flush()
+      }
+      return ws
+    }
+
+    // (a) Quote read synchronously at the press and used at send after selection changes (Talk follow-up, New chat, Tell, voiceTalk)
+    {
+      let liveQuote = 'press time quote 3.14'
+      const target = { id: 'qp0', saved_id: 'sqp0', label: '#todo_q', name: '#todo_q' }
+      const env = makeQuoteEnv({ quoteFn: () => liveQuote, target })
+      env.body.children.find(c => c.className === 'talker-launcher').emit('click')
+      env.clickButton('Talk')
+      // Change selection immediately after the press (before mic resolves or send runs)
+      liveQuote = 'changed after press'
+      const panelListeningBefore = env.panel().children[1].children.map(c => c.textContent)
+      const ws1 = await completeTurn(env, [{ tokens: [{ text: 'explain this', is_final: true }] }])
+      const fuCreate = env.createCalls[0]?.text
+      const wsStartFrame = ws1.sent.find(s => typeof s == 'string' && s.includes('stt-rt-v6')) ?? ''
+
+      // Wait reply + status speech: nothing of the quote goes to Soniox or xAI TTS
+      const createdId = env.window._talker.state.chatId
+      const createdItem = env.itemsById.get(createdId)
+      const repBody = 'Here is the answer.'
+      const repSrc = makeInert(repBody)
+      const repFull = `${createdItem.text}\n${agentTag(PUB_FOOTER)}\n${repSrc}`
+      env.rawById.set(createdId, { text: createdItem.text, status: 'vault is reading files', vaultScan: { candidates: [] } })
+      env.intervals[0].fn()
+      await flush()
+      const statusFetchBody = env.fetchCalls[0]?.opts?.body ?? ''
+      env.itemsById.get(createdId).text = repFull
+      env.rawById.set(createdId, { text: repFull, status: '', vaultScan: { candidates: [candFor(repFull, repSrc, repBody)] } })
+      env.intervals[0].fn()
+      await flush()
+      const replyFetchBody = env.fetchCalls[env.fetchCalls.length - 1]?.opts?.body ?? ''
+      env.clickButton('Stop')
+
+      // New button captures quote at press too, even when selection changes before send
+      liveQuote = 'fresh topic quote'
+      env.clickButton('New')
+      liveQuote = 'later selection'
+      await completeTurn(env, [{ tokens: [{ text: 'new question', is_final: true }] }])
+      const newCreate = env.createCalls[1]?.text
+      env.clickButton('Cancel')
+
+      // Tell captures quote at press (voice item's own text path)
+      liveQuote = 'tell quote here'
+      env.clickButton('Close')
+      env.body.children.find(c => c.className === 'talker-launcher').emit('click')
+      env.clickButton('Tell')
+      await flush()
+      const tellCreate = env.createCalls[2]?.text
+      env.clickButton('Cancel')
+
+      // Without selection, Tell is byte for byte today's text
+      liveQuote = ''
+      env.clickButton('Tell')
+      await flush()
+      const tellPlain = env.createCalls[3]?.text
+      env.clickButton('Cancel')
+
+      // External voiceTalk carrying text gets NO quote even with live selection and opts.quote
+      liveQuote = 'should not quote'
+      env.window._voice_talk({ item: target, text: '[voice] Tell me about this question', quote: 'also ignored' })
+      await flush()
+      const extTextCreate = env.createCalls[4]?.text
+
+      const parsedStart = wsStartFrame ? JSON.parse(wsStartFrame) : null
+      const parsedStatus = statusFetchBody ? JSON.parse(statusFetchBody) : null
+      const parsedReply = replyFetchBody ? JSON.parse(replyFetchBody) : null
+      check('selection quote: press-time capture (follow-up, New, Tell), plain parity, no quote on external text, nothing sent to Soniox/xAI', [
+        panelListeningBefore,
+        fuCreate,
+        newCreate,
+        tellCreate,
+        tellPlain,
+        extTextCreate,
+        parsedStart?.model === 'stt-rt-v6',
+        typeof parsedStatus?.text == 'string' && parsedStatus.text.includes('reading files'),
+        parsedReply?.text === 'Here is the answer.',
+        wsStartFrame.includes('press time quote'),
+        statusFetchBody.includes('press time quote'),
+        replyFetchBody.includes('press time quote'),
+      ], [
+        ['"press time quote 3.14" ', 'Starting microphone...'],
+        `#todo_q/0 #_chat/vault #_autodep\n${userTag}[voice] "press time quote 3.14" explain this`,
+        '/vault [voice] "fresh topic quote" new question',
+        `#todo_q/1 #_chat/vault #_autodep\n${userTag}[voice] "tell quote here" Tell me about this`,
+        `#todo_q/1/0 #_chat/vault #_autodep\n${userTag}[voice] Tell me about this`,
+        `#todo_q/2 #_chat/vault #_autodep\n${userTag}[voice] Tell me about this question`,
+        true,
+        true,
+        true,
+        false,
+        false,
+        false,
+      ])
+    }
+
+    // (b) Selection inside the voice panel itself is ignored; mousedown on panel buttons and launcher prevents default
+    {
+      const target = { id: 'qp0', saved_id: 'sqp0', label: '#todo_q', name: '#todo_q' }
+      const env = makeQuoteEnv({ quoteFn: () => 'panel own text', target })
+      const launcher = env.body.children.find(c => c.className === 'talker-launcher')
+      let launcherMdPrevented = false
+      let launcherMdStopped = false
+      launcher.emit('mousedown', {
+        preventDefault() { launcherMdPrevented = true },
+        stopPropagation() { launcherMdStopped = true },
+      })
+      launcher.emit('click')
+      const panel = env.panel()
+      const transcriptEl = panel.children[1]
+      const statusEl = panel.children[2]
+      const talkBtn = panel.children[3].children[0]
+      let btnMdPrevented = false
+      let btnMdStopped = false
+      talkBtn.emit('mousedown', {
+        preventDefault() { btnMdPrevented = true },
+        stopPropagation() { btnMdStopped = true },
+      })
+      // Simulate selection inside transcriptEl -> ignored on Tell and voiceTalk
+      env.window.getSelection = () => ({ isCollapsed: false, anchorNode: transcriptEl.children[0], focusNode: transcriptEl.children[0] })
+      env.clickButton('Tell')
+      await flush()
+      const tellInTranscript = env.createCalls[0]?.text
+      env.clickButton('Cancel')
+      // Simulate selection inside statusEl -> ignored on voiceTalk({ item, quote })
+      env.window.getSelection = () => ({ isCollapsed: false, anchorNode: statusEl, focusNode: statusEl })
+      env.window._voice_talk({ item: null, quote: 'panel own text' })
+      await completeTurn(env, [{ tokens: [{ text: 'outside words', is_final: true }] }])
+      const vtInStatus = env.createCalls[1]?.text
+
+      check('selection inside voice panel is dropped and mousedown on launcher/panel buttons prevents default', [
+        launcherMdPrevented,
+        launcherMdStopped,
+        btnMdPrevented,
+        btnMdStopped,
+        tellInTranscript,
+        vtInStatus,
+      ], [
+        true,
+        true,
+        true,
+        true,
+        `#todo_q/0 #_chat/vault #_autodep\n${userTag}[voice] Tell me about this`,
+        '/vault [voice] outside words',
+      ])
+    }
+
+    // (c) Cancel drops quote (both Cancel button and spoken "cancel message")
+    {
+      let liveQuote = 'drop on cancel'
+      const env = makeQuoteEnv({ quoteFn: () => liveQuote })
+      env.window._voice_talk({ item: null })
+      const quoteDuringListen = env.window._talker.state.quote
+      env.clickButton('Cancel')
+      const quoteAfterBtnCancel = env.window._talker.state.quote
+      liveQuote = ''
+      env.window._voice_talk({ item: null })
+      await completeTurn(env, [{ tokens: [{ text: 'after cancel', is_final: true }] }])
+      const afterBtnCancelText = env.createCalls[0]?.text
+      env.clickButton('Cancel')
+
+      liveQuote = 'drop on spoken cancel'
+      env.window._voice_talk({ item: null })
+      env.resolveMic()
+      await flush()
+      await flush()
+      const ws = env.sockets[env.sockets.length - 1]
+      ws.open()
+      ws.receive({ tokens: [{ text: 'never mind cancel message', is_final: true }, { text: '<end>', is_final: true }] })
+      await flush()
+      const stateAfterSpokenCancel = [env.window._talker.state.phase, env.window._talker.state.quote, env.createCalls.length]
+
+      check('cancel drops quote (button cancel and spoken cancel)', [
+        quoteDuringListen,
+        quoteAfterBtnCancel,
+        afterBtnCancelText,
+        stateAfterSpokenCancel,
+      ], [
+        'drop on cancel',
+        '',
+        '/vault [voice] after cancel',
+        ['idle', '', 1],
+      ])
+    }
+
+    // (d) Kept draft keeps its quote, displays it as text, Send and As new use it without re-reading selection, Discard clears it
+    {
+      let liveQuote = 'draft kept quote'
+      const target = { id: 'qp0', saved_id: 'sqp0', label: '#todo_q', name: '#todo_q' }
+      const env = makeQuoteEnv({ quoteFn: () => liveQuote, target })
+      env.window._voice_talk({ item: target })
+      const track = env.resolveMic()
+      await flush()
+      await flush()
+      const ws = env.sockets[0]
+      ws.open()
+      ws.receive({ tokens: [{ text: 'partial thought', is_final: true }] })
+      await flush()
+      const panelWhileListening = env.panel().children[1].children.map(c => c.textContent)
+      // Change selection before interrupt and send
+      liveQuote = 'different later selection'
+      track.end()
+      await flush()
+      const draftState = [
+        env.window._talker.state.phase,
+        env.window._talker.state.draft,
+        env.window._talker.state.quote,
+        env.panel().children[1].children[0].textContent,
+        env.panel().children[1].children[1].textContent,
+      ]
+      // Fail first send -> restores BOTH draft and quote
+      const origCreate = env.onCreate
+      env.onCreate = () => 'temporary failure'
+      env.clickButton('Send')
+      await flush()
+      const restoredState = [env.window._talker.state.draft, env.window._talker.state.quote]
+      // Retry Send -> uses original draft quote, not liveQuote
+      env.onCreate = origCreate
+      env.clickButton('Send')
+      await flush()
+      const sentDraftText = env.createCalls[1]?.text
+      env.clickButton('Cancel')
+
+      // Hidden-page interrupt keeps draft + quote, As new sends as /vault with quote, Discard clears both
+      liveQuote = 'hidden draft quote'
+      env.window._voice_talk({ item: target })
+      env.resolveMic()
+      await flush()
+      await flush()
+      env.sockets[1].open()
+      env.sockets[1].receive({ tokens: [{ text: 'before hide', is_final: true }] })
+      liveQuote = 'changed again'
+      env.document.visibilityState = 'hidden'
+      env.document.emit('visibilitychange')
+      env.document.visibilityState = 'visible'
+      env.document.emit('visibilitychange')
+      const hiddenDraftQuote = env.window._talker.state.quote
+      env.clickButton('As new')
+      await flush()
+      const sentAsNewText = env.createCalls[2]?.text
+      env.clickButton('Cancel')
+
+      // Discard clears quote
+      liveQuote = 'discard me'
+      env.window._voice_talk({ item: null })
+      const t2 = env.resolveMic()
+      await flush()
+      await flush()
+      env.sockets[2].open()
+      env.sockets[2].receive({ tokens: [{ text: 'drop draft', is_final: true }] })
+      t2.end()
+      await flush()
+      const beforeDiscard = [env.window._talker.state.draft, env.window._talker.state.quote]
+      env.clickButton('Discard')
+      const afterDiscard = [env.window._talker.state.draft, env.window._talker.state.quote]
+
+      check('kept draft keeps quote across interrupt, failed send, Send, As new, and clears on Discard', [
+        panelWhileListening,
+        draftState,
+        restoredState,
+        sentDraftText,
+        hiddenDraftQuote,
+        sentAsNewText,
+        beforeDiscard,
+        afterDiscard,
+      ], [
+        ['"draft kept quote" partial thought', ''],
+        ['idle', 'partial thought', 'draft kept quote', '"draft kept quote" partial thought', ''],
+        ['partial thought', 'draft kept quote'],
+        `#todo_q/0 #_chat/vault #_autodep\n${userTag}[voice] "draft kept quote" partial thought`,
+        'hidden draft quote',
+        '/vault [voice] "hidden draft quote" before hide',
+        ['drop draft', 'discard me'],
+        ['', ''],
+      ])
+    }
+
+    // (e) Failing opts.quote (macro opener, hash sign, 2001 chars, bare host, blank, number, object) is dropped
+    {
+      const badQuotes = [
+        macroOpen + 'window.x=1' + macroClose,
+        'has ' + hashCh + 'todo tag',
+        'a'.repeat(2001),
+        'www.evil.org',
+        '   ',
+        42,
+        { text: 'obj' },
+      ]
+      const results = []
+      for (const bad of badQuotes) {
+        const env = makeQuoteEnv({ quoteFn: () => 'fallback should not be used' })
+        env.window._voice_talk({ item: null, quote: bad })
+        await completeTurn(env, [{ tokens: [{ text: 'clean words', is_final: true }] }])
+        results.push(env.createCalls[0]?.text)
+      }
+      // Bad value from window._selection_quote() is also dropped
+      const envBadApp = makeQuoteEnv({ quoteFn: () => macroOpen + '1+1' + macroClose })
+      envBadApp.window._voice_talk({ item: null })
+      await completeTurn(envBadApp, [{ tokens: [{ text: 'safe msg', is_final: true }] }])
+      results.push(envBadApp.createCalls[0]?.text)
+
+      check('failing opts.quote and failing _selection_quote values are dropped without repair', results, [
+        '/vault [voice] clean words',
+        '/vault [voice] clean words',
+        '/vault [voice] clean words',
+        '/vault [voice] clean words',
+        '/vault [voice] clean words',
+        '/vault [voice] clean words',
+        '/vault [voice] clean words',
+        '/vault [voice] safe msg',
+      ])
+    }
+
+    // (f) Words decide, not the quote: quote ending in cancel/send phrase does nothing; quote alone with empty transcript sends nothing
+    {
+      const env = makeQuoteEnv()
+      env.window._voice_talk({ item: null, quote: 'please cancel message' })
+      await completeTurn(env, [{ tokens: [{ text: 'keep going', is_final: true }] }])
+      const cancelInQuote = env.createCalls[0]?.text
+      env.clickButton('Cancel')
+
+      env.window._voice_talk({ item: null, quote: 'then send message' })
+      await completeTurn(env, [{ tokens: [{ text: 'still talking', is_final: true }] }])
+      const sendInQuote = env.createCalls[1]?.text
+      env.clickButton('Cancel')
+
+      // Quote alone with no spoken words sends nothing and drops quote
+      env.window._voice_talk({ item: null, quote: 'quote without words' })
+      await completeTurn(env, [])
+      const emptyWordsState = [
+        env.createCalls.length,
+        env.window._talker.state.phase,
+        env.window._talker.state.status,
+        env.window._talker.state.quote,
+      ]
+
+      // Interrupted recording with quote alone and no words keeps NO draft
+      env.window._voice_talk({ item: null, quote: 'quote only interrupt' })
+      const t = env.resolveMic()
+      await flush()
+      await flush()
+      env.sockets[env.sockets.length - 1].open()
+      t.end()
+      await flush()
+      const emptyInterrupt = [env.window._talker.state.draft, env.window._talker.state.quote]
+
+      check('words decide: quote phrases neither cancel nor send, quote alone with empty words sends nothing and keeps no draft', [
+        cancelInQuote,
+        sendInQuote,
+        emptyWordsState,
+        emptyInterrupt,
+      ], [
+        '/vault [voice] "please cancel message" keep going',
+        '/vault [voice] "then send message" still talking',
+        [2, 'idle', 'Nothing heard.', ''],
+        ['', ''],
+      ])
+    }
+
+    // (g) Saved keys ALSO cover the quote: press-time match and mid-turn rotation match both block sending and DOM display
+    {
+      const target = { id: 'qp0', saved_id: 'sqp0', label: '#todo_q', name: '#todo_q' }
+      const env1 = makeQuoteEnv({ quoteFn: () => 'leak fake-s here', target })
+      env1.body.children.find(c => c.className === 'talker-launcher').emit('click')
+      env1.clickButton('Talk')
+      const talkKeyBlocked = [
+        env1.window._talker.state.phase,
+        env1.window._talker.state.quote,
+        env1.sockets.length,
+        env1.createCalls.length,
+        env1.panel().children[1].children[0].textContent,
+        env1.window._talker.state.status,
+      ]
+
+      // Tell with saved xAI key in quote is blocked
+      const env2 = makeQuoteEnv({ quoteFn: () => 'has fake-x inside', target })
+      env2.body.children.find(c => c.className === 'talker-launcher').emit('click')
+      env2.clickButton('Tell')
+      await flush()
+      const tellKeyBlocked = [env2.createCalls.length, env2.window._talker.state.phase, env2.window._talker.state.status]
+
+      // Key added mid-turn matching active quote blocks finalize
+      const env3 = makeQuoteEnv()
+      env3.window._voice_talk({ item: null, quote: 'contains rotated-secret-9' })
+      env3.resolveMic()
+      await flush()
+      await flush()
+      env3.sockets[0].open()
+      env3.storage.setItem('mindpage_xai_api_key', 'rotated-secret-9')
+      env3.clickButton('Stop and send')
+      env3.sockets[0].receive({ tokens: [{ text: 'hello', is_final: true }] })
+      env3.sockets[0].receive({ tokens: [{ text: '<fin>', is_final: true }] })
+      env3.sockets[0].receive({ tokens: [], finished: true })
+      await flush()
+      const midTurnKeyBlocked = [env3.createCalls.length, env3.window._talker.state.phase, env3.window._talker.state.quote]
+
+      // Key added while draft is held blocks Send and clears draft + quote
+      const env4 = makeQuoteEnv()
+      env4.window._voice_talk({ item: null, quote: 'later-secret-8' })
+      const t4 = env4.resolveMic()
+      await flush()
+      await flush()
+      env4.sockets[0].open()
+      env4.sockets[0].receive({ tokens: [{ text: 'saved draft', is_final: true }] })
+      t4.end()
+      await flush()
+      env4.storage.setItem('mindpage_soniox_api_key', 'later-secret-8')
+      env4.clickButton('Send')
+      await flush()
+      const draftKeyBlocked = [
+        env4.createCalls.length,
+        env4.window._talker.state.draft,
+        env4.window._talker.state.quote,
+        env4.window._talker.state.status,
+      ]
+
+      check('quote matching a saved key is never sent (press-time, Tell, mid-turn rotation, held draft)', [
+        talkKeyBlocked,
+        tellKeyBlocked,
+        midTurnKeyBlocked,
+        draftKeyBlocked,
+      ], [
+        ['idle', '', 0, 0, '', 'Not sent: message matched a saved API key.'],
+        [0, 'idle', 'Not sent: message matched a saved API key.'],
+        [0, 'idle', ''],
+        [0, '', '', 'Not sent: transcript matched a saved API key.'],
+      ])
+    }
+
+    // (h) Panel shows quote strictly as text (via textContent, never innerHTML)
+    {
+      const env = makeQuoteEnv({ quoteFn: () => "don't (x+1=2) 50%" })
+      env.window._voice_talk({ item: null })
+      const finalEl = env.panel().children[1].children[0]
+      check('panel renders quote as plain text via textContent', [
+        finalEl.textContent,
+        'innerHTML' in finalEl,
+        finalEl.textWrites.includes('"don\'t (x+1=2) 50%" '),
+      ], [
+        '"don\'t (x+1=2) 50%" ',
+        false,
+        true,
+      ])
+    }
+
+    // (i) voiceTalk.selectionQuote contract & final empty opts.quote (no second read), vs direct caller without quote
+    {
+      let appReads = 0
+      let liveQuote = 'ordinary page text'
+      const env = makeQuoteEnv({ quoteFn: () => { appReads++; return liveQuote } })
+      const hook = env.window._voice_talk
+      const hasFn = typeof hook.selectionQuote == 'function'
+
+      // Valid page selection -> 1 app read, returns checked quote
+      const rValid = hook.selectionQuote()
+      const readsAfterValid = appReads
+
+      // Selection inside own panel (phaseEl) -> 0 additional app reads, returns ''
+      const phaseEl = env.panel().children[0].children[0]
+      env.window.getSelection = () => ({ isCollapsed: false, anchorNode: phaseEl, focusNode: phaseEl })
+      liveQuote = 'Voice'
+      const rPanel = hook.selectionQuote()
+      const readsAfterPanel = appReads
+      env.window.getSelection = () => ({ isCollapsed: true, anchorNode: null, focusNode: null })
+
+      // Invalid value or throwing _selection_quote -> returns '' without throwing
+      liveQuote = 'bad ' + hashCh + 'tag'
+      const rInvalid = hook.selectionQuote()
+      const savedSq = env.window._selection_quote
+      env.window._selection_quote = () => { throw new Error('sq fail') }
+      const rThrow = hook.selectionQuote()
+      env.window._selection_quote = savedSq
+
+      // Passing quote: '' is final: 0 app reads even when liveQuote is valid, and message has NO quote
+      liveQuote = 'selected while dialog open'
+      const readsBeforeEmpty = appReads
+      hook({ item: null, quote: '' })
+      await completeTurn(env, [{ tokens: [{ text: 'check the date', is_final: true }] }])
+      const readsAfterEmpty = appReads
+      const emptyMsg = env.createCalls[0]?.text
+      env.clickButton('Cancel')
+
+      // Direct caller omitting quote still gets a fresh read (1 app read)
+      const readsBeforeDirect = appReads
+      hook({ item: null })
+      await completeTurn(env, [{ tokens: [{ text: 'direct call', is_final: true }] }])
+      const readsAfterDirect = appReads
+      const directMsg = env.createCalls[1]?.text
+      env.clickButton('Cancel')
+
+      // Disposed controller's selectionQuote returns '' with 0 reads
+      const readsBeforeDispose = appReads
+      env.window._talker.dispose()
+      const rDisposed = hook.selectionQuote()
+      const readsAfterDispose = appReads
+
+      check('voiceTalk.selectionQuote excludes own panel/invalid/throw/disposed; empty opts.quote is final (0 re-reads) while omitted quote reads fresh', [
+        hasFn,
+        rValid,
+        readsAfterValid,
+        rPanel,
+        readsAfterPanel,
+        rInvalid,
+        rThrow,
+        readsAfterEmpty - readsBeforeEmpty,
+        emptyMsg,
+        readsAfterDirect - readsBeforeDirect,
+        directMsg,
+        rDisposed,
+        readsAfterDispose - readsBeforeDispose,
+      ], [
+        true,
+        'ordinary page text',
+        1,
+        '',
+        1,
+        '',
+        '',
+        0,
+        '/vault [voice] check the date',
+        1,
+        '/vault [voice] "selected while dialog open" direct call',
+        '',
+        0,
+      ])
+    }
+  }
+
   console.log(`\n${failures ? `${failures} FAILED` : 'all ok'}`)
   process.exit(failures ? 1 : 0)
 }

@@ -59,6 +59,17 @@
 //   rechecks that the same item is still selected and silently assigns the default label before
 //   creating the child chat. A refused naming creates no child (a cancel observed before child
 //   creation prevents the child while leaving the assigned label).
+// - Selection quote: exposes `window._voice_talk.selectionQuote()` (synchronous, never throws,
+//   excludes selections inside this item's own UI, validates the plain allowlist) beside
+//   `supportsText`. At the press that starts a message (`Talk`, `New`, `Tell`, or a
+//   `window._voice_talk` call without `text`), a supplied `opts.quote` (including `''`) is final
+//   and never triggers a second read; omitting `opts.quote` performs a fresh read. Failing quotes
+//   are dropped without repair, and external calls carrying `text` get no quote.
+//   Panel buttons and the fallback launcher prevent default on `mousedown` so a press does not
+//   clear the page selection before the handler runs. The quote stays with the turn (and any
+//   kept draft), renders as text in double quotes before the words, is checked against saved
+//   API keys, never triggers spoken phrases or empty-transcript sends, never goes to Soniox or
+//   xAI, and composes `[voice] "<quote>" <words>` on both new chats and follow-ups.
 // - Interrupted-recording draft: if a recording stops because the page was left or capture failed
 //   after words were heard (and none matched a saved API key), keeps the narrowed partial text as
 //   an in-memory draft with `Send` (to that recording's destination), `As new` (`Send as new chat`,
@@ -329,6 +340,8 @@ const _TALKER_PHASE_LABEL = {
 const _TALKER_WORD_CHAR = /^[\p{L}\p{N}]$/u
 const _TALKER_DIGIT_CHAR = /^\p{Nd}$/u
 const _TALKER_KEEP_CHAR = /^[\p{L}\p{N} ,;:?!'"()\-+%=]$/u
+const _TALKER_QUOTE_MAX = 2000
+const _TALKER_QUOTE_RE = /^[\p{L}\p{N} ,;:?!'()\-+%=.]+$/u
 const _TALKER_SPACE_RUN = /[\s\u0085\u2028\u2029]+/gu
 const _TALKER_TRAIL_PUNCT = /[ .,;:?!'"()\-+%=]+$/g
 const _TALKER_CANCEL_RE = /(?:^|[^\p{L}\p{N}])cancel message$/iu
@@ -870,6 +883,26 @@ function _talker_prepare_input_text(raw) {
   return _talker_sanitize(raw.replace(/^\s*\[voice\]\s*/i, ''))
 }
 
+function _talker_is_valid_quote(quote) {
+  if (typeof quote != 'string' || quote.length < 1 || quote.length > _TALKER_QUOTE_MAX) return false
+  if (!_TALKER_QUOTE_RE.test(quote) || quote.trim() !== quote) return false
+  const chars = Array.from(quote)
+  for (let i = 0; i < chars.length; i++) {
+    if (chars[i] !== '.') continue
+    const ok =
+      i + 1 === chars.length ||
+      chars[i + 1] === ' ' ||
+      (i > 0 && _TALKER_DIGIT_CHAR.test(chars[i - 1]) && _TALKER_DIGIT_CHAR.test(chars[i + 1]))
+    if (!ok) return false
+  }
+  return true
+}
+
+function _talker_compose_payload(cleanText, quote = '') {
+  if (_talker_is_valid_quote(quote)) return _TALKER_PREFIX + '"' + quote + '" ' + cleanText
+  return _TALKER_PREFIX + cleanText
+}
+
 // Reply text above the first line containing only `---`, with light Markdown removed and capped
 // at `maxLen` UTF-16 code units (avoiding a trailing lone high surrogate).
 function _talker_spoken_text(raw, maxLen = _TALKER_SPOKEN_MAX) {
@@ -1181,6 +1214,7 @@ function _talker_initial_state() {
     newChat: false,
     hasReplay: false,
     draft: '',
+    quote: '',
     finalText: '',
     interimText: '',
     status: '',
@@ -1239,6 +1273,7 @@ function _talker_transition(state, event) {
         newChat: !!event.newChat,
         hasReplay: threadChanged ? false : state.hasReplay,
         draft: '',
+        quote: _talker_is_valid_quote(event.quote) ? event.quote : '',
         finalText: '',
         interimText: '',
         chatId: null,
@@ -1258,6 +1293,7 @@ function _talker_transition(state, event) {
         newChat: false,
         hasReplay: threadChanged ? false : state.hasReplay,
         draft: '',
+        quote: '',
         finalText: '',
         interimText: '',
         chatId: null,
@@ -1284,6 +1320,7 @@ function _talker_transition(state, event) {
         newChat: false,
         hasReplay: threadChanged ? false : state.hasReplay,
         draft: '',
+        quote: '',
         finalText: '',
         interimText: '',
         micReady: false,
@@ -1321,14 +1358,24 @@ function _talker_transition(state, event) {
       return { ...state, phase: 'idle', status: event.status ?? 'Stopped.' }
     case 'DISCARD_DRAFT':
       if (state.phase !== 'idle' || !state.draft) return state
-      return { ...state, draft: '', newChat: false, status: event.status ?? '' }
+      return { ...state, draft: '', quote: '', newChat: false, status: event.status ?? '' }
     case 'CANCEL': {
       if (state.phase !== 'listening' && state.phase !== 'waiting') return state
       const draft = typeof event.draft == 'string' ? event.draft : ''
+      const quote = draft
+        ? event.quote !== undefined
+          ? _talker_is_valid_quote(event.quote)
+            ? event.quote
+            : ''
+          : _talker_is_valid_quote(state.quote)
+            ? state.quote
+            : ''
+        : ''
       return {
         ...state,
         phase: 'idle',
         draft,
+        quote,
         newChat: draft ? (event.newChat !== undefined ? !!event.newChat : state.newChat) : false,
         finalText: '',
         interimText: '',
@@ -1340,11 +1387,21 @@ function _talker_transition(state, event) {
     }
     case 'FAIL': {
       const draft = typeof event.draft == 'string' ? event.draft : ''
+      const quote = draft
+        ? event.quote !== undefined
+          ? _talker_is_valid_quote(event.quote)
+            ? event.quote
+            : ''
+          : _talker_is_valid_quote(state.quote)
+            ? state.quote
+            : ''
+        : ''
       return {
         ...state,
         open: true,
         phase: 'idle',
         draft,
+        quote,
         newChat: draft ? (event.newChat !== undefined ? !!event.newChat : state.newChat) : false,
         finalText: '',
         interimText: '',
@@ -1365,6 +1422,7 @@ function _talker_transition(state, event) {
         thread: state.thread?.unnamed === true ? null : state.thread,
         newChat: false,
         draft: '',
+        quote: '',
         finalText: '',
         interimText: '',
         chatId: null,
@@ -1781,7 +1839,7 @@ function _talker_create_alert_message(alertText, isFollowUp) {
   return isFollowUp ? 'Could not create the follow-up chat.' : 'Could not create chat.'
 }
 
-async function _talker_create_chat(cleanText, parentThread, { onNamed = null, isAborted = null } = {}) {
+async function _talker_create_chat(cleanText, parentThread, { onNamed = null, isAborted = null, quote = '' } = {}) {
   if (_talker_is_unavailable()) {
     return { ok: false, error: _TALKER_UNAVAILABLE_MSG }
   }
@@ -1790,7 +1848,7 @@ async function _talker_create_chat(cleanText, parentThread, { onNamed = null, is
   }
   const getItem = typeof _item == 'function' ? ref => _item(ref, { silent: true }) : () => null
   const existsFn = typeof _exists == 'function' ? ref => !!_exists(ref) : ref => !!getItem(ref)
-  const payload = _TALKER_PREFIX + cleanText
+  const payload = _talker_compose_payload(cleanText, quote)
 
   if (!parentThread) {
     const useRawList = Array.isArray(window.__items)
@@ -2491,6 +2549,61 @@ function _talker_create() {
   audio.preload = 'auto'
 
   const stopProp = e => e.stopPropagation()
+  const preventTake = e => {
+    e.preventDefault()
+    e.stopPropagation()
+  }
+  const isNodeInOwnUi = node => {
+    if (!node) return false
+    for (const root of [panel, launcher, cover]) {
+      if (!root) continue
+      if (node === root) return true
+      if (typeof root.contains == 'function') {
+        try {
+          if (root.contains(node)) return true
+        } catch {}
+      }
+      let cur = node
+      while (cur) {
+        if (cur === root) return true
+        cur = cur.parentNode ?? cur.parent ?? null
+      }
+    }
+    return false
+  }
+  const isSelectionInOwnUi = () => {
+    try {
+      const sel = typeof window.getSelection == 'function' ? window.getSelection() : null
+      if (!sel || sel.isCollapsed) return false
+      if (isNodeInOwnUi(sel.anchorNode) || isNodeInOwnUi(sel.focusNode)) return true
+      if (typeof sel.rangeCount == 'number' && sel.rangeCount > 0 && typeof sel.getRangeAt == 'function') {
+        const range = sel.getRangeAt(0)
+        if (
+          isNodeInOwnUi(range?.startContainer) ||
+          isNodeInOwnUi(range?.endContainer) ||
+          isNodeInOwnUi(range?.commonAncestorContainer)
+        ) {
+          return true
+        }
+      }
+    } catch {
+      return false
+    }
+    return false
+  }
+  const readSelectionQuote = () => {
+    if (self.disposed || !_talker_live()) return ''
+    if (isSelectionInOwnUi()) return ''
+    let raw = ''
+    try {
+      const fn = window._selection_quote
+      if (typeof fn != 'function') return ''
+      raw = fn.call(window)
+    } catch {
+      return ''
+    }
+    return _talker_is_valid_quote(raw) ? raw : ''
+  }
   for (const ev of ['pointerdown', 'mousedown', 'touchstart', 'click']) {
     panel.addEventListener(ev, stopProp)
   }
@@ -2536,10 +2649,12 @@ function _talker_create() {
     )
     if (self.state.open && isMediaActive()) startKeepaliveAudio()
   }
-  for (const ev of ['pointerdown', 'mousedown', 'touchstart']) {
-    launcher.addEventListener(ev, stopProp)
-  }
+  launcher.addEventListener('pointerdown', stopProp)
+  launcher.addEventListener('mousedown', preventTake)
+  launcher.addEventListener('touchstart', stopProp, { passive: true })
+  launcher.addEventListener('contextmenu', preventTake)
   launcher.addEventListener('click', e => {
+    e.preventDefault()
     e.stopPropagation()
     openFromLauncher()
   })
@@ -3148,17 +3263,22 @@ function _talker_create() {
   }
 
   function extractCaptureDraft(cap) {
-    if (!cap || !cap.acc) return { kind: 'none', text: '' }
+    if (!cap || !cap.acc) return { kind: 'none', text: '', quote: '' }
     const fullText = String(cap.acc.finalText ?? '') + String(cap.acc.interimText ?? '')
     const secrets = captureSecrets(cap)
     const fullSan = _talker_sanitize(fullText)
-    if (_talker_contains_key(fullText, secrets) || _talker_contains_key(fullSan, secrets)) {
-      return { kind: 'key', text: '' }
+    const quote = _talker_is_valid_quote(cap.quote) ? cap.quote : ''
+    if (
+      _talker_contains_key(fullText, secrets) ||
+      _talker_contains_key(fullSan, secrets) ||
+      _talker_contains_key(quote, secrets)
+    ) {
+      return { kind: 'key', text: '', quote: '' }
     }
     const prep = cap.spokenSendPrep ?? _talker_prepare_clean(fullSan)
-    if (!prep.ok || !prep.text) return { kind: 'none', text: '' }
-    if (_talker_contains_key(prep.text, secrets)) return { kind: 'key', text: '' }
-    return { kind: 'draft', text: prep.text }
+    if (!prep.ok || !prep.text) return { kind: 'none', text: '', quote: '' }
+    if (_talker_contains_key(prep.text, secrets)) return { kind: 'key', text: '', quote: '' }
+    return { kind: 'draft', text: prep.text, quote }
   }
 
   function teardownCapture(cap, { reclaimKeepalive = true } = {}) {
@@ -3168,6 +3288,7 @@ function _talker_create() {
     if (!needsWakeLock()) syncWakeLock()
     cap.spokenSendPrep = null
     cap.endedSegments = []
+    cap.quote = ''
     cap.sonioxKey = ''
     if (Array.isArray(cap.turnKeys)) cap.turnKeys.length = 0
     cap.turnKeys = []
@@ -3478,18 +3599,19 @@ function _talker_create() {
             ? 'item selected on open'
             : st.thread.name || st.thread.label || 'follow-up'
           : 'new chat'
+    const quotePrefix = _talker_is_valid_quote(st.quote) ? '"' + st.quote + '" ' : ''
     if (st.phase === 'listening') {
       transcriptEl.hidden = false
       if (st.finalText || st.interimText) {
-        finalEl.textContent = st.finalText
+        finalEl.textContent = quotePrefix + st.finalText
         interimEl.textContent = st.interimText
       } else {
-        finalEl.textContent = ''
+        finalEl.textContent = quotePrefix
         interimEl.textContent = st.micReady ? 'Speak now...' : 'Starting microphone...'
       }
     } else if (st.phase === 'idle' && st.draft) {
       transcriptEl.hidden = false
-      finalEl.textContent = st.draft
+      finalEl.textContent = quotePrefix + st.draft
       interimEl.textContent = ''
     } else {
       transcriptEl.hidden = true
@@ -3567,7 +3689,11 @@ function _talker_create() {
         if (self.disposed || !_talker_live() || btn.disabled) return
         handleAction(action)
       }
+      btn.addEventListener('mousedown', preventTake)
+      btn.addEventListener('touchstart', stopProp, { passive: true })
+      btn.addEventListener('contextmenu', preventTake)
       btn.addEventListener('click', e => {
+        e.preventDefault()
         e.stopPropagation()
         runAction()
       })
@@ -3625,7 +3751,7 @@ function _talker_create() {
   }
 
   function failIncomplete(cap, runGen) {
-    let kept = { kind: 'none', text: '' }
+    let kept = { kind: 'none', text: '', quote: '' }
     if (cap) {
       kept = extractCaptureDraft(cap)
       teardownCapture(cap)
@@ -3635,7 +3761,7 @@ function _talker_create() {
     if (kept.kind === 'key') {
       dispatch({ type: 'FAIL', status: 'Not sent: transcript matched a saved API key.' })
     } else if (kept.kind === 'draft') {
-      dispatch({ type: 'FAIL', draft: kept.text, status: _TALKER_DRAFT_STOPPED_MSG })
+      dispatch({ type: 'FAIL', draft: kept.text, quote: kept.quote, status: _TALKER_DRAFT_STOPPED_MSG })
     } else {
       dispatch({ type: 'FAIL', status: _TALKER_INCOMPLETE_MSG })
     }
@@ -3916,7 +4042,7 @@ function _talker_create() {
     parentThread,
     runGen,
     updateThreadEvent = null,
-    { restoreDraftOnCreateFail = '', restoreNewChatOnCreateFail = false } = {}
+    { restoreDraftOnCreateFail = '', restoreQuoteOnCreateFail = '', restoreNewChatOnCreateFail = false, quote = '' } = {}
   ) {
     const pendingLabel = parentThread
       ? parentThread.unnamed === true
@@ -3926,6 +4052,7 @@ function _talker_create() {
     if (updateThreadEvent) dispatch({ ...updateThreadEvent, chatName: pendingLabel })
     else dispatch({ type: 'START_WAIT', chatName: pendingLabel, status: 'Creating chat...' })
     const res = await _talker_create_chat(cleanText, parentThread, {
+      quote,
       onNamed: named => {
         if (self.disposed || !_talker_live()) return
         if (
@@ -3955,7 +4082,7 @@ function _talker_create() {
       dispatch({
         type: 'FAIL',
         ...(restoreDraftOnCreateFail
-          ? { draft: restoreDraftOnCreateFail, newChat: restoreNewChatOnCreateFail }
+          ? { draft: restoreDraftOnCreateFail, quote: restoreQuoteOnCreateFail, newChat: restoreNewChatOnCreateFail }
           : {}),
         status: failStatus,
       })
@@ -4116,12 +4243,17 @@ function _talker_create() {
     }
     const fullText = cap.acc.finalText
     const spokenPrep = cap.spokenSendPrep
+    const turnQuote = _talker_is_valid_quote(cap.quote) ? cap.quote : ''
     const secrets = captureSecrets(cap)
     const parentThread = !self.state.thread || self.state.newChat ? null : { ...self.state.thread }
     teardownCapture(cap)
     if (capture === cap) capture = null
     const fullSan = _talker_sanitize(fullText)
-    if (_talker_contains_key(fullText, secrets) || _talker_contains_key(fullSan, secrets)) {
+    if (
+      _talker_contains_key(fullText, secrets) ||
+      _talker_contains_key(fullSan, secrets) ||
+      _talker_contains_key(turnQuote, secrets)
+    ) {
       dispatch({ type: 'FAIL', status: 'Not sent: transcript matched a saved API key.' })
       return
     }
@@ -4134,7 +4266,7 @@ function _talker_create() {
       dispatch({ type: 'FAIL', status: 'Not sent: transcript matched a saved API key.' })
       return
     }
-    submitText(prep.text, parentThread, runGen, null)
+    submitText(prep.text, parentThread, runGen, null, { quote: turnQuote })
   }
 
   function finalizeListening() {
@@ -4187,6 +4319,16 @@ function _talker_create() {
     }
     stopActivity()
     const runGen = ++gen
+    const quote = _talker_is_valid_quote(openEvent?.quote) ? openEvent.quote : ''
+    if (quote && _talker_contains_key(quote, turnKeys)) {
+      dropOpeningKeys()
+      unlockToneAudio()
+      dispatch(
+        { ...openEvent, type: 'OPEN_IDLE', quote: '', status: 'Not sent: message matched a saved API key.' },
+        { tone: 'fail' }
+      )
+      return
+    }
     const media = typeof navigator != 'undefined' ? navigator.mediaDevices : null
     const AudioCtx = window.AudioContext || window.webkitAudioContext
     if (!media || typeof media.getUserMedia != 'function') {
@@ -4274,11 +4416,12 @@ function _talker_create() {
       acc: _talker_empty_transcript(),
       spokenSendPrep: null,
       endedSegments: [],
+      quote,
       done: false,
     }
     sonioxKey = ''
     capture = cap
-    dispatch({ ...openEvent, type: 'START_LISTEN', status: 'Starting microphone...' })
+    dispatch({ ...openEvent, type: 'START_LISTEN', quote, status: 'Starting microphone...' })
     if (self.state.open && isMediaActive()) startKeepaliveAudio()
 
     const abortIfInactive = () => {
@@ -4287,14 +4430,14 @@ function _talker_create() {
       if (!wasDone && !cap.trackEnded && runGen === gen && !self.disposed && _talker_live() && !hidden) {
         return false
       }
-      const kept = hidden ? extractCaptureDraft(cap) : { kind: 'none', text: '' }
+      const kept = hidden ? extractCaptureDraft(cap) : { kind: 'none', text: '', quote: '' }
       teardownCapture(cap)
       if (capture === cap) capture = null
       if (!wasDone && !cap.trackEnded && !self.disposed && _talker_live() && runGen === gen && hidden) {
         if (kept.kind === 'key') {
           dispatch({ type: 'FAIL', status: 'Not sent: transcript matched a saved API key.' })
         } else if (kept.kind === 'draft') {
-          dispatch({ type: 'CANCEL', draft: kept.text, status: _TALKER_DRAFT_HIDDEN_MSG })
+          dispatch({ type: 'CANCEL', draft: kept.text, quote: kept.quote, status: _TALKER_DRAFT_HIDDEN_MSG })
         } else {
           dispatch({ type: 'CANCEL', status: 'Stopped when leaving the page.' })
         }
@@ -4495,7 +4638,7 @@ function _talker_create() {
             if (kept.kind === 'key') {
               dispatch({ type: 'FAIL', status: 'Not sent: transcript matched a saved API key.' })
             } else if (kept.kind === 'draft') {
-              dispatch({ type: 'FAIL', draft: kept.text, status: _TALKER_DRAFT_STOPPED_MSG })
+              dispatch({ type: 'FAIL', draft: kept.text, quote: kept.quote, status: _TALKER_DRAFT_STOPPED_MSG })
             } else {
               dispatch({ type: 'FAIL', status: next.error })
             }
@@ -4503,7 +4646,11 @@ function _talker_create() {
           }
           const combined = next.finalText + next.interimText
           const secrets = captureSecrets(cap)
-          if (_talker_contains_key(combined, secrets) || _talker_contains_key(_talker_sanitize(combined), secrets)) {
+          if (
+            _talker_contains_key(combined, secrets) ||
+            _talker_contains_key(_talker_sanitize(combined), secrets) ||
+            _talker_contains_key(cap.quote, secrets)
+          ) {
             teardownCapture(cap)
             if (capture === cap) capture = null
             dispatch({ type: 'FAIL', status: 'Not sent: transcript matched a saved API key.' })
@@ -4552,7 +4699,7 @@ function _talker_create() {
             if (kept.kind === 'key') {
               dispatch({ type: 'FAIL', status: 'Not sent: transcript matched a saved API key.' })
             } else if (kept.kind === 'draft') {
-              dispatch({ type: 'FAIL', draft: kept.text, status: _TALKER_DRAFT_STOPPED_MSG })
+              dispatch({ type: 'FAIL', draft: kept.text, quote: kept.quote, status: _TALKER_DRAFT_STOPPED_MSG })
             } else {
               dispatch({ type: 'FAIL', status: 'Speech connection error.' })
             }
@@ -4583,27 +4730,34 @@ function _talker_create() {
     )
   }
 
-  function startTextSync(rawText, openEvent, parentThread, { skipUnlock = false } = {}) {
+  function startTextSync(rawText, openEvent, parentThread, { skipUnlock = false, quote = '' } = {}) {
     stopActivity()
     const runGen = ++gen
     const secrets = _talker_secret_values()
     const clean = _talker_prepare_input_text(rawText)
-    if (_talker_contains_key(rawText, secrets) || _talker_contains_key(clean, secrets)) {
+    const validQuote = _talker_is_valid_quote(quote) ? quote : ''
+    if (
+      _talker_contains_key(rawText, secrets) ||
+      _talker_contains_key(clean, secrets) ||
+      _talker_contains_key(validQuote, secrets)
+    ) {
       dispatch(
-        { ...openEvent, type: 'OPEN_IDLE', status: 'Not sent: message matched a saved API key.' },
+        { ...openEvent, type: 'OPEN_IDLE', quote: '', status: 'Not sent: message matched a saved API key.' },
         { tone: 'fail' }
       )
       return
     }
     if (!clean) {
-      dispatch({ ...openEvent, type: 'OPEN_IDLE', status: 'Nothing to send.' }, { tone: 'cancel' })
+      dispatch({ ...openEvent, type: 'OPEN_IDLE', quote: '', status: 'Nothing to send.' }, { tone: 'cancel' })
       return
     }
     if (!skipUnlock) {
       unlockAudio()
       unlockToneAudio()
     }
-    submitText(clean, parentThread, runGen, { ...openEvent, type: 'START_WAIT', status: 'Creating chat...' })
+    submitText(clean, parentThread, runGen, { ...openEvent, type: 'START_WAIT', status: 'Creating chat...' }, {
+      quote: validQuote,
+    })
     if (self.state.open && isMediaActive()) startKeepaliveAudio()
   }
 
@@ -4681,13 +4835,14 @@ function _talker_create() {
         render()
         return
       }
+      const quote = readSelectionQuote()
       if (_talker_is_unavailable()) {
         dispatch({ type: 'FAIL', status: _TALKER_UNAVAILABLE_MSG })
         return
       }
       const keys = _talker_read_keys()
       if (keys.soniox && keys.xai) {
-        startListeningSync(keys, {})
+        startListeningSync(keys, { quote })
       } else {
         // Do not start AudioContext/getUserMedia outside the user's tap after the modal closes.
         promptKeysThen({}, () => dispatch({ type: 'SET_STATUS', status: _TALKER_KEYS_SAVED_MSG }))
@@ -4696,29 +4851,32 @@ function _talker_create() {
       if (window._modal_visible?.()) return
       if (_talker_is_unavailable()) return
       if (self.state.phase !== 'idle' || !self.state.thread || self.state.draft) return
-      voiceTalk({ item: { ...self.state.thread }, text: _TALKER_TELL_ME_TEXT })
+      const quote = readSelectionQuote()
+      startVoiceTalk({ item: { ...self.state.thread }, text: _TALKER_TELL_ME_TEXT, quote }, { allowTextQuote: true })
     } else if (action === 'new_chat') {
       if (self.state.phase !== 'idle' || self.state.draft || !self.state.thread) return
+      const quote = readSelectionQuote()
       if (_talker_is_unavailable()) {
         dispatch({ type: 'FAIL', status: _TALKER_UNAVAILABLE_MSG })
         return
       }
       const keys = _talker_read_keys()
       if (keys.soniox && keys.xai) {
-        startListeningSync(keys, { newChat: true })
+        startListeningSync(keys, { newChat: true, quote })
       } else {
         promptKeysThen({}, () => dispatch({ type: 'SET_STATUS', status: _TALKER_KEYS_SAVED_NEW_MSG }))
       }
     } else if (action === 'send_draft' || action === 'send_draft_new') {
       if (self.state.phase !== 'idle' || !self.state.draft) return
       const draft = self.state.draft
+      const draftQuote = _talker_is_valid_quote(self.state.quote) ? self.state.quote : ''
       if (_talker_is_unavailable()) {
-        dispatch({ type: 'FAIL', draft, status: _TALKER_UNAVAILABLE_MSG })
+        dispatch({ type: 'FAIL', draft, quote: draftQuote, status: _TALKER_UNAVAILABLE_MSG })
         return
       }
       const secrets = _talker_secret_values()
-      if (_talker_contains_key(draft, secrets)) {
-        dispatch({ type: 'FAIL', draft: '', status: 'Not sent: transcript matched a saved API key.' })
+      if (_talker_contains_key(draft, secrets) || _talker_contains_key(draftQuote, secrets)) {
+        dispatch({ type: 'FAIL', draft: '', quote: '', status: 'Not sent: transcript matched a saved API key.' })
         return
       }
       const prevNewChat = !!self.state.newChat
@@ -4729,7 +4887,9 @@ function _talker_create() {
       unlockToneAudio()
       const runGen = ++gen
       submitText(draft, parentThread, runGen, null, {
+        quote: draftQuote,
         restoreDraftOnCreateFail: draft,
+        restoreQuoteOnCreateFail: draftQuote,
         restoreNewChatOnCreateFail: prevNewChat,
       })
       if (self.state.open && isMediaActive()) startKeepaliveAudio()
@@ -4882,7 +5042,7 @@ function _talker_create() {
     if (isPocketActive()) renderCover()
     if (self.state.phase === 'listening') {
       gen++
-      let kept = { kind: 'none', text: '' }
+      let kept = { kind: 'none', text: '', quote: '' }
       if (capture) {
         kept = extractCaptureDraft(capture)
         teardownCapture(capture)
@@ -4891,7 +5051,7 @@ function _talker_create() {
       if (kept.kind === 'key') {
         dispatch({ type: 'FAIL', status: 'Not sent: transcript matched a saved API key.' })
       } else if (kept.kind === 'draft') {
-        dispatch({ type: 'CANCEL', draft: kept.text, status: _TALKER_DRAFT_HIDDEN_MSG })
+        dispatch({ type: 'CANCEL', draft: kept.text, quote: kept.quote, status: _TALKER_DRAFT_HIDDEN_MSG })
       } else {
         dispatch({ type: 'CANCEL', status: 'Stopped when leaving the page.' })
       }
@@ -4950,7 +5110,7 @@ function _talker_create() {
   window.addEventListener('pagehide', onPageHide)
   window.addEventListener('blur', onBlur)
 
-  const voiceTalk = function (opts = null) {
+  const startVoiceTalk = function (opts = null, { allowTextQuote = false } = {}) {
     if (self.disposed || !_talker_live()) return
     if (self.state.phase === 'listening' || self.state.phase === 'waiting') {
       if (!self.state.open) {
@@ -4961,30 +5121,46 @@ function _talker_create() {
       render()
       return
     }
+    const hasText = typeof opts?.text == 'string'
+    let quote = ''
+    if (!hasText) {
+      if (opts != null && typeof opts == 'object' && opts.quote !== undefined) {
+        quote = !isSelectionInOwnUi() && _talker_is_valid_quote(opts.quote) ? opts.quote : ''
+      } else {
+        quote = readSelectionQuote()
+      }
+    } else if (allowTextQuote) {
+      quote = _talker_is_valid_quote(opts?.quote) ? opts.quote : ''
+    }
     const thread = _talker_norm_thread(opts?.item ?? null)
-    const openEvent = { thread }
+    const openEvent = { thread, quote }
     if (_talker_is_unavailable()) {
       gen++
       stopActivity()
-      dispatch({ ...openEvent, type: 'OPEN_IDLE', status: _TALKER_UNAVAILABLE_MSG }, { tone: 'fail' })
+      dispatch({ ...openEvent, type: 'OPEN_IDLE', quote: '', status: _TALKER_UNAVAILABLE_MSG }, { tone: 'fail' })
       return
     }
     const keys = _talker_read_keys()
-    const hasText = typeof opts?.text == 'string'
     if (keys.soniox && keys.xai) {
-      if (hasText) startTextSync(opts.text, openEvent, thread)
+      if (hasText) startTextSync(opts.text, openEvent, thread, { quote })
       else startListeningSync(keys, openEvent)
       return
     }
     if (hasText) {
-      promptKeysThen(openEvent, (saved, readyOpts) => startTextSync(opts.text, openEvent, thread, readyOpts), {
-        unlockOnConfirm: true,
-      })
+      promptKeysThen(
+        openEvent,
+        (saved, readyOpts) => startTextSync(opts.text, openEvent, thread, { ...readyOpts, quote }),
+        { unlockOnConfirm: true }
+      )
     } else {
       promptKeysThen(openEvent, () => dispatch({ type: 'SET_STATUS', status: _TALKER_KEYS_SAVED_MSG }))
     }
   }
+  const voiceTalk = function (opts = null) {
+    return startVoiceTalk(opts, { allowTextQuote: false })
+  }
   voiceTalk.supportsText = true
+  voiceTalk.selectionQuote = readSelectionQuote
   self.fn = voiceTalk
 
   self.dispose = () => {
@@ -4996,7 +5172,7 @@ function _talker_create() {
     pocketOn = false
     wakeLockAttempted = false
     releaseWakeLock()
-    self.state = { ...self.state, draft: '', open: false, phase: 'idle' }
+    self.state = { ...self.state, draft: '', quote: '', open: false, phase: 'idle' }
     stopActivity()
     teardownMediaSession()
     closeToneAudio()
