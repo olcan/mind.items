@@ -41199,6 +41199,625 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           }
         )
       }
+
+      // 15. Desktop voice helpers: window._voice_talk_selected and window._voice_talk_ensure_name
+      {
+        const selectOn = (stage, q) => {
+          stage.win._mindboxDebounced = false
+          stage.win._mindboxApplied = q
+          stage.box.text = q
+        }
+        const callSel = stage => {
+          try {
+            return stage.win._voice_talk_selected()
+          } catch (err) {
+            return { threw: true, message: String(err?.message ?? err) }
+          }
+        }
+        const callEnsure = (stage, arg) =>
+          Promise.resolve()
+            .then(() => stage.win._voice_talk_ensure_name(arg))
+            .catch(err => ({ rejected: true, message: String(err?.message ?? err) }))
+        const makeHelperStage = () => {
+          const s = makeTalkStage({ rows: [{ id: 't1' }, { id: 'vc1' }, { id: 'u1' }, { id: 'd1' }, { id: 'ul' }, { id: 'ue' }] })
+          s.win._server_confirmed = true
+          s.win._server_current = true
+          const manualCalls = []
+          const defaultCalls = []
+          const modalCalls = []
+          s.win._modal = (...a) => modalCalls.push(['modal', ...a])
+          s.win._modal_alert = (...a) => modalCalls.push(['alert', ...a])
+          s.win._modal_confirm = (...a) => modalCalls.push(['confirm', ...a])
+          s.win._name_item = id => {
+            manualCalls.push(id)
+            return Promise.resolve('#manual')
+          }
+          s.win._name_item_default = async id => {
+            defaultCalls.push(id)
+            const it = s.list.find(x => x.id == id)
+            if (!it) return null
+            it.text = `#thread_0 ${it.text}`
+            s.reindex()
+            return '#thread_0'
+          }
+          const chatRoot = s.add('chat', { label: '#chat', name: '#chat', tags: ['#chat'], tags_visible: ['#chat'], text: '#chat root' })
+          const vaultRoute = s.add('cv', {
+            label: '#chat/vault',
+            name: '#chat/vault',
+            tags: ['#chat/vault', '#agent/vault'],
+            tags_visible: ['#chat/vault'],
+            tags_raw: ['#chat/vault', '#_agent/vault'],
+            text: '#chat/vault #_agent/vault #_autodep',
+            tags_hidden: ['#agent/vault', '#autodep'],
+            dependencies: [chatRoot.id],
+          })
+          s.add('t1', { saved_id: 'sv-t1', tags: ['#todo'], text: '#todo1 #todo named work item' })
+          s.add('vc1', {
+            saved_id: 'sv-vc1',
+            label: '#chat/vault/1',
+            name: '#chat/vault/1',
+            tags: ['#chat/vault/1'],
+            tags_visible: [],
+            text: '#chat/vault/1 hello',
+            dependencies: [chatRoot.id, vaultRoute.id],
+          })
+          s.add('u1', { saved_id: 'sv-u1', tags: ['#todo'], text: 'unnamed #todo item' })
+          s.add('d1', { saved_id: 'sv-d1', tags: ['#todo'], text: '#dup #todo first' })
+          s.add('d2', { saved_id: 'sv-d2', tags: ['#todo'], text: '#DUP #todo second' })
+          // explicit unnamed metadata: makeTalkStage's simplified /^#\S+/ reindex would otherwise treat markdown ### as a label
+          s.add('ul', {
+            saved_id: 'sv-ul',
+            label: '',
+            name: 'id:ul',
+            tags: ['#todo'],
+            text: '### #todo **Fix** the *parser* and _deploy_ `script` for [our team](https://example.com/a) right now\nsecond line secret',
+          })
+          s.add('u40', { saved_id: 'sv-u40', tags: ['#todo'], text: '#todo ' + 'a'.repeat(40) })
+          s.add('ue', { saved_id: 'sv-ue', tags: ['#todo'], text: '\n#todo second line only' })
+          s.add('um', { saved_id: 'sv-um', tags: ['#todo'], text: '#todo ** ___ ###' })
+          s.add('n1', { saved_id: 'sv-n1', label: '#note1', name: '#note1', tags: ['#note1'], tags_visible: ['#note1'], text: '#note1 plain note' })
+          s.add('us1', { saved_id: null, tags: ['#todo'], text: '#unsaved1 #todo unsaved' })
+          return { s, manualCalls, defaultCalls, modalCalls }
+        }
+
+        // (a) Exposure at both _row_keys (makeTalkStage) and _on_welcome
+        const wWin = { addEventListener() {} }
+        const wDoc = { addEventListener() {}, querySelectorAll: () => [] }
+        const wTarget = () => null
+        const wName = async () => null
+        const wSel = () => null
+        const wEnsure = async () => ({ ok: false, reason: 'bad-ref' })
+        vm.runInNewContext(pick(['_on_welcome']).join('\n') + '\n_on_welcome()', {
+          window: wWin,
+          document: wDoc,
+          _start_sweep() {},
+          _start_notifier() {},
+          _talk_target: wTarget,
+          _talk_name: wName,
+          _talk_selected: wSel,
+          _talk_ensure_name: wEnsure,
+        })
+        const { s: se } = makeHelperStage()
+        check(
+          'voice helpers: _row_keys and _on_welcome both expose window._voice_talk_selected and window._voice_talk_ensure_name',
+          {
+            rowKeysSel: typeof se.win._voice_talk_selected == 'function',
+            rowKeysEnsure: typeof se.win._voice_talk_ensure_name == 'function',
+            welcomeSel: wWin._voice_talk_selected === wSel,
+            welcomeEnsure: wWin._voice_talk_ensure_name === wEnsure,
+          },
+          { rowKeysSel: true, rowKeysEnsure: true, welcomeSel: true, welcomeEnsure: true }
+        )
+
+        // (b) window._voice_talk_selected: nothing selected, non-chat item, named todo/chat, unnamed with plain/long/empty first line, blocked unnamed, read-only, never throws
+        {
+          const { s, manualCalls, defaultCalls, modalCalls } = makeHelperStage()
+          const textsBefore = s.list.map(it => it.text)
+          const readSel = q => {
+            selectOn(s, q)
+            return s.win._voice_talk_selected()
+          }
+
+          const noneSel = readSel('')
+          const noteSel = readSel('#note1')
+          const unsavedSel = readSel('#unsaved1')
+          const todoSel = readSel('#todo1')
+          const chatSel = readSel('#chat/vault/1')
+          const unnamedPlain = readSel('id:u1')
+          const unnamedDup = readSel('id:d1')
+          const unnamedLong = readSel('id:ul')
+          const unnamedExact40 = readSel('id:u40')
+          const unnamedEmptyLine = readSel('id:ue')
+          const unnamedMarkupOnly = readSel('id:um')
+
+          // Same unnamed todo when naming is under way or default naming is not possible -> null
+          s.win._todoer_talk_naming = {}
+          const whileNaming = readSel('id:u1')
+          delete s.win._todoer_talk_naming
+
+          const savedDef = s.win._name_item_default
+          delete s.win._name_item_default
+          const noDefault = readSel('id:u1')
+          s.win._name_item_default = savedDef
+
+          const savedManual = s.win._name_item
+          delete s.win._name_item
+          const noManual = readSel('id:u1')
+          s.win._name_item = savedManual
+
+          s.win._server_confirmed = false
+          const staleConfirmed = readSel('id:u1')
+          s.win._server_confirmed = true
+          s.win._server_current = false
+          const staleCurrent = readSel('id:u1')
+          s.win._server_current = true
+
+          const oldTick = Date.now() - 200_000
+          s.env._todoer.store = { last_tick: oldTick }
+          const duringHold = readSel('id:u1')
+          const storeUntouched = s.env._todoer.store.last_tick === oldTick && s.env._todoer.store.hold_until === undefined
+          s.env._todoer.store = {}
+
+          // Disagreement between applied and drafted query -> null
+          s.win._mindboxDebounced = true
+          s.win._mindboxApplied = 'id:u1'
+          s.box.text = '#todo1'
+          const disagreeSel = s.win._voice_talk_selected()
+          s.win._mindboxDebounced = false
+
+          // Throwing app hooks -> null, never throws
+          selectOn(s, 'id:u1')
+          const origGet = s.env.MindBox.get
+          s.env.MindBox.get = () => { throw new Error('box boom') }
+          const throwMindBox = callSel(s)
+          s.env.MindBox.get = origGet
+
+          const origCust = s.win._customize_child
+          s.win._customize_child = () => { throw new Error('cust boom') }
+          const throwCustomize = callSel(s)
+          s.win._customize_child = origCust
+
+          const origItem = s.env._item
+          s.env._item = () => { throw new Error('item boom') }
+          const throwItem = callSel(s)
+          s.env._item = origItem
+
+          const u1Obj = s.list.find(x => x.id == 'u1')
+          const u1OrigText = u1Obj.text
+          Object.defineProperty(u1Obj, 'text', { configurable: true, get() { throw new Error('text getter boom') } })
+          const throwTextGetter = callSel(s)
+          Object.defineProperty(u1Obj, 'text', { configurable: true, writable: true, value: u1OrigText })
+
+          const textsUnchanged = JSON.stringify(s.list.map(it => it.text)) === JSON.stringify(textsBefore)
+
+          check(
+            'window._voice_talk_selected: reshapes _talk_target, formats plain label, stays read-only, and never throws',
+            {
+              noneSel,
+              noteSel,
+              unsavedSel,
+              todoSel,
+              chatSel,
+              unnamedPlain,
+              unnamedDup,
+              unnamedLong,
+              longLenOk: unnamedLong.label.length <= 40 && unnamedLong.label.endsWith('...') && !unnamedLong.label.includes('second'),
+              unnamedExact40,
+              unnamedEmptyLine,
+              unnamedMarkupOnly,
+              whileNaming,
+              noDefault,
+              noManual,
+              staleConfirmed,
+              staleCurrent,
+              duringHold,
+              storeUntouched,
+              disagreeSel,
+              throwMindBox,
+              throwCustomize,
+              throwItem,
+              throwTextGetter,
+              manualCalls,
+              defaultCalls,
+              modalCalls,
+              textsUnchanged,
+            },
+            {
+              noneSel: null,
+              noteSel: null,
+              unsavedSel: null,
+              todoSel: { id: 't1', saved_id: 'sv-t1', name: '#todo1', label: '#todo1', canAutoName: false },
+              chatSel: { id: 'vc1', saved_id: 'sv-vc1', name: '#chat/vault/1', label: '#chat/vault/1', canAutoName: false },
+              unnamedPlain: { id: 'u1', saved_id: 'sv-u1', name: '', label: 'unnamed item', canAutoName: true },
+              unnamedDup: { id: 'd1', saved_id: 'sv-d1', name: '', label: 'first', canAutoName: true },
+              unnamedLong: { id: 'ul', saved_id: 'sv-ul', name: '', label: 'Fix the parser and deploy script for...', canAutoName: true },
+              longLenOk: true,
+              unnamedExact40: { id: 'u40', saved_id: 'sv-u40', name: '', label: 'a'.repeat(40), canAutoName: true },
+              unnamedEmptyLine: { id: 'ue', saved_id: 'sv-ue', name: '', label: 'item', canAutoName: true },
+              unnamedMarkupOnly: { id: 'um', saved_id: 'sv-um', name: '', label: 'item', canAutoName: true },
+              whileNaming: null,
+              noDefault: null,
+              noManual: null,
+              staleConfirmed: null,
+              staleCurrent: null,
+              duringHold: null,
+              storeUntouched: true,
+              disagreeSel: null,
+              throwMindBox: null,
+              throwCustomize: null,
+              throwItem: null,
+              throwTextGetter: null,
+              manualCalls: [],
+              defaultCalls: [],
+              modalCalls: [],
+              textsUnchanged: true,
+            }
+          )
+        }
+
+        // (c) Hostile row: unnamed item with markup, macro opener (closed and unclosed) and tags gives plain words only
+        {
+          const { s } = makeHelperStage()
+          const macroOpen = '<' + '<'
+          s.add('uh1', {
+            saved_id: 'sv-uh1',
+            label: '',
+            name: 'id:uh1',
+            tags: ['#todo'],
+            text: `## ${macroOpen}link_eval(_this, "x")>> ${macroOpen} <b>#todo</b> #_agent/vault **Buy** _fresh_ [apples](https://a.example) \`now\` ~~old~~\nsecret second line`,
+          })
+          s.add('uh2', {
+            saved_id: 'sv-uh2',
+            tags: ['#todo'],
+            text: `${macroOpen} #todo **Check** _voice_helpers_ [[docs/a|notes]]`,
+          })
+          selectOn(s, 'id:uh1')
+          const hostile1 = s.win._voice_talk_selected()
+          selectOn(s, 'id:uh2')
+          const hostile2 = s.win._voice_talk_selected()
+          const plainWordsOnly = label =>
+            typeof label == 'string' &&
+            /^[A-Za-z ]+$/.test(label) &&
+            !label.includes('#') &&
+            !label.includes('<') &&
+            !label.includes('>') &&
+            !label.includes('*') &&
+            !label.includes('_') &&
+            !label.includes('`') &&
+            !label.includes('[') &&
+            !label.includes('~')
+          check(
+            'window._voice_talk_selected hostile row: markup, macro opener, and tags yield plain words only',
+            {
+              hostile1,
+              hostile2,
+              plain1: plainWordsOnly(hostile1?.label),
+              plain2: plainWordsOnly(hostile2?.label),
+            },
+            {
+              hostile1: { id: 'uh1', saved_id: 'sv-uh1', name: '', label: 'Buy fresh apples now old', canAutoName: true },
+              hostile2: { id: 'uh2', saved_id: 'sv-uh2', name: '', label: 'Check voice helpers notes', canAutoName: true },
+              plain1: true,
+              plain2: true,
+            }
+          )
+        }
+
+        // (d) window._voice_talk_ensure_name: bad refs, unknown saved_id, disagreeing ids, named unselected item, non-follow named note
+        {
+          const { s, manualCalls, defaultCalls, modalCalls } = makeHelperStage()
+          const badGetter = {}
+          Object.defineProperty(badGetter, 'id', { get() { throw new Error('getter boom') } })
+          const badInputs = [
+            undefined,
+            null,
+            42,
+            'u1',
+            true,
+            ['u1', 'sv-u1'],
+            {},
+            { id: '', saved_id: 'sv-u1' },
+            { id: 'u1', saved_id: '' },
+            { id: 123, saved_id: 'sv-u1' },
+            { id: 'u1', saved_id: null },
+            { id: 'u1', saved_id: 456 },
+            badGetter,
+          ]
+          const badResults = []
+          for (const bad of badInputs) badResults.push(await s.win._voice_talk_ensure_name(bad))
+
+          const unknownSaved = await s.win._voice_talk_ensure_name({ id: 'u1', saved_id: 'sv-missing' })
+          const disagreeWrongId = await s.win._voice_talk_ensure_name({ id: 'wrong', saved_id: 'sv-u1' })
+          const disagreeOtherItem = await s.win._voice_talk_ensure_name({ id: 't1', saved_id: 'sv-u1' })
+
+          // Named todo and named chat when NOT selected -> ok: true, zero naming calls, zero writes
+          const todoTextBefore = s.list.find(x => x.id == 't1').text
+          const chatTextBefore = s.list.find(x => x.id == 'vc1').text
+          selectOn(s, '')
+          const namedTodoUnselected = await s.win._voice_talk_ensure_name({ id: 't1', saved_id: 'sv-t1' })
+          selectOn(s, 'id:u1')
+          const namedChatOtherSelected = await s.win._voice_talk_ensure_name({ id: 'vc1', saved_id: 'sv-vc1' })
+
+          // Named item that is NOT a follow-up target (plain #note1) -> cannot-name, no write
+          const noteTextBefore = s.list.find(x => x.id == 'n1').text
+          selectOn(s, '#note1')
+          const namedPlainNote = await s.win._voice_talk_ensure_name({ id: 'n1', saved_id: 'sv-n1' })
+
+          check(
+            'window._voice_talk_ensure_name: bad refs, item-not-found, unselected named follow item, and non-follow named note',
+            {
+              allBadRef: badResults.every(r => r && r.ok === false && r.reason === 'bad-ref'),
+              badCount: badResults.length,
+              unknownSaved,
+              disagreeWrongId,
+              disagreeOtherItem,
+              namedTodoUnselected,
+              namedChatOtherSelected,
+              namedPlainNote,
+              manualCalls,
+              defaultCalls,
+              modalCalls,
+              textsUnchanged:
+                s.list.find(x => x.id == 't1').text === todoTextBefore &&
+                s.list.find(x => x.id == 'vc1').text === chatTextBefore &&
+                s.list.find(x => x.id == 'n1').text === noteTextBefore,
+            },
+            {
+              allBadRef: true,
+              badCount: badInputs.length,
+              unknownSaved: { ok: false, reason: 'item-not-found' },
+              disagreeWrongId: { ok: false, reason: 'item-not-found' },
+              disagreeOtherItem: { ok: false, reason: 'item-not-found' },
+              namedTodoUnselected: { ok: true, id: 't1', saved_id: 'sv-t1', name: '#todo1', label: '#todo1' },
+              namedChatOtherSelected: { ok: true, id: 'vc1', saved_id: 'sv-vc1', name: '#chat/vault/1', label: '#chat/vault/1' },
+              namedPlainNote: { ok: false, reason: 'cannot-name' },
+              manualCalls: [],
+              defaultCalls: [],
+              modalCalls: [],
+              textsUnchanged: true,
+            }
+          )
+        }
+
+        // (e) window._voice_talk_ensure_name: selected unnamed target names once; repeat does not rename; selection moved -> cannot-name
+        {
+          const { s, manualCalls, defaultCalls, modalCalls } = makeHelperStage()
+          selectOn(s, 'id:u1')
+          const picked = s.win._voice_talk_selected()
+          const namedRes = await s.win._voice_talk_ensure_name(picked)
+          const repeatRes = await s.win._voice_talk_ensure_name(picked)
+          const tokenAfter = s.win._todoer_talk_naming ?? null
+
+          // Unnamed item d1 after selection moved elsewhere -> cannot-name, zero naming calls, no write
+          selectOn(s, 'id:d1')
+          const pickedD1 = s.win._voice_talk_selected()
+          const d1TextBefore = s.list.find(x => x.id == 'd1').text
+          const callsBeforeMove = defaultCalls.length
+          selectOn(s, '#todo1')
+          const movedToNamed = await s.win._voice_talk_ensure_name(pickedD1)
+          selectOn(s, 'id:ul')
+          const movedToOtherUnnamed = await s.win._voice_talk_ensure_name(pickedD1)
+          selectOn(s, '')
+          const movedToEmpty = await s.win._voice_talk_ensure_name(pickedD1)
+          s.win._mindboxDebounced = true
+          s.win._mindboxApplied = 'id:d1'
+          s.box.text = '#todo1'
+          const movedDisagree = await s.win._voice_talk_ensure_name(pickedD1)
+          s.win._mindboxDebounced = false
+
+          check(
+            'window._voice_talk_ensure_name: names selected unnamed target once, skips rename on repeat, refuses after selection moves',
+            {
+              namedRes,
+              repeatRes,
+              tokenAfter,
+              defaultCalls,
+              manualCalls,
+              modalCalls,
+              movedToNamed,
+              movedToOtherUnnamed,
+              movedToEmpty,
+              movedDisagree,
+              callsOnMoved: defaultCalls.length - callsBeforeMove,
+              d1TextUnchanged: s.list.find(x => x.id == 'd1').text === d1TextBefore,
+            },
+            {
+              namedRes: { ok: true, id: 'u1', saved_id: 'sv-u1', name: '#thread_0', label: '#thread_0' },
+              repeatRes: { ok: true, id: 'u1', saved_id: 'sv-u1', name: '#thread_0', label: '#thread_0' },
+              tokenAfter: null,
+              defaultCalls: ['u1'],
+              manualCalls: [],
+              modalCalls: [],
+              movedToNamed: { ok: false, reason: 'cannot-name' },
+              movedToOtherUnnamed: { ok: false, reason: 'cannot-name' },
+              movedToEmpty: { ok: false, reason: 'cannot-name' },
+              movedDisagree: { ok: false, reason: 'cannot-name' },
+              callsOnMoved: 0,
+              d1TextUnchanged: true,
+            }
+          )
+        }
+
+        // (f) window._voice_talk_ensure_name: busy while naming under way, failing/throwing/rejecting namer never rejects, two calls at once
+        {
+          // Busy flag already set
+          const { s: sb, defaultCalls: busyCalls } = makeHelperStage()
+          selectOn(sb, 'id:u1')
+          const extToken = {}
+          sb.win._todoer_talk_naming = extToken
+          const busyUnnamed = await sb.win._voice_talk_ensure_name({ id: 'u1', saved_id: 'sv-u1' })
+          const busyNamed = await sb.win._voice_talk_ensure_name({ id: 't1', saved_id: 'sv-t1' })
+          const tokenKept = sb.win._todoer_talk_naming === extToken
+          delete sb.win._todoer_talk_naming
+
+          // Failing, sync-throwing, async-rejecting _name_item_default and throwing _item -> cannot-name, never rejects
+          const { s: sf } = makeHelperStage()
+          selectOn(sf, 'id:u1')
+          sf.win._name_item_default = async () => null
+          const failNull = await callEnsure(sf, { id: 'u1', saved_id: 'sv-u1' })
+          sf.win._name_item_default = async () => 'no_hash'
+          const failNoHash = await callEnsure(sf, { id: 'u1', saved_id: 'sv-u1' })
+          sf.win._name_item_default = () => { throw new Error('sync boom') }
+          const failSyncThrow = await callEnsure(sf, { id: 'u1', saved_id: 'sv-u1' })
+          const tokenAfterSync = sf.win._todoer_talk_naming ?? null
+          sf.win._name_item_default = () => Promise.reject(new Error('async boom'))
+          const failAsyncReject = await callEnsure(sf, { id: 'u1', saved_id: 'sv-u1' })
+          const tokenAfterReject = sf.win._todoer_talk_naming ?? null
+          const origItem = sf.env._item
+          sf.env._item = () => { throw new Error('item boom') }
+          const failItemThrow = await callEnsure(sf, { id: 'u1', saved_id: 'sv-u1' })
+          sf.env._item = origItem
+
+          // Two calls at once (async mutation): one naming, second resolves busy
+          const { s: sc } = makeHelperStage()
+          selectOn(sc, 'id:u1')
+          const concCalls = []
+          let resolveConc = null
+          sc.win._name_item_default = id => {
+            concCalls.push(id)
+            return new Promise(res => { resolveConc = res })
+          }
+          const p1 = sc.win._voice_talk_ensure_name({ id: 'u1', saved_id: 'sv-u1' })
+          const p2 = sc.win._voice_talk_ensure_name({ id: 'u1', saved_id: 'sv-u1' })
+          const concSecond = await p2
+          const u1Conc = sc.list.find(x => x.id == 'u1')
+          u1Conc.text = '#thread_0 ' + u1Conc.text
+          sc.reindex()
+          resolveConc('#thread_0')
+          const concFirst = await p1
+
+          // Two calls at once (synchronous write before promise settles, matching real nameItemDefault): second STILL resolves busy
+          const { s: ss } = makeHelperStage()
+          selectOn(ss, 'id:u1')
+          const syncWriteCalls = []
+          let resolveSyncWrite = null
+          ss.win._name_item_default = id => {
+            syncWriteCalls.push(id)
+            const it = ss.list.find(x => x.id == id)
+            it.text = '#thread_0 ' + it.text
+            ss.reindex()
+            return new Promise(res => { resolveSyncWrite = res })
+          }
+          const sp1 = ss.win._voice_talk_ensure_name({ id: 'u1', saved_id: 'sv-u1' })
+          const sp2 = ss.win._voice_talk_ensure_name({ id: 'u1', saved_id: 'sv-u1' })
+          const syncWriteSecond = await sp2
+          resolveSyncWrite('#thread_0')
+          const syncWriteFirst = await sp1
+
+          check(
+            'window._voice_talk_ensure_name: busy guard, failing/rejecting namer never rejects, and two concurrent calls run one naming',
+            {
+              busyUnnamed,
+              busyNamed,
+              busyCalls,
+              tokenKept,
+              failNull,
+              failNoHash,
+              failSyncThrow,
+              tokenAfterSync,
+              failAsyncReject,
+              tokenAfterReject,
+              failItemThrow,
+              concCalls,
+              concFirst,
+              concSecond,
+              concTokenAfter: sc.win._todoer_talk_naming ?? null,
+              syncWriteCalls,
+              syncWriteFirst,
+              syncWriteSecond,
+              syncWriteTokenAfter: ss.win._todoer_talk_naming ?? null,
+            },
+            {
+              busyUnnamed: { ok: false, reason: 'busy' },
+              busyNamed: { ok: false, reason: 'busy' },
+              busyCalls: [],
+              tokenKept: true,
+              failNull: { ok: false, reason: 'cannot-name' },
+              failNoHash: { ok: false, reason: 'cannot-name' },
+              failSyncThrow: { ok: false, reason: 'cannot-name' },
+              tokenAfterSync: null,
+              failAsyncReject: { ok: false, reason: 'cannot-name' },
+              tokenAfterReject: null,
+              failItemThrow: { ok: false, reason: 'cannot-name' },
+              concCalls: ['u1'],
+              concFirst: { ok: true, id: 'u1', saved_id: 'sv-u1', name: '#thread_0', label: '#thread_0' },
+              concSecond: { ok: false, reason: 'busy' },
+              concTokenAfter: null,
+              syncWriteCalls: ['u1'],
+              syncWriteFirst: { ok: true, id: 'u1', saved_id: 'sv-u1', name: '#thread_0', label: '#thread_0' },
+              syncWriteSecond: { ok: false, reason: 'busy' },
+              syncWriteTokenAfter: null,
+            }
+          )
+        }
+
+        // (g) Sitting 2: pin the 400-character raw prefix cut before regexes run in _talk_plain_label
+        {
+          const { s } = makeHelperStage()
+          const acrossLine = '[[alpha ' + 'x'.repeat(390) + '|beta]]' // length 405: opener at 0, closer past 400
+          const cutByHandLine = acrossLine.slice(0, 400)
+          const insideLine = '[[alpha ' + 'x'.repeat(385) + '|beta]]' // length 400: closer ends at 400
+          s.add('uc1', { saved_id: 'sv-uc1', tags: ['#todo'], text: acrossLine + '\n#todo' })
+          s.add('uc2', { saved_id: 'sv-uc2', tags: ['#todo'], text: cutByHandLine + '\n#todo' })
+          s.add('uc3', { saved_id: 'sv-uc3', tags: ['#todo'], text: insideLine + '\n#todo' })
+          selectOn(s, 'id:uc1')
+          const acrossSel = s.win._voice_talk_selected()
+          selectOn(s, 'id:uc2')
+          const cutByHandSel = s.win._voice_talk_selected()
+          selectOn(s, 'id:uc3')
+          const insideSel = s.win._voice_talk_selected()
+          const expectedCut = 'alpha ' + 'x'.repeat(31) + '...'
+          check(
+            'window._voice_talk_selected: cuts first line to 400 chars before patterns run',
+            {
+              acrossLen: acrossLine.length,
+              insideLen: insideLine.length,
+              acrossLabel: acrossSel?.label,
+              cutByHandLabel: cutByHandSel?.label,
+              matchesCutByHand: acrossSel?.label === cutByHandSel?.label,
+              differsFromUncut: acrossSel?.label !== 'beta',
+              insideLabel: insideSel?.label,
+            },
+            {
+              acrossLen: 405,
+              insideLen: 400,
+              acrossLabel: expectedCut,
+              cutByHandLabel: expectedCut,
+              matchesCutByHand: true,
+              differsFromUncut: true,
+              insideLabel: 'beta',
+            }
+          )
+        }
+
+        // (h) Sitting 2: 200,000-character repeated unclosed openers yield short plain labels or 'item'
+        {
+          const { s } = makeHelperStage()
+          const N = 100000
+          s.add('uo1', { saved_id: 'sv-uo1', tags: ['#todo'], text: '[['.repeat(N) + '\n#todo' })
+          s.add('uo2', { saved_id: 'sv-uo2', tags: ['#todo'], text: '!['.repeat(N) + '\n#todo' })
+          s.add('uo3', { saved_id: 'sv-uo3', tags: ['#todo'], text: '<a'.repeat(N) + '\n#todo' })
+          s.add('uo4', { saved_id: 'sv-uo4', tags: ['#todo'], text: '[x]('.repeat(N / 2) + '\n#todo' })
+          const pick = id => {
+            selectOn(s, 'id:' + id)
+            return s.win._voice_talk_selected()
+          }
+          const openWiki = pick('uo1')
+          const openImage = pick('uo2')
+          const openTags = pick('uo3')
+          const openLink = pick('uo4')
+          check(
+            'window._voice_talk_selected: 200,000-char repeated unclosed openers return short plain labels',
+            { openWiki, openImage, openTags, openLink },
+            {
+              openWiki: { id: 'uo1', saved_id: 'sv-uo1', name: '', label: 'item', canAutoName: true },
+              openImage: { id: 'uo2', saved_id: 'sv-uo2', name: '', label: '!'.repeat(37) + '...', canAutoName: true },
+              openTags: { id: 'uo3', saved_id: 'sv-uo3', name: '', label: 'a '.repeat(18) + 'a...', canAutoName: true },
+              openLink: { id: 'uo4', saved_id: 'sv-uo4', name: '', label: 'x('.repeat(18) + 'x...', canAutoName: true },
+            }
+          )
+        }
+      }
     }
   })())
   // the item's files are embedded in the #todoer item's own text, where the app expands every

@@ -238,6 +238,13 @@ const _todoer = _item('$id')
 //   `_voice_talk_name` rechecks a fresh `_talk_target()` (unnamed with both matching IDs) immediately
 //   before taking `window._todoer_talk_naming`, runs default naming under `_talk_notify_run`'s
 //   conditions, and resolves to `{ id, saved_id, label, name }` or `null`.
+//   Also exposes `window._voice_talk_selected` and `window._voice_talk_ensure_name` at the same two
+//   places (never throw/reject, no dialogs): `_voice_talk_selected` reshapes `_talk_target()` to
+//   `{ id, saved_id, name, label, canAutoName }` (with `name: ''`, `canAutoName: true`, and a plain
+//   first-line label capped at 40 chars with `...`, or `item`, for unnamed targets; `null` otherwise);
+//   `_voice_talk_ensure_name(ref)` validates `ref` (`bad-ref`), rejects while naming is under way
+//   (`busy`), looks up the saved item (`item-not-found`), returns `{ ok: true, id, saved_id, name,
+//   label }` without writing for any `follow` item, or awaits `_talk_name` (`cannot-name` on `null`).
 // - Notification talk action (experimental): on `reg.showNotification` while the confirmed worker advertised
 //   `talk: true` (`window._notification_click_talk === true`), `window._voice_talk` is a function with both
 //   `supportsText === true` and `supportsBackgroundText === true`, the notebook is writable (`window._readonly`
@@ -3225,6 +3232,76 @@ async function _talk_name(target) {
     clear()
   }
 }
+const _talk_label_raw_max = 400
+function _talk_plain_label(item) {
+  let s = typeof item?.text == 'string' ? item.text.slice(0, _talk_label_raw_max).split(/\r\n?|\n/, 1)[0] : ''
+  s = s.replace(/⟦[^⟧]*⟧/g, ' ')
+  if (s.includes('-->')) s = s.replace(/<!--.*?-->/g, ' ')
+  if (s.includes('\x3e\x3e')) s = s.replace(/\x3c\x3c.*?\x3e\x3e/g, ' ')
+  s = s
+    .replace(/@\{[^}]*\}@/g, ' ')
+    .replace(/<\/?[a-zA-Z][^>]*>/g, ' ')
+    .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, '$2')
+    .replace(/\[\[([^\]]+)\]\]/g, '$1')
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/(^|[\s<>&?!,.;:"'`(){}[\]*~_\\#])(?:#[^#\s<>&?!,.;:"'`(){}[\]*~\\]+)+/g, '$1 ')
+    .replace(/^\s*(?:>\s*)+/, '')
+    .replace(/^\s*(?:[-+*]\s+)?\[[ xX]\](?:\s+|$)/, '')
+    .replace(/^\s*[-+*](?:\s+|$)/, '')
+    .replace(/(?<=[\p{L}\p{N}])_+(?=[\p{L}\p{N}])/gu, ' ')
+    .replace(/[<>{}|\\]/g, ' ')
+    .replace(/[*_`~[\]#]/g, '')
+    .replace(/[\x00-\x1f\x7f]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (!s) return 'item'
+  return s.length > 40 ? s.slice(0, 37).trimEnd() + '...' : s
+}
+function _talk_selected() {
+  try {
+    const t = _talk_target()
+    if (!t || typeof t.id != 'string' || !t.id || typeof t.saved_id != 'string' || !t.saved_id) return null
+    if (t.unnamed === true) {
+      let item = _talk_saved_item(t.saved_id)
+      if (!item || item.id !== t.id) {
+        const byId = _item(t.id, { silent: true })
+        item = byId && byId.id === t.id && byId.saved_id === t.saved_id ? byId : null
+      }
+      return { id: t.id, saved_id: t.saved_id, name: '', label: _talk_plain_label(item), canAutoName: true }
+    }
+    if (typeof t.name != 'string' || !t.name.startsWith('#') || t.name.length < 2) return null
+    return { id: t.id, saved_id: t.saved_id, name: t.name, label: t.name, canAutoName: false }
+  } catch {
+    return null
+  }
+}
+async function _talk_ensure_name(ref) {
+  let id, saved_id
+  try {
+    if (!ref || typeof ref != 'object' || Array.isArray(ref)) return { ok: false, reason: 'bad-ref' }
+    id = ref.id
+    saved_id = ref.saved_id
+    if (typeof id != 'string' || !id || typeof saved_id != 'string' || !saved_id) return { ok: false, reason: 'bad-ref' }
+  } catch {
+    return { ok: false, reason: 'bad-ref' }
+  }
+  try {
+    if (typeof window != 'undefined' && window._todoer_talk_naming) return { ok: false, reason: 'busy' }
+    const item = _talk_saved_item(saved_id)
+    if (!item || item.id !== id) return { ok: false, reason: 'item-not-found' }
+    if (_talk_kind(item) == 'follow' && typeof item.name == 'string' && item.name.startsWith('#') && item.name.length >= 2) {
+      return { ok: true, id: item.id, saved_id: item.saved_id, name: item.name, label: item.name }
+    }
+    const res = await _talk_name({ id, saved_id })
+    if (!res || res.id !== id || res.saved_id !== saved_id || typeof res.name != 'string' || !res.name.startsWith('#') || res.name.length < 2) {
+      return { ok: false, reason: 'cannot-name' }
+    }
+    return { ok: true, id: res.id, saved_id: res.saved_id, name: res.name, label: res.name }
+  } catch {
+    return { ok: false, reason: 'cannot-name' }
+  }
+}
 function _talk_press(item, text) {
   const fn = typeof window != 'undefined' ? window._voice_talk : null
   if (typeof fn != 'function') return
@@ -3669,6 +3746,8 @@ function _row_keys() {
   ;(window._shortcuts ??= {}).todoer = _ROW_SHORTCUTS // (what the shortcuts item's menu lists for this item)
   if (typeof _talk_target == 'function') window._voice_talk_target = _talk_target
   if (typeof _talk_name == 'function') window._voice_talk_name = _talk_name
+  if (typeof _talk_selected == 'function') window._voice_talk_selected = _talk_selected
+  if (typeof _talk_ensure_name == 'function') window._voice_talk_ensure_name = _talk_ensure_name
   if (window._on_key?._todoer_keys === _on_row_key) return
   const before = window._on_key?._todoer_keys ? window._on_key._todoer_before : window._on_key
   const hook = (key, e) => (_on_row_key(key, e) ? void e?.preventDefault?.() : typeof before == 'function' ? before(key, e) : undefined)
@@ -4145,6 +4224,8 @@ function _on_welcome() {
   }
   if (typeof _talk_target == 'function') window._voice_talk_target = _talk_target
   if (typeof _talk_name == 'function') window._voice_talk_name = _talk_name
+  if (typeof _talk_selected == 'function') window._voice_talk_selected = _talk_selected
+  if (typeof _talk_ensure_name == 'function') window._voice_talk_ensure_name = _talk_ensure_name
   if (!window._todoer_bin_buttons) {
     window._todoer_bin_buttons = true
     window.addEventListener('resize', () => void _bin_buttons_room())
