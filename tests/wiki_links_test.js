@@ -94,6 +94,10 @@ check('the init block applies null without a setting', calls.set, [null])
 check('the item declares its hooks (#_listen: the app dispatches a /command to listener items alone)', ['#_init', '#_welcome', '#_listen'].every(tag => item.includes(tag)), true)
 check('the item text spells no macro (it declares no dependency to evaluate one)', /<</.test(item), false)
 check('the item text documents the url with the placeholder, the form the vault\'s extension takes a diff view from', item.includes('`vscode-insiders://olcan.auto-open-obsidian/link/{link}`'), true)
+const wikiVisible = item.slice(0, item.search(/^```/m))
+check('wiki_links.md visible text stays minimal (<= 7 lines, <= 900 chars, starts with #wiki_links)',
+  [wikiVisible.replace(/\r?\n+$/, '').split(/\r?\n/).length <= 7, wikiVisible.length <= 900, /^#wiki_links(?:\s|$)/.test(wikiVisible)],
+  [true, true, true])
 
 if (failures) {
   console.log(`${failures} FAILED`)

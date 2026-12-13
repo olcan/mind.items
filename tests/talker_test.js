@@ -118,6 +118,16 @@ const makeEl = tag => {
   return el
 }
 
+const collectButtons = node => {
+  const out = []
+  if (!node) return out
+  for (const c of node.children ?? []) {
+    if (c.tagName === 'BUTTON') out.push(c)
+    else out.push(...collectButtons(c))
+  }
+  return out
+}
+
 function makeEnv({
   itemId = 'talker-1',
   lookupId = 'talker-1',
@@ -419,7 +429,7 @@ function makeEnv({
     clickButton(label) {
       const panel = env.panel()
       const containers = [panel.children[3], panel.children[0], panel.children[4]]
-      const btns = containers.flatMap(c => (c?.children ?? []).filter(b => b.tagName === 'BUTTON'))
+      const btns = containers.flatMap(collectButtons)
       const btn = btns.find(b => b.textContent === label || b.getAttribute('aria-label') === label)
       if (!btn) {
         const have = btns.map(b => b.getAttribute('aria-label') || b.textContent).join(', ')
@@ -2101,7 +2111,7 @@ async function main() {
     }
     const switchBtn = id => {
       const opts = env.panel()?.children[4]
-      return opts?.children.find(b => b.dataset?.talkerSwitch === id) ?? null
+      return collectButtons(opts).find(b => b.dataset?.talkerSwitch === id) ?? null
     }
     const clickSwitch = id => {
       const btn = switchBtn(id)
@@ -4484,69 +4494,84 @@ async function main() {
     ])
   }
 
-  // 36. Sitting 3: Close in panel head, Keys in options row, actions row holds only actions across every state
+  // 36. Sitting 3: Close in panel head, Keys before Pocket in trailing options group, actions row holds only actions across every state
   {
-    const lp = makeStep1Env({ withMediaSession: true })
-    const lpBase = `#chat/vault/0 #_agent/vault\n${userTag}[voice] layout check`
-    lp.env.onCreate = () => {
-      const it = { id: 'lp0', saved_id: 'slp0', label: '#chat/vault/0', name: '#chat/vault/0', text: lpBase }
-      lp.env.setItem(it)
-      return it
-    }
-    lp.ctx._init()
-    const snap = () => {
-      const panel = lp.env.panel()
-      const headBtns = panel.children[0].children.filter(c => c.tagName === 'BUTTON')
-      const actionBtns = panel.children[3].children.filter(c => c.tagName === 'BUTTON')
-      const optBtns = panel.children[4].children.filter(c => c.tagName === 'BUTTON')
-      return {
-        head: headBtns.map(b => [b.textContent, (b.innerHTML ?? '').includes('<svg') && (b.innerHTML ?? '').includes('M4 4l8 8M12 4l-8 8'), b.getAttribute('aria-label'), b.getAttribute('title'), b.className]),
-        actions: actionBtns.map(b => b.textContent),
-        options: optBtns.map(b => [b.textContent, b.className]),
+    const walkPhases = async (withMediaSession, itemId) => {
+      const s = makeStep1Env({ withMediaSession })
+      const base = `#chat/vault/0 #_agent/vault\n${userTag}[voice] layout check`
+      s.env.onCreate = () => {
+        const it = { id: itemId, saved_id: 's' + itemId, label: '#chat/vault/0', name: '#chat/vault/0', text: base }
+        s.env.setItem(it)
+        return it
       }
+      s.ctx._init()
+      const snap = () => {
+        const panel = s.env.panel()
+        const headBtns = panel.children[0].children.filter(c => c.tagName === 'BUTTON')
+        const actionBtns = panel.children[3].children.filter(c => c.tagName === 'BUTTON')
+        const opts = panel.children[4]
+        const optBtns = collectButtons(opts)
+        const lastChild = opts.children[opts.children.length - 1]
+        const directLeft = opts.children.slice(0, -1).map(b => b.textContent)
+        const endBtns = lastChild?.className === 'talker-options-end'
+          ? lastChild.children.filter(c => c.tagName === 'BUTTON').map(b => b.textContent)
+          : null
+        return {
+          head: headBtns.map(b => [b.textContent, (b.innerHTML ?? '').includes('<svg') && (b.innerHTML ?? '').includes('M4 4l8 8M12 4l-8 8'), b.getAttribute('aria-label'), b.getAttribute('title'), b.className]),
+          actions: actionBtns.map(b => b.textContent),
+          options: optBtns.map(b => [b.textContent, b.className]),
+          directLeft,
+          endBtns,
+        }
+      }
+
+      // Idle without thread
+      s.env.body.children.find(c => c.className === 'talker-launcher').emit('click')
+      const idleBare = snap()
+
+      // Listening -> head has no Close, options has no Keys, actions holds Stop and send + Cancel
+      s.env.clickButton('Talk')
+      s.env.resolveMic()
+      await flush()
+      await flush()
+      const listen = snap()
+
+      // Waiting -> head has no Close, options has no Keys, actions holds Cancel
+      s.env.sockets[0].open()
+      s.env.sockets[0].receive({ tokens: [{ text: 'layout check', is_final: true }] })
+      s.env.clickButton('Stop and send')
+      s.env.sockets[0].receive({ tokens: [{ text: '<fin>', is_final: true }] })
+      s.env.sockets[0].receive({ tokens: [], finished: true })
+      await flush()
+      await flush()
+      const wait = snap()
+
+      // Speaking -> head has no Close, options has no Keys, actions holds Stop + Talk
+      const src = makeInert('Done.')
+      const full = `${base}\n${agentTag(PUB_FOOTER)}\n${src}`
+      s.env.itemsById.get(itemId).text = full
+      s.env.rawById.set(itemId, { text: full, vaultScan: { candidates: [candFor(full, src, 'Done.')] } })
+      s.env.intervals[0].fn()
+      await flush()
+      await flush()
+      const speak = snap()
+
+      // Idle with thread and Replay -> actions holds only Talk, Tell, New, Replay; head holds Close; options holds Keys before Pocket in trailing container
+      s.env.clickButton('Stop')
+      const idleFull = snap()
+
+      return { s, snap, idleBare, listen, wait, speak, idleFull }
     }
 
-    // Idle without thread
-    lp.env.body.children.find(c => c.className === 'talker-launcher').emit('click')
-    const sIdleBare = snap()
-
-    // Listening -> head has no Close, options has no Keys, actions holds Stop and send + Cancel
-    lp.env.clickButton('Talk')
-    lp.env.resolveMic()
-    await flush()
-    await flush()
-    const sListen = snap()
-
-    // Waiting -> head has no Close, options has no Keys, actions holds Cancel
-    lp.env.sockets[0].open()
-    lp.env.sockets[0].receive({ tokens: [{ text: 'layout check', is_final: true }] })
-    lp.env.clickButton('Stop and send')
-    lp.env.sockets[0].receive({ tokens: [{ text: '<fin>', is_final: true }] })
-    lp.env.sockets[0].receive({ tokens: [], finished: true })
-    await flush()
-    await flush()
-    const sWait = snap()
-
-    // Speaking -> head has no Close, options has no Keys, actions holds Stop + Talk
-    const lpSrc = makeInert('Done.')
-    const lpFull = `${lpBase}\n${agentTag(PUB_FOOTER)}\n${lpSrc}`
-    lp.env.itemsById.get('lp0').text = lpFull
-    lp.env.rawById.set('lp0', { text: lpFull, vaultScan: { candidates: [candFor(lpFull, lpSrc, 'Done.')] } })
-    lp.env.intervals[0].fn()
-    await flush()
-    await flush()
-    const sSpeak = snap()
-
-    // Idle with thread and Replay -> actions holds only Talk, Tell me, New chat, Replay; head holds Close; options holds Keys at right end
-    lp.env.clickButton('Stop')
-    const sIdleFull = snap()
+    const withMs = await walkPhases(true, 'lp0')
+    const lp = withMs.s
 
     check('actions row holds neither Keys nor Close in any state', [
-      sIdleBare.actions,
-      sListen.actions,
-      sWait.actions,
-      sSpeak.actions,
-      sIdleFull.actions,
+      withMs.idleBare.actions,
+      withMs.listen.actions,
+      withMs.wait.actions,
+      withMs.speak.actions,
+      withMs.idleFull.actions,
     ], [
       ['Talk'],
       ['Stop and send', 'Cancel'],
@@ -4555,11 +4580,11 @@ async function main() {
       ['Talk', 'Tell', 'New', 'Replay'],
     ])
     check('head holds Close (two-line SVG icon, no text char, aria-label/title Close) in idle state alone', [
-      sIdleBare.head,
-      sListen.head,
-      sWait.head,
-      sSpeak.head,
-      sIdleFull.head,
+      withMs.idleBare.head,
+      withMs.listen.head,
+      withMs.wait.head,
+      withMs.speak.head,
+      withMs.idleFull.head,
     ], [
       [['', true, 'Close', 'Close', 'talker-close']],
       [],
@@ -4568,11 +4593,11 @@ async function main() {
       [['', true, 'Close', 'Close', 'talker-close']],
     ])
     check('options row puts Pocket at far right with Keys directly left of it in idle and Pocket alone at right while busy', [
-      sIdleBare.options,
-      sListen.options,
-      sWait.options,
-      sSpeak.options,
-      sIdleFull.options,
+      withMs.idleBare.options,
+      withMs.listen.options,
+      withMs.wait.options,
+      withMs.speak.options,
+      withMs.idleFull.options,
     ], [
       [['Sounds', 'talker-switch on'], ['Earbuds', 'talker-switch'], ['Media', 'talker-switch'], ['Keys', 'talker-switch talker-keys'], ['Pocket', 'talker-switch']],
       [['Sounds', 'talker-switch on'], ['Earbuds', 'talker-switch'], ['Media', 'talker-switch'], ['Pocket', 'talker-switch']],
@@ -4582,67 +4607,24 @@ async function main() {
     ])
 
     // Same options row order when Media Session is absent (no Earbuds), across all phases and dynamic mediaSession toggle
-    const lpNoMs = makeStep1Env({ withMediaSession: false })
-    const lpNoMsBase = `#chat/vault/0 #_agent/vault\n${userTag}[voice] layout no-ms check`
-    lpNoMs.env.onCreate = () => {
-      const it = { id: 'lp1', saved_id: 'slp1', label: '#chat/vault/0', name: '#chat/vault/0', text: lpNoMsBase }
-      lpNoMs.env.setItem(it)
-      return it
-    }
-    lpNoMs.ctx._init()
-    const snapNoMs = () =>
-      lpNoMs.env.panel().children[4].children
-        .filter(c => c.tagName === 'BUTTON')
-        .map(b => [b.textContent, b.className])
-
-    lpNoMs.env.body.children.find(c => c.className === 'talker-launcher').emit('click')
-    const sNoMsIdleBare = snapNoMs()
-
-    lpNoMs.env.clickButton('Talk')
-    lpNoMs.env.resolveMic()
-    await flush()
-    await flush()
-    const sNoMsListen = snapNoMs()
-
-    lpNoMs.env.sockets[0].open()
-    lpNoMs.env.sockets[0].receive({ tokens: [{ text: 'layout no-ms check', is_final: true }] })
-    lpNoMs.env.clickButton('Stop and send')
-    lpNoMs.env.sockets[0].receive({ tokens: [{ text: '<fin>', is_final: true }] })
-    lpNoMs.env.sockets[0].receive({ tokens: [], finished: true })
-    await flush()
-    await flush()
-    const sNoMsWait = snapNoMs()
-
-    const lpNoMsSrc = makeInert('Done.')
-    const lpNoMsFull = `${lpNoMsBase}\n${agentTag(PUB_FOOTER)}\n${lpNoMsSrc}`
-    lpNoMs.env.itemsById.get('lp1').text = lpNoMsFull
-    lpNoMs.env.rawById.set('lp1', { text: lpNoMsFull, vaultScan: { candidates: [candFor(lpNoMsFull, lpNoMsSrc, 'Done.')] } })
-    lpNoMs.env.intervals[0].fn()
-    await flush()
-    await flush()
-    const sNoMsSpeak = snapNoMs()
-
-    lpNoMs.env.clickButton('Stop')
-    const sNoMsIdleFull = snapNoMs()
-
-    // Dynamic mediaSession appear/disappear while Keys is mounted preserves [Sounds, (Earbuds,) Media, Keys, Pocket]
-    lpNoMs.ctx.navigator.mediaSession = { setActionHandler() {} }
-    lpNoMs.clickSwitch('sounds')
-    lpNoMs.clickSwitch('sounds')
-    const sNoMsGainMs = snapNoMs()
-    delete lpNoMs.ctx.navigator.mediaSession
-    lpNoMs.clickSwitch('sounds')
-    lpNoMs.clickSwitch('sounds')
-    const sNoMsLoseMs = snapNoMs()
+    const noMs = await walkPhases(false, 'lp1')
+    noMs.s.ctx.navigator.mediaSession = { setActionHandler() {} }
+    noMs.s.clickSwitch('sounds')
+    noMs.s.clickSwitch('sounds')
+    const sNoMsGainMs = noMs.snap()
+    delete noMs.s.ctx.navigator.mediaSession
+    noMs.s.clickSwitch('sounds')
+    noMs.s.clickSwitch('sounds')
+    const sNoMsLoseMs = noMs.snap()
 
     check('options row keeps [Sounds, Media, (Keys,) Pocket] without Media Session across phases and on dynamic Earbuds mount', [
-      sNoMsIdleBare,
-      sNoMsListen,
-      sNoMsWait,
-      sNoMsSpeak,
-      sNoMsIdleFull,
-      sNoMsGainMs,
-      sNoMsLoseMs,
+      noMs.idleBare.options,
+      noMs.listen.options,
+      noMs.wait.options,
+      noMs.speak.options,
+      noMs.idleFull.options,
+      sNoMsGainMs.options,
+      sNoMsLoseMs.options,
     ], [
       [['Sounds', 'talker-switch on'], ['Media', 'talker-switch'], ['Keys', 'talker-switch talker-keys'], ['Pocket', 'talker-switch']],
       [['Sounds', 'talker-switch on'], ['Media', 'talker-switch'], ['Pocket', 'talker-switch']],
@@ -4653,16 +4635,34 @@ async function main() {
       [['Sounds', 'talker-switch on'], ['Media', 'talker-switch'], ['Keys', 'talker-switch talker-keys'], ['Pocket', 'talker-switch']],
     ])
 
-    const optsCss = vm.runInContext('_TALKER_CSS', pure)
-    check('options row CSS pushes Keys+Pocket to right edge in idle and Pocket alone to right edge when Keys is absent', [
-      /\.talker-switch\.talker-keys,\s*\.talker-switch\[data-talker-switch="pocket"\]\s*\{\s*margin-left:\s*auto;\s*\}/.test(optsCss),
-      /\.talker-switch\.talker-keys\s*\+\s*\.talker-switch\[data-talker-switch="pocket"\]\s*\{\s*margin-left:\s*0;\s*\}/.test(optsCss),
-    ], [true, true])
+    check('trailing options container holds Keys before Pocket in idle and Pocket alone while busy (with and without Media Session)', [
+      [withMs.idleBare.directLeft, withMs.idleBare.endBtns],
+      [withMs.listen.directLeft, withMs.listen.endBtns],
+      [withMs.wait.directLeft, withMs.wait.endBtns],
+      [withMs.speak.directLeft, withMs.speak.endBtns],
+      [withMs.idleFull.directLeft, withMs.idleFull.endBtns],
+      [noMs.idleBare.directLeft, noMs.idleBare.endBtns],
+      [noMs.listen.directLeft, noMs.listen.endBtns],
+      [noMs.idleFull.directLeft, noMs.idleFull.endBtns],
+      [sNoMsGainMs.directLeft, sNoMsGainMs.endBtns],
+      [sNoMsLoseMs.directLeft, sNoMsLoseMs.endBtns],
+    ], [
+      [['Sounds', 'Earbuds', 'Media'], ['Keys', 'Pocket']],
+      [['Sounds', 'Earbuds', 'Media'], ['Pocket']],
+      [['Sounds', 'Earbuds', 'Media'], ['Pocket']],
+      [['Sounds', 'Earbuds', 'Media'], ['Pocket']],
+      [['Sounds', 'Earbuds', 'Media'], ['Keys', 'Pocket']],
+      [['Sounds', 'Media'], ['Keys', 'Pocket']],
+      [['Sounds', 'Media'], ['Pocket']],
+      [['Sounds', 'Media'], ['Keys', 'Pocket']],
+      [['Sounds', 'Earbuds', 'Media'], ['Keys', 'Pocket']],
+      [['Sounds', 'Media'], ['Keys', 'Pocket']],
+    ])
 
     // Direct press on Keys in options row opens keys dialog; direct press on Close in head closes panel
     const modalSeen = []
     lp.env.window._modal = async content => { modalSeen.push(content); return false }
-    const keysBtn = lp.env.panel().children[4].children.find(b => b.textContent === 'Keys')
+    const keysBtn = collectButtons(lp.env.panel().children[4]).find(b => b.textContent === 'Keys')
     const closeBtn = lp.env.panel().children[0].children.find(b => b.getAttribute('aria-label') === 'Close')
     keysBtn?.emit('click')
     closeBtn?.emit('click')
@@ -5572,7 +5572,7 @@ async function main() {
 
     // (i) Discard clears the draft and restores normal idle panel (including Keys in options)
     dRefuse.s.env.clickButton('Discard')
-    const optBtnsAfterDiscard = dRefuse.s.env.panel().children[4].children.filter(c => c.tagName === 'BUTTON').map(b => b.textContent)
+    const optBtnsAfterDiscard = collectButtons(dRefuse.s.env.panel().children[4]).map(b => b.textContent)
     check('Sitting 6/7: Discard clears draft and restores normal idle panel including Keys', [
       dRefuse.s.env.window._talker.state.phase,
       dRefuse.s.env.window._talker.state.draft,

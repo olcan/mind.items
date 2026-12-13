@@ -264,6 +264,14 @@ check('hygiene: shortcuts.js and shortcuts.md hold no unescaped macro opener',
 check('hygiene: shortcuts.js comments hold no word starting with hash sign',
   code.split('\n').filter(l => /\/\/.*#[A-Za-z_]/.test(l)).length,
   0)
+const shortcutsVisible = itemText.slice(0, itemText.search(/^```/m))
+check('shortcuts.md visible text stays minimal (<= 7 lines, <= 900 chars, starts with #shortcuts)',
+  [shortcutsVisible.replace(/\r?\n+$/, '').split(/\r?\n/).length <= 7, shortcutsVisible.length <= 900, /^#shortcuts(?:\s|$)/.test(shortcutsVisible)],
+  [true, true, true])
+const shortcutsHeader = code.match(/^(?:\/\/.*\r?\n)+/)?.[0] ?? ''
+check('shortcuts.js header comment documents the full entry form and contexts',
+  ['keys', 'does', 'when', 'active', 'context', 'window', 'box', 'editor', 'all'].every(w => shortcutsHeader.includes(w)),
+  true)
 
 // ---- 1. _shortcuts_key -------------------------------------------------------------------------
 {

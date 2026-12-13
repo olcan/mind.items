@@ -537,6 +537,13 @@ function _talker_css(glass = _TALKER_GLASS_DEFAULT, barHeight = 44) {
   margin-top: 8px;
   padding-top: 8px;
 }
+.talker-options-end {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: inherit;
+  margin-left: auto;
+}
 .talker-switch {
   -webkit-appearance: none;
   appearance: none;
@@ -561,9 +568,6 @@ function _talker_css(glass = _TALKER_GLASS_DEFAULT, barHeight = 44) {
   border-color: #5ca2ff;
   color: #fff;
 }
-.talker-switch.talker-keys,
-.talker-switch[data-talker-switch="pocket"] { margin-left: auto; }
-.talker-switch.talker-keys + .talker-switch[data-talker-switch="pocket"] { margin-left: 0; }
 .talker-switch[hidden] { display: none; }
 .talker-launcher {
   position: fixed;
@@ -2138,9 +2142,12 @@ function _talker_create() {
   const earbudsBtn = makeSwitch('Earbuds', 'earbuds')
   const mediaBtn = makeSwitch('Media', 'media')
   const pocketBtn = makeSwitch('Pocket', 'pocket')
+  const optionsEndEl = document.createElement('div')
+  optionsEndEl.className = 'talker-options-end'
+  optionsEndEl.appendChild(pocketBtn)
   optionsEl.appendChild(soundsBtn)
   optionsEl.appendChild(mediaBtn)
-  optionsEl.appendChild(pocketBtn)
+  optionsEl.appendChild(optionsEndEl)
 
   panel.appendChild(headEl)
   panel.appendChild(transcriptEl)
@@ -3457,7 +3464,7 @@ function _talker_create() {
         headEl.appendChild(btn)
         placedBtns.push(btn)
       } else if (spec.place === 'options') {
-        optionsEl.insertBefore(btn, pocketBtn)
+        optionsEndEl.insertBefore(btn, pocketBtn)
         placedBtns.push(btn)
       } else {
         actionsEl.appendChild(btn)
