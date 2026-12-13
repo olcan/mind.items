@@ -561,7 +561,9 @@ function _talker_css(glass = _TALKER_GLASS_DEFAULT, barHeight = 44) {
   border-color: #5ca2ff;
   color: #fff;
 }
-.talker-switch.talker-keys { margin-left: auto; }
+.talker-switch.talker-keys,
+.talker-switch[data-talker-switch="pocket"] { margin-left: auto; }
+.talker-switch.talker-keys + .talker-switch[data-talker-switch="pocket"] { margin-left: 0; }
 .talker-switch[hidden] { display: none; }
 .talker-launcher {
   position: fixed;
@@ -2134,11 +2136,11 @@ function _talker_create() {
   }
   const soundsBtn = makeSwitch('Sounds', 'sounds')
   const earbudsBtn = makeSwitch('Earbuds', 'earbuds')
-  const pocketBtn = makeSwitch('Pocket', 'pocket')
   const mediaBtn = makeSwitch('Media', 'media')
+  const pocketBtn = makeSwitch('Pocket', 'pocket')
   optionsEl.appendChild(soundsBtn)
-  optionsEl.appendChild(pocketBtn)
   optionsEl.appendChild(mediaBtn)
+  optionsEl.appendChild(pocketBtn)
 
   panel.appendChild(headEl)
   panel.appendChild(transcriptEl)
@@ -3376,18 +3378,8 @@ function _talker_create() {
     soundsBtn.setAttribute('aria-pressed', soundsOn ? 'true' : 'false')
     const hasMedia = _talker_has_media_session()
     if (hasMedia && !earbudsSwitchMounted) {
-      pocketBtn.remove()
-      mediaBtn.remove()
-      optionsEl.appendChild(earbudsBtn)
-      optionsEl.appendChild(pocketBtn)
-      optionsEl.appendChild(mediaBtn)
+      optionsEl.insertBefore(earbudsBtn, mediaBtn)
       earbudsSwitchMounted = true
-      for (const el of placedBtns) {
-        if (el.dataset.talkerPlace === 'options') {
-          el.remove()
-          optionsEl.appendChild(el)
-        }
-      }
     } else if (!hasMedia && earbudsSwitchMounted) {
       earbudsBtn.remove()
       earbudsSwitchMounted = false
@@ -3465,7 +3457,7 @@ function _talker_create() {
         headEl.appendChild(btn)
         placedBtns.push(btn)
       } else if (spec.place === 'options') {
-        optionsEl.appendChild(btn)
+        optionsEl.insertBefore(btn, pocketBtn)
         placedBtns.push(btn)
       } else {
         actionsEl.appendChild(btn)

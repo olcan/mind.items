@@ -1450,7 +1450,15 @@ function key_buttons_create() {
     // that has room for the wider piece (`fit_w`): its glass, border and shadow are drawn to that width
     const guest_strip = floor && bg_mode == 'desktop-strip' ? fit_w : 0
     const vw = Number.isFinite(window.innerWidth) && window.innerWidth > 0 ? window.innerWidth : 0
-    const floor_span = !floor ? 0 : bg_mode == 'mobile' ? vw || KEY_BUTTONS_LOOK.backdrop.merge : Math.max(KEY_BUTTONS_LOOK.backdrop.merge, guest_strip, vw)
+    // use the actual window width whenever the turn or right edge sits inside the viewport so the
+    // drawn clip/border and key_buttons_in_glass agree at every width; keep the extended span elsewhere
+    const floor_span = !floor
+      ? 0
+      : bg_mode == 'mobile'
+        ? vw || KEY_BUTTONS_LOOK.backdrop.merge
+        : vw && vw < floor_w + KEY_BUTTONS_LOOK.reload.size / 2
+          ? vw
+          : Math.max(KEY_BUTTONS_LOOK.backdrop.merge, guest_strip, vw)
     const floor_row_used = floor ? floor_row : 0
     if (
       guest_count !== self.guest_count ||

@@ -69,6 +69,19 @@ const makeEl = tag => {
       this.children.push(child)
       return child
     },
+    insertBefore(child, ref = null) {
+      if (child === ref) return child
+      if (child.parent) child.parent.removeChild(child)
+      child.parent = this
+      if (ref == null) {
+        this.children.push(child)
+        return child
+      }
+      const i = this.children.indexOf(ref)
+      if (i < 0) throw new Error('insertBefore: reference node is not a child')
+      this.children.splice(i, 0, child)
+      return child
+    },
     removeChild(child) {
       const i = this.children.indexOf(child)
       if (i >= 0) this.children.splice(i, 1)
@@ -4554,19 +4567,97 @@ async function main() {
       [],
       [['', true, 'Close', 'Close', 'talker-close']],
     ])
-    check('options row holds Keys at right end in switches look with Earbuds and Media labels in idle state alone', [
+    check('options row puts Pocket at far right with Keys directly left of it in idle and Pocket alone at right while busy', [
       sIdleBare.options,
       sListen.options,
       sWait.options,
       sSpeak.options,
       sIdleFull.options,
     ], [
-      [['Sounds', 'talker-switch on'], ['Earbuds', 'talker-switch'], ['Pocket', 'talker-switch'], ['Media', 'talker-switch'], ['Keys', 'talker-switch talker-keys']],
-      [['Sounds', 'talker-switch on'], ['Earbuds', 'talker-switch'], ['Pocket', 'talker-switch'], ['Media', 'talker-switch']],
-      [['Sounds', 'talker-switch on'], ['Earbuds', 'talker-switch'], ['Pocket', 'talker-switch'], ['Media', 'talker-switch']],
-      [['Sounds', 'talker-switch on'], ['Earbuds', 'talker-switch'], ['Pocket', 'talker-switch'], ['Media', 'talker-switch']],
-      [['Sounds', 'talker-switch on'], ['Earbuds', 'talker-switch'], ['Pocket', 'talker-switch'], ['Media', 'talker-switch'], ['Keys', 'talker-switch talker-keys']],
+      [['Sounds', 'talker-switch on'], ['Earbuds', 'talker-switch'], ['Media', 'talker-switch'], ['Keys', 'talker-switch talker-keys'], ['Pocket', 'talker-switch']],
+      [['Sounds', 'talker-switch on'], ['Earbuds', 'talker-switch'], ['Media', 'talker-switch'], ['Pocket', 'talker-switch']],
+      [['Sounds', 'talker-switch on'], ['Earbuds', 'talker-switch'], ['Media', 'talker-switch'], ['Pocket', 'talker-switch']],
+      [['Sounds', 'talker-switch on'], ['Earbuds', 'talker-switch'], ['Media', 'talker-switch'], ['Pocket', 'talker-switch']],
+      [['Sounds', 'talker-switch on'], ['Earbuds', 'talker-switch'], ['Media', 'talker-switch'], ['Keys', 'talker-switch talker-keys'], ['Pocket', 'talker-switch']],
     ])
+
+    // Same options row order when Media Session is absent (no Earbuds), across all phases and dynamic mediaSession toggle
+    const lpNoMs = makeStep1Env({ withMediaSession: false })
+    const lpNoMsBase = `#chat/vault/0 #_agent/vault\n${userTag}[voice] layout no-ms check`
+    lpNoMs.env.onCreate = () => {
+      const it = { id: 'lp1', saved_id: 'slp1', label: '#chat/vault/0', name: '#chat/vault/0', text: lpNoMsBase }
+      lpNoMs.env.setItem(it)
+      return it
+    }
+    lpNoMs.ctx._init()
+    const snapNoMs = () =>
+      lpNoMs.env.panel().children[4].children
+        .filter(c => c.tagName === 'BUTTON')
+        .map(b => [b.textContent, b.className])
+
+    lpNoMs.env.body.children.find(c => c.className === 'talker-launcher').emit('click')
+    const sNoMsIdleBare = snapNoMs()
+
+    lpNoMs.env.clickButton('Talk')
+    lpNoMs.env.resolveMic()
+    await flush()
+    await flush()
+    const sNoMsListen = snapNoMs()
+
+    lpNoMs.env.sockets[0].open()
+    lpNoMs.env.sockets[0].receive({ tokens: [{ text: 'layout no-ms check', is_final: true }] })
+    lpNoMs.env.clickButton('Stop and send')
+    lpNoMs.env.sockets[0].receive({ tokens: [{ text: '<fin>', is_final: true }] })
+    lpNoMs.env.sockets[0].receive({ tokens: [], finished: true })
+    await flush()
+    await flush()
+    const sNoMsWait = snapNoMs()
+
+    const lpNoMsSrc = makeInert('Done.')
+    const lpNoMsFull = `${lpNoMsBase}\n${agentTag(PUB_FOOTER)}\n${lpNoMsSrc}`
+    lpNoMs.env.itemsById.get('lp1').text = lpNoMsFull
+    lpNoMs.env.rawById.set('lp1', { text: lpNoMsFull, vaultScan: { candidates: [candFor(lpNoMsFull, lpNoMsSrc, 'Done.')] } })
+    lpNoMs.env.intervals[0].fn()
+    await flush()
+    await flush()
+    const sNoMsSpeak = snapNoMs()
+
+    lpNoMs.env.clickButton('Stop')
+    const sNoMsIdleFull = snapNoMs()
+
+    // Dynamic mediaSession appear/disappear while Keys is mounted preserves [Sounds, (Earbuds,) Media, Keys, Pocket]
+    lpNoMs.ctx.navigator.mediaSession = { setActionHandler() {} }
+    lpNoMs.clickSwitch('sounds')
+    lpNoMs.clickSwitch('sounds')
+    const sNoMsGainMs = snapNoMs()
+    delete lpNoMs.ctx.navigator.mediaSession
+    lpNoMs.clickSwitch('sounds')
+    lpNoMs.clickSwitch('sounds')
+    const sNoMsLoseMs = snapNoMs()
+
+    check('options row keeps [Sounds, Media, (Keys,) Pocket] without Media Session across phases and on dynamic Earbuds mount', [
+      sNoMsIdleBare,
+      sNoMsListen,
+      sNoMsWait,
+      sNoMsSpeak,
+      sNoMsIdleFull,
+      sNoMsGainMs,
+      sNoMsLoseMs,
+    ], [
+      [['Sounds', 'talker-switch on'], ['Media', 'talker-switch'], ['Keys', 'talker-switch talker-keys'], ['Pocket', 'talker-switch']],
+      [['Sounds', 'talker-switch on'], ['Media', 'talker-switch'], ['Pocket', 'talker-switch']],
+      [['Sounds', 'talker-switch on'], ['Media', 'talker-switch'], ['Pocket', 'talker-switch']],
+      [['Sounds', 'talker-switch on'], ['Media', 'talker-switch'], ['Pocket', 'talker-switch']],
+      [['Sounds', 'talker-switch on'], ['Media', 'talker-switch'], ['Keys', 'talker-switch talker-keys'], ['Pocket', 'talker-switch']],
+      [['Sounds', 'talker-switch on'], ['Earbuds', 'talker-switch'], ['Media', 'talker-switch'], ['Keys', 'talker-switch talker-keys'], ['Pocket', 'talker-switch']],
+      [['Sounds', 'talker-switch on'], ['Media', 'talker-switch'], ['Keys', 'talker-switch talker-keys'], ['Pocket', 'talker-switch']],
+    ])
+
+    const optsCss = vm.runInContext('_TALKER_CSS', pure)
+    check('options row CSS pushes Keys+Pocket to right edge in idle and Pocket alone to right edge when Keys is absent', [
+      /\.talker-switch\.talker-keys,\s*\.talker-switch\[data-talker-switch="pocket"\]\s*\{\s*margin-left:\s*auto;\s*\}/.test(optsCss),
+      /\.talker-switch\.talker-keys\s*\+\s*\.talker-switch\[data-talker-switch="pocket"\]\s*\{\s*margin-left:\s*0;\s*\}/.test(optsCss),
+    ], [true, true])
 
     // Direct press on Keys in options row opens keys dialog; direct press on Close in head closes panel
     const modalSeen = []

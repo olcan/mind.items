@@ -3411,6 +3411,139 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
     const gDesk500 = v1('key_buttons_backdrop_geom(KEY_BUTTONS_LOOK, 0, 532, false, 202, 532, 44)')
     const atDesktopFloorOff = [sBg.className, sFloor.style.width, sFrame.innerHTML.includes(gDesk500.border_floor), sStyle.textContent.includes(gDesk500.clip_floor)]
 
+    // Narrow desktop 12-button main-list group (394 px piece, max=12 -> fit_w=724, equivalent to
+    // todoer_test.js lines 39955-40040: 2 fixed up/down, 3 optional talk/voice/dnd, 7 required):
+    // when vw < floor_w + r (394 + 12 = 406), floor_span uses vw so emitted CSS clip/SVG frame and
+    // key_buttons_in_glass agree at 396x600 (2 px inward turn) and 394x600 (flat rectangle), and
+    // across every width from 300 to 725 px
+    const mk12 = (name, fixed = false, optional = false) => ({
+      name,
+      title: name,
+      icon: 'M3 8h10',
+      ...(fixed ? { fixed: true } : {}),
+      ...(optional ? { optional: true } : {}),
+      press: () => {},
+    })
+    const main12 = [
+      mk12('bell'),
+      mk12('history'),
+      mk12('talk', false, true),
+      mk12('voice', false, true),
+      mk12('agent'),
+      mk12('done'),
+      mk12('snooze'),
+      mk12('cancel'),
+      mk12('dnd', false, true),
+      mk12('window'),
+      mk12('up', true),
+      mk12('down', true),
+    ]
+    const probeMouse = (x, y) => {
+      const pd = sDoc.fire('pointerdown', { target: sUnder, clientX: x, clientY: y, pointerType: 'mouse', isPrimary: true })
+      sDoc.fire('mousedown', { target: sUnder, clientX: x, clientY: y })
+      sDoc.fire('pointerup', { target: sUnder, clientX: x, clientY: y, pointerType: 'mouse', isPrimary: true })
+      const cl = sDoc.fire('click', { target: sUnder, clientX: x, clientY: y, detail: 1, pointerType: 'mouse' })
+      return [pd.stopped > 0, cl.stopped > 0]
+    }
+    const readFloorDraw = () => {
+      const clip = sStyle.textContent.match(/\.key-buttons-bg\.floor > \.key-buttons-bg-pane \{[^}]*clip-path: path\('([^']+)'\)/)?.[1] ?? ''
+      const svg = sFrame.innerHTML.match(/<svg class="key-buttons-bg-svg floor"[^>]*>[\s\S]*?<\/svg>/)?.[0] ?? ''
+      const maskW = Number(svg.match(/<mask id="key-buttons-bg-out-floor"[^>]*width="([0-9.]+)"/)?.[1] ?? NaN)
+      const border = svg.match(/<path d="([^"]+)" fill="none"/)?.[1] ?? ''
+      return { clip, maskW, border }
+    }
+    const pointInEmittedClip = (clip, x, y, vh) => {
+      const flat = clip.match(/^M 0 0 H ([0-9.]+) V ([0-9.]+) H 0 Z$/)
+      if (flat) {
+        const [W, H2] = [Number(flat[1]), Number(flat[2])]
+        const yp = y - (vh - H2)
+        return x >= 0 && x <= W && yp >= 0 && yp <= H2
+      }
+      const step = clip.match(
+        /^M 0 0 H ([0-9.]+) A ([0-9.]+) ([0-9.]+) 0 0 1 ([0-9.]+) ([0-9.]+) V ([0-9.]+) A ([0-9.]+) ([0-9.]+) 0 0 0 ([0-9.]+) ([0-9.]+) H ([0-9.]+) V ([0-9.]+) H 0 Z$/
+      )
+      if (!step) return null
+      const [, , rOutS, , fwS, , , rInS, , , hFlS, wS, h2S] = step
+      const [rOut, fw, rIn, hFl, W, H2] = [Number(rOutS), Number(fwS), Number(rInS), Number(hFlS), Number(wS), Number(h2S)]
+      const yp = y - (vh - H2)
+      if (x < 0 || x > W || yp < 0 || yp > H2) return false
+      if (yp >= hFl) return true
+      if (x <= fw) {
+        if (x > fw - rOut && yp < rOut) return (x - (fw - rOut)) ** 2 + (yp - rOut) ** 2 <= rOut ** 2
+        return true
+      }
+      if (rIn > 0 && x <= fw + rIn && yp >= hFl - rIn) {
+        return (x - (fw + rIn)) ** 2 + (yp - (hFl - rIn)) ** 2 >= rIn ** 2
+      }
+      return false
+    }
+
+    sWin.innerHeight = 600
+    sViewport.height = 600
+    sWin._key_buttons_guests = { buttons: main12, max: 12 }
+    sWin.innerWidth = 396
+    sViewport.width = 396
+    sCtrl.guest()
+    const draw396 = readFloorDraw()
+    const press396 = {
+      outside395_552: [pointInEmittedClip(draw396.clip, 395, 552, 600), probeMouse(395, 552)],
+      insideTurn: [pointInEmittedClip(draw396.clip, 394.5, 555.5, 600), probeMouse(394.5, 555.5)],
+      outsideTurn: [pointInEmittedClip(draw396.clip, 395, 555, 600), probeMouse(395, 555)],
+      outerCornerCut: [pointInEmittedClip(draw396.clip, 393, 513, 600), probeMouse(393, 513)],
+      inPiece: [pointInEmittedClip(draw396.clip, 380, 520, 600), probeMouse(380, 520)],
+    }
+
+    sWin.innerWidth = 394
+    sViewport.width = 394
+    sWin.fire('resize')
+    const draw394 = readFloorDraw()
+    const press394 = {
+      corner393_513: [pointInEmittedClip(draw394.clip, 393, 513, 600), probeMouse(393, 513)],
+      aboveTop: [pointInEmittedClip(draw394.clip, 393, 511, 600), probeMouse(393, 511)],
+    }
+
+    // Sweep every integer width 300..725 px: emitted clip, SVG border, and press test agree everywhere
+    const sweepMismatches = []
+    const sweepSplitWidths = []
+    const sweepExtendedWrong = []
+    for (let w = 300; w <= 725; w++) {
+      sWin.innerWidth = w
+      sViewport.width = w
+      sWin.fire('resize')
+      if (sCtrl.bg_mode == 'desktop-split') {
+        sweepSplitWidths.push(w)
+        continue
+      }
+      const fw = sCtrl.guest_floor
+      const { clip, maskW, border } = readFloorDraw()
+      const expectSpan = w < fw + 12 ? w : 724
+      if (maskW !== expectSpan) sweepExtendedWrong.push([w, fw, maskW, expectSpan])
+      const pts = []
+      if (fw >= w) {
+        if (border !== `M 0 36.5 H ${w}`) sweepMismatches.push([w, 'flat-border', border])
+        pts.push([w - 1, 513], [w - 1, 511])
+      } else {
+        const rInVis = Math.min(12, w - fw)
+        const dDiag = rInVis * (1 - 1 / Math.SQRT2)
+        const expectedBorder = `M 0 36.5 H ${fw - 12} A 11.5 11.5 0 0 1 ${fw - 0.5} 48 V ${80 - rInVis} A ${rInVis + 0.5} ${rInVis + 0.5} 0 0 0 ${fw + rInVis} 80.5 H ${expectSpan}`
+        if (border !== expectedBorder) sweepMismatches.push([w, 'step-border', border, expectedBorder])
+        pts.push(
+          [fw - 1, 513], // outer top-right corner cutout (open page)
+          [fw + dDiag * 0.5, 556 - dDiag * 0.5], // just inside concave turn (glass)
+          [fw + Math.min(w - fw - 0.1, dDiag + 0.2), 556 - (dDiag + 0.2)], // just outside concave turn (open page)
+        )
+        if (w - fw < 12) {
+          // point inside a wrong 12 px turn arc but outside the real rInVis turn (open page)
+          pts.push([fw + 0.5, 556 - rInVis - 1])
+        }
+      }
+      for (const [px, py] of pts) {
+        const drawn = pointInEmittedClip(clip, px, py, 600)
+        const [pd, cl] = probeMouse(px, py)
+        if (drawn !== pd || drawn !== cl) sweepMismatches.push([w, fw, px, py, drawn, pd, cl])
+      }
+    }
+
     sCtrl.dispose()
     delete sWin._key_buttons_pill
     delete sWin._key_buttons_guests
@@ -3431,6 +3564,36 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
         ['desktop-split', false, false, 'key-buttons-bg desktop split'],
         ['desktop-strip', true, true, 'key-buttons-bg desktop floor pill-on', '100%'],
         ['key-buttons-bg desktop floor', '202px', true, true],
+      ]
+    )
+    check(
+      'seamless desktop narrow-turn parity: 12-button 394 px piece uses actual viewport span at 396x600 (2 px turn) and 394x600 (flat rect), and emitted clip/SVG agree with presses across 300..725 px',
+      [draw396, press396, draw394, press394, sweepMismatches, sweepExtendedWrong, sweepSplitWidths],
+      [
+        {
+          clip: 'M 0 0 H 382 A 12 12 0 0 1 394 12 V 42 A 2 2 0 0 0 396 44 H 396 V 88 H 0 Z',
+          maskW: 396,
+          border: 'M 0 36.5 H 382 A 11.5 11.5 0 0 1 393.5 48 V 78 A 2.5 2.5 0 0 0 396 80.5 H 396',
+        },
+        {
+          outside395_552: [false, [false, false]],
+          insideTurn: [true, [true, true]],
+          outsideTurn: [false, [false, false]],
+          outerCornerCut: [false, [false, false]],
+          inPiece: [true, [true, true]],
+        },
+        {
+          clip: 'M 0 0 H 394 V 88 H 0 Z',
+          maskW: 394,
+          border: 'M 0 36.5 H 394',
+        },
+        {
+          corner393_513: [true, [true, true]],
+          aboveTop: [false, [false, false]],
+        },
+        [],
+        [],
+        [724, 725],
       ]
     )
   }
