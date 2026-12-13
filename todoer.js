@@ -226,7 +226,7 @@ const _todoer = _item('$id')
 //   on `follow`, `name` (asks for a name first) and `new` (starts a new voice chat), never `held`.
 //   **`Shift+v`** (alone, outside a field, once while held, deduped on `window._todoer_talk_event` across
 //   updates) or the button calls `window._voice_talk` once with `{ item }` (`null` for `new`, else `{ id,
-//   saved_id, label, name }`); on `name`, calls `window._name_item(item.id)` once (guarded across evals by
+//   saved_id, label, name }` plus optional `preview`, also on `text` calls); on `name`, calls `window._name_item(item.id)` once (guarded across evals by
 //   `window._todoer_talk_naming`, cleared on settle; further presses taken and ignored) and calls
 //   `_talk_press` with the reread item only if it resolves with a name while still selected as `follow`
 //   (manual paths only; the notification talk action below uses `window._name_item_default` silently).
@@ -246,12 +246,18 @@ const _todoer = _item('$id')
 //   conditions, and resolves to `{ id, saved_id, label, name }` or `null`.
 //   Also exposes `window._voice_talk_selected` and `window._voice_talk_ensure_name` at the same two
 //   places (never throw/reject, no dialogs, no item content written on selection): `_voice_talk_selected`
-//   reshapes `_talk_target()` to `{ id, saved_id, name, label, canAutoName }` (named targets require
-//   `_item(name, { silent: true })` to match both `id` and `saved_id`; unnamed targets also require a
-//   writable, non-fixed, signed-in page, a matching saved item neither being edited nor locked, and text
-//   short enough for the default prefix under `window._write_confirm_length.whole`, giving `name: ''`,
-//   `canAutoName: true`, and best-effort first-line display text capped at 40 chars with `...` or `item`;
-//   `null` otherwise); `_voice_talk_ensure_name(ref)` validates `ref` (`bad-ref`), rejects while naming
+//   reshapes `_talk_target()` to `{ id, saved_id, name, label, canAutoName }` plus optional `preview`
+//   (named targets require `_item(name, { silent: true })` to match both `id` and `saved_id`; unnamed
+//   targets also require a writable, non-fixed, signed-in page, a matching saved item neither being edited
+//   nor locked, and text short enough for the default prefix under `window._write_confirm_length.whole`,
+//   giving `name: ''`, `canAutoName: true`, and `label` from `_talk_display_text` at 40 chars or `item`;
+//   `null` otherwise; `preview` is `_talk_display_text` at 80 chars over `item.read()` cut at the last
+//   newline in 2,000 units and before the line holding the first backtick fence or `<style`/`<script`
+//   (declining comments, a bare CR or U+2028/U+2029, a cut text with a possible HTML tag opener, stray
+//   role markers, and ambiguous `[status](...)` links): chat first user
+//   turn without `[voice]`, todo's own line via `_todo_offset`/
+//   `_marker_of` else line 1, or line 1, omitted when empty, repeating the name, or failing);
+//   `_voice_talk_ensure_name(ref)` validates `ref` (`bad-ref`), rejects while naming
 //   is under way (`busy`), looks up the saved item (`item-not-found`), checks the same name round-trip
 //   for any `follow` item (returning `{ ok: true, id, saved_id, name, label }` without renaming, else
 //   `cannot-name`), or awaits `_talk_name` and checks the returned name (`cannot-name` on failure).
@@ -3242,26 +3248,39 @@ async function _talk_name(target) {
     clear()
   }
 }
+const _talk_scan_max = 2000
 const _talk_label_raw_max = 400
+const _talk_label_max = 40
+const _talk_preview_max = 80
 const _talk_name_min_prefix = 10
-function _talk_name_matches(name, id, saved_id) {
-  if (typeof name != 'string' || !name.startsWith('#') || name.length < 2) return false
+const _talk_hidden_tag_re = /^#_[^#\s<>&?!,.;:"'`(){}[\]]+$/
+const _talk_bidi_re = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]+/g
+const _talk_status_words = new Set(['delegated', 'working', 'checkin', 'question', 'proposal', 'done', 'blocked', 'budget', 'taken', 'interrupted'])
+function _talk_named_item(name, id, saved_id) {
+  if (typeof name != 'string' || !name.startsWith('#') || name.length < 2) return null
   const found = _item(name, { silent: true })
-  return !!found && found.id === id && found.saved_id === saved_id
+  return found && found.id === id && found.saved_id === saved_id ? found : null
 }
-function _talk_plain_label(item) {
-  const cut = (t, n) => {
-    if (t.length <= n) return t
-    const hi = t.charCodeAt(n - 1), lo = t.charCodeAt(n)
-    return t.slice(0, hi >= 0xD800 && hi <= 0xDBFF && lo >= 0xDC00 && lo <= 0xDFFF ? n - 1 : n)
-  }
-  let s = typeof item?.text == 'string' ? cut(item.text, _talk_label_raw_max).split(/\r\n?|\n/, 1)[0] : ''
-  s = s.replace(/[\u202A-\u202E\u2066-\u2069]+/g, '').replace(/⟦[^⟧]*⟧/g, ' ')
+const _talk_name_matches = (name, id, saved_id) => !!_talk_named_item(name, id, saved_id)
+function _talk_cut(t, n) {
+  if (t.length <= n) return t
+  const hi = t.charCodeAt(n - 1), lo = t.charCodeAt(n)
+  return t.slice(0, hi >= 0xD800 && hi <= 0xDBFF && lo >= 0xDC00 && lo <= 0xDFFF ? n - 1 : n)
+}
+const _talk_clip = (s, max) => (s.length > max ? _talk_cut(s, max - 3).trimEnd() + '...' : s)
+function _talk_strip_own_name(line, name) {
+  if (!name) return line
+  const t = line.trimStart()
+  return t.slice(0, name.length).toLowerCase() === name.toLowerCase() && (t[name.length] == null || /\s/.test(t[name.length])) ? t.slice(name.length) : line
+}
+function _talk_narrow_line(line) {
+  let s = _talk_cut(String(line ?? ''), _talk_label_raw_max)
+  s = s.replace(_talk_bidi_re, '').replace(/⟦[^⟧]*⟧/g, ' ')
   if (s.includes('-->')) s = s.replace(/<!--.*?-->/g, ' ')
   const openComment = s.indexOf('<!--')
   if (openComment >= 0) s = s.slice(0, openComment)
   if (s.includes('\x3e\x3e')) s = s.replace(/\x3c\x3c.*?\x3e\x3e/g, ' ')
-  s = s
+  return s
     .replace(/@\{[^}]*\}@/g, ' ')
     .replace(/<\/?[a-zA-Z][^>]*>/g, ' ')
     .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, '$2')
@@ -3275,11 +3294,112 @@ function _talk_plain_label(item) {
     .replace(/(?<=[\p{L}\p{N}])_+(?=[\p{L}\p{N}])/gu, ' ')
     .replace(/[<>{}|\\]/g, ' ')
     .replace(/[*_`~[\]#]/g, '')
-    .replace(/[\x00-\x1f\x7f]+/g, ' ')
+    .replace(/[\x00-\x1f\x7f-\x9f]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
-  if (!s) return 'item'
-  return s.length > 40 ? cut(s, 37).trimEnd() + '...' : s
+}
+function _talk_chat_header(firstLine, name) {
+  const s = firstLine.trim(), stripped = _talk_strip_own_name(s, name)
+  if (!name || stripped === s) return false
+  const tail = stripped.replace(/(?:^|\s)(?:\[[a-z]+\]\s+)?#todo(?:\s+\[[a-z]+\])?(?=\s|$)/i, ' ')
+  return tail.split(/\s+/).filter(Boolean).every(w => _talk_hidden_tag_re.test(w))
+}
+function _talk_strip_todo(src, off) {
+  const ls = src.lastIndexOf('\n', off) + 1, le = src.indexOf('\n', off)
+  const line = src.slice(ls, le < 0 ? src.length : le), rel = off - ls
+  if (line[rel - 1] === '(') {
+    const pm = line.slice(0, rel - 1).match(/\[([a-z]+)\]$/)
+    if (pm && _talk_status_words.has(pm[1])) return null
+  }
+  let start = rel, end = rel + 5
+  if (_snippet_uses_suffix(src, off)) {
+    const m = _marker_of(line.slice(rel))
+    if (m && m.suffix) {
+      const mEnd = rel + 8 + m.word.length
+      if (line[mEnd] === '(') {
+        if (_talk_status_words.has(m.word)) return null
+      } else end = mEnd
+    }
+  } else {
+    const m = _marker_of(line.slice(0, rel + 5))
+    if (m && !m.suffix) start = rel - (m.word.length + 3)
+  }
+  let before = line.slice(0, start), after = line.slice(end)
+  if (before.endsWith('(') && after.startsWith(')')) { before = before.slice(0, -1); after = after.slice(1) }
+  return { ls, le, line: before + ' ' + after, hadColon: after.startsWith(':') }
+}
+function _talk_chat_user_text(rest, name, isTodo) {
+  let start = -1, end = rest.length
+  for (const m of rest.matchAll(CHAT_DELIMITER)) {
+    if (start >= 0) { end = m.index; break }
+    if (m[1].toLowerCase() == 'user') start = m.index + m[0].length
+  }
+  if (start < 0) return ''
+  let turn = rest.slice(start, end)
+  if (isTodo) {
+    const off = _todo_offset(turn)
+    if (off >= 0) {
+      const stripped = _talk_strip_todo(turn, off)
+      if (!stripped) return ''
+      turn = turn.slice(0, stripped.ls) + stripped.line + (stripped.le < 0 ? '' : turn.slice(stripped.le))
+    }
+  }
+  turn = turn.replace(_talk_bidi_re, '').replace(/^\s*\[voice\](?:\s+|$)/i, '')
+  for (const line of turn.split('\n')) {
+    const clean = _talk_narrow_line(_talk_strip_own_name(line, name))
+    if (clean) return clean
+  }
+  return ''
+}
+function _talk_item_text(item) {
+  const raw = typeof item?.read == 'function' ? item.read() : item?.text
+  const view = typeof raw == 'string' ? raw : ''
+  if (!view) return ''
+  let truncated = view.length > _talk_scan_max, scan = view
+  if (truncated) {
+    const cut = view.lastIndexOf('\n', _talk_scan_max)
+    if (cut < 0) return ''
+    scan = view.slice(0, cut)
+  }
+  if (/\r(?!\n|$)|[\u2028\u2029]/.test(scan)) return ''
+  if (scan.includes('\r')) scan = scan.replace(/\r\n/g, '\n')
+  const stop = scan.search(/(?:^|\n)[ \t]*```|<(?:style|script)(?=[\s>/]|$)/i)
+  if (stop >= 0) { scan = scan.slice(0, Math.max(0, scan.lastIndexOf('\n', stop))); truncated = true }
+  if (scan.includes('<!--') || (truncated && /<\/?\w/.test(scan.replace(CHAT_DELIMITER, m => m.trimStart().slice(2))))) return ''
+  const ownName = typeof item?.name == 'string' && item.name.startsWith('#') ? item.name : ''
+  const headerName = ownName || (typeof item?.label == 'string' && item.label.startsWith('#') ? item.label : '')
+  const nl = scan.indexOf('\n'), firstLine = nl < 0 ? scan : scan.slice(0, nl), rest = nl < 0 ? '' : scan.slice(nl + 1)
+  const isTodo = _notify_is_todo(item)
+  let out = ''
+  if (scan.search(CHAT_DELIMITER) >= 0) {
+    out = _talk_chat_header(firstLine, headerName) && rest.search(CHAT_DELIMITER) >= 0 ? _talk_chat_user_text(rest, headerName, isTodo) : ''
+  } else if (isTodo) {
+    const off = _todo_offset(scan)
+    if (off >= 0) {
+      const stripped = _talk_strip_todo(scan, off)
+      if (!stripped) return ''
+      out = _talk_narrow_line(_talk_strip_own_name(stripped.line, headerName))
+      if (stripped.hadColon) out = out.replace(/^:\s*/, '').trim()
+      if (!out && stripped.ls === 0) return ''
+    } else if (truncated) return ''
+    if (!out) out = _talk_narrow_line(_talk_strip_own_name(firstLine, headerName))
+  } else {
+    out = _talk_narrow_line(_talk_strip_own_name(firstLine, headerName))
+  }
+  if (!out) return ''
+  if (ownName) {
+    const bare = ownName.slice(1), lc = out.toLowerCase()
+    if (lc === ownName.toLowerCase() || lc === bare.toLowerCase() || lc === _talk_narrow_line(bare).toLowerCase()) return ''
+  }
+  return out
+}
+function _talk_display_text(item, max = _talk_preview_max) {
+  try {
+    const text = _talk_item_text(item)
+    return text ? _talk_clip(text, max) : ''
+  } catch {
+    return ''
+  }
 }
 function _talk_selected() {
   try {
@@ -3289,12 +3409,17 @@ function _talk_selected() {
       if ((typeof window != 'undefined' && window._readonly) || _notify_fixed_view() || _notify_account_left()) return null
       const item = _talk_saved_item(t.saved_id)
       if (!item || item.id !== t.id || item.editing || item.editable === false) return null
+      const textLen = typeof item.text == 'string' ? item.text.length : 0
       const caps = _notify_write_caps()
-      if (caps && (typeof item.text == 'string' ? item.text.length : 0) + _talk_name_min_prefix >= caps.whole) return null
-      return { id: t.id, saved_id: t.saved_id, name: '', label: _talk_plain_label(item), canAutoName: true }
+      if (caps && textLen + _talk_name_min_prefix >= caps.whole) return null
+      const preview = _talk_display_text(item)
+      const label = preview ? _talk_clip(preview, _talk_label_max) : 'item'
+      return { id: t.id, saved_id: t.saved_id, name: '', label, canAutoName: true, ...(preview ? { preview } : {}) }
     }
-    if (!_talk_name_matches(t.name, t.id, t.saved_id)) return null
-    return { id: t.id, saved_id: t.saved_id, name: t.name, label: t.name, canAutoName: false }
+    const item = _talk_named_item(t.name, t.id, t.saved_id)
+    if (!item) return null
+    const preview = _talk_display_text(item)
+    return { id: t.id, saved_id: t.saved_id, name: t.name, label: t.name, canAutoName: false, ...(preview ? { preview } : {}) }
   } catch {
     return null
   }
@@ -3355,7 +3480,8 @@ function _talk_press(item, text, quote) {
   const hasReader = typeof fn.selectionQuote == 'function'
   const q = hasText ? '' : quote !== undefined ? (_talk_valid_quote(quote) ? quote : '') : _talk_selection_quote(fn)
   const quoteProp = hasText ? {} : q ? { quote: q } : hasReader ? { quote: '' } : {}
-  const arg = { item: item ? { id: item.id || null, saved_id: item.saved_id || null, label: item.label || null, name: item.name || null } : null, ...(hasText ? { text } : quoteProp) }
+  const preview = item ? _talk_display_text(item) : ''
+  const arg = { item: item ? { id: item.id || null, saved_id: item.saved_id || null, label: item.label || null, name: item.name || null, ...(preview ? { preview } : {}) } : null, ...(hasText ? { text } : quoteProp) }
   const fail = err => console.error(`todoer: voice talk failed: ${err?.message ?? err?.reason ?? String(err)}`)
   try { const out = fn.call(window, arg); if (out && typeof out.then == 'function') Promise.resolve(out).then(undefined, fail) } catch (err) { fail(err) }
 }

@@ -8898,8 +8898,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             [
               true, true,
               [
-                { item: { id: 'nt', saved_id: 's-nt', label: '#t_nt', name: '#t_nt' }, text: '[voice] Tell me what was done here' },
-                { item: { id: 'nt', saved_id: 's-nt', label: '#t_nt', name: '#t_nt' }, text: bare },
+                { item: { id: 'nt', saved_id: 's-nt', label: '#t_nt', name: '#t_nt', preview: 'follow up' }, text: '[voice] Tell me what was done here' },
+                { item: { id: 'nt', saved_id: 's-nt', label: '#t_nt', name: '#t_nt', preview: 'follow up' }, text: bare },
               ],
               [], [], 0, [],
               [{ type: NOTIFY_CLICK_RECEIVED, id: 'c-nt-1' }, { type: NOTIFY_CLICK_RECEIVED, id: 'c-nt-2' }],
@@ -8915,7 +8915,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           const ok = r.sendTalk('c-vc-1', 's-vc1', 'reply')
           check('notify talk child (named chat): passes named chat item with reason-only child text',
             [ok, r.calls, r.defaultCalls, r.promptCalls],
-            [true, [{ item: { id: 'vc1', saved_id: 's-vc1', label: '#chat/vault/1', name: '#chat/vault/1' }, text: '[voice] Tell me about this reply' }], [], []])
+            [true, [{ item: { id: 'vc1', saved_id: 's-vc1', label: '#chat/vault/1', name: '#chat/vault/1', preview: 'hi' }, text: '[voice] Tell me about this reply' }], [], []])
         }
 
         // unnamed todo with _name_item_default: remembers/acks before resolution, dedups duplicate delivery during and after, rereads named record, calls once
@@ -8945,7 +8945,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               true,
               ['ut'],
               [],
-              [{ item: { id: 'ut', saved_id: 's-ut', label: '#thread_0', name: '#thread_0' }, text: '[voice] Tell me what was done here' }],
+              [{ item: { id: 'ut', saved_id: 's-ut', label: '#thread_0', name: '#thread_0', preview: 'buy milk' }, text: '[voice] Tell me what was done here' }],
               0,
               [],
               [],
@@ -8955,11 +8955,11 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         // owner decision: unnamed todos held by an agent, with a waiting proposal, or carrying /land on the first line are each named silently and then get a child chat
         {
           const ownerDecisionCases = [
-            ['agent-held todo', { held: 'agent', reason: 'delegated', phase: 'working', acked: {} }, '#todo monitor job', 'checkin', '[voice] Tell me about this check-in'],
-            ['waiting proposal todo', { held: 'owner', reason: 'proposal', phase: 'idle', worktree: 'chat_1', acked: {} }, '#todo review proposal', 'proposal', '[voice] Tell me about this proposal'],
-            ['todo with /land on first line', { held: 'owner', reason: 'done', phase: 'idle', acked: {} }, '#todo ship it /land', 'done', '[voice] Tell me what was done here'],
+            ['agent-held todo', { held: 'agent', reason: 'delegated', phase: 'working', acked: {} }, '#todo monitor job', 'checkin', '[voice] Tell me about this check-in', 'monitor job'],
+            ['waiting proposal todo', { held: 'owner', reason: 'proposal', phase: 'idle', worktree: 'chat_1', acked: {} }, '#todo review proposal', 'proposal', '[voice] Tell me about this proposal', 'review proposal'],
+            ['todo with /land on first line', { held: 'owner', reason: 'done', phase: 'idle', acked: {} }, '#todo ship it /land', 'done', '[voice] Tell me what was done here', 'ship it /land'],
           ]
-          for (const [label, st, body, reason, wantChildText] of ownerDecisionCases) {
+          for (const [label, st, body, reason, wantChildText, wantPreview] of ownerDecisionCases) {
             let r
             r = setupChild({
               nameDefault: (_id, s) => { r.renameItem(s.byRef.get('od'), '#thread_0'); return Promise.resolve('#thread_0') },
@@ -8969,7 +8969,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             await tick()
             check(`notify talk child (owner decision — ${label}): named silently then attaches child chat`,
               [r.defaultCalls, r.calls, r.s.consoleErrors],
-              [['od'], [{ item: { id: 'od', saved_id: 's-od', label: '#thread_0', name: '#thread_0' }, text: wantChildText }], []])
+              [['od'], [{ item: { id: 'od', saved_id: 's-od', label: '#thread_0', name: '#thread_0', preview: wantPreview }, text: wantChildText }], []])
           }
         }
 
@@ -9027,7 +9027,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               [
                 { item: null, text: `${doneText}: id:s-hn` },
                 { item: null, text: `${doneText}: id:s-hn` },
-                { item: { id: 'hn', saved_id: 's-hn', label: '#t_hn', name: '#t_hn' }, text: doneText },
+                { item: { id: 'hn', saved_id: 's-hn', label: '#t_hn', name: '#t_hn', preview: 'held named' }, text: doneText },
               ])
 
             // unnamed todo under resume hold -> skips naming with id: fallback while held, names and attaches after hold clears
@@ -9054,7 +9054,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
                 ['hu'],
                 [
                   { item: null, text: `${doneText}: id:s-hu` },
-                  { item: { id: 'hu', saved_id: 's-hu', label: '#thread_0', name: '#thread_0' }, text: doneText },
+                  { item: { id: 'hu', saved_id: 's-hu', label: '#thread_0', name: '#thread_0', preview: 'held unnamed' }, text: doneText },
                 ],
               ])
 
@@ -9195,7 +9195,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             await tick()
             check(`notify talk child failure (${mode} after naming): logged once, no fallback to a second chat`,
               [rVoice.calls, rVoice.s.consoleErrors.length, /voice (?:reject|sync boom)/.test(rVoice.s.consoleErrors[0] ?? '')],
-              [[{ item: { id: 'fn', saved_id: 's-fn', label: '#thread_0', name: '#thread_0' }, text: '[voice] Tell me what was done here' }], 1, true])
+              [[{ item: { id: 'fn', saved_id: 's-fn', label: '#thread_0', name: '#thread_0', preview: 'fail voice' }, text: '[voice] Tell me what was done here' }], 1, true])
           }
         }
 
@@ -16101,7 +16101,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       src.match(/\nconst _ROW_SAVED = [^\n]*\n/)[0],
       src.match(/\nconst _row_has = [^\n]*\n/)[0],
       src.match(/\nconst _ROW_SHORTCUTS = \[[\s\S]*?\n\]\n/)[0],
-      ...['RESUME_GAP_MS', 'RESUME_HOLD_MS', 'SEND_KEY', 'SEND_CHANNEL', 'SEND_LIST_QUERY', 'SEND_ACK_MS', 'SEND_TAKE_MS', 'SEND_SAVE_MS', 'SEND_HELLO_MS', 'SEND_STALE_MS', '_send_account', '_send_beats', '_send_target_id', '_send_user_input', '_send_linked', 'SEND_HOLD_MS', 'SEND_HOLD_STEP_MS', 'SEND_ROW_EDGE', 'SEND_ROW_FOOT', 'SEND_ROW_DEPTH', '_ROW_STRIP_SEL', '_notifier_id', 'NOTIFY_CLICK_TYPE', 'NOTIFY_CLICK_QUERY', 'NOTIFY_CLICK_STATUS', 'NOTIFY_CLICK_RELAY', 'NOTIFY_CLICK_READY', 'NOTIFY_CLICK_RECEIVED', '_snooze_record'].map(name => src.match(new RegExp(`\\nconst ${name} = [^\\n]*\\n`))[0]),
+      ...['RESUME_GAP_MS', 'RESUME_HOLD_MS', 'SEND_KEY', 'SEND_CHANNEL', 'SEND_LIST_QUERY', 'SEND_ACK_MS', 'SEND_TAKE_MS', 'SEND_SAVE_MS', 'SEND_HELLO_MS', 'SEND_STALE_MS', '_send_account', '_send_beats', '_send_target_id', '_send_user_input', '_send_linked', 'SEND_HOLD_MS', 'SEND_HOLD_STEP_MS', 'SEND_ROW_EDGE', 'SEND_ROW_FOOT', 'SEND_ROW_DEPTH', '_ROW_STRIP_SEL', '_notifier_id', 'NOTIFY_CLICK_TYPE', 'NOTIFY_CLICK_QUERY', 'NOTIFY_CLICK_STATUS', 'NOTIFY_CLICK_RELAY', 'NOTIFY_CLICK_READY', 'NOTIFY_CLICK_RECEIVED', '_snooze_record', 'CHAT_DELIMITER'].map(name => src.match(new RegExp(`\\nconst ${name} = [^\\n]*\\n`))[0]),
       snoozePairConsts,
       notifyTalkConsts,
     ].join('\n')
@@ -16204,6 +16204,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         '_notify_account_left',
         '_snippet_uses_suffix',
         '_todo_offset',
+        '_marker_of',
         '_without_log',
         '_extract_todo_snippet',
         '_todo_line',
@@ -24998,7 +24999,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               ['A'],
               mode === 'unnamed' ? ['t1'] : [],
               [],
-              [{ item: { id: 't1', saved_id: 's_once', label: wantLabel, name: wantLabel }, text: '[voice] Tell me what was done here' }],
+              [{ item: { id: 't1', saved_id: 's_once', label: wantLabel, name: wantLabel, preview: 'deliver once' }, text: '[voice] Tell me what was done here' }],
               [],
             ])
         }
@@ -37430,8 +37431,11 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         src.match(/\nconst _send_linked = [^\n]*\n/)[0],
         src.match(/\nconst RESUME_GAP_MS = [^\n]*\n/)[0],
         src.match(/\nconst RESUME_HOLD_MS = [^\n]*\n/)[0],
+        src.match(/\nconst CHAT_DELIMITER = [^\n]*\n/)[0],
+        src.match(/\nconst _NOTIFY_TODO_TAG = [^\n]*\n/)[0],
         ...pick([
           '_corpus_current', '_resume_hold', '_held',
+          '_snippet_uses_suffix', '_todo_offset', '_marker_of',
           '_reply_raw', '_window_target', '_selected_item', '_shown_bell',
           '_bin_buttons', '__bin_buttons', '_bin_buttons_room', '_mounted_lists',
           '_bin_row', '_window_button', '_history_url', '_last_change_can',
@@ -37586,6 +37590,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         _notify_fixed_view: () => false,
         _dnd_on: () => false,
         _dnd_toggle: () => {},
+        _replace_tags: replaceTags,
         _extract_todo_snippet: () => null,
         _task_state: () => null,
         _list_of: () => null,
@@ -39487,6 +39492,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         const add = (id, props = {}) => {
           const text = props.text ?? `${props.label === undefined ? '#' + id : props.label} #todo ${id}`.trim()
           const it = st.addItem(id, { text, ...props })
+          const rawRead = it.read
+          it.read = function (type) { return type ? rawRead(type) : typeof this.text == 'string' ? scanInert(this.text).grammarText : '' }
           it._explicitLabel = 'label' in props
           it._explicitName = 'name' in props
           it.tags_hidden = props.tags_hidden ?? []
@@ -39779,7 +39786,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         await s.flush()
         process.removeListener('unhandledRejection', onUnh)
         check(
-          'voice talk call: synchronous invocation, exact { item } payload (4 keys or null), return ignored, throw/rejection logged once via console.error',
+          'voice talk call: synchronous invocation, exact { item } payload (4 keys plus optional preview, or null), return ignored, throw/rejection logged once via console.error',
           {
             seen,
             taken: [kFollow.prevented, kEmpty.prevented, kNote.prevented],
@@ -39792,8 +39799,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           },
           {
             seen: [
-              { arg: { item: { id: 't1', saved_id: 'sv-1', label: '#t1', name: '#t1' } }, sync: true, keys: ['item'], itemKeys: ['id', 'label', 'name', 'saved_id'] },
-              { arg: { item: { id: 't1', saved_id: 'sv-1', label: '#t1', name: '#t1' } }, sync: true, keys: ['item'], itemKeys: ['id', 'label', 'name', 'saved_id'] },
+              { arg: { item: { id: 't1', saved_id: 'sv-1', label: '#t1', name: '#t1', preview: 'task' } }, sync: true, keys: ['item'], itemKeys: ['id', 'label', 'name', 'preview', 'saved_id'] },
+              { arg: { item: { id: 't1', saved_id: 'sv-1', label: '#t1', name: '#t1', preview: 'task' } }, sync: true, keys: ['item'], itemKeys: ['id', 'label', 'name', 'preview', 'saved_id'] },
               { arg: { item: null }, sync: true, keys: ['item'], itemKeys: null },
               { arg: { item: null }, sync: true, keys: ['item'], itemKeys: null },
               { arg: { item: { id: 'x1', saved_id: null, label: null, name: null } }, sync: true, keys: ['item'], itemKeys: ['id', 'label', 'name', 'saved_id'] },
@@ -40466,16 +40473,16 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             afterDupPress: [1, 0, true, true, false, 1, 0, null],
             afterAccept: {
               nameCalls: ['u1'],
-              talkCalls: [{ item: { id: 'u1', saved_id: 'sv-u1', label: '#thread_0', name: '#thread_0' } }],
+              talkCalls: [{ item: { id: 'u1', saved_id: 'sv-u1', label: '#thread_0', name: '#thread_0', preview: 'unnamed task' } }],
               marker: null,
             },
-            acceptItemKeys: ['id', 'label', 'name', 'saved_id'],
+            acceptItemKeys: ['id', 'label', 'name', 'preview', 'saved_id'],
             afterNull: [true, 2, 0, null],
             afterStillUnnamed: [3, 0, null],
             moveCases: [[0, null], [0, null], [0, null]],
             afterReject: [0, null, 1, true, 0],
             afterSyncThrow: [false, null, 2, true],
-            afterRecover: [{ item: { id: 'u1', saved_id: 'sv-u1-new', label: '#recovered', name: '#recovered' } }],
+            afterRecover: [{ item: { id: 'u1', saved_id: 'sv-u1-new', label: '#recovered', name: '#recovered', preview: 'task' } }],
             guards: [false, false, false, false, false, false, false, false, true, false, false, 0],
             crossEvent: [['u2'], true, true, null, 'u2'],
           }
@@ -40619,23 +40626,23 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           },
           {
             firstSix: [
-              { arg: { item: { id: 't1', saved_id: 'sv-1', label: '#t1', name: '#t1' }, quote: 'quoted selection 3.14' }, keys: ['item', 'quote'] },
-              { arg: { item: { id: 't1', saved_id: 'sv-1', label: '#t1', name: '#t1' }, quote: 'quoted selection 3.14' }, keys: ['item', 'quote'] },
+              { arg: { item: { id: 't1', saved_id: 'sv-1', label: '#t1', name: '#t1', preview: 'named task' }, quote: 'quoted selection 3.14' }, keys: ['item', 'quote'] },
+              { arg: { item: { id: 't1', saved_id: 'sv-1', label: '#t1', name: '#t1', preview: 'named task' }, quote: 'quoted selection 3.14' }, keys: ['item', 'quote'] },
               { arg: { item: null, quote: 'quoted selection 3.14' }, keys: ['item', 'quote'] },
-              { arg: { item: { id: 't1', saved_id: 'sv-1', label: '#t1', name: '#t1' } }, keys: ['item'] },
-              { arg: { item: { id: 't1', saved_id: 'sv-1', label: '#t1', name: '#t1' } }, keys: ['item'] },
-              { arg: { item: { id: 't1', saved_id: 'sv-1', label: '#t1', name: '#t1' } }, keys: ['item'] },
+              { arg: { item: { id: 't1', saved_id: 'sv-1', label: '#t1', name: '#t1', preview: 'named task' } }, keys: ['item'] },
+              { arg: { item: { id: 't1', saved_id: 'sv-1', label: '#t1', name: '#t1', preview: 'named task' } }, keys: ['item'] },
+              { arg: { item: { id: 't1', saved_id: 'sv-1', label: '#t1', name: '#t1', preview: 'named task' } }, keys: ['item'] },
             ],
             badAllOmitted: true,
-            textCall: { arg: { item: { id: 't1', saved_id: 'sv-1', label: '#t1', name: '#t1' }, text: '[voice] Tell me about this question' }, keys: ['item', 'text'] },
+            textCall: { arg: { item: { id: 't1', saved_id: 'sv-1', label: '#t1', name: '#t1', preview: 'named task' }, text: '[voice] Tell me about this question' }, keys: ['item', 'text'] },
             sqUnchangedOnText: true,
-            namedWithQuote: { arg: { item: { id: 'u1', saved_id: 'sv-u1', label: '#thread_0', name: '#thread_0' }, quote: 'before naming dialog' }, keys: ['item', 'quote'] },
-            namedWithoutQuote: { arg: { item: { id: 'u2', saved_id: 'sv-u2', label: '#thread_1', name: '#thread_1' } }, keys: ['item'] },
-            namedWithBadQuote: { arg: { item: { id: 'u3', saved_id: 'sv-u3', label: '#thread_2', name: '#thread_2' } }, keys: ['item'] },
+            namedWithQuote: { arg: { item: { id: 'u1', saved_id: 'sv-u1', label: '#thread_0', name: '#thread_0', preview: 'unnamed task' }, quote: 'before naming dialog' }, keys: ['item', 'quote'] },
+            namedWithoutQuote: { arg: { item: { id: 'u2', saved_id: 'sv-u2', label: '#thread_1', name: '#thread_1', preview: 'second unnamed' } }, keys: ['item'] },
+            namedWithBadQuote: { arg: { item: { id: 'u3', saved_id: 'sv-u3', label: '#thread_2', name: '#thread_2', preview: 'third unnamed' } }, keys: ['item'] },
             cancelNoCall: true,
             bgCalls: [
-              { arg: { item: { id: 't1', saved_id: 'sv-b1', label: '#t1', name: '#t1' }, text: '[voice] Tell me about this' }, keys: ['item', 'text'] },
-              { arg: { item: { id: 't1', saved_id: 'sv-b1', label: '#t1', name: '#t1' }, text: '[voice] Tell me about this question' }, keys: ['item', 'text'] },
+              { arg: { item: { id: 't1', saved_id: 'sv-b1', label: '#t1', name: '#t1', preview: 'bg task' }, text: '[voice] Tell me about this' }, keys: ['item', 'text'] },
+              { arg: { item: { id: 't1', saved_id: 'sv-b1', label: '#t1', name: '#t1', preview: 'bg task' }, text: '[voice] Tell me about this question' }, keys: ['item', 'text'] },
             ],
             bgSqCalls: 0,
           }
@@ -41059,20 +41066,20 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             srReaderDeltaText: 0,
             srReaderDeltaName: 1,
             srCalls: [
-              { arg: { item: { id: 't1', saved_id: 'sv-1', label: '#t1', name: '#t1' }, quote: '' }, keys: ['item', 'quote'] },
+              { arg: { item: { id: 't1', saved_id: 'sv-1', label: '#t1', name: '#t1', preview: 'named' }, quote: '' }, keys: ['item', 'quote'] },
               { arg: { item: null, quote: '' }, keys: ['item', 'quote'] },
-              { arg: { item: { id: 't1', saved_id: 'sv-1', label: '#t1', name: '#t1' }, quote: '' }, keys: ['item', 'quote'] },
-              { arg: { item: { id: 't1', saved_id: 'sv-1', label: '#t1', name: '#t1' }, quote: '' }, keys: ['item', 'quote'] },
-              { arg: { item: { id: 't1', saved_id: 'sv-1', label: '#t1', name: '#t1' }, quote: 'from hook reader' }, keys: ['item', 'quote'] },
-              { arg: { item: { id: 't1', saved_id: 'sv-1', label: '#t1', name: '#t1' }, text: '[voice] Tell me about this question' }, keys: ['item', 'text'] },
-              { arg: { item: { id: 'u1', saved_id: 'sv-u1', label: '#thread_0', name: '#thread_0' }, quote: '' }, keys: ['item', 'quote'] },
+              { arg: { item: { id: 't1', saved_id: 'sv-1', label: '#t1', name: '#t1', preview: 'named' }, quote: '' }, keys: ['item', 'quote'] },
+              { arg: { item: { id: 't1', saved_id: 'sv-1', label: '#t1', name: '#t1', preview: 'named' }, quote: '' }, keys: ['item', 'quote'] },
+              { arg: { item: { id: 't1', saved_id: 'sv-1', label: '#t1', name: '#t1', preview: 'named' }, quote: 'from hook reader' }, keys: ['item', 'quote'] },
+              { arg: { item: { id: 't1', saved_id: 'sv-1', label: '#t1', name: '#t1', preview: 'named' }, text: '[voice] Tell me about this question' }, keys: ['item', 'text'] },
+              { arg: { item: { id: 'u1', saved_id: 'sv-u1', label: '#thread_0', name: '#thread_0', preview: 'u1' }, quote: '' }, keys: ['item', 'quote'] },
             ],
             snReads: [3, 4],
             snCalls: [
-              { arg: { item: { id: 't1', saved_id: 'sv-1', label: '#t1', name: '#t1' } }, keys: ['item'] },
+              { arg: { item: { id: 't1', saved_id: 'sv-1', label: '#t1', name: '#t1', preview: 'named' } }, keys: ['item'] },
               { arg: { item: null }, keys: ['item'] },
-              { arg: { item: { id: 'u1', saved_id: 'sv-u1', label: '#thread_0', name: '#thread_0' } }, keys: ['item'] },
-              { arg: { item: { id: 't1', saved_id: 'sv-1', label: '#t1', name: '#t1' }, quote: 'plain hook quote' }, keys: ['item', 'quote'] },
+              { arg: { item: { id: 'u1', saved_id: 'sv-u1', label: '#thread_0', name: '#thread_0', preview: 'u1' } }, keys: ['item'] },
+              { arg: { item: { id: 't1', saved_id: 'sv-1', label: '#t1', name: '#t1', preview: 'named' }, quote: 'plain hook quote' }, keys: ['item', 'quote'] },
             ],
           }
         )
@@ -41213,9 +41220,9 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               prevented: [true, true, true, true, true, true, true, true, true, true],
               ignored: [[false, 'prior:KeyV'], [false, 'prior:KeyV'], [false, 'prior:KeyV']],
               calls: [
-                { item: { id: 't1', saved_id: 'sv-t1', label: '#t1', name: '#t1' }, text: '[voice] Tell me about this' },
-                { item: { id: 'vc1', saved_id: 'sv-vc1', label: '#chat/vault/1', name: '#chat/vault/1' }, text: '[voice] Tell me about this' },
-                { item: { id: 'u1', saved_id: 'sv-u1', label: '#thread_0', name: '#thread_0' }, text: '[voice] Tell me about this' },
+                { item: { id: 't1', saved_id: 'sv-t1', label: '#t1', name: '#t1', preview: 'named task' }, text: '[voice] Tell me about this' },
+                { item: { id: 'vc1', saved_id: 'sv-vc1', label: '#chat/vault/1', name: '#chat/vault/1', preview: 'hi' }, text: '[voice] Tell me about this' },
+                { item: { id: 'u1', saved_id: 'sv-u1', label: '#thread_0', name: '#thread_0', preview: 'unnamed task' }, text: '[voice] Tell me about this' },
                 { item: null, text: '[voice] Tell me about this: id:sv-u2' },
                 { item: null, text: '[voice] Tell me about this: id:sv-u2' },
                 { item: null, text: '[voice] Tell me about this: note1' },
@@ -41227,7 +41234,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               nameCalls: [],
               defaultCalls: ['u1'],
               heldKind: [true, [{ item: null, text: '[voice] Tell me about this: h1' }]],
-              linked: [true, [{ item: { id: 'lt1', saved_id: 'sv-lt1', label: '#lt1', name: '#lt1' }, text: '[voice] Tell me about this' }]],
+              linked: [true, [{ item: { id: 'lt1', saved_id: 'sv-lt1', label: '#lt1', name: '#lt1', preview: 'linked task' }, text: '[voice] Tell me about this' }]],
               postQuiet: [[true, 0], [true, 0], [true, 0]],
               errors: [],
             }
@@ -42025,14 +42032,14 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               noneSel: null,
               noteSel: null,
               unsavedSel: null,
-              todoSel: { id: 't1', saved_id: 'sv-t1', name: '#todo1', label: '#todo1', canAutoName: false },
-              chatSel: { id: 'vc1', saved_id: 'sv-vc1', name: '#chat/vault/1', label: '#chat/vault/1', canAutoName: false },
-              unnamedPlain: { id: 'u1', saved_id: 'sv-u1', name: '', label: 'unnamed item', canAutoName: true },
-              unnamedDup: { id: 'd1', saved_id: 'sv-d1', name: '', label: 'first', canAutoName: true },
-              unnamedLong: { id: 'ul', saved_id: 'sv-ul', name: '', label: 'Fix the parser and deploy script for...', canAutoName: true },
+              todoSel: { id: 't1', saved_id: 'sv-t1', name: '#todo1', label: '#todo1', canAutoName: false, preview: 'named work item' },
+              chatSel: { id: 'vc1', saved_id: 'sv-vc1', name: '#chat/vault/1', label: '#chat/vault/1', canAutoName: false, preview: 'hello' },
+              unnamedPlain: { id: 'u1', saved_id: 'sv-u1', name: '', label: 'unnamed item', canAutoName: true, preview: 'unnamed item' },
+              unnamedDup: { id: 'd1', saved_id: 'sv-d1', name: '', label: 'first', canAutoName: true, preview: 'first' },
+              unnamedLong: { id: 'ul', saved_id: 'sv-ul', name: '', label: 'Fix the parser and deploy script for...', canAutoName: true, preview: 'Fix the parser and deploy script for our team right now' },
               longLenOk: true,
-              unnamedExact40: { id: 'u40', saved_id: 'sv-u40', name: '', label: 'a'.repeat(40), canAutoName: true },
-              unnamedEmptyLine: { id: 'ue', saved_id: 'sv-ue', name: '', label: 'item', canAutoName: true },
+              unnamedExact40: { id: 'u40', saved_id: 'sv-u40', name: '', label: 'a'.repeat(40), canAutoName: true, preview: 'a'.repeat(40) },
+              unnamedEmptyLine: { id: 'ue', saved_id: 'sv-ue', name: '', label: 'second line only', canAutoName: true, preview: 'second line only' },
               unnamedMarkupOnly: { id: 'um', saved_id: 'sv-um', name: '', label: 'item', canAutoName: true },
               whileNaming: null,
               noDefault: null,
@@ -42097,8 +42104,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             {
               uh1HasTodo: true,
               uh2HasTodo: true,
-              hostile1: { id: 'uh1', saved_id: 'sv-uh1', name: '', label: 'Buy fresh apples now old', canAutoName: true },
-              hostile2: { id: 'uh2', saved_id: 'sv-uh2', name: '', label: 'Check voice helpers notes', canAutoName: true },
+              hostile1: { id: 'uh1', saved_id: 'sv-uh1', name: '', label: 'Buy fresh apples now old', canAutoName: true, preview: 'Buy fresh apples now old' },
+              hostile2: { id: 'uh2', saved_id: 'sv-uh2', name: '', label: 'Check voice helpers notes', canAutoName: true, preview: 'Check voice helpers notes' },
             }
           )
         }
@@ -42351,7 +42358,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           )
         }
 
-        // (g) Sitting 2: pin the 400-character raw prefix cut before regexes run in _talk_plain_label
+        // (g) Sitting 2: pin the 400-character raw prefix cut before regexes run in _talk_narrow_line
         {
           const { s } = makeHelperStage()
           const acrossLine = '[[alpha ' + 'x'.repeat(390) + '|beta]]' // length 405: opener at 0, closer past 400
@@ -42411,9 +42418,9 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             { openWiki, openImage, openTags, openLink },
             {
               openWiki: { id: 'uo1', saved_id: 'sv-uo1', name: '', label: 'item', canAutoName: true },
-              openImage: { id: 'uo2', saved_id: 'sv-uo2', name: '', label: '!'.repeat(37) + '...', canAutoName: true },
-              openTags: { id: 'uo3', saved_id: 'sv-uo3', name: '', label: 'a '.repeat(18) + 'a...', canAutoName: true },
-              openLink: { id: 'uo4', saved_id: 'sv-uo4', name: '', label: 'x('.repeat(18) + 'x...', canAutoName: true },
+              openImage: { id: 'uo2', saved_id: 'sv-uo2', name: '', label: '!'.repeat(37) + '...', canAutoName: true, preview: '!'.repeat(77) + '...' },
+              openTags: { id: 'uo3', saved_id: 'sv-uo3', name: '', label: 'a '.repeat(18) + 'a...', canAutoName: true, preview: 'a '.repeat(38) + 'a...' },
+              openLink: { id: 'uo4', saved_id: 'sv-uo4', name: '', label: 'x('.repeat(18) + 'x...', canAutoName: true, preview: 'x('.repeat(38) + 'x...' },
             }
           )
         }
@@ -42617,14 +42624,14 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               istSel: null,
               istEnsure: { ok: false, reason: 'cannot-name' },
               istUnchanged: true,
-              goodBeforeChange: { id: 'c', saved_id: 'sv-c', name: '#good', label: '#good', canAutoName: false },
+              goodBeforeChange: { id: 'c', saved_id: 'sv-c', name: '#good', label: '#good', canAutoName: false, preview: 'ok' },
               cAfterName: sigmaUpper2,
               cAfterLookup: 'b2',
               changedEnsure: { ok: false, reason: 'cannot-name' },
               cUnchanged: true,
-              normalSel: { id: 'ok1', saved_id: 'sv-ok1', name: '#normal', label: '#normal', canAutoName: false },
+              normalSel: { id: 'ok1', saved_id: 'sv-ok1', name: '#normal', label: '#normal', canAutoName: false, preview: 'fine' },
               normalEnsure: { ok: true, id: 'ok1', saved_id: 'sv-ok1', name: '#normal', label: '#normal' },
-              unnamedSel: { id: 'u1', saved_id: 'sv-u1', name: '', label: 'plain task', canAutoName: true },
+              unnamedSel: { id: 'u1', saved_id: 'sv-u1', name: '', label: 'plain task', canAutoName: true, preview: 'plain task' },
               unnamedEnsure: { ok: true, id: 'u1', saved_id: 'sv-u1', name: '#thread_0', label: '#thread_0' },
               defaultCallsBeforeBad: ['u1'],
               badPostNameEnsure: { ok: false, reason: 'cannot-name' },
@@ -42770,17 +42777,21 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           )
         }
 
-        // (k1) Sitting 3 label cut 1: unclosed HTML comment on first line is dropped from its opener on
+        // (k1) HTML comment opener anywhere in scan declines preview and yields 'item' for unnamed label
         {
           const { s } = makeHelperStage()
           s.add('ucm1', { saved_id: 'sv-ucm1', tags: ['#todo'], text: 'Review <!-- hidden\nstill hidden -->\n#todo' })
           s.add('ucm2', { saved_id: 'sv-ucm2', tags: ['#todo'], text: 'Review <!-- one --> mid <!-- tail\n#todo' })
           s.add('ucm3', { saved_id: 'sv-ucm3', tags: ['#todo'], text: '<!-- only hidden\n#todo' })
-          const pick = id => (selectOn(s, 'id:' + id), s.win._voice_talk_selected()?.label)
+          const pick = id => (selectOn(s, 'id:' + id), s.win._voice_talk_selected())
           check(
-            'window._voice_talk_selected label: unclosed HTML comment dropped from its opener on',
-            { review: pick('ucm1'), closedThenOpen: pick('ucm2'), onlyOpen: pick('ucm3') },
-            { review: 'Review', closedThenOpen: 'Review mid', onlyOpen: 'item' }
+            'window._voice_talk_selected label: HTML comment opener anywhere in scan declines preview and yields item',
+            {
+              review: [pick('ucm1')?.label, Object.hasOwn(pick('ucm1'), 'preview')],
+              closedThenOpen: [pick('ucm2')?.label, Object.hasOwn(pick('ucm2'), 'preview')],
+              onlyOpen: [pick('ucm3')?.label, Object.hasOwn(pick('ucm3'), 'preview')],
+            },
+            { review: ['item', false], closedThenOpen: ['item', false], onlyOpen: ['item', false] }
           )
         }
 
@@ -42828,6 +42839,794 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               fit40: 'a'.repeat(35) + emoji + '...',
               allWellFormed: true,
             }
+          )
+        }
+      }
+
+      // 16. Voice preview (optional 80-char display text on _voice_talk_selected and _talk_press)
+      {
+        const selectOn = (stage, q) => {
+          stage.win._mindboxDebounced = false
+          stage.win._mindboxApplied = q
+          stage.box.text = q
+        }
+        const mOpen = '<' + '<'
+        const mClose = '>' + '>'
+        const userMark = mOpen + 'user' + mClose
+        const sysMark = mOpen + 'system' + mClose
+        const agentMark = `${mOpen}agent('vault/default')${mClose}`
+        const emoji = '\uD83D\uDE00'
+        const title300 = 'word '.repeat(60).trimEnd() + '!'
+        const s = makeTalkStage({ rows: [{ id: 't_stat' }] })
+        s.win._server_confirmed = true
+        s.win._server_current = true
+        s.win._name_item = () => Promise.resolve('#manual')
+        s.win._name_item_default = () => Promise.resolve('#thread_0')
+        const chatRoot = s.add('chat', { label: '#chat', name: '#chat', tags: ['#chat'], tags_visible: ['#chat'], text: '#chat root' })
+        const vaultRoute = s.add('cv', {
+          label: '#chat/vault',
+          name: '#chat/vault',
+          tags: ['#chat/vault', '#agent/vault'],
+          tags_visible: ['#chat/vault'],
+          tags_raw: ['#chat/vault', '#_agent/vault'],
+          text: '#chat/vault #_agent/vault #_autodep',
+          tags_hidden: ['#agent/vault', '#autodep'],
+          dependencies: [chatRoot.id],
+        })
+        const chatDeps = [chatRoot.id, vaultRoute.id]
+
+        // (a) Table of texts with their public _voice_talk_selected and _talk_press outputs (todos, owner's [done] example, 300-char, surrogate cut, chats, thread children, plain notes, empty/name-only, scan bound)
+        const tableRows = [
+          {
+            case: 'named todo with [done] status',
+            id: 't_stat',
+            props: { saved_id: 'sv-t_stat', tags: ['#todo'], tags_visible: ['#todo'], text: '#fix_ui #todo [done] odd rendering issue in dark mode' },
+            query: '#fix_ui',
+            wantLabel: '#fix_ui',
+            wantPreview: 'odd rendering issue in dark mode',
+          },
+          {
+            case: 'named todo without status',
+            id: 't_plain',
+            props: { saved_id: 'sv-t_plain', tags: ['#todo'], tags_visible: ['#todo'], text: '#fix_api #todo refresh session token' },
+            query: '#fix_api',
+            wantLabel: '#fix_api',
+            wantPreview: 'refresh session token',
+          },
+          {
+            case: 'named todo on line 2 with inert reply (tasks.spec.ts shape)',
+            id: 't_vt',
+            props: {
+              saved_id: 'sv-t_vt',
+              tags: ['#todo'],
+              tags_visible: ['#todo'],
+              text: `#vt_item\n#todo voice talk check\n${encodeInert('agent\nReady for a voice chat reply.')}`,
+            },
+            query: '#vt_item',
+            wantLabel: '#vt_item',
+            wantPreview: 'voice talk check',
+          },
+          {
+            case: 'owner example: unnamed todo with [done] status (short)',
+            id: 'u_owner_short',
+            props: { saved_id: 'sv-u_owner_short', label: '', name: 'id:u_owner_short', tags: ['#todo'], tags_visible: ['#todo'], text: '#todo [done] odd rendering issue in list' },
+            query: 'id:u_owner_short',
+            wantLabel: 'odd rendering issue in list',
+            wantPreview: 'odd rendering issue in list',
+          },
+          {
+            case: 'owner example: unnamed todo with [done] status (over 40 chars)',
+            id: 'u_owner_long',
+            props: { saved_id: 'sv-u_owner_long', label: '', name: 'id:u_owner_long', tags: ['#todo'], tags_visible: ['#todo'], text: '#todo [done] odd rendering issue when scrolling the todo list' },
+            query: 'id:u_owner_long',
+            wantLabel: 'odd rendering issue when scrolling th...',
+            wantPreview: 'odd rendering issue when scrolling the todo list',
+          },
+          {
+            case: 'unnamed prefix todo with [done] status',
+            id: 'u_pref',
+            props: { saved_id: 'sv-u_pref', label: '', name: 'id:u_pref', tags: ['#todo'], tags_visible: ['#todo'], text: 'odd rendering issue [done] #todo' },
+            query: 'id:u_pref',
+            wantLabel: 'odd rendering issue',
+            wantPreview: 'odd rendering issue',
+          },
+          {
+            case: 'named todo with 300-char title (preview 80 with ..., label stays name)',
+            id: 't_300',
+            props: { saved_id: 'sv-t_300', tags: ['#todo'], tags_visible: ['#todo'], text: `#long_todo #todo ${title300}` },
+            query: '#long_todo',
+            wantLabel: '#long_todo',
+            wantPreview: 'word '.repeat(15) + 'wo...',
+          },
+          {
+            case: 'unnamed todo with 300-char title (label 40 with ..., preview 80 with ...)',
+            id: 'u_300',
+            props: { saved_id: 'sv-u_300', label: '', name: 'id:u_300', tags: ['#todo'], tags_visible: ['#todo'], text: `#todo ${title300}` },
+            query: 'id:u_300',
+            wantLabel: 'word '.repeat(7) + 'wo...',
+            wantPreview: 'word '.repeat(15) + 'wo...',
+          },
+          {
+            case: 'named todo whose 80-char cut would split surrogate pair',
+            id: 't_sur80',
+            props: { saved_id: 'sv-t_sur80', tags: ['#todo'], tags_visible: ['#todo'], text: `#sur80 #todo ${'a'.repeat(76)}${emoji}tail` },
+            query: '#sur80',
+            wantLabel: '#sur80',
+            wantPreview: 'a'.repeat(76) + '...',
+          },
+          {
+            case: 'unnamed todo whose 40-char cut would split surrogate pair',
+            id: 'u_sur40',
+            props: { saved_id: 'sv-u_sur40', label: '', name: 'id:u_sur40', tags: ['#todo'], tags_visible: ['#todo'], text: `#todo ${'a'.repeat(36)}${emoji}tail` },
+            query: 'id:u_sur40',
+            wantLabel: 'a'.repeat(36) + '...',
+            wantPreview: 'a'.repeat(36) + emoji + 'tail',
+          },
+          {
+            case: 'named todo with markdown link right after #todo (not a status bracket)',
+            id: 't_lnk',
+            props: { saved_id: 'sv-t_lnk', tags: ['#todo'], tags_visible: ['#todo'], text: '#lnk #todo [docs](https://example.com) update guide' },
+            query: '#lnk',
+            wantLabel: '#lnk',
+            wantPreview: 'docs update guide',
+          },
+          {
+            case: 'named chat with hidden tags and [voice] first message',
+            id: 'c_voice',
+            props: { saved_id: 'sv-c_voice', label: '#chat/vault/10', name: '#chat/vault/10', tags: ['#chat/vault/10'], tags_visible: [], text: `#chat/vault/10 #_agent/vault\n${userMark} [voice] check the deployment logs`, dependencies: chatDeps },
+            query: '#chat/vault/10',
+            wantLabel: '#chat/vault/10',
+            wantPreview: 'check the deployment logs',
+          },
+          {
+            case: 'named chat holding only its header (no preview)',
+            id: 'c_hdr',
+            props: { saved_id: 'sv-c_hdr', label: '#chat/vault/11', name: '#chat/vault/11', tags: ['#chat/vault/11'], tags_visible: [], text: '#chat/vault/11 #_agent/vault', dependencies: chatDeps },
+            query: '#chat/vault/11',
+            wantLabel: '#chat/vault/11',
+            wantPreview: undefined,
+          },
+          {
+            case: 'named chat with empty [voice] turn before agent reply (no preview)',
+            id: 'c_empty',
+            props: { saved_id: 'sv-c_empty', label: '#chat/vault/12', name: '#chat/vault/12', tags: ['#chat/vault/12'], tags_visible: [], text: `#chat/vault/12 #_agent/vault\n${userMark} [voice] \n${agentMark}\n${encodeInert('Agent reply text')}`, dependencies: chatDeps },
+            query: '#chat/vault/12',
+            wantLabel: '#chat/vault/12',
+            wantPreview: undefined,
+          },
+          {
+            case: 'thread child #thread_109/0 with hidden tags and [voice]',
+            id: 'th_0',
+            props: { saved_id: 'sv-th_0', label: '#thread_109/0', name: '#thread_109/0', tags: ['#thread_109/0'], tags_visible: [], tags_hidden: ['#chat/vault', '#autodep'], text: `#thread_109/0 #_chat/vault #_autodep\n${userMark} [voice] summarize what changed`, dependencies: chatDeps },
+            query: '#thread_109/0',
+            wantLabel: '#thread_109/0',
+            wantPreview: 'summarize what changed',
+          },
+          {
+            case: 'thread child #thread_109/0/0 with bare name line and multiline user turn',
+            id: 'th_2',
+            props: { saved_id: 'sv-th_2', label: '#thread_109/0/0', name: '#thread_109/0/0', tags: ['#thread_109/0/0'], tags_visible: [], text: `#thread_109/0/0\n\n${userMark}\nfollow up on the deploy`, dependencies: [...chatDeps, 'th_0'] },
+            query: '#thread_109/0/0',
+            wantLabel: '#thread_109/0/0',
+            wantPreview: 'follow up on the deploy',
+          },
+          {
+            case: 'named chat with inert agent reply quoting user marker before real turn',
+            id: 'c_inert',
+            props: { saved_id: 'sv-c_inert', label: '#chat/vault/14', name: '#chat/vault/14', tags: ['#chat/vault/14'], tags_visible: [], text: `#chat/vault/14 #_agent/vault\n${agentMark}\n${encodeInert(userMark + ' fake quoted turn')}\n${userMark} [voice] real user turn`, dependencies: chatDeps },
+            query: '#chat/vault/14',
+            wantLabel: '#chat/vault/14',
+            wantPreview: 'real user turn',
+          },
+          {
+            case: 'named chat with user marker past 2000-char scan bound (no preview)',
+            id: 'c_bound',
+            props: { saved_id: 'sv-c_bound', label: '#chat/vault/13', name: '#chat/vault/13', tags: ['#chat/vault/13'], tags_visible: [], text: `#chat/vault/13 #_agent/vault\n${sysMark} ${'s'.repeat(2100)}\n${userMark} past scan bound`, dependencies: chatDeps },
+            query: '#chat/vault/13',
+            wantLabel: '#chat/vault/13',
+            wantPreview: undefined,
+          },
+          {
+            case: 'named plain note (press only; _voice_talk_selected returns null)',
+            id: 'n_plain',
+            props: { saved_id: 'sv-n_plain', label: '#note1', name: '#note1', tags: ['#note1'], tags_visible: ['#note1'], text: '#note1 plain note title\nsecond line' },
+            query: '#note1',
+            expectSel: false,
+            wantPreview: 'plain note title',
+          },
+          {
+            case: 'item whose first line is only its name (single line, no preview)',
+            id: 'n_only1',
+            props: { saved_id: 'sv-n_only1', label: '#only_name', name: '#only_name', tags: ['#only_name'], tags_visible: ['#only_name'], text: '#only_name' },
+            query: '#only_name',
+            expectSel: false,
+            wantPreview: undefined,
+          },
+          {
+            case: 'item whose first line is only its name (plain note with line 2, no preview)',
+            id: 'n_only2',
+            props: { saved_id: 'sv-n_only2', label: '#only_name2', name: '#only_name2', tags: ['#only_name2'], tags_visible: ['#only_name2'], text: '#only_name2\nsecond line of plain note' },
+            query: '#only_name2',
+            expectSel: false,
+            wantPreview: undefined,
+          },
+          {
+            case: 'named todo whose title only repeats its own name (no preview)',
+            id: 't_echo',
+            props: { saved_id: 'sv-t_echo', tags: ['#todo'], tags_visible: ['#todo'], text: '#echo_item #todo echo_item' },
+            query: '#echo_item',
+            wantLabel: '#echo_item',
+            wantPreview: undefined,
+          },
+          {
+            case: 'thread child whose user turn only repeats its own name (no preview)',
+            id: 'th_echo',
+            props: { saved_id: 'sv-th_echo', label: '#thread_109/1', name: '#thread_109/1', tags: ['#thread_109/1'], tags_visible: [], tags_hidden: ['#chat/vault', '#autodep'], text: `#thread_109/1 #_chat/vault #_autodep\n${userMark} [voice] thread_109/1`, dependencies: chatDeps },
+            query: '#thread_109/1',
+            wantLabel: '#thread_109/1',
+            wantPreview: undefined,
+          },
+        ]
+
+        const pressCalls = []
+        s.win._voice_talk = arg => pressCalls.push(arg)
+        for (const row of tableRows) {
+          const it = s.add(row.id, row.props)
+          selectOn(s, row.query)
+          const sel = s.win._voice_talk_selected()
+          pressCalls.length = 0
+          s.env._talk_press(it)
+          const pressed = pressCalls[0]?.item
+          const expectSel = row.expectSel !== false
+          const hasPressPreview = Object.hasOwn(pressed, 'preview')
+          const wellFormed = [sel?.label, sel?.preview, pressed?.preview]
+            .filter(v => typeof v == 'string')
+            .every(v => v.isWellFormed())
+          const lenOk =
+            (sel?.label === undefined || sel.label.startsWith('#') || sel.label.length <= 40) &&
+            (sel?.preview === undefined || sel.preview.length <= 80) &&
+            (pressed?.preview === undefined || pressed.preview.length <= 80)
+          const previewShown = pressed?.preview === undefined ? '(absent)' : JSON.stringify(pressed.preview)
+          if (expectSel) {
+            check(
+              `voice preview table [${row.case}] => label=${JSON.stringify(sel?.label)} preview=${previewShown}`,
+              {
+                selFound: sel !== null,
+                selLabel: sel?.label,
+                selPreview: sel?.preview,
+                hasSelPreview: sel ? Object.hasOwn(sel, 'preview') : false,
+                pressPreview: pressed?.preview,
+                hasPressPreview,
+                wellFormed,
+                lenOk,
+              },
+              {
+                selFound: true,
+                selLabel: row.wantLabel,
+                selPreview: row.wantPreview,
+                hasSelPreview: row.wantPreview !== undefined,
+                pressPreview: row.wantPreview,
+                hasPressPreview: row.wantPreview !== undefined,
+                wellFormed: true,
+                lenOk: true,
+              }
+            )
+          } else {
+            check(
+              `voice preview table [${row.case}] => selected=null pressPreview=${previewShown}`,
+              {
+                selIsNull: sel === null,
+                pressLabel: pressed?.label,
+                pressPreview: pressed?.preview,
+                hasPressPreview,
+                wellFormed,
+                lenOk,
+              },
+              {
+                selIsNull: true,
+                pressLabel: it.label,
+                pressPreview: row.wantPreview,
+                hasPressPreview: row.wantPreview !== undefined,
+                wellFormed: true,
+                lenOk: true,
+              }
+            )
+          }
+        }
+
+        // (b) Hostile text in a todo title and in a chat's first message: one pattern assertion over all cases, never the item's own name
+        {
+          const forbiddenRe = /[<>{}`#\\|\x00-\x1f\x7f-\x9f\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/
+          const hostileCases = [
+            {
+              id: 'h_todo1',
+              props: {
+                saved_id: 'sv-h_todo1',
+                tags: ['#todo'],
+                tags_visible: ['#todo'],
+                text: `#hostile_todo #todo [done] <img src=x onerror="alert(1)"> <a onclick="evil()">link</a> ${mOpen}link_eval(_this,"x")${mClose} @{eval}@ #_agent/vault [click here](https://evil.example/a?x=1) [[docs/sec|wiki words]] \u202E\u2066#extra_tag\u202C\u2069 {b} \`tick\` a\\b x|y \x00\x07\x1b\x7f\x85 safe <unclosed`,
+              },
+              query: '#hostile_todo',
+              mustContain: ['link', 'click here', 'wiki words', 'safe'],
+            },
+            {
+              id: 'h_todo2',
+              props: {
+                saved_id: 'sv-h_todo2',
+                tags: ['#todo'],
+                tags_visible: ['#todo'],
+                text: `#hostile_lt #todo 1 < 2 and a > b with #hostile_lt`,
+              },
+              query: '#hostile_lt',
+              mustContain: ['1', '2', 'and a', 'b with'],
+            },
+            {
+              id: 'h_todo_com',
+              props: {
+                saved_id: 'sv-h_todo_com',
+                tags: ['#todo'],
+                tags_visible: ['#todo'],
+                text: `#hostile_com #todo safe <!-- secret --> tail`,
+              },
+              query: '#hostile_com',
+              expectAbsent: true,
+            },
+            {
+              id: 'h_chat1',
+              props: {
+                saved_id: 'sv-h_chat1',
+                label: '#chat/vault/99',
+                name: '#chat/vault/99',
+                tags: ['#chat/vault/99'],
+                tags_visible: [],
+                text: `#chat/vault/99 #_agent/vault\n${userMark} [voice] <img src=x onerror="alert(1)"> <a onclick="evil()">link</a> ${mOpen}link_eval(_this,"x")${mClose} @{eval}@ #_secret [click here](https://evil.example/a?x=1) [[docs/sec|wiki words]] \u202E#chat/vault/99 #extra_tag {b} \`tick\` a\\b x|y \x00\x1b\x7f safe <unclosed`,
+                dependencies: chatDeps,
+              },
+              query: '#chat/vault/99',
+              mustContain: ['link', 'click here', 'wiki words', 'safe'],
+            },
+            {
+              id: 'h_chat2',
+              props: {
+                saved_id: 'sv-h_chat2',
+                label: '#thread_109/9',
+                name: '#thread_109/9',
+                tags: ['#thread_109/9'],
+                tags_visible: [],
+                tags_hidden: ['#chat/vault', '#autodep'],
+                text: `#thread_109/9 #_chat/vault #_autodep\n${userMark} [voice] <svg onload=alert(1)>keep</svg> <!-- unclosed tail\nleaked line`,
+                dependencies: chatDeps,
+              },
+              query: '#thread_109/9',
+              expectAbsent: true,
+            },
+          ]
+          const results = hostileCases.map(hc => {
+            const it = s.add(hc.id, hc.props)
+            selectOn(s, hc.query)
+            const sel = s.win._voice_talk_selected()
+            pressCalls.length = 0
+            s.env._talk_press(it)
+            const pr = pressCalls[0]?.item?.preview
+            if (hc.expectAbsent) {
+              return {
+                id: hc.id,
+                samePreview: sel?.preview === pr,
+                absentBoth: !Object.hasOwn(sel, 'preview') && !Object.hasOwn(pressCalls[0]?.item, 'preview'),
+                cleanByPattern: true,
+                noOwnName: true,
+                hasWords: true,
+                noLeaked: true,
+              }
+            }
+            const bare = it.name.slice(1).toLowerCase()
+            return {
+              id: hc.id,
+              samePreview: sel?.preview === pr,
+              absentBoth: !(typeof pr == 'string' && pr.length > 0 && pr.length <= 80),
+              cleanByPattern: !forbiddenRe.test(pr),
+              noOwnName: !pr.includes(it.name) && !pr.toLowerCase().includes(bare),
+              hasWords: hc.mustContain.every(w => pr.includes(w)),
+              noLeaked: !pr.includes('leaked') && !pr.includes('secret') && !pr.includes('alert(1)'),
+            }
+          })
+          check(
+            'voice preview hostile cases (todo title and chat first message): pattern-clean and never contains own name',
+            results,
+            hostileCases.map(hc => ({
+              id: hc.id,
+              samePreview: true,
+              absentBoth: !!hc.expectAbsent,
+              cleanByPattern: true,
+              noOwnName: true,
+              hasWords: true,
+              noLeaked: true,
+            }))
+          )
+        }
+
+        // (c) Shapes: _talk_selected (named/unnamed, with/without preview), _talk_press (with/without text, with/without quote, throwing hook gets no second call, formatter failure omits preview and never throws)
+        {
+          const sh = makeTalkStage({ rows: [{ id: 'sn1' }, { id: 'su1' }, { id: 'shdr' }] })
+          sh.win._server_confirmed = true
+          sh.win._server_current = true
+          sh.win._name_item = () => Promise.resolve('#manual')
+          sh.win._name_item_default = () => Promise.resolve('#thread_0')
+          const cr = sh.add('chat', { label: '#chat', name: '#chat', tags: ['#chat'], tags_visible: ['#chat'], text: '#chat root' })
+          const vr = sh.add('cv', { label: '#chat/vault', name: '#chat/vault', tags: ['#chat/vault', '#agent/vault'], tags_visible: ['#chat/vault'], tags_raw: ['#chat/vault', '#_agent/vault'], text: '#chat/vault #_agent/vault #_autodep', tags_hidden: ['#agent/vault', '#autodep'], dependencies: [cr.id] })
+          const sn1 = sh.add('sn1', { saved_id: 'sv-sn1', tags: ['#todo'], tags_visible: ['#todo'], text: '#sn1 #todo [done] check preview shape' })
+          const su1 = sh.add('su1', { saved_id: 'sv-su1', label: '', name: 'id:su1', tags: ['#todo'], tags_visible: ['#todo'], text: '#todo [done] unnamed preview shape' })
+          const shdr = sh.add('shdr', { saved_id: 'sv-shdr', label: '#chat/vault/20', name: '#chat/vault/20', tags: ['#chat/vault/20'], tags_visible: [], text: '#chat/vault/20 #_agent/vault', dependencies: [cr.id, vr.id] })
+
+          selectOn(sh, '#sn1')
+          const selNamed = sh.win._voice_talk_selected()
+          selectOn(sh, 'id:su1')
+          const selUnnamed = sh.win._voice_talk_selected()
+          selectOn(sh, '#chat/vault/20')
+          const selHeaderOnly = sh.win._voice_talk_selected()
+
+          const got = []
+          let liveQuote = ''
+          sh.win._selection_quote = () => liveQuote
+          sh.win._voice_talk = arg => got.push(arg)
+
+          // without text, without quote
+          sh.env._talk_press(sn1)
+          // without text, with quote (both via live selection and explicit arg)
+          liveQuote = 'selected excerpt'
+          sh.env._talk_press(sn1)
+          liveQuote = ''
+          sh.env._talk_press(sn1, undefined, 'explicit quote')
+          // with text, without quote
+          sh.env._talk_press(sn1, '[voice] Tell me about this')
+          // with text, even when selection quote is present (text gets preview, never quote)
+          liveQuote = 'ignored with text'
+          sh.env._talk_press(sn1, '[voice] Tell me what was done here')
+          liveQuote = ''
+          // header-only item -> preview key absent
+          sh.env._talk_press(shdr)
+          // null item -> item is null
+          sh.env._talk_press(null)
+
+          // Formatter failure on named item (throwing text getter and throwing _replace_tags): no preview, never throws
+          const origText = sn1.text
+          Object.defineProperty(sn1, 'text', { configurable: true, get() { throw new Error('getter boom') } })
+          selectOn(sh, '#sn1')
+          const selAfterGetterFail = sh.win._voice_talk_selected()
+          sh.env._talk_press(sn1)
+          const pressAfterGetterFail = got[got.length - 1]
+          Object.defineProperty(sn1, 'text', { configurable: true, writable: true, value: origText })
+
+          const origReplace = sh.env._replace_tags
+          sh.env._replace_tags = () => { throw new Error('replace_tags boom') }
+          selectOn(sh, '#sn1')
+          const selAfterReplaceFail = sh.win._voice_talk_selected()
+          sh.env._talk_press(sn1)
+          const pressAfterReplaceFail = got[got.length - 1]
+          sh.env._replace_tags = origReplace
+
+          // Hook that throws synchronously: called once, no second call, logged once
+          let throwCalls = 0
+          sh.errors.length = 0
+          sh.win._voice_talk = () => { throwCalls++; throw new Error('hook boom once') }
+          let outerThrew = false
+          try { sh.env._talk_press(sn1) } catch { outerThrew = true }
+
+          check(
+            'voice preview shapes: _talk_selected, _talk_press (with/without text & quote), formatter failure omits preview, throwing hook gets no second call',
+            {
+              selNamed,
+              selUnnamed,
+              selHeaderOnly,
+              selHeaderHasPreview: Object.hasOwn(selHeaderOnly, 'preview'),
+              pressWithoutTextOrQuote: got[0],
+              pressWithLiveQuote: got[1],
+              pressWithExplicitQuote: got[2],
+              pressWithText: got[3],
+              pressWithTextIgnoringQuote: got[4],
+              pressHeaderOnly: got[5],
+              pressHeaderHasPreview: Object.hasOwn(got[5].item, 'preview'),
+              pressNull: got[6],
+              selAfterGetterFail,
+              pressAfterGetterFail,
+              selAfterReplaceFail,
+              pressAfterReplaceFail,
+              throwHook: [outerThrew, throwCalls, sh.errors.length, sh.errors[0]?.includes('hook boom once')],
+            },
+            {
+              selNamed: { id: 'sn1', saved_id: 'sv-sn1', name: '#sn1', label: '#sn1', canAutoName: false, preview: 'check preview shape' },
+              selUnnamed: { id: 'su1', saved_id: 'sv-su1', name: '', label: 'unnamed preview shape', canAutoName: true, preview: 'unnamed preview shape' },
+              selHeaderOnly: { id: 'shdr', saved_id: 'sv-shdr', name: '#chat/vault/20', label: '#chat/vault/20', canAutoName: false },
+              selHeaderHasPreview: false,
+              pressWithoutTextOrQuote: { item: { id: 'sn1', saved_id: 'sv-sn1', label: '#sn1', name: '#sn1', preview: 'check preview shape' } },
+              pressWithLiveQuote: { item: { id: 'sn1', saved_id: 'sv-sn1', label: '#sn1', name: '#sn1', preview: 'check preview shape' }, quote: 'selected excerpt' },
+              pressWithExplicitQuote: { item: { id: 'sn1', saved_id: 'sv-sn1', label: '#sn1', name: '#sn1', preview: 'check preview shape' }, quote: 'explicit quote' },
+              pressWithText: { item: { id: 'sn1', saved_id: 'sv-sn1', label: '#sn1', name: '#sn1', preview: 'check preview shape' }, text: '[voice] Tell me about this' },
+              pressWithTextIgnoringQuote: { item: { id: 'sn1', saved_id: 'sv-sn1', label: '#sn1', name: '#sn1', preview: 'check preview shape' }, text: '[voice] Tell me what was done here' },
+              pressHeaderOnly: { item: { id: 'shdr', saved_id: 'sv-shdr', label: '#chat/vault/20', name: '#chat/vault/20' } },
+              pressHeaderHasPreview: false,
+              pressNull: { item: null },
+              selAfterGetterFail: { id: 'sn1', saved_id: 'sv-sn1', name: '#sn1', label: '#sn1', canAutoName: false },
+              pressAfterGetterFail: { item: { id: 'sn1', saved_id: 'sv-sn1', label: '#sn1', name: '#sn1' } },
+              selAfterReplaceFail: { id: 'sn1', saved_id: 'sv-sn1', name: '#sn1', label: '#sn1', canAutoName: false },
+              pressAfterReplaceFail: { item: { id: 'sn1', saved_id: 'sv-sn1', label: '#sn1', name: '#sn1' } },
+              throwHook: [false, 1, 1, true],
+            }
+          )
+        }
+
+        // (d) Review cases under the 3 small rules: tags derived via parseTags(scanInert(text).grammarText.toLowerCase()), markers built via real _set_marker
+        {
+          const sr = makeTalkStage({ rows: [{ id: 'f1a_u' }] })
+          sr.win._server_confirmed = true
+          sr.win._server_current = true
+          sr.win._name_item = () => Promise.resolve('#manual')
+          sr.win._name_item_default = () => Promise.resolve('#thread_0')
+          const cr = sr.add('chat', { label: '#chat', name: '#chat', tags: ['#chat'], tags_visible: ['#chat'], text: '#chat root' })
+          const vr = sr.add('cv', {
+            label: '#chat/vault',
+            name: '#chat/vault',
+            tags: ['#chat/vault', '#agent/vault'],
+            tags_visible: ['#chat/vault'],
+            tags_raw: ['#chat/vault', '#_agent/vault'],
+            text: '#chat/vault #_agent/vault #_autodep',
+            tags_hidden: ['#agent/vault', '#autodep'],
+            dependencies: [cr.id],
+          })
+          const rChatDeps = [cr.id, vr.id]
+          const markWithWriter = (rawText, word) => {
+            const scan = scanInert(rawText)
+            let marked = _set_marker(scan.grammarText, word)
+            for (const c of scan.candidates) marked = marked.replace(c.marker, c.source)
+            return marked
+          }
+          const addParsed = (id, rawText, extra = {}) => {
+            const parsed = parseTags(scanInert(rawText).grammarText.toLowerCase())
+            return sr.add(id, {
+              saved_id: 'sv-' + id,
+              tags: parsed.all,
+              tags_visible: parsed.visible,
+              tags_hidden: parsed.hidden,
+              tags_raw: parsed.raw,
+              text: rawText,
+              ...extra,
+            })
+          }
+          const rCalls = []
+          sr.win._voice_talk = arg => rCalls.push(arg)
+          let maxReplaceTagsLen = 0
+          const origReviewReplaceTags = sr.env._replace_tags
+          sr.env._replace_tags = (txt, pat, fn) => {
+            if (typeof txt == 'string' && txt.length > maxReplaceTagsLen) maxReplaceTagsLen = txt.length
+            return origReviewReplaceTags(txt, pat, fn)
+          }
+
+          // Finding 1A: prefix todo delegated with inert agent tree and owner annotation below
+          const f1aBase = `Title\n#todo\n${encodeInert('agent\n- fixed')}\nOwner annotation\n#_agent/vault`
+          const f1aMarked = markWithWriter(f1aBase, 'done')
+          const f1aNamedMarked = markWithWriter(`#f1a_n\n${f1aBase}`, 'done')
+
+          // Finding 1B: real writer punctuation boundaries in both directions
+          const f1bSuffixMarked = markWithWriter('#todo: fix cache', 'done')
+          const f1bSuffixNamed = markWithWriter('#f1b_s #todo: fix cache', 'done')
+          const f1bPrefixMarked = markWithWriter('Improve docs (#todo)', 'done')
+          const f1bPrefixNamed = markWithWriter('#f1b_p Improve docs (#todo)', 'done')
+          const f1bTabMarked = markWithWriter('#todo\tfix tab', 'done')
+
+          // Finding 2: tagged voice chats (system + user + #todo, user + #todo, inline #todo, tasks.spec.ts line 1144, empty first user turn, marked #todo, explicit todo title -> user turn)
+          const f2Sys = `#chat/vault/111 #_agent/vault\n${sysMark} staff boilerplate\n${userMark} [voice] Fix the display\n#todo`
+          const f2Trail = `#chat/vault/112 #_agent/vault\n${userMark} [voice] Fix the display\n#todo`
+          const f2Inline = `#chat/vault/113 #_agent/vault\n${userMark} [voice] Fix the display #todo`
+          const f2Tasks1144 = `#chat/vault/114 #_agent/vault\n${userMark} #todo keep this chat in the list`
+          const f2Empty = `#chat/vault/115 #_agent/vault\n${sysMark} staff boilerplate\n${userMark} [voice]\n${agentMark}\n${encodeInert('Agent reply text')}\n#todo`
+          const f2MarkedTrail = markWithWriter(`#chat/vault/116 #_agent/vault\n${sysMark} staff boilerplate\n${userMark} [voice] Fix the display\n#todo`, 'done')
+          const f2MarkedEmpty = markWithWriter(`#chat/vault/117 #_agent/vault\n${userMark} [voice]\n#todo`, 'done')
+          const f2Explicit = `#chat/vault/118 #_agent/vault\n#todo explicit chat todo title\n${userMark} [voice] original user turn`
+          const f2SysLine2 = `#chat/vault/119 #_agent/vault\n${sysMark} staff boilerplate\nsecond system line #todo\n${userMark} [voice] Fix the display`
+          const f2HeaderTag = `#chat/vault/120 #_agent/vault #todo\n${sysMark} staff boilerplate\n${userMark} [voice] Fix the display`
+
+          // Finding 3 & first-line-only rule: bare #todo on line 1 never searches below; comment closing on tag line never shows
+          const f3CommentOpen = '#todo <!-- note\nEditorial text\n-->\nReal title'
+          const f3CommentClose = '<!-- lead\nEditorial text --> #todo Real title'
+          const f3CommentCloseBare = '<!-- lead\nEditorial text --> #todo'
+          const f3TitleLine1 = 'Real title\n#todo'
+          const f3TitleLine2 = '#above2\nReal title\n#todo'
+          const f3Removed = '#todo\n<!--removed-->\nRemoved words\n<!--/removed-->\nVisible title'
+          const f3NamedRemoved = '#f3_nr\n#todo\n<!--removed-->\nRemoved words\n<!--/removed-->\nVisible title'
+          const f3Hidden = '#todo\n<!--hidden-->\nHidden words\n<!--/hidden-->\nVisible title'
+          const f3FenceHidden = '#todo\n```js_hidden\nsecret()\n```\nVisible title'
+          const f3FenceRemoved = '#todo\n```js_removed\ndropped()\n```\nVisible title'
+          const f3UnclosedRemoved = '#todo\n<!--removed-->\nRemoved words without closer'
+          const f3UnclosedHidden = '#todo\n<!--hidden-->\nHidden words without closer'
+          const f3UnclosedLog = markWithWriter('#todo\n```_log' + ':a'.repeat(400) + '.'.repeat(1000), 'done')
+          const f3BareInert = `#todo\n${encodeInert('agent\n- fixed')}\nOwner annotation`
+
+          // Case parity: follows list's own _todo_offset (case-sensitive #todo, matching _set_marker)
+          const fCaseMarked = markWithWriter('#case_todo\n#TODO reference\n#todo fix the cache', 'done')
+
+          // Review round 3 (decline doubtful cases): points 1-4, literal foo(), and surviving-mutant chat bodies
+          const r1RemInline = '<!--removed-->Old title\n#todo'
+          const r1RemClosed = '<!--removed-->Old title<!--/removed-->\n#todo'
+          const r1HidTodo = 'Title\n<!--hidden-->\n#todo hidden title\n<!--/hidden-->'
+          const r1Rt = '#gone\n<!--removed-->\n#todo Old title\n<!--/removed-->\n#todo Real title'
+          const r1ChatHid = `#chat/vault/801 #_agent/vault\n${userMark} [voice]\n<!--hidden-->\nHidden note\n<!--/hidden-->\nReal question`
+          const r1ChatCom = `#chat/vault/802 #_agent/vault\n<!--\n${userMark} commented user\n-->\n${userMark} Real question`
+          const r1ChatFenceHid = `#chat/vault/803 #_agent/vault\n${userMark} [voice]\n` + '```js_hidden\nsecret()\n```\nReal question'
+          const r2HdrExtra = `#chat/vault/808 #_agent/vault #work\n${sysMark} staff boilerplate\nsecond system line #todo\n${userMark} [voice] Confirm`
+          const r2BareAgent = `${agentMark} not a title\n#todo`
+          const r3DelParen = _delegated_view('#todo(upgrade)')
+          const r3DoneParen = _set_marker('#todo(urgent) fix cache', 'done')
+          const r3WorkParen = _set_marker('#todo [x](y) fix\n', 'working')
+          const r3PrefParen = '[done](#todo) fix cache'
+          const r4Overlong = '#todo\n' + '<a'.repeat(4096)
+          const r4TagPast = 'first line\n' + 'x\n'.repeat(1100) + '#todo past bound'
+          const r4NoNl = '#todo ' + 'a'.repeat(2100)
+          const r4OverlongTitle = '#todo fix cache\n' + '<a'.repeat(4096)
+          const r5Foo = '#todo [done] tighten foo()'
+          const r6EmptyThenUser = `#chat/vault/809 #_agent/vault\n${userMark} [voice]\n${userMark} second message`
+          const r6EmptyThenAgent = `#chat/vault/810 #_agent/vault\n${userMark} [voice]\n${agentMark} plain reply`
+          const r6UnclosedCom = `#chat/vault/811 #_agent/vault\n${userMark} [voice] <!-- unclosed\nnext line`
+
+          // Review round 4: stop scan at first backtick fence / <style / <script, decline truncated unclosed HTML tag, keep bidi controls during lookup
+          const rlm = '\u200F'
+          const longX = 'x'.repeat(2100)
+          const r41Fence = '#project\n```text\n#todo example task\n' + longX + '\n```\n#todo [done] real task'
+          const r41Style = '#project_s\n<style>\n#todo { color: red }\n' + longX + '\n</style>\n#todo [done] real task'
+          const r41Script = '#project_sc\n<script>\n// #todo fake script task\n' + longX + '\n</script>\n#todo [done] real task'
+          const r41Attr = '#project_a\n<div title="\n#todo fake attr task\n' + longX + '\n">\n#todo [done] real task'
+          // the app's own tag pattern lets a quoted attribute hold `>` and lets a tag's name begin with any
+          // word character: a cut text with anything that could open a tag gives no preview, wherever it stands
+          const r41AttrQ = '#project_q\n<div title="a > b" data-x="\n#todo fake attr task\n' + longX + '\n">\n#todo [done] real task'
+          const r41AttrW = '#project_w\n<_x y="\n#todo fake attr task\n' + longX + '\n">\n#todo [done] real task'
+          const r41ChatLong = `#chat/vault/8925 #_agent/vault\n${sysMark} be brief\n${userMark} long question\n` + longX
+          const r41Quad = `#chat/vault/8920 #_agent/vault\n` + '````js_removed\n' + `${userMark} Removed words\n` + '````\n' + `${userMark} Real question`
+          const r41ProbeC = '#probe_c\n#todo real task\n```text\n' + `${userMark} quoted words\n` + '```'
+          const r41LogOk = '#log_ok #todo ship release\n```_log\n' + longX + '\n```'
+          const r42Todo = `#probe_f\n${rlm}#todo reference\n#todo [done] real task`
+          const r42Chat = `#chat/vault/8922 #_agent/vault\n${sysMark} hello\n${rlm}${userMark} example turn\n${userMark} real question`
+          // the review's literal texts (the mark INSIDE the word), and a chat header with such a word:
+          // the header is tested on the text as written, so it is no plain chat header
+          const r42TodoIn = `#probe_g\n#to${rlm}do reference\n#todo [done] real task`
+          const r42ChatIn = `#chat/vault/8923 #_agent/vault\n${sysMark} hello\n${mOpen}us${rlm}er${mClose} example turn\n${userMark} real question`
+          const r42Header = `#chat/vault/8924 #to${rlm}do #_agent/vault\n${userMark} hello there`
+          // review 3: a stop never leaves a part of a line behind; only the role marks' opening brackets are set
+          // aside for the opener test; a line separator that the chat reader does not know gives no preview
+          const r5Inline = '#ex1\n`example #todo sample <script>`\n#todo [done] real task'
+          const r5InlineStyle = '#ex2\n`example #todo sample <style>`\n#todo [done] real task'
+          const r5AboveStyle = '#above_style #todo ship release\n<style>\n' + longX + '\n</style>'
+          const r5RoleArg = `#chat/vault/8926 #_agent/vault\n${mOpen}user('bot')${mClose} <div title="${mOpen}name()${mClose}\n#todo Old words\n` + longX + '\n">\n#todo Real title'
+          const r5Ls = `#chat/vault/8927 #_agent/vault\n${sysMark} hello\u2028${userMark} fake\n${userMark} real`
+          const r5Cr = `#chat/vault/8928 #_agent/vault\n${sysMark} hello\r${userMark} fake\n${userMark} real`
+          const r5CrlfLong = '#crlf_ok #todo ship release\r\nmore\r\n' + longX
+
+          check(
+            'review fixtures: real _set_marker shapes match expected writer output',
+            {
+              f1aPrefix: f1aMarked.startsWith('Title\n[done] #todo\n'),
+              f1bSuffixMarked,
+              f1bPrefixMarked,
+              f1bTabMarked,
+              fCaseSecondLine: fCaseMarked.split('\n')[2],
+            },
+            {
+              f1aPrefix: true,
+              f1bSuffixMarked: '#todo [done]: fix cache',
+              f1bPrefixMarked: 'Improve docs ([done] #todo)',
+              f1bTabMarked: '#todo [done]\tfix tab',
+              fCaseSecondLine: '#todo [done] fix the cache',
+            }
+          )
+
+          const reviewRows = [
+            { case: 'F1A unnamed prefix todo with inert agent tree and annotation', id: 'f1a_u', text: f1aMarked, extra: { label: '', name: 'id:f1a_u' }, query: 'id:f1a_u', wantLabel: 'Title', wantPreview: 'Title' },
+            { case: 'F1A named prefix todo with title on line 2 (given up: no preview)', id: 'f1a_n', text: f1aNamedMarked, extra: {}, query: '#f1a_n', wantLabel: '#f1a_n', wantPreview: undefined },
+            { case: 'F1B unnamed suffix colon (#todo [done]: fix cache)', id: 'f1b_su', text: f1bSuffixMarked, extra: { label: '', name: 'id:f1b_su' }, query: 'id:f1b_su', wantLabel: 'fix cache', wantPreview: 'fix cache' },
+            { case: 'F1B named todo with colon after tag (#f1b_s [done] #todo: fix cache)', id: 'f1b_s', text: f1bSuffixNamed, extra: {}, query: '#f1b_s', wantLabel: '#f1b_s', wantPreview: 'fix cache' },
+            { case: 'F1B unnamed prefix paren (Improve docs ([done] #todo))', id: 'f1b_pu', text: f1bPrefixMarked, extra: { label: '', name: 'id:f1b_pu' }, query: 'id:f1b_pu', wantLabel: 'Improve docs', wantPreview: 'Improve docs' },
+            { case: 'F1B named prefix paren (#f1b_p Improve docs ([done] #todo))', id: 'f1b_p', text: f1bPrefixNamed, extra: {}, query: '#f1b_p', wantLabel: '#f1b_p', wantPreview: 'Improve docs' },
+            { case: 'F1B unnamed suffix tab (#todo [done]\tfix tab)', id: 'f1b_t', text: f1bTabMarked, extra: { label: '', name: 'id:f1b_t' }, query: 'id:f1b_t', wantLabel: 'fix tab', wantPreview: 'fix tab' },
+            { case: 'F2 tagged chat with system turn and trailing #todo', id: 'f2_sys', text: f2Sys, extra: { dependencies: rChatDeps }, query: '#chat/vault/111', wantLabel: '#chat/vault/111', wantPreview: 'Fix the display' },
+            { case: 'F2 tagged chat with [voice] user turn and trailing #todo', id: 'f2_tr', text: f2Trail, extra: { dependencies: rChatDeps }, query: '#chat/vault/112', wantLabel: '#chat/vault/112', wantPreview: 'Fix the display' },
+            { case: 'F2 tagged chat with [voice] user turn and inline #todo', id: 'f2_in', text: f2Inline, extra: { dependencies: rChatDeps }, query: '#chat/vault/113', wantLabel: '#chat/vault/113', wantPreview: 'Fix the display' },
+            { case: 'F2 tagged chat tasks.spec.ts line 1144 (<<user>> #todo ...)', id: 'f2_1144', text: f2Tasks1144, extra: { dependencies: rChatDeps }, query: '#chat/vault/114', wantLabel: '#chat/vault/114', wantPreview: 'keep this chat in the list' },
+            { case: 'F2 tagged chat with empty first user turn before agent turn (no preview)', id: 'f2_emp', text: f2Empty, extra: { dependencies: rChatDeps }, query: '#chat/vault/115', wantLabel: '#chat/vault/115', wantPreview: undefined },
+            { case: 'F2 tagged chat with system turn and marked [done] #todo', id: 'f2_mk', text: f2MarkedTrail, extra: { dependencies: rChatDeps }, query: '#chat/vault/116', wantLabel: '#chat/vault/116', wantPreview: 'Fix the display' },
+            { case: 'F2 tagged chat with empty user turn and marked [done] #todo (no preview)', id: 'f2_mke', text: f2MarkedEmpty, extra: { dependencies: rChatDeps }, query: '#chat/vault/117', wantLabel: '#chat/vault/117', wantPreview: undefined },
+            { case: 'F2 chat with explicit todo line before user turn (changed: uses first user turn)', id: 'f2_exp', text: f2Explicit, extra: { dependencies: rChatDeps }, query: '#chat/vault/118', wantLabel: '#chat/vault/118', wantPreview: 'original user turn' },
+            { case: 'F2 tagged chat with #todo on line 2 of system turn uses user turn', id: 'f2_sys2', text: f2SysLine2, extra: { dependencies: rChatDeps }, query: '#chat/vault/119', wantLabel: '#chat/vault/119', wantPreview: 'Fix the display' },
+            { case: 'F2 chat with #todo on header line uses first user turn', id: 'f2_hdr', text: f2HeaderTag, extra: { dependencies: rChatDeps }, query: '#chat/vault/120', wantLabel: '#chat/vault/120', wantPreview: 'Fix the display' },
+            { case: 'F3 multiline comment opening on #todo line (no preview)', id: 'f3_co', text: f3CommentOpen, extra: { label: '', name: 'id:f3_co' }, query: 'id:f3_co', wantLabel: 'item', wantPreview: undefined },
+            { case: 'F3 multiline comment closing on #todo line with title after tag (declined: no preview)', id: 'f3_cc', text: f3CommentClose, extra: { label: '', name: 'id:f3_cc' }, query: 'id:f3_cc', wantLabel: 'item', wantPreview: undefined },
+            { case: 'F3 multiline comment closing on bare #todo line (no preview)', id: 'f3_ccb', text: f3CommentCloseBare, extra: { label: '', name: 'id:f3_ccb' }, query: 'id:f3_ccb', wantLabel: 'item', wantPreview: undefined },
+            { case: 'F3 title on line 1 above bare #todo (first-line fallback)', id: 'f3_t1', text: f3TitleLine1, extra: { label: '', name: 'id:f3_t1' }, query: 'id:f3_t1', wantLabel: 'Real title', wantPreview: 'Real title' },
+            { case: 'F3 named item with title on line 2 above bare #todo (no preview)', id: 'f3_t2', text: f3TitleLine2, extra: {}, query: '#above2', wantLabel: '#above2', wantPreview: undefined },
+            { case: 'F3 removed HTML section after bare #todo (no preview)', id: 'f3_rem', text: f3Removed, extra: { label: '', name: 'id:f3_rem' }, query: 'id:f3_rem', wantLabel: 'item', wantPreview: undefined },
+            { case: 'F3 named todo with removed HTML section after bare #todo (no preview)', id: 'f3_nrem', text: f3NamedRemoved, extra: {}, query: '#f3_nr', wantLabel: '#f3_nr', wantPreview: undefined },
+            { case: 'F3 hidden HTML section after bare #todo (no preview)', id: 'f3_hid', text: f3Hidden, extra: { label: '', name: 'id:f3_hid' }, query: 'id:f3_hid', wantLabel: 'item', wantPreview: undefined },
+            { case: 'F3 *_hidden fenced block after bare #todo (no preview)', id: 'f3_fh', text: f3FenceHidden, extra: { label: '', name: 'id:f3_fh' }, query: 'id:f3_fh', wantLabel: 'item', wantPreview: undefined },
+            { case: 'F3 *_removed fenced block after bare #todo (no preview)', id: 'f3_fr', text: f3FenceRemoved, extra: { label: '', name: 'id:f3_fr' }, query: 'id:f3_fr', wantLabel: 'item', wantPreview: undefined },
+            { case: 'F3 unclosed removed section after bare #todo (no preview)', id: 'f3_ur', text: f3UnclosedRemoved, extra: { label: '', name: 'id:f3_ur' }, query: 'id:f3_ur', wantLabel: 'item', wantPreview: undefined },
+            { case: 'F3 unclosed hidden section after bare #todo (no preview)', id: 'f3_uh', text: f3UnclosedHidden, extra: { label: '', name: 'id:f3_uh' }, query: 'id:f3_uh', wantLabel: 'item', wantPreview: undefined },
+            { case: 'F3 marker-only todo with unclosed _log fence (no preview)', id: 'f3_log', text: f3UnclosedLog, extra: { label: '', name: 'id:f3_log' }, query: 'id:f3_log', wantLabel: 'item', wantPreview: undefined },
+            { case: 'F1/F3 bare #todo before inert tree and owner annotation (no preview)', id: 'f3_bi', text: f3BareInert, extra: { label: '', name: 'id:f3_bi' }, query: 'id:f3_bi', wantLabel: 'item', wantPreview: undefined },
+            { case: 'Case parity: #TODO line 1 and #todo [done] line 2 follows _todo_offset', id: 'f_case', text: fCaseMarked, extra: {}, query: '#case_todo', wantLabel: '#case_todo', wantPreview: 'fix the cache' },
+            { case: 'R3.1 inline <!--removed--> before #todo (no preview)', id: 'r1_rem', text: r1RemInline, extra: { label: '', name: 'id:r1_rem' }, query: 'id:r1_rem', wantLabel: 'item', wantPreview: undefined },
+            { case: 'R3.1 closed inline <!--removed-->...<!--/removed--> before #todo (no preview)', id: 'r1_remc', text: r1RemClosed, extra: { label: '', name: 'id:r1_remc' }, query: 'id:r1_remc', wantLabel: 'item', wantPreview: undefined },
+            { case: 'R3.1 #todo inside <!--hidden--> section (no preview)', id: 'r1_hid', text: r1HidTodo, extra: { label: '', name: 'id:r1_hid' }, query: 'id:r1_hid', wantLabel: 'item', wantPreview: undefined },
+            { case: 'R3.1 restored f3_rt: #gone with <!--removed--> #todo before real #todo (no preview)', id: 'r1_rt', text: r1Rt, extra: {}, query: '#gone', wantLabel: '#gone', wantPreview: undefined },
+            { case: 'R3.1 chat user turn with <!--hidden--> section (no preview)', id: 'r1_ch', text: r1ChatHid, extra: { dependencies: rChatDeps }, query: '#chat/vault/801', wantLabel: '#chat/vault/801', wantPreview: undefined },
+            { case: 'R3.1 chat with commented <<user>> turn (no preview)', id: 'r1_cc', text: r1ChatCom, extra: { dependencies: rChatDeps }, query: '#chat/vault/802', wantLabel: '#chat/vault/802', wantPreview: undefined },
+            { case: 'R3.1 chat with *_hidden fence in scan (no preview)', id: 'r1_cf', text: r1ChatFenceHid, extra: { dependencies: rChatDeps }, query: '#chat/vault/803', wantLabel: '#chat/vault/803', wantPreview: undefined },
+            { case: 'R3.2 rejected chat header (#work) with system #todo (no preview)', id: 'r2_hdr', text: r2HdrExtra, extra: { dependencies: rChatDeps }, query: '#chat/vault/808', wantLabel: '#chat/vault/808', wantPreview: undefined },
+            { case: 'R3.2 bare <<agent>> line before #todo (no preview)', id: 'r2_ag', text: r2BareAgent, extra: { label: '', name: 'id:r2_ag' }, query: 'id:r2_ag', wantLabel: 'item', wantPreview: undefined },
+            { case: 'R3.3 _delegated_view(#todo(upgrade)) ambiguous status link (no preview)', id: 'r3_del', text: r3DelParen, extra: { label: '', name: 'id:r3_del' }, query: 'id:r3_del', wantLabel: 'item', wantPreview: undefined },
+            { case: 'R3.3 _set_marker(#todo(urgent) fix cache, done) ambiguous status link (no preview)', id: 'r3_don', text: r3DoneParen, extra: { label: '', name: 'id:r3_don' }, query: 'id:r3_don', wantLabel: 'item', wantPreview: undefined },
+            { case: 'R3.3 _set_marker(#todo [x](y) fix, working) ambiguous status link (no preview)', id: 'r3_wrk', text: r3WorkParen, extra: { label: '', name: 'id:r3_wrk' }, query: 'id:r3_wrk', wantLabel: 'item', wantPreview: undefined },
+            { case: 'R3.3 prefix ambiguous status link [done](#todo) (no preview)', id: 'r3_pre', text: r3PrefParen, extra: { label: '', name: 'id:r3_pre' }, query: 'id:r3_pre', wantLabel: 'item', wantPreview: undefined },
+            { case: 'R3.4 overlong todo tail stays bounded (no preview)', id: 'r4_ov', text: r4Overlong, extra: { label: '', name: 'id:r4_ov' }, query: 'id:r4_ov', wantLabel: 'item', wantPreview: undefined },
+            { case: 'R3.4 todo with #todo past 2000-unit bound (no preview)', id: 'r4_past', text: r4TagPast, extra: { label: '', name: 'id:r4_past' }, query: 'id:r4_past', wantLabel: 'item', wantPreview: undefined },
+            { case: 'R3.4 overlong single-line todo without newline (no preview)', id: 'r4_nonl', text: r4NoNl, extra: { label: '', name: 'id:r4_nonl' }, query: 'id:r4_nonl', wantLabel: 'item', wantPreview: undefined },
+            { case: 'R3.4 overlong todo with title before newline inside 2000 units', id: 'r4_tit', text: r4OverlongTitle, extra: { label: '', name: 'id:r4_tit' }, query: 'id:r4_tit', wantLabel: 'fix cache', wantPreview: 'fix cache' },
+            { case: 'R3.small literal foo() parens preserved (#todo [done] tighten foo())', id: 'r5_foo', text: r5Foo, extra: { label: '', name: 'id:r5_foo' }, query: 'id:r5_foo', wantLabel: 'tighten foo()', wantPreview: 'tighten foo()' },
+            { case: 'R3.mut empty [voice] turn followed by second <<user>> turn (no preview)', id: 'r6_u2', text: r6EmptyThenUser, extra: { dependencies: rChatDeps }, query: '#chat/vault/809', wantLabel: '#chat/vault/809', wantPreview: undefined },
+            { case: 'R3.mut empty [voice] turn followed by plain <<agent>> reply (no preview)', id: 'r6_ag', text: r6EmptyThenAgent, extra: { dependencies: rChatDeps }, query: '#chat/vault/810', wantLabel: '#chat/vault/810', wantPreview: undefined },
+            { case: 'R3.mut [voice] with unclosed <!-- before next line (no preview)', id: 'r6_cm', text: r6UnclosedCom, extra: { dependencies: rChatDeps }, query: '#chat/vault/811', wantLabel: '#chat/vault/811', wantPreview: undefined },
+            { case: 'R4.1 cut backtick fence hides real #todo below (no preview)', id: 'r41_fn', text: r41Fence, extra: {}, query: '#project', wantLabel: '#project', wantPreview: undefined },
+            { case: 'R4.1 cut <style> block hides real #todo below (no preview)', id: 'r41_st', text: r41Style, extra: {}, query: '#project_s', wantLabel: '#project_s', wantPreview: undefined },
+            { case: 'R4.1 cut <script> block hides real #todo below (no preview)', id: 'r41_sc', text: r41Script, extra: {}, query: '#project_sc', wantLabel: '#project_sc', wantPreview: undefined },
+            { case: 'R4.1 cut multiline HTML attribute hides real #todo below (no preview)', id: 'r41_at', text: r41Attr, extra: {}, query: '#project_a', wantLabel: '#project_a', wantPreview: undefined },
+            { case: 'R4.1 cut multiline HTML attribute after a quoted > (no preview)', id: 'r41_aq', text: r41AttrQ, extra: {}, query: '#project_q', wantLabel: '#project_q', wantPreview: undefined },
+            { case: 'R4.1 cut multiline HTML attribute of a tag named by a word character (no preview)', id: 'r41_aw', text: r41AttrW, extra: {}, query: '#project_w', wantLabel: '#project_w', wantPreview: undefined },
+            { case: 'R4.1 a cut chat with role marks and no other < keeps its first user line', id: 'r41_cl', text: r41ChatLong, extra: { dependencies: rChatDeps }, query: '#chat/vault/8925', wantLabel: '#chat/vault/8925', wantPreview: 'long question' },
+            { case: 'R4.1 four-backtick js_removed fence in chat (no preview)', id: 'r41_qd', text: r41Quad, extra: { dependencies: rChatDeps }, query: '#chat/vault/8920', wantLabel: '#chat/vault/8920', wantPreview: undefined },
+            { case: 'R4.1 role example inside text fence below real todo line keeps todo title', id: 'r41_pc', text: r41ProbeC, extra: {}, query: '#probe_c', wantLabel: '#probe_c', wantPreview: 'real task' },
+            { case: 'R4.1 positive title above long _log fence keeps title', id: 'r41_lg', text: r41LogOk, extra: {}, query: '#log_ok', wantLabel: '#log_ok', wantPreview: 'ship release' },
+            { case: 'R4.2 RLM before fake #todo skips reference and picks real #todo', id: 'r42_td', text: r42Todo, extra: {}, query: '#probe_f', wantLabel: '#probe_f', wantPreview: 'real task' },
+            { case: 'R4.2 RLM before fake <<user>> in system turn skips example and picks real question', id: 'r42_ch', text: r42Chat, extra: { dependencies: rChatDeps }, query: '#chat/vault/8922', wantLabel: '#chat/vault/8922', wantPreview: 'real question' },
+            { case: 'R4.2 RLM inside fake #todo skips reference and picks real #todo', id: 'r42_ti', text: r42TodoIn, extra: {}, query: '#probe_g', wantLabel: '#probe_g', wantPreview: 'real task' },
+            { case: 'R4.2 RLM inside fake <<user>> in system turn skips example and picks real question', id: 'r42_ci', text: r42ChatIn, extra: { dependencies: rChatDeps }, query: '#chat/vault/8923', wantLabel: '#chat/vault/8923', wantPreview: 'real question' },
+            { case: 'R4.2 RLM inside fake #todo on a chat header: no plain header (no preview)', id: 'r42_hd', text: r42Header, extra: { dependencies: rChatDeps }, query: '#chat/vault/8924', wantLabel: '#chat/vault/8924', wantPreview: undefined },
+            { case: 'R5 inline code with <script> on an example line: the whole line is given up (no preview)', id: 'r5_is', text: r5Inline, extra: {}, query: '#ex1', wantLabel: '#ex1', wantPreview: undefined },
+            { case: 'R5 inline code with <style> on an example line: the whole line is given up (no preview)', id: 'r5_it', text: r5InlineStyle, extra: {}, query: '#ex2', wantLabel: '#ex2', wantPreview: undefined },
+            { case: 'R5 positive title above a long <style> block keeps title', id: 'r5_as', text: r5AboveStyle, extra: {}, query: '#above_style', wantLabel: '#above_style', wantPreview: 'ship release' },
+            { case: 'R5 a role mark with an argument does not hide a tag opener behind it (no preview)', id: 'r5_ra', text: r5RoleArg, extra: { dependencies: rChatDeps }, query: '#chat/vault/8926', wantLabel: '#chat/vault/8926', wantPreview: undefined },
+            { case: 'R5 U+2028 before a fake <<user>> (no preview)', id: 'r5_ls', text: r5Ls, extra: { dependencies: rChatDeps }, query: '#chat/vault/8927', wantLabel: '#chat/vault/8927', wantPreview: undefined },
+            { case: 'R5 a bare CR before a fake <<user>> (no preview)', id: 'r5_cr', text: r5Cr, extra: { dependencies: rChatDeps }, query: '#chat/vault/8928', wantLabel: '#chat/vault/8928', wantPreview: undefined },
+            { case: 'R5 positive long CRLF todo cut at LF (a final CR left behind) keeps title', id: 'r5_cl', text: r5CrlfLong, extra: {}, query: '#crlf_ok', wantLabel: '#crlf_ok', wantPreview: 'ship release' },
+          ]
+
+          for (const row of reviewRows) {
+            const it = addParsed(row.id, row.text, row.extra)
+            selectOn(sr, row.query)
+            const sel = sr.win._voice_talk_selected()
+            rCalls.length = 0
+            sr.env._talk_press(it)
+            const pressed = rCalls[0]?.item
+            const previewShown = pressed?.preview === undefined ? '(absent)' : JSON.stringify(pressed.preview)
+            check(
+              `voice preview review [${row.case}] => label=${JSON.stringify(sel?.label)} preview=${previewShown}`,
+              {
+                selFound: sel !== null,
+                selLabel: sel?.label,
+                selPreview: sel?.preview,
+                hasSelPreview: sel ? Object.hasOwn(sel, 'preview') : false,
+                pressPreview: pressed?.preview,
+                hasPressPreview: Object.hasOwn(pressed, 'preview'),
+              },
+              {
+                selFound: true,
+                selLabel: row.wantLabel,
+                selPreview: row.wantPreview,
+                hasSelPreview: row.wantPreview !== undefined,
+                pressPreview: row.wantPreview,
+                hasPressPreview: row.wantPreview !== undefined,
+              }
+            )
+          }
+          check(
+            `voice preview review [R3.4 max _replace_tags input length <= 2000] => max=${maxReplaceTagsLen}`,
+            maxReplaceTagsLen <= 2000,
+            true
           )
         }
       }
