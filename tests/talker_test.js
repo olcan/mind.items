@@ -4691,11 +4691,11 @@ async function main() {
       sSpeak.options,
       sIdleFull.options,
     ], [
-      [['Sounds', 'talker-switch on'], ['Earbuds (try)', 'talker-switch'], ['Keys', 'talker-switch talker-keys']],
-      [['Sounds', 'talker-switch on'], ['Earbuds (try)', 'talker-switch']],
-      [['Sounds', 'talker-switch on'], ['Earbuds (try)', 'talker-switch']],
-      [['Sounds', 'talker-switch on'], ['Earbuds (try)', 'talker-switch']],
-      [['Sounds', 'talker-switch on'], ['Earbuds (try)', 'talker-switch'], ['Keys', 'talker-switch talker-keys']],
+      [['Sounds', 'talker-switch on'], ['Earbuds (try)', 'talker-switch'], ['Pocket', 'talker-switch'], ['Keys', 'talker-switch talker-keys']],
+      [['Sounds', 'talker-switch on'], ['Earbuds (try)', 'talker-switch'], ['Pocket', 'talker-switch']],
+      [['Sounds', 'talker-switch on'], ['Earbuds (try)', 'talker-switch'], ['Pocket', 'talker-switch']],
+      [['Sounds', 'talker-switch on'], ['Earbuds (try)', 'talker-switch'], ['Pocket', 'talker-switch']],
+      [['Sounds', 'talker-switch on'], ['Earbuds (try)', 'talker-switch'], ['Pocket', 'talker-switch'], ['Keys', 'talker-switch talker-keys']],
     ])
 
     // Direct press on Keys in options row opens keys dialog; direct press on Close in head closes panel
@@ -6901,6 +6901,981 @@ async function main() {
       tones.tick[0].gain,
       tones.tick[0].gain < otherMinGain,
     ], [0.05, true])
+  }
+
+  // ---- Pocket Mode tables ----
+  {
+    const makePocketEnv = ({
+      withMediaSession = true,
+      storageInit = { mindpage_soniox_api_key: 'fake-s', mindpage_xai_api_key: 'fake-x' },
+      sharedOrigin = false,
+      readonly = false,
+      wakeMode = 'ok',
+      wakeDeferred = false,
+      withWakeLock = true,
+    } = {}) => {
+      const s = makeStep1Env({ withMediaSession, storageInit, sharedOrigin })
+      s.env.window._readonly = readonly
+      const storageWrites = []
+      const origSet = s.env.storage.setItem
+      const origRem = s.env.storage.removeItem
+      s.env.storage.setItem = (k, v) => {
+        storageWrites.push(['set', k, v])
+        return origSet(k, v)
+      }
+      s.env.storage.removeItem = k => {
+        storageWrites.push(['remove', k])
+        return origRem(k)
+      }
+
+      // Deterministic fake clock for timers (1499 ms vs 1500 ms hold boundary).
+      let now = 1000
+      const timers = []
+      s.ctx.setTimeout = (fn, ms) => {
+        const rec = { fn, ms: Number(ms) || 0, due: now + (Number(ms) || 0), cleared: false, fired: false }
+        timers.push(rec)
+        s.env.timeouts.push(rec)
+        return rec
+      }
+      s.ctx.clearTimeout = rec => {
+        if (rec) rec.cleared = true
+      }
+      const clock = {
+        get now() {
+          return now
+        },
+        advance(delta) {
+          const target = now + delta
+          while (true) {
+            let next = null
+            for (const t of timers) {
+              if (!t.cleared && !t.fired && t.due <= target) {
+                if (!next || t.due < next.due) next = t
+              }
+            }
+            if (!next) break
+            now = next.due
+            next.fired = true
+            next.fn()
+          }
+          now = target
+        },
+      }
+
+      const wl = { requests: [], sentinels: [], pending: [] }
+      if (withWakeLock) {
+        s.ctx.navigator.wakeLock = {
+          request(type) {
+            wl.requests.push(type)
+            if (wakeMode === 'sync-throw') throw new Error('wl sync refused')
+            if (wakeMode === 'reject') return Promise.reject(new Error('NotAllowedError'))
+            const makeSentinel = () => {
+              const listeners = new Map()
+              const sent = {
+                type,
+                released: false,
+                releaseCalls: 0,
+                addEventListener(ev, fn) {
+                  if (!listeners.has(ev)) listeners.set(ev, [])
+                  listeners.get(ev).push(fn)
+                },
+                emitRelease() {
+                  sent.released = true
+                  for (const fn of [...(listeners.get('release') ?? [])]) fn({})
+                },
+                release() {
+                  sent.releaseCalls++
+                  sent.released = true
+                  return Promise.resolve()
+                },
+              }
+              wl.sentinels.push(sent)
+              return sent
+            }
+            if (wakeDeferred) {
+              return new Promise((res, rej) => {
+                wl.pending.push({
+                  resolve: () => res(makeSentinel()),
+                  reject: (err = new Error('NotAllowedError')) => rej(err),
+                })
+              })
+            }
+            return Promise.resolve(makeSentinel())
+          },
+        }
+      } else {
+        delete s.ctx.navigator.wakeLock
+      }
+
+      let chatIdx = 0
+      s.env.onCreate = text => {
+        const label = text.startsWith('/vault ') ? `#chat/vault/${chatIdx++}` : text.split(/\s+/)[0]
+        const body = text.startsWith('/vault ') ? text.slice(7) : text
+        const full = text.startsWith('/vault ') ? `${label} #_agent/vault\n${userTag}${body}` : text
+        const it = { id: `pm-${chatIdx}`, saved_id: `spm-${chatIdx}`, label, name: label, text: full }
+        s.env.setItem(it)
+        return it
+      }
+
+      const cover = () => s.env.body.children.find(c => c.className === 'talker-pocket-cover') ?? null
+      const coverPhase = () => cover()?.children[0]?.children[0] ?? null
+      const coverStatus = () => cover()?.children[0]?.children[1] ?? null
+      const coverWake = () => cover()?.children[0]?.children[2] ?? null
+      const leaveBtn = () => cover()?.children[1] ?? null
+      const launcher = () => s.env.body.children.find(c => c.className === 'talker-launcher') ?? null
+      const visibleCoverText = () => {
+        const c = cover()
+        if (!c) return ''
+        const parts = []
+        const walk = node => {
+          if (!node || node.hidden) return
+          if (node.children?.length) {
+            for (const ch of node.children) walk(ch)
+          } else if (node.textContent) {
+            parts.push(node.textContent)
+          }
+        }
+        walk(c)
+        return parts.join(' | ')
+      }
+
+      const tryMedia = cmd => {
+        const fn = s.mediaSession?.handlers?.get(cmd)
+        if (!fn) return false
+        fn({ action: cmd })
+        return true
+      }
+      const tryMic = () => {
+        try {
+          s.env.resolveMic()
+        } catch {}
+      }
+      return {
+        ...s,
+        clock,
+        wl,
+        storageWrites,
+        cover,
+        coverPhase,
+        coverStatus,
+        coverWake,
+        leaveBtn,
+        launcher,
+        visibleCoverText,
+        tryMedia,
+        tryMic,
+      }
+    }
+
+    // (a) Pocket switch is offered in every phase (with or without mediaSession) and is off at every open
+    const pPhases = makePocketEnv({ withMediaSession: false })
+    pPhases.ctx._init()
+    pPhases.launcher().emit('click')
+    const pOpenIdle = [
+      pPhases.switchBtn('pocket')?.textContent,
+      pPhases.switchBtn('pocket')?.getAttribute('aria-pressed'),
+      pPhases.cover() === null,
+    ]
+    pPhases.env.clickButton('Talk')
+    pPhases.env.resolveMic()
+    await flush()
+    await flush()
+    pPhases.env.sockets[0].open()
+    const pListenSwitch = [
+      pPhases.env.window._talker.state.phase,
+      pPhases.switchBtn('pocket')?.textContent,
+      pPhases.switchBtn('pocket')?.getAttribute('aria-pressed'),
+    ]
+    pPhases.env.sockets[0].receive({ tokens: [{ text: 'hello pocket phases', is_final: true }] })
+    pPhases.env.clickButton('Stop and send')
+    pPhases.env.sockets[0].receive({ tokens: [{ text: '<fin>', is_final: true }] })
+    pPhases.env.sockets[0].receive({ tokens: [], finished: true })
+    await flush()
+    await flush()
+    const pWaitSwitch = [
+      pPhases.env.window._talker.state.phase,
+      pPhases.switchBtn('pocket')?.textContent,
+      pPhases.switchBtn('pocket')?.getAttribute('aria-pressed'),
+    ]
+    const pIt = pPhases.env.itemsById.get('pm-1')
+    const pSrc = makeInert('Pocket reply.')
+    const pFull = `${pIt.text}\n${agentTag(PUB_FOOTER)}\n${pSrc}`
+    pIt.text = pFull
+    pPhases.env.rawById.set('pm-1', { text: pFull, vaultScan: { candidates: [candFor(pFull, pSrc, 'Pocket reply.')] } })
+    pPhases.env.intervals[0].fn()
+    await flush()
+    await flush()
+    const pSpeakSwitch = [
+      pPhases.env.window._talker.state.phase,
+      pPhases.switchBtn('pocket')?.textContent,
+      pPhases.switchBtn('pocket')?.getAttribute('aria-pressed'),
+    ]
+    // Turn Pocket on, stop speaking to idle, close panel, reopen -> Pocket is off at open
+    pPhases.clickSwitch('pocket')
+    const pOnDuringSpeak = [pPhases.cover() !== null, pPhases.coverPhase()?.textContent, pPhases.switchBtn('pocket')?.getAttribute('aria-pressed')]
+    pPhases.env.audios[0].onended()
+    pPhases.env.clickButton('Close')
+    pPhases.launcher().emit('click')
+    const pAfterReopen = [pPhases.switchBtn('pocket')?.getAttribute('aria-pressed'), pPhases.cover() === null]
+    check('Pocket: switch is offered in every phase without mediaSession and is off whenever the panel opens', [
+      pOpenIdle,
+      pListenSwitch,
+      pWaitSwitch,
+      pSpeakSwitch,
+      pOnDuringSpeak,
+      pAfterReopen,
+      pPhases.storageWrites.length,
+    ], [
+      ['Pocket', 'false', true],
+      ['listening', 'Pocket', 'false'],
+      ['waiting', 'Pocket', 'false'],
+      ['speaking', 'Pocket', 'false'],
+      [true, 'Speaking', 'true'],
+      ['false', true],
+      0,
+    ])
+
+    // (b) CSS hygiene: cover sits above app's highest layer (1002), 85% black fallback, 60% black + 12 px backdrop blur (-webkit- and plain), light grey readable text, coarse button >= 44 px
+    const cssText = vm.runInContext('_TALKER_CSS', pure)
+    const coverZMatch = cssText.match(/\.talker-pocket-cover\s*\{[^}]*z-index:\s*(\d+)/)
+    const coverFallbackBg = cssText.match(/\.talker-pocket-cover\s*\{[^}]*background:\s*([^;]+)/)
+    const supportsBlurBlock = cssText.match(/@supports\s*\(\([^)]*backdrop-filter:\s*blur\(12px\)[^)]*\)\s*or\s*\([^)]*-webkit-backdrop-filter:\s*blur\(12px\)[^)]*\)\)\s*\{([\s\S]*?)\n\}/)
+    const blurInner = supportsBlurBlock ? supportsBlurBlock[1] : ''
+    const phaseColorMatch = cssText.match(/\.talker-pocket-phase\s*\{[^}]*color:\s*rgba\(\s*(\d+),\s*(\d+),\s*(\d+),\s*([\d.]+)\s*\)/)
+    const coarseLeaveMatch = cssText.match(/@media\s*\(pointer:\s*coarse\)\s*\{[^}]*\.talker-pocket-leave\s*\{[^}]*min-height:\s*(\d+)px/)
+    check('Pocket: CSS uses 60% black with 12px backdrop blur (-webkit- and plain), 85% black fallback, light grey text, full viewport above layer 1002, and >=44px coarse button', [
+      coverZMatch ? Number(coverZMatch[1]) > 1002 : false,
+      coverFallbackBg ? coverFallbackBg[1].trim() : null,
+      /\.talker-pocket-cover\s*\{[^}]*background:\s*rgba\(0,\s*0,\s*0,\s*0\.6\)/s.test(blurInner),
+      /\.talker-pocket-cover\s*\{[^}]*-webkit-backdrop-filter:\s*blur\(12px\)/s.test(blurInner),
+      /\.talker-pocket-cover\s*\{[^}]*(?<![a-z-])backdrop-filter:\s*blur\(12px\)/s.test(blurInner),
+      phaseColorMatch ? Number(phaseColorMatch[1]) >= 220 && Number(phaseColorMatch[4]) >= 0.8 : false,
+      /\.talker-pocket-cover\s*\{[^}]*position:\s*fixed[^}]*top:\s*0[^}]*right:\s*0[^}]*bottom:\s*0[^}]*left:\s*0/s.test(cssText),
+      /\.talker-pocket-cover\s*\{[^}]*touch-action:\s*none/s.test(cssText),
+      /\.talker-pocket-cover\s*\{[^}]*user-select:\s*none/s.test(cssText),
+      coarseLeaveMatch ? Number(coarseLeaveMatch[1]) >= 44 : false,
+    ], [true, 'rgba(0, 0, 0, 0.85)', true, true, true, true, true, true, true, true])
+
+    // (c) Cover state display + privacy + wake lock held from idle through a full turn and released when leaving in idle
+    const pTurn = makePocketEnv({ withMediaSession: true })
+    const thSecret = { id: 'th-sec', saved_id: 'sv-sec', label: '#secret_project', name: '#secret_project', text: '#secret_project #todo private' }
+    pTurn.env.setItem(thSecret)
+    pTurn.env.window._voice_talk_target = () => ({ id: thSecret.id, saved_id: thSecret.saved_id, label: thSecret.label, name: thSecret.name })
+    pTurn.env.window._customize_child = () => ' #_chat/vault #_autodep\n' + userTag
+    pTurn.ctx._init()
+    pTurn.launcher().emit('click')
+    // Turn Pocket on while idle on thread #secret_project
+    pTurn.clickSwitch('pocket')
+    await flush()
+    const idleOnSnap = [
+      pTurn.cover() !== null,
+      pTurn.coverPhase()?.textContent,
+      pTurn.coverStatus()?.hidden,
+      pTurn.coverWake()?.hidden,
+      pTurn.leaveBtn()?.textContent,
+      pTurn.leaveBtn()?.getAttribute('aria-label'),
+      pTurn.wl.requests.slice(),
+      pTurn.wl.sentinels.length,
+      pTurn.wl.sentinels[0]?.releaseCalls,
+      pTurn.visibleCoverText().includes('secret_project'),
+      pTurn.visibleCoverText().includes('Talk'),
+    ]
+    // Start a turn via media `play` with Earbuds (try) OFF -> Listening
+    if (pTurn.tryMedia('play')) {
+      pTurn.tryMic()
+      await flush()
+      await flush()
+      pTurn.env.sockets[0]?.open()
+      pTurn.env.sockets[0]?.receive({ tokens: [{ text: 'private spoken words', is_final: true }] })
+    }
+    const listenSnap = [
+      pTurn.coverPhase()?.textContent,
+      pTurn.coverStatus()?.hidden,
+      pTurn.coverStatus()?.textContent,
+      pTurn.visibleCoverText().includes('private spoken words'),
+      pTurn.visibleCoverText().includes('secret_project'),
+      pTurn.wl.requests.length,
+      pTurn.wl.sentinels[0]?.releaseCalls,
+    ]
+    // Send via media `pause` -> Waiting (and verify wait-tick WAV clip runs without Web Audio tick timer)
+    if (pTurn.tryMedia('pause')) {
+      pTurn.env.sockets[0]?.receive({ tokens: [{ text: '<fin>', is_final: true }] })
+      pTurn.env.sockets[0]?.receive({ tokens: [], finished: true })
+      await flush()
+      await flush()
+    }
+    const waitItem = pTurn.env.itemsById.get('pm-0')
+    if (waitItem) {
+      pTurn.env.rawById.set('pm-0', { text: waitItem.text, status: 'vault is checking logs', vaultScan: { candidates: [] } })
+      pTurn.env.intervals[0]?.fn()
+      await flush()
+    }
+    const waitTickUrl = vm.runInContext('_talker_wait_tick_loop_url()', pure)
+    const kaEl = pTurn.env.audios[1]
+    const waitSnap = [
+      pTurn.coverPhase()?.textContent,
+      pTurn.coverStatus()?.hidden,
+      pTurn.coverStatus()?.textContent,
+      pTurn.wl.requests.length,
+      pTurn.wl.sentinels[0]?.releaseCalls,
+      kaEl?.src === waitTickUrl,
+      pTurn.visibleCoverText().includes('secret_project'),
+      pTurn.visibleCoverText().includes('private spoken words'),
+    ]
+    // Reply arrives -> Speaking -> finishes -> Idle (wake lock STILL held!)
+    if (waitItem) {
+      const turnSrc = makeInert('Done checking.')
+      const turnFull = `${waitItem.text}\n${agentTag(PUB_FOOTER)}\n${turnSrc}`
+      waitItem.text = turnFull
+      pTurn.env.rawById.set('pm-0', { text: turnFull, status: '', vaultScan: { candidates: [candFor(turnFull, turnSrc, 'Done checking.')] } })
+      pTurn.env.intervals[0]?.fn()
+      await flush()
+      await flush()
+    }
+    const speakSnap = [
+      pTurn.coverPhase()?.textContent,
+      pTurn.coverStatus()?.textContent,
+      pTurn.wl.requests.length,
+      pTurn.wl.sentinels[0]?.releaseCalls,
+    ]
+    pTurn.env.audios[0]?.onended?.()
+    await flush()
+    const idleAfterTurnSnap = [
+      pTurn.env.window._talker.state.phase,
+      pTurn.cover() !== null,
+      pTurn.coverPhase()?.textContent,
+      pTurn.coverStatus()?.hidden,
+      pTurn.wl.requests.length,
+      pTurn.wl.sentinels[0]?.releaseCalls,
+    ]
+    // Leave pocket mode in idle via 1500 ms hold -> cover goes and wake lock is released!
+    pTurn.leaveBtn().emit('pointerdown', { pointerType: 'touch', isPrimary: true, pointerId: 1 })
+    pTurn.clock.advance(1500)
+    const afterLeaveSnap = [
+      pTurn.cover() === null,
+      pTurn.switchBtn('pocket')?.getAttribute('aria-pressed'),
+      pTurn.wl.sentinels[0]?.releaseCalls,
+      pTurn.storageWrites.length,
+    ]
+    check('Pocket: cover shows phase and status alone (no transcript/item/buttons); wake lock held from idle across full turn and released on leave', [
+      idleOnSnap,
+      listenSnap,
+      waitSnap,
+      speakSnap,
+      idleAfterTurnSnap,
+      afterLeaveSnap,
+    ], [
+      [true, 'Voice', true, true, 'Hold or swipe up to leave', 'Hold or swipe up to leave pocket mode', ['screen'], 1, 0, false, false],
+      ['Listening', false, 'Listening...', false, false, 1, 0],
+      ['Waiting', false, 'vault is checking logs', 1, 0, true, false, false],
+      ['Speaking', 'Speaking...', 1, 0],
+      ['idle', true, 'Voice', true, 1, 0],
+      [true, 'false', 1, 0],
+    ])
+
+    // (d) Every swallowed event kind on the cover prevents default, stops propagation, and reaches nothing under it; keyboard is not captured
+    const pSwallow = makePocketEnv({ withMediaSession: false })
+    pSwallow.ctx._init()
+    pSwallow.launcher().emit('click')
+    pSwallow.clickSwitch('pocket')
+    const coverEl = pSwallow.cover()
+    const expectedSwallowed = [
+      'pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'pointerover', 'pointerout',
+      'touchstart', 'touchmove', 'touchend', 'touchcancel',
+      'mousedown', 'mousemove', 'mouseup', 'mouseover', 'mouseout', 'click', 'dblclick', 'auxclick',
+      'wheel', 'contextmenu', 'selectstart', 'dragstart',
+    ]
+    const reachedUnder = []
+    const swallowFailures = []
+    for (const evType of expectedSwallowed) {
+      let prevented = false
+      let stopped = false
+      const ev = {
+        type: evType,
+        preventDefault() {
+          prevented = true
+        },
+        stopPropagation() {
+          stopped = true
+        },
+      }
+      coverEl.emit(evType, ev)
+      if (!stopped) reachedUnder.push(evType)
+      if (!prevented || !stopped) swallowFailures.push([evType, prevented, stopped])
+    }
+    check('Pocket: every swallowed event kind prevents default, stops propagation, and reaches nothing under the cover; keyboard is not captured', [
+      swallowFailures,
+      reachedUnder,
+      coverEl.listenerCount('keydown'),
+      coverEl.listenerCount('keyup'),
+      pSwallow.leaveBtn().listenerCount('keydown'),
+      pSwallow.leaveBtn().listenerCount('keyup'),
+    ], [[], [], 0, 0, 0, 0])
+
+    // (e) Hold to leave timing (fake clock): tap does nothing, 1499 ms does nothing, 1500 ms leaves, leaving button first does nothing
+    const pHold = makePocketEnv({ withMediaSession: false })
+    pHold.ctx._init()
+    pHold.launcher().emit('click')
+    pHold.clickSwitch('pocket')
+    await flush()
+    const lbtn = pHold.leaveBtn()
+    lbtn.getBoundingClientRect = () => ({ left: 100, right: 240, top: 700, bottom: 744, width: 140, height: 44 })
+    // 1. Bare click / tap does nothing
+    lbtn.emit('click')
+    lbtn.emit('pointerdown', { pointerType: 'touch', isPrimary: true, pointerId: 10, clientX: 170, clientY: 720 })
+    const labelWhileTap = lbtn.textContent
+    pHold.clock.advance(50)
+    lbtn.emit('pointerup', { pointerType: 'touch', isPrimary: true, pointerId: 10, clientX: 170, clientY: 720 })
+    lbtn.emit('click')
+    pHold.clock.advance(2000)
+    const afterTap = [labelWhileTap, lbtn.textContent, pHold.cover() !== null]
+    // 2. Hold for 1499 ms then release does nothing
+    lbtn.emit('pointerdown', { pointerType: 'touch', isPrimary: true, pointerId: 11, clientX: 170, clientY: 720 })
+    pHold.clock.advance(1499)
+    const at1499 = [pHold.cover() !== null, lbtn.textContent]
+    lbtn.emit('pointerup', { pointerType: 'touch', isPrimary: true, pointerId: 11, clientX: 170, clientY: 720 })
+    pHold.clock.advance(500)
+    const afterRelease1499 = [pHold.cover() !== null, lbtn.textContent]
+    // 3. Hold that leaves the button via pointerleave does nothing even past 1500 ms
+    lbtn.emit('pointerdown', { pointerType: 'mouse', button: 0, isPrimary: true, pointerId: 12, clientX: 170, clientY: 720 })
+    pHold.clock.advance(800)
+    lbtn.emit('pointerleave', { pointerType: 'mouse', isPrimary: true, pointerId: 12, clientX: 50, clientY: 720 })
+    pHold.clock.advance(2000)
+    const afterPointerLeave = [pHold.cover() !== null, lbtn.textContent]
+    pHold.cover()?.emit('pointerup', { type: 'pointerup', pointerType: 'mouse', isPrimary: true, pointerId: 12, clientX: 50, clientY: 720 })
+    // 4. Hold that slides finger off button via pointermove outside rect (<120 px up) does nothing
+    lbtn.emit('pointerdown', { pointerType: 'touch', isPrimary: true, pointerId: 13, clientX: 170, clientY: 720 })
+    pHold.clock.advance(700)
+    lbtn.emit('pointermove', { pointerType: 'touch', isPrimary: true, pointerId: 13, clientX: 170, clientY: 650 })
+    pHold.clock.advance(2000)
+    const afterMoveOff = [pHold.cover() !== null, lbtn.textContent]
+    lbtn.emit('pointerup', { pointerType: 'touch', isPrimary: true, pointerId: 13, clientX: 170, clientY: 650 })
+    // 5. Hold via touch-only events that moves sideways off button does nothing
+    lbtn.emit('touchstart', { changedTouches: [{ identifier: 5, clientX: 170, clientY: 720 }] })
+    pHold.clock.advance(500)
+    lbtn.emit('touchmove', { touches: [{ identifier: 5, clientX: 300, clientY: 720 }] })
+    pHold.clock.advance(2000)
+    const afterTouchMoveOff = [pHold.cover() !== null, lbtn.textContent]
+    lbtn.emit('touchend', { changedTouches: [{ identifier: 5, clientX: 300, clientY: 720 }] })
+    // 6. Hold 1499 ms (still up), then 1 more ms = 1500 ms leaves!
+    lbtn.emit('pointerdown', { pointerType: 'touch', isPrimary: true, pointerId: 14, clientX: 170, clientY: 720 })
+    pHold.clock.advance(1499)
+    const justBefore1500 = [pHold.cover() !== null, lbtn.textContent]
+    pHold.clock.advance(1)
+    const at1500 = [pHold.cover() === null, lbtn.textContent, pHold.switchBtn('pocket')?.getAttribute('aria-pressed'), pHold.wl.sentinels[0]?.releaseCalls]
+    check('Pocket: tap, 1499 ms hold, and moving off button do nothing; 1500 ms hold leaves (fake clock)', [
+      afterTap,
+      at1499,
+      afterRelease1499,
+      afterPointerLeave,
+      afterMoveOff,
+      afterTouchMoveOff,
+      justBefore1500,
+      at1500,
+    ], [
+      ['Keep holding...', 'Hold or swipe up to leave', true],
+      [true, 'Keep holding...'],
+      [true, 'Hold or swipe up to leave'],
+      [true, 'Hold or swipe up to leave'],
+      [true, 'Hold or swipe up to leave'],
+      [true, 'Hold or swipe up to leave'],
+      [true, 'Keep holding...'],
+      [true, 'Hold or swipe up to leave', 'false', 1],
+    ])
+
+    // (e2) Sitting 2: Swipe up from button (>=120 px leaves at once; 119 px, sideways, down, or outside-button swipe do nothing; >10 px cancels hold)
+    const makeSwipeCase = async () => {
+      const ps = makePocketEnv({ withMediaSession: false })
+      ps.ctx._init()
+      ps.launcher().emit('click')
+      ps.clickSwitch('pocket')
+      await flush()
+      const btn = ps.leaveBtn()
+      if (btn) btn.getBoundingClientRect = () => ({ left: 85, right: 305, top: 700, bottom: 744, width: 220, height: 44 })
+      return { ps, btn, cov: ps.cover() }
+    }
+    // 1. Upward 119 px from button then release does nothing; 120 px leaves at once (before release)
+    const sw1 = await makeSwipeCase()
+    const swLabelAndAria = [sw1.btn?.textContent, sw1.btn?.getAttribute('aria-label')]
+    sw1.btn?.emit('pointerdown', { pointerType: 'mouse', button: 0, isPrimary: true, pointerId: 1, clientX: 195, clientY: 722 })
+    sw1.btn?.emit('pointerleave', { pointerType: 'mouse', isPrimary: true, pointerId: 1, clientX: 195, clientY: 690 })
+    sw1.cov?.emit('pointermove', { type: 'pointermove', pointerType: 'mouse', isPrimary: true, pointerId: 1, clientX: 195, clientY: 603 })
+    const atUp119 = sw1.ps.cover() !== null
+    sw1.cov?.emit('pointerup', { type: 'pointerup', pointerType: 'mouse', isPrimary: true, pointerId: 1, clientX: 195, clientY: 603 })
+    const afterUp119Release = sw1.ps.cover() !== null
+    // Sideways (+120, -120, +200) and downward (+120, +200) do nothing
+    const dirStays = []
+    for (const [tx, ty] of [[315, 722], [75, 722], [395, 722], [195, 842], [195, 922]]) {
+      sw1.btn?.emit('pointerdown', { pointerType: 'touch', isPrimary: true, pointerId: 2, clientX: 195, clientY: 722 })
+      sw1.btn?.emit('pointermove', { pointerType: 'touch', isPrimary: true, pointerId: 2, clientX: tx, clientY: ty })
+      sw1.btn?.emit('pointerup', { pointerType: 'touch', isPrimary: true, pointerId: 2, clientX: tx, clientY: ty })
+      dirStays.push(sw1.ps.cover() !== null)
+    }
+    // 120 px upward via cover pointermove after leaving button leaves immediately (before pointerup)
+    sw1.btn?.emit('pointerdown', { pointerType: 'mouse', button: 0, isPrimary: true, pointerId: 3, clientX: 195, clientY: 722 })
+    sw1.btn?.emit('pointerleave', { pointerType: 'mouse', isPrimary: true, pointerId: 3, clientX: 195, clientY: 690 })
+    sw1.cov?.emit('pointermove', { type: 'pointermove', pointerType: 'mouse', isPrimary: true, pointerId: 3, clientX: 195, clientY: 602 })
+    const leftAtUp120Immediate = [sw1.ps.cover() === null, sw1.ps.switchBtn('pocket')?.getAttribute('aria-pressed'), sw1.ps.wl.sentinels[0]?.releaseCalls]
+    // Touch-only 120 px upward from button leaves immediately
+    const swTouch = await makeSwipeCase()
+    swTouch.btn?.emit('touchstart', { changedTouches: [{ identifier: 9, clientX: 195, clientY: 722 }] })
+    swTouch.btn?.emit('touchmove', { touches: [{ identifier: 9, clientX: 195, clientY: 603 }] })
+    const touchUp119Stays = swTouch.ps.cover() !== null
+    swTouch.btn?.emit('touchmove', { touches: [{ identifier: 9, clientX: 195, clientY: 602 }] })
+    const touchUp120Leaves = swTouch.ps.cover() === null
+    check('Pocket: swipe up from button at 119 px, sideways, or down does nothing; 120 px leaves at once', [
+      swLabelAndAria,
+      atUp119,
+      afterUp119Release,
+      dirStays,
+      leftAtUp120Immediate,
+      touchUp119Stays,
+      touchUp120Leaves,
+    ], [
+      ['Hold or swipe up to leave', 'Hold or swipe up to leave pocket mode'],
+      true,
+      true,
+      [true, true, true, true, true],
+      [true, 'false', 1],
+      true,
+      true,
+    ])
+
+    // 2. Swipe up of 300 px starting on the cover outside the button does nothing (pointer, touch, mouse)
+    const swOut = await makeSwipeCase()
+    swOut.cov?.emit('pointerdown', { type: 'pointerdown', pointerType: 'touch', isPrimary: true, pointerId: 20, clientX: 195, clientY: 650 })
+    swOut.cov?.emit('pointermove', { type: 'pointermove', pointerType: 'touch', isPrimary: true, pointerId: 20, clientX: 195, clientY: 350 })
+    swOut.cov?.emit('pointerup', { type: 'pointerup', pointerType: 'touch', isPrimary: true, pointerId: 20, clientX: 195, clientY: 350 })
+    const afterCoverPointerSwipe = swOut.ps.cover() !== null
+    swOut.cov?.emit('touchstart', { type: 'touchstart', changedTouches: [{ identifier: 21, clientX: 195, clientY: 650 }] })
+    swOut.cov?.emit('touchmove', { type: 'touchmove', touches: [{ identifier: 21, clientX: 195, clientY: 350 }] })
+    swOut.cov?.emit('touchend', { type: 'touchend', changedTouches: [{ identifier: 21, clientX: 195, clientY: 350 }] })
+    const afterCoverTouchSwipe = swOut.ps.cover() !== null
+    swOut.cov?.emit('mousedown', { type: 'mousedown', button: 0, clientX: 195, clientY: 650 })
+    swOut.cov?.emit('mousemove', { type: 'mousemove', clientX: 195, clientY: 350 })
+    swOut.cov?.emit('mouseup', { type: 'mouseup', clientX: 195, clientY: 350 })
+    const afterCoverMouseSwipe = swOut.ps.cover() !== null
+    check('Pocket: swipe up of 300 px starting on cover outside the button does nothing', [
+      afterCoverPointerSwipe,
+      afterCoverTouchSwipe,
+      afterCoverMouseSwipe,
+    ], [true, true, true])
+
+    // 3. Moving > 10 px (11 px still inside button) cancels hold even past 1500 ms; <= 10 px or unmoved hold still leaves at 1500 ms
+    const swMoveHold = await makeSwipeCase()
+    swMoveHold.btn?.emit('pointerdown', { pointerType: 'touch', isPrimary: true, pointerId: 30, clientX: 195, clientY: 722 })
+    const labelBeforeMove = swMoveHold.btn?.textContent
+    swMoveHold.ps.clock.advance(400)
+    swMoveHold.btn?.emit('pointermove', { pointerType: 'touch', isPrimary: true, pointerId: 30, clientX: 206, clientY: 722 })
+    const labelAfter11px = swMoveHold.btn?.textContent
+    swMoveHold.ps.clock.advance(2000)
+    const staysAfter11pxHold = swMoveHold.ps.cover() !== null
+    swMoveHold.btn?.emit('pointerup', { pointerType: 'touch', isPrimary: true, pointerId: 30, clientX: 206, clientY: 722 })
+    // Small <= 10 px jitter inside button still leaves at 1500 ms (and not 1499 ms)
+    const swStill = await makeSwipeCase()
+    swStill.btn?.emit('pointerdown', { pointerType: 'touch', isPrimary: true, pointerId: 31, clientX: 195, clientY: 722 })
+    swStill.btn?.emit('pointermove', { pointerType: 'touch', isPrimary: true, pointerId: 31, clientX: 205, clientY: 722 })
+    swStill.ps.clock.advance(1499)
+    const jitterAt1499 = swStill.ps.cover() !== null
+    swStill.ps.clock.advance(1)
+    const jitterAt1500 = swStill.ps.cover() === null
+    check('Pocket: press moved 11 px inside button cancels hold past 1500 ms; hold within 10 px still leaves at 1500 ms', [
+      labelBeforeMove,
+      labelAfter11px,
+      staysAfter11pxHold,
+      jitterAt1499,
+      jitterAt1500,
+    ], [
+      'Keep holding...',
+      'Hold or swipe up to leave',
+      true,
+      true,
+      true,
+    ])
+
+    // (f) Media commands with Earbuds (try) OFF and Pocket ON: play starts listening, pause sends, background wait continues,
+    //     Earbuds switch look & storage untouched, Taps: hidden/empty; leaving Pocket restores switch state so play is not handled
+    const pMedia = makePocketEnv({ withMediaSession: true })
+    pMedia.ctx._init()
+    pMedia.launcher().emit('click')
+    const storageBefore = pMedia.env.storage.dump()
+    const handlersBefore = [...pMedia.mediaSession.handlers.keys()]
+    pMedia.clickSwitch('pocket')
+    const duringPocketSwitchLook = [
+      pMedia.switchBtn('earbuds')?.getAttribute('aria-pressed'),
+      pMedia.switchBtn('earbuds')?.className,
+      pMedia.tapsEl()?.hidden,
+      pMedia.tapsEl()?.textContent,
+      [...pMedia.mediaSession.handlers.keys()].sort(),
+      pMedia.mediaSession.metadata?.title,
+      pMedia.storageWrites.length,
+    ]
+    // Media play in idle -> starts listening
+    if (pMedia.tryMedia('play')) {
+      pMedia.tryMic()
+      await flush()
+      await flush()
+      pMedia.env.sockets[0]?.open()
+      pMedia.env.sockets[0]?.receive({ tokens: [{ text: 'pocket earbud test', is_final: true }] })
+    }
+    const afterPlayPhase = pMedia.env.window._talker.state.phase
+    // Media pause while listening -> Stop and send -> Waiting
+    if (pMedia.tryMedia('pause')) {
+      pMedia.env.sockets[0]?.receive({ tokens: [{ text: '<fin>', is_final: true }] })
+      pMedia.env.sockets[0]?.receive({ tokens: [], finished: true })
+      await flush()
+      await flush()
+    }
+    const afterPause = [pMedia.env.window._talker.state.phase, pMedia.env.createCalls.map(c => c.text)]
+    // Hiding while waiting in Pocket mode (with Earbuds OFF) keeps waiting + polling + reply playback active
+    pMedia.env.document.visibilityState = 'hidden'
+    pMedia.env.document.emit('visibilitychange')
+    const pmWaitIt = pMedia.env.itemsById.get('pm-1')
+    if (pmWaitIt) {
+      const pmSrc = makeInert('Hidden pocket reply.')
+      const pmFull = `${pmWaitIt.text}\n${agentTag(PUB_FOOTER)}\n${pmSrc}`
+      pmWaitIt.text = pmFull
+      pMedia.env.rawById.set('pm-1', { text: pmFull, vaultScan: { candidates: [candFor(pmFull, pmSrc, 'Hidden pocket reply.')] } })
+      pMedia.env.intervals[0]?.fn()
+      await flush()
+      await flush()
+    }
+    const hiddenReplyPhase = pMedia.env.window._talker.state.phase
+    pMedia.env.document.visibilityState = 'visible'
+    pMedia.env.document.emit('visibilitychange')
+    pMedia.env.audios[0]?.onended?.()
+    await flush()
+    // Capture a stale reference to the play handler before leaving Pocket
+    const stalePlayHandler = pMedia.mediaSession.handlers.get('play')
+    pMedia.leaveBtn()?.emit('pointerdown', { pointerType: 'touch', isPrimary: true, pointerId: 1 })
+    pMedia.clock.advance(1500)
+    const afterPocketOff = [
+      [...pMedia.mediaSession.handlers.keys()],
+      pMedia.mediaSession.metadata,
+      pMedia.mediaSession.playbackState,
+      pMedia.switchBtn('earbuds')?.getAttribute('aria-pressed'),
+      pMedia.tapsEl()?.hidden,
+      pMedia.tapsEl()?.textContent,
+      pMedia.storageWrites.length,
+      pMedia.env.storage.dump(),
+    ]
+    // Invoking stale handler after Pocket is off with Earbuds off does nothing
+    const micBeforeStale = pMedia.env.events.filter(e => e === 'getUserMedia').length
+    stalePlayHandler?.({ action: 'play' })
+    const afterStalePlay = [
+      pMedia.env.window._talker.state.phase,
+      pMedia.env.events.filter(e => e === 'getUserMedia').length - micBeforeStale,
+    ]
+    check('Pocket: with Earbuds off, media play/pause work and hidden wait continues; switch look/storage/Taps stay untouched; off disables media commands', [
+      handlersBefore,
+      duringPocketSwitchLook,
+      afterPlayPhase,
+      afterPause,
+      hiddenReplyPhase,
+      afterPocketOff,
+      afterStalePlay,
+    ], [
+      [],
+      ['false', 'talker-switch', true, '', ['nexttrack', 'pause', 'play', 'previoustrack', 'togglemicrophone'], 'Voice chat', 0],
+      'listening',
+      ['waiting', ['/vault [voice] pocket earbud test']],
+      'speaking',
+      [[], null, 'none', 'false', true, '', 0, storageBefore],
+      ['idle', 0],
+    ])
+
+    // (g) Leaving Pocket mid-wait with Earbuds OFF and Sounds ON hands waiting tick back to Web Audio;
+    //     with Earbuds ON, Pocket switch adds no Taps: entry and leaving Pocket keeps Media Session active
+    const pTickHand = makePocketEnv({ withMediaSession: true })
+    pTickHand.ctx._init()
+    pTickHand.launcher().emit('click')
+    pTickHand.env.window._voice_talk({ item: null, text: 'wait handoff' })
+    await flush()
+    await flush()
+    pTickHand.drainTones()
+    pTickHand.clickSwitch('pocket')
+    // While Pocket is on, Web Audio tick timer does NOT fire (keepalive WAV handles it)
+    pTickHand.clock.advance(8000)
+    const tonesInPocket = pTickHand.drainTones()
+    // Leave Pocket mid-wait -> Web Audio tick resumes, wake lock stays held because still waiting!
+    pTickHand.leaveBtn().emit('pointerdown', { pointerType: 'touch', isPrimary: true, pointerId: 1 })
+    pTickHand.clock.advance(1500)
+    pTickHand.clock.advance(4000)
+    const tonesAfterLeave = pTickHand.drainTones()
+    const wlStillHeldInWait = pTickHand.wl.sentinels[0]?.releaseCalls
+    // Now test Earbuds ON + Pocket ON -> no Taps: entry from Pocket switch or hold-to-leave, Media Session stays on after leaving Pocket
+    const pWithEb = makePocketEnv({ withMediaSession: true })
+    pWithEb.ctx._init()
+    pWithEb.launcher().emit('click')
+    pWithEb.clickSwitch('earbuds')
+    const writesAfterEarbuds = pWithEb.storageWrites.length
+    pWithEb.clickSwitch('pocket')
+    pWithEb.leaveBtn().emit('pointerdown', { pointerType: 'touch', isPrimary: true, pointerId: 2 })
+    pWithEb.clock.advance(1500)
+    check('Pocket: mid-wait tick hands off to Web Audio on leave; with Earbuds on, Pocket writes no storage or Taps: entry and leaves Media Session active', [
+      tonesInPocket,
+      tonesAfterLeave,
+      wlStillHeldInWait,
+      pWithEb.storageWrites.length - writesAfterEarbuds,
+      pWithEb.tapsEl()?.textContent,
+      pWithEb.mediaSession.handlers.size,
+    ], [
+      [],
+      ['740'],
+      0,
+      0,
+      'Taps: none',
+      5,
+    ])
+
+    // (h) Refused wake lock (async reject, sync throw), missing wakeLock, and OS sentinel release show "The screen may lock."
+    const pRej = makePocketEnv({ withMediaSession: false, wakeMode: 'reject' })
+    pRej.ctx._init()
+    pRej.launcher().emit('click')
+    pRej.clickSwitch('pocket')
+    const rejPendingHidden = pRej.coverWake()?.hidden
+    await flush()
+    const rejShown = [pRej.coverWake()?.hidden, pRej.coverWake()?.textContent]
+
+    const pSync = makePocketEnv({ withMediaSession: false, wakeMode: 'sync-throw' })
+    pSync.ctx._init()
+    pSync.launcher().emit('click')
+    pSync.clickSwitch('pocket')
+    const syncShown = [pSync.coverWake()?.hidden, pSync.coverWake()?.textContent]
+
+    const pMissing = makePocketEnv({ withMediaSession: false, withWakeLock: false })
+    pMissing.ctx._init()
+    pMissing.launcher().emit('click')
+    pMissing.clickSwitch('pocket')
+    const missingShown = [pMissing.coverWake()?.hidden, pMissing.coverWake()?.textContent]
+
+    const pRel = makePocketEnv({ withMediaSession: false, wakeDeferred: true })
+    pRel.ctx._init()
+    pRel.launcher().emit('click')
+    pRel.clickSwitch('pocket')
+    const defPendingHidden = pRel.coverWake()?.hidden
+    pRel.wl.pending[0]?.resolve()
+    await flush()
+    const defHeldHidden = pRel.coverWake()?.hidden
+    pRel.wl.sentinels[0]?.emitRelease()
+    const defAfterOsRelease = [pRel.coverWake()?.hidden, pRel.coverWake()?.textContent]
+
+    check('Pocket: refused, throwing, missing, or OS-released wake lock shows The screen may lock. without flashing while pending', [
+      rejPendingHidden,
+      rejShown,
+      syncShown,
+      missingShown,
+      defPendingHidden,
+      defHeldHidden,
+      defAfterOsRelease,
+    ], [
+      true,
+      [false, 'The screen may lock.'],
+      [false, 'The screen may lock.'],
+      [false, 'The screen may lock.'],
+      true,
+      true,
+      [false, 'The screen may lock.'],
+    ])
+
+    // (i) Close and disposal remove the cover, release the wake lock, tear down Media Session, and cancel pending hold timer
+    const pClose = makePocketEnv({ withMediaSession: true })
+    pClose.ctx._init()
+    pClose.launcher().emit('click')
+    pClose.clickSwitch('pocket')
+    await flush()
+    pClose.leaveBtn().emit('pointerdown', { pointerType: 'touch', isPrimary: true, pointerId: 1 })
+    pClose.env.clickButton('Close')
+    pClose.clock.advance(2000)
+    const afterClose = [
+      pClose.cover() === null,
+      pClose.wl.sentinels[0]?.releaseCalls,
+      pClose.mediaSession.handlers.size,
+      pClose.env.window._talker.state.open,
+    ]
+    const pDisp = makePocketEnv({ withMediaSession: true })
+    pDisp.ctx._init()
+    pDisp.launcher().emit('click')
+    pDisp.clickSwitch('pocket')
+    await flush()
+    pDisp.leaveBtn().emit('pointerdown', { pointerType: 'touch', isPrimary: true, pointerId: 1 })
+    pDisp.env.window._talker.dispose()
+    pDisp.clock.advance(2000)
+    const afterDispose = [
+      pDisp.cover() === null,
+      pDisp.wl.sentinels[0]?.releaseCalls,
+      pDisp.mediaSession.handlers.size,
+      pDisp.env.body.children.length,
+    ]
+    check('Pocket: Close and dispose remove the cover, release the wake lock, clear Media Session, and cancel hold timer', [
+      afterClose,
+      afterDispose,
+    ], [
+      [true, 1, 0, false],
+      [true, 1, 0, 0],
+    ])
+
+    // (j) Hidden and shown page keeps Pocket mode on, cancels any partial hold, releases wake lock on hide and re-asks on visible even in idle;
+    //     cut-off recording under Pocket keeps draft in panel without showing draft text on cover
+    const pVis = makePocketEnv({ withMediaSession: true })
+    pVis.ctx._init()
+    pVis.launcher().emit('click')
+    pVis.clickSwitch('pocket')
+    await flush()
+    pVis.leaveBtn().emit('pointerdown', { pointerType: 'touch', isPrimary: true, pointerId: 1 })
+    pVis.clock.advance(500)
+    pVis.env.document.visibilityState = 'hidden'
+    pVis.env.document.emit('visibilitychange')
+    pVis.clock.advance(2000)
+    const whileHidden = [
+      pVis.cover() !== null,
+      pVis.leaveBtn()?.textContent,
+      pVis.wl.sentinels[0]?.releaseCalls,
+    ]
+    pVis.env.document.visibilityState = 'visible'
+    pVis.env.document.emit('visibilitychange')
+    await flush()
+    const afterVisible = [
+      pVis.cover() !== null,
+      pVis.wl.requests.length,
+      pVis.wl.sentinels.length,
+      pVis.wl.sentinels[1]?.releaseCalls,
+      pVis.coverWake()?.hidden,
+    ]
+    // Cut-off recording while in pocket mode: cover shows status line, NOT draft; leaving pocket reveals draft in panel
+    if (pVis.tryMedia('play')) {
+      pVis.tryMic()
+      await flush()
+      await flush()
+      pVis.env.sockets[0]?.open()
+      pVis.env.sockets[0]?.receive({ tokens: [{ text: 'cut off secret draft', is_final: true }] })
+    }
+    pVis.env.document.visibilityState = 'hidden'
+    pVis.env.document.emit('visibilitychange')
+    pVis.env.document.visibilityState = 'visible'
+    pVis.env.document.emit('visibilitychange')
+    await flush()
+    const draftUnderCover = [
+      pVis.cover() !== null,
+      pVis.coverPhase()?.textContent,
+      pVis.coverStatus()?.textContent,
+      pVis.visibleCoverText().includes('cut off secret draft'),
+      pVis.env.window._talker.state.draft,
+    ]
+    pVis.leaveBtn().emit('pointerdown', { pointerType: 'touch', isPrimary: true, pointerId: 2 })
+    pVis.clock.advance(1500)
+    const draftAfterLeave = [
+      pVis.cover() === null,
+      pVis.env.panel().children[1].children[0].textContent,
+      pVis.env.panel().children[3].children.map(b => b.textContent),
+    ]
+    check('Pocket: hidden and shown page keeps mode and re-asks wake lock in idle; cut-off recording shows status alone on cover and keeps draft for panel', [
+      whileHidden,
+      afterVisible,
+      draftUnderCover,
+      draftAfterLeave,
+    ], [
+      [true, 'Hold or swipe up to leave', 1],
+      [true, 2, 2, 0, true],
+      [true, 'Voice', 'Recording stopped when the page was left. Send what was heard, or discard it.', false, 'cut off secret draft'],
+      [true, 'cut off secret draft', ['Send', 'Discard']],
+    ])
+
+    // (k) Read-only and shared pages never show the cover
+    const pRo = makePocketEnv({ withMediaSession: true, readonly: false })
+    pRo.ctx._init()
+    pRo.env.window._readonly = true
+    pRo.env.window._voice_talk({ item: null })
+    pRo.clickSwitch('pocket')
+    const pShared = makePocketEnv({ withMediaSession: true, sharedOrigin: false })
+    pShared.ctx._init()
+    pShared.env.window._shared_origin = true
+    pShared.env.window._voice_talk({ item: null })
+    pShared.clickSwitch('pocket')
+    check('Pocket: cover never appears on a read-only or shared page', [
+      pRo.cover() === null,
+      pRo.switchBtn('pocket')?.getAttribute('aria-pressed'),
+      pRo.wl.requests.length,
+      pShared.cover() === null,
+      pShared.switchBtn('pocket')?.getAttribute('aria-pressed'),
+      pShared.wl.requests.length,
+    ], [true, 'false', 0, true, 'false', 0])
+
+    // (l0) Spoken phrases (cancel message / send message) and tones work under the cover without leaking transcript
+    const pSpoken = makePocketEnv({ withMediaSession: true })
+    pSpoken.ctx._init()
+    pSpoken.launcher().emit('click')
+    pSpoken.clickSwitch('pocket')
+    pSpoken.drainTones()
+    // Spoken cancel message under cover
+    if (pSpoken.tryMedia('play')) {
+      pSpoken.tryMic()
+      await flush()
+      await flush()
+      pSpoken.env.sockets[0]?.open()
+    }
+    const tonesListen = pSpoken.drainTones()
+    pSpoken.env.sockets[0]?.receive({
+      tokens: [
+        { text: 'discard this cancel message', is_final: true },
+        { text: '<end>', is_final: true },
+      ],
+    })
+    const tonesCancel = pSpoken.drainTones()
+    const afterSpokenCancel = [
+      pSpoken.env.window._talker.state.phase,
+      pSpoken.coverPhase()?.textContent,
+      pSpoken.coverStatus()?.textContent,
+      pSpoken.visibleCoverText().includes('discard this'),
+      pSpoken.env.createCalls.length,
+    ]
+    // Spoken send message under cover
+    if (pSpoken.tryMedia('play')) {
+      pSpoken.tryMic()
+      await flush()
+      await flush()
+      pSpoken.env.sockets[1]?.open()
+    }
+    pSpoken.drainTones()
+    pSpoken.env.sockets[1]?.receive({
+      tokens: [
+        { text: 'check weather send message', is_final: true },
+        { text: '<end>', is_final: true },
+      ],
+    })
+    pSpoken.env.sockets[1]?.receive({ tokens: [{ text: '<fin>', is_final: true }] })
+    pSpoken.env.sockets[1]?.receive({ tokens: [], finished: true })
+    await flush()
+    await flush()
+    const tonesSent = pSpoken.drainTones()
+    check('Pocket: spoken cancel message, spoken send message, and feedback tones work under the cover without leaking transcript', [
+      tonesListen,
+      tonesCancel,
+      afterSpokenCancel,
+      pSpoken.env.window._talker.state.phase,
+      pSpoken.coverPhase()?.textContent,
+      pSpoken.env.createCalls.map(c => c.text),
+      pSpoken.visibleCoverText().includes('check weather'),
+      tonesSent,
+    ], [
+      ['520', '780'],
+      ['440->330'],
+      ['idle', 'Voice', 'Message cancelled.', false, 0],
+      'waiting',
+      'Waiting',
+      ['/vault [voice] check weather'],
+      false,
+      ['660', '880', '1175'],
+    ])
+
+    // (l) talker.md documents Pocket mode
+    check('Pocket: talker.md documents Pocket mode, translucent blurred cover, hold or swipe up to leave, edge swipes, and battery/screen-on cost', [
+      /Pocket/.test(md),
+      /Hold or swipe up to leave/.test(md),
+      /blur/i.test(md),
+      /edge swipe/i.test(md),
+      /battery/i.test(md),
+    ], [true, true, true, true, true])
   }
 
   console.log(`\n${failures ? `${failures} FAILED` : 'all ok'}`)

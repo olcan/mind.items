@@ -39,6 +39,15 @@
 //   or `refused:<allowlisted error name>`). While this switch is on, hiding the page still stops
 //   listening but does not pause waiting or stop speaking. Turning it off, closing the panel, or
 //   disposing releases the silent audio element and removes all Media Session handlers.
+// - Pocket mode (`Pocket` switch, in memory only, off whenever the panel opens, offered in every
+//   phase): mounts a translucent blurred dark full-viewport cover (60% black with 12 px backdrop
+//   blur, falling back to 85% black) above every app layer (z-index 1100) that swallows pointer,
+//   touch, mouse, wheel, selection, drag, and context-menu events without capturing the keyboard,
+//   displays only the phase word, status line, and an optional wake-lock warning in light grey,
+//   keeps the screen wake lock requested even in idle, and activates Media Session and background
+//   keepalive as if `Earbuds (try)` were on without writing storage or changing its switch look or
+//   `Taps:`. Left by holding the cover's button for 1500 ms (cancelled once moved > 10 px) or
+//   swiping up >= 120 px from the button, or by closing or disposal.
 
 const _talker_code = typeof _this != 'undefined' ? _this?.deephash ?? null : null
 const _talker_id = typeof _this != 'undefined' ? _this?.id ?? null : null
@@ -157,6 +166,37 @@ const _TALKER_MEDIA_COMMANDS = ['play', 'pause', 'nexttrack', 'previoustrack', '
 const _TALKER_MEDIA_TITLE = 'Voice chat'
 const _TALKER_TAPS_MAX = 5
 const _TALKER_SILENT_LOOP_MS = 1000
+const _TALKER_POCKET_HOLD_MS = 1500
+const _TALKER_POCKET_SWIPE_PX = 120
+const _TALKER_POCKET_HOLD_SLOP_PX = 10
+const _TALKER_POCKET_LEAVE_LABEL = 'Hold or swipe up to leave'
+const _TALKER_POCKET_HOLDING_LABEL = 'Keep holding...'
+const _TALKER_POCKET_LEAVE_ARIA = 'Hold or swipe up to leave pocket mode'
+const _TALKER_POCKET_WAKE_WARN = 'The screen may lock.'
+const _TALKER_POCKET_SWALLOW_EVENTS = [
+  'pointerdown',
+  'pointermove',
+  'pointerup',
+  'pointercancel',
+  'pointerover',
+  'pointerout',
+  'touchstart',
+  'touchmove',
+  'touchend',
+  'touchcancel',
+  'mousedown',
+  'mousemove',
+  'mouseup',
+  'mouseover',
+  'mouseout',
+  'click',
+  'dblclick',
+  'auxclick',
+  'wheel',
+  'contextmenu',
+  'selectstart',
+  'dragstart',
+]
 const _TALKER_B64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
 
 // Distinct low-volume Web Audio tones (frequencies in Hz, durations/delays in seconds).
@@ -462,6 +502,111 @@ const _TALKER_CSS = `
 .talker-launcher:focus { outline: none; }
 .talker-launcher:focus-visible { outline: 1px solid #5ca2ff; }
 .talker-launcher > svg { display: block; width: 16px; height: 16px; }
+/* Pocket cover sits above every app layer (panel 88, sparkle 90, modal 100, webcam 1001, stop-note 1002). */
+.talker-pocket-cover {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 1100;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding:
+    calc(24px + env(safe-area-inset-top, 0px))
+    calc(24px + env(safe-area-inset-right, 0px))
+    calc(148px + env(safe-area-inset-bottom, 0px))
+    calc(24px + env(safe-area-inset-left, 0px));
+  background: rgba(0, 0, 0, 0.85);
+  color: rgba(242, 242, 245, 0.88);
+  font: 14px/1.4 -apple-system, BlinkMacSystemFont, sans-serif;
+  touch-action: none;
+  overscroll-behavior: none;
+  pointer-events: auto;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+@supports ((backdrop-filter: blur(12px)) or (-webkit-backdrop-filter: blur(12px))) {
+  .talker-pocket-cover {
+    background: rgba(0, 0, 0, 0.6);
+    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
+  }
+}
+.talker-pocket-cover[hidden] { display: none; }
+.talker-pocket-info {
+  text-align: center;
+  max-width: 100%;
+  pointer-events: none;
+}
+.talker-pocket-phase {
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: rgba(242, 242, 245, 0.9);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.6);
+}
+.talker-pocket-status {
+  margin-top: 8px;
+  font-size: 12px;
+  color: rgba(242, 242, 245, 0.78);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.6);
+  word-break: break-word;
+}
+.talker-pocket-status[hidden] { display: none; }
+.talker-pocket-wake {
+  margin-top: 10px;
+  font-size: 11px;
+  color: rgba(242, 242, 245, 0.68);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.6);
+}
+.talker-pocket-wake[hidden] { display: none; }
+/* Kept above safe area and above the bottom navigation glass strip (up to 88 px on phones). */
+.talker-pocket-leave {
+  position: absolute;
+  left: 50%;
+  -webkit-transform: translateX(-50%);
+  transform: translateX(-50%);
+  bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+  max-width: calc(100% - 32px);
+  box-sizing: border-box;
+  -webkit-appearance: none;
+  appearance: none;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  min-height: 36px;
+  padding: 8px 16px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.34);
+  background: rgba(24, 24, 28, 0.55);
+  color: rgba(242, 242, 245, 0.88);
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.talker-pocket-leave.holding {
+  border-color: rgba(255, 255, 255, 0.6);
+  background: rgba(255, 255, 255, 0.2);
+  color: #fff;
+}
+@media (pointer: coarse) {
+  .talker-pocket-leave {
+    min-height: 44px;
+    min-width: 140px;
+    padding: 10px 18px;
+    font-size: 14px;
+  }
+}
 `
 
 // ---- pure text helpers
@@ -1790,6 +1935,16 @@ function _talker_create() {
   let wakeLock = null
   let wakeLockPending = false
   let wakeLockAttempted = false
+  let wakeLockReqId = 0
+  let pocketOn = false
+  let coverMounted = false
+  let pocketHoldTimer = null
+  let pocketHoldActive = false
+  let pocketHoldSource = null
+  let pocketHoldPointerId = null
+  let pocketHoldTouchId = null
+  let pocketStartX = null
+  let pocketStartY = null
   const tapLog = []
 
   const style = document.createElement('style')
@@ -1862,7 +2017,9 @@ function _talker_create() {
   }
   const soundsBtn = makeSwitch('Sounds', 'sounds')
   const earbudsBtn = makeSwitch('Earbuds (try)', 'earbuds')
+  const pocketBtn = makeSwitch('Pocket', 'pocket')
   optionsEl.appendChild(soundsBtn)
+  optionsEl.appendChild(pocketBtn)
 
   const tapsEl = document.createElement('div')
   tapsEl.className = 'talker-taps'
@@ -1887,6 +2044,292 @@ function _talker_create() {
   launcher.innerHTML = _TALKER_MIC_SVG
   document.body.appendChild(launcher)
 
+  const cover = document.createElement('div')
+  cover.className = 'talker-pocket-cover'
+  cover.dataset.talker = 'pocket-cover'
+  cover.setAttribute('role', 'region')
+  cover.setAttribute('aria-label', 'Pocket mode')
+  cover.setAttribute('_clickable', '')
+
+  const coverInfoEl = document.createElement('div')
+  coverInfoEl.className = 'talker-pocket-info'
+  const coverPhaseEl = document.createElement('div')
+  coverPhaseEl.className = 'talker-pocket-phase'
+  const coverStatusEl = document.createElement('div')
+  coverStatusEl.className = 'talker-pocket-status'
+  coverStatusEl.hidden = true
+  const coverWakeEl = document.createElement('div')
+  coverWakeEl.className = 'talker-pocket-wake'
+  coverWakeEl.hidden = true
+  coverInfoEl.appendChild(coverPhaseEl)
+  coverInfoEl.appendChild(coverStatusEl)
+  coverInfoEl.appendChild(coverWakeEl)
+
+  const leaveBtn = document.createElement('button')
+  leaveBtn.type = 'button'
+  leaveBtn.className = 'talker-pocket-leave'
+  leaveBtn.dataset.talker = 'pocket-leave'
+  leaveBtn.textContent = _TALKER_POCKET_LEAVE_LABEL
+  leaveBtn.setAttribute('aria-label', _TALKER_POCKET_LEAVE_ARIA)
+  leaveBtn.setAttribute('_clickable', '')
+
+  cover.appendChild(coverInfoEl)
+  cover.appendChild(leaveBtn)
+
+  const isInsideLeaveBtn = (x, y) => {
+    if (typeof x != 'number' || typeof y != 'number') return true
+    if (typeof leaveBtn.getBoundingClientRect != 'function') return true
+    const r = leaveBtn.getBoundingClientRect()
+    if (!r || !(r.width > 0 && r.height > 0)) return true
+    return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom
+  }
+
+  function cancelPocketHoldTimer() {
+    if (pocketHoldTimer != null) {
+      clearTimeout(pocketHoldTimer)
+      pocketHoldTimer = null
+    }
+    leaveBtn.textContent = _TALKER_POCKET_LEAVE_LABEL
+    leaveBtn.className = 'talker-pocket-leave'
+  }
+
+  function cancelPocketHold() {
+    cancelPocketHoldTimer()
+    pocketHoldActive = false
+    pocketHoldSource = null
+    pocketHoldPointerId = null
+    pocketHoldTouchId = null
+    pocketStartX = null
+    pocketStartY = null
+  }
+
+  function exitPocketMode() {
+    cancelPocketHold()
+    if (!pocketOn) return
+    pocketOn = false
+    if (!isMediaActive()) {
+      teardownMediaSession()
+      if (self.state.open && self.state.phase === 'waiting' && !pauseForHidden() && isSoundsOn()) {
+        startWaitTick()
+      }
+    }
+    render()
+  }
+
+  function startPocketHold(source, x = null, y = null, pointerId = null, touchId = null) {
+    if (self.disposed || !_talker_live() || !isPocketActive() || pocketHoldActive) return
+    pocketHoldActive = true
+    pocketHoldSource = source
+    pocketHoldPointerId = pointerId
+    pocketHoldTouchId = touchId
+    pocketStartX = typeof x == 'number' && Number.isFinite(x) ? x : null
+    pocketStartY = typeof y == 'number' && Number.isFinite(y) ? y : null
+    leaveBtn.textContent = _TALKER_POCKET_HOLDING_LABEL
+    leaveBtn.className = 'talker-pocket-leave holding'
+    pocketHoldTimer = setTimeout(() => {
+      pocketHoldTimer = null
+      if (!pocketHoldActive || self.disposed || !_talker_live() || !isPocketActive()) {
+        cancelPocketHold()
+        return
+      }
+      exitPocketMode()
+    }, _TALKER_POCKET_HOLD_MS)
+  }
+
+  function movePocketHold(x, y) {
+    if (!pocketHoldActive || self.disposed || !_talker_live() || !isPocketActive()) return
+    if (typeof x != 'number' || typeof y != 'number' || !Number.isFinite(x) || !Number.isFinite(y)) return
+    if (!isInsideLeaveBtn(x, y)) cancelPocketHoldTimer()
+    if (pocketStartX != null && pocketStartY != null) {
+      const dx = x - pocketStartX
+      const dy = pocketStartY - y
+      if (Math.hypot(dx, dy) > _TALKER_POCKET_HOLD_SLOP_PX) cancelPocketHoldTimer()
+      if (dy >= _TALKER_POCKET_SWIPE_PX) {
+        exitPocketMode()
+      }
+    }
+  }
+
+  const findTouch = (list, id) => {
+    if (!list || !list.length) return null
+    if (id == null) return list[0]
+    for (let i = 0; i < list.length; i++) {
+      if (list[i]?.identifier === id) return list[i]
+    }
+    return null
+  }
+
+  const swallowCover = e => {
+    e.preventDefault()
+    e.stopPropagation()
+    if (!pocketHoldActive) return
+    if (e.type === 'pointermove') {
+      if (pocketHoldSource === 'pointer') {
+        if (pocketHoldPointerId != null && e.pointerId != null && e.pointerId !== pocketHoldPointerId) return
+        movePocketHold(e.clientX, e.clientY)
+      }
+    } else if (e.type === 'touchmove') {
+      if (pocketHoldSource === 'touch') {
+        const t = findTouch(e.touches, pocketHoldTouchId) ?? findTouch(e.changedTouches, pocketHoldTouchId)
+        if (t) movePocketHold(t.clientX, t.clientY)
+      }
+    } else if (e.type === 'mousemove') {
+      if (pocketHoldSource === 'mouse') movePocketHold(e.clientX, e.clientY)
+    } else if (e.type === 'pointerup' || e.type === 'pointercancel') {
+      if (pocketHoldSource === 'pointer') {
+        if (pocketHoldPointerId != null && e.pointerId != null && e.pointerId !== pocketHoldPointerId) return
+        cancelPocketHold()
+      }
+    } else if (e.type === 'touchend') {
+      if (pocketHoldSource === 'touch') {
+        if (pocketHoldTouchId == null || !e.changedTouches || findTouch(e.changedTouches, pocketHoldTouchId)) {
+          cancelPocketHold()
+        }
+      }
+    } else if (e.type === 'touchcancel') {
+      if (pocketHoldSource === 'touch' || pocketHoldSource === 'pointer') cancelPocketHold()
+    } else if (e.type === 'mouseup') {
+      if (pocketHoldSource === 'mouse') cancelPocketHold()
+    }
+  }
+  for (const ev of _TALKER_POCKET_SWALLOW_EVENTS) {
+    cover.addEventListener(ev, swallowCover, { passive: false })
+  }
+
+  leaveBtn.addEventListener(
+    'pointerdown',
+    e => {
+      e.preventDefault()
+      e.stopPropagation()
+      if (e.pointerType === 'mouse' && typeof e.button == 'number' && e.button !== 0) return
+      if (e.isPrimary === false) return
+      if (pocketHoldActive) cancelPocketHold()
+      startPocketHold('pointer', e.clientX, e.clientY, e.pointerId ?? null, null)
+    },
+    { passive: false }
+  )
+  leaveBtn.addEventListener(
+    'pointermove',
+    e => {
+      e.preventDefault()
+      e.stopPropagation()
+      if (!pocketHoldActive || pocketHoldSource !== 'pointer') return
+      if (pocketHoldPointerId != null && e.pointerId != null && e.pointerId !== pocketHoldPointerId) return
+      movePocketHold(e.clientX, e.clientY)
+    },
+    { passive: false }
+  )
+  const endPointerHold = e => {
+    e.preventDefault()
+    e.stopPropagation()
+    if (!pocketHoldActive || pocketHoldSource !== 'pointer') return
+    if (pocketHoldPointerId != null && e.pointerId != null && e.pointerId !== pocketHoldPointerId) return
+    cancelPocketHold()
+  }
+  for (const ev of ['pointerup', 'pointercancel']) {
+    leaveBtn.addEventListener(ev, endPointerHold, { passive: false })
+  }
+  leaveBtn.addEventListener(
+    'pointerleave',
+    e => {
+      e.preventDefault()
+      e.stopPropagation()
+      if (!pocketHoldActive || pocketHoldSource !== 'pointer') return
+      if (pocketHoldPointerId != null && e.pointerId != null && e.pointerId !== pocketHoldPointerId) return
+      cancelPocketHoldTimer()
+    },
+    { passive: false }
+  )
+  leaveBtn.addEventListener(
+    'touchstart',
+    e => {
+      e.preventDefault()
+      e.stopPropagation()
+      if (pocketHoldActive && (pocketHoldSource === 'pointer' || (e.touches && e.touches.length > 1))) return
+      if (pocketHoldActive) cancelPocketHold()
+      const t = e.changedTouches?.[0] ?? e.touches?.[0] ?? null
+      startPocketHold('touch', t?.clientX, t?.clientY, null, t?.identifier ?? null)
+    },
+    { passive: false }
+  )
+  leaveBtn.addEventListener(
+    'touchmove',
+    e => {
+      e.preventDefault()
+      e.stopPropagation()
+      if (!pocketHoldActive || pocketHoldSource !== 'touch') return
+      const t = findTouch(e.touches, pocketHoldTouchId) ?? findTouch(e.changedTouches, pocketHoldTouchId)
+      if (t) movePocketHold(t.clientX, t.clientY)
+    },
+    { passive: false }
+  )
+  leaveBtn.addEventListener(
+    'touchend',
+    e => {
+      e.preventDefault()
+      e.stopPropagation()
+      if (!pocketHoldActive || pocketHoldSource !== 'touch') return
+      if (pocketHoldTouchId == null || !e.changedTouches || findTouch(e.changedTouches, pocketHoldTouchId)) {
+        cancelPocketHold()
+      }
+    },
+    { passive: false }
+  )
+  leaveBtn.addEventListener(
+    'touchcancel',
+    e => {
+      e.preventDefault()
+      e.stopPropagation()
+      if (pocketHoldActive && (pocketHoldSource === 'touch' || pocketHoldSource === 'pointer')) {
+        cancelPocketHold()
+      }
+    },
+    { passive: false }
+  )
+  leaveBtn.addEventListener(
+    'mousedown',
+    e => {
+      e.preventDefault()
+      e.stopPropagation()
+      if (pocketHoldActive && pocketHoldSource !== 'mouse') return
+      if (typeof e.button == 'number' && e.button !== 0) return
+      if (pocketHoldActive) cancelPocketHold()
+      startPocketHold('mouse', e.clientX, e.clientY, null, null)
+    },
+    { passive: false }
+  )
+  leaveBtn.addEventListener(
+    'mousemove',
+    e => {
+      e.preventDefault()
+      e.stopPropagation()
+      if (!pocketHoldActive || pocketHoldSource !== 'mouse') return
+      movePocketHold(e.clientX, e.clientY)
+    },
+    { passive: false }
+  )
+  leaveBtn.addEventListener(
+    'mouseup',
+    e => {
+      e.preventDefault()
+      e.stopPropagation()
+      if (pocketHoldActive && pocketHoldSource === 'mouse') cancelPocketHold()
+    },
+    { passive: false }
+  )
+  leaveBtn.addEventListener(
+    'mouseleave',
+    e => {
+      e.preventDefault()
+      e.stopPropagation()
+      if (pocketHoldActive && pocketHoldSource === 'mouse') cancelPocketHoldTimer()
+    },
+    { passive: false }
+  )
+  for (const ev of ['click', 'dblclick', 'auxclick', 'wheel', 'contextmenu', 'selectstart', 'dragstart']) {
+    leaveBtn.addEventListener(ev, swallowCover, { passive: false })
+  }
+
   const audio = document.createElement('audio')
   audio.playsInline = true
   audio.setAttribute('playsinline', '')
@@ -1900,6 +2343,8 @@ function _talker_create() {
     if (self.disposed || !_talker_live()) return
     if (self.state.phase === 'listening' || self.state.phase === 'waiting') {
       if (!self.state.open) {
+        pocketOn = false
+        cancelPocketHold()
         self.state = { ...self.state, open: true }
         render()
       }
@@ -1933,7 +2378,7 @@ function _talker_create() {
           ? { type: 'OPEN_IDLE', thread: null }
           : { type: 'OPEN_IDLE' }
     )
-    if (self.state.open && isEarbudsActive()) startKeepaliveAudio()
+    if (self.state.open && isMediaActive()) startKeepaliveAudio()
   }
   for (const ev of ['pointerdown', 'mousedown', 'touchstart']) {
     launcher.addEventListener(ev, stopProp)
@@ -2040,12 +2485,20 @@ function _talker_create() {
     return _talker_read_earbuds_enabled()
   }
 
+  function isPocketActive() {
+    return pocketOn && self.state.open && !self.disposed && _talker_live() && !_talker_is_unavailable()
+  }
+
   function isEarbudsActive() {
     return _talker_has_media_session() && isEarbudsOn()
   }
 
+  function isMediaActive() {
+    return _talker_has_media_session() && (isEarbudsOn() || isPocketActive())
+  }
+
   function keepAliveInBackground() {
-    return self.state.open && isEarbudsActive()
+    return self.state.open && isMediaActive()
   }
 
   function pauseForHidden() {
@@ -2123,7 +2576,7 @@ function _talker_create() {
       self.state.phase !== 'waiting' ||
       pauseForHidden() ||
       !isSoundsOn() ||
-      isEarbudsActive()
+      isMediaActive()
     ) {
       return
     }
@@ -2136,17 +2589,17 @@ function _talker_create() {
         !_talker_live() ||
         self.state.phase !== 'waiting' ||
         pauseForHidden() ||
-        isEarbudsActive()
+        isMediaActive()
       ) {
         return
       }
       playTone('tick')
-      if (isSoundsOn() && !isEarbudsActive()) startWaitTick()
+      if (isSoundsOn() && !isMediaActive()) startWaitTick()
     }, _TALKER_WAIT_TICK_MS)
   }
 
   function startKeepaliveAudio({ force = false, src = null } = {}) {
-    if (self.disposed || !_talker_live() || !self.state.open || !isEarbudsActive() || _talker_is_unavailable()) return
+    if (self.disposed || !_talker_live() || !self.state.open || !isMediaActive() || _talker_is_unavailable()) return
     const wantSrc = src ?? desiredKeepaliveUrl()
     let srcChanged = false
     if (!keepaliveAudio) {
@@ -2188,7 +2641,7 @@ function _talker_create() {
   }
 
   function syncKeepaliveClip() {
-    if (self.disposed || !_talker_live() || !self.state.open || !isEarbudsActive() || _talker_is_unavailable()) return
+    if (self.disposed || !_talker_live() || !self.state.open || !isMediaActive() || _talker_is_unavailable()) return
     if (!keepaliveAudio) return
     const wantSrc = desiredKeepaliveUrl()
     if (keepaliveAudio.src === wantSrc) return
@@ -2298,18 +2751,21 @@ function _talker_create() {
   }
 
   function handleMediaCommand(command) {
-    if (self.disposed || !_talker_live() || !self.state.open || !isEarbudsActive()) return
+    if (self.disposed || !_talker_live() || !self.state.open || !isMediaActive()) return
     const phase = self.state.phase
     const visible = document.visibilityState !== 'hidden'
-    const entry = {
-      time: _talker_local_time(),
-      command,
-      phase,
-      visible,
-      outcome: 'nothing',
+    let entry = null
+    if (isEarbudsActive()) {
+      entry = {
+        time: _talker_local_time(),
+        command,
+        phase,
+        visible,
+        outcome: 'nothing',
+      }
+      tapLog.unshift(entry)
+      if (tapLog.length > _TALKER_TAPS_MAX) tapLog.length = _TALKER_TAPS_MAX
     }
-    tapLog.unshift(entry)
-    if (tapLog.length > _TALKER_TAPS_MAX) tapLog.length = _TALKER_TAPS_MAX
     const unavailable = _talker_is_unavailable()
     const ownsHook = window._voice_talk === voiceTalk
     const blocked = !!window._modal_visible?.() || unavailable || !ownsHook
@@ -2325,7 +2781,7 @@ function _talker_create() {
         setTapOutcome(entry, 'refused:' + _talker_error_name(err))
       }
     }
-    if (!unavailable && ownsHook && self.state.open && isEarbudsActive()) {
+    if (!unavailable && ownsHook && self.state.open && isMediaActive()) {
       try {
         navigator.mediaSession.playbackState = 'playing'
       } catch {}
@@ -2335,7 +2791,7 @@ function _talker_create() {
   }
 
   function syncMediaSession() {
-    const active = !self.disposed && _talker_live() && self.state.open && isEarbudsActive()
+    const active = !self.disposed && _talker_live() && self.state.open && isMediaActive()
     if (!active) {
       teardownMediaSession()
       return
@@ -2453,10 +2909,11 @@ function _talker_create() {
     !self.disposed &&
     _talker_live() &&
     self.state.open &&
-    self.state.phase !== 'idle' &&
+    (self.state.phase !== 'idle' || isPocketActive()) &&
     document.visibilityState !== 'hidden'
 
   function releaseWakeLock() {
+    wakeLockReqId++
     wakeLockPending = false
     const lock = wakeLock
     wakeLock = null
@@ -2471,6 +2928,7 @@ function _talker_create() {
     if (!needsWakeLock()) return
     if (!force && wakeLock && wakeLock.released !== true) return
     if (wakeLockPending) return
+    const reqId = ++wakeLockReqId
     wakeLockPending = true
     try {
       const wl = typeof navigator != 'undefined' ? navigator.wakeLock : null
@@ -2485,13 +2943,26 @@ function _talker_create() {
       }
       p.then(
         sentinel => {
+          if (reqId !== wakeLockReqId) {
+            if (sentinel && typeof sentinel == 'object') {
+              try {
+                const r = sentinel.release?.()
+                if (r && typeof r.catch == 'function') r.catch(() => {})
+              } catch {}
+            }
+            return
+          }
           wakeLockPending = false
-          if (!sentinel || typeof sentinel != 'object') return
+          if (!sentinel || typeof sentinel != 'object') {
+            if (!self.disposed && _talker_live()) renderCover()
+            return
+          }
           if (!needsWakeLock()) {
             try {
               const r = sentinel.release?.()
               if (r && typeof r.catch == 'function') r.catch(() => {})
             } catch {}
+            if (!self.disposed && _talker_live()) renderCover()
             return
           }
           const prev = wakeLock
@@ -2505,17 +2976,23 @@ function _talker_create() {
           if (typeof sentinel.addEventListener == 'function') {
             try {
               sentinel.addEventListener('release', () => {
-                if (wakeLock === sentinel) wakeLock = null
+                if (wakeLock === sentinel) {
+                  wakeLock = null
+                  if (!self.disposed && _talker_live()) renderCover()
+                }
               })
             } catch {}
           }
+          if (!self.disposed && _talker_live()) renderCover()
         },
         () => {
+          if (reqId !== wakeLockReqId) return
           wakeLockPending = false
+          if (!self.disposed && _talker_live()) renderCover()
         }
       )
     } catch {
-      wakeLockPending = false
+      if (reqId === wakeLockReqId) wakeLockPending = false
     }
   }
 
@@ -2582,7 +3059,7 @@ function _talker_create() {
       !self.disposed &&
       _talker_live() &&
       self.state.open &&
-      isEarbudsActive() &&
+      isMediaActive() &&
       !_talker_is_unavailable()
     ) {
       startKeepaliveAudio({ force: true })
@@ -2628,16 +3105,57 @@ function _talker_create() {
     stopAudio()
   }
 
+  function renderCover() {
+    const active = isPocketActive()
+    if (!active) {
+      if (pocketHoldActive) cancelPocketHold()
+      if (coverMounted) {
+        cover.remove()
+        coverMounted = false
+      }
+      coverPhaseEl.textContent = ''
+      coverStatusEl.textContent = ''
+      coverStatusEl.hidden = true
+      coverWakeEl.textContent = ''
+      coverWakeEl.hidden = true
+      return
+    }
+    const st = self.state
+    if (!coverMounted) {
+      document.body.appendChild(cover)
+      coverMounted = true
+    }
+    coverPhaseEl.textContent = _TALKER_PHASE_LABEL[st.phase] ?? 'Voice'
+    coverStatusEl.hidden = !st.status
+    coverStatusEl.textContent = st.status
+    const showWakeWarn =
+      document.visibilityState !== 'hidden' && !wakeLockPending && (!wakeLock || wakeLock.released === true)
+    coverWakeEl.hidden = !showWakeWarn
+    coverWakeEl.textContent = showWakeWarn ? _TALKER_POCKET_WAKE_WARN : ''
+  }
+
   function render() {
     if (self.disposed || !_talker_live()) {
+      pocketOn = false
+      cancelPocketHold()
+      if (coverMounted) {
+        cover.remove()
+        coverMounted = false
+      }
       wakeLockAttempted = false
       releaseWakeLock()
       return
     }
     const st = self.state
+    if (!st.open || _talker_is_unavailable()) {
+      if (pocketOn || pocketHoldActive) {
+        pocketOn = false
+        cancelPocketHold()
+      }
+    }
     syncMediaSession()
     syncWakeLock()
-    if (isEarbudsActive()) stopWaitTick()
+    if (isMediaActive()) stopWaitTick()
     syncKeepaliveClip()
     if (!st.open || !isSoundsOn()) closeToneAudio()
     panel.hidden = !st.open
@@ -2647,6 +3165,7 @@ function _talker_create() {
       sharedOrigin: _talker_is_shared_origin(),
       fixedShared: _talker_is_fixed_shared_view(),
     })
+    renderCover()
     if (!st.open) {
       transcriptEl.hidden = true
       finalEl.textContent = ''
@@ -2688,7 +3207,9 @@ function _talker_create() {
     soundsBtn.setAttribute('aria-pressed', soundsOn ? 'true' : 'false')
     const hasMedia = _talker_has_media_session()
     if (hasMedia && !earbudsSwitchMounted) {
+      pocketBtn.remove()
       optionsEl.appendChild(earbudsBtn)
+      optionsEl.appendChild(pocketBtn)
       earbudsSwitchMounted = true
       for (const el of placedBtns) {
         if (el.dataset.talkerPlace === 'options') {
@@ -2705,6 +3226,9 @@ function _talker_create() {
       earbudsBtn.className = 'talker-switch' + (earbudsOn ? ' on' : '')
       earbudsBtn.setAttribute('aria-pressed', earbudsOn ? 'true' : 'false')
     }
+    const pocketActive = isPocketActive()
+    pocketBtn.className = 'talker-switch' + (pocketActive ? ' on' : '')
+    pocketBtn.setAttribute('aria-pressed', pocketActive ? 'true' : 'false')
     const showTaps = isEarbudsActive()
     tapsEl.hidden = !showTaps
     tapsEl.textContent = showTaps ? _talker_format_taps_line(tapLog) : ''
@@ -2786,6 +3310,10 @@ function _talker_create() {
     const prev = self.state
     const hadReplay = prev.hasReplay
     self.state = _talker_transition(prev, event)
+    if (!self.state.open || (!prev.open && self.state.open)) {
+      pocketOn = false
+      cancelPocketHold()
+    }
     if (hadReplay && !self.state.hasReplay) clearAudioUrl()
     if (self.state.phase !== 'waiting') {
       stopWaitTick()
@@ -2839,7 +3367,7 @@ function _talker_create() {
     audio.onended = () => {
       if (audioGen !== playId || self.disposed || !_talker_live()) return
       dispatch({ type: 'SPEAK_DONE', status: '' })
-      if (self.state.open && isEarbudsActive()) startKeepaliveAudio()
+      if (self.state.open && isMediaActive()) startKeepaliveAudio()
     }
     audio.onerror = () => {
       if (audioGen !== playId || self.disposed || !_talker_live()) return
@@ -2984,7 +3512,7 @@ function _talker_create() {
       if (audioGen !== playId) return
       if (statusAudioPlayId === playId) statusAudioPlayId = null
       clearStatusAudioUrl()
-      if (!self.disposed && _talker_live() && self.state.open && isEarbudsActive()) startKeepaliveAudio()
+      if (!self.disposed && _talker_live() && self.state.open && isMediaActive()) startKeepaliveAudio()
     }
     audio.onerror = () => {
       if (audioGen !== playId) return
@@ -3482,7 +4010,7 @@ function _talker_create() {
     capture = cap
     setTapOutcome(tapEntry, 'requested')
     dispatch({ ...openEvent, type: 'START_LISTEN', status: 'Starting microphone...' })
-    if (self.state.open && isEarbudsActive()) startKeepaliveAudio()
+    if (self.state.open && isMediaActive()) startKeepaliveAudio()
 
     const abortIfInactive = () => {
       const hidden = document.visibilityState === 'hidden'
@@ -3827,7 +4355,7 @@ function _talker_create() {
       unlockToneAudio()
     }
     submitText(clean, parentThread, runGen, { ...openEvent, type: 'START_WAIT', status: 'Creating chat...' })
-    if (self.state.open && isEarbudsActive()) startKeepaliveAudio()
+    if (self.state.open && isMediaActive()) startKeepaliveAudio()
   }
 
   function promptKeysThen(openEvent, onReady, { unlockOnConfirm = false } = {}) {
@@ -3897,7 +4425,11 @@ function _talker_create() {
     const tapEntry = opts?.tapEntry ?? null
     if (action === 'talk') {
       if (self.state.phase === 'listening' || self.state.phase === 'waiting') {
-        if (!self.state.open) self.state = { ...self.state, open: true }
+        if (!self.state.open) {
+          pocketOn = false
+          cancelPocketHold()
+          self.state = { ...self.state, open: true }
+        }
         render()
         return
       }
@@ -3952,14 +4484,14 @@ function _talker_create() {
         restoreDraftOnCreateFail: draft,
         restoreNewChatOnCreateFail: prevNewChat,
       })
-      if (self.state.open && isEarbudsActive()) startKeepaliveAudio()
+      if (self.state.open && isMediaActive()) startKeepaliveAudio()
     } else if (action === 'discard_draft') {
       if (self.state.phase !== 'idle' || !self.state.draft) return
       dispatch({ type: 'DISCARD_DRAFT', status: '' })
     } else if (action === 'send') {
       resumeToneAudio()
       finalizeListening(tapEntry)
-      if (self.state.open && isEarbudsActive()) startKeepaliveAudio()
+      if (self.state.open && isMediaActive()) startKeepaliveAudio()
     } else if (action === 'cancel') {
       resumeToneAudio()
       const wasWaiting = self.state.phase === 'waiting'
@@ -3969,18 +4501,18 @@ function _talker_create() {
         type: 'CANCEL',
         status: typeof opts?.status == 'string' ? opts.status : wasWaiting ? 'Cancelled (chat continues).' : 'Cancelled.',
       })
-      if (self.state.open && isEarbudsActive()) startKeepaliveAudio()
+      if (self.state.open && isMediaActive()) startKeepaliveAudio()
     } else if (action === 'stop') {
       resumeToneAudio()
       stopStatusSpeech()
       stopAudio()
       setTapOutcome(tapEntry, 'stopped')
       dispatch({ type: 'STOP_SPEAK', status: 'Stopped.' })
-      if (self.state.open && isEarbudsActive()) startKeepaliveAudio()
+      if (self.state.open && isMediaActive()) startKeepaliveAudio()
     } else if (action === 'replay') {
       resumeToneAudio()
       playStoredAudio()
-      if (self.state.open && isEarbudsActive()) startKeepaliveAudio()
+      if (self.state.open && isMediaActive()) startKeepaliveAudio()
     } else if (action === 'keys') {
       openKeysDialog()
     } else if (action === 'sounds') {
@@ -4012,12 +4544,42 @@ function _talker_create() {
         unlockToneAudio()
         syncMediaSession()
         startKeepaliveAudio()
-      } else {
+      } else if (!isMediaActive()) {
         teardownMediaSession()
         if (self.state.phase === 'waiting' && !pauseForHidden() && isSoundsOn()) startWaitTick()
       }
       render()
+    } else if (action === 'pocket') {
+      if (pocketOn) {
+        exitPocketMode()
+        return
+      }
+      if (
+        self.disposed ||
+        !_talker_live() ||
+        !self.state.open ||
+        _talker_is_unavailable() ||
+        window._modal_visible?.()
+      ) {
+        render()
+        return
+      }
+      pocketOn = true
+      try {
+        if (typeof document.activeElement?.blur == 'function') document.activeElement.blur()
+      } catch {}
+      if (isMediaActive()) {
+        stopWaitTick()
+        if (self.state.phase !== 'speaking' && statusAudioPlayId == null) unlockAudio()
+        unlockToneAudio()
+        syncMediaSession()
+        startKeepaliveAudio()
+      }
+      if (!wakeLock || wakeLock.released === true) syncWakeLock({ force: true })
+      render()
     } else if (action === 'close') {
+      cancelPocketHold()
+      pocketOn = false
       gen++
       stopActivity({ reclaimKeepalive: false })
       closeToneAudio()
@@ -4032,8 +4594,10 @@ function _talker_create() {
       self.dispose()
       return
     }
+    cancelPocketHold()
     wakeLockAttempted = false
     releaseWakeLock()
+    if (isPocketActive()) renderCover()
     if (self.state.phase === 'listening') {
       gen++
       let kept = { kind: 'none', text: '' }
@@ -4080,9 +4644,10 @@ function _talker_create() {
       self.dispose()
       return
     }
-    if (document.visibilityState === 'visible' && self.state.open && self.state.phase !== 'idle') {
+    if (document.visibilityState === 'visible' && needsWakeLock()) {
       syncWakeLock({ force: true })
     }
+    if (isPocketActive()) renderCover()
     if (document.visibilityState === 'visible' && self.state.phase === 'waiting') {
       if (pendingPlayGen === gen && audioUrl) {
         pendingPlayGen = null
@@ -4100,13 +4665,19 @@ function _talker_create() {
     }
   }
   const onPageHide = () => stopForBackground()
+  const onBlur = () => cancelPocketHold()
   document.addEventListener('visibilitychange', onVisibility)
   window.addEventListener('pagehide', onPageHide)
+  window.addEventListener('blur', onBlur)
 
   const voiceTalk = function (opts = null) {
     if (self.disposed || !_talker_live()) return
     if (self.state.phase === 'listening' || self.state.phase === 'waiting') {
-      if (!self.state.open) self.state = { ...self.state, open: true }
+      if (!self.state.open) {
+        pocketOn = false
+        cancelPocketHold()
+        self.state = { ...self.state, open: true }
+      }
       render()
       return
     }
@@ -4140,6 +4711,8 @@ function _talker_create() {
     if (self.disposed) return
     self.disposed = true
     gen++
+    cancelPocketHold()
+    pocketOn = false
     wakeLockAttempted = false
     releaseWakeLock()
     self.state = { ...self.state, draft: '', open: false, phase: 'idle' }
@@ -4149,6 +4722,12 @@ function _talker_create() {
     clearAudioUrl()
     document.removeEventListener('visibilitychange', onVisibility)
     window.removeEventListener('pagehide', onPageHide)
+    window.removeEventListener('blur', onBlur)
+    cover.remove()
+    coverMounted = false
+    coverPhaseEl.textContent = ''
+    coverStatusEl.textContent = ''
+    coverWakeEl.textContent = ''
     launcher.hidden = true
     launcher.remove()
     panel.remove()
