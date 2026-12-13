@@ -41235,8 +41235,11 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           s.win._name_item_default = async id => {
             defaultCalls.push(id)
             const it = s.list.find(x => x.id == id)
-            if (!it) return null
-            it.text = `#thread_0 ${it.text}`
+            if (!it || it.editing || it.editable === false) return null
+            const caps = s.win._write_confirm_length
+            const next = `#thread_0 ${it.text}`
+            if (caps && next.length >= caps.whole) return null
+            it.text = next
             s.reindex()
             return '#thread_0'
           }
@@ -41459,46 +41462,47 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         {
           const { s } = makeHelperStage()
           const macroOpen = '<' + '<'
+          const uh1Text = `## ${macroOpen}link_eval(_this, "x")>> ${macroOpen} <b> #todo</b> #_agent/vault **Buy** _fresh_ [apples](https://a.example) \`now\` ~~old~~\nsecret second line`
+          const uh1Tags = parseTags(uh1Text.toLowerCase())
           s.add('uh1', {
             saved_id: 'sv-uh1',
             label: '',
             name: 'id:uh1',
-            tags: ['#todo'],
-            text: `## ${macroOpen}link_eval(_this, "x")>> ${macroOpen} <b>#todo</b> #_agent/vault **Buy** _fresh_ [apples](https://a.example) \`now\` ~~old~~\nsecret second line`,
+            tags: uh1Tags.all,
+            tags_visible: uh1Tags.visible,
+            tags_hidden: uh1Tags.hidden,
+            tags_raw: uh1Tags.raw,
+            text: uh1Text,
           })
+          const uh2Text = `${macroOpen} #todo **Check** _voice_helpers_ [[docs/a|notes]]`
+          const uh2Tags = parseTags(uh2Text.toLowerCase())
           s.add('uh2', {
             saved_id: 'sv-uh2',
-            tags: ['#todo'],
-            text: `${macroOpen} #todo **Check** _voice_helpers_ [[docs/a|notes]]`,
+            label: '',
+            name: 'id:uh2',
+            tags: uh2Tags.all,
+            tags_visible: uh2Tags.visible,
+            tags_hidden: uh2Tags.hidden,
+            tags_raw: uh2Tags.raw,
+            text: uh2Text,
           })
           selectOn(s, 'id:uh1')
           const hostile1 = s.win._voice_talk_selected()
           selectOn(s, 'id:uh2')
           const hostile2 = s.win._voice_talk_selected()
-          const plainWordsOnly = label =>
-            typeof label == 'string' &&
-            /^[A-Za-z ]+$/.test(label) &&
-            !label.includes('#') &&
-            !label.includes('<') &&
-            !label.includes('>') &&
-            !label.includes('*') &&
-            !label.includes('_') &&
-            !label.includes('`') &&
-            !label.includes('[') &&
-            !label.includes('~')
           check(
             'window._voice_talk_selected hostile row: markup, macro opener, and tags yield plain words only',
             {
+              uh1HasTodo: uh1Tags.visible.includes('#todo'),
+              uh2HasTodo: uh2Tags.visible.includes('#todo'),
               hostile1,
               hostile2,
-              plain1: plainWordsOnly(hostile1?.label),
-              plain2: plainWordsOnly(hostile2?.label),
             },
             {
+              uh1HasTodo: true,
+              uh2HasTodo: true,
               hostile1: { id: 'uh1', saved_id: 'sv-uh1', name: '', label: 'Buy fresh apples now old', canAutoName: true },
               hostile2: { id: 'uh2', saved_id: 'sv-uh2', name: '', label: 'Check voice helpers notes', canAutoName: true },
-              plain1: true,
-              plain2: true,
             }
           )
         }
@@ -41790,10 +41794,10 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           )
         }
 
-        // (h) Sitting 2: 200,000-character repeated unclosed openers yield short plain labels or 'item'
+        // (h) Sitting 2/3: repeated unclosed openers past the 400-char cut yield short plain labels or 'item' (200k-char benchmark lives under tmp/)
         {
           const { s } = makeHelperStage()
-          const N = 100000
+          const N = 250
           s.add('uo1', { saved_id: 'sv-uo1', tags: ['#todo'], text: '[['.repeat(N) + '\n#todo' })
           s.add('uo2', { saved_id: 'sv-uo2', tags: ['#todo'], text: '!['.repeat(N) + '\n#todo' })
           s.add('uo3', { saved_id: 'sv-uo3', tags: ['#todo'], text: '<a'.repeat(N) + '\n#todo' })
@@ -41807,13 +41811,426 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           const openTags = pick('uo3')
           const openLink = pick('uo4')
           check(
-            'window._voice_talk_selected: 200,000-char repeated unclosed openers return short plain labels',
+            'window._voice_talk_selected: repeated unclosed openers return short plain labels',
             { openWiki, openImage, openTags, openLink },
             {
               openWiki: { id: 'uo1', saved_id: 'sv-uo1', name: '', label: 'item', canAutoName: true },
               openImage: { id: 'uo2', saved_id: 'sv-uo2', name: '', label: '!'.repeat(37) + '...', canAutoName: true },
               openTags: { id: 'uo3', saved_id: 'sv-uo3', name: '', label: 'a '.repeat(18) + 'a...', canAutoName: true },
               openLink: { id: 'uo4', saved_id: 'sv-uo4', name: '', label: 'x('.repeat(18) + 'x...', canAutoName: true },
+            }
+          )
+        }
+
+        // (i) Sitting 3 Fix 1: returned name must resolve to the same id and saved_id under the app's real index/lookup rules
+        {
+          // Mirror index.svelte lines 131-141, 5695-5748, 5820-5850: index key comes from parseTags(text.toLowerCase()),
+          // display name is header.slice(0, label.length), and _item('#...') looks up ONLY name.toLowerCase() with no aliases.
+          const makeRealLookupStage = () => {
+            const s = makeTalkStage({ rows: [{ id: 'a' }, { id: 'b' }, { id: 'ist' }, { id: 'c' }, { id: 'ok1' }, { id: 'u1' }] })
+            s.win._server_confirmed = true
+            s.win._server_current = true
+            s.win._write_confirm_length = Object.freeze({ whole: 512 * 1024, block: 256 * 1024 })
+            const defaultCalls = []
+            const realIdsFromLabel = new Map()
+            const byId = new Map()
+            const bySaved = new Map()
+            const realReindex = () => {
+              realIdsFromLabel.clear()
+              byId.clear()
+              bySaved.clear()
+              for (const it of s.list) {
+                const raw = String(it.text ?? '')
+                const lctext = raw.toLowerCase()
+                const parsed = parseTags(lctext)
+                it.tags = parsed.all
+                it.tags_visible = parsed.visible
+                it.tags_hidden = parsed.hidden
+                it.tags_raw = parsed.raw
+                const header = raw.match(/^(?:\s*<.*>\s*)*([^\n]*)/).pop().trim()
+                const lcLabel = parsed.visible[0] && header.toLowerCase().startsWith(parsed.visible[0]) ? parsed.visible[0] : ''
+                it._lcLabel = lcLabel
+                it.label = header.slice(0, lcLabel.length)
+                if (lcLabel) {
+                  const arr = realIdsFromLabel.get(lcLabel) ?? []
+                  arr.push(it.id)
+                  realIdsFromLabel.set(lcLabel, arr)
+                }
+                byId.set(it.id, it)
+                if (it.saved_id) bySaved.set(it.saved_id, it)
+              }
+              for (const it of s.list) {
+                const ids = it._lcLabel ? realIdsFromLabel.get(it._lcLabel) : null
+                const unique = !!ids && ids.length == 1 && it._lcLabel != '#log'
+                it.name = unique ? it.label : 'id:' + it.id
+              }
+            }
+            const realLookup = ref => {
+              if (!ref || typeof ref != 'string') return null
+              if (ref.startsWith('#')) {
+                const ids = realIdsFromLabel.get(ref.toLowerCase())
+                return ids && ids.length == 1 ? byId.get(ids[0]) ?? null : null
+              }
+              const raw = ref.startsWith('id:') ? ref.slice(3) : ref
+              return bySaved.get(raw) ?? byId.get(raw) ?? null
+            }
+            s.env._item = (ref, silent) => realLookup(ref)
+            s.env._exists = (ref, multiple = true) => {
+              if (!ref || typeof ref != 'string') return false
+              if (ref.startsWith('#')) {
+                const ids = realIdsFromLabel.get(ref.toLowerCase())
+                return multiple ? (ids?.length ?? 0) > 0 : ids?.length == 1
+              }
+              const raw = ref.startsWith('id:') ? ref.slice(3) : ref
+              return bySaved.has(raw) || byId.has(raw)
+            }
+            s.win._name_item = () => Promise.resolve('#manual')
+            s.win._name_item_default = async id => {
+              defaultCalls.push(id)
+              const it = s.list.find(x => x.id == id)
+              if (!it || it.editing || it.editable === false) return null
+              const next = `#thread_0 ${it.text}`
+              if (next.length >= s.win._write_confirm_length.whole) return null
+              it.text = next
+              realReindex()
+              return '#thread_0'
+            }
+            const addReal = (id, saved_id, itemText) => {
+              const it = s.add(id, { saved_id, text: itemText, tags: ['#todo'] })
+              it.editing = false
+              it.editable = true
+              realReindex()
+              return it
+            }
+            return { s, defaultCalls, realReindex, realLookup, addReal }
+          }
+
+          const { s, defaultCalls, realReindex, realLookup, addReal } = makeRealLookupStage()
+          const sigmaUpper = '#\u039F\u03A3'
+          const sigmaFinal = '#\u03BF\u03C2'
+          const sigmaUpper2 = '#\u0391\u03A3'
+          const sigmaFinal2 = '#\u03B1\u03C2'
+          const sigmaUpper3 = '#\u0395\u03A3'
+          const sigmaFinal3 = '#\u03B5\u03C2'
+          const aItem = addReal('a', 'sv-a', `${sigmaUpper}.A #todo trip`)
+          const bItem = addReal('b', 'sv-b', `${sigmaFinal} #todo another`)
+          const b2Item = addReal('b2', 'sv-b2', `${sigmaFinal2} #todo decoy2`)
+          const b3Item = addReal('b3', 'sv-b3', `${sigmaFinal3} #todo decoy3`)
+          const istItem = addReal('ist', 'sv-ist', '#\u0130stanbul #todo trip')
+          const cItem = addReal('c', 'sv-c', '#good #todo ok')
+          const okItem = addReal('ok1', 'sv-ok1', '#normal #todo fine')
+          const uItem = addReal('u1', 'sv-u1', 'plain #todo task')
+
+          const aBefore = aItem.text
+          const istBefore = istItem.text
+          const bBefore = bItem.text
+
+          // (1) Different match (Greek sigma): A's name '#\u039F\u03A3' resolves to B; raw _talk_target sees A, both helpers refuse without writing
+          const aName = aItem.name
+          const aLookupTarget = realLookup(aName)?.id ?? null
+          selectOn(s, 'id:sv-a')
+          const rawTargetA = s.win._voice_talk_target()
+          const sigmaSelA = s.win._voice_talk_selected()
+          const sigmaEnsureA = await s.win._voice_talk_ensure_name({ id: 'a', saved_id: 'sv-a' })
+
+          // (2) Miss (U+0130 dotted I): display name '#\u0130stanbul ' has trailing space; raw _talk_target sees ist, lookup misses, both helpers refuse
+          const istName = istItem.name
+          const istLookupTarget = realLookup(istName)?.id ?? null
+          selectOn(s, 'id:sv-ist')
+          const rawTargetIst = s.win._voice_talk_target()
+          const istSel = s.win._voice_talk_selected()
+          const istEnsure = await s.win._voice_talk_ensure_name({ id: 'ist', saved_id: 'sv-ist' })
+
+          // (3) Ref taken while name was good, then item's name changes so lookup selects b2 -> cannot-name, no write
+          selectOn(s, '#good')
+          const goodBeforeChange = s.win._voice_talk_selected()
+          cItem.text = `${sigmaUpper2}.C #todo changed`
+          realReindex()
+          const cAfterName = cItem.name
+          const cAfterLookup = realLookup(cAfterName)?.id ?? null
+          const cAfterChangeText = cItem.text
+          const changedEnsure = await s.win._voice_talk_ensure_name({ id: goodBeforeChange.id, saved_id: goodBeforeChange.saved_id })
+
+          // (4) Ordinary named item still succeeds without renaming, and unnamed item is still named once
+          selectOn(s, '#normal')
+          const normalSel = s.win._voice_talk_selected()
+          selectOn(s, '')
+          const normalEnsure = await s.win._voice_talk_ensure_name({ id: okItem.id, saved_id: okItem.saved_id })
+          selectOn(s, 'id:sv-u1')
+          const unnamedSel = s.win._voice_talk_selected()
+          const unnamedEnsure = await s.win._voice_talk_ensure_name({ id: uItem.id, saved_id: uItem.saved_id })
+
+          // (5) Post-naming round-trip check: if namer writes a name whose lookup resolves to b3, ensure returns cannot-name with no retry
+          const uBad = addReal('ub', 'sv-ub', 'second unnamed #todo')
+          const callsBeforeBad = defaultCalls.length
+          s.win._name_item_default = async id => {
+            defaultCalls.push(id)
+            const it = s.list.find(x => x.id == id)
+            it.text = `${sigmaUpper3}.U ${it.text}`
+            realReindex()
+            return sigmaUpper3
+          }
+          selectOn(s, 'id:sv-ub')
+          const badPostNameEnsure = await s.win._voice_talk_ensure_name({ id: uBad.id, saved_id: uBad.saved_id })
+          const badPostNameCalls = defaultCalls.length - callsBeforeBad
+          const badPostNameLookup = realLookup(uBad.name)?.id ?? null
+
+          check(
+            'window._voice_talk_selected & _ensure_name Fix 1: returned name must look up same id and saved_id (sigma collision, U+0130 miss, changed name, post-naming)',
+            {
+              aName,
+              aLookupTarget,
+              rawTargetAId: rawTargetA?.id ?? null,
+              rawTargetAName: rawTargetA?.name ?? null,
+              sigmaSelA,
+              sigmaEnsureA,
+              aUnchanged: aItem.text === aBefore,
+              bUnchanged: bItem.text === bBefore && b2Item.id === 'b2' && b3Item.id === 'b3',
+              istName,
+              istLookupTarget,
+              rawTargetIstId: rawTargetIst?.id ?? null,
+              istSel,
+              istEnsure,
+              istUnchanged: istItem.text === istBefore,
+              goodBeforeChange,
+              cAfterName,
+              cAfterLookup,
+              changedEnsure,
+              cUnchanged: cItem.text === cAfterChangeText,
+              normalSel,
+              normalEnsure,
+              unnamedSel,
+              unnamedEnsure,
+              defaultCallsBeforeBad: defaultCalls.slice(0, callsBeforeBad),
+              badPostNameEnsure,
+              badPostNameCalls,
+              badPostNameLookup,
+            },
+            {
+              aName: sigmaUpper,
+              aLookupTarget: 'b',
+              rawTargetAId: 'a',
+              rawTargetAName: sigmaUpper,
+              sigmaSelA: null,
+              sigmaEnsureA: { ok: false, reason: 'cannot-name' },
+              aUnchanged: true,
+              bUnchanged: true,
+              istName: '#\u0130stanbul ',
+              istLookupTarget: null,
+              rawTargetIstId: 'ist',
+              istSel: null,
+              istEnsure: { ok: false, reason: 'cannot-name' },
+              istUnchanged: true,
+              goodBeforeChange: { id: 'c', saved_id: 'sv-c', name: '#good', label: '#good', canAutoName: false },
+              cAfterName: sigmaUpper2,
+              cAfterLookup: 'b2',
+              changedEnsure: { ok: false, reason: 'cannot-name' },
+              cUnchanged: true,
+              normalSel: { id: 'ok1', saved_id: 'sv-ok1', name: '#normal', label: '#normal', canAutoName: false },
+              normalEnsure: { ok: true, id: 'ok1', saved_id: 'sv-ok1', name: '#normal', label: '#normal' },
+              unnamedSel: { id: 'u1', saved_id: 'sv-u1', name: '', label: 'plain task', canAutoName: true },
+              unnamedEnsure: { ok: true, id: 'u1', saved_id: 'sv-u1', name: '#thread_0', label: '#thread_0' },
+              defaultCallsBeforeBad: ['u1'],
+              badPostNameEnsure: { ok: false, reason: 'cannot-name' },
+              badPostNameCalls: 1,
+              badPostNameLookup: 'b3',
+            }
+          )
+        }
+
+        // (j) Sitting 3 Fix 2: _talk_selected refuses unnamed target whenever app's nameItemDefault would refuse; restoring enables canAutoName and one naming
+        {
+          const WHOLE = 512 * 1024
+          const makeFix2Stage = () => {
+            const h = makeHelperStage()
+            h.s.win._write_confirm_length = Object.freeze({ whole: WHOLE, block: 256 * 1024 })
+            const u = h.s.list.find(x => x.id == 'u1')
+            u.editing = false
+            u.editable = true
+            selectOn(h.s, 'id:u1')
+            return { ...h, u }
+          }
+
+          // Helper: verify blocked selection returns null with 0 namer calls, then after restore returns canAutoName: true and one send names once
+          const runCase = async (blockFn, restoreFn) => {
+            const { s, u, defaultCalls, manualCalls } = makeFix2Stage()
+            blockFn(s, u)
+            const whileBlocked = s.win._voice_talk_selected()
+            const callsWhileBlocked = defaultCalls.length + manualCalls.length
+            restoreFn(s, u)
+            const afterRestore = s.win._voice_talk_selected()
+            const sendAfterRestore = afterRestore ? await s.win._voice_talk_ensure_name(afterRestore) : null
+            return {
+              whileBlocked,
+              callsWhileBlocked,
+              restoredCanAutoName: afterRestore?.canAutoName ?? null,
+              sendOk: sendAfterRestore?.ok ?? null,
+              sendName: sendAfterRestore?.name ?? null,
+              defaultCalls,
+              manualCalls,
+            }
+          }
+
+          const origItemMissing = (s) => {
+            const orig = s.env._item
+            s._origItem = orig
+            s.env._item = (ref, silent) => (ref === 'sv-u1' ? null : orig(ref, silent))
+          }
+          const savedMissing = await runCase(
+            s => origItemMissing(s),
+            s => { s.env._item = s._origItem }
+          )
+
+          const savedIdDiffers = await runCase(
+            (s, u) => {
+              const orig = s.env._item
+              s._origItem = orig
+              s.env._item = (ref, silent) => (ref === 'sv-u1' ? { ...u, id: 'other-id' } : orig(ref, silent))
+            },
+            s => { s.env._item = s._origItem }
+          )
+
+          const whileEditing = await runCase(
+            (_s, u) => { u.editing = true },
+            (_s, u) => { u.editing = false }
+          )
+
+          const whileLocked = await runCase(
+            (_s, u) => { u.editable = false },
+            (_s, u) => { u.editable = true }
+          )
+
+          const whileReadonly = await runCase(
+            s => { s.win._readonly = true },
+            s => { delete s.win._readonly }
+          )
+
+          const whileFixedView = await runCase(
+            s => { s.env.location.search = '?shared=1' },
+            s => { s.env.location.search = '' }
+          )
+
+          const whileAccountLeft = await runCase(
+            s => { s.win._notification_account_left = true },
+            s => { delete s.win._notification_account_left }
+          )
+
+          // Size refusal: text.length === 524278 (+10 === 524288 === whole) refused; 524277 (+10 === 524287 < 524288) allowed & named once
+          const pad = n => 'x #todo ' + 'a'.repeat(n - 8)
+          const whileTooLarge = await runCase(
+            (_s, u) => { u.text = pad(WHOLE - 10) },
+            (_s, u) => { u.text = pad(WHOLE - 11) }
+          )
+
+          const expectOk = {
+            whileBlocked: null,
+            callsWhileBlocked: 0,
+            restoredCanAutoName: true,
+            sendOk: true,
+            sendName: '#thread_0',
+            defaultCalls: ['u1'],
+            manualCalls: [],
+          }
+
+          // Also confirm our realistic stand-in namer itself refuses editing, locked, and oversized text
+          const stRefuse = makeFix2Stage()
+          stRefuse.u.editing = true
+          const ensureWhileEditing = await stRefuse.s.win._voice_talk_ensure_name({ id: 'u1', saved_id: 'sv-u1' })
+          stRefuse.u.editing = false
+          stRefuse.u.editable = false
+          const ensureWhileLocked = await stRefuse.s.win._voice_talk_ensure_name({ id: 'u1', saved_id: 'sv-u1' })
+          stRefuse.u.editable = true
+          stRefuse.u.text = pad(WHOLE - 10)
+          const ensureWhileTooLarge = await stRefuse.s.win._voice_talk_ensure_name({ id: 'u1', saved_id: 'sv-u1' })
+
+          check(
+            'window._voice_talk_selected Fix 2: refuses unnamed target when saved lookup fails, editing, locked, readonly, fixed view, account left, or text hits size cap',
+            {
+              savedMissing,
+              savedIdDiffers,
+              whileEditing,
+              whileLocked,
+              whileReadonly,
+              whileFixedView,
+              whileAccountLeft,
+              whileTooLarge,
+              ensureWhileEditing,
+              ensureWhileLocked,
+              ensureWhileTooLarge,
+            },
+            {
+              savedMissing: expectOk,
+              savedIdDiffers: expectOk,
+              whileEditing: expectOk,
+              whileLocked: expectOk,
+              whileReadonly: expectOk,
+              whileFixedView: expectOk,
+              whileAccountLeft: expectOk,
+              whileTooLarge: expectOk,
+              ensureWhileEditing: { ok: false, reason: 'cannot-name' },
+              ensureWhileLocked: { ok: false, reason: 'cannot-name' },
+              ensureWhileTooLarge: { ok: false, reason: 'cannot-name' },
+            }
+          )
+        }
+
+        // (k1) Sitting 3 label cut 1: unclosed HTML comment on first line is dropped from its opener on
+        {
+          const { s } = makeHelperStage()
+          s.add('ucm1', { saved_id: 'sv-ucm1', tags: ['#todo'], text: 'Review <!-- hidden\nstill hidden -->\n#todo' })
+          s.add('ucm2', { saved_id: 'sv-ucm2', tags: ['#todo'], text: 'Review <!-- one --> mid <!-- tail\n#todo' })
+          s.add('ucm3', { saved_id: 'sv-ucm3', tags: ['#todo'], text: '<!-- only hidden\n#todo' })
+          const pick = id => (selectOn(s, 'id:' + id), s.win._voice_talk_selected()?.label)
+          check(
+            'window._voice_talk_selected label: unclosed HTML comment dropped from its opener on',
+            { review: pick('ucm1'), closedThenOpen: pick('ucm2'), onlyOpen: pick('ucm3') },
+            { review: 'Review', closedThenOpen: 'Review mid', onlyOpen: 'item' }
+          )
+        }
+
+        // (k2) Sitting 3 label cut 2: bidi controls U+202A-U+202E and U+2066-U+2069 removed; ordinary punctuation and other scripts stay
+        {
+          const { s } = makeHelperStage()
+          const bidiText = '\u202A\u202B\u202E#todo\u202C \u202DBuy\u2066 \u2067caf\u00E9,\u2068 \u65E5\u672C\u8A9E & \u05E9\u05DC\u05D5\u05DD! (ok)\u2069'
+          s.add('ubd', { saved_id: 'sv-ubd', label: '', name: 'id:ubd', tags: ['#todo'], text: bidiText })
+          selectOn(s, 'id:ubd')
+          const label = s.win._voice_talk_selected()?.label
+          check(
+            'window._voice_talk_selected label: removes bidi controls U+202A-U+202E and U+2066-U+2069 while keeping punctuation and scripts',
+            { label, hasBidi: /[\u202A-\u202E\u2066-\u2069]/.test(label ?? '') },
+            { label: 'Buy caf\u00E9, \u65E5\u672C\u8A9E & \u05E9\u05DC\u05D5\u05DD! (ok)', hasBidi: false }
+          )
+        }
+
+        // (k3) Sitting 3 label cut 3: neither the cut at 400 nor the cut at 40 leaves half of a surrogate pair
+        {
+          const { s } = makeHelperStage()
+          const emoji = '\uD83D\uDE00'
+          s.add('us400cut', { saved_id: 'sv-us400cut', tags: ['#todo'], text: ' '.repeat(399) + emoji + '\n#todo' })
+          s.add('us400fit', { saved_id: 'sv-us400fit', tags: ['#todo'], text: ' '.repeat(398) + emoji + 'tail\n#todo' })
+          s.add('us40cut', { saved_id: 'sv-us40cut', tags: ['#todo'], text: 'a'.repeat(36) + emoji + 'tail\n#todo' })
+          s.add('us40fit', { saved_id: 'sv-us40fit', tags: ['#todo'], text: 'a'.repeat(35) + emoji + 'tail\n#todo' })
+          const pick = id => (selectOn(s, 'id:' + id), s.win._voice_talk_selected()?.label)
+          const cut400 = pick('us400cut')
+          const fit400 = pick('us400fit')
+          const cut40 = pick('us40cut')
+          const fit40 = pick('us40fit')
+          const wellFormed = v => typeof v == 'string' && v.isWellFormed()
+          check(
+            'window._voice_talk_selected label: neither 400-char nor 40-char cut leaves half of a surrogate pair',
+            {
+              cut400,
+              fit400,
+              cut40,
+              fit40,
+              allWellFormed: [cut400, fit400, cut40, fit40].every(wellFormed),
+            },
+            {
+              cut400: 'item',
+              fit400: emoji,
+              cut40: 'a'.repeat(36) + '...',
+              fit40: 'a'.repeat(35) + emoji + '...',
+              allWellFormed: true,
             }
           )
         }

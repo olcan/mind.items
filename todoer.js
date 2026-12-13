@@ -239,12 +239,16 @@ const _todoer = _item('$id')
 //   before taking `window._todoer_talk_naming`, runs default naming under `_talk_notify_run`'s
 //   conditions, and resolves to `{ id, saved_id, label, name }` or `null`.
 //   Also exposes `window._voice_talk_selected` and `window._voice_talk_ensure_name` at the same two
-//   places (never throw/reject, no dialogs): `_voice_talk_selected` reshapes `_talk_target()` to
-//   `{ id, saved_id, name, label, canAutoName }` (with `name: ''`, `canAutoName: true`, and a plain
-//   first-line label capped at 40 chars with `...`, or `item`, for unnamed targets; `null` otherwise);
-//   `_voice_talk_ensure_name(ref)` validates `ref` (`bad-ref`), rejects while naming is under way
-//   (`busy`), looks up the saved item (`item-not-found`), returns `{ ok: true, id, saved_id, name,
-//   label }` without writing for any `follow` item, or awaits `_talk_name` (`cannot-name` on `null`).
+//   places (never throw/reject, no dialogs, no item content written on selection): `_voice_talk_selected`
+//   reshapes `_talk_target()` to `{ id, saved_id, name, label, canAutoName }` (named targets require
+//   `_item(name, { silent: true })` to match both `id` and `saved_id`; unnamed targets also require a
+//   writable, non-fixed, signed-in page, a matching saved item neither being edited nor locked, and text
+//   short enough for the default prefix under `window._write_confirm_length.whole`, giving `name: ''`,
+//   `canAutoName: true`, and best-effort first-line display text capped at 40 chars with `...` or `item`;
+//   `null` otherwise); `_voice_talk_ensure_name(ref)` validates `ref` (`bad-ref`), rejects while naming
+//   is under way (`busy`), looks up the saved item (`item-not-found`), checks the same name round-trip
+//   for any `follow` item (returning `{ ok: true, id, saved_id, name, label }` without renaming, else
+//   `cannot-name`), or awaits `_talk_name` and checks the returned name (`cannot-name` on failure).
 // - Notification talk action (experimental): on `reg.showNotification` while the confirmed worker advertised
 //   `talk: true` (`window._notification_click_talk === true`), `window._voice_talk` is a function with both
 //   `supportsText === true` and `supportsBackgroundText === true`, the notebook is writable (`window._readonly`
@@ -3233,10 +3237,23 @@ async function _talk_name(target) {
   }
 }
 const _talk_label_raw_max = 400
+const _talk_name_min_prefix = 10
+function _talk_name_matches(name, id, saved_id) {
+  if (typeof name != 'string' || !name.startsWith('#') || name.length < 2) return false
+  const found = _item(name, { silent: true })
+  return !!found && found.id === id && found.saved_id === saved_id
+}
 function _talk_plain_label(item) {
-  let s = typeof item?.text == 'string' ? item.text.slice(0, _talk_label_raw_max).split(/\r\n?|\n/, 1)[0] : ''
-  s = s.replace(/⟦[^⟧]*⟧/g, ' ')
+  const cut = (t, n) => {
+    if (t.length <= n) return t
+    const hi = t.charCodeAt(n - 1), lo = t.charCodeAt(n)
+    return t.slice(0, hi >= 0xD800 && hi <= 0xDBFF && lo >= 0xDC00 && lo <= 0xDFFF ? n - 1 : n)
+  }
+  let s = typeof item?.text == 'string' ? cut(item.text, _talk_label_raw_max).split(/\r\n?|\n/, 1)[0] : ''
+  s = s.replace(/[\u202A-\u202E\u2066-\u2069]+/g, '').replace(/⟦[^⟧]*⟧/g, ' ')
   if (s.includes('-->')) s = s.replace(/<!--.*?-->/g, ' ')
+  const openComment = s.indexOf('<!--')
+  if (openComment >= 0) s = s.slice(0, openComment)
   if (s.includes('\x3e\x3e')) s = s.replace(/\x3c\x3c.*?\x3e\x3e/g, ' ')
   s = s
     .replace(/@\{[^}]*\}@/g, ' ')
@@ -3256,21 +3273,21 @@ function _talk_plain_label(item) {
     .replace(/\s+/g, ' ')
     .trim()
   if (!s) return 'item'
-  return s.length > 40 ? s.slice(0, 37).trimEnd() + '...' : s
+  return s.length > 40 ? cut(s, 37).trimEnd() + '...' : s
 }
 function _talk_selected() {
   try {
     const t = _talk_target()
     if (!t || typeof t.id != 'string' || !t.id || typeof t.saved_id != 'string' || !t.saved_id) return null
     if (t.unnamed === true) {
-      let item = _talk_saved_item(t.saved_id)
-      if (!item || item.id !== t.id) {
-        const byId = _item(t.id, { silent: true })
-        item = byId && byId.id === t.id && byId.saved_id === t.saved_id ? byId : null
-      }
+      if ((typeof window != 'undefined' && window._readonly) || _notify_fixed_view() || _notify_account_left()) return null
+      const item = _talk_saved_item(t.saved_id)
+      if (!item || item.id !== t.id || item.editing || item.editable === false) return null
+      const caps = _notify_write_caps()
+      if (caps && (typeof item.text == 'string' ? item.text.length : 0) + _talk_name_min_prefix >= caps.whole) return null
       return { id: t.id, saved_id: t.saved_id, name: '', label: _talk_plain_label(item), canAutoName: true }
     }
-    if (typeof t.name != 'string' || !t.name.startsWith('#') || t.name.length < 2) return null
+    if (!_talk_name_matches(t.name, t.id, t.saved_id)) return null
     return { id: t.id, saved_id: t.saved_id, name: t.name, label: t.name, canAutoName: false }
   } catch {
     return null
@@ -3290,11 +3307,12 @@ async function _talk_ensure_name(ref) {
     if (typeof window != 'undefined' && window._todoer_talk_naming) return { ok: false, reason: 'busy' }
     const item = _talk_saved_item(saved_id)
     if (!item || item.id !== id) return { ok: false, reason: 'item-not-found' }
-    if (_talk_kind(item) == 'follow' && typeof item.name == 'string' && item.name.startsWith('#') && item.name.length >= 2) {
+    if (_talk_kind(item) == 'follow') {
+      if (!_talk_name_matches(item.name, item.id, item.saved_id)) return { ok: false, reason: 'cannot-name' }
       return { ok: true, id: item.id, saved_id: item.saved_id, name: item.name, label: item.name }
     }
     const res = await _talk_name({ id, saved_id })
-    if (!res || res.id !== id || res.saved_id !== saved_id || typeof res.name != 'string' || !res.name.startsWith('#') || res.name.length < 2) {
+    if (!res || res.id !== id || res.saved_id !== saved_id || !_talk_name_matches(res.name, id, saved_id)) {
       return { ok: false, reason: 'cannot-name' }
     }
     return { ok: true, id: res.id, saved_id: res.saved_id, name: res.name, label: res.name }
