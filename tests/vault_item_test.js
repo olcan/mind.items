@@ -1354,6 +1354,21 @@ if (realMarked) {
         { id: null, target: false, text: 'and 3 more' },
       ],
     ])
+  check('status rows: max = Infinity returns every busy item (target first) with no counting row',
+    [status_rows([], Infinity), status_rows(eight, Infinity)],
+    [
+      [],
+      [
+        { id: 'i7', target: true, text: '#i7: x: w7' },
+        { id: 'i0', target: false, text: '#i0: x: w0' },
+        { id: 'i1', target: false, text: '#i1: x: w1' },
+        { id: 'i2', target: false, text: '#i2: x: w2' },
+        { id: 'i3', target: false, text: '#i3: x: w3' },
+        { id: 'i4', target: false, text: '#i4: x: w4' },
+        { id: 'i5', target: false, text: '#i5: x: w5' },
+        { id: 'i6', target: false, text: '#i6: x: w6' },
+      ],
+    ])
   const cut80 = 's'.repeat(80)
   const cut81 = 's'.repeat(81)
   check('status rows: a long status is cut at cut (default 80) with an ellipsis; exact length is kept',
@@ -2194,18 +2209,58 @@ if (realMarked) {
         [0, 0, 1, 1, [['st-a', { silent: true }]]],
         [0, 0, 1, 1, [['st-a', { silent: true }], ['st-u', { silent: true }]]],
       ])
-    // counting row takes no click
+    // counting row opens every busy item in this menu without closing it, keeping the first
+    // six elements in place and leaving the sparkle tooltip capped; clicking an opened row
+    // closes and selects it, and reopening starts capped at six again
     const extra = Array.from({ length: 5 }, (_, n) => make_rec('st-e' + n, '#e' + n, { acting: 'claude: step ' + n }))
     win.__items = [rA, rB, rU, ...extra]
     spark.fire('click')
-    const moreRow = menu().children.find(c => c.dataset.vaultStatus == 'more')
+    const firstMenu = menu()
+    const moreRow = firstMenu.children.find(c => c.dataset.vaultStatus == 'more')
+    const beforeExpandNodes = firstMenu.children.filter(c => c.dataset.vaultStatus).slice(0, 6)
     const beforeMoreSel = selected.length
     const evMore = moreRow?.fire('click')
-    check('status rows controller: the counting row has data-vault-status="more", takes no click, and leaves the menu open',
-      [moreRow?.textContent, (moreRow?.listeners.click ?? []).length, evMore?.prevented, evMore?.stopped, parts('menu').length, selected.length - beforeMoreSel],
-      ['and 2 more', 0, 0, 0, 1, 0])
-    // status task: 1000/1000, skips DOM writes when unchanged, updates in place leaving entries and lines untouched, returns null after close
-    const firstMenu = menu()
+    const expandedNodes = firstMenu.children.filter(c => c.dataset.vaultStatus)
+    spark.fire('pointerenter')
+    const expandedArrows = ['ArrowDown', 'ArrowDown'].map(key => { firstMenu.fire('keydown', { key }); return page.activeElement?.dataset.vaultEntry ?? page.activeElement?.tag })
+    check('status rows controller: clicking the counting row expands all busy items in place without closing, keeps tooltip capped, and leaves arrows on entries',
+      [
+        moreRow?.textContent,
+        evMore?.prevented,
+        evMore?.stopped,
+        parts('menu').length,
+        menu() === firstMenu,
+        selected.length - beforeMoreSel,
+        expandedNodes.slice(0, 6).every((n, i) => n === beforeExpandNodes[i]),
+        menu_view(),
+        spark.title.split('\n').at(-1),
+        expandedArrows,
+      ],
+      [
+        'and 2 more',
+        1,
+        1,
+        1,
+        true,
+        0,
+        true,
+        [
+          ['entry:stop', 'Stop Watching'],
+          ['status:target', '#b: claude: editing'],
+          ['status:item', '#a: Searching for <b>x</b> & y'],
+          ['status:item', 'unnamed first words: claude: reading'],
+          ['status:item', '#e0: claude: step 0'],
+          ['status:item', '#e1: claude: step 1'],
+          ['status:item', '#e2: claude: step 2'],
+          ['status:item', '#e3: claude: step 3'],
+          ['status:item', '#e4: claude: step 4'],
+          ['line', 'watching all items'],
+        ],
+        'and 2 more',
+        ['stop', 'stop'],
+      ])
+    // status task while expanded: 1000/1000, skips DOM writes when unchanged, keeps all rows
+    // (and picks up a new busy item without recapping), rewrites in place when changed
     const firstTask = own.tasks.status
     const entryNode = firstMenu.children[0]
     const lineNode = firstMenu.children.at(-1)
@@ -2219,17 +2274,36 @@ if (realMarked) {
     rA.status = 'step 1b'
     firstTask?.fn()
     const kept = firstMenu.children.filter(c => c.dataset.vaultStatus)
-    check('status rows controller: a row whose words change keeps its element, as does every other row, and nothing is added to the menu or taken from it',
+    check('status rows controller: while expanded, a row whose words change keeps its element, as does every other row, and nothing is added to the menu or taken from it',
       [kept.length, kept.every((n, i) => n === initialStatusNodes[i]), kept.map(n => n.textContent).slice(0, 2), [...log]],
-      [7, true, ['#b: claude: editing', '#a: step 1b'], []])
+      [8, true, ['#b: claude: editing', '#a: step 1b'], []])
+    const rE5 = make_rec('st-e5', '#e5', { acting: 'claude: step 5' })
+    win.__items = [rA, rB, rU, ...extra, rE5]
+    firstTask?.fn()
+    const expandedWithNinth = firstMenu.children.filter(c => c.dataset.vaultStatus).map(c => [c.dataset.vaultStatus, c.textContent])
+    win.__items = [rA, rB, rU, ...extra]
     rA.status = steady
+    firstTask?.fn()
+    // clicking an expanded row (#e4, previously behind `and 2 more`) closes and selects it;
+    // reopening starts back at six rows plus `and 2 more`
+    const evEighth = firstMenu.children.find(c => c.textContent == '#e4: claude: step 4')?.fire('click')
+    const afterEighth = [parts('menu').length, evEighth?.prevented, evEighth?.stopped, selected.at(-1)]
+    spark.fire('click')
+    const cappedAgain = menu().children.filter(c => c.dataset.vaultStatus).map(c => [c.dataset.vaultStatus, c.textContent])
+    check('status rows controller: expanded ticks stay uncapped, clicking a revealed row closes and selects it, and reopening resets to six rows plus the count',
+      [expandedWithNinth.length, expandedWithNinth.at(-1), afterEighth, cappedAgain.length, cappedAgain.at(-1)],
+      [9, ['item', '#e5: claude: step 5'], [0, 1, 1, ['st-e4', { silent: true }]], 7, ['more', 'and 2 more']])
+    const secondMenu = menu()
+    const secondTask = own.tasks.status
+    const secondEntry = secondMenu.children[0]
+    const secondLine = secondMenu.children.at(-1)
     rB.acting = 'claude: writing reply'
     win.__items = [rA, rB]
     log.length = 0
-    const changedTick = firstTask?.fn()
-    const updated = [changedTick, menu() === firstMenu, firstMenu.children[0] === entryNode, firstMenu.children.at(-1) === lineNode, menu_view()]
+    const changedTick = secondTask?.fn()
+    const updated = [changedTick, menu() === secondMenu, secondMenu.children[0] === secondEntry, secondMenu.children.at(-1) === secondLine, menu_view()]
     spark.fire('click')
-    const closedTick = firstTask?.fn()
+    const closedTick = secondTask?.fn()
     check('status rows controller: status task is dispatched with 1000/1000, skips DOM when unchanged, rewrites in place when changed leaving menu/entries/lines untouched, and returns null once closed',
       [firstTask?.delay, firstTask?.repeat, unchanged, updated, closedTick],
       [
