@@ -22,6 +22,19 @@
 // After its second review: on an app that has no reload of its own the item asks before EVERY
 // reload (it cannot know there what would be lost), and the app's editors are told by the
 // names the app gives their textareas, not by what surrounds a textarea
+// Pill registry (`window._key_buttons_pill` and `window._key_buttons.pill()`): a second registry
+// beside `window._key_buttons_guests`, for ONE button drawn by this item in its own look in the
+// full-width bottom strip (the phone's layout and a narrow window's strip; never in the
+// keyboard device's lower-right piece or while an on-screen keyboard is up). The caller places
+// data on `window._key_buttons_pill` (`{ name, icon, box, fill, label, title, on, press,
+// change }`) and calls `window._key_buttons?.pill?.()` whenever the registration is created,
+// updated, or withdrawn (deleted). Elements are built from the data (never parsed as markup):
+// the icon always, the label only where it fits without cutting; never narrower than a row
+// button (round when no wider). `change({ drawn, height, glass })` is called whenever `drawn`,
+// the toolbar's `height` (one floor, or two with a guest group on a second floor), or `glass`
+// (`fill`, `blur`, `border`, `shadow`, `shadow_blur`) changes, including `{ drawn: false, ... }`
+// when the pill stops showing or this controller is disposed. Neither item reads the other's
+// elements or classes.
 
 // ---- what to adjust: the parts, the buttons, their icons, their size and their place -----------
 
@@ -324,6 +337,90 @@ function key_buttons_backdrop_geom(look, guests = 0, strip = 0, split = false) {
   return { w_col, h_col, h_row, h_tot, w_piece, w_guests, r, pad, narrow, clip_split, clip_strip, shape_split, shape_strip, border_split, border_strip }
 }
 
+// backdrop glass look shared through the pill registry so a docked sheet matches the toolbar
+const key_buttons_glass = (look = KEY_BUTTONS_LOOK) => ({
+  fill: look.backdrop.fill,
+  blur: look.backdrop.blur,
+  border: look.backdrop.border,
+  shadow: look.backdrop.shadow,
+  shadow_blur: look.backdrop.shadow_blur,
+})
+
+// geometry of the single pill button in a full-width strip ('mobile' or 'desktop-strip'), or
+// null where no pill fits or no full-width strip shows ('desktop-split', keyboard up, none).
+// Never narrower than a button of the row; round when the free space fits only a button's width
+function key_buttons_pill_box(vw, bg_mode, reload_shown, look = KEY_BUTTONS_LOOK, parts = KEY_BUTTONS_PARTS) {
+  if (typeof vw != 'number' || !Number.isFinite(vw) || vw <= 0) return null
+  if (bg_mode == 'mobile') {
+    if (parts.reload_button && !reload_shown) return null
+    const touch = key_buttons_reload_touch(look)
+    const left_edge = reload_shown ? touch.left + touch.size : touch.left
+    const left_gap = reload_shown ? look.gap : 0
+    const right_edge = vw - look.right - (KEY_BUTTONS.length * look.size + (KEY_BUTTONS.length - 1) * look.gap)
+    const raw = right_edge - left_edge
+    const wide = raw - left_gap - look.gap
+    if (wide >= look.size) {
+      return {
+        left: left_edge + left_gap,
+        width: wide,
+        bottom: look.bottom,
+        height: look.size,
+        icon: look.icon,
+        round: wide <= look.size,
+      }
+    }
+    const min_raw = look.size + (reload_shown ? 2 : 1)
+    if (raw >= min_raw) {
+      const left = reload_shown ? left_edge + Math.floor((raw - look.size) / 2) : left_edge
+      return {
+        left,
+        width: look.size,
+        bottom: look.bottom,
+        height: look.size,
+        icon: look.icon,
+        round: true,
+      }
+    }
+    return null
+  }
+  if (bg_mode == 'desktop-strip') {
+    const own = key_buttons_backdrop_geom(look).w_piece
+    const compact = vw < own
+    const [count, groups] = [KEY_BUTTONS_STRIP.flat().length, KEY_BUTTONS_STRIP.length]
+    const nav_right = look.reload.left + 2 * look.reload.size + 2 * (compact ? look.gap : look.group)
+    const nav_w =
+      count * look.reload.size +
+      (compact ? (count - 1) * look.gap : (count - groups) * look.gap + (groups - 1) * look.group)
+    const right_edge = vw - nav_right - nav_w
+    const left_edge = look.reload.left
+    const right_gap = compact ? look.gap : look.group
+    const raw = right_edge - left_edge
+    const wide = raw - right_gap
+    if (wide >= look.reload.size) {
+      return {
+        left: left_edge,
+        width: wide,
+        bottom: look.reload.bottom,
+        height: look.reload.size,
+        icon: look.reload.icon,
+        round: wide <= look.reload.size,
+      }
+    }
+    if (raw >= look.reload.size + 2) {
+      return {
+        left: left_edge,
+        width: look.reload.size,
+        bottom: look.reload.bottom,
+        height: look.reload.size,
+        icon: look.reload.icon,
+        round: true,
+      }
+    }
+    return null
+  }
+  return null
+}
+
 // whether a viewport point (x, y) lies on visible frosted glass, from the same geometry as the
 // stylesheet (key_buttons_backdrop_geom and key_buttons_backdrop). Excludes the outer shadow and
 // the clipped-away 12 px outer corner triangles so hits match the painted glass shape exactly;
@@ -410,7 +507,7 @@ function key_buttons_css(look, guests = 0, strip = 0, split = false) {
 .key-buttons { position: fixed; right: ${look.right}px; bottom: ${look.bottom}px; z-index: ${look.layer}; display: flex; gap: ${look.gap}px; margin: 0; padding: 0; pointer-events: none }
 .key-buttons.keyboard { right: auto; bottom: auto }
 .key-buttons[hidden] { display: none }
-.key-buttons-away :is(.key-buttons, .key-buttons-reload, .key-buttons-nav, .key-buttons-guests, .key-buttons-bg, .vault-sparkle) { display: none }
+.key-buttons-away :is(.key-buttons, .key-buttons-reload, .key-buttons-nav, .key-buttons-guests, .key-buttons-pill, .key-buttons-bg, .vault-sparkle) { display: none }
 .key-buttons-away .vault-sparkle.answering > svg { animation: none }
 .key-buttons > button { pointer-events: auto; flex: none; display: flex; align-items: center; justify-content: center; width: ${look.size}px; height: ${look.size}px; margin: 0; padding: 0; border: 0; border-radius: 50%; background: ${look.background}; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5); color: ${look.color}; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: manipulation; -webkit-tap-highlight-color: transparent }
 .key-buttons > button:focus { outline: none }
@@ -456,6 +553,19 @@ function key_buttons_css(look, guests = 0, strip = 0, split = false) {
 .key-buttons-guests.floor.touch { left: ${touch.left}px; bottom: ${look.size + 3 * look.bottom}px }
 .key-buttons-guests.floor.touch > button { width: ${look.size}px; height: ${look.size}px }
 .key-buttons-guests.floor.touch > button > svg { width: ${look.icon}px; height: ${look.icon}px }
+.key-buttons-pill { position: fixed; left: 0; bottom: ${look.bottom}px; z-index: ${look.layer}; display: flex; align-items: center; justify-content: center; gap: 0; height: ${look.size}px; margin: 0; padding: 0; box-sizing: border-box; border: 0; border-radius: 9999px; background: ${look.background}; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5); color: ${look.color}; font: 500 12px/1 -apple-system, BlinkMacSystemFont, sans-serif; white-space: nowrap; overflow: hidden; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: manipulation; -webkit-tap-highlight-color: transparent }
+.key-buttons-pill.labeled { gap: 4px; padding: 0 8px }
+.key-buttons-pill.desktop { height: ${look.reload.size}px; bottom: ${look.reload.bottom}px; font-size: 11px }
+.key-buttons-pill.desktop.labeled { gap: 4px; padding: 0 7px }
+.key-buttons-pill[hidden], .key-buttons-pill-label[hidden] { display: none }
+.key-buttons-pill:focus { outline: none }
+.key-buttons-pill:focus-visible { outline: 1px solid currentColor }
+@media (hover: hover) { .key-buttons-pill:hover { background: #333 } }
+.key-buttons-pill:active, .key-buttons-pill.on { background: ${look.pressed} }
+.key-buttons-pill > svg { flex: none; display: block; width: ${look.icon}px; height: ${look.icon}px; fill: none; stroke: currentColor; stroke-width: ${look.line}; stroke-linecap: round; stroke-linejoin: round; pointer-events: none }
+.key-buttons-pill.desktop > svg { width: ${look.reload.icon}px; height: ${look.reload.icon}px }
+.key-buttons-pill.fill > svg { fill: currentColor; stroke: none }
+.key-buttons-pill-label { flex: none; pointer-events: none }
 .key-buttons-bg > .key-buttons-bg-floor { display: none; position: absolute; left: 0; box-sizing: border-box; border-top: 1px solid ${look.backdrop.border}; border-right: 1px solid ${look.backdrop.border}; border-top-right-radius: ${g.r}px; background: ${look.backdrop.fill}; -webkit-backdrop-filter: blur(${look.backdrop.blur}); backdrop-filter: blur(${look.backdrop.blur}); box-shadow: 0 0 ${look.backdrop.shadow_blur}px ${look.backdrop.shadow}; -webkit-clip-path: inset(-${g.pad}px -${g.pad}px 0 0); clip-path: inset(-${g.pad}px -${g.pad}px 0 0); pointer-events: none }
 .key-buttons-bg.floor > .key-buttons-bg-floor { display: block }
 .key-buttons-bg { position: fixed; left: 0; right: 0; bottom: 0; height: 0; z-index: ${look.layer - 1}; pointer-events: none }
@@ -1145,8 +1255,37 @@ function key_buttons_create() {
   // (self.guest fills it, self.show decides whether the window has room for the wider piece, or
   // the group stands on a second floor)
   const guests = (self.guests = nav_group('guests', 'key-buttons-guests', [], 'Actions for the named item'))
+  // single pill button handed over through window._key_buttons_pill (self.pill builds its
+  // children from data; self.show places it in the full-width strip and tells its caller when
+  // drawn state, toolbar height or glass changes)
+  const pill = (self.pill_el = document.createElement('button'))
+  pill.type = 'button'
+  pill.tabIndex = -1
+  pill.className = 'key-buttons-pill'
+  pill.dataset.keyButtons = 'pill'
+  pill.hidden = true
+  const pill_label = document.createElement('span')
+  pill_label.className = 'key-buttons-pill-label'
+  pill_label.hidden = true
+  let pill_svg_key = ''
+  pill.addEventListener('click', e => {
+    taken(e)
+    if (self.disposed || pill.hidden) return
+    if (!own_click_ok(pill, e)) return key_buttons_dropped(pill.dataset.pill || 'pill', 'it did not start on this button')
+    const press = window._key_buttons_pill?.press
+    if (typeof press != 'function') return
+    try {
+      key_buttons_timed(pill.dataset.pill || 'pill', e, key_buttons_down_taken(pill), () => press())
+    } catch (error) {
+      console.error(`key buttons: the pill's press failed: ${error}`)
+    }
+  })
+  pill.addEventListener('mousedown', taken)
+  pill.addEventListener('touchstart', e => (e.stopPropagation(), key_buttons_down(pill, e)), { passive: true })
+  pill.addEventListener('contextmenu', taken)
+  document.body.appendChild(pill)
   const viewport = window.visualViewport
-  Object.assign(self, { tallest: {}, shown: undefined, changes: [], cleared: false, nav: { ...KEY_BUTTONS_NONE }, query: undefined, keyboard_up: false, nav_pending: false, editing: false, bg_mode: null, guest_count: 0, guest_split: false, guest_max: 0, guest_floor: 0, guest_strip: 0 })
+  Object.assign(self, { tallest: {}, shown: undefined, changes: [], cleared: false, nav: { ...KEY_BUTTONS_NONE }, query: undefined, keyboard_up: false, nav_pending: false, editing: false, bg_mode: null, guest_count: 0, guest_split: false, guest_max: 0, guest_floor: 0, guest_strip: 0, pill_box: null, pill_drawn: false, pill_height: 0, pill_spec: null, pill_notified: null })
   // a task of the item a moment from now (a later one of the same name replaces it); nothing
   // once the item is gone (its own task's cancel disposes this controller)
   const later = (name, run, ms) => {
@@ -1230,6 +1369,77 @@ function key_buttons_create() {
       self.guest_strip = guest_strip
       style.textContent = key_buttons_css(KEY_BUTTONS_LOOK, guest_count, guest_strip, guest_split)
       backdrop_frame.innerHTML = key_buttons_backdrop_frame(KEY_BUTTONS_LOOK, guest_count, guest_strip, guest_split)
+    }
+    const notify_pill = (change_fn, drawn, height) => {
+      const glass = key_buttons_glass(KEY_BUTTONS_LOOK)
+      const glass_key = `${glass.fill}|${glass.blur}|${glass.border}|${glass.shadow}|${glass.shadow_blur}`
+      const prev = self.pill_notified
+      if (prev && prev.change !== change_fn && prev.drawn) {
+        try {
+          prev.change({ drawn: false, height: 0, glass })
+        } catch (error) {
+          console.error(`key buttons: the pill's change() failed: ${error}`)
+        }
+      }
+      if (typeof change_fn != 'function') {
+        self.pill_notified = null
+        return
+      }
+      if (prev && prev.change === change_fn && prev.drawn === drawn && prev.height === height && prev.glass_key === glass_key) return
+      self.pill_notified = { change: change_fn, drawn, height, glass_key }
+      try {
+        change_fn({ drawn, height, glass })
+      } catch (error) {
+        console.error(`key buttons: the pill's change() failed: ${error}`)
+      }
+    }
+    const spec = self.pill_spec
+    if (!spec) {
+      pill.hidden = true
+      self.pill_box = null
+      self.pill_drawn = false
+      self.pill_height = 0
+    } else {
+      const box = key_buttons_pill_box(window.innerWidth, bg_mode, !reloader.hidden, KEY_BUTTONS_LOOK, KEY_BUTTONS_PARTS)
+      if (!box) {
+        pill.hidden = true
+        self.pill_box = null
+        self.pill_drawn = false
+        self.pill_height = 0
+        notify_pill(spec.change, false, 0)
+      } else {
+        const bar_height = floor ? 2 * floor_row : floor_row
+        const desktop_pill = bg_mode == 'desktop-strip'
+        self.pill_box = box
+        self.pill_drawn = true
+        self.pill_height = bar_height
+        pill.hidden = false
+        Object.assign(pill.style, {
+          left: box.left + 'px',
+          width: box.width + 'px',
+          bottom: box.bottom + 'px',
+          height: box.height + 'px',
+        })
+        const base_cls =
+          'key-buttons-pill' +
+          (desktop_pill ? ' desktop' : '') +
+          (spec.on ? ' on' : '') +
+          (spec.fill ? ' fill' : '')
+        let show_label = false
+        if (spec.label && !box.round) {
+          const pad = desktop_pill ? 7 : 8
+          const gap = 4
+          const char_w = desktop_pill ? 6.5 : 7
+          pill_label.hidden = false
+          pill.className = base_cls + ' labeled'
+          const lw = pill_label.getBoundingClientRect?.().width ?? 0
+          if (lw > 0) show_label = box.icon + gap + Math.ceil(lw) + 2 * pad <= box.width
+          else show_label = box.icon + gap + spec.label.length * char_w + 2 * pad <= box.width
+        }
+        pill_label.hidden = !show_label
+        pill.className = base_cls + (show_label ? ' labeled' : '')
+        notify_pill(spec.change, true, bar_height)
+      }
     }
     self.keyboard_up = keyboard.up
     self.apply_nav()
@@ -1340,6 +1550,56 @@ function key_buttons_create() {
     }
     self.show()
   }
+  // the single pill button, from what another item has put on window._key_buttons_pill:
+  // { name, icon, box, fill, label, title, on, press, change }. Elements are built from data
+  // (never parsed as markup). Deleting window._key_buttons_pill and calling this withdraws it
+  self.pill = () => {
+    if (self.disposed) return
+    const raw = window._key_buttons_pill
+    if (!raw || typeof raw != 'object' || typeof raw.press != 'function') {
+      const prev = self.pill_notified
+      self.pill_spec = null
+      self.pill_notified = null
+      pill.hidden = true
+      self.pill_box = null
+      self.pill_drawn = false
+      self.pill_height = 0
+      if (prev?.drawn && typeof prev.change == 'function') {
+        try {
+          prev.change({ drawn: false, height: 0, glass: key_buttons_glass(KEY_BUTTONS_LOOK) })
+        } catch (error) {
+          console.error(`key buttons: the pill's change() failed: ${error}`)
+        }
+      }
+      return
+    }
+    const name = typeof raw.name == 'string' && raw.name ? raw.name : 'pill'
+    const icon = typeof raw.icon == 'string' ? raw.icon : ''
+    const box = Number(raw.box) || 16
+    const fill = !!raw.fill
+    const label = typeof raw.label == 'string' ? raw.label : ''
+    const title = typeof raw.title == 'string' ? raw.title : ''
+    const on = !!raw.on
+    const change = typeof raw.change == 'function' ? raw.change : null
+    self.pill_spec = { name, icon, box, fill, label, title, on, press: raw.press, change }
+    pill.dataset.pill = name
+    pill.title = title
+    pill.setAttribute('aria-label', title || label || name)
+    pill.setAttribute('aria-pressed', on ? 'true' : 'false')
+    const svg_key = `${box}|${icon}`
+    if (svg_key !== pill_svg_key) {
+      pill_svg_key = svg_key
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+      svg.setAttribute('viewBox', `0 0 ${box} ${box}`)
+      svg.setAttribute('aria-hidden', 'true')
+      const path = document.createElementNS('http://www.w3.org/2000/svg', 'path')
+      path.setAttribute('d', icon)
+      svg.appendChild(path)
+      pill.replaceChildren(svg, pill_label)
+    }
+    pill_label.textContent = label
+    self.show()
+  }
   self.box = () =>
     self.query !== undefined
       ? self.query
@@ -1405,6 +1665,7 @@ function key_buttons_create() {
   const look = () => self.show()
   const left = () => later('key_buttons_focus', look, KEY_BUTTONS_FOCUS_MS)
   const device = window.matchMedia?.(KEY_BUTTONS_DEVICE)
+  window.addEventListener?.('resize', look)
   viewport?.addEventListener('resize', look)
   viewport?.addEventListener('scroll', look)
   device?.addEventListener?.('change', look)
@@ -1428,6 +1689,7 @@ function key_buttons_create() {
   const own_buttons = () => {
     const buttons = []
     if (!reloader.hidden) buttons.push(reloader)
+    if (!pill.hidden) buttons.push(pill)
     for (const g of [bar, keys, nav_strip, guests]) if (!g.hidden) for (const b of g.children) if (!b.hidden) buttons.push(b)
     return buttons
   }
@@ -1494,7 +1756,7 @@ function key_buttons_create() {
     // here (the review, 2026-11-24). A click alone: a scroll over the glass makes none
     if (e.type == 'click') {
       const hit = own_buttons().find(b => b === e.target || b.contains?.(e.target))
-      if (hit) key_buttons_dropped(hit.dataset.guest ?? hit.dataset.key ?? hit.dataset.keyButtons ?? 'a button', 'it began on the glass beside the button')
+      if (hit) key_buttons_dropped(hit.dataset.pill ?? hit.dataset.guest ?? hit.dataset.key ?? hit.dataset.keyButtons ?? 'a button', 'it began on the glass beside the button')
     }
     e.preventDefault()
     e.stopPropagation()
@@ -1683,6 +1945,7 @@ function key_buttons_create() {
     busy_watch?.disconnect?.()
     document.removeEventListener?.('visibilitychange', tick_reset)
     window.removeEventListener?.('pageshow', tick_reset)
+    window.removeEventListener?.('resize', look)
     viewport?.removeEventListener('resize', look)
     viewport?.removeEventListener('scroll', look)
     device?.removeEventListener?.('change', look)
@@ -1707,11 +1970,26 @@ function key_buttons_create() {
     reloader.remove()
     nav_strip.remove()
     guests.remove()
+    pill.remove()
+    const prev_pill = self.pill_notified
+    self.pill_spec = null
+    self.pill_notified = null
+    self.pill_box = null
+    self.pill_drawn = false
+    self.pill_height = 0
     style.remove()
     if (window._key_buttons === self) delete window._key_buttons
+    if (prev_pill?.drawn && typeof prev_pill.change == 'function') {
+      try {
+        prev_pill.change({ drawn: false, height: 0, glass: key_buttons_glass(KEY_BUTTONS_LOOK) })
+      } catch (error) {
+        console.error(`key buttons: the pill's change() failed: ${error}`)
+      }
+    }
   }
   window._key_buttons = self
   self.guest() // a group handed over before this controller was drawn
+  self.pill() // a pill handed over before this controller was drawn
   // this item's deletion: the app cancels the task of a deleted item at its next run (and of
   // a replaced controller when the next one dispatches)
   // The task also retires a controller whose code is no longer the item's: a text saved without

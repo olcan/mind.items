@@ -522,7 +522,7 @@ v1('_on_welcome()')
 const [bg, bar, keys, nav_strip] = [parts('backdrop')[0], parts('bar')[0], parts('keyboard')[0], parts('nav-strip')[0]]
 check('controller: the page\'s welcome draws one style, the backdrop (with its pane, SVG frame and unused right piece children), the two rows, the reload button and the one desktop nav strip under the body, each put there hidden; on a narrow (390 px) desktop with empty box the strip and merged desktop backdrop show (arrows dimmed, non-arrows untouched)',
   [log, parts('style').length, parts('nav-vertical').length, parts('nav-horizontal').length, bg.parent === page.body, bg.children.map(c => c.className), bg.children[1].innerHTML === frame, bar.parent === page.body, keys.parent === page.body, nav_strip.parent === page.body, bar.children.map(b => b.dataset.key), keys.children.map(b => b.dataset.key), nav_strip.children.map(b => [b.dataset.key, b.dataset.lead ?? null]), nav_strip.className, bg.className, bg.attrs['aria-hidden'], bg.hidden, bar.hidden, keys.hidden, nav_strip.hidden, nav_strip.children.map(b => [b.dataset.key, b.className ?? '']), tasks.key_buttons.delay, tasks.key_buttons.repeat],
-  [['+style', '+backdrop hidden', '+bar hidden', '+keyboard hidden', '+reload hidden', '+nav-strip hidden', '+guests hidden', 'task key_buttons'], 1, 0, 0, true, ['key-buttons-bg-pane', 'key-buttons-bg-frame', 'key-buttons-bg-right', 'key-buttons-bg-floor'], true, true, true, true, buttons.map(b => b.name), above.map(b => b.name), [['top', '1'], ['back', null], ['left', '1'], ['up', null], ['down', null], ['right', null], ['create', '1']], 'key-buttons-nav', 'key-buttons-bg desktop', 'true', false, true, true, false, [['top', ''], ['back', ''], ['left', 'dim'], ['up', 'dim'], ['down', 'dim'], ['right', 'dim'], ['create', '']], 15000, 15000])
+  [['+style', '+backdrop hidden', '+bar hidden', '+keyboard hidden', '+reload hidden', '+nav-strip hidden', '+guests hidden', '+pill hidden', 'task key_buttons'], 1, 0, 0, true, ['key-buttons-bg-pane', 'key-buttons-bg-frame', 'key-buttons-bg-right', 'key-buttons-bg-floor'], true, true, true, true, buttons.map(b => b.name), above.map(b => b.name), [['top', '1'], ['back', null], ['left', '1'], ['up', null], ['down', null], ['right', null], ['create', '1']], 'key-buttons-nav', 'key-buttons-bg desktop', 'true', false, true, true, false, [['top', ''], ['back', ''], ['left', 'dim'], ['up', 'dim'], ['down', 'dim'], ['right', 'dim'], ['create', '']], 15000, 15000])
 const again = parts('reload')[0]
 check('reload: drawn under the body with the rows and shown on a desktop with class desktop; named for a screen reader, its icon a line drawing, and within the Tab order as the sparkle is',
   [parts('reload').length, again.parent === page.body, again.hidden, again.className, again.title, again.attrs['aria-label'], again.innerHTML, 'tabIndex' in again],
@@ -682,7 +682,7 @@ v2('_on_item_change("keys-id")')
 const [bar2, keys2] = [parts('bar')[0], parts('keyboard')[0]]
 check('controller: an update of the item replaces the rows: the earlier ones go before the new ones are drawn, shown at once, and the earlier task is cancelled',
   [log, parts('bar').length, parts('keyboard').length, parts('nav-strip').length, parts('nav-vertical').length, parts('nav-horizontal').length, parts('backdrop').length, bar2 !== bar, bar2.hidden, parts('style').length, parts('reload').length, parts('reload')[0] !== again],
-  [['-backdrop', '-bar', '-keyboard', '-reload', '-nav-strip', '-guests', '-style', '+style', '+backdrop hidden', '+bar hidden', '+keyboard hidden', '+reload hidden', '+nav-strip hidden', '+guests hidden', 'task key_buttons'], 1, 1, 1, 0, 0, 1, true, false, 1, 1, true])
+  [['-backdrop', '-bar', '-keyboard', '-reload', '-nav-strip', '-guests', '-pill', '-style', '+style', '+backdrop hidden', '+bar hidden', '+keyboard hidden', '+reload hidden', '+nav-strip hidden', '+guests hidden', '+pill hidden', 'task key_buttons'], 1, 1, 1, 0, 0, 1, true, false, 1, 1, true])
 bar.hidden = false // as if it were still shown: only its disposal keeps a replaced row quiet
 button('down').fire('click')
 again.hidden = false
@@ -1337,14 +1337,14 @@ check('controller: an item that only carries the code draws nothing and leaves t
   win.innerHeight = 800
   pointer.matches = prev_pointer
 }
-check('controller: the item renamed, its code kept, takes its rows and its button away', [log, parts('backdrop').length, parts('bar').length, parts('keyboard').length, parts('reload').length, parts('nav-strip').length, parts('nav-vertical').length, parts('nav-horizontal').length, parts('style').length, listening(), v2('typeof window._key_buttons')], [['-backdrop', '-bar', '-keyboard', '-reload', '-nav-strip', '-guests', '-style'], 0, 0, 0, 0, 0, 0, 0, 0, [0, 0, 0, 0, 0, 0], 'undefined'])
+check('controller: the item renamed, its code kept, takes its rows and its button away', [log, parts('backdrop').length, parts('bar').length, parts('keyboard').length, parts('reload').length, parts('nav-strip').length, parts('nav-vertical').length, parts('nav-horizontal').length, parts('style').length, listening(), v2('typeof window._key_buttons')], [['-backdrop', '-bar', '-keyboard', '-reload', '-nav-strip', '-guests', '-pill', '-style'], 0, 0, 0, 0, 0, 0, 0, 0, [0, 0, 0, 0, 0, 0], 'undefined'])
 items['#key_buttons'] = { id: 'keys-id' }
 v2('_on_item_change("keys-id")')
 check('controller: named #key_buttons again it draws again', [parts('backdrop').length, parts('bar').length, parts('keyboard').length, parts('reload').length, parts('nav-strip').length, parts('nav-vertical').length, parts('nav-horizontal').length], [1, 1, 1, 1, 1, 0, 0])
 log.length = 0
 tasks.key_buttons._on_cancel() // the app, at the task's next run after the item's deletion
 check('controller: the item\'s deletion removes the rows, their style and the listeners at the task\'s cancel, and its task then ends',
-  [log, parts('backdrop').length, parts('bar').length, parts('reload').length, parts('nav-strip').length, listening(), tasks.key_buttons.fn()], [['-backdrop', '-bar', '-keyboard', '-reload', '-nav-strip', '-guests', '-style'], 0, 0, 0, 0, [0, 0, 0, 0, 0, 0], null])
+  [log, parts('backdrop').length, parts('bar').length, parts('reload').length, parts('nav-strip').length, listening(), tasks.key_buttons.fn()], [['-backdrop', '-bar', '-keyboard', '-reload', '-nav-strip', '-guests', '-pill', '-style'], 0, 0, 0, 0, [0, 0, 0, 0, 0, 0], null])
 
 // ---- the caret's scroll, switched on in the table: once for each opening of the keyboard ---------
 {
@@ -1457,14 +1457,14 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
   const retired = [own.key_buttons.fn(), [...log], ['backdrop', 'bar', 'keyboard', 'reload', 'nav-strip', 'style'].map(kind => parts(kind).length), listening(), run('typeof window._key_buttons')]
   log.length = 0
   check('stale: the task keeps a controller whose code is still the item\'s; once the item\'s hash is another (its code removed, or the app\'s #_debug tag put on it: no hook says so) the next run retires it: the rows, the button, the style and every listener go, the task ends, and a later run does nothing',
-    [kept, retired, own.key_buttons.fn(), log], [[undefined, 1, [1, 1, 1, 1, 1, 1]], [null, ['-backdrop', '-bar', '-keyboard', '-reload', '-nav-strip', '-guests', '-style'], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0], 'undefined'], null, []])
+    [kept, retired, own.key_buttons.fn(), log], [[undefined, 1, [1, 1, 1, 1, 1, 1]], [null, ['-backdrop', '-bar', '-keyboard', '-reload', '-nav-strip', '-guests', '-pill', '-style'], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0], 'undefined'], null, []])
   const theirs = {}
   const gone = evaluation(7, 'keys-id', theirs)
   gone('_on_welcome()')
   Object.defineProperty(gone.item, 'deephash', { get() { throw new Error('item keys-id is deleted') } })
   log.length = 0
   check('stale: a controller whose item can no longer be read (deleted, should the app not have cancelled its task) is retired the same way',
-    [theirs.key_buttons.fn(), [...log], listening(), gone('typeof window._key_buttons')], [null, ['-backdrop', '-bar', '-keyboard', '-reload', '-nav-strip', '-guests', '-style'], [0, 0, 0, 0, 0, 0], 'undefined'])
+    [theirs.key_buttons.fn(), [...log], listening(), gone('typeof window._key_buttons')], [null, ['-backdrop', '-bar', '-keyboard', '-reload', '-nav-strip', '-guests', '-pill', '-style'], [0, 0, 0, 0, 0, 0], 'undefined'])
   log.length = 0
 }
 
@@ -2743,6 +2743,369 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
         [{ type: 'long-animation-frame', buffered: false }],
         ['key buttons: the page did not respond for 1300 ms, until 12:00:00; the browser names 1 long frame: 1200 ms event-listener BUTTON.onclick'],
       ])
+  }
+
+  // ---- pill registry (window._key_buttons_pill): geometry across 5 widths, guests, lifecycle, press, messages ----
+  {
+    const pillBox = (vw, mode, reloadShown) =>
+      v1('key_buttons_pill_box(__args.vw, __args.mode, __args.reloadShown)', { vw, mode, reloadShown })
+    const reloadShownAt = vw =>
+      v1('key_buttons_reload_shown({ innerWidth: __args.vw }, { up: false }, "main", KEY_BUTTONS_LOOK)', { vw })
+
+    // 1. Pure pill box geometry for the five phone widths (320, 390, 420, 430, 844) and desktop modes
+    const fiveWidths = [320, 390, 420, 430, 844]
+    const mobileBoxes = fiveWidths.map(vw => pillBox(vw, 'mobile', reloadShownAt(vw)))
+    check(
+      'pill geom (mobile): five widths 320 (none), 390 (32 round), 420 (60 pill), 430 (70 pill), 844 (484 pill)',
+      mobileBoxes.map(b => (b ? [b.left, b.width, b.bottom, b.height, b.round] : null)),
+      [
+        null,
+        [47, 32, 6, 32, true],
+        [48, 60, 6, 32, false],
+        [48, 70, 6, 32, false],
+        [48, 484, 6, 32, false],
+      ]
+    )
+    const desktopStripBoxes = [320, 390, 420, 430, 538].map(vw => pillBox(vw, 'desktop-strip', true))
+    check(
+      'pill geom (desktop-strip vs desktop-split/keyboard): strip widths follow nav strip; split and keyboard get null',
+      [
+        desktopStripBoxes.map(b => (b ? [b.left, b.width, b.bottom, b.height, b.round] : null)),
+        pillBox(844, 'desktop-split', true),
+        pillBox(420, null, false),
+      ],
+      [
+        [
+          [14, 24, 10, 24, true],
+          [14, 32, 10, 24, false],
+          [14, 62, 10, 24, false],
+          [14, 72, 10, 24, false],
+          [14, 180, 10, 24, false],
+        ],
+        null,
+        null,
+      ]
+    )
+
+    // 2. Full controller integration: registered BEFORE controller, 5 widths, no guests / inline guests / floor guests,
+    //    label fitting & DOM element building (no markup parsing), press (no focus, lit state, glass rejection),
+    //    drawn / no-longer-drawn messages, controller drawn anew (update), and withdrawal
+    const pWinListeners = {}
+    const pHead = new FakeNode('head')
+    const pBody = new FakeNode('body')
+    const pDocEl = new FakeNode('html')
+    const pDoc = Object.assign(new FakeNode('document'), {
+      head: pHead,
+      body: pBody,
+      documentElement: pDocEl,
+      activeElement: null,
+      visibilityState: 'visible',
+      hasFocus: () => true,
+      createElement: tag => new FakeNode(tag),
+      createElementNS: (_, tag) => new FakeNode(tag),
+      getElementById: () => null,
+    })
+    const pViewport = {
+      width: 420,
+      height: 912,
+      scale: 1,
+      offsetLeft: 0,
+      offsetTop: 0,
+      listeners: {},
+      addEventListener(t, fn) { (this.listeners[t] ??= []).push(fn) },
+      removeEventListener(t, fn) { this.listeners[t] = (this.listeners[t] ?? []).filter(x => x !== fn) },
+      fire(t) { for (const fn of [...(this.listeners[t] ?? [])]) fn() },
+    }
+    const pPointer = {
+      matches: true,
+      listeners: {},
+      addEventListener(t, fn) { (this.listeners[t] ??= []).push(fn) },
+      removeEventListener(t, fn) { this.listeners[t] = (this.listeners[t] ?? []).filter(x => x !== fn) },
+      fire(t) { for (const fn of [...(this.listeners[t] ?? [])]) fn() },
+    }
+    const pWin = {
+      innerWidth: 420,
+      innerHeight: 912,
+      visualViewport: pViewport,
+      matchMedia: () => pPointer,
+      _focused: true,
+      _modal_visible: () => false,
+      addEventListener(t, fn) { (pWinListeners[t] ??= []).push(fn) },
+      removeEventListener(t, fn) { pWinListeners[t] = (pWinListeners[t] ?? []).filter(x => x !== fn) },
+      fire(t) { for (const fn of [...(pWinListeners[t] ?? [])]) fn() },
+      setTimeout,
+      clearTimeout,
+    }
+    const pTasks = {}
+    const pThis = {
+      id: 'kb-pill',
+      deephash: 'v-pill-1',
+      dispatch_task(name, fn, delay, repeat) {
+        pTasks[name]?.on_cancel?.()
+        return (pTasks[name] = { fn, delay, repeat })
+      },
+    }
+    const pErrors = []
+    const pWarns = []
+    const loadPillCtrl = deephash => {
+      pThis.deephash = deephash
+      const ctx = vm.createContext({
+        window: pWin,
+        document: pDoc,
+        console: { error: m => pErrors.push(m), warn: m => pWarns.push(m) },
+        _this: pThis,
+        _item: ref => (ref == '#key_buttons' ? pThis : null),
+        _items: () => [pThis],
+        setInterval,
+        clearInterval,
+        setTimeout,
+        clearTimeout,
+        Date,
+      })
+      vm.runInContext(code, ctx)
+      return ctx
+    }
+
+    // (a) Registered BEFORE key_buttons controller loads
+    const changeLog = []
+    let pressCount = 0
+    const pillReg = {
+      name: 'voice',
+      icon: 'M8 2v12',
+      box: 16,
+      label: 'Voice',
+      title: 'Open voice chat',
+      on: false,
+      press: () => { pressCount++ },
+      change: info => changeLog.push({ drawn: info.drawn, height: info.height, fill: info.glass?.fill, blur: info.glass?.blur, border: info.glass?.border, shadow: info.glass?.shadow, shadow_blur: info.glass?.shadow_blur }),
+    }
+    pWin._key_buttons_pill = pillReg
+    const pCtx1 = loadPillCtrl('v-pill-1')
+    pCtx1._on_welcome()
+    const pillEl = () => pBody.children.find(n => n.dataset.keyButtons == 'pill')
+    const pCtrl1 = pWin._key_buttons
+    const beforeCtrlSnap = [
+      !pillEl().hidden,
+      pCtrl1.pill_box?.left,
+      pCtrl1.pill_box?.width,
+      pillEl().style.left,
+      pillEl().style.width,
+      pillEl().style.bottom,
+      pillEl().style.height,
+      pillEl().tabIndex,
+      pillEl().children.map(c => c.tagName),
+      pillEl().children[0]?.children[0]?.attrs?.d,
+      pillEl().children[1]?.textContent,
+      pillEl().children[1]?.hidden, // at 60 px width, "Voice" does not fit -> hidden
+      changeLog.slice(),
+    ]
+    check(
+      'pill registered before controller: drawn at 420 (60 px), built from DOM elements (no innerHTML), label hidden when tight, change reports drawn/height/glass',
+      beforeCtrlSnap,
+      [
+        true,
+        48,
+        60,
+        '48px',
+        '60px',
+        '6px',
+        '32px',
+        -1,
+        ['SVG', 'SPAN'],
+        'M8 2v12',
+        'Voice',
+        true,
+        [
+          {
+            drawn: true,
+            height: 44,
+            fill: look.backdrop.fill,
+            blur: look.backdrop.blur,
+            border: look.backdrop.border,
+            shadow: look.backdrop.shadow,
+            shadow_blur: look.backdrop.shadow_blur,
+          },
+        ],
+      ]
+    )
+
+    // (b) Five widths on live controller via window resize (including 320 -> drawn:false and return -> drawn:true)
+    const widthSnaps = []
+    for (const vw of [390, 320, 420, 430, 844]) {
+      pWin.innerWidth = vw
+      pViewport.width = vw
+      pWin.fire('resize')
+      const el = pillEl()
+      widthSnaps.push([
+        vw,
+        el.hidden,
+        pCtrl1.pill_box?.left ?? null,
+        pCtrl1.pill_box?.width ?? null,
+        el.children[1]?.hidden,
+        pCtrl1.pill_drawn,
+      ])
+    }
+    check(
+      'pill live controller across five phone widths: 390 round 32 (no label), 320 hidden (not drawn), 420 60 (no label), 430 70 (no label by 7px estimate -> 71 > 70, 844 484 labeled)',
+      widthSnaps,
+      [
+        [390, false, 47, 32, true, true],
+        [320, true, null, null, true, false],
+        [420, false, 48, 60, true, true],
+        [430, false, 48, 70, true, true],
+        [844, false, 48, 484, false, true],
+      ]
+    )
+    // Verify real DOM measured label width fits at 430 (70 px when "Voice" measures 32 px: 16+4+32+16=68<=70) and hides at 420 (68>60)
+    pillEl().children[1].getBoundingClientRect = () => ({ width: 32, height: 12 })
+    pWin.innerWidth = 430
+    pViewport.width = 430
+    pWin.fire('resize')
+    const measured430 = [pCtrl1.pill_box.width, pillEl().children[1].hidden, pillEl().classList.contains('labeled')]
+    pWin.innerWidth = 420
+    pViewport.width = 420
+    pWin.fire('resize')
+    const measured420 = [pCtrl1.pill_box.width, pillEl().children[1].hidden, pillEl().classList.contains('labeled')]
+    delete pillEl().children[1].getBoundingClientRect
+    check('pill label measurement: shows at 430 (70 px >= 68 px) and hides at 420 (60 px < 68 px)', [measured430, measured420], [[70, false, true], [60, true, false]])
+
+    // (c) Guests on a second floor (mobile at 420) -> pill keeps 60 px width, toolbar height jumps 44 -> 88 -> 44
+    changeLog.length = 0
+    const mkGuest = n => ({ name: n, title: n, icon: 'M3 8h10', press: () => {} })
+    pWin._key_buttons_guests = { buttons: [mkGuest('a'), mkGuest('b'), mkGuest('c')] }
+    pCtrl1.guest()
+    const floorOn = [pillEl().hidden, pCtrl1.pill_box?.width, pCtrl1.pill_height, changeLog.map(c => [c.drawn, c.height])]
+    pWin._key_buttons_guests = { buttons: [] }
+    pCtrl1.guest()
+    const floorOff = [pillEl().hidden, pCtrl1.pill_box?.width, pCtrl1.pill_height, changeLog.map(c => [c.drawn, c.height])]
+    check(
+      'pill with guests on second floor (mobile 420): keeps 60 px width and notifies height 88 then back to 44',
+      [floorOn, floorOff],
+      [
+        [false, 60, 88, [[true, 88]]],
+        [false, 60, 44, [[true, 88], [true, 44]]],
+      ]
+    )
+
+    // (d) Desktop with guests inline (wide 844 -> desktop-split -> drawn: false) vs narrow/floor (desktop-strip -> drawn: true, height 88)
+    changeLog.length = 0
+    pPointer.matches = false
+    pWin.innerWidth = 844
+    pViewport.width = 844
+    pWin._key_buttons_guests = { buttons: ['a', 'b', 'c', 'd', 'e', 'f'].map(mkGuest) }
+    pCtrl1.guest()
+    const desktopInline = [pCtrl1.bg_mode, pCtrl1.guest_count, pillEl().hidden, pCtrl1.pill_drawn, changeLog.map(c => [c.drawn, c.height])]
+    // Narrow to 500 px: 6 guests move to second floor -> bg_mode becomes desktop-strip -> pill drawn with height 88!
+    pWin.innerWidth = 500
+    pViewport.width = 500
+    pWin.fire('resize')
+    const desktopFloor = [pCtrl1.bg_mode, pCtrl1.guest_count, pillEl().hidden, pCtrl1.pill_box?.width, pCtrl1.pill_height, changeLog.map(c => [c.drawn, c.height])]
+    // Clear guests at 500 px -> returns to desktop-split -> pill hidden, drawn: false
+    pWin._key_buttons_guests = { buttons: [] }
+    pCtrl1.guest()
+    const desktopSplitNoGuests = [pCtrl1.bg_mode, pillEl().hidden, pCtrl1.pill_drawn, changeLog.map(c => [c.drawn, c.height])]
+    check(
+      'pill on desktop: not drawn when guests inline or desktop-split, drawn with height 88 when guests force desktop-strip',
+      [desktopInline, desktopFloor, desktopSplitNoGuests],
+      [
+        ['desktop-split', 6, true, false, [[false, 0]]],
+        ['desktop-strip', 0, false, 142, 88, [[false, 0], [true, 88]]],
+        ['desktop-split', true, false, [[false, 0], [true, 88], [false, 0]]],
+      ]
+    )
+
+    // (e) Back to mobile 420: on-screen keyboard up -> drawn: false; keyboard down -> drawn: true
+    pPointer.matches = true
+    pWin.innerWidth = 420
+    pViewport.width = 420
+    pPointer.fire('change')
+    changeLog.length = 0
+    const pEditor = new FakeNode('textarea')
+    pEditor.id = 'textarea-mindbox'
+    pDoc.activeElement = pEditor
+    pViewport.height = 500
+    pViewport.fire('resize')
+    const kbdUp = [pillEl().hidden, pCtrl1.pill_drawn, changeLog.map(c => [c.drawn, c.height])]
+    pViewport.height = 912
+    pDoc.activeElement = null
+    pViewport.fire('resize')
+    const kbdDown = [pillEl().hidden, pCtrl1.pill_drawn, changeLog.map(c => [c.drawn, c.height])]
+    check('pill hides under on-screen keyboard and tells caller drawn:false then drawn:true on close', [kbdUp, kbdDown], [[true, false, [[false, 0]]], [false, true, [[false, 0], [true, 44]]]])
+
+    // (f) Press: takes no focus (mousedown preventDefault+stopPropagation), lit state (.on + aria-pressed), glass tap beside pill rejected
+    const pBtn = pillEl()
+    pBtn.getBoundingClientRect = () => ({ left: 48, right: 108, top: 874, bottom: 906, width: 60, height: 32 })
+    const mdEv = pBtn.fire('mousedown')
+    const cmEv = pBtn.fire('contextmenu')
+    const tsEv = pBtn.fire('touchstart', { touches: [{ clientX: 78, clientY: 890 }] })
+    // Tap starting on bare glass beside pill (x=45, y=890) -> rejected
+    pressCount = 0
+    pDoc.fire('pointerdown', { target: pBtn, clientX: 45, clientY: 890, pointerType: 'touch', isPrimary: true })
+    pDoc.fire('pointerup', { target: pBtn, clientX: 45, clientY: 890, pointerType: 'touch', isPrimary: true })
+    pBtn.fire('click', { detail: 1, pointerType: 'touch', timeStamp: 100 })
+    const afterGlassTap = pressCount
+    // Valid tap inside pill (x=78, y=890) -> invokes press
+    pDoc.fire('pointerdown', { target: pBtn, clientX: 78, clientY: 890, pointerType: 'touch', isPrimary: true })
+    pDoc.fire('pointerup', { target: pBtn, clientX: 78, clientY: 890, pointerType: 'touch', isPrimary: true })
+    pBtn.fire('click', { detail: 1, pointerType: 'touch', timeStamp: 105 })
+    const afterGoodTap = pressCount
+    // Lit state toggle via registry update + pill()
+    pillReg.on = true
+    pillReg.title = 'Close voice chat'
+    pCtrl1.pill()
+    const litOn = [pBtn.classList.contains('on'), pBtn.attrs['aria-pressed'], pBtn.title]
+    pillReg.on = false
+    pillReg.title = 'Open voice chat'
+    pCtrl1.pill()
+    const litOff = [pBtn.classList.contains('on'), pBtn.attrs['aria-pressed'], pBtn.title]
+    check(
+      'pill press & lit state: prevents focus/contextmenu, rejects bare-glass tap, runs valid press, toggles .on and aria-pressed',
+      [[mdEv.prevented > 0, mdEv.stopped > 0, cmEv.prevented > 0, cmEv.stopped > 0, tsEv.stopped > 0], afterGlassTap, afterGoodTap, litOn, litOff],
+      [[true, true, true, true, true], 0, 1, [true, 'true', 'Close voice chat'], [false, 'false', 'Open voice chat']]
+    )
+
+    // (g) Controller drawn anew (item update): old controller disposes (drawn:false), new controller picks up registry (drawn:true)
+    changeLog.length = 0
+    const pCtx2 = loadPillCtrl('v-pill-2')
+    pCtx2._on_welcome()
+    const pCtrl2 = pWin._key_buttons
+    check(
+      'pill across controller update: old controller tells drawn:false, new controller redraws pill and tells drawn:true',
+      [pCtrl1.disposed, pCtrl2 !== pCtrl1, !pillEl().hidden, pCtrl2.pill_box?.width, changeLog.map(c => [c.drawn, c.height])],
+      [true, true, true, 60, [[false, 0], [true, 44]]]
+    )
+
+    // (h) Withdrawal (delete window._key_buttons_pill + pill()) hides pill and tells drawn:false
+    changeLog.length = 0
+    delete pWin._key_buttons_pill
+    pCtrl2.pill()
+    const afterWithdraw = [pillEl().hidden, pCtrl2.pill_drawn, changeLog.map(c => [c.drawn, c.height])]
+    // (i) Registered AFTER controller loads (with markup-like label text: stays literal, zero child elements inside span)
+    const afterLog = []
+    pWin._key_buttons_pill = {
+      name: 'voice',
+      icon: 'M8 2v12',
+      label: '<img src=x>',
+      title: 'Voice',
+      on: false,
+      press: () => {},
+      change: info => afterLog.push([info.drawn, info.height]),
+    }
+    pCtrl2.pill()
+    const afterReg = [!pillEl().hidden, pillEl().children[1].textContent, pillEl().children[1].children.length, afterLog.slice()]
+    // Controller disposal tells drawn:false
+    pCtrl2.dispose()
+    const afterDispose = [pBody.children.filter(n => n.dataset.keyButtons == 'pill').length, afterLog.slice(), pErrors.length]
+    delete pWin._key_buttons_pill
+    check(
+      'pill withdrawal, registration after controller (literal text, no markup parsing), and disposal notification',
+      [afterWithdraw, afterReg, afterDispose],
+      [
+        [true, false, [[false, 0]]],
+        [true, '<img src=x>', 0, [[true, 44]]],
+        [0, [[true, 44], [false, 0]], 0],
+      ]
+    )
   }
 
   if (failures) {
