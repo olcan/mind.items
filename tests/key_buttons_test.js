@@ -3108,6 +3108,496 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
     )
   }
 
+  // ---- seamless lower toolbar (unified two-floor outline and pill-on docked bar) ----
+  {
+    const mkGuest = n => ({ name: n, title: n, icon: 'M3 8h10', press: () => {} })
+    const fourW = 2 * 10 + 4 * 32 + 3 * 6 // 166 px
+    const sixW = 2 * 10 + 6 * 32 + 5 * 6 // 242 px
+
+    // 1. Pure geometry, SVG frame and CSS for (a) at widths 390 and 420 with 4 and 6 buttons
+    const gA = (fw, span, row = 44) =>
+      v1('key_buttons_backdrop_geom(KEY_BUTTONS_LOOK, 0, 0, false, __args.fw, __args.span, __args.row)', { fw, span, row })
+    const [g390_4, g420_4, g390_6, g420_6] = [gA(fourW, 390), gA(fourW, 420), gA(sixW, 390), gA(sixW, 420)]
+    const f420_4 = v1('key_buttons_backdrop_frame(KEY_BUTTONS_LOOK, 0, 0, false, __args.fw, __args.span, 44)', { fw: fourW, span: 420 })
+    const css420_4 = v1('key_buttons_css(KEY_BUTTONS_LOOK, 0, 0, false, __args.fw, __args.span, 44)', { fw: fourW, span: 420 })
+    // Edge clamps: floor wider than span -> flat 88 px bar; narrow gap < 12 px -> inward radius clamps to gap
+    const gFlat = gA(368, 340)
+    const gTight = gA(368, 375)
+    check(
+      'seamless floor geom (a): outline and clip follow piece width (4 buttons = 166, 6 buttons = 242) and viewport width (390, 420) with inward curve and edge clamps',
+      [
+        [g390_4.r_out, g390_4.r_in, g390_4.clip_floor, g390_4.border_floor],
+        [g420_4.r_out, g420_4.r_in, g420_4.clip_floor, g420_4.border_floor],
+        [g390_6.r_out, g390_6.r_in, g390_6.clip_floor, g390_6.border_floor],
+        [g420_6.r_out, g420_6.r_in, g420_6.clip_floor, g420_6.border_floor],
+        [
+          f420_4.includes('class="key-buttons-bg-svg floor"'),
+          f420_4.includes('<mask id="key-buttons-bg-out-floor" maskUnits="userSpaceOnUse" x="0" y="0" width="420" height="124">'),
+          f420_4.includes(`<path d="${g420_4.shape_floor}" fill="#000"/>`),
+          f420_4.includes(`<path d="${g420_4.shape_floor}" fill="${look.backdrop.shadow}"`),
+          f420_4.includes(`<path d="${g420_4.border_floor}" fill="none" stroke="${look.backdrop.border}" stroke-width="1"`),
+        ],
+        [
+          css420_4.includes('.key-buttons-bg > .key-buttons-bg-floor { display: none; position: absolute; left: 0; box-sizing: border-box; border: 0; background: none; box-shadow: none; pointer-events: none }'),
+          css420_4.includes(`.key-buttons-bg.floor > .key-buttons-bg-pane { height: 88px; border-top-width: 0; box-shadow: none; -webkit-clip-path: path('${g420_4.clip_floor}'); clip-path: path('${g420_4.clip_floor}') }`),
+          css420_4.includes('.key-buttons-bg.pill-on > .key-buttons-bg-pane { border-top-width: 0; box-shadow: none; -webkit-clip-path: none; clip-path: none }'),
+          css420_4.includes('.key-buttons-bg.floor > .key-buttons-bg-frame { display: block }'),
+          css420_4.includes('.key-buttons-bg.pill-on > .key-buttons-bg-frame { display: none }'),
+          css420_4.includes('.key-buttons-bg.desktop:not(.split):not(.floor) .key-buttons-bg-svg.strip { display: block; right: 0; width: 100% }'),
+          css420_4.includes('.key-buttons-bg.floor .key-buttons-bg-svg.floor { display: block; right: 0; width: 100%; height: 124px }'),
+        ],
+        [gFlat.r_out, gFlat.r_in, gFlat.clip_floor, gFlat.border_floor],
+        [gTight.r_out, gTight.r_in, gTight.border_floor],
+      ],
+      [
+        [
+          12,
+          12,
+          'M 0 0 H 154 A 12 12 0 0 1 166 12 V 32 A 12 12 0 0 0 178 44 H 390 V 88 H 0 Z',
+          'M 0 36.5 H 154 A 11.5 11.5 0 0 1 165.5 48 V 68 A 12.5 12.5 0 0 0 178 80.5 H 390',
+        ],
+        [
+          12,
+          12,
+          'M 0 0 H 154 A 12 12 0 0 1 166 12 V 32 A 12 12 0 0 0 178 44 H 420 V 88 H 0 Z',
+          'M 0 36.5 H 154 A 11.5 11.5 0 0 1 165.5 48 V 68 A 12.5 12.5 0 0 0 178 80.5 H 420',
+        ],
+        [
+          12,
+          12,
+          'M 0 0 H 230 A 12 12 0 0 1 242 12 V 32 A 12 12 0 0 0 254 44 H 390 V 88 H 0 Z',
+          'M 0 36.5 H 230 A 11.5 11.5 0 0 1 241.5 48 V 68 A 12.5 12.5 0 0 0 254 80.5 H 390',
+        ],
+        [
+          12,
+          12,
+          'M 0 0 H 230 A 12 12 0 0 1 242 12 V 32 A 12 12 0 0 0 254 44 H 420 V 88 H 0 Z',
+          'M 0 36.5 H 230 A 11.5 11.5 0 0 1 241.5 48 V 68 A 12.5 12.5 0 0 0 254 80.5 H 420',
+        ],
+        [true, true, true, true, true],
+        [true, true, true, true, true, true, true],
+        [0, 0, 'M 0 0 H 340 V 88 H 0 Z', 'M 0 36.5 H 340'],
+        [12, 7, 'M 0 36.5 H 356 A 11.5 11.5 0 0 1 367.5 48 V 73 A 7.5 7.5 0 0 0 375 80.5 H 375'],
+      ]
+    )
+
+    // 2. key_buttons_in_glass: point right of piece on second floor is off while pill is off and on while pill is on,
+    //    plus concave inward fillet and desktop-strip behavior
+    const inGlass = (x, y, vw, vh, mode, floor, pillOn) =>
+      v1('key_buttons_in_glass(__args.x, __args.y, __args.vw, __args.vh, __args.mode, false, KEY_BUTTONS_LOOK, 0, __args.floor, false, __args.pillOn)', {
+        x,
+        y,
+        vw,
+        vh,
+        mode,
+        floor,
+        pillOn,
+      })
+    check(
+      'seamless in_glass: point right of second-floor piece is false while pill is off and true while on; concave fillet matches stepped shape; 1-floor stays 44 px tall',
+      [
+        // 420x912 mobile, 4-button floor (166 px), point at (300, 846) => dy=66 (mid 2nd floor, right of piece)
+        inGlass(300, 846, 420, 912, 'mobile', fourW, false),
+        inGlass(300, 846, 420, 912, 'mobile', fourW, true),
+        // 6-button floor (242 px), point at (330, 846) => dy=66
+        inGlass(330, 846, 420, 912, 'mobile', sixW, false),
+        inGlass(330, 846, 420, 912, 'mobile', sixW, true),
+        // outer top-right corner sliver (165, 825 => dy=87): false off, true when full-width on
+        inGlass(165, 825, 420, 912, 'mobile', fourW, false),
+        inGlass(165, 825, 420, 912, 'mobile', fourW, true),
+        // top-right edge of viewport on 2nd floor (419, 825): false off, true on
+        inGlass(419, 825, 420, 912, 'mobile', fourW, false),
+        inGlass(419, 825, 420, 912, 'mobile', fourW, true),
+        // concave inward curve at (166, dy=44): (167, 867 => dy=45) inside glass, (172, 862 => dy=50) outside while off / inside while on
+        inGlass(167, 867, 420, 912, 'mobile', fourW, false),
+        inGlass(172, 862, 420, 912, 'mobile', fourW, false),
+        inGlass(172, 862, 420, 912, 'mobile', fourW, true),
+        // above 2nd floor (dy=89) stays false even while pill is on; 1-floor (floor=0) stays false at dy=66 while pill is on
+        inGlass(300, 823, 420, 912, 'mobile', fourW, true),
+        inGlass(300, 846, 420, 912, 'mobile', 0, true),
+        // narrow desktop-strip (500x600, floor=202): (350, 530 => dy=70) false off, true on
+        inGlass(350, 530, 500, 600, 'desktop-strip', 202, false),
+        inGlass(350, 530, 500, 600, 'desktop-strip', 202, true),
+      ],
+      [false, true, false, true, false, true, false, true, true, false, true, false, false, false, true]
+    )
+
+    // 3. Live controller across states (a), (b), (c), (d), in-place `on` redraw without new registration,
+    //    bare-glass press capture right of piece, withdrawal of lit pill, and narrow vs wide desktop
+    const sHead = new FakeNode('head')
+    const sBody = new FakeNode('body')
+    const sUnder = new FakeNode('div')
+    const sDoc = {
+      head: sHead,
+      body: sBody,
+      activeElement: null,
+      createElement: tag => new FakeNode(tag),
+      createElementNS: (_ns, tag) => new FakeNode(tag),
+      getElementById: () => null,
+      querySelector: () => null,
+      addEventListener(type, fn) {
+        ;(this._ls ??= {})[type] ??= []
+        this._ls[type].push(fn)
+      },
+      removeEventListener(type, fn) {
+        const list = this._ls?.[type]
+        if (list) this._ls[type] = list.filter(f => f !== fn)
+      },
+      fire(type, extra = {}) {
+        const ev = { type, prevented: 0, stopped: 0, preventDefault() { this.prevented++ }, stopPropagation() { this.stopped++ }, ...extra }
+        for (const fn of [...(this._ls?.[type] ?? [])]) fn(ev)
+        return ev
+      },
+    }
+    const sViewport = {
+      width: 420,
+      height: 912,
+      offsetLeft: 0,
+      offsetTop: 0,
+      scale: 1,
+      addEventListener(t, fn) { ;(this._ls ??= {})[t] ??= []; this._ls[t].push(fn) },
+      removeEventListener(t, fn) { if (this._ls?.[t]) this._ls[t] = this._ls[t].filter(f => f !== fn) },
+      fire(t) { for (const fn of [...(this._ls?.[t] ?? [])]) fn() },
+    }
+    const sPointer = {
+      matches: true,
+      addEventListener(t, fn) { ;(this._ls ??= {})[t] ??= []; this._ls[t].push(fn) },
+      removeEventListener(t, fn) { if (this._ls?.[t]) this._ls[t] = this._ls[t].filter(f => f !== fn) },
+      fire(t) { for (const fn of [...(this._ls?.[t] ?? [])]) fn() },
+    }
+    const sWin = {
+      innerWidth: 420,
+      innerHeight: 912,
+      visualViewport: sViewport,
+      matchMedia: () => sPointer,
+      addEventListener(t, fn) { ;(this._ls ??= {})[t] ??= []; this._ls[t].push(fn) },
+      removeEventListener(t, fn) { if (this._ls?.[t]) this._ls[t] = this._ls[t].filter(f => f !== fn) },
+      fire(t) { for (const fn of [...(this._ls?.[t] ?? [])]) fn() },
+    }
+    const sChanges = []
+    const sReg = {
+      name: 'voice',
+      icon: 'M8 2v12',
+      box: 16,
+      label: 'Voice',
+      title: 'Open voice chat',
+      on: false,
+      press: () => {},
+      change: info => sChanges.push([info.drawn, info.height]),
+    }
+    sWin._key_buttons_pill = sReg
+    const sItem = { id: 'kb-seamless', deephash: 'v-seamless-1', dispatch_task: () => ({ _on_cancel() {} }) }
+    const sCtx = vm.createContext({
+      _this: sItem,
+      _item: label => (label == '#key_buttons' ? sItem : null),
+      document: sDoc,
+      window: sWin,
+      KeyboardEvent: FakeKey,
+      Date: { now: () => 5000 },
+      performance: { now: () => 5000 },
+      console: { warn: () => {}, error: () => {} },
+    })
+    vm.runInContext(code, sCtx)
+    sCtx._on_welcome()
+    const sCtrl = sWin._key_buttons
+    const sBg = sBody.children.find(n => n.dataset.keyButtons == 'backdrop')
+    const sFloor = sBg.children.find(n => n.className == 'key-buttons-bg-floor')
+    const sFrame = sBg.children.find(n => n.className == 'key-buttons-bg-frame')
+    const sStyle = sHead.children.find(n => n.dataset.keyButtons == 'style')
+    const sPill = sBody.children.find(n => n.dataset.keyButtons == 'pill')
+    const pillSvgBefore = sPill.children[0]
+    const probePoint = (x, y) => {
+      const ev = sDoc.fire('pointerdown', { target: sUnder, clientX: x, clientY: y, pointerType: 'touch', isPrimary: true })
+      sDoc.fire('pointerup', { target: sUnder, clientX: x, clientY: y, pointerType: 'touch', isPrimary: true })
+      return ev.stopped > 0
+    }
+
+    // (d) 1 floor, pill off: today's values
+    const stateD = [
+      sBg.className,
+      sCtrl.pill_on,
+      sCtrl.pill_height,
+      sCtrl.guest_floor,
+      sFloor.style.width,
+      sStyle.textContent.includes(`.key-buttons-bg > .key-buttons-bg-pane { position: absolute; left: 0; right: 0; bottom: 0; height: 44px; box-sizing: border-box; background: ${look.backdrop.fill}; -webkit-backdrop-filter: blur(${look.backdrop.blur}); backdrop-filter: blur(${look.backdrop.blur}); border-top: 1px solid ${look.backdrop.border}; box-shadow: 0 0 ${look.backdrop.shadow_blur}px ${look.backdrop.shadow}; pointer-events: none }`),
+    ]
+
+    // (c) 1 floor, pill on (mutated on same registration object, no reassignment!)
+    sChanges.length = 0
+    sReg.on = true
+    sCtrl.pill()
+    const stateC = [
+      sBg.className,
+      sCtrl.pill_on,
+      sCtrl.pill_height,
+      sWin._key_buttons_pill === sReg,
+      sPill.children[0] === pillSvgBefore,
+      sChanges.slice(),
+      sStyle.textContent.includes('.key-buttons-bg.pill-on > .key-buttons-bg-pane { border-top-width: 0; box-shadow: none; -webkit-clip-path: none; clip-path: none }'),
+      sStyle.textContent.includes('.key-buttons-bg.pill-on > .key-buttons-bg-frame { display: none }'),
+    ]
+
+    // (a) 2 floors (4 buttons, then 6 buttons at 420 and 390), pill off
+    sReg.on = false
+    sCtrl.pill()
+    sWin._key_buttons_guests = { buttons: ['a', 'b', 'c', 'd'].map(mkGuest) }
+    sCtrl.guest()
+    const stateA420_4 = [
+      sBg.className,
+      sCtrl.pill_on,
+      sCtrl.guest_floor,
+      sFloor.style.width,
+      sFrame.innerHTML.includes(g420_4.border_floor),
+      sStyle.textContent.includes(g420_4.clip_floor),
+      probePoint(300, 846),
+    ]
+    sWin.innerWidth = 390
+    sViewport.width = 390
+    sWin.fire('resize')
+    const stateA390_4 = [sFloor.style.width, sFrame.innerHTML.includes(g390_4.border_floor), sStyle.textContent.includes(g390_4.clip_floor)]
+    sWin._key_buttons_guests = { buttons: ['a', 'b', 'c', 'd', 'e', 'f'].map(mkGuest) }
+    sCtrl.guest()
+    const stateA390_6 = [sFloor.style.width, sFrame.innerHTML.includes(g390_6.border_floor), sStyle.textContent.includes(g390_6.clip_floor)]
+    sWin.innerWidth = 420
+    sViewport.width = 420
+    sWin.fire('resize')
+    const stateA420_6 = [sFloor.style.width, sFrame.innerHTML.includes(g420_6.border_floor), sStyle.textContent.includes(g420_6.clip_floor), probePoint(330, 846)]
+
+    // (b) 2 floors, pill on: mutated on the SAME sReg without a new registration!
+    sChanges.length = 0
+    sReg.on = true
+    sCtrl.pill()
+    const stateB420_6 = [
+      sBg.className,
+      sCtrl.pill_on,
+      sCtrl.pill_height,
+      sFloor.style.width,
+      sPill.children[0] === pillSvgBefore,
+      sChanges.slice(),
+      probePoint(330, 846),
+    ]
+
+    // Toggle `on` back to false on same registration -> immediately restores stepped floor and glass hit-testing
+    sReg.on = false
+    sCtrl.pill()
+    const stateBackOff = [sBg.className, sCtrl.pill_on, sFloor.style.width, probePoint(330, 846)]
+
+    // Withdrawing a lit pill restores the stepped floor (no stale pill-on)
+    sReg.on = true
+    sCtrl.pill()
+    delete sWin._key_buttons_pill
+    sCtrl.pill()
+    const afterLitWithdraw = [sBg.className, sCtrl.pill_on, sFloor.style.width, probePoint(330, 846)]
+
+    // Re-register with on:true: 320 px phone (no pill fits) and wide desktop (desktop-split) never get pill-on;
+    // narrow desktop (desktop-strip at 500 px with 6 guests) gets unified stepped floor off and full-width borderless on
+    sWin._key_buttons_pill = sReg
+    sReg.on = true
+    sWin.innerWidth = 320
+    sViewport.width = 320
+    sCtrl.pill()
+    const at320Lit = [sCtrl.pill_drawn, sCtrl.pill_on, sBg.className, sFloor.style.width]
+    sPointer.matches = false
+    sWin.innerWidth = 1000
+    sViewport.width = 1000
+    sPointer.fire('change')
+    const atWideDesktopLit = [sCtrl.bg_mode, sCtrl.pill_drawn, sCtrl.pill_on, sBg.className]
+    sWin.innerWidth = 500
+    sViewport.width = 500
+    sWin.fire('resize')
+    const atDesktopFloorOn = [sCtrl.bg_mode, sCtrl.pill_drawn, sCtrl.pill_on, sBg.className, sFloor.style.width]
+    sReg.on = false
+    sCtrl.pill()
+    const gDesk500 = v1('key_buttons_backdrop_geom(KEY_BUTTONS_LOOK, 0, 532, false, 202, 532, 44)')
+    const atDesktopFloorOff = [sBg.className, sFloor.style.width, sFrame.innerHTML.includes(gDesk500.border_floor), sStyle.textContent.includes(gDesk500.clip_floor)]
+
+    // Narrow desktop 12-button main-list group (394 px piece, max=12 -> fit_w=724, equivalent to
+    // todoer_test.js lines 39955-40040: 2 fixed up/down, 3 optional talk/voice/dnd, 7 required):
+    // when vw < floor_w + r (394 + 12 = 406), floor_span uses vw so emitted CSS clip/SVG frame and
+    // key_buttons_in_glass agree at 396x600 (2 px inward turn) and 394x600 (flat rectangle), and
+    // across every width from 300 to 725 px
+    const mk12 = (name, fixed = false, optional = false) => ({
+      name,
+      title: name,
+      icon: 'M3 8h10',
+      ...(fixed ? { fixed: true } : {}),
+      ...(optional ? { optional: true } : {}),
+      press: () => {},
+    })
+    const main12 = [
+      mk12('bell'),
+      mk12('history'),
+      mk12('talk', false, true),
+      mk12('voice', false, true),
+      mk12('agent'),
+      mk12('done'),
+      mk12('snooze'),
+      mk12('cancel'),
+      mk12('dnd', false, true),
+      mk12('window'),
+      mk12('up', true),
+      mk12('down', true),
+    ]
+    const probeMouse = (x, y) => {
+      const pd = sDoc.fire('pointerdown', { target: sUnder, clientX: x, clientY: y, pointerType: 'mouse', isPrimary: true })
+      sDoc.fire('mousedown', { target: sUnder, clientX: x, clientY: y })
+      sDoc.fire('pointerup', { target: sUnder, clientX: x, clientY: y, pointerType: 'mouse', isPrimary: true })
+      const cl = sDoc.fire('click', { target: sUnder, clientX: x, clientY: y, detail: 1, pointerType: 'mouse' })
+      return [pd.stopped > 0, cl.stopped > 0]
+    }
+    const readFloorDraw = () => {
+      const clip = sStyle.textContent.match(/\.key-buttons-bg\.floor > \.key-buttons-bg-pane \{[^}]*clip-path: path\('([^']+)'\)/)?.[1] ?? ''
+      const svg = sFrame.innerHTML.match(/<svg class="key-buttons-bg-svg floor"[^>]*>[\s\S]*?<\/svg>/)?.[0] ?? ''
+      const maskW = Number(svg.match(/<mask id="key-buttons-bg-out-floor"[^>]*width="([0-9.]+)"/)?.[1] ?? NaN)
+      const border = svg.match(/<path d="([^"]+)" fill="none"/)?.[1] ?? ''
+      return { clip, maskW, border }
+    }
+    const pointInEmittedClip = (clip, x, y, vh) => {
+      const flat = clip.match(/^M 0 0 H ([0-9.]+) V ([0-9.]+) H 0 Z$/)
+      if (flat) {
+        const [W, H2] = [Number(flat[1]), Number(flat[2])]
+        const yp = y - (vh - H2)
+        return x >= 0 && x <= W && yp >= 0 && yp <= H2
+      }
+      const step = clip.match(
+        /^M 0 0 H ([0-9.]+) A ([0-9.]+) ([0-9.]+) 0 0 1 ([0-9.]+) ([0-9.]+) V ([0-9.]+) A ([0-9.]+) ([0-9.]+) 0 0 0 ([0-9.]+) ([0-9.]+) H ([0-9.]+) V ([0-9.]+) H 0 Z$/
+      )
+      if (!step) return null
+      const [, , rOutS, , fwS, , , rInS, , , hFlS, wS, h2S] = step
+      const [rOut, fw, rIn, hFl, W, H2] = [Number(rOutS), Number(fwS), Number(rInS), Number(hFlS), Number(wS), Number(h2S)]
+      const yp = y - (vh - H2)
+      if (x < 0 || x > W || yp < 0 || yp > H2) return false
+      if (yp >= hFl) return true
+      if (x <= fw) {
+        if (x > fw - rOut && yp < rOut) return (x - (fw - rOut)) ** 2 + (yp - rOut) ** 2 <= rOut ** 2
+        return true
+      }
+      if (rIn > 0 && x <= fw + rIn && yp >= hFl - rIn) {
+        return (x - (fw + rIn)) ** 2 + (yp - (hFl - rIn)) ** 2 >= rIn ** 2
+      }
+      return false
+    }
+
+    sWin.innerHeight = 600
+    sViewport.height = 600
+    sWin._key_buttons_guests = { buttons: main12, max: 12 }
+    sWin.innerWidth = 396
+    sViewport.width = 396
+    sCtrl.guest()
+    const draw396 = readFloorDraw()
+    const press396 = {
+      outside395_552: [pointInEmittedClip(draw396.clip, 395, 552, 600), probeMouse(395, 552)],
+      insideTurn: [pointInEmittedClip(draw396.clip, 394.5, 555.5, 600), probeMouse(394.5, 555.5)],
+      outsideTurn: [pointInEmittedClip(draw396.clip, 395, 555, 600), probeMouse(395, 555)],
+      outerCornerCut: [pointInEmittedClip(draw396.clip, 393, 513, 600), probeMouse(393, 513)],
+      inPiece: [pointInEmittedClip(draw396.clip, 380, 520, 600), probeMouse(380, 520)],
+    }
+
+    sWin.innerWidth = 394
+    sViewport.width = 394
+    sWin.fire('resize')
+    const draw394 = readFloorDraw()
+    const press394 = {
+      corner393_513: [pointInEmittedClip(draw394.clip, 393, 513, 600), probeMouse(393, 513)],
+      aboveTop: [pointInEmittedClip(draw394.clip, 393, 511, 600), probeMouse(393, 511)],
+    }
+
+    // Sweep every integer width 300..725 px: emitted clip, SVG border, and press test agree everywhere
+    const sweepMismatches = []
+    const sweepSplitWidths = []
+    const sweepExtendedWrong = []
+    for (let w = 300; w <= 725; w++) {
+      sWin.innerWidth = w
+      sViewport.width = w
+      sWin.fire('resize')
+      if (sCtrl.bg_mode == 'desktop-split') {
+        sweepSplitWidths.push(w)
+        continue
+      }
+      const fw = sCtrl.guest_floor
+      const { clip, maskW, border } = readFloorDraw()
+      const expectSpan = w < fw + 12 ? w : 724
+      if (maskW !== expectSpan) sweepExtendedWrong.push([w, fw, maskW, expectSpan])
+      const pts = []
+      if (fw >= w) {
+        if (border !== `M 0 36.5 H ${w}`) sweepMismatches.push([w, 'flat-border', border])
+        pts.push([w - 1, 513], [w - 1, 511])
+      } else {
+        const rInVis = Math.min(12, w - fw)
+        const dDiag = rInVis * (1 - 1 / Math.SQRT2)
+        const expectedBorder = `M 0 36.5 H ${fw - 12} A 11.5 11.5 0 0 1 ${fw - 0.5} 48 V ${80 - rInVis} A ${rInVis + 0.5} ${rInVis + 0.5} 0 0 0 ${fw + rInVis} 80.5 H ${expectSpan}`
+        if (border !== expectedBorder) sweepMismatches.push([w, 'step-border', border, expectedBorder])
+        pts.push(
+          [fw - 1, 513], // outer top-right corner cutout (open page)
+          [fw + dDiag * 0.5, 556 - dDiag * 0.5], // just inside concave turn (glass)
+          [fw + Math.min(w - fw - 0.1, dDiag + 0.2), 556 - (dDiag + 0.2)], // just outside concave turn (open page)
+        )
+        if (w - fw < 12) {
+          // point inside a wrong 12 px turn arc but outside the real rInVis turn (open page)
+          pts.push([fw + 0.5, 556 - rInVis - 1])
+        }
+      }
+      for (const [px, py] of pts) {
+        const drawn = pointInEmittedClip(clip, px, py, 600)
+        const [pd, cl] = probeMouse(px, py)
+        if (drawn !== pd || drawn !== cl) sweepMismatches.push([w, fw, px, py, drawn, pd, cl])
+      }
+    }
+
+    sCtrl.dispose()
+    delete sWin._key_buttons_pill
+    delete sWin._key_buttons_guests
+    check(
+      'seamless controller: (d) 1-floor closed matches today, (c) 1-floor open drops top border, (a) 2-floor closed tracks piece/viewport width, (b) 2-floor open widens full-width and blocks glass right of piece, in-place `on` redraws without re-registering, lit withdrawal and desktop-strip/split/320 behave cleanly',
+      [stateD, stateC, stateA420_4, stateA390_4, stateA390_6, stateA420_6, stateB420_6, stateBackOff, afterLitWithdraw, at320Lit, atWideDesktopLit, atDesktopFloorOn, atDesktopFloorOff],
+      [
+        ['key-buttons-bg', false, 44, 0, '', true],
+        ['key-buttons-bg pill-on', true, 44, true, true, [], true, true],
+        ['key-buttons-bg floor', false, 166, '166px', true, true, false],
+        ['166px', true, true],
+        ['242px', true, true],
+        ['242px', true, true, false],
+        ['key-buttons-bg floor pill-on', true, 88, '100%', true, [], true],
+        ['key-buttons-bg floor', false, '242px', false],
+        ['key-buttons-bg floor', false, '242px', false],
+        [false, false, 'key-buttons-bg floor', '242px'],
+        ['desktop-split', false, false, 'key-buttons-bg desktop split'],
+        ['desktop-strip', true, true, 'key-buttons-bg desktop floor pill-on', '100%'],
+        ['key-buttons-bg desktop floor', '202px', true, true],
+      ]
+    )
+    check(
+      'seamless desktop narrow-turn parity: 12-button 394 px piece uses actual viewport span at 396x600 (2 px turn) and 394x600 (flat rect), and emitted clip/SVG agree with presses across 300..725 px',
+      [draw396, press396, draw394, press394, sweepMismatches, sweepExtendedWrong, sweepSplitWidths],
+      [
+        {
+          clip: 'M 0 0 H 382 A 12 12 0 0 1 394 12 V 42 A 2 2 0 0 0 396 44 H 396 V 88 H 0 Z',
+          maskW: 396,
+          border: 'M 0 36.5 H 382 A 11.5 11.5 0 0 1 393.5 48 V 78 A 2.5 2.5 0 0 0 396 80.5 H 396',
+        },
+        {
+          outside395_552: [false, [false, false]],
+          insideTurn: [true, [true, true]],
+          outsideTurn: [false, [false, false]],
+          outerCornerCut: [false, [false, false]],
+          inPiece: [true, [true, true]],
+        },
+        {
+          clip: 'M 0 0 H 394 V 88 H 0 Z',
+          maskW: 394,
+          border: 'M 0 36.5 H 394',
+        },
+        {
+          corner393_513: [true, [true, true]],
+          aboveTop: [false, [false, false]],
+        },
+        [],
+        [],
+        [724, 725],
+      ]
+    )
+  }
+
   if (failures) {
     console.log(`${failures} FAILED`)
     process.exit(1)

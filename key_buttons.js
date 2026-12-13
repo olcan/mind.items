@@ -35,6 +35,13 @@
 // (`fill`, `blur`, `border`, `shadow`, `shadow_blur`) changes, including `{ drawn: false, ... }`
 // when the pill stops showing or this controller is disposed. Neither item reads the other's
 // elements or classes.
+// Seamless lower toolbar outline: a second floor of guest buttons shares one frosted-glass
+// surface with the first floor (no line or shadow between them), clipped and outlined by one
+// SVG path along the free edges — top of the second-floor piece, rounded outer corner, right
+// side, inward curve onto the first floor's top, and on to the right edge. While the pill is
+// drawn and `on` (docked panel open), the second floor spans the full width (with bare-glass
+// hit-testing following it) and the bar drops its top border and outer shadow so the docked
+// sheet meets the bar seamlessly with one floor or two.
 
 // ---- what to adjust: the parts, the buttons, their icons, their size and their place -----------
 
@@ -307,7 +314,7 @@ function key_buttons_caret_line(textarea, doc) {
 // edge), and 1 px free-edge border paths (inset 0.5 px so the stroke sits inside the glass edge
 // and never draws on page edges). `w_col` is the sparkle's slot (its circle in its margins);
 // `h_col` stays for the readers of the earlier shape, which had a column above the row
-function key_buttons_backdrop_geom(look, guests = 0, strip = 0, split = false) {
+function key_buttons_backdrop_geom(look, guests = 0, strip = 0, split = false, floor = 0, floor_span = 0, floor_row = 0) {
   const w_col = look.reload.size + 2 * look.reload.left
   const h_col = 0
   const h_row = look.reload.size + 2 * look.reload.bottom
@@ -334,7 +341,59 @@ function key_buttons_backdrop_geom(look, guests = 0, strip = 0, split = false) {
   const [o, ri] = [0.5, r - 0.5]
   const border_split = `M ${pad + o} ${y2} V ${y0 + r} A ${ri} ${ri} 0 0 1 ${pad + r} ${y0 + o} H ${w_piece + pad}`
   const border_strip = `M 0 ${y0 + o} H ${narrow}`
-  return { w_col, h_col, h_row, h_tot, w_piece, w_guests, r, pad, narrow, clip_split, clip_strip, shape_split, shape_strip, border_split, border_strip }
+  // unified two-floor stepped shape (`floor`: second-floor piece width, 0 without one; `floor_span`:
+  // total width of the lower strip; `floor_row`: height of one floor): one continuous glass surface
+  // and one free-edge outline from the second floor's top, around its rounded outer corner (r_out),
+  // down its right side, around an inward concave curve (r_in), and along the first floor's top
+  const h_fl = floor_row || h_row
+  const h_floor = 2 * h_fl
+  const w_fl = floor_span || narrow
+  const floor_w = floor > 0 ? floor : 0
+  let r_out = 0
+  let r_in = 0
+  let clip_floor = ''
+  let shape_floor = ''
+  let border_floor = ''
+  if (floor_w) {
+    const [y1, y2f] = [pad + h_fl, pad + h_floor]
+    if (floor_w >= w_fl) {
+      clip_floor = `M 0 0 H ${w_fl} V ${h_floor} H 0 Z`
+      shape_floor = `M ${-pad} ${y0} H ${w_fl + pad} V ${y2f + pad} H ${-pad} Z`
+      border_floor = `M 0 ${y0 + o} H ${w_fl}`
+    } else {
+      r_out = Math.min(r, floor_w, h_fl / 2)
+      r_in = Math.min(r, w_fl - floor_w, h_fl - r_out)
+      const [rif, rof] = [Math.max(0, r_out - o), r_in + o]
+      clip_floor = `M 0 0 H ${floor_w - r_out} A ${r_out} ${r_out} 0 0 1 ${floor_w} ${r_out} V ${h_fl - r_in} A ${r_in} ${r_in} 0 0 0 ${floor_w + r_in} ${h_fl} H ${w_fl} V ${h_floor} H 0 Z`
+      shape_floor = `M ${-pad} ${y0} H ${floor_w - r_out} A ${r_out} ${r_out} 0 0 1 ${floor_w} ${y0 + r_out} V ${y1 - r_in} A ${r_in} ${r_in} 0 0 0 ${floor_w + r_in} ${y1} H ${w_fl + pad} V ${y2f + pad} H ${-pad} Z`
+      border_floor = `M 0 ${y0 + o} H ${floor_w - r_out} A ${rif} ${rif} 0 0 1 ${floor_w - o} ${y0 + r_out} V ${y1 - r_in} A ${rof} ${rof} 0 0 0 ${floor_w + r_in} ${y1 + o} H ${w_fl}`
+    }
+  }
+  return {
+    w_col,
+    h_col,
+    h_row,
+    h_tot,
+    w_piece,
+    w_guests,
+    r,
+    pad,
+    narrow,
+    clip_split,
+    clip_strip,
+    shape_split,
+    shape_strip,
+    border_split,
+    border_strip,
+    h_floor,
+    floor_w,
+    floor_span: w_fl,
+    r_out,
+    r_in,
+    clip_floor,
+    shape_floor,
+    border_floor,
+  }
 }
 
 // backdrop glass look shared through the pill registry so a docked sheet matches the toolbar
@@ -425,16 +484,24 @@ function key_buttons_pill_box(vw, bg_mode, reload_shown, look = KEY_BUTTONS_LOOK
 // stylesheet (key_buttons_backdrop_geom and key_buttons_backdrop). Excludes the outer shadow and
 // the clipped-away 12 px outer corner triangles so hits match the painted glass shape exactly;
 // returns false whenever no glass shows (mode == null)
-function key_buttons_in_glass(x, y, vw, vh, mode, right_shown = false, look = KEY_BUTTONS_LOOK, guests = 0, floor = 0, split = false) {
+function key_buttons_in_glass(x, y, vw, vh, mode, right_shown = false, look = KEY_BUTTONS_LOOK, guests = 0, floor = 0, split = false, pill_on = false) {
   if (!mode || x < 0 || y < 0 || x > vw || y > vh) return false
   const dy = vh - y // distance up from the viewport's bottom edge
   // the guests' second floor (`floor`: its width, 0 without one): a piece as high as the row,
-  // right above it at the window's left edge
+  // right above it at the window's left edge; while the pill is on (docked panel open) it spans
+  // the full width, and otherwise turns onto the first floor with an inward concave curve
   const row = mode == 'mobile' ? look.size + 2 * look.bottom : look.reload.size + 2 * look.reload.bottom
-  if (floor && x <= floor && dy > row && dy <= 2 * row) {
-    // (its top right corner is rounded as the piece's is: outside that arc there is no glass)
-    const r = look.reload.size / 2
-    return !(x > floor - r && dy > 2 * row - r) || (x - (floor - r)) ** 2 + (dy - (2 * row - r)) ** 2 <= r ** 2
+  if (floor && dy > row && dy <= 2 * row) {
+    if (pill_on || floor >= vw) return true
+    const r = Math.min(look.reload.size / 2, floor, row / 2)
+    if (x <= floor) {
+      return !(x > floor - r && dy > 2 * row - r) || (x - (floor - r)) ** 2 + (dy - (2 * row - r)) ** 2 <= r ** 2
+    }
+    const r_in = Math.min(look.reload.size / 2, vw - floor, row - r)
+    if (r_in > 0 && x <= floor + r_in && dy <= row + r_in) {
+      return (x - (floor + r_in)) ** 2 + (dy - (row + r_in)) ** 2 >= r_in ** 2
+    }
+    return false
   }
   if (mode == 'mobile') return dy <= look.size + 2 * look.bottom
   const g = key_buttons_backdrop_geom(look, guests, 0, split)
@@ -469,24 +536,28 @@ const KEY_BUTTONS_OWN_OVERLAY = ['.vault-sparkle-backdrop', '.vault-sparkle-menu
 // outer shadow (Gaussian blur of the glass's own shape, masked strictly outside the glass) and 1 px
 // free-edge border for the desktop split and narrow merged shapes, drawn in sibling SVGs so no
 // filter or mask ever sits on an ancestor of the backdrop-filter pane
-function key_buttons_backdrop_frame(look, guests = 0, strip = 0, split = false) {
-  const g = key_buttons_backdrop_geom(look, guests, strip, split)
+function key_buttons_backdrop_frame(look, guests = 0, strip = 0, split = false, floor = 0, floor_span = 0, floor_row = 0) {
+  const g = key_buttons_backdrop_geom(look, guests, strip, split, floor, floor_span, floor_row)
   const sigma = look.backdrop.shadow_blur / 2
-  const svg = (cls, w, shape, border) =>
+  const svg = (cls, w, h, shape, border) =>
     `<svg class="key-buttons-bg-svg ${cls}" aria-hidden="true">` +
     `<defs>` +
-    `<filter id="key-buttons-bg-shadow-${cls}" filterUnits="userSpaceOnUse" x="${-g.pad * 2}" y="0" width="${w + g.pad * 4}" height="${g.h_tot + g.pad * 2}" color-interpolation-filters="sRGB">` +
+    `<filter id="key-buttons-bg-shadow-${cls}" filterUnits="userSpaceOnUse" x="${-g.pad * 2}" y="0" width="${w + g.pad * 4}" height="${h + g.pad * 2}" color-interpolation-filters="sRGB">` +
     `<feGaussianBlur stdDeviation="${sigma}"/>` +
     `</filter>` +
-    `<mask id="key-buttons-bg-out-${cls}" maskUnits="userSpaceOnUse" x="0" y="0" width="${w}" height="${g.h_tot + g.pad}">` +
-    `<rect x="0" y="0" width="${w}" height="${g.h_tot + g.pad}" fill="#fff"/>` +
+    `<mask id="key-buttons-bg-out-${cls}" maskUnits="userSpaceOnUse" x="0" y="0" width="${w}" height="${h + g.pad}">` +
+    `<rect x="0" y="0" width="${w}" height="${h + g.pad}" fill="#fff"/>` +
     `<path d="${shape}" fill="#000"/>` +
     `</mask>` +
     `</defs>` +
     `<path d="${shape}" fill="${look.backdrop.shadow}" filter="url(#key-buttons-bg-shadow-${cls})" mask="url(#key-buttons-bg-out-${cls})"/>` +
     `<path d="${border}" fill="none" stroke="${look.backdrop.border}" stroke-width="1" stroke-linejoin="miter"/>` +
     `</svg>`
-  return svg('split', g.w_piece + g.pad, g.shape_split, g.border_split) + svg('strip', g.narrow, g.shape_strip, g.border_strip)
+  return (
+    svg('split', g.w_piece + g.pad, g.h_tot, g.shape_split, g.border_split) +
+    svg('strip', g.narrow, g.h_tot, g.shape_strip, g.border_strip) +
+    (g.floor_w ? svg('floor', g.floor_span, g.h_floor, g.shape_floor, g.border_floor) : '')
+  )
 }
 
 // the stylesheet. On a device with a keyboard the strip keeps its wider gaps between groups where
@@ -499,8 +570,8 @@ function key_buttons_backdrop_frame(look, guests = 0, strip = 0, split = false) 
 // which stands in the bar and has no pulse there. NOT DISPLAYED, not merely invisible: a piece
 // without a box is in nobody's way (the todoer keeps a selected row clear of the strip by the
 // strip's box, and an invisible strip still had one: the code review of 2026-11-28)
-function key_buttons_css(look, guests = 0, strip = 0, split = false) {
-  const g = key_buttons_backdrop_geom(look, guests, strip, split)
+function key_buttons_css(look, guests = 0, strip = 0, split = false, floor = 0, floor_span = 0, floor_row = 0) {
+  const g = key_buttons_backdrop_geom(look, guests, strip, split, floor, floor_span, floor_row)
   const own = key_buttons_backdrop_geom(look).w_piece // the piece without a guest group: the strip's own room
   const touch = key_buttons_reload_touch(look)
   return `
@@ -566,18 +637,23 @@ function key_buttons_css(look, guests = 0, strip = 0, split = false) {
 .key-buttons-pill.desktop > svg { width: ${look.reload.icon}px; height: ${look.reload.icon}px }
 .key-buttons-pill.fill > svg { fill: currentColor; stroke: none }
 .key-buttons-pill-label { flex: none; pointer-events: none }
-.key-buttons-bg > .key-buttons-bg-floor { display: none; position: absolute; left: 0; box-sizing: border-box; border-top: 1px solid ${look.backdrop.border}; border-right: 1px solid ${look.backdrop.border}; border-top-right-radius: ${g.r}px; background: ${look.backdrop.fill}; -webkit-backdrop-filter: blur(${look.backdrop.blur}); backdrop-filter: blur(${look.backdrop.blur}); box-shadow: 0 0 ${look.backdrop.shadow_blur}px ${look.backdrop.shadow}; -webkit-clip-path: inset(-${g.pad}px -${g.pad}px 0 0); clip-path: inset(-${g.pad}px -${g.pad}px 0 0); pointer-events: none }
+.key-buttons-bg > .key-buttons-bg-floor { display: none; position: absolute; left: 0; box-sizing: border-box; border: 0; background: none; box-shadow: none; pointer-events: none }
 .key-buttons-bg.floor > .key-buttons-bg-floor { display: block }
 .key-buttons-bg { position: fixed; left: 0; right: 0; bottom: 0; height: 0; z-index: ${look.layer - 1}; pointer-events: none }
 .key-buttons-bg[hidden] { display: none }
 .key-buttons-bg > .key-buttons-bg-pane { position: absolute; left: 0; right: 0; bottom: 0; height: ${look.size + 2 * look.bottom}px; box-sizing: border-box; background: ${look.backdrop.fill}; -webkit-backdrop-filter: blur(${look.backdrop.blur}); backdrop-filter: blur(${look.backdrop.blur}); border-top: 1px solid ${look.backdrop.border}; box-shadow: 0 0 ${look.backdrop.shadow_blur}px ${look.backdrop.shadow}; pointer-events: none }
 .key-buttons-bg.desktop > .key-buttons-bg-pane { height: ${g.h_tot}px; border-top: 0; box-shadow: none; -webkit-clip-path: path('${g.clip_strip}'); clip-path: path('${g.clip_strip}') }
 .key-buttons-bg.desktop.split > .key-buttons-bg-pane { left: auto; right: 0; width: ${g.w_piece}px; -webkit-clip-path: path('${g.clip_split}'); clip-path: path('${g.clip_split}') }
+.key-buttons-bg.floor > .key-buttons-bg-pane { height: ${g.h_floor}px; border-top-width: 0; box-shadow: none${g.clip_floor ? `; -webkit-clip-path: path('${g.clip_floor}'); clip-path: path('${g.clip_floor}')` : ''} }
+.key-buttons-bg.pill-on > .key-buttons-bg-pane { border-top-width: 0; box-shadow: none; -webkit-clip-path: none; clip-path: none }
 .key-buttons-bg > .key-buttons-bg-frame { display: none; pointer-events: none }
 .key-buttons-bg.desktop > .key-buttons-bg-frame { display: block }
+.key-buttons-bg.floor > .key-buttons-bg-frame { display: block }
+.key-buttons-bg.pill-on > .key-buttons-bg-frame { display: none }
 .key-buttons-bg-svg { display: none; position: absolute; left: 0; bottom: 0; height: ${g.h_tot + g.pad}px; pointer-events: none }
-.key-buttons-bg.desktop:not(.split) .key-buttons-bg-svg.strip { display: block; right: 0; width: 100% }
+.key-buttons-bg.desktop:not(.split):not(.floor) .key-buttons-bg-svg.strip { display: block; right: 0; width: 100% }
 .key-buttons-bg.desktop.split .key-buttons-bg-svg.split { display: block; left: auto; right: 0; width: ${g.w_piece + g.pad}px }
+.key-buttons-bg.floor .key-buttons-bg-svg.floor { display: block; right: 0; width: 100%; height: ${g.h_floor + g.pad}px }
 .key-buttons-bg > .key-buttons-bg-right { display: none; position: absolute; right: 0; bottom: 0; width: ${g.w_col}px; height: ${g.h_row}px; box-sizing: border-box; border-top-left-radius: ${g.r}px; border-top: 1px solid ${look.backdrop.border}; border-left: 1px solid ${look.backdrop.border}; background: ${look.backdrop.fill}; -webkit-backdrop-filter: blur(${look.backdrop.blur}); backdrop-filter: blur(${look.backdrop.blur}); box-shadow: 0 0 ${look.backdrop.shadow_blur}px ${look.backdrop.shadow}; pointer-events: none }
 `
 }
@@ -1285,7 +1361,7 @@ function key_buttons_create() {
   pill.addEventListener('contextmenu', taken)
   document.body.appendChild(pill)
   const viewport = window.visualViewport
-  Object.assign(self, { tallest: {}, shown: undefined, changes: [], cleared: false, nav: { ...KEY_BUTTONS_NONE }, query: undefined, keyboard_up: false, nav_pending: false, editing: false, bg_mode: null, guest_count: 0, guest_split: false, guest_max: 0, guest_floor: 0, guest_strip: 0, pill_box: null, pill_drawn: false, pill_height: 0, pill_spec: null, pill_notified: null })
+  Object.assign(self, { tallest: {}, shown: undefined, changes: [], cleared: false, nav: { ...KEY_BUTTONS_NONE }, query: undefined, keyboard_up: false, nav_pending: false, editing: false, bg_mode: null, guest_count: 0, guest_split: false, guest_max: 0, guest_floor: 0, guest_strip: 0, bg_floor_w: 0, bg_floor_span: 0, bg_floor_row: 0, pill_box: null, pill_drawn: false, pill_height: 0, pill_on: false, pill_spec: null, pill_notified: null })
   // a task of the item a moment from now (a later one of the same name replaces it); nothing
   // once the item is gone (its own task's cancel disposes this controller)
   const later = (name, run, ms) => {
@@ -1329,8 +1405,15 @@ function key_buttons_create() {
     if (handed && bg_mode == 'desktop-split' && !room) bg_mode = 'desktop-strip'
     self.bg_mode = bg_mode
     const floor = !!handed && !room && !!bg_mode
+    const spec = self.pill_spec
+    const box = spec ? key_buttons_pill_box(window.innerWidth, bg_mode, !reloader.hidden, KEY_BUTTONS_LOOK, KEY_BUTTONS_PARTS) : null
+    const pill_on = !!(box && spec?.on)
+    self.pill_on = pill_on
     backdrop.hidden = !bg_mode
-    backdrop.className = (bg_mode == 'desktop-split' ? 'key-buttons-bg desktop split' : bg_mode == 'desktop-strip' ? 'key-buttons-bg desktop' : 'key-buttons-bg') + (floor ? ' floor' : '')
+    backdrop.className =
+      (bg_mode == 'desktop-split' ? 'key-buttons-bg desktop split' : bg_mode == 'desktop-strip' ? 'key-buttons-bg desktop' : 'key-buttons-bg') +
+      (floor ? ' floor' : '') +
+      (pill_on ? ' pill-on' : '')
     guests.hidden = !(room || floor)
     guests.className = !floor ? 'key-buttons-guests' : bg_mode == 'mobile' ? 'key-buttons-guests floor touch' : 'key-buttons-guests floor'
     const floor_size = bg_mode == 'mobile' ? KEY_BUTTONS_LOOK.size : KEY_BUTTONS_LOOK.reload.size
@@ -1357,18 +1440,42 @@ function key_buttons_create() {
       floor_w = floor_width(vis)
     }
     self.guest_floor = floor_w
-    Object.assign(backdrop_floor.style, floor ? { width: self.guest_floor + 'px', bottom: floor_row + 'px', height: floor_row + 'px' } : { width: '', bottom: '', height: '' })
+    Object.assign(
+      backdrop_floor.style,
+      floor ? { width: pill_on ? '100%' : floor_w + 'px', bottom: floor_row + 'px', height: floor_row + 'px' } : { width: '', bottom: '', height: '' }
+    )
     const guest_count = room ? handed : 0
     const guest_split = room && split
     // a strip under a second floor also shows in a window of `merge` px and more, up to the width
     // that has room for the wider piece (`fit_w`): its glass, border and shadow are drawn to that width
     const guest_strip = floor && bg_mode == 'desktop-strip' ? fit_w : 0
-    if (guest_count !== self.guest_count || guest_split !== self.guest_split || guest_strip !== self.guest_strip) {
+    const vw = Number.isFinite(window.innerWidth) && window.innerWidth > 0 ? window.innerWidth : 0
+    // use the actual window width whenever the turn or right edge sits inside the viewport so the
+    // drawn clip/border and key_buttons_in_glass agree at every width; keep the extended span elsewhere
+    const floor_span = !floor
+      ? 0
+      : bg_mode == 'mobile'
+        ? vw || KEY_BUTTONS_LOOK.backdrop.merge
+        : vw && vw < floor_w + KEY_BUTTONS_LOOK.reload.size / 2
+          ? vw
+          : Math.max(KEY_BUTTONS_LOOK.backdrop.merge, guest_strip, vw)
+    const floor_row_used = floor ? floor_row : 0
+    if (
+      guest_count !== self.guest_count ||
+      guest_split !== self.guest_split ||
+      guest_strip !== self.guest_strip ||
+      floor_w !== self.bg_floor_w ||
+      floor_span !== self.bg_floor_span ||
+      floor_row_used !== self.bg_floor_row
+    ) {
       self.guest_count = guest_count
       self.guest_split = guest_split
       self.guest_strip = guest_strip
-      style.textContent = key_buttons_css(KEY_BUTTONS_LOOK, guest_count, guest_strip, guest_split)
-      backdrop_frame.innerHTML = key_buttons_backdrop_frame(KEY_BUTTONS_LOOK, guest_count, guest_strip, guest_split)
+      self.bg_floor_w = floor_w
+      self.bg_floor_span = floor_span
+      self.bg_floor_row = floor_row_used
+      style.textContent = key_buttons_css(KEY_BUTTONS_LOOK, guest_count, guest_strip, guest_split, floor_w, floor_span, floor_row_used)
+      backdrop_frame.innerHTML = key_buttons_backdrop_frame(KEY_BUTTONS_LOOK, guest_count, guest_strip, guest_split, floor_w, floor_span, floor_row_used)
     }
     const notify_pill = (change_fn, drawn, height) => {
       const glass = key_buttons_glass(KEY_BUTTONS_LOOK)
@@ -1393,14 +1500,12 @@ function key_buttons_create() {
         console.error(`key buttons: the pill's change() failed: ${error}`)
       }
     }
-    const spec = self.pill_spec
     if (!spec) {
       pill.hidden = true
       self.pill_box = null
       self.pill_drawn = false
       self.pill_height = 0
     } else {
-      const box = key_buttons_pill_box(window.innerWidth, bg_mode, !reloader.hidden, KEY_BUTTONS_LOOK, KEY_BUTTONS_PARTS)
       if (!box) {
         pill.hidden = true
         self.pill_box = null
@@ -1571,6 +1676,7 @@ function key_buttons_create() {
           console.error(`key buttons: the pill's change() failed: ${error}`)
         }
       }
+      self.show()
       return
     }
     const name = typeof raw.name == 'string' && raw.name ? raw.name : 'pill'
@@ -1712,7 +1818,7 @@ function key_buttons_create() {
       const sparkle = el?.closest?.('.vault-sparkle')
       if (!KEY_BUTTONS_OWN_OVERLAY.some(sel => el?.closest?.(sel)) && !(sparkle && inside(sparkle, pt[0], pt[1]))) {
         const right_shown = self.bg_mode == 'desktop-split' && !!document.querySelector?.('body > .vault-sparkle:not([hidden])')
-        rejected = key_buttons_in_glass(pt[0], pt[1], window.innerWidth, window.innerHeight, self.bg_mode, right_shown, KEY_BUTTONS_LOOK, self.guest_count, self.guest_floor, self.guest_split)
+        rejected = key_buttons_in_glass(pt[0], pt[1], window.innerWidth, window.innerHeight, self.bg_mode, right_shown, KEY_BUTTONS_LOOK, self.guest_count, self.guest_floor, self.guest_split, self.pill_on)
       }
     }
     return { source, touch, rejected, button, mouse_seen: source == 'mouse', up: false }
