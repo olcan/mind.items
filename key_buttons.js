@@ -44,7 +44,9 @@
 // sheet meets the bar seamlessly with one floor or two. When `sheet` is also true on the pill
 // registration, the other item draws the single unified frosted-glass sheet across both panel
 // and bar on the reported `layer`, so the bar drops its own fill, blur, border, shadow and
-// frame while keeping its buttons, reported `height`, and bare-glass press rejection.
+// frame while keeping its buttons, reported `height`, and bare-glass press rejection, and
+// publishes `:root:not(.key-buttons-away) { --key-buttons-sheet-trim: 0px }` so the sheet
+// extends over the bar only while this bar has given up its glass and the window is not away.
 
 // ---- what to adjust: the parts, the buttons, their icons, their size and their place -----------
 
@@ -653,6 +655,7 @@ function key_buttons_css(look, guests = 0, strip = 0, split = false, floor = 0, 
 .key-buttons-bg.desktop > .key-buttons-bg-frame { display: block }
 .key-buttons-bg.floor > .key-buttons-bg-frame { display: block }
 .key-buttons-bg.pill-on > .key-buttons-bg-frame { display: none }${sheet ? `
+:root:not(.key-buttons-away) { --key-buttons-sheet-trim: 0px }
 .key-buttons-bg.pill-on.pill-sheet > .key-buttons-bg-pane { background: none; -webkit-backdrop-filter: none; backdrop-filter: none; border-top: 0; box-shadow: none; -webkit-clip-path: none; clip-path: none }
 .key-buttons-bg.pill-on.pill-sheet > .key-buttons-bg-frame { display: none }` : ''}
 .key-buttons-bg-svg { display: none; position: absolute; left: 0; bottom: 0; height: ${g.h_tot + g.pad}px; pointer-events: none }

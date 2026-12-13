@@ -9421,6 +9421,338 @@ async function main() {
     )
   }
 
+  // ---- Sheet bottom trim (--key-buttons-sheet-trim): away focus and released-bar update order ----
+  {
+    const { execFileSync } = require('child_process')
+    const kbNewCode = fs.readFileSync(path.join(rootDir, 'key_buttons.js'), 'utf8')
+    let kbOldCode = null
+    if (process.env.KEY_BUTTONS_RELEASED) {
+      kbOldCode = fs.readFileSync(process.env.KEY_BUTTONS_RELEASED, 'utf8')
+    } else {
+      for (const rev of ['a37d551:key_buttons.js', '9de4f50:key_buttons.js']) {
+        try {
+          kbOldCode = execFileSync('git', ['-C', rootDir, 'show', rev], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+          break
+        } catch {}
+      }
+    }
+
+    const makePairNode = tag => {
+      const attrs = new Map()
+      const listeners = new Map()
+      const node = {
+        tagName: tag.toUpperCase(),
+        className: '',
+        textContent: '',
+        innerHTML: '',
+        hidden: false,
+        disabled: false,
+        type: '',
+        tabIndex: 0,
+        style: {},
+        dataset: {},
+        children: [],
+        parentNode: null,
+        get firstChild() { return this.children[0] ?? null },
+        get classList() {
+          const n = this
+          return {
+            contains: c => (n.className || '').split(/\s+/).includes(c),
+            add: c => { if (!this.contains(c)) n.className = (n.className ? n.className + ' ' : '') + c },
+            remove: c => { n.className = (n.className || '').split(/\s+/).filter(x => x && x !== c).join(' ') },
+          }
+        },
+        appendChild(child) {
+          if (child.parentNode) child.parentNode.removeChild(child)
+          child.parentNode = this
+          this.children.push(child)
+          return child
+        },
+        insertBefore(child, ref) {
+          if (child.parentNode) child.parentNode.removeChild(child)
+          const i = this.children.indexOf(ref)
+          child.parentNode = this
+          if (i < 0) this.children.push(child)
+          else this.children.splice(i, 0, child)
+          return child
+        },
+        removeChild(child) {
+          const i = this.children.indexOf(child)
+          if (i >= 0) this.children.splice(i, 1)
+          child.parentNode = null
+          return child
+        },
+        replaceChildren(...kids) {
+          for (const c of [...this.children]) c.parentNode = null
+          this.children = []
+          for (const k of kids) this.appendChild(k)
+        },
+        remove() {
+          if (this.parentNode) this.parentNode.removeChild(this)
+        },
+        setAttribute(k, v) { attrs.set(k, String(v)) },
+        getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null },
+        addEventListener(type, fn) {
+          if (!listeners.has(type)) listeners.set(type, [])
+          listeners.get(type).push(fn)
+        },
+        removeEventListener(type, fn) {
+          const l = listeners.get(type)
+          if (l) listeners.set(type, l.filter(f => f !== fn))
+        },
+        contains(other) {
+          let cur = other
+          while (cur) {
+            if (cur === this) return true
+            cur = cur.parentNode
+          }
+          return false
+        },
+        closest() { return null },
+      }
+      return node
+    }
+
+    // Evaluates what bottom clip inset `.talker-sheet` resolves to from both emitted stylesheets and :root classes
+    const resolveSheetClip = (kbCss, tkCss, docEl) => {
+      const sheetBlock = tkCss.match(/\.talker-sheet \{([\s\S]*?)\}/)?.[1] ?? ''
+      const clipM = sheetBlock.match(/(?:^|\n)\s*clip-path:\s*inset\((-?\d+px)\s+0\s+var\(--key-buttons-sheet-trim,\s*(\d+px)\)\s+0\);/)
+      const wkM = sheetBlock.match(/(?:^|\n)\s*-webkit-clip-path:\s*inset\((-?\d+px)\s+0\s+var\(--key-buttons-sheet-trim,\s*(\d+px)\)\s+0\);/)
+      const hasVarRule = kbCss.includes(':root:not(.key-buttons-away) { --key-buttons-sheet-trim: 0px }')
+      const away = docEl.classList.contains('key-buttons-away')
+      const published = hasVarRule && !away
+      return {
+        topInset: clipM?.[1] ?? null,
+        wkMatches: !!clipM && !!wkM && clipM[1] === wkM[1] && clipM[2] === wkM[2],
+        fallbackBottom: clipM?.[2] ?? null,
+        published,
+        resolvedBottom: clipM ? (published ? '0px' : clipM[2]) : null,
+      }
+    }
+
+    const mountPair = kbSrc => {
+      const head = makePairNode('head')
+      const body = makePairNode('body')
+      const docEl = makePairNode('html')
+      const under = makePairNode('div')
+      const docLs = new Map()
+      const winLs = new Map()
+      const timers = []
+      const channels = []
+      let hasSysFocus = true
+      let nowMs = 1000
+      class FakeBC {
+        constructor(name) { this.name = name; this.onmessage = null; channels.push(this) }
+        postMessage(data) { for (const c of channels) if (c !== this && c.name === this.name) c.onmessage?.({ data }) }
+        close() { const i = channels.indexOf(this); if (i >= 0) channels.splice(i, 1) }
+      }
+      const viewport = { width: 420, height: 912, offsetLeft: 0, offsetTop: 0, scale: 1, addEventListener() {}, removeEventListener() {} }
+      const pointer = { matches: true, addEventListener() {}, removeEventListener() {} }
+      const doc = {
+        head,
+        body,
+        documentElement: docEl,
+        visibilityState: 'visible',
+        activeElement: null,
+        hasFocus: () => hasSysFocus,
+        createElement: tag => makePairNode(tag),
+        createElementNS: (_ns, tag) => makePairNode(tag),
+        getElementById: () => null,
+        querySelector: () => null,
+        addEventListener(t, fn) { if (!docLs.has(t)) docLs.set(t, []); docLs.get(t).push(fn) },
+        removeEventListener(t, fn) { if (docLs.has(t)) docLs.set(t, docLs.get(t).filter(f => f !== fn)) },
+        fire(type, extra = {}) {
+          const ev = { type, prevented: 0, stopped: 0, preventDefault() { this.prevented++ }, stopPropagation() { this.stopped++ }, ...extra }
+          for (const fn of [...(docLs.get(type) ?? [])]) fn(ev)
+          return ev
+        },
+      }
+      const win = {
+        innerWidth: 420,
+        innerHeight: 912,
+        visualViewport: viewport,
+        location: { hostname: 'localhost', search: '' },
+        matchMedia: () => pointer,
+        _readonly: false,
+        _focused: true,
+        setTimeout(fn, ms) { const id = timers.length + 1; timers.push({ id, fn, ms, cleared: false }); return id },
+        clearTimeout(id) { const t = timers.find(x => x.id === id); if (t) t.cleared = true },
+        addEventListener(t, fn) { if (!winLs.has(t)) winLs.set(t, []); winLs.get(t).push(fn) },
+        removeEventListener(t, fn) { if (winLs.has(t)) winLs.set(t, winLs.get(t).filter(f => f !== fn)) },
+        fire(t) { for (const fn of [...(winLs.get(t) ?? [])]) fn() },
+      }
+      const kbItem = { id: 'kb-pair', deephash: 'kb-p1', dispatch_task: () => ({ _on_cancel() {} }) }
+      const tkItem = { id: 'tk-pair', deephash: 'tk-p1', dispatch_task: () => ({ _on_cancel() {} }) }
+      const lookup = label => (label === '#key_buttons' ? kbItem : label === '#talker' ? tkItem : null)
+      const makeCtx = itemObj =>
+        vm.createContext({
+          _this: itemObj,
+          _item: lookup,
+          _items: () => [kbItem, tkItem],
+          document: doc,
+          window: win,
+          navigator: {},
+          localStorage: makeStorage(),
+          location: win.location,
+          BroadcastChannel: FakeBC,
+          KeyboardEvent: class {},
+          Date: { now: () => nowMs },
+          performance: { now: () => nowMs },
+          console: { warn: () => {}, error: () => {} },
+          setTimeout: (fn, ms) => win.setTimeout(fn, ms),
+          clearTimeout: id => win.clearTimeout(id),
+          setInterval: () => 1,
+          clearInterval: () => {},
+        })
+      const kbCtx = makeCtx(kbItem)
+      vm.runInContext(kbSrc, kbCtx)
+      kbCtx._on_welcome()
+      const tkCtx = makeCtx(tkItem)
+      vm.runInContext(code, tkCtx)
+      tkCtx._init()
+      const kbStyle = () => head.children.find(n => n.dataset?.keyButtons === 'style')?.textContent ?? ''
+      const tkStyle = () => head.children.find(n => n.dataset?.talker === 'style')?.textContent ?? ''
+      const bg = () => body.children.find(n => n.dataset?.keyButtons === 'backdrop')
+      const panel = () => body.children.find(n => (n.className || '').split(' ').includes('talker-panel'))
+      const sheet = () => body.children.find(n => n.dataset?.talker === 'sheet') ?? null
+      panel().getBoundingClientRect = () => ({ height: 200, width: 420 })
+      const probe = (x, y) => {
+        const pd = doc.fire('pointerdown', { target: under, clientX: x, clientY: y, pointerType: 'mouse', isPrimary: true })
+        const cl = doc.fire('click', { target: under, clientX: x, clientY: y, detail: 1, pointerType: 'mouse' })
+        doc.fire('pointerup', { target: under, clientX: x, clientY: y, pointerType: 'mouse', isPrimary: true })
+        return [pd.stopped > 0, cl.prevented > 0 && cl.stopped > 0]
+      }
+      return {
+        win,
+        doc,
+        docEl,
+        kbStyle,
+        tkStyle,
+        bg,
+        panel,
+        sheet,
+        probe,
+        setSysFocus: v => { hasSysFocus = v },
+        advance: ms => { nowMs += ms },
+        siblingFocus: () => {
+          const ch = new FakeBC('mindpage_key_buttons_focus')
+          ch.postMessage({ focus: true })
+          ch.close()
+        },
+        flushTimers: () => {
+          for (const t of [...timers]) {
+            if (!t.cleared) {
+              t.cleared = true
+              t.fn()
+            }
+          }
+        },
+        dispose: () => {
+          win._talker?.dispose?.()
+          win._key_buttons?.dispose?.()
+          delete win._key_buttons_pill
+          delete win._key_buttons_guests
+        },
+      }
+    }
+
+    // (a) Update order: NEW talker paired with RELEASED a37d551 key_buttons on 1 floor and 2 floors
+    const oldBarLoaded = typeof kbOldCode === 'string' && kbOldCode.length > 0
+    let oldBarSnap = null
+    if (oldBarLoaded) {
+      const op = mountPair(kbOldCode)
+      op.win._key_buttons_pill.press()
+      const oneFloor = [
+        op.bg().className,
+        op.kbStyle().includes('--key-buttons-sheet-trim'),
+        op.sheet() !== null,
+        op.sheet().style.height,
+        resolveSheetClip(op.kbStyle(), op.tkStyle(), op.docEl),
+      ]
+      op.win._key_buttons_guests = {
+        buttons: ['a', 'b', 'c', 'd'].map(n => ({ name: n, title: n, icon: 'M3 8h10', press: () => {} })),
+      }
+      op.win._key_buttons.guest()
+      const twoFloor = [
+        op.bg().className,
+        op.kbStyle().includes('--key-buttons-sheet-trim'),
+        op.sheet().style.height,
+        resolveSheetClip(op.kbStyle(), op.tkStyle(), op.docEl),
+      ]
+      op.dispose()
+      oldBarSnap = [oneFloor, twoFloor]
+    }
+    check(
+      'Update order (new talker + released a37d551 bar): bar keeps its own glass without --key-buttons-sheet-trim, and sheet clips bottom inset to 44px (1-floor) and 88px (2-floor) with upward shadow kept',
+      [oldBarLoaded, oldBarSnap],
+      [
+        true,
+        [
+          ['key-buttons-bg pill-on', false, true, '244px', { topInset: '-36px', wkMatches: true, fallbackBottom: '44px', published: false, resolvedBottom: '44px' }],
+          ['key-buttons-bg floor pill-on', false, '288px', { topInset: '-36px', wkMatches: true, fallbackBottom: '88px', published: false, resolvedBottom: '88px' }],
+        ],
+      ]
+    )
+
+    // (b) Both updated: focused -> blur to other app (stays) -> sibling MindPage focus (away trims to 44px/88px, clicks pass) -> delayed return (0px, clicks stopped)
+    const np = mountPair(kbNewCode)
+    np.win._key_buttons_pill.press()
+    np.win._key_buttons_guests = {
+      buttons: ['a', 'b', 'c', 'd'].map(n => ({ name: n, title: n, icon: 'M3 8h10', press: () => {} })),
+    }
+    np.win._key_buttons.guest()
+    const focused2 = [
+      np.docEl.classList.contains('key-buttons-away'),
+      resolveSheetClip(np.kbStyle(), np.tkStyle(), np.docEl),
+      np.probe(409, 890),
+      np.probe(409, 840),
+    ]
+    // Plain blur to another program (no sibling BroadcastChannel word) keeps the bar and full sheet
+    np.setSysFocus(false)
+    np.win._focused = false
+    np.win.fire('blur')
+    const plainBlur = [
+      np.docEl.classList.contains('key-buttons-away'),
+      resolveSheetClip(np.kbStyle(), np.tkStyle(), np.docEl).resolvedBottom,
+      np.probe(409, 840),
+    ]
+    // Sibling MindPage window takes focus -> key-buttons-away hides bar, trims sheet by 88px, passes clicks
+    np.siblingFocus()
+    const away2 = [
+      np.docEl.classList.contains('key-buttons-away'),
+      resolveSheetClip(np.kbStyle(), np.tkStyle(), np.docEl),
+      np.probe(409, 890),
+      np.probe(409, 840),
+    ]
+    // Return focus -> delayed 50 ms return restores bar, --key-buttons-sheet-trim: 0px, and glass rejection
+    np.setSysFocus(true)
+    np.win._focused = true
+    np.win.fire('focus')
+    np.flushTimers()
+    const returned2 = [
+      np.docEl.classList.contains('key-buttons-away'),
+      resolveSheetClip(np.kbStyle(), np.tkStyle(), np.docEl),
+      np.probe(409, 890),
+      np.probe(409, 840),
+    ]
+    // Closing panel removes --key-buttons-sheet-trim from bar stylesheet and removes sheet
+    np.win._key_buttons_pill.press()
+    const closedTrim = [np.kbStyle().includes('--key-buttons-sheet-trim'), np.sheet() === null]
+    np.dispose()
+
+    check(
+      'Away focus with updated pair: focused publishes 0px trim and blocks clicks; blur to other app keeps bar/sheet; sibling focus trims sheet to 88px and passes clicks; return restores 0px trim and blocks clicks',
+      [focused2, plainBlur, away2, returned2, closedTrim],
+      [
+        [false, { topInset: '-36px', wkMatches: true, fallbackBottom: '88px', published: true, resolvedBottom: '0px' }, [true, true], [true, true]],
+        [false, '0px', [true, true]],
+        [true, { topInset: '-36px', wkMatches: true, fallbackBottom: '88px', published: false, resolvedBottom: '88px' }, [false, false], [false, false]],
+        [false, { topInset: '-36px', wkMatches: true, fallbackBottom: '88px', published: true, resolvedBottom: '0px' }, [true, true], [true, true]],
+        [false, true],
+      ]
+    )
+  }
+
   console.log(`\n${failures ? `${failures} FAILED` : 'all ok'}`)
   process.exit(failures ? 1 : 0)
 }

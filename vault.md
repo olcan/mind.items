@@ -1,8 +1,8 @@
 #vault lists what the vault [bridge](#agent/vault) holds: its queued and running requests, a supervisor's workers, and the proposals of writable runs.
 - **stop** cancels a run at its next step. **approve** merges a proposal's worktree into main once its gates pass; **reject** removes it.
-- the **sparkle** at the page's lower right is an agent session watching this account: solid while it watches, pulsing while it answers. Its menu starts, stops and pokes it.
-- a little **sparkle by an item's number** marks an item an agent follows; a **turning ring** there says an agent is about to change that item.
-- a proposal's **worktree** link opens its changes in VS Code; **dir** opens its folder.
+- Open the **sparkle** at the lower right to start or stop an account watcher. It dims when nobody watches the account and pulses when busy. **Poke**, when offered, asks a delayed watcher to wake.
+- A **sparkle by an item's number** means an agent follows it. A **ring** can mean a queued request, a run or an agent preparing a change. Hover over it or tap it on a phone for details.
+- A proposal's **worktree** link opens its changes in VS Code; **dir** opens its folder.
 ---
 #### Runs
 <div class="runs"></div>

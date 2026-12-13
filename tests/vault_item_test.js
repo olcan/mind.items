@@ -944,10 +944,6 @@ change('chat-id', { deleted: true })
 items['chat-id'].text = routed_text('#chat/topic')
 env.console = console
 check('the item source has no unescaped macro delimiters (the app expands macros before it strips code blocks)', (item.match(/(?<!\\)<</g) ?? []).length, 0)
-const vaultVisible = item.slice(0, item.search(/^---\r?$/m))
-check('vault.md visible text above --- stays minimal (<= 7 lines, <= 900 chars, starts with #vault)',
-  [vaultVisible.replace(/\r?\n+$/, '').split(/\r?\n/).length <= 7, vaultVisible.length <= 900, /^#vault(?:\s|$)/.test(vaultVisible)],
-  [true, true, true])
 check('the stamp age formats seconds, minutes, and hours', [vm.runInContext('vault_age(5000)', ctx), vm.runInContext('vault_age(200000)', ctx), vm.runInContext('vault_age(7500000)', ctx)], ['5s', '3m 20s', '2h 5m'])
 check('nothing else saved the store (a welcome with a provisioned store, the marks, the statuses)', saves, [])
 

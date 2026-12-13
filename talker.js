@@ -22,6 +22,10 @@
 //   from the panel's top edge to the window's bottom (following panel height via synchronous
 //   measurement and ResizeObserver), while `.talker-panel.docked` sits above it (`layer + 1`)
 //   with no fill, blur, border, or shadow of its own and `key_buttons` drops its own glass.
+//   The sheet clips its bottom inset with `var(--key-buttons-sheet-trim, <barHeight>px)` so it
+//   extends over the toolbar only while a host that gave up its glass publishes
+//   `--key-buttons-sheet-trim: 0px` (falling back to ending at the panel's bottom while away
+//   or on an older bar).
 //   Otherwise the round launcher at the lower right and the floating card stay in use in the
 //   same glass.
 // - Listening: getUserMedia -> AudioWorklet (ScriptProcessorNode fallback) -> resampled 16 kHz
@@ -454,8 +458,8 @@ function _talker_css(glass = _TALKER_GLASS_DEFAULT, barHeight = 44, sheetLayer =
   -webkit-backdrop-filter: blur(${g.blur});
   backdrop-filter: blur(${g.blur});
   box-shadow: 0 0 ${g.shadow_blur}px ${g.shadow};
-  -webkit-clip-path: inset(-${pad}px 0 0 0);
-  clip-path: inset(-${pad}px 0 0 0);
+  -webkit-clip-path: inset(-${pad}px 0 var(--key-buttons-sheet-trim, ${bh}px) 0);
+  clip-path: inset(-${pad}px 0 var(--key-buttons-sheet-trim, ${bh}px) 0);
   pointer-events: none;
 }
 .talker-panel[hidden] { display: none; }

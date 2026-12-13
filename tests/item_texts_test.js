@@ -52,7 +52,7 @@ const shortcutsJs = fs.readFileSync(path.join(rootDir, 'shortcuts.js'), 'utf8')
 const shortcutsHeader = shortcutsJs.match(/^(?:\/\/.*\r?\n)+/)?.[0] ?? ''
 check(
   'shortcuts.js: header comment documents entry fields (keys, does, when, active, context) and contexts (window, box, editor, all)',
-  ['keys', 'does', 'when', 'active', 'context', 'window', 'box', 'editor', 'all'].every(w => shortcutsHeader.includes(w)),
+  [/\bkeys: '/, /\bdoes: '/, /\bwhen: '/, /\bactive: \(\)/, /\bcontext: '/, /`window`/, /`box`/, /`editor`/, /`all`/].every(re => re.test(shortcutsHeader)),
   true
 )
 

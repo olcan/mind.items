@@ -3884,6 +3884,225 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
     )
   }
 
+  // ---- sheet-trim custom property and byte-for-byte parity against released a37d551 bar ----
+  {
+    const { execFileSync } = require('child_process')
+    const rootDir = path.join(__dirname, '..')
+    const trimRule = ':root:not(.key-buttons-away) { --key-buttons-sheet-trim: 0px }'
+
+    // 1. --key-buttons-sheet-trim rule appears ONLY in the sheet-on branch and clears on off / withdraw / dispose / undrawn
+    const cssOff = v1('key_buttons_css(KEY_BUTTONS_LOOK)')
+    const cssOn = v1('key_buttons_css(KEY_BUTTONS_LOOK, 0, 0, false, 0, 0, 0, true)')
+    const css2On = v1('key_buttons_css(KEY_BUTTONS_LOOK, 0, 0, false, 166, 420, 44, true)')
+
+    const tHead = new FakeNode('head')
+    const tBody = new FakeNode('body')
+    const tDocEl = new FakeNode('html')
+    const tDoc = {
+      head: tHead,
+      body: tBody,
+      documentElement: tDocEl,
+      activeElement: null,
+      hasFocus: () => true,
+      createElement: tag => new FakeNode(tag),
+      createElementNS: (_ns, tag) => new FakeNode(tag),
+      getElementById: () => null,
+      querySelector: () => null,
+      addEventListener() {},
+      removeEventListener() {},
+    }
+    const tViewport = { width: 420, height: 912, offsetLeft: 0, offsetTop: 0, scale: 1, addEventListener() {}, removeEventListener() {} }
+    const tWin = {
+      innerWidth: 420,
+      innerHeight: 912,
+      visualViewport: tViewport,
+      _focused: true,
+      matchMedia: () => ({ matches: true, addEventListener() {}, removeEventListener() {} }),
+      addEventListener() {},
+      removeEventListener() {},
+    }
+    const tReg = { name: 'voice', icon: 'M8 2v12', box: 16, label: 'Voice', title: 'Voice', on: false, sheet: false, press: () => {}, change: () => {} }
+    tWin._key_buttons_pill = tReg
+    const tItem = { id: 'kb-trim', deephash: 'v-trim-1', dispatch_task: () => ({ _on_cancel() {} }) }
+    const tCtx = vm.createContext({
+      _this: tItem,
+      _item: label => (label == '#key_buttons' ? tItem : null),
+      document: tDoc,
+      window: tWin,
+      KeyboardEvent: FakeKey,
+      Date: { now: () => 5000 },
+      performance: { now: () => 5000 },
+      console: { warn: () => {}, error: () => {} },
+    })
+    vm.runInContext(code, tCtx)
+    tCtx._on_welcome()
+    const tCtrl = tWin._key_buttons
+    const tStyle = () => tHead.children.find(n => n.dataset.keyButtons == 'style') ?? null
+
+    const trimInit = tStyle().textContent.includes(trimRule)
+    tReg.on = true
+    tReg.sheet = true
+    tCtrl.pill()
+    const trimSheetOn = tStyle().textContent.includes(trimRule)
+    tReg.sheet = false
+    tCtrl.pill()
+    const trimSheetOff = tStyle().textContent.includes(trimRule)
+    tReg.sheet = true
+    tCtrl.pill()
+    delete tWin._key_buttons_pill
+    tCtrl.pill()
+    const trimAfterWithdraw = tStyle().textContent.includes(trimRule)
+    tWin._key_buttons_pill = tReg
+    tCtrl.pill()
+    const trimRestored = tStyle().textContent.includes(trimRule)
+    tCtrl.dispose()
+    const trimAfterDispose = tStyle() === null
+    delete tWin._key_buttons_pill
+
+    check(
+      'sheet-trim property: emitted only in sheet-on CSS as :root:not(.key-buttons-away) { --key-buttons-sheet-trim: 0px }, cleared on sheet off, withdrawal, and disposal',
+      [
+        cssOff.includes('--key-buttons-sheet-trim'),
+        cssOn.includes(trimRule),
+        css2On.includes(trimRule),
+        trimInit,
+        trimSheetOn,
+        trimSheetOff,
+        trimAfterWithdraw,
+        trimRestored,
+        trimAfterDispose,
+      ],
+      [false, true, true, false, true, false, false, true, true]
+    )
+
+    // 2. Historical byte comparison against the RELEASED seamless bar (a37d551):
+    //    run both the released code and the new code across mobile/desktop, widths, guest counts,
+    //    and pill states without `sheet` (and with `sheet: false` / `on: false, sheet: true`)
+    //    and assert exact byte-for-byte equality of style.textContent, backdrop.className,
+    //    backdrop_frame.innerHTML, and backdrop_floor.style.
+    let releasedCode = null
+    if (process.env.KEY_BUTTONS_RELEASED) {
+      releasedCode = fs.readFileSync(process.env.KEY_BUTTONS_RELEASED, 'utf8')
+    } else {
+      for (const rev of ['a37d551:key_buttons.js', '9de4f50:key_buttons.js']) {
+        try {
+          releasedCode = execFileSync('git', ['-C', rootDir, 'show', rev], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+          break
+        } catch {}
+      }
+    }
+    const runMatrix = src => {
+      const head = new FakeNode('head')
+      const body = new FakeNode('body')
+      const docEl = new FakeNode('html')
+      const doc = {
+        head,
+        body,
+        documentElement: docEl,
+        activeElement: null,
+        hasFocus: () => true,
+        createElement: tag => new FakeNode(tag),
+        createElementNS: (_ns, tag) => new FakeNode(tag),
+        getElementById: () => null,
+        querySelector: () => null,
+        addEventListener() {},
+        removeEventListener() {},
+      }
+      const viewport = { width: 420, height: 912, offsetLeft: 0, offsetTop: 0, scale: 1, addEventListener() {}, removeEventListener() {} }
+      const ptr = { matches: true, addEventListener() {}, removeEventListener() {} }
+      const win = {
+        innerWidth: 420,
+        innerHeight: 912,
+        visualViewport: viewport,
+        _focused: true,
+        matchMedia: () => ptr,
+        addEventListener() {},
+        removeEventListener() {},
+      }
+      const itemObj = { id: 'kb-cmp', deephash: 'v-cmp-1', dispatch_task: () => ({ _on_cancel() {} }) }
+      const ctx = vm.createContext({
+        _this: itemObj,
+        _item: label => (label == '#key_buttons' ? itemObj : null),
+        document: doc,
+        window: win,
+        KeyboardEvent: FakeKey,
+        Date: { now: () => 5000 },
+        performance: { now: () => 5000 },
+        console: { warn: () => {}, error: () => {} },
+      })
+      vm.runInContext(src, ctx)
+      ctx._on_welcome()
+      const ctrl = win._key_buttons
+      const bg = body.children.find(n => n.dataset.keyButtons == 'backdrop')
+      const floor = bg.children.find(n => n.className == 'key-buttons-bg-floor')
+      const frame = bg.children.find(n => n.className == 'key-buttons-bg-frame')
+      const style = head.children.find(n => n.dataset.keyButtons == 'style')
+      const mkG = (n, split) =>
+        Array.from({ length: n }, (_, i) => ({
+          name: `g${i}`,
+          title: `G${i}`,
+          icon: 'M3 8h10',
+          fixed: split && i === 0,
+          press: () => {},
+        }))
+      const out = []
+      const pillModes = [
+        { tag: 'none', reg: null },
+        { tag: 'off', reg: { name: 'voice', icon: 'M8 2v12', box: 16, label: 'Voice', title: 'Open', on: false, press: () => {}, change: () => {} } },
+        { tag: 'on', reg: { name: 'voice', icon: 'M8 2v12', box: 16, label: 'Voice', title: 'Close', on: true, press: () => {}, change: () => {} } },
+        { tag: 'on-sheet-false', reg: { name: 'voice', icon: 'M8 2v12', box: 16, label: 'Voice', title: 'Close', on: true, sheet: false, press: () => {}, change: () => {} } },
+        { tag: 'off-sheet-true', reg: { name: 'voice', icon: 'M8 2v12', box: 16, label: 'Voice', title: 'Open', on: false, sheet: true, press: () => {}, change: () => {} } },
+      ]
+      for (const coarse of [true, false]) {
+        ptr.matches = coarse
+        for (const vw of [320, 390, 420, 480, 500, 1000]) {
+          win.innerWidth = vw
+          viewport.width = vw
+          for (const [gn, split] of [[0, false], [4, false], [6, true]]) {
+            win._key_buttons_guests = gn ? { buttons: mkG(gn, split) } : { buttons: [] }
+            ctrl.guest()
+            for (const pm of pillModes) {
+              if (pm.reg) win._key_buttons_pill = { ...pm.reg }
+              else delete win._key_buttons_pill
+              ctrl.pill()
+              out.push({
+                key: `${coarse ? 'm' : 'd'}:${vw}:g${gn}${split ? 's' : ''}:${pm.tag}`,
+                cls: bg.className,
+                css: style.textContent,
+                frame: frame.innerHTML,
+                floorStyle: [floor.style.width ?? '', floor.style.bottom ?? '', floor.style.height ?? ''],
+              })
+            }
+          }
+        }
+      }
+      ctrl.dispose()
+      delete win._key_buttons_pill
+      delete win._key_buttons_guests
+      return out
+    }
+    const releasedRan = typeof releasedCode === 'string' && releasedCode.length > 0
+    const diffs = []
+    let compared = 0
+    if (releasedRan) {
+      const oldRes = runMatrix(releasedCode)
+      const newRes = runMatrix(code)
+      compared = oldRes.length
+      for (let i = 0; i < oldRes.length; i++) {
+        const a = oldRes[i]
+        const b = newRes[i]
+        if (a.cls !== b.cls || a.css !== b.css || a.frame !== b.frame || JSON.stringify(a.floorStyle) !== JSON.stringify(b.floorStyle)) {
+          diffs.push(a.key)
+        }
+      }
+    }
+    check(
+      'historical parity vs released a37d551 key_buttons.js: style.textContent, backdrop.className, backdrop_frame.innerHTML, and floor style are byte-for-byte identical without sheet across 180 states',
+      [releasedRan, compared, diffs],
+      [true, 180, []]
+    )
+  }
+
   if (failures) {
     console.log(`${failures} FAILED`)
     process.exit(1)
