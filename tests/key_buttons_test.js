@@ -3598,6 +3598,382 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
     )
   }
 
+  // ---- unified glass sheet contract (`sheet` on pill registration, `layer` in `change`) ----
+  {
+    const mkGuest = n => ({ name: n, title: n, icon: 'M3 8h10', press: () => {} })
+    const fourW = 2 * 10 + 4 * 32 + 3 * 6 // 166 px
+
+    // 1. Pure CSS: without `sheet` (or with `sheet: false`), output equals seamless bar byte-for-byte;
+    //    with `sheet: true`, emits rules clearing fill, blur (-webkit- and standard), border, shadow, clip, and frame
+    const css1Default = v1('key_buttons_css(KEY_BUTTONS_LOOK)')
+    const css1False = v1('key_buttons_css(KEY_BUTTONS_LOOK, 0, 0, false, 0, 0, 0, false)')
+    const css1True = v1('key_buttons_css(KEY_BUTTONS_LOOK, 0, 0, false, 0, 0, 0, true)')
+    const css2Default = v1('key_buttons_css(KEY_BUTTONS_LOOK, 0, 0, false, __args.fw, 420, 44)', { fw: fourW })
+    const css2False = v1('key_buttons_css(KEY_BUTTONS_LOOK, 0, 0, false, __args.fw, 420, 44, false)', { fw: fourW })
+    const css2True = v1('key_buttons_css(KEY_BUTTONS_LOOK, 0, 0, false, __args.fw, 420, 44, true)', { fw: fourW })
+    const sheetPaneRule =
+      '.key-buttons-bg.pill-on.pill-sheet > .key-buttons-bg-pane { background: none; -webkit-backdrop-filter: none; backdrop-filter: none; border-top: 0; box-shadow: none; -webkit-clip-path: none; clip-path: none }'
+    const sheetFrameRule = '.key-buttons-bg.pill-on.pill-sheet > .key-buttons-bg-frame { display: none }'
+    check(
+      'sheet CSS: without sheet or sheet=false equals seamless bar byte-for-byte; sheet=true clears fill, blur, border, shadow, clip, and frame for 1 and 2 floors',
+      [
+        css1Default === css1False,
+        css1Default.includes('pill-sheet'),
+        css2Default === css2False,
+        css2Default.includes('pill-sheet'),
+        css1True.includes(sheetPaneRule),
+        css1True.includes(sheetFrameRule),
+        css2True.includes(sheetPaneRule),
+        css2True.includes(sheetFrameRule),
+      ],
+      [true, false, true, false, true, true, true, true]
+    )
+
+    // 2. Live controller: `layer` in `change`, `sheet` in-place redraw (1 floor, 2 floors, desktop-strip/split, 320),
+    //    press rejection preserved on glass area, and exact parity when `sheet` is absent or false
+    const uHead = new FakeNode('head')
+    const uBody = new FakeNode('body')
+    const uUnder = new FakeNode('div')
+    const uDoc = {
+      head: uHead,
+      body: uBody,
+      activeElement: null,
+      createElement: tag => new FakeNode(tag),
+      createElementNS: (_ns, tag) => new FakeNode(tag),
+      getElementById: () => null,
+      querySelector: () => null,
+      addEventListener(type, fn) {
+        ;(this._ls ??= {})[type] ??= []
+        this._ls[type].push(fn)
+      },
+      removeEventListener(type, fn) {
+        const list = this._ls?.[type]
+        if (list) this._ls[type] = list.filter(f => f !== fn)
+      },
+      fire(type, extra = {}) {
+        const ev = { type, prevented: 0, stopped: 0, preventDefault() { this.prevented++ }, stopPropagation() { this.stopped++ }, ...extra }
+        for (const fn of [...(this._ls?.[type] ?? [])]) fn(ev)
+        return ev
+      },
+    }
+    const uViewport = {
+      width: 420,
+      height: 912,
+      offsetLeft: 0,
+      offsetTop: 0,
+      scale: 1,
+      addEventListener(t, fn) { ;(this._ls ??= {})[t] ??= []; this._ls[t].push(fn) },
+      removeEventListener(t, fn) { if (this._ls?.[t]) this._ls[t] = this._ls[t].filter(f => f !== fn) },
+      fire(t) { for (const fn of [...(this._ls?.[t] ?? [])]) fn() },
+    }
+    const uPointer = {
+      matches: true,
+      addEventListener(t, fn) { ;(this._ls ??= {})[t] ??= []; this._ls[t].push(fn) },
+      removeEventListener(t, fn) { if (this._ls?.[t]) this._ls[t] = this._ls[t].filter(f => f !== fn) },
+      fire(t) { for (const fn of [...(this._ls?.[t] ?? [])]) fn() },
+    }
+    const uWin = {
+      innerWidth: 420,
+      innerHeight: 912,
+      visualViewport: uViewport,
+      matchMedia: () => uPointer,
+      addEventListener(t, fn) { ;(this._ls ??= {})[t] ??= []; this._ls[t].push(fn) },
+      removeEventListener(t, fn) { if (this._ls?.[t]) this._ls[t] = this._ls[t].filter(f => f !== fn) },
+      fire(t) { for (const fn of [...(this._ls?.[t] ?? [])]) fn() },
+    }
+    const uChanges = []
+    const uReg = {
+      name: 'voice',
+      icon: 'M8 2v12',
+      box: 16,
+      label: 'Voice',
+      title: 'Open voice chat',
+      on: false,
+      press: () => {},
+      change: info => uChanges.push({ drawn: info.drawn, height: info.height, layer: info.layer, fill: info.glass?.fill }),
+    }
+    uWin._key_buttons_pill = uReg
+    const uItem = { id: 'kb-sheet', deephash: 'v-sheet-1', dispatch_task: () => ({ _on_cancel() {} }) }
+    const uCtx = vm.createContext({
+      _this: uItem,
+      _item: label => (label == '#key_buttons' ? uItem : null),
+      document: uDoc,
+      window: uWin,
+      KeyboardEvent: FakeKey,
+      Date: { now: () => 5000 },
+      performance: { now: () => 5000 },
+      console: { warn: () => {}, error: () => {} },
+    })
+    vm.runInContext(code, uCtx)
+    uCtx._on_welcome()
+    const uCtrl = uWin._key_buttons
+    const uBg = uBody.children.find(n => n.dataset.keyButtons == 'backdrop')
+    const uFloor = uBg.children.find(n => n.className == 'key-buttons-bg-floor')
+    const uFrame = uBg.children.find(n => n.className == 'key-buttons-bg-frame')
+    const uStyle = uHead.children.find(n => n.dataset.keyButtons == 'style')
+    const uPill = uBody.children.find(n => n.dataset.keyButtons == 'pill')
+    const pillSvgInit = uPill.children[0]
+    const probeGlass = (x, y) => {
+      const pd = uDoc.fire('pointerdown', { target: uUnder, clientX: x, clientY: y, pointerType: 'touch', isPrimary: true })
+      const md = uDoc.fire('mousedown', { target: uUnder, clientX: x, clientY: y, button: 0 })
+      const cl = uDoc.fire('click', { target: uUnder, clientX: x, clientY: y, detail: 1, pointerType: 'touch' })
+      uDoc.fire('pointerup', { target: uUnder, clientX: x, clientY: y, pointerType: 'touch', isPrimary: true })
+      return [pd.stopped > 0, md.prevented > 0 && md.stopped > 0, cl.prevented > 0 && cl.stopped > 0]
+    }
+
+    // Initial without `sheet`: reports layer = look.layer - 1 (87), matches seamless bar exactly
+    const base1OffCss = uStyle.textContent
+    const base1OffFrame = uFrame.innerHTML
+    const base1OffCls = uBg.className
+    uReg.on = true
+    uCtrl.pill()
+    const base1OnCss = uStyle.textContent
+    const base1OnCls = uBg.className
+    // Setting sheet: false explicitly equals omitted sheet byte-for-byte
+    uReg.sheet = false
+    uCtrl.pill()
+    const sheetFalseMatchesBase = [uBg.className === base1OnCls, uStyle.textContent === base1OnCss, uFrame.innerHTML === base1OffFrame]
+
+    // `sheet: true` while `on: false`: bar keeps its glass byte-for-byte
+    uReg.on = false
+    uReg.sheet = true
+    uCtrl.pill()
+    const sheetWhileOff = [uCtrl.pill_sheet, uBg.className === base1OffCls, uStyle.textContent === base1OffCss]
+
+    // 1 floor, `on: true` and `sheet: true` in place (same registration object, same SVG element)
+    uReg.on = true
+    uCtrl.pill()
+    const oneFloorSheet = [
+      uCtrl.pill_on,
+      uCtrl.pill_sheet,
+      uCtrl.pill_height,
+      uBg.className,
+      uStyle.textContent.includes(sheetPaneRule),
+      uStyle.textContent.includes(sheetFrameRule),
+      uPill.children[0] === pillSvgInit,
+      probeGlass(380, 890), // inside 1-floor glass area -> still blocked
+      probeGlass(380, 850), // above 1-floor -> passes
+    ]
+
+    // In-place toggle of `sheet` alone (true -> false -> true) redraws without a new registration
+    uReg.sheet = false
+    uCtrl.pill()
+    const afterSheetOffInPlace = [uCtrl.pill_sheet, uBg.className === base1OnCls, uStyle.textContent === base1OnCss]
+    uReg.sheet = true
+    uCtrl.pill()
+    const afterSheetOnInPlace = [uCtrl.pill_sheet, uBg.className, uStyle.textContent.includes(sheetPaneRule)]
+
+    // 2 floors (4 guests at 420 px): height jumps to 88 with layer 87, sheet stays active, glass taps still stopped
+    uChanges.length = 0
+    uWin._key_buttons_guests = { buttons: ['a', 'b', 'c', 'd'].map(mkGuest) }
+    uCtrl.guest()
+    const twoFloorSheet = [
+      uCtrl.pill_on,
+      uCtrl.pill_sheet,
+      uCtrl.pill_height,
+      uBg.className,
+      uFloor.style.width,
+      uStyle.textContent.includes(sheetPaneRule),
+      uStyle.textContent.includes(sheetFrameRule),
+      uStyle.textContent.includes('.key-buttons-bg.floor > .key-buttons-bg-pane { height: 88px;'),
+      uChanges.slice(),
+      probeGlass(380, 890), // 1st floor glass -> blocked
+      probeGlass(300, 846), // widened 2nd floor glass right of buttons -> blocked
+      probeGlass(300, 820), // above 2nd floor -> passes
+    ]
+
+    // 2 floors: in-place `sheet: false` matches seamless 2-floor open byte-for-byte
+    uReg.sheet = false
+    uCtrl.pill()
+    const twoFloorNoSheetCls = uBg.className
+    const twoFloorNoSheetHasRule = uStyle.textContent.includes('pill-sheet')
+    uReg.sheet = true
+    uCtrl.pill()
+
+    // Narrow to 320 px (pill not drawn) -> reports drawn: false with layer 87, clears pill_sheet & CSS rule
+    uChanges.length = 0
+    uWin.innerWidth = 320
+    uViewport.width = 320
+    uWin.fire('resize')
+    const at320Undrawn = [uCtrl.pill_drawn, uCtrl.pill_sheet, uBg.className, uStyle.textContent.includes('pill-sheet'), uChanges.slice()]
+
+    // Desktop-strip (500x600 fine pointer, 6 guests) vs desktop-split (1000x600)
+    uChanges.length = 0
+    uPointer.matches = false
+    uWin._key_buttons_guests = { buttons: ['a', 'b', 'c', 'd', 'e', 'f'].map(mkGuest) }
+    uWin.innerWidth = 500
+    uWin.innerHeight = 600
+    uViewport.width = 500
+    uViewport.height = 600
+    uCtrl.guest()
+    const desktopStripSheet = [uCtrl.bg_mode, uCtrl.pill_sheet, uBg.className, uStyle.textContent.includes(sheetPaneRule), uChanges.slice()]
+    uChanges.length = 0
+    uWin.innerWidth = 1000
+    uViewport.width = 1000
+    uWin.fire('resize')
+    const desktopSplitNoSheet = [uCtrl.bg_mode, uCtrl.pill_sheet, uBg.className, uStyle.textContent.includes('pill-sheet'), uChanges.slice()]
+
+    // Return to mobile 420x912, then withdraw and re-register + dispose -> both notify with layer 87
+    uPointer.matches = true
+    uWin.innerWidth = 420
+    uWin.innerHeight = 912
+    uViewport.width = 420
+    uViewport.height = 912
+    uWin.fire('resize')
+    uChanges.length = 0
+    delete uWin._key_buttons_pill
+    uCtrl.pill()
+    const withdrawNotify = [uCtrl.pill_sheet, uBg.className, uStyle.textContent.includes('pill-sheet'), uChanges.slice()]
+    uWin._key_buttons_pill = uReg
+    uCtrl.pill()
+    uChanges.length = 0
+    uCtrl.dispose()
+    delete uWin._key_buttons_pill
+    delete uWin._key_buttons_guests
+    const disposeNotify = [uCtrl.pill_sheet, uChanges.slice()]
+
+    check(
+      'sheet controller: reports layer 87 in change, clears bar glass on 1 and 2 floors (and desktop-strip) only when drawn+on+sheet, keeps glass press rejection, redraws in-place on sheet toggle, and matches seamless bar byte-for-byte without sheet',
+      [
+        sheetFalseMatchesBase,
+        sheetWhileOff,
+        oneFloorSheet,
+        afterSheetOffInPlace,
+        afterSheetOnInPlace,
+        twoFloorSheet,
+        [twoFloorNoSheetCls, twoFloorNoSheetHasRule],
+        at320Undrawn,
+        desktopStripSheet,
+        desktopSplitNoSheet,
+        withdrawNotify,
+        disposeNotify,
+      ],
+      [
+        [true, true, true],
+        [false, true, true],
+        [true, true, 44, 'key-buttons-bg pill-on pill-sheet', true, true, true, [true, true, true], [false, false, false]],
+        [false, true, true],
+        [true, 'key-buttons-bg pill-on pill-sheet', true],
+        [
+          true,
+          true,
+          88,
+          'key-buttons-bg floor pill-on pill-sheet',
+          '100%',
+          true,
+          true,
+          true,
+          [{ drawn: true, height: 88, layer: look.layer - 1, fill: look.backdrop.fill }],
+          [true, true, true],
+          [true, true, true],
+          [false, false, false],
+        ],
+        ['key-buttons-bg floor pill-on', false],
+        [false, false, 'key-buttons-bg floor', false, [{ drawn: false, height: 0, layer: look.layer - 1, fill: look.backdrop.fill }]],
+        [
+          'desktop-strip',
+          true,
+          'key-buttons-bg desktop floor pill-on pill-sheet',
+          true,
+          [{ drawn: true, height: 88, layer: look.layer - 1, fill: look.backdrop.fill }],
+        ],
+        ['desktop-split', false, 'key-buttons-bg desktop split', false, [{ drawn: false, height: 0, layer: look.layer - 1, fill: look.backdrop.fill }]],
+        [false, 'key-buttons-bg floor', false, [{ drawn: false, height: 0, layer: look.layer - 1, fill: look.backdrop.fill }]],
+        [false, [{ drawn: false, height: 0, layer: look.layer - 1, fill: look.backdrop.fill }]],
+      ]
+    )
+  }
+
+  // ---- sheet-trim custom property ----
+  {
+    const trimRule = ':root:not(.key-buttons-away) { --key-buttons-sheet-trim: 0px }'
+
+    // --key-buttons-sheet-trim rule appears ONLY in the sheet-on branch and clears on off / withdraw / dispose
+    const cssOff = v1('key_buttons_css(KEY_BUTTONS_LOOK)')
+    const cssOn = v1('key_buttons_css(KEY_BUTTONS_LOOK, 0, 0, false, 0, 0, 0, true)')
+    const css2On = v1('key_buttons_css(KEY_BUTTONS_LOOK, 0, 0, false, 166, 420, 44, true)')
+
+    const tHead = new FakeNode('head')
+    const tBody = new FakeNode('body')
+    const tDocEl = new FakeNode('html')
+    const tDoc = {
+      head: tHead,
+      body: tBody,
+      documentElement: tDocEl,
+      activeElement: null,
+      hasFocus: () => true,
+      createElement: tag => new FakeNode(tag),
+      createElementNS: (_ns, tag) => new FakeNode(tag),
+      getElementById: () => null,
+      querySelector: () => null,
+      addEventListener() {},
+      removeEventListener() {},
+    }
+    const tViewport = { width: 420, height: 912, offsetLeft: 0, offsetTop: 0, scale: 1, addEventListener() {}, removeEventListener() {} }
+    const tWin = {
+      innerWidth: 420,
+      innerHeight: 912,
+      visualViewport: tViewport,
+      _focused: true,
+      matchMedia: () => ({ matches: true, addEventListener() {}, removeEventListener() {} }),
+      addEventListener() {},
+      removeEventListener() {},
+    }
+    const tReg = { name: 'voice', icon: 'M8 2v12', box: 16, label: 'Voice', title: 'Voice', on: false, sheet: false, press: () => {}, change: () => {} }
+    tWin._key_buttons_pill = tReg
+    const tItem = { id: 'kb-trim', deephash: 'v-trim-1', dispatch_task: () => ({ _on_cancel() {} }) }
+    const tCtx = vm.createContext({
+      _this: tItem,
+      _item: label => (label == '#key_buttons' ? tItem : null),
+      document: tDoc,
+      window: tWin,
+      KeyboardEvent: FakeKey,
+      Date: { now: () => 5000 },
+      performance: { now: () => 5000 },
+      console: { warn: () => {}, error: () => {} },
+    })
+    vm.runInContext(code, tCtx)
+    tCtx._on_welcome()
+    const tCtrl = tWin._key_buttons
+    const tStyle = () => tHead.children.find(n => n.dataset.keyButtons == 'style') ?? null
+
+    const trimInit = tStyle().textContent.includes(trimRule)
+    tReg.on = true
+    tReg.sheet = true
+    tCtrl.pill()
+    const trimSheetOn = tStyle().textContent.includes(trimRule)
+    tReg.sheet = false
+    tCtrl.pill()
+    const trimSheetOff = tStyle().textContent.includes(trimRule)
+    tReg.sheet = true
+    tCtrl.pill()
+    delete tWin._key_buttons_pill
+    tCtrl.pill()
+    const trimAfterWithdraw = tStyle().textContent.includes(trimRule)
+    tWin._key_buttons_pill = tReg
+    tCtrl.pill()
+    const trimRestored = tStyle().textContent.includes(trimRule)
+    tCtrl.dispose()
+    const trimAfterDispose = tStyle() === null
+    delete tWin._key_buttons_pill
+
+    check(
+      'sheet-trim property: emitted only in sheet-on CSS as :root:not(.key-buttons-away) { --key-buttons-sheet-trim: 0px }, cleared on sheet off, withdrawal, and disposal',
+      [
+        cssOff.includes('--key-buttons-sheet-trim'),
+        cssOn.includes(trimRule),
+        css2On.includes(trimRule),
+        trimInit,
+        trimSheetOn,
+        trimSheetOff,
+        trimAfterWithdraw,
+        trimRestored,
+        trimAfterDispose,
+      ],
+      [false, true, true, false, true, false, false, true, true]
+    )
+  }
+
   if (failures) {
     console.log(`${failures} FAILED`)
     process.exit(1)

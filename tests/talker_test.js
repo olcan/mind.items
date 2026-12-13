@@ -9192,6 +9192,246 @@ async function main() {
     ], [true, true, true])
   }
 
+  // ---- Unified glass sheet (.talker-sheet) when docked and open ----
+  {
+    const sheetOf = env => env.body.children.find(c => c.dataset?.talker === 'sheet') ?? null
+    const styleOf = env => env.head.children.find(c => c.dataset?.talker === 'style') ?? null
+    const cssBlock = (css, sel) => {
+      const esc = sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      return css.match(new RegExp(`${esc} \\{([\\s\\S]*?)\\}`))?.[1] ?? ''
+    }
+
+    const sEnv = makeStep1Env({ withMediaSession: true })
+    const roInstances = []
+    sEnv.env.window.ResizeObserver = class FakeResizeObserver {
+      constructor(cb) {
+        this.cb = cb
+        this.observed = []
+        this.disconnected = 0
+        roInstances.push(this)
+      }
+      observe(el) {
+        this.observed.push(el)
+      }
+      disconnect() {
+        this.disconnected++
+      }
+      trigger() {
+        this.cb([])
+      }
+    }
+    const pillNotifies = []
+    sEnv.env.window._key_buttons = {
+      disposed: false,
+      pill: () => {
+        const reg = sEnv.env.window._key_buttons_pill
+        pillNotifies.push(reg ? { on: reg.on, sheet: reg.sheet } : null)
+      },
+    }
+    sEnv.ctx._init()
+
+    const panel = sEnv.env.panel()
+    let mockPanelH = 168
+    panel.getBoundingClientRect = () => ({ top: 912 - 44 - mockPanelH, bottom: 912 - 44, height: mockPanelH, width: 420 })
+
+    // 1. Initial closed & undrawn: sheet is absent, registration has sheet: false
+    const initSnap = [
+      sheetOf(sEnv.env) === null,
+      sEnv.env.window._key_buttons_pill?.on,
+      sEnv.env.window._key_buttons_pill?.sheet,
+    ]
+
+    // 2. Open as floating card (pill not drawn): no sheet, registration sheet: false, floating CSS intact
+    sEnv.env.body.children.find(c => c.className === 'talker-launcher').emit('click')
+    const floatCss = styleOf(sEnv.env).textContent
+    const floatPanelBlock = cssBlock(floatCss, '.talker-panel')
+    const floatSnap = [
+      panel.className,
+      sheetOf(sEnv.env) === null,
+      sEnv.env.window._key_buttons_pill?.on,
+      sEnv.env.window._key_buttons_pill?.sheet,
+      floatPanelBlock.includes('background: rgba(17, 17, 17, 0.65);'),
+      floatPanelBlock.includes('-webkit-backdrop-filter: blur(4px);'),
+      floatPanelBlock.includes('backdrop-filter: blur(4px);'),
+      floatPanelBlock.includes('border: 1px solid rgba(255, 255, 255, 0.09);'),
+      floatPanelBlock.includes('box-shadow: 0 0 12px rgba(0, 0, 0, 1);'),
+      floatPanelBlock.includes('z-index: 88;'),
+    ]
+
+    // Close floating card, then host reports drawn: true with custom glass and custom layer 79
+    sEnv.env.clickButton('Close')
+    const customGlass = { fill: 'rgba(12, 14, 16, 0.7)', blur: '6px', border: 'rgba(255, 255, 255, 0.12)', shadow: 'rgba(0, 0, 0, 1)', shadow_blur: 14 }
+    sEnv.env.window._key_buttons_pill.change({ drawn: true, height: 44, glass: customGlass, layer: 79 })
+    const closedDockedSnap = [
+      sheetOf(sEnv.env) === null,
+      sEnv.env.window._key_buttons_pill?.on,
+      sEnv.env.window._key_buttons_pill?.sheet,
+    ]
+
+    // 3. Open while docked: sheet mounts synchronously with glass values on reported layer 79,
+    //    docked panel sits on layer 80 (above sheet) with no glass/border/shadow of its own,
+    //    registration flips sheet: true and calls key_buttons.pill(), ResizeObserver observes panel
+    pillNotifies.length = 0
+    const timeoutsBeforeOpen = sEnv.env.timeouts.length
+    sEnv.env.window._key_buttons_pill.press()
+    const openSheet = sheetOf(sEnv.env)
+    const openCss = styleOf(sEnv.env).textContent
+    const sheetBlock = cssBlock(openCss, '.talker-sheet')
+    const dockedBlock = cssBlock(openCss, '.talker-panel.docked')
+    const openDockedSnap = [
+      openSheet !== null,
+      openSheet?.className,
+      openSheet?.getAttribute('aria-hidden'),
+      openSheet?.style.height,
+      sEnv.env.window._key_buttons_pill?.on,
+      sEnv.env.window._key_buttons_pill?.sheet,
+      pillNotifies.slice(),
+      sEnv.env.timeouts.length === timeoutsBeforeOpen,
+      roInstances.length === 1 && roInstances[0].observed[0] === panel && roInstances[0].disconnected === 0,
+      sheetBlock.includes('bottom: 0;'),
+      sheetBlock.includes('z-index: 79;'),
+      sheetBlock.includes(`background: ${customGlass.fill};`),
+      sheetBlock.includes(`-webkit-backdrop-filter: blur(${customGlass.blur});`),
+      sheetBlock.includes(`backdrop-filter: blur(${customGlass.blur});`),
+      sheetBlock.includes(`border-top: 1px solid ${customGlass.border};`),
+      sheetBlock.includes(`box-shadow: 0 0 ${customGlass.shadow_blur}px ${customGlass.shadow};`),
+      sheetBlock.includes('pointer-events: none;'),
+      dockedBlock.includes('z-index: 80;'),
+      dockedBlock.includes('border: 0;'),
+      dockedBlock.includes('background: none;'),
+      dockedBlock.includes('-webkit-backdrop-filter: none;'),
+      dockedBlock.includes('backdrop-filter: none;'),
+      dockedBlock.includes('box-shadow: none;'),
+    ]
+
+    // 4. Panel height changes -> sheet follows synchronously via ResizeObserver, bar height change (44 -> 88),
+    //    and same-buttons render() update
+    mockPanelH = 240
+    roInstances[0].trigger()
+    const afterRoResize = openSheet?.style.height
+    sEnv.env.window._key_buttons_pill.change({ drawn: true, height: 88, glass: customGlass, layer: 87 })
+    const afterTwoFloors = [
+      openSheet?.style.height,
+      cssBlock(styleOf(sEnv.env).textContent, '.talker-sheet').includes('z-index: 87;'),
+      cssBlock(styleOf(sEnv.env).textContent, '.talker-panel.docked').includes('z-index: 88;'),
+    ]
+    mockPanelH = 190
+    sEnv.env.window._talker.sync()
+    const afterSameButtonsSync = openSheet?.style.height
+
+    // 5. Closing removes sheet, clears sheet on registration, notifies key_buttons.pill(), disconnects observer
+    pillNotifies.length = 0
+    sEnv.env.window._key_buttons_pill.press()
+    const afterCloseSnap = [
+      sheetOf(sEnv.env) === null,
+      sEnv.env.window._key_buttons_pill?.on,
+      sEnv.env.window._key_buttons_pill?.sheet,
+      pillNotifies.slice(),
+      roInstances[0].disconnected,
+    ]
+
+    // 6. Reopen docked, then undock (drawn: false) -> removes sheet, clears sheet, notifies pill(), restores floating card
+    sEnv.env.window._key_buttons_pill.press()
+    const mountedBeforeUndock = sheetOf(sEnv.env) !== null && sEnv.env.window._key_buttons_pill?.sheet === true
+    pillNotifies.length = 0
+    sEnv.env.window._key_buttons_pill.change({ drawn: false, height: 0, glass: customGlass, layer: 87 })
+    const afterUndockSnap = [
+      mountedBeforeUndock,
+      sheetOf(sEnv.env) === null,
+      panel.className,
+      panel.style.bottom,
+      sEnv.env.window._key_buttons_pill?.on,
+      sEnv.env.window._key_buttons_pill?.sheet,
+      pillNotifies.slice(),
+      roInstances[1].disconnected,
+    ]
+
+    // 7. Re-dock while ALREADY open -> remounts sheet and sets sheet: true in same pass, then dispose removes everything
+    pillNotifies.length = 0
+    sEnv.env.window._key_buttons_pill.change({ drawn: true, height: 44, glass: customGlass, layer: 87 })
+    const afterRedockOpen = [
+      sheetOf(sEnv.env) !== null,
+      sheetOf(sEnv.env)?.style.height,
+      sEnv.env.window._key_buttons_pill?.sheet,
+      pillNotifies.slice(),
+    ]
+    const regRef = sEnv.env.window._key_buttons_pill
+    pillNotifies.length = 0
+    sEnv.env.window._talker.dispose()
+    const afterDisposeSnap = [
+      sheetOf(sEnv.env) === null,
+      sEnv.env.window._key_buttons_pill === undefined,
+      regRef.sheet,
+      pillNotifies.slice(),
+      roInstances[2].disconnected,
+    ]
+
+    check(
+      'Unified glass sheet: exists with reported glass/layer only while docked & open, clears panel glass, sets registration sheet flag, tracks panel height via ResizeObserver/render/2-floor, cleans up on close/undock/dispose, keeps floating card unchanged',
+      [
+        initSnap,
+        floatSnap,
+        closedDockedSnap,
+        openDockedSnap,
+        afterRoResize,
+        afterTwoFloors,
+        afterSameButtonsSync,
+        afterCloseSnap,
+        afterUndockSnap,
+        afterRedockOpen,
+        afterDisposeSnap,
+      ],
+      [
+        [true, false, false],
+        ['talker-panel', true, true, false, true, true, true, true, true, true],
+        [true, false, false],
+        [
+          true,
+          'talker-sheet',
+          'true',
+          '212px',
+          true,
+          true,
+          [{ on: true, sheet: true }],
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+        ],
+        '284px',
+        ['328px', true, true],
+        '278px',
+        [true, false, false, [{ on: false, sheet: false }], 1],
+        [true, true, 'talker-panel', '', true, false, [{ on: true, sheet: false }], 1],
+        [true, '234px', true, [{ on: true, sheet: true }]],
+        [true, true, false, [null], 1],
+      ]
+    )
+  }
+
+  // Absent trim property (older or away bar) leaves glass only behind the panel.
+  {
+    const { ctx } = makeStep1Env({ withMediaSession: true })
+    for (const h of [44, 88]) {
+      const css = ctx._talker_css(undefined, h)
+      const sheet = css.match(/\.talker-sheet \{([\s\S]*?)\}/)?.[1] ?? ''
+      const clip = `inset(-36px 0 var(--key-buttons-sheet-trim, ${h}px) 0)`
+      check(`sheet clips off ${h}px without a trim property`,
+        ['-webkit-clip-path', 'clip-path'].map(prop => sheet.includes(`\n  ${prop}: ${clip};`)), [true, true])
+    }
+  }
   console.log(`\n${failures ? `${failures} FAILED` : 'all ok'}`)
   process.exit(failures ? 1 : 0)
 }

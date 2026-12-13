@@ -26,22 +26,27 @@
 // beside `window._key_buttons_guests`, for ONE button drawn by this item in its own look in the
 // full-width bottom strip (the phone's layout and a narrow window's strip; never in the
 // keyboard device's lower-right piece or while an on-screen keyboard is up). The caller places
-// data on `window._key_buttons_pill` (`{ name, icon, box, fill, label, title, on, press,
+// data on `window._key_buttons_pill` (`{ name, icon, box, fill, label, title, on, sheet, press,
 // change }`) and calls `window._key_buttons?.pill?.()` whenever the registration is created,
 // updated, or withdrawn (deleted). Elements are built from the data (never parsed as markup):
 // the icon always, the label only where it fits without cutting; never narrower than a row
-// button (round when no wider). `change({ drawn, height, glass })` is called whenever `drawn`,
-// the toolbar's `height` (one floor, or two with a guest group on a second floor), or `glass`
-// (`fill`, `blur`, `border`, `shadow`, `shadow_blur`) changes, including `{ drawn: false, ... }`
-// when the pill stops showing or this controller is disposed. Neither item reads the other's
-// elements or classes.
+// button (round when no wider). `change({ drawn, height, glass, layer })` is called whenever
+// `drawn`, the toolbar's `height` (one floor, or two with a guest group on a second floor),
+// `glass` (`fill`, `blur`, `border`, `shadow`, `shadow_blur`), or `layer` (the bar glass's
+// z-index) changes, including `{ drawn: false, ... }` when the pill stops showing or this
+// controller is disposed. Neither item reads the other's elements or classes.
 // Seamless lower toolbar outline: a second floor of guest buttons shares one frosted-glass
 // surface with the first floor (no line or shadow between them), clipped and outlined by one
 // SVG path along the free edges — top of the second-floor piece, rounded outer corner, right
 // side, inward curve onto the first floor's top, and on to the right edge. While the pill is
 // drawn and `on` (docked panel open), the second floor spans the full width (with bare-glass
 // hit-testing following it) and the bar drops its top border and outer shadow so the docked
-// sheet meets the bar seamlessly with one floor or two.
+// sheet meets the bar seamlessly with one floor or two. When `sheet` is also true on the pill
+// registration, the other item draws the single unified frosted-glass sheet across both panel
+// and bar on the reported `layer`, so the bar drops its own fill, blur, border, shadow and
+// frame while keeping its buttons, reported `height`, and bare-glass press rejection, and
+// publishes `:root:not(.key-buttons-away) { --key-buttons-sheet-trim: 0px }` so the sheet
+// extends over the bar only while this bar has given up its glass and the window is not away.
 
 // ---- what to adjust: the parts, the buttons, their icons, their size and their place -----------
 
@@ -570,7 +575,7 @@ function key_buttons_backdrop_frame(look, guests = 0, strip = 0, split = false, 
 // which stands in the bar and has no pulse there. NOT DISPLAYED, not merely invisible: a piece
 // without a box is in nobody's way (the todoer keeps a selected row clear of the strip by the
 // strip's box, and an invisible strip still had one: the code review of 2026-11-28)
-function key_buttons_css(look, guests = 0, strip = 0, split = false, floor = 0, floor_span = 0, floor_row = 0) {
+function key_buttons_css(look, guests = 0, strip = 0, split = false, floor = 0, floor_span = 0, floor_row = 0, sheet = false) {
   const g = key_buttons_backdrop_geom(look, guests, strip, split, floor, floor_span, floor_row)
   const own = key_buttons_backdrop_geom(look).w_piece // the piece without a guest group: the strip's own room
   const touch = key_buttons_reload_touch(look)
@@ -649,7 +654,10 @@ function key_buttons_css(look, guests = 0, strip = 0, split = false, floor = 0, 
 .key-buttons-bg > .key-buttons-bg-frame { display: none; pointer-events: none }
 .key-buttons-bg.desktop > .key-buttons-bg-frame { display: block }
 .key-buttons-bg.floor > .key-buttons-bg-frame { display: block }
-.key-buttons-bg.pill-on > .key-buttons-bg-frame { display: none }
+.key-buttons-bg.pill-on > .key-buttons-bg-frame { display: none }${sheet ? `
+:root:not(.key-buttons-away) { --key-buttons-sheet-trim: 0px }
+.key-buttons-bg.pill-on.pill-sheet > .key-buttons-bg-pane { background: none; -webkit-backdrop-filter: none; backdrop-filter: none; border-top: 0; box-shadow: none; -webkit-clip-path: none; clip-path: none }
+.key-buttons-bg.pill-on.pill-sheet > .key-buttons-bg-frame { display: none }` : ''}
 .key-buttons-bg-svg { display: none; position: absolute; left: 0; bottom: 0; height: ${g.h_tot + g.pad}px; pointer-events: none }
 .key-buttons-bg.desktop:not(.split):not(.floor) .key-buttons-bg-svg.strip { display: block; right: 0; width: 100% }
 .key-buttons-bg.desktop.split .key-buttons-bg-svg.split { display: block; left: auto; right: 0; width: ${g.w_piece + g.pad}px }
@@ -1361,7 +1369,7 @@ function key_buttons_create() {
   pill.addEventListener('contextmenu', taken)
   document.body.appendChild(pill)
   const viewport = window.visualViewport
-  Object.assign(self, { tallest: {}, shown: undefined, changes: [], cleared: false, nav: { ...KEY_BUTTONS_NONE }, query: undefined, keyboard_up: false, nav_pending: false, editing: false, bg_mode: null, guest_count: 0, guest_split: false, guest_max: 0, guest_floor: 0, guest_strip: 0, bg_floor_w: 0, bg_floor_span: 0, bg_floor_row: 0, pill_box: null, pill_drawn: false, pill_height: 0, pill_on: false, pill_spec: null, pill_notified: null })
+  Object.assign(self, { tallest: {}, shown: undefined, changes: [], cleared: false, nav: { ...KEY_BUTTONS_NONE }, query: undefined, keyboard_up: false, nav_pending: false, editing: false, bg_mode: null, guest_count: 0, guest_split: false, guest_max: 0, guest_floor: 0, guest_strip: 0, bg_floor_w: 0, bg_floor_span: 0, bg_floor_row: 0, bg_pill_sheet: false, pill_box: null, pill_drawn: false, pill_height: 0, pill_on: false, pill_sheet: false, pill_spec: null, pill_notified: null })
   // a task of the item a moment from now (a later one of the same name replaces it); nothing
   // once the item is gone (its own task's cancel disposes this controller)
   const later = (name, run, ms) => {
@@ -1408,12 +1416,15 @@ function key_buttons_create() {
     const spec = self.pill_spec
     const box = spec ? key_buttons_pill_box(window.innerWidth, bg_mode, !reloader.hidden, KEY_BUTTONS_LOOK, KEY_BUTTONS_PARTS) : null
     const pill_on = !!(box && spec?.on)
+    const pill_sheet = !!(pill_on && spec?.sheet)
     self.pill_on = pill_on
+    self.pill_sheet = pill_sheet
     backdrop.hidden = !bg_mode
     backdrop.className =
       (bg_mode == 'desktop-split' ? 'key-buttons-bg desktop split' : bg_mode == 'desktop-strip' ? 'key-buttons-bg desktop' : 'key-buttons-bg') +
       (floor ? ' floor' : '') +
-      (pill_on ? ' pill-on' : '')
+      (pill_on ? ' pill-on' : '') +
+      (pill_sheet ? ' pill-sheet' : '')
     guests.hidden = !(room || floor)
     guests.className = !floor ? 'key-buttons-guests' : bg_mode == 'mobile' ? 'key-buttons-guests floor touch' : 'key-buttons-guests floor'
     const floor_size = bg_mode == 'mobile' ? KEY_BUTTONS_LOOK.size : KEY_BUTTONS_LOOK.reload.size
@@ -1450,7 +1461,7 @@ function key_buttons_create() {
     // that has room for the wider piece (`fit_w`): its glass, border and shadow are drawn to that width
     const guest_strip = floor && bg_mode == 'desktop-strip' ? fit_w : 0
     const vw = Number.isFinite(window.innerWidth) && window.innerWidth > 0 ? window.innerWidth : 0
-    // use the actual window width whenever the turn or right edge sits inside the viewport so the
+    // use the actual window width when the turn would run past the right edge of the window so the
     // drawn clip/border and key_buttons_in_glass agree at every width; keep the extended span elsewhere
     const floor_span = !floor
       ? 0
@@ -1460,30 +1471,34 @@ function key_buttons_create() {
           ? vw
           : Math.max(KEY_BUTTONS_LOOK.backdrop.merge, guest_strip, vw)
     const floor_row_used = floor ? floor_row : 0
-    if (
+    const geom_changed =
       guest_count !== self.guest_count ||
       guest_split !== self.guest_split ||
       guest_strip !== self.guest_strip ||
       floor_w !== self.bg_floor_w ||
       floor_span !== self.bg_floor_span ||
       floor_row_used !== self.bg_floor_row
-    ) {
+    if (geom_changed || pill_sheet !== self.bg_pill_sheet) {
       self.guest_count = guest_count
       self.guest_split = guest_split
       self.guest_strip = guest_strip
       self.bg_floor_w = floor_w
       self.bg_floor_span = floor_span
       self.bg_floor_row = floor_row_used
-      style.textContent = key_buttons_css(KEY_BUTTONS_LOOK, guest_count, guest_strip, guest_split, floor_w, floor_span, floor_row_used)
-      backdrop_frame.innerHTML = key_buttons_backdrop_frame(KEY_BUTTONS_LOOK, guest_count, guest_strip, guest_split, floor_w, floor_span, floor_row_used)
+      self.bg_pill_sheet = pill_sheet
+      style.textContent = key_buttons_css(KEY_BUTTONS_LOOK, guest_count, guest_strip, guest_split, floor_w, floor_span, floor_row_used, pill_sheet)
+      if (geom_changed) {
+        backdrop_frame.innerHTML = key_buttons_backdrop_frame(KEY_BUTTONS_LOOK, guest_count, guest_strip, guest_split, floor_w, floor_span, floor_row_used)
+      }
     }
     const notify_pill = (change_fn, drawn, height) => {
       const glass = key_buttons_glass(KEY_BUTTONS_LOOK)
+      const layer = KEY_BUTTONS_LOOK.layer - 1
       const glass_key = `${glass.fill}|${glass.blur}|${glass.border}|${glass.shadow}|${glass.shadow_blur}`
       const prev = self.pill_notified
       if (prev && prev.change !== change_fn && prev.drawn) {
         try {
-          prev.change({ drawn: false, height: 0, glass })
+          prev.change({ drawn: false, height: 0, glass, layer })
         } catch (error) {
           console.error(`key buttons: the pill's change() failed: ${error}`)
         }
@@ -1492,10 +1507,10 @@ function key_buttons_create() {
         self.pill_notified = null
         return
       }
-      if (prev && prev.change === change_fn && prev.drawn === drawn && prev.height === height && prev.glass_key === glass_key) return
-      self.pill_notified = { change: change_fn, drawn, height, glass_key }
+      if (prev && prev.change === change_fn && prev.drawn === drawn && prev.height === height && prev.glass_key === glass_key && prev.layer === layer) return
+      self.pill_notified = { change: change_fn, drawn, height, glass_key, layer }
       try {
-        change_fn({ drawn, height, glass })
+        change_fn({ drawn, height, glass, layer })
       } catch (error) {
         console.error(`key buttons: the pill's change() failed: ${error}`)
       }
@@ -1671,7 +1686,7 @@ function key_buttons_create() {
       self.pill_height = 0
       if (prev?.drawn && typeof prev.change == 'function') {
         try {
-          prev.change({ drawn: false, height: 0, glass: key_buttons_glass(KEY_BUTTONS_LOOK) })
+          prev.change({ drawn: false, height: 0, glass: key_buttons_glass(KEY_BUTTONS_LOOK), layer: KEY_BUTTONS_LOOK.layer - 1 })
         } catch (error) {
           console.error(`key buttons: the pill's change() failed: ${error}`)
         }
@@ -1686,8 +1701,9 @@ function key_buttons_create() {
     const label = typeof raw.label == 'string' ? raw.label : ''
     const title = typeof raw.title == 'string' ? raw.title : ''
     const on = !!raw.on
+    const sheet = !!raw.sheet
     const change = typeof raw.change == 'function' ? raw.change : null
-    self.pill_spec = { name, icon, box, fill, label, title, on, press: raw.press, change }
+    self.pill_spec = { name, icon, box, fill, label, title, on, sheet, press: raw.press, change }
     pill.dataset.pill = name
     pill.title = title
     pill.setAttribute('aria-label', title || label || name)
@@ -2083,11 +2099,14 @@ function key_buttons_create() {
     self.pill_box = null
     self.pill_drawn = false
     self.pill_height = 0
+    self.pill_on = false
+    self.pill_sheet = false
+    self.bg_pill_sheet = false
     style.remove()
     if (window._key_buttons === self) delete window._key_buttons
     if (prev_pill?.drawn && typeof prev_pill.change == 'function') {
       try {
-        prev_pill.change({ drawn: false, height: 0, glass: key_buttons_glass(KEY_BUTTONS_LOOK) })
+        prev_pill.change({ drawn: false, height: 0, glass: key_buttons_glass(KEY_BUTTONS_LOOK), layer: KEY_BUTTONS_LOOK.layer - 1 })
       } catch (error) {
         console.error(`key buttons: the pill's change() failed: ${error}`)
       }
