@@ -7493,6 +7493,121 @@ async function main() {
       true,
     ])
 
+    // 4. Sitting 3: near-miss start targeted at button (1 px outside rect) cannot leave by hold or 128 px swipe
+    const swNear = await makeSwipeCase()
+    swNear.btn?.emit('pointerdown', { pointerType: 'touch', isPrimary: true, pointerId: 40, clientX: 84, clientY: 722 })
+    swNear.btn?.emit('touchstart', { touches: [{ identifier: 40, clientX: 84, clientY: 722 }], changedTouches: [{ identifier: 40, clientX: 84, clientY: 722 }] })
+    const nearLabel = swNear.btn?.textContent
+    swNear.ps.clock.advance(1500)
+    const nearAfterHold = swNear.ps.cover() !== null
+    swNear.btn?.emit('pointermove', { pointerType: 'touch', isPrimary: true, pointerId: 40, clientX: 84, clientY: 594 })
+    swNear.btn?.emit('touchmove', { touches: [{ identifier: 40, clientX: 84, clientY: 594 }], changedTouches: [{ identifier: 40, clientX: 84, clientY: 594 }] })
+    const nearAfterSwipe = swNear.ps.cover() !== null
+    swNear.btn?.emit('pointerup', { pointerType: 'touch', isPrimary: true, pointerId: 40, clientX: 84, clientY: 594 })
+    swNear.btn?.emit('touchend', { touches: [], changedTouches: [{ identifier: 40, clientX: 84, clientY: 594 }] })
+    // Touch-only near miss at (84, 722)
+    const swNearTouch = await makeSwipeCase()
+    swNearTouch.btn?.emit('touchstart', { touches: [{ identifier: 41, clientX: 84, clientY: 722 }], changedTouches: [{ identifier: 41, clientX: 84, clientY: 722 }] })
+    swNearTouch.ps.clock.advance(1500)
+    const nearTouchHold = swNearTouch.ps.cover() !== null
+    swNearTouch.btn?.emit('touchmove', { touches: [{ identifier: 41, clientX: 84, clientY: 594 }], changedTouches: [{ identifier: 41, clientX: 84, clientY: 594 }] })
+    const nearTouchSwipe = swNearTouch.ps.cover() !== null
+    check('Pocket: near-miss start 1 px outside button cannot leave by hold or 128 px swipe', [
+      nearLabel,
+      nearAfterHold,
+      nearAfterSwipe,
+      nearTouchHold,
+      nearTouchSwipe,
+    ], ['Hold or swipe up to leave', true, true, true, true])
+
+    // 5. Sitting 3: sequential two contacts (A on cover, B on button) and grouped two contacts cannot leave; two short taps stay covered
+    const swSeq = await makeSwipeCase()
+    const contactA = { identifier: 50, clientX: 20, clientY: 722 }
+    const contactB = { identifier: 51, clientX: 195, clientY: 722 }
+    swSeq.cov?.emit('pointerdown', { type: 'pointerdown', pointerType: 'touch', isPrimary: true, pointerId: 50, clientX: 20, clientY: 722 })
+    swSeq.cov?.emit('touchstart', { type: 'touchstart', touches: [contactA], changedTouches: [contactA] })
+    swSeq.btn?.emit('pointerdown', { pointerType: 'touch', isPrimary: false, pointerId: 51, clientX: 195, clientY: 722 })
+    swSeq.btn?.emit('touchstart', { touches: [contactA, contactB], changedTouches: [contactB] })
+    const seqLabel = swSeq.btn?.textContent
+    swSeq.ps.clock.advance(1500)
+    const seqAfterHold = swSeq.ps.cover() !== null
+    swSeq.btn?.emit('touchmove', { touches: [contactA, { identifier: 51, clientX: 195, clientY: 594 }], changedTouches: [{ identifier: 51, clientX: 195, clientY: 594 }] })
+    const seqAfterSwipe = swSeq.ps.cover() !== null
+
+    const swGrp = await makeSwipeCase()
+    const gA = { identifier: 60, clientX: 20, clientY: 722 }
+    const gB = { identifier: 61, clientX: 195, clientY: 722 }
+    swGrp.btn?.emit('touchstart', { touches: [gA, gB], changedTouches: [gA, gB] })
+    const grpLabel = swGrp.btn?.textContent
+    swGrp.ps.clock.advance(55)
+    swGrp.btn?.emit('touchend', { touches: [gA], changedTouches: [gB] })
+    swGrp.ps.clock.advance(1500)
+    const grpAfterHold = swGrp.ps.cover() !== null
+    swGrp.cov?.emit('touchmove', { type: 'touchmove', touches: [{ identifier: 60, clientX: 20, clientY: 594 }], changedTouches: [{ identifier: 60, clientX: 20, clientY: 594 }] })
+    const grpAfterSwipe = swGrp.ps.cover() !== null
+
+    // Two short taps on button stay covered
+    const swTaps = await makeSwipeCase()
+    for (const id of [70, 71]) {
+      swTaps.btn?.emit('pointerdown', { pointerType: 'touch', isPrimary: true, pointerId: id, clientX: 195, clientY: 722 })
+      swTaps.ps.clock.advance(40)
+      swTaps.btn?.emit('pointerup', { pointerType: 'touch', isPrimary: true, pointerId: id, clientX: 195, clientY: 722 })
+      swTaps.btn?.emit('click')
+    }
+    swTaps.ps.clock.advance(2000)
+    const twoShortTapsStay = swTaps.ps.cover() !== null
+    check('Pocket: sequential or grouped two-contact touches cannot leave by hold or swipe; two short taps stay covered', [
+      seqLabel,
+      seqAfterHold,
+      seqAfterSwipe,
+      grpLabel,
+      grpAfterHold,
+      grpAfterSwipe,
+      twoShortTapsStay,
+    ], ['Hold or swipe up to leave', true, true, 'Hold or swipe up to leave', true, true, true])
+
+    // 6. Sitting 3: button reserves its original width while held (same width for both labels)
+    const swWidth = await makeSwipeCase()
+    const widthBefore = swWidth.btn?.style.minWidth ?? ''
+    swWidth.btn?.emit('pointerdown', { pointerType: 'touch', isPrimary: true, pointerId: 80, clientX: 195, clientY: 722 })
+    const widthWhileHeld = [swWidth.btn?.textContent, swWidth.btn?.style.minWidth]
+    swWidth.btn?.emit('pointerup', { pointerType: 'touch', isPrimary: true, pointerId: 80, clientX: 195, clientY: 722 })
+    const widthAfterRelease = [swWidth.btn?.textContent, swWidth.btn?.style.minWidth]
+    check('Pocket: Leave button reserves its original width while held and clears minWidth on release', [
+      widthBefore,
+      widthWhileHeld,
+      widthAfterRelease,
+    ], ['', ['Keep holding...', '220px'], ['Hold or swipe up to leave', '']])
+
+    // 7. Sitting 3: after hold timer ends, dragging below swipe threshold reads no rect and writes no label
+    const swDrag = await makeSwipeCase()
+    let dragRectReads = 0
+    if (swDrag.btn) {
+      swDrag.btn.getBoundingClientRect = () => {
+        dragRectReads++
+        return { left: 85, right: 305, top: 700, bottom: 744, width: 220, height: 44 }
+      }
+    }
+    swDrag.btn?.emit('pointerdown', { pointerType: 'touch', isPrimary: true, pointerId: 85, clientX: 195, clientY: 722 })
+    // First move exceeds 10 px slop -> cancels timer once without re-reading rect
+    swDrag.btn?.emit('pointermove', { pointerType: 'touch', isPrimary: true, pointerId: 85, clientX: 195, clientY: 705 })
+    const readsAtCancel = dragRectReads
+    const writesAtCancel = swDrag.btn?.textWrites.length ?? 0
+    for (let i = 1; i <= 60; i++) {
+      swDrag.cov?.emit('pointermove', { type: 'pointermove', pointerType: 'touch', isPrimary: true, pointerId: 85, clientX: 195, clientY: 705 - i })
+    }
+    const extraReads = dragRectReads - readsAtCancel
+    const extraWrites = (swDrag.btn?.textWrites.length ?? 0) - writesAtCancel
+    swDrag.cov?.emit('pointerup', { type: 'pointerup', pointerType: 'touch', isPrimary: true, pointerId: 85, clientX: 195, clientY: 645 })
+    const writesAfterRelease = (swDrag.btn?.textWrites.length ?? 0) - writesAtCancel
+    check('Pocket: moves below swipe threshold after hold timer cancels read no rect and write no label', [
+      readsAtCancel,
+      extraReads,
+      extraWrites,
+      writesAfterRelease,
+      swDrag.ps.cover() !== null,
+    ], [1, 0, 0, 0, true])
+
     // (f) Media commands with Earbuds (try) OFF and Pocket ON: play starts listening, pause sends, background wait continues,
     //     Earbuds switch look & storage untouched, Taps: hidden/empty; leaving Pocket restores switch state so play is not handled
     const pMedia = makePocketEnv({ withMediaSession: true })
@@ -7566,6 +7681,9 @@ async function main() {
       pMedia.env.window._talker.state.phase,
       pMedia.env.events.filter(e => e === 'getUserMedia').length - micBeforeStale,
     ]
+    // Enabling Earbuds on the same pMedia afterwards shows Taps: none (Pocket-only commands never entered tapLog)
+    pMedia.clickSwitch('earbuds')
+    const tapsAfterEnableEarbuds = [pMedia.tapsEl()?.hidden, pMedia.tapsEl()?.textContent]
     check('Pocket: with Earbuds off, media play/pause work and hidden wait continues; switch look/storage/Taps stay untouched; off disables media commands', [
       handlersBefore,
       duringPocketSwitchLook,
@@ -7574,6 +7692,7 @@ async function main() {
       hiddenReplyPhase,
       afterPocketOff,
       afterStalePlay,
+      tapsAfterEnableEarbuds,
     ], [
       [],
       ['false', 'talker-switch', true, '', ['nexttrack', 'pause', 'play', 'previoustrack', 'togglemicrophone'], 'Voice chat', 0],
@@ -7582,7 +7701,25 @@ async function main() {
       'speaking',
       [[], null, 'none', 'false', true, '', 0, storageBefore],
       ['idle', 0],
+      [false, 'Taps: none'],
     ])
+
+    // (f2) Sitting 3: hidden page in idle with Pocket on and Earbuds off does not run the hidden mic probe
+    const pNoProbe = makePocketEnv({ withMediaSession: true })
+    pNoProbe.ctx._init()
+    pNoProbe.launcher().emit('click')
+    pNoProbe.clickSwitch('pocket')
+    pNoProbe.env.document.visibilityState = 'hidden'
+    pNoProbe.env.document.emit('visibilitychange')
+    const micBeforeHiddenCmd = pNoProbe.env.events.filter(e => e === 'getUserMedia').length
+    pNoProbe.tryMedia('pause')
+    pNoProbe.tryMedia('play')
+    await flush()
+    const micAfterHiddenCmd = pNoProbe.env.events.filter(e => e === 'getUserMedia').length - micBeforeHiddenCmd
+    check('Pocket: hidden page in idle with Earbuds off runs no hidden microphone probe on media commands', [
+      micAfterHiddenCmd,
+      pNoProbe.env.window._talker.state.phase,
+    ], [0, 'idle'])
 
     // (g) Leaving Pocket mid-wait with Earbuds OFF and Sounds ON hands waiting tick back to Web Audio;
     //     with Earbuds ON, Pocket switch adds no Taps: entry and leaving Pocket keeps Media Session active
@@ -7677,6 +7814,46 @@ async function main() {
       true,
       [false, 'The screen may lock.'],
     ])
+
+    // (h2) Sitting 3: wake lock request id drops stale A when B resolves first (release counts [0, 1] before exit) and ignores stale A rejection while B is pending
+    const pStale = makePocketEnv({ withMediaSession: false, wakeDeferred: true })
+    pStale.ctx._init()
+    pStale.launcher().emit('click')
+    pStale.clickSwitch('pocket') // request A -> pending[0]
+    pStale.env.document.visibilityState = 'hidden'
+    pStale.env.document.emit('visibilitychange')
+    pStale.env.document.visibilityState = 'visible'
+    pStale.env.document.emit('visibilitychange') // request B -> pending[1]
+    pStale.wl.pending[1]?.resolve() // B granted first -> sentinels[0]
+    await flush()
+    pStale.wl.pending[0]?.resolve() // stale A granted second -> sentinels[1]
+    await flush()
+    const staleRelBeforeExit = pStale.wl.sentinels.map(s => s.releaseCalls)
+    pStale.leaveBtn()?.emit('pointerdown', { pointerType: 'touch', isPrimary: true, pointerId: 1 })
+    pStale.clock.advance(1500)
+    const staleRelAfterExit = pStale.wl.sentinels.map(s => s.releaseCalls)
+
+    // Stale A rejection while B is still pending keeps warning hidden
+    const pStaleRej = makePocketEnv({ withMediaSession: false, wakeDeferred: true })
+    pStaleRej.ctx._init()
+    pStaleRej.launcher().emit('click')
+    pStaleRej.clickSwitch('pocket') // request A -> pending[0]
+    pStaleRej.env.document.visibilityState = 'hidden'
+    pStaleRej.env.document.emit('visibilitychange')
+    pStaleRej.env.document.visibilityState = 'visible'
+    pStaleRej.env.document.emit('visibilitychange') // request B -> pending[1]
+    pStaleRej.wl.pending[0]?.reject() // stale A rejects while B is pending
+    await flush()
+    const warnHiddenWhileBPending = pStaleRej.coverWake()?.hidden
+    pStaleRej.wl.pending[1]?.resolve()
+    await flush()
+    const warnHiddenAfterB = pStaleRej.coverWake()?.hidden
+    check('Pocket: wake lock request id keeps B and releases stale A ([0, 1] before exit) and ignores stale A rejection while B is pending', [
+      staleRelBeforeExit,
+      staleRelAfterExit,
+      warnHiddenWhileBPending,
+      warnHiddenAfterB,
+    ], [[0, 1], [1, 1], true, true])
 
     // (i) Close and disposal remove the cover, release the wake lock, tear down Media Session, and cancel pending hold timer
     const pClose = makePocketEnv({ withMediaSession: true })

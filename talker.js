@@ -1939,6 +1939,7 @@ function _talker_create() {
   let pocketOn = false
   let coverMounted = false
   let pocketHoldTimer = null
+  let pocketHoldLabelOn = false
   let pocketHoldActive = false
   let pocketHoldSource = null
   let pocketHoldPointerId = null
@@ -2076,19 +2077,27 @@ function _talker_create() {
   cover.appendChild(coverInfoEl)
   cover.appendChild(leaveBtn)
 
-  const isInsideLeaveBtn = (x, y) => {
-    if (typeof x != 'number' || typeof y != 'number') return true
-    if (typeof leaveBtn.getBoundingClientRect != 'function') return true
+  const readLeaveBtnRect = () => {
+    if (typeof leaveBtn.getBoundingClientRect != 'function') return null
     const r = leaveBtn.getBoundingClientRect()
-    if (!r || !(r.width > 0 && r.height > 0)) return true
+    return r && r.width > 0 && r.height > 0 ? r : null
+  }
+
+  const isInsideLeaveBtn = (x, y, rect = undefined) => {
+    if (typeof x != 'number' || typeof y != 'number') return true
+    const r = rect !== undefined ? rect : readLeaveBtnRect()
+    if (!r) return true
     return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom
   }
 
   function cancelPocketHoldTimer() {
+    if (pocketHoldTimer == null && !pocketHoldLabelOn) return
     if (pocketHoldTimer != null) {
       clearTimeout(pocketHoldTimer)
       pocketHoldTimer = null
     }
+    pocketHoldLabelOn = false
+    if (leaveBtn.style) leaveBtn.style.minWidth = ''
     leaveBtn.textContent = _TALKER_POCKET_LEAVE_LABEL
     leaveBtn.className = 'talker-pocket-leave'
   }
@@ -2118,12 +2127,16 @@ function _talker_create() {
 
   function startPocketHold(source, x = null, y = null, pointerId = null, touchId = null) {
     if (self.disposed || !_talker_live() || !isPocketActive() || pocketHoldActive) return
+    const rect = readLeaveBtnRect()
+    if (!isInsideLeaveBtn(x, y, rect)) return
     pocketHoldActive = true
     pocketHoldSource = source
     pocketHoldPointerId = pointerId
     pocketHoldTouchId = touchId
     pocketStartX = typeof x == 'number' && Number.isFinite(x) ? x : null
     pocketStartY = typeof y == 'number' && Number.isFinite(y) ? y : null
+    if (rect && leaveBtn.style) leaveBtn.style.minWidth = `${rect.width}px`
+    pocketHoldLabelOn = true
     leaveBtn.textContent = _TALKER_POCKET_HOLDING_LABEL
     leaveBtn.className = 'talker-pocket-leave holding'
     pocketHoldTimer = setTimeout(() => {
@@ -2139,14 +2152,16 @@ function _talker_create() {
   function movePocketHold(x, y) {
     if (!pocketHoldActive || self.disposed || !_talker_live() || !isPocketActive()) return
     if (typeof x != 'number' || typeof y != 'number' || !Number.isFinite(x) || !Number.isFinite(y)) return
-    if (!isInsideLeaveBtn(x, y)) cancelPocketHoldTimer()
-    if (pocketStartX != null && pocketStartY != null) {
-      const dx = x - pocketStartX
-      const dy = pocketStartY - y
-      if (Math.hypot(dx, dy) > _TALKER_POCKET_HOLD_SLOP_PX) cancelPocketHoldTimer()
-      if (dy >= _TALKER_POCKET_SWIPE_PX) {
-        exitPocketMode()
+    const hasStart = pocketStartX != null && pocketStartY != null
+    const dx = hasStart ? x - pocketStartX : 0
+    const dy = hasStart ? pocketStartY - y : 0
+    if (pocketHoldTimer != null) {
+      if ((hasStart && Math.hypot(dx, dy) > _TALKER_POCKET_HOLD_SLOP_PX) || !isInsideLeaveBtn(x, y)) {
+        cancelPocketHoldTimer()
       }
+    }
+    if (hasStart && dy >= _TALKER_POCKET_SWIPE_PX) {
+      exitPocketMode()
     }
   }
 
@@ -2159,41 +2174,59 @@ function _talker_create() {
     return null
   }
 
-  const swallowCover = e => {
-    e.preventDefault()
-    e.stopPropagation()
-    if (!pocketHoldActive) return
-    if (e.type === 'pointermove') {
+  const handlePocketMove = (e, type) => {
+    if (type === 'pointermove') {
       if (pocketHoldSource === 'pointer') {
         if (pocketHoldPointerId != null && e.pointerId != null && e.pointerId !== pocketHoldPointerId) return
         movePocketHold(e.clientX, e.clientY)
       }
-    } else if (e.type === 'touchmove') {
+    } else if (type === 'touchmove') {
       if (pocketHoldSource === 'touch') {
         const t = findTouch(e.touches, pocketHoldTouchId) ?? findTouch(e.changedTouches, pocketHoldTouchId)
         if (t) movePocketHold(t.clientX, t.clientY)
       }
-    } else if (e.type === 'mousemove') {
+    } else if (type === 'mousemove') {
       if (pocketHoldSource === 'mouse') movePocketHold(e.clientX, e.clientY)
-    } else if (e.type === 'pointerup' || e.type === 'pointercancel') {
+    }
+  }
+
+  const handlePocketEnd = (e, type) => {
+    if (type === 'pointerup' || type === 'pointercancel') {
       if (pocketHoldSource === 'pointer') {
         if (pocketHoldPointerId != null && e.pointerId != null && e.pointerId !== pocketHoldPointerId) return
         cancelPocketHold()
       }
-    } else if (e.type === 'touchend') {
+    } else if (type === 'touchend') {
       if (pocketHoldSource === 'touch') {
         if (pocketHoldTouchId == null || !e.changedTouches || findTouch(e.changedTouches, pocketHoldTouchId)) {
           cancelPocketHold()
         }
       }
-    } else if (e.type === 'touchcancel') {
+    } else if (type === 'touchcancel') {
       if (pocketHoldSource === 'touch' || pocketHoldSource === 'pointer') cancelPocketHold()
-    } else if (e.type === 'mouseup') {
+    } else if (type === 'mouseup') {
       if (pocketHoldSource === 'mouse') cancelPocketHold()
     }
   }
+
+  const makePocketSwallow = type => e => {
+    e.preventDefault()
+    e.stopPropagation()
+    if (!pocketHoldActive) return
+    if (type === 'pointermove' || type === 'touchmove' || type === 'mousemove') {
+      handlePocketMove(e, type)
+    } else if (
+      type === 'pointerup' ||
+      type === 'pointercancel' ||
+      type === 'touchend' ||
+      type === 'touchcancel' ||
+      type === 'mouseup'
+    ) {
+      handlePocketEnd(e, type)
+    }
+  }
   for (const ev of _TALKER_POCKET_SWALLOW_EVENTS) {
-    cover.addEventListener(ev, swallowCover, { passive: false })
+    cover.addEventListener(ev, makePocketSwallow(ev), { passive: false })
   }
 
   leaveBtn.addEventListener(
@@ -2208,27 +2241,6 @@ function _talker_create() {
     },
     { passive: false }
   )
-  leaveBtn.addEventListener(
-    'pointermove',
-    e => {
-      e.preventDefault()
-      e.stopPropagation()
-      if (!pocketHoldActive || pocketHoldSource !== 'pointer') return
-      if (pocketHoldPointerId != null && e.pointerId != null && e.pointerId !== pocketHoldPointerId) return
-      movePocketHold(e.clientX, e.clientY)
-    },
-    { passive: false }
-  )
-  const endPointerHold = e => {
-    e.preventDefault()
-    e.stopPropagation()
-    if (!pocketHoldActive || pocketHoldSource !== 'pointer') return
-    if (pocketHoldPointerId != null && e.pointerId != null && e.pointerId !== pocketHoldPointerId) return
-    cancelPocketHold()
-  }
-  for (const ev of ['pointerup', 'pointercancel']) {
-    leaveBtn.addEventListener(ev, endPointerHold, { passive: false })
-  }
   leaveBtn.addEventListener(
     'pointerleave',
     e => {
@@ -2245,44 +2257,16 @@ function _talker_create() {
     e => {
       e.preventDefault()
       e.stopPropagation()
-      if (pocketHoldActive && (pocketHoldSource === 'pointer' || (e.touches && e.touches.length > 1))) return
+      if (
+        (pocketHoldActive && pocketHoldSource === 'pointer') ||
+        (e.touches && e.touches.length > 1) ||
+        (e.changedTouches && e.changedTouches.length > 1)
+      ) {
+        return
+      }
       if (pocketHoldActive) cancelPocketHold()
       const t = e.changedTouches?.[0] ?? e.touches?.[0] ?? null
       startPocketHold('touch', t?.clientX, t?.clientY, null, t?.identifier ?? null)
-    },
-    { passive: false }
-  )
-  leaveBtn.addEventListener(
-    'touchmove',
-    e => {
-      e.preventDefault()
-      e.stopPropagation()
-      if (!pocketHoldActive || pocketHoldSource !== 'touch') return
-      const t = findTouch(e.touches, pocketHoldTouchId) ?? findTouch(e.changedTouches, pocketHoldTouchId)
-      if (t) movePocketHold(t.clientX, t.clientY)
-    },
-    { passive: false }
-  )
-  leaveBtn.addEventListener(
-    'touchend',
-    e => {
-      e.preventDefault()
-      e.stopPropagation()
-      if (!pocketHoldActive || pocketHoldSource !== 'touch') return
-      if (pocketHoldTouchId == null || !e.changedTouches || findTouch(e.changedTouches, pocketHoldTouchId)) {
-        cancelPocketHold()
-      }
-    },
-    { passive: false }
-  )
-  leaveBtn.addEventListener(
-    'touchcancel',
-    e => {
-      e.preventDefault()
-      e.stopPropagation()
-      if (pocketHoldActive && (pocketHoldSource === 'touch' || pocketHoldSource === 'pointer')) {
-        cancelPocketHold()
-      }
     },
     { passive: false }
   )
@@ -2299,25 +2283,6 @@ function _talker_create() {
     { passive: false }
   )
   leaveBtn.addEventListener(
-    'mousemove',
-    e => {
-      e.preventDefault()
-      e.stopPropagation()
-      if (!pocketHoldActive || pocketHoldSource !== 'mouse') return
-      movePocketHold(e.clientX, e.clientY)
-    },
-    { passive: false }
-  )
-  leaveBtn.addEventListener(
-    'mouseup',
-    e => {
-      e.preventDefault()
-      e.stopPropagation()
-      if (pocketHoldActive && pocketHoldSource === 'mouse') cancelPocketHold()
-    },
-    { passive: false }
-  )
-  leaveBtn.addEventListener(
     'mouseleave',
     e => {
       e.preventDefault()
@@ -2326,8 +2291,24 @@ function _talker_create() {
     },
     { passive: false }
   )
-  for (const ev of ['click', 'dblclick', 'auxclick', 'wheel', 'contextmenu', 'selectstart', 'dragstart']) {
-    leaveBtn.addEventListener(ev, swallowCover, { passive: false })
+  for (const ev of [
+    'pointermove',
+    'pointerup',
+    'pointercancel',
+    'touchmove',
+    'touchend',
+    'touchcancel',
+    'mousemove',
+    'mouseup',
+    'click',
+    'dblclick',
+    'auxclick',
+    'wheel',
+    'contextmenu',
+    'selectstart',
+    'dragstart',
+  ]) {
+    leaveBtn.addEventListener(ev, makePocketSwallow(ev), { passive: false })
   }
 
   const audio = document.createElement('audio')
@@ -2773,7 +2754,7 @@ function _talker_create() {
     if (action) {
       try {
         if (action === 'talk' && !visible) {
-          startHiddenMicProbe(entry)
+          if (entry) startHiddenMicProbe(entry)
         } else {
           handleAction(action, { tapEntry: entry })
         }
