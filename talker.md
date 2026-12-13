@@ -1,8 +1,8 @@
 #talker adds an in-page voice chat, for phones and for browsers without the voice extension.
 
-- Tap the round button at the lower right, then **Talk**. End with "send message" or "cancel message" and pause, or tap **Stop and send**. Talker reads replies aloud.
+- Tap the voice button in the lower toolbar (or the round button at the lower right without `key_buttons`), then **Talk**. End with "send message" or "cancel message" and pause, or tap **Stop and send**. Talker reads replies aloud.
 - Select a todo or vault chat before opening the panel. **Talk** replies under the item shown there, **Tell** asks about it, and **New** starts a new chat.
-- **Sounds** adds tones and spoken status. With **Earbuds (try)** or **Pocket**, play/pause can start recording, send the message, or stop playback. **Pocket** blocks stray taps. Hold or swipe up on its button to leave.
+- **Sounds** adds tones and spoken status. With **Earbuds** or **Pocket**, play/pause can start recording, send the message, or stop playback. **Pocket** blocks stray taps. Hold or swipe up on its button to leave.
 - Use **Keys** to save or forget your Soniox and xAI keys in this browser.
 - Needs `chat/vault` installed for new chats, and `todoer` for answers under an item.
 

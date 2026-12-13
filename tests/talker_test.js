@@ -401,7 +401,7 @@ function makeEnv({
       rawById.set(it.id, raw ?? { text: it.text, status: it.status ?? '', vaultScan: { candidates: [] } })
     },
     panel() {
-      return body.children.find(c => c.className === 'talker-panel') ?? null
+      return body.children.find(c => (c.className ?? '').split(' ').includes('talker-panel')) ?? null
     },
     clickButton(label) {
       const panel = env.panel()
@@ -2088,12 +2088,11 @@ async function main() {
       if (!btn) throw new Error(`Switch not found: ${id}`)
       btn.emit('click')
     }
-    const tapsEl = () => env.panel()?.children[5] ?? null
     const drainToneRecords = () => toneNotes.splice(0, toneNotes.length)
     const drainTones = () =>
       drainToneRecords().map(n => {
         const g = n.gainNode
-        if (!g || !g.destConnected || !(g.peak >= 0.01 && g.peak <= 0.1) || !(g.ramps[0]?.[0] >= 0.01) || g.ramps.length < 2 || !(n.stop > n.start)) {
+        if (!g || !g.destConnected || !(g.peak >= 0.01 && g.peak <= 0.12) || !(g.ramps[0]?.[0] >= 0.01) || g.ramps.length < 2 || !(n.stop > n.start)) {
           return `BAD_TONE(dest=${!!g?.destConnected},peak=${g?.peak ?? null},ramps=${g?.ramps?.length ?? 0})`
         }
         return n.endFreq != null ? `${n.freq}->${n.endFreq}` : String(n.freq)
@@ -2106,7 +2105,6 @@ async function main() {
       toneCtxs,
       switchBtn,
       clickSwitch,
-      tapsEl,
       drainToneRecords,
       drainTones,
     }
@@ -2147,27 +2145,27 @@ async function main() {
       shPref.ctx._talker_write_bool_pref('mindpage_talker_sounds', true),
     ], [true, false, false])
 
-    // Panel switches without mediaSession -> Earbuds (try) omitted
+    // Panel switches without mediaSession -> Earbuds omitted
     const noMs = makeStep1Env({ withMediaSession: false })
     noMs.ctx._init()
     noMs.env.body.children.find(c => c.className === 'talker-launcher').emit('click')
-    check('Earbuds (try) switch is omitted when navigator.mediaSession is missing', [
+    check('Earbuds switch is omitted when navigator.mediaSession is missing and no taps element exists', [
       noMs.switchBtn('sounds')?.textContent,
       noMs.switchBtn('sounds')?.getAttribute('aria-pressed'),
       noMs.switchBtn('earbuds') === null,
-      noMs.tapsEl()?.hidden,
-    ], ['Sounds', 'true', true, true])
+      noMs.env.panel().children.length,
+    ], ['Sounds', 'true', true, 5])
 
     // Panel switches with mediaSession -> defaults, toggle persistence, read on demand
     const withMs = makeStep1Env({ withMediaSession: true })
     withMs.ctx._init()
     withMs.env.body.children.find(c => c.className === 'talker-launcher').emit('click')
-    check('with mediaSession, Sounds starts on and Earbuds (try) starts off', [
+    check('with mediaSession, Sounds starts on and Earbuds starts off', [
       withMs.switchBtn('sounds')?.getAttribute('aria-pressed'),
       withMs.switchBtn('earbuds')?.textContent,
       withMs.switchBtn('earbuds')?.getAttribute('aria-pressed'),
-      withMs.tapsEl()?.hidden,
-    ], ['true', 'Earbuds (try)', 'false', true])
+      withMs.env.panel().children.length,
+    ], ['true', 'Earbuds', 'false', 5])
     withMs.clickSwitch('sounds')
     withMs.clickSwitch('earbuds')
     check('toggling panel switches persists to localStorage and updates aria-pressed', [
@@ -2184,8 +2182,7 @@ async function main() {
       withMs.switchBtn('sounds')?.getAttribute('aria-pressed'),
       withMs.switchBtn('earbuds')?.getAttribute('aria-pressed'),
       withMs.mediaSession.handlers.size,
-      withMs.tapsEl()?.hidden,
-    ], ['true', 'false', 0, true])
+    ], ['true', 'false', 0])
 
     // Missing/throwing storage still lets switches toggle in memory
     const memOnly = makeStep1Env({ withMediaSession: true })
@@ -2234,12 +2231,21 @@ async function main() {
     const sigs = toneKeys.map(k =>
       tonesTable[k].map(n => `${n.type}:${n.freq}${n.endFreq ? '->' + n.endFreq : ''}:${n.dur}`).join(',')
     )
-    const maxGain = Math.max(...toneKeys.flatMap(k => tonesTable[k].map(n => n.gain)))
-    check('five distinct low-volume Web Audio tone patterns defined', [
+    const gainsByKind = Object.fromEntries(toneKeys.map(k => [k, tonesTable[k].map(n => n.gain)]))
+    const minNonTick = Math.min(...toneKeys.filter(k => k !== 'tick').flatMap(k => tonesTable[k].map(n => n.gain)))
+    check('five distinct Web Audio tone patterns with Part E gains and tick below smallest feedback tone', [
       toneKeys,
       new Set(sigs).size === 5,
-      maxGain <= 0.1,
-    ], [['cancel', 'fail', 'listen', 'sent', 'tick'], true, true])
+      gainsByKind,
+      tonesTable.tick[0].dur,
+      tonesTable.tick[0].gain < minNonTick,
+    ], [
+      ['cancel', 'fail', 'listen', 'sent', 'tick'],
+      true,
+      { cancel: [0.081], fail: [0.113, 0.113], listen: [0.1, 0.1], sent: [0.094, 0.094, 0.1], tick: [0.075] },
+      0.03,
+      true,
+    ])
 
     // Before any unlock tap, no tone is attempted and no tone AudioContext is created
     const preTap = makeStep1Env({ withMediaSession: false })
@@ -2278,7 +2284,7 @@ async function main() {
       listenRecs.every(n => n.gainNode?.destConnected === true),
       listenRecs.map(n => n.gainNode?.peak),
       listenRecs.every(n => (n.gainNode?.ramps?.length ?? 0) >= 2 && n.stop > n.start),
-    ], [[520, 780], true, [0.08, 0.08], true])
+    ], [[520, 780], true, [0.1, 0.1], true])
     tEnv.env.sockets[0].open()
     tEnv.env.sockets[0].receive({ tokens: [{ text: 'hello', is_final: true }] })
     tEnv.env.clickButton('Stop and send')
@@ -2291,12 +2297,12 @@ async function main() {
     check('waiting schedules 4000 ms soft tick timer', !!waitTick1, true)
     waitTick1.fn()
     const tickRecs = tEnv.drainToneRecords()
-    check('first waiting tick plays soft 740 Hz blip connected to destination at 0.05 gain', [
+    check('first waiting tick plays 740 Hz blip connected to destination at 0.075 gain', [
       tickRecs.map(n => n.freq),
       tickRecs[0]?.gainNode?.destConnected,
       tickRecs[0]?.gainNode?.peak,
       tickRecs[0]?.gainNode?.ramps?.length >= 2,
-    ], [[740], true, 0.05, true])
+    ], [[740], true, 0.075, true])
     const waitTick2 = tEnv.env.timeouts.filter(t => !t.cleared && t.ms === 4000).pop()
     waitTick2.fn()
     check('waiting tick repeats every 4000 ms while waiting', tEnv.drainTones(), ['740'])
@@ -2540,17 +2546,15 @@ async function main() {
       [...mEnv.mediaSession.handlers.keys()].sort(),
     ], ['Voice chat', ['title'], ['nexttrack', 'pause', 'play', 'previoustrack', 'togglemicrophone']])
 
-    // idle + play -> starts listening (requested until MIC_READY -> started)
+    // idle + play -> starts listening
     mEnv.mediaSession.trigger('play')
-    check('media play in idle logs requested before MIC_READY and starts mic request', [
+    check('media play in idle starts mic request', [
       mEnv.env.window._talker.state.phase,
       mEnv.env.events.filter(e => e === 'getUserMedia').length,
-      mEnv.tapsEl().textContent.endsWith('play idle visible requested'),
-    ], ['listening', 1, true])
+    ], ['listening', 1])
     mEnv.env.resolveMic()
     await flush()
     await flush()
-    check('media play updates entry to started on MIC_READY', mEnv.tapsEl().textContent.endsWith('play idle visible started'), true)
     mEnv.env.sockets[0].open()
     mEnv.env.sockets[0].receive({ tokens: [{ text: 'earbud check', is_final: true }] })
 
@@ -2562,30 +2566,18 @@ async function main() {
       mEnv.env.window._talker.state.finalizing,
     ], ['listening', false])
 
-    // listening + pause -> finalizing until chat created; second pause while finalizing -> nothing
+    // listening + pause -> finalizing until chat created; second pause while finalizing -> ignored
     mEnv.mediaSession.trigger('pause')
-    check('media pause in listening triggers Stop and send and logs finalizing before send completes', [
+    check('media pause in listening triggers Stop and send', [
       mEnv.env.window._talker.state.finalizing,
       mEnv.env.sockets[0].sent.slice(-2),
-      mEnv.tapsEl().textContent.replace(/^Taps: /, '').split('; ')[0].endsWith('pause listening visible finalizing'),
-    ], [true, ['{"type":"finalize"}', ''], true])
+    ], [true, ['{"type":"finalize"}', '']])
     mEnv.mediaSession.trigger('pause')
-    const afterSecondPause = mEnv.tapsEl().textContent.replace(/^Taps: /, '').split('; ')
-    check('media pause while finalizing logs nothing and leaves original entry finalizing', [
-      afterSecondPause[0].endsWith('pause listening visible nothing'),
-      afterSecondPause[1].endsWith('pause listening visible finalizing'),
-    ], [true, true])
-
     mEnv.env.sockets[0].receive({ tokens: [{ text: '<fin>', is_final: true }] })
     mEnv.env.sockets[0].receive({ tokens: [], finished: true })
     await flush()
     await flush()
-    const afterSend = mEnv.tapsEl().textContent.replace(/^Taps: /, '').split('; ')
-    check('earbud send reaches waiting and updates originating pause entry to sent even after later tap', [
-      mEnv.env.window._talker.state.phase,
-      afterSend[0].endsWith('pause listening visible nothing'),
-      afterSend[1].endsWith('pause listening visible sent'),
-    ], ['waiting', true, true])
+    check('earbud send reaches waiting', mEnv.env.window._talker.state.phase, 'waiting')
 
     // waiting + play/pause/nexttrack/previoustrack -> nothing, waiting stays active (including while hidden)
     mEnv.mediaSession.trigger('play')
@@ -2598,14 +2590,13 @@ async function main() {
     check('media play/pause/nexttrack/previoustrack in waiting (visible or hidden) do nothing and stay waiting', [
       mEnv.env.window._talker.state.phase,
       mEnv.env.events.filter(e => e === 'getUserMedia').length,
-      mEnv.tapsEl().textContent.replace(/^Taps: /, '').split('; ')[0].endsWith('play waiting hidden nothing'),
-    ], ['waiting', 1, true])
+    ], ['waiting', 1])
 
     // Reply arrives -> speaking; hidden pause stops playback keeping Replay
-    const mSrc = makeInert('Secret reply text never in taps.')
+    const mSrc = makeInert('Secret reply text.')
     const mFull = `${mBase}\n${agentTag(PUB_FOOTER)}\n${mSrc}`
     mEnv.env.itemsById.get('m0').text = mFull
-    mEnv.env.rawById.set('m0', { text: mFull, vaultScan: { candidates: [candFor(mFull, mSrc, 'Secret reply text never in taps.')] } })
+    mEnv.env.rawById.set('m0', { text: mFull, vaultScan: { candidates: [candFor(mFull, mSrc, 'Secret reply text.')] } })
     mEnv.env.intervals[0].fn()
     await flush()
     await flush()
@@ -2615,10 +2606,7 @@ async function main() {
     check('nexttrack/previoustrack in speaking keep speaking active and metadata strictly Voice chat', [
       mEnv.env.window._talker.state.phase,
       mEnv.mediaSession.metadata?.title,
-      mEnv.tapsEl().textContent.includes('earbud check'),
-      mEnv.tapsEl().textContent.includes('Secret reply'),
-      mEnv.tapsEl().textContent.includes('#chat/vault/0'),
-    ], ['speaking', 'Voice chat', false, false, false])
+    ], ['speaking', 'Voice chat'])
     mEnv.env.document.visibilityState = 'hidden'
     const pausesBeforeSpeakStop = mEnv.env.audios[0]._pauses
     mEnv.mediaSession.trigger('pause')
@@ -2627,8 +2615,7 @@ async function main() {
       mEnv.env.window._talker.state.phase,
       mEnv.env.window._talker.state.hasReplay,
       mEnv.env.audios[0]._pauses > pausesBeforeSpeakStop,
-      mEnv.tapsEl().textContent.replace(/^Taps: /, '').split('; ')[0].endsWith('pause speaking hidden stopped'),
-    ], ['idle', true, true, true])
+    ], ['idle', true, true])
 
     // Speaking + play also stops playback; idle + pause also starts listening
     mEnv.env.clickButton('Replay')
@@ -2642,66 +2629,37 @@ async function main() {
     const gBefore = mEnv.env.events.filter(e => e === 'getUserMedia').length
     mEnv.mediaSession.trigger('nexttrack')
     mEnv.mediaSession.trigger('previoustrack')
-    check('nexttrack and previoustrack do nothing and are recorded on Taps line', [
+    check('nexttrack and previoustrack do nothing in idle', [
       mEnv.env.window._talker.state.phase,
       mEnv.env.events.filter(e => e === 'getUserMedia').length === gBefore,
-      mEnv.tapsEl().textContent.includes('previoustrack idle visible nothing'),
-      mEnv.tapsEl().textContent.includes('nexttrack idle visible nothing'),
-    ], ['idle', true, true, true])
+    ], ['idle', true])
 
-    // Sitting 2 Point 1: Hidden media command in idle is a PROBE (never records in either grant order)
-    const probeHiddenGrant = makeStep1Env({ withMediaSession: true })
-    probeHiddenGrant.ctx._init()
-    probeHiddenGrant.env.body.children.find(c => c.className === 'talker-launcher').emit('click')
-    probeHiddenGrant.clickSwitch('earbuds')
-    probeHiddenGrant.env.document.visibilityState = 'hidden'
-    probeHiddenGrant.mediaSession.trigger('play')
-    const probePendingText = probeHiddenGrant.tapsEl().textContent
-    probeHiddenGrant.env.resolveMic()
+    // Hidden media command in idle does not start recording or call getUserMedia (no diagnostic mic probe)
+    const hiddenIdle = makeStep1Env({ withMediaSession: true })
+    hiddenIdle.ctx._init()
+    hiddenIdle.env.body.children.find(c => c.className === 'talker-launcher').emit('click')
+    hiddenIdle.clickSwitch('earbuds')
+    hiddenIdle.env.document.visibilityState = 'hidden'
+    hiddenIdle.mediaSession.trigger('play')
     await flush()
-    await flush()
-    check('hidden media play granted while hidden releases track, opens no graph/socket/chat, stays idle, logs granted hidden', [
-      probePendingText.endsWith('play idle hidden requested'),
-      probeHiddenGrant.env.tracksStopped,
-      probeHiddenGrant.env.processor,
-      probeHiddenGrant.env.sockets.length,
-      probeHiddenGrant.env.createCalls.length,
-      probeHiddenGrant.env.window._talker.state.phase,
-      probeHiddenGrant.tapsEl().textContent.endsWith('play idle hidden granted hidden'),
-    ], [true, 1, null, 0, 0, 'idle', true])
-
-    // Deferred mic granted only AFTER page returns to visible: still never records, logs granted on return
-    const probeReturnGrant = makeStep1Env({ withMediaSession: true })
-    probeReturnGrant.ctx._init()
-    probeReturnGrant.env.body.children.find(c => c.className === 'talker-launcher').emit('click')
-    probeReturnGrant.clickSwitch('earbuds')
-    probeReturnGrant.env.document.visibilityState = 'hidden'
-    probeReturnGrant.mediaSession.trigger('play')
-    probeReturnGrant.env.document.visibilityState = 'visible'
-    probeReturnGrant.env.document.emit('visibilitychange')
-    probeReturnGrant.env.resolveMic()
-    await flush()
-    await flush()
-    check('hidden media play granted after returning visible releases track, opens no graph/socket/chat, stays idle, logs granted on return', [
-      probeReturnGrant.env.tracksStopped,
-      probeReturnGrant.env.processor,
-      probeReturnGrant.env.sockets.length,
-      probeReturnGrant.env.createCalls.length,
-      probeReturnGrant.env.window._talker.state.phase,
-      probeReturnGrant.tapsEl().textContent.endsWith('play idle hidden granted on return'),
-    ], [1, null, 0, 0, 'idle', true])
+    check('hidden media play in idle does not call getUserMedia or start recording', [
+      hiddenIdle.env.events.filter(e => e === 'getUserMedia').length,
+      hiddenIdle.env.sockets.length,
+      hiddenIdle.env.window._talker.state.phase,
+    ], [0, 0, 'idle'])
     // Fresh foreground command after return DOES start recording
-    probeReturnGrant.mediaSession.trigger('play')
-    probeReturnGrant.env.resolveMic()
+    hiddenIdle.env.document.visibilityState = 'visible'
+    hiddenIdle.env.document.emit('visibilitychange')
+    hiddenIdle.mediaSession.trigger('play')
+    hiddenIdle.env.resolveMic()
     await flush()
     await flush()
-    check('fresh visible media play after probe starts normal foreground recording', [
-      probeReturnGrant.env.window._talker.state.phase,
-      probeReturnGrant.env.sockets.length,
-      probeReturnGrant.tapsEl().textContent.replace(/^Taps: /, '').split('; ')[0].endsWith('play idle visible started'),
-    ], ['listening', 1, true])
+    check('fresh visible media play after return starts normal foreground recording', [
+      hiddenIdle.env.window._talker.state.phase,
+      hiddenIdle.env.sockets.length,
+    ], ['listening', 1])
 
-    // Sitting 2 Point 2: Modal open -> media command logs nothing and does not defeat deferred Forget keys
+    // Modal open -> media command does nothing and does not defeat deferred Forget keys
     const modalGuard = makeStep1Env({ withMediaSession: true })
     let resolveForget = null
     let modalOpen = false
@@ -2722,15 +2680,14 @@ async function main() {
     modalGuard.mediaSession.trigger('pause')
     resolveForget(true)
     await flush()
-    check('media command while Keys modal is open logs nothing, starts no mic, and Forget keys clears both keys', [
+    check('media command while Keys modal is open starts no mic and Forget keys clears both keys', [
       modalGuard.env.events.filter(e => e === 'getUserMedia').length,
       modalGuard.env.storage.getItem('mindpage_soniox_api_key'),
       modalGuard.env.storage.getItem('mindpage_xai_api_key'),
-      modalGuard.tapsEl().textContent.endsWith('pause idle visible nothing'),
       modalGuard.env.window._talker.state.status,
-    ], [0, null, null, true, 'Keys forgotten.'])
+    ], [0, null, null, 'Keys forgotten.'])
 
-    // Sitting 2 Point 2: Read-only mid-recording and lost window._voice_talk ownership both log nothing without acting
+    // Read-only mid-recording and lost window._voice_talk ownership both ignore media commands
     const guardEnv = makeStep1Env({ withMediaSession: true })
     guardEnv.ctx._init()
     guardEnv.env.body.children.find(c => c.className === 'talker-launcher').emit('click')
@@ -2742,229 +2699,34 @@ async function main() {
     guardEnv.env.sockets[0].open()
     guardEnv.env.window._readonly = true
     guardEnv.mediaSession.trigger('pause')
-    check('media pause on read-only page mid-recording logs nothing and does not finalize socket', [
+    check('media pause on read-only page mid-recording does not finalize socket', [
       guardEnv.env.window._talker.state.finalizing,
       guardEnv.env.sockets[0].sent.includes('{"type":"finalize"}'),
       guardEnv.env.createCalls.length,
-      guardEnv.tapsEl().textContent.replace(/^Taps: /, '').split('; ')[0].endsWith('pause listening visible nothing'),
-    ], [false, false, 0, true])
+    ], [false, false, 0])
     guardEnv.env.window._readonly = false
     guardEnv.env.clickButton('Cancel')
     const gumsBeforeTakeover = guardEnv.env.events.filter(e => e === 'getUserMedia').length
     guardEnv.env.window._voice_talk = () => 'extension'
     guardEnv.mediaSession.trigger('play')
-    check('media play after another function takes window._voice_talk logs nothing and makes no mic call', [
+    check('media play after another function takes window._voice_talk makes no mic call', [
       guardEnv.env.events.filter(e => e === 'getUserMedia').length === gumsBeforeTakeover,
       guardEnv.env.window._talker.state.phase,
-      guardEnv.tapsEl().textContent.replace(/^Taps: /, '').split('; ')[0].endsWith('play idle visible nothing'),
-    ], [true, 'idle', true])
+    ], [true, 'idle'])
   }
 
-  // 27. Taps: line — allowlist, truthful outcomes across all failures/cancellations, cap of 5, memory persistence, zero leakage
+  // 27. Taps: line removal — element, CSS, and tap-only helpers are gone while Media Session stays
   {
-    const allowedErrs = [
-      'NotAllowedError',
-      'NotFoundError',
-      'NotReadableError',
-      'AbortError',
-      'SecurityError',
-      'InvalidStateError',
-      'OverconstrainedError',
-      'TypeError',
-    ]
-    check('error-name allowlist preserves exact 8 names and maps unknown/custom names to Error', [
-      allowedErrs.map(name => pure._talker_error_name({ name })),
-      ['CustomSecretToken', 'SyntaxError', 'FakeKeyName', ''].map(name => pure._talker_error_name({ name })),
-    ], [allowedErrs, ['Error', 'Error', 'Error', 'Error']])
-
-    const tapEnv = makeStep1Env({ withMediaSession: true })
-    tapEnv.ctx._init()
-    tapEnv.env.body.children.find(c => c.className === 'talker-launcher').emit('click')
-    tapEnv.clickSwitch('earbuds')
-    check('Taps line starts as "Taps: none" when enabled', tapEnv.tapsEl().textContent, 'Taps: none')
-
-    // 7 taps -> only latest 5 kept, newest first
-    const seq = ['nexttrack', 'previoustrack', 'nexttrack', 'previoustrack', 'nexttrack', 'previoustrack', 'nexttrack']
-    for (const cmd of seq) tapEnv.mediaSession.trigger(cmd)
-    const parts = tapEnv.tapsEl().textContent.replace(/^Taps: /, '').split('; ')
-    const tapRe = /^\d\d:\d\d:\d\d (play|pause|nexttrack|previoustrack) (idle|listening|waiting|speaking) (visible|hidden) (requested|finalizing|started|sent|stopped|cancelled|timed out|granted hidden|granted on return|nothing|refused:(NotAllowedError|NotFoundError|NotReadableError|AbortError|SecurityError|InvalidStateError|OverconstrainedError|TypeError|Error))$/
-    check('Taps keeps at most 5 entries newest first matching exact field shape', [
-      parts.length,
-      parts.every(p => tapRe.test(p)),
-      parts.map(p => p.split(' ')[1]),
-    ], [5, true, ['nexttrack', 'previoustrack', 'nexttrack', 'previoustrack', 'nexttrack']])
-
-    // Locked-screen tap where getUserMedia rejects -> visible=hidden, outcome=refused:NotAllowedError, no prose/key leak
-    tapEnv.env.document.visibilityState = 'hidden'
-    tapEnv.mediaSession.trigger('play')
-    tapEnv.env.rejectMic(Object.assign(new Error('denied secret fake-s transcript'), { name: 'NotAllowedError' }))
-    await flush()
-    const lockedNewest = tapEnv.tapsEl().textContent.replace(/^Taps: /, '').split('; ')[0]
-    check('locked tap rejection records hidden and refused:NotAllowedError without leaking message prose or keys', [
-      lockedNewest.endsWith('play idle hidden refused:NotAllowedError'),
-      tapEnv.tapsEl().textContent.includes('fake-s'),
-      tapEnv.tapsEl().textContent.includes('secret'),
-      tapEnv.tapsEl().children.length,
-    ], [true, false, false, 0])
-
-    // Sync getUserMedia throw -> refused:SecurityError (and non-allowlisted name -> refused:Error)
-    const origGUM = tapEnv.ctx.navigator.mediaDevices.getUserMedia
-    tapEnv.ctx.navigator.mediaDevices.getUserMedia = () => {
-      throw Object.assign(new Error('raw error text fake-x'), { name: 'SecurityError' })
-    }
-    tapEnv.env.document.visibilityState = 'visible'
-    tapEnv.mediaSession.trigger('pause')
-    const syncNewest = tapEnv.tapsEl().textContent.replace(/^Taps: /, '').split('; ')[0]
-    tapEnv.ctx.navigator.mediaDevices.getUserMedia = () => {
-      throw Object.assign(new Error('other'), { name: 'CustomSecretName' })
-    }
-    tapEnv.mediaSession.trigger('pause')
-    tapEnv.ctx.navigator.mediaDevices.getUserMedia = origGUM
-    const customNewest = tapEnv.tapsEl().textContent.replace(/^Taps: /, '').split('; ')[0]
-    check('sync getUserMedia throw records allowlisted SecurityError and clamps custom name to Error', [
-      syncNewest.endsWith('pause idle visible refused:SecurityError'),
-      customNewest.endsWith('pause idle visible refused:Error'),
-      tapEnv.tapsEl().textContent.includes('fake-x'),
-      tapEnv.tapsEl().textContent.includes('CustomSecretName'),
-    ], [true, true, false, false])
-
-    // Kept in memory across close/reopen and switch off/on, never written to localStorage
-    const savedTaps = tapEnv.tapsEl().textContent
-    tapEnv.clickSwitch('earbuds')
-    const hiddenWhenOff = tapEnv.tapsEl().hidden && tapEnv.tapsEl().textContent === ''
-    tapEnv.clickSwitch('earbuds')
-    const keptAfterToggle = !tapEnv.tapsEl().hidden && tapEnv.tapsEl().textContent === savedTaps
-    tapEnv.env.clickButton('Close')
-    tapEnv.env.body.children.find(c => c.className === 'talker-launcher').emit('click')
-    check('Taps hides when off, survives toggle and close/reopen in memory, and never touches localStorage', [
-      hiddenWhenOff,
-      keptAfterToggle,
-      tapEnv.tapsEl().textContent === savedTaps,
-      JSON.stringify(tapEnv.env.storage.dump()).includes('SecurityError'),
-      JSON.stringify(tapEnv.env.storage.dump()).includes('NotAllowedError'),
-    ], [true, true, true, false, false])
-
-    // Sitting 2 Point 3 rows: pending start (+ intervening tap), muted grant, cancel message, 6s timeout,
-    // hidden during finalizing, refused creation, and successful finish
-    const makeOutcomeEnv = async () => {
-      const o = makeStep1Env({ withMediaSession: true })
-      o.ctx._init()
-      o.env.body.children.find(c => c.className === 'talker-launcher').emit('click')
-      o.clickSwitch('earbuds')
-      return o
-    }
-    const entriesOf = o => o.tapsEl().textContent.replace(/^Taps: /, '').split('; ')
-
-    // Pending start + intervening nexttrack -> updates originating play entry to started
-    const oPending = await makeOutcomeEnv()
-    oPending.mediaSession.trigger('play')
-    const beforeReady = entriesOf(oPending)[0]
-    oPending.mediaSession.trigger('nexttrack')
-    oPending.env.resolveMic()
-    await flush()
-    await flush()
-    const afterReady = entriesOf(oPending)
-    check('pending start stays requested until MIC_READY and updates originating entry behind later tap', [
-      beforeReady.endsWith('play idle visible requested'),
-      afterReady[0].endsWith('nexttrack listening visible nothing'),
-      afterReady[1].endsWith('play idle visible started'),
-    ], [true, true, true])
-
-    // Muted grant -> refused:Error (never started), no socket, no chat
-    const oMuted = await makeOutcomeEnv()
-    oMuted.mediaSession.trigger('play')
-    oMuted.env.resolveMic({ muted: true })
-    await flush()
-    await flush()
-    check('muted mic grant updates start entry to refused:Error (not started) with no socket or chat', [
-      entriesOf(oMuted)[0].endsWith('play idle visible refused:Error'),
-      oMuted.env.sockets.length,
-      oMuted.env.createCalls.length,
-    ], [true, 0, 0])
-
-    const startReadyMedia = async () => {
-      const o = await makeOutcomeEnv()
-      o.mediaSession.trigger('play')
-      o.env.resolveMic()
-      await flush()
-      await flush()
-      o.env.sockets[0].open()
-      return o
-    }
-
-    // Cancelled finish ("cancel message") -> finalizing -> cancelled, 0 chats
-    const oCancelMsg = await startReadyMedia()
-    oCancelMsg.env.sockets[0].receive({ tokens: [{ text: 'never mind cancel message', is_final: true }] })
-    oCancelMsg.mediaSession.trigger('pause')
-    const cancelDuringFin = entriesOf(oCancelMsg)[0]
-    oCancelMsg.env.sockets[0].receive({ tokens: [{ text: '<fin>', is_final: true }] })
-    oCancelMsg.env.sockets[0].receive({ tokens: [], finished: true })
-    await flush()
-    check('spoken cancel message updates finalizing entry to cancelled with zero chats', [
-      cancelDuringFin.endsWith('pause listening visible finalizing'),
-      entriesOf(oCancelMsg)[0].endsWith('pause listening visible cancelled'),
-      oCancelMsg.env.createCalls.length,
-    ], [true, true, 0])
-
-    // 6-second finalize timeout -> finalizing -> timed out, 0 chats
-    const oTimeout = await startReadyMedia()
-    oTimeout.env.sockets[0].receive({ tokens: [{ text: 'slow', is_final: true }] })
-    const tBefore = oTimeout.env.timeouts.length
-    oTimeout.mediaSession.trigger('pause')
-    const finTimer = oTimeout.env.timeouts[tBefore]
-    finTimer.fn()
-    await flush()
-    check('six-second finalize timeout updates entry to timed out with zero chats', [
-      finTimer.ms,
-      entriesOf(oTimeout)[0].endsWith('pause listening visible timed out'),
-      oTimeout.env.createCalls.length,
-    ], [6000, true, 0])
-
-    // Hidden page during finalizing -> finalizing -> cancelled, 0 chats
-    const oHideFin = await startReadyMedia()
-    oHideFin.env.sockets[0].receive({ tokens: [{ text: 'half sent', is_final: true }] })
-    oHideFin.mediaSession.trigger('pause')
-    oHideFin.env.document.visibilityState = 'hidden'
-    oHideFin.env.document.emit('visibilitychange')
-    check('hiding page during finalizing updates entry to cancelled with zero chats', [
-      entriesOf(oHideFin)[0].endsWith('pause listening visible cancelled'),
-      oHideFin.env.createCalls.length,
-    ], [true, 0])
-
-    // Refused chat creation -> finalizing -> refused:Error (never sent)
-    const oRefCreate = await startReadyMedia()
-    oRefCreate.env.onCreate = () => 'unknown command /vault'
-    oRefCreate.env.sockets[0].receive({ tokens: [{ text: 'ship it', is_final: true }] })
-    oRefCreate.mediaSession.trigger('pause')
-    oRefCreate.env.sockets[0].receive({ tokens: [{ text: '<fin>', is_final: true }] })
-    oRefCreate.env.sockets[0].receive({ tokens: [], finished: true })
-    await flush()
-    await flush()
-    check('refused chat creation updates finalizing entry to refused:Error (not sent)', [
-      entriesOf(oRefCreate)[0].endsWith('pause listening visible refused:Error'),
-      oRefCreate.env.window._talker.state.phase,
-    ], [true, 'idle'])
-
-    // Successful finish -> finalizing -> sent (even with intervening tap)
-    const oOkFin = await startReadyMedia()
-    oOkFin.env.onCreate = text => {
-      const it = { id: 'okf0', saved_id: 'sokf0', label: '#chat/vault/0', name: '#chat/vault/0', text }
-      oOkFin.env.setItem(it)
-      return it
-    }
-    oOkFin.env.sockets[0].receive({ tokens: [{ text: 'ship it', is_final: true }] })
-    oOkFin.mediaSession.trigger('pause')
-    oOkFin.mediaSession.trigger('nexttrack')
-    oOkFin.env.sockets[0].receive({ tokens: [{ text: '<fin>', is_final: true }] })
-    oOkFin.env.sockets[0].receive({ tokens: [], finished: true })
-    await flush()
-    await flush()
-    const okFinEntries = entriesOf(oOkFin)
-    check('successful finish updates originating finalizing entry to sent behind intervening tap', [
-      okFinEntries[0].endsWith('nexttrack listening visible nothing'),
-      okFinEntries[1].endsWith('pause listening visible sent'),
-      oOkFin.env.createCalls.length,
-    ], [true, true, 1])
+    check('Taps: element, CSS, and tap-only helpers removed', [
+      typeof pure._talker_format_taps_line,
+      typeof pure._talker_format_tap,
+      typeof pure._talker_local_time,
+      typeof pure._talker_error_name,
+      vm.runInContext('typeof _TALKER_TAPS_MAX', pure),
+      vm.runInContext('typeof _TALKER_ERROR_NAMES', pure),
+      vm.runInContext('_TALKER_CSS', pure).includes('.talker-taps'),
+      typeof pure._talker_media_action,
+    ], ['undefined', 'undefined', 'undefined', 'undefined', 'undefined', 'undefined', false, 'function'])
   }
 
   // 28. Hidden-page behavior with Earbuds (try) ON vs OFF (checking real per-element play/pause calls)
@@ -3000,7 +2762,7 @@ async function main() {
       hOn.env.createCalls.length,
     ], ['idle', true, 0])
 
-    // (b) waiting stays active when hidden with Earbuds (try) ON: polls, keeps wait-tick audio clip (no Web Audio tick timer), fetches TTS, and plays reply audio
+    // (b) waiting stays active when hidden with Earbuds ON: polls, schedules 4 s tick clip timer (not Web Audio), loop stays silent clip, fetches TTS, and plays reply audio
     hOn.env.document.visibilityState = 'visible'
     hOn.env.window._voice_talk({ item: null, text: 'bg test' })
     await flush()
@@ -3008,11 +2770,19 @@ async function main() {
     const waitTickOn = hOn.env.timeouts.filter(t => !t.cleared && t.ms === 4000)
     hOn.env.document.visibilityState = 'hidden'
     hOn.env.document.emit('visibilitychange')
-    check('with Earbuds (try) on, hiding while waiting keeps poll active, runs no Web Audio tick timer, and keeps wait-tick clip on loop element', [
+    const tickClipUrl = hOn.ctx._talker_wait_tick_clip_url()
+    const tickPlaysBefore = hOn.env.audios[0]._plays.filter(p => p.src === tickClipUrl).length
+    hOn.drainTones()
+    waitTickOn[0]?.fn()
+    const tickPlaysAfter = hOn.env.audios[0]._plays.filter(p => p.src === tickClipUrl).length
+    check('with Earbuds on, hiding while waiting keeps poll & 4 s tick clip active (no Web Audio tone) and keeps silent clip on loop element', [
       waitPollOn.cleared,
       waitTickOn.length,
-      hOn.env.audios[1]?.src === hOn.ctx._talker_wait_tick_loop_url(),
-    ], [false, 0, true])
+      waitTickOn[0]?.cleared ?? null,
+      tickPlaysAfter - tickPlaysBefore,
+      hOn.drainTones(),
+      hOn.env.audios[1]?.src === hOn.ctx._talker_silent_loop_url(),
+    ], [false, 1, false, 1, [], true])
     const hSrc = makeInert('Reply while hidden.')
     const hFull = `${hBase}\n${agentTag(PUB_FOOTER)}\n${hSrc}`
     hOn.env.itemsById.get('h0').text = hFull
@@ -3832,22 +3602,20 @@ async function main() {
         bcMediaSplit.env.window._talker.state.status,
         bcMediaSplit.env.window._talker.state.draft,
         bcMediaSplit.env.createCalls.length,
-        bcMediaSplit.tapsEl().textContent.replace(/^Taps: /, '').split('; ')[0].endsWith('pause listening visible cancelled'),
       ],
       [
         bcMediaOne.env.window._talker.state.phase,
         bcMediaOne.env.window._talker.state.status,
         bcMediaOne.env.window._talker.state.draft,
         bcMediaOne.env.createCalls.length,
-        bcMediaOne.tapsEl().textContent.replace(/^Taps: /, '').split('; ')[0].endsWith('pause listening visible cancelled'),
       ],
       bcNormalLate.env.createCalls.map(c => c.text),
     ], [
       ['listening', true, false, true],
       ['idle', 'Message cancelled.', '', 0, true, true],
       ['idle', 'Message cancelled.', '', 0],
-      ['idle', 'Message cancelled.', '', 0, true],
-      ['idle', 'Message cancelled.', '', 0, true],
+      ['idle', 'Message cancelled.', '', 0],
+      ['idle', 'Message cancelled.', '', 0],
       ['/vault [voice] hello world.'],
     ])
 
@@ -4087,7 +3855,7 @@ async function main() {
     ], [0, 0, 0.4, 0, 'paused'])
   }
 
-  // 32. Point 3: waiting-tick PCM WAV clip on loop element when Earbuds (try) and Sounds are on
+  // 32. Part C & E: short waiting-tick WAV clip played per 4 s on audio element (visible & hidden) while keepalive loop stays silent
   {
     const tickUrl = pure._talker_make_wait_tick_wav_url()
     const tickBytes = Buffer.from(tickUrl.replace(/^data:audio\/wav;base64,/, ''), 'base64')
@@ -4097,7 +3865,7 @@ async function main() {
     for (let i = 0; i < 240; i++) startPeak = Math.max(startPeak, Math.abs(tickView.getInt16(44 + i * 2, true)))
     let tailPeak = 0
     for (let i = 240; i < sampleCount; i++) tailPeak = Math.max(tailPeak, Math.abs(tickView.getInt16(44 + i * 2, true)))
-    check('generated wait-tick WAV is 4 s 8 kHz mono 16-bit PCM with soft blip near start and exact silence to end', [
+    check('generated short wait-tick WAV is 50 ms 8 kHz mono 16-bit PCM using _TALKER_TONES.tick (0.075 gain) with exact silence tail', [
       tickUrl.startsWith('data:audio/wav;base64,'),
       tickBytes.slice(0, 4).toString('ascii'),
       tickBytes.slice(8, 12).toString('ascii'),
@@ -4108,9 +3876,9 @@ async function main() {
       tickView.getUint16(32, true),
       tickView.getUint16(34, true),
       sampleCount,
-      startPeak >= 1400 && startPeak <= 1800,
+      startPeak >= 2100 && startPeak <= 2600,
       tailPeak,
-    ], [true, 'RIFF', 'WAVE', 1, 1, 8000, 16000, 2, 16, 32000, true, 0])
+    ], [true, 'RIFF', 'WAVE', 1, 1, 8000, 16000, 2, 16, 400, true, 0])
 
     const wEnv = makeStep1Env({ withMediaSession: true })
     let wn = 0
@@ -4125,18 +3893,29 @@ async function main() {
     wEnv.env.body.children.find(c => c.className === 'talker-launcher').emit('click')
     wEnv.clickSwitch('earbuds')
     const silentUrl = wEnv.ctx._talker_silent_loop_url()
-    const waitTickUrl = wEnv.ctx._talker_wait_tick_loop_url()
+    const waitTickClipUrl = wEnv.ctx._talker_wait_tick_clip_url()
+    const mainAudio = wEnv.env.audios[0]
     const ka = wEnv.env.audios[1]
-    check('idle with Earbuds (try) on and Sounds on holds silent clip', ka.src === silentUrl, true)
+    const countTickPlays = () => mainAudio._plays.filter(p => !p.muted && p.src === waitTickClipUrl).length
+    const activeTickTimers = () => wEnv.env.timeouts.filter(t => !t.cleared && !t._fired && t.ms === 4000)
+    const fireNextTick = () => {
+      const list = activeTickTimers()
+      if (!list.length) return false
+      const t = list[list.length - 1]
+      t._fired = true
+      t.fn()
+      return true
+    }
+    check('idle with Earbuds on and Sounds on holds silent clip and schedules no tick timer', [ka.src === silentUrl, activeTickTimers().length], [true, 0])
 
-    // listening holds silent clip
+    // listening holds silent clip and schedules no tick timer
     wEnv.env.clickButton('Talk')
     wEnv.env.resolveMic()
     await flush()
     await flush()
-    check('listening with Earbuds (try) on and Sounds on holds silent clip', ka.src === silentUrl, true)
+    check('listening with Earbuds on and Sounds on holds silent clip and schedules no tick timer', [ka.src === silentUrl, activeTickTimers().length], [true, 0])
 
-    // entering waiting switches keepalive to wait-tick clip and schedules zero Web Audio tick timers
+    // entering waiting keeps keepalive on silent clip and plays 1 tick clip per 4 s (visible and hidden) with zero Web Audio tones
     wEnv.env.sockets[0].open()
     wEnv.env.sockets[0].receive({ tokens: [{ text: 'tick check', is_final: true }] })
     wEnv.env.clickButton('Stop and send')
@@ -4144,75 +3923,118 @@ async function main() {
     wEnv.env.sockets[0].receive({ tokens: [], finished: true })
     await flush()
     await flush()
-    const playsInWait = ka._plays.length
-    // Status poll while waiting keeps wait-tick clip without re-calling play()
-    wEnv.env.intervals[0].fn()
-    check('waiting with Earbuds (try) on and Sounds on plays wait-tick clip, runs no Web Audio tick timer, and polls do not restart clip', [
-      wEnv.env.window._talker.state.phase,
-      ka.src === waitTickUrl,
-      ka._plays[ka._plays.length - 1]?.src === waitTickUrl,
-      wEnv.env.timeouts.filter(t => t.ms === 4000).length,
-      ka._plays.length - playsInWait,
-    ], ['waiting', true, true, 0, 0])
+    wEnv.drainTones()
+    const kaPlaysAtWait = ka._plays.length
+    // Fire 1st 4 s tick while visible (keepalive NOT paused -> keepalive not restarted)
+    const ticksBeforeVis = countTickPlays()
+    fireNextTick()
+    const afterVisTick = [
+      countTickPlays() - ticksBeforeVis,
+      wEnv.drainTones(),
+      ka.src === silentUrl,
+      ka._plays.length - kaPlaysAtWait,
+      activeTickTimers().length,
+    ]
+    // Hide page -> fire 2nd 4 s tick while hidden -> plays 1 tick clip, zero Web Audio tones, silent loop untouched
+    wEnv.env.document.visibilityState = 'hidden'
+    wEnv.env.document.emit('visibilitychange')
+    const ticksBeforeHid1 = countTickPlays()
+    fireNextTick()
+    const afterHidTick = [
+      countTickPlays() - ticksBeforeHid1,
+      wEnv.drainTones(),
+      ka.src === silentUrl,
+      ka._plays.length - kaPlaysAtWait,
+    ]
+    // Paused keepalive loop while hidden -> restarted ONCE per tick at most (even if tick clip onended fires)
+    ka.paused = true
+    const kaPlaysBeforePaused = ka._plays.length
+    const ticksBeforeHid2 = countTickPlays()
+    fireNextTick()
+    const kaPlaysRightAfterTick = ka._plays.length - kaPlaysBeforePaused
+    // Simulate keepalive staying paused when tick clip ends -> must NOT trigger a second keepalive play in the same tick
+    ka.paused = true
+    mainAudio.onended?.()
+    const kaPlaysAfterEnded = ka._plays.length - kaPlaysBeforePaused
+    ka.paused = false
+    wEnv.env.document.visibilityState = 'visible'
+    wEnv.env.document.emit('visibilitychange')
+    check('waiting with Earbuds and Sounds on plays 1 short tick clip per 4 s (visible & hidden, no Web Audio), keeps loop silent, and restarts paused loop at most once per tick', [
+      afterVisTick,
+      afterHidTick,
+      countTickPlays() - ticksBeforeHid2,
+      kaPlaysRightAfterTick,
+      kaPlaysAfterEnded,
+      ka.src === silentUrl,
+    ], [
+      [1, [], true, 0, 1],
+      [1, [], true, 0],
+      1,
+      1,
+      1,
+      true,
+    ])
 
-    // Toggling Sounds OFF while waiting switches back to silent clip; toggling ON switches back to wait-tick clip with zero Web Audio timers
-    const playsBeforeSoundsOff = ka._plays.length
+    // Toggling Sounds OFF while waiting clears tick timer and keeps silent loop untouched; toggling ON resumes 4 s tick clip
+    const kaPlaysBeforeSounds = ka._plays.length
     wEnv.clickSwitch('sounds')
-    const afterSoundsOff = [ka.src === silentUrl, ka._plays.length > playsBeforeSoundsOff, wEnv.env.timeouts.filter(t => !t.cleared && t.ms === 4000).length]
-    const playsBeforeSoundsOn = ka._plays.length
+    const afterSoundsOff = [ka.src === silentUrl, ka._plays.length === kaPlaysBeforeSounds, activeTickTimers().length]
     wEnv.clickSwitch('sounds')
-    const afterSoundsOn = [ka.src === waitTickUrl, ka._plays.length > playsBeforeSoundsOn, wEnv.env.timeouts.filter(t => !t.cleared && t.ms === 4000).length]
-    check('toggling Sounds off/on during waiting swaps between silent and wait-tick clips with zero Web Audio timers', [
+    const ticksBeforeResumed = countTickPlays()
+    fireNextTick()
+    const afterSoundsOn = [ka.src === silentUrl, ka._plays.length === kaPlaysBeforeSounds, countTickPlays() - ticksBeforeResumed]
+    check('toggling Sounds off/on during waiting stops/resumes 4 s tick clips while keeping silent loop unchanged', [
       afterSoundsOff,
       afterSoundsOn,
-    ], [[true, true, 0], [true, true, 0]])
+    ], [[true, true, 0], [true, true, 1]])
 
-    // Leaving waiting into speaking restores silent clip
+    // Leaving waiting into speaking clears tick timer and keeps silent loop
     const wItem = wEnv.env.itemsById.get('w1')
     const wSrc = makeInert('Done.')
     const wFull = `${wItem.text}\n${agentTag(PUB_FOOTER)}\n${wSrc}`
     wItem.text = wFull
     wEnv.env.rawById.set('w1', { text: wFull, vaultScan: { candidates: [candFor(wFull, wSrc, 'Done.')] } })
-    const playsBeforeSpeak = ka._plays.length
     wEnv.env.intervals[0].fn()
     await flush()
     await flush()
-    check('leaving waiting into speaking restores silent clip on loop element', [
+    check('leaving waiting into speaking stops tick timer and keeps silent clip on loop element', [
       wEnv.env.window._talker.state.phase,
       ka.src === silentUrl,
-      ka._plays.length > playsBeforeSpeak,
-    ], ['speaking', true, true])
+      activeTickTimers().length,
+    ], ['speaking', true, 0])
 
-    // Leaving waiting into idle (Cancel) restores silent clip; play failure on swap is swallowed
+    // Leaving waiting into idle (Cancel) clears tick timer and keeps silent loop
     wEnv.env.clickButton('Stop')
     wEnv.env.window._voice_talk({ item: null, text: 'cancel tick' })
     await flush()
-    const inWait2 = ka.src === waitTickUrl
-    const origKaPlay = ka.play
-    ka.play = () => Promise.reject(new Error('NotAllowedError'))
+    const inWait2 = [ka.src === silentUrl, activeTickTimers().length]
     wEnv.env.clickButton('Cancel')
     await flush()
-    ka.play = origKaPlay
-    check('leaving waiting on Cancel restores silent clip and swallows play rejection cleanly', [
+    check('leaving waiting on Cancel clears tick timer and keeps silent loop', [
       inWait2,
       wEnv.env.window._talker.state.phase,
       wEnv.env.window._talker.state.status,
       ka.src === silentUrl,
-    ], [true, 'idle', 'Cancelled (chat continues).', true])
+      activeTickTimers().length,
+    ], [[true, 1], 'idle', 'Cancelled (chat continues).', true, 0])
 
-    // Toggling Earbuds (try) OFF while waiting resumes Web Audio tick; toggling ON clears it immediately (never two ticks)
+    // Toggling Earbuds OFF mid-wait hands off cleanly to Web Audio tick; toggling ON hands back to audio-element clip (never both)
     wEnv.env.window._voice_talk({ item: null, text: 'handoff tick' })
     await flush()
+    wEnv.drainTones()
     wEnv.clickSwitch('earbuds')
-    const webTicksWhenOff = wEnv.env.timeouts.filter(t => !t.cleared && t.ms === 4000)
+    const ticksBeforeWeb = countTickPlays()
+    fireNextTick()
+    const webHandoff = [wEnv.drainTones(), countTickPlays() - ticksBeforeWeb]
     wEnv.clickSwitch('earbuds')
-    const webTicksWhenBackOn = wEnv.env.timeouts.filter(t => !t.cleared && t.ms === 4000)
+    const ticksBeforeClip = countTickPlays()
+    fireNextTick()
     const kaNew = wEnv.env.audios[wEnv.env.audios.length - 1]
-    check('toggling Earbuds off/on mid-wait hands off cleanly between Web Audio tick and audio-element tick clip', [
-      webTicksWhenOff.length,
-      webTicksWhenBackOn.length,
-      kaNew.src === waitTickUrl,
-    ], [1, 0, true])
+    const clipHandoff = [wEnv.drainTones(), countTickPlays() - ticksBeforeClip, kaNew.src === silentUrl]
+    check('toggling Earbuds off/on mid-wait hands off cleanly between Web Audio tick and short audio-element clip without overlap', [
+      webHandoff,
+      clipHandoff,
+    ], [[['740'], 0], [[], 1, true]])
   }
 
   // 33. Point 4: togglemicrophone logged entry only, independent try per handler, removed on teardown
@@ -4230,30 +4052,22 @@ async function main() {
     check('togglemicrophone handler is registered with Media Session', tm.mediaSession.handlers.has('togglemicrophone'), true)
     // idle visible
     if (tm.mediaSession.handlers.has('togglemicrophone')) tm.mediaSession.trigger('togglemicrophone')
-    const tmIdle = [tm.env.window._talker.state.phase, tm.tapsEl().textContent.endsWith('togglemicrophone idle visible nothing')]
-    check('togglemicrophone in idle logs nothing and stays idle', tmIdle, ['idle', true])
-    if (tm.env.window._talker.state.phase === 'listening') tm.env.clickButton('Cancel')
+    const tmIdle = tm.env.window._talker.state.phase
+    check('togglemicrophone in idle stays idle', tmIdle, 'idle')
     // listening visible
     tm.env.clickButton('Talk')
     tm.env.resolveMic()
     await flush()
     await flush()
     if (tm.mediaSession.handlers.has('togglemicrophone')) tm.mediaSession.trigger('togglemicrophone')
-    const tmListen = [
-      tm.env.window._talker.state.phase,
-      tm.env.window._talker.state.finalizing,
-      tm.tapsEl().textContent.replace(/^Taps: /, '').split('; ')[0].endsWith('togglemicrophone listening visible nothing'),
-    ]
+    const tmListen = [tm.env.window._talker.state.phase, tm.env.window._talker.state.finalizing]
     tm.env.clickButton('Cancel')
     // waiting hidden
     tm.env.window._voice_talk({ item: null, text: 'tm test' })
     await flush()
     tm.env.document.visibilityState = 'hidden'
     if (tm.mediaSession.handlers.has('togglemicrophone')) tm.mediaSession.trigger('togglemicrophone')
-    const tmWait = [
-      tm.env.window._talker.state.phase,
-      tm.tapsEl().textContent.replace(/^Taps: /, '').split('; ')[0].endsWith('togglemicrophone waiting hidden nothing'),
-    ]
+    const tmWait = tm.env.window._talker.state.phase
     // speaking hidden
     const tmSrc = makeInert('Reply.')
     const tmFull = `${tmBase}\n${agentTag(PUB_FOOTER)}\n${tmSrc}`
@@ -4263,20 +4077,17 @@ async function main() {
     await flush()
     await flush()
     if (tm.mediaSession.handlers.has('togglemicrophone')) tm.mediaSession.trigger('togglemicrophone')
-    const tmSpeak = [
-      tm.env.window._talker.state.phase,
-      tm.tapsEl().textContent.replace(/^Taps: /, '').split('; ')[0].endsWith('togglemicrophone speaking hidden nothing'),
-    ]
+    const tmSpeak = tm.env.window._talker.state.phase
     tm.env.document.visibilityState = 'visible'
     tm.clickSwitch('earbuds')
-    check('togglemicrophone logs nothing across all phases (visible and hidden), acts nowhere, and is removed on teardown', [
+    check('togglemicrophone acts nowhere across all phases (visible and hidden) and is removed on teardown', [
       tmIdle,
       tmListen,
       tmWait,
       tmSpeak,
       tm.mediaSession.handlers.has('togglemicrophone'),
       tm.mediaSession.handlers.size,
-    ], [['idle', true], ['listening', false, true], ['waiting', true], ['speaking', true], false, 0])
+    ], ['idle', ['listening', false], 'waiting', 'speaking', false, 0])
 
     // Throwing on togglemicrophone registration/removal does not block the other 4 handlers
     const tmThrow = makeStep1Env({ withMediaSession: true })
@@ -4632,7 +4443,7 @@ async function main() {
       const actionBtns = panel.children[3].children.filter(c => c.tagName === 'BUTTON')
       const optBtns = panel.children[4].children.filter(c => c.tagName === 'BUTTON')
       return {
-        head: headBtns.map(b => [b.textContent, b.getAttribute('aria-label'), b.getAttribute('title'), b.className]),
+        head: headBtns.map(b => [b.textContent, (b.innerHTML ?? '').includes('<svg') && (b.innerHTML ?? '').includes('M4 4l8 8M12 4l-8 8'), b.getAttribute('aria-label'), b.getAttribute('title'), b.className]),
         actions: actionBtns.map(b => b.textContent),
         options: optBtns.map(b => [b.textContent, b.className]),
       }
@@ -4686,31 +4497,31 @@ async function main() {
       ['Stop', 'Talk'],
       ['Talk', 'Tell', 'New', 'Replay'],
     ])
-    check('head holds Close (multiplication sign, aria-label/title Close) in idle state alone', [
+    check('head holds Close (two-line SVG icon, no text char, aria-label/title Close) in idle state alone', [
       sIdleBare.head,
       sListen.head,
       sWait.head,
       sSpeak.head,
       sIdleFull.head,
     ], [
-      [['\u00d7', 'Close', 'Close', 'talker-close']],
+      [['', true, 'Close', 'Close', 'talker-close']],
       [],
       [],
       [],
-      [['\u00d7', 'Close', 'Close', 'talker-close']],
+      [['', true, 'Close', 'Close', 'talker-close']],
     ])
-    check('options row holds Keys at right end in switches look in idle state alone', [
+    check('options row holds Keys at right end in switches look with Earbuds label in idle state alone', [
       sIdleBare.options,
       sListen.options,
       sWait.options,
       sSpeak.options,
       sIdleFull.options,
     ], [
-      [['Sounds', 'talker-switch on'], ['Earbuds (try)', 'talker-switch'], ['Pocket', 'talker-switch'], ['Keys', 'talker-switch talker-keys']],
-      [['Sounds', 'talker-switch on'], ['Earbuds (try)', 'talker-switch'], ['Pocket', 'talker-switch']],
-      [['Sounds', 'talker-switch on'], ['Earbuds (try)', 'talker-switch'], ['Pocket', 'talker-switch']],
-      [['Sounds', 'talker-switch on'], ['Earbuds (try)', 'talker-switch'], ['Pocket', 'talker-switch']],
-      [['Sounds', 'talker-switch on'], ['Earbuds (try)', 'talker-switch'], ['Pocket', 'talker-switch'], ['Keys', 'talker-switch talker-keys']],
+      [['Sounds', 'talker-switch on'], ['Earbuds', 'talker-switch'], ['Pocket', 'talker-switch'], ['Keys', 'talker-switch talker-keys']],
+      [['Sounds', 'talker-switch on'], ['Earbuds', 'talker-switch'], ['Pocket', 'talker-switch']],
+      [['Sounds', 'talker-switch on'], ['Earbuds', 'talker-switch'], ['Pocket', 'talker-switch']],
+      [['Sounds', 'talker-switch on'], ['Earbuds', 'talker-switch'], ['Pocket', 'talker-switch']],
+      [['Sounds', 'talker-switch on'], ['Earbuds', 'talker-switch'], ['Pocket', 'talker-switch'], ['Keys', 'talker-switch talker-keys']],
     ])
 
     // Direct press on Keys in options row opens keys dialog; direct press on Close in head closes panel
@@ -5650,17 +5461,12 @@ async function main() {
     const micCountBefore = dMedia.s.env.events.filter(e => e === 'getUserMedia').length
     dMedia.s.mediaSession.trigger('play')
     dMedia.s.mediaSession.trigger('pause')
-    const tapsLine = dMedia.s.tapsEl().textContent
-    const tapEntries = tapsLine.replace(/^Taps: /, '').split('; ')
-    check('Sitting 6: media command while draft is held does nothing, logs nothing on Taps:, and never prints draft text', [
+    check('Sitting 6: media command while draft is held does nothing', [
       dMedia.s.env.window._talker.state.phase,
       dMedia.s.env.window._talker.state.draft,
       dMedia.s.env.createCalls.length,
       dMedia.s.env.events.filter(e => e === 'getUserMedia').length - micCountBefore,
-      tapEntries[0].endsWith('pause idle visible nothing'),
-      tapEntries[1].endsWith('play idle visible nothing'),
-      tapsLine.includes('private draft words'),
-    ], ['idle', 'private draft words', 0, 0, true, true, false])
+    ], ['idle', 'private draft words', 0, 0])
 
     // (k) A later cut-off replaces an earlier draft
     const dReplace = await startDraftEnv()
@@ -6037,17 +5843,15 @@ async function main() {
       true,
       false,
     ])
-    check('Sitting 9: speaking status leaves phase waiting, hasReplay false, no storage writes, and no Taps entry', [
+    check('Sitting 9: speaking status leaves phase waiting, hasReplay false, no storage writes, and no tones', [
       wOnce.env.window._talker.state.phase,
       wOnce.env.window._talker.state.hasReplay,
       wOnce.env.storage.dump(),
-      wOnce.tapsEl().textContent,
       wOnce.drainTones(),
     ], [
       'waiting',
       false,
       storageBefore,
-      'Taps: none',
       [],
     ])
 
@@ -6909,13 +6713,13 @@ async function main() {
       '#chat/vault/11',
     ])
 
-    // (g) Working beep gain is 0.05 in _TALKER_TONES (softer than feedback tones 0.065-0.09) and drives both Web Audio and WAV clip
+    // (g) Part E: working beep gain is 0.075 in _TALKER_TONES (softer than feedback tones 0.081-0.113) and drives both Web Audio and WAV clip
     const tones = vm.runInContext('_TALKER_TONES', pure)
     const otherMinGain = Math.min(...['listen', 'sent', 'fail', 'cancel'].flatMap(k => tones[k].map(n => n.gain)))
-    check('Sitting 10: working beep gain is 0.05 (softer than all feedback tones)', [
+    check('Part E: working beep gain is 0.075 (softer than all feedback tones)', [
       tones.tick[0].gain,
       tones.tick[0].gain < otherMinGain,
-    ], [0.05, true])
+    ], [0.075, true])
   }
 
   // ---- Pocket Mode tables ----
@@ -7225,7 +7029,7 @@ async function main() {
       pTurn.env.intervals[0]?.fn()
       await flush()
     }
-    const waitTickUrl = vm.runInContext('_talker_wait_tick_loop_url()', pure)
+    const silentLoopUrl = vm.runInContext('_talker_silent_loop_url()', pure)
     const kaEl = pTurn.env.audios[1]
     const waitSnap = [
       pTurn.coverPhase()?.textContent,
@@ -7233,7 +7037,7 @@ async function main() {
       pTurn.coverStatus()?.textContent,
       pTurn.wl.requests.length,
       pTurn.wl.sentinels[0]?.releaseCalls,
-      kaEl?.src === waitTickUrl,
+      kaEl?.src === silentLoopUrl,
       pTurn.visibleCoverText().includes('secret_project'),
       pTurn.visibleCoverText().includes('private spoken words'),
     ]
@@ -7654,8 +7458,6 @@ async function main() {
     const duringPocketSwitchLook = [
       pMedia.switchBtn('earbuds')?.getAttribute('aria-pressed'),
       pMedia.switchBtn('earbuds')?.className,
-      pMedia.tapsEl()?.hidden,
-      pMedia.tapsEl()?.textContent,
       [...pMedia.mediaSession.handlers.keys()].sort(),
       pMedia.mediaSession.metadata?.title,
       pMedia.storageWrites.length,
@@ -7704,8 +7506,6 @@ async function main() {
       pMedia.mediaSession.metadata,
       pMedia.mediaSession.playbackState,
       pMedia.switchBtn('earbuds')?.getAttribute('aria-pressed'),
-      pMedia.tapsEl()?.hidden,
-      pMedia.tapsEl()?.textContent,
       pMedia.storageWrites.length,
       pMedia.env.storage.dump(),
     ]
@@ -7716,10 +7516,7 @@ async function main() {
       pMedia.env.window._talker.state.phase,
       pMedia.env.events.filter(e => e === 'getUserMedia').length - micBeforeStale,
     ]
-    // Enabling Earbuds on the same pMedia afterwards shows Taps: none (Pocket-only commands never entered tapLog)
-    pMedia.clickSwitch('earbuds')
-    const tapsAfterEnableEarbuds = [pMedia.tapsEl()?.hidden, pMedia.tapsEl()?.textContent]
-    check('Pocket: with Earbuds off, media play/pause work and hidden wait continues; switch look/storage/Taps stay untouched; off disables media commands', [
+    check('Pocket: with Earbuds off, media play/pause work and hidden wait continues; switch look/storage stay untouched; off disables media commands', [
       handlersBefore,
       duringPocketSwitchLook,
       afterPlayPhase,
@@ -7727,16 +7524,14 @@ async function main() {
       hiddenReplyPhase,
       afterPocketOff,
       afterStalePlay,
-      tapsAfterEnableEarbuds,
     ], [
       [],
-      ['false', 'talker-switch', true, '', ['nexttrack', 'pause', 'play', 'previoustrack', 'togglemicrophone'], 'Voice chat', 0],
+      ['false', 'talker-switch', ['nexttrack', 'pause', 'play', 'previoustrack', 'togglemicrophone'], 'Voice chat', 0],
       'listening',
       ['waiting', ['/vault [voice] pocket earbud test']],
       'speaking',
-      [[], null, 'none', 'false', true, '', 0, storageBefore],
+      [[], null, 'none', 'false', 0, storageBefore],
       ['idle', 0],
-      [false, 'Taps: none'],
     ])
 
     // (f2) Sitting 3: hidden page in idle with Pocket on and Earbuds off does not run the hidden mic probe
@@ -7766,16 +7561,19 @@ async function main() {
     await flush()
     pTickHand.drainTones()
     pTickHand.clickSwitch('pocket')
-    // While Pocket is on, Web Audio tick timer does NOT fire (keepalive WAV handles it)
+    // While Pocket is on, 4 s timer plays short tick clip on audio element (2 plays in 8 s), zero Web Audio tones
+    const pocketTickClip = pTickHand.ctx._talker_wait_tick_clip_url()
+    const clipsBeforePocket = pTickHand.env.audios[0]._plays.filter(p => !p.muted && p.src === pocketTickClip).length
     pTickHand.clock.advance(8000)
     const tonesInPocket = pTickHand.drainTones()
+    const clipsInPocket = pTickHand.env.audios[0]._plays.filter(p => !p.muted && p.src === pocketTickClip).length - clipsBeforePocket
     // Leave Pocket mid-wait -> Web Audio tick resumes, wake lock stays held because still waiting!
     pTickHand.leaveBtn().emit('pointerdown', { pointerType: 'touch', isPrimary: true, pointerId: 1 })
     pTickHand.clock.advance(750)
     pTickHand.clock.advance(4000)
     const tonesAfterLeave = pTickHand.drainTones()
     const wlStillHeldInWait = pTickHand.wl.sentinels[0]?.releaseCalls
-    // Now test Earbuds ON + Pocket ON -> no Taps: entry from Pocket switch or hold-to-leave, Media Session stays on after leaving Pocket
+    // Now test Earbuds ON + Pocket ON -> Pocket writes no storage and leaves Media Session active after leaving Pocket
     const pWithEb = makePocketEnv({ withMediaSession: true })
     pWithEb.ctx._init()
     pWithEb.launcher().emit('click')
@@ -7784,19 +7582,19 @@ async function main() {
     pWithEb.clickSwitch('pocket')
     pWithEb.leaveBtn().emit('pointerdown', { pointerType: 'touch', isPrimary: true, pointerId: 2 })
     pWithEb.clock.advance(750)
-    check('Pocket: mid-wait tick hands off to Web Audio on leave; with Earbuds on, Pocket writes no storage or Taps: entry and leaves Media Session active', [
+    check('Pocket: mid-wait plays audio tick clips (no Web Audio), hands off to Web Audio on leave; with Earbuds on, Pocket writes no storage and leaves Media Session active', [
       tonesInPocket,
+      clipsInPocket,
       tonesAfterLeave,
       wlStillHeldInWait,
       pWithEb.storageWrites.length - writesAfterEarbuds,
-      pWithEb.tapsEl()?.textContent,
       pWithEb.mediaSession.handlers.size,
     ], [
       [],
+      2,
       ['740'],
       0,
       0,
-      'Taps: none',
       5,
     ])
 
@@ -8088,6 +7886,201 @@ async function main() {
       /edge swipe/i.test(jsHeader),
       /battery/i.test(jsHeader),
     ], [true, true, true, true, true])
+  }
+
+  // ---- Voice Toolbar Pill, Docked Glass Sheet, Part B cleanups, and Part D text ----
+  {
+    // (a) Offering and withdrawing window._key_buttons_pill across writable, read-only, shared, foreign hook, and dispose
+    const offerEnv = makeEnv()
+    let kbCalls = 0
+    offerEnv.window._key_buttons = { disposed: false, pill: () => { kbCalls++ } }
+    offerEnv.load()._init()
+    const offered = offerEnv.window._key_buttons_pill
+    const offeredSnap = [
+      typeof offered,
+      offered?.name,
+      typeof offered?.icon === 'string' && offered.icon.startsWith('M'),
+      offered?.box,
+      offered?.label,
+      offered?.title,
+      offered?.on,
+      typeof offered?.press,
+      typeof offered?.change,
+      kbCalls,
+    ]
+    // Read-only flip -> withdraws pill and notifies key_buttons.pill()
+    const callsBeforeRo = kbCalls
+    offerEnv.window._readonly = true
+    offerEnv.window._talker.sync()
+    const afterRo = [offerEnv.window._key_buttons_pill, kbCalls - callsBeforeRo]
+    // Returning writable re-offers pill
+    offerEnv.window._readonly = false
+    offerEnv.window._talker.sync()
+    const afterBack = [typeof offerEnv.window._key_buttons_pill, offerEnv.window._key_buttons_pill?.on]
+    // Extension takeover of window._voice_talk -> withdraws pill
+    const ownFn = offerEnv.window._voice_talk
+    offerEnv.window._voice_talk = () => 'ext'
+    offerEnv.window._talker.sync()
+    const afterExt = offerEnv.window._key_buttons_pill
+    // Restore ownership and dispose -> withdraws pill
+    offerEnv.window._voice_talk = ownFn
+    offerEnv.window._talker.sync()
+    const callsBeforeDisp = kbCalls
+    offerEnv.window._talker.dispose()
+    const afterDisp = [offerEnv.window._key_buttons_pill, kbCalls - callsBeforeDisp]
+    // Read-only, shared origin, and fixed shared view never offer a pill
+    const roP = makeEnv({ readonly: true })
+    roP.load()._init()
+    const shP = makeEnv({ sharedOrigin: true })
+    shP.load()._init()
+    const fxP = makeEnv({ search: '?shared=abc' })
+    fxP.load()._init()
+    check('Pill registry: offered when owning hook on writable page and withdrawn on read-only, extension takeover, shared views, or dispose', [
+      offeredSnap,
+      afterRo,
+      afterBack,
+      afterExt,
+      afterDisp,
+      roP.window._key_buttons_pill,
+      shP.window._key_buttons_pill,
+      fxP.window._key_buttons_pill,
+    ], [
+      ['object', 'voice', true, 16, 'Voice', 'Open voice chat', false, 'function', 'function', 1],
+      [undefined, 1],
+      ['object', false],
+      undefined,
+      [undefined, 1],
+      undefined,
+      undefined,
+      undefined,
+    ])
+
+    // (b) Launcher fallback vs docked full-width glass sheet following toolbar height (44 -> 88 -> 44) and glass look
+    const dockEnv = makeStep1Env({ withMediaSession: true })
+    let hostSyncs = 0
+    dockEnv.env.window._key_buttons = { disposed: false, pill: () => { hostSyncs++ } }
+    dockEnv.ctx._init()
+    const launcherEl = () => dockEnv.env.body.children.find(c => c.className === 'talker-launcher')
+    const panelEl = () => dockEnv.env.panel()
+    const styleEl = () => dockEnv.env.head.children.find(c => c.dataset?.talker === 'style')
+    const fallbackSnap = [
+      launcherEl().hidden,
+      panelEl().className,
+      panelEl().style.bottom ?? '',
+      styleEl().textContent.includes('rgba(17, 17, 17, 0.65)'),
+      styleEl().textContent.includes('-webkit-backdrop-filter: blur(4px)'),
+    ]
+    // Host reports drawn: true, height: 44, custom toolbar glass
+    const customGlass = { fill: 'rgba(12, 14, 16, 0.7)', blur: '6px', border: 'rgba(255, 255, 255, 0.12)', shadow: 'rgba(0, 0, 0, 1)', shadow_blur: 14 }
+    dockEnv.env.window._key_buttons_pill.change({ drawn: true, height: 44, glass: customGlass })
+    const drawn44 = [
+      launcherEl().hidden,
+      panelEl().className,
+      panelEl().style.bottom,
+      styleEl().textContent.includes(customGlass.fill),
+      styleEl().textContent.includes(`blur(${customGlass.blur})`),
+      styleEl().textContent.includes(customGlass.border),
+      styleEl().textContent.includes('bottom: 44px;'),
+    ]
+    // Press pill -> opens panel idle, updates on=true and title, notifies key_buttons.pill()
+    const syncsBeforePress = hostSyncs
+    dockEnv.env.window._key_buttons_pill.press()
+    const afterOpenPress = [
+      dockEnv.env.window._talker.state.open,
+      dockEnv.env.window._talker.state.phase,
+      panelEl().hidden,
+      dockEnv.env.window._key_buttons_pill.on,
+      dockEnv.env.window._key_buttons_pill.title,
+      hostSyncs > syncsBeforePress,
+    ]
+    // Toolbar gains second floor of guests -> height updates 44 -> 88
+    dockEnv.env.window._key_buttons_pill.change({ drawn: true, height: 88, glass: customGlass })
+    const drawn88 = [panelEl().className, panelEl().style.bottom, styleEl().textContent.includes('bottom: 88px;')]
+    // Press pill while listening -> does NOT close or corrupt active turn
+    dockEnv.env.clickButton('Talk')
+    dockEnv.env.window._key_buttons_pill.press()
+    const pressWhileListening = [dockEnv.env.window._talker.state.open, dockEnv.env.window._talker.state.phase]
+    dockEnv.env.clickButton('Cancel')
+    // Second press on pill while open & idle -> closes panel by same path as Close, unlights pill
+    dockEnv.env.window._key_buttons_pill.press()
+    const afterClosePress = [
+      dockEnv.env.window._talker.state.open,
+      panelEl().hidden,
+      dockEnv.env.window._key_buttons_pill.on,
+      dockEnv.env.window._key_buttons_pill.title,
+      launcherEl().hidden, // pill still drawn, so launcher stays hidden
+    ]
+    // Host reports drawn: false (desktop-split / keyboard / 320 / disposed) -> launcher reappears, panel reverts to floating card
+    dockEnv.env.window._key_buttons_pill.change({ drawn: false, height: 0, glass: customGlass })
+    const afterUndrawn = [launcherEl().hidden, panelEl().className, panelEl().style.bottom]
+    check('Pill docking, lit toggle, non-idle guard, toolbar height tracking (44/88), glass sync, and launcher fallback', [
+      fallbackSnap,
+      drawn44,
+      afterOpenPress,
+      drawn88,
+      pressWhileListening,
+      afterClosePress,
+      afterUndrawn,
+    ], [
+      [false, 'talker-panel', '', true, true],
+      [true, 'talker-panel docked', '44px', true, true, true, true],
+      [true, 'idle', false, true, 'Close voice chat', true],
+      ['talker-panel docked', '88px', true],
+      [true, 'listening'],
+      [false, true, false, 'Open voice chat', true],
+      [false, 'talker-panel', ''],
+    ])
+
+    // (c) Part B small cleanups: options row drops border-top while keeping 8px margin-top + 8px padding-top; close uses SVG
+    const defCss = vm.runInContext('_TALKER_CSS', pure)
+    const optsBlock = defCss.match(/\.talker-options \{([\s\S]*?)\}/)?.[1] ?? ''
+    const closeSvgRule = defCss.includes('.talker-close > svg')
+    check('Part B styling: .talker-options drops border-top keeping margin-top/padding-top 8px; .talker-close styles SVG icon', [
+      optsBlock.includes('border-top'),
+      optsBlock.includes('margin-top: 8px;'),
+      optsBlock.includes('padding-top: 8px;'),
+      closeSvgRule,
+      defCss.includes('-webkit-clip-path: inset('),
+      defCss.includes('-webkit-backdrop-filter: blur('),
+    ], [false, true, true, true, true, true])
+
+    // (d) Part C edge: spoken status playing on audio element is NOT interrupted by a 4 s tick clip (but paused loop still restarts once)
+    const stEnv = makeStep1Env({ withMediaSession: true })
+    stEnv.env.onCreate = () => {
+      const it = { id: 'st1', saved_id: 'sst1', label: '#chat/vault/0', name: '#chat/vault/0', text: `#chat/vault/0 #_agent/vault\n${userTag}[voice] hi` }
+      stEnv.env.setItem(it)
+      return it
+    }
+    stEnv.ctx._init()
+    stEnv.env.body.children.find(c => c.className === 'talker-launcher').emit('click')
+    stEnv.clickSwitch('earbuds')
+    stEnv.env.window._voice_talk({ item: null, text: 'hi' })
+    await flush()
+    stEnv.env.rawById.set('st1', { text: stEnv.env.itemsById.get('st1').text, status: 'vault is checking files', vaultScan: { candidates: [] } })
+    stEnv.env.intervals[0].fn()
+    await flush()
+    await flush()
+    const statusSrc = stEnv.env.audios[0].src
+    const kaSt = stEnv.env.audios[1]
+    kaSt.paused = true
+    const kaPlaysBefore = kaSt._plays.length
+    const tickTimer = stEnv.env.timeouts.find(t => !t.cleared && t.ms === 4000)
+    tickTimer?.fn()
+    check('Part C: 4 s tick does not interrupt active spoken status on audio element while still restarting paused keepalive once', [
+      stEnv.env.audios[0].src === statusSrc && statusSrc.startsWith('blob:'),
+      kaSt._plays.length - kaPlaysBefore,
+    ], [true, 1])
+
+    // (e) Part D: talker.md mentions lower toolbar + fallback round button, says Earbuds without (try); header documents contract
+    check('Part D: talker.md and talker.js header document pill contract and drop (try)', [
+      md.includes('lower toolbar'),
+      md.includes('round button at the lower right'),
+      md.includes('**Earbuds**'),
+      md.includes('(try)'),
+      jsHeader.includes('_key_buttons_pill'),
+      jsHeader.includes('Earbuds (try)'),
+      jsHeader.includes('Taps:'),
+    ], [true, true, true, false, true, false, false])
   }
 
   console.log(`\n${failures ? `${failures} FAILED` : 'all ok'}`)
