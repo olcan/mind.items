@@ -194,11 +194,14 @@ function makeEnv({
       if (tag === 'template') return { content: null }
       const el = makeEl(tag)
       if (tag === 'audio') {
+        el.paused = true
         el.play = () => {
+          el.paused = false
           events.push(`audio.play:${el.muted ? 'muted' : 'audible'}:${el.src.startsWith('data:') ? 'silent' : el.src}`)
           return Promise.resolve()
         }
         el.pause = () => {
+          el.paused = true
           events.push('audio.pause')
         }
         audios.push(el)
@@ -13224,6 +13227,524 @@ async function main() {
         ttsAbortLive: ['rejected', 'Speech request failed.', 'idle', 'Speech request failed.', 0],
         postTtsThrow: ['rejected', 'Voice reading failed.', 'idle', 'Voice reading failed.', 0],
         ownedAbort: ['resolved', null, 'idle', 'Stopped.', 0],
+      })
+    }
+
+    // V19. Unexpected-play guard on main audio element (phantom unlock play, stopped/ended/paused readings,
+    //      our own five starts + late play + natural ended on tick/status/unlock + rejected play + dispose + neighbors)
+    {
+      const uMark = '<' + '<user>' + '>'
+      const aMark = '<' + "<agent('vault/default · run 12345678 · 1s')>" + '>'
+      const pauseCount = env => env.events.filter(e => e === 'audio.pause').length
+      const endAudio = el => {
+        el.ended = true
+        el.paused = true
+        el.emit('ended')
+        el.onended?.()
+      }
+      const firePlay = el => {
+        el.paused = false
+        el.emit('play')
+      }
+
+      // V19a. Report's order of events: panel open, Earbuds keep-alive on, hidden, live reply arrives & plays to end,
+      //       page visible, then element fires `play` by itself -> paused at once, phase stays idle, no fetch/status/src change;
+      //       Play then starts one ordinary reading with controls and is not cut.
+      const rRep = makeReadEnv({ sonioxKey: 'fake-soniox-key', withMediaSession: true })
+      rRep.env.storage.setItem('mindpage_talker_earbuds', '1')
+      const repBase = `#chat/vault/0 #_agent/vault\n${uMark} [voice] check unlock`
+      rRep.env.onCreate = () => {
+        const it = { id: 'vu1', saved_id: 'svu1', label: '#chat/vault/0', name: '#chat/vault/0', text: repBase }
+        rRep.env.setItem(it)
+        return it
+      }
+      let repListReady = true
+      rRep.env.window._voice_ready = ref => (!ref ? repListReady : repListReady && ref.id === 'vu1' && ref.saved_id === 'svu1')
+      rRep.env.window._voice_press = () => {
+        repListReady = false
+        const p = rRep.env.window._voice({
+          item: { id: 'vu1', saved_id: 'svu1', label: '#chat/vault/0', name: '#chat/vault/0' },
+          prompt: 'UNUSED',
+          section: null,
+          signal: new AbortController().signal,
+        })
+        p.finally(() => { repListReady = true })
+        return true
+      }
+      rRep.env.onFetch = async (_url, opts) => {
+        const b = JSON.parse(opts.body)
+        const ts = mkTimings(b.text, 0.15)
+        return jsonResp({ audio: FAKE_MP3_B64, duration: ts.duration, audio_timestamps: { graph_chars: ts.graph_chars, graph_times: ts.graph_times } })
+      }
+      rRep.env.window._voice_talk({ item: null, text: 'check unlock' })
+      await flush()
+      rRep.env.document.visibilityState = 'hidden'
+      rRep.env.document.emit('visibilitychange')
+      const repBody = 'Finished while locked.'
+      const repSrc = `<!--inert:mvu1-->\n${repBody}\n<!--/inert:mvu1-->`
+      const repFull = `${repBase}\n${aMark}\n${repSrc}`
+      const repCand = { start: repFull.indexOf(repSrc), end: repFull.indexOf(repSrc) + repSrc.length, source: repSrc, canonical: true, value: repBody, marker: 'mvu1' }
+      rRep.env.setItem({ id: 'vu1', saved_id: 'svu1', label: '#chat/vault/0', name: '#chat/vault/0', text: repFull }, { id: 'vu1', text: repFull, vaultScan: { candidates: [repCand] } })
+      rRep.env.intervals.find(i => !i.cleared && i.ms === 2000).fn()
+      await flush()
+      await flush()
+      const repAudio = rRep.env.audios[0]
+      const repKeepalive = rRep.env.audios[1]
+      const pausesBeforeOwnPlay = pauseCount(rRep.env)
+      firePlay(repAudio)
+      repAudio.onplaying?.()
+      const ownLivePlayCut = [pauseCount(rRep.env) - pausesBeforeOwnPlay, repAudio.paused, rRep.env.window._talker.state.phase]
+      endAudio(repAudio)
+      await flush()
+      const srcAfterEnd = repAudio.src
+      rRep.env.document.visibilityState = 'visible'
+      rRep.env.document.emit('visibilitychange')
+      await flush()
+      const fetchesBeforePhantom = rRep.env.fetchCalls.length
+      const pausesBeforePhantom = pauseCount(rRep.env)
+      firePlay(repAudio)
+      const afterPhantomUnlock = [
+        pauseCount(rRep.env) - pausesBeforePhantom,
+        repAudio.paused,
+        rRep.env.window._talker.state.phase,
+        rRep.env.window._talker.state.status,
+        rRep.env.fetchCalls.length - fetchesBeforePhantom,
+        repAudio.src === srcAfterEnd,
+        repKeepalive.paused,
+      ]
+      rRep.env.clickButton('Play')
+      await flush()
+      const pausesBeforeReplayEvent = pauseCount(rRep.env)
+      firePlay(repAudio)
+      repAudio.onplaying?.()
+      const afterManualPlay = [
+        pauseCount(rRep.env) - pausesBeforeReplayEvent,
+        repAudio.paused,
+        rRep.env.window._talker.state.phase,
+        rRep.env.window._talker.state.readStage,
+        actionBtnLabels(rRep.env),
+        rRep.env.fetchCalls.length - fetchesBeforePhantom,
+      ]
+      rRep.env.clickButton('Stop')
+
+      check('V19a: unlock phantom play after finished locked-screen live reply is paused at once with panel idle; Play then reads cleanly with controls', {
+        ownLivePlayCut,
+        afterPhantomUnlock,
+        afterManualPlay,
+      }, {
+        ownLivePlayCut: [0, false, 'reading'],
+        afterPhantomUnlock: [1, true, 'idle', '', 0, true, false],
+        afterManualPlay: [0, false, 'reading', 'playing', ['Pause', 'Back', 'Next', 'Stop'], 0],
+      })
+
+      // V19b. Phantom play after user-stopped reading, after ended Play reading, and after user-paused reading;
+      //       Resume goes through playAudio and is not cut; external audio.onpause + direct system resume still works.
+      const rMid = makeReadEnv({ withMediaSession: true })
+      rMid.env.onFetch = async url =>
+        isGeminiUrl(url)
+          ? mkGeminiResp('First part. Second part.')
+          : jsonResp({ audio: FAKE_MP3_B64, duration: 4.0 })
+      let midReady = true
+      rMid.env.window._voice_ready = () => midReady
+      rMid.env.window._voice_press = () => {
+        midReady = false
+        const p = rMid.env.window._voice({ item: { id: 'm1', label: '#m1' }, prompt: 'Summarize M1' })
+        p.finally(() => { midReady = true })
+        return true
+      }
+      launcherEl(rMid.env).emit('click')
+      rMid.env.clickButton('Play')
+      await flush()
+      const midAudio = rMid.env.audios[0]
+      midAudio.duration = 4.0
+      firePlay(midAudio)
+      midAudio.onplaying?.()
+      // (1) User stops half way
+      rMid.env.clickButton('Stop')
+      await flush()
+      const srcAfterStop = midAudio.src
+      const pBeforeStopPhantom = pauseCount(rMid.env)
+      firePlay(midAudio)
+      const phantomAfterStop = [
+        pauseCount(rMid.env) - pBeforeStopPhantom,
+        midAudio.paused,
+        rMid.env.window._talker.state.phase,
+        rMid.env.window._talker.state.status,
+        midAudio.src === srcAfterStop,
+      ]
+      // (2) Play reading from cache ends naturally
+      rMid.env.clickButton('Play')
+      await flush()
+      const pBeforeCachePlay = pauseCount(rMid.env)
+      firePlay(midAudio)
+      midAudio.onplaying?.()
+      const cachePlayCut = [pauseCount(rMid.env) - pBeforeCachePlay, midAudio.paused]
+      endAudio(midAudio)
+      await flush()
+      const pBeforeEndPhantom = pauseCount(rMid.env)
+      firePlay(midAudio)
+      const phantomAfterPlayEnd = [
+        pauseCount(rMid.env) - pBeforeEndPhantom,
+        midAudio.paused,
+        rMid.env.window._talker.state.phase,
+        rMid.env.window._talker.state.status,
+      ]
+      // (3) User pauses via read_toggle -> phantom play cut; Resume goes through playAudio -> not cut
+      rMid.env.clickButton('Play')
+      await flush()
+      firePlay(midAudio)
+      midAudio.onplaying?.()
+      rMid.env.clickButton('Pause')
+      const pBeforePausePhantom = pauseCount(rMid.env)
+      firePlay(midAudio)
+      const phantomWhileUserPaused = [
+        pauseCount(rMid.env) - pBeforePausePhantom,
+        midAudio.paused,
+        rMid.env.window._talker.state.phase,
+        rMid.env.window._talker.state.readStage,
+        rMid.env.window._talker.state.status,
+      ]
+      rMid.env.clickButton('Resume')
+      const pBeforeResume = pauseCount(rMid.env)
+      firePlay(midAudio)
+      midAudio.onplaying?.()
+      const afterUserResume = [
+        pauseCount(rMid.env) - pBeforeResume,
+        midAudio.paused,
+        rMid.env.window._talker.state.readStage,
+      ]
+      // (4) External audio.onpause (call/Siri) keeps flag true so direct system resume still works
+      midAudio.ended = false
+      midAudio.currentTime = 1.5
+      midAudio.paused = true
+      midAudio.onpause?.()
+      const pBeforeExtResume = pauseCount(rMid.env)
+      firePlay(midAudio)
+      midAudio.onplaying?.()
+      const afterExtResume = [
+        pauseCount(rMid.env) - pBeforeExtResume,
+        midAudio.paused,
+        rMid.env.window._talker.state.readStage,
+      ]
+      rMid.env.clickButton('Stop')
+
+      check('V19b: phantom play paused after Stop, ended Play, and user Pause; Resume and external-pause direct resume are not cut', {
+        phantomAfterStop,
+        cachePlayCut,
+        phantomAfterPlayEnd,
+        phantomWhileUserPaused,
+        afterUserResume,
+        afterExtResume,
+      }, {
+        phantomAfterStop: [1, true, 'idle', 'Stopped.', true],
+        cachePlayCut: [0, false],
+        phantomAfterPlayEnd: [1, true, 'idle', ''],
+        phantomWhileUserPaused: [1, true, 'reading', 'paused', 'Paused.'],
+        afterUserResume: [0, false, 'playing'],
+        afterExtResume: [0, false, 'playing'],
+      })
+
+      // V19c. Our five starts never cut (tick, status, unlock both end paths, late play ordering, phantom play while playing,
+      //       rejected/stale-rejected play, dispose & controller retirement listener cleanup)
+      // (1) Phantom play WHILE a reading of ours is playing changes nothing
+      const rLivePlay = makeReadEnv()
+      rLivePlay.env.onFetch = async url =>
+        isGeminiUrl(url) ? mkGeminiResp('Active reading.') : jsonResp({ audio: FAKE_MP3_B64, duration: 3.0 })
+      const pLivePlay = rLivePlay.env.window._voice({ item: { id: 'lp', label: '#lp' }, prompt: 'P' })
+      await flush()
+      const lpAudio = rLivePlay.env.audios[0]
+      firePlay(lpAudio)
+      lpAudio.onplaying?.()
+      const pBeforeWhilePlaying = pauseCount(rLivePlay.env)
+      firePlay(lpAudio)
+      const phantomWhilePlaying = [
+        pauseCount(rLivePlay.env) - pBeforeWhilePlaying,
+        lpAudio.paused,
+        rLivePlay.env.window._talker.state.phase,
+        rLivePlay.env.window._talker.state.readStage,
+      ]
+      rLivePlay.env.clickButton('Stop')
+      await pLivePlay
+
+      // (2) Wait tick clip & spoken status: own play not cut; natural ended clears flag so phantom play is paused
+      const rWait = makeReadEnv({ sonioxKey: 'fake-soniox-key', withMediaSession: true })
+      rWait.env.storage.setItem('mindpage_talker_earbuds', '1')
+      rWait.env.storage.setItem('mindpage_talker_sounds', '1')
+      const waitBase = `#chat/vault/0 #_agent/vault\n${uMark} [voice] ping`
+      rWait.env.onCreate = () => {
+        const it = { id: 'wt1', saved_id: 'swt1', label: '#chat/vault/0', name: '#chat/vault/0', text: waitBase }
+        rWait.env.setItem(it, { id: 'wt1', text: waitBase, status: '', vaultScan: { candidates: [] } })
+        return it
+      }
+      rWait.env.onFetch = async () => ({
+        ok: true,
+        status: 200,
+        headers: { get: () => 'audio/mpeg' },
+        blob: async () => new Blob([new Uint8Array([1, 2, 3])], { type: 'audio/mpeg' }),
+      })
+      rWait.env.window._voice_talk({ item: null, text: 'ping' })
+      await flush()
+      const wAudio = rWait.env.audios[0]
+      // Fire 4 s wait tick timeout
+      const tickT = rWait.env.timeouts.find(t => !t.cleared && t.ms === 4000)
+      tickT.fn()
+      const pBeforeTickPlay = pauseCount(rWait.env)
+      firePlay(wAudio)
+      const tickOwnPlay = [pauseCount(rWait.env) - pBeforeTickPlay, wAudio.paused]
+      endAudio(wAudio)
+      const pBeforeTickPhantom = pauseCount(rWait.env)
+      firePlay(wAudio)
+      const tickPhantomAfterEnd = [pauseCount(rWait.env) - pBeforeTickPhantom, wAudio.paused, rWait.env.window._talker.state.phase]
+      // Spoken status while waiting
+      rWait.env.setItem(
+        { id: 'wt1', saved_id: 'swt1', label: '#chat/vault/0', name: '#chat/vault/0', text: waitBase },
+        { id: 'wt1', text: waitBase, status: 'worker-1 is reading the code', vaultScan: { candidates: [] } }
+      )
+      rWait.env.intervals.find(i => !i.cleared && i.ms === 2000).fn()
+      await flush()
+      await flush()
+      const pBeforeStatusPlay = pauseCount(rWait.env)
+      firePlay(wAudio)
+      const statusOwnPlay = [pauseCount(rWait.env) - pBeforeStatusPlay, wAudio.paused]
+      endAudio(wAudio)
+      const pBeforeStatusPhantom = pauseCount(rWait.env)
+      firePlay(wAudio)
+      const statusPhantomAfterEnd = [pauseCount(rWait.env) - pBeforeStatusPhantom, wAudio.paused, rWait.env.window._talker.state.phase]
+      rWait.env.clickButton('Cancel')
+
+      // (3) Muted unlock (unlockAudio): (a) natural ended before promise resolves; (b) promise resolves & pauses without ended
+      const rUnl1 = makeReadEnv({ sonioxKey: 'fake-soniox-key', withMediaSession: true })
+      launcherEl(rUnl1.env).emit('click')
+      const u1Audio = rUnl1.env.audios[0]
+      let resolveUnlock1 = null
+      const origU1Play = u1Audio.play
+      u1Audio.play = () => {
+        origU1Play.call(u1Audio)
+        return new Promise(res => { resolveUnlock1 = res })
+      }
+      rUnl1.env.panel().children[4].children[1].emit('click') // Earbuds switch -> unlockAudio()
+      const pBeforeU1Own = pauseCount(rUnl1.env)
+      firePlay(u1Audio)
+      const unlockOwnPlay = [pauseCount(rUnl1.env) - pBeforeU1Own, u1Audio.paused]
+      endAudio(u1Audio)
+      const pBeforeU1Phantom = pauseCount(rUnl1.env)
+      firePlay(u1Audio)
+      const unlockPhantomAfterEnd = [pauseCount(rUnl1.env) - pBeforeU1Phantom, u1Audio.paused]
+      resolveUnlock1?.()
+      await flush()
+
+      const rUnl2 = makeReadEnv({ sonioxKey: 'fake-soniox-key', withMediaSession: true })
+      launcherEl(rUnl2.env).emit('click')
+      const u2Audio = rUnl2.env.audios[0]
+      rUnl2.env.panel().children[4].children[1].emit('click') // Earbuds switch -> unlockAudio() resolves & pauses without ended
+      await flush()
+      const pBeforeU2Phantom = pauseCount(rUnl2.env)
+      firePlay(u2Audio)
+      const unlockPhantomAfterResolve = [pauseCount(rUnl2.env) - pBeforeU2Phantom, u2Audio.paused]
+
+      // (4) Late play event from old start: (a) after stopAudio before next start; (b) after next start already called playAudio
+      const rLate = makeReadEnv()
+      rLate.env.onFetch = async url =>
+        isGeminiUrl(url) ? mkGeminiResp('Late test.') : jsonResp({ audio: FAKE_MP3_B64, duration: 2.0 })
+      const pLate1 = rLate.env.window._voice({ item: { id: 'lt', label: '#lt' }, prompt: 'L' })
+      await flush()
+      const ltAudio = rLate.env.audios[0]
+      rLate.env.clickButton('Stop')
+      await pLate1
+      // Old start's play arrives after stopAudio and before next start -> paused harmlessly
+      const pBeforeLateGap = pauseCount(rLate.env)
+      firePlay(ltAudio)
+      const lateInGap = [pauseCount(rLate.env) - pBeforeLateGap, ltAudio.paused]
+      // Next Play starts cleanly from cache; BOTH old late play AND new play arriving after playAudio are NOT cut
+      rLate.env.clickButton('Play')
+      const pBeforeLateAfterNext = pauseCount(rLate.env)
+      firePlay(ltAudio) // late old play
+      firePlay(ltAudio) // new start's play
+      ltAudio.onplaying?.()
+      const lateAfterNext = [pauseCount(rLate.env) - pBeforeLateAfterNext, ltAudio.paused, rLate.env.window._talker.state.readStage]
+      rLate.env.clickButton('Stop')
+
+      // (5) Rejected play() does not leave flag true; stale rejection from earlier play() does not clear a newer start's flag
+      const rRej = makeReadEnv()
+      rRej.env.onFetch = async url =>
+        isGeminiUrl(url) ? mkGeminiResp('Reject test.') : jsonResp({ audio: FAKE_MP3_B64, duration: 2.0 })
+      const rejAudio = rRej.env.audios[0]
+      const origRejPlay = rejAudio.play
+      let rejMode = 'reject-now'
+      let rejectDeferred = null
+      rejAudio.play = () => {
+        if (rejMode === 'reject-now') return Promise.reject(new Error('NotAllowedError'))
+        if (rejMode === 'defer-reject') {
+          rejAudio.paused = false
+          return new Promise((_res, rej) => { rejectDeferred = rej })
+        }
+        return origRejPlay.call(rejAudio)
+      }
+      let pRejErr = null
+      try { await rRej.env.window._voice({ item: { id: 'rj1', label: '#rj1' }, prompt: 'R1' }) } catch (e) { pRejErr = e.message }
+      await flush()
+      const pBeforeRejPhantom = pauseCount(rRej.env)
+      firePlay(rejAudio)
+      const phantomAfterBlockedPlay = [Boolean(pRejErr), pauseCount(rRej.env) - pBeforeRejPhantom, rejAudio.paused]
+      // Deferred rejection on read 1, superseded by read 2 before read 1's play() rejects
+      rejMode = 'defer-reject'
+      const pSup1 = rRej.env.window._voice({ item: { id: 'rj1', label: '#rj1' }, prompt: 'R1' })
+      await flush()
+      rejMode = 'ok'
+      const pSup2 = rRej.env.window._voice({ item: { id: 'rj1', label: '#rj1' }, prompt: 'R1' })
+      await pSup1
+      await flush()
+      rejectDeferred?.(new Error('stale reject'))
+      await flush()
+      const pBeforeStaleRej = pauseCount(rRej.env)
+      firePlay(rejAudio)
+      const staleRejDidNotCut = [pauseCount(rRej.env) - pBeforeStaleRej, rejAudio.paused, rRej.env.window._talker.state.readStage]
+      rRej.env.clickButton('Stop')
+      await pSup2
+
+      // (6) Disposal & controller retirement remove persistent listeners on audio
+      const envDisp = makeEnv({ deephash: 'hd1' })
+      const ctxDisp1 = envDisp.load()
+      ctxDisp1._init()
+      const dispAudio1 = envDisp.audios[0]
+      const listenersBeforeDisp = [dispAudio1.listenerCount('play'), dispAudio1.listenerCount('ended')]
+      const ctxDisp2 = envDisp.load('hd2')
+      ctxDisp2._init()
+      const listenersAfterRetire = [dispAudio1.listenerCount('play'), dispAudio1.listenerCount('ended')]
+      const dispAudio2 = envDisp.audios[1]
+      const listenersOnNew = [dispAudio2.listenerCount('play'), dispAudio2.listenerCount('ended')]
+      envDisp.window._talker.dispose()
+      const listenersAfterDispose = [dispAudio2.listenerCount('play'), dispAudio2.listenerCount('ended')]
+
+      check('V19c: own starts (tick, status, unlock, late play) never cut; natural end/resolve/reject clear flag; dispose & retire detach listeners', {
+        phantomWhilePlaying,
+        tickOwnPlay,
+        tickPhantomAfterEnd,
+        statusOwnPlay,
+        statusPhantomAfterEnd,
+        unlockOwnPlay,
+        unlockPhantomAfterEnd,
+        unlockPhantomAfterResolve,
+        lateInGap,
+        lateAfterNext,
+        phantomAfterBlockedPlay,
+        staleRejDidNotCut,
+        listenersBeforeDisp,
+        listenersAfterRetire,
+        listenersOnNew,
+        listenersAfterDispose,
+      }, {
+        phantomWhilePlaying: [0, false, 'reading', 'playing'],
+        tickOwnPlay: [0, false],
+        tickPhantomAfterEnd: [1, true, 'waiting'],
+        statusOwnPlay: [0, false],
+        statusPhantomAfterEnd: [1, true, 'waiting'],
+        unlockOwnPlay: [0, false],
+        unlockPhantomAfterEnd: [1, true],
+        unlockPhantomAfterResolve: [1, true],
+        lateInGap: [1, true],
+        lateAfterNext: [0, false, 'playing'],
+        phantomAfterBlockedPlay: [true, 1, true],
+        staleRejDidNotCut: [0, false, 'playing'],
+        listenersBeforeDisp: [1, 1],
+        listenersAfterRetire: [0, 0],
+        listenersOnNew: [1, 1],
+        listenersAfterDispose: [0, 0],
+      })
+
+      // V19d. Neighbors: held reply with keep-alive OFF spoken once on return; visible live reply; Play reading in background
+      // (1) Held reply with Earbuds OFF spoken once on return, own play not cut, phantom play after end cut
+      const rHeld = makeReadEnv({ sonioxKey: 'fake-soniox-key', withMediaSession: true })
+      const heldBase = `#chat/vault/0 #_agent/vault\n${uMark} [voice] held`
+      rHeld.env.onCreate = () => {
+        const it = { id: 'h1', saved_id: 'sh1', label: '#chat/vault/0', name: '#chat/vault/0', text: heldBase }
+        rHeld.env.setItem(it)
+        return it
+      }
+      rHeld.env.onFetch = async (_url, opts) => {
+        const b = JSON.parse(opts.body)
+        const ts = mkTimings(b.text, 0.15)
+        return jsonResp({ audio: FAKE_MP3_B64, duration: ts.duration, audio_timestamps: { graph_chars: ts.graph_chars, graph_times: ts.graph_times } })
+      }
+      rHeld.env.window._voice_talk({ item: null, text: 'held' })
+      await flush()
+      rHeld.env.document.visibilityState = 'hidden'
+      rHeld.env.document.emit('visibilitychange')
+      const heldBody = 'Spoken on return.'
+      const heldSrc = `<!--inert:mh1-->\n${heldBody}\n<!--/inert:mh1-->`
+      const heldFull = `${heldBase}\n${aMark}\n${heldSrc}`
+      const heldCand = { start: heldFull.indexOf(heldSrc), end: heldFull.indexOf(heldSrc) + heldSrc.length, source: heldSrc, canonical: true, value: heldBody, marker: 'mh1' }
+      rHeld.env.setItem({ id: 'h1', saved_id: 'sh1', label: '#chat/vault/0', name: '#chat/vault/0', text: heldFull }, { id: 'h1', text: heldFull, vaultScan: { candidates: [heldCand] } })
+      const fetchesWhileHidden = rHeld.env.fetchCalls.length
+      rHeld.env.document.visibilityState = 'visible'
+      rHeld.env.document.emit('visibilitychange')
+      await flush()
+      await flush()
+      const hAudio = rHeld.env.audios[0]
+      const pBeforeHeldOwn = pauseCount(rHeld.env)
+      firePlay(hAudio)
+      hAudio.onplaying?.()
+      const heldOnReturn = [fetchesWhileHidden, rHeld.env.fetchCalls.length, pauseCount(rHeld.env) - pBeforeHeldOwn, hAudio.paused, rHeld.env.window._talker.state.phase]
+      endAudio(hAudio)
+      const pBeforeHeldPhantom = pauseCount(rHeld.env)
+      firePlay(hAudio)
+      const heldPhantomAfterEnd = [pauseCount(rHeld.env) - pBeforeHeldPhantom, hAudio.paused]
+
+      // (2) Visible live reply spoken cleanly
+      const rVis = makeReadEnv({ sonioxKey: 'fake-soniox-key' })
+      const visBase = `#chat/vault/0 #_agent/vault\n${uMark} [voice] vis`
+      rVis.env.onCreate = () => {
+        const it = { id: 'v1', saved_id: 'sv1', label: '#chat/vault/0', name: '#chat/vault/0', text: visBase }
+        rVis.env.setItem(it)
+        return it
+      }
+      rVis.env.onFetch = async () => jsonResp({ audio: FAKE_MP3_B64, duration: 2.0 })
+      rVis.env.window._voice_talk({ item: null, text: 'vis' })
+      await flush()
+      const visBody = 'Visible reply.'
+      const visSrc = `<!--inert:mv1-->\n${visBody}\n<!--/inert:mv1-->`
+      const visFull = `${visBase}\n${aMark}\n${visSrc}`
+      const visCand = { start: visFull.indexOf(visSrc), end: visFull.indexOf(visSrc) + visSrc.length, source: visSrc, canonical: true, value: visBody, marker: 'mv1' }
+      rVis.env.setItem({ id: 'v1', saved_id: 'sv1', label: '#chat/vault/0', name: '#chat/vault/0', text: visFull }, { id: 'v1', text: visFull, vaultScan: { candidates: [visCand] } })
+      rVis.env.intervals.find(i => !i.cleared && i.ms === 2000).fn()
+      await flush()
+      await flush()
+      const vAudio = rVis.env.audios[0]
+      const pBeforeVisOwn = pauseCount(rVis.env)
+      firePlay(vAudio)
+      const visLiveOk = [pauseCount(rVis.env) - pBeforeVisOwn, vAudio.paused, rVis.env.window._talker.state.phase]
+      rVis.env.clickButton('Stop')
+
+      // (3) Play reading continuing in background with Earbuds ON
+      const rBgPlay = makeReadEnv({ withMediaSession: true })
+      rBgPlay.env.storage.setItem('mindpage_talker_earbuds', '1')
+      rBgPlay.env.onFetch = async url =>
+        isGeminiUrl(url) ? mkGeminiResp('Background play.') : jsonResp({ audio: FAKE_MP3_B64, duration: 3.0 })
+      const pBg = rBgPlay.env.window._voice({ item: { id: 'bp', label: '#bp' }, prompt: 'BP' })
+      await flush()
+      const bgAudio = rBgPlay.env.audios[0]
+      firePlay(bgAudio)
+      bgAudio.onplaying?.()
+      rBgPlay.env.document.visibilityState = 'hidden'
+      rBgPlay.env.document.emit('visibilitychange')
+      const pBeforeBgPlay = pauseCount(rBgPlay.env)
+      firePlay(bgAudio)
+      const bgStillPlaying = [pauseCount(rBgPlay.env) - pBeforeBgPlay, bgAudio.paused, rBgPlay.env.window._talker.state.phase]
+      rBgPlay.env.document.visibilityState = 'visible'
+      rBgPlay.env.document.emit('visibilitychange')
+      rBgPlay.env.clickButton('Stop')
+      await pBg
+
+      check('V19d: neighbors intact (held reply without keep-alive, visible live reply, background Play reading)', {
+        heldOnReturn,
+        heldPhantomAfterEnd,
+        visLiveOk,
+        bgStillPlaying,
+      }, {
+        heldOnReturn: [0, 1, 0, false, 'reading'],
+        heldPhantomAfterEnd: [1, true],
+        visLiveOk: [0, false, 'reading'],
+        bgStillPlaying: [0, false, 'reading'],
       })
     }
 
