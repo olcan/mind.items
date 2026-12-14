@@ -244,9 +244,13 @@ const _todoer = _item('$id')
 //   `_voice_talk_name` rechecks a fresh `_talk_target()` (unnamed with both matching IDs) immediately
 //   before taking `window._todoer_talk_naming`, runs default naming under `_talk_notify_run`'s
 //   conditions, and resolves to `{ id, saved_id, label, name }` or `null`.
-//   Also exposes `window._voice_talk_selected` and `window._voice_talk_ensure_name` at the same two
+//   Also exposes `window._voice_talk_selected`, `window._voice_talk_ensure_name`, and
+//   `window._voice_talk_child_header` at the same two
 //   places (never throw/reject, no dialogs, no item content written on selection): `_voice_talk_selected`
 //   reshapes `_talk_target()` to `{ id, saved_id, name, label, canAutoName }` plus optional `preview`
+//   — and, while `window._voice_talk.supportsChatChild === true`, also returns a saved plain item with a
+//   unique `#`-prefixed name for which `_voice_talk_child_header` gives a header (`canAutoName: false`
+//   plus optional `preview`, leaving `_voice_talk_target` unchanged)
 //   (named targets require `_item(name, { silent: true })` to match both `id` and `saved_id`; unnamed
 //   targets also require a writable, non-fixed, signed-in page, a matching saved item neither being edited
 //   nor locked, and text short enough for the default prefix under `window._write_confirm_length.whole`,
@@ -261,6 +265,10 @@ const _todoer = _item('$id')
 //   is under way (`busy`), looks up the saved item (`item-not-found`), checks the same name round-trip
 //   for any `follow` item (returning `{ ok: true, id, saved_id, name, label }` without renaming, else
 //   `cannot-name`), or awaits `_talk_name` and checks the returned name (`cannot-name` on failure).
+//   `_voice_talk_child_header(item, childPrefix)` is synchronous, read-only, and never throws: returns
+//   `window._customize_child(item, childPrefix)` when that is a non-empty string (todos, vault chats),
+//   else for a saved item with a unique `#`-prefixed name returns `window._customize_child(item,
+//   childPrefix, { chat: true })` when non-empty, else `null` (also when the hook is missing or throws).
 // - Notification talk action (experimental): on `reg.showNotification` while the confirmed worker advertised
 //   `talk: true` (`window._notification_click_talk === true`), `window._voice_talk` is a function with both
 //   `supportsText === true` and `supportsBackgroundText === true`, the notebook is writable (`window._readonly`
@@ -279,7 +287,17 @@ const _todoer = _item('$id')
 //   `_talk_kind(item)` `follow` with the worker's at-most-once guarantee (`window._notification_click_talk_once === true`,
 //   or direct single-window `once: true` from `Alt+v`), starts a child chat via `window._voice_talk({ item, text })`
 //   whose `text` carries only that fixed sentence (no item text, name, id, label or reply text
-//   enters the child chat text, where macros, markup or tags would be live); on `name` when `window._name_item_default`
+//   enters the child chat text, where macros, markup or tags would be live); on `new` while
+//   `window._voice_talk.supportsChatChild === true` and the item is saved with a
+//   unique `#`-prefixed name, single-window delivery holds, and `window._customize_child(item, label + '/0 ', { chat: true })`
+//   returns a non-empty string, starts a standalone child chat under that item via
+//   `window._voice_talk({ item, text })` with only that same fixed sentence — the provider uses
+//   `window._voice_talk_child_header` to build the child header for any item it is handed (without
+//   `supportsChatChild === true`, a plain item keeps the former top-level new-chat fallback; both `Alt+v` and the
+//   notification action `Talk about this` run `_talk_notify_run` and share this rule; stock `#talker` does not
+//   advertise `supportsBackgroundText`, so `Alt+v` does nothing with it as before, and desktop behaviour starts
+//   when the extension sets `supportsChatChild = true` and uses `_voice_talk_child_header`, after open tabs
+//   reload `#todoer`'s `_init` hook); on `name` when `window._name_item_default`
 //   is a function, single-window delivery holds and `window._todoer_talk_naming` is unset, silently
 //   names the item with the next free `thread_<n>` label via `window._name_item_default(item.id)` (without checking
 //   task state or directive words), then ends quietly if the account was left, background talk capability is gone or
@@ -3140,6 +3158,31 @@ function _talk_notify_text(reason, name, id) {
 const _talk_can_name = () => typeof window != 'undefined' && typeof window._name_item == 'function'
 const _talk_can_name_default = () => typeof window != 'undefined' && typeof window._name_item_default == 'function'
 const _talk_can_deliver_once = () => typeof window != 'undefined' && window._notification_click_talk_once === true
+const _talk_can_chat_child = () => _talk_has() && window._voice_talk.supportsChatChild === true
+function _talk_child_header(item, childPrefix) {
+  try {
+    if (!item || typeof childPrefix != 'string') return null
+    const fn = typeof window != 'undefined' ? window._customize_child : null
+    if (typeof fn != 'function') return null
+    const out = fn.call(window, item, childPrefix)
+    if (typeof out == 'string' && out) return out
+    if (!item.saved_id || typeof item.name != 'string' || !item.name.startsWith('#')) return null
+    const chat = fn.call(window, item, childPrefix, { chat: true })
+    return typeof chat == 'string' && chat ? chat : null
+  } catch {
+    return null
+  }
+}
+function _talk_chat_child(item) {
+  if (!_talk_can_chat_child()) return false
+  if (!item || !item.saved_id || typeof item.name != 'string' || !item.name.startsWith('#')) return false
+  const fn = typeof window != 'undefined' ? window._customize_child : null, label = typeof item.label == 'string' ? item.label : ''
+  if (typeof fn != 'function') return false
+  try {
+    const out = fn.call(window, item, label + '/0 ', { chat: true })
+    return typeof out == 'string' && !!out
+  } catch { return false }
+}
 function _talk_notify_run(item, reason, { once = false } = {}) {
   const child_text = _talk_notify_text(reason)
   const ref = item.saved_id, id = item.id
@@ -3149,6 +3192,7 @@ function _talk_notify_run(item, reason, { once = false } = {}) {
   const kind = _talk_kind(item)
   const one_window = once || _talk_can_deliver_once()
   if (kind == 'follow') return one_window ? _talk_press(item, child_text) : fallback_cur(item)
+  if (kind == 'new') return one_window && _talk_chat_child(item) ? _talk_press(item, child_text) : fallback_cur(item)
   if (kind != 'name') return fallback_cur(item)
   if (!id || !_talk_can_name_default() || !one_window || window._todoer_talk_naming) return fallback_id()
   const fail = err => console.error(`todoer: voice talk naming failed: ${err?.message ?? err?.reason ?? String(err)}`)
@@ -3180,7 +3224,7 @@ function _talk_alt_kind(item) {
   if (!item) return null
   if (!_corpus_current(window) || _talk_alt_held()) return 'new'
   const kind = _talk_kind(item)
-  if (kind == 'follow') return 'follow'
+  if (kind == 'follow' || (kind == 'new' && _talk_chat_child(item))) return 'follow'
   if (kind == 'name' && item.id && _talk_can_name_default() && !window._todoer_talk_naming) return 'name'
   return 'new'
 }
@@ -3404,7 +3448,19 @@ function _talk_display_text(item, max = _talk_preview_max) {
 function _talk_selected() {
   try {
     const t = _talk_target()
-    if (!t || typeof t.id != 'string' || !t.id || typeof t.saved_id != 'string' || !t.saved_id) return null
+    if (!t || typeof t.id != 'string' || !t.id || typeof t.saved_id != 'string' || !t.saved_id) {
+      if (!_talk_can_chat_child()) return null
+      const named = _selected_item(), drafted = _selected_item(typeof MindBox != 'undefined' ? MindBox.get?.() ?? '' : '')
+      if (!named || !drafted || typeof named.id != 'string' || !named.id || named.id !== drafted.id) return null
+      if (typeof named.saved_id != 'string' || !named.saved_id) return null
+      if (_talk_kind(named) != 'new') return null
+      const item = _talk_named_item(named.name, named.id, named.saved_id)
+      if (!item) return null
+      const label = typeof item.label == 'string' ? item.label : ''
+      if (!_talk_child_header(item, label + '/0 ')) return null
+      const preview = _talk_display_text(item)
+      return { id: item.id, saved_id: item.saved_id, name: item.name, label: item.name, canAutoName: false, ...(preview ? { preview } : {}) }
+    }
     if (t.unnamed === true) {
       if ((typeof window != 'undefined' && window._readonly) || _notify_fixed_view() || _notify_account_left()) return null
       const item = _talk_saved_item(t.saved_id)
@@ -3905,7 +3961,7 @@ const _ROW_SHORTCUTS = [
   { keys: 'Shift+v', does: 'talk in this chat', when: 'a voice chat function is set and the selected item is a saved, uniquely named chat or todo', active: () => _talk_has() && _talk_kind(_selected_item()) == 'follow' },
   { keys: 'Shift+v', does: 'name this item, then talk', when: 'a voice chat function and item naming are set and the selected item is a saved chat or todo without a unique name', active: () => _talk_has() && _talk_kind(_selected_item()) == 'name' },
   { keys: 'Shift+v', does: 'start a new voice chat', when: 'a voice chat function is set and no chatty item is selected', active: () => _talk_has() && _talk_kind(_selected_item()) == 'new' },
-  { keys: 'Alt+v', does: 'talk about this item in this chat', when: 'a background-text voice chat function is set on a writable view and the selected item is a saved, uniquely named chat or todo', active: () => _talk_alt_kind(_talk_alt_target()) == 'follow' },
+  { keys: 'Alt+v', does: 'talk about this item in this chat', when: 'a background-text voice chat function is set on a writable view and the selected item is a saved, uniquely named item that accepts a child chat', active: () => _talk_alt_kind(_talk_alt_target()) == 'follow' },
   { keys: 'Alt+v', does: 'name this item, then talk about it', when: 'a background-text voice chat function and silent item naming are set on a writable view and the selected item is a saved chat or todo without a unique name', active: () => _talk_alt_kind(_talk_alt_target()) == 'name' },
   { keys: 'Alt+v', does: 'start a new voice chat about this item', when: 'a background-text voice chat function is set on a writable view and another saved item is selected', active: () => _talk_alt_kind(_talk_alt_target()) == 'new' },
   // (do-not-disturb key, as _on_row_key and _dnd_toggle decide it: no row need be selected)
@@ -3925,6 +3981,7 @@ function _row_keys() {
   if (typeof _talk_name == 'function') window._voice_talk_name = _talk_name
   if (typeof _talk_selected == 'function') window._voice_talk_selected = _talk_selected
   if (typeof _talk_ensure_name == 'function') window._voice_talk_ensure_name = _talk_ensure_name
+  if (typeof _talk_child_header == 'function') window._voice_talk_child_header = _talk_child_header
   if (window._on_key?._todoer_keys === _on_row_key) return
   const before = window._on_key?._todoer_keys ? window._on_key._todoer_before : window._on_key
   const hook = (key, e) => (_on_row_key(key, e) ? void e?.preventDefault?.() : typeof before == 'function' ? before(key, e) : undefined)
@@ -4403,6 +4460,7 @@ function _on_welcome() {
   if (typeof _talk_name == 'function') window._voice_talk_name = _talk_name
   if (typeof _talk_selected == 'function') window._voice_talk_selected = _talk_selected
   if (typeof _talk_ensure_name == 'function') window._voice_talk_ensure_name = _talk_ensure_name
+  if (typeof _talk_child_header == 'function') window._voice_talk_child_header = _talk_child_header
   if (!window._todoer_bin_buttons) {
     window._todoer_bin_buttons = true
     window.addEventListener('resize', () => void _bin_buttons_room())

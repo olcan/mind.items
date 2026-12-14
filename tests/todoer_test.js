@@ -916,6 +916,132 @@ check('hook: an app without the ancestors view: the label prefixes alone, as bef
 reset()
 check('hook: any other parent is left to the app', [customize(define('notes', '#notes', '#notes plain', []), '#notes/0 '), customize(null, '#x/0 '), customize(define('work2', '#work2', '#work2 #todo', []), null)], [null, null, null])
 
+// optional third argument { chat: true }: standalone vault chat for a plain parent with a unique
+// label (neither todo nor chat, no #_autodep ancestor); without the flag every parent stays as today
+reset(); chat(); vault()
+const cc_todo = define('cc_todo', '#cc_todo', '#cc_todo #todo fix', [])
+const cc_chat = define('cc_chat', '#chat/vault/40', '#chat/vault/40 #_agent/vault\n<<user>> hi', ['chat', 'chat_vault'])
+const cc_legacy = define('cc_leg', '#cc_leg/0', '#cc_leg/0 #_chat/vault\n<<user>> hi', ['chat', 'chat_vault'])
+const cc_plain = define('cc_plain', '#map/goals', '#map/goals long-term goals', [])
+const cc_hostile = define('cc_hostile', '#map/a\\b/$name', '#map/a\\b/$name hostile plain', [])
+const cc_dup1 = define('cc_dup1', '#cc_dup', '#cc_dup first', [])
+define('cc_dup2', '#cc_dup', '#cc_dup second', [])
+const cc_unlabeled = define('cc_nolbl', '', 'no label plain', [])
+const cc_log = define('cc_log', '#log', '#log single log', [])
+const cc_gpt = define('cc_gpt', '#chat/gpt/40', '#chat/gpt/40\n<<user>> hi', ['chat'])
+const cc_autodep_root = define('cc_ad', '#cc_ad', '#cc_ad #_autodep root', [])
+const cc_autodep_child = define('cc_ad_sub', '#cc_ad/sub', '#cc_ad/sub under autodep', ['cc_ad'])
+const cc_id_name_plain = define('cc_idname', '#cc_idname', '#cc_idname plain', [])
+cc_id_name_plain.name = 'id:cc_idname'
+const STANDALONE = ' #_chat/vault #_autodep\n<<user>> '
+check(
+  'hook { chat: true }: todo and vault chat keep their rules; plain unique parent (incl. hostile label) gets standalone chat only with { chat: true }; duplicate, unlabeled, log, non-vault chat, and autodep parents get null',
+  {
+    todo: [customize(cc_todo, '#cc_todo/0 '), customize(cc_todo, '#cc_todo/0 ', { chat: true })],
+    vaultChat: [customize(cc_chat, '#chat/vault/40/0 '), customize(cc_chat, '#chat/vault/40/0 ', { chat: true })],
+    legacyChat: [customize(cc_legacy, '#cc_leg/0/0 '), customize(cc_legacy, '#cc_leg/0/0 ', { chat: true })],
+    plainNoFlag: [
+      customize(cc_plain, '#map/goals/0 '),
+      customize(cc_plain, '#map/goals/0 ', {}),
+      customize(cc_plain, '#map/goals/0 ', { chat: false }),
+      customize(cc_plain, '#map/goals/0 ', { chat: 1 }),
+      customize(cc_plain, '#map/goals/0 ', true),
+    ],
+    plainWithFlag: customize(cc_plain, '#map/goals/0 ', { chat: true }),
+    hostile: [
+      customize(cc_hostile, '#map/a\\b/$name/0 '),
+      customize(cc_hostile, '#map/a\\b/$name/0 ', { chat: true }),
+    ],
+    dup: [customize(cc_dup1, '#cc_dup/0 '), customize(cc_dup1, '#cc_dup/0 ', { chat: true })],
+    unlabeled: [
+      customize(cc_unlabeled, '/0 '),
+      customize(cc_unlabeled, '/0 ', { chat: true }),
+      customize({ id: 'cc_null', label: null, text: 'null', tags: [], tags_hidden: [], tags_raw: [], dependencies: [] }, '/0 ', { chat: true }),
+    ],
+    reservedLog: [customize(cc_log, '#log/0 '), customize(cc_log, '#log/0 ', { chat: true })],
+    idFallbackName: customize(cc_id_name_plain, '#cc_idname/0 ', { chat: true }),
+    nonVaultChat: [customize(cc_gpt, '#chat/gpt/40/0 '), customize(cc_gpt, '#chat/gpt/40/0 ', { chat: true })],
+    autodepParent: [
+      customize(cc_autodep_root, '#cc_ad/0 ', { chat: true }),
+      customize(cc_autodep_child, '#cc_ad/sub/0 ', { chat: true }),
+    ],
+  },
+  {
+    todo: [STANDALONE, STANDALONE],
+    vaultChat: ['\n<<user>> ', '\n<<user>> '],
+    legacyChat: [' #_cc_leg/0\n<<user>> ', ' #_cc_leg/0\n<<user>> '],
+    plainNoFlag: [null, null, null, null, null],
+    plainWithFlag: STANDALONE,
+    hostile: [null, STANDALONE],
+    dup: [null, null],
+    unlabeled: [null, null, null],
+    reservedLog: [null, null],
+    idFallbackName: null,
+    nonVaultChat: [null, null],
+    autodepParent: [null, null],
+  }
+)
+
+// Blocker 1 boundaries with the real hook: #vault and #vault/... refused in { chat: true } only
+// (leaving 2-arg todo/chat behavior untouched), while #map/goals and #vaultwin still get the header
+const cc_vault_root = define('cc_vault', '#vault', '#vault dashboard', [])
+const cc_vault_case = define('cc_vault_case', '#VaUlT/AGENTS', '#VaUlT/AGENTS uppercase agents', [])
+const cc_vault_agent = define('cc_vault_agent', '#vault/agents/example', '#vault/agents/example synced', [])
+const cc_vaultwin = define('cc_vaultwin', '#vaultwin', '#vaultwin plain sibling', [])
+const cc_vault_todo = define('cc_vault_todo', '#vault/todo_x', '#vault/todo_x #todo keep 2-arg', [])
+check(
+  'hook { chat: true } sync-label boundaries: #map/goals and #vaultwin accepted; #vault, #VaUlT/AGENTS and #vault/agents/example refused; 2-arg todo unchanged',
+  {
+    mapGoals: customize(cc_plain, '#map/goals/0 ', { chat: true }),
+    vaultwin: [customize(cc_vaultwin, '#vaultwin/0 '), customize(cc_vaultwin, '#vaultwin/0 ', { chat: true })],
+    vaultRoot: customize(cc_vault_root, '#vault/0 ', { chat: true }),
+    vaultCase: customize(cc_vault_case, '#VaUlT/AGENTS/0 ', { chat: true }),
+    vaultAgent: customize(cc_vault_agent, '#vault/agents/example/0 ', { chat: true }),
+    vaultTodo2Arg: customize(cc_vault_todo, '#vault/todo_x/0 '),
+  },
+  {
+    mapGoals: STANDALONE,
+    vaultwin: [null, STANDALONE],
+    vaultRoot: null,
+    vaultCase: null,
+    vaultAgent: null,
+    vaultTodo2Arg: STANDALONE,
+  }
+)
+
+// Resolved tags_raw #_autodep check on { chat: true }: a parent tagged #//_autodep resolves #_autodep
+// into tags_raw while tags_hidden is empty; both the parent and its child are refused; an item without
+// tags_raw still falls back to tags_hidden
+const cc_rel_ad = define('cc_rel_ad', '#rel_ad', '#rel_ad #//_autodep relative carrier', [])
+cc_rel_ad.tags_hidden = []
+cc_rel_ad.tags_raw = ['#rel_ad', '#_autodep']
+const cc_rel_ad_sub = define('cc_rel_ad_sub', '#rel_ad/sub', '#rel_ad/sub child of relative carrier', ['cc_rel_ad'])
+const cc_no_raw_ad = define('cc_no_raw_ad', '#no_raw_ad', '#no_raw_ad #_autodep legacy stub', [])
+delete cc_no_raw_ad.tags_raw
+check(
+  'hook { chat: true } #//_autodep via tags_raw: refuses parent and child carrying resolved #_autodep in tags_raw (even with empty tags_hidden) and falls back to tags_hidden when tags_raw absent',
+  [
+    customize(cc_rel_ad, '#rel_ad/0 ', { chat: true }),
+    customize(cc_rel_ad_sub, '#rel_ad/sub/0 ', { chat: true }),
+    customize(cc_no_raw_ad, '#no_raw_ad/0 ', { chat: true }),
+  ],
+  [null, null, null]
+)
+
+// Unresolved #chat root on { chat: true }: missing #chat or duplicate #chat makes chat_root return null
+// and declines a plain parent rather than creating a child that cannot be a chat
+reset()
+const cc_no_chat_plain = define('cc_ncp', '#map/goals', '#map/goals no chat root', [])
+const missingRoot = customize(cc_no_chat_plain, '#map/goals/0 ', { chat: true })
+define('chat_a', '#chat', '#chat first', [])
+define('chat_b', '#chat', '#chat duplicate', [])
+const dupRoot = customize(cc_no_chat_plain, '#map/goals/0 ', { chat: true })
+check(
+  'hook { chat: true } unresolved #chat root: missing or duplicate #chat returns null for a plain parent',
+  [missingRoot, dupRoot],
+  [null, null]
+)
+
 // ---- desktop notifications (the vault's design notes/design/mind_task_agents.md 2.7, 2026-10-03) ----
 const NOTIFY_REASONS = vm.runInContext('NOTIFY_REASONS', context)
 const NOTIFIER_KEY = vm.runInContext('NOTIFIER_KEY', context)
@@ -8849,13 +8975,15 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       // (f) Child attachment for follow/name items (real _customize_child), silent default naming, owner decision on held/proposal/directive todos, every fallback (including resume hold on fake clock), quiet end, failures, and hostile text
       {
         const initSrc = fs.readFileSync(path.join(__dirname, '..', 'todoer.md'), 'utf8').match(/```js:js_init_removed\n([\s\S]*?)\n```/)[1]
-        const setupChild = ({ withCustomize = true, withPromptName = true, nameDefault = undefined, talkOnce = true, serverConfirmed = true, serverCurrent = true, manualNaming = undefined, voiceImpl = null, now = 10_000, fakeClock = false } = {}) => {
+        const setupChild = ({ withCustomize = true, withPromptName = true, nameDefault = undefined, talkOnce = true, serverConfirmed = true, serverCurrent = true, manualNaming = undefined, voiceImpl = null, chatChild = true, now = 10_000, fakeClock = false } = {}) => {
           const calls = []
           const promptCalls = []
           const defaultCalls = []
           const f = fakeSW()
+          const talkFn = makeTalkFn(arg => { calls.push(arg); return voiceImpl ? voiceImpl(arg) : undefined })
+          if (chatChild !== undefined) talkFn.supportsChatChild = chatChild
           const windowExtra = {
-            _voice_talk: makeTalkFn(arg => { calls.push(arg); return voiceImpl ? voiceImpl(arg) : undefined }),
+            _voice_talk: talkFn,
             _server_current: serverCurrent,
           }
           if (talkOnce !== undefined) windowExtra._notification_click_talk_once = talkOnce
@@ -8868,7 +8996,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             const ic = vm.createContext({
               console: { warn: () => {} },
               window: { _grammar: { routed: t => /(^|\s)#_agent\/vault(\s|$)/.test(t) } },
-              _exists: ref => s.byRef.has(ref) || byLabel(ref).length > 0,
+              _exists: (ref, multiple = true) => (multiple ? s.byRef.has(ref) || byLabel(ref).length > 0 : byLabel(ref).length === 1),
               _item: ref => s.byRef.get(ref) ?? (byLabel(ref).length === 1 ? byLabel(ref)[0] : null),
             })
             vm.runInContext(initSrc + '\n_init()', ic)
@@ -9090,14 +9218,44 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               [[{ item: null, text: `${doneText}: t_of` }], 0, [{ item: null, text: `${doneText}: id:s-on` }]])
           }
 
-          // item that takes no chat (plain note -> kind 'new')
+          // plain named item (kind 'new' with unique label): notification Talk about this starts a standalone child chat with fixed sentence only (no chat flag)
           const rNote = setupChild({ nameDefault: () => Promise.resolve('#thread_0') })
+          rNote.s.addItem({ id: 'chat', saved_id: 's-chat', name: '#chat', label: '#chat', tags: ['#chat'], tags_visible: ['#chat'], text: '#chat root', dependencies: [] })
           rNote.s.addItem({ id: 'np', saved_id: 's-np', name: '#note_plain', label: '#note_plain', tags: ['#note_plain'], tags_visible: ['#note_plain'], text: '#note_plain plain text', dependencies: [] })
           rNote.sendTalk('c-np', 's-np', 'item')
           await tick()
-          check('notify talk child fallback (item takes no chat): uses top-level call without naming',
+          check('notify talk child (plain named item): starts standalone child chat with fixed sentence without naming',
             [rNote.defaultCalls.length, rNote.calls, rNote.s.consoleErrors],
-            [0, [{ item: null, text: '[voice] Tell me about this item: note_plain' }], []])
+            [0, [{ item: { id: 'np', saved_id: 's-np', label: '#note_plain', name: '#note_plain', preview: 'plain text' }, text: '[voice] Tell me about this item' }], []])
+
+          // plain named item notification fallbacks: each failing condition falls back to top-level new chat without naming;
+          // every row's wantText is asserted directly (one capability integration case here; full matrix in 12e)
+          const noteFallbackCases = [
+            ['corpus not server-confirmed', { serverConfirmed: false }, () => {}, '[voice] Tell me about this item: id:s-np'],
+            ['corpus stream not current', { serverCurrent: false }, () => {}, '[voice] Tell me about this item: id:s-np'],
+            ['resume hold', { now: 10_000, fakeClock: true }, r => { r.s.env._held(); r.s.setNow(10_000 + RESUME_GAP_MS + 1_000) }, '[voice] Tell me about this item: id:s-np'],
+            ['no supportsChatChild (integration)', {}, r => { delete r.s.win._voice_talk.supportsChatChild }, '[voice] Tell me about this item: note_plain'],
+            ['no one-window delivery', { talkOnce: false }, () => {}, '[voice] Tell me about this item: note_plain'],
+            ['hook returns nothing for { chat: true }', {}, r => { r.s.win._customize_child = () => null }, '[voice] Tell me about this item: note_plain'],
+            ['hook throws on { chat: true }', {}, r => { r.s.win._customize_child = (_p, _t, o) => { if (o?.chat) throw new Error('chat boom'); return null } }, '[voice] Tell me about this item: note_plain'],
+            ['#vault sync label refused', {}, r => { const it = r.s.byRef.get('np'); it.name = '#vault'; it.label = '#vault' }, '[voice] Tell me about this item: vault'],
+            ['#vault/agents/example sync label refused', {}, r => { const it = r.s.byRef.get('np'); it.name = '#vault/agents/example'; it.label = '#vault/agents/example' }, '[voice] Tell me about this item: vault/agents/example'],
+            ['duplicate plain label', {}, r => { r.s.addItem({ id: 'np2', saved_id: 's-np2', name: 'id:np2', label: '#note_plain', tags: ['#note_plain'], tags_visible: ['#note_plain'], text: '#note_plain dup', dependencies: [] }); r.s.byRef.get('np').name = 'id:np' }, '[voice] Tell me about this item: id:s-np'],
+            ['unnamed plain item', {}, r => { const it = r.s.byRef.get('np'); it.name = 'id:np'; it.label = '' }, '[voice] Tell me about this item: id:s-np'],
+          ]
+          const rNoteFallbacks = []
+          for (const [label, opts, prep] of noteFallbackCases) {
+            const rf = setupChild({ ...opts, nameDefault: () => Promise.resolve('#thread_0') })
+            rf.s.addItem({ id: 'chat', saved_id: 's-chat', name: '#chat', label: '#chat', tags: ['#chat'], tags_visible: ['#chat'], text: '#chat root', dependencies: [] })
+            rf.s.addItem({ id: 'np', saved_id: 's-np', name: '#note_plain', label: '#note_plain', tags: ['#note_plain'], tags_visible: ['#note_plain'], text: '#note_plain plain text', dependencies: [] })
+            prep(rf)
+            rf.sendTalk('c-np-f', 's-np', 'item')
+            await tick()
+            rNoteFallbacks.push([label, rf.defaultCalls.length, rf.calls, rf.s.consoleErrors])
+          }
+          check('notify talk plain-item fallbacks: every failing condition uses top-level call without naming',
+            rNoteFallbacks,
+            noteFallbackCases.map(([label, , , wantText]) => [label, 0, [{ item: null, text: wantText }], []]))
 
           // post-naming stale corpus, deleted/changed item, non-hash name, or lost follow
           for (const [label, onResolve] of [
@@ -13387,7 +13545,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               'Shift+v:a voice chat function is set and the selected item is a saved, uniquely named chat or todo',
               'Shift+v:a voice chat function and item naming are set and the selected item is a saved chat or todo without a unique name',
               'Shift+v:a voice chat function is set and no chatty item is selected',
-              'Alt+v:a background-text voice chat function is set on a writable view and the selected item is a saved, uniquely named chat or todo',
+              'Alt+v:a background-text voice chat function is set on a writable view and the selected item is a saved, uniquely named item that accepts a child chat',
               'Alt+v:a background-text voice chat function and silent item naming are set on a writable view and the selected item is a saved chat or todo without a unique name',
               'Alt+v:a background-text voice chat function is set on a writable view and another saved item is selected',
               'z:do not disturb is off',
@@ -39516,14 +39674,14 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           })
           vm.runInContext(initSrc + '\n_init()', ic)
           const realCustomize = ic.window._customize_child
-          win._customize_child = (parent, text) => {
-            hookCalls.push([parent, text])
-            return realCustomize(parent, text)
+          win._customize_child = (parent, text, opts) => {
+            hookCalls.push(opts === undefined ? [parent, text] : [parent, text, opts])
+            return realCustomize(parent, text, opts)
           }
         } else if (withHook == 'throw') {
           win._customize_child = () => { throw new Error('hook boom') }
         } else if (typeof withHook == 'function') {
-          win._customize_child = (parent, text) => (hookCalls.push([parent, text]), withHook(parent, text))
+          win._customize_child = (parent, text, opts) => (hookCalls.push(opts === undefined ? [parent, text] : [parent, text, opts]), withHook(parent, text, opts))
         } else if (withHook != 'missing') {
           win._customize_child = withHook
         }
@@ -41087,7 +41245,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
 
       // 12. Alt+v on the selected item: same path as the notification talk button with no reason, under receipt conditions, with key/modifier/field/dedupe guards and shortcuts rows
       {
-        const makeBgTalk = (fn = () => {}) => Object.assign(fn, { supportsText: true, supportsBackgroundText: true })
+        const makeBgTalk = (fn = () => {}, chatChild) => Object.assign(fn, { supportsText: true, supportsBackgroundText: true, ...(chatChild !== undefined ? { supportsChatChild: chatChild } : {}) })
         const makeAltStage = (opts = {}) => {
           const s = makeTalkStage(opts)
           s.win._server_confirmed = true
@@ -41095,7 +41253,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           const calls = []
           const nameCalls = []
           const defaultCalls = []
-          s.win._voice_talk = makeBgTalk(arg => { calls.push(arg) })
+          s.win._voice_talk = makeBgTalk(arg => { calls.push(arg) }, 'chatChild' in opts ? opts.chatChild : true)
           s.win._name_item = id => (nameCalls.push(id), Promise.resolve(null))
           s.win._name_item_default = id => {
             defaultCalls.push(id)
@@ -41117,8 +41275,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           s.add('u2', { saved_id: 'sv-u2', tags: ['#todo'], text: 'second unnamed #todo' })
           s.add('n1', { saved_id: 'sv-n1', label: '#note1', name: '#note1', tags: ['#note1'], tags_visible: ['#note1'], text: '#note1 plain note' })
           s.add('n2', { saved_id: 'sv-n2', label: '', name: 'id:n2', tags: [], tags_visible: [], text: 'unnamed plain note' })
-          s.add('n3', { saved_id: 'sv-n3', label: '#bad<tag>', name: '#bad<tag>', tags: [], tags_visible: [], text: '#bad<tag> hostile' })
-          s.add('n4', { saved_id: 'bad id!', label: '#bad<tag2>', name: '#bad<tag2>', tags: [], tags_visible: [], text: '#bad<tag2> hostile' })
+          s.add('n3', { saved_id: 'sv-n3', label: '#bad<tag>', name: '#bad<tag>', tags: [], tags_visible: [], tags_hidden: ['#autodep'], tags_raw: ['#_autodep'], text: '#bad<tag> #_autodep hostile' })
+          s.add('n4', { saved_id: 'bad id!', label: '#bad<tag2>', name: '#bad<tag2>', tags: [], tags_visible: [], tags_hidden: ['#autodep'], tags_raw: ['#_autodep'], text: '#bad<tag2> #_autodep hostile' })
           s.add('us1', { saved_id: null, tags: ['#todo'], text: '#us1 #todo unsaved null' })
           s.add('us2', { saved_id: '', tags: ['#todo'], text: '#us2 #todo unsaved empty' })
 
@@ -41225,7 +41383,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
                 { item: { id: 'u1', saved_id: 'sv-u1', label: '#thread_0', name: '#thread_0', preview: 'unnamed task' }, text: '[voice] Tell me about this' },
                 { item: null, text: '[voice] Tell me about this: id:sv-u2' },
                 { item: null, text: '[voice] Tell me about this: id:sv-u2' },
-                { item: null, text: '[voice] Tell me about this: note1' },
+                { item: { id: 'n1', saved_id: 'sv-n1', label: '#note1', name: '#note1', preview: 'plain note' }, text: '[voice] Tell me about this' },
                 { item: null, text: '[voice] Tell me about this: id:sv-n2' },
                 { item: null, text: '[voice] Tell me about this: id:sv-n3' },
                 { item: null, text: '[voice] Tell me about this' },
@@ -41342,13 +41500,15 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         // 12d. _ROW_SHORTCUTS rows for Alt+v (and purity of resume-hold check)
         {
           const s = makeAltStage({ rows: [{ id: 't1' }, { id: 'u1' }] })
+          s.add('chat', { label: '#chat', name: '#chat', tags: ['#chat'], tags_visible: ['#chat'], text: '#chat root' })
           s.add('t1', { saved_id: 'sv-t1', tags: ['#todo'], text: '#t1 #todo named' })
           s.add('u1', { saved_id: 'sv-u1', tags: ['#todo'], text: 'unnamed #todo' })
           s.add('n1', { saved_id: 'sv-n1', label: '#n1', name: '#n1', tags: ['#n1'], tags_visible: [], text: '#n1 plain' })
+          s.add('n2', { saved_id: 'sv-n2', label: '', name: 'id:n2', tags: [], tags_visible: [], text: 'unnamed plain' })
           s.add('us1', { saved_id: null, tags: ['#todo'], text: '#us1 #todo unsaved' })
           const rows = s.win._shortcuts.todoer.filter(e => e.keys == 'Alt+v')
           const act = box => (s.box.text = box, rows.map(r => r.active()))
-          const normal = [act('#t1'), act('id:u1'), act('#n1'), act(''), act('#us1')]
+          const normal = [act('#t1'), act('id:u1'), act('#n1'), act('id:n2'), act(''), act('#us1')]
           const savedDef = s.win._name_item_default
           delete s.win._name_item_default
           const noDefault = act('id:u1')
@@ -41383,13 +41543,155 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             { does: rows.map(r => r.does), normal, noDefault, whileNaming, uncurrent, duringHold, storeUnchanged, failing: [ro, fixed, left, noBg] },
             {
               does: ['talk about this item in this chat', 'name this item, then talk about it', 'start a new voice chat about this item'],
-              normal: [[true, false, false], [false, true, false], [false, false, true], [false, false, false], [false, false, false]],
+              normal: [[true, false, false], [false, true, false], [true, false, false], [false, false, true], [false, false, false], [false, false, false]],
               noDefault: [false, false, true],
               whileNaming: [false, false, true],
               uncurrent: [false, false, true],
               duringHold: [false, false, true],
               storeUnchanged: true,
               failing: [[false, false, false], [false, false, false], [false, false, false], [false, false, false]],
+            }
+          )
+        }
+
+        // 12e. Plain named item (incl. hostile label and #vault boundaries): Alt+v / _talk_notify_run starts standalone child chat with fixed sentence only, falls back on each single failing condition (incl. capability matrix once and unique-name guard with permissive hook), and leaves Shift+v unchanged
+        {
+          const s = makeAltStage()
+          s.add('chat', { label: '#chat', name: '#chat', tags: ['#chat'], tags_visible: ['#chat'], text: '#chat root' })
+          const goals = s.add('g1', { saved_id: 'sv-g1', label: '#map/goals', name: '#map/goals', tags: ['#map/goals'], tags_visible: ['#map/goals'], text: '#map/goals Long-term goals' })
+          const hostile = s.add('h1', { saved_id: 'sv-h1', label: '#map/a\\b/$name', name: '#map/a\\b/$name', tags: ['#map/a\\b/$name'], tags_visible: ['#map/a\\b/$name'], text: '#map/a\\b/$name Hostile label note' })
+          s.add('vw', { saved_id: 'sv-vw', label: '#vaultwin', name: '#vaultwin', tags: ['#vaultwin'], tags_visible: ['#vaultwin'], text: '#vaultwin sibling note' })
+          s.add('vr', { saved_id: 'sv-vr', label: '#vault', name: '#vault', tags: ['#vault'], tags_visible: ['#vault'], text: '#vault dashboard' })
+          s.add('vc', { saved_id: 'sv-vc', label: '#VaUlT/AGENTS', name: '#VaUlT/AGENTS', tags: ['#vault/agents'], tags_visible: ['#vault/agents'], text: '#VaUlT/AGENTS upper' })
+          s.add('va', { saved_id: 'sv-va', label: '#vault/agents/example', name: '#vault/agents/example', tags: ['#vault/agents/example'], tags_visible: ['#vault/agents/example'], text: '#vault/agents/example synced' })
+          const dupA = s.add('da', { saved_id: 'sv-da', tags: [], tags_visible: [], text: '#dup_plain first' })
+          s.add('db', { saved_id: 'sv-db', tags: [], tags_visible: [], text: '#dup_plain second' })
+
+          // Alt+v on plain named item, hostile label, and #vaultwin -> child chat with fixed sentence ONLY (no item name/text/id/label in text, no chat flag);
+          // #vault, #VaUlT/AGENTS, and #vault/agents/example fall back to new chat even with supportsChatChild === true
+          s.box.text = '#map/goals'
+          const rGoals = s.send('KeyV', { altKey: true })
+          s.box.text = '#map/a\\b/$name'
+          const rHostile = s.send('KeyV', { altKey: true })
+          s.box.text = '#vaultwin'
+          const rVaultwin = s.send('KeyV', { altKey: true })
+          s.box.text = '#vault'
+          const rVaultRoot = s.send('KeyV', { altKey: true })
+          s.box.text = '#VaUlT/AGENTS'
+          const rVaultCase = s.send('KeyV', { altKey: true })
+          s.box.text = '#vault/agents/example'
+          const rVaultAgent = s.send('KeyV', { altKey: true })
+          // Shift+v on plain named item is unchanged: new chat (item: null), _talk_kind is 'new', _talk_target is null
+          const kindGoals = s.kindOf(goals)
+          s.box.text = '#map/goals'
+          const targetGoals = s.env._talk_target()
+          const rShift = s.send('KeyV', { shiftKey: true })
+          // Duplicate plain item falls back to id:
+          s.box.text = 'id:da'
+          const rDup = s.send('KeyV', { altKey: true })
+
+          // _talk_notify_run direct condition table on a plain named item (each single failing condition; capability matrix exercised once here)
+          const condResults = []
+          const runCond = (label, setup, itemMod = () => {}, runOpts = { once: true }) => {
+            const st = makeAltStage(setup.stageOpts ?? {})
+            st.add('chat', { label: '#chat', name: '#chat', tags: ['#chat'], tags_visible: ['#chat'], text: '#chat root' })
+            const it = st.add('p1', { saved_id: 'sv-p1', label: '#map/goals', name: '#map/goals', tags: ['#map/goals'], tags_visible: ['#map/goals'], text: '#map/goals Goals' })
+            itemMod(st, it)
+            if (setup.prep) setup.prep(st, it)
+            st.hookCalls.length = 0
+            st.env._talk_notify_run(it, null, runOpts)
+            condResults.push([label, st.calls, st.hookCalls.filter(c => c[2]?.chat === true).length])
+          }
+          runCond('corpus not confirmed', { prep: st => { st.win._server_confirmed = false } })
+          runCond('corpus stream not current', { prep: st => { st.win._server_current = false } })
+          runCond('resume hold', { prep: st => { st.env._todoer.store = { last_tick: Date.now() - 200_000 } } })
+          runCond('supportsChatChild absent', { stageOpts: { chatChild: undefined } })
+          runCond('supportsChatChild false', { stageOpts: { chatChild: false } })
+          runCond('supportsChatChild non-bool 1', { stageOpts: { chatChild: 1 } })
+          runCond('no one-window delivery', {}, () => {}, { once: false })
+          runCond('hook throws on { chat: true }', { stageOpts: { withHook: (_p, _t, o) => { if (o?.chat) throw new Error('boom'); return null } } })
+          runCond('hook returns empty on { chat: true }', { stageOpts: { withHook: () => '' } })
+          // Unique-name guard inside _talk_notify_run: even with a permissive hook that answers { chat: true } unconditionally,
+          // non-unique (id:...) and unsaved plain items fall back without calling the hook with { chat: true }
+          const permissive = (_p, _t, o) => (o?.chat ? ' #_chat/vault #_autodep\n<<user>> ' : null)
+          runCond('non-unique name with permissive hook', { stageOpts: { withHook: permissive } }, (_st, it) => { it.name = 'id:p1' })
+          runCond('unnamed with permissive hook', { stageOpts: { withHook: permissive } }, (_st, it) => { it.label = ''; it.name = 'id:p1' })
+          runCond('unsaved with permissive hook', { stageOpts: { withHook: permissive } }, (_st, it) => { it.saved_id = null })
+
+          check(
+            'Alt+v plain named item: child chat with fixed sentence (incl. hostile label & #vault boundaries), Shift+v unchanged, and every failing condition falls back',
+            {
+              prevented: [rGoals.prevented, rHostile.prevented, rVaultwin.prevented, rVaultRoot.prevented, rVaultCase.prevented, rVaultAgent.prevented, rShift.prevented, rDup.prevented],
+              kindGoals,
+              targetGoals,
+              dupName: dupA.name,
+              calls: s.calls,
+              condResults,
+              errors: s.errors,
+            },
+            {
+              prevented: [true, true, true, true, true, true, true, true],
+              kindGoals: 'new',
+              targetGoals: null,
+              dupName: 'id:da',
+              calls: [
+                { item: { id: 'g1', saved_id: 'sv-g1', label: '#map/goals', name: '#map/goals', preview: 'Long-term goals' }, text: '[voice] Tell me about this' },
+                { item: { id: 'h1', saved_id: 'sv-h1', label: '#map/a\\b/$name', name: '#map/a\\b/$name', preview: 'Hostile label note' }, text: '[voice] Tell me about this' },
+                { item: { id: 'vw', saved_id: 'sv-vw', label: '#vaultwin', name: '#vaultwin', preview: 'sibling note' }, text: '[voice] Tell me about this' },
+                { item: null, text: '[voice] Tell me about this: vault' },
+                { item: null, text: '[voice] Tell me about this: VaUlT/AGENTS' },
+                { item: null, text: '[voice] Tell me about this: vault/agents/example' },
+                { item: null },
+                { item: null, text: '[voice] Tell me about this: id:sv-da' },
+              ],
+              condResults: [
+                ['corpus not confirmed', [{ item: null, text: '[voice] Tell me about this: id:sv-p1' }], 0],
+                ['corpus stream not current', [{ item: null, text: '[voice] Tell me about this: id:sv-p1' }], 0],
+                ['resume hold', [{ item: null, text: '[voice] Tell me about this: id:sv-p1' }], 0],
+                ['supportsChatChild absent', [{ item: null, text: '[voice] Tell me about this: map/goals' }], 0],
+                ['supportsChatChild false', [{ item: null, text: '[voice] Tell me about this: map/goals' }], 0],
+                ['supportsChatChild non-bool 1', [{ item: null, text: '[voice] Tell me about this: map/goals' }], 0],
+                ['no one-window delivery', [{ item: null, text: '[voice] Tell me about this: map/goals' }], 0],
+                ['hook throws on { chat: true }', [{ item: null, text: '[voice] Tell me about this: map/goals' }], 1],
+                ['hook returns empty on { chat: true }', [{ item: null, text: '[voice] Tell me about this: map/goals' }], 1],
+                ['non-unique name with permissive hook', [{ item: null, text: '[voice] Tell me about this: id:sv-p1' }], 0],
+                ['unnamed with permissive hook', [{ item: null, text: '[voice] Tell me about this: id:sv-p1' }], 0],
+                ['unsaved with permissive hook', [{ item: null, text: '[voice] Tell me about this: map/goals' }], 0],
+              ],
+              errors: [],
+            }
+          )
+
+          // Without supportsChatChild (key integration case): Alt+v on plain item falls back to old new-chat call and _talk_alt_kind is 'new'; todo still follows
+          const sLegacy = makeAltStage({ chatChild: undefined })
+          sLegacy.add('chat', { label: '#chat', name: '#chat', tags: ['#chat'], tags_visible: ['#chat'], text: '#chat root' })
+          sLegacy.add('t1', { saved_id: 'sv-t1', tags: ['#todo'], text: '#t1 #todo named task' })
+          sLegacy.add('g1', { saved_id: 'sv-g1', label: '#map/goals', name: '#map/goals', tags: ['#map/goals'], tags_visible: ['#map/goals'], text: '#map/goals Long-term goals' })
+          const legacyRows = sLegacy.win._shortcuts.todoer.filter(e => e.keys == 'Alt+v')
+          sLegacy.box.text = '#map/goals'
+          const legacyPlainKind = legacyRows.map(r => r.active())
+          const rLegacyPlain = sLegacy.send('KeyV', { altKey: true })
+          sLegacy.box.text = '#t1'
+          const legacyTodoKind = legacyRows.map(r => r.active())
+          const rLegacyTodo = sLegacy.send('KeyV', { altKey: true })
+          check(
+            'Alt+v without supportsChatChild: plain named item keeps old new-chat fallback and shortcut row while todo still starts child chat',
+            {
+              plainPrev: rLegacyPlain.prevented,
+              todoPrev: rLegacyTodo.prevented,
+              legacyPlainKind,
+              legacyTodoKind,
+              calls: sLegacy.calls,
+            },
+            {
+              plainPrev: true,
+              todoPrev: true,
+              legacyPlainKind: [false, false, true],
+              legacyTodoKind: [true, false, false],
+              calls: [
+                { item: null, text: '[voice] Tell me about this: map/goals' },
+                { item: { id: 't1', saved_id: 'sv-t1', label: '#t1', name: '#t1', preview: 'named task' }, text: '[voice] Tell me about this' },
+              ],
             }
           )
         }
@@ -41893,6 +42195,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         const wName = async () => null
         const wSel = () => null
         const wEnsure = async () => ({ ok: false, reason: 'bad-ref' })
+        const wHeader = () => null
         vm.runInNewContext(pick(['_on_welcome']).join('\n') + '\n_on_welcome()', {
           window: wWin,
           document: wDoc,
@@ -41902,18 +42205,201 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           _talk_name: wName,
           _talk_selected: wSel,
           _talk_ensure_name: wEnsure,
+          _talk_child_header: wHeader,
         })
         const { s: se } = makeHelperStage()
         check(
-          'voice helpers: _row_keys and _on_welcome both expose window._voice_talk_selected and window._voice_talk_ensure_name',
+          'voice helpers: _row_keys and _on_welcome both expose window._voice_talk_selected, window._voice_talk_ensure_name, and window._voice_talk_child_header',
           {
             rowKeysSel: typeof se.win._voice_talk_selected == 'function',
             rowKeysEnsure: typeof se.win._voice_talk_ensure_name == 'function',
+            rowKeysHeader: typeof se.win._voice_talk_child_header == 'function',
             welcomeSel: wWin._voice_talk_selected === wSel,
             welcomeEnsure: wWin._voice_talk_ensure_name === wEnsure,
+            welcomeHeader: wWin._voice_talk_child_header === wHeader,
           },
-          { rowKeysSel: true, rowKeysEnsure: true, welcomeSel: true, welcomeEnsure: true }
+          { rowKeysSel: true, rowKeysEnsure: true, rowKeysHeader: true, welcomeSel: true, welcomeEnsure: true, welcomeHeader: true }
         )
+
+        // (a2) window._voice_talk_child_header across every parent kind (and missing/throwing hook, bad args) + window._voice_talk_selected with/without supportsChatChild
+        {
+          const { s, manualCalls, defaultCalls, modalCalls } = makeHelperStage()
+          const chatRoot = s.list.find(x => x.id == 'chat')
+          const vaultRoute = s.list.find(x => x.id == 'cv')
+          const todoItem = s.list.find(x => x.id == 't1')
+          const unnamedTodo = s.list.find(x => x.id == 'u1')
+          const chatItem = s.list.find(x => x.id == 'vc1')
+          const plainItem = s.list.find(x => x.id == 'n1')
+          const unsavedPlain = s.add('usp', { saved_id: null, label: '#unsaved_plain', name: '#unsaved_plain', tags: ['#unsaved_plain'], tags_visible: ['#unsaved_plain'], text: '#unsaved_plain unsaved' })
+          const hostilePlain = s.add('hpl', { saved_id: 'sv-hpl', label: '#map/a\\b/$name', name: '#map/a\\b/$name', tags: ['#map/a\\b/$name'], tags_visible: ['#map/a\\b/$name'], text: '#map/a\\b/$name Hostile plain' })
+          const nameOnlyPlain = s.add('nop', { saved_id: 'sv-nop', label: '#only_plain', name: '#only_plain', tags: ['#only_plain'], tags_visible: ['#only_plain'], text: '#only_plain' })
+          const dupPlainA = s.add('dpa', { saved_id: 'sv-dpa', tags: [], tags_visible: [], text: '#dup_plain first' })
+          s.add('dpb', { saved_id: 'sv-dpb', tags: [], tags_visible: [], text: '#dup_plain second' })
+          const unlabeledPlain = s.add('unlp', { saved_id: 'sv-unlp', label: '', name: 'id:unlp', tags: [], tags_visible: [], text: 'plain without label' })
+          const legacyChat = s.add('leg0', { saved_id: 'sv-leg0', label: '#leg/0', name: '#leg/0', tags: ['#leg/0', '#chat/vault'], tags_hidden: ['#chat/vault'], tags_raw: ['#leg/0', '#_chat/vault'], dependencies: [chatRoot.id, vaultRoute.id], text: '#leg/0 #_chat/vault\n<<user>> hi' })
+          const gptChat = s.add('gpt1', { saved_id: 'sv-gpt1', label: '#chat/gpt/1', name: '#chat/gpt/1', tags: ['#chat/gpt/1'], dependencies: [chatRoot.id], text: '#chat/gpt/1\n<<user>> hi' })
+          const adRoot = s.add('adr', { saved_id: 'sv-adr', label: '#adr', name: '#adr', tags: ['#adr', '#autodep'], tags_hidden: ['#autodep'], tags_raw: ['#adr', '#_autodep'], text: '#adr #_autodep root' })
+          const adChild = s.add('ads', { saved_id: 'sv-ads', label: '#adr/sub', name: '#adr/sub', tags: ['#adr/sub'], ancestors: ['#adr'], dependencies: [adRoot.id], text: '#adr/sub under autodep' })
+          const relAd = s.add('relad', { saved_id: 'sv-relad', label: '#relmap', name: '#relmap', tags: ['#relmap'], tags_hidden: [], tags_raw: ['#relmap', '#_autodep'], text: '#relmap #//_autodep rel carrier' })
+          const vaultRoot = s.add('vroot', { saved_id: 'sv-vroot', label: '#vault', name: '#vault', tags: ['#vault'], tags_visible: ['#vault'], text: '#vault dashboard' })
+          const vaultCase = s.add('vcase', { saved_id: 'sv-vcase', label: '#VaUlT/AGENTS', name: '#VaUlT/AGENTS', tags: ['#vault/agents'], tags_visible: ['#vault/agents'], text: '#VaUlT/AGENTS upper' })
+          const vaultAgent = s.add('vagent', { saved_id: 'sv-vagent', label: '#vault/agents/example', name: '#vault/agents/example', tags: ['#vault/agents/example'], tags_visible: ['#vault/agents/example'], text: '#vault/agents/example synced' })
+          const vaultwin = s.add('vwin', { saved_id: 'sv-vwin', label: '#vaultwin', name: '#vaultwin', tags: ['#vaultwin'], tags_visible: ['#vaultwin'], text: '#vaultwin sibling' })
+          chatItem.ancestors = ['#chat/vault', '#chat']
+          const logItem = s.add('lg1', { saved_id: 'sv-lg1', tags: [], tags_visible: [], text: '#log plain log' })
+          const textsBefore = s.list.map(it => it.text)
+
+          const hdr = (it, pfx) => s.win._voice_talk_child_header(it, pfx)
+          const STANDALONE_HDR = ' #_chat/vault #_autodep\n<<user>> '
+          const headerNormal = {
+            todo: hdr(todoItem, '#todo1/0 '),
+            unnamedTodo: hdr(unnamedTodo, '/0 '),
+            vaultChat: hdr(chatItem, '#chat/vault/1/0 '),
+            legacyChat: hdr(legacyChat, '#leg/0/0 '),
+            plainUnique: hdr(plainItem, '#note1/0 '),
+            hostilePlain: hdr(hostilePlain, '#map/a\\b/$name/0 '),
+            dupPlain: hdr(dupPlainA, '#dup_plain/0 '),
+            unlabeledPlain: hdr(unlabeledPlain, '/0 '),
+            unsavedPlain: hdr(unsavedPlain, '#unsaved_plain/0 '),
+            autodepRoot: hdr(adRoot, '#adr/0 '),
+            autodepChild: hdr(adChild, '#adr/sub/0 '),
+            relAutodepRaw: hdr(relAd, '#relmap/0 '),
+            vaultRoot: hdr(vaultRoot, '#vault/0 '),
+            vaultCase: hdr(vaultCase, '#VaUlT/AGENTS/0 '),
+            vaultAgent: hdr(vaultAgent, '#vault/agents/example/0 '),
+            vaultwin: hdr(vaultwin, '#vaultwin/0 '),
+            nonVaultChat: hdr(gptChat, '#chat/gpt/1/0 '),
+            logItem: hdr(logItem, '#log/0 '),
+            nullItem: hdr(null, '#x/0 '),
+            nonStrPrefix: hdr(plainItem, 123),
+            getterBoom: hdr(Object.defineProperty({}, 'saved_id', { get() { throw new Error('getter boom') } }), '#x/0 '),
+          }
+          // Hook throwing (2-arg and 3-arg) and hook missing -> null, never throws
+          const savedCust = s.win._customize_child
+          s.win._customize_child = () => { throw new Error('throw 2-arg') }
+          const throw2 = hdr(plainItem, '#note1/0 ')
+          s.win._customize_child = (_p, _t, o) => { if (o?.chat) throw new Error('throw 3-arg'); return null }
+          const throw3 = hdr(plainItem, '#note1/0 ')
+          delete s.win._customize_child
+          const noHook = hdr(plainItem, '#note1/0 ')
+          s.win._customize_child = savedCust
+
+          // window._voice_talk_selected() with and without window._voice_talk.supportsChatChild === true
+          const pickSel = q => (selectOn(s, q), s.win._voice_talk_selected())
+          // Without window._voice_talk at all
+          const noVtPlain = pickSel('#note1')
+          const noVtTodo = pickSel('#todo1')
+          const noVtChat = pickSel('#chat/vault/1')
+          // Selection integration case: window._voice_talk without supportsChatChild denies plain item while keeping todo/chat
+          s.win._voice_talk = Object.assign(() => {}, {})
+          const capDenied = [pickSel('#note1'), pickSel('#todo1')?.id, pickSel('#chat/vault/1')?.id]
+          // With supportsChatChild === true
+          s.win._voice_talk = Object.assign(() => {}, { supportsChatChild: true })
+          const withCap = {
+            plain: pickSel('#note1'),
+            hostile: pickSel('#map/a\\b/$name'),
+            nameOnly: pickSel('#only_plain'),
+            vaultwin: pickSel('#vaultwin'),
+            vaultRoot: pickSel('#vault'),
+            vaultCase: pickSel('#VaUlT/AGENTS'),
+            vaultAgent: pickSel('#vault/agents/example'),
+            relAutodepRaw: pickSel('#relmap'),
+            dupPlain: pickSel('id:dpa'),
+            unlabeledPlain: pickSel('id:unlp'),
+            unsavedPlain: pickSel('#unsaved_plain'),
+            autodepRoot: pickSel('#adr'),
+            autodepChild: pickSel('#adr/sub'),
+            nonVaultChat: pickSel('#chat/gpt/1'),
+            logItem: pickSel('id:lg1'),
+            todo: pickSel('#todo1'),
+            chat: pickSel('#chat/vault/1'),
+            targetUnchanged: (selectOn(s, '#note1'), s.win._voice_talk_target()),
+          }
+          // Duplicate #chat root declines plain item in both _voice_talk_child_header and _voice_talk_selected
+          s.add('chat_dup', { saved_id: 'sv-cdup', label: '#chat', name: '#chat', tags: ['#chat'], tags_visible: ['#chat'], text: '#chat dup' })
+          const dupChatRoot = [hdr(plainItem, '#note1/0 '), pickSel('#note1')]
+          s.remove('chat_dup')
+          // Disagreement between applied and drafted query on plain item -> null
+          s.win._mindboxDebounced = true
+          s.win._mindboxApplied = '#note1'
+          s.box.text = '#todo1'
+          const plainDisagree = s.win._voice_talk_selected()
+          s.win._mindboxDebounced = false
+          delete s.win._voice_talk
+
+          check(
+            'window._voice_talk_child_header and capability-gated window._voice_talk_selected on plain items',
+            {
+              headerNormal,
+              throw2,
+              throw3,
+              noHook,
+              noVtPlain,
+              noVtTodoId: noVtTodo?.id,
+              noVtChatId: noVtChat?.id,
+              capDenied,
+              withCap,
+              dupChatRoot,
+              plainDisagree,
+              sideEffects: [manualCalls.length, defaultCalls.length, modalCalls.length, JSON.stringify(s.list.map(it => it.text)) === JSON.stringify(textsBefore)],
+            },
+            {
+              headerNormal: {
+                todo: STANDALONE_HDR,
+                unnamedTodo: STANDALONE_HDR,
+                vaultChat: '\n<<user>> ',
+                legacyChat: ' #_leg/0\n<<user>> ',
+                plainUnique: STANDALONE_HDR,
+                hostilePlain: STANDALONE_HDR,
+                dupPlain: null,
+                unlabeledPlain: null,
+                unsavedPlain: null,
+                autodepRoot: null,
+                autodepChild: null,
+                relAutodepRaw: null,
+                vaultRoot: null,
+                vaultCase: null,
+                vaultAgent: null,
+                vaultwin: STANDALONE_HDR,
+                nonVaultChat: null,
+                logItem: null,
+                nullItem: null,
+                nonStrPrefix: null,
+                getterBoom: null,
+              },
+              throw2: null,
+              throw3: null,
+              noHook: null,
+              noVtPlain: null,
+              noVtTodoId: 't1',
+              noVtChatId: 'vc1',
+              capDenied: [null, 't1', 'vc1'],
+              withCap: {
+                plain: { id: 'n1', saved_id: 'sv-n1', name: '#note1', label: '#note1', canAutoName: false, preview: 'plain note' },
+                hostile: { id: 'hpl', saved_id: 'sv-hpl', name: '#map/a\\b/$name', label: '#map/a\\b/$name', canAutoName: false, preview: 'Hostile plain' },
+                nameOnly: { id: 'nop', saved_id: 'sv-nop', name: '#only_plain', label: '#only_plain', canAutoName: false },
+                vaultwin: { id: 'vwin', saved_id: 'sv-vwin', name: '#vaultwin', label: '#vaultwin', canAutoName: false, preview: 'sibling' },
+                vaultRoot: null,
+                vaultCase: null,
+                vaultAgent: null,
+                relAutodepRaw: null,
+                dupPlain: null,
+                unlabeledPlain: null,
+                unsavedPlain: null,
+                autodepRoot: null,
+                autodepChild: null,
+                nonVaultChat: null,
+                logItem: null,
+                todo: { id: 't1', saved_id: 'sv-t1', name: '#todo1', label: '#todo1', canAutoName: false, preview: 'named work item' },
+                chat: { id: 'vc1', saved_id: 'sv-vc1', name: '#chat/vault/1', label: '#chat/vault/1', canAutoName: false, preview: 'hello' },
+                targetUnchanged: null,
+              },
+              dupChatRoot: [null, null],
+              plainDisagree: null,
+              sideEffects: [0, 0, 0, true],
+            }
+          )
+        }
 
         // (b) window._voice_talk_selected: nothing selected, non-chat item, named todo/chat, unnamed with plain/long/empty first line, blocked unnamed, read-only, never throws
         {

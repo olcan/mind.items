@@ -41,7 +41,16 @@
 // item's label prefix) is VALID TO ITS ROOT (an ambiguous step or a cycle anywhere on it, a
 // routed item included, gives nothing: the bridge could not resolve such a chat either) and
 // carries an item the app's grammar view routes to the vault (window._grammar.routed); any
-// other parent is left as the app makes it. The walk takes one parent per step, never revisits
+// other parent is left as the app makes it — unless the caller passes a third argument
+// `{ chat: true }` asking for a chat child (the app's own Ctrl/Shift+Enter call passes two
+// arguments, so it stays unchanged), in which case a non-chat, non-todo parent with a resolved
+// `#chat` root, a unique label (neither `#log`, duplicate, `#vault`, nor under `#vault/`,
+// whose visible children break Mind Sync discovery) and no `#_autodep` on itself or its
+// ancestors (judged by resolved `tags_raw` where exposed, so `#//_autodep` is caught too;
+// adoption would make the child depend on the non-chat parent first, failing `is_chat_item`)
+// gets the standalone vault-chat header (` #_chat/vault #_autodep` and the first user turn;
+// `#_chat/vault` supplies the `#chat` closure and `#_agent/vault` route, and `#_autodep` lets
+// continuations under the new chat resolve by label prefix). The walk takes one parent per step, never revisits
 // an item, and looks an item up at most once (a memo, a label aliased to its id), at most
 // LOOKUPS uncached lookups for the lineage walk and the label-ancestor scan together: a lineage
 // past the bound stops at once with nothing and one console warning, whatever it had found; a
@@ -135,8 +144,11 @@ function _init() {
   // drops the underscore); each ancestor one lookup from the SAME bound as the lineage walk
   // (64 uncached lookups for both together); past the bound the walk stops with a warning and
   // the child keeps the explicit parent tag (its binding intact)
-  const autodep_ancestor = (parent, budget) => {
-    const carries = item => (item?.tags_hidden ?? []).some(tag => tag.toLowerCase() == '#autodep')
+  const autodep_ancestor = (parent, budget, warn = true, raw = false) => {
+    const carries = item =>
+      raw && Array.isArray(item?.tags_raw)
+        ? item.tags_raw.some(tag => tag.toLowerCase() == '#_autodep')
+        : (item?.tags_hidden ?? []).some(tag => tag.toLowerCase() == '#autodep')
     if (carries(parent)) return true
     let levels = parent.ancestors
     if (!Array.isArray(levels)) {
@@ -147,12 +159,25 @@ function _init() {
     for (const level of levels) {
       const ancestor = lookup(level.toLowerCase(), budget)
       if (budget.exhausted) {
-        console.warn(`_customize_child: the label ancestors of ${parent.label} need more than ${LOOKUPS} lookups with its lineage; the parent is named explicitly`)
+        if (warn)
+          console.warn(`_customize_child: the label ancestors of ${parent.label} need more than ${LOOKUPS} lookups with its lineage; the parent is named explicitly`)
         return false
       }
       if (carries(ancestor)) return true
     }
     return false
+  }
+  const unique_label = (parent, budget) => {
+    const raw = typeof parent.label == 'string' ? parent.label : ''
+    if (!raw.startsWith('#') || raw.length < 2 || label_of(parent) == 'log') return false
+    if (typeof parent.name == 'string' && !parent.name.startsWith('#')) return false
+    try {
+      if (!_exists(raw, false)) return false
+    } catch (e) {
+      return false
+    }
+    const found = lookup(raw, budget)
+    return !budget.exhausted && !!found && (parent.id == null || found.id === parent.id)
   }
   // line-start delimiter (opener escaped for macros); narrow exception for a todo item (2026-12-07):
   // first item under chat/vault with no other chat parent, own turn, no hidden tag to another
@@ -185,7 +210,7 @@ function _init() {
     }
     return true
   }
-  window._customize_child = (parent, text) => {
+  window._customize_child = (parent, text, options = null) => {
     if (!parent || typeof text != 'string') return null
     // the macro opener is escaped for the app (an item's text is a macro source, code blocks
     // included: an unescaped opener here evaluated `user` in the todoer's own context on every
@@ -198,6 +223,14 @@ function _init() {
       // itself; a chat made before the tag keeps the explicit reference to its parent
       if (autodep_ancestor(parent, budget)) return '\n\<<user>> '
       return ` #_${(parent.label ?? '').replace(/^#/, '')}\n\<<user>> `
+    }
+    if (options?.chat === true) {
+      const root = chat_root(budget)
+      if (!root || is_chat_item(parent, root)) return null
+      if (/^vault(?:\/|$)/.test(label_of(parent))) return null
+      if (!unique_label(parent, budget)) return null
+      if (autodep_ancestor(parent, budget, false, true) || budget.exhausted) return null
+      return ' #_chat/vault #_autodep\n\<<user>> '
     }
     return null
   }
