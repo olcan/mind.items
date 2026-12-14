@@ -179,7 +179,8 @@
 //   `_talker_voice_parse_script`. Both modes cap spoken text at 12,000 UTF-16 code units, check
 //   all three saved API keys before every request, request xAI TTS with
 //   `with_timestamps: true`, align cues to timestamps (direct index when characters match, else
-//   monotonic anchor/proportional fallback; missing or malformed timings play without highlights),
+//   bounded word-by-word alignment skipping bracket tags; missing or malformed timings play
+//   without highlights),
 //   and highlight inside `arg.section` using the CSS Custom Highlight API (`talker-voice-dim` /
 //   `talker-voice-dim-soft`, `data-talker-voice-dim`, and `voice-active` on `:scope > .inert-markdown`
 //   or the handed frame, removed at end, zero DOM tree mutation; summarized dims to 0.25 and
@@ -267,6 +268,7 @@ const _TALKER_HL_DIM = 'talker-voice-dim'
 const _TALKER_HL_SOFT = 'talker-voice-dim-soft'
 const _TALKER_DIM_ATTR = 'data-talker-voice-dim'
 const _TALKER_ACTIVE_CLASS = 'voice-active'
+const _TALKER_VOICE_ALIGN_WINDOW = 12
 const _TALKER_VOICE_MAX_ELLIPSIS_SPAN = 1500
 const _TALKER_VOICE_BLOCK_TAGS = new Set([
   'ADDRESS', 'ARTICLE', 'ASIDE', 'BLOCKQUOTE', 'BR', 'DD', 'DETAILS', 'DIALOG',
@@ -1523,6 +1525,65 @@ function _talker_voice_valid_timings(graphChars, graphTimes) {
   return true
 }
 
+function _talker_voice_align_words(str) {
+  const list = []
+  const re = /\[[a-z][a-z0-9 _-]{0,31}\]|[\p{L}\p{N}]+/giu
+  let m
+  while ((m = re.exec(str))) {
+    if (m[0].charCodeAt(0) === 91) continue
+    list.push({ word: m[0].toLowerCase(), start: m.index, end: m.index + m[0].length })
+  }
+  return list
+}
+
+function _talker_voice_pair_words(sWords, aWords, win = _TALKER_VOICE_ALIGN_WINDOW) {
+  const ns = sWords.length
+  const na = aWords.length
+  const pairs = new Int32Array(ns)
+  pairs.fill(-1)
+  let si = 0
+  let ai = 0
+  while (si < ns && ai < na) {
+    if (sWords[si].word === aWords[ai].word) {
+      pairs[si] = ai
+      si++
+      ai++
+      continue
+    }
+    let foundSi = -1
+    let foundAi = -1
+    const maxD = win * 2
+    for (let d = 1; d <= maxD && foundSi < 0; d++) {
+      const dsMin = Math.max(0, d - win)
+      const dsMax = Math.min(win, d)
+      let bestDiff = Infinity
+      for (let ds = dsMin; ds <= dsMax; ds++) {
+        const da = d - ds
+        const si2 = si + ds
+        const ai2 = ai + da
+        if (si2 >= ns || ai2 >= na) continue
+        if (sWords[si2].word !== aWords[ai2].word) continue
+        const confirmed = !(si2 + 1 < ns && ai2 + 1 < na) || sWords[si2 + 1].word === aWords[ai2 + 1].word
+        if (!confirmed) continue
+        const diff = Math.abs(ds - da)
+        if (diff < bestDiff) {
+          bestDiff = diff
+          foundSi = si2
+          foundAi = ai2
+        }
+      }
+    }
+    if (foundSi >= 0) {
+      si = foundSi
+      ai = foundAi
+    } else {
+      si++
+      ai++
+    }
+  }
+  return pairs
+}
+
 function _talker_voice_align_cues(spoken, cues, graphChars, graphTimes, duration) {
   if (typeof spoken != 'string' || !Array.isArray(cues) || !cues.length) return []
   if (!_talker_voice_valid_timings(graphChars, graphTimes)) return []
@@ -1544,7 +1605,9 @@ function _talker_voice_align_cues(spoken, cues, graphChars, graphTimes, duration
   }
 
   let charStarts = null
-  let alignedLower = ''
+  let sWords = null
+  let aWords = null
+  let nextPaired = null
   const offsetToDst = off => {
     let lo = 0
     let hi = nTimes - 1
@@ -1555,6 +1618,16 @@ function _talker_voice_align_cues(spoken, cues, graphChars, graphTimes, duration
     }
     return lo
   }
+  const firstWordAt = off => {
+    let lo = 0
+    let hi = sWords.length
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1
+      if (sWords[mid].end <= off) lo = mid + 1
+      else hi = mid
+    }
+    return lo
+  }
   if (!useDirect) {
     charStarts = new Array(nTimes)
     let off = 0
@@ -1562,7 +1635,17 @@ function _talker_voice_align_cues(spoken, cues, graphChars, graphTimes, duration
       charStarts[i] = off
       off += parts[i].length
     }
-    alignedLower = _talker_ascii_lower(aligned)
+    if (aligned !== spoken) {
+      sWords = _talker_voice_align_words(spoken)
+      aWords = _talker_voice_align_words(aligned)
+      const pairs = _talker_voice_pair_words(sWords, aWords)
+      nextPaired = new Int32Array(sWords.length)
+      let nxt = -1
+      for (let i = sWords.length - 1; i >= 0; i--) {
+        if (pairs[i] >= 0) nxt = pairs[i]
+        nextPaired[i] = nxt
+      }
+    }
   }
 
   const timed = []
@@ -1583,31 +1666,9 @@ function _talker_voice_align_cues(spoken, cues, graphChars, graphTimes, duration
         } else if (aligned === spoken) {
           dstIdx = advanceParts(Math.max(prevDst, offsetToDst(s)))
         } else {
-          // Fallback when TTS characters differ from spoken text: monotonic local anchor
-          // match inside the remaining aligned text, else monotonic proportional mapping.
-          const minOff = prevDst < nTimes ? charStarts[prevDst] : aligned.length
-          const slice = _talker_ascii_lower(spoken.slice(s, s + 24).trim())
-          let hitOff = -1
-          if (slice.length >= 4) hitOff = alignedLower.indexOf(slice, minOff)
-          if (hitOff < 0 && slice.length > 10) {
-            const shortAnchor = slice.slice(0, 10).trim()
-            if (shortAnchor.length >= 4) hitOff = alignedLower.indexOf(shortAnchor, minOff)
-          }
-          if (hitOff < 0) {
-            const firstWord = slice.match(/[a-z0-9]{4,}/)?.[0] ?? ''
-            if (firstWord) {
-              const propOff = Math.round((s / Math.max(1, spoken.length)) * aligned.length)
-              const winStart = Math.max(minOff, propOff - 80)
-              const winEnd = Math.min(aligned.length, propOff + 80)
-              const found = alignedLower.indexOf(firstWord, winStart)
-              if (found >= 0 && found <= winEnd) hitOff = found
-            }
-          }
-          const mapped =
-            hitOff >= 0
-              ? offsetToDst(hitOff)
-              : Math.min(nTimes - 1, Math.max(prevDst, Math.round((s / Math.max(1, spoken.length)) * nTimes)))
-          dstIdx = advanceParts(Math.max(prevDst, mapped))
+          const wi = firstWordAt(s)
+          const ai = wi < sWords.length ? nextPaired[wi] : -1
+          dstIdx = ai >= 0 ? advanceParts(Math.max(prevDst, offsetToDst(aWords[ai].start))) : nTimes
         }
         prevDst = Math.min(dstIdx, nTimes)
       }
@@ -1816,7 +1877,7 @@ function _talker_voice_tokenize_words(str) {
   return list
 }
 
-function _talker_voice_find_word_seq(hayWords, needleWords, fromChar) {
+function _talker_voice_find_word_seq(hayWords, needleWords, fromChar, wrap = true) {
   const n = needleWords.length
   if (!n || hayWords.length < n) return null
   const scan = (startW, endW) => {
@@ -1838,7 +1899,7 @@ function _talker_voice_find_word_seq(hayWords, needleWords, fromChar) {
     const hit = scan(firstAfter, maxStart)
     if (hit) return hit
   }
-  if (firstAfter !== 0) {
+  if (wrap && firstAfter !== 0) {
     return scan(0, Math.min(maxStart, firstAfter > 0 ? firstAfter - 1 : maxStart))
   }
   return null
@@ -1862,15 +1923,54 @@ function _talker_voice_find_quote(idx, rawQuote, fromChar = 0) {
   }
 
   // 2. Ellipsis anchor span: `start words ... end words`
-  const parts = q.split(/\s*(?:\.{3}|\u2026)\s*/).filter(Boolean)
-  if (parts.length === 2 && parts[0].length >= 3 && parts[1].length >= 3) {
-    const sPos = _talker_voice_find_substr(idx.text, parts[0], fromChar)
-    if (sPos >= 0) {
-      const ePos = idx.text.indexOf(parts[1], sPos + parts[0].length)
-      if (ePos >= 0 && ePos - sPos <= _TALKER_VOICE_MAX_ELLIPSIS_SPAN) {
-        const r = _talker_voice_range_from_span(idx, sPos, ePos + parts[1].length)
-        if (r) return { range: r, end: ePos + parts[1].length }
+  //    Literal match first per half, falling back to word-sequence match per half (second strictly
+  //    after first, within the span limit). Never falls through to step 3/4 with halves joined.
+  if (/(?:\.{3}|\u2026)/.test(q)) {
+    const parts = q.split(/\s*(?:\.{3}|\u2026)\s*/).filter(Boolean)
+    if (parts.length >= 2) {
+      if (parts.length === 2 && parts[0].length >= 3 && parts[1].length >= 3) {
+        let sStart = -1
+        let sEnd = -1
+        const sPos = _talker_voice_find_substr(idx.text, parts[0], fromChar)
+        if (sPos >= 0) {
+          sStart = sPos
+          sEnd = sPos + parts[0].length
+        } else {
+          const sWords = _talker_voice_tokenize_words(parts[0]).map(w => w.word)
+          if (sWords.length) {
+            if (!idx.words) idx.words = _talker_voice_tokenize_words(idx.text)
+            const sHit = _talker_voice_find_word_seq(idx.words, sWords, fromChar, true)
+            if (sHit) {
+              sStart = sHit.start
+              sEnd = sHit.end
+            }
+          }
+        }
+        if (sStart >= 0) {
+          let eStart = -1
+          let eEnd = -1
+          const ePos = idx.text.indexOf(parts[1], sEnd)
+          if (ePos >= 0) {
+            eStart = ePos
+            eEnd = ePos + parts[1].length
+          } else {
+            const eWords = _talker_voice_tokenize_words(parts[1]).map(w => w.word)
+            if (eWords.length) {
+              if (!idx.words) idx.words = _talker_voice_tokenize_words(idx.text)
+              const eHit = _talker_voice_find_word_seq(idx.words, eWords, sEnd, false)
+              if (eHit) {
+                eStart = eHit.start
+                eEnd = eHit.end
+              }
+            }
+          }
+          if (eStart >= 0 && eStart - sStart <= _TALKER_VOICE_MAX_ELLIPSIS_SPAN) {
+            const r = _talker_voice_range_from_span(idx, sStart, eEnd)
+            if (r) return { range: r, end: eEnd }
+          }
+        }
       }
+      return null
     }
   }
 
