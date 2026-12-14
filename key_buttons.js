@@ -47,14 +47,6 @@
 // frame while keeping its buttons, reported `height`, and bare-glass press rejection, and
 // publishes `:root:not(.key-buttons-away) { --key-buttons-sheet-trim: 0px }` so the sheet
 // extends over the bar only while this bar has given up its glass and the window is not away.
-// Phone second-row clear-and-top button (KEY_BUTTONS_RESET): on a coarse-pointer device (never
-// on a device with a keyboard, which has Escape), one button stands on the second floor's far
-// left (`left: touch.left`, above Reload, hidden while an on-screen keyboard is up). One tap
-// sends Escape (clearing the box, or stepping back from an open edit or modal) and then the
-// top button's Ctrl+Alt+Up (scrolling to the top; a no-op where Escape already reached it).
-// When the second floor is too wide for the viewport, it gives up first the group spacer after
-// this button, then optional guest buttons (in order), and last this button itself (restoring
-// the guests' pre-existing layout so no required guest is ever hidden or pushed off-screen).
 
 // ---- what to adjust: the parts, the buttons, their icons, their size and their place -----------
 
@@ -123,21 +115,6 @@ const KEY_BUTTONS_RELOAD = { name: 'reload', title: 'Reload the page', icon: 'M1
 // what the item asks before a reload on an app that has no reload of its own. It asks every
 // time there, so the question names no edit: whether there is one is what it cannot tell
 const KEY_BUTTONS_RELOAD_QUESTION = 'Reload and discard any unsaved changes?'
-
-// the phone's clear-and-top button: on the second row's far left on a touch device (never on a
-// device with a keyboard, which has Escape). One press sends Escape (to clear the box, or step
-// back from an open edit or modal) and then the top button's Ctrl+Alt+Up (to scroll to the top;
-// a no-op when already there or when Escape on an empty box already brought the top into view).
-// Drawn as a cross under a top bar (clear and to the top; distinct from top's arrow up to a bar)
-const KEY_BUTTONS_RESET = {
-  name: 'reset',
-  keys: [
-    { key: 'Escape' },
-    { key: 'ArrowUp', ctrl: true, alt: true },
-  ],
-  title: 'Clear the box and scroll to the top (Escape, Ctrl+Alt+Up)',
-  icon: 'M3 2.5h10M4.5 6.5l7 7M11.5 6.5l-7 7',
-}
 
 // the look, in CSS pixels: a row along the window's bottom edge that ends left of the #vault
 // item's sparkle (a 24 px circle at right 14 and bottom 10, vault.md) and is centred on it. The
@@ -598,18 +575,6 @@ function key_buttons_backdrop_frame(look, guests = 0, strip = 0, split = false, 
 // which stands in the bar and has no pulse there. NOT DISPLAYED, not merely invisible: a piece
 // without a box is in nobody's way (the todoer keeps a selected row clear of the strip by the
 // strip's box, and an invisible strip still had one: the code review of 2026-11-28)
-// width of the second-floor piece in CSS pixels: `count` guest buttons (plus 1 when the phone's
-// own reset button stands on the far left), `fixed` marked guest buttons (separated from unmarked
-// guest buttons by a group gap), and `spaced` (a group gap after the reset button when there is
-// at least one guest button and room for it)
-function key_buttons_floor_width(count, fixed, floor_left, floor_size, look = KEY_BUTTONS_LOOK, own = false, spaced = false) {
-  const total = count + (own ? 1 : 0)
-  if (total <= 0) return 0
-  const guest_extra = fixed > 0 && fixed < count ? look.group - look.gap : 0
-  const own_extra = own && spaced && count > 0 ? look.group - look.gap : 0
-  return 2 * floor_left + total * floor_size + (total - 1) * look.gap + guest_extra + own_extra
-}
-
 function key_buttons_css(look, guests = 0, strip = 0, split = false, floor = 0, floor_span = 0, floor_row = 0, sheet = false) {
   const g = key_buttons_backdrop_geom(look, guests, strip, split, floor, floor_span, floor_row)
   const own = key_buttons_backdrop_geom(look).w_piece // the piece without a guest group: the strip's own room
@@ -618,7 +583,7 @@ function key_buttons_css(look, guests = 0, strip = 0, split = false, floor = 0, 
 .key-buttons { position: fixed; right: ${look.right}px; bottom: ${look.bottom}px; z-index: ${look.layer}; display: flex; gap: ${look.gap}px; margin: 0; padding: 0; pointer-events: none }
 .key-buttons.keyboard { right: auto; bottom: auto }
 .key-buttons[hidden] { display: none }
-.key-buttons-away :is(.key-buttons, .key-buttons-reload, .key-buttons-reset, .key-buttons-nav, .key-buttons-guests, .key-buttons-pill, .key-buttons-bg, .vault-sparkle) { display: none }
+.key-buttons-away :is(.key-buttons, .key-buttons-reload, .key-buttons-nav, .key-buttons-guests, .key-buttons-pill, .key-buttons-bg, .vault-sparkle) { display: none }
 .key-buttons-away .vault-sparkle.answering > svg { animation: none }
 .key-buttons > button { pointer-events: auto; flex: none; display: flex; align-items: center; justify-content: center; width: ${look.size}px; height: ${look.size}px; margin: 0; padding: 0; border: 0; border-radius: 50%; background: ${look.background}; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5); color: ${look.color}; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: manipulation; -webkit-tap-highlight-color: transparent }
 .key-buttons > button:focus { outline: none }
@@ -635,11 +600,6 @@ function key_buttons_css(look, guests = 0, strip = 0, split = false, floor = 0, 
 @media (hover: hover) { .key-buttons-reload:hover { color: ${look.reload.hover} } }
 .key-buttons-reload:active { color: ${look.color} }
 .key-buttons-reload > svg { display: block; width: ${look.reload.icon}px; height: ${look.reload.icon}px; fill: none; stroke: currentColor; stroke-width: ${look.line}; stroke-linecap: round; stroke-linejoin: round; pointer-events: none }
-.key-buttons-reset { position: fixed; left: ${touch.left}px; bottom: ${look.size + 3 * look.bottom}px; z-index: ${look.layer}; display: flex; align-items: center; justify-content: center; width: ${look.size}px; height: ${look.size}px; margin: 0; padding: 0; border: 0; border-radius: 50%; background: ${look.background}; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5); color: ${look.color}; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: manipulation; -webkit-tap-highlight-color: transparent }
-.key-buttons-reset[hidden] { display: none }
-.key-buttons-reset:focus { outline: none }
-.key-buttons-reset:active { background: ${look.pressed} }
-.key-buttons-reset > svg { display: block; width: ${look.icon}px; height: ${look.icon}px; fill: none; stroke: currentColor; stroke-width: ${look.line}; stroke-linecap: round; stroke-linejoin: round; pointer-events: none }
 .key-buttons-nav { position: fixed; right: ${look.reload.left + 2 * look.reload.size + 2 * look.group}px; bottom: ${look.reload.bottom}px; z-index: ${look.layer}; display: flex; gap: ${look.gap}px; margin: 0; padding: 0; pointer-events: none }
 .key-buttons-nav > button[data-lead]:not(:first-child) { margin-left: ${look.group - look.gap}px }
 @media (max-width: ${own - 1}px) { .key-buttons-reload.desktop { right: ${look.reload.left + look.reload.size + look.gap}px } .key-buttons-nav { right: ${look.reload.left + 2 * look.reload.size + 2 * look.gap}px } .key-buttons-nav > button[data-lead]:not(:first-child) { margin-left: 0 } }
@@ -667,8 +627,6 @@ function key_buttons_css(look, guests = 0, strip = 0, split = false, floor = 0, 
 .key-buttons-guests.floor > button:not([data-fixed]) + button[data-fixed] { margin-left: 0 }
 .key-buttons-guests.floor > button:not([data-fixed]):not([hidden]) ~ button[data-fixed]:last-child { margin-right: ${look.group - look.gap}px }
 .key-buttons-guests.floor.touch { left: ${touch.left}px; bottom: ${look.size + 3 * look.bottom}px }
-.key-buttons-guests.floor.touch.beside { left: ${touch.left + look.size + look.gap}px }
-.key-buttons-guests.floor.touch.spaced { left: ${touch.left + look.size + look.group}px }
 .key-buttons-guests.floor.touch > button { width: ${look.size}px; height: ${look.size}px }
 .key-buttons-guests.floor.touch > button > svg { width: ${look.icon}px; height: ${look.icon}px }
 .key-buttons-pill { position: fixed; left: 0; bottom: ${look.bottom}px; z-index: ${look.layer}; display: flex; align-items: center; justify-content: center; gap: 0; height: ${look.size}px; margin: 0; padding: 0; box-sizing: border-box; border: 0; border-radius: 9999px; background: ${look.background}; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5); color: ${look.color}; font: 500 12px/1 -apple-system, BlinkMacSystemFont, sans-serif; white-space: nowrap; overflow: hidden; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: manipulation; -webkit-tap-highlight-color: transparent }
@@ -927,7 +885,6 @@ const key_buttons_svg = icon => `<svg viewBox="0 0 16 16" aria-hidden="true"><pa
 // create or a save only once they are released
 const KEY_BUTTONS_MODIFIERS = [['ctrl', 'ctrlKey', 'Control'], ['alt', 'altKey', 'Alt'], ['shift', 'shiftKey', 'Shift']]
 function key_buttons_events(spec) {
-  if (Array.isArray(spec?.keys)) return spec.keys.flatMap(key_buttons_events)
   const held = { ctrlKey: false, altKey: false, shiftKey: false, metaKey: false }
   const event = (type, key, code) => ({ type, init: { key, code, ...held, bubbles: true, cancelable: true, composed: true } })
   const modifiers = KEY_BUTTONS_MODIFIERS.filter(([name]) => spec[name])
@@ -1163,15 +1120,9 @@ const key_buttons_dropped = (name, why) => console.warn(`key buttons: a tap on "
 // handler of the app may move the focus, and a real key's release would follow it there; the
 // app's editors act on the keydown and on the modifiers' release alone, so this press stays
 // where it began). Returns the events sent, for the tests
-function key_buttons_press(spec, doc, make = (type, init) => new KeyboardEvent(type, init), to) {
-  if (Array.isArray(spec?.keys)) {
-    const sent = []
-    for (const step of spec.keys) sent.push(...key_buttons_press(step, doc, make, to))
-    return sent
-  }
-  const target = to ?? key_buttons_target(doc)
+function key_buttons_press(spec, doc, make = (type, init) => new KeyboardEvent(type, init), to = key_buttons_target(doc)) {
   const sent = key_buttons_events(spec)
-  for (const { type, init } of sent) target.dispatchEvent(make(type, init))
+  for (const { type, init } of sent) to.dispatchEvent(make(type, init))
   return sent
 }
 
@@ -1347,30 +1298,6 @@ function key_buttons_create() {
   reloader.addEventListener('touchstart', e => e.stopPropagation(), { passive: true })
   reloader.addEventListener('contextmenu', taken)
   if (KEY_BUTTONS_PARTS.reload_button) document.body.appendChild(reloader)
-  // the phone's clear-and-top button: on the second row's far left on a touch device (never on
-  // a device with a keyboard, which has Escape). Sends Escape then Ctrl+Alt+Up, taking no focus.
-  // When the second row is too wide, it gives up its spacer first, then optional guests, and
-  // steps aside last so no required guest is ever hidden or pushed out of the window
-  const resetter = (self.resetter = document.createElement('button'))
-  resetter.type = 'button'
-  resetter.tabIndex = -1
-  resetter.className = 'key-buttons-reset'
-  resetter.dataset.keyButtons = 'reset'
-  resetter.dataset.key = KEY_BUTTONS_RESET.name
-  resetter.title = KEY_BUTTONS_RESET.title
-  resetter.setAttribute('aria-label', KEY_BUTTONS_RESET.title)
-  resetter.innerHTML = key_buttons_svg(KEY_BUTTONS_RESET.icon)
-  resetter.hidden = true
-  resetter.addEventListener('click', e => {
-    taken(e)
-    if (self.disposed || resetter.hidden) return
-    if (!own_click_ok(resetter, e)) return key_buttons_dropped(KEY_BUTTONS_RESET.name, 'it did not start on this button')
-    key_buttons_timed(KEY_BUTTONS_RESET.name, e, key_buttons_down_taken(resetter), () => void key_buttons_press(KEY_BUTTONS_RESET, document))
-  })
-  resetter.addEventListener('mousedown', taken)
-  resetter.addEventListener('touchstart', e => (e.stopPropagation(), key_buttons_down(resetter, e)), { passive: true })
-  resetter.addEventListener('contextmenu', taken)
-  document.body.appendChild(resetter)
   // the strip of a device with a keyboard, in a row at the lower right that ends beside the reload
   // button: the main row's buttons in the reload button's circle look, the arrows dimmed when they would not move
   // and still clickable. The scroll buttons (top, back) dispatch through key_buttons_target(document)
@@ -1442,7 +1369,7 @@ function key_buttons_create() {
   pill.addEventListener('contextmenu', taken)
   document.body.appendChild(pill)
   const viewport = window.visualViewport
-  Object.assign(self, { tallest: {}, shown: undefined, changes: [], cleared: false, nav: { ...KEY_BUTTONS_NONE }, query: undefined, keyboard_up: false, nav_pending: false, editing: false, bg_mode: null, guest_count: 0, guest_split: false, guest_max: 0, guest_floor: 0, guest_strip: 0, reset_shown: false, reset_spaced: false, bg_floor_w: 0, bg_floor_span: 0, bg_floor_row: 0, bg_pill_sheet: false, pill_box: null, pill_drawn: false, pill_height: 0, pill_on: false, pill_sheet: false, pill_spec: null, pill_notified: null })
+  Object.assign(self, { tallest: {}, shown: undefined, changes: [], cleared: false, nav: { ...KEY_BUTTONS_NONE }, query: undefined, keyboard_up: false, nav_pending: false, editing: false, bg_mode: null, guest_count: 0, guest_split: false, guest_max: 0, guest_floor: 0, guest_strip: 0, bg_floor_w: 0, bg_floor_span: 0, bg_floor_row: 0, bg_pill_sheet: false, pill_box: null, pill_drawn: false, pill_height: 0, pill_on: false, pill_sheet: false, pill_spec: null, pill_notified: null })
   // a task of the item a moment from now (a later one of the same name replaces it); nothing
   // once the item is gone (its own task's cancel disposes this controller)
   const later = (name, run, ms) => {
@@ -1485,8 +1412,7 @@ function key_buttons_create() {
     const room = !!handed && bg_mode == 'desktop-split' && (window.innerWidth ?? Infinity) >= fit_w
     if (handed && bg_mode == 'desktop-split' && !room) bg_mode = 'desktop-strip'
     self.bg_mode = bg_mode
-    let reset_shown = bg_mode == 'mobile'
-    const floor = reset_shown || (!!handed && !room && !!bg_mode)
+    const floor = !!handed && !room && !!bg_mode
     const spec = self.pill_spec
     const box = spec ? key_buttons_pill_box(window.innerWidth, bg_mode, !reloader.hidden, KEY_BUTTONS_LOOK, KEY_BUTTONS_PARTS) : null
     const pill_on = !!(box && spec?.on)
@@ -1499,58 +1425,31 @@ function key_buttons_create() {
       (floor ? ' floor' : '') +
       (pill_on ? ' pill-on' : '') +
       (pill_sheet ? ' pill-sheet' : '')
+    guests.hidden = !(room || floor)
+    guests.className = !floor ? 'key-buttons-guests' : bg_mode == 'mobile' ? 'key-buttons-guests floor touch' : 'key-buttons-guests floor'
     const floor_size = bg_mode == 'mobile' ? KEY_BUTTONS_LOOK.size : KEY_BUTTONS_LOOK.reload.size
     const floor_row = bg_mode == 'mobile' ? KEY_BUTTONS_LOOK.size + 2 * KEY_BUTTONS_LOOK.bottom : KEY_BUTTONS_LOOK.reload.size + 2 * KEY_BUTTONS_LOOK.reload.bottom
     const floor_left = bg_mode == 'mobile' ? key_buttons_reload_touch(KEY_BUTTONS_LOOK).left : KEY_BUTTONS_LOOK.reload.left
     let floor_w = 0
-    let reset_spaced = false
-    let vis_guests = 0
     if (floor) {
-      // when a second-floor group exceeds the viewport width, give things up in order: first the
-      // spacer after the reset button, then optional guest buttons (in order), and last the reset
-      // button itself (restoring optional guests that fit without it; a required guest is never
-      // hidden or pushed out of the window by the reset button)
-      const floor_width = (list, own, spaced = false) =>
-        key_buttons_floor_width(list.length, list.filter(b => b.dataset.fixed).length, floor_left, floor_size, KEY_BUTTONS_LOOK, own, spaced)
+      // when a second-floor group exceeds the viewport width, leave out optional guest buttons
+      // first (in order) until the remaining buttons fit (keeping at least one)
+      const floor_width = list => {
+        const n = list.length
+        const f = list.filter(b => b.dataset.fixed).length
+        const x = f > 0 && f < n ? KEY_BUTTONS_LOOK.group - KEY_BUTTONS_LOOK.gap : 0
+        return 2 * floor_left + n * floor_size + (n - 1) * KEY_BUTTONS_LOOK.gap + x
+      }
+      const vis = [...all_guests]
       const limit = window.innerWidth ?? Infinity
-      const drop_optional = (own, min_vis) => {
-        const vis = [...all_guests]
-        while (vis.length > min_vis && floor_width(vis, own, false) > limit) {
-          const pick = vis.findIndex(b => b.dataset.optional)
-          if (pick < 0) break
-          vis.splice(pick, 1)
-        }
-        return vis
+      while (vis.length > 1 && floor_width(vis) > limit) {
+        const pick = vis.findIndex(b => b.dataset.optional)
+        if (pick < 0) break
+        vis[pick].hidden = true
+        vis.splice(pick, 1)
       }
-      let vis
-      if (reset_shown) {
-        vis = drop_optional(true, 0)
-        if (vis.length > 0 && floor_width(vis, true, false) > limit) {
-          reset_shown = false
-          vis = drop_optional(false, 1)
-        }
-      } else {
-        vis = drop_optional(false, 1)
-      }
-      const kept = new Set(vis)
-      for (const b of all_guests) b.hidden = !kept.has(b)
-      vis_guests = vis.length
-      reset_spaced = reset_shown && vis.length > 0 && floor_width(vis, true, true) <= limit
-      floor_w = floor_width(vis, reset_shown, reset_spaced)
+      floor_w = floor_width(vis)
     }
-    resetter.hidden = !reset_shown
-    self.reset_shown = reset_shown
-    self.reset_spaced = reset_spaced
-    guests.hidden = !(room || (floor && vis_guests > 0))
-    guests.className = !floor
-      ? 'key-buttons-guests'
-      : bg_mode == 'mobile'
-        ? reset_spaced
-          ? 'key-buttons-guests floor touch spaced'
-          : reset_shown
-            ? 'key-buttons-guests floor touch beside'
-            : 'key-buttons-guests floor touch'
-        : 'key-buttons-guests floor'
     self.guest_floor = floor_w
     Object.assign(
       backdrop_floor.style,
@@ -1912,7 +1811,6 @@ function key_buttons_create() {
   const own_buttons = () => {
     const buttons = []
     if (!reloader.hidden) buttons.push(reloader)
-    if (!resetter.hidden) buttons.push(resetter)
     if (!pill.hidden) buttons.push(pill)
     for (const g of [bar, keys, nav_strip, guests]) if (!g.hidden) for (const b of g.children) if (!b.hidden) buttons.push(b)
     return buttons
@@ -2192,9 +2090,6 @@ function key_buttons_create() {
     bar.remove()
     keys.remove()
     reloader.remove()
-    resetter.remove()
-    self.reset_shown = false
-    self.reset_spaced = false
     nav_strip.remove()
     guests.remove()
     pill.remove()
