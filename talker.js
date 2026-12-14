@@ -195,7 +195,10 @@
 //   Media Session `play`/`pause` to toggle on `Play` readings and `read_stop` on live replies, and
 //   `nexttrack`/`previoustrack` to `Next`/`Back`. Covers wake lock and hidden-page teardown,
 //   settles every non-stale error (including `AbortError` with a live signal and escaping pipeline
-//   exceptions), and refuses external calls while listening, waiting, or holding a kept draft.
+//   exceptions), refuses external calls while listening, waiting, or holding a kept draft, and
+//   attaches a persistent `play` listener on the main `<audio>` element (removed on disposal) that
+//   pauses immediately unless the element is muted or owned by the active reading, wait tick, or
+//   spoken status.
 
 const _talker_code = typeof _this != 'undefined' ? _this?.deephash ?? null : null
 const _talker_id = typeof _this != 'undefined' ? _this?.id ?? null : null
@@ -3644,6 +3647,22 @@ function _talker_create() {
   audio.playsInline = true
   audio.setAttribute('playsinline', '')
   audio.preload = 'auto'
+  const onAudioPlay = () => {
+    if (
+      audio.muted ||
+      activeRead?.playId === audioGen ||
+      tickAudioPlayId === audioGen ||
+      statusAudioPlayId === audioGen
+    ) {
+      return
+    }
+    try {
+      audio.pause()
+    } catch {}
+  }
+  if (typeof audio.addEventListener == 'function') {
+    audio.addEventListener('play', onAudioPlay)
+  }
 
   const stopProp = e => e.stopPropagation()
   const preventTake = e => {
@@ -7142,6 +7161,9 @@ function _talker_create() {
     clearReadActiveClass()
     teardownMediaSession()
     closeToneAudio()
+    if (typeof audio.removeEventListener == 'function') {
+      audio.removeEventListener('play', onAudioPlay)
+    }
     document.removeEventListener('visibilitychange', onVisibility)
     window.removeEventListener('pagehide', onPageHide)
     window.removeEventListener('blur', onBlur)
