@@ -44166,8 +44166,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       // Debounce parity: require applied and live MindBox selections to agree for readiness & start,
       // allow deliberate tap when IDs match even with a focused field, and keep Stop unconditional
       const ds = makeVoiceStage({ rows: [{ id: 'a' }, { id: 'b' }] })
-      ds.addItem('a', { text: '#a #todo\n' + encodeInert('agent\nReply A.') })
-      ds.addItem('b', { text: '#b #todo\n' + encodeInert('agent\nReply B.') })
+      const itemA = ds.addItem('a', { saved_id: 'sa', text: '#a #todo\n' + encodeInert('agent\nReply A.') })
+      ds.addItem('b', { saved_id: 'sb', text: '#b #todo\n' + encodeInert('agent\nReply B.') })
       ds.env._row_keys()
       const debCalls = []
       ds.win._voice = payload => { debCalls.push(payload); return new Promise(() => {}) }
@@ -44179,10 +44179,24 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       // (b) Debounced: applied #a, live empty -> not ready, no start
       ds.box.text = ''
       const debEmpty = [ds.win._voice_ready(), ds.win._voice_press(), debCalls.length]
+      // (b2) _voice_ready(ref) with { id, saved_id } answers for that item alone under the same debounce rule
+      const refMismatchDeb = ds.win._voice_ready({ id: 'a', saved_id: 'sa' })
       // (c) Matching IDs (even while debounced and with a focused input field) -> ready and starts #a
       ds.box.text = '#a'
       ds.doc.activeElement = { tagName: 'INPUT' }
       const debMatchReady = ds.win._voice_ready()
+      const refExact = ds.win._voice_ready({ id: itemA.id, saved_id: itemA.saved_id })
+      const refIdOnly = ds.win._voice_ready({ id: 'a' })
+      const refSavedOnly = ds.win._voice_ready({ saved_id: 'sa' })
+      const refWrongId = ds.win._voice_ready({ id: 'b', saved_id: 'sa' })
+      const refWrongSaved = ds.win._voice_ready({ id: 'a', saved_id: 'sb' })
+      const refEmpty = ds.win._voice_ready({})
+      const refBad = ds.win._voice_ready('a')
+      check(
+        'window._voice_ready(ref) matches exact id/saved_id under live+applied selection agreement',
+        [refMismatchDeb, refExact, refIdOnly, refSavedOnly, refWrongId, refWrongSaved, refEmpty, refBad],
+        [false, true, true, true, false, false, false, false]
+      )
       const debMatchPress = ds.win._voice_press()
       const debMatchStarted = [debCalls.length, debCalls[0]?.item?.id, debCalls[0]?.signal?.aborted]
       // (d) After start and a change of selection -> Stop still works unconditionally

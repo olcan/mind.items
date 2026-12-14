@@ -220,10 +220,11 @@ const _todoer = _item('$id')
 //   `window._voice.ownsControls === true`, which omits only the two stops for a hidden or clipped
 //   own button (`_voice_check_strip` and `_bin_buttons_room`) while keeping every other stop.
 //   Also exposes `window._voice_ready` and `window._voice_press` (set in `_row_keys` and
-//   `_on_welcome`, never throw): `_voice_ready()` answers whether a reading of the selected item
-//   can start now (`!window._todoer_voice && _voice_can(_voice_target())`, requiring applied and
-//   live MindBox selections to agree), and `_voice_press()` stops an active call unconditionally
-//   or starts a reading of `_voice_target()`.
+//   `_on_welcome`, never throw): `_voice_ready(ref)` answers whether a reading of the selected item
+//   (and, when `ref` with `id` and/or `saved_id` is given, that exact item alone) can start now
+//   (`!window._todoer_voice && _voice_can(_voice_target())`, requiring applied and live MindBox
+//   selections to agree), and `_voice_press()` stops an active call unconditionally or starts a
+//   reading of `_voice_target()`.
 // - Voice chat (experimental): active while `window._voice_talk` is a function. `_talk_kind(item)` uses
 //   `chatty` (`window._customize_child(item, label + '/0 ')` returns a non-empty string) and `named`
 //   (`item.saved_id` is set and `item.name` starts with a hash sign, the app's uniqueness flag): `follow`
@@ -3149,9 +3150,22 @@ function _voice_target() {
   if (!named || !drafted || named.id == null || named.id === '' || named.id !== drafted.id) return null
   return named
 }
-function _voice_ready() {
+function _voice_ref_matches(item, ref) {
+  if (!item || !ref || typeof ref != 'object') return false
+  const idOk = typeof ref.id == 'string' && ref.id.length > 0
+  const savedOk = typeof ref.saved_id == 'string' && ref.saved_id.length > 0
+  if (!idOk && !savedOk) return false
+  if (idOk && item.id !== ref.id) return false
+  if (savedOk && item.saved_id !== ref.saved_id) return false
+  return true
+}
+function _voice_ready(ref = null) {
   try {
-    return typeof window != 'undefined' && !window._todoer_voice && _voice_can(_voice_target())
+    if (typeof window == 'undefined' || window._todoer_voice) return false
+    const target = _voice_target()
+    if (!target) return false
+    if (ref != null && !_voice_ref_matches(target, ref)) return false
+    return _voice_can(target)
   } catch {
     return false
   }
