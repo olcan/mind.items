@@ -59,6 +59,17 @@
 //   rechecks that the same item is still selected and silently assigns the default label before
 //   creating the child chat. A refused naming creates no child (a cancel observed before child
 //   creation prevents the child while leaving the assigned label).
+// - Selection quote: exposes `window._voice_talk.selectionQuote()` (synchronous, never throws,
+//   excludes selections inside this item's own UI, validates the plain allowlist) beside
+//   `supportsText`. At the press that starts a message (`Talk`, `New`, `Tell`, or a
+//   `window._voice_talk` call without `text`), a supplied `opts.quote` (including `''`) is final
+//   and never triggers a second read; omitting `opts.quote` performs a fresh read. Failing quotes
+//   are dropped without repair, and external calls carrying `text` get no quote.
+//   Panel buttons and the fallback launcher prevent default on `mousedown` so a press does not
+//   clear the page selection before the handler runs. The quote stays with the turn (and any
+//   kept draft), renders as text in double quotes before the words, is checked against saved
+//   API keys, never triggers spoken phrases or empty-transcript sends, never goes to Soniox or
+//   xAI, and composes `[voice] "<quote>" <words>` on both new chats and follow-ups.
 // - Interrupted-recording draft: if a recording stops because the page was left or capture failed
 //   after words were heard (and none matched a saved API key), keeps the narrowed partial text as
 //   an in-memory draft with `Send` (to that recording's destination), `As new` (`Send as new chat`,
@@ -74,12 +85,16 @@
 // - Speaking: takes text above the first line containing only `---`, strips light Markdown, caps
 //   at 1,200 UTF-16 code units, posts JSON to https://api.x.ai/v1/tts (voice `eve`), and plays
 //   through the single <audio> element unlocked synchronously during the user's tap.
-// - Keys: `mindpage_soniox_api_key` and `mindpage_xai_api_key` in localStorage, prompted via one
-//   native `window._modal` plain-text dialog per missing key (`autocomplete: 'off'`). Keys are
-//   read only on demand, never kept on `window._talker`, never logged, and never put into item
-//   text or panel messages. After saving keys during a voice talk, tap `Talk` or `New` again so
-//   recording starts inside a fresh tap (sending supplied text proceeds immediately); use `Keys`
-//   when idle to inspect or forget saved keys.
+// - Keys: `mindpage_soniox_api_key`, `mindpage_xai_api_key`, and `mindpage_gemini_api_key` in
+//   localStorage, prompted via one native `window._modal` plain-text dialog per missing key
+//   (`autocomplete: 'off'`). Voice chat asks only for Soniox and xAI; direct reading asks only for
+//   xAI; summarized reading asks only for Gemini and xAI; the `Keys` button reports and clears all
+//   three. Keys are read only on demand, never kept on `window._talker`, never logged, never
+//   placed in any URL, and never put into item text or panel messages. Each key travels only to
+//   its own service (Soniox subprotocol to `stt-rt.soniox.com`, `Authorization` to `api.x.ai`,
+//   `x-goog-api-key` to `generativelanguage.googleapis.com`). After saving keys during a voice
+//   talk, tap `Talk` or `New` again so recording starts inside a fresh tap (sending supplied text
+//   proceeds immediately); after saving keys during a reading, tap `Play` again.
 // - Background: leaving the foreground stops recording without sending (keeping narrowed key-free
 //   words as an in-memory draft if any were heard), pauses reply polling, aborts any in-flight
 //   speech download, and stops playback (even if the item's code was just updated); pending
@@ -139,6 +154,32 @@
 //   turns `Earbuds` off (its stored state too), leaves pocket mode, stops any playing tick or
 //   status announcement, and tears down keepalive and Media Session; turning `Earbuds` on or
 //   entering pocket mode turns `Media` off (its stored state too).
+// - Item reading aloud (`window._voice`, with `ownsControls = true`): registered on writable
+//   non-shared pages whenever no foreign function occupies `window._voice` (an extension wins
+//   whether loaded before or after; reconciliation restores it when empty again). Decides the mode
+//   first, then prompts only for the missing keys that mode needs (xAI alone for direct reading,
+//   Gemini and xAI for summarized reading; starts at the next tap). Voice items (latest signed
+//   canonical agent reply following a user turn beginning with `[voice`, any case) are cleaned
+//   above the first line of dashes and read directly with sentence cues (no summarizer request);
+//   any other item sends `arg.prompt` verbatim to Gemini
+//   `POST https://generativelanguage.googleapis.com/v1beta/models/<MODEL>:generateContent`
+//   (header `x-goog-api-key`, never in the URL; `generationConfig.thinkingConfig.thinkingLevel`
+//   set to `'LOW'`; default model `gemini-4-carbon`, overridden by a valid `model` block on
+//   `#voice`), joins non-thought `candidates[0].content.parts` text, and parses `SHOW:` cues via
+//   `_talker_voice_parse_script`. Both modes cap spoken text at 12,000 UTF-16 code units, check
+//   all three saved API keys before every request, request xAI TTS with
+//   `with_timestamps: true`, align cues to timestamps (direct index when characters match, else
+//   monotonic anchor/proportional fallback; missing or malformed timings play without highlights),
+//   and highlight inside `arg.section` using the CSS Custom Highlight API (`talker-voice-dim` /
+//   `talker-voice-dim-soft`, `data-talker-voice-dim`, and `voice-active` on `:scope > .inert-markdown`
+//   or the handed frame, removed at end, zero DOM tree mutation; summarized dims to 0.25 and
+//   scrolls when needed, direct dims to 0.50 and never scrolls). Opens the panel in `reading`
+//   phase (`Pause`/`Resume` primary weight 2, `Back`, `Next`, `Stop`, and `Close`; only `Stop`
+//   and `Close` before audio plays), offers `Play` in idle while `window._voice_ready()` is true
+//   (calling `window._voice_press()` inside the tap), maps Media Session `play`/`pause` to
+//   toggle and `nexttrack`/`previoustrack` to Next/Back, keeps one in-memory replay entry keyed
+//   by mode and exact text sent (dropped on Close, key change, or disposal), covers wake lock and
+//   hidden-page stop like `speaking`, and refuses calls while listening, waiting, or speaking.
 
 const _talker_code = typeof _this != 'undefined' ? _this?.deephash ?? null : null
 const _talker_id = typeof _this != 'undefined' ? _this?.id ?? null : null
@@ -153,6 +194,66 @@ const _TALKER_SONIOX_MODEL = 'stt-rt-v6'
 const _TALKER_SONIOX_CONTEXT = { terms: ['send message', 'cancel message'] }
 const _TALKER_XAI_TTS_URL = 'https://api.x.ai/v1/tts'
 const _TALKER_XAI_VOICE = 'eve'
+const _TALKER_GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models/'
+const _TALKER_GEMINI_DEFAULT_MODEL = 'gemini-4-carbon'
+const _TALKER_GEMINI_THINKING_LEVEL = 'LOW'
+const _TALKER_GEMINI_BLOCK_REASONS = new Set([
+  'SAFETY',
+  'RECITATION',
+  'BLOCKLIST',
+  'PROHIBITED_CONTENT',
+  'SPII',
+  'IMAGE_SAFETY',
+  'IMAGE_PROHIBITED_CONTENT',
+])
+const _TALKER_VOICE_MODEL_RE = /^[a-z0-9][a-z0-9.\-]{0,63}$/
+const _TALKER_VOICE_CONFIG_LABEL = '#' + 'voice'
+const _TALKER_VOICE_MAX_SPOKEN = 12000
+const _TALKER_VOICE_CUT_SUFFIX = ' The rest is in the note.'
+const _TALKER_VOICE_SKIP_SECS = 5
+const _TALKER_VOICE_PREV_RESTART_SECS = 1.5
+const _TALKER_VOICE_SPOKEN_HEAD = 'agent'
+const _TALKER_VOICE_CONTEXT_HEADS = new Set(['parent', 'request'])
+const _TALKER_VOICE_AGENT_MARK = '<' + '<agent('
+const _TALKER_VOICE_USER_MARK = '<' + '<user>' + '>'
+const _TALKER_VOICE_USER_RE = /^\[voice/i
+const _TALKER_VOICE_HR_RE = /^\s*---+\s*$/m
+const _TALKER_VOICE_FENCE_RE = /```[\s\S]*?```/g
+const _TALKER_VOICE_LINK_RE = /\[([^\]]+)\]\([^)]+\)/g
+const _TALKER_VOICE_URL_RE = /https?:\/\/\S+/g
+const _TALKER_VOICE_INLINE_CODE_RE = /`([^`]+)`/g
+const _TALKER_VOICE_HEADING_RE = /^\s{0,3}#{1,6}\s+/gm
+const _TALKER_VOICE_BULLET_RE = /^\s*(?:[-*+]|\d+\.)\s+/gm
+const _TALKER_VOICE_BLOCKQUOTE_RE = /^\s*>\s?/gm
+const _TALKER_VOICE_EMPH_BOLD_RE = /(\*\*|__)(.+?)\1/g
+const _TALKER_VOICE_EMPH_ITALIC_RE = /(?<![\p{L}\p{N}_])(\*|_)(?!\s)(.+?)(?<!\s)\1(?![\p{L}\p{N}_])/gu
+const _TALKER_VOICE_SHOW_LINE_RE = /^\s*SHOW\s*:\s*(.*)$/i
+const _TALKER_VOICE_FENCE_OPEN_RE = /^\s*```[a-zA-Z0-9_-]*\s*$/
+const _TALKER_VOICE_FENCE_CLOSE_RE = /^\s*```\s*$/
+const _TALKER_VOICE_CLEAR_TOKENS = new Set(['', 'none', 'clear', 'off', '-', '(none)', 'null'])
+const _TALKER_VOICE_QUOTE_PAIRS = [
+  ['"', '"'],
+  ["'", "'"],
+  ['\u201c', '\u201d'],
+  ['\u2018', '\u2019'],
+]
+const _TALKER_VOICE_SENTENCE_SPLIT_RE = /(?:\n+|(?<=[.!?\u2026])["'\u201d\u2019)\]]*(?:\s+|$))/g
+const _TALKER_VOICE_ABBREV_RE = /(?:^|[\s(["'])(?:mr|mrs|ms|dr|prof|sr|jr|st|vs|etc|e\.g|i\.e|cf|al|fig|no)\.$/i
+const _TALKER_VOICE_ENUM_RE = /^\d+\.$/
+const _TALKER_VOICE_SENTENCE_CLOSERS = '"\'\u201d\u2019)]'
+const _TALKER_HL_DIM = 'talker-voice-dim'
+const _TALKER_HL_SOFT = 'talker-voice-dim-soft'
+const _TALKER_DIM_ATTR = 'data-talker-voice-dim'
+const _TALKER_ACTIVE_CLASS = 'voice-active'
+const _TALKER_VOICE_MAX_ELLIPSIS_SPAN = 1500
+const _TALKER_VOICE_BLOCK_TAGS = new Set([
+  'ADDRESS', 'ARTICLE', 'ASIDE', 'BLOCKQUOTE', 'BR', 'DD', 'DETAILS', 'DIALOG',
+  'DIV', 'DL', 'DT', 'FIELDSET', 'FIGCAPTION', 'FIGURE', 'FOOTER', 'FORM',
+  'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'HEADER', 'HR', 'LI', 'MAIN', 'NAV',
+  'OL', 'P', 'PRE', 'SECTION', 'SUMMARY', 'TABLE', 'TBODY', 'TD', 'TFOOT',
+  'TH', 'THEAD', 'TR', 'UL',
+])
+const _TALKER_VOICE_SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEXTAREA', 'INPUT', 'SELECT', 'SVG'])
 const _TALKER_SAMPLE_RATE = 16000
 const _TALKER_BATCH_SEC = 0.1
 const _TALKER_PREOPEN_MAX_BYTES = 320000 // ~10 s of 16 kHz mono 16-bit PCM while socket opens
@@ -206,6 +307,10 @@ const _TALKER_STATUS_ACTIVITY_RE =
 const _TALKER_TICK_MS = 15000
 const _TALKER_KEYS_SAVED_MSG = 'Keys saved. Tap Talk to start.'
 const _TALKER_KEYS_SAVED_NEW_MSG = 'Keys saved. Tap New to start a new chat.'
+const _TALKER_VOICE_KEY_SAVED_MSG = 'Key saved. Tap Play to start.'
+const _TALKER_VOICE_KEYS_SAVED_MSG = 'Keys saved. Tap Play to start.'
+const _TALKER_VOICE_BUSY_MSG = 'Cannot read while voice chat is active.'
+const _TALKER_VOICE_UNAVAILABLE_MSG = 'Voice reading is unavailable on a read-only or shared page.'
 const _TALKER_INCOMPLETE_MSG = 'Not sent: the recording did not finish. Try again.'
 const _TALKER_UNAVAILABLE_MSG = 'Voice chat is unavailable on a read-only or shared page.'
 const _TALKER_PARENT_CHANGED_MSG = 'This item changed. Close the panel and open it on the item again.'
@@ -232,7 +337,18 @@ const _TALKER_KEY_SPECS = [
     url: 'https://console.x.ai',
     host: 'console.x.ai',
   },
+  {
+    field: 'gemini',
+    storageKey: 'mindpage_gemini_api_key',
+    label: 'Gemini',
+    purpose: 'summarizing items to read aloud',
+    url: 'https://aistudio.google.com/app/apikey',
+    host: 'aistudio.google.com',
+  },
 ]
+const _TALKER_CHAT_KEY_FIELDS = ['soniox', 'xai']
+const _TALKER_VOICE_DIRECT_KEY_FIELDS = ['xai']
+const _TALKER_VOICE_SUMMARY_KEY_FIELDS = ['gemini', 'xai']
 
 // 8 samples (1 ms) of 8 kHz mono 8-bit unsigned PCM silence used to unlock <audio> on a tap.
 const _TALKER_SILENT_WAV =
@@ -324,11 +440,14 @@ const _TALKER_PHASE_LABEL = {
   listening: 'Listening',
   waiting: 'Waiting',
   speaking: 'Speaking',
+  reading: 'Reading',
 }
 
 const _TALKER_WORD_CHAR = /^[\p{L}\p{N}]$/u
 const _TALKER_DIGIT_CHAR = /^\p{Nd}$/u
 const _TALKER_KEEP_CHAR = /^[\p{L}\p{N} ,;:?!'"()\-+%=]$/u
+const _TALKER_QUOTE_MAX = 2000
+const _TALKER_QUOTE_RE = /^[\p{L}\p{N} ,;:?!'()\-+%=.]+$/u
 const _TALKER_SPACE_RUN = /[\s\u0085\u2028\u2029]+/gu
 const _TALKER_TRAIL_PUNCT = /[ .,;:?!'"()\-+%=]+$/g
 const _TALKER_CANCEL_RE = /(?:^|[^\p{L}\p{N}])cancel message$/iu
@@ -529,6 +648,8 @@ function _talker_css(glass = _TALKER_GLASS_DEFAULT, barHeight = 44, sheetLayer =
   align-items: stretch;
   gap: 8px;
 }
+.talker-actions.tight { gap: 5px; }
+.talker-actions.tight > button { padding-left: 2px; padding-right: 2px; font-size: 13px; }
 .talker-btn {
   box-sizing: border-box;
   min-width: 0;
@@ -647,6 +768,10 @@ function _talker_css(glass = _TALKER_GLASS_DEFAULT, barHeight = 44, sheetLayer =
     font-size: 15px;
     min-height: 72px;
     padding: 12px 6px;
+  }
+  .talker-actions.tight > button {
+    font-size: 13px;
+    padding: 12px 2px;
   }
   .talker-switch {
     font-size: 13px;
@@ -769,6 +894,14 @@ function _talker_css(glass = _TALKER_GLASS_DEFAULT, barHeight = 44, sheetLayer =
     font-size: 14px;
   }
 }
+::highlight(${_TALKER_HL_DIM}) { color: rgba(221, 221, 221, 0.25); text-decoration-color: rgba(221, 221, 221, 0.25); }
+a::highlight(${_TALKER_HL_DIM}), a ::highlight(${_TALKER_HL_DIM}) { color: rgba(119, 153, 238, 0.25); text-decoration-color: rgba(119, 153, 238, 0.25); }
+:is(code.tag-link, code.command-link)::highlight(${_TALKER_HL_DIM}), :is(code.tag-link, code.command-link) ::highlight(${_TALKER_HL_DIM}) { color: rgba(153, 187, 255, 0.25); text-decoration-color: rgba(153, 187, 255, 0.25); }
+[${_TALKER_DIM_ATTR}="hard"] li::marker { color: rgba(221, 221, 221, 0.25); }
+::highlight(${_TALKER_HL_SOFT}) { color: rgba(221, 221, 221, 0.50); text-decoration-color: rgba(221, 221, 221, 0.50); }
+a::highlight(${_TALKER_HL_SOFT}), a ::highlight(${_TALKER_HL_SOFT}) { color: rgba(119, 153, 238, 0.50); text-decoration-color: rgba(119, 153, 238, 0.50); }
+:is(code.tag-link, code.command-link)::highlight(${_TALKER_HL_SOFT}), :is(code.tag-link, code.command-link) ::highlight(${_TALKER_HL_SOFT}) { color: rgba(153, 187, 255, 0.50); text-decoration-color: rgba(153, 187, 255, 0.50); }
+[${_TALKER_DIM_ATTR}="soft"] li::marker { color: rgba(221, 221, 221, 0.50); }
 `
 }
 
@@ -870,6 +1003,26 @@ function _talker_prepare_input_text(raw) {
   return _talker_sanitize(raw.replace(/^\s*\[voice\]\s*/i, ''))
 }
 
+function _talker_is_valid_quote(quote) {
+  if (typeof quote != 'string' || quote.length < 1 || quote.length > _TALKER_QUOTE_MAX) return false
+  if (!_TALKER_QUOTE_RE.test(quote) || quote.trim() !== quote) return false
+  const chars = Array.from(quote)
+  for (let i = 0; i < chars.length; i++) {
+    if (chars[i] !== '.') continue
+    const ok =
+      i + 1 === chars.length ||
+      chars[i + 1] === ' ' ||
+      (i > 0 && _TALKER_DIGIT_CHAR.test(chars[i - 1]) && _TALKER_DIGIT_CHAR.test(chars[i + 1]))
+    if (!ok) return false
+  }
+  return true
+}
+
+function _talker_compose_payload(cleanText, quote = '') {
+  if (_talker_is_valid_quote(quote)) return _TALKER_PREFIX + '"' + quote + '" ' + cleanText
+  return _TALKER_PREFIX + cleanText
+}
+
 // Reply text above the first line containing only `---`, with light Markdown removed and capped
 // at `maxLen` UTF-16 code units (avoiding a trailing lone high surrogate).
 function _talker_spoken_text(raw, maxLen = _TALKER_SPOKEN_MAX) {
@@ -962,6 +1115,840 @@ function _talker_xai_http_error(status) {
   if (code === 429) return 'xAI rate limit reached. Try again shortly.'
   if (code !== null && code >= 500 && code <= 599) return 'xAI service error. Try again shortly.'
   return 'Speech request failed.'
+}
+
+function _talker_gemini_http_error(status) {
+  const code = Number.isInteger(status) ? status : null
+  if (code === 400) return 'Gemini refused the key or request: check your Gemini key with Keys.'
+  if (code === 401 || code === 403) return 'The Gemini key does not have permission: check it with Keys.'
+  if (code === 404) {
+    return 'Gemini could not find the model: check the model block in ' + _TALKER_VOICE_CONFIG_LABEL + '.'
+  }
+  if (code === 429) return 'Gemini quota reached: check your Gemini key billing or try again shortly.'
+  if (code !== null && code >= 500 && code <= 599) return 'Gemini service error. Try again shortly.'
+  return 'Summary request failed.'
+}
+
+function _talker_gemini_extract_text(obj) {
+  if (!obj || typeof obj != 'object') return { ok: false, status: 'Could not read summary.' }
+  if (obj.error) return { ok: false, status: 'Summary request failed.' }
+  if (obj.promptFeedback && typeof obj.promptFeedback == 'object' && obj.promptFeedback.blockReason) {
+    return { ok: false, status: 'Gemini blocked the summary request.' }
+  }
+  const cand = Array.isArray(obj.candidates) ? obj.candidates[0] : null
+  if (!cand || typeof cand != 'object') return { ok: false, status: 'Could not read summary.' }
+  if (typeof cand.finishReason == 'string' && _TALKER_GEMINI_BLOCK_REASONS.has(cand.finishReason.toUpperCase())) {
+    return { ok: false, status: 'Gemini blocked the summary request.' }
+  }
+  const content = cand.content
+  if (!content || typeof content != 'object' || !Array.isArray(content.parts)) {
+    return { ok: false, status: 'Could not read summary.' }
+  }
+  if (content.role != null && content.role !== 'model') {
+    return { ok: false, status: 'Could not read summary.' }
+  }
+  const chunks = []
+  for (const part of content.parts) {
+    if (!part || typeof part != 'object') continue
+    if (part.thought === true) continue
+    if (typeof part.text != 'string') continue
+    chunks.push(part.text)
+  }
+  const text = chunks.join('')
+  if (!text.trim()) return { ok: false, status: 'Nothing to speak.' }
+  return { ok: true, text }
+}
+
+// ---- item reading aloud helpers (window._voice)
+
+function _talker_is_connected_el(el) {
+  if (!el || typeof el != 'object') return false
+  if (typeof Element == 'function') return el instanceof Element && el.isConnected === true
+  return el.nodeType === 1 && el.isConnected === true
+}
+
+function _talker_has_highlights() {
+  return (
+    typeof CSS != 'undefined' &&
+    !!CSS &&
+    !!CSS.highlights &&
+    typeof CSS.highlights.set == 'function' &&
+    typeof CSS.highlights.delete == 'function' &&
+    typeof Highlight == 'function'
+  )
+}
+
+function _talker_base64_to_bytes(raw) {
+  if (typeof raw != 'string') return null
+  const clean = raw.replace(/\s+/g, '')
+  if (!clean) return new Uint8Array(0)
+  if (clean.length % 4 !== 0) return null
+  let pad = 0
+  if (clean.endsWith('==')) pad = 2
+  else if (clean.endsWith('=')) pad = 1
+  const outLen = (clean.length / 4) * 3 - pad
+  const out = new Uint8Array(outLen)
+  let o = 0
+  for (let i = 0; i < clean.length; i += 4) {
+    const c0 = _TALKER_B64_CHARS.indexOf(clean[i])
+    const c1 = _TALKER_B64_CHARS.indexOf(clean[i + 1])
+    const isLast = i + 4 === clean.length
+    const p2 = isLast && clean[i + 2] === '=' && clean[i + 3] === '='
+    const p3 = isLast && clean[i + 3] === '='
+    const c2 = p2 ? 0 : _TALKER_B64_CHARS.indexOf(clean[i + 2])
+    const c3 = p3 ? 0 : _TALKER_B64_CHARS.indexOf(clean[i + 3])
+    if (c0 < 0 || c1 < 0 || c2 < 0 || c3 < 0) return null
+    const n = c0 * 262144 + c1 * 4096 + c2 * 64 + c3
+    out[o++] = (n >> 16) & 0xff
+    if (!p2) out[o++] = (n >> 8) & 0xff
+    if (!p3) out[o++] = n & 0xff
+  }
+  return out
+}
+
+function _talker_voice_model() {
+  try {
+    const custom = typeof _item == 'function' ? _item(_TALKER_VOICE_CONFIG_LABEL, { silent: true })?.read?.('model') : null
+    if (typeof custom == 'string') {
+      const trimmed = custom.trim()
+      if (_TALKER_VOICE_MODEL_RE.test(trimmed)) return trimmed
+    }
+  } catch {}
+  return _TALKER_GEMINI_DEFAULT_MODEL
+}
+
+function _talker_voice_cap_spoken(raw, maxChars = _TALKER_VOICE_MAX_SPOKEN) {
+  const text = String(raw ?? '').trim()
+  if (!(maxChars > 0) || text.length <= maxChars) return { text, cutLen: text.length, capped: false }
+  const suffix = _TALKER_VOICE_CUT_SUFFIX
+  if (maxChars <= suffix.length) {
+    let hard = text.slice(0, maxChars)
+    if (hard.length) {
+      const code = hard.charCodeAt(hard.length - 1)
+      if (code >= 0xd800 && code <= 0xdbff) hard = hard.slice(0, -1)
+    }
+    return { text: hard.trim(), cutLen: hard.length, capped: true }
+  }
+  const budget = maxChars - suffix.length
+  let cut = text.slice(0, budget)
+  if (cut.length) {
+    const code = cut.charCodeAt(cut.length - 1)
+    if (code >= 0xd800 && code <= 0xdbff) cut = cut.slice(0, -1)
+  }
+  const half = Math.floor(budget / 2)
+  const sentEnd = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('! '), cut.lastIndexOf('? '))
+  let kept = cut
+  let addDot = false
+  if (sentEnd >= half) {
+    kept = cut.slice(0, sentEnd + 1)
+  } else {
+    const sp = cut.lastIndexOf(' ')
+    if (sp >= half) {
+      kept = cut.slice(0, sp).replace(/[,;:-]+$/, '')
+      addDot = true
+    }
+  }
+  const trimmed = kept.trim()
+  return { text: (addDot ? trimmed + '.' : trimmed) + suffix, cutLen: trimmed.length, capped: true }
+}
+
+function _talker_voice_prepare_reply(raw, maxChars = _TALKER_VOICE_MAX_SPOKEN) {
+  let text = String(raw || '').replace(/\r\n/g, '\n').trim()
+  const hr = text.match(_TALKER_VOICE_HR_RE)
+  if (hr && Number.isInteger(hr.index)) {
+    text = text.slice(0, hr.index).trim()
+  }
+  text = text.replace(_TALKER_VOICE_FENCE_RE, ' Code block omitted. ')
+  text = text.replace(_TALKER_VOICE_LINK_RE, '$1')
+  text = text.replace(_TALKER_VOICE_URL_RE, '')
+  text = text.replace(_TALKER_VOICE_INLINE_CODE_RE, '$1')
+  text = text.replace(_TALKER_VOICE_HEADING_RE, '')
+  text = text.replace(_TALKER_VOICE_BULLET_RE, '')
+  text = text.replace(_TALKER_VOICE_BLOCKQUOTE_RE, '')
+  text = text.replace(_TALKER_VOICE_EMPH_BOLD_RE, '$2')
+  text = text.replace(_TALKER_VOICE_EMPH_ITALIC_RE, '$2')
+  text = text.replace(/\s+/g, ' ').trim()
+  return _talker_voice_cap_spoken(text, maxChars).text
+}
+
+function _talker_voice_find_marker(rawText, marker, limit, cands, requireBoundary = false) {
+  const insideCand = pos => cands.some(c => pos >= c.start && pos < c.end)
+  let searchFrom = Math.min(limit, rawText.length) - marker.length
+  while (searchFrom >= 0) {
+    const idx = rawText.lastIndexOf(marker, searchFrom)
+    if (idx < 0) return -1
+    const atLineStart = idx === 0 || rawText[idx - 1] === '\n'
+    const afterCh = rawText[idx + marker.length]
+    const boundaryOk =
+      !requireBoundary || afterCh === undefined || afterCh === ' ' || afterCh === '\t' || afterCh === '\r' || afterCh === '\n'
+    if (atLineStart && boundaryOk && !insideCand(idx)) return idx
+    searchFrom = idx - 1
+  }
+  return -1
+}
+
+function _talker_voice_detect_reply(item, explicitSection = null) {
+  if (typeof window == 'undefined' || typeof window.__item != 'function' || !item || typeof item != 'object') return null
+  let wantMarker = null
+  if (explicitSection) {
+    const markerHost =
+      typeof explicitSection.getAttribute == 'function' && explicitSection.getAttribute('data-vault-marker')
+        ? explicitSection
+        : typeof explicitSection.closest == 'function'
+          ? explicitSection.closest('[data-vault-marker]')
+          : null
+    wantMarker = markerHost ? markerHost.getAttribute('data-vault-marker') || null : null
+    if (!wantMarker) return null
+  }
+  const refs = [item.id, item.saved_id, item.savedId, ...(Array.isArray(item.ids) ? item.ids : []), item.label].filter(
+    v => typeof v == 'string' && v
+  )
+  const seen = new Set()
+  for (const ref of refs) {
+    if (seen.has(ref)) continue
+    seen.add(ref)
+    let rawText
+    let cands
+    try {
+      const raw = window.__item(ref)
+      rawText = typeof raw?.text == 'string' ? raw.text : null
+      cands = raw?.vaultScan?.candidates
+    } catch {
+      continue
+    }
+    if (typeof rawText != 'string' || !Array.isArray(cands) || !cands.length) continue
+    let prev = 0
+    let valid = true
+    for (const c of cands) {
+      if (
+        !c ||
+        typeof c != 'object' ||
+        !Number.isInteger(c.start) ||
+        !Number.isInteger(c.end) ||
+        c.start < prev ||
+        c.end < c.start ||
+        c.end > rawText.length ||
+        typeof c.source != 'string' ||
+        rawText.slice(c.start, c.end) !== c.source
+      ) {
+        valid = false
+        break
+      }
+      prev = c.end
+    }
+    if (!valid) continue
+    let chosen = null
+    let chosenUserSlice = ''
+    for (const c of cands) {
+      if (c.canonical !== true || typeof c.value != 'string') continue
+      const nl = c.value.indexOf('\n')
+      const head = nl < 0 ? c.value : c.value.slice(0, nl)
+      if (head === _TALKER_VOICE_SPOKEN_HEAD || _TALKER_VOICE_CONTEXT_HEADS.has(head)) continue
+      const agentIdx = _talker_voice_find_marker(rawText, _TALKER_VOICE_AGENT_MARK, c.start, cands, false)
+      if (agentIdx < 0) continue
+      const userBeforeCand = _talker_voice_find_marker(rawText, _TALKER_VOICE_USER_MARK, c.start, cands, true)
+      if (userBeforeCand < 0 || agentIdx <= userBeforeCand) continue
+      if (wantMarker !== null && c.marker !== wantMarker) continue
+      chosen = c
+      chosenUserSlice = rawText.slice(userBeforeCand + _TALKER_VOICE_USER_MARK.length, agentIdx).trimStart()
+    }
+    if (!chosen || !_TALKER_VOICE_USER_RE.test(chosenUserSlice)) continue
+    const spoken = _talker_voice_prepare_reply(chosen.value)
+    if (!spoken) return null
+    return {
+      spoken,
+      marker: typeof chosen.marker == 'string' && chosen.marker ? chosen.marker : null,
+      rawReply: chosen.value,
+    }
+  }
+  return null
+}
+
+function _talker_voice_strip_outer_quotes(raw) {
+  const s = String(raw ?? '').trim()
+  for (const [left, right] of _TALKER_VOICE_QUOTE_PAIRS) {
+    if (s.length >= 2 && s.startsWith(left) && s.endsWith(right)) {
+      const inner = s.slice(left.length, s.length - right.length).trim()
+      if (inner) return inner
+    }
+  }
+  return s
+}
+
+function _talker_voice_strip_outer_fence(text) {
+  const trimmed = String(text ?? '').trim()
+  const lines = trimmed ? trimmed.split(/\r\n|\r|\n/) : []
+  if (lines.length >= 2 && _TALKER_VOICE_FENCE_OPEN_RE.test(lines[0]) && _TALKER_VOICE_FENCE_CLOSE_RE.test(lines[lines.length - 1])) {
+    return lines.slice(1, -1).join('\n').trim()
+  }
+  return trimmed
+}
+
+function _talker_voice_parse_script(rawText) {
+  const cleaned = _talker_voice_strip_outer_fence(rawText)
+  const spokenParts = []
+  let spokenLen = 0
+  const cues = []
+  let pendingQuotes = []
+  let pendingClear = false
+
+  const flushPending = charIdx => {
+    if (pendingQuotes.length) {
+      cues.push({
+        charIndex: charIdx,
+        quote: pendingQuotes[0],
+        quotes: [...pendingQuotes],
+        clear: false,
+      })
+      pendingQuotes = []
+      pendingClear = false
+    } else if (pendingClear) {
+      cues.push({
+        charIndex: charIdx,
+        quote: '',
+        quotes: [],
+        clear: true,
+      })
+      pendingClear = false
+    }
+  }
+
+  for (const rawLine of cleaned ? cleaned.split(/\r\n|\r|\n/) : []) {
+    const m = _TALKER_VOICE_SHOW_LINE_RE.exec(rawLine)
+    if (m) {
+      const arg = m[1].trim()
+      if (_TALKER_VOICE_CLEAR_TOKENS.has(_talker_ascii_lower(arg))) {
+        pendingQuotes = []
+        pendingClear = true
+      } else {
+        const q = _talker_voice_strip_outer_quotes(arg)
+        if (_TALKER_VOICE_CLEAR_TOKENS.has(_talker_ascii_lower(q))) {
+          pendingQuotes = []
+          pendingClear = true
+        } else {
+          pendingClear = false
+          if (!pendingQuotes.includes(q)) pendingQuotes.push(q)
+        }
+      }
+      continue
+    }
+    const line = rawLine.trim()
+    if (!line) continue
+    const sep = spokenParts.length ? ' ' : ''
+    const startIdx = spokenLen + sep.length
+    flushPending(startIdx)
+    spokenParts.push(line)
+    spokenLen = startIdx + line.length
+  }
+  flushPending(spokenLen)
+  return { spoken: spokenParts.join(' '), cues }
+}
+
+function _talker_voice_sentence_cues(spoken) {
+  if (typeof spoken != 'string' || !spoken.trim()) return []
+  const spans = []
+  let start = 0
+  for (const m of spoken.matchAll(_TALKER_VOICE_SENTENCE_SPLIT_RE)) {
+    const sep = m[0]
+    let closeLen = 0
+    while (closeLen < sep.length && _TALKER_VOICE_SENTENCE_CLOSERS.includes(sep[closeLen])) closeLen++
+    spans.push([start, m.index + closeLen])
+    start = m.index + sep.length
+  }
+  if (start < spoken.length) spans.push([start, spoken.length])
+
+  const merged = []
+  for (let [s, e] of spans) {
+    while (s < e && /\s/.test(spoken[s])) s++
+    while (e > s && /\s/.test(spoken[e - 1])) e--
+    if (s >= e) continue
+    if (merged.length) {
+      const [ps, pe] = merged[merged.length - 1]
+      const prev = spoken.slice(ps, pe)
+      if (!spoken.slice(pe, s).includes('\n') && (_TALKER_VOICE_ABBREV_RE.test(prev) || _TALKER_VOICE_ENUM_RE.test(prev))) {
+        merged[merged.length - 1] = [ps, e]
+        continue
+      }
+    }
+    merged.push([s, e])
+  }
+
+  const cues = []
+  for (const [s, e] of merged) {
+    const quote = spoken.slice(s, e).replace(/\s+/g, ' ').trim()
+    if (!/[\p{L}\p{N}]/u.test(quote)) continue
+    cues.push({ charIndex: s, quote, quotes: [quote], clear: false })
+  }
+  return cues
+}
+
+function _talker_voice_valid_timings(graphChars, graphTimes) {
+  if (!Array.isArray(graphChars) || !Array.isArray(graphTimes)) return false
+  const n = Math.min(graphChars.length, graphTimes.length)
+  if (n <= 0) return false
+  for (let i = 0; i < n; i++) {
+    if (typeof graphChars[i] != 'string') return false
+    const pair = graphTimes[i]
+    if (!Array.isArray(pair) || pair.length < 1) return false
+    const start = Number(pair[0])
+    if (!Number.isFinite(start) || start < 0) return false
+    if (pair.length >= 2) {
+      const end = Number(pair[1])
+      if (!Number.isFinite(end) || end < 0) return false
+    }
+  }
+  return true
+}
+
+function _talker_voice_align_cues(spoken, cues, graphChars, graphTimes, duration) {
+  if (typeof spoken != 'string' || !Array.isArray(cues) || !cues.length) return []
+  if (!_talker_voice_valid_timings(graphChars, graphTimes)) return []
+  const nTimes = Math.min(graphChars.length, graphTimes.length)
+  const parts = graphChars.slice(0, nTimes)
+  const aligned = parts.join('')
+  const dur = Number.isFinite(duration) && duration > 0 ? duration : 0
+  const useDirect = aligned === spoken && nTimes === spoken.length
+
+  const advanceStr = (str, idx) => {
+    let i = Math.max(0, Math.min(idx, str.length))
+    while (i < str.length && /\s/.test(str[i])) i++
+    return i
+  }
+  const advanceParts = idx => {
+    let i = Math.max(0, Math.min(idx, nTimes))
+    while (i < nTimes && /^\s*$/.test(parts[i])) i++
+    return i
+  }
+
+  let charStarts = null
+  let alignedLower = ''
+  const offsetToDst = off => {
+    let lo = 0
+    let hi = nTimes - 1
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1
+      if (charStarts[mid] <= off) lo = mid
+      else hi = mid - 1
+    }
+    return lo
+  }
+  if (!useDirect) {
+    charStarts = new Array(nTimes)
+    let off = 0
+    for (let i = 0; i < nTimes; i++) {
+      charStarts[i] = off
+      off += parts[i].length
+    }
+    alignedLower = _talker_ascii_lower(aligned)
+  }
+
+  const timed = []
+  let prevDst = 0
+  for (const cue of cues) {
+    const rawIdx = Number.isInteger(cue?.charIndex) ? Math.max(0, cue.charIndex) : 0
+    let at
+    if (rawIdx >= spoken.length) {
+      at = Math.round(Math.max(0, dur) * 1000) / 1000
+    } else {
+      let dstIdx
+      if (useDirect) {
+        dstIdx = advanceStr(aligned, rawIdx)
+      } else {
+        const s = advanceStr(spoken, rawIdx)
+        if (s >= spoken.length) {
+          dstIdx = nTimes
+        } else if (aligned === spoken) {
+          dstIdx = advanceParts(Math.max(prevDst, offsetToDst(s)))
+        } else {
+          // Fallback when TTS characters differ from spoken text: monotonic local anchor
+          // match inside the remaining aligned text, else monotonic proportional mapping.
+          const minOff = prevDst < nTimes ? charStarts[prevDst] : aligned.length
+          const slice = _talker_ascii_lower(spoken.slice(s, s + 24).trim())
+          let hitOff = -1
+          if (slice.length >= 4) hitOff = alignedLower.indexOf(slice, minOff)
+          if (hitOff < 0 && slice.length > 10) {
+            const shortAnchor = slice.slice(0, 10).trim()
+            if (shortAnchor.length >= 4) hitOff = alignedLower.indexOf(shortAnchor, minOff)
+          }
+          if (hitOff < 0) {
+            const firstWord = slice.match(/[a-z0-9]{4,}/)?.[0] ?? ''
+            if (firstWord) {
+              const propOff = Math.round((s / Math.max(1, spoken.length)) * aligned.length)
+              const winStart = Math.max(minOff, propOff - 80)
+              const winEnd = Math.min(aligned.length, propOff + 80)
+              const found = alignedLower.indexOf(firstWord, winStart)
+              if (found >= 0 && found <= winEnd) hitOff = found
+            }
+          }
+          const mapped =
+            hitOff >= 0
+              ? offsetToDst(hitOff)
+              : Math.min(nTimes - 1, Math.max(prevDst, Math.round((s / Math.max(1, spoken.length)) * nTimes)))
+          dstIdx = advanceParts(Math.max(prevDst, mapped))
+        }
+        prevDst = Math.min(dstIdx, nTimes)
+      }
+      if (dstIdx >= nTimes) {
+        at = Math.round(Math.max(0, dur) * 1000) / 1000
+      } else {
+        const startS = Number(graphTimes[dstIdx][0])
+        at = Math.round(Math.max(0, dur > 0 ? Math.min(startS, dur) : startS) * 1000) / 1000
+      }
+    }
+    timed.push({
+      at,
+      end: Math.round(Math.max(at, dur) * 1000) / 1000,
+      charIndex: rawIdx,
+      quote: String(cue?.quote ?? ''),
+      quotes: Array.isArray(cue?.quotes) ? [...cue.quotes] : [],
+      clear: !!cue?.clear,
+    })
+  }
+  for (let i = 0; i < timed.length - 1; i++) {
+    timed[i].end = Math.max(timed[i].at, timed[i + 1].at)
+  }
+  return timed
+}
+
+function _talker_voice_stop_points(cues, duration) {
+  const dur = Number.isFinite(duration) && duration > 0 ? duration : 0
+  const pts = []
+  for (const c of Array.isArray(cues) ? cues : []) {
+    const at = Number(c?.at) || 0
+    if (c?.clear && dur > 0 && at >= dur - 0.15) continue
+    const val = Math.round(Math.max(0, at) * 1000) / 1000
+    if (!pts.length || Math.abs(val - pts[pts.length - 1]) > 0.05) pts.push(val)
+  }
+  if (pts.length && pts[0] > 0.6) pts.unshift(0)
+  return pts
+}
+
+function _talker_voice_seek_target(cmd, pos, duration, stopPoints) {
+  const cur = Number.isFinite(pos) && pos >= 0 ? pos : 0
+  const hasDur = Number.isFinite(duration) && duration > 0
+  const maxPos = hasDur ? (duration > 0.2 ? Math.max(0, duration - 0.15) : 0) : Infinity
+  const clamp = x => Math.round(Math.max(0, Math.min(maxPos, x)) * 1000) / 1000
+  const pts = Array.isArray(stopPoints) ? stopPoints : []
+  if (cmd === 'next') {
+    for (const pt of pts) {
+      if (pt > cur + 0.15) return clamp(pt)
+    }
+    return clamp(cur + _TALKER_VOICE_SKIP_SECS)
+  }
+  if (cmd === 'prev') {
+    if (!pts.length) return clamp(cur - _TALKER_VOICE_SKIP_SECS)
+    let curIdx = -1
+    for (let i = 0; i < pts.length; i++) {
+      if (pts[i] <= cur + 0.15) curIdx = i
+      else break
+    }
+    if (curIdx < 0) return 0
+    if (cur - pts[curIdx] > _TALKER_VOICE_PREV_RESTART_SECS) return clamp(pts[curIdx])
+    if (curIdx > 0) return clamp(pts[curIdx - 1])
+    return 0
+  }
+  return clamp(cur)
+}
+
+// ---- DOM quote lookup and complement highlight ranges (zero tree mutation)
+
+function _talker_voice_norm_char(ch) {
+  if (ch === '\u2018' || ch === '\u2019' || ch === '\u2032') return "'"
+  if (ch === '\u201c' || ch === '\u201d' || ch === '\u2033') return '"'
+  if (ch === '\u2013' || ch === '\u2014' || ch === '\u2212') return '-'
+  if (ch === '\u00a0') return ' '
+  return ch.toLowerCase()
+}
+
+function _talker_voice_clean_quote(raw) {
+  let s = String(raw || '').trim()
+  s = s.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+  s = s.replace(/`+/g, '').replace(/\*\*|__|~~/g, '').replace(/^\s*[-*+]\s+/, '')
+  let out = ''
+  let prevSpace = true
+  for (let i = 0; i < s.length; i++) {
+    const ch = _talker_voice_norm_char(s[i])
+    if (/\s/.test(ch)) {
+      if (!prevSpace) {
+        out += ' '
+        prevSpace = true
+      }
+    } else {
+      out += ch
+      prevSpace = false
+    }
+  }
+  return out.trim()
+}
+
+function _talker_voice_block_ancestor(node, root) {
+  let el = node.parentElement ?? node.parent ?? null
+  while (el && el !== root) {
+    if (_TALKER_VOICE_BLOCK_TAGS.has(el.tagName)) return el
+    el = el.parentElement ?? el.parent ?? null
+  }
+  return root
+}
+
+function _talker_voice_index_text(root) {
+  const chars = []
+  const nodes = []
+  const offsets = []
+  let prevBlock = null
+  let prevSpace = true
+
+  const visitText = node => {
+    const val = node.nodeValue
+    if (!val) return
+    const blk = _talker_voice_block_ancestor(node, root)
+    if (prevBlock && blk !== prevBlock && !prevSpace) {
+      chars.push(' ')
+      nodes.push(null)
+      offsets.push(0)
+      prevSpace = true
+    }
+    prevBlock = blk
+    for (let i = 0; i < val.length; i++) {
+      const ch = _talker_voice_norm_char(val[i])
+      if (/\s/.test(ch)) {
+        if (!prevSpace) {
+          chars.push(' ')
+          nodes.push(node)
+          offsets.push(i)
+          prevSpace = true
+        }
+      } else {
+        chars.push(ch)
+        nodes.push(node)
+        offsets.push(i)
+        prevSpace = false
+      }
+    }
+  }
+
+  if (typeof document != 'undefined' && typeof document.createTreeWalker == 'function' && typeof NodeFilter != 'undefined') {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+      acceptNode(node) {
+        if (!node.nodeValue) return NodeFilter.FILTER_REJECT
+        const p = node.parentElement
+        if (!p) return NodeFilter.FILTER_REJECT
+        let cur = p
+        while (cur && cur !== root) {
+          if (_TALKER_VOICE_SKIP_TAGS.has(cur.tagName)) return NodeFilter.FILTER_REJECT
+          cur = cur.parentElement
+        }
+        return NodeFilter.FILTER_ACCEPT
+      },
+    })
+    let node
+    while ((node = walker.nextNode())) visitText(node)
+  } else {
+    const walk = el => {
+      for (const child of el.childNodes ?? el.children ?? []) {
+        if (!child) continue
+        if (child.nodeType === 3) {
+          visitText(child)
+        } else if (child.nodeType === 1 && !_TALKER_VOICE_SKIP_TAGS.has(child.tagName)) {
+          walk(child)
+        }
+      }
+    }
+    walk(root)
+  }
+  return { text: chars.join(''), nodes, offsets }
+}
+
+function _talker_voice_range_from_span(idx, start, end) {
+  let s = start
+  let e = end - 1
+  while (s <= e && !idx.nodes[s]) s++
+  while (e >= s && !idx.nodes[e]) e--
+  if (s > e) return null
+  try {
+    const range = document.createRange()
+    range.setStart(idx.nodes[s], idx.offsets[s])
+    range.setEnd(idx.nodes[e], idx.offsets[e] + 1)
+    if (typeof range.getClientRects == 'function' && range.getClientRects().length === 0) return null
+    return range
+  } catch {
+    return null
+  }
+}
+
+function _talker_voice_find_substr(haystack, needle, fromIdx) {
+  if (!needle) return -1
+  const pos = haystack.indexOf(needle, Math.max(0, fromIdx))
+  if (pos >= 0) return pos
+  if (fromIdx > 0) return haystack.indexOf(needle, 0)
+  return -1
+}
+
+function _talker_voice_tokenize_words(str) {
+  const list = []
+  const re = /[a-z0-9]+/gi
+  let m
+  while ((m = re.exec(str))) {
+    list.push({ word: m[0].toLowerCase(), start: m.index, end: m.index + m[0].length })
+  }
+  return list
+}
+
+function _talker_voice_find_word_seq(hayWords, needleWords, fromChar) {
+  const n = needleWords.length
+  if (!n || hayWords.length < n) return null
+  const scan = (startW, endW) => {
+    for (let i = startW; i <= endW; i++) {
+      let ok = true
+      for (let j = 0; j < n; j++) {
+        if (hayWords[i + j].word !== needleWords[j]) {
+          ok = false
+          break
+        }
+      }
+      if (ok) return { start: hayWords[i].start, end: hayWords[i + n - 1].end }
+    }
+    return null
+  }
+  const firstAfter = hayWords.findIndex(w => w.start >= fromChar)
+  const maxStart = hayWords.length - n
+  if (firstAfter >= 0 && firstAfter <= maxStart) {
+    const hit = scan(firstAfter, maxStart)
+    if (hit) return hit
+  }
+  if (firstAfter !== 0) {
+    return scan(0, Math.min(maxStart, firstAfter > 0 ? firstAfter - 1 : maxStart))
+  }
+  return null
+}
+
+function _talker_voice_find_quote(idx, rawQuote, fromChar = 0) {
+  const q = _talker_voice_clean_quote(rawQuote)
+  if (!q || !idx.text) return null
+
+  // 1. Exact normalized substring
+  let searchAt = Math.max(0, fromChar)
+  for (let pass = 0; pass < 2; pass++) {
+    let pos = idx.text.indexOf(q, searchAt)
+    while (pos >= 0 && (pass === 0 || pos < fromChar)) {
+      const r = _talker_voice_range_from_span(idx, pos, pos + q.length)
+      if (r) return { range: r, end: pos + q.length }
+      pos = idx.text.indexOf(q, pos + 1)
+    }
+    if (fromChar <= 0) break
+    searchAt = 0
+  }
+
+  // 2. Ellipsis anchor span: `start words ... end words`
+  const parts = q.split(/\s*(?:\.{3}|\u2026)\s*/).filter(Boolean)
+  if (parts.length === 2 && parts[0].length >= 3 && parts[1].length >= 3) {
+    const sPos = _talker_voice_find_substr(idx.text, parts[0], fromChar)
+    if (sPos >= 0) {
+      const ePos = idx.text.indexOf(parts[1], sPos + parts[0].length)
+      if (ePos >= 0 && ePos - sPos <= _TALKER_VOICE_MAX_ELLIPSIS_SPAN) {
+        const r = _talker_voice_range_from_span(idx, sPos, ePos + parts[1].length)
+        if (r) return { range: r, end: ePos + parts[1].length }
+      }
+    }
+  }
+
+  // 3. Punctuation-stripped word-sequence match
+  const qWords = _talker_voice_tokenize_words(q).map(w => w.word)
+  if (!qWords.length) return null
+  if (!idx.words) idx.words = _talker_voice_tokenize_words(idx.text)
+  const exactW = _talker_voice_find_word_seq(idx.words, qWords, fromChar)
+  if (exactW) {
+    const r = _talker_voice_range_from_span(idx, exactW.start, exactW.end)
+    if (r) return { range: r, end: exactW.end }
+  }
+
+  // 4. Longest contiguous word run fallback (>= 3 words and >= 60% of quote words)
+  const minLen = Math.max(3, Math.ceil(qWords.length * 0.6))
+  if (qWords.length >= 4) {
+    for (let len = qWords.length - 1; len >= minLen; len--) {
+      for (let off = 0; off <= qWords.length - len; off++) {
+        const hit = _talker_voice_find_word_seq(idx.words, qWords.slice(off, off + len), fromChar)
+        if (hit) {
+          const r = _talker_voice_range_from_span(idx, hit.start, hit.end)
+          if (r) return { range: r, end: hit.end }
+        }
+      }
+    }
+  }
+  return null
+}
+
+function _talker_voice_complement_ranges(root, keepRanges) {
+  if (!root || !keepRanges.length) return []
+  const S2S = typeof Range != 'undefined' ? Range.START_TO_START : 0
+  const S2E = typeof Range != 'undefined' ? Range.START_TO_END : 1
+  const E2E = typeof Range != 'undefined' ? Range.END_TO_END : 2
+  const sorted = keepRanges
+    .map(r => r.cloneRange())
+    .filter(r => !r.collapsed && (typeof root.contains != 'function' || root.contains(r.commonAncestorContainer)))
+    .sort((a, b) => a.compareBoundaryPoints(S2S, b))
+  if (!sorted.length) return []
+
+  const merged = [sorted[0]]
+  for (let i = 1; i < sorted.length; i++) {
+    const prev = merged[merged.length - 1]
+    const cur = sorted[i]
+    if (prev.compareBoundaryPoints(S2E, cur) >= 0) {
+      if (cur.compareBoundaryPoints(E2E, prev) > 0) {
+        prev.setEnd(cur.endContainer, cur.endOffset)
+      }
+    } else {
+      merged.push(cur)
+    }
+  }
+
+  const out = []
+  let curNode = root
+  let curOffset = 0
+  for (const kr of merged) {
+    const gap = document.createRange()
+    gap.setStart(curNode, curOffset)
+    gap.setEnd(kr.startContainer, kr.startOffset)
+    if (!gap.collapsed) out.push(gap)
+    curNode = kr.endContainer
+    curOffset = kr.endOffset
+  }
+  const tail = document.createRange()
+  tail.setStart(curNode, curOffset)
+  tail.setEnd(root, (root.childNodes ?? root.children ?? []).length)
+  if (!tail.collapsed) out.push(tail)
+  return out
+}
+
+function _talker_voice_scroll_range(range) {
+  try {
+    const rect = range.getBoundingClientRect()
+    if (!rect || (rect.width === 0 && rect.height === 0)) return
+    const pad = 48
+    if (rect.top >= pad && rect.bottom <= window.innerHeight - pad) return
+    const elemType = typeof Node != 'undefined' ? Node.ELEMENT_NODE : 1
+    const startEl =
+      range.startContainer.nodeType === elemType
+        ? range.startContainer
+        : range.startContainer.parentElement ?? range.startContainer.parent ?? null
+    if (startEl && typeof startEl.scrollIntoView == 'function') {
+      startEl.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' })
+    }
+  } catch {}
+}
+
+// The one class lookup permitted on the handed section frame: its `.inert-markdown` child
+// where present, else the frame itself.
+function _talker_voice_scope(section) {
+  if (!_talker_is_connected_el(section)) return null
+  let md = null
+  try {
+    if (typeof section.querySelector == 'function') {
+      md = section.querySelector(':scope > .inert-markdown')
+    }
+  } catch {
+    md = null
+  }
+  return md && _talker_is_connected_el(md) ? md : section
 }
 
 function _talker_status_text(raw) {
@@ -1181,6 +2168,7 @@ function _talker_initial_state() {
     newChat: false,
     hasReplay: false,
     draft: '',
+    quote: '',
     finalText: '',
     interimText: '',
     status: '',
@@ -1188,6 +2176,9 @@ function _talker_initial_state() {
     chatId: null,
     micReady: false,
     finalizing: false,
+    readStage: '',
+    readTarget: '',
+    canPlay: false,
   }
 }
 
@@ -1239,11 +2230,14 @@ function _talker_transition(state, event) {
         newChat: !!event.newChat,
         hasReplay: threadChanged ? false : state.hasReplay,
         draft: '',
+        quote: _talker_is_valid_quote(event.quote) ? event.quote : '',
         finalText: '',
         interimText: '',
         chatId: null,
         micReady: false,
         finalizing: false,
+        readStage: '',
+        readTarget: '',
         status: event.status ?? 'Starting microphone...',
       }
     case 'MIC_READY':
@@ -1258,11 +2252,14 @@ function _talker_transition(state, event) {
         newChat: false,
         hasReplay: threadChanged ? false : state.hasReplay,
         draft: '',
+        quote: '',
         finalText: '',
         interimText: '',
         chatId: null,
         micReady: false,
         finalizing: false,
+        readStage: '',
+        readTarget: '',
         status: event.status ?? '',
       }
     case 'TRANSCRIPT':
@@ -1284,12 +2281,15 @@ function _talker_transition(state, event) {
         newChat: false,
         hasReplay: threadChanged ? false : state.hasReplay,
         draft: '',
+        quote: '',
         finalText: '',
         interimText: '',
         micReady: false,
         finalizing: false,
         chatId: event.chatId ?? null,
         chatName: event.chatName ?? '',
+        readStage: '',
+        readTarget: '',
         status: event.status ?? 'Creating chat...',
       }
     case 'WAIT_STATUS':
@@ -1319,16 +2319,55 @@ function _talker_transition(state, event) {
     case 'STOP_SPEAK':
       if (state.phase !== 'speaking') return state
       return { ...state, phase: 'idle', status: event.status ?? 'Stopped.' }
+    case 'START_READ':
+      return {
+        ...state,
+        open: true,
+        phase: 'reading',
+        readStage: event.readStage ?? 'summarizing',
+        readTarget: typeof event.readTarget == 'string' ? event.readTarget : '',
+        draft: '',
+        quote: '',
+        finalText: '',
+        interimText: '',
+        chatId: null,
+        micReady: false,
+        finalizing: false,
+        status: event.status ?? 'Summarizing...',
+      }
+    case 'READ_STAGE':
+      if (state.phase !== 'reading') return state
+      return {
+        ...state,
+        readStage: event.readStage ?? state.readStage,
+        status: event.status !== undefined ? event.status : state.status,
+      }
+    case 'READ_DONE':
+      if (state.phase !== 'reading') return state
+      return { ...state, phase: 'idle', readStage: '', readTarget: '', status: event.status ?? '' }
+    case 'STOP_READ':
+      if (state.phase !== 'reading') return state
+      return { ...state, phase: 'idle', readStage: '', readTarget: '', status: event.status ?? 'Stopped.' }
     case 'DISCARD_DRAFT':
       if (state.phase !== 'idle' || !state.draft) return state
-      return { ...state, draft: '', newChat: false, status: event.status ?? '' }
+      return { ...state, draft: '', quote: '', newChat: false, status: event.status ?? '' }
     case 'CANCEL': {
       if (state.phase !== 'listening' && state.phase !== 'waiting') return state
       const draft = typeof event.draft == 'string' ? event.draft : ''
+      const quote = draft
+        ? event.quote !== undefined
+          ? _talker_is_valid_quote(event.quote)
+            ? event.quote
+            : ''
+          : _talker_is_valid_quote(state.quote)
+            ? state.quote
+            : ''
+        : ''
       return {
         ...state,
         phase: 'idle',
         draft,
+        quote,
         newChat: draft ? (event.newChat !== undefined ? !!event.newChat : state.newChat) : false,
         finalText: '',
         interimText: '',
@@ -1340,17 +2379,29 @@ function _talker_transition(state, event) {
     }
     case 'FAIL': {
       const draft = typeof event.draft == 'string' ? event.draft : ''
+      const quote = draft
+        ? event.quote !== undefined
+          ? _talker_is_valid_quote(event.quote)
+            ? event.quote
+            : ''
+          : _talker_is_valid_quote(state.quote)
+            ? state.quote
+            : ''
+        : ''
       return {
         ...state,
         open: true,
         phase: 'idle',
         draft,
+        quote,
         newChat: draft ? (event.newChat !== undefined ? !!event.newChat : state.newChat) : false,
         finalText: '',
         interimText: '',
         chatId: null,
         micReady: false,
         finalizing: false,
+        readStage: '',
+        readTarget: '',
         hasReplay: event.hasReplay !== undefined ? !!event.hasReplay : state.hasReplay,
         status: event.status ?? 'Error.',
       }
@@ -1358,17 +2409,21 @@ function _talker_transition(state, event) {
     case 'SET_STATUS':
       return state.open ? { ...state, status: event.status ?? '' } : state
     case 'CLOSE':
-      if (state.phase !== 'idle') return state
+      if (state.phase !== 'idle' && state.phase !== 'reading') return state
       return {
         ...state,
         open: false,
+        phase: 'idle',
         thread: state.thread?.unnamed === true ? null : state.thread,
         newChat: false,
         draft: '',
+        quote: '',
         finalText: '',
         interimText: '',
         chatId: null,
         finalizing: false,
+        readStage: '',
+        readTarget: '',
         status: '',
       }
     default:
@@ -1395,6 +2450,9 @@ function _talker_buttons(state) {
       return out
     }
     const out = [{ id: 'talk', label: 'Talk', primary: true, weight: 2 }]
+    if (state.canPlay) {
+      out.push({ id: 'play', label: 'Play', title: 'Read aloud', weight: 1 })
+    }
     if (state.thread) {
       out.push({
         id: 'tell_me',
@@ -1430,6 +2488,22 @@ function _talker_buttons(state) {
       { id: 'stop', label: 'Stop', primary: true, weight: 2 },
       { id: 'talk', label: 'Talk', weight: 1 },
     ]
+  }
+  if (state.phase === 'reading') {
+    const out = []
+    if (state.readStage === 'playing' || state.readStage === 'paused') {
+      out.push({
+        id: 'read_toggle',
+        label: state.readStage === 'paused' ? 'Resume' : 'Pause',
+        primary: true,
+        weight: 2,
+      })
+      out.push({ id: 'read_prev', label: 'Back', weight: 1 })
+      out.push({ id: 'read_next', label: 'Next', weight: 1 })
+    }
+    out.push({ id: 'read_stop', label: 'Stop', weight: 1 })
+    out.push({ id: 'close', label: 'Close', place: 'head' })
+    return out
   }
   return []
 }
@@ -1486,7 +2560,7 @@ function _talker_is_unavailable() {
 }
 
 function _talker_read_keys(storage = _talker_default_storage()) {
-  if (_talker_is_shared_origin() || !storage) return { soniox: '', xai: '' }
+  if (_talker_is_shared_origin() || !storage) return { soniox: '', xai: '', gemini: '' }
   const read = key => {
     try {
       const val = storage.getItem(key)
@@ -1498,12 +2572,13 @@ function _talker_read_keys(storage = _talker_default_storage()) {
   return {
     soniox: read(_TALKER_KEY_SPECS[0].storageKey),
     xai: read(_TALKER_KEY_SPECS[1].storageKey),
+    gemini: read(_TALKER_KEY_SPECS[2].storageKey),
   }
 }
 
 function _talker_secret_values(storage = _talker_default_storage()) {
   const keys = _talker_read_keys(storage)
-  return [keys.soniox, keys.xai].filter(Boolean)
+  return [keys.soniox, keys.xai, keys.gemini].filter(Boolean)
 }
 
 function _talker_forget_keys(storage = _talker_default_storage()) {
@@ -1702,10 +2777,18 @@ function _talker_play_tone_on(ctx, kind) {
 }
 
 function _talker_media_action(command, state) {
-  if (command !== 'play' && command !== 'pause') return null
-  const primary = _talker_buttons(state).find(b => b.primary)
-  if (!primary || primary.disabled) return null
-  return primary.id
+  if (command === 'play' || command === 'pause') {
+    const primary = _talker_buttons(state).find(b => b.primary)
+    if (!primary || primary.disabled) return null
+    return primary.id
+  }
+  if (command === 'nexttrack' || command === 'previoustrack') {
+    const wantId = command === 'nexttrack' ? 'read_next' : 'read_prev'
+    const btn = _talker_buttons(state).find(b => b.id === wantId)
+    if (!btn || btn.disabled) return null
+    return btn.id
+  }
+  return null
 }
 
 // Modal.svelte natively supports one `<input id="modal-input">`, so ask one plain-text dialog per
@@ -1714,19 +2797,22 @@ function _talker_media_action(command, state) {
 async function _talker_ensure_keys(
   storage = _talker_default_storage(),
   modalFn = typeof window != 'undefined' ? window._modal : null,
-  { onLastConfirm = null, shouldContinue = null } = {}
+  { onLastConfirm = null, shouldContinue = null, fields = null } = {}
 ) {
   if (_talker_is_shared_origin() || _talker_is_fixed_shared_view() || !storage) return null
   const current = _talker_read_keys(storage)
-  const missing = _TALKER_KEY_SPECS.filter(spec => !current[spec.field])
+  const wanted = Array.isArray(fields) && fields.length ? fields : _TALKER_CHAT_KEY_FIELDS
+  const allowed = new Set(wanted)
+  const missing = _TALKER_KEY_SPECS.filter(spec => allowed.has(spec.field) && !current[spec.field])
   if (!missing.length) return current
   if (typeof modalFn != 'function') return null
   const entered = {}
   for (let i = 0; i < missing.length; i++) {
     const spec = missing[i]
     const isLast = i === missing.length - 1
+    const subject = spec.field === 'gemini' ? 'Voice reading' : 'Voice chat'
     const content =
-      `Voice chat needs your ${spec.label} API key for ${spec.purpose}. ` +
+      `${subject} needs your ${spec.label} API key for ${spec.purpose}. ` +
       `Create one at <a href="${spec.url}" target="_blank" rel="noopener noreferrer">${spec.host}</a>. ` +
       'Saved only in this browser\'s local storage.'
     const opts = {
@@ -1752,6 +2838,7 @@ async function _talker_ensure_keys(
   return {
     soniox: entered.soniox ?? current.soniox,
     xai: entered.xai ?? current.xai,
+    gemini: entered.gemini ?? current.gemini,
   }
 }
 
@@ -1781,7 +2868,7 @@ function _talker_create_alert_message(alertText, isFollowUp) {
   return isFollowUp ? 'Could not create the follow-up chat.' : 'Could not create chat.'
 }
 
-async function _talker_create_chat(cleanText, parentThread, { onNamed = null, isAborted = null } = {}) {
+async function _talker_create_chat(cleanText, parentThread, { onNamed = null, isAborted = null, quote = '' } = {}) {
   if (_talker_is_unavailable()) {
     return { ok: false, error: _TALKER_UNAVAILABLE_MSG }
   }
@@ -1790,7 +2877,7 @@ async function _talker_create_chat(cleanText, parentThread, { onNamed = null, is
   }
   const getItem = typeof _item == 'function' ? ref => _item(ref, { silent: true }) : () => null
   const existsFn = typeof _exists == 'function' ? ref => !!_exists(ref) : ref => !!getItem(ref)
-  const payload = _TALKER_PREFIX + cleanText
+  const payload = _talker_compose_payload(cleanText, quote)
 
   if (!parentThread) {
     const useRawList = Array.isArray(window.__items)
@@ -2046,6 +3133,11 @@ function _talker_reconcile() {
     return
   }
   if (window._voice_talk !== held.fn) window._voice_talk = held.fn
+  if (typeof window._voice != 'function') {
+    window._voice = held.voiceFn
+  } else if (window._voice !== held.voiceFn) {
+    held.withdrawVoice?.()
+  }
   held.sync()
 }
 
@@ -2055,14 +3147,20 @@ function _talker_create() {
     item: _talker_id,
     disposed: false,
     fn: null,
+    voiceFn: null,
     state: _talker_initial_state(),
     sync: null,
+    withdrawVoice: null,
     dispose: null,
   }
 
   let gen = 0
   let audioGen = 0
   let audioUrl = null
+  let activeRead = null
+  let readCache = null
+  let dimmedEl = null
+  let activeVoiceEl = null
   let capture = null
   let pollTimer = null
   let pollFn = null
@@ -2491,6 +3589,61 @@ function _talker_create() {
   audio.preload = 'auto'
 
   const stopProp = e => e.stopPropagation()
+  const preventTake = e => {
+    e.preventDefault()
+    e.stopPropagation()
+  }
+  const isNodeInOwnUi = node => {
+    if (!node) return false
+    for (const root of [panel, launcher, cover]) {
+      if (!root) continue
+      if (node === root) return true
+      if (typeof root.contains == 'function') {
+        try {
+          if (root.contains(node)) return true
+        } catch {}
+      }
+      let cur = node
+      while (cur) {
+        if (cur === root) return true
+        cur = cur.parentNode ?? cur.parent ?? null
+      }
+    }
+    return false
+  }
+  const isSelectionInOwnUi = () => {
+    try {
+      const sel = typeof window.getSelection == 'function' ? window.getSelection() : null
+      if (!sel || sel.isCollapsed) return false
+      if (isNodeInOwnUi(sel.anchorNode) || isNodeInOwnUi(sel.focusNode)) return true
+      if (typeof sel.rangeCount == 'number' && sel.rangeCount > 0 && typeof sel.getRangeAt == 'function') {
+        const range = sel.getRangeAt(0)
+        if (
+          isNodeInOwnUi(range?.startContainer) ||
+          isNodeInOwnUi(range?.endContainer) ||
+          isNodeInOwnUi(range?.commonAncestorContainer)
+        ) {
+          return true
+        }
+      }
+    } catch {
+      return false
+    }
+    return false
+  }
+  const readSelectionQuote = () => {
+    if (self.disposed || !_talker_live()) return ''
+    if (isSelectionInOwnUi()) return ''
+    let raw = ''
+    try {
+      const fn = window._selection_quote
+      if (typeof fn != 'function') return ''
+      raw = fn.call(window)
+    } catch {
+      return ''
+    }
+    return _talker_is_valid_quote(raw) ? raw : ''
+  }
   for (const ev of ['pointerdown', 'mousedown', 'touchstart', 'click']) {
     panel.addEventListener(ev, stopProp)
   }
@@ -2536,10 +3689,12 @@ function _talker_create() {
     )
     if (self.state.open && isMediaActive()) startKeepaliveAudio()
   }
-  for (const ev of ['pointerdown', 'mousedown', 'touchstart']) {
-    launcher.addEventListener(ev, stopProp)
-  }
+  launcher.addEventListener('pointerdown', stopProp)
+  launcher.addEventListener('mousedown', preventTake)
+  launcher.addEventListener('touchstart', stopProp, { passive: true })
+  launcher.addEventListener('contextmenu', preventTake)
   launcher.addEventListener('click', e => {
+    e.preventDefault()
     e.stopPropagation()
     openFromLauncher()
   })
@@ -2579,11 +3734,466 @@ function _talker_create() {
     tickAudioPlayId = null
     audio.onended = null
     audio.onerror = null
+    audio.ontimeupdate = null
+    audio.onseeked = null
     try {
       audio.pause()
       audio.currentTime = 0
     } catch {}
     clearStatusAudioUrl()
+  }
+
+  function readVoiceReady() {
+    try {
+      return typeof window._voice_ready == 'function' && window._voice_ready() === true
+    } catch {
+      return false
+    }
+  }
+
+  function scheduleCanPlaySync() {
+    Promise.resolve().then(() => {
+      if (self.disposed || !_talker_live() || !self.state.open || self.state.phase !== 'idle' || self.state.draft) return
+      if (readVoiceReady() !== self.state.canPlay) render()
+    })
+  }
+
+  function clearReadCache() {
+    if (!readCache) return
+    const prev = readCache
+    readCache = null
+    try {
+      URL.revokeObjectURL(prev.blobUrl)
+    } catch {}
+  }
+
+  function setReadCache(entry) {
+    if (readCache && readCache.blobUrl !== entry?.blobUrl) clearReadCache()
+    readCache = entry
+  }
+
+  function clearReadHighlight() {
+    try {
+      if (typeof CSS != 'undefined' && CSS && CSS.highlights && typeof CSS.highlights.delete == 'function') {
+        CSS.highlights.delete(_TALKER_HL_DIM)
+        CSS.highlights.delete(_TALKER_HL_SOFT)
+      }
+    } catch {}
+    if (dimmedEl) {
+      try {
+        dimmedEl.removeAttribute(_TALKER_DIM_ATTR)
+      } catch {}
+      dimmedEl = null
+    }
+  }
+
+  function clearReadActiveClass() {
+    if (!activeVoiceEl) return
+    const el = activeVoiceEl
+    activeVoiceEl = null
+    try {
+      el.classList?.remove?.(_TALKER_ACTIVE_CLASS)
+    } catch {}
+  }
+
+  function setReadActiveClass(el) {
+    if (activeVoiceEl && activeVoiceEl !== el) clearReadActiveClass()
+    if (!el || !_talker_is_connected_el(el)) return
+    try {
+      el.classList?.add?.(_TALKER_ACTIVE_CLASS)
+      activeVoiceEl = el
+    } catch {}
+  }
+
+  function applyReadDim(scope, dimRanges, softDim) {
+    if (dimmedEl && dimmedEl !== scope) {
+      try {
+        dimmedEl.removeAttribute(_TALKER_DIM_ATTR)
+      } catch {}
+      dimmedEl = null
+    }
+    if (_talker_has_highlights() && scope && _talker_is_connected_el(scope) && dimRanges.length) {
+      const hlName = softDim ? _TALKER_HL_SOFT : _TALKER_HL_DIM
+      const otherHl = softDim ? _TALKER_HL_DIM : _TALKER_HL_SOFT
+      try {
+        CSS.highlights.delete(otherHl)
+        CSS.highlights.set(hlName, new Highlight(...dimRanges))
+        scope.setAttribute(_TALKER_DIM_ATTR, softDim ? 'soft' : 'hard')
+        dimmedEl = scope
+        return true
+      } catch {
+        clearReadHighlight()
+        return false
+      }
+    }
+    clearReadHighlight()
+    return false
+  }
+
+  function createReadCueSync(scope, cues, { softDim = false, autoScroll = true } = {}) {
+    if (!scope || !_talker_is_connected_el(scope) || !_talker_has_highlights() || !Array.isArray(cues) || !cues.length) {
+      return null
+    }
+    const idx = _talker_voice_index_text(scope)
+    let cursor = 0
+    const resolved = []
+    for (const cue of cues) {
+      if (!cue || cue.clear) {
+        resolved.push([])
+        continue
+      }
+      const quotes = Array.isArray(cue.quotes) && cue.quotes.length ? cue.quotes : cue.quote ? [cue.quote] : []
+      const ranges = []
+      for (const q of quotes) {
+        const hit = _talker_voice_find_quote(idx, q, cursor)
+        if (hit) {
+          cursor = hit.end
+          ranges.push(hit.range)
+        }
+      }
+      resolved.push(ranges)
+    }
+    return {
+      paint(cueIdx) {
+        const cue = cues[cueIdx]
+        if (!cue || cue.clear || !_talker_is_connected_el(scope)) {
+          clearReadHighlight()
+          return 0
+        }
+        const ranges = (resolved[cueIdx] || []).filter(r => {
+          try {
+            return (
+              r.startContainer?.isConnected !== false &&
+              r.endContainer?.isConnected !== false &&
+              (typeof r.getClientRects != 'function' || r.getClientRects().length > 0)
+            )
+          } catch {
+            return false
+          }
+        })
+        if (!ranges.length) {
+          clearReadHighlight()
+          return 0
+        }
+        const dimRanges = _talker_voice_complement_ranges(scope, ranges)
+        applyReadDim(scope, dimRanges, softDim)
+        if (autoScroll) _talker_voice_scroll_range(ranges[0])
+        return ranges.length
+      },
+    }
+  }
+
+  function clearReadCueTimer(read) {
+    if (read && read.cueTimer != null) {
+      clearTimeout(read.cueTimer)
+      read.cueTimer = null
+    }
+  }
+
+  function syncReadCue(read, posSec) {
+    if (!read || activeRead !== read || self.disposed || !_talker_live()) return
+    clearReadCueTimer(read)
+    if (!read.cueSync || !read.cues.length) {
+      clearReadHighlight()
+      return
+    }
+    const pos = Math.max(0, Number(posSec) || 0)
+    let activeIdx = -1
+    for (let i = 0; i < read.cues.length; i++) {
+      if ((Number(read.cues[i].at) || 0) <= pos + 0.025) activeIdx = i
+      else break
+    }
+    if (activeIdx !== read.lastCueIdx) {
+      read.lastCueIdx = activeIdx
+      if (activeIdx >= 0) read.cueSync.paint(activeIdx)
+      else clearReadHighlight()
+    }
+    if (self.state.phase === 'reading' && self.state.readStage === 'playing') {
+      const nextIdx = activeIdx + 1
+      if (nextIdx < read.cues.length) {
+        const nextAt = Number(read.cues[nextIdx].at) || 0
+        const delayMs = Math.max(15, Math.round((nextAt - pos) * 1000))
+        read.cueTimer = setTimeout(() => {
+          if (activeRead !== read || self.disposed || !_talker_live()) return
+          if (self.state.phase !== 'reading' || self.state.readStage !== 'playing') return
+          const nowPos = Number.isFinite(audio.currentTime) ? audio.currentTime : nextAt
+          syncReadCue(read, Math.max(nowPos, nextAt))
+        }, delayMs)
+      }
+    }
+  }
+
+  function endReading({ outcome = 'resolve', status = '', dispatchState = true } = {}) {
+    const read = activeRead
+    if (!read) {
+      clearReadHighlight()
+      clearReadActiveClass()
+      return
+    }
+    activeRead = null
+    clearReadCueTimer(read)
+    if (read.abortCtrl) {
+      const ac = read.abortCtrl
+      read.abortCtrl = null
+      try {
+        ac.abort()
+      } catch {}
+    }
+    if (read.signal && read.onAbort) {
+      try {
+        read.signal.removeEventListener('abort', read.onAbort)
+      } catch {}
+    }
+    stopAudio()
+    clearReadHighlight()
+    clearReadActiveClass()
+    if (dispatchState && !self.disposed && _talker_live() && self.state.phase === 'reading') {
+      if (outcome === 'reject') {
+        dispatch({ type: 'FAIL', status: status || 'Voice reading failed.' })
+      } else if (status === '') {
+        dispatch({ type: 'READ_DONE', status: '' })
+      } else {
+        dispatch({ type: 'STOP_READ', status })
+      }
+    }
+    if (!read.settled) {
+      read.settled = true
+      if (outcome === 'reject') read.reject(new Error(status || 'Voice reading failed.'))
+      else read.resolve()
+      scheduleCanPlaySync()
+    }
+  }
+
+  function startReadPlayback(read, entry) {
+    if (activeRead !== read || self.disposed || !_talker_live()) return
+    stopStatusSpeech()
+    stopAudio()
+    const playId = audioGen
+    read.playId = playId
+    read.cues = entry.timedCues
+    read.stopPoints = entry.stopPoints
+    read.duration = entry.duration
+    read.lastCueIdx = -2
+    audio.muted = false
+    audio.src = entry.blobUrl
+    try {
+      audio.currentTime = 0
+    } catch {}
+    audio.ontimeupdate = () => {
+      if (activeRead !== read || audioGen !== playId || self.disposed || !_talker_live()) return
+      syncReadCue(read, Number.isFinite(audio.currentTime) ? audio.currentTime : 0)
+    }
+    audio.onseeked = () => {
+      if (activeRead !== read || audioGen !== playId || self.disposed || !_talker_live()) return
+      syncReadCue(read, Number.isFinite(audio.currentTime) ? audio.currentTime : 0)
+    }
+    audio.onended = () => {
+      if (activeRead !== read || audioGen !== playId || self.disposed || !_talker_live()) return
+      endReading({ outcome: 'resolve', status: '' })
+      if (self.state.open && isMediaActive()) startKeepaliveAudio()
+    }
+    audio.onerror = () => {
+      if (activeRead !== read || audioGen !== playId || self.disposed || !_talker_live()) return
+      endReading({ outcome: 'reject', status: 'Could not play audio.' })
+    }
+    if (self.state.phase !== 'reading') {
+      dispatch({ type: 'START_READ', readStage: 'playing', readTarget: read.targetLabel, status: 'Playing...' })
+    } else {
+      dispatch({ type: 'READ_STAGE', readStage: 'playing', status: 'Playing...' })
+    }
+    if (activeRead !== read) return
+    syncReadCue(read, 0)
+    try {
+      const p = audio.play()
+      if (p && typeof p.catch == 'function') {
+        p.catch(() => {
+          if (activeRead !== read || audioGen !== playId || self.disposed || !_talker_live()) return
+          endReading({ outcome: 'reject', status: 'Could not start playback. Tap Play to try again.' })
+        })
+      }
+    } catch {
+      endReading({ outcome: 'reject', status: 'Could not start playback. Tap Play to try again.' })
+      return
+    }
+    if (self.state.open && isMediaActive()) setMediaPlaybackPlaying()
+  }
+
+  async function runReadingPipeline(read, opts) {
+    let xaiKey = opts.xaiKey
+    let geminiKey = opts.geminiKey || ''
+    const { isDirect, voiceReply, prompt, model, cacheKey, softDim, autoScroll } = opts
+    const isStale = () =>
+      activeRead !== read || self.disposed || !_talker_live() || !!read.abortCtrl?.signal?.aborted
+    const liveSecrets = () => [...new Set([..._talker_secret_values(), xaiKey, geminiKey].filter(Boolean))]
+    try {
+      let spoken = ''
+      let rawCues = []
+      let rawSource = ''
+      if (isDirect) {
+        rawSource = voiceReply.rawReply
+        spoken = voiceReply.spoken
+        rawCues = _talker_voice_sentence_cues(spoken)
+      } else {
+        const secrets = liveSecrets()
+        if (_talker_contains_key(prompt, secrets) || _talker_contains_key(model, secrets)) {
+          endReading({ outcome: 'reject', status: 'Not sent: text matched a saved API key.' })
+          return
+        }
+        let chatResp
+        let chatObj
+        let readingChat = false
+        try {
+          const geminiUrl = _TALKER_GEMINI_API_BASE + model + ':generateContent'
+          chatResp = await fetch(geminiUrl, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-goog-api-key': geminiKey,
+            },
+            body: JSON.stringify({
+              contents: [{ role: 'user', parts: [{ text: prompt }] }],
+              generationConfig: {
+                thinkingConfig: {
+                  thinkingLevel: _TALKER_GEMINI_THINKING_LEVEL,
+                },
+              },
+            }),
+            ...(read.abortCtrl ? { signal: read.abortCtrl.signal } : {}),
+          })
+          if (isStale()) return
+          if (!chatResp?.ok) {
+            endReading({ outcome: 'reject', status: _talker_gemini_http_error(chatResp?.status) })
+            return
+          }
+          readingChat = true
+          chatObj = await chatResp.json()
+        } catch (err) {
+          if (!isStale() && err?.name !== 'AbortError') {
+            endReading({ outcome: 'reject', status: readingChat ? 'Could not read summary.' : 'Summary request failed.' })
+          }
+          return
+        }
+        if (isStale()) return
+        const extracted = _talker_gemini_extract_text(chatObj)
+        if (!extracted.ok) {
+          endReading({ outcome: 'reject', status: extracted.status })
+          return
+        }
+        const rawScript = extracted.text
+        rawSource = rawScript
+        const parsed = _talker_voice_parse_script(rawScript)
+        const capped = _talker_voice_cap_spoken(parsed.spoken, _TALKER_VOICE_MAX_SPOKEN)
+        spoken = capped.text
+        rawCues = capped.capped ? parsed.cues.filter(c => c.charIndex < capped.cutLen) : parsed.cues
+        if (!spoken) {
+          endReading({ outcome: 'reject', status: 'Nothing to speak.' })
+          return
+        }
+        const postSecrets = liveSecrets()
+        if (_talker_contains_key(rawScript, postSecrets) || _talker_contains_key(spoken, postSecrets)) {
+          endReading({ outcome: 'reject', status: 'Not spoken: text matched a saved API key.' })
+          return
+        }
+        dispatch({ type: 'READ_STAGE', readStage: 'synthesizing', status: 'Generating speech...' })
+        if (isStale()) return
+      }
+
+      if (!spoken) {
+        endReading({ outcome: 'reject', status: 'Nothing to speak.' })
+        return
+      }
+      const ttsSecrets = liveSecrets()
+      if (_talker_contains_key(rawSource, ttsSecrets) || _talker_contains_key(spoken, ttsSecrets)) {
+        endReading({ outcome: 'reject', status: 'Not spoken: text matched a saved API key.' })
+        return
+      }
+      let ttsResp
+      let ttsObj
+      let readingTts = false
+      try {
+        ttsResp = await fetch(_TALKER_XAI_TTS_URL, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+            Authorization: 'Bearer ' + xaiKey,
+          },
+          body: JSON.stringify({
+            text: spoken,
+            voice_id: _TALKER_XAI_VOICE,
+            language: 'auto',
+            with_timestamps: true,
+            output_format: {
+              codec: 'mp3',
+              sample_rate: 24000,
+              bit_rate: 128000,
+            },
+          }),
+          ...(read.abortCtrl ? { signal: read.abortCtrl.signal } : {}),
+        })
+        if (isStale()) return
+        if (!ttsResp?.ok) {
+          endReading({ outcome: 'reject', status: _talker_xai_http_error(ttsResp?.status) })
+          return
+        }
+        const ctype =
+          typeof ttsResp.headers?.get == 'function' ? String(ttsResp.headers.get('content-type') || '').toLowerCase() : ''
+        if (ctype && !ctype.includes('json')) {
+          endReading({ outcome: 'reject', status: 'Could not read audio reply.' })
+          return
+        }
+        readingTts = true
+        ttsObj = await ttsResp.json()
+      } catch (err) {
+        if (!isStale() && err?.name !== 'AbortError') {
+          endReading({ outcome: 'reject', status: readingTts ? 'Could not read audio reply.' : 'Speech request failed.' })
+        }
+        return
+      }
+      if (isStale()) return
+      if (!ttsObj || typeof ttsObj != 'object' || typeof ttsObj.audio != 'string') {
+        endReading({ outcome: 'reject', status: 'Could not read audio reply.' })
+        return
+      }
+      const bytes = _talker_base64_to_bytes(ttsObj.audio)
+      if (!bytes) {
+        endReading({ outcome: 'reject', status: 'Could not read audio reply.' })
+        return
+      }
+      if (bytes.length === 0) {
+        endReading({ outcome: 'reject', status: 'Empty audio reply.' })
+        return
+      }
+      const ts = ttsObj.audio_timestamps && typeof ttsObj.audio_timestamps == 'object' ? ttsObj.audio_timestamps : null
+      const graphChars = Array.isArray(ts?.graph_chars) ? ts.graph_chars : []
+      const graphTimes = Array.isArray(ts?.graph_times) ? ts.graph_times : []
+      let duration = Number(ttsObj.duration)
+      if (!Number.isFinite(duration) || duration <= 0) duration = 0
+      if (duration <= 0 && graphTimes.length) {
+        const last = graphTimes[graphTimes.length - 1]
+        if (Array.isArray(last) && last.length >= 2) {
+          const lastEnd = Number(last[1])
+          if (Number.isFinite(lastEnd) && lastEnd > 0) duration = lastEnd
+        }
+      }
+      const timedCues = _talker_voice_align_cues(spoken, rawCues, graphChars, graphTimes, duration)
+      const stopPoints = _talker_voice_stop_points(timedCues, duration)
+      const blob = new Blob([bytes], { type: 'audio/mpeg' })
+      const blobUrl = URL.createObjectURL(blob)
+      if (isStale()) {
+        try {
+          URL.revokeObjectURL(blobUrl)
+        } catch {}
+        return
+      }
+      const entry = { key: cacheKey, blobUrl, duration, timedCues, stopPoints, softDim, autoScroll }
+      setReadCache(entry)
+      read.cueSync = createReadCueSync(read.scope, timedCues, { softDim, autoScroll })
+      startReadPlayback(read, entry)
+    } finally {
+      xaiKey = ''
+      geminiKey = ''
+    }
   }
 
   function stopStatusSpeech() {
@@ -3148,17 +4758,22 @@ function _talker_create() {
   }
 
   function extractCaptureDraft(cap) {
-    if (!cap || !cap.acc) return { kind: 'none', text: '' }
+    if (!cap || !cap.acc) return { kind: 'none', text: '', quote: '' }
     const fullText = String(cap.acc.finalText ?? '') + String(cap.acc.interimText ?? '')
     const secrets = captureSecrets(cap)
     const fullSan = _talker_sanitize(fullText)
-    if (_talker_contains_key(fullText, secrets) || _talker_contains_key(fullSan, secrets)) {
-      return { kind: 'key', text: '' }
+    const quote = _talker_is_valid_quote(cap.quote) ? cap.quote : ''
+    if (
+      _talker_contains_key(fullText, secrets) ||
+      _talker_contains_key(fullSan, secrets) ||
+      _talker_contains_key(quote, secrets)
+    ) {
+      return { kind: 'key', text: '', quote: '' }
     }
     const prep = cap.spokenSendPrep ?? _talker_prepare_clean(fullSan)
-    if (!prep.ok || !prep.text) return { kind: 'none', text: '' }
-    if (_talker_contains_key(prep.text, secrets)) return { kind: 'key', text: '' }
-    return { kind: 'draft', text: prep.text }
+    if (!prep.ok || !prep.text) return { kind: 'none', text: '', quote: '' }
+    if (_talker_contains_key(prep.text, secrets)) return { kind: 'key', text: '', quote: '' }
+    return { kind: 'draft', text: prep.text, quote }
   }
 
   function teardownCapture(cap, { reclaimKeepalive = true } = {}) {
@@ -3168,6 +4783,7 @@ function _talker_create() {
     if (!needsWakeLock()) syncWakeLock()
     cap.spokenSendPrep = null
     cap.endedSegments = []
+    cap.quote = ''
     cap.sonioxKey = ''
     if (Array.isArray(cap.turnKeys)) cap.turnKeys.length = 0
     cap.turnKeys = []
@@ -3223,6 +4839,9 @@ function _talker_create() {
   }
 
   function stopActivity({ reclaimKeepalive = true } = {}) {
+    if (activeRead) {
+      endReading({ outcome: 'resolve', dispatchState: false })
+    }
     if (capture) {
       teardownCapture(capture, { reclaimKeepalive })
       capture = null
@@ -3269,7 +4888,7 @@ function _talker_create() {
   function onPillPress() {
     if (self.disposed || !_talker_live() || window._modal_visible?.()) return
     if (self.state.open) {
-      if (self.state.phase === 'idle') handleAction('close')
+      if (self.state.phase === 'idle' || self.state.phase === 'reading') handleAction('close')
       return
     }
     openFromLauncher()
@@ -3389,7 +5008,8 @@ function _talker_create() {
     }
     const on = !!self.state.open
     const sheetOn = !!(on && pillHost.drawn)
-    const title = !on ? 'Open voice chat' : self.state.phase === 'idle' ? 'Close voice chat' : 'Voice chat'
+    const title =
+      !on ? 'Open voice chat' : self.state.phase === 'idle' || self.state.phase === 'reading' ? 'Close voice chat' : 'Voice chat'
     const sig = `${on ? 1 : 0}|${sheetOn ? 1 : 0}|${title}`
     if (!ownPill) {
       ownPill = {
@@ -3471,25 +5091,28 @@ function _talker_create() {
     }
     phaseEl.textContent = _TALKER_PHASE_LABEL[st.phase] ?? 'Voice'
     targetEl.textContent =
-      st.phase === 'waiting' && st.chatName
-        ? st.chatName
-        : st.thread && !st.newChat
-          ? st.thread.unnamed === true
-            ? 'item selected on open'
-            : st.thread.name || st.thread.label || 'follow-up'
-          : 'new chat'
+      st.phase === 'reading'
+        ? st.readTarget || 'reading'
+        : st.phase === 'waiting' && st.chatName
+          ? st.chatName
+          : st.thread && !st.newChat
+            ? st.thread.unnamed === true
+              ? 'item selected on open'
+              : st.thread.name || st.thread.label || 'follow-up'
+            : 'new chat'
+    const quotePrefix = _talker_is_valid_quote(st.quote) ? '"' + st.quote + '" ' : ''
     if (st.phase === 'listening') {
       transcriptEl.hidden = false
       if (st.finalText || st.interimText) {
-        finalEl.textContent = st.finalText
+        finalEl.textContent = quotePrefix + st.finalText
         interimEl.textContent = st.interimText
       } else {
-        finalEl.textContent = ''
+        finalEl.textContent = quotePrefix
         interimEl.textContent = st.micReady ? 'Speak now...' : 'Starting microphone...'
       }
     } else if (st.phase === 'idle' && st.draft) {
       transcriptEl.hidden = false
-      finalEl.textContent = st.draft
+      finalEl.textContent = quotePrefix + st.draft
       interimEl.textContent = ''
     } else {
       transcriptEl.hidden = true
@@ -3522,7 +5145,9 @@ function _talker_create() {
     mediaBtn.className = 'talker-switch' + (mediaOn ? ' on' : '')
     mediaBtn.setAttribute('aria-pressed', mediaOn ? 'true' : 'false')
 
-    const buttons = _talker_buttons(st)
+    const canPlay = st.phase === 'idle' && !st.draft ? readVoiceReady() : false
+    const btnState = st.canPlay === canPlay ? st : (self.state = { ...st, canPlay })
+    const buttons = _talker_buttons(btnState)
     const key = JSON.stringify(buttons)
     if (key === renderedBtnKey) {
       syncSheet()
@@ -3567,7 +5192,11 @@ function _talker_create() {
         if (self.disposed || !_talker_live() || btn.disabled) return
         handleAction(action)
       }
+      btn.addEventListener('mousedown', preventTake)
+      btn.addEventListener('touchstart', stopProp, { passive: true })
+      btn.addEventListener('contextmenu', preventTake)
       btn.addEventListener('click', e => {
+        e.preventDefault()
         e.stopPropagation()
         runAction()
       })
@@ -3592,6 +5221,7 @@ function _talker_create() {
         actionsEl.appendChild(btn)
       }
     }
+    actionsEl.className = actionWeights.length >= 5 ? 'talker-actions tight' : 'talker-actions'
     if (actionsEl.style) {
       actionsEl.style.gridTemplateColumns = actionWeights.map(w => `minmax(0, ${w}fr)`).join(' ')
     }
@@ -3625,7 +5255,7 @@ function _talker_create() {
   }
 
   function failIncomplete(cap, runGen) {
-    let kept = { kind: 'none', text: '' }
+    let kept = { kind: 'none', text: '', quote: '' }
     if (cap) {
       kept = extractCaptureDraft(cap)
       teardownCapture(cap)
@@ -3635,7 +5265,7 @@ function _talker_create() {
     if (kept.kind === 'key') {
       dispatch({ type: 'FAIL', status: 'Not sent: transcript matched a saved API key.' })
     } else if (kept.kind === 'draft') {
-      dispatch({ type: 'FAIL', draft: kept.text, status: _TALKER_DRAFT_STOPPED_MSG })
+      dispatch({ type: 'FAIL', draft: kept.text, quote: kept.quote, status: _TALKER_DRAFT_STOPPED_MSG })
     } else {
       dispatch({ type: 'FAIL', status: _TALKER_INCOMPLETE_MSG })
     }
@@ -3702,10 +5332,11 @@ function _talker_create() {
     const now = Date.now()
     if (waitSpeech.lastAt != null && now - waitSpeech.lastAt < _TALKER_STATUS_SPEAK_MS) return
     const keys = _talker_read_keys()
-    const secrets = [keys.soniox, keys.xai].filter(Boolean)
+    const secrets = [keys.soniox, keys.xai, keys.gemini].filter(Boolean)
     const xaiKey = keys.xai
     keys.soniox = ''
     keys.xai = ''
+    keys.gemini = ''
     if (
       !xaiKey ||
       _talker_contains_key(rawStatus, secrets) ||
@@ -3837,10 +5468,11 @@ function _talker_create() {
       return
     }
     const keys = _talker_read_keys()
-    const secrets = [keys.soniox, keys.xai].filter(Boolean)
+    const secrets = [keys.soniox, keys.xai, keys.gemini].filter(Boolean)
     const xaiKey = keys.xai
     keys.soniox = ''
     keys.xai = ''
+    keys.gemini = ''
     if (_talker_contains_key(replyText, secrets) || _talker_contains_key(spoken, secrets)) {
       dispatch({ type: 'FAIL', status: 'Not spoken: reply matched a saved API key.' })
       return
@@ -3916,7 +5548,7 @@ function _talker_create() {
     parentThread,
     runGen,
     updateThreadEvent = null,
-    { restoreDraftOnCreateFail = '', restoreNewChatOnCreateFail = false } = {}
+    { restoreDraftOnCreateFail = '', restoreQuoteOnCreateFail = '', restoreNewChatOnCreateFail = false, quote = '' } = {}
   ) {
     const pendingLabel = parentThread
       ? parentThread.unnamed === true
@@ -3926,6 +5558,7 @@ function _talker_create() {
     if (updateThreadEvent) dispatch({ ...updateThreadEvent, chatName: pendingLabel })
     else dispatch({ type: 'START_WAIT', chatName: pendingLabel, status: 'Creating chat...' })
     const res = await _talker_create_chat(cleanText, parentThread, {
+      quote,
       onNamed: named => {
         if (self.disposed || !_talker_live()) return
         if (
@@ -3955,7 +5588,7 @@ function _talker_create() {
       dispatch({
         type: 'FAIL',
         ...(restoreDraftOnCreateFail
-          ? { draft: restoreDraftOnCreateFail, newChat: restoreNewChatOnCreateFail }
+          ? { draft: restoreDraftOnCreateFail, quote: restoreQuoteOnCreateFail, newChat: restoreNewChatOnCreateFail }
           : {}),
         status: failStatus,
       })
@@ -4116,12 +5749,17 @@ function _talker_create() {
     }
     const fullText = cap.acc.finalText
     const spokenPrep = cap.spokenSendPrep
+    const turnQuote = _talker_is_valid_quote(cap.quote) ? cap.quote : ''
     const secrets = captureSecrets(cap)
     const parentThread = !self.state.thread || self.state.newChat ? null : { ...self.state.thread }
     teardownCapture(cap)
     if (capture === cap) capture = null
     const fullSan = _talker_sanitize(fullText)
-    if (_talker_contains_key(fullText, secrets) || _talker_contains_key(fullSan, secrets)) {
+    if (
+      _talker_contains_key(fullText, secrets) ||
+      _talker_contains_key(fullSan, secrets) ||
+      _talker_contains_key(turnQuote, secrets)
+    ) {
       dispatch({ type: 'FAIL', status: 'Not sent: transcript matched a saved API key.' })
       return
     }
@@ -4134,7 +5772,7 @@ function _talker_create() {
       dispatch({ type: 'FAIL', status: 'Not sent: transcript matched a saved API key.' })
       return
     }
-    submitText(prep.text, parentThread, runGen, null)
+    submitText(prep.text, parentThread, runGen, null, { quote: turnQuote })
   }
 
   function finalizeListening() {
@@ -4176,10 +5814,11 @@ function _talker_create() {
   // Starts audio unlock, AudioContext creation, and getUserMedia synchronously inside the caller's tap.
   function startListeningSync(keys, openEvent) {
     let sonioxKey = typeof keys?.soniox == 'string' ? keys.soniox : ''
-    const turnKeys = [sonioxKey, keys?.xai].filter(k => typeof k == 'string' && k.length > 0)
+    const turnKeys = [sonioxKey, keys?.xai, keys?.gemini].filter(k => typeof k == 'string' && k.length > 0)
     if (keys) {
       keys.soniox = ''
       keys.xai = ''
+      keys.gemini = ''
     }
     const dropOpeningKeys = () => {
       sonioxKey = ''
@@ -4187,6 +5826,16 @@ function _talker_create() {
     }
     stopActivity()
     const runGen = ++gen
+    const quote = _talker_is_valid_quote(openEvent?.quote) ? openEvent.quote : ''
+    if (quote && _talker_contains_key(quote, turnKeys)) {
+      dropOpeningKeys()
+      unlockToneAudio()
+      dispatch(
+        { ...openEvent, type: 'OPEN_IDLE', quote: '', status: 'Not sent: message matched a saved API key.' },
+        { tone: 'fail' }
+      )
+      return
+    }
     const media = typeof navigator != 'undefined' ? navigator.mediaDevices : null
     const AudioCtx = window.AudioContext || window.webkitAudioContext
     if (!media || typeof media.getUserMedia != 'function') {
@@ -4274,11 +5923,12 @@ function _talker_create() {
       acc: _talker_empty_transcript(),
       spokenSendPrep: null,
       endedSegments: [],
+      quote,
       done: false,
     }
     sonioxKey = ''
     capture = cap
-    dispatch({ ...openEvent, type: 'START_LISTEN', status: 'Starting microphone...' })
+    dispatch({ ...openEvent, type: 'START_LISTEN', quote, status: 'Starting microphone...' })
     if (self.state.open && isMediaActive()) startKeepaliveAudio()
 
     const abortIfInactive = () => {
@@ -4287,14 +5937,14 @@ function _talker_create() {
       if (!wasDone && !cap.trackEnded && runGen === gen && !self.disposed && _talker_live() && !hidden) {
         return false
       }
-      const kept = hidden ? extractCaptureDraft(cap) : { kind: 'none', text: '' }
+      const kept = hidden ? extractCaptureDraft(cap) : { kind: 'none', text: '', quote: '' }
       teardownCapture(cap)
       if (capture === cap) capture = null
       if (!wasDone && !cap.trackEnded && !self.disposed && _talker_live() && runGen === gen && hidden) {
         if (kept.kind === 'key') {
           dispatch({ type: 'FAIL', status: 'Not sent: transcript matched a saved API key.' })
         } else if (kept.kind === 'draft') {
-          dispatch({ type: 'CANCEL', draft: kept.text, status: _TALKER_DRAFT_HIDDEN_MSG })
+          dispatch({ type: 'CANCEL', draft: kept.text, quote: kept.quote, status: _TALKER_DRAFT_HIDDEN_MSG })
         } else {
           dispatch({ type: 'CANCEL', status: 'Stopped when leaving the page.' })
         }
@@ -4495,7 +6145,7 @@ function _talker_create() {
             if (kept.kind === 'key') {
               dispatch({ type: 'FAIL', status: 'Not sent: transcript matched a saved API key.' })
             } else if (kept.kind === 'draft') {
-              dispatch({ type: 'FAIL', draft: kept.text, status: _TALKER_DRAFT_STOPPED_MSG })
+              dispatch({ type: 'FAIL', draft: kept.text, quote: kept.quote, status: _TALKER_DRAFT_STOPPED_MSG })
             } else {
               dispatch({ type: 'FAIL', status: next.error })
             }
@@ -4503,7 +6153,11 @@ function _talker_create() {
           }
           const combined = next.finalText + next.interimText
           const secrets = captureSecrets(cap)
-          if (_talker_contains_key(combined, secrets) || _talker_contains_key(_talker_sanitize(combined), secrets)) {
+          if (
+            _talker_contains_key(combined, secrets) ||
+            _talker_contains_key(_talker_sanitize(combined), secrets) ||
+            _talker_contains_key(cap.quote, secrets)
+          ) {
             teardownCapture(cap)
             if (capture === cap) capture = null
             dispatch({ type: 'FAIL', status: 'Not sent: transcript matched a saved API key.' })
@@ -4552,7 +6206,7 @@ function _talker_create() {
             if (kept.kind === 'key') {
               dispatch({ type: 'FAIL', status: 'Not sent: transcript matched a saved API key.' })
             } else if (kept.kind === 'draft') {
-              dispatch({ type: 'FAIL', draft: kept.text, status: _TALKER_DRAFT_STOPPED_MSG })
+              dispatch({ type: 'FAIL', draft: kept.text, quote: kept.quote, status: _TALKER_DRAFT_STOPPED_MSG })
             } else {
               dispatch({ type: 'FAIL', status: 'Speech connection error.' })
             }
@@ -4583,35 +6237,42 @@ function _talker_create() {
     )
   }
 
-  function startTextSync(rawText, openEvent, parentThread, { skipUnlock = false } = {}) {
+  function startTextSync(rawText, openEvent, parentThread, { skipUnlock = false, quote = '' } = {}) {
     stopActivity()
     const runGen = ++gen
     const secrets = _talker_secret_values()
     const clean = _talker_prepare_input_text(rawText)
-    if (_talker_contains_key(rawText, secrets) || _talker_contains_key(clean, secrets)) {
+    const validQuote = _talker_is_valid_quote(quote) ? quote : ''
+    if (
+      _talker_contains_key(rawText, secrets) ||
+      _talker_contains_key(clean, secrets) ||
+      _talker_contains_key(validQuote, secrets)
+    ) {
       dispatch(
-        { ...openEvent, type: 'OPEN_IDLE', status: 'Not sent: message matched a saved API key.' },
+        { ...openEvent, type: 'OPEN_IDLE', quote: '', status: 'Not sent: message matched a saved API key.' },
         { tone: 'fail' }
       )
       return
     }
     if (!clean) {
-      dispatch({ ...openEvent, type: 'OPEN_IDLE', status: 'Nothing to send.' }, { tone: 'cancel' })
+      dispatch({ ...openEvent, type: 'OPEN_IDLE', quote: '', status: 'Nothing to send.' }, { tone: 'cancel' })
       return
     }
     if (!skipUnlock) {
       unlockAudio()
       unlockToneAudio()
     }
-    submitText(clean, parentThread, runGen, { ...openEvent, type: 'START_WAIT', status: 'Creating chat...' })
+    submitText(clean, parentThread, runGen, { ...openEvent, type: 'START_WAIT', status: 'Creating chat...' }, {
+      quote: validQuote,
+    })
     if (self.state.open && isMediaActive()) startKeepaliveAudio()
   }
 
-  function promptKeysThen(openEvent, onReady, { unlockOnConfirm = false } = {}) {
+  function promptKeysThen(openEvent, onReady, { unlockOnConfirm = false, fields = null, status = 'API keys needed.' } = {}) {
     stopActivity()
     const runGen = ++gen
     let unlocked = false
-    dispatch({ ...openEvent, type: 'OPEN_IDLE', status: 'API keys needed.' })
+    dispatch({ ...openEvent, type: 'OPEN_IDLE', status })
     _talker_ensure_keys(_talker_default_storage(), window._modal, {
       ...(unlockOnConfirm
         ? {
@@ -4623,6 +6284,7 @@ function _talker_create() {
             },
           }
         : {}),
+      ...(fields ? { fields } : {}),
       shouldContinue: () => runGen === gen && !self.disposed && _talker_live(),
     }).then(keys => {
       if (runGen !== gen || self.disposed || !_talker_live()) return
@@ -4630,6 +6292,7 @@ function _talker_create() {
         dispatch({ type: 'SET_STATUS', status: 'Keys not saved.' })
         return
       }
+      clearReadCache()
       onReady(keys, { skipUnlock: unlocked })
     })
   }
@@ -4641,17 +6304,19 @@ function _talker_create() {
       return
     }
     const current = _talker_read_keys()
-    const anySaved = !!(current.soniox || current.xai)
+    const anySaved = !!(current.soniox || current.xai || current.gemini)
     const runGen = gen
     if (anySaved) {
       const summary =
         `Soniox key: ${current.soniox ? 'saved' : 'not set'}. ` +
         `xAI key: ${current.xai ? 'saved' : 'not set'}. ` +
+        `Gemini key: ${current.gemini ? 'saved' : 'not set'}. ` +
         'Forget saved voice chat API keys from this browser?'
       window._modal(summary, { confirm: 'Forget keys', cancel: 'Cancel', background: 'cancel' }).then(res => {
         if (runGen !== gen || self.disposed || !_talker_live()) return
         if (res === true) {
           const ok = _talker_forget_keys()
+          if (ok) clearReadCache()
           dispatch(
             { type: 'SET_STATUS', status: ok ? 'Keys forgotten.' : 'Could not clear keys.' },
             ok ? null : { tone: 'fail' }
@@ -4681,44 +6346,106 @@ function _talker_create() {
         render()
         return
       }
+      const quote = readSelectionQuote()
       if (_talker_is_unavailable()) {
         dispatch({ type: 'FAIL', status: _TALKER_UNAVAILABLE_MSG })
         return
       }
       const keys = _talker_read_keys()
       if (keys.soniox && keys.xai) {
-        startListeningSync(keys, {})
+        startListeningSync(keys, { quote })
       } else {
         // Do not start AudioContext/getUserMedia outside the user's tap after the modal closes.
         promptKeysThen({}, () => dispatch({ type: 'SET_STATUS', status: _TALKER_KEYS_SAVED_MSG }))
       }
+    } else if (action === 'play') {
+      if (window._modal_visible?.()) return
+      if (_talker_is_unavailable()) return
+      if (self.state.phase !== 'idle' || self.state.draft) return
+      if (!readVoiceReady()) {
+        render()
+        return
+      }
+      try {
+        if (typeof window._voice_press == 'function') window._voice_press()
+      } catch {}
+    } else if (action === 'read_toggle') {
+      if (self.state.phase !== 'reading' || !activeRead) return
+      resumeToneAudio()
+      if (self.state.readStage === 'playing') {
+        clearReadCueTimer(activeRead)
+        try {
+          audio.pause()
+        } catch {}
+        dispatch({ type: 'READ_STAGE', readStage: 'paused', status: 'Paused.' })
+        syncReadCue(activeRead, Number.isFinite(audio.currentTime) ? audio.currentTime : 0)
+        if (self.state.open && isMediaActive()) startKeepaliveAudio()
+      } else if (self.state.readStage === 'paused') {
+        const read = activeRead
+        const playId = read.playId
+        dispatch({ type: 'READ_STAGE', readStage: 'playing', status: 'Playing...' })
+        syncReadCue(read, Number.isFinite(audio.currentTime) ? audio.currentTime : 0)
+        try {
+          const p = audio.play()
+          if (p && typeof p.catch == 'function') {
+            p.catch(() => {
+              if (activeRead !== read || audioGen !== playId || self.disposed || !_talker_live()) return
+              clearReadCueTimer(read)
+              dispatch({ type: 'READ_STAGE', readStage: 'paused', status: 'Tap Resume to continue.' })
+            })
+          }
+        } catch {
+          clearReadCueTimer(read)
+          dispatch({ type: 'READ_STAGE', readStage: 'paused', status: 'Tap Resume to continue.' })
+        }
+      }
+    } else if (action === 'read_prev' || action === 'read_next') {
+      if (self.state.phase !== 'reading' || !activeRead) return
+      if (self.state.readStage !== 'playing' && self.state.readStage !== 'paused') return
+      resumeToneAudio()
+      const cmd = action === 'read_next' ? 'next' : 'prev'
+      const curPos = Number.isFinite(audio.currentTime) ? audio.currentTime : 0
+      const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : activeRead.duration
+      const targetSec = _talker_voice_seek_target(cmd, curPos, dur, activeRead.stopPoints)
+      try {
+        audio.currentTime = targetSec
+      } catch {}
+      syncReadCue(activeRead, targetSec)
+    } else if (action === 'read_stop') {
+      if (self.state.phase !== 'reading') return
+      resumeToneAudio()
+      endReading({ outcome: 'resolve', status: 'Stopped.' })
+      if (self.state.open && isMediaActive()) startKeepaliveAudio()
     } else if (action === 'tell_me') {
       if (window._modal_visible?.()) return
       if (_talker_is_unavailable()) return
       if (self.state.phase !== 'idle' || !self.state.thread || self.state.draft) return
-      voiceTalk({ item: { ...self.state.thread }, text: _TALKER_TELL_ME_TEXT })
+      const quote = readSelectionQuote()
+      startVoiceTalk({ item: { ...self.state.thread }, text: _TALKER_TELL_ME_TEXT, quote }, { allowTextQuote: true })
     } else if (action === 'new_chat') {
       if (self.state.phase !== 'idle' || self.state.draft || !self.state.thread) return
+      const quote = readSelectionQuote()
       if (_talker_is_unavailable()) {
         dispatch({ type: 'FAIL', status: _TALKER_UNAVAILABLE_MSG })
         return
       }
       const keys = _talker_read_keys()
       if (keys.soniox && keys.xai) {
-        startListeningSync(keys, { newChat: true })
+        startListeningSync(keys, { newChat: true, quote })
       } else {
         promptKeysThen({}, () => dispatch({ type: 'SET_STATUS', status: _TALKER_KEYS_SAVED_NEW_MSG }))
       }
     } else if (action === 'send_draft' || action === 'send_draft_new') {
       if (self.state.phase !== 'idle' || !self.state.draft) return
       const draft = self.state.draft
+      const draftQuote = _talker_is_valid_quote(self.state.quote) ? self.state.quote : ''
       if (_talker_is_unavailable()) {
-        dispatch({ type: 'FAIL', draft, status: _TALKER_UNAVAILABLE_MSG })
+        dispatch({ type: 'FAIL', draft, quote: draftQuote, status: _TALKER_UNAVAILABLE_MSG })
         return
       }
       const secrets = _talker_secret_values()
-      if (_talker_contains_key(draft, secrets)) {
-        dispatch({ type: 'FAIL', draft: '', status: 'Not sent: transcript matched a saved API key.' })
+      if (_talker_contains_key(draft, secrets) || _talker_contains_key(draftQuote, secrets)) {
+        dispatch({ type: 'FAIL', draft: '', quote: '', status: 'Not sent: transcript matched a saved API key.' })
         return
       }
       const prevNewChat = !!self.state.newChat
@@ -4729,7 +6456,9 @@ function _talker_create() {
       unlockToneAudio()
       const runGen = ++gen
       submitText(draft, parentThread, runGen, null, {
+        quote: draftQuote,
         restoreDraftOnCreateFail: draft,
+        restoreQuoteOnCreateFail: draftQuote,
         restoreNewChatOnCreateFail: prevNewChat,
       })
       if (self.state.open && isMediaActive()) startKeepaliveAudio()
@@ -4787,7 +6516,7 @@ function _talker_create() {
       }
       setEarbudsEnabled(next)
       if (next) {
-        if (self.state.phase !== 'speaking' && statusAudioPlayId == null) unlockAudio()
+        if (self.state.phase !== 'speaking' && self.state.phase !== 'reading' && statusAudioPlayId == null) unlockAudio()
         unlockToneAudio()
         syncMediaSession()
         startKeepaliveAudio()
@@ -4828,7 +6557,7 @@ function _talker_create() {
         if (typeof document.activeElement?.blur == 'function') document.activeElement.blur()
       } catch {}
       if (isMediaActive()) {
-        if (self.state.phase !== 'speaking' && statusAudioPlayId == null) unlockAudio()
+        if (self.state.phase !== 'speaking' && self.state.phase !== 'reading' && statusAudioPlayId == null) unlockAudio()
         unlockToneAudio()
         syncMediaSession()
         startKeepaliveAudio()
@@ -4859,10 +6588,11 @@ function _talker_create() {
       }
       render()
     } else if (action === 'close') {
-      if (self.state.phase !== 'idle') return
+      if (self.state.phase !== 'idle' && self.state.phase !== 'reading') return
       cancelPocketHold()
       pocketOn = false
       gen++
+      clearReadCache()
       stopActivity({ reclaimKeepalive: false })
       closeToneAudio()
       dispatch({ type: 'CLOSE' })
@@ -4882,7 +6612,7 @@ function _talker_create() {
     if (isPocketActive()) renderCover()
     if (self.state.phase === 'listening') {
       gen++
-      let kept = { kind: 'none', text: '' }
+      let kept = { kind: 'none', text: '', quote: '' }
       if (capture) {
         kept = extractCaptureDraft(capture)
         teardownCapture(capture)
@@ -4891,7 +6621,7 @@ function _talker_create() {
       if (kept.kind === 'key') {
         dispatch({ type: 'FAIL', status: 'Not sent: transcript matched a saved API key.' })
       } else if (kept.kind === 'draft') {
-        dispatch({ type: 'CANCEL', draft: kept.text, status: _TALKER_DRAFT_HIDDEN_MSG })
+        dispatch({ type: 'CANCEL', draft: kept.text, quote: kept.quote, status: _TALKER_DRAFT_HIDDEN_MSG })
       } else {
         dispatch({ type: 'CANCEL', status: 'Stopped when leaving the page.' })
       }
@@ -4899,6 +6629,9 @@ function _talker_create() {
       if (keepAliveInBackground()) return
       stopAudio()
       dispatch({ type: 'STOP_SPEAK', status: 'Stopped when leaving the page.' })
+    } else if (self.state.phase === 'reading') {
+      if (keepAliveInBackground()) return
+      endReading({ outcome: 'resolve', status: 'Stopped when leaving the page.' })
     } else if (self.state.phase === 'waiting') {
       if (keepAliveInBackground()) return
       if (pollTimer != null) {
@@ -4946,11 +6679,17 @@ function _talker_create() {
   }
   const onPageHide = () => stopForBackground()
   const onBlur = () => cancelPocketHold()
+  const onNavChange = () => {
+    if (self.disposed || !_talker_live() || !self.state.open || self.state.phase !== 'idle' || self.state.draft) return
+    if (readVoiceReady() !== self.state.canPlay) render()
+  }
   document.addEventListener('visibilitychange', onVisibility)
   window.addEventListener('pagehide', onPageHide)
   window.addEventListener('blur', onBlur)
+  window.addEventListener('hashchange', onNavChange)
+  window.addEventListener('popstate', onNavChange)
 
-  const voiceTalk = function (opts = null) {
+  const startVoiceTalk = function (opts = null, { allowTextQuote = false } = {}) {
     if (self.disposed || !_talker_live()) return
     if (self.state.phase === 'listening' || self.state.phase === 'waiting') {
       if (!self.state.open) {
@@ -4961,31 +6700,194 @@ function _talker_create() {
       render()
       return
     }
+    const hasText = typeof opts?.text == 'string'
+    let quote = ''
+    if (!hasText) {
+      if (opts != null && typeof opts == 'object' && opts.quote !== undefined) {
+        quote = !isSelectionInOwnUi() && _talker_is_valid_quote(opts.quote) ? opts.quote : ''
+      } else {
+        quote = readSelectionQuote()
+      }
+    } else if (allowTextQuote) {
+      quote = _talker_is_valid_quote(opts?.quote) ? opts.quote : ''
+    }
     const thread = _talker_norm_thread(opts?.item ?? null)
-    const openEvent = { thread }
+    const openEvent = { thread, quote }
     if (_talker_is_unavailable()) {
       gen++
       stopActivity()
-      dispatch({ ...openEvent, type: 'OPEN_IDLE', status: _TALKER_UNAVAILABLE_MSG }, { tone: 'fail' })
+      dispatch({ ...openEvent, type: 'OPEN_IDLE', quote: '', status: _TALKER_UNAVAILABLE_MSG }, { tone: 'fail' })
       return
     }
     const keys = _talker_read_keys()
-    const hasText = typeof opts?.text == 'string'
     if (keys.soniox && keys.xai) {
-      if (hasText) startTextSync(opts.text, openEvent, thread)
+      if (hasText) startTextSync(opts.text, openEvent, thread, { quote })
       else startListeningSync(keys, openEvent)
       return
     }
     if (hasText) {
-      promptKeysThen(openEvent, (saved, readyOpts) => startTextSync(opts.text, openEvent, thread, readyOpts), {
-        unlockOnConfirm: true,
-      })
+      promptKeysThen(
+        openEvent,
+        (saved, readyOpts) => startTextSync(opts.text, openEvent, thread, { ...readyOpts, quote }),
+        { unlockOnConfirm: true }
+      )
     } else {
       promptKeysThen(openEvent, () => dispatch({ type: 'SET_STATUS', status: _TALKER_KEYS_SAVED_MSG }))
     }
   }
+  const voiceTalk = function (opts = null) {
+    return startVoiceTalk(opts, { allowTextQuote: false })
+  }
   voiceTalk.supportsText = true
+  voiceTalk.selectionQuote = readSelectionQuote
   self.fn = voiceTalk
+
+  const voiceRead = function (arg = null) {
+    if (arg?.signal?.aborted) return Promise.resolve()
+    if (self.disposed || !_talker_live() || window._voice !== voiceRead) {
+      return Promise.reject(new Error('Voice reading is unavailable.'))
+    }
+    if (_talker_is_unavailable()) {
+      return Promise.reject(new Error(_TALKER_VOICE_UNAVAILABLE_MSG))
+    }
+    if (self.state.phase === 'listening' || self.state.phase === 'waiting' || self.state.phase === 'speaking') {
+      return Promise.reject(new Error(_TALKER_VOICE_BUSY_MSG))
+    }
+    if (activeRead) {
+      endReading({ outcome: 'resolve', dispatchState: false })
+    }
+    const a = arg && typeof arg == 'object' ? arg : {}
+    const explicitSection = _talker_is_connected_el(a.section) ? a.section : null
+    const scope = _talker_voice_scope(explicitSection)
+    const voiceReply = _talker_voice_detect_reply(a.item, explicitSection)
+    const isDirect = !!voiceReply
+    const keys = _talker_read_keys()
+    const xaiKey = keys.xai
+    const geminiKey = isDirect ? '' : keys.gemini
+    const secrets = [keys.soniox, keys.xai, keys.gemini].filter(Boolean)
+    keys.soniox = ''
+    keys.xai = ''
+    keys.gemini = ''
+    const neededFields = isDirect ? _TALKER_VOICE_DIRECT_KEY_FIELDS : _TALKER_VOICE_SUMMARY_KEY_FIELDS
+    const missingFields = neededFields.filter(f => (f === 'xai' ? !xaiKey : !geminiKey))
+    if (missingFields.length) {
+      clearReadCache()
+      const single = missingFields.length === 1
+      const promptStatus = single
+        ? missingFields[0] === 'gemini'
+          ? 'Gemini API key needed.'
+          : 'xAI API key needed.'
+        : 'API keys needed.'
+      const savedMsg = single ? _TALKER_VOICE_KEY_SAVED_MSG : _TALKER_VOICE_KEYS_SAVED_MSG
+      promptKeysThen({}, () => dispatch({ type: 'SET_STATUS', status: savedMsg }), {
+        fields: missingFields,
+        status: promptStatus,
+      })
+      return Promise.resolve()
+    }
+    const targetLabel =
+      typeof a.item?.label == 'string' && a.item.label
+        ? a.item.label
+        : typeof a.item?.name == 'string' && a.item.name
+          ? a.item.name
+          : ''
+    const softDim = isDirect
+    const autoScroll = !isDirect
+    let prompt = ''
+    let model = ''
+    let cacheKey = ''
+    if (isDirect) {
+      if (_talker_contains_key(voiceReply.rawReply, secrets) || _talker_contains_key(voiceReply.spoken, secrets)) {
+        const msg = 'Not spoken: text matched a saved API key.'
+        dispatch({ type: 'FAIL', status: msg })
+        scheduleCanPlaySync()
+        return Promise.reject(new Error(msg))
+      }
+      if (!voiceReply.spoken) {
+        const msg = 'Nothing to speak.'
+        dispatch({ type: 'FAIL', status: msg })
+        scheduleCanPlaySync()
+        return Promise.reject(new Error(msg))
+      }
+      cacheKey = 'direct\0' + voiceReply.spoken
+    } else {
+      prompt = typeof a.prompt == 'string' ? a.prompt : ''
+      if (!prompt.trim()) {
+        const msg = 'Nothing to summarize.'
+        dispatch({ type: 'FAIL', status: msg })
+        scheduleCanPlaySync()
+        return Promise.reject(new Error(msg))
+      }
+      model = _talker_voice_model()
+      if (_talker_contains_key(prompt, secrets) || _talker_contains_key(model, secrets)) {
+        const msg = 'Not sent: text matched a saved API key.'
+        dispatch({ type: 'FAIL', status: msg })
+        scheduleCanPlaySync()
+        return Promise.reject(new Error(msg))
+      }
+      cacheKey = 'summary\0' + model + '\0' + prompt
+    }
+
+    let resolveFn = null
+    let rejectFn = null
+    const promise = new Promise((resolve, reject) => {
+      resolveFn = resolve
+      rejectFn = reject
+    })
+    const signal = a.signal && typeof a.signal.addEventListener == 'function' ? a.signal : null
+    const abortCtrl = typeof AbortController == 'function' ? new AbortController() : null
+    const read = {
+      resolve: resolveFn,
+      reject: rejectFn,
+      settled: false,
+      abortCtrl,
+      signal,
+      onAbort: null,
+      scope,
+      targetLabel,
+      cueSync: null,
+      cues: [],
+      stopPoints: [],
+      duration: 0,
+      cueTimer: null,
+      lastCueIdx: -2,
+      playId: null,
+    }
+    if (signal) {
+      read.onAbort = () => {
+        if (activeRead !== read) return
+        endReading({ outcome: 'resolve', status: 'Stopped.' })
+      }
+      try {
+        signal.addEventListener('abort', read.onAbort, { once: true })
+      } catch {}
+    }
+    activeRead = read
+    if (scope) setReadActiveClass(scope)
+
+    if (readCache && readCache.key === cacheKey) {
+      unlockToneAudio()
+      read.cueSync = createReadCueSync(scope, readCache.timedCues, { softDim, autoScroll })
+      startReadPlayback(read, readCache)
+      return promise
+    }
+
+    unlockAudio()
+    unlockToneAudio()
+    dispatch({
+      type: 'START_READ',
+      readStage: isDirect ? 'synthesizing' : 'summarizing',
+      readTarget: targetLabel,
+      status: isDirect ? 'Generating speech...' : 'Summarizing...',
+    })
+    void runReadingPipeline(read, { isDirect, voiceReply, prompt, model, xaiKey, geminiKey, cacheKey, softDim, autoScroll })
+    return promise
+  }
+  voiceRead.ownsControls = true
+  self.voiceFn = voiceRead
+  self.withdrawVoice = () => {
+    if (activeRead) endReading({ outcome: 'resolve', status: 'Stopped.' })
+  }
 
   self.dispose = () => {
     if (self.disposed) return
@@ -4996,14 +6898,19 @@ function _talker_create() {
     pocketOn = false
     wakeLockAttempted = false
     releaseWakeLock()
-    self.state = { ...self.state, draft: '', open: false, phase: 'idle' }
+    self.state = { ...self.state, draft: '', quote: '', open: false, phase: 'idle', readStage: '', readTarget: '' }
     stopActivity()
+    clearReadCache()
+    clearReadHighlight()
+    clearReadActiveClass()
     teardownMediaSession()
     closeToneAudio()
     clearAudioUrl()
     document.removeEventListener('visibilitychange', onVisibility)
     window.removeEventListener('pagehide', onPageHide)
     window.removeEventListener('blur', onBlur)
+    window.removeEventListener('hashchange', onNavChange)
+    window.removeEventListener('popstate', onNavChange)
     cover.remove()
     coverMounted = false
     coverPhaseEl.textContent = ''
@@ -5014,6 +6921,7 @@ function _talker_create() {
     launcher.remove()
     panel.remove()
     style.remove()
+    if (window._voice === voiceRead) delete window._voice
     if (window._voice_talk === voiceTalk) delete window._voice_talk
     if (window._talker === self) delete window._talker
   }
@@ -5021,6 +6929,7 @@ function _talker_create() {
 
   window._talker = self
   window._voice_talk = voiceTalk
+  if (typeof window._voice != 'function') window._voice = voiceRead
   render()
   return self
 }

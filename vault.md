@@ -1331,7 +1331,7 @@ const vault_menu_rows = (shown, lines, bare) =>
 // on an item that carries a mark; else the mark's words; both are html on the record, read as
 // text in an inert template, the first line that has any). The target first and
 // said to be the target, the others in the page's order, `max` rows at most and then one that
-// counts the rest. From arguments alone: `items` are the page's records, each { id, name, text,
+// counts the rest (`Infinity` for all of them). From arguments alone: `items` are the page's records, each { id, name, text,
 // running, status, acting, target }, and `text` reads html as text. An item without a name of its
 // own (the app names it by its id) is said by the beginning of its own text, its first line that
 // has any, `own` characters at most (the owner, of "an unnamed item": "can we do better"), and
@@ -1504,8 +1504,7 @@ const VAULT_SPARKLE_CSS = `
 .vault-sparkle-menu > div { max-width: min(340px, calc(100vw - 54px)); padding: 3px 12px; color: #999; font: 12px/1.3 sans-serif; overflow-wrap: anywhere; cursor: default; user-select: none; -webkit-user-select: none }
 .vault-sparkle-menu > button + div { margin-top: 4px; padding-top: 7px; border-top: 1px solid #333 }
 .vault-sparkle-menu > div[data-vault-tip="sparkle"] { color: #bbb }
-.vault-sparkle-menu > div[data-vault-status] { max-width: min(330px, calc(100vw - 64px)); padding-left: 22px; text-indent: -10px; color: #bbb }
-.vault-sparkle-menu > div[data-vault-status="item"], .vault-sparkle-menu > div[data-vault-status="target"] { cursor: pointer }
+.vault-sparkle-menu > div[data-vault-status] { max-width: min(330px, calc(100vw - 64px)); padding-left: 22px; text-indent: -10px; color: #bbb; cursor: pointer }
 .vault-sparkle-menu > div[data-vault-status="target"] { color: #fff; font-weight: 600 }
 .vault-sparkle-menu > div[data-vault-status="more"] { color: #999 }
 .vault-sparkle-menu > div[data-vault-status] + div:not([data-vault-status]) { margin-top: 4px; padding-top: 7px; border-top: 1px solid #333 }
@@ -1817,28 +1816,36 @@ function vault_sparkle_create() {
     // that ends with the menu (a status changes every few seconds, and the menu does not close
     // for that: the rows are in no key). A click or a tap on an item's row closes the menu and
     // selects that item, as a click on its number does where the number is not green (the app's
-    // own select: the box names it by its name or its id, and the page scrolls to it). A row
-    // longer than the menu is wide takes a second line, set in (the stylesheet): the status is
-    // at a row's end, and a row cut there would hide it
+    // own select: the box names it by its name or its id, and the page scrolls to it). A click
+    // or a tap on the counting row (`and N more`, id null) opens every row in this menu without
+    // closing it, for as long as this menu stays open (reopening starts at VAULT_STATUS.max). A
+    // row longer than the menu is wide takes a second line, set in (the stylesheet): the status
+    // is at a row's end, and a row cut there would hide it
     // A ROW KEEPS ITS ELEMENT WHILE ITS ITEM KEEPS ITS PLACE: other words, or the target's look,
     // are written onto it, so a press on one row is not lost to another row's update between
     // the press and its release (a click needs both on the same element). Only a place that
     // another item takes gets a new element, with that item's own click
+    let all = false
     const told = []
     const tell = () => {
-      const now = vault_status_rows(vault_status_items())
+      const now = vault_status_rows(vault_status_items(), all ? Infinity : VAULT_STATUS.max)
       now.forEach(({ id, target: named, text }, at) => {
         const kind = id === null ? 'more' : named ? 'target' : 'item'
         let row = told[at]
         if (!row || row.id !== id) {
           const node = document.createElement('div')
-          if (id !== null)
-            node.addEventListener('click', e => {
-              e.preventDefault()
-              e.stopPropagation()
-              self.close()
-              _item(id, { silent: true })?.select?.()
-            })
+          node.addEventListener('click', e => {
+            e.preventDefault()
+            e.stopPropagation()
+            if (id === null) {
+              if (self.menu?.element !== menu) return
+              all = true
+              tell()
+              return
+            }
+            self.close()
+            _item(id, { silent: true })?.select?.()
+          })
           menu.insertBefore(node, row?.node ?? rows[0] ?? null)
           row?.node.remove()
           row = told[at] = { id, node, kind: null, text: null }
