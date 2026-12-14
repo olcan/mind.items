@@ -216,7 +216,15 @@ const _todoer = _item('$id')
 //   left out first (or `none` when empty); `{sections}` in the order of the text separated by `---`,
 //   12,000 total with the earliest left out first, whole sections only; `{text}` is never cut. Lines beginning
 //   with `SHOW:` are a convention of the default template alone: the list does nothing with what
-//   the function's model answers.
+//   the function's model answers. A provider that draws its own playback controls sets
+//   `window._voice.ownsControls === true`, which omits only the two stops for a hidden or clipped
+//   own button (`_voice_check_strip` and `_bin_buttons_room`) while keeping every other stop.
+//   Also exposes `window._voice_ready` and `window._voice_press` (set in `_row_keys` and
+//   `_on_welcome`, never throw): `_voice_ready(ref)` answers whether a reading of the selected item
+//   (and, when `ref` with `id` and/or `saved_id` is given, that exact item alone) can start now
+//   (`!window._todoer_voice && _voice_can(_voice_target())`, requiring applied and live MindBox
+//   selections to agree), and `_voice_press()` stops an active call unconditionally or starts a
+//   reading of `_voice_target()`.
 // - Voice chat (experimental): active while `window._voice_talk` is a function. `_talk_kind(item)` uses
 //   `chatty` (`window._customize_child(item, label + '/0 ')` returns a non-empty string) and `named`
 //   (`item.saved_id` is set and `item.name` starts with a hash sign, the app's uniqueness flag): `follow`
@@ -3002,6 +3010,7 @@ function _voice_read(item, full = true) {
   return text === null ? null : { cands, sections, asked, text, cand }
 }
 const _voice_has = () => typeof window != 'undefined' && typeof window._voice == 'function'
+const _voice_owns_controls = () => { try { return _voice_has() && window._voice.ownsControls === true } catch { return false } }
 const _voice_hash = () => { try { return typeof _todoer != 'undefined' ? _todoer?.deephash ?? null : null } catch { return undefined } }
 const _voice_can = item => !!item && _voice_has() && !!_voice_read(item, false)
 const _voice_on = item => !!item && typeof window != 'undefined' && window._todoer_voice?.id === item.id
@@ -3067,7 +3076,7 @@ function _voice_payload(item, signal, read = _voice_read(item)) {
   return { item: { id: item.id || null, saved_id: item.saved_id || null, label: item.label || null, name: item.name || null }, text, sections, asked, own, context, background: _VOICE_BG, prompt: _voice_build_prompt(item, text, sections, asked, own, context), element, section, signal }
 }
 function _voice_check_strip(sync = false) {
-  if (typeof window == 'undefined' || !window._todoer_voice) return
+  if (typeof window == 'undefined' || !window._todoer_voice || _voice_owns_controls()) return
   if (sync && !window._key_buttons?.disposed) window._key_buttons?.show?.()
   const g = document.querySelector('.key-buttons-guests')
   if (!g) return
@@ -3134,6 +3143,48 @@ function _voice_button(target, can = _voice_can(target)) {
     ? () => { if (window._todoer_voice === run) _voice_stop(run.hash == null || _voice_hash() === run.hash) }
     : () => { if (typeof window != 'undefined' && window._todoer_voice) return void _voice_stop(); const live = _pressed_item('voice', target.id); if (live) _voice_press(live) }
   return { ...spec, ...(run ? { title: 'Stop the voice (v)', color: 'rgb(102, 255, 255)', optional: false } : { optional: true }), press }
+}
+function _voice_target() {
+  const named = _selected_item()
+  const drafted = _selected_item(typeof MindBox != 'undefined' ? MindBox.get?.() ?? '' : '')
+  if (!named || !drafted || named.id == null || named.id === '' || named.id !== drafted.id) return null
+  return named
+}
+function _voice_ref_matches(item, ref) {
+  if (!item || !ref || typeof ref != 'object') return false
+  const idOk = typeof ref.id == 'string' && ref.id.length > 0
+  const savedOk = typeof ref.saved_id == 'string' && ref.saved_id.length > 0
+  if (!idOk && !savedOk) return false
+  if (idOk && item.id !== ref.id) return false
+  if (savedOk && item.saved_id !== ref.saved_id) return false
+  return true
+}
+function _voice_ready(ref = null) {
+  try {
+    if (typeof window == 'undefined' || window._todoer_voice) return false
+    const target = _voice_target()
+    if (!target) return false
+    if (ref != null && !_voice_ref_matches(target, ref)) return false
+    return _voice_can(target)
+  } catch {
+    return false
+  }
+}
+function _voice_press_key() {
+  try {
+    if (typeof window == 'undefined') return false
+    if (window._todoer_voice) {
+      _voice_stop()
+      return true
+    }
+    const named = _voice_target()
+    const read = named && _voice_has() ? _voice_read(named, true) : null
+    if (!read) return false
+    _voice_press(named, read)
+    return true
+  } catch {
+    return false
+  }
 }
 const _talk_has = () => typeof window != 'undefined' && typeof window._voice_talk == 'function'
 const _talk_notify = { action: 'talk', title: 'Talk about this', prefix: '[voice] Tell me about this' }
@@ -3977,6 +4028,8 @@ const _ROW_SHORTCUTS = [
 function _row_keys() {
   if (typeof window == 'undefined') return
   ;(window._shortcuts ??= {}).todoer = _ROW_SHORTCUTS // (what the shortcuts item's menu lists for this item)
+  if (typeof _voice_ready == 'function') window._voice_ready = _voice_ready
+  if (typeof _voice_press_key == 'function') window._voice_press = _voice_press_key
   if (typeof _talk_target == 'function') window._voice_talk_target = _talk_target
   if (typeof _talk_name == 'function') window._voice_talk_name = _talk_name
   if (typeof _talk_selected == 'function') window._voice_talk_selected = _talk_selected
@@ -4423,7 +4476,7 @@ function _bin_buttons_room() {
   if (dnd) dnd.hidden = false
   if (history) history.hidden = false
   piece.hidden = !piece.childElementCount
-  if (piece.hidden) { if (typeof window != 'undefined' && window._todoer_voice) _voice_stop(true); return }
+  if (piece.hidden) { if (typeof window != 'undefined' && window._todoer_voice && !_voice_owns_controls()) _voice_stop(true); return }
   const glass = document.querySelector('.key-buttons-bg:not([hidden])')
   const taken = !glass ? 0 : glass.classList.contains('split') ? (glass.querySelector('.key-buttons-bg-pane')?.getBoundingClientRect().width ?? 0) : Infinity
   const room = window.innerWidth - taken
@@ -4436,7 +4489,7 @@ function _bin_buttons_room() {
     fits = piece.getBoundingClientRect().width <= room
   }
   piece.hidden = !fits
-  if (typeof window != 'undefined' && window._todoer_voice && (piece.hidden || !voice || voice.hidden)) _voice_stop(true)
+  if (typeof window != 'undefined' && window._todoer_voice && !_voice_owns_controls() && (piece.hidden || !voice || voice.hidden)) _voice_stop(true)
 }
 
 // start the unsnooze sweep on welcome, and run it again at once when the page shows or hides,
@@ -4456,6 +4509,8 @@ function _on_welcome() {
     const done = _snooze_group_todos(name)
     if (done) _modal_alert(_snooze_group_message(done))
   }
+  if (typeof _voice_ready == 'function') window._voice_ready = _voice_ready
+  if (typeof _voice_press_key == 'function') window._voice_press = _voice_press_key
   if (typeof _talk_target == 'function') window._voice_talk_target = _talk_target
   if (typeof _talk_name == 'function') window._voice_talk_name = _talk_name
   if (typeof _talk_selected == 'function') window._voice_talk_selected = _talk_selected

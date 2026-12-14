@@ -44117,6 +44117,278 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         }
       }
     }
+
+    // Phone voice helpers: window._voice_ready, window._voice_press, and ownsControls === true
+    {
+      // 1. window._voice_ready and window._voice_press assigned in both _row_keys and _on_welcome, never throw
+      const st = makeVoiceStage({ rows: [{ id: 'v1' }, { id: 'plain' }] })
+      const v1 = st.addItem('v1', { text: '#v1 #todo\n' + encodeInert('agent\nHello from agent.') })
+      st.addItem('plain', { text: '#plain #todo\nNo inert section here.' })
+      st.env._row_keys()
+      const assignedByRowKeys = [typeof st.win._voice_ready, typeof st.win._voice_press]
+      // Verify _on_welcome also assigns both beside _voice_talk_target
+      const welcomeSrc = pick(['_on_welcome'])[0]
+      const welcomeCtx = {
+        window: { addEventListener: () => {} },
+        document: { addEventListener: () => {}, querySelectorAll: () => [] },
+        _start_sweep: () => {},
+        _start_notifier: () => {},
+        _voice_ready: () => true,
+        _voice_press_key: () => true,
+        _talk_target: () => null,
+        _talk_name: () => null,
+        _talk_selected: () => null,
+        _talk_ensure_name: () => null,
+        _talk_child_header: () => null,
+      }
+      vm.createContext(welcomeCtx)
+      vm.runInContext(welcomeSrc + '\n_on_welcome()', welcomeCtx)
+      const assignedByWelcome = [welcomeCtx.window._voice_ready === welcomeCtx._voice_ready, welcomeCtx.window._voice_press === welcomeCtx._voice_press_key]
+
+      const calls = []
+      st.box.text = '#v1'
+      const readyNoProvider = st.win._voice_ready()
+      const pressNoProvider = st.win._voice_press()
+      st.win._voice = p => { calls.push(p); return new Promise(() => {}) }
+      const readyV1 = st.win._voice_ready()
+      st.box.text = '#plain'
+      const readyPlain = st.win._voice_ready()
+      const pressPlain = st.win._voice_press()
+      st.box.text = ''
+      const readyEmpty = st.win._voice_ready()
+      st.box.text = '#v1'
+      const pressStart = st.win._voice_press('ignored-arg')
+      const readyWhileActive = st.win._voice_ready()
+      const abortedBeforeStop = calls[0]?.signal?.aborted
+      const pressStop = st.win._voice_press()
+      const abortedAfterStop = calls[0]?.signal?.aborted
+      const readyAfterStop = st.win._voice_ready()
+      // Debounce parity: require applied and live MindBox selections to agree for readiness & start,
+      // allow deliberate tap when IDs match even with a focused field, and keep Stop unconditional
+      const ds = makeVoiceStage({ rows: [{ id: 'a' }, { id: 'b' }] })
+      const itemA = ds.addItem('a', { saved_id: 'sa', text: '#a #todo\n' + encodeInert('agent\nReply A.') })
+      ds.addItem('b', { saved_id: 'sb', text: '#b #todo\n' + encodeInert('agent\nReply B.') })
+      ds.env._row_keys()
+      const debCalls = []
+      ds.win._voice = payload => { debCalls.push(payload); return new Promise(() => {}) }
+      // (a) Debounced: applied #a, live #b -> not ready, no start
+      ds.win._mindboxDebounced = true
+      ds.win._mindboxApplied = '#a'
+      ds.box.text = '#b'
+      const debMismatch = [ds.win._voice_ready(), ds.win._voice_press(), debCalls.length]
+      // (b) Debounced: applied #a, live empty -> not ready, no start
+      ds.box.text = ''
+      const debEmpty = [ds.win._voice_ready(), ds.win._voice_press(), debCalls.length]
+      // (b2) _voice_ready(ref) with { id, saved_id } answers for that item alone under the same debounce rule
+      const refMismatchDeb = ds.win._voice_ready({ id: 'a', saved_id: 'sa' })
+      // (c) Matching IDs (even while debounced and with a focused input field) -> ready and starts #a
+      ds.box.text = '#a'
+      ds.doc.activeElement = { tagName: 'INPUT' }
+      const debMatchReady = ds.win._voice_ready()
+      const refExact = ds.win._voice_ready({ id: itemA.id, saved_id: itemA.saved_id })
+      const refIdOnly = ds.win._voice_ready({ id: 'a' })
+      const refSavedOnly = ds.win._voice_ready({ saved_id: 'sa' })
+      const refWrongId = ds.win._voice_ready({ id: 'b', saved_id: 'sa' })
+      const refWrongSaved = ds.win._voice_ready({ id: 'a', saved_id: 'sb' })
+      const refEmpty = ds.win._voice_ready({})
+      const refBad = ds.win._voice_ready('a')
+      check(
+        'window._voice_ready(ref) matches exact id/saved_id under live+applied selection agreement',
+        [refMismatchDeb, refExact, refIdOnly, refSavedOnly, refWrongId, refWrongSaved, refEmpty, refBad],
+        [false, true, true, true, false, false, false, false]
+      )
+      const debMatchPress = ds.win._voice_press()
+      const debMatchStarted = [debCalls.length, debCalls[0]?.item?.id, debCalls[0]?.signal?.aborted]
+      // (d) After start and a change of selection -> Stop still works unconditionally
+      ds.box.text = '#b'
+      const debStopPress = ds.win._voice_press()
+      const debStopAfter = [debCalls[0]?.signal?.aborted, !!ds.win._todoer_voice]
+      check(
+        'window._voice_ready and window._voice_press follow live+applied selection during MindBox debounce and keep Stop unconditional',
+        { debMismatch, debEmpty, debMatchReady, debMatchPress, debMatchStarted, debStopPress, debStopAfter },
+        {
+          debMismatch: [false, false, 0],
+          debEmpty: [false, false, 0],
+          debMatchReady: true,
+          debMatchPress: true,
+          debMatchStarted: [1, 'a', false],
+          debStopPress: true,
+          debStopAfter: [true, false],
+        }
+      )
+
+      // Never throws even when MindBox.get or __item throws
+      const origGet = st.env.MindBox.get
+      st.env.MindBox.get = () => { throw new Error('boom') }
+      const readyOnThrow = st.win._voice_ready()
+      const pressOnThrow = st.win._voice_press()
+      st.env.MindBox.get = origGet
+      check(
+        'window._voice_ready and window._voice_press: assigned in _row_keys & _on_welcome, match v key, and never throw',
+        {
+          assignedByRowKeys,
+          assignedByWelcome,
+          readyNoProvider,
+          pressNoProvider,
+          readyV1,
+          readyPlain,
+          pressPlain,
+          readyEmpty,
+          pressStart,
+          callCount: calls.length,
+          callItemId: calls[0]?.item?.id,
+          callText: calls[0]?.text,
+          readyWhileActive,
+          abortedBeforeStop,
+          pressStop,
+          abortedAfterStop,
+          readyAfterStop,
+          readyOnThrow,
+          pressOnThrow,
+        },
+        {
+          assignedByRowKeys: ['function', 'function'],
+          assignedByWelcome: [true, true],
+          readyNoProvider: false,
+          pressNoProvider: false,
+          readyV1: true,
+          readyPlain: false,
+          pressPlain: false,
+          readyEmpty: false,
+          pressStart: true,
+          callCount: 1,
+          callItemId: v1.id,
+          callText: 'Hello from agent.',
+          readyWhileActive: false,
+          abortedBeforeStop: false,
+          pressStop: true,
+          abortedAfterStop: true,
+          readyAfterStop: true,
+          readyOnThrow: false,
+          pressOnThrow: false,
+        }
+      )
+
+      // 2. ownsControls === true omits ONLY the two visible-stop rules (_voice_check_strip and _bin_buttons_room)
+      const runVisibilityChecks = ownsVal => {
+        const s = makeVoiceStage({ rows: [{ id: 'v1' }, { id: 'v2' }] })
+        s.addItem('v1', { text: '#v1 #todo\n' + encodeInert('agent\nFirst body.') })
+        const v2 = s.addItem('v2', { text: '#v2 #todo\n' + encodeInert('agent\nSecond body.') })
+        s.env._row_keys()
+        const sigs = []
+        let d = null
+        const fn = p => { sigs.push(p.signal); d = defer(); return d.promise }
+        if (ownsVal !== undefined) fn.ownsControls = ownsVal
+        s.win._voice = fn
+        s.box.text = '#v1'
+        // (a) Hidden strip group
+        s.setStrip({ hidden: true, children: [] })
+        s.win._voice_press()
+        s.env._voice_check_strip()
+        const stripHiddenStopped = !s.win._todoer_voice
+        if (s.win._todoer_voice) s.env._voice_stop(false)
+        // (b) Clipped strip voice button
+        s.setStrip({ hidden: false, children: [{ dataset: { guest: 'voice' }, hidden: false, getBoundingClientRect: () => ({ left: 10, right: 1400, width: 32 }) }] })
+        s.win._voice_press()
+        s.env._voice_check_strip()
+        const stripClippedStopped = !s.win._todoer_voice
+        if (s.win._todoer_voice) s.env._voice_stop(false)
+        // (c) Own toolbar: piece hidden (empty) and narrow width hiding voice button
+        const makePiece = (width, count) => {
+          const btns = count ? ['up', 'talk', 'voice'].map(name => ({ name, hidden: false })) : []
+          return {
+            hidden: false,
+            childElementCount: btns.length,
+            querySelector: sel => btns.find(b => sel == 'button.' + b.name) ?? null,
+            getBoundingClientRect: () => ({ width: btns.filter(b => !b.hidden).length * 42 + 28 }),
+            _btns: btns,
+          }
+        }
+        const origQS = s.doc.querySelector
+        const emptyPiece = makePiece(100, 0)
+        s.doc.querySelector = sel => (sel == '.todoer-bin-buttons' ? emptyPiece : null)
+        s.win._voice_press()
+        s.env._bin_buttons_room()
+        const ownEmptyStopped = !s.win._todoer_voice
+        if (s.win._todoer_voice) s.env._voice_stop(false)
+
+        const narrowPiece = makePiece(100, 3)
+        s.win.innerWidth = 60
+        s.doc.querySelector = sel => (sel == '.todoer-bin-buttons' ? narrowPiece : null)
+        s.win._voice_press()
+        s.env._bin_buttons_room()
+        const ownNarrowStopped = !s.win._todoer_voice
+        if (s.win._todoer_voice) s.env._voice_stop(false)
+        s.doc.querySelector = origQS
+        s.win.innerWidth = 1280
+        s.setStrip(null)
+
+        // (d) All other stops MUST still stop even when ownsControls === true
+        // Escape
+        s.win._voice_press()
+        s.win._dispatchKey({ key: 'Escape', code: 'Escape' })
+        const escStopped = !s.win._todoer_voice && sigs[sigs.length - 1].aborted
+        // Selection change
+        s.win._voice_press()
+        s.box.text = '#v2'
+        s.env._bin_buttons(v2)
+        const selStopped = !s.win._todoer_voice && sigs[sigs.length - 1].aborted
+        // Lost spoken section on next draw
+        s.box.text = '#v1'
+        s.win._voice_press()
+        s.items.get('v1').text = '#v1 #todo\nnow plain'
+        s.env._bin_buttons(s.items.get('v1'))
+        const lostSectionStopped = !s.win._todoer_voice && sigs[sigs.length - 1].aborted
+        s.items.get('v1').text = '#v1 #todo\n' + encodeInert('agent\nFirst body.')
+        // Lost window._voice on next draw
+        s.win._voice_press()
+        delete s.win._voice
+        s.env._bin_buttons(s.items.get('v1'))
+        const lostHookStopped = !s.win._todoer_voice && sigs[sigs.length - 1].aborted
+        s.win._voice = fn
+        // Stale code hash on resize (on_room)
+        s.win._voice_press()
+        s.todoer.deephash = 202
+        s.win._dispatch('resize', {})
+        const staleHashStopped = !s.win._todoer_voice && sigs[sigs.length - 1].aborted
+        s.todoer.deephash = 101
+        // Promise settlement
+        s.win._voice_press()
+        const settleBefore = !!s.win._todoer_voice
+        d.resolve()
+        return { stripHiddenStopped, stripClippedStopped, ownEmptyStopped, ownNarrowStopped, escStopped, selStopped, lostSectionStopped, lostHookStopped, staleHashStopped, settleBefore, flush: () => s.flush().then(() => !s.win._todoer_voice) }
+      }
+      const rWithout = runVisibilityChecks(undefined)
+      const rTruthyNonBool = runVisibilityChecks(1)
+      const rWith = runVisibilityChecks(true)
+      const settledWith = await rWith.flush()
+      const settledWithout = await rWithout.flush()
+      check(
+        'ownsControls === true leaves out _voice_check_strip and _bin_buttons_room stops and NO other stop',
+        {
+          without: [rWithout.stripHiddenStopped, rWithout.stripClippedStopped, rWithout.ownEmptyStopped, rWithout.ownNarrowStopped, settledWithout],
+          nonBool: [rTruthyNonBool.stripHiddenStopped, rTruthyNonBool.stripClippedStopped, rTruthyNonBool.ownEmptyStopped, rTruthyNonBool.ownNarrowStopped],
+          withTrue: [
+            rWith.stripHiddenStopped,
+            rWith.stripClippedStopped,
+            rWith.ownEmptyStopped,
+            rWith.ownNarrowStopped,
+            rWith.escStopped,
+            rWith.selStopped,
+            rWith.lostSectionStopped,
+            rWith.lostHookStopped,
+            rWith.staleHashStopped,
+            rWith.settleBefore,
+            settledWith,
+          ],
+        },
+        {
+          without: [true, true, true, true, true],
+          nonBool: [true, true, true, true],
+          withTrue: [false, false, false, false, true, true, true, true, true, true, true],
+        }
+      )
+    }
   })())
   // the item's files are embedded in the #todoer item's own text, where the app expands every
   // macro opener that no backslash escapes, also in code and comments (a preview of another item
@@ -44188,6 +44460,9 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       '_talk_kind',
       'Talk about this',
       'supportsBackgroundText',
+      'ownsControls === true',
+      'window._voice_ready',
+      'window._voice_press',
     ]
     check(
       'todoer.md & todoer.js: short visible text, js_table(/^[a-z]/) filter, and reference block keeps old bullets and voice reference',
