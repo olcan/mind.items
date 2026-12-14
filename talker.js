@@ -196,9 +196,9 @@
 //   `nexttrack`/`previoustrack` to `Next`/`Back`. Covers wake lock and hidden-page teardown,
 //   settles every non-stale error (including `AbortError` with a live signal and escaping pipeline
 //   exceptions), refuses external calls while listening, waiting, or holding a kept draft, and
-//   routes all main-`<audio>` `play()` calls through `playAudio()` with persistent `play`/`ended`
-//   listeners (removed on disposal) so any unexpected element `play` pauses immediately without
-//   changing state, status, or source.
+//   attaches a persistent `play` listener on the main `<audio>` element (removed on disposal) that
+//   pauses immediately unless the element is muted or owned by the active reading, wait tick, or
+//   spoken status.
 
 const _talker_code = typeof _this != 'undefined' ? _this?.deephash ?? null : null
 const _talker_id = typeof _this != 'undefined' ? _this?.id ?? null : null
@@ -3219,8 +3219,6 @@ function _talker_create() {
 
   let gen = 0
   let audioGen = 0
-  let audioPlayExpected = false
-  let audioPlaySeq = 0
   let activeRead = null
   let readCache = null
   let pendingLiveReply = null
@@ -3650,17 +3648,20 @@ function _talker_create() {
   audio.setAttribute('playsinline', '')
   audio.preload = 'auto'
   const onAudioPlay = () => {
-    if (audioPlayExpected) return
+    if (
+      audio.muted ||
+      activeRead?.playId === audioGen ||
+      tickAudioPlayId === audioGen ||
+      statusAudioPlayId === audioGen
+    ) {
+      return
+    }
     try {
       audio.pause()
     } catch {}
   }
-  const onAudioEnded = () => {
-    audioPlayExpected = false
-  }
   if (typeof audio.addEventListener == 'function') {
     audio.addEventListener('play', onAudioPlay)
-    audio.addEventListener('ended', onAudioEnded)
   }
 
   const stopProp = e => e.stopPropagation()
@@ -3796,8 +3797,6 @@ function _talker_create() {
 
   function stopAudio() {
     audioGen++
-    audioPlaySeq++
-    audioPlayExpected = false
     statusAudioPlayId = null
     tickAudioPlayId = null
     audio.onplaying = null
@@ -3813,23 +3812,6 @@ function _talker_create() {
       audio.currentTime = 0
     } catch {}
     clearStatusAudioUrl()
-  }
-
-  function playAudio() {
-    const seq = ++audioPlaySeq
-    audioPlayExpected = true
-    try {
-      const p = audio.play()
-      if (p && typeof p.then == 'function') {
-        p.then(null, () => {
-          if (audioPlaySeq === seq) audioPlayExpected = false
-        })
-      }
-      return p
-    } catch (err) {
-      if (audioPlaySeq === seq) audioPlayExpected = false
-      throw err
-    }
   }
 
   function readVoiceReady(ref = null) {
@@ -4236,7 +4218,7 @@ function _talker_create() {
       clearReadHighlight()
     }
     try {
-      const p = playAudio()
+      const p = audio.play()
       if (p && typeof p.catch == 'function') {
         p.catch(() => {
           if (activeRead !== read || audioGen !== playId || self.disposed || !_talker_live()) return
@@ -4471,13 +4453,11 @@ function _talker_create() {
     audio.muted = true
     audio.src = _TALKER_SILENT_WAV
     try {
-      const p = playAudio()
+      const p = audio.play()
       if (p && typeof p.then == 'function') {
         p.then(
           () => {
             if (audioGen !== unlockId) return
-            audioPlayExpected = false
-            audioPlaySeq++
             try {
               audio.pause()
               audio.currentTime = 0
@@ -4632,11 +4612,10 @@ function _talker_create() {
     }
     audio.onerror = () => {
       if (audioGen !== playId) return
-      audioPlayExpected = false
       if (tickAudioPlayId === playId) tickAudioPlayId = null
     }
     try {
-      const p = playAudio()
+      const p = audio.play()
       if (p && typeof p.catch == 'function') {
         p.catch(() => {
           if (audioGen !== playId) return
@@ -5678,12 +5657,11 @@ function _talker_create() {
     }
     audio.onerror = () => {
       if (audioGen !== playId) return
-      audioPlayExpected = false
       if (statusAudioPlayId === playId) statusAudioPlayId = null
       clearStatusAudioUrl()
     }
     try {
-      const p = playAudio()
+      const p = audio.play()
       if (p && typeof p.catch == 'function') {
         p.catch(() => {
           if (audioGen !== playId) return
@@ -6585,8 +6563,6 @@ function _talker_create() {
           reported < curPos && curPos - reported <= _TALKER_VOICE_CLOCK_BACK_TOL_SECS ? curPos : reported
         anchorReadClock(activeRead, pausePos, false)
         dispatch({ type: 'READ_STAGE', readStage: 'paused', status: 'Paused.' })
-        audioPlayExpected = false
-        audioPlaySeq++
         try {
           audio.pause()
         } catch {}
@@ -6601,7 +6577,7 @@ function _talker_create() {
         anchorReadClock(read, resumePos, false)
         dispatch({ type: 'READ_STAGE', readStage: 'playing', status: 'Playing...' })
         try {
-          const p = playAudio()
+          const p = audio.play()
           if (p && typeof p.catch == 'function') {
             p.catch(() => {
               if (activeRead !== read || audioGen !== playId || self.disposed || !_talker_live()) return
@@ -7187,7 +7163,6 @@ function _talker_create() {
     closeToneAudio()
     if (typeof audio.removeEventListener == 'function') {
       audio.removeEventListener('play', onAudioPlay)
-      audio.removeEventListener('ended', onAudioEnded)
     }
     document.removeEventListener('visibilitychange', onVisibility)
     window.removeEventListener('pagehide', onPageHide)
