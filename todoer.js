@@ -220,9 +220,10 @@ const _todoer = _item('$id')
 //   `window._voice.ownsControls === true`, which omits only the two stops for a hidden or clipped
 //   own button (`_voice_check_strip` and `_bin_buttons_room`) while keeping every other stop.
 //   Also exposes `window._voice_ready` and `window._voice_press` (set in `_row_keys` and
-//   `_on_welcome`, never throw): `_voice_ready()` answers whether pressing **`v`** would start a
-//   reading of the selected item (`!window._todoer_voice && _voice_can(_selected_item())`), and
-//   `_voice_press()` does what plain **`v`** does (stops an active call or starts a reading).
+//   `_on_welcome`, never throw): `_voice_ready()` answers whether a reading of the selected item
+//   can start now (`!window._todoer_voice && _voice_can(_voice_target())`, requiring applied and
+//   live MindBox selections to agree), and `_voice_press()` stops an active call unconditionally
+//   or starts a reading of `_voice_target()`.
 // - Voice chat (experimental): active while `window._voice_talk` is a function. `_talk_kind(item)` uses
 //   `chatty` (`window._customize_child(item, label + '/0 ')` returns a non-empty string) and `named`
 //   (`item.saved_id` is set and `item.name` starts with a hash sign, the app's uniqueness flag): `follow`
@@ -3142,9 +3143,15 @@ function _voice_button(target, can = _voice_can(target)) {
     : () => { if (typeof window != 'undefined' && window._todoer_voice) return void _voice_stop(); const live = _pressed_item('voice', target.id); if (live) _voice_press(live) }
   return { ...spec, ...(run ? { title: 'Stop the voice (v)', color: 'rgb(102, 255, 255)', optional: false } : { optional: true }), press }
 }
+function _voice_target() {
+  const named = _selected_item()
+  const drafted = _selected_item(typeof MindBox != 'undefined' ? MindBox.get?.() ?? '' : '')
+  if (!named || !drafted || named.id == null || named.id === '' || named.id !== drafted.id) return null
+  return named
+}
 function _voice_ready() {
   try {
-    return typeof window != 'undefined' && !window._todoer_voice && _voice_can(_selected_item())
+    return typeof window != 'undefined' && !window._todoer_voice && _voice_can(_voice_target())
   } catch {
     return false
   }
@@ -3156,7 +3163,7 @@ function _voice_press_key() {
       _voice_stop()
       return true
     }
-    const named = _selected_item()
+    const named = _voice_target()
     const read = named && _voice_has() ? _voice_read(named, true) : null
     if (!read) return false
     _voice_press(named, read)

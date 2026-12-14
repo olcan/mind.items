@@ -11,6 +11,28 @@ const path = require('path')
 const vm = require('vm')
 
 const rootDir = path.join(__dirname, '..')
+const appDir = path.join(__dirname, '..', '..', 'mind.page')
+const { scanInert, encodeInert } = (() => {
+  const inertSrc = fs.readFileSync(path.join(appDir, 'src', 'inert.ts'), 'utf8')
+  const stop = inertSrc.indexOf('\nexport const INERT_MARKER_SOURCE')
+  if (stop < 0) throw new Error('INERT_MARKER_SOURCE not found in inert.ts')
+  const head = inertSrc.slice(0, stop).replace(/^import\b[^\n]*\n/gm, '')
+  const tsPath = path.join(appDir, 'node_modules', 'typescript')
+  if (fs.existsSync(tsPath)) {
+    const ts = require(tsPath)
+    const { outputText } = ts.transpileModule(head, {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+    })
+    const mod = { exports: {} }
+    vm.runInNewContext(outputText, { exports: mod.exports, module: mod }, { filename: 'inert.ts' })
+    return { scanInert: mod.exports.scanInert, encodeInert: mod.exports.encodeInert }
+  }
+  const { stripTypeScriptTypes } = require('module')
+  const js = stripTypeScriptTypes(head).replace(/^export (function|const) /gm, '$1 ')
+  const ctx = vm.createContext({})
+  vm.runInContext(js, ctx, { filename: 'inert.ts' })
+  return { scanInert: ctx.scanInert, encodeInert: ctx.encodeInert }
+})()
 const code = fs.readFileSync(path.join(rootDir, 'talker.js'), 'utf8')
 const md = fs.readFileSync(path.join(rootDir, 'talker.md'), 'utf8')
 const jsHeader = code.match(/^(?:\/\/.*\r?\n)+/)?.[0] ?? ''
@@ -9702,18 +9724,79 @@ async function main() {
         env.panel().children[1].children[0].textContent,
         env.panel().children[1].children[1].textContent,
       ]
+      // Reading attempt while a kept recording draft is held (both with keys present and with key missing)
+      // must reject at entry with zero prompts, zero requests, and zero loss of draft, quote, or destination.
+      const draftReadPrompts = []
+      const origDraftModal = env.window._modal
+      const origDraftFetch = env.onFetch
+      env.window._modal = async content => {
+        draftReadPrompts.push(content)
+        return null
+      }
+      env.onFetch = async () => {
+        throw new Error('must not fetch while kept draft is held')
+      }
+      env.storage.setItem('mindpage_gemini_api_key', 'fake-gem-draft')
+      let draftReadErrKeys = null
+      try {
+        await env.window._voice({ item: { id: 'rd1', label: '#rd1' }, prompt: 'Summarize while draft kept' })
+      } catch (e) {
+        draftReadErrKeys = e.message
+      }
+      const afterDraftReadKeys = [
+        env.window._talker.state.phase,
+        env.window._talker.state.draft,
+        env.window._talker.state.quote,
+        env.window._talker.state.thread?.id ?? null,
+      ]
+      env.storage.removeItem('mindpage_xai_api_key')
+      env.storage.removeItem('mindpage_gemini_api_key')
+      let draftReadErrMissing = null
+      try {
+        await env.window._voice({ item: { id: 'rd2', label: '#rd2' }, prompt: 'Summarize with missing key' })
+      } catch (e) {
+        draftReadErrMissing = e.message
+      }
+      const afterDraftReadMissing = [
+        env.window._talker.state.phase,
+        env.window._talker.state.draft,
+        env.window._talker.state.quote,
+        env.window._talker.state.thread?.id ?? null,
+      ]
+      const draftReadCounts = [draftReadPrompts.length, env.fetchCalls.length]
+      env.storage.setItem('mindpage_xai_api_key', 'fake-x')
+      env.window._modal = origDraftModal
+      env.onFetch = origDraftFetch
+      check('kept draft refuses window._voice (keys present and missing) without prompts, requests, or losing draft/quote/destination', [
+        draftReadErrKeys,
+        afterDraftReadKeys,
+        draftReadErrMissing,
+        afterDraftReadMissing,
+        draftReadCounts,
+      ], [
+        'Cannot read while an unsent recording is kept.',
+        ['idle', 'partial thought', 'draft kept quote', 'qp0'],
+        'Cannot read while an unsent recording is kept.',
+        ['idle', 'partial thought', 'draft kept quote', 'qp0'],
+        [0, 0],
+      ])
+
       // Fail first send -> restores BOTH draft and quote
       const origCreate = env.onCreate
-      env.onCreate = () => 'temporary failure'
-      env.clickButton('Send')
-      await flush()
-      const restoredState = [env.window._talker.state.draft, env.window._talker.state.quote]
-      // Retry Send -> uses original draft quote, not liveQuote
-      env.onCreate = origCreate
-      env.clickButton('Send')
-      await flush()
-      const sentDraftText = env.createCalls[1]?.text
-      env.clickButton('Cancel')
+      let restoredState = [env.window._talker.state.draft, env.window._talker.state.quote]
+      let sentDraftText = undefined
+      if (env.window._talker.state.draft) {
+        env.onCreate = () => 'temporary failure'
+        env.clickButton('Send')
+        await flush()
+        restoredState = [env.window._talker.state.draft, env.window._talker.state.quote]
+        // Retry Send -> uses original draft quote, not liveQuote
+        env.onCreate = origCreate
+        env.clickButton('Send')
+        await flush()
+        sentDraftText = env.createCalls[1]?.text
+        env.clickButton('Cancel')
+      }
 
       // Hidden-page interrupt keeps draft + quote, As new sends as /vault with quote, Discard clears both
       liveQuote = 'hidden draft quote'
@@ -10346,7 +10429,8 @@ async function main() {
       ], [true, true, true, true])
     }
 
-    // V2. Pure rule: detectVoiceItemReply with valid, malformed, and missing candidates
+    // V2. Pure rule: detectVoiceItemReply using REAL encodeInert/scanInert from external/mind.page/src/inert.ts
+    //     (valid voice turn, marker match, non-voice turn, task head, malformed/missing candidates, and empty voice replies)
     {
       const mkDetectEnv = rawMap => {
         const e = makeEnv()
@@ -10357,37 +10441,39 @@ async function main() {
         }
         return ctx
       }
+      const mkScanned = text => ({ text, vaultScan: scanInert(text) })
       const uMark = '<' + '<user>' + '>'
       const aMark = '<' + "<agent('vault/default · run 12345678 · 1s')>" + '>'
       const replyVal = 'All checks passed.\n---\nDetails below.'
-      const src1 = `<!--inert:m1-->\n${replyVal}\n<!--/inert:m1-->`
-      const fullVoice = `#c1 #_agent/vault\n${uMark} [VOICE] check status\n${aMark}\n${src1}`
-      const c1 = { start: fullVoice.indexOf(src1), end: fullVoice.indexOf(src1) + src1.length, source: src1, canonical: true, value: replyVal, marker: 'm1' }
-      const fullNonVoice = `#c2 #_agent/vault\n${uMark} plain typed question\n${aMark}\n${src1}`
-      const c2 = { start: fullNonVoice.indexOf(src1), end: fullNonVoice.indexOf(src1) + src1.length, source: src1, canonical: true, value: replyVal, marker: 'm2' }
-      const taskHeadVal = 'agent\nTask report.'
-      const srcTask = `<!--inert:mt-->\n${taskHeadVal}\n<!--/inert:mt-->`
-      const fullTask = `#t1\n${uMark} [voice] fake\n${aMark}\n${srcTask}`
-      const cTask = { start: fullTask.indexOf(srcTask), end: fullTask.indexOf(srcTask) + srcTask.length, source: srcTask, canonical: true, value: taskHeadVal, marker: 'mt' }
-      const emptyFull = fullVoice.replace(replyVal, '---\nOnly details')
-      const emptySrc = src1.replace(replyVal, '---\nOnly details')
+      const fullVoice = `#c1 #_agent/vault\n${uMark} [VOICE] check status\n${aMark}\n${encodeInert(replyVal)}`
+      const v1Scanned = mkScanned(fullVoice)
+      const c1 = v1Scanned.vaultScan.candidates[0]
+      const fullNonVoice = `#c2 #_agent/vault\n${uMark} plain typed question\n${aMark}\n${encodeInert(replyVal)}`
+      const fullTask = `#t1\n${uMark} [voice] fake\n${aMark}\n${encodeInert('agent\nTask report.')}`
+      const emptyFull = `#c3 #_agent/vault\n${uMark} [voice] details only\n${aMark}\n${encodeInert('---\nOnly details')}`
+      const emptyScanned = mkScanned(emptyFull)
+      const urlOnlyFull = `#c4 #_agent/vault\n${uMark} [voice] link only\n${aMark}\n${encodeInert('https://example.com/only-link')}`
+      const urlOnlyScanned = mkScanned(urlOnlyFull)
       const dCtx = mkDetectEnv({
-        v1: { text: fullVoice, vaultScan: { candidates: [c1] } },
-        v2: { text: fullNonVoice, vaultScan: { candidates: [c2] } },
-        t1: { text: fullTask, vaultScan: { candidates: [cTask] } },
+        v1: v1Scanned,
+        v2: mkScanned(fullNonVoice),
+        t1: mkScanned(fullTask),
         badSrc: { text: fullVoice, vaultScan: { candidates: [{ ...c1, source: 'WRONG' }] } },
         badOrder: { text: fullVoice, vaultScan: { candidates: [{ ...c1, start: 5, end: 2 }] } },
         nonCanon: { text: fullVoice, vaultScan: { candidates: [{ ...c1, canonical: false }] } },
         noScan: { text: fullVoice },
-        emptyAbove: { text: emptyFull, vaultScan: { candidates: [{ ...c1, start: emptyFull.indexOf(emptySrc), end: emptyFull.indexOf(emptySrc) + emptySrc.length, source: emptySrc, value: '---\nOnly details' }] } },
+        emptyAbove: emptyScanned,
+        urlOnly: urlOnlyScanned,
         throws: 'THROW',
       })
-      const secMatch = { getAttribute: k => (k === 'data-vault-marker' ? 'm1' : null) }
+      const secMatch = { getAttribute: k => (k === 'data-vault-marker' ? c1.marker : null) }
       const secMismatch = { getAttribute: k => (k === 'data-vault-marker' ? 'other' : null) }
       const secNoAttr = { getAttribute: () => null, closest: () => null }
-      check('detectVoiceItemReply validates voice turns, marker match, malformed/missing candidates, and empty body', [
+      const emptyRes = dCtx._talker_voice_detect_reply({ id: 'emptyAbove' })
+      const urlRes = dCtx._talker_voice_detect_reply({ id: 'urlOnly' })
+      check('detectVoiceItemReply validates voice turns with real inert encoding and preserves empty voice replies', [
         dCtx._talker_voice_detect_reply({ id: 'v1' })?.spoken,
-        dCtx._talker_voice_detect_reply({ id: 'v1' }, secMatch)?.marker,
+        dCtx._talker_voice_detect_reply({ id: 'v1' }, secMatch)?.marker === c1.marker && c1.marker.includes('vault_result_v1'),
         dCtx._talker_voice_detect_reply({ id: 'v1' }, secMismatch),
         dCtx._talker_voice_detect_reply({ id: 'v1' }, secNoAttr),
         dCtx._talker_voice_detect_reply({ id: 'v2' }),
@@ -10396,12 +10482,13 @@ async function main() {
         dCtx._talker_voice_detect_reply({ id: 'badOrder' }),
         dCtx._talker_voice_detect_reply({ id: 'nonCanon' }),
         dCtx._talker_voice_detect_reply({ id: 'noScan' }),
-        dCtx._talker_voice_detect_reply({ id: 'emptyAbove' }),
+        emptyRes ? [emptyRes.spoken, emptyRes.marker === emptyScanned.vaultScan.candidates[0].marker, emptyRes.rawReply] : null,
+        urlRes ? [urlRes.spoken, urlRes.marker === urlOnlyScanned.vaultScan.candidates[0].marker, urlRes.rawReply] : null,
         dCtx._talker_voice_detect_reply({ id: 'throws' }),
         dCtx._talker_voice_detect_reply({ id: 'missing' }),
       ], [
         'All checks passed.',
-        'm1',
+        true,
         null,
         null,
         null,
@@ -10410,7 +10497,8 @@ async function main() {
         null,
         null,
         null,
-        null,
+        ['', true, '---\nOnly details'],
+        ['', true, 'https://example.com/only-link'],
         null,
         null,
       ])
@@ -10538,9 +10626,124 @@ async function main() {
         ellipsis: 'Alpha beta gamma delta',
         wordSeq: 'delta — repeat phrase here',
         dupDistinct: true,
-        compCount: 2,
+        compCount: 1,
         compHasTail: true,
         scopes: [true, true, null, null],
+      })
+
+      // V6b. Complement ranges use text-node boundaries only and omit empty parts across all geometries
+      const inspectDims = (rRoot, kept) => {
+        const dims = qCtx._talker_voice_complement_ranges(rRoot, kept)
+        return {
+          count: dims.length,
+          allTextBoundaries: dims.every(r => r.startContainer?.nodeType === 3 && r.endContainer?.nodeType === 3),
+          allNonEmpty: dims.every(r => dom.textOfRange(rRoot, r).trim().length > 0),
+          texts: dims.map(r => dom.textOfRange(rRoot, r)),
+        }
+      }
+      // (a) Single paragraph with 3 sentences: start (1), middle (2), end (1), whole (0)
+      const p3 = dom.makeDomEl('div', [dom.makeDomEl('p', ['First sentence. Second sentence. Third sentence.'])], { rootConnected: true })
+      const idx3 = qCtx._talker_voice_index_text(p3)
+      const rFirst = qCtx._talker_voice_find_quote(idx3, 'First sentence.', 0).range
+      const rMid = qCtx._talker_voice_find_quote(idx3, 'Second sentence.', 0).range
+      const rLast = qCtx._talker_voice_find_quote(idx3, 'Third sentence.', 0).range
+      const rWhole = qCtx._talker_voice_find_quote(idx3, 'First sentence. Second sentence. Third sentence.', 0).range
+      const dStart = inspectDims(p3, [rFirst])
+      const dMid = inspectDims(p3, [rMid])
+      const dEnd = inspectDims(p3, [rLast])
+      const dWhole = inspectDims(p3, [rWhole])
+      // Adjacent kept ranges covering all text -> 0 dimmed ranges (no whitespace-only gap between them)
+      const dAdjacentAll = inspectDims(p3, [rFirst, rMid, rLast])
+
+      // (b) Kept range crossing inline tags (start, middle, end, whole)
+      const pInl = dom.makeDomEl('div', [
+        dom.makeDomEl('p', ['Alpha ', dom.makeDomEl('strong', ['beta']), ' ', dom.makeDomEl('em', ['gamma']), ' delta.']),
+      ], { rootConnected: true })
+      const idxInl = qCtx._talker_voice_index_text(pInl)
+      const dInlStart = inspectDims(pInl, [qCtx._talker_voice_find_quote(idxInl, 'Alpha beta', 0).range])
+      const dInlMid = inspectDims(pInl, [qCtx._talker_voice_find_quote(idxInl, 'beta gamma', 0).range])
+      const dInlEnd = inspectDims(pInl, [qCtx._talker_voice_find_quote(idxInl, 'gamma delta.', 0).range])
+      const dInlWhole = inspectDims(pInl, [qCtx._talker_voice_find_quote(idxInl, 'Alpha beta gamma delta.', 0).range])
+
+      // (c) Kept range crossing two blocks (start, middle, end, whole)
+      const pBlk = dom.makeDomEl('div', [
+        dom.makeDomEl('p', ['Intro. Start of']),
+        dom.makeDomEl('p', ['kept span. Tail.']),
+      ], { rootConnected: true })
+      const idxBlk = qCtx._talker_voice_index_text(pBlk)
+      const dBlkStart = inspectDims(pBlk, [qCtx._talker_voice_find_quote(idxBlk, 'Intro. Start of kept span.', 0).range])
+      const dBlkMid = inspectDims(pBlk, [qCtx._talker_voice_find_quote(idxBlk, 'Start of kept span.', 0).range])
+      const dBlkEnd = inspectDims(pBlk, [qCtx._talker_voice_find_quote(idxBlk, 'Start of kept span. Tail.', 0).range])
+      const dBlkWhole = inspectDims(pBlk, [qCtx._talker_voice_find_quote(idxBlk, 'Intro. Start of kept span. Tail.', 0).range])
+
+      // (d) Scope whose first (and last) children are empty elements (<p></p>, <br>) before the first sentence
+      const pLeadEmpty = dom.makeDomEl('div', [
+        dom.makeDomEl('p', []),
+        dom.makeDomEl('br', []),
+        dom.makeDomEl('p', ['First sentence. Second sentence.']),
+        dom.makeDomEl('br', []),
+        dom.makeDomEl('p', []),
+      ], { rootConnected: true })
+      const idxLead = qCtx._talker_voice_index_text(pLeadEmpty)
+      const dLeadStart = inspectDims(pLeadEmpty, [qCtx._talker_voice_find_quote(idxLead, 'First sentence.', 0).range])
+      const dLeadEnd = inspectDims(pLeadEmpty, [qCtx._talker_voice_find_quote(idxLead, 'Second sentence.', 0).range])
+      const dLeadWhole = inspectDims(pLeadEmpty, [qCtx._talker_voice_find_quote(idxLead, 'First sentence. Second sentence.', 0).range])
+
+      // (e) Whole-text sentence through the live controller: no Highlight entry and no data-talker-voice-dim attribute
+      const rOne = makeEnv({
+        storageInit: { mindpage_xai_api_key: 'fake-xai-one' },
+        extraGlobals: { CSS: dom.CSS, Highlight: dom.Highlight, Range: dom.Range, Node: dom.Node },
+      })
+      rOne.document.createRange = dom.createRange
+      const oneCtx = rOne.load()
+      oneCtx._init()
+      const uM = '<' + '<user>' + '>'
+      const aM = '<' + "<agent('vault/default · run 00001111 · 1s')>" + '>'
+      const oneBody = 'Only one sentence.'
+      const oneFull = `#one1 #_agent/vault\n${uM} [voice] hi\n${aM}\n${encodeInert(oneBody)}`
+      const oneScan = scanInert(oneFull)
+      const oneMarker = oneScan.candidates[0].marker
+      rOne.setItem({ id: 'one1', label: '#one1', text: oneFull }, { id: 'one1', text: oneFull, vaultScan: oneScan })
+      const oneMd = dom.makeDomEl('div', [dom.makeDomEl('p', []), dom.makeDomEl('br', []), dom.makeDomEl('p', [oneBody])], { classes: ['inert-markdown'] })
+      const oneSec = dom.makeDomEl('div', [oneMd], { attrs: { 'data-vault-marker': oneMarker }, rootConnected: true })
+      const oneTs = mkTimings(oneBody, 0.2)
+      rOne.onFetch = async () => jsonResp({ audio: FAKE_MP3_B64, duration: oneTs.duration, audio_timestamps: { graph_chars: oneTs.graph_chars, graph_times: oneTs.graph_times } })
+      dom.highlights.clear()
+      const pOne = rOne.window._voice({ item: { id: 'one1', label: '#one1' }, prompt: 'unused', section: oneSec })
+      await flush()
+      const wholeDuring = [dom.highlights.size, oneMd.getAttribute('data-talker-voice-dim'), oneMd.classList.contains('voice-active')]
+      rOne.audios[0].onended?.()
+      await pOne
+
+      const allOk = [dStart, dMid, dEnd, dWhole, dAdjacentAll, dInlStart, dInlMid, dInlEnd, dInlWhole, dBlkStart, dBlkMid, dBlkEnd, dBlkWhole, dLeadStart, dLeadEnd, dLeadWhole]
+        .every(d => d.allTextBoundaries && d.allNonEmpty)
+      check('complement ranges use text-node boundaries only, omit empty parts, and leave no highlight or dim attr for whole text', {
+        allOk,
+        counts: [
+          dStart.count, dMid.count, dEnd.count, dWhole.count, dAdjacentAll.count,
+          dInlStart.count, dInlMid.count, dInlEnd.count, dInlWhole.count,
+          dBlkStart.count, dBlkMid.count, dBlkEnd.count, dBlkWhole.count,
+          dLeadStart.count, dLeadEnd.count, dLeadWhole.count,
+        ],
+        startText: dStart.texts,
+        midTexts: dMid.texts,
+        endText: dEnd.texts,
+        inlMidTexts: dInlMid.texts,
+        blkMidTexts: dBlkMid.texts,
+        leadStartText: dLeadStart.texts,
+        leadEndText: dLeadEnd.texts,
+        wholeDuring,
+      }, {
+        allOk: true,
+        counts: [1, 2, 1, 0, 0, 1, 2, 1, 0, 1, 2, 1, 0, 1, 1, 0],
+        startText: ['Second sentence. Third sentence.'],
+        midTexts: ['First sentence.', 'Third sentence.'],
+        endText: ['First sentence. Second sentence.'],
+        inlMidTexts: ['Alpha', 'delta.'],
+        blkMidTexts: ['Intro.', 'Tail.'],
+        leadStartText: ['Second sentence.'],
+        leadEndText: ['First sentence.'],
+        wholeDuring: [0, null, true],
       })
     }
 
@@ -10954,6 +11157,91 @@ async function main() {
         secondHlDimsFirstOnly: true,
         scrolls: 0,
         afterEnd: [0, null, false, true, 'idle'],
+      })
+    }
+
+    // V9b. Empty voice replies (real encodeInert/scanInert) never fall back to Gemini or prompt for keys
+    {
+      const uMark = '<' + '<user>' + '>'
+      const aMark = '<' + "<agent('vault/default · run f00dbabe · 1s')>" + '>'
+      const runEmptyVoiceCase = async ({ body, xaiKey, geminiKey }) => {
+        const r = makeReadEnv({ xaiKey, geminiKey })
+        const full = `#ev1 #_agent/vault\n${uMark} [voice] check it\n${aMark}\n${encodeInert(body)}`
+        const scanned = scanInert(full)
+        const marker = scanned.vaultScan ? scanned.vaultScan.candidates[0].marker : scanned.candidates[0].marker
+        r.env.setItem({ id: 'ev1', label: '#ev1', text: full }, { id: 'ev1', text: full, vaultScan: scanned })
+        const md = r.dom.makeDomEl('div', [r.dom.makeDomEl('p', [body])], { classes: ['inert-markdown'] })
+        const section = r.dom.makeDomEl('div', [md], { attrs: { 'data-vault-marker': marker }, rootConnected: true })
+        const prompts = []
+        r.env.window._modal = async content => {
+          prompts.push(content)
+          return null
+        }
+        r.env.onFetch = async () => {
+          throw new Error('must not fetch for empty voice reply')
+        }
+        let err = null
+        try {
+          await r.env.window._voice({
+            item: { id: 'ev1', label: '#ev1' },
+            prompt: 'PRIVATE ANCESTOR AND DETAILS MUST NEVER GO TO GEMINI',
+            section,
+          })
+        } catch (e) {
+          err = e.message
+        }
+        return {
+          err,
+          status: r.env.window._talker.state.status,
+          phase: r.env.window._talker.state.phase,
+          prompts: prompts.length,
+          fetches: r.env.fetchCalls.length,
+        }
+      }
+      const dashWithKeys = await runEmptyVoiceCase({ body: '---\nDetails below.', xaiKey: 'fake-xai-key', geminiKey: 'fake-gemini-key' })
+      const dashNoGemini = await runEmptyVoiceCase({ body: '---\nDetails below.', xaiKey: 'fake-xai-key', geminiKey: '' })
+      const dashNoKeys = await runEmptyVoiceCase({ body: '---\nDetails below.', xaiKey: '', geminiKey: '' })
+      const urlWithKeys = await runEmptyVoiceCase({ body: 'https://example.com/only-link', xaiKey: 'fake-xai-key', geminiKey: 'fake-gemini-key' })
+      const urlNoGemini = await runEmptyVoiceCase({ body: 'https://example.com/only-link', xaiKey: 'fake-xai-key', geminiKey: '' })
+
+      // Positive control with real encodeInert/scanInert: 'Note.\n---\nDetails' sends ONLY 'Note.' to xAI TTS (0 Gemini)
+      const rCtrl = makeReadEnv({ xaiKey: 'fake-xai-key', geminiKey: '' })
+      const ctrlBody = 'Note.\n---\nDetails below.'
+      const ctrlFull = `#evc #_agent/vault\n${uMark} [voice] check it\n${aMark}\n${encodeInert(ctrlBody)}`
+      const ctrlScan = scanInert(ctrlFull)
+      const ctrlMarker = ctrlScan.candidates[0].marker
+      rCtrl.env.setItem({ id: 'evc', label: '#evc', text: ctrlFull }, { id: 'evc', text: ctrlFull, vaultScan: ctrlScan })
+      const ctrlMd = rCtrl.dom.makeDomEl('div', [rCtrl.dom.makeDomEl('p', ['Note.'])], { classes: ['inert-markdown'] })
+      const ctrlSec = rCtrl.dom.makeDomEl('div', [ctrlMd], { attrs: { 'data-vault-marker': ctrlMarker }, rootConnected: true })
+      const ctrlTs = mkTimings('Note.', 0.2)
+      rCtrl.env.onFetch = async url =>
+        isGeminiUrl(url)
+          ? mkGeminiResp('WRONG')
+          : jsonResp({ audio: FAKE_MP3_B64, duration: ctrlTs.duration, audio_timestamps: { graph_chars: ctrlTs.graph_chars, graph_times: ctrlTs.graph_times } })
+      const pCtrl = rCtrl.env.window._voice({ item: { id: 'evc', label: '#evc' }, prompt: 'MUST NOT SEND', section: ctrlSec })
+      await flush()
+      const ctrlUrls = rCtrl.env.fetchCalls.map(c => c.url)
+      const ctrlSpoken = JSON.parse(rCtrl.env.fetchCalls[0]?.opts?.body ?? '{}').text
+      rCtrl.env.audios[0].onended?.()
+      await pCtrl
+
+      const wantEmpty = { err: 'Nothing to speak.', status: 'Nothing to speak.', phase: 'idle', prompts: 0, fetches: 0 }
+      check('empty voice replies (dashes-only & URL-only, real inert codec) fail locally with Nothing to speak. before keys or network', {
+        dashWithKeys,
+        dashNoGemini,
+        dashNoKeys,
+        urlWithKeys,
+        urlNoGemini,
+        ctrlUrls,
+        ctrlSpoken,
+      }, {
+        dashWithKeys: wantEmpty,
+        dashNoGemini: wantEmpty,
+        dashNoKeys: wantEmpty,
+        urlWithKeys: wantEmpty,
+        urlNoGemini: wantEmpty,
+        ctrlUrls: ['https://api.x.ai/v1/tts'],
+        ctrlSpoken: 'Note.',
       })
     }
 
@@ -11491,6 +11779,7 @@ async function main() {
   process.exit(failures ? 1 : 0)
 }
 
+process.exitCode = 1
 main().catch(err => {
   console.error(err)
   process.exit(1)

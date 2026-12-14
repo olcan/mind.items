@@ -44163,6 +44163,46 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       const pressStop = st.win._voice_press()
       const abortedAfterStop = calls[0]?.signal?.aborted
       const readyAfterStop = st.win._voice_ready()
+      // Debounce parity: require applied and live MindBox selections to agree for readiness & start,
+      // allow deliberate tap when IDs match even with a focused field, and keep Stop unconditional
+      const ds = makeVoiceStage({ rows: [{ id: 'a' }, { id: 'b' }] })
+      ds.addItem('a', { text: '#a #todo\n' + encodeInert('agent\nReply A.') })
+      ds.addItem('b', { text: '#b #todo\n' + encodeInert('agent\nReply B.') })
+      ds.env._row_keys()
+      const debCalls = []
+      ds.win._voice = payload => { debCalls.push(payload); return new Promise(() => {}) }
+      // (a) Debounced: applied #a, live #b -> not ready, no start
+      ds.win._mindboxDebounced = true
+      ds.win._mindboxApplied = '#a'
+      ds.box.text = '#b'
+      const debMismatch = [ds.win._voice_ready(), ds.win._voice_press(), debCalls.length]
+      // (b) Debounced: applied #a, live empty -> not ready, no start
+      ds.box.text = ''
+      const debEmpty = [ds.win._voice_ready(), ds.win._voice_press(), debCalls.length]
+      // (c) Matching IDs (even while debounced and with a focused input field) -> ready and starts #a
+      ds.box.text = '#a'
+      ds.doc.activeElement = { tagName: 'INPUT' }
+      const debMatchReady = ds.win._voice_ready()
+      const debMatchPress = ds.win._voice_press()
+      const debMatchStarted = [debCalls.length, debCalls[0]?.item?.id, debCalls[0]?.signal?.aborted]
+      // (d) After start and a change of selection -> Stop still works unconditionally
+      ds.box.text = '#b'
+      const debStopPress = ds.win._voice_press()
+      const debStopAfter = [debCalls[0]?.signal?.aborted, !!ds.win._todoer_voice]
+      check(
+        'window._voice_ready and window._voice_press follow live+applied selection during MindBox debounce and keep Stop unconditional',
+        { debMismatch, debEmpty, debMatchReady, debMatchPress, debMatchStarted, debStopPress, debStopAfter },
+        {
+          debMismatch: [false, false, 0],
+          debEmpty: [false, false, 0],
+          debMatchReady: true,
+          debMatchPress: true,
+          debMatchStarted: [1, 'a', false],
+          debStopPress: true,
+          debStopAfter: [true, false],
+        }
+      )
+
       // Never throws even when MindBox.get or __item throws
       const origGet = st.env.MindBox.get
       st.env.MindBox.get = () => { throw new Error('boom') }

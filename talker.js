@@ -158,9 +158,11 @@
 //   non-shared pages whenever no foreign function occupies `window._voice` (an extension wins
 //   whether loaded before or after; reconciliation restores it when empty again). Decides the mode
 //   first, then prompts only for the missing keys that mode needs (xAI alone for direct reading,
-//   Gemini and xAI for summarized reading; starts at the next tap). Voice items (latest signed
-//   canonical agent reply following a user turn beginning with `[voice`, any case) are cleaned
-//   above the first line of dashes and read directly with sentence cues (no summarizer request);
+//   Gemini and xAI for summarized reading; starts at the next tap). Voice items (latest
+//   canonical agent reply preceded by an agent opener outside scanned regions following a user
+//   turn beginning with `[voice`, any case) are cleaned above the first line of dashes and read
+//   directly with sentence cues (no summarizer request; an empty cleaned voice reply ends
+//   locally with `Nothing to speak.` before keys, cache, or network);
 //   any other item sends `arg.prompt` verbatim to Gemini
 //   `POST https://generativelanguage.googleapis.com/v1beta/models/<MODEL>:generateContent`
 //   (header `x-goog-api-key`, never in the URL; `generationConfig.thinkingConfig.thinkingLevel`
@@ -179,7 +181,7 @@
 //   (calling `window._voice_press()` inside the tap), maps Media Session `play`/`pause` to
 //   toggle and `nexttrack`/`previoustrack` to Next/Back, keeps one in-memory replay entry keyed
 //   by mode and exact text sent (dropped on Close, key change, or disposal), covers wake lock and
-//   hidden-page stop like `speaking`, and refuses calls while listening, waiting, or speaking.
+//   hidden-page stop like `speaking`, and refuses calls while listening, waiting, speaking, or holding a kept draft.
 
 const _talker_code = typeof _this != 'undefined' ? _this?.deephash ?? null : null
 const _talker_id = typeof _this != 'undefined' ? _this?.id ?? null : null
@@ -310,6 +312,7 @@ const _TALKER_KEYS_SAVED_NEW_MSG = 'Keys saved. Tap New to start a new chat.'
 const _TALKER_VOICE_KEY_SAVED_MSG = 'Key saved. Tap Play to start.'
 const _TALKER_VOICE_KEYS_SAVED_MSG = 'Keys saved. Tap Play to start.'
 const _TALKER_VOICE_BUSY_MSG = 'Cannot read while voice chat is active.'
+const _TALKER_VOICE_DRAFT_MSG = 'Cannot read while an unsent recording is kept.'
 const _TALKER_VOICE_UNAVAILABLE_MSG = 'Voice reading is unavailable on a read-only or shared page.'
 const _TALKER_INCOMPLETE_MSG = 'Not sent: the recording did not finish. Try again.'
 const _TALKER_UNAVAILABLE_MSG = 'Voice chat is unavailable on a read-only or shared page.'
@@ -1354,7 +1357,6 @@ function _talker_voice_detect_reply(item, explicitSection = null) {
     }
     if (!chosen || !_TALKER_VOICE_USER_RE.test(chosenUserSlice)) continue
     const spoken = _talker_voice_prepare_reply(chosen.value)
-    if (!spoken) return null
     return {
       spoken,
       marker: typeof chosen.marker == 'string' && chosen.marker ? chosen.marker : null,
@@ -1877,8 +1879,18 @@ function _talker_voice_find_quote(idx, rawQuote, fromChar = 0) {
   return null
 }
 
-function _talker_voice_complement_ranges(root, keepRanges) {
+function _talker_voice_complement_ranges(root, keepRanges, index = null) {
   if (!root || !keepRanges.length) return []
+  const idx = index && Array.isArray(index.nodes) && Array.isArray(index.offsets) ? index : _talker_voice_index_text(root)
+  const pts = []
+  for (let i = 0; i < idx.nodes.length; i++) {
+    const node = idx.nodes[i]
+    if (node && node.isConnected !== false) {
+      pts.push({ node, offset: idx.offsets[i], ws: idx.text[i] === ' ' })
+    }
+  }
+  if (!pts.length) return []
+
   const S2S = typeof Range != 'undefined' ? Range.START_TO_START : 0
   const S2E = typeof Range != 'undefined' ? Range.START_TO_END : 1
   const E2E = typeof Range != 'undefined' ? Range.END_TO_END : 2
@@ -1901,21 +1913,61 @@ function _talker_voice_complement_ranges(root, keepRanges) {
     }
   }
 
-  const out = []
-  let curNode = root
-  let curOffset = 0
-  for (const kr of merged) {
-    const gap = document.createRange()
-    gap.setStart(curNode, curOffset)
-    gap.setEnd(kr.startContainer, kr.startOffset)
-    if (!gap.collapsed) out.push(gap)
-    curNode = kr.endContainer
-    curOffset = kr.endOffset
+  const probe = document.createRange()
+  const target = document.createRange()
+  const cmpPt = (nodeA, offA, nodeB, offB) => {
+    probe.setStart(nodeA, offA)
+    probe.setEnd(nodeA, offA)
+    target.setStart(nodeB, offB)
+    target.setEnd(nodeB, offB)
+    return probe.compareBoundaryPoints(S2S, target)
   }
-  const tail = document.createRange()
-  tail.setStart(curNode, curOffset)
-  tail.setEnd(root, (root.childNodes ?? root.children ?? []).length)
-  if (!tail.collapsed) out.push(tail)
+  const countBefore = (node, off) => {
+    let lo = 0
+    let hi = pts.length
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1
+      if (cmpPt(pts[mid].node, pts[mid].offset + 1, node, off) <= 0) lo = mid + 1
+      else hi = mid
+    }
+    return lo
+  }
+  const firstAtOrAfter = (node, off) => {
+    let lo = 0
+    let hi = pts.length
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1
+      if (cmpPt(pts[mid].node, pts[mid].offset, node, off) < 0) lo = mid + 1
+      else hi = mid
+    }
+    return lo
+  }
+
+  const out = []
+  const pushSpan = (from, to) => {
+    let s = from
+    let e = to - 1
+    while (s <= e && pts[s].ws) s++
+    while (e >= s && pts[e].ws) e--
+    if (s > e) return
+    try {
+      const r = document.createRange()
+      r.setStart(pts[s].node, pts[s].offset)
+      r.setEnd(pts[e].node, pts[e].offset + 1)
+      if (!r.collapsed) out.push(r)
+    } catch {}
+  }
+
+  let cursor = 0
+  for (const kr of merged) {
+    try {
+      const beforeEnd = countBefore(kr.startContainer, kr.startOffset)
+      if (beforeEnd > cursor) pushSpan(cursor, beforeEnd)
+      const nextStart = firstAtOrAfter(kr.endContainer, kr.endOffset)
+      if (nextStart > cursor) cursor = nextStart
+    } catch {}
+  }
+  if (cursor < pts.length) pushSpan(cursor, pts.length)
   return out
 }
 
@@ -3875,7 +3927,7 @@ function _talker_create() {
           clearReadHighlight()
           return 0
         }
-        const dimRanges = _talker_voice_complement_ranges(scope, ranges)
+        const dimRanges = _talker_voice_complement_ranges(scope, ranges, idx)
         applyReadDim(scope, dimRanges, softDim)
         if (autoScroll) _talker_voice_scroll_range(ranges[0])
         return ranges.length
@@ -6753,6 +6805,9 @@ function _talker_create() {
     if (self.state.phase === 'listening' || self.state.phase === 'waiting' || self.state.phase === 'speaking') {
       return Promise.reject(new Error(_TALKER_VOICE_BUSY_MSG))
     }
+    if (self.state.draft) {
+      return Promise.reject(new Error(_TALKER_VOICE_DRAFT_MSG))
+    }
     if (activeRead) {
       endReading({ outcome: 'resolve', dispatchState: false })
     }
@@ -6761,6 +6816,12 @@ function _talker_create() {
     const scope = _talker_voice_scope(explicitSection)
     const voiceReply = _talker_voice_detect_reply(a.item, explicitSection)
     const isDirect = !!voiceReply
+    if (isDirect && !voiceReply.spoken) {
+      const msg = 'Nothing to speak.'
+      dispatch({ type: 'FAIL', status: msg })
+      scheduleCanPlaySync()
+      return Promise.reject(new Error(msg))
+    }
     const keys = _talker_read_keys()
     const xaiKey = keys.xai
     const geminiKey = isDirect ? '' : keys.gemini
@@ -6799,12 +6860,6 @@ function _talker_create() {
     if (isDirect) {
       if (_talker_contains_key(voiceReply.rawReply, secrets) || _talker_contains_key(voiceReply.spoken, secrets)) {
         const msg = 'Not spoken: text matched a saved API key.'
-        dispatch({ type: 'FAIL', status: msg })
-        scheduleCanPlaySync()
-        return Promise.reject(new Error(msg))
-      }
-      if (!voiceReply.spoken) {
-        const msg = 'Nothing to speak.'
         dispatch({ type: 'FAIL', status: msg })
         scheduleCanPlaySync()
         return Promise.reject(new Error(msg))
