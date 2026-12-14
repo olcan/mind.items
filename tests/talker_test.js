@@ -10797,7 +10797,7 @@ async function main() {
       )
     }
 
-    // V5. Pure rule: align_cues_to_timestamps (exact index branch, fallback anchor/proportional branch, malformed timings)
+    // V5. Pure rule: align_cues_to_timestamps (exact index branch, word-by-word alignment fallback, malformed timings)
     {
       const spoken = 'First sentence. Second sentence.'
       const cues = pure._talker_voice_sentence_cues(spoken)
@@ -10810,22 +10810,35 @@ async function main() {
       ]
       const diffText = 'First sentence. Second sentence.'
       const diffTs = mkTimings(diffText, 0.1)
-      const fallbackAnchor = pure._talker_voice_align_cues(spokenPause, cuesPause, diffTs.graph_chars, diffTs.graph_times, diffTs.duration)
+      const fallbackWord = pure._talker_voice_align_cues(spokenPause, cuesPause, diffTs.graph_chars, diffTs.graph_times, diffTs.duration)
       const totallyDiff = mkTimings('completely rewritten words here', 0.1)
-      const fallbackProp = pure._talker_voice_align_cues(spokenPause, cuesPause, totallyDiff.graph_chars, totallyDiff.graph_times, totallyDiff.duration)
+      const fallbackDisjoint = pure._talker_voice_align_cues(spokenPause, cuesPause, totallyDiff.graph_chars, totallyDiff.graph_times, totallyDiff.duration)
+      const deploySpoken = 'I checked deployment on Mon. [pause] I checked deployment on Tue. Both passed.'
+      const deployCues = [
+        { charIndex: 0, quote: 'Mon', quotes: ['Mon'], clear: false },
+        { charIndex: deploySpoken.indexOf('I checked deployment on Tue.'), quote: 'Tue', quotes: ['Tue'], clear: false },
+        { charIndex: deploySpoken.indexOf('Both passed.'), quote: 'Both', quotes: ['Both'], clear: false },
+      ]
+      const deployTs = mkTimings('I checked deployment on Mon. I checked deployment on Tue. Both passed.', 0.1)
+      const deployAligned = pure._talker_voice_align_cues(deploySpoken, deployCues, deployTs.graph_chars, deployTs.graph_times, deployTs.duration)
       const bad1 = pure._talker_voice_align_cues(spoken, cues, [], [], 3.0)
       const bad2 = pure._talker_voice_align_cues(spoken, cues, ['a'], [['not-a-number', 1]], 3.0)
       const bad3 = pure._talker_voice_align_cues(spoken, cues, ['a'], [[-1, 0]], 3.0)
       const bad4 = pure._talker_voice_align_cues(spoken, cues, null, null, 3.0)
-      check('align_cues_to_timestamps covers direct index, fallback anchor/proportional, and malformed timings', {
+      check('align_cues_to_timestamps covers direct index, word-by-word alignment, disjoint fallback, and malformed timings', {
         directAts: directAligned.map(c => [c.at, c.end]),
-        anchorAts: fallbackAnchor.map(c => c.at),
-        propMonotonic: fallbackProp.length === 2 && fallbackProp[0].at === 0 && fallbackProp[1].at > 0 && fallbackProp[1].at <= totallyDiff.duration,
+        wordAts: fallbackWord.map(c => c.at),
+        deployAts: deployAligned.map(c => c.at),
+        disjointMonotonic:
+          fallbackDisjoint.length === 2 &&
+          fallbackDisjoint[0].at === totallyDiff.duration &&
+          fallbackDisjoint[1].at === totallyDiff.duration,
         bad: [bad1.length, bad2.length, bad3.length, bad4.length],
       }, {
         directAts: [[0, 1.6], [1.6, 3.2]],
-        anchorAts: [0, 1.6],
-        propMonotonic: true,
+        wordAts: [0, 1.6],
+        deployAts: [0, 2.9, 5.8],
+        disjointMonotonic: true,
         bad: [0, 0, 0, 0],
       })
     }
@@ -11976,6 +11989,8 @@ async function main() {
       const p = r.env.window._voice({ item: { id: 'h1', label: '#hostile' }, prompt: hostilePrompt, section })
       await flush()
       r.env.audios[0].onplaying?.()
+      r.env.audios[0].currentTime = 0.1
+      r.env.audios[0].ontimeupdate?.()
       const gemReq = r.env.fetchCalls[0]
       const ttsReq = r.env.fetchCalls[1]
       const gemBody = JSON.parse(gemReq.opts.body)
@@ -13674,6 +13689,977 @@ async function main() {
         visLiveOk: [0, false, 'reading'],
         bgStillPlaying: [0, false, 'reading'],
       })
+    }
+
+    // V20. Summarized-mode highlight investigation on the 2026-12-14 chat reply (bold first line + 4 bullets):
+    //      reproduces plausible Gemini scripts and synthetic xAI timestamps through the real window._voice
+    //      summarized-mode controller, recording per cue: DOM lookup found, aligned time, first-play highlight
+    //      (and lateness), and highlight after pressing Back.
+    {
+      const buildReply122 = dom => {
+        const md = dom.makeDomEl(
+          'div',
+          [
+            dom.makeDomEl('p', [
+              dom.makeDomEl('strong', ['No, that was not a decision of mine: my report named the wrong button.']),
+            ]),
+            dom.makeDomEl('p', ['\u00a0', dom.makeDomEl('br', [])]),
+            dom.makeDomEl('ul', [
+              dom.makeDomEl('li', [
+                dom.makeDomEl(
+                  'span',
+                  [
+                    dom.makeDomEl('strong', ['What the code does:']),
+                    " when the second row is too wide, it leaves out the buttons that the todo list marks as optional, in their order: voice chat, voice, then do-not-disturb. The new button takes one place, so on your phone the voice buttons went before do-not-disturb did. The item's tests pin this order (voice before do-not-disturb).",
+                  ],
+                  { classes: ['list-item'] }
+                ),
+              ]),
+              dom.makeDomEl('li', [
+                dom.makeDomEl(
+                  'span',
+                  [
+                    dom.makeDomEl('strong', ['Where my sentence came from:']),
+                    ' the case I described had do-not-disturb as the only optional button. With the voice buttons in the row, they come first. I should have checked that against your row before writing it.',
+                  ],
+                  { classes: ['list-item'] }
+                ),
+              ]),
+              dom.makeDomEl('li', [
+                dom.makeDomEl(
+                  'span',
+                  [
+                    dom.makeDomEl('strong', ['Whether they are redundant']),
+                    ' beside the voice panel is yours to judge; I did not weigh it. If you are happy without them on the phone, nothing needs to change.',
+                  ],
+                  { classes: ['list-item'] }
+                ),
+              ]),
+              dom.makeDomEl('li', [
+                dom.makeDomEl(
+                  'span',
+                  [
+                    dom.makeDomEl('strong', ['If you want it the other way']),
+                    ' (do-not-disturb gives way first and the voice buttons stay), say so and I make it a small change with its own test. This todo itself is closed.',
+                  ],
+                  { classes: ['list-item'] }
+                ),
+              ]),
+            ]),
+          ],
+          { classes: ['inert-markdown'] }
+        )
+        const section = dom.makeDomEl('div', [md], { attrs: { 'data-vault-marker': 'm122' }, rootConnected: true })
+        return { md, section }
+      }
+      const mkSynthTs = (text, { step = 0.05, leadSilence = 0, rateFn = null, customTimes = null } = {}) => {
+        const chars = Array.from(text)
+        if (customTimes) {
+          const times = customTimes(chars)
+          const duration = times.length ? times[times.length - 1][1] : 0
+          return { graph_chars: chars, graph_times: times, duration }
+        }
+        const times = []
+        let t = leadSilence
+        for (let i = 0; i < chars.length; i++) {
+          const dt = rateFn ? rateFn(i, chars.length) : step
+          times.push([Math.round(t * 1000) / 1000, Math.round((t + dt) * 1000) / 1000])
+          t += dt
+        }
+        return { graph_chars: chars, graph_times: times, duration: Math.round(t * 1000) / 1000 }
+      }
+      const runReply122 = async ({
+        script,
+        litChecks,
+        trueMarkers,
+        transformAligned = s => s,
+        tsOpts = {},
+        customBody = null,
+      }) => {
+        let fakeNow = 10000
+        class FakeDate extends Date {
+          static now() {
+            return fakeNow
+          }
+        }
+        const r = makeReadEnv({ dateCls: FakeDate })
+        const { md, section } = buildReply122(r.dom)
+        const parsed = pure._talker_voice_parse_script(script)
+        const alignedText = transformAligned(parsed.spoken)
+        const ts = mkSynthTs(alignedText, tsOpts)
+        const timed = customBody
+          ? pure._talker_voice_align_cues(
+              parsed.spoken,
+              parsed.cues,
+              customBody.graph_chars ?? [],
+              customBody.graph_times ?? [],
+              customBody.duration ?? 0
+            )
+          : pure._talker_voice_align_cues(parsed.spoken, parsed.cues, ts.graph_chars, ts.graph_times, ts.duration)
+        const idx = r.ctx._talker_voice_index_text(md)
+        let cursor = 0
+        const foundList = []
+        const matchedTexts = []
+        for (const cue of parsed.cues) {
+          if (cue.clear) {
+            foundList.push(false)
+            matchedTexts.push([])
+            continue
+          }
+          const texts = []
+          for (const q of cue.quotes) {
+            const h = r.ctx._talker_voice_find_quote(idx, q, cursor)
+            if (h) {
+              cursor = h.end
+              texts.push(r.dom.textOfRange(md, h.range))
+            }
+          }
+          foundList.push(texts.length > 0 && texts.length === cue.quotes.length)
+          matchedTexts.push(texts)
+        }
+        const trueStarts = trueMarkers.map(m => {
+          const off = alignedText.indexOf(m)
+          if (off < 0) throw new Error(`V20 marker missing in alignedText: ${m}`)
+          return ts.graph_times[off][0]
+        })
+        const trueEnds = trueStarts.map((s, i) => (i + 1 < trueStarts.length ? trueStarts[i + 1] : ts.duration))
+
+        r.env.onFetch = async url => {
+          if (isGeminiUrl(url)) return mkGeminiResp(script)
+          if (customBody) return jsonResp({ audio: FAKE_MP3_B64, ...customBody })
+          return jsonResp({
+            audio: FAKE_MP3_B64,
+            duration: ts.duration,
+            audio_timestamps: { graph_chars: ts.graph_chars, graph_times: ts.graph_times },
+          })
+        }
+
+        const isChecksLit = checks => {
+          const hl = r.dom.highlights.get('talker-voice-dim')
+          if (!hl || !hl.ranges?.length || md.getAttribute('data-talker-voice-dim') !== 'hard') return false
+          const dimmed = hl.ranges.map(rg => r.dom.textOfRange(md, rg)).join('')
+          return checks.every(substr => !dimmed.includes(substr))
+        }
+        const runTickers = () => {
+          for (const iv of r.env.intervals.filter(i => !i.cleared && i.ms === 50)) iv.fn()
+        }
+
+        const p = r.env.window._voice({ item: { id: 'c122', label: '#c122' }, prompt: 'Summarize reply 122', section })
+        await flush()
+        const audio = r.env.audios[0]
+        const dur = customBody?.duration ?? ts.duration
+        audio.duration = dur
+        audio.paused = false
+        const litBeforePlaying = r.dom.highlights.size > 0
+
+        const tPlay = fakeNow
+        audio.currentTime = 0
+        audio.onplaying?.()
+        const litAtPlaying0 = r.dom.highlights.size > 0
+        const firstLitAt = parsed.cues.map(() => null)
+        const litCountInWindow = parsed.cues.map(() => 0)
+        const totalInWindow = parsed.cues.map(() => 0)
+        let introLit = false
+
+        const sampleFirst = posSec => {
+          if (trueStarts.length && trueStarts[0] > 0.2 && posSec < trueStarts[0] - 0.05) {
+            if (r.dom.highlights.size > 0) introLit = true
+          }
+          for (let i = 0; i < parsed.cues.length; i++) {
+            if (posSec >= trueStarts[i] - 0.001 && posSec < trueEnds[i] - 0.001) {
+              totalInWindow[i]++
+              const checks = Array.isArray(litChecks[i]) ? litChecks[i] : [litChecks[i]]
+              if (isChecksLit(checks)) {
+                litCountInWindow[i]++
+                if (firstLitAt[i] === null) firstLitAt[i] = Math.round(posSec * 1000) / 1000
+              }
+            }
+          }
+        }
+        sampleFirst(0)
+        for (let ms = 50; ms <= Math.ceil(dur * 1000); ms += 50) {
+          fakeNow = tPlay + ms
+          runTickers()
+          sampleFirst(ms / 1000)
+          if (ms % 250 === 0) {
+            audio.currentTime = Math.min(dur, ms / 1000)
+            audio.ontimeupdate?.()
+          }
+        }
+
+        // Test Back for each cue: seek must land within 0.05 s of the cue's true start,
+        // and the intended highlight must show immediately on Back and again after onseeked.
+        const backOk = []
+        const backSeeks = []
+        for (let i = 0; i < parsed.cues.length; i++) {
+          const checks = Array.isArray(litChecks[i]) ? litChecks[i] : [litChecks[i]]
+          const pressAt =
+            i + 1 < parsed.cues.length
+              ? Math.min(dur - 0.05, trueEnds[i] + 0.3)
+              : Math.min(dur - 0.05, Math.max(trueStarts[i] + 1.6, trueEnds[i] - 0.2))
+          audio.currentTime = Math.max(0, pressAt)
+          audio.onseeked?.()
+          fakeNow += 50
+          r.env.clickButton('Back')
+          const seekTo = Math.round(audio.currentTime * 1000) / 1000
+          backSeeks.push(seekTo)
+          const litOnBack = isChecksLit(checks)
+          audio.onseeked?.()
+          const litAfterSeeked = isChecksLit(checks)
+          backOk.push(Math.abs(seekTo - trueStarts[i]) <= 0.05 && litOnBack && litAfterSeeked)
+        }
+
+        audio.onended?.()
+        await p
+
+        return {
+          litBeforePlaying,
+          litAtPlaying0,
+          introLit,
+          stopPoints: pure._talker_voice_stop_points(timed, dur),
+          cues: parsed.cues.map((_, i) => ({
+            found: foundList[i],
+            matched: matchedTexts[i],
+            at: timed[i] ? timed[i].at : null,
+            trueAt: trueStarts[i],
+            trueEnd: trueEnds[i],
+            first: firstLitAt[i] !== null,
+            firstLitAt: firstLitAt[i],
+            late: firstLitAt[i] !== null && firstLitAt[i] - trueStarts[i] > 0.15,
+            cutShort: litCountInWindow[i] > 0 && litCountInWindow[i] < totalInWindow[i] * 0.6,
+            back: backOk[i],
+            seek: backSeeks[i],
+          })),
+        }
+      }
+
+      // V20a. Exact passages (plain body), bold-crossing passages (exact vs ellipsis punctuation mismatch),
+      //       Markdown marks (bold/bullet stripped vs italic+ellipsis miss), and first line quoted whole
+      const sExact = await runReply122({
+        script: [
+          'SHOW: when the second row is too wide',
+          'When the second row is too wide, the code drops optional buttons in order so voice chat and voice went before do-not-disturb.',
+          'SHOW: the case I described had do-not-disturb as the only optional button',
+          'My sentence came from a case where do-not-disturb was the only optional button.',
+          'SHOW: beside the voice panel is yours to judge',
+          'Whether they are redundant beside the voice panel is yours to judge.',
+          'SHOW: say so and I make it a small change with its own test',
+          'If you want it the other way, say so and I will make that small change.',
+        ].join('\n'),
+        litChecks: [
+          'when the second row is too wide',
+          'the case I described had do-not-disturb as the only optional button',
+          'beside the voice panel is yours to judge',
+          'say so and I make it a small change with its own test',
+        ],
+        trueMarkers: ['When the second', 'My sentence came', 'Whether they are', 'If you want it'],
+      })
+      const sBoldCrossing = await runReply122({
+        script: [
+          'SHOW: What the code does: when the second row is too wide',
+          'When the second row is too wide, the code drops optional buttons in order so voice chat and voice went before do-not-disturb.',
+          'SHOW: Where my sentence came from: the case I described',
+          'My sentence came from a case where do-not-disturb was the only optional button.',
+          'SHOW: Whether they are redundant beside the voice panel',
+          'Whether they are redundant beside the voice panel is yours to judge.',
+          'SHOW: If you want it the other way (do-not-disturb gives way first',
+          'If you want it the other way, say so and I will make that small change.',
+        ].join('\n'),
+        litChecks: [
+          ['What the code does:', 'when the second row is too wide'],
+          ['Where my sentence came from:', 'the case I described'],
+          ['Whether they are redundant', 'beside the voice panel'],
+          ['If you want it the other way', '(do-not-disturb gives way first'],
+        ],
+        trueMarkers: ['When the second', 'My sentence came', 'Whether they are', 'If you want it'],
+      })
+      const sEllipsisPunct = await runReply122({
+        script: [
+          'SHOW: What the code does when ... went before do-not-disturb did.',
+          'When the second row is too wide, the code drops optional buttons in order so voice buttons went first.',
+          'SHOW: Where my sentence came from: ... do not disturb as the only optional button',
+          'My sentence came from a case where do-not-disturb was the only optional button.',
+          'SHOW: Whether they are redundant ... nothing needs to change.',
+          'Whether they are redundant beside the voice panel is yours to judge.',
+          'SHOW: If you want it the other way ... This todo itself is closed.',
+          'If you want it the other way, say so and I will make that small change.',
+        ].join('\n'),
+        litChecks: [
+          ['What the code does:', 'when the second row is too wide', 'went before do-not-disturb did.'],
+          ['Where my sentence came from:', 'the case I described', 'do-not-disturb as the only optional button'],
+          ['Whether they are redundant', 'yours to judge', 'nothing needs to change.'],
+          ['If you want it the other way', 'voice buttons stay', 'This todo itself is closed.'],
+        ],
+        trueMarkers: ['When the second', 'My sentence came', 'Whether they are', 'If you want it'],
+      })
+      const sMarkdown = await runReply122({
+        script: [
+          'SHOW: **No, that was not a decision of mine: my report named the wrong button.**',
+          'No, that was not my decision; my report named the wrong button.',
+          'SHOW: - **What the code does:** when the second row is too wide',
+          'The code drops optional buttons in order so the voice buttons went first.',
+          'SHOW: *Where my sentence came from:* ... against your row before writing it.',
+          'My earlier case had do-not-disturb as the only optional button.',
+          'SHOW: **Whether they are redundant** beside the voice panel',
+          'Whether they are redundant is yours to judge.',
+          'SHOW: **If you want it the other way** (do-not-disturb gives way first)',
+          'If you want do-not-disturb dropped first, say so.',
+        ].join('\n'),
+        litChecks: [
+          'No, that was not a decision of mine: my report named the wrong button.',
+          ['What the code does:', 'when the second row is too wide'],
+          ['Where my sentence came from:', 'the case I described', 'against your row before writing it.'],
+          ['Whether they are redundant', 'beside the voice panel'],
+          ['If you want it the other way', 'do-not-disturb gives way first'],
+        ],
+        trueMarkers: ['No, that was', 'The code drops', 'My earlier case', 'Whether they are', 'If you want'],
+      })
+      const sFirstLine = await runReply122({
+        script: [
+          'SHOW: No, that was not a decision of mine: my report named the wrong button.',
+          'No, that was not my decision; my report named the wrong button.',
+          'SHOW: What the code does: when the second row is too wide',
+          'The code drops optional buttons in order so the voice buttons went before do-not-disturb.',
+          'SHOW: Where my sentence came from: the case I described',
+          'My earlier case had do-not-disturb as the only optional button.',
+          'SHOW: Whether they are redundant beside the voice panel',
+          'Whether they are redundant is yours to judge.',
+          'SHOW: If you want it the other way',
+          'If you want it the other way, say so and I will change it.',
+        ].join('\n'),
+        litChecks: [
+          'No, that was not a decision of mine: my report named the wrong button.',
+          'What the code does:',
+          'Where my sentence came from:',
+          'Whether they are redundant',
+          'If you want it the other way',
+        ],
+        trueMarkers: ['No, that was', 'The code drops', 'My earlier case', 'Whether they are', 'If you want'],
+      })
+      // Ellipsis invariants: both-halves word-seq matches whole; failed ellipsis never falls through to
+      // longest-run (which previously lit the 5-word bold lead-in alone); reversed halves never wrap backward.
+      const ellDom = mkFakeDom()
+      const ellEnv = makeEnv({ extraGlobals: { CSS: ellDom.CSS, Highlight: ellDom.Highlight, Range: ellDom.Range, Node: ellDom.Node } })
+      ellEnv.document.createRange = ellDom.createRange
+      const ellCtx = ellEnv.load()
+      const { md: ellMd } = buildReply122(ellDom)
+      const ellIdx = ellCtx._talker_voice_index_text(ellMd)
+      const ellBothWordSeq = ellCtx._talker_voice_find_quote(ellIdx, '*What the code does* when ... before do not disturb.', 0)
+      const ellBothText = ellBothWordSeq ? ellDom.textOfRange(ellMd, ellBothWordSeq.range) : ''
+      const ellBothWhole =
+        ellBothText.startsWith('What the code does: when') && ellBothText.endsWith('went before do-not-disturb')
+      const ellBadTail = ellCtx._talker_voice_find_quote(ellIdx, 'Where my sentence came from: ... absent tail', 0)
+      const ellReversed = ellCtx._talker_voice_find_quote(ellIdx, 'before writing it ... Where my sentence came from', 0)
+      const ellOverlapWrap = ellCtx._talker_voice_find_quote(ellIdx, 'before writing it ... row before writing it!', 0)
+      const ellSpanLimit = ellCtx._talker_voice_find_quote(
+        ellCtx._talker_voice_index_text(ellDom.makeDomEl('div', ['Start phrase here. ' + 'pad '.repeat(450) + 'End phrase here.'], { rootConnected: true })),
+        'Start phrase here ... End phrase here',
+        0
+      )
+      const ellFarLitDom = ellDom.makeDomEl(
+        'div',
+        ['The phone will switch to do-not-disturb at midnight. ' + 'pad '.repeat(375) + 'do not disturb at midnight.'],
+        { rootConnected: true }
+      )
+      const ellFarLitHit = ellCtx._talker_voice_find_quote(
+        ellCtx._talker_voice_index_text(ellFarLitDom),
+        'The phone will switch to ... do not disturb at midnight',
+        0
+      )
+      const ellFarLitRes = ellFarLitHit ? [ellDom.textOfRange(ellFarLitDom, ellFarLitHit.range), ellFarLitHit.end] : null
+      const ellMatchBounds = [
+        ['What the code does: when', 'went before do-not-disturb did.'],
+        ['Where my sentence came from:', 'do-not-disturb as the only optional button'],
+        ['Whether they are redundant', 'nothing needs to change.'],
+        ['If you want it the other way', 'This todo itself is closed.'],
+      ]
+      const ellBoundsOk = sEllipsisPunct.cues.map((c, i) => {
+        const m = c.matched[0] ?? ''
+        return m.startsWith(ellMatchBounds[i][0]) && m.endsWith(ellMatchBounds[i][1])
+      })
+      const mdS2Matched = sMarkdown.cues[2].matched[0] ?? ''
+      const mdS2BoundsOk =
+        mdS2Matched.startsWith('Where my sentence came from') && mdS2Matched.endsWith('against your row before writing it.')
+      check(
+        'V20a: reply 122 exact, bold-crossing, ellipsis-word-seq, markdown-marks, and first-line-whole highlight exact passages on first play & Back; far literal tail falls back to near word match; failed/reversed/over-span ellipsis returns null',
+        {
+          exact: sExact.cues.map(c => [c.found, c.at === c.trueAt, c.first, c.late, c.back]),
+          boldCrossing: sBoldCrossing.cues.map(c => [c.found, c.at === c.trueAt, c.first, c.late, c.back]),
+          ellipsisPunct: sEllipsisPunct.cues.map(c => [c.found, c.first, c.back]),
+          ellipsisBounds: ellBoundsOk,
+          markdown: sMarkdown.cues.map(c => [c.found, c.first, c.back]),
+          markdownS2Bounds: mdS2BoundsOk,
+          firstLine: sFirstLine.cues.map(c => [c.found, c.at === c.trueAt, c.first, c.back]),
+          ellipsisGuards: [ellBothWhole, ellBadTail === null, ellReversed === null, ellOverlapWrap === null, ellSpanLimit === null],
+          ellipsisFarLiteralTail: ellFarLitRes,
+        },
+        {
+          exact: [
+            [true, true, true, false, true],
+            [true, true, true, false, true],
+            [true, true, true, false, true],
+            [true, true, true, false, true],
+          ],
+          boldCrossing: [
+            [true, true, true, false, true],
+            [true, true, true, false, true],
+            [true, true, true, false, true],
+            [true, true, true, false, true],
+          ],
+          ellipsisPunct: [
+            [true, true, true],
+            [true, true, true],
+            [true, true, true],
+            [true, true, true],
+          ],
+          ellipsisBounds: [true, true, true, true],
+          markdown: [
+            [true, true, true],
+            [true, true, true],
+            [true, true, true],
+            [true, true, true],
+            [true, true, true],
+          ],
+          markdownS2Bounds: true,
+          firstLine: [
+            [true, true, true, true],
+            [true, true, true, true],
+            [true, true, true, true],
+            [true, true, true, true],
+            [true, true, true, true],
+          ],
+          ellipsisGuards: [true, true, true, true, true],
+          ellipsisFarLiteralTail: ['The phone will switch to do-not-disturb at midnight', 51],
+        }
+      )
+
+      // V20b. Paraphrased passage (stays unfound: a paraphrase is not a quote from the page), reordered passages,
+      //       two passages for one sentence, and spoken intro before first passage
+      const sParaphrased = await runReply122({
+        script: [
+          'SHOW: What the code does: when the second row is too wide',
+          'The code drops optional buttons in order so the voice buttons went first.',
+          'SHOW: do-not-disturb was the only optional button',
+          'My earlier case had do-not-disturb as the only optional button.',
+          'SHOW: Whether they are redundant beside the voice panel',
+          'Whether they are redundant is yours to judge.',
+          'SHOW: If you want it the other way',
+          'If you want it the other way, say so.',
+        ].join('\n'),
+        litChecks: [
+          'What the code does:',
+          'Where my sentence came from:',
+          'Whether they are redundant',
+          'If you want it the other way',
+        ],
+        trueMarkers: ['The code drops', 'My earlier case', 'Whether they are', 'If you want'],
+      })
+      const sReordered = await runReply122({
+        script: [
+          'SHOW: If you want it the other way',
+          'If you want do-not-disturb dropped first so the voice buttons stay, just say so.',
+          'SHOW: What the code does: when the second row is too wide',
+          'Right now the code drops voice chat and voice before do-not-disturb.',
+          'SHOW: Where my sentence came from: the case I described',
+          'My earlier sentence came from a case with do-not-disturb as the only optional button.',
+          'SHOW: Whether they are redundant beside the voice panel',
+          'Whether the voice buttons are redundant beside the voice panel is up to you.',
+        ].join('\n'),
+        litChecks: [
+          'If you want it the other way',
+          'What the code does:',
+          'Where my sentence came from:',
+          'Whether they are redundant',
+        ],
+        trueMarkers: ['If you want', 'Right now the', 'My earlier sentence', 'Whether the voice'],
+      })
+      const sTwoPassages = await runReply122({
+        script: [
+          'SHOW: What the code does: when the second row is too wide',
+          'SHOW: Where my sentence came from: the case I described',
+          'The code drops voice buttons before do-not-disturb, and my report assumed do-not-disturb was alone.',
+          'SHOW: Whether they are redundant beside the voice panel',
+          'Whether they are redundant is yours to judge.',
+          'SHOW: If you want it the other way',
+          'If you want it the other way, say so.',
+        ].join('\n'),
+        litChecks: [
+          ['What the code does:', 'Where my sentence came from:'],
+          'Whether they are redundant',
+          'If you want it the other way',
+        ],
+        trueMarkers: ['The code drops', 'Whether they are', 'If you want'],
+      })
+      const sIntro = await runReply122({
+        script: [
+          'No, that was not my decision; my report simply named the wrong button.',
+          'SHOW: What the code does: when the second row is too wide',
+          'When the second row is too wide, the code drops the voice buttons before do-not-disturb.',
+          'SHOW: Where my sentence came from: the case I described',
+          'My earlier sentence assumed do-not-disturb was the only optional button.',
+          'SHOW: Whether they are redundant beside the voice panel',
+          'Whether they are redundant is yours to judge.',
+          'SHOW: If you want it the other way',
+          'If you want it the other way, say so.',
+        ].join('\n'),
+        litChecks: [
+          'What the code does:',
+          'Where my sentence came from:',
+          'Whether they are redundant',
+          'If you want it the other way',
+        ],
+        trueMarkers: ['When the second', 'My earlier sentence', 'Whether they are', 'If you want'],
+      })
+      check(
+        'V20b: reply 122 paraphrased quote misses on first play & Back; reordered, two-passage cue, and spoken intro all highlight cleanly',
+        {
+          paraphrased: sParaphrased.cues.map(c => [c.found, c.first, c.back]),
+          reordered: sReordered.cues.map(c => [c.found, c.first, c.back]),
+          twoPassages: sTwoPassages.cues.map(c => [c.found, c.first, c.back]),
+          introQuiet: [sIntro.litBeforePlaying, sIntro.litAtPlaying0, sIntro.introLit],
+          introCues: sIntro.cues.map(c => [c.found, c.at === c.trueAt, c.first, c.back]),
+        },
+        {
+          paraphrased: [
+            [true, true, true],
+            [false, false, false],
+            [true, true, true],
+            [true, true, true],
+          ],
+          reordered: [
+            [true, true, true],
+            [true, true, true],
+            [true, true, true],
+            [true, true, true],
+          ],
+          twoPassages: [
+            [true, true, true],
+            [true, true, true],
+            [true, true, true],
+          ],
+          introQuiet: [false, false, false],
+          introCues: [
+            [true, true, true, true],
+            [true, true, true, true],
+            [true, true, true, true],
+            [true, true, true, true],
+          ],
+        }
+      )
+
+      // V20c. Spoken sentences whose first words repeat earlier or later in the script:
+      //       exact timestamps align cleanly; with [pause] omitted or apostrophe/dash normalized (fallback branch),
+      //       inclusive minOff shadows an earlier cue on first play & Back, earlier mid-sentence match cuts S1 short,
+      //       slice spillover into the next cue shadows S2 AND lights S3 late, and [pause] right after SHOW: lags S3.
+      const stripPause = s => s.replace(/ ?\[pause\] ?/g, ' ').replace(/\s+/g, ' ').trim()
+      const s4Checks = [
+        'What the code does:',
+        'Where my sentence came from:',
+        'Whether they are redundant',
+        'If you want it the other way',
+      ]
+      const sRepeatExact = await runReply122({
+        script: [
+          'SHOW: What the code does: when the second row is too wide',
+          'When the second row is too wide, the code drops voice buttons before do-not-disturb.',
+          'SHOW: Where my sentence came from: the case I described',
+          'With the voice buttons in the row, they come first, unlike the case I described.',
+          'SHOW: Whether they are redundant beside the voice panel',
+          'With the voice panel there, whether they are redundant is yours to judge.',
+          'SHOW: If you want it the other way',
+          'If you want it the other way, say so.',
+        ].join('\n'),
+        litChecks: s4Checks,
+        trueMarkers: ['When the second', 'With the voice buttons', 'With the voice panel', 'If you want'],
+      })
+      const sRepeatEarlierS1 = await runReply122({
+        script: [
+          'SHOW: What the code does: when the second row is too wide',
+          'My report named the wrong button because the code drops voice buttons before do-not-disturb. [pause]',
+          'SHOW: Where my sentence came from: the case I described',
+          'My report [pause] assumed do-not-disturb was the only optional button.',
+          'SHOW: Whether they are redundant beside the voice panel',
+          'Whether they are redundant beside the voice panel is yours to judge.',
+          'SHOW: If you want it the other way',
+          'If you want it the other way, say so.',
+        ].join('\n'),
+        litChecks: s4Checks,
+        trueMarkers: ['My report named', 'My report assumed', 'Whether they are', 'If you want'],
+        transformAligned: stripPause,
+      })
+      const sRepeatEarlierMid = await runReply122({
+        script: [
+          'SHOW: What the code does: when the second row is too wide',
+          'No, that was not my decision \u2014 the voice buttons went before do-not-disturb. [pause]',
+          'SHOW: Where my sentence came from: the case I described',
+          'The voice buttons \u2014 in the case I described, do-not-disturb was alone. [pause]',
+          'SHOW: Whether they are redundant beside the voice panel',
+          'Whether they are redundant beside the voice panel is up to you. [pause]',
+          'SHOW: If you want it the other way',
+          'If you want it the other way, say so.',
+        ].join('\n'),
+        litChecks: s4Checks,
+        trueMarkers: ['No, that was', 'The voice buttons -', 'Whether they are', 'If you want'],
+        transformAligned: s => stripPause(s).replace(/\u2014/g, '-'),
+      })
+      const sRepeatEarlierS2 = await runReply122({
+        script: [
+          'SHOW: What the code does: when the second row is too wide',
+          'When the second row is too wide, the code drops the voice buttons before do-not-disturb. [pause]',
+          'SHOW: Where my sentence came from: the case I described',
+          'With the voice buttons in the row, they come first, unlike the case I described. [pause]',
+          'SHOW: Whether they are redundant beside the voice panel',
+          'With the voice [pause] panel there, whether they are redundant is yours to judge. [pause]',
+          'SHOW: If you want it the other way',
+          'If you want it the other way, say so.',
+        ].join('\n'),
+        litChecks: s4Checks,
+        trueMarkers: ['When the second', 'With the voice buttons', 'With the voice panel', 'If you want'],
+        transformAligned: stripPause,
+      })
+      const sOvershootLater = await runReply122({
+        script: [
+          'SHOW: What the code does: when the second row is too wide',
+          'When the second row is too wide, the code drops voice chat and voice before do-not-disturb.',
+          'SHOW: Where my sentence came from: the case I described',
+          'It\u2019s on me.',
+          'SHOW: Whether they are redundant beside the voice panel',
+          'As for redundancy beside the voice panel, that is yours to judge.',
+          'SHOW: If you want it the other way',
+          'If you want it the other way, say so and I will make that small change.',
+        ].join('\n'),
+        litChecks: s4Checks,
+        trueMarkers: ['When the second', "It's on me.", 'As for redundancy', 'If you want'],
+        transformAligned: s => s.replace(/\u2019/g, "'"),
+      })
+      const sPauseAfterShow = await runReply122({
+        script: [
+          'SHOW: What the code does: when the second row is too wide',
+          'When the second row is too wide, the code drops voice chat [pause] and voice before do-not-disturb. [pause]',
+          'SHOW: Where my sentence came from: the case I described',
+          'My earlier case had do-not-disturb as the only optional button. [pause]',
+          'SHOW: Whether they are redundant beside the voice panel',
+          '[pause] Whether they are redundant beside the voice panel is yours to judge.',
+          'SHOW: If you want it the other way',
+          'If you want it the other way, say so and I will make that small change.',
+        ].join('\n'),
+        litChecks: s4Checks,
+        trueMarkers: ['When the second', 'My earlier case', 'Whether they are', 'If you want'],
+        transformAligned: stripPause,
+      })
+      const sUniqueMidWord = await runReply122({
+        script: [
+          'SHOW: What the code does: when the second row is too wide',
+          'We need follow-up.',
+          'SHOW: Where my sentence came from: the case I described',
+          'Schedule follow-up.',
+          'SHOW: Whether they are redundant beside the voice panel',
+          'Then close the ticket.',
+        ].join('\n'),
+        litChecks: s4Checks.slice(0, 3),
+        trueMarkers: ['We need', 'Schedule', 'Then close'],
+        transformAligned: s => s.replace(/follow-up/g, 'followup'),
+        tsOpts: { step: 0.1 },
+      })
+      const cueAllGood = res => res.cues.map(c => [c.found, Math.abs(c.at - c.trueAt) <= 0.05, c.first, c.late, c.cutShort, c.back])
+      const wantAll4 = [
+        [true, true, true, false, false, true],
+        [true, true, true, false, false, true],
+        [true, true, true, false, false, true],
+        [true, true, true, false, false, true],
+      ]
+      check(
+        'V20c: reply 122 repeated first words, unique mid-word between changes, & word-by-word alignment: every cue lands within 0.05s of true start, shows on first play, and Back lands directly on its stop',
+        {
+          repeatExact: cueAllGood(sRepeatExact),
+          earlierS1: cueAllGood(sRepeatEarlierS1),
+          earlierMid: cueAllGood(sRepeatEarlierMid),
+          earlierS2: cueAllGood(sRepeatEarlierS2),
+          overshootLater: cueAllGood(sOvershootLater),
+          pauseAfterShow: cueAllGood(sPauseAfterShow),
+          uniqueMidWord: {
+            cues: cueAllGood(sUniqueMidWord),
+            stops: sUniqueMidWord.stopPoints,
+            backFrom4s: sUniqueMidWord.cues[1].seek,
+          },
+        },
+        {
+          repeatExact: wantAll4,
+          earlierS1: wantAll4,
+          earlierMid: wantAll4,
+          earlierS2: wantAll4,
+          overshootLater: wantAll4,
+          pauseAfterShow: wantAll4,
+          uniqueMidWord: {
+            cues: wantAll4.slice(0, 3),
+            stops: [0, 1.8, 3.7],
+            backFrom4s: 1.8,
+          },
+        }
+      )
+
+      // V20d. Clock edge cases: sNoTimings (stays unlit: TTS returned no timestamps), missing/NaN cue time in
+      //       stop_points, sSameTimeNeighbor (stays shadowed: the service itself reports one moment twice),
+      //       and cue time before vs at the audio's first word
+      const baseTwoScript = [
+        'SHOW: What the code does: when the second row is too wide',
+        'The code drops voice buttons before do-not-disturb.',
+        'SHOW: Where my sentence came from: the case I described',
+        'My earlier case had do-not-disturb alone.',
+      ].join('\n')
+      const sNoTimings = await runReply122({
+        script: baseTwoScript,
+        litChecks: ['What the code does:', 'Where my sentence came from:'],
+        trueMarkers: ['The code drops', 'My earlier case'],
+        customBody: { duration: 4.5, audio_timestamps: null },
+      })
+      const sBeforeFirstWord = await runReply122({
+        script: baseTwoScript,
+        litChecks: ['What the code does:', 'Where my sentence came from:'],
+        trueMarkers: ['The code drops', 'My earlier case'],
+        tsOpts: {
+          customTimes: chars =>
+            chars.map((_, i) =>
+              i === 0
+                ? [0, 0.25]
+                : [Math.round((0.25 + (i - 1) * 0.05) * 1000) / 1000, Math.round((0.25 + i * 0.05) * 1000) / 1000]
+            ),
+        },
+      })
+      const sLeadSilence = await runReply122({
+        script: baseTwoScript,
+        litChecks: ['What the code does:', 'Where my sentence came from:'],
+        trueMarkers: ['The code drops', 'My earlier case'],
+        tsOpts: { leadSilence: 0.25 },
+      })
+      const sSameTimeNeighbor = await runReply122({
+        script: baseTwoScript,
+        litChecks: ['What the code does:', 'Where my sentence came from:'],
+        trueMarkers: ['The code drops', 'My earlier case'],
+        tsOpts: {
+          customTimes: chars =>
+            chars.map((_, i) =>
+              i < 55
+                ? [0, 0.05]
+                : [Math.round((i - 54) * 0.05 * 1000) / 1000, Math.round((i - 53) * 0.05 * 1000) / 1000]
+            ),
+        },
+      })
+      const stopWithMissingTime = pure._talker_voice_stop_points(
+        [
+          { at: undefined, clear: false },
+          { at: 3.0, clear: false },
+          { at: NaN, clear: false },
+        ],
+        6.0
+      )
+      check(
+        'V20d: clock edge cases (missing timings -> no highlights; NaN/missing at coerced to 0 in stop_points; equal-time neighbor shadowed; at=0 lights at playing before word 1 while at=0.25 waits)',
+        {
+          noTimings: sNoTimings.cues.map(c => [c.at, c.first, c.back]),
+          beforeFirstWord: [
+            sBeforeFirstWord.litBeforePlaying,
+            sBeforeFirstWord.litAtPlaying0,
+            sBeforeFirstWord.cues[0].at,
+            sBeforeFirstWord.cues[0].first,
+          ],
+          leadSilence: [
+            sLeadSilence.litBeforePlaying,
+            sLeadSilence.litAtPlaying0,
+            sLeadSilence.introLit,
+            sLeadSilence.cues[0].at,
+            sLeadSilence.cues[0].first,
+          ],
+          sameTimeNeighbor: sSameTimeNeighbor.cues.map(c => [c.at, c.first, c.back]),
+          stopWithMissingTime,
+        },
+        {
+          noTimings: [
+            [null, false, false],
+            [null, false, false],
+          ],
+          beforeFirstWord: [false, true, 0, true],
+          leadSilence: [false, false, false, 0.25, true],
+          sameTimeNeighbor: [
+            [0, false, false],
+            [0, true, true],
+          ],
+          stopWithMissingTime: [0, 3, 0],
+        }
+      )
+
+      // V20e. Direct unit rows for _talker_voice_align_cues word-by-word alignment:
+      //       equal texts (1-to-1 and multi-char tokens), distinct moments for separately paired words with distinct reported times, repeated openings,
+      //       tag omitted vs tag kept, curly vs straight apostrophes, changed dash, number written out,
+      //       word joined & split, confirmation & skip-order pairing rules, window bound (both sides),
+      //       12,000-unit time bound, and disjoint texts.
+      {
+        const cuesAt = (spokenStr, markers) =>
+          markers.map(m => {
+            const off = typeof m == 'number' ? m : spokenStr.indexOf(m)
+            if (off < 0) throw new Error(`V20e marker missing: ${m}`)
+            return { charIndex: off, quote: String(m), quotes: [String(m)], clear: false }
+          })
+        const alignDirect = (spokenStr, alignedStr, spokenMarkers, step = 0.1) => {
+          const ts = mkTimings(alignedStr, step)
+          return pure._talker_voice_align_cues(spokenStr, cuesAt(spokenStr, spokenMarkers), ts.graph_chars, ts.graph_times, ts.duration)
+        }
+        const wordAt = (alignedStr, phrase, step = 0.1) => {
+          const off = alignedStr.indexOf(phrase)
+          if (off < 0) throw new Error(`V20e aligned phrase missing: ${phrase}`)
+          return Math.round(off * step * 1000) / 1000
+        }
+
+        // 1. Equal texts (direct 1-to-1 and multi-char tokens) match exact offsets
+        const eqStr = 'First sentence. Second sentence.'
+        const eqDirect = alignDirect(eqStr, eqStr, ['First', 'Second'], 0.1)
+        const eqChunks = ['First ', 'sentence. ', 'Second ', 'sentence.']
+        const eqChunkTimes = [[0, 0.6], [0.6, 1.6], [1.6, 2.3], [2.3, 3.2]]
+        const eqMulti = pure._talker_voice_align_cues(eqStr, cuesAt(eqStr, ['First', 'Second']), eqChunks, eqChunkTimes, 3.2)
+
+        // 2. Distinct cue moments for separately paired words with distinct reported times; equal when no spoken word lies between
+        const betweenSpoken = 'One. [pause] Two. [pause] Three.'
+        const betweenAligned = 'One. Two. Three.'
+        const betweenAts = alignDirect(betweenSpoken, betweenAligned, ['One.', 'Two.', 'Three.'], 0.1).map(c => c.at)
+        const noWordBetweenSpoken = '[pause] Hello world.'
+        const noWordBetweenAligned = 'Hello world.'
+        const noWordBetweenAts = alignDirect(noWordBetweenSpoken, noWordBetweenAligned, [0, 'Hello'], 0.1).map(c => c.at)
+
+        // 3. Tag omitted vs tag kept in report (both with fallback path active)
+        const tagOmitSpoken = 'First line. [pause] Second line.'
+        const tagOmitAligned = 'First line. Second line.'
+        const tagOmitAts = alignDirect(tagOmitSpoken, tagOmitAligned, ['First', '[pause] Second'], 0.1).map(c => c.at)
+        const tagKeptSpoken = 'First line. [pause] Second line.'
+        const tagKeptAligned = 'First line. [pause]  Second line.'
+        const tagKeptAts = alignDirect(tagKeptSpoken, tagKeptAligned, ['First', '[pause] Second'], 0.1).map(c => c.at)
+
+        // 4. Curly vs straight apostrophes, contraction expansion, changed dash
+        const aposSpoken = 'It\u2019s on me. The item\u2019s tests pin it.'
+        const aposAligned = "It's on me. The item's tests pin it."
+        const aposAts = alignDirect(aposSpoken, aposAligned, ['It\u2019s', 'The item'], 0.1).map(c => c.at)
+        const dashSpoken = 'Option do-not-disturb \u2014 left out. Second part.'
+        const dashAligned = 'Option do not disturb - left out. Second part.'
+        const dashAts = alignDirect(dashSpoken, dashAligned, ['Option', 'Second'], 0.1).map(c => c.at)
+
+        // 5. Number written out as words (resync within window + cue on unmatched number falls to next paired word; trailing unmatched -> dur)
+        const numSpoken = 'About 125 items passed. Next check ran. 99'
+        const numAligned = 'About one hundred twenty five items passed. Next check ran. ninety nine'
+        const numTs = mkTimings(numAligned, 0.1)
+        const numRes = pure._talker_voice_align_cues(
+          numSpoken,
+          cuesAt(numSpoken, ['About', '125', 'Next', '99']),
+          numTs.graph_chars,
+          numTs.graph_times,
+          numTs.duration
+        )
+
+        // 6. Word joined & word split
+        const joinSpoken = 'The todo list marks optional. Next line.'
+        const joinAligned = 'The todolist marks optional. Next line.'
+        const joinAts = alignDirect(joinSpoken, joinAligned, ['The', 'marks', 'Next'], 0.1).map(c => c.at)
+        const splitSpoken = 'You cannot skip that check. Next line.'
+        const splitAligned = 'You can not skip that check. Next line.'
+        const splitAts = alignDirect(splitSpoken, splitAligned, ['You', 'skip', 'Next'], 0.1).map(c => c.at)
+
+        // 7. Pairing rules: next-word confirmation skips stray single-word coincidence; smaller total skip wins;
+        //    a unique word between two mismatches pairs when both cursors skip >= 1 word.
+        const confSpoken = 'Take 42 the code runs fast.'
+        const confAligned = 'Take the forty two the code runs fast.'
+        const confAts = alignDirect(confSpoken, confAligned, ['Take', 'the code'], 0.1).map(c => c.at)
+        const skipOrderSpoken = 'Start alpha beta gamma delta.'
+        const skipOrderAligned = 'Start oops beta gamma alpha beta gamma delta.'
+        const skipOrderAts = alignDirect(skipOrderSpoken, skipOrderAligned, ['Start', 'beta', 'delta'], 0.1).map(c => c.at)
+        const uniqueNumsSpoken = 'I counted 5. Then 6. Everything passed.'
+        const uniqueNumsAligned = 'I counted five. Then six. Everything passed.'
+        const uniqueNumsAts = alignDirect(uniqueNumsSpoken, uniqueNumsAligned, ['I counted', 'Then 6.', 'Everything'], 0.1).map(c => c.at)
+
+        // 8. Window bound: prevents a long mismatch from stealing a repeated phrase > window words later
+        const gapA = Array.from({ length: 14 }, (_, i) => `a${i}`).join(' ')
+        const gapB = Array.from({ length: 14 }, (_, i) => `b${i}`).join(' ')
+        const boundSpoken = `Start ${gapA} sync word one. a0 a1 tail.`
+        const boundAligned = `Start ${gapB} sync word one. a0 a1 tail.`
+        const boundAts = alignDirect(boundSpoken, boundAligned, ['Start', 'sync word', 'a0 a1 tail'], 0.1).map(c => c.at)
+
+        // 9. Repeated openings cannot pull a cue earlier or later
+        const repOpenSpoken = 'My report named it. [pause] My report came later. With the voice panel. With the voice buttons.'
+        const repOpenAligned = 'My report named it. My report came later. With the voice panel. With the voice buttons.'
+        const repOpenAts = alignDirect(
+          repOpenSpoken,
+          repOpenAligned,
+          ['My report named', 'My report came', 'With the voice panel', 'With the voice buttons'],
+          0.1
+        ).map(c => c.at)
+
+        // 10. 12,000-unit scripts within time bound (realistic with tags/diffs + worst-case disjoint)
+        const capSpoken = Array.from({ length: 1700 }, (_, i) => (i % 25 === 0 ? `[pause] word${i}` : `word${i}`)).join(' ').slice(0, 12000)
+        const capAligned = capSpoken.replace(/\[pause\] /g, '').replace(/word100\b/, 'one hundred')
+        const capTs = mkTimings(capAligned, 0.01)
+        const capCues = cuesAt(capSpoken, ['word0', 'word500', 'word1000'])
+        const t0 = Date.now()
+        const capRes = pure._talker_voice_align_cues(capSpoken, capCues, capTs.graph_chars, capTs.graph_times, capTs.duration)
+        const capMs = Date.now() - t0
+        const disjSpoken = Array.from({ length: 1800 }, (_, i) => `alpha${i}`).join(' ').slice(0, 12000)
+        const disjAligned = Array.from({ length: 1800 }, (_, i) => `omega${i}`).join(' ').slice(0, 12000)
+        const disjTs = mkTimings(disjAligned, 0.01)
+        const t1 = Date.now()
+        const disjRes = pure._talker_voice_align_cues(disjSpoken, cuesAt(disjSpoken, ['alpha0', 'alpha500']), disjTs.graph_chars, disjTs.graph_times, disjTs.duration)
+        const disjMs = Date.now() - t1
+
+        check(
+          'V20e: word-by-word alignment satisfies equal-text parity, distinct moments, tag omit/keep, apostrophes/dashes, numbers, join/split, confirmation/skip-order, window bound, repeated openings, 12k linear speed, and disjoint monotonicity',
+          {
+            equalTexts: [eqDirect.map(c => c.at), eqMulti.map(c => c.at)],
+            distinctBetween: [betweenAts[0] < betweenAts[1] && betweenAts[1] < betweenAts[2], betweenAts],
+            noWordBetween: noWordBetweenAts,
+            tagOmit: tagOmitAts,
+            tagKept: tagKeptAts,
+            apos: aposAts,
+            dash: dashAts,
+            num: numRes.map(c => c.at),
+            join: joinAts,
+            split: splitAts,
+            confirmSkipStray: confAts,
+            smallerSkipFirst: skipOrderAts,
+            uniqueBetweenNums: uniqueNumsAts,
+            windowBound: boundAts,
+            repeatedOpenings: repOpenAts,
+            cap12k: [
+              capRes.map(c => c.at),
+              capMs < 500,
+              disjMs < 500,
+              disjRes.length === 2 && disjRes[0].at === disjTs.duration && disjRes[1].at === disjTs.duration,
+            ],
+          },
+          {
+            equalTexts: [[0, 1.6], [0, 1.6]],
+            distinctBetween: [true, [0, wordAt(betweenAligned, 'Two.'), wordAt(betweenAligned, 'Three.')]],
+            noWordBetween: [0, 0],
+            tagOmit: [0, wordAt(tagOmitAligned, 'Second')],
+            tagKept: [0, wordAt(tagKeptAligned, 'Second')],
+            apos: [0, wordAt(aposAligned, 'The item')],
+            dash: [0, wordAt(dashAligned, 'Second')],
+            num: [0, wordAt(numAligned, 'items'), wordAt(numAligned, 'Next'), numTs.duration],
+            join: [0, wordAt(joinAligned, 'marks'), wordAt(joinAligned, 'Next')],
+            split: [0, wordAt(splitAligned, 'skip'), wordAt(splitAligned, 'Next')],
+            confirmSkipStray: [0, wordAt(confAligned, 'the code')],
+            smallerSkipFirst: [0, wordAt(skipOrderAligned, 'beta gamma alpha'), wordAt(skipOrderAligned, 'delta')],
+            uniqueBetweenNums: [0, 1.6, 2.6],
+            windowBound: [0, wordAt(boundAligned, 'sync word'), wordAt(boundAligned, 'a0 a1 tail')],
+            repeatedOpenings: [
+              0,
+              wordAt(repOpenAligned, 'My report came'),
+              wordAt(repOpenAligned, 'With the voice panel'),
+              wordAt(repOpenAligned, 'With the voice buttons'),
+            ],
+            cap12k: [
+              [0, wordAt(capAligned, 'word500', 0.01), wordAt(capAligned, 'word1000', 0.01)],
+              true,
+              true,
+              true,
+            ],
+          }
+        )
+      }
     }
   }
   console.log(`\n${failures ? `${failures} FAILED` : 'all ok'}`)
