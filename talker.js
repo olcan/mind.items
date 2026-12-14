@@ -331,6 +331,8 @@ const _TALKER_VOICE_KEYS_SAVED_MSG = 'Keys saved. Tap Play to start.'
 const _TALKER_VOICE_BUSY_MSG = 'Cannot read while voice chat is active.'
 const _TALKER_VOICE_DRAFT_MSG = 'Cannot read while an unsent recording is kept.'
 const _TALKER_VOICE_UNAVAILABLE_MSG = 'Voice reading is unavailable on a read-only or shared page.'
+const _TALKER_VOICE_PLAY_BLOCKED_MSG =
+  'Playback blocked. Play reads the selected item. With no readable selection, Play retries the last audio.'
 const _TALKER_INCOMPLETE_MSG = 'Not sent: the recording did not finish. Try again.'
 const _TALKER_UNAVAILABLE_MSG = 'Voice chat is unavailable on a read-only or shared page.'
 const _TALKER_PARENT_CHANGED_MSG = 'This item changed. Close the panel and open it on the item again.'
@@ -4181,17 +4183,13 @@ function _talker_create() {
       if (activeRead !== read || audioGen !== playId || self.disposed || !_talker_live()) return
       endReading({ outcome: 'reject', status: 'Could not play audio.' })
     }
-    if (self.state.phase !== 'reading') {
-      dispatch({
-        type: 'START_READ',
-        readStage: 'playing',
-        readTarget: read.targetLabel,
-        readLive: read.isLive,
-        status: 'Playing...',
-      })
-    } else {
-      dispatch({ type: 'READ_STAGE', readStage: 'playing', status: 'Playing...' })
-    }
+    dispatch({
+      type: 'START_READ',
+      readStage: 'playing',
+      readTarget: read.targetLabel,
+      readLive: read.isLive,
+      status: 'Playing...',
+    })
     if (activeRead !== read) return
     if (read.isDirect) {
       syncReadCue(read, 0, { monotonic: false, lightFirst: true })
@@ -4205,11 +4203,11 @@ function _talker_create() {
       if (p && typeof p.catch == 'function') {
         p.catch(() => {
           if (activeRead !== read || audioGen !== playId || self.disposed || !_talker_live()) return
-          endReading({ outcome: 'reject', status: 'Could not start playback. Tap Play to try again.' })
+          endReading({ outcome: 'reject', status: _TALKER_VOICE_PLAY_BLOCKED_MSG })
         })
       }
     } catch {
-      endReading({ outcome: 'reject', status: 'Could not start playback. Tap Play to try again.' })
+      endReading({ outcome: 'reject', status: _TALKER_VOICE_PLAY_BLOCKED_MSG })
       return
     }
     if (self.state.open && isMediaActive()) setMediaPlaybackPlaying()
@@ -5682,19 +5680,23 @@ function _talker_create() {
       readVoiceReady(ref)
     if (canListPress) {
       pendingLiveHandoff = { replyText, thread: { ...thread }, runGen, consumed: false }
-      let pressed = false
       try {
-        pressed = window._voice_press() === true
-      } catch {
-        pressed = false
-      }
+        window._voice_press()
+      } catch {}
       const handoff = pendingLiveHandoff
       pendingLiveHandoff = null
-      if (pressed && handoff?.consumed) return
+      if (handoff?.consumed) return
     }
     startReadingCore(
       { item: { ...thread }, section: null },
-      { isLive: true, liveReplyText: replyText, skipUnlock: true, skipKeyPrompt: true }
+      {
+        isLive: true,
+        liveReplyText: replyText,
+        liveThread: { ...thread },
+        liveRunGen: runGen,
+        skipUnlock: true,
+        skipKeyPrompt: true,
+      }
     ).catch(() => {})
   }
 
@@ -6522,6 +6524,10 @@ function _talker_create() {
         } catch {}
         return
       }
+      if (window._mindboxDebounced) {
+        render()
+        return
+      }
       if (readCache) {
         startMemoryReplay(readCache)
         return
@@ -6787,6 +6793,30 @@ function _talker_create() {
       }
     } else if (self.state.phase === 'reading') {
       if (keepAliveInBackground()) return
+      if (
+        activeRead &&
+        activeRead.isLive &&
+        self.state.readStage === 'synthesizing' &&
+        typeof activeRead.liveReplyText == 'string' &&
+        activeRead.liveThread &&
+        activeRead.liveRunGen === gen
+      ) {
+        const defer = {
+          replyText: activeRead.liveReplyText,
+          thread: { ...activeRead.liveThread },
+          runGen: activeRead.liveRunGen,
+        }
+        endReading({ outcome: 'resolve', dispatchState: false })
+        pendingLiveReply = defer
+        dispatch({
+          type: 'START_WAIT',
+          thread: { ...defer.thread },
+          chatId: defer.thread.id ?? null,
+          chatName: defer.thread.name || defer.thread.label || '',
+          status: 'Waiting to speak reply...',
+        })
+        return
+      }
       endReading({ outcome: 'resolve', status: 'Stopped when leaving the page.' })
     } else if (self.state.phase === 'waiting') {
       if (keepAliveInBackground()) return
@@ -6892,7 +6922,7 @@ function _talker_create() {
 
   function startReadingCore(
     arg = null,
-    { isLive = false, liveReplyText = null, skipUnlock = false, skipKeyPrompt = false } = {}
+    { isLive = false, liveReplyText = null, liveThread = null, liveRunGen = null, skipUnlock = false, skipKeyPrompt = false } = {}
   ) {
     if (arg?.signal?.aborted) return Promise.resolve()
     if (self.disposed || !_talker_live() || (!isLive && window._voice !== voiceRead)) {
@@ -6916,13 +6946,12 @@ function _talker_create() {
     let voiceReply = _talker_voice_detect_reply(a.item, explicitSection)
     if (isLive && typeof liveReplyText == 'string') {
       const arrivedSpoken = _talker_voice_prepare_reply(liveReplyText)
-      if (!voiceReply || voiceReply.spoken !== arrivedSpoken) {
-        scope = null
-        voiceReply = {
-          spoken: arrivedSpoken,
-          marker: null,
-          rawReply: liveReplyText,
-        }
+      const sameSpoken = !!voiceReply && voiceReply.spoken === arrivedSpoken
+      if (!sameSpoken) scope = null
+      voiceReply = {
+        spoken: arrivedSpoken,
+        marker: sameSpoken ? voiceReply.marker : null,
+        rawReply: liveReplyText,
       }
     }
     const isDirect = !!voiceReply
@@ -7018,6 +7047,9 @@ function _talker_create() {
       targetLabel,
       isDirect,
       isLive,
+      liveReplyText: isLive && typeof liveReplyText == 'string' ? liveReplyText : null,
+      liveThread: isLive && liveThread ? { ...liveThread } : null,
+      liveRunGen: isLive ? liveRunGen : null,
       clock: createReadClock(),
       tickTimer: null,
       cueSync: null,
@@ -7041,8 +7073,8 @@ function _talker_create() {
     if (scope) setReadActiveClass(scope)
 
     if (readCache && readCache.key === cacheKey) {
-      if (scope) readCache.scope = scope
-      if (targetLabel) readCache.targetLabel = targetLabel
+      readCache.scope = scope
+      readCache.targetLabel = targetLabel
       if (!skipUnlock) unlockToneAudio()
       read.cueSync = createReadCueSync(scope, readCache.timedCues, { softDim, autoScroll })
       startReadPlayback(read, readCache)
@@ -7071,6 +7103,8 @@ function _talker_create() {
       return startReadingCore(arg, {
         isLive: true,
         liveReplyText: handoff.replyText,
+        liveThread: handoff.thread,
+        liveRunGen: handoff.runGen,
         skipUnlock: true,
         skipKeyPrompt: true,
       })

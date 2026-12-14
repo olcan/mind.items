@@ -1583,7 +1583,7 @@ async function main() {
     bgEnv.window._talker.state.phase,
     bgEnv.window._talker.state.canPlay,
     bgEnv.window._talker.state.status,
-  ], [1, 'idle', true, 'Could not start playback. Tap Play to try again.'])
+  ], [1, 'idle', true, 'Playback blocked. Play reads the selected item. With no readable selection, Play retries the last audio.'])
 
   // Abort handle stays live through resp.json() download
   const dlEnv = makeEnv({ storageInit: { mindpage_soniox_api_key: 'fake-s', mindpage_xai_api_key: 'fake-x' } })
@@ -1617,19 +1617,34 @@ async function main() {
   await flush()
   check('resolved late json after Stop creates no URL and stays idle', [dlEnv.createdUrls.length, dlEnv.window._talker.state.phase], [0, 'idle'])
 
-  // Hiding mid-resp.json() stops reading and aborts download; dispose() mid-json also aborts
+  // Hiding mid-resp.json() during live synthesis aborts download, defers in waiting, ignores late req 1, and retries ONCE on visible
+  // (a) standalone (without list ownership)
   const dlHide = makeEnv({ storageInit: { mindpage_soniox_api_key: 'fake-s', mindpage_xai_api_key: 'fake-x' } })
   dlHide.onCreate = () => {
     const it = { id: 'dh0', saved_id: 'sdh0', label: '#chat/vault/0', name: '#chat/vault/0', text: dlBase }
     dlHide.setItem(it)
     return it
   }
-  dlHide.onFetch = async () => ({
-    ok: true,
-    status: 200,
-    headers: { get: k => (String(k).toLowerCase() === 'content-type' ? 'application/json' : null) },
-    json: () => new Promise(() => {}),
-  })
+  let dlHideReq1Resolve = null
+  let dlHideReq2Resolve = null
+  let dlHideFetchIdx = 0
+  dlHide.onFetch = async () => {
+    dlHideFetchIdx++
+    if (dlHideFetchIdx === 1) {
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: k => (String(k).toLowerCase() === 'content-type' ? 'application/json' : null) },
+        json: () => new Promise(r => { dlHideReq1Resolve = r }),
+      }
+    }
+    return {
+      ok: true,
+      status: 200,
+      headers: { get: k => (String(k).toLowerCase() === 'content-type' ? 'application/json' : null) },
+      json: () => new Promise(r => { dlHideReq2Resolve = r }),
+    }
+  }
   dlHide.load()._init()
   dlHide.window._voice_talk({ item: null, text: 'slow' })
   await flush()
@@ -1640,14 +1655,174 @@ async function main() {
   const firstSig = dlHide.fetchCalls[0].opts.signal
   dlHide.document.visibilityState = 'hidden'
   dlHide.document.emit('visibilitychange')
-  check('hiding during live reply resp.json() aborts signal and leaves idle', [firstSig.aborted, dlHide.window._talker.state.phase, dlHide.window._talker.state.status], [true, 'idle', 'Stopped when leaving the page.'])
+  // Late completion of aborted request 1 while hidden changes nothing
+  dlHideReq1Resolve?.({ audio: Buffer.from([1, 2, 3]).toString('base64'), duration: 1.0 })
+  await flush()
+  await flush()
+  const dlHideWhileHidden = [
+    firstSig.aborted,
+    dlHide.window._talker.state.phase,
+    dlHide.createdUrls.length,
+    dlHide.fetchCalls.length,
+  ]
+  // Repeated visibility events on return start exactly one retry and one playback
+  dlHide.document.visibilityState = 'visible'
+  dlHide.document.emit('visibilitychange')
+  dlHide.document.emit('visibilitychange')
+  await flush()
+  const secondSig = dlHide.fetchCalls[1]?.opts?.signal
+  dlHideReq2Resolve?.({ audio: Buffer.from([4, 5, 6]).toString('base64'), duration: 1.0 })
+  await flush()
+  await flush()
+  const dlHideAfterReturn = [
+    dlHide.fetchCalls.length,
+    secondSig?.aborted,
+    dlHide.window._talker.state.phase,
+    dlHide.window._talker.state.readStage,
+    dlHide.window._talker.state.readLive,
+    dlHide.createdUrls.length,
+  ]
+
+  // (b) with list ownership: hide settles first list call, return retries once through list and plays once
+  const dlHideList = makeEnv({ storageInit: { mindpage_soniox_api_key: 'fake-s', mindpage_xai_api_key: 'fake-x' } })
+  dlHideList.onCreate = () => {
+    const it = { id: 'dhl0', saved_id: 'sdhl0', label: '#chat/vault/0', name: '#chat/vault/0', text: dlBase }
+    dlHideList.setItem(it)
+    return it
+  }
+  let listBusy = false
+  let listPresses = 0
+  let listFirstSettled = false
+  let listReq1Resolve = null
+  let listReq2Resolve = null
+  let listFetchIdx = 0
+  dlHideList.onFetch = async () => {
+    listFetchIdx++
+    return {
+      ok: true,
+      status: 200,
+      headers: { get: k => (String(k).toLowerCase() === 'content-type' ? 'application/json' : null) },
+      json: () => new Promise(r => { if (listFetchIdx === 1) listReq1Resolve = r; else listReq2Resolve = r }),
+    }
+  }
+  dlHideList.load()._init()
+  dlHideList.window._voice_ready = ref => !listBusy && (ref == null || (ref.id === 'dhl0' && ref.saved_id === 'sdhl0'))
+  dlHideList.window._voice_press = () => {
+    listPresses++
+    listBusy = true
+    const idx = listPresses
+    const p = dlHideList.window._voice({
+      item: { id: 'dhl0', saved_id: 'sdhl0', label: '#chat/vault/0', name: '#chat/vault/0' },
+      prompt: 'UNUSED',
+      section: null,
+      signal: new AbortController().signal,
+    })
+    p.finally(() => {
+      listBusy = false
+      if (idx === 1) listFirstSettled = true
+    })
+    return true
+  }
+  dlHideList.window._voice_talk({ item: null, text: 'slow' })
+  await flush()
+  dlHideList.itemsById.get('dhl0').text = dlFull
+  dlHideList.rawById.set('dhl0', { text: dlFull, vaultScan: { candidates: [candFor(dlFull, dlSrc, 'Download me')] } })
+  dlHideList.intervals[0].fn()
+  await flush()
+  dlHideList.document.visibilityState = 'hidden'
+  dlHideList.document.emit('visibilitychange')
+  listReq1Resolve?.({ audio: Buffer.from([1, 2]).toString('base64'), duration: 1.0 })
+  await flush()
+  await flush()
+  const dlListHidden = [listFirstSettled, listBusy, dlHideList.window._talker.state.phase, dlHideList.createdUrls.length]
+  dlHideList.document.visibilityState = 'visible'
+  dlHideList.document.emit('visibilitychange')
+  dlHideList.document.emit('visibilitychange')
+  await flush()
+  listReq2Resolve?.({ audio: Buffer.from([3, 4]).toString('base64'), duration: 1.0 })
+  await flush()
+  await flush()
+  const dlListReturned = [
+    listPresses,
+    dlHideList.fetchCalls.length,
+    dlHideList.window._talker.state.phase,
+    dlHideList.window._talker.state.readStage,
+    dlHideList.createdUrls.length,
+  ]
+
+  // (c) No restart after cancellation (Cancel while hidden in deferred waiting, or Stop before hiding)
+  const dlCancel = makeEnv({ storageInit: { mindpage_soniox_api_key: 'fake-s', mindpage_xai_api_key: 'fake-x' } })
+  dlCancel.onCreate = () => {
+    const it = { id: 'dhc0', saved_id: 'sdhc0', label: '#chat/vault/0', name: '#chat/vault/0', text: dlBase }
+    dlCancel.setItem(it)
+    return it
+  }
+  dlCancel.onFetch = async () => ({
+    ok: true,
+    status: 200,
+    headers: { get: k => (String(k).toLowerCase() === 'content-type' ? 'application/json' : null) },
+    json: () => new Promise(() => {}),
+  })
+  dlCancel.load()._init()
+  dlCancel.window._voice_talk({ item: null, text: 'slow' })
+  await flush()
+  dlCancel.itemsById.get('dhc0').text = dlFull
+  dlCancel.rawById.set('dhc0', { text: dlFull, vaultScan: { candidates: [candFor(dlFull, dlSrc, 'Download me')] } })
+  dlCancel.intervals[0].fn()
+  await flush()
+  dlCancel.document.visibilityState = 'hidden'
+  dlCancel.document.emit('visibilitychange')
+  if (dlCancel.window._talker.state.phase === 'waiting') dlCancel.clickButton('Cancel')
+  dlCancel.document.visibilityState = 'visible'
+  dlCancel.document.emit('visibilitychange')
+  await flush()
+  const dlCancelSnap = [dlCancel.fetchCalls.length, dlCancel.window._talker.state.phase]
+
+  // Stop while synthesizing (before hiding) also prevents any restart on hide -> visible
+  const dlStop = makeEnv({ storageInit: { mindpage_soniox_api_key: 'fake-s', mindpage_xai_api_key: 'fake-x' } })
+  dlStop.onCreate = () => {
+    const it = { id: 'dhs0', saved_id: 'sdhs0', label: '#chat/vault/0', name: '#chat/vault/0', text: dlBase }
+    dlStop.setItem(it)
+    return it
+  }
+  dlStop.onFetch = dlCancel.onFetch
+  dlStop.load()._init()
+  dlStop.window._voice_talk({ item: null, text: 'slow' })
+  await flush()
+  dlStop.itemsById.get('dhs0').text = dlFull
+  dlStop.rawById.set('dhs0', { text: dlFull, vaultScan: { candidates: [candFor(dlFull, dlSrc, 'Download me')] } })
+  dlStop.intervals[0].fn()
+  await flush()
+  dlStop.clickButton('Stop')
+  dlStop.document.visibilityState = 'hidden'
+  dlStop.document.emit('visibilitychange')
+  dlStop.document.visibilityState = 'visible'
+  dlStop.document.emit('visibilitychange')
+  await flush()
+  const dlStopSnap = [dlStop.fetchCalls.length, dlStop.window._talker.state.phase]
+
+  check('hiding during live reply synthesis defers in waiting (standalone and list-owned), ignores late req 1, retries once on visible, and never restarts after Cancel or Stop', {
+    dlHideWhileHidden,
+    dlHideAfterReturn,
+    dlListHidden,
+    dlListReturned,
+    dlCancelSnap,
+    dlStopSnap,
+  }, {
+    dlHideWhileHidden: [true, 'waiting', 0, 1],
+    dlHideAfterReturn: [2, false, 'reading', 'playing', true, 1],
+    dlListHidden: [true, false, 'waiting', 0],
+    dlListReturned: [2, 2, 'reading', 'playing', 1],
+    dlCancelSnap: [1, 'idle'],
+    dlStopSnap: [1, 'idle'],
+  })
   const dlDisp = makeEnv({ storageInit: { mindpage_soniox_api_key: 'fake-s', mindpage_xai_api_key: 'fake-x' } })
   dlDisp.onCreate = () => {
     const it = { id: 'dd0', saved_id: 'sdd0', label: '#chat/vault/0', name: '#chat/vault/0', text: dlBase }
     dlDisp.setItem(it)
     return it
   }
-  dlDisp.onFetch = dlHide.onFetch
+  dlDisp.onFetch = dlCancel.onFetch
   dlDisp.load()._init()
   dlDisp.window._voice_talk({ item: null, text: 'slow' })
   await flush()
@@ -11576,7 +11751,7 @@ async function main() {
         'The xAI key does not have permission for speech.',
         'Could not read audio reply.',
         'Could not read audio reply.',
-        'Could not start playback. Tap Play to try again.',
+        'Playback blocked. Play reads the selected item. With no readable selection, Play retries the last audio.',
         'Could not play audio.',
         true,
       ])
@@ -11684,7 +11859,7 @@ async function main() {
       await flush()
       const cacheDroppedOnKeyChange = r.env.revokedUrls.length > revokedBeforeForget
 
-      const rNoCue = makeReadEnv()
+      const rNoCue = makeReadEnv({ dateCls: class extends Date { static now() { return 50000 } } })
       rNoCue.env.onFetch = async url =>
         isGeminiUrl(url)
           ? mkGeminiResp('Plain spoken text.')
@@ -12421,12 +12596,20 @@ async function main() {
       rSel.env.clickButton('Cancel')
 
       // (b) Play with nothing readable selected replays from memory with 0 fetches:
+      //     suppresses memory fallback while window._mindboxDebounced is set (still delegates matching IDs),
       //     highlights while scope is connected & visible, skips highlight when hidden (empty client rects) or detached
       selectedChat = false
       rSel.env.window._talker.sync()
       const idleBtnsNothingSelected = actionBtnLabels(rSel.env)
       const fetchesBeforeMemReplay = rSel.env.fetchCalls.length
+      rSel.env.window._mindboxDebounced = true
       rSel.env.clickButton('Play')
+      const pendingBlockedSnap = [
+        rSel.env.window._talker.state.phase,
+        rSel.env.fetchCalls.length - fetchesBeforeMemReplay,
+      ]
+      rSel.env.window._mindboxDebounced = false
+      if (actionBtnLabels(rSel.env).includes('Play')) rSel.env.clickButton('Play')
       const memReplayVisible = [
         rSel.env.window._talker.state.phase,
         rSel.env.window._talker.state.readLive,
@@ -12500,6 +12683,54 @@ async function main() {
       ]
       rOther.env.clickButton('Stop')
 
+      // Finding 2: live reply A blocked by autoplay while ordinary readable item B is selected
+      // shows safe retry guidance, sends nothing to Gemini, and clearing selection plays cached A with 0 fetches
+      const rBlk = makeReadEnv({ sonioxKey: 'fake-soniox-key' })
+      rBlk.env.onCreate = () => {
+        const it = { id: 'blkA', saved_id: 'sblkA', label: '#chat/vault/9', name: '#chat/vault/9', text: chatBase }
+        rBlk.env.setItem(it)
+        return it
+      }
+      let bSelected = true
+      rBlk.env.window._voice_ready = ref => (ref == null ? bSelected : false)
+      rBlk.env.window._voice_press = () => {
+        rBlk.env.window._voice({ item: { id: 'itemB', label: '#itemB' }, prompt: 'Summarize B' }).catch(() => {})
+        return true
+      }
+      rBlk.env.onFetch = async (url, opts) => {
+        if (isGeminiUrl(url)) return mkGeminiResp('Summary of B.')
+        const b = JSON.parse(opts.body)
+        const ts = mkTimings(b.text, 0.15)
+        return jsonResp({ audio: FAKE_MP3_B64, duration: ts.duration, audio_timestamps: { graph_chars: ts.graph_chars, graph_times: ts.graph_times } })
+      }
+      rBlk.env.window._voice_talk({ item: null, text: 'status check' })
+      await flush()
+      const origBlkPlay = rBlk.env.audios[0].play
+      rBlk.env.audios[0].play = () => Promise.reject(new Error('NotAllowedError'))
+      const blkFull = `${chatBase}\n${aMark}\n${liveSrc}`
+      const blkCand = { start: blkFull.indexOf(liveSrc), end: blkFull.indexOf(liveSrc) + liveSrc.length, source: liveSrc, canonical: true, value: liveBody, marker: 'mlive1' }
+      rBlk.env.setItem({ id: 'blkA', saved_id: 'sblkA', label: '#chat/vault/9', name: '#chat/vault/9', text: blkFull }, { id: 'blkA', text: blkFull, vaultScan: { candidates: [blkCand] } })
+      rBlk.env.intervals[0].fn()
+      await flush()
+      await flush()
+      const blkAfterReject = [
+        rBlk.env.window._talker.state.phase,
+        rBlk.env.window._talker.state.status,
+        rBlk.env.fetchCalls.length,
+        rBlk.env.fetchCalls.some(c => isGeminiUrl(c.url)),
+        actionBtnLabels(rBlk.env).includes('Replay'),
+      ]
+      bSelected = false
+      rBlk.env.audios[0].play = origBlkPlay
+      rBlk.env.clickButton('Play')
+      const blkAfterClearPlay = [
+        rBlk.env.window._talker.state.phase,
+        rBlk.env.window._talker.state.readStage,
+        rBlk.env.window._talker.state.readLive,
+        rBlk.env.fetchCalls.length,
+      ]
+      rBlk.env.clickButton('Stop')
+
       // (d) Voice turn started during a Play reading ends the Play reading first, waits (refusing window._voice),
       //     then plays the live reply when it arrives; and calling window._voice during a live reading takes over cleanly.
       const rTake = makeReadEnv({ sonioxKey: 'fake-soniox-key' })
@@ -12535,6 +12766,93 @@ async function main() {
       rTake.env.clickButton('Stop')
       await pOverride
 
+      // Finding 3a: cache hit on B while live chat A is still synthesizing updates readTarget, readLive, buttons, and earbud meaning
+      const rHit = makeReadEnv({ sonioxKey: 'fake-soniox-key', withMediaSession: true })
+      rHit.env.storage.setItem('mindpage_talker_earbuds', '1')
+      rHit.env.onCreate = () => {
+        const it = { id: 'liveA', saved_id: 'sliveA', label: '#chat/vault/A', name: '#chat/vault/A', text: chatBase }
+        rHit.env.setItem(it)
+        return it
+      }
+      let holdLiveA = false
+      rHit.env.onFetch = async (url, opts) => {
+        if (isGeminiUrl(url)) return mkGeminiResp('Cached B text.')
+        if (holdLiveA) return new Promise(() => {})
+        const b = JSON.parse(opts.body)
+        const ts = mkTimings(b.text, 0.1)
+        return jsonResp({ audio: FAKE_MP3_B64, duration: ts.duration, audio_timestamps: { graph_chars: ts.graph_chars, graph_times: ts.graph_times } })
+      }
+      const pSeedB = rHit.env.window._voice({ item: { id: 'itemB', label: '#itemB' }, prompt: 'Prompt B' })
+      await flush()
+      rHit.env.clickButton('Stop')
+      await pSeedB
+      // Start live chat A and hold its xAI synthesis in reading/synthesizing
+      holdLiveA = true
+      rHit.env.window._voice_talk({ item: null, text: 'status check' })
+      await flush()
+      const hitAFull = `${chatBase}\n${aMark}\n${liveSrc}`
+      const hitACand = { start: hitAFull.indexOf(liveSrc), end: hitAFull.indexOf(liveSrc) + liveSrc.length, source: liveSrc, canonical: true, value: liveBody, marker: 'mlive1' }
+      rHit.env.setItem({ id: 'liveA', saved_id: 'sliveA', label: '#chat/vault/A', name: '#chat/vault/A', text: hitAFull }, { id: 'liveA', text: hitAFull, vaultScan: { candidates: [hitACand] } })
+      rHit.env.intervals[0].fn()
+      await flush()
+      // Cache hit on B while A is synthesizing!
+      const fetchesBeforeCacheHit = rHit.env.fetchCalls.length
+      const pHitB = rHit.env.window._voice({ item: { id: 'itemB', label: '#itemB' }, prompt: 'Prompt B' })
+      const cacheHitOverLive = [
+        rHit.env.fetchCalls.length - fetchesBeforeCacheHit,
+        rHit.env.window._talker.state.phase,
+        rHit.env.window._talker.state.readStage,
+        rHit.env.window._talker.state.readTarget,
+        rHit.env.window._talker.state.readLive,
+        actionBtnLabels(rHit.env),
+      ]
+      rHit.mediaHandlers.pause()
+      const cacheHitAfterEarbudPause = [rHit.env.window._talker.state.phase, rHit.env.window._talker.state.readStage]
+      rHit.mediaHandlers.play()
+      const cacheHitAfterEarbudPlay = [rHit.env.window._talker.state.phase, rHit.env.window._talker.state.readStage]
+      if (actionBtnLabels(rHit.env).includes('Stop')) rHit.env.clickButton('Stop')
+      else if (actionBtnLabels(rHit.env).includes('Cancel')) rHit.env.clickButton('Cancel')
+      await pHitB
+
+      // Finding 3b: framed A followed by unframed B (and empty-label C) with identical speech clears cached scope & updates targetLabel
+      const rFrm = makeReadEnv()
+      const mdFrmA = rFrm.dom.makeDomEl('div', [rFrm.dom.makeDomEl('p', ['Shared speech. Second part.'])], { classes: ['inert-markdown'] })
+      const secFrmA = rFrm.dom.makeDomEl('div', [mdFrmA], { attrs: { 'data-vault-marker': 'mfrmA' }, rootConnected: true })
+      const frmBody = 'Shared speech. Second part.'
+      const frmSrc = `<!--inert:mfrmA-->\n${frmBody}\n<!--/inert:mfrmA-->`
+      const frmFull = `#framedA #_agent/vault\n${uMark} [voice] hi\n${aMark}\n${frmSrc}`
+      const frmCand = { start: frmFull.indexOf(frmSrc), end: frmFull.indexOf(frmSrc) + frmSrc.length, source: frmSrc, canonical: true, value: frmBody, marker: 'mfrmA' }
+      rFrm.env.setItem({ id: 'frmA', label: '#framedA', text: frmFull }, { id: 'frmA', text: frmFull, vaultScan: { candidates: [frmCand] } })
+      const frmBFull = `#unframedB #_agent/vault\n${uMark} [voice] hi\n${aMark}\n${frmSrc}`
+      const frmBCand = { start: frmBFull.indexOf(frmSrc), end: frmBFull.indexOf(frmSrc) + frmSrc.length, source: frmSrc, canonical: true, value: frmBody, marker: 'mfrmA' }
+      rFrm.env.setItem({ id: 'frmB', label: '#unframedB', text: frmBFull }, { id: 'frmB', text: frmBFull, vaultScan: { candidates: [frmBCand] } })
+      rFrm.env.onFetch = async (_url, opts) => {
+        const b = JSON.parse(opts.body)
+        const ts = mkTimings(b.text, 0.15)
+        return jsonResp({ audio: FAKE_MP3_B64, duration: ts.duration, audio_timestamps: { graph_chars: ts.graph_chars, graph_times: ts.graph_times } })
+      }
+      const pFrmA = rFrm.env.window._voice({ item: { id: 'frmA', label: '#framedA' }, prompt: 'x', section: secFrmA })
+      await flush()
+      const frmAHadHl = rFrm.dom.highlights.has('talker-voice-dim-soft')
+      rFrm.env.clickButton('Stop')
+      await pFrmA
+      const pFrmB = rFrm.env.window._voice({ item: { id: 'frmB', label: '#unframedB' }, prompt: 'x', section: null })
+      rFrm.env.clickButton('Stop')
+      await pFrmB
+      rFrm.env.clickButton('Play')
+      const afterUnframedMemPlay = [
+        rFrm.env.window._talker.state.readTarget,
+        rFrm.dom.highlights.size,
+        mdFrmA.classList.contains('voice-active'),
+      ]
+      rFrm.env.clickButton('Stop')
+      const pFrmEmpty = rFrm.env.window._voice({ item: { id: 'frmB' }, prompt: 'x', section: null })
+      rFrm.env.clickButton('Stop')
+      await pFrmEmpty
+      rFrm.env.clickButton('Play')
+      const afterEmptyLabelMemPlay = rFrm.env.window._talker.state.readTarget
+      rFrm.env.clickButton('Stop')
+
       check('Part B: live reply via list + fallback without list + unified Play memory replay + busy/takeover rules', {
         liveBtns,
         liveStateSnap,
@@ -12542,14 +12860,23 @@ async function main() {
         afterEarbudStop,
         afterNextEarbudTap,
         idleBtnsNothingSelected,
+        pendingBlockedSnap,
         memReplayVisible,
         memPaused,
         memResumed,
         memReplayHidden,
         memReplayDetached,
         otherSnap,
+        blkAfterReject,
+        blkAfterClearPlay,
         liveAfterPlay,
         overrideAfterLive,
+        cacheHitOverLive,
+        cacheHitAfterEarbudPause,
+        cacheHitAfterEarbudPlay,
+        frmAHadHl,
+        afterUnframedMemPlay,
+        afterEmptyLabelMemPlay,
       }, {
         liveBtns: ['Pause', 'Back', 'Next', 'Stop', 'Talk'],
         liveStateSnap: [1, 1, 'https://api.x.ai/v1/tts', true, 0, 0, true, true, true],
@@ -12557,14 +12884,23 @@ async function main() {
         afterEarbudStop: ['idle', true, 0, false],
         afterNextEarbudTap: ['listening', 1],
         idleBtnsNothingSelected: ['Talk', 'Play', 'Tell', 'New'],
+        pendingBlockedSnap: ['idle', 0],
         memReplayVisible: ['reading', false, 0, ['Pause', 'Back', 'Next', 'Stop'], true, true],
         memPaused: ['reading', 'paused'],
         memResumed: ['reading', 'playing'],
         memReplayHidden: ['reading', 0, 0, false],
         memReplayDetached: ['reading', 0, 0, false],
         otherSnap: [0, 1, 'https://api.x.ai/v1/tts', true, 0, ['Pause', 'Back', 'Next', 'Stop', 'Talk'], true],
+        blkAfterReject: ['idle', 'Playback blocked. Play reads the selected item. With no readable selection, Play retries the last audio.', 1, false, false],
+        blkAfterClearPlay: ['reading', 'playing', false, 1],
         liveAfterPlay: [true, 'Cannot read while voice chat is active.', 'reading', true],
         overrideAfterLive: ['reading', false],
+        cacheHitOverLive: [0, 'reading', 'playing', '#itemB', false, ['Pause', 'Back', 'Next', 'Stop']],
+        cacheHitAfterEarbudPause: ['reading', 'paused'],
+        cacheHitAfterEarbudPlay: ['reading', 'playing'],
+        frmAHadHl: true,
+        afterUnframedMemPlay: ['#unframedB', 0, false],
+        afterEmptyLabelMemPlay: '',
       })
     }
     // V17b. Sitting 6 Item 2: live reading compares detected reply with arrived reply; stale list view speaks arrived reply with no highlight
@@ -12700,10 +13036,87 @@ async function main() {
         rKeyArr.env.window._talker.state.status,
       ]
 
-      check('Sitting 6.2: live reading with stale list snapshot speaks arrived reply without highlight, blocks empty or key-bearing arrived reply', {
+      // (d) Finding 6a: exception in _voice_press redraw AFTER consuming handoff does not start a second reading
+      const rThrow = makeReadEnv({ sonioxKey: 'fake-soniox-key' })
+      rThrow.env.onCreate = () => {
+        const it = { id: 'lt1', saved_id: 'slt1', label: '#chat/vault/0', name: '#chat/vault/0', text: chatBase }
+        rThrow.env.setItem(it)
+        return it
+      }
+      const mdThrow = rThrow.dom.makeDomEl('div', [rThrow.dom.makeDomEl('p', ['Done. Ready.'])], { classes: ['inert-markdown'] })
+      const secThrow = rThrow.dom.makeDomEl('div', [mdThrow], { attrs: { 'data-vault-marker': 'mth1' }, rootConnected: true })
+      const thBody = 'Done. Ready.\n---\nbenign footer'
+      const thSrc = `<!--inert:mth1-->\n${thBody}\n<!--/inert:mth1-->`
+      const thFull = `${chatBase}\n${aMark}\n${thSrc}`
+      const thCand = { start: thFull.indexOf(thSrc), end: thFull.indexOf(thSrc) + thSrc.length, source: thSrc, canonical: true, value: thBody, marker: 'mth1' }
+      rThrow.env.window._voice_ready = ref => (ref == null ? true : ref.id === 'lt1' && ref.saved_id === 'slt1')
+      rThrow.env.window._voice_press = () => {
+        rThrow.env.window._voice({
+          item: { id: 'lt1', saved_id: 'slt1', label: '#chat/vault/0', name: '#chat/vault/0' },
+          prompt: 'UNUSED',
+          section: secThrow,
+        }).catch(() => {})
+        throw new Error('redraw failed after consume')
+      }
+      rThrow.env.onFetch = async (_url, opts) => {
+        const b = JSON.parse(opts.body)
+        const ts = mkTimings(b.text, 0.15)
+        return jsonResp({ audio: FAKE_MP3_B64, duration: ts.duration, audio_timestamps: { graph_chars: ts.graph_chars, graph_times: ts.graph_times } })
+      }
+      rThrow.env.window._voice_talk({ item: null, text: 'status check' })
+      await flush()
+      rThrow.env.setItem({ id: 'lt1', saved_id: 'slt1', label: '#chat/vault/0', name: '#chat/vault/0', text: thFull }, { id: 'lt1', text: thFull, vaultScan: { candidates: [thCand] } })
+      rThrow.env.intervals[0].fn()
+      await flush()
+      await flush()
+      const throwAfterConsumeSnap = [
+        rThrow.env.fetchCalls.length,
+        rThrow.env.window._talker.state.phase,
+        rThrow.dom.highlights.has('talker-voice-dim-soft'),
+      ]
+      rThrow.env.clickButton('Stop')
+
+      // (e) Finding 6b: identical cleaned spoken text, saved key ONLY below --- in arrived reply while item reply has benign tail -> blocked!
+      const rSameSpokenKey = makeReadEnv({ sonioxKey: 'fake-soniox-key', xaiKey: 'fake-xai-secret-99' })
+      rSameSpokenKey.env.onCreate = () => {
+        const it = { id: 'lsk1', saved_id: 'slsk1', label: '#chat/vault/0', name: '#chat/vault/0', text: chatBase }
+        rSameSpokenKey.env.setItem(it)
+        return it
+      }
+      rSameSpokenKey.env.setItem({ id: 'lsk1_item', saved_id: 'slsk1', label: '#chat/vault/0', name: '#chat/vault/0', text: thFull }, { id: 'lsk1_item', text: thFull, vaultScan: { candidates: [thCand] } })
+      const mdSsk = rSameSpokenKey.dom.makeDomEl('div', [rSameSpokenKey.dom.makeDomEl('p', ['Done. Ready.'])], { classes: ['inert-markdown'] })
+      const secSsk = rSameSpokenKey.dom.makeDomEl('div', [mdSsk], { attrs: { 'data-vault-marker': 'mth1' }, rootConnected: true })
+      rSameSpokenKey.env.window._voice_ready = ref => (ref == null ? true : ref.id === 'lsk1' && ref.saved_id === 'slsk1')
+      rSameSpokenKey.env.window._voice_press = () => {
+        rSameSpokenKey.env.window._voice({
+          item: { id: 'lsk1_item', saved_id: 'slsk1', label: '#chat/vault/0', name: '#chat/vault/0' },
+          prompt: 'UNUSED',
+          section: secSsk,
+        }).catch(() => {})
+        return true
+      }
+      rSameSpokenKey.env.window._voice_talk({ item: null, text: 'status check' })
+      await flush()
+      const sskBody = 'Done. Ready.\n---\nsecret fake-xai-secret-99 below dashes'
+      const sskSrc = `<!--inert:mssk1-->\n${sskBody}\n<!--/inert:mssk1-->`
+      const sskFull = `${chatBase}\n${aMark}\n${sskSrc}`
+      const sskCand = { start: sskFull.indexOf(sskSrc), end: sskFull.indexOf(sskSrc) + sskSrc.length, source: sskSrc, canonical: true, value: sskBody, marker: 'mssk1' }
+      rSameSpokenKey.env.setItem({ id: 'lsk1', saved_id: 'slsk1', label: '#chat/vault/0', name: '#chat/vault/0', text: sskFull }, { id: 'lsk1', text: sskFull, vaultScan: { candidates: [sskCand] } })
+      rSameSpokenKey.env.intervals[0].fn()
+      await flush()
+      await flush()
+      const sameSpokenKeySnap = [
+        rSameSpokenKey.env.fetchCalls.length,
+        rSameSpokenKey.env.window._talker.state.phase,
+        rSameSpokenKey.env.window._talker.state.status,
+      ]
+
+      check('Sitting 6.2 & 7.6: live reading with stale list snapshot speaks arrived reply without highlight, honors consumed handoff on redraw throw, and checks arrived raw reply on equal spoken text', {
         staleMismatchSnap,
         emptyArrSnap,
         keyArrSnap,
+        throwAfterConsumeSnap,
+        sameSpokenKeySnap,
       }, {
         staleMismatchSnap: {
           pressCount: 1,
@@ -12718,6 +13131,8 @@ async function main() {
         },
         emptyArrSnap: [0, 'idle', 'Nothing to speak.', 0],
         keyArrSnap: [0, 'idle', 'Not spoken: text matched a saved API key.'],
+        throwAfterConsumeSnap: [1, 'reading', true],
+        sameSpokenKeySnap: [0, 'idle', 'Not spoken: text matched a saved API key.'],
       })
     }
 
