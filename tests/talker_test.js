@@ -181,6 +181,7 @@ function makeEnv({
   const rawById = new Map()
   const docListeners = new Map()
   const winListeners = new Map()
+  const winListenerOpts = new Map()
   const intervals = []
   const timeouts = []
   let nextBlob = 1
@@ -220,8 +221,8 @@ function makeEnv({
       const i = list.indexOf(fn)
       if (i >= 0) list.splice(i, 1)
     },
-    emit(type) {
-      for (const fn of [...(docListeners.get(type) ?? [])]) fn({})
+    emit(type, ev = {}) {
+      for (const fn of [...(docListeners.get(type) ?? [])]) fn(ev)
     },
   }
 
@@ -303,18 +304,29 @@ function makeEnv({
     __item: id => rawById.get(id) ?? null,
     _modal: async () => null,
     _modal_visible: () => false,
-    addEventListener(type, fn) {
+    addEventListener(type, fn, opts) {
       if (!winListeners.has(type)) winListeners.set(type, [])
       winListeners.get(type).push(fn)
+      if (!winListenerOpts.has(type)) winListenerOpts.set(type, [])
+      winListenerOpts.get(type).push({ fn, opts })
     },
-    removeEventListener(type, fn) {
+    removeEventListener(type, fn, opts) {
+      const wantCap = !!(typeof opts == 'boolean' ? opts : opts?.capture)
+      const optList = winListenerOpts.get(type)
+      let matchedIdx = -1
+      if (optList) {
+        matchedIdx = optList.findIndex(
+          entry => entry.fn === fn && !!(typeof entry.opts == 'boolean' ? entry.opts : entry.opts?.capture) === wantCap
+        )
+        if (matchedIdx >= 0) optList.splice(matchedIdx, 1)
+      }
       const list = winListeners.get(type)
       if (!list) return
-      const i = list.indexOf(fn)
-      if (i >= 0) list.splice(i, 1)
+      const i = matchedIdx >= 0 ? matchedIdx : list.indexOf(fn)
+      if (i >= 0 && list[i] === fn) list.splice(i, 1)
     },
-    emit(type) {
-      for (const fn of [...(winListeners.get(type) ?? [])]) fn({})
+    emit(type, ev = {}) {
+      for (const fn of [...(winListeners.get(type) ?? [])]) fn(ev)
     },
   }
   if (existingHook !== undefined) window._voice_talk = existingHook
@@ -382,6 +394,7 @@ function makeEnv({
     rawById,
     docListeners,
     winListeners,
+    winListenerOpts,
     intervals,
     timeouts,
     thisItem,
@@ -10351,7 +10364,7 @@ async function main() {
     const actionBtnLabels = env => env.panel().children[3].children.map(b => b.textContent)
     const launcherEl = env => env.body.children.find(c => c.className === 'talker-launcher')
 
-    const mkFakeDom = ({ rect = { top: 100, bottom: 130, width: 200, height: 30 } } = {}) => {
+    const mkFakeDom = ({ rect = { top: 100, bottom: 130, width: 200, height: 30 }, rangeRect = null } = {}) => {
       const mutations = []
       const scrollCalls = []
       const recordMut = rec => mutations.push(rec)
@@ -10369,7 +10382,11 @@ async function main() {
           return false
         },
       })
-      const makeDomEl = (tag, children = [], { attrs = {}, classes = [], hidden = false, rootConnected } = {}) => {
+      const makeDomEl = (
+        tag,
+        children = [],
+        { attrs = {}, classes = [], hidden = false, rootConnected, rect: elRect, style = null, scrollHeight = 0, clientHeight = 0 } = {}
+      ) => {
         const attrMap = new Map(Object.entries(attrs))
         const clsSet = new Set(classes)
         const childNodes = []
@@ -10379,7 +10396,11 @@ async function main() {
           parentElement: null,
           parent: null,
           _hidden: hidden,
-          _rect: rect,
+          _rect: elRect ?? rect,
+          _style: style ?? { overflowY: 'visible', overflow: 'visible' },
+          scrollHeight,
+          clientHeight,
+          scrollTop: 0,
           _rootConnected: rootConnected,
           childNodes,
           get children() {
@@ -10478,8 +10499,17 @@ async function main() {
             }
             return null
           },
+          getBoundingClientRect() {
+            return typeof el._getRect == 'function' ? el._getRect() : el._rect
+          },
+          scrollBy(opts) {
+            const top = typeof opts == 'object' && opts != null ? Number(opts.top) || 0 : Number(opts) || 0
+            el.scrollTop += top
+            scrollCalls.push({ el, opts, via: 'scrollBy' })
+          },
           scrollIntoView(opts) {
-            scrollCalls.push({ el, opts })
+            scrollCalls.push({ el, opts, via: 'scrollIntoView' })
+            if (typeof el._onScrollIntoView == 'function') el._onScrollIntoView(opts)
           },
         }
         for (const ch of children) {
@@ -10574,6 +10604,8 @@ async function main() {
             return [this.getBoundingClientRect()]
           },
           getBoundingClientRect() {
+            if (typeof rangeRect == 'function') return rangeRect(this)
+            if (this.startContainer?._rect) return this.startContainer._rect
             const el = this.startContainer?.nodeType === 3 ? this.startContainer.parentElement : this.startContainer
             return el?._rect ?? rect
           },
@@ -11297,9 +11329,11 @@ async function main() {
       withMediaSession = false,
       withWakeLock = false,
       rect,
+      rangeRect = null,
+      innerHeight = 800,
       dateCls = null,
     } = {}) => {
-      const dom = mkFakeDom({ rect })
+      const dom = mkFakeDom({ rect, rangeRect })
       const storageInit = {}
       if (xaiKey) storageInit.mindpage_xai_api_key = xaiKey
       if (geminiKey) storageInit.mindpage_gemini_api_key = geminiKey
@@ -11310,7 +11344,18 @@ async function main() {
       if (dateCls) extraGlobals.Date = dateCls
       const env = makeEnv({ storageInit, extraGlobals })
       env.document.createRange = dom.createRange
-      env.window.innerHeight = 800
+      env.document.body.nodeType = 1
+      env.document.body.scrollTop = 0
+      env.document.body.scrollHeight = 0
+      env.document.body.clientHeight = 0
+      env.document.body.scrollBy = opts => {
+        const top = typeof opts == 'object' && opts != null ? Number(opts.top) || 0 : Number(opts) || 0
+        env.document.body.scrollTop += top
+        dom.scrollCalls.push({ el: env.document.body, opts, via: 'scrollBy' })
+      }
+      env.document.scrollingElement = env.document.body
+      env.window.innerHeight = innerHeight
+      env.window.getComputedStyle = el => el?._style ?? { overflowY: 'visible', overflow: 'visible' }
       const ctx = env.load()
       const mediaHandlers = {}
       if (withMediaSession) {
@@ -14660,6 +14705,907 @@ async function main() {
           }
         )
       }
+    }
+
+    // V21a. Summarized mode hint: every cue state through the real controller (before first cue, short found,
+    //       long matched text from page with original case, un-cued spoken part keeping prior highlight/hint & stops,
+    //       two passages, not found, partly found, cleared, paused + Back/Next while paused, direct mode unchanged,
+    //       no highlight support -> no hint, single-line ellipsis CSS, <= 120 char cap)
+    {
+      let fakeNow = 20000
+      class FakeDate extends Date {
+        static now() {
+          return fakeNow
+        }
+      }
+      const r = makeReadEnv({ dateCls: FakeDate })
+      const longPassage = 'What the code does: when an item is snoozed on the phone, the option do-not-disturb did'
+      const md = r.dom.makeDomEl(
+        'div',
+        [
+          r.dom.makeDomEl('p', ['Short exact passage.']),
+          r.dom.makeDomEl('p', [longPassage]),
+          r.dom.makeDomEl('p', ['First bullet point.']),
+          r.dom.makeDomEl('p', ['Second bullet point.']),
+          r.dom.makeDomEl('p', ['Third found item.']),
+        ],
+        { classes: ['inert-markdown'] }
+      )
+      const section = r.dom.makeDomEl('div', [md], { attrs: { 'data-vault-marker': 'mh21a' }, rootConnected: true })
+      const script = [
+        'Opening intro before any passage.',
+        'SHOW: Short exact passage.',
+        'Part one speaks short.',
+        'SHOW: what the code ... do-not-disturb did',
+        'Part two speaks long.',
+        'An extra spoken sentence naming no passage at all.',
+        'SHOW: First bullet point.',
+        'SHOW: Second bullet point.',
+        'Part three speaks two.',
+        'SHOW: Paraphrased missing section that never appears on the page',
+        'Part four misses.',
+        'SHOW: Third found item.',
+        'SHOW: Missing companion phrase that is absent from note',
+        'Part five partly matches.',
+        'SHOW: clear',
+        'Closing words after clear.',
+      ].join('\n')
+      const parsed = pure._talker_voice_parse_script(script)
+      const ts = mkTimings(parsed.spoken, 0.05)
+      r.env.onFetch = async url =>
+        isGeminiUrl(url)
+          ? mkGeminiResp(script)
+          : jsonResp({ audio: FAKE_MP3_B64, duration: ts.duration, audio_timestamps: { graph_chars: ts.graph_chars, graph_times: ts.graph_times } })
+
+      const statusEl = () => r.env.panel().children[2]
+      const p = r.env.window._voice({ item: { id: 'h21a', label: '#h21a' }, prompt: 'Summarize', section })
+      await flush()
+      const audio = r.env.audios[0]
+      audio.duration = ts.duration
+      const atOf = substr => Math.round(parsed.spoken.indexOf(substr) * 0.05 * 1000) / 1000
+      const beforePlaying = [statusEl().textContent, statusEl().className, r.env.window._talker.state.status]
+      audio.currentTime = 0
+      audio.onplaying?.()
+      const duringIntro = statusEl().textContent
+      const stepTo = sec => {
+        fakeNow += 5000
+        audio.currentTime = sec
+        audio.ontimeupdate?.()
+        return statusEl().textContent
+      }
+      const cue0Hint = stepTo(atOf('Part one') + 0.05)
+      const cue1Hint = stepTo(atOf('Part two') + 0.05)
+      const uncuedHint = stepTo(atOf('An extra spoken') + 0.05)
+      const cue2Hint = stepTo(atOf('Part three') + 0.05)
+      const cue3Hint = stepTo(atOf('Part four') + 0.05)
+      const cue4Hint = stepTo(atOf('Part five') + 0.05)
+      const cue5Hint = stepTo(atOf('Closing words') + 0.05)
+
+      // Back/Next stops: no extra stop was added for the un-cued spoken sentence
+      const expectedStops = pure._talker_voice_stop_points(
+        pure._talker_voice_align_cues(parsed.spoken, parsed.cues, ts.graph_chars, ts.graph_times, ts.duration),
+        ts.duration
+      )
+      // Pause keeps the hint, Back/Next while paused updates it immediately, and resume-blocked still shows actionable status
+      r.env.clickButton('Back') // back to cue 4 (partly found)
+      audio.onseeked?.()
+      r.env.clickButton('Back') // back to cue 3 (not found)
+      audio.onseeked?.()
+      r.env.clickButton('Back') // back to cue 2 (two passages)
+      audio.onseeked?.()
+      r.env.clickButton('Pause')
+      const whilePaused = [r.env.window._talker.state.readStage, r.env.window._talker.state.status, statusEl().textContent]
+      r.env.clickButton('Next') // while paused -> cue 3
+      const nextWhilePaused = statusEl().textContent
+      r.env.clickButton('Back') // while paused -> cue 2
+      const backWhilePaused = statusEl().textContent
+      // Jump all the way back to intro (t=0) while paused -> before-first hint restored
+      r.env.clickButton('Back') // cue 1
+      r.env.clickButton('Back') // cue 0
+      r.env.clickButton('Back') // intro 0
+      const backToIntroPaused = statusEl().textContent
+      // External pause keeps hint too
+      r.env.clickButton('Resume')
+      audio.onplaying?.()
+      stepTo(atOf('Part three') + 0.05)
+      audio.paused = true
+      audio.onpause?.()
+      const extPausedHint = [r.env.window._talker.state.status, statusEl().textContent]
+      // Blocked resume surfaces actionable message instead of hiding it behind hint
+      const origPlay = audio.play
+      audio.play = () => Promise.reject(new Error('blocked'))
+      r.env.clickButton('Resume')
+      await flush()
+      const resumeBlockedText = [statusEl().textContent, statusEl().className]
+      audio.play = origPlay
+      audio.onended?.()
+      await p
+      const afterEndState = [r.env.window._talker.state.phase, r.env.window._talker.state.readHint, statusEl().className]
+
+      // Direct mode keeps Playing... and Paused. as they are
+      const rDir = makeReadEnv({ geminiKey: '' })
+      const uMark = '<' + '<user>' + '>'
+      const aMark = '<' + "<agent('vault/default · run a1b2c3d4 · 1s')>" + '>'
+      const dBody = 'First direct sentence. Second direct sentence.'
+      const dSrc = `<!--inert:md21-->\n${dBody}\n<!--/inert:md21-->`
+      const dFull = `#d21 #_agent/vault\n${uMark} [voice] read\n${aMark}\n${dSrc}`
+      const dCand = { start: dFull.indexOf(dSrc), end: dFull.indexOf(dSrc) + dSrc.length, source: dSrc, canonical: true, value: dBody, marker: 'md21' }
+      rDir.env.setItem({ id: 'd21', label: '#d21', text: dFull }, { id: 'd21', text: dFull, vaultScan: { candidates: [dCand] } })
+      const dMd = rDir.dom.makeDomEl('div', [rDir.dom.makeDomEl('p', [dBody])], { classes: ['inert-markdown'] })
+      const dSec = rDir.dom.makeDomEl('div', [dMd], { attrs: { 'data-vault-marker': 'md21' }, rootConnected: true })
+      const dTs = mkTimings(dBody, 0.05)
+      rDir.env.onFetch = async () => jsonResp({ audio: FAKE_MP3_B64, duration: dTs.duration, audio_timestamps: { graph_chars: dTs.graph_chars, graph_times: dTs.graph_times } })
+      const pDir = rDir.env.window._voice({ item: { id: 'd21', label: '#d21' }, prompt: 'unused', section: dSec })
+      await flush()
+      rDir.env.audios[0].onplaying?.()
+      const dirPlaying = [rDir.env.panel().children[2].textContent, rDir.env.panel().children[2].className, rDir.env.window._talker.state.readHint]
+      rDir.env.clickButton('Pause')
+      const dirPaused = [rDir.env.panel().children[2].textContent, rDir.env.panel().children[2].className]
+      rDir.env.audios[0].onended?.()
+      await pDir
+
+      // Without highlight support -> no hint (keeps Playing...)
+      const rNoHl = makeReadEnv({ withHighlights: false })
+      rNoHl.env.onFetch = r.env.onFetch
+      const pNoHl = rNoHl.env.window._voice({ item: { id: 'nh21', label: '#nh21' }, prompt: 'Summarize', section })
+      await flush()
+      rNoHl.env.audios[0].onplaying?.()
+      const noHlStatus = [rNoHl.env.panel().children[2].textContent, rNoHl.env.panel().children[2].className, rNoHl.env.window._talker.state.readHint]
+      rNoHl.env.audios[0].onended?.()
+      await pNoHl
+
+      // CSS style keeps hint one-line with ellipsis & string cap <= 120 chars even on extreme inputs
+      const css = pure._talker_css()
+      const hintCssOk =
+        /\.talker-status\.talker-hint\s*\{[^}]*white-space:\s*nowrap;[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;/s.test(css) &&
+        /\.talker-status\s*\{[^}]*word-break:\s*break-word;/s.test(css)
+      const fmtHint = typeof pure._talker_voice_format_hint == 'function' ? pure._talker_voice_format_hint : () => null
+      const capChecks = [
+        fmtHint({ found: ['a'.repeat(200)] }),
+        fmtHint({ found: ['word '.repeat(60).trim(), 'other '.repeat(60).trim()] }),
+        fmtHint({ found: ['alpha '.repeat(20).trim(), 'beta '.repeat(20).trim(), 'gamma '.repeat(20).trim()] }),
+        fmtHint({ missing: ['missing '.repeat(50).trim()] }),
+        fmtHint({ found: ['found '.repeat(30).trim()], missing: ['absent '.repeat(30).trim()] }),
+      ]
+      const allUnder120 = capChecks.every(s => typeof s == 'string' && s.length > 0 && s.length <= 120)
+
+      check(
+        'V21a: summarized hint covers every cue state, pause/Back/Next, direct & no-highlight exclusion, CSS ellipsis, and 120-char bound',
+        {
+          beforePlaying,
+          duringIntro,
+          cue0Hint,
+          cue1Hint,
+          uncuedHint,
+          cue2Hint,
+          cue3Hint,
+          cue4Hint,
+          cue5Hint,
+          noExtraStopForUncued: !expectedStops.some(s => Math.abs(s - atOf('An extra spoken')) < 0.05),
+          whilePaused,
+          nextWhilePaused,
+          backWhilePaused,
+          backToIntroPaused,
+          extPausedHint,
+          resumeBlockedText,
+          afterEndState,
+          dirPlaying,
+          dirPaused,
+          noHlStatus,
+          hintCssOk,
+          allUnder120,
+        },
+        {
+          beforePlaying: ['Nothing lit (no passage named yet)', 'talker-status talker-hint', 'Playing...'],
+          duringIntro: 'Nothing lit (no passage named yet)',
+          cue0Hint: 'Lit: "Short exact passage."',
+          cue1Hint: 'Lit: "What the code ... do-not-disturb did"',
+          uncuedHint: 'Lit: "What the code ... do-not-disturb did"',
+          cue2Hint: 'Lit: "First bullet point." + "Second bullet point."',
+          cue3Hint: 'Nothing lit (not found: "Paraphrased missing section that ...")',
+          cue4Hint: 'Lit: "Third found item." (not found: "Missing companion phrase that ...")',
+          cue5Hint: 'Nothing lit (cleared)',
+          noExtraStopForUncued: true,
+          whilePaused: ['paused', 'Paused.', 'Lit: "First bullet point." + "Second bullet point."'],
+          nextWhilePaused: 'Nothing lit (not found: "Paraphrased missing section that ...")',
+          backWhilePaused: 'Lit: "First bullet point." + "Second bullet point."',
+          backToIntroPaused: 'Nothing lit (no passage named yet)',
+          extPausedHint: ['Paused.', 'Lit: "First bullet point." + "Second bullet point."'],
+          resumeBlockedText: ['Tap Resume to continue.', 'talker-status'],
+          afterEndState: ['idle', '', 'talker-status'],
+          dirPlaying: ['Playing...', 'talker-status', ''],
+          dirPaused: ['Paused.', 'talker-status'],
+          noHlStatus: ['Playing...', 'talker-status', ''],
+          hintCssOk: true,
+          allUnder120: true,
+        }
+      )
+    }
+
+    // V21b. Hostile hint row (img onerror, script tag, macro opener by char codes), state updated only on change,
+    //       and zero leaks to requests, storage, item writes, pocket cover, or spoken status
+    {
+      let fakeNow = 30000
+      class FakeDate extends Date {
+        static now() {
+          return fakeNow
+        }
+      }
+      const openMacro = String.fromCharCode(60, 60)
+      const closeMacro = String.fromCharCode(62, 62)
+      const hostileFoundText = `<img src=x onerror=alert(1)> ${openMacro}evil()${closeMacro} <script>alert(1)</script>`
+      const hostileMissingQuote = `<script>pwn()</script> <img src=y onerror=pwn()> ${openMacro}bad()${closeMacro} absent words`
+      const r = makeReadEnv({ dateCls: FakeDate, sonioxKey: 'fake-soniox-21b', withMediaSession: true })
+      const storageBefore = r.env.storage.dump()
+      const origText = '#h21b\nOriginal note text.'
+      r.env.setItem({ id: 'h21b', saved_id: 'sh21b', label: '#h21b', name: '#h21b', text: origText })
+      const md = r.dom.makeDomEl('div', [r.dom.makeDomEl('p', [hostileFoundText]), r.dom.makeDomEl('p', ['Tail sentence.'])], {
+        classes: ['inert-markdown'],
+      })
+      const section = r.dom.makeDomEl('div', [md], { attrs: { 'data-vault-marker': 'mh21b' }, rootConnected: true })
+      const script = [
+        `SHOW: ${hostileFoundText}`,
+        'First spoken part.',
+        `SHOW: ${hostileMissingQuote}`,
+        'Second spoken part.',
+        'SHOW: clear',
+        'Third spoken part.',
+        'SHOW: clear',
+        'Fourth spoken part.',
+      ].join('\n')
+      const parsed = pure._talker_voice_parse_script(script)
+      const ts = mkTimings(parsed.spoken, 0.1)
+      r.env.onFetch = async url =>
+        isGeminiUrl(url)
+          ? mkGeminiResp(script)
+          : jsonResp({ audio: FAKE_MP3_B64, duration: ts.duration, audio_timestamps: { graph_chars: ts.graph_chars, graph_times: ts.graph_times } })
+
+      const statusEl = r.env.panel().children[2]
+      const coverStatusEl = () => r.env.body.children.find(c => c.className === 'talker-pocket-cover')?.children[0]?.children[1] ?? null
+      const p = r.env.window._voice({ item: { id: 'h21b', label: '#h21b' }, prompt: 'Summarize hostile', section })
+      await flush()
+      // Turn Pocket mode ON so we verify pocket cover NEVER shows the hint
+      const pocketBtn = collectButtons(r.env.panel().children[4]).find(b => b.textContent === 'Pocket')
+      pocketBtn.emit('click')
+      const audio = r.env.audios[0]
+      audio.duration = ts.duration
+      audio.currentTime = 0
+      audio.onplaying?.()
+      const foundHint = statusEl.textContent
+      const coverDuringFound = coverStatusEl()?.textContent ?? null
+
+      // State updates ONLY on change: run 20 ticks of the 50 ms interval while staying on cue 0
+      const tickInterval = r.env.intervals[r.env.intervals.length - 1]
+      let stateChangesOnSteadyTicks = 0
+      const writesBeforeSteady = statusEl.textWrites.length
+      let prevStateRef = r.env.window._talker.state
+      for (let i = 0; i < 20; i++) {
+        fakeNow += 50
+        tickInterval.fn()
+        if (r.env.window._talker.state !== prevStateRef) {
+          stateChangesOnSteadyTicks++
+          prevStateRef = r.env.window._talker.state
+        }
+      }
+      const writesOnSteadyTicks = statusEl.textWrites.length - writesBeforeSteady
+
+      // Advance to cue 1 (hostile missing quote) -> exactly 1 state update
+      const secondAt = Math.round(parsed.spoken.indexOf('Second') * 0.1 * 1000) / 1000
+      let stateBeforeCue1 = r.env.window._talker.state
+      fakeNow += 2000
+      audio.currentTime = secondAt + 0.05
+      audio.ontimeupdate?.()
+      const changedAtCue1 = r.env.window._talker.state !== stateBeforeCue1
+      const missingHint = statusEl.textContent
+      const coverDuringMissing = coverStatusEl()?.textContent ?? null
+
+      // Advance to cue 2 (clear) then cue 3 (second clear, identical hint) -> 0 state updates on identical hint
+      const thirdAt = Math.round(parsed.spoken.indexOf('Third') * 0.1 * 1000) / 1000
+      const fourthAt = Math.round(parsed.spoken.indexOf('Fourth') * 0.1 * 1000) / 1000
+      fakeNow += 2000
+      audio.currentTime = thirdAt + 0.05
+      audio.ontimeupdate?.()
+      const clearedHint = statusEl.textContent
+      const stateAtClear1 = r.env.window._talker.state
+      fakeNow += 2000
+      audio.currentTime = fourthAt + 0.05
+      audio.ontimeupdate?.()
+      const stateSameOnSecondClear = r.env.window._talker.state === stateAtClear1
+
+      audio.onended?.()
+      await p
+
+      const allFetchStr = JSON.stringify(r.env.fetchCalls)
+      const nonAllowedMutations = r.dom.mutations.filter(
+        m => m.type !== 'attributes' || (m.attributeName !== 'class' && m.attributeName !== 'data-talker-voice-dim') || m.target !== md
+      )
+      check(
+        'V21b: hostile hint stays plain text (zero elements/innerHTML), updates state only on change, and never leaks to pocket cover/requests/storage/items',
+        {
+          foundPlainText:
+            foundHint.startsWith('Lit: "') &&
+            foundHint.includes('<img src=x onerror=alert(1)>') &&
+            foundHint.includes(`${openMacro}evil()${closeMacro}`),
+          missingPlainText:
+            missingHint.startsWith('Nothing lit (not found: "') &&
+            missingHint.includes('<script>pwn()</script>') &&
+            missingHint.includes('<img src=y onerror=pwn()>'),
+          clearedHint,
+          noElementsOrInnerHtml: [statusEl.children.length, 'innerHTML' in statusEl, nonAllowedMutations.length],
+          coverNeverShowsHint: [coverDuringFound, coverDuringMissing],
+          onlyUpdatesOnChange: [stateChangesOnSteadyTicks, writesOnSteadyTicks, changedAtCue1, stateSameOnSecondClear],
+          zeroLeaks: [
+            r.env.fetchCalls.length,
+            !allFetchStr.includes('Lit:'),
+            !allFetchStr.includes('Nothing lit'),
+            r.env.createCalls.length,
+            r.env.itemsById.get('h21b').text === origText,
+            JSON.stringify(r.env.storage.dump()) === JSON.stringify(storageBefore),
+          ],
+        },
+        {
+          foundPlainText: true,
+          missingPlainText: true,
+          clearedHint: 'Nothing lit (cleared)',
+          noElementsOrInnerHtml: [0, false, 0],
+          coverNeverShowsHint: ['Playing...', 'Playing...'],
+          onlyUpdatesOnChange: [0, 0, true, true],
+          zeroLeaks: [2, true, true, 0, true, true],
+        }
+      )
+    }
+
+    // V22a. Smooth scrolling: tall block (FAILS BEFORE FIX!), inside-band no-op, panel-top band bound,
+    //       passage taller than band, ancestor scroller walk, scrollBy-throw plain scrollTop fallback, direct never scrolls
+    {
+      // (1) Tall block whose top is in view [0..2500] while passage is far below [1800..1830] + docked panel bound (720 on 912)
+      let tallScrollTop = 0
+      const tallScrollByCalls = []
+      const tallSivCalls = []
+      const rTall = makeReadEnv({
+        innerHeight: 912,
+        rangeRect: range => {
+          const txt = range.startContainer?.nodeValue || ''
+          if (txt.includes('Deep passage')) {
+            return { top: 1800 - tallScrollTop, bottom: 1830 - tallScrollTop, width: 300, height: 30 }
+          }
+          if (txt.includes('Band inside')) {
+            return { top: 200 - tallScrollTop, bottom: 230 - tallScrollTop, width: 300, height: 30 }
+          }
+          if (txt.includes('Behind panel band')) {
+            return { top: 680 - tallScrollTop, bottom: 710 - tallScrollTop, width: 300, height: 30 }
+          }
+          if (txt.includes('Huge passage')) {
+            return { top: 900 - tallScrollTop, bottom: 1700 - tallScrollTop, width: 300, height: 800 }
+          }
+          return { top: 100, bottom: 130, width: 200, height: 30 }
+        },
+      })
+      // Dock panel at bottom: top = 720, bottom = 868 on innerHeight 912 -> band is [48, 672]
+      rTall.env.panel().getBoundingClientRect = () => ({ top: 720, bottom: 868, height: 148, width: 420 })
+      const scrollerBody = rTall.dom.makeDomEl('body', [], {
+        style: { overflowY: 'auto', overflow: 'auto' },
+        scrollHeight: 3500,
+        clientHeight: 912,
+        rootConnected: true,
+      })
+      Object.defineProperty(scrollerBody, 'scrollTop', {
+        get: () => tallScrollTop,
+        set: v => {
+          tallScrollTop = v
+        },
+        configurable: true,
+      })
+      scrollerBody.scrollBy = opts => {
+        tallScrollByCalls.push(opts)
+        tallScrollTop += Number(opts?.top) || 0
+      }
+      const tallP = rTall.dom.makeDomEl(
+        'p',
+        ['Top of tall block. ', 'Deep passage far below. ', 'Band inside ok. ', 'Behind panel band. ', 'Huge passage taller than band.'],
+        {}
+      )
+      // Realistic tall block: its own box spans [0..2500] (top in view!), so scrollIntoView({block:'nearest'}) does nothing
+      tallP._getRect = () => ({ top: 0 - tallScrollTop, bottom: 2500 - tallScrollTop, width: 380, height: 2500 })
+      tallP._onScrollIntoView = opts => {
+        tallSivCalls.push(opts)
+        // block: 'nearest' on an element covering [0..2500] over [0..912] moves nothing
+      }
+      const mdTall = rTall.dom.makeDomEl('div', [tallP], { classes: ['inert-markdown'] })
+      const secTall = rTall.dom.makeDomEl('div', [mdTall], { attrs: { 'data-vault-marker': 'mt22' } })
+      scrollerBody.appendChild(secTall)
+
+      const scriptTall = [
+        'SHOW: Band inside ok.',
+        'One inside band.',
+        'SHOW: Deep passage far below.',
+        'Two deep inside tall block.',
+        'SHOW: Behind panel band.',
+        'Three near panel.',
+        'SHOW: Huge passage taller than band.',
+        'Four huge block.',
+      ].join('\n')
+      const parsedTall = pure._talker_voice_parse_script(scriptTall)
+      const tsTall = mkTimings(parsedTall.spoken, 0.1)
+      rTall.env.onFetch = async url =>
+        isGeminiUrl(url)
+          ? mkGeminiResp(scriptTall)
+          : jsonResp({ audio: FAKE_MP3_B64, duration: tsTall.duration, audio_timestamps: { graph_chars: tsTall.graph_chars, graph_times: tsTall.graph_times } })
+
+      const pTall = rTall.env.window._voice({ item: { id: 't22', label: '#t22' }, prompt: 'Summarize tall', section: secTall })
+      await flush()
+      const aTall = rTall.env.audios[0]
+      aTall.duration = tsTall.duration
+      const atTall = s => Math.round(parsedTall.spoken.indexOf(s) * 0.1 * 1000) / 1000
+      // Cue 0: inside band [200..230] within [48..672] -> NO scroll
+      aTall.currentTime = 0
+      aTall.onplaying?.()
+      const afterInside = [tallScrollByCalls.length, tallScrollTop, tallSivCalls.length]
+      // Cue 1: deep passage [1800..1830] inside tall block -> scrolls smoothly so top lands at 48 + round(624*0.2)=173 -> delta=1627
+      aTall.currentTime = atTall('Two deep') + 0.05
+      aTall.ontimeupdate?.()
+      const afterDeep = [tallScrollByCalls.length, tallScrollByCalls[0], tallScrollTop, 1800 - tallScrollTop, tallSivCalls.length]
+      // Cue 2: reset scrollTop=0 so [680..710] is above panel (720) yet below bandBottom (672) -> MUST scroll (delta = 680 - 173 = 507)
+      tallScrollTop = 0
+      aTall.currentTime = atTall('Three near') + 0.05
+      aTall.ontimeupdate?.()
+      const afterPanelBound = [tallScrollByCalls.length, tallScrollByCalls[1], 680 - tallScrollTop]
+      // Cue 3: reset scrollTop=0 so huge passage [900..1700] (height 800 > band 624) -> top lands at bandTop (48), delta = 852
+      tallScrollTop = 0
+      aTall.currentTime = atTall('Four huge') + 0.05
+      aTall.ontimeupdate?.()
+      const afterHuge = [tallScrollByCalls.length, tallScrollByCalls[2], 900 - tallScrollTop]
+      aTall.onended?.()
+      await pTall
+
+      // (2) Ancestor scroller walk: skips overflow:visible and non-overflowing overflow:auto, picks inner real scroller;
+      //     plus fallback to document.scrollingElement when none scrolls, plus scrollBy-throw -> plain scrollTop assignment,
+      //     plus without panel rect [680..710] stays inside window band [48..864]
+      const rWalk = makeReadEnv({ innerHeight: 912 })
+      const outerBody = rWalk.dom.makeDomEl('body', [], {
+        style: { overflowY: 'auto' },
+        scrollHeight: 4000,
+        clientHeight: 912,
+        rootConnected: true,
+      })
+      const innerScroller = rWalk.dom.makeDomEl('div', [], {
+        style: { overflowY: 'scroll' },
+        scrollHeight: 1500,
+        clientHeight: 400,
+      })
+      const nonOverflowingAuto = rWalk.dom.makeDomEl('div', [], {
+        style: { overflowY: 'auto' },
+        scrollHeight: 400,
+        clientHeight: 400,
+      })
+      const visibleWrap = rWalk.dom.makeDomEl('div', [], {
+        style: { overflowY: 'visible' },
+        scrollHeight: 1500,
+        clientHeight: 400,
+      })
+      const leafP = rWalk.dom.makeDomEl('p', ['Walk target passage.'], { rect: { top: 900, bottom: 930, width: 200, height: 30 } })
+      visibleWrap.appendChild(leafP)
+      nonOverflowingAuto.appendChild(visibleWrap)
+      innerScroller.appendChild(nonOverflowingAuto)
+      outerBody.appendChild(innerScroller)
+      const innerScrollCalls = []
+      const outerScrollCalls = []
+      innerScroller.scrollBy = opts => {
+        innerScrollCalls.push(opts)
+        innerScroller.scrollTop += Number(opts?.top) || 0
+      }
+      outerBody.scrollBy = opts => {
+        outerScrollCalls.push(opts)
+        outerBody.scrollTop += Number(opts?.top) || 0
+      }
+      const walkRange = rWalk.dom.createRange()
+      walkRange.setStart(leafP.childNodes[0], 0)
+      walkRange.setEnd(leafP.childNodes[0], 10)
+      rWalk.ctx._talker_voice_scroll_range(walkRange, { panelTop: 720 })
+
+      // Fallback to document.scrollingElement when no ancestor scrolls, AND plain scrollTop when scrollBy throws
+      const throwLeaf = rWalk.dom.makeDomEl('p', ['Fallback text.'], {
+        rect: { top: 900, bottom: 930, width: 200, height: 30 },
+        rootConnected: true,
+      })
+      const throwRange = rWalk.dom.createRange()
+      throwRange.setStart(throwLeaf.childNodes[0], 0)
+      throwRange.setEnd(throwLeaf.childNodes[0], 5)
+      rWalk.env.document.scrollingElement.scrollTop = 100
+      rWalk.env.document.scrollingElement.scrollBy = () => {
+        throw new TypeError('smooth not supported')
+      }
+      rWalk.ctx._talker_voice_scroll_range(throwRange, { panelTop: null })
+      const fallbackScrollTopAfterThrow = rWalk.env.document.scrollingElement.scrollTop
+
+      // Without panel bound on 912px window (band [48..864]), [680..710] is inside -> delta 0; with panelTop 720 -> delta > 0
+      const scrollDelta = typeof pure._talker_voice_scroll_delta == 'function' ? pure._talker_voice_scroll_delta : () => null
+      const panelBoundDeltas = [
+        scrollDelta({ top: 680, bottom: 710, height: 30, width: 200 }, 912, null),
+        scrollDelta({ top: 680, bottom: 710, height: 30, width: 200 }, 912, 720),
+        scrollDelta({ top: 630, bottom: 660, height: 30, width: 200 }, 912, 720),
+      ]
+
+      // (3) Direct mode never scrolls and attaches zero scroll-guard listeners
+      const rDir22 = makeReadEnv({ geminiKey: '', innerHeight: 912, rect: { top: 1800, bottom: 1830, width: 300, height: 30 } })
+      const uM = '<' + '<user>' + '>'
+      const aM = '<' + "<agent('vault/default · run a1b2c3d4 · 1s')>" + '>'
+      const dB = 'Direct offscreen sentence.'
+      const dS = `<!--inert:md22-->\n${dB}\n<!--/inert:md22-->`
+      const dF = `#d22 #_agent/vault\n${uM} [voice] hi\n${aM}\n${dS}`
+      const dC = { start: dF.indexOf(dS), end: dF.indexOf(dS) + dS.length, source: dS, canonical: true, value: dB, marker: 'md22' }
+      rDir22.env.setItem({ id: 'd22', label: '#d22', text: dF }, { id: 'd22', text: dF, vaultScan: { candidates: [dC] } })
+      const dM = rDir22.dom.makeDomEl('div', [rDir22.dom.makeDomEl('p', [dB])], { classes: ['inert-markdown'] })
+      const dSec22 = rDir22.dom.makeDomEl('div', [dM], { attrs: { 'data-vault-marker': 'md22' }, rootConnected: true })
+      const dTs22 = mkTimings(dB, 0.1)
+      rDir22.env.onFetch = async () => jsonResp({ audio: FAKE_MP3_B64, duration: dTs22.duration, audio_timestamps: { graph_chars: dTs22.graph_chars, graph_times: dTs22.graph_times } })
+      const pD22 = rDir22.env.window._voice({ item: { id: 'd22', label: '#d22' }, prompt: 'unused', section: dSec22 })
+      await flush()
+      rDir22.env.audios[0].onplaying?.()
+      const dirGuardCounts = ['touchstart', 'touchmove', 'touchend', 'touchcancel', 'wheel', 'keydown'].map(
+        t => (rDir22.env.winListeners.get(t) ?? []).length
+      )
+      const dirScrollCount = rDir22.dom.scrollCalls.length
+      rDir22.env.audios[0].onended?.()
+      await pD22
+
+      check(
+        'V22a: tall block scrolls range into band smoothly, respects panel top bound & huge passages, walks ancestor scroller, falls back on scrollBy throw, direct never scrolls',
+        {
+          afterInside,
+          afterDeep,
+          afterPanelBound,
+          afterHuge,
+          walkInnerCount: innerScrollCalls.length,
+          walkOuterCount: outerScrollCalls.length,
+          walkInnerOpts: innerScrollCalls[0],
+          fallbackScrollTopAfterThrow,
+          panelBoundDeltas,
+          dirGuardCounts,
+          dirScrollCount,
+        },
+        {
+          afterInside: [0, 0, 0],
+          afterDeep: [1, { top: 1627, behavior: 'smooth' }, 1627, 173, 0],
+          afterPanelBound: [2, { top: 507, behavior: 'smooth' }, 173],
+          afterHuge: [3, { top: 852, behavior: 'smooth' }, 48],
+          walkInnerCount: 1,
+          walkOuterCount: 0,
+          walkInnerOpts: { top: 727, behavior: 'smooth' },
+          fallbackScrollTopAfterThrow: 100 + (900 - (48 + Math.round((912 - 96) * 0.2))),
+          panelBoundDeltas: [0, 507, 0],
+          dirGuardCounts: [0, 0, 0, 0, 0, 0],
+          dirScrollCount: 0,
+        }
+      )
+    }
+
+    // V22b. Never against the hand (finger down, 3s touchmove/wheel/scroll-key, missed cue NOT scrolled later,
+    //       next cue scrolls after 3s, once-per-cue, Back/Next scroll target once, passive listeners removed on EVERY end)
+    {
+      const GUARD_TYPES = ['touchstart', 'touchmove', 'touchend', 'touchcancel', 'wheel', 'keydown']
+      const guardCounts = env => GUARD_TYPES.map(t => (env.winListeners.get(t) ?? []).length)
+      const allPassiveCapture = env =>
+        GUARD_TYPES.every(t => {
+          const list = env.winListenerOpts.get(t) ?? []
+          return list.length === 1 && list[0].opts?.passive === true && list[0].opts?.capture === true
+        })
+
+      // (1) Hand-guard matrix + once-per-cue + Back/Next
+      let fakeNow = 50000
+      class FakeDate extends Date {
+        static now() {
+          return fakeNow
+        }
+      }
+      const r = makeReadEnv({
+        innerHeight: 912,
+        dateCls: FakeDate,
+        rect: { top: 1500, bottom: 1530, width: 300, height: 30 },
+      })
+      r.env.panel().getBoundingClientRect = () => ({ top: 720, bottom: 868, height: 148, width: 420 })
+      const md = r.dom.makeDomEl(
+        'div',
+        [
+          r.dom.makeDomEl('p', ['Cue zero text.']),
+          r.dom.makeDomEl('p', ['Cue one text.']),
+          r.dom.makeDomEl('p', ['Cue two text.']),
+          r.dom.makeDomEl('p', ['Cue three text.']),
+          r.dom.makeDomEl('p', ['Cue four text.']),
+          r.dom.makeDomEl('p', ['Cue five text.']),
+          r.dom.makeDomEl('p', ['Cue six text.']),
+          r.dom.makeDomEl('p', ['Cue seven text.']),
+        ],
+        { classes: ['inert-markdown'] }
+      )
+      const sec = r.dom.makeDomEl('div', [md], { attrs: { 'data-vault-marker': 'mg22' }, rootConnected: true })
+      const script = [
+        'SHOW: Cue zero text.',
+        'Zero spoken here.',
+        'SHOW: Cue one text.',
+        'One spoken here.',
+        'SHOW: Cue two text.',
+        'Two spoken here.',
+        'SHOW: Cue three text.',
+        'Three spoken here.',
+        'SHOW: Cue four text.',
+        'Four spoken here.',
+        'SHOW: Cue five text.',
+        'Five spoken here.',
+        'SHOW: Cue six text.',
+        'Six spoken here.',
+        'SHOW: Cue seven text.',
+        'Seven spoken here.',
+      ].join('\n')
+      const parsed = pure._talker_voice_parse_script(script)
+      const ts = mkTimings(parsed.spoken, 0.2)
+      r.env.onFetch = async url =>
+        isGeminiUrl(url)
+          ? mkGeminiResp(script)
+          : jsonResp({ audio: FAKE_MP3_B64, duration: ts.duration, audio_timestamps: { graph_chars: ts.graph_chars, graph_times: ts.graph_times } })
+      const atOf = s => Math.round(parsed.spoken.indexOf(s) * 0.2 * 1000) / 1000
+
+      const p = r.env.window._voice({ item: { id: 'g22', label: '#g22' }, prompt: 'Summarize hand', section: sec })
+      await flush()
+      const activePassive = allPassiveCapture(r.env)
+      const noScrollListener = (r.env.winListeners.get('scroll') ?? []).length === 0
+      const audio = r.env.audios[0]
+      audio.duration = ts.duration
+
+      // Finger down (multi-touch): cue 0 blocked; one finger lifts (1 left) -> cue 1 still blocked; last finger lifts -> cue 2 scrolls
+      r.env.window.emit('touchstart', { touches: [{}] })
+      audio.currentTime = 0
+      audio.onplaying?.()
+      const tick = r.env.intervals[r.env.intervals.length - 1]
+      const afterFingerDownCue0 = r.dom.scrollCalls.length
+      r.env.window.emit('touchstart', { touches: [{}, {}] })
+      r.env.window.emit('touchend', { touches: [{}] })
+      audio.currentTime = atOf('One spoken') + 0.05
+      audio.ontimeupdate?.()
+      const afterMultiTouchCue1 = r.dom.scrollCalls.length
+      r.env.window.emit('touchend', { touches: [] })
+      // Missed cue 1 must NOT scroll later on ticks after finger lifts!
+      fakeNow += 500
+      tick.fn()
+      const missedCue1NotScrolledLater = r.dom.scrollCalls.length
+      // Cue 2 arrives with finger up -> scrolls once!
+      audio.currentTime = atOf('Two spoken') + 0.05
+      audio.ontimeupdate?.()
+      const afterFingerUpCue2 = r.dom.scrollCalls.length
+      // Once-per-cue: 10 ticks on cue 2 (still off-screen!) never scroll a second time
+      for (let i = 0; i < 10; i++) {
+        fakeNow += 50
+        tick.fn()
+      }
+      const oncePerCueOnTicks = r.dom.scrollCalls.length
+
+      // Wheel blocks for 3s (< 3000 ms), missed cue 3 NOT scrolled later after 3s, cue 4 scrolls at >= 3000 ms
+      r.env.window.emit('wheel', { deltaY: 120 })
+      fakeNow += 2999
+      audio.currentTime = atOf('Three spoken') + 0.05
+      audio.ontimeupdate?.()
+      const blockedAt2999Wheel = r.dom.scrollCalls.length
+      // Advance past 3s while still on cue 3 -> missed cue 3 does NOT scroll later
+      fakeNow += 500
+      tick.fn()
+      const missedCue3NotLater = r.dom.scrollCalls.length
+      // Next cue (cue 4) after 3s -> scrolls!
+      audio.currentTime = atOf('Four spoken') + 0.05
+      audio.ontimeupdate?.()
+      const cue4After3sWheel = r.dom.scrollCalls.length
+
+      // touchmove blocks for 3s; scrolling key blocks for 3s; non-scrolling key & scroll event do NOT block
+      r.env.window.emit('touchmove', {})
+      fakeNow += 2500
+      audio.currentTime = atOf('Five spoken') + 0.05
+      audio.ontimeupdate?.()
+      const blockedByTouchmove = r.dom.scrollCalls.length
+      fakeNow += 600
+      r.env.window.emit('scroll', {}) // our own smooth scroll event does not block
+      r.env.window.emit('keydown', { key: 'a', code: 'KeyA' }) // non-scrolling key does not block
+      audio.currentTime = atOf('Six spoken') + 0.05
+      audio.ontimeupdate?.()
+      const allowedAfterTouchmove3s = r.dom.scrollCalls.length
+
+      r.env.window.emit('keydown', { key: 'ArrowDown', code: 'ArrowDown' })
+      fakeNow += 2999
+      audio.currentTime = atOf('Seven spoken') + 0.05
+      audio.ontimeupdate?.()
+      const blockedByScrollKey = r.dom.scrollCalls.length
+
+      // touchcancel clears held finger; scrolling key inside an input does not block scrolling
+      fakeNow += 3500
+      r.env.window.emit('touchstart', { touches: [{}] })
+      r.env.window.emit('touchcancel', { touches: [] })
+      r.env.window.emit('keydown', { key: ' ', code: 'Space', target: { tagName: 'INPUT' } })
+
+      // Back and Next scroll their target once (even after realistic touch jitter on the panel button itself, and not twice on onseeked)
+      const backBtn = r.env.panel().children[3].children.find(b => b.textContent === 'Back')
+      const nextBtn = r.env.panel().children[3].children.find(b => b.textContent === 'Next')
+      r.env.window.emit('touchstart', { target: backBtn, touches: [{}] })
+      r.env.window.emit('touchmove', { target: backBtn })
+      r.env.window.emit('touchend', { target: backBtn, touches: [] })
+      const beforeBack = r.dom.scrollCalls.length
+      r.env.clickButton('Back') // cue 7 -> cue 6
+      audio.onseeked?.()
+      const afterBack = r.dom.scrollCalls.length - beforeBack
+      const beforeNext = r.dom.scrollCalls.length
+      r.env.window.emit('keydown', { key: ' ', code: 'Space', target: nextBtn })
+      r.env.clickButton('Next') // cue 6 -> cue 7
+      audio.onseeked?.()
+      const afterNext = r.dom.scrollCalls.length - beforeNext
+      // Back past 1.5s into cue 7 restarts cue 7 and scrolls once
+      audio.currentTime = atOf('Seven spoken') + 2.0
+      audio.ontimeupdate?.()
+      const beforeBackRestart = r.dom.scrollCalls.length
+      r.env.clickButton('Back')
+      audio.onseeked?.()
+      const afterBackRestart = r.dom.scrollCalls.length - beforeBackRestart
+
+      // (2) Natural end removes all 6 listeners
+      audio.onended?.()
+      await p
+      const afterNaturalEnd = guardCounts(r.env)
+
+      // Helper to start a fresh summarized reading with scrolling for each remaining end kind
+      const startFresh = async ({ failStage = null } = {}) => {
+        const rx = makeReadEnv({ innerHeight: 912, rect: { top: 1500, bottom: 1530, width: 300, height: 30 } })
+        const mdx = rx.dom.makeDomEl('div', [rx.dom.makeDomEl('p', ['Alpha line.'])], { classes: ['inert-markdown'] })
+        const secx = rx.dom.makeDomEl('div', [mdx], { attrs: { 'data-vault-marker': 'mx' }, rootConnected: true })
+        const sc = 'SHOW: Alpha line.\nAlpha spoken.'
+        const px = pure._talker_voice_parse_script(sc)
+        const tsx = mkTimings(px.spoken, 0.1)
+        rx.env.onFetch = async url => {
+          if (isGeminiUrl(url)) {
+            if (failStage === 'gemini') return jsonResp({}, { status: 500, ok: false })
+            return mkGeminiResp(sc)
+          }
+          if (failStage === 'tts') return jsonResp({}, { status: 500, ok: false })
+          return jsonResp({ audio: FAKE_MP3_B64, duration: tsx.duration, audio_timestamps: { graph_chars: tsx.graph_chars, graph_times: tsx.graph_times } })
+        }
+        const ac = new AbortController()
+        if (failStage === 'playReject') {
+          const origPlay = rx.env.audios[0].play
+          rx.env.audios[0].play = () => Promise.reject(new Error('blocked'))
+          rx._origPlay = origPlay
+        }
+        const pr = rx.env.window._voice({ item: { id: 'x', label: '#x' }, prompt: 'P', section: secx, signal: ac.signal })
+        pr.catch(() => {})
+        await flush()
+        return { rx, ac, pr, secx }
+      }
+
+      // Stop button
+      const eStop = await startFresh()
+      eStop.rx.env.clickButton('Stop')
+      await eStop.pr
+      const afterStop = guardCounts(eStop.rx.env)
+
+      // Close button
+      const eClose = await startFresh()
+      eClose.rx.env.clickButton('Close')
+      await eClose.pr
+      const afterClose = guardCounts(eClose.rx.env)
+
+      // Failures: Gemini 500, TTS 500, audio.onerror, audio.play() reject
+      const eGemFail = await startFresh({ failStage: 'gemini' })
+      const afterGemFail = guardCounts(eGemFail.rx.env)
+      const eTtsFail = await startFresh({ failStage: 'tts' })
+      const afterTtsFail = guardCounts(eTtsFail.rx.env)
+      const eAudioErr = await startFresh()
+      eAudioErr.rx.env.audios[0].onerror?.()
+      await flush()
+      const afterAudioErr = guardCounts(eAudioErr.rx.env)
+      const ePlayRej = await startFresh({ failStage: 'playReject' })
+      const afterPlayRej = guardCounts(ePlayRej.rx.env)
+
+      // Change of selection (signal abort)
+      const eAbort = await startFresh()
+      eAbort.ac.abort()
+      await eAbort.pr
+      const afterSelectionAbort = guardCounts(eAbort.rx.env)
+
+      // Hiding (visibilitychange -> hidden, and pagehide)
+      const eHide = await startFresh()
+      eHide.rx.env.document.visibilityState = 'hidden'
+      eHide.rx.env.document.emit('visibilitychange')
+      await eHide.pr
+      const afterHide = guardCounts(eHide.rx.env)
+      const ePageHide = await startFresh()
+      ePageHide.rx.env.window.emit('pagehide')
+      await ePageHide.pr
+      const afterPageHide = guardCounts(ePageHide.rx.env)
+
+      // dispose()
+      const eDispose = await startFresh()
+      eDispose.rx.env.window._talker.dispose()
+      const afterDispose = guardCounts(eDispose.rx.env)
+
+      // Second reading replaces first: (a) summarized -> summarized keeps count=1 then 0 at end; (b) summarized -> direct drops to 0 immediately
+      const eRep = await startFresh()
+      const pr2 = eRep.rx.env.window._voice({ item: { id: 'x2', label: '#x2' }, prompt: 'P2', section: eRep.secx })
+      await flush()
+      const duringReplaceSum = guardCounts(eRep.rx.env)
+      eRep.rx.env.audios[0].onended?.()
+      await pr2
+      const afterReplaceSum = guardCounts(eRep.rx.env)
+
+      const eRepDir = await startFresh()
+      const uM2 = '<' + '<user>' + '>'
+      const aM2 = '<' + "<agent('vault/default · run a1b2c3d4 · 1s')>" + '>'
+      const rBody = 'Direct replacement.'
+      const rSrc = `<!--inert:mr2-->\n${rBody}\n<!--/inert:mr2-->`
+      const rFull = `#rd2 #_agent/vault\n${uM2} [voice] hi\n${aM2}\n${rSrc}`
+      const rCand = { start: rFull.indexOf(rSrc), end: rFull.indexOf(rSrc) + rSrc.length, source: rSrc, canonical: true, value: rBody, marker: 'mr2' }
+      eRepDir.rx.env.setItem({ id: 'rd2', label: '#rd2', text: rFull }, { id: 'rd2', text: rFull, vaultScan: { candidates: [rCand] } })
+      const prDir = eRepDir.rx.env.window._voice({ item: { id: 'rd2', label: '#rd2' }, prompt: 'unused', section: null })
+      await flush()
+      const duringReplaceDir = guardCounts(eRepDir.rx.env)
+      eRepDir.rx.env.audios[0].onended?.()
+      await prDir
+
+      // Summarized reading with missing timings detaches scroll-guard listeners at playback start and shows no hint
+      const rNoTs = makeReadEnv({ innerHeight: 912, rect: { top: 1500, bottom: 1530, width: 300, height: 30 } })
+      const mdNoTs = rNoTs.dom.makeDomEl('div', [rNoTs.dom.makeDomEl('p', ['Alpha line.'])], { classes: ['inert-markdown'] })
+      const secNoTs = rNoTs.dom.makeDomEl('div', [mdNoTs], { attrs: { 'data-vault-marker': 'mnt' }, rootConnected: true })
+      rNoTs.env.onFetch = async url =>
+        isGeminiUrl(url) ? mkGeminiResp('SHOW: Alpha line.\nAlpha spoken.') : jsonResp({ audio: FAKE_MP3_B64, duration: 3.0 })
+      const pNoTs = rNoTs.env.window._voice({ item: { id: 'nt', label: '#nt' }, prompt: 'P', section: secNoTs })
+      await flush()
+      const duringNoTs = [guardCounts(rNoTs.env), rNoTs.env.panel().children[2].textContent]
+      rNoTs.env.audios[0].onended?.()
+      await pNoTs
+
+      const ZERO6 = [0, 0, 0, 0, 0, 0]
+      check(
+        'V22b: hand guards (finger, 3s wheel/touchmove/key), missed cue stays skipped, once-per-cue, Back/Next, and passive listeners removed on every end',
+        {
+          activePassive,
+          noScrollListener,
+          fingerGuards: [afterFingerDownCue0, afterMultiTouchCue1, missedCue1NotScrolledLater, afterFingerUpCue2, oncePerCueOnTicks],
+          wheelGuards: [blockedAt2999Wheel, missedCue3NotLater, cue4After3sWheel],
+          touchKeyGuards: [blockedByTouchmove, allowedAfterTouchmove3s, blockedByScrollKey],
+          backNextScrolls: [afterBack, afterNext, afterBackRestart],
+          afterNaturalEnd,
+          afterStop,
+          afterClose,
+          afterGemFail,
+          afterTtsFail,
+          afterAudioErr,
+          afterPlayRej,
+          afterSelectionAbort,
+          afterHide,
+          afterPageHide,
+          afterDispose,
+          duringReplaceSum,
+          afterReplaceSum,
+          duringReplaceDir,
+          duringNoTs,
+        },
+        {
+          activePassive: true,
+          noScrollListener: true,
+          fingerGuards: [0, 0, 0, 1, 1],
+          wheelGuards: [1, 1, 2],
+          touchKeyGuards: [2, 3, 3],
+          backNextScrolls: [1, 1, 1],
+          afterNaturalEnd: ZERO6,
+          afterStop: ZERO6,
+          afterClose: ZERO6,
+          afterGemFail: ZERO6,
+          afterTtsFail: ZERO6,
+          afterAudioErr: ZERO6,
+          afterPlayRej: ZERO6,
+          afterSelectionAbort: ZERO6,
+          afterHide: ZERO6,
+          afterPageHide: ZERO6,
+          afterDispose: ZERO6,
+          duringReplaceSum: [1, 1, 1, 1, 1, 1],
+          afterReplaceSum: ZERO6,
+          duringReplaceDir: ZERO6,
+          duringNoTs: [ZERO6, 'Playing...'],
+        }
+      )
     }
   }
   console.log(`\n${failures ? `${failures} FAILED` : 'all ok'}`)
