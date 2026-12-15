@@ -4386,6 +4386,11 @@ function _bin_press(name, id, bell_count) {
   const item = _pressed_item(name, id)
   if (!item) return
   const found = _bin_row(item)
+  if (found && !found.row.classList?.contains('selected') && !_window_target()) {
+    if (!(typeof _send_sync_shown == 'function' && _send_sync_shown(window._todoer_windows))) _sync_marks(item)
+    _bin_buttons(item)
+    return
+  }
   const list = found ? null : _todo_list(item)
   if (!found && !list && name != 'history') return void console.warn(`todoer: the press on "${name}" was not taken: its item is in no list`)
   if (!found && name != 'history' && !_todo_buttons(item, list).some(b => b.name == name))
@@ -6675,6 +6680,7 @@ const SEND_ACK_MS = 3000 // (a window that is busy with its own update answers l
 const SEND_TAKE_MS = 2000 // receiver lookup deadline by the clock (< SEND_ACK_MS so the two waits do not cross)
 const SEND_SAVE_MS = 10 * 1000 // unsaved-item wait deadline by the clock
 const SEND_HELLO_MS = 30 * 1000 // a window says that it is there this often (a hidden tab's timers run about once a minute)
+// A sleep or freeze (clock jump over RESUME_GAP_MS) is not counted as silence toward SEND_STALE_MS.
 const SEND_STALE_MS = 2 * 60 * 1000 // a window not heard from for this long is taken to be gone
 
 const _send_account = () => (typeof window != 'undefined' ? (window._user?.uid ?? null) : null)
@@ -6718,6 +6724,7 @@ function _send_since() {
 // the other window used last among those heard from lately (optionally filtered by `match`); null for none
 function _send_peer(now = Date.now(), match = null) {
   if (_notify_fixed_view() || _notify_account_left()) return null
+  window._todoer_windows?.awake?.()
   let best = null
   for (const [id, peer] of window._todoer_windows?.peers ?? []) {
     if (now - peer.seen > SEND_STALE_MS || (match && !match(peer))) continue
@@ -7541,8 +7548,19 @@ function _start_windows() {
   const acted = () => { windows.acted++ }
   for (const type of ['wheel', 'touchstart', 'pointerdown', 'keydown', 'popstate', 'resize']) window.addEventListener(type, acted, { capture: true, passive: true })
   if (typeof visualViewport != 'undefined') visualViewport?.addEventListener?.('resize', acted)
+  // A sleep is not silence: when this window's own clock jumped past RESUME_GAP_MS (sleep or
+  // freeze) or stepped back, every peer's `seen` shifts by the same gap to keep its age.
+  // Observed at every use, every beat and every choice of a partner, which is also the first thing
+  // that a received message does.
+  const awake = (now = Date.now()) => {
+    const gap = now - (windows.tick ?? now)
+    windows.tick = now
+    if (gap < 0 || gap > RESUME_GAP_MS) for (const p of windows.peers.values()) p.seen += gap
+  }
+  windows.awake = awake
   const used = () => {
     windows.used = Date.now()
+    awake(windows.used)
     if (windows.used - windows.said < 1000) return
     windows.said = windows.used
     windows.say('hello')
@@ -7562,6 +7580,7 @@ function _start_windows() {
   let drawn = look()
   setInterval(() => {
     if (_notify_account_left()) return _send_retire(windows)
+    awake()
     windows.say('hello')
     // leave the shown row and bin buttons alone while a provisional link waits for an answer
     if (windows.ask_link && windows.ask_link === _send_since()) return
