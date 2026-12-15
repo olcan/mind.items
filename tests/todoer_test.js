@@ -41798,6 +41798,174 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         )
       }
 
+      // 13b. window._voice_talk_target_changed: called once per applied selection change across search/tap,
+      //      keyboard stepping, linked window (partner select + unlink), row leaving list, rename/first-save;
+      //      not called while debounced or when selection stays; harmless when absent; throwing hook never breaks selection
+      {
+        const s = makeTalkStage({ rows: [{ id: 't1' }, { id: 't2' }] })
+        // Evaluate _on_search, _sync_marks, _row_step, _select_item, _send_retire, _send_sync_shown, _set_shown, _send_cancel, _send_press, _send_on, _send_since, _send_partner, _send_peer, _send_toggle into s.env
+        vm.runInContext(
+          pick(['_on_search', '_sync_marks', '_row_step']).join('\n'),
+          s.env
+        )
+        const t1 = s.add('t1', { saved_id: 'sv-t1', tags: ['#todo'], text: '#todo1 #todo first' })
+        const t2 = s.add('t2', { saved_id: 'sv-t2', tags: ['#todo'], text: '#todo2 #todo second' })
+        const t3 = s.add('t3', { saved_id: null, tags: ['#todo'], text: '#todo3 #todo unsaved' })
+
+        let calls = 0
+        const seenTargets = []
+        s.win._voice_talk_target_changed = () => {
+          calls++
+          seenTargets.push(s.win._voice_talk_target()?.name ?? null)
+        }
+
+        const applySearch = q => {
+          s.win._mindboxDebounced = false
+          s.win._mindboxApplied = q
+          s.box.text = q
+          s.env._on_search(q)
+        }
+
+        // (a) Initial empty search with no prior selection -> 0 calls
+        applySearch('')
+        const initEmptyCalls = calls
+
+        // (b) Select #todo1 via _on_search (tap / MindBox apply) -> 1 call; repeat / list re-render -> still 1
+        applySearch('#todo1')
+        const afterT1 = calls
+        applySearch('#todo1')
+        s.env._bin_buttons(t1)
+        const afterStayT1 = calls
+
+        // (c) Debounced typing while applied is #todo1 -> 0 calls; once debounce clears -> 1 call for #todo2
+        s.win._mindboxDebounced = true
+        s.win._mindboxApplied = '#todo1'
+        s.box.text = '#todo2'
+        s.env._on_search('#todo2')
+        const whileDebounced = calls
+        applySearch('#todo2')
+        const afterT2 = calls
+
+        // (d) Clear selection -> 1 call; repeat empty -> still same
+        applySearch('')
+        const afterClear = calls
+        applySearch('')
+        const afterStayClear = calls
+
+        // (e) Keyboard stepping via _on_row_key ('KeyJ' -> _row_step -> _select_item -> applySearch)
+        s.env._select_item = item => {
+          applySearch(item ? item.name : '')
+          return true
+        }
+        s.send('KeyJ')
+        const afterKeyJ1 = [calls, s.box.text]
+        s.send('KeyJ')
+        const afterKeyJ2 = [calls, s.box.text]
+
+        // (f) Item edit: body-only edit keeps selection -> 0 calls; rename -> 1 call; unsaved gaining saved_id -> 1 call
+        t2.text = '#todo2 #todo edited body'
+        s.reindex()
+        s.env._bin_buttons(t2)
+        const afterBodyEdit = calls
+        t2.text = '#todo2_renamed #todo edited body'
+        s.reindex()
+        applySearch('#todo2_renamed')
+        const afterRename = calls
+        applySearch('#todo3')
+        const afterUnsaved = calls
+        t3.saved_id = 'sv-t3'
+        s.reindex()
+        s.env._bin_buttons(t3)
+        const afterFirstSave = calls
+
+        // (g) Linked window: partner selects t1 -> 1 call; stay -> 0 calls; row leaves mounted list -> 1 call; unlink (_send_retire) -> 1 call
+        const sL = makeTalkStage({ rows: [{ id: 'lt1' }, { id: 'lt2' }], linked: true, partner: 'p-1' })
+        vm.runInContext(pick(['_sync_marks', '_send_cancel', '_send_retire']).join('\n'), sL.env)
+        const lt1 = sL.add('lt1', { saved_id: 'sv-lt1', tags: ['#todo'], text: '#lt1 #todo linked 1' })
+        const lt2 = sL.add('lt2', { saved_id: 'sv-lt2', tags: ['#todo'], text: '#lt2 #todo linked 2' })
+        sL.win._todoer_windows = { peers: new Map([['p-1', { target: 'sv-lt1' }]]), shown: null }
+        let linkCalls = 0
+        sL.win._voice_talk_target_changed = () => { linkCalls++ }
+        sL.env._bin_buttons(sL.env._selected_item())
+        const linkOnSelect1 = linkCalls
+        sL.env._bin_buttons(sL.env._selected_item()) // re-render while selection stays -> 0
+        const linkOnStay1 = linkCalls
+        sL.win._todoer_windows.peers.set('p-1', { target: 'sv-lt2' })
+        sL.env._bin_buttons(sL.env._selected_item())
+        const linkOnSelect2 = linkCalls
+        // Row leaves the list (lt2 removed from mounted widget rows) -> selection becomes null -> 1 call; re-render -> 0
+        const origBinRow = sL.env._bin_row
+        sL.env._bin_row = it => (it?.id === 'lt2' ? null : origBinRow(it))
+        sL.env._bin_buttons(sL.env._selected_item())
+        const linkRowLeft = linkCalls
+        sL.env._bin_buttons(sL.env._selected_item())
+        const linkRowLeftStay = linkCalls
+        // Restore lt1 on partner, then retire link (_send_retire) -> clears partner selection and notifies once
+        sL.win._todoer_windows.peers.set('p-1', { target: 'sv-lt1' })
+        sL.env._bin_buttons(sL.env._selected_item())
+        const linkBeforeRetire = linkCalls
+        sL.env._send_partner = () => null
+        sL.env._send_retire(sL.win._todoer_windows)
+        const linkAfterRetire = linkCalls
+        // Subsequent _bin_buttons with same cleared selection must not double-fire
+        sL.env._bin_buttons(sL.env._selected_item())
+        const linkAfterRetireStay = linkCalls
+
+        // (h) Absent hook is harmless; throwing hook never breaks selection or buttons
+        delete s.win._voice_talk_target_changed
+        let absentThrew = false
+        try { applySearch('#todo1') } catch { absentThrew = true }
+        let throwHookRan = 0
+        s.win._voice_talk_target_changed = () => {
+          throwHookRan++
+          throw new Error('panel hook boom')
+        }
+        let throwingThrew = false
+        try { applySearch('#todo2_renamed') } catch { throwingThrew = true }
+        const afterThrowSelected = s.env._selected_item()?.id ?? null
+        const afterThrowErrors = s.errors.length
+
+        check(
+          'window._voice_talk_target_changed fires once per applied selection change across search/keys/linked/row-left/rename/save, stays quiet on unchanged or debounced, and isolates throws',
+          {
+            initEmptyCalls,
+            afterT1,
+            afterStayT1,
+            whileDebounced,
+            afterT2,
+            afterClear,
+            afterStayClear,
+            afterKeyJ1,
+            afterKeyJ2,
+            afterBodyEdit,
+            afterRename,
+            afterUnsaved,
+            afterFirstSave,
+            seenTargets,
+            linked: [linkOnSelect1, linkOnStay1, linkOnSelect2, linkRowLeft, linkRowLeftStay, linkBeforeRetire, linkAfterRetire, linkAfterRetireStay],
+            safety: [absentThrew, throwingThrew, throwHookRan, afterThrowSelected, afterThrowErrors],
+          },
+          {
+            initEmptyCalls: 0,
+            afterT1: 1,
+            afterStayT1: 1,
+            whileDebounced: 1,
+            afterT2: 2,
+            afterClear: 3,
+            afterStayClear: 3,
+            afterKeyJ1: [4, '#todo1'],
+            afterKeyJ2: [5, '#todo2'],
+            afterBodyEdit: 5,
+            afterRename: 6,
+            afterUnsaved: 7,
+            afterFirstSave: 8,
+            seenTargets: ['#todo1', '#todo2', null, '#todo1', '#todo2', '#todo2_renamed', null, '#todo3'],
+            linked: [1, 1, 2, 3, 3, 4, 5, 5],
+            safety: [false, false, 1, 't2', 0],
+          }
+        )
+      }
+
       // 14. Sitting 5 Point 1: window._voice_talk_target for kind 'name' and window._voice_talk_name
       {
         const makeNamedStage = () => {

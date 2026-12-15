@@ -55,7 +55,8 @@
 // - Unnamed target: when the round launcher opens on a selected item that accepts chat children
 //   but has no unique label yet (and default naming is ready), the panel shows
 //   `item selected on open` without naming it on open (the unnamed pin clears on Close or an empty
-//   reopen); on the first write (`Tell` or a spoken/typed follow-up), `window._voice_talk_name`
+//   reopen). While open in idle with no draft, quote, or new-chat choice, `window._voice_talk_target_changed`
+//   follows selection changes via the same shared target-reading rule as `openFromLauncher()`; on the first write (`Tell` or a spoken/typed follow-up), `window._voice_talk_name`
 //   rechecks that the same item is still selected and silently assigns the default label before
 //   creating the child chat. A refused naming creates no child (a cancel observed before child
 //   creation prevents the child while leaving the assigned label).
@@ -2686,6 +2687,8 @@ function _talker_transition(state, event) {
         readHint: '',
         status: event.status ?? '',
       }
+    case 'SET_THREAD':
+      return { ...state, thread: nextThread }
     case 'TRANSCRIPT':
       if (state.phase !== 'listening') return state
       return {
@@ -3568,6 +3571,9 @@ function _talker_reconcile() {
     return
   }
   if (window._voice_talk !== held.fn) window._voice_talk = held.fn
+  if (held.targetChangedFn && window._voice_talk_target_changed !== held.targetChangedFn) {
+    window._voice_talk_target_changed = held.targetChangedFn
+  }
   if (typeof window._voice != 'function') {
     window._voice = held.voiceFn
   } else if (window._voice !== held.voiceFn) {
@@ -3583,6 +3589,7 @@ function _talker_create() {
     disposed: false,
     fn: null,
     voiceFn: null,
+    targetChangedFn: null,
     state: _talker_initial_state(),
     sync: null,
     withdrawVoice: null,
@@ -4120,6 +4127,10 @@ function _talker_create() {
       render()
       return
     }
+    dispatch({ type: 'OPEN_IDLE', thread: readSelectedThread(self.state.thread) })
+    if (self.state.open && isMediaActive()) startKeepaliveAudio()
+  }
+  function readSelectedThread(currentThread) {
     let picked = null
     try {
       const targetFn = window._voice_talk_target
@@ -4130,14 +4141,24 @@ function _talker_create() {
     } catch {
       picked = null
     }
-    dispatch(
-      picked
-        ? { type: 'OPEN_IDLE', thread: picked }
-        : self.state.thread?.unnamed === true
-          ? { type: 'OPEN_IDLE', thread: null }
-          : { type: 'OPEN_IDLE' }
-    )
-    if (self.state.open && isMediaActive()) startKeepaliveAudio()
+    if (picked) return picked
+    if (currentThread?.unnamed === true) return null
+    return currentThread ?? null
+  }
+  function syncSelectedTarget() {
+    if (self.disposed || !_talker_live()) return
+    const st = self.state
+    if (!st.open || st.phase !== 'idle' || st.finalizing || st.draft || st.quote || st.newChat) return
+    const nextThread = readSelectedThread(st.thread)
+    const threadChanged =
+      _talker_thread_key(nextThread) !== _talker_thread_key(st.thread) ||
+      (nextThread?.name ?? '') !== (st.thread?.name ?? '')
+    if (threadChanged) {
+      dispatch({ type: 'SET_THREAD', thread: nextThread })
+      return
+    }
+    const nextCanPlay = readVoiceReady() || !!readCache
+    if (nextCanPlay !== st.canPlay) render()
   }
   launcher.addEventListener('pointerdown', stopProp)
   launcher.addEventListener('mousedown', preventTake)
@@ -7769,13 +7790,16 @@ function _talker_create() {
     panel.remove()
     style.remove()
     if (window._voice === voiceRead) delete window._voice
+    if (window._voice_talk_target_changed === syncSelectedTarget) delete window._voice_talk_target_changed
     if (window._voice_talk === voiceTalk) delete window._voice_talk
     if (window._talker === self) delete window._talker
   }
   self.sync = render
+  self.targetChangedFn = syncSelectedTarget
 
   window._talker = self
   window._voice_talk = voiceTalk
+  window._voice_talk_target_changed = syncSelectedTarget
   if (typeof window._voice != 'function') window._voice = voiceRead
   render()
   return self

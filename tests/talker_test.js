@@ -16078,6 +16078,265 @@ async function main() {
         }
       )
     }
+
+    // V24a. Owner's case: panel opened with no selection (new chat), stays open & idle, a todo is selected,
+    //       a spoken message is sent -> must go under the todo (child chat), NOT into a global /vault chat
+    {
+      const env = makeEnv({
+        storageInit: { mindpage_soniox_api_key: 'fake-soniox-24a', mindpage_xai_api_key: 'fake-xai-24a' },
+      })
+      const todoItem = {
+        id: 'td24',
+        saved_id: 'std24',
+        label: '#todo/fix-bug',
+        name: '#todo/fix-bug',
+        text: '#todo/fix-bug #todo Fix stale target',
+      }
+      env.setItem(todoItem, { id: 'td24', text: todoItem.text, status: '' })
+      let currentTarget = null
+      env.window._voice_talk_target = () => currentTarget
+      env.window._customize_child = () => ' #_agent/vault\n'
+      env.onCreate = text => {
+        const created = { id: 'ch24', saved_id: 'sch24', label: '#todo/fix-bug/0', name: '#todo/fix-bug/0', text }
+        env.setItem(created, { id: 'ch24', text, status: '' })
+        return created
+      }
+      const ctx = env.load()
+      ctx._init()
+
+      // 1. Open panel from launcher with NO selection -> starts on "new chat"
+      launcherEl(env).emit('click')
+      const targetEl = env.panel().children[0].children[1]
+      const onOpen = [env.window._talker.state.open, env.window._talker.state.thread, targetEl.textContent, actionBtnLabels(env)]
+
+      // 2. While panel stays open and idle, user selects the todo -> list fires window._voice_talk_target_changed
+      currentTarget = { id: todoItem.id, saved_id: todoItem.saved_id, label: todoItem.label, name: todoItem.name }
+      env.window._voice_talk_target_changed?.()
+      const afterSelect = [env.window._talker.state.thread, targetEl.textContent, actionBtnLabels(env)]
+
+      // 3. User taps Talk, speaks "check the logs", and sends
+      env.clickButton('Talk')
+      env.resolveMic()
+      await flush()
+      env.sockets[0].open()
+      env.sockets[0].receive({ tokens: [{ text: 'check the logs', is_final: true }] })
+      env.clickButton('Stop and send')
+      env.sockets[0].receive({ tokens: [{ text: '<fin>', is_final: true }] })
+      env.sockets[0].receive({ tokens: [], finished: true })
+      await flush()
+      await flush()
+
+      const createdCall = env.createCalls[0] ?? null
+      const wentUnderTodo =
+        !!createdCall &&
+        createdCall.text.startsWith('#todo/fix-bug/0 ') &&
+        createdCall.text.includes('[voice] check the logs') &&
+        !createdCall.text.startsWith('/vault ')
+      env.window._talker.dispose()
+
+      check(
+        'V24a: owner case — panel opened with no selection follows newly selected todo while open & idle and creates a child chat under it, not a global chat',
+        {
+          onOpen,
+          afterSelect,
+          wentUnderTodo,
+          createCount: env.createCalls.length,
+        },
+        {
+          onOpen: [true, null, 'new chat', ['Talk']],
+          afterSelect: [
+            { id: 'td24', saved_id: 'std24', label: '#todo/fix-bug', name: '#todo/fix-bug' },
+            '#todo/fix-bug',
+            ['Talk', 'Tell', 'New'],
+          ],
+          wentUnderTodo: true,
+          createCount: 1,
+        }
+      )
+    }
+
+    // V24b. Open idle panel selection-following matrix, every busy/kept/closed guard, no jump on return to idle,
+    //       shared opening rule, hostile thread name as plain text, and hook lifecycle (reconcile + dispose)
+    {
+      const r = makeReadEnv({ sonioxKey: 'fake-soniox-24b' })
+      const tA = { id: 'a', saved_id: 'sa', label: '#todo-a', name: '#todo-a' }
+      const tB = { id: 'b', saved_id: 'sb', label: '#todo-b', name: '#todo-b' }
+      const tC = { id: 'c', saved_id: 'sc', label: '#todo-c', name: '#todo-c' }
+      const tUnnamed = { id: 'u1', saved_id: 'su1', label: null, name: null, unnamed: true }
+      const openMacro = String.fromCharCode(60, 60)
+      const closeMacro = String.fromCharCode(62, 62)
+      const hostileName = `#<img src=x onerror=alert(1)> <script>alert(1)</script> ${openMacro}evil()${closeMacro}`
+      const tHostile = { id: 'h24', saved_id: 'sh24', label: hostileName, name: hostileName }
+
+      let sel = tA
+      r.env.window._voice_talk_target = () => sel
+      const targetEl = () => r.env.panel().children[0].children[1]
+      const notify = () => r.env.window._voice_talk_target_changed?.()
+
+      // Hook is registered at init and restored by reconciliation if cleared
+      const hookAtInit = typeof r.env.window._voice_talk_target_changed == 'function'
+      delete r.env.window._voice_talk_target_changed
+      r.ctx._on_welcome()
+      const hookRestored = typeof r.env.window._voice_talk_target_changed == 'function'
+
+      // Open on A (uses shared function)
+      launcherEl(r.env).emit('click')
+      const openedA = [r.env.window._talker.state.thread?.name, targetEl().textContent]
+
+      // Open idle: A -> B -> unnamed -> no selection (clears unnamed, matching openFromLauncher) -> B -> no selection (keeps named B, matching openFromLauncher)
+      sel = tB
+      notify()
+      const movedB = [r.env.window._talker.state.thread?.name, targetEl().textContent]
+
+      sel = tUnnamed
+      notify()
+      const movedUnnamed = [r.env.window._talker.state.thread?.unnamed === true, r.env.window._talker.state.thread?.id, targetEl().textContent]
+
+      sel = null
+      notify()
+      const clearedUnnamed = [r.env.window._talker.state.thread, targetEl().textContent]
+
+      sel = tB
+      notify()
+      sel = null
+      notify()
+      const keptNamedOnNone = [r.env.window._talker.state.thread?.name, targetEl().textContent]
+
+      // Throwing / malformed _voice_talk_target never throws and behaves like no pick
+      r.env.window._voice_talk_target = () => {
+        throw new Error('target boom')
+      }
+      notify()
+      const afterThrowTarget = [r.env.window._talker.state.thread?.name, targetEl().textContent]
+      r.env.window._voice_talk_target = () => sel
+
+      // Hostile thread name (markup + script + macro opener by char codes) -> plain text only via textContent
+      sel = tHostile
+      notify()
+      const hostileSnap = [targetEl().textContent === hostileName, targetEl().children.length, 'innerHTML' in targetEl()]
+
+      // Restore to B before testing guards
+      sel = tB
+      notify()
+
+      // Guards: NOT while listening, finishing (finalizing), waiting, or reading; and NO jump when returning to idle!
+      // (a) listening + finalizing + return to idle via Cancel
+      r.env.clickButton('Talk')
+      r.env.resolveMic()
+      await flush()
+      r.env.sockets[0].open()
+      sel = tC
+      notify()
+      const whileListening = r.env.window._talker.state.thread?.name
+      r.env.window._talker.state = { ...r.env.window._talker.state, finalizing: true }
+      notify()
+      const whileFinalizing = r.env.window._talker.state.thread?.name
+      r.env.window._talker.state = { ...r.env.window._talker.state, finalizing: false }
+      r.env.clickButton('Cancel')
+      const afterCancelNoJump = [r.env.window._talker.state.phase, r.env.window._talker.state.thread?.name, targetEl().textContent]
+
+      // (b) waiting + return to idle via Cancel
+      r.env.window._talker.state = { ...r.env.window._talker.state, phase: 'waiting', thread: { ...tB } }
+      sel = tC
+      notify()
+      const whileWaiting = r.env.window._talker.state.thread?.name
+      r.env.window._talker.state = { ...r.env.window._talker.state, phase: 'idle', thread: { ...tB } }
+
+      // (c) reading + return to idle via Stop (no jump to C!)
+      r.env.onFetch = async url =>
+        isGeminiUrl(url) ? mkGeminiResp('Spoken line.') : jsonResp({ audio: FAKE_MP3_B64, duration: 2.0 })
+      const pRead = r.env.window._voice({ item: { id: 'r24', label: '#r24' }, prompt: 'Summarize' })
+      await flush()
+      sel = tC
+      notify()
+      const whileReading = r.env.window._talker.state.thread?.name
+      r.env.clickButton('Stop')
+      await pRead
+      const afterReadNoJump = [r.env.window._talker.state.phase, r.env.window._talker.state.thread?.name, targetEl().textContent]
+
+      // (d) Kept state in idle: draft, quote, newChat
+      r.env.window._talker.state = { ...r.env.window._talker.state, open: true, phase: 'idle', thread: { ...tB }, draft: 'kept draft' }
+      sel = tC
+      notify()
+      const whileDraft = r.env.window._talker.state.thread?.name
+
+      r.env.window._talker.state = { ...r.env.window._talker.state, draft: '', quote: 'kept quote', thread: { ...tB } }
+      notify()
+      const whileQuote = r.env.window._talker.state.thread?.name
+
+      r.env.window._talker.state = { ...r.env.window._talker.state, quote: '', newChat: true, thread: { ...tB } }
+      notify()
+      const whileNewChat = r.env.window._talker.state.thread?.name
+
+      // Clear kept flags -> now a selection change while idle DOES move to C
+      r.env.window._talker.state = { ...r.env.window._talker.state, newChat: false, thread: { ...tB } }
+      notify()
+      const movedAfterGuards = [r.env.window._talker.state.thread?.name, targetEl().textContent]
+
+      // (e) Nothing when closed; opening picks up live selection via shared function
+      r.env.clickButton('Close')
+      sel = tA
+      notify()
+      const whileClosed = [r.env.window._talker.state.open, r.env.window._talker.state.thread?.name]
+      launcherEl(r.env).emit('click')
+      const reopenedPicksA = [r.env.window._talker.state.open, r.env.window._talker.state.thread?.name, targetEl().textContent]
+
+      // (f) dispose removes hook
+      r.env.window._talker.dispose()
+      const hookAfterDispose = r.env.window._voice_talk_target_changed === undefined
+
+      check(
+        'V24b: idle panel follows A->B->unnamed->none->named, blocks busy/kept/closed states with no jump on idle return, renders hostile name as text, manages hook lifecycle',
+        {
+          hookAtInit,
+          hookRestored,
+          openedA,
+          movedB,
+          movedUnnamed,
+          clearedUnnamed,
+          keptNamedOnNone,
+          afterThrowTarget,
+          hostileSnap,
+          whileListening,
+          whileFinalizing,
+          afterCancelNoJump,
+          whileWaiting,
+          whileReading,
+          afterReadNoJump,
+          whileDraft,
+          whileQuote,
+          whileNewChat,
+          movedAfterGuards,
+          whileClosed,
+          reopenedPicksA,
+          hookAfterDispose,
+        },
+        {
+          hookAtInit: true,
+          hookRestored: true,
+          openedA: ['#todo-a', '#todo-a'],
+          movedB: ['#todo-b', '#todo-b'],
+          movedUnnamed: [true, 'u1', 'item selected on open'],
+          clearedUnnamed: [null, 'new chat'],
+          keptNamedOnNone: ['#todo-b', '#todo-b'],
+          afterThrowTarget: ['#todo-b', '#todo-b'],
+          hostileSnap: [true, 0, false],
+          whileListening: '#todo-b',
+          whileFinalizing: '#todo-b',
+          afterCancelNoJump: ['idle', '#todo-b', '#todo-b'],
+          whileWaiting: '#todo-b',
+          whileReading: '#todo-b',
+          afterReadNoJump: ['idle', '#todo-b', '#todo-b'],
+          whileDraft: '#todo-b',
+          whileQuote: '#todo-b',
+          whileNewChat: '#todo-b',
+          movedAfterGuards: ['#todo-c', '#todo-c'],
+          whileClosed: [false, '#todo-c'],
+          reopenedPicksA: [true, '#todo-a', '#todo-a'],
+          hookAfterDispose: true,
+        }
+      )
+    }
   }
   console.log(`\n${failures ? `${failures} FAILED` : 'all ok'}`)
   process.exit(failures ? 1 : 0)

@@ -252,6 +252,8 @@ const _todoer = _item('$id')
 //   `_voice_talk_name` rechecks a fresh `_talk_target()` (unnamed with both matching IDs) immediately
 //   before taking `window._todoer_talk_naming`, runs default naming under `_talk_notify_run`'s
 //   conditions, and resolves to `{ id, saved_id, label, name }` or `null`.
+//   Calls optional `window._voice_talk_target_changed?.()` once per applied selection change in
+//   `__bin_buttons` and `_send_retire` (never throws; skipped while debounced or unchanged).
 //   Also exposes `window._voice_talk_selected`, `window._voice_talk_ensure_name`, and
 //   `window._voice_talk_child_header` at the same two
 //   places (never throw/reject, no dialogs, no item content written on selection): `_voice_talk_selected`
@@ -2738,6 +2740,7 @@ function _shown_bell(id) {
 function __bin_buttons(target) {
   const can_voice = _voice_can(target)
   _voice_sync(target, can_voice)
+  if (typeof _talk_target_notify == 'function') _talk_target_notify(target)
   const found = target ? _bin_row(target) : null
   const list = found ? null : target ? _todo_list(target) : null
   const snoozed = found ? !!found.widget._snoozed : list == 'snoozed'
@@ -3309,6 +3312,25 @@ function _talk_target() {
     }
     return null
   } catch { return null }
+}
+function _talk_target_sig(target) {
+  try {
+    const tid = target?.id ?? ''
+    const t = typeof _talk_target == 'function' ? _talk_target() : null
+    if (!tid && !t) return ''
+    return `${tid}|${t?.id ?? ''}|${t?.saved_id ?? ''}|${t?.label ?? ''}|${t?.name ?? ''}|${t?.unnamed === true ? '1' : ''}`
+  } catch { return '' }
+}
+function _talk_target_notify(target) {
+  if (typeof window == 'undefined' || window._mindboxDebounced) return
+  const sig = _talk_target_sig(target)
+  const prev = window._todoer_talk_target_sig ?? ''
+  if (sig === prev) return
+  window._todoer_talk_target_sig = sig
+  const fn = window._voice_talk_target_changed
+  if (typeof fn == 'function') {
+    try { fn.call(window) } catch {}
+  }
 }
 async function _talk_name(target) {
   let token = null
@@ -6681,6 +6703,7 @@ function _send_retire(windows) {
   window._todoer_lc_rows = null
   if (window._todoer_last_change && typeof _prefetch_last_change == 'function') _prefetch_last_change()
   _sync_marks(_window_target())
+  if (typeof _talk_target_notify == 'function' && typeof _selected_item == 'function') _talk_target_notify(_selected_item())
 }
 
 // reconciles a no-target window's mark with the current linked partner's reported saved target
