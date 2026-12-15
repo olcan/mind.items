@@ -30188,6 +30188,60 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           )
         }
 
+        // (13b) window._voice_talk_goto with linked windows (Point 2): reading tap ({ local: true }) opens locally
+        //       without aborting whether peer is alive or silently gone past 3 s timeout; idle tap keeps row routing
+        {
+          const runLinkedGoto = ({ closePeer = false, local = true } = {}) => {
+            const { bus, wins: [a, b] } = setupWins(['VGA', 'VGB'], ['m1', 'm2'], { now: 1_700_003_600_000 })
+            const replyBody = encodeInert('agent\nLinked voice reply text.')
+            const scan = scanInert('#m1 #todo\n' + replyBody)
+            for (const w of [a, b]) {
+              const m1 = w.items.get('m1')
+              m1.text = '#m1 #todo\n' + replyBody
+              m1.vaultScan = scan
+              w.win.__item = id => w.items.get(id) ?? null
+            }
+            a.setBox('#todo'); a.env._on_search('#todo')
+            b.setBox('#m1'); b.env._on_search('#m1')
+            a.env._send_press(); bus.flush()
+            a.env.AbortController = AbortController
+            a.env._row_keys()
+            const signals = []
+            if (local) {
+              a.win._voice = p => { signals.push(p.signal); return new Promise(() => {}) }
+              a.win._voice.ownsControls = true
+              a.env._voice_press(a.items.get('m1'))
+            }
+            if (closePeer) b.win._todoer_windows.channel.close()
+            const acted = local ? a.win._voice_talk_goto('m1', { local: true }) : a.win._voice_talk_goto('m2')
+            bus.flush()
+            if (closePeer) {
+              advanceAll(bus, [a], 3500)
+              bus.flush()
+            }
+            return {
+              acted,
+              boxA: a.getBox(),
+              boxB: b.getBox(),
+              aborted: signals[0]?.aborted ?? null,
+              voiceId: a.win._todoer_voice?.id ?? null,
+            }
+          }
+          check(
+            'window._voice_talk_goto (linked setupWins): reading tap opens locally without aborting (peer alive and silently gone past 3s timeout); idle tap keeps row routing',
+            {
+              readingPeerAlive: runLinkedGoto({ closePeer: false, local: true }),
+              readingPeerGone: runLinkedGoto({ closePeer: true, local: true }),
+              idlePeerAlive: runLinkedGoto({ closePeer: false, local: false }),
+            },
+            {
+              readingPeerAlive: { acted: true, boxA: '#m1', boxB: '#m1', aborted: false, voiceId: 'm1' },
+              readingPeerGone: { acted: true, boxA: '#m1', boxB: '#m1', aborted: false, voiceId: 'm1' },
+              idlePeerAlive: { acted: true, boxA: '#todo', boxB: '#m2', aborted: null, voiceId: null },
+            }
+          )
+        }
+
         // (14) Shift+j and Shift+k: same walk as j/k with force_other for saved rows (like Shift+click)
         {
           const unesc = s => String(s ?? '').replace(/&amp;/g, '&').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"')
@@ -38924,7 +38978,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         })
     }
 
-    // 2. _voice_payload: exact 11 members, own rename, context array, prompt string, null defaults, exact background
+    // 2. _voice_payload: exact 12 members, own rename, context array, prompt string, null defaults, exact background
     {
       const st = makeVoiceStage()
       const elem = { tagName: 'DIV', id: 'super-container-v1' }
@@ -38938,12 +38992,13 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       const p = typeof st.env._voice_payload == 'function' ? st.env._voice_payload(it, ctrl.signal) : null
       const pb = typeof st.env._voice_payload == 'function' ? st.env._voice_payload(bare, ctrl.signal) : null
       const pn = typeof st.env._voice_payload == 'function' ? st.env._voice_payload(named, ctrl.signal) : null
-      check('voice payload: exact 11 top-level keys, exact 4 item keys, own rename, values and null defaults, exact background',
+      check('voice payload: exact 12 top-level keys, exact 4 item keys, own rename, values and null defaults, exact background',
         p && pb && pn && {
           keys: Object.keys(p).sort(),
           itemKeys: Object.keys(p.item).sort(),
           item: p.item,
           text: p.text,
+          value: p.value,
           sections: p.sections,
           asked: p.asked,
           own: p.own,
@@ -38964,10 +39019,11 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           noHashVoiceInSrc: !new RegExp('#' + 'voice\\b').test(src),
         },
         {
-          keys: ['asked', 'background', 'context', 'element', 'item', 'own', 'prompt', 'section', 'sections', 'signal', 'text'],
+          keys: ['asked', 'background', 'context', 'element', 'item', 'own', 'prompt', 'section', 'sections', 'signal', 'text', 'value'],
           itemKeys: ['id', 'label', 'name', 'saved_id'],
           item: { id: 'v1', saved_id: 'sv1', label: '#v1', name: '#v1' },
           text: '  last line 1\nlast line 2  ',
+          value: '  last line 1\nlast line 2  ',
           sections: ['  first  ', '  last line 1\nlast line 2  '],
           asked: [],
           own: '#v1 owner top  \nmiddle\n  owner bottom',
@@ -45495,6 +45551,383 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         }
       )
     }
+
+    // Voice panel item-name tap hook: window._voice_talk_goto(id)
+    {
+      const flushGoto = async () => { await Promise.resolve(); await Promise.resolve() }
+      const gotoCode = [
+        ...pick(['_notify_fixed_view', '_notify_is_target', '_notify_show_here', '_open_here', '_select_item', '_row_keys']),
+        ...optPickTop(['_talk_goto']),
+      ].join('\n')
+
+      const makeClassList = names => {
+        const set = new Set(names)
+        return { contains: c => set.has(c), add: c => set.add(c), remove: c => set.delete(c) }
+      }
+      const makeGotoStage = ({ search = '', linked = false, mine = false, listed = false } = {}) => {
+        const items = new Map()
+        const scrolls = []
+        const boxSets = []
+        const askCalls = []
+        const selectCalls = []
+        const win = { _todoer_windows: linked ? { hidden: false, peers: new Map([['p1', { target: 'sv-other' }]]), acted: 0, say() {}, hold() {} } : null }
+        const doc = {
+          body: { scrollTop: 0, scrollTo: (_x, y) => scrolls.push(['body', y]) },
+          querySelector: s => (s == '.header' ? { offsetTop: 40 } : null),
+        }
+        const env = {
+          window: win,
+          document: doc,
+          location: { search },
+          URLSearchParams,
+          visualViewport: { height: 900 },
+          innerHeight: 900,
+          MindBox: {
+            elem: { blur() {} },
+            set: (q, opts) => boxSets.push([q, opts]),
+            select_in_target: () => {},
+          },
+          SEND_LIST_QUERY: '#todo',
+          _scroll_to: y => scrolls.push(['scroll_to', y]),
+          _update_dom: () => Promise.resolve(),
+          _notify_account_left: () => false,
+          _send_partner: () => (linked ? 'p1' : null),
+          _send_account: () => 'u1',
+          _send_ask: (it, opts) => askCalls.push([it.id, opts]),
+          _send_selected: () => {},
+          _window_target: () => (mine ? { id: 'mine' } : null),
+          _bin_row: it => (listed && it ? { id: it.id } : null),
+          _sync_marks: () => {},
+          _bin_buttons: () => {},
+          _selected_item: () => null,
+          _move_to_row: () => {},
+          _ROW_SHORTCUTS: [],
+          _on_row_key: () => false,
+          _item: id => items.get(id) ?? null,
+        }
+        vm.createContext(env)
+        vm.runInContext(gotoCode, env)
+        env._row_keys()
+        const add = (id, { saved_id = 'sv-' + id, label = '#' + id, name = '#' + id, isTarget = false, offsetTop = 2000, throwSelect = false } = {}) => {
+          const it = {
+            id,
+            saved_id,
+            label,
+            name,
+            text: `${label} body`.trim(),
+            elem: isTarget ? { classList: makeClassList(['super-container', 'target']), offsetTop, querySelector: () => null } : null,
+            select: () => {
+              selectCalls.push(id)
+              if (throwSelect) throw new Error('select boom')
+              return true
+            },
+          }
+          items.set(id, it)
+          return it
+        }
+        return { env, win, doc, items, scrolls, boxSets, askCalls, selectCalls, add }
+      }
+
+      // 1. Assigned in both _row_keys and _on_welcome
+      const s = makeGotoStage()
+      const assignedByRowKeys = typeof s.win._voice_talk_goto == 'function' && s.win._voice_talk_goto === s.env._talk_goto
+      const welcomeSrc = pick(['_on_welcome'])[0]
+      const welcomeCtx = {
+        window: { addEventListener: () => {} },
+        document: { addEventListener: () => {}, querySelectorAll: () => [] },
+        _start_sweep: () => {},
+        _start_notifier: () => {},
+        _voice_ready: () => true,
+        _voice_press_key: () => true,
+        _talk_target: () => null,
+        _talk_name: () => null,
+        _talk_goto: () => true,
+        _talk_selected: () => null,
+        _talk_ensure_name: () => null,
+        _talk_child_header: () => null,
+      }
+      vm.createContext(welcomeCtx)
+      vm.runInContext(welcomeSrc + '\n_on_welcome()', welcomeCtx)
+      const assignedByWelcome = welcomeCtx.window._voice_talk_goto === welcomeCtx._talk_goto
+
+      // 2. Already this window's target (with active voice reading): scrolls into view, no select, no MindBox.set, voice reading stays alive
+      s.add('a1', { isTarget: true, offsetTop: 2000 })
+      const voiceCtrl = new AbortController()
+      s.win._todoer_voice = { id: 'a1', ctrl: voiceCtrl }
+      const gotoAlreadyTarget = typeof s.win._voice_talk_goto == 'function' ? s.win._voice_talk_goto('a1') : 'MISSING'
+      await flushGoto()
+      const alreadyTargetSnap = [
+        gotoAlreadyTarget,
+        s.scrolls.slice(),
+        s.selectCalls.slice(),
+        s.boxSets.slice(),
+        s.win._todoer_voice?.id === 'a1',
+        voiceCtrl.signal.aborted,
+      ]
+
+      // 3. Non-target named item & unnamed item (local window): selects via item.select()
+      s.add('b1', { isTarget: false })
+      s.add('u1', { saved_id: 'sv-u1', label: '', name: 'id:u1', isTarget: false })
+      const gotoNamed = typeof s.win._voice_talk_goto == 'function' ? s.win._voice_talk_goto('b1') : 'MISSING'
+      const gotoUnnamed = typeof s.win._voice_talk_goto == 'function' ? s.win._voice_talk_goto('u1') : 'MISSING'
+      const localSelectSnap = [gotoNamed, gotoUnnamed, s.selectCalls.slice()]
+
+      // 4. Non-target listed item in linked window: delegates to _select_item -> partner window
+      const sLink = makeGotoStage({ linked: true, mine: false, listed: true })
+      sLink.add('l1', { isTarget: false })
+      const gotoLinked = typeof sLink.win._voice_talk_goto == 'function' ? sLink.win._voice_talk_goto('l1') : 'MISSING'
+      const linkedSnap = [gotoLinked, sLink.askCalls.map(c => c[0]), sLink.selectCalls.slice()]
+
+      // 5. Fixed shared view: refuses both already-target and non-target items with zero side effects
+      const sFix = makeGotoStage({ search: '?shared=tok1' })
+      sFix.add('a1', { isTarget: true, offsetTop: 2000 })
+      sFix.add('b1', { isTarget: false })
+      const fixAlready = typeof sFix.win._voice_talk_goto == 'function' ? sFix.win._voice_talk_goto('a1') : 'MISSING'
+      const fixOther = typeof sFix.win._voice_talk_goto == 'function' ? sFix.win._voice_talk_goto('b1') : 'MISSING'
+      await flushGoto()
+      const fixedSnap = [fixAlready, fixOther, sFix.scrolls.length, sFix.selectCalls.length, sFix.boxSets.length]
+
+      // 6. Invalid ids, missing item, and throwing select/_item: return false, never throw
+      s.add('boom', { isTarget: false, throwSelect: true })
+      const badArgs = typeof s.win._voice_talk_goto == 'function'
+        ? [null, '', 42, 'missing', 'boom'].map(arg => {
+            try { return s.win._voice_talk_goto(arg) } catch { return 'THREW' }
+          })
+        : 'MISSING'
+      const origItem = s.env._item
+      s.env._item = () => { throw new Error('item boom') }
+      let threwOnItem = false
+      let itemThrowRes = null
+      try {
+        itemThrowRes = typeof s.win._voice_talk_goto == 'function' ? s.win._voice_talk_goto('b1') : 'MISSING'
+      } catch {
+        threwOnItem = true
+      }
+      s.env._item = origItem
+
+      check(
+        'window._voice_talk_goto: assigned in _row_keys and _on_welcome, scrolls already-target without re-selecting or stopping voice, selects named/unnamed/linked non-target, blocks fixed views, and catches errors',
+        {
+          assignedByRowKeys,
+          assignedByWelcome,
+          alreadyTargetSnap,
+          localSelectSnap,
+          linkedSnap,
+          fixedSnap,
+          badArgs,
+          itemThrow: [threwOnItem, itemThrowRes],
+        },
+        {
+          assignedByRowKeys: true,
+          assignedByWelcome: true,
+          alreadyTargetSnap: [true, [['scroll_to', 1775]], [], [], true, false],
+          localSelectSnap: [true, true, ['b1', 'u1']],
+          linkedSnap: [true, ['l1'], []],
+          fixedSnap: [false, false, 0, 0, 0],
+          badArgs: [false, false, false, false, false],
+          itemThrow: [false, false],
+        }
+      )
+    }
+
+    // Voice reading section re-lookup hook: window._voice_section(id, value) & window._voice_section.visible(el)
+    {
+      const secCode = [
+        ...(src.match(/(?<=^|\n)const (?:_VOICE_\w+|_voice_\w+) = (?:`[\s\S]*?`|[^\n]*)(?=\n|$)/g) ?? []).map(s => s.replace(/^const /, 'var ')),
+        ...pick(['_voice_cands', '_voice_read', '_voice_section', '_voice_context', '_voice_fmt_context', '_voice_fmt_sections', '_voice_template', '_voice_build_prompt', '_voice_payload', '_row_keys']),
+        ...optPickTop(['_voice_drawn', '_voice_section_for']),
+      ].join('\n')
+
+      const makeClassList = names => {
+        const set = new Set(names)
+        return { contains: c => set.has(c) }
+      }
+      const makeSecNode = (marker, { connected = true, hiddenSuper = false, hiddenCol = false } = {}) => ({
+        nodeType: 1,
+        marker,
+        isConnected: connected,
+        classList: makeClassList(['vault-result']),
+        getAttribute: a => (a == 'data-vault-marker' ? marker : null),
+        closest: sel => {
+          if (hiddenSuper && sel.includes('.super-container.hidden')) return {}
+          if (hiddenCol && sel.includes('.column.hidden')) return {}
+          return null
+        },
+      })
+      const makeElem = ({ connected = true, hiddenClass = false, hiddenCol = false, sections = [] } = {}) => ({
+        nodeType: 1,
+        isConnected: connected,
+        classList: makeClassList(hiddenClass ? ['super-container', 'hidden'] : ['super-container']),
+        closest: sel => {
+          if (hiddenClass && sel.includes('.super-container.hidden')) return {}
+          if (hiddenCol && sel.includes('.column.hidden')) return {}
+          return null
+        },
+        querySelectorAll: sel => (sel == '[data-vault-marker]' ? sections : []),
+      })
+
+      const items = new Map()
+      const win = { __item: id => items.get(id) ?? null }
+      const env = {
+        window: win,
+        _ROW_SHORTCUTS: [],
+        _on_row_key: () => false,
+        _voice_own_target: it => it,
+        _item: id => items.get(id) ?? null,
+      }
+      vm.createContext(env)
+      vm.runInContext(secCode, env)
+      env._row_keys()
+
+      const assignedByRowKeys = typeof win._voice_section == 'function' && win._voice_section === env._voice_section_for
+      const hasVisibleFn = typeof win._voice_section?.visible == 'function'
+      const welcomeSrc = pick(['_on_welcome'])[0]
+      const welcomeCtx = {
+        window: { addEventListener: () => {} },
+        document: { addEventListener: () => {}, querySelectorAll: () => [] },
+        _start_sweep: () => {},
+        _start_notifier: () => {},
+        _voice_ready: () => true,
+        _voice_press_key: () => true,
+        _voice_section_for: () => null,
+        _talk_target: () => null,
+        _talk_name: () => null,
+        _talk_goto: () => true,
+        _talk_selected: () => null,
+        _talk_ensure_name: () => null,
+        _talk_child_header: () => null,
+      }
+      vm.createContext(welcomeCtx)
+      vm.runInContext(welcomeSrc + '\n_on_welcome()', welcomeCtx)
+      const assignedByWelcome = welcomeCtx.window._voice_section === welcomeCtx._voice_section_for
+
+      const valA = 'agent\nAnswer A with shared quote.'
+      const valB = 'agent\nAnswer B with shared quote.'
+      const valDirect = 'Direct spoken reply body.'
+
+      // Case 1: B appended after A -> lookup for A still returns A (never B)
+      const textAB = `#vis #todo\n${encodeInert(valA)}\n${encodeInert(valB)}`
+      const scanAB = scanInert(textAB)
+      const secAB_A = makeSecNode(scanAB.candidates[0].marker)
+      const secAB_B = makeSecNode(scanAB.candidates[1].marker)
+      items.set('ab', { id: 'ab', text: textAB, vaultScan: scanAB, elem: makeElem({ sections: [secAB_A, secAB_B] }) })
+
+      // Case 2: B inserted BEFORE A (A's ordinal shifts from :0:0 to :0:1!) -> lookup for A returns A's NEW frame at :0:1
+      const textBA = `#vis #todo\n${encodeInert(valB)}\n${encodeInert(valA)}`
+      const scanBA = scanInert(textBA)
+      const secBA_B = makeSecNode(scanBA.candidates[0].marker)
+      const secBA_A = makeSecNode(scanBA.candidates[1].marker)
+      items.set('ba', { id: 'ba', text: textBA, vaultScan: scanBA, elem: makeElem({ sections: [secBA_B, secBA_A] }) })
+
+      // Case 3: Duplicate identical A blocks -> abstains (returns null)
+      const textAA = `#vis #todo\n${encodeInert(valA)}\n${encodeInert(valA)}`
+      const scanAA = scanInert(textAA)
+      const secAA_0 = makeSecNode(scanAA.candidates[0].marker)
+      const secAA_1 = makeSecNode(scanAA.candidates[1].marker)
+      items.set('aa', { id: 'aa', text: textAA, vaultScan: scanAA, elem: makeElem({ sections: [secAA_0, secAA_1] }) })
+
+      // Case 4: Direct reply value (no agent\n header) -> matched uniquely
+      const textDir = `#chat/vault/1\n<<user>> [voice] hi\n${encodeInert(valDirect)}`
+      const scanDir = scanInert(textDir)
+      const secDir = makeSecNode(scanDir.candidates[0].marker)
+      items.set('dir', { id: 'dir', text: textDir, vaultScan: scanDir, elem: makeElem({ sections: [secDir] }) })
+
+      // Case 5: Not drawn / hidden / measuring / editing / missing
+      items.set('noElem', { id: 'noElem', text: textAB, vaultScan: scanAB, elem: null })
+      items.set('detached', { id: 'detached', text: textAB, vaultScan: scanAB, elem: makeElem({ connected: false, sections: [secAB_A] }) })
+      items.set('hiddenCls', { id: 'hiddenCls', text: textAB, vaultScan: scanAB, elem: makeElem({ hiddenClass: true, sections: [secAB_A, secAB_B] }) })
+      items.set('measuringCol', { id: 'measuringCol', text: textAB, vaultScan: scanAB, elem: makeElem({ hiddenCol: true, sections: [secAB_A, secAB_B] }) })
+      items.set('editing', { id: 'editing', text: textAB, vaultScan: scanAB, elem: makeElem({ sections: [] }) })
+
+      const call = (...args) => (typeof win._voice_section == 'function' ? win._voice_section(...args) : 'MISSING')
+      const gotAppended = call('ab', valA) === secAB_A
+      const gotShifted = call('ba', valA) === secBA_A
+      const gotChangedNull = call('ab', 'agent\nEdited A.') === null
+      const gotMissingValNull = call('ab', 'agent\nDeleted.') === null
+      const gotAmbiguousNull = call('aa', valA) === null
+      const gotNullValNull = call('ab', null) === null
+      const gotDirect = call('dir', valDirect) === secDir
+
+      // _voice_section.visible(el): checks .super-container.hidden, .column.hidden, detached, and allows normal visible descendants
+      const visFn = el => (hasVisibleFn ? win._voice_section.visible(el) : 'MISSING')
+      const visibleChecks = [
+        visFn(makeSecNode('m', { connected: true })),
+        visFn(makeSecNode('m', { connected: false })),
+        visFn(makeSecNode('m', { connected: true, hiddenSuper: true })),
+        visFn(makeSecNode('m', { connected: true, hiddenCol: true })),
+      ]
+
+      // _voice_payload value (tree-head, fallback, hidden item with section: null)
+      const treePayload = env._voice_payload(items.get('ab'), new AbortController().signal)
+      const fallbackPayload = env._voice_payload(items.get('dir'), new AbortController().signal)
+      const hiddenPayload = env._voice_payload(items.get('hiddenCls'), new AbortController().signal)
+      const measuringPayload = env._voice_payload(items.get('measuringCol'), new AbortController().signal)
+
+      const notDrawn = [
+        call('noElem', valA),
+        call('detached', valA),
+        call('hiddenCls', valA),
+        call('measuringCol', valA),
+        call('editing', valA),
+        call('missing', valA),
+        call('', valA),
+        call(null, valA),
+      ]
+
+      const origItem = env._item
+      env._item = () => { throw new Error('lookup boom') }
+      let threwOnErr = false
+      let errRes = null
+      try { errRes = call('ab', valA) } catch { threwOnErr = true }
+      env._item = origItem
+
+      check(
+        'window._voice_section: matches unique canonical value via _voice_cands across append/prepend/direct, abstains on changed/missing/ambiguous/null, exposes .visible for hidden items/columns, gates _voice_payload, and never throws',
+        {
+          assignedByRowKeys,
+          assignedByWelcome,
+          hasVisibleFn,
+          gotAppended,
+          gotShifted,
+          gotChangedNull,
+          gotMissingValNull,
+          gotAmbiguousNull,
+          gotNullValNull,
+          gotDirect,
+          visibleChecks,
+          payloadValues: [
+            treePayload?.value ?? null,
+            treePayload?.text !== treePayload?.value,
+            fallbackPayload?.value ?? null,
+          ],
+          payloadHidden: [
+            hiddenPayload?.section ?? null,
+            hiddenPayload?.value ?? null,
+            measuringPayload?.section ?? null,
+            measuringPayload?.value ?? null,
+          ],
+          notDrawn,
+          errSnap: [threwOnErr, errRes],
+        },
+        {
+          assignedByRowKeys: true,
+          assignedByWelcome: true,
+          hasVisibleFn: true,
+          gotAppended: true,
+          gotShifted: true,
+          gotChangedNull: true,
+          gotMissingValNull: true,
+          gotAmbiguousNull: true,
+          gotNullValNull: true,
+          gotDirect: true,
+          visibleChecks: [true, false, false, false],
+          payloadValues: [valB, true, valDirect],
+          payloadHidden: [null, valB, null, valB],
+          notDrawn: [null, null, null, null, null, null, null, null],
+          errSnap: [false, null],
+        }
+      )
+    }
   })())
   // the item's files are embedded in the #todoer item's own text, where the app expands every
   // macro opener that no backslash escapes, also in code and comments (a preview of another item
@@ -45531,7 +45964,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       'selection change',
       '`item`',
       '`text`',
-      'eleven members',
+      '`value`',
+      'twelve members',
       '`sections`',
       '`asked`',
       '`own`',
