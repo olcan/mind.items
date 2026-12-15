@@ -13887,8 +13887,9 @@ async function main() {
           }
         }
 
-        // Test Back for each cue using the real Back button + onseeked + 50 ms playback across the cue's window
-        const backShown = []
+        // Test Back for each cue: seek must land within 0.05 s of the cue's true start,
+        // and the intended highlight must show immediately on Back and again after onseeked.
+        const backOk = []
         const backSeeks = []
         for (let i = 0; i < parsed.cues.length; i++) {
           const checks = Array.isArray(litChecks[i]) ? litChecks[i] : [litChecks[i]]
@@ -13900,22 +13901,12 @@ async function main() {
           audio.onseeked?.()
           fakeNow += 50
           r.env.clickButton('Back')
-          const seekTo = audio.currentTime
-          backSeeks.push(Math.round(seekTo * 1000) / 1000)
-          let shown = isChecksLit(checks)
+          const seekTo = Math.round(audio.currentTime * 1000) / 1000
+          backSeeks.push(seekTo)
+          const litOnBack = isChecksLit(checks)
           audio.onseeked?.()
-          if (!shown && isChecksLit(checks)) shown = true
-          const tSeekBase = fakeNow
-          const endMs = Math.ceil(Math.max(0, trueEnds[i] - seekTo) * 1000)
-          for (let ms = 50; !shown && ms < endMs; ms += 50) {
-            fakeNow = tSeekBase + ms
-            runTickers()
-            const cur = seekTo + ms / 1000
-            if (cur >= trueStarts[i] - 0.001 && cur < trueEnds[i] - 0.001 && isChecksLit(checks)) {
-              shown = true
-            }
-          }
-          backShown.push(shown)
+          const litAfterSeeked = isChecksLit(checks)
+          backOk.push(Math.abs(seekTo - trueStarts[i]) <= 0.05 && litOnBack && litAfterSeeked)
         }
 
         audio.onended?.()
@@ -13925,6 +13916,7 @@ async function main() {
           litBeforePlaying,
           litAtPlaying0,
           introLit,
+          stopPoints: pure._talker_voice_stop_points(timed, dur),
           cues: parsed.cues.map((_, i) => ({
             found: foundList[i],
             matched: matchedTexts[i],
@@ -13935,7 +13927,7 @@ async function main() {
             firstLitAt: firstLitAt[i],
             late: firstLitAt[i] !== null && firstLitAt[i] - trueStarts[i] > 0.15,
             cutShort: litCountInWindow[i] > 0 && litCountInWindow[i] < totalInWindow[i] * 0.6,
-            back: backShown[i],
+            back: backOk[i],
             seek: backSeeks[i],
           })),
         }
@@ -14053,10 +14045,9 @@ async function main() {
       const { md: ellMd } = buildReply122(ellDom)
       const ellIdx = ellCtx._talker_voice_index_text(ellMd)
       const ellBothWordSeq = ellCtx._talker_voice_find_quote(ellIdx, '*What the code does* when ... before do not disturb.', 0)
+      const ellBothText = ellBothWordSeq ? ellDom.textOfRange(ellMd, ellBothWordSeq.range) : ''
       const ellBothWhole =
-        !!ellBothWordSeq &&
-        ellDom.textOfRange(ellMd, ellBothWordSeq.range).includes('What the code does:') &&
-        ellDom.textOfRange(ellMd, ellBothWordSeq.range).includes('before do-not-disturb')
+        ellBothText.startsWith('What the code does: when') && ellBothText.endsWith('went before do-not-disturb')
       const ellBadTail = ellCtx._talker_voice_find_quote(ellIdx, 'Where my sentence came from: ... absent tail', 0)
       const ellReversed = ellCtx._talker_voice_find_quote(ellIdx, 'before writing it ... Where my sentence came from', 0)
       const ellOverlapWrap = ellCtx._talker_voice_find_quote(ellIdx, 'before writing it ... row before writing it!', 0)
@@ -14065,17 +14056,42 @@ async function main() {
         'Start phrase here ... End phrase here',
         0
       )
+      const ellFarLitDom = ellDom.makeDomEl(
+        'div',
+        ['The phone will switch to do-not-disturb at midnight. ' + 'pad '.repeat(375) + 'do not disturb at midnight.'],
+        { rootConnected: true }
+      )
+      const ellFarLitHit = ellCtx._talker_voice_find_quote(
+        ellCtx._talker_voice_index_text(ellFarLitDom),
+        'The phone will switch to ... do not disturb at midnight',
+        0
+      )
+      const ellFarLitRes = ellFarLitHit ? [ellDom.textOfRange(ellFarLitDom, ellFarLitHit.range), ellFarLitHit.end] : null
+      const ellMatchBounds = [
+        ['What the code does: when', 'went before do-not-disturb did.'],
+        ['Where my sentence came from:', 'do-not-disturb as the only optional button'],
+        ['Whether they are redundant', 'nothing needs to change.'],
+        ['If you want it the other way', 'This todo itself is closed.'],
+      ]
+      const ellBoundsOk = sEllipsisPunct.cues.map((c, i) => {
+        const m = c.matched[0] ?? ''
+        return m.startsWith(ellMatchBounds[i][0]) && m.endsWith(ellMatchBounds[i][1])
+      })
+      const mdS2Matched = sMarkdown.cues[2].matched[0] ?? ''
+      const mdS2BoundsOk =
+        mdS2Matched.startsWith('Where my sentence came from') && mdS2Matched.endsWith('against your row before writing it.')
       check(
-        'V20a: reply 122 exact, bold-crossing, ellipsis-word-seq, markdown-marks, and first-line-whole highlight whole passages on first play & Back; failed/reversed/over-span ellipsis returns null',
+        'V20a: reply 122 exact, bold-crossing, ellipsis-word-seq, markdown-marks, and first-line-whole highlight exact passages on first play & Back; far literal tail falls back to near word match; failed/reversed/over-span ellipsis returns null',
         {
           exact: sExact.cues.map(c => [c.found, c.at === c.trueAt, c.first, c.late, c.back]),
           boldCrossing: sBoldCrossing.cues.map(c => [c.found, c.at === c.trueAt, c.first, c.late, c.back]),
           ellipsisPunct: sEllipsisPunct.cues.map(c => [c.found, c.first, c.back]),
-          ellipsisWholeLens: sEllipsisPunct.cues.map(c => (c.matched[0] ?? '').length > 60),
+          ellipsisBounds: ellBoundsOk,
           markdown: sMarkdown.cues.map(c => [c.found, c.first, c.back]),
-          markdownS2Whole: (sMarkdown.cues[2].matched[0] ?? '').length > 150,
+          markdownS2Bounds: mdS2BoundsOk,
           firstLine: sFirstLine.cues.map(c => [c.found, c.at === c.trueAt, c.first, c.back]),
           ellipsisGuards: [ellBothWhole, ellBadTail === null, ellReversed === null, ellOverlapWrap === null, ellSpanLimit === null],
+          ellipsisFarLiteralTail: ellFarLitRes,
         },
         {
           exact: [
@@ -14096,7 +14112,7 @@ async function main() {
             [true, true, true],
             [true, true, true],
           ],
-          ellipsisWholeLens: [true, true, true, true],
+          ellipsisBounds: [true, true, true, true],
           markdown: [
             [true, true, true],
             [true, true, true],
@@ -14104,7 +14120,7 @@ async function main() {
             [true, true, true],
             [true, true, true],
           ],
-          markdownS2Whole: true,
+          markdownS2Bounds: true,
           firstLine: [
             [true, true, true, true],
             [true, true, true, true],
@@ -14113,6 +14129,7 @@ async function main() {
             [true, true, true, true],
           ],
           ellipsisGuards: [true, true, true, true, true],
+          ellipsisFarLiteralTail: ['The phone will switch to do-not-disturb at midnight', 51],
         }
       )
 
@@ -14330,6 +14347,20 @@ async function main() {
         trueMarkers: ['When the second', 'My earlier case', 'Whether they are', 'If you want'],
         transformAligned: stripPause,
       })
+      const sUniqueMidWord = await runReply122({
+        script: [
+          'SHOW: What the code does: when the second row is too wide',
+          'We need follow-up.',
+          'SHOW: Where my sentence came from: the case I described',
+          'Schedule follow-up.',
+          'SHOW: Whether they are redundant beside the voice panel',
+          'Then close the ticket.',
+        ].join('\n'),
+        litChecks: s4Checks.slice(0, 3),
+        trueMarkers: ['We need', 'Schedule', 'Then close'],
+        transformAligned: s => s.replace(/follow-up/g, 'followup'),
+        tsOpts: { step: 0.1 },
+      })
       const cueAllGood = res => res.cues.map(c => [c.found, Math.abs(c.at - c.trueAt) <= 0.05, c.first, c.late, c.cutShort, c.back])
       const wantAll4 = [
         [true, true, true, false, false, true],
@@ -14338,7 +14369,7 @@ async function main() {
         [true, true, true, false, false, true],
       ]
       check(
-        'V20c: reply 122 repeated first words & word-by-word alignment: all five [pause]/dash/apostrophe cases land within 0.05s of true start, show on first play, and are reached by Back',
+        'V20c: reply 122 repeated first words, unique mid-word between changes, & word-by-word alignment: every cue lands within 0.05s of true start, shows on first play, and Back lands directly on its stop',
         {
           repeatExact: cueAllGood(sRepeatExact),
           earlierS1: cueAllGood(sRepeatEarlierS1),
@@ -14346,6 +14377,11 @@ async function main() {
           earlierS2: cueAllGood(sRepeatEarlierS2),
           overshootLater: cueAllGood(sOvershootLater),
           pauseAfterShow: cueAllGood(sPauseAfterShow),
+          uniqueMidWord: {
+            cues: cueAllGood(sUniqueMidWord),
+            stops: sUniqueMidWord.stopPoints,
+            backFrom4s: sUniqueMidWord.cues[1].seek,
+          },
         },
         {
           repeatExact: wantAll4,
@@ -14354,6 +14390,11 @@ async function main() {
           earlierS2: wantAll4,
           overshootLater: wantAll4,
           pauseAfterShow: wantAll4,
+          uniqueMidWord: {
+            cues: wantAll4.slice(0, 3),
+            stops: [0, 1.8, 3.7],
+            backFrom4s: 1.8,
+          },
         }
       )
 
@@ -14448,7 +14489,7 @@ async function main() {
       )
 
       // V20e. Direct unit rows for _talker_voice_align_cues word-by-word alignment:
-      //       equal texts (1-to-1 and multi-char tokens), distinct-cue invariant, repeated openings,
+      //       equal texts (1-to-1 and multi-char tokens), distinct moments for separately paired words with distinct reported times, repeated openings,
       //       tag omitted vs tag kept, curly vs straight apostrophes, changed dash, number written out,
       //       word joined & split, confirmation & skip-order pairing rules, window bound (both sides),
       //       12,000-unit time bound, and disjoint texts.
@@ -14476,7 +14517,7 @@ async function main() {
         const eqChunkTimes = [[0, 0.6], [0.6, 1.6], [1.6, 2.3], [2.3, 3.2]]
         const eqMulti = pure._talker_voice_align_cues(eqStr, cuesAt(eqStr, ['First', 'Second']), eqChunks, eqChunkTimes, 3.2)
 
-        // 2. Distinct cue moments whenever a spoken word lies between cues; equal only when no spoken word lies between
+        // 2. Distinct cue moments for separately paired words with distinct reported times; equal when no spoken word lies between
         const betweenSpoken = 'One. [pause] Two. [pause] Three.'
         const betweenAligned = 'One. Two. Three.'
         const betweenAts = alignDirect(betweenSpoken, betweenAligned, ['One.', 'Two.', 'Three.'], 0.1).map(c => c.at)
@@ -14520,13 +14561,17 @@ async function main() {
         const splitAligned = 'You can not skip that check. Next line.'
         const splitAts = alignDirect(splitSpoken, splitAligned, ['You', 'skip', 'Next'], 0.1).map(c => c.at)
 
-        // 7. Pairing rules: next-word confirmation skips stray single-word coincidence; smaller total skip wins
+        // 7. Pairing rules: next-word confirmation skips stray single-word coincidence; smaller total skip wins;
+        //    a unique word between two mismatches pairs when both cursors skip >= 1 word.
         const confSpoken = 'Take 42 the code runs fast.'
         const confAligned = 'Take the forty two the code runs fast.'
         const confAts = alignDirect(confSpoken, confAligned, ['Take', 'the code'], 0.1).map(c => c.at)
         const skipOrderSpoken = 'Start alpha beta gamma delta.'
         const skipOrderAligned = 'Start oops beta gamma alpha beta gamma delta.'
         const skipOrderAts = alignDirect(skipOrderSpoken, skipOrderAligned, ['Start', 'beta', 'delta'], 0.1).map(c => c.at)
+        const uniqueNumsSpoken = 'I counted 5. Then 6. Everything passed.'
+        const uniqueNumsAligned = 'I counted five. Then six. Everything passed.'
+        const uniqueNumsAts = alignDirect(uniqueNumsSpoken, uniqueNumsAligned, ['I counted', 'Then 6.', 'Everything'], 0.1).map(c => c.at)
 
         // 8. Window bound: prevents a long mismatch from stealing a repeated phrase > window words later
         const gapA = Array.from({ length: 14 }, (_, i) => `a${i}`).join(' ')
@@ -14575,6 +14620,7 @@ async function main() {
             split: splitAts,
             confirmSkipStray: confAts,
             smallerSkipFirst: skipOrderAts,
+            uniqueBetweenNums: uniqueNumsAts,
             windowBound: boundAts,
             repeatedOpenings: repOpenAts,
             cap12k: [
@@ -14597,6 +14643,7 @@ async function main() {
             split: [0, wordAt(splitAligned, 'skip'), wordAt(splitAligned, 'Next')],
             confirmSkipStray: [0, wordAt(confAligned, 'the code')],
             smallerSkipFirst: [0, wordAt(skipOrderAligned, 'beta gamma alpha'), wordAt(skipOrderAligned, 'delta')],
+            uniqueBetweenNums: [0, 1.6, 2.6],
             windowBound: [0, wordAt(boundAligned, 'sync word'), wordAt(boundAligned, 'a0 a1 tail')],
             repeatedOpenings: [
               0,

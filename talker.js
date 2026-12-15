@@ -1550,6 +1550,18 @@ function _talker_voice_pair_words(sWords, aWords, win = _TALKER_VOICE_ALIGN_WIND
       ai++
       continue
     }
+    const sCounts = new Map()
+    const sEndWin = Math.min(ns, si + win + 1)
+    for (let k = si; k < sEndWin; k++) {
+      const w = sWords[k].word
+      sCounts.set(w, (sCounts.get(w) || 0) + 1)
+    }
+    const aCounts = new Map()
+    const aEndWin = Math.min(na, ai + win + 1)
+    for (let k = ai; k < aEndWin; k++) {
+      const w = aWords[k].word
+      aCounts.set(w, (aCounts.get(w) || 0) + 1)
+    }
     let foundSi = -1
     let foundAi = -1
     const maxD = win * 2
@@ -1562,9 +1574,11 @@ function _talker_voice_pair_words(sWords, aWords, win = _TALKER_VOICE_ALIGN_WIND
         const si2 = si + ds
         const ai2 = ai + da
         if (si2 >= ns || ai2 >= na) continue
-        if (sWords[si2].word !== aWords[ai2].word) continue
-        const confirmed = !(si2 + 1 < ns && ai2 + 1 < na) || sWords[si2 + 1].word === aWords[ai2 + 1].word
-        if (!confirmed) continue
+        const w = sWords[si2].word
+        if (w !== aWords[ai2].word) continue
+        const nextOk = !(si2 + 1 < ns && ai2 + 1 < na) || sWords[si2 + 1].word === aWords[ai2 + 1].word
+        const uniqueOk = ds >= 1 && da >= 1 && sCounts.get(w) === 1 && aCounts.get(w) === 1
+        if (!nextOk && !uniqueOk) continue
         const diff = Math.abs(ds - da)
         if (diff < bestDiff) {
           bestDiff = diff
@@ -1950,7 +1964,7 @@ function _talker_voice_find_quote(idx, rawQuote, fromChar = 0) {
           let eStart = -1
           let eEnd = -1
           const ePos = idx.text.indexOf(parts[1], sEnd)
-          if (ePos >= 0) {
+          if (ePos >= 0 && ePos - sStart <= _TALKER_VOICE_MAX_ELLIPSIS_SPAN) {
             eStart = ePos
             eEnd = ePos + parts[1].length
           } else {
