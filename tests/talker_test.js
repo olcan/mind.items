@@ -1399,10 +1399,12 @@ async function main() {
     await flush()
     const createdUnderA = kPin.createCalls[0]?.text?.startsWith('#todo-a/0 ') ?? false
 
-    // Case B: cancel pending key modal -> target stayed A while open, stays A on cancel, then follows B on next change
+    // Case B: cancel pending key modal -> target stayed A while open, stays A on cancel, then follows distinct C on next change
+    const todoC = { id: 'tc-pin', saved_id: 'stc-pin', label: '#todo-c', name: '#todo-c', text: '#todo-c #todo third' }
     const kCancel = makeEnv()
     kCancel.setItem(todoA)
     kCancel.setItem(todoB)
+    kCancel.setItem(todoC)
     let curCancel = todoA
     kCancel.window._voice_talk_target = () => curCancel
     const cancelQ = []
@@ -1420,6 +1422,7 @@ async function main() {
     cancelQ.shift().resolve(null)
     await flush()
     const afterCancelBeforeNext = [kCancel.window._talker.state.thread?.name, cancelTargetEl().textContent]
+    curCancel = todoC
     kCancel.window._voice_talk_target_changed?.()
     const afterCancelNextChange = [kCancel.window._talker.state.thread?.name, cancelTargetEl().textContent]
 
@@ -1434,7 +1437,7 @@ async function main() {
       createdUnderA: true,
       whilePendingCancel: ['#todo-a', '#todo-a'],
       afterCancelBeforeNext: ['#todo-a', '#todo-a'],
-      afterCancelNextChange: ['#todo-b', '#todo-b'],
+      afterCancelNextChange: ['#todo-c', '#todo-c'],
     })
   }
 
@@ -15333,7 +15336,7 @@ async function main() {
         rect: { top: 1500, bottom: 1530, width: 300, height: 30 },
       })
       r.env.panel().getBoundingClientRect = () => ({ top: 720, bottom: 868, height: 148, width: 420 })
-      const cueCount = 12
+      const cueCount = 19
       const md = r.dom.makeDomEl(
         'div',
         Array.from({ length: cueCount }, (_, i) => r.dom.makeDomEl('p', [`Cue ${i} text.`])),
@@ -15358,8 +15361,9 @@ async function main() {
       const outsideEl = r.dom.makeDomEl('div', [])
       const editorInput = r.dom.makeDomEl('input', [])
 
-      // (a) Finger down outside own UI blocks cue 0; multi-touch with 1 outside finger left blocks cue 1;
-      //     lifting outside finger keeps missed cue 1 unscrolled; after 3000ms cue 2 scrolls once (and not on ticks)
+      // (a) Finger down outside own UI blocks cue 0; advance +3001ms with 1 outside finger still down so
+      //     manualAt expires and ONLY fingerDown blocks cue 1; release finger -> fresh cue 2 at +2999ms
+      //     is blocked ONLY by touchend timestamp; at +3000ms missed cue 2 stays skipped and fresh cue 3 scrolls
       r.env.window.emit('touchstart', { target: outsideEl, touches: [{ target: outsideEl }] })
       audio.currentTime = 0
       audio.onplaying?.()
@@ -15367,19 +15371,22 @@ async function main() {
       const afterFingerDownCue0 = r.dom.scrollCalls.length
       r.env.window.emit('touchstart', { target: outsideEl, touches: [{ target: outsideEl }, { target: outsideEl }] })
       r.env.window.emit('touchend', { type: 'touchend', target: outsideEl, touches: [{ target: outsideEl }] })
+      fakeNow += 3001
       audio.currentTime = atOf(1) + 0.05
       audio.ontimeupdate?.()
       const afterMultiTouchCue1 = r.dom.scrollCalls.length
       r.env.window.emit('touchend', { type: 'touchend', target: outsideEl, touches: [] })
       fakeNow += 2999
       tick.fn()
-      const blockedAt2999AfterTouchEnd = r.dom.scrollCalls.length
-      fakeNow += 1 // exactly +3000ms -> missed cue 1 still stays skipped on ticks, next cue 2 scrolls!
-      tick.fn()
-      const missedCue1NotScrolledLater = r.dom.scrollCalls.length
       audio.currentTime = atOf(2) + 0.05
       audio.ontimeupdate?.()
-      const eligibleAt3000Cue2 = r.dom.scrollCalls.length
+      const blockedAt2999AfterTouchEnd = r.dom.scrollCalls.length
+      fakeNow += 1 // exactly +3000ms -> missed cue 2 still stays skipped on ticks, fresh cue 3 scrolls!
+      tick.fn()
+      const missedCue2NotScrolledLater = r.dom.scrollCalls.length
+      audio.currentTime = atOf(3) + 0.05
+      audio.ontimeupdate?.()
+      const eligibleAt3000Cue3 = r.dom.scrollCalls.length
       for (let i = 0; i < 6; i++) {
         fakeNow += 50
         tick.fn()
@@ -15387,49 +15394,49 @@ async function main() {
       const oncePerCueOnTicks = r.dom.scrollCalls.length
 
       // (b) Each outside input type blocks at +2999ms and becomes eligible again at +3000ms:
-      //     wheel (cue 3), touchmove (cue 4), pointerdown (cue 5), Top chord Ctrl+Alt+ArrowUp on input (cue 6),
-      //     plain key 'a' in editor input (cue 7)
+      //     wheel (cue 4), touchmove (cue 6), pointerdown (cue 7), Top chord Ctrl+Alt+ArrowUp on input (cue 8),
+      //     plain key 'a' in editor input (cue 9)
       r.env.window.emit('wheel', { target: outsideEl, deltaY: 120 })
       fakeNow += 2999
-      audio.currentTime = atOf(3) + 0.05
+      audio.currentTime = atOf(4) + 0.05
       audio.ontimeupdate?.()
       const blockedWheel = r.dom.scrollCalls.length
       fakeNow += 1
-      audio.currentTime = atOf(4) + 0.05
+      audio.currentTime = atOf(5) + 0.05
       audio.ontimeupdate?.()
       const eligibleAfterWheel3000 = r.dom.scrollCalls.length
 
       r.env.window.emit('touchmove', { target: outsideEl })
       fakeNow += 2999
-      audio.currentTime = atOf(5) + 0.05
+      audio.currentTime = atOf(6) + 0.05
       audio.ontimeupdate?.()
       const blockedTouchMove = r.dom.scrollCalls.length
 
       fakeNow += 1
       r.env.window.emit('pointerdown', { target: outsideEl })
       fakeNow += 2999
-      audio.currentTime = atOf(6) + 0.05
+      audio.currentTime = atOf(7) + 0.05
       audio.ontimeupdate?.()
       const blockedPointerDown = r.dom.scrollCalls.length
 
       fakeNow += 1
       r.env.window.emit('keydown', { target: editorInput, key: 'ArrowUp', code: 'ArrowUp', ctrlKey: true, altKey: true })
       fakeNow += 2999
-      audio.currentTime = atOf(7) + 0.05
+      audio.currentTime = atOf(8) + 0.05
       audio.ontimeupdate?.()
       const blockedTopChord = r.dom.scrollCalls.length
 
       fakeNow += 1
       r.env.window.emit('keydown', { target: editorInput, key: 'a', code: 'KeyA' })
       fakeNow += 2999
-      audio.currentTime = atOf(8) + 0.05
+      audio.currentTime = atOf(9) + 0.05
       audio.ontimeupdate?.()
       const blockedEditorKey = r.dom.scrollCalls.length
 
       // Eligible again at exact +3000ms (scroll event itself never blocks)
       fakeNow += 1
       r.env.window.emit('scroll', {})
-      audio.currentTime = atOf(9) + 0.05
+      audio.currentTime = atOf(10) + 0.05
       audio.ontimeupdate?.()
       const eligibleAfterEditorKey3000 = r.dom.scrollCalls.length
 
@@ -15449,10 +15456,61 @@ async function main() {
         winTargetLoopErr = true
       }
       fakeNow += 2999
-      audio.currentTime = atOf(10) + 0.05
+      audio.currentTime = atOf(11) + 0.05
       audio.ontimeupdate?.()
       const blockedWinTarget = [winTargetLoopErr, winParentReads, r.dom.scrollCalls.length]
       fakeNow += 1
+
+      // (c2) Focus on Sounds: Top chord (through real Sounds handler + route stand-in) and wheel over Sounds
+      //      both block at +2999ms and recover at +3000ms; Enter and Space on Sounds toggle Sounds and do NOT block
+      const soundsBtn = collectButtons(r.env.panel().children[4]).find(b => b.dataset?.talkerSwitch === 'sounds')
+      const routeTopCalls = []
+      const dispatchOnSounds = ev => {
+        let stopped = false
+        const e = {
+          target: soundsBtn,
+          preventDefault() {},
+          stopPropagation() {
+            stopped = true
+          },
+          ...ev,
+        }
+        r.env.window.emit('keydown', e)
+        soundsBtn.emit('keydown', e)
+        if (!stopped && e.key === 'ArrowUp' && e.ctrlKey && e.altKey) routeTopCalls.push(0)
+      }
+      const soundsBefore = soundsBtn.getAttribute('aria-pressed')
+      dispatchOnSounds({ key: 'ArrowUp', code: 'ArrowUp', ctrlKey: true, altKey: true })
+      fakeNow += 2999
+      audio.currentTime = atOf(12) + 0.05
+      audio.ontimeupdate?.()
+      const blockedTopOnSounds = r.dom.scrollCalls.length
+      fakeNow += 1
+      audio.currentTime = atOf(13) + 0.05
+      audio.ontimeupdate?.()
+      const eligibleAfterTopOnSounds = r.dom.scrollCalls.length
+
+      r.env.window.emit('wheel', { target: soundsBtn, deltaY: 120 })
+      fakeNow += 2999
+      audio.currentTime = atOf(14) + 0.05
+      audio.ontimeupdate?.()
+      const blockedWheelOnSounds = r.dom.scrollCalls.length
+      fakeNow += 1
+      audio.currentTime = atOf(15) + 0.05
+      audio.ontimeupdate?.()
+      const eligibleAfterWheelOnSounds = r.dom.scrollCalls.length
+
+      dispatchOnSounds({ key: 'Enter', code: 'Enter', repeat: false })
+      const soundsAfterEnter = soundsBtn.getAttribute('aria-pressed')
+      audio.currentTime = atOf(16) + 0.05
+      audio.ontimeupdate?.()
+      const allowedAfterEnterOnSounds = r.dom.scrollCalls.length
+
+      dispatchOnSounds({ key: ' ', code: 'Space', repeat: false })
+      const soundsAfterSpace = soundsBtn.getAttribute('aria-pressed')
+      audio.currentTime = atOf(17) + 0.05
+      audio.ontimeupdate?.()
+      const allowedAfterSpaceOnSounds = r.dom.scrollCalls.length
 
       // (d) Touch resting on panel (even multi-touch: thumb on panel + tapping Next on panel) does NOT block!
       const backBtn = r.env.panel().children[3].children.find(b => b.textContent === 'Back')
@@ -15463,7 +15521,7 @@ async function main() {
       r.env.window.emit('pointerdown', { target: nextBtn })
       r.env.window.emit('keydown', { target: nextBtn, key: ' ', code: 'Space' })
       const beforePanelThumbCue = r.dom.scrollCalls.length
-      audio.currentTime = atOf(11) + 0.05
+      audio.currentTime = atOf(18) + 0.05
       audio.ontimeupdate?.()
       const panelThumbDidNotBlock = r.dom.scrollCalls.length - beforePanelThumbCue
       r.env.window.emit('touchend', { type: 'touchend', target: r.env.panel(), touches: [] })
@@ -15544,8 +15602,9 @@ async function main() {
         {
           activePassive,
           noScrollListener,
-          fingerGuards: [afterFingerDownCue0, afterMultiTouchCue1, blockedAt2999AfterTouchEnd, missedCue1NotScrolledLater, eligibleAt3000Cue2, oncePerCueOnTicks],
+          fingerGuards: [afterFingerDownCue0, afterMultiTouchCue1, blockedAt2999AfterTouchEnd, missedCue2NotScrolledLater, eligibleAt3000Cue3, oncePerCueOnTicks],
           inputGuards: [blockedWheel, eligibleAfterWheel3000, blockedTouchMove, blockedPointerDown, blockedTopChord, blockedEditorKey, eligibleAfterEditorKey3000, blockedWinTarget],
+          soundsGuards: [routeTopCalls, blockedTopOnSounds, eligibleAfterTopOnSounds, blockedWheelOnSounds, eligibleAfterWheelOnSounds, soundsBefore, soundsAfterEnter, allowedAfterEnterOnSounds, soundsAfterSpace, allowedAfterSpaceOnSounds],
           panelAndSeek: [panelThumbDidNotBlock, afterBack, afterNext],
           afterNaturalEnd,
           afterStop: guardCounts(eStop.rx.env),
@@ -15566,6 +15625,7 @@ async function main() {
           noScrollListener: true,
           fingerGuards: [0, 0, 0, 0, 1, 1],
           inputGuards: [1, 2, 2, 2, 2, 2, 3, [false, 0, 3]],
+          soundsGuards: [[0], 3, 4, 4, 5, 'true', 'false', 6, 'true', 7],
           panelAndSeek: [1, 1, 1],
           afterNaturalEnd: ZERO7,
           afterStop: ZERO7,

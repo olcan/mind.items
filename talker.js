@@ -191,8 +191,9 @@
 //   lines at <= 600px, single-line ellipsis wider) from dedicated `state.readHint` — never spoken,
 //   stored, logged, sent, or shown on the pocket cover, updated only on change — and smoothly
 //   scrolls the first range's own rect into `[48, panelTop - 48]` on the document scroller once
-//   per cue while no touch is down outside `#talker`'s own UI and 3 s after any input outside it
-//   via passive capture listeners removed at every end of reading; direct dims to 0.50, shows no
+//   per cue while no touch is down outside `#talker`'s own UI and 3 s after any wheel, any key
+//   except Enter/Space on own UI, or any touch/pointer outside it via passive capture listeners
+//   removed at every end of reading; direct dims to 0.50, shows no
 //   hint, and never scrolls). Opens the panel in `reading`
 //   phase (`Pause`/`Resume` primary weight 2, `Back`, `Next`, `Stop`, plus `Talk` for live replies,
 //   and `Close`; only `Stop` [and `Talk` for live] plus `Close` before audio plays). Highlight
@@ -4221,7 +4222,9 @@ function _talker_create() {
       for (let i = 0; i < touches.length; i++) if (!isNodeInOwnUi(touches[i]?.target)) return true
       return false
     }
-    const onInput = e => { if (!isNodeInOwnUi(e?.target)) g.manualAt = readClockNowMs() }
+    const noteInput = () => { g.manualAt = readClockNowMs() }
+    const onInput = e => { if (!isNodeInOwnUi(e?.target)) noteInput() }
+    const onKey = e => { if ((e?.key !== 'Enter' && e?.key !== ' ') || !isNodeInOwnUi(e?.target)) noteInput() }
     const onTouchStart = e => {
       const out = hasOutsideTouch(e?.touches)
       g.fingerDown = out !== null ? out : !isNodeInOwnUi(e?.target)
@@ -4238,8 +4241,8 @@ function _talker_create() {
       ['touchmove', onInput],
       ['touchend', onTouchEnd],
       ['touchcancel', onTouchEnd],
-      ['wheel', onInput],
-      ['keydown', onInput],
+      ['wheel', noteInput],
+      ['keydown', onKey],
     ]
     for (const [type, fn] of g.entries) {
       try { window.addEventListener?.(type, fn, g.opts) } catch {}
