@@ -54,8 +54,9 @@
 //   keys dialog only on the next tap of `New`).
 // - Unnamed target: when the round launcher opens on a selected item that accepts chat children
 //   but has no unique label yet (and default naming is ready), the panel shows
-//   `item selected on open` without naming it on open (the unnamed pin clears on Close or an empty
-//   reopen); on the first write (`Tell` or a spoken/typed follow-up), `window._voice_talk_name`
+//   `unnamed item` without naming it on open (the unnamed pin clears on Close or an empty
+//   reopen). While open in idle with no draft, quote, or new-chat choice, `window._voice_talk_target_changed`
+//   follows selection changes via the same shared target-reading rule as `openFromLauncher()`; on the first write (`Tell` or a spoken/typed follow-up), `window._voice_talk_name`
 //   rechecks that the same item is still selected and silently assigns the default label before
 //   creating the child chat. A refused naming creates no child (a cancel observed before child
 //   creation prevents the child while leaving the assigned label).
@@ -182,9 +183,18 @@
 //   bounded word-by-word alignment skipping bracket tags; missing or malformed timings play
 //   without highlights),
 //   and highlight inside `arg.section` using the CSS Custom Highlight API (`talker-voice-dim` /
-//   `talker-voice-dim-soft`, `data-talker-voice-dim`, and `voice-active` on `:scope > .inert-markdown`
-//   or the handed frame, removed at end, zero DOM tree mutation; summarized dims to 0.25 and
-//   scrolls when needed, direct dims to 0.50 and never scrolls). Opens the panel in `reading`
+//   `talker-voice-dim-soft`, `data-talker-voice-dim`, `data-talker-voice-wait` pulse while preparing
+//   summary/speech — removed at `playing` and every pre-play end, never set on cache replay — and
+//   `voice-active` on `:scope > .inert-markdown`
+//   or the handed frame, removed at end, zero DOM tree mutation; summarized dims to 0.25, shows a
+//   hint of what should be lit in `.talker-status.talker-hint` via `textContent` (two reserved
+//   lines at <= 600px, single-line ellipsis wider) from dedicated `state.readHint` — never spoken,
+//   stored, logged, sent, or shown on the pocket cover, updated only on change — and smoothly
+//   scrolls the first range's own rect into `[48, panelTop - 48]` on the document scroller once
+//   per cue while no touch is down outside `#talker`'s own UI and 3 s after any wheel, any key
+//   except Enter/Space on own UI, or any touch/pointer outside it via passive capture listeners
+//   removed at every end of reading; direct dims to 0.50, shows no
+//   hint, and never scrolls). Opens the panel in `reading`
 //   phase (`Pause`/`Resume` primary weight 2, `Back`, `Next`, `Stop`, plus `Talk` for live replies,
 //   and `Close`; only `Stop` [and `Talk` for live] plus `Close` before audio plays). Highlight
 //   timing follows a page-owned clock (anchored at `playing`, `seeked`, panel or element `pause`,
@@ -267,9 +277,15 @@ const _TALKER_VOICE_SENTENCE_CLOSERS = '"\'\u201d\u2019)]'
 const _TALKER_HL_DIM = 'talker-voice-dim'
 const _TALKER_HL_SOFT = 'talker-voice-dim-soft'
 const _TALKER_DIM_ATTR = 'data-talker-voice-dim'
+const _TALKER_WAIT_ATTR = 'data-talker-voice-wait'
 const _TALKER_ACTIVE_CLASS = 'voice-active'
 const _TALKER_VOICE_ALIGN_WINDOW = 12
 const _TALKER_VOICE_MAX_ELLIPSIS_SPAN = 1500
+const _TALKER_VOICE_HINT_MAX = 120
+const _TALKER_VOICE_HINT_BEFORE = 'Nothing lit (no passage named yet)'
+const _TALKER_VOICE_HINT_CLEARED = 'Nothing lit (cleared)'
+const _TALKER_VOICE_SCROLL_PAD = 48
+const _TALKER_VOICE_MANUAL_SCROLL_MS = 3000
 const _TALKER_VOICE_BLOCK_TAGS = new Set([
   'ADDRESS', 'ARTICLE', 'ASIDE', 'BLOCKQUOTE', 'BR', 'DD', 'DETAILS', 'DIALOG',
   'DIV', 'DL', 'DT', 'FIELDSET', 'FIGCAPTION', 'FIGURE', 'FOOTER', 'FORM',
@@ -668,6 +684,21 @@ function _talker_css(glass = _TALKER_GLASS_DEFAULT, barHeight = 44, sheetLayer =
   opacity: 0.84;
   word-break: break-word;
 }
+.talker-status.talker-hint {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (max-width: 600px) {
+  .talker-status.talker-hint {
+    white-space: normal;
+    line-height: 1.4;
+    min-height: 2.8em;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+}
 .talker-status[hidden] { display: none; }
 .talker-actions {
   display: grid;
@@ -928,6 +959,9 @@ a::highlight(${_TALKER_HL_DIM}), a ::highlight(${_TALKER_HL_DIM}) { color: rgba(
 a::highlight(${_TALKER_HL_SOFT}), a ::highlight(${_TALKER_HL_SOFT}) { color: rgba(119, 153, 238, 0.50); text-decoration-color: rgba(119, 153, 238, 0.50); }
 :is(code.tag-link, code.command-link)::highlight(${_TALKER_HL_SOFT}), :is(code.tag-link, code.command-link) ::highlight(${_TALKER_HL_SOFT}) { color: rgba(153, 187, 255, 0.50); text-decoration-color: rgba(153, 187, 255, 0.50); }
 [${_TALKER_DIM_ATTR}="soft"] li::marker { color: rgba(221, 221, 221, 0.50); }
+@keyframes talker-voice-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.42; } }
+[${_TALKER_WAIT_ATTR}] { animation: talker-voice-pulse 1.6s ease-in-out 150ms infinite; }
+@media (prefers-reduced-motion: reduce) { [${_TALKER_WAIT_ATTR}] { animation: none; opacity: 0.65; } }
 `
 }
 
@@ -1929,7 +1963,7 @@ function _talker_voice_find_quote(idx, rawQuote, fromChar = 0) {
     let pos = idx.text.indexOf(q, searchAt)
     while (pos >= 0 && (pass === 0 || pos < fromChar)) {
       const r = _talker_voice_range_from_span(idx, pos, pos + q.length)
-      if (r) return { range: r, end: pos + q.length }
+      if (r) return { range: r, start: pos, end: pos + q.length }
       pos = idx.text.indexOf(q, pos + 1)
     }
     if (fromChar <= 0) break
@@ -1980,7 +2014,7 @@ function _talker_voice_find_quote(idx, rawQuote, fromChar = 0) {
           }
           if (eStart >= 0 && eStart - sStart <= _TALKER_VOICE_MAX_ELLIPSIS_SPAN) {
             const r = _talker_voice_range_from_span(idx, sStart, eEnd)
-            if (r) return { range: r, end: eEnd }
+            if (r) return { range: r, start: sStart, end: eEnd }
           }
         }
       }
@@ -1995,7 +2029,7 @@ function _talker_voice_find_quote(idx, rawQuote, fromChar = 0) {
   const exactW = _talker_voice_find_word_seq(idx.words, qWords, fromChar)
   if (exactW) {
     const r = _talker_voice_range_from_span(idx, exactW.start, exactW.end)
-    if (r) return { range: r, end: exactW.end }
+    if (r) return { range: r, start: exactW.start, end: exactW.end }
   }
 
   // 4. Longest contiguous word run fallback (>= 3 words and >= 60% of quote words)
@@ -2006,7 +2040,7 @@ function _talker_voice_find_quote(idx, rawQuote, fromChar = 0) {
         const hit = _talker_voice_find_word_seq(idx.words, qWords.slice(off, off + len), fromChar)
         if (hit) {
           const r = _talker_voice_range_from_span(idx, hit.start, hit.end)
-          if (r) return { range: r, end: hit.end }
+          if (r) return { range: r, start: hit.start, end: hit.end }
         }
       }
     }
@@ -2106,21 +2140,95 @@ function _talker_voice_complement_ranges(root, keepRanges, index = null) {
   return out
 }
 
-function _talker_voice_scroll_range(range) {
-  try {
-    const rect = range.getBoundingClientRect()
-    if (!rect || (rect.width === 0 && rect.height === 0)) return
-    const pad = 48
-    if (rect.top >= pad && rect.bottom <= window.innerHeight - pad) return
-    const elemType = typeof Node != 'undefined' ? Node.ELEMENT_NODE : 1
-    const startEl =
-      range.startContainer.nodeType === elemType
-        ? range.startContainer
-        : range.startContainer.parentElement ?? range.startContainer.parent ?? null
-    if (startEl && typeof startEl.scrollIntoView == 'function') {
-      startEl.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' })
+function _talker_voice_span_text(idx, start, end) {
+  if (!idx || !Array.isArray(idx.nodes) || !Array.isArray(idx.offsets)) return ''
+  const lo = Math.max(0, Number(start) || 0), hi = Math.min(idx.nodes.length, Number(end) || 0)
+  let out = ''
+  for (let i = lo; i < hi; i++) {
+    const node = idx.nodes[i]
+    out += node && typeof node.nodeValue == 'string' ? node.nodeValue[idx.offsets[i]] ?? '' : ' '
+  }
+  return out.replace(/\s+/g, ' ').trim()
+}
+
+function _talker_voice_clip(str, limit, fromEnd = false) {
+  if (str.length <= limit) return str
+  const lim = Math.max(0, limit)
+  if (!fromEnd) {
+    const cut = lim > 0 && str.charCodeAt(lim - 1) >= 0xd800 && str.charCodeAt(lim - 1) <= 0xdbff ? lim - 1 : lim
+    return str.slice(0, cut).trimEnd()
+  }
+  let start = Math.max(0, str.length - lim)
+  if (start > 0 && start < str.length && str.charCodeAt(start) >= 0xdc00 && str.charCodeAt(start) <= 0xdfff) start++
+  return str.slice(start).trimStart()
+}
+
+function _talker_voice_hint_snippet(raw, { mode = 'both', maxChars = 60 } = {}) {
+  const clean = String(raw ?? '').replace(/\s+/g, ' ').trim()
+  if (!clean) return ''
+  const limit = Math.max(8, Math.floor(maxChars)), words = clean.split(' ')
+  if (mode === 'start') {
+    if (words.length <= 4 && clean.length <= limit) return clean
+    for (let k = Math.min(4, words.length - 1); k >= 1; k--) {
+      const cand = words.slice(0, k).join(' ') + ' ...'
+      if (cand.length <= limit) return cand
     }
-  } catch {}
+    return _talker_voice_clip(clean, Math.max(1, limit - 4)) + ' ...'
+  }
+  if (words.length <= 6 && clean.length <= limit) return clean
+  for (const [hc, tc] of [[3, 2], [2, 2], [2, 1], [1, 1]]) {
+    if (hc + tc >= words.length) continue
+    const cand = words.slice(0, hc).join(' ') + ' ... ' + words.slice(-tc).join(' ')
+    if (cand.length <= limit) return cand
+  }
+  const avail = Math.max(2, limit - 5), headLen = Math.ceil(avail / 2)
+  return _talker_voice_clip(clean, headLen) + ' ... ' + _talker_voice_clip(clean, Math.max(1, avail - headLen), true)
+}
+
+function _talker_voice_format_hint({ beforeFirst = false, clear = false, found = [], missing = [] } = {}) {
+  if (beforeFirst) return _TALKER_VOICE_HINT_BEFORE
+  if (clear) return _TALKER_VOICE_HINT_CLEARED
+  const norm = xs => (Array.isArray(xs) ? xs.map(s => String(s ?? '').replace(/\s+/g, ' ').trim()).filter(Boolean) : [])
+  const fList = norm(found), mList = norm(missing)
+  if (!fList.length && !mList.length) return _TALKER_VOICE_HINT_CLEARED
+  const per = fList.length + mList.length > 1 ? 44 : 72
+  const fmt = (xs, cap, mode) =>
+    xs.slice(0, cap).map(s => `"${_talker_voice_hint_snippet(s, { mode, maxChars: per })}"`).join(' + ') +
+    (xs.length > cap ? ` (+${xs.length - cap} more)` : '')
+  const out = !mList.length
+    ? `Lit: ${fmt(fList, 2, 'both')}`
+    : !fList.length
+      ? `Nothing lit (not found: ${fmt(mList, 2, 'start')})`
+      : `Lit: ${fmt(fList, 1, 'both')} (not found: ${fmt(mList, 1, 'start')})`
+  return out.length > _TALKER_VOICE_HINT_MAX ? _talker_voice_clip(out, _TALKER_VOICE_HINT_MAX - 3) + '...' : out
+}
+
+function _talker_voice_scroll_delta(rect, viewH, panelTop = null, pad = _TALKER_VOICE_SCROLL_PAD) {
+  if (!rect || !Number.isFinite(rect.top) || !Number.isFinite(rect.bottom) || (rect.width === 0 && rect.height === 0)) return 0
+  const vh = Number(viewH)
+  if (!Number.isFinite(vh) || vh <= 0) return 0
+  const bandTop = pad
+  const bandBottom = Math.max(bandTop, (Number.isFinite(panelTop) && panelTop > 0 && panelTop < vh ? panelTop : vh) - pad)
+  if (rect.top >= bandTop && rect.bottom <= bandBottom) return 0
+  const rectH = Number.isFinite(rect.height) && rect.height >= 0 ? rect.height : Math.max(0, rect.bottom - rect.top)
+  const bandH = bandBottom - bandTop
+  const targetTop = rectH >= bandH ? bandTop : Math.max(bandTop, Math.min(bandTop + Math.round(bandH * 0.2), bandBottom - rectH))
+  const delta = Math.round(rect.top - targetTop)
+  return Math.abs(delta) >= 1 ? delta : 0
+}
+
+function _talker_voice_scroll_range(range, { panelTop = null } = {}) {
+  try {
+    if (!range || typeof range.getBoundingClientRect != 'function') return false
+    const delta = _talker_voice_scroll_delta(range.getBoundingClientRect(), typeof window != 'undefined' ? window.innerHeight : 0, panelTop)
+    if (!delta || typeof document == 'undefined') return false
+    const scroller = document.body?.scrollHeight > document.body?.clientHeight + 1 ? document.body : document.scrollingElement
+    if (typeof scroller?.scrollBy != 'function') return false
+    scroller.scrollBy({ top: delta, behavior: 'smooth' })
+    return true
+  } catch {
+    return false
+  }
 }
 
 // The one class lookup permitted on the handed section frame: its `.inert-markdown` child
@@ -2365,6 +2473,7 @@ function _talker_initial_state() {
     readStage: '',
     readTarget: '',
     readLive: false,
+    readHint: '',
     canPlay: false,
   }
 }
@@ -2424,6 +2533,7 @@ function _talker_transition(state, event) {
         readStage: '',
         readTarget: '',
         readLive: false,
+        readHint: '',
         status: event.status ?? 'Starting microphone...',
       }
     case 'MIC_READY':
@@ -2446,8 +2556,11 @@ function _talker_transition(state, event) {
         readStage: '',
         readTarget: '',
         readLive: false,
+        readHint: '',
         status: event.status ?? '',
       }
+    case 'SET_THREAD':
+      return { ...state, thread: nextThread }
     case 'TRANSCRIPT':
       if (state.phase !== 'listening') return state
       return {
@@ -2476,6 +2589,7 @@ function _talker_transition(state, event) {
         readStage: '',
         readTarget: '',
         readLive: false,
+        readHint: '',
         status: event.status ?? 'Creating chat...',
       }
     case 'WAIT_STATUS':
@@ -2495,6 +2609,7 @@ function _talker_transition(state, event) {
         readStage: event.readStage ?? 'summarizing',
         readTarget: typeof event.readTarget == 'string' ? event.readTarget : '',
         readLive: !!event.readLive,
+        readHint: typeof event.readHint == 'string' ? event.readHint : '',
         draft: '',
         quote: '',
         finalText: '',
@@ -2509,11 +2624,25 @@ function _talker_transition(state, event) {
       return {
         ...state,
         readStage: event.readStage ?? state.readStage,
+        readHint: event.readHint !== undefined ? (typeof event.readHint == 'string' ? event.readHint : '') : state.readHint,
         status: event.status !== undefined ? event.status : state.status,
       }
+    case 'READ_HINT': {
+      if (state.phase !== 'reading') return state
+      const nextHint = typeof event.readHint == 'string' ? event.readHint : ''
+      return nextHint === state.readHint ? state : { ...state, readHint: nextHint }
+    }
     case 'READ_DONE':
       if (state.phase !== 'reading') return state
-      return { ...state, phase: 'idle', readStage: '', readTarget: '', readLive: false, status: event.status ?? '' }
+      return {
+        ...state,
+        phase: 'idle',
+        readStage: '',
+        readTarget: '',
+        readLive: false,
+        readHint: '',
+        status: event.status ?? '',
+      }
     case 'STOP_READ':
       if (state.phase !== 'reading') return state
       return {
@@ -2522,6 +2651,7 @@ function _talker_transition(state, event) {
         readStage: '',
         readTarget: '',
         readLive: false,
+        readHint: '',
         status: event.status ?? 'Stopped.',
       }
     case 'DISCARD_DRAFT':
@@ -2553,6 +2683,7 @@ function _talker_transition(state, event) {
         readStage: '',
         readTarget: '',
         readLive: false,
+        readHint: '',
         status: event.status ?? 'Cancelled.',
       }
     }
@@ -2582,6 +2713,7 @@ function _talker_transition(state, event) {
         readStage: '',
         readTarget: '',
         readLive: false,
+        readHint: '',
         status: event.status ?? 'Error.',
       }
     }
@@ -2604,6 +2736,7 @@ function _talker_transition(state, event) {
         readStage: '',
         readTarget: '',
         readLive: false,
+        readHint: '',
         status: '',
       }
     default:
@@ -3310,6 +3443,9 @@ function _talker_reconcile() {
     return
   }
   if (window._voice_talk !== held.fn) window._voice_talk = held.fn
+  if (held.targetChangedFn && window._voice_talk_target_changed !== held.targetChangedFn) {
+    window._voice_talk_target_changed = held.targetChangedFn
+  }
   if (typeof window._voice != 'function') {
     window._voice = held.voiceFn
   } else if (window._voice !== held.voiceFn) {
@@ -3325,6 +3461,7 @@ function _talker_create() {
     disposed: false,
     fn: null,
     voiceFn: null,
+    targetChangedFn: null,
     state: _talker_initial_state(),
     sync: null,
     withdrawVoice: null,
@@ -3332,13 +3469,16 @@ function _talker_create() {
   }
 
   let gen = 0
+  let pendingPromptGen = 0
   let audioGen = 0
   let activeRead = null
   let readCache = null
+  let readScrollGuard = null
   let pendingLiveReply = null
   let pendingLiveHandoff = null
   let dimmedEl = null
   let activeVoiceEl = null
+  let waitingVoiceEl = null
   let capture = null
   let pollTimer = null
   let pollFn = null
@@ -3784,7 +3924,7 @@ function _talker_create() {
     e.stopPropagation()
   }
   const isNodeInOwnUi = node => {
-    if (!node) return false
+    if (!node || node === window || node === document) return false
     for (const root of [panel, launcher, cover]) {
       if (!root) continue
       if (node === root) return true
@@ -3796,7 +3936,9 @@ function _talker_create() {
       let cur = node
       while (cur) {
         if (cur === root) return true
-        cur = cur.parentNode ?? cur.parent ?? null
+        const next = cur.parentNode ?? cur.parent ?? null
+        if (!next || next === cur) break
+        cur = next
       }
     }
     return false
@@ -3860,6 +4002,10 @@ function _talker_create() {
       render()
       return
     }
+    dispatch({ type: 'OPEN_IDLE', thread: readSelectedThread(self.state.thread) })
+    if (self.state.open && isMediaActive()) startKeepaliveAudio()
+  }
+  function readSelectedThread(currentThread) {
     let picked = null
     try {
       const targetFn = window._voice_talk_target
@@ -3870,14 +4016,21 @@ function _talker_create() {
     } catch {
       picked = null
     }
-    dispatch(
-      picked
-        ? { type: 'OPEN_IDLE', thread: picked }
-        : self.state.thread?.unnamed === true
-          ? { type: 'OPEN_IDLE', thread: null }
-          : { type: 'OPEN_IDLE' }
-    )
-    if (self.state.open && isMediaActive()) startKeepaliveAudio()
+    if (picked) return picked
+    if (currentThread?.unnamed === true) return null
+    return currentThread ?? null
+  }
+  const threadStamp = t => (t ? `${_talker_thread_key(t)}|${t.name ?? ''}` : '')
+  function syncSelectedTarget() {
+    if (self.disposed || !_talker_live()) return
+    const st = self.state
+    if (!st.open || st.phase !== 'idle' || st.finalizing || st.draft || st.quote || st.newChat || (pendingPromptGen && pendingPromptGen === gen)) return
+    const nextThread = readSelectedThread(st.thread)
+    if (threadStamp(nextThread) !== threadStamp(st.thread)) {
+      dispatch({ type: 'SET_THREAD', thread: nextThread })
+      return
+    }
+    if ((readVoiceReady() || !!readCache) !== st.canPlay) render()
   }
   launcher.addEventListener('pointerdown', stopProp)
   launcher.addEventListener('mousedown', preventTake)
@@ -4000,6 +4153,24 @@ function _talker_create() {
     } catch {}
   }
 
+  function clearReadWait() {
+    if (!waitingVoiceEl) return
+    const el = waitingVoiceEl
+    waitingVoiceEl = null
+    try {
+      el.removeAttribute(_TALKER_WAIT_ATTR)
+    } catch {}
+  }
+
+  function setReadWait(el) {
+    if (waitingVoiceEl && waitingVoiceEl !== el) clearReadWait()
+    try {
+      if (!el || !_talker_is_connected_el(el)) return
+      el.setAttribute(_TALKER_WAIT_ATTR, '')
+      waitingVoiceEl = el
+    } catch {}
+  }
+
   function applyReadDim(scope, dimRanges, softDim) {
     if (dimmedEl && dimmedEl !== scope) {
       try {
@@ -4025,55 +4196,164 @@ function _talker_create() {
     return false
   }
 
-  function createReadCueSync(scope, cues, { softDim = false, autoScroll = true } = {}) {
+  function readPanelTopBound() {
+    if (panel.hidden || typeof panel.getBoundingClientRect != 'function') return null
+    try {
+      const vh = Number(window.innerHeight), r = panel.getBoundingClientRect()
+      if (r?.height > 0 && r.top > 0 && (!(vh > 0) || (r.top < vh && r.bottom > vh * 0.5))) return r.top
+    } catch {}
+    return null
+  }
+
+  function detachReadScrollGuard() {
+    const g = readScrollGuard
+    if (!g) return
+    readScrollGuard = null
+    for (const [type, fn] of g.entries) {
+      try { window.removeEventListener?.(type, fn, g.opts) } catch {}
+    }
+  }
+
+  function attachReadScrollGuard() {
+    detachReadScrollGuard()
+    const g = { fingerDown: false, manualAt: null, opts: { capture: true, passive: true }, entries: [] }
+    const hasOutsideTouch = touches => {
+      if (!touches || typeof touches.length != 'number') return null
+      for (let i = 0; i < touches.length; i++) if (!isNodeInOwnUi(touches[i]?.target)) return true
+      return false
+    }
+    const noteInput = () => { g.manualAt = readClockNowMs() }
+    const onInput = e => { if (!isNodeInOwnUi(e?.target)) noteInput() }
+    const onKey = e => { if ((e?.key !== 'Enter' && e?.key !== ' ') || !isNodeInOwnUi(e?.target)) noteInput() }
+    const onTouchStart = e => {
+      const out = hasOutsideTouch(e?.touches)
+      g.fingerDown = out !== null ? out : !isNodeInOwnUi(e?.target)
+      onInput(e)
+    }
+    const onTouchEnd = e => {
+      const out = hasOutsideTouch(e?.touches)
+      g.fingerDown = out !== null ? out : false
+      if (e?.type === 'touchend') onInput(e)
+    }
+    g.entries = [
+      ['pointerdown', onInput],
+      ['touchstart', onTouchStart],
+      ['touchmove', onInput],
+      ['touchend', onTouchEnd],
+      ['touchcancel', onTouchEnd],
+      ['wheel', noteInput],
+      ['keydown', onKey],
+    ]
+    for (const [type, fn] of g.entries) {
+      try { window.addEventListener?.(type, fn, g.opts) } catch {}
+    }
+    readScrollGuard = g
+  }
+
+  function canAutoScrollRead() {
+    const g = readScrollGuard
+    if (!g) return true
+    if (g.fingerDown) return false
+    return g.manualAt == null || readClockNowMs() - g.manualAt >= _TALKER_VOICE_MANUAL_SCROLL_MS || readClockNowMs() < g.manualAt
+  }
+
+  function setReadHint(nextHint) {
+    const h = typeof nextHint == 'string' ? nextHint : ''
+    if (self.state.phase !== 'reading' || self.state.readHint === h) return
+    dispatch({ type: 'READ_HINT', readHint: h })
+  }
+
+  function createReadCueSync(
+    scope,
+    cues,
+    { softDim = false, autoScroll = true, canScroll = null, getPanelTop = null } = {}
+  ) {
     if (!scope || !_talker_is_connected_el(scope) || !_talker_has_highlights() || !Array.isArray(cues) || !cues.length) {
       return null
     }
+    const wantHint = !softDim
     const idx = _talker_voice_index_text(scope)
     let cursor = 0
     const resolved = []
     for (const cue of cues) {
       if (!cue || cue.clear) {
-        resolved.push([])
+        resolved.push({ clear: true, items: [] })
         continue
       }
       const quotes = Array.isArray(cue.quotes) && cue.quotes.length ? cue.quotes : cue.quote ? [cue.quote] : []
-      const ranges = []
+      const items = []
       for (const q of quotes) {
         const hit = _talker_voice_find_quote(idx, q, cursor)
         if (hit) {
           cursor = hit.end
-          ranges.push(hit.range)
+          items.push({ quote: q, range: hit.range, text: wantHint ? _talker_voice_span_text(idx, hit.start, hit.end) : '' })
+        } else {
+          items.push({ quote: q, range: null, text: '' })
         }
       }
-      resolved.push(ranges)
+      resolved.push({ clear: false, items })
+    }
+    const liveFor = cueIdx => {
+      const entry = resolved[cueIdx]
+      if (!entry || entry.clear) return { clear: true, ranges: [], found: [], missing: [] }
+      const connected = _talker_is_connected_el(scope)
+      const ranges = []
+      const found = []
+      const missing = []
+      for (const it of entry.items) {
+        let ok = false
+        if (connected && it.range) {
+          try {
+            ok =
+              it.range.startContainer?.isConnected !== false &&
+              it.range.endContainer?.isConnected !== false &&
+              (typeof it.range.getClientRects != 'function' || it.range.getClientRects().length > 0)
+          } catch {
+            ok = false
+          }
+        }
+        if (ok) {
+          ranges.push(it.range)
+          found.push(it.text)
+        } else {
+          missing.push(it.quote)
+        }
+      }
+      return { clear: false, ranges, found, missing }
+    }
+    const scrollFirst = ranges => {
+      if (!autoScroll || !ranges.length) return false
+      if (typeof canScroll == 'function' && !canScroll()) return false
+      const panelTop = typeof getPanelTop == 'function' ? getPanelTop() : null
+      return _talker_voice_scroll_range(ranges[0], { panelTop })
     }
     return {
       paint(cueIdx) {
         const cue = cues[cueIdx]
-        if (!cue || cue.clear || !_talker_is_connected_el(scope)) {
+        if (!cue) {
           clearReadHighlight()
-          return 0
+          return { count: 0, hint: _TALKER_VOICE_HINT_BEFORE }
         }
-        const ranges = (resolved[cueIdx] || []).filter(r => {
-          try {
-            return (
-              r.startContainer?.isConnected !== false &&
-              r.endContainer?.isConnected !== false &&
-              (typeof r.getClientRects != 'function' || r.getClientRects().length > 0)
-            )
-          } catch {
-            return false
-          }
-        })
-        if (!ranges.length) {
+        if (cue.clear) {
           clearReadHighlight()
-          return 0
+          return { count: 0, hint: _TALKER_VOICE_HINT_CLEARED }
         }
-        const dimRanges = _talker_voice_complement_ranges(scope, ranges, idx)
+        const live = liveFor(cueIdx)
+        const hint = wantHint ? _talker_voice_format_hint({ clear: false, found: live.found, missing: live.missing }) : ''
+        if (!live.ranges.length) {
+          clearReadHighlight()
+          return { count: 0, hint }
+        }
+        const dimRanges = _talker_voice_complement_ranges(scope, live.ranges, idx)
         applyReadDim(scope, dimRanges, softDim)
-        if (autoScroll) _talker_voice_scroll_range(ranges[0])
-        return ranges.length
+        scrollFirst(live.ranges)
+        return { count: live.ranges.length, hint }
+      },
+      scrollCue(cueIdx) {
+        const cue = cues[cueIdx]
+        if (!cue || cue.clear) return false
+        const live = liveFor(cueIdx)
+        return scrollFirst(live.ranges)
       },
     }
   }
@@ -4146,7 +4426,7 @@ function _talker_create() {
     return activeIdx
   }
 
-  function syncReadCue(read, posSec, { monotonic = true, lightFirst = false } = {}) {
+  function syncReadCue(read, posSec, { monotonic = true, lightFirst = false, fromSeek = false } = {}) {
     if (!read || activeRead !== read || self.disposed || !_talker_live()) return
     if (!read.cueSync || !read.cues.length) {
       clearReadHighlight()
@@ -4163,14 +4443,23 @@ function _talker_create() {
     }
     if (activeIdx !== read.lastCueIdx) {
       read.lastCueIdx = activeIdx
-      if (activeIdx >= 0) read.cueSync.paint(activeIdx)
-      else clearReadHighlight()
+      if (activeIdx >= 0) {
+        const res = read.cueSync.paint(activeIdx)
+        if (!read.isDirect) setReadHint(res?.hint ?? '')
+      } else {
+        clearReadHighlight()
+        if (!read.isDirect) setReadHint(_TALKER_VOICE_HINT_BEFORE)
+      }
+    } else if (fromSeek && activeIdx >= 0) {
+      read.cueSync.scrollCue?.(activeIdx)
     }
   }
 
   function endReading({ outcome = 'resolve', status = '', dispatchState = true } = {}) {
+    detachReadScrollGuard()
     const read = activeRead
     if (!read) {
+      clearReadWait()
       clearReadHighlight()
       clearReadActiveClass()
       return
@@ -4191,6 +4480,7 @@ function _talker_create() {
       } catch {}
     }
     stopAudio()
+    clearReadWait()
     clearReadHighlight()
     clearReadActiveClass()
     if (dispatchState && !self.disposed && _talker_live() && self.state.phase === 'reading') {
@@ -4212,6 +4502,7 @@ function _talker_create() {
 
   function startReadPlayback(read, entry) {
     if (activeRead !== read || self.disposed || !_talker_live()) return
+    clearReadWait()
     stopStatusSpeech()
     stopAudio()
     const playId = audioGen
@@ -4316,11 +4607,13 @@ function _talker_create() {
       if (activeRead !== read || audioGen !== playId || self.disposed || !_talker_live()) return
       endReading({ outcome: 'reject', status: 'Could not play audio.' })
     }
+    if (!read.cueSync) detachReadScrollGuard()
     dispatch({
       type: 'START_READ',
       readStage: 'playing',
       readTarget: read.targetLabel,
       readLive: read.isLive,
+      readHint: !read.isDirect && read.cueSync ? _TALKER_VOICE_HINT_BEFORE : '',
       status: 'Playing...',
     })
     if (activeRead !== read) return
@@ -4528,7 +4821,12 @@ function _talker_create() {
         targetLabel: read.targetLabel,
       }
       setReadCache(entry)
-      read.cueSync = createReadCueSync(read.scope, timedCues, { softDim, autoScroll })
+      read.cueSync = createReadCueSync(read.scope, timedCues, {
+        softDim,
+        autoScroll,
+        canScroll: canAutoScrollRead,
+        getPanelTop: readPanelTopBound,
+      })
       startReadPlayback(read, entry)
       startedPlayback = true
     } catch {
@@ -5185,6 +5483,7 @@ function _talker_create() {
       teardownCapture(capture, { reclaimKeepalive })
       capture = null
     }
+    pendingPromptGen = 0
     pendingLiveReply = null
     pendingLiveHandoff = null
     stopPoll()
@@ -5424,6 +5723,9 @@ function _talker_create() {
       transcriptEl.hidden = true
       finalEl.textContent = ''
       interimEl.textContent = ''
+      statusEl.className = 'talker-status'
+      statusEl.hidden = true
+      statusEl.textContent = ''
       return
     }
     phaseEl.textContent = _TALKER_PHASE_LABEL[st.phase] ?? 'Voice'
@@ -5434,7 +5736,7 @@ function _talker_create() {
           ? st.chatName
           : st.thread && !st.newChat
             ? st.thread.unnamed === true
-              ? 'item selected on open'
+              ? 'unnamed item'
               : st.thread.name || st.thread.label || 'follow-up'
             : 'new chat'
     const quotePrefix = _talker_is_valid_quote(st.quote) ? '"' + st.quote + '" ' : ''
@@ -5456,8 +5758,15 @@ function _talker_create() {
       finalEl.textContent = ''
       interimEl.textContent = ''
     }
-    statusEl.hidden = !st.status
-    statusEl.textContent = st.status
+    const showHint =
+      st.phase === 'reading' &&
+      (st.readStage === 'playing' || st.readStage === 'paused') &&
+      !!st.readHint &&
+      (st.status === 'Playing...' || st.status === 'Paused.')
+    const statusText = showHint ? st.readHint : st.status
+    statusEl.className = showHint ? 'talker-status talker-hint' : 'talker-status'
+    statusEl.hidden = !statusText
+    statusEl.textContent = statusText
 
     const soundsOn = isSoundsOn()
     soundsBtn.className = 'talker-switch' + (soundsOn ? ' on' : '')
@@ -5485,7 +5794,8 @@ function _talker_create() {
     const canPlay = st.phase === 'idle' && !st.draft ? readVoiceReady() || !!readCache : false
     const btnState = st.canPlay === canPlay ? st : (self.state = { ...st, canPlay })
     const buttons = _talker_buttons(btnState)
-    const key = JSON.stringify(buttons)
+    const idleStamp = btnState.phase === 'idle' ? threadStamp(btnState.thread) : ''
+    const key = JSON.stringify([idleStamp, buttons])
     if (key === renderedBtnKey) {
       syncSheet()
       return
@@ -5525,8 +5835,10 @@ function _talker_create() {
       }
       if (spec.disabled) btn.disabled = true
       const action = spec.id
+      const expectedStamp = btnState.phase === 'idle' ? idleStamp : null
       const runAction = () => {
         if (self.disposed || !_talker_live() || btn.disabled) return
+        if (expectedStamp !== null && (self.state.phase !== 'idle' || threadStamp(self.state.thread) !== expectedStamp)) return
         handleAction(action)
       }
       btn.addEventListener('mousedown', preventTake)
@@ -5633,10 +5945,13 @@ function _talker_create() {
     }
     activeRead = read
     if (scope) setReadActiveClass(scope)
+    if (entry.autoScroll && scope && _talker_has_highlights()) attachReadScrollGuard()
     unlockToneAudio()
     read.cueSync = createReadCueSync(scope, entry.timedCues, {
       softDim: entry.softDim,
       autoScroll: entry.autoScroll,
+      canScroll: canAutoScrollRead,
+      getPanelTop: readPanelTopBound,
     })
     startReadPlayback(read, entry)
   }
@@ -5842,7 +6157,7 @@ function _talker_create() {
   ) {
     const pendingLabel = parentThread
       ? parentThread.unnamed === true
-        ? 'item selected on open'
+        ? 'unnamed item'
         : parentThread.name || parentThread.label || ''
       : 'new chat'
     if (updateThreadEvent) dispatch({ ...updateThreadEvent, chatName: pendingLabel })
@@ -6560,6 +6875,7 @@ function _talker_create() {
   function promptKeysThen(openEvent, onReady, { unlockOnConfirm = false, fields = null, status = 'API keys needed.' } = {}) {
     stopActivity()
     const runGen = ++gen
+    pendingPromptGen = runGen
     let unlocked = false
     dispatch({ ...openEvent, type: 'OPEN_IDLE', status })
     _talker_ensure_keys(_talker_default_storage(), window._modal, {
@@ -6575,15 +6891,21 @@ function _talker_create() {
         : {}),
       ...(fields ? { fields } : {}),
       shouldContinue: () => runGen === gen && !self.disposed && _talker_live(),
-    }).then(keys => {
-      if (runGen !== gen || self.disposed || !_talker_live()) return
-      if (!keys) {
-        dispatch({ type: 'SET_STATUS', status: 'Keys not saved.' })
-        return
+    }).then(
+      keys => {
+        if (pendingPromptGen === runGen) pendingPromptGen = 0
+        if (runGen !== gen || self.disposed || !_talker_live()) return
+        if (!keys) {
+          dispatch({ type: 'SET_STATUS', status: 'Keys not saved.' })
+          return
+        }
+        clearReadCache()
+        onReady(keys, { skipUnlock: unlocked })
+      },
+      () => {
+        if (pendingPromptGen === runGen) pendingPromptGen = 0
       }
-      clearReadCache()
-      onReady(keys, { skipUnlock: unlocked })
-    })
+    )
   }
 
   function openKeysDialog() {
@@ -6594,7 +6916,11 @@ function _talker_create() {
     }
     const current = _talker_read_keys()
     const anySaved = !!(current.soniox || current.xai || current.gemini)
-    const runGen = gen
+    const runGen = ++gen
+    pendingPromptGen = runGen
+    const clearPending = () => {
+      if (pendingPromptGen === runGen) pendingPromptGen = 0
+    }
     if (anySaved) {
       const summary =
         `Soniox key: ${current.soniox ? 'saved' : 'not set'}. ` +
@@ -6602,6 +6928,7 @@ function _talker_create() {
         `Gemini key: ${current.gemini ? 'saved' : 'not set'}. ` +
         'Forget saved voice chat API keys from this browser?'
       window._modal(summary, { confirm: 'Forget keys', cancel: 'Cancel', background: 'cancel' }).then(res => {
+        clearPending()
         if (runGen !== gen || self.disposed || !_talker_live()) return
         if (res === true) {
           const ok = _talker_forget_keys()
@@ -6611,7 +6938,7 @@ function _talker_create() {
             ok ? null : { tone: 'fail' }
           )
         }
-      })
+      }, clearPending)
       return
     }
     window._modal('No voice chat API keys are saved in this browser.', {
@@ -6619,9 +6946,10 @@ function _talker_create() {
       cancel: 'Close',
       background: 'cancel',
     }).then(res => {
+      clearPending()
       if (runGen !== gen || self.disposed || !_talker_live() || res !== true) return
       promptKeysThen({}, () => dispatch({ type: 'SET_STATUS', status: _TALKER_KEYS_SAVED_MSG }))
-    })
+    }, clearPending)
   }
 
   function handleAction(action, opts = null) {
@@ -6637,6 +6965,7 @@ function _talker_create() {
       }
       const quote = readSelectionQuote()
       if (_talker_is_unavailable()) {
+        stopActivity()
         dispatch({ type: 'FAIL', status: _TALKER_UNAVAILABLE_MSG })
         return
       }
@@ -6719,7 +7048,7 @@ function _talker_create() {
       try {
         audio.currentTime = targetSec
       } catch {}
-      syncReadCue(activeRead, targetSec, { monotonic: false, lightFirst: activeRead.isDirect })
+      syncReadCue(activeRead, targetSec, { monotonic: false, lightFirst: activeRead.isDirect, fromSeek: true })
     } else if (action === 'read_stop') {
       if (self.state.phase !== 'reading') return
       resumeToneAudio()
@@ -6989,7 +7318,10 @@ function _talker_create() {
     }
   }
   const onPageHide = () => stopForBackground()
-  const onBlur = () => cancelPocketHold()
+  const onBlur = () => {
+    cancelPocketHold()
+    if (readScrollGuard) readScrollGuard.fingerDown = false
+  }
   const onNavChange = () => {
     if (self.disposed || !_talker_live() || !self.state.open || self.state.phase !== 'idle' || self.state.draft) return
     if ((readVoiceReady() || !!readCache) !== self.state.canPlay) render()
@@ -7204,16 +7536,23 @@ function _talker_create() {
     }
     activeRead = read
     if (scope) setReadActiveClass(scope)
+    if (autoScroll && scope && _talker_has_highlights()) attachReadScrollGuard()
 
     if (readCache && readCache.key === cacheKey) {
       readCache.scope = scope
       readCache.targetLabel = targetLabel
       if (!skipUnlock) unlockToneAudio()
-      read.cueSync = createReadCueSync(scope, readCache.timedCues, { softDim, autoScroll })
+      read.cueSync = createReadCueSync(scope, readCache.timedCues, {
+        softDim,
+        autoScroll,
+        canScroll: canAutoScrollRead,
+        getPanelTop: readPanelTopBound,
+      })
       startReadPlayback(read, readCache)
       return promise
     }
 
+    if (scope) setReadWait(scope)
     if (!skipUnlock) {
       unlockAudio()
       unlockToneAudio()
@@ -7268,9 +7607,12 @@ function _talker_create() {
       readStage: '',
       readTarget: '',
       readLive: false,
+      readHint: '',
     }
+    detachReadScrollGuard()
     stopActivity()
     clearReadCache()
+    clearReadWait()
     clearReadHighlight()
     clearReadActiveClass()
     teardownMediaSession()
@@ -7288,19 +7630,24 @@ function _talker_create() {
     coverPhaseEl.textContent = ''
     coverStatusEl.textContent = ''
     coverWakeEl.textContent = ''
+    statusEl.className = 'talker-status'
+    statusEl.textContent = ''
     unmountSheet()
     launcher.hidden = true
     launcher.remove()
     panel.remove()
     style.remove()
     if (window._voice === voiceRead) delete window._voice
+    if (window._voice_talk_target_changed === syncSelectedTarget) delete window._voice_talk_target_changed
     if (window._voice_talk === voiceTalk) delete window._voice_talk
     if (window._talker === self) delete window._talker
   }
   self.sync = render
+  self.targetChangedFn = syncSelectedTarget
 
   window._talker = self
   window._voice_talk = voiceTalk
+  window._voice_talk_target_changed = syncSelectedTarget
   if (typeof window._voice != 'function') window._voice = voiceRead
   render()
   return self
