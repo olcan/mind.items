@@ -184,8 +184,9 @@ const _todoer = _item('$id')
 //   while the other window has the focus, and the voice goes on; the strip's check looks at the
 //   window's width alone; at a width where the list's own toolbar cannot show the stop, **`v`**
 //   still calls the function, and that call is ended at the next draw. Nothing is promised about a
-//   closing tab. Each start calls `window._voice` once with a plain object holding eleven members:
+//   closing tab. Each start calls `window._voice` once with a plain object holding twelve members:
 //   `item` (`{ id, saved_id, label, name }`, `null` where absent), `text` (spoken section as above),
+//   `value` (the spoken candidate's canonical value, first line included, or `null`),
 //   `sections` (every valid section in the order of the text, decoded, first line included),
 //   `asked` (array of strings: for every valid section whose first line is exactly `request` or
 //   `parent` and whose text after that line holds more than white space, the text after the first
@@ -224,8 +225,9 @@ const _todoer = _item('$id')
 //   (and, when `ref` with `id` and/or `saved_id` is given, that exact item alone) can start now
 //   (`!window._todoer_voice && _voice_can(_voice_target())`, requiring applied and live MindBox
 //   selections to agree), `_voice_press()` stops an active call unconditionally or starts a
-//   reading of `_voice_target()`, and `window._voice_section(id, marker)` returns the visible
-//   `[data-vault-marker]` frame for that item in this window (or `null`, setting nothing).
+//   reading of `_voice_target()`, `window._voice_section(id, value)` returns the visible
+//   `[data-vault-marker]` frame whose unique canonical `_voice_cands` value matches `value` (or
+//   `null`, setting nothing), and `window._voice_section.visible(el)` checks drawn visibility.
 // - Voice chat (experimental): active while `window._voice_talk` is a function. `_talk_kind(item)` uses
 //   `chatty` (`window._customize_child(item, label + '/0 ')` returns a non-empty string) and `named`
 //   (`item.saved_id` is set and `item.name` starts with a hash sign, the app's uniqueness flag): `follow`
@@ -255,9 +257,10 @@ const _todoer = _item('$id')
 //   conditions, and resolves to `{ id, saved_id, label, name }` or `null`.
 //   Calls optional `window._voice_talk_target_changed?.()` once per applied selection change in
 //   `__bin_buttons` and `_send_retire` (never throws; skipped while debounced or unchanged).
-//   Also exposes `window._voice_talk_goto(id)` (set in `_row_keys` and `_on_welcome`, never throws):
+//   Also exposes `window._voice_talk_goto(id, opts)` (set in `_row_keys` and `_on_welcome`, never throws):
 //   returns `false` on invalid/missing ids or fixed views, scrolls an already-targeted item into view
-//   via `_notify_show_here(item, null)`, else delegates to `_select_item(item)`.
+//   via `_notify_show_here(item, null)`, else opens locally (`_open_here` when `opts?.local`, used while
+//   reading) or delegates to `_select_item(item)`.
 //   Also exposes `window._voice_talk_selected`, `window._voice_talk_ensure_name`, and
 //   `window._voice_talk_child_header` at the same two
 //   places (never throw/reject, no dialogs, no item content written on selection): `_voice_talk_selected`
@@ -3149,12 +3152,20 @@ function _voice_section(element, marker) {
   for (const el of element.querySelectorAll('[data-vault-marker]') ?? []) if (el?.getAttribute?.('data-vault-marker') === marker) { if (hit) return null; hit = el }
   return hit
 }
-function _voice_section_for(id, marker = null) {
+function _voice_drawn(el) {
+  try { return !!el && el.isConnected !== false && !el.classList?.contains?.('hidden') && !el.closest?.('.super-container.hidden, .column.hidden, [hidden]') }
+  catch { return false }
+}
+function _voice_section_for(id, value = null) {
   try {
-    if (typeof id != 'string' || !id) return null
+    if (typeof id != 'string' || !id || typeof value != 'string') return null
     const item = _item(id, { silent: true }), el = item?.elem
-    if (!el || el.isConnected === false || el.classList?.contains?.('hidden') || el.closest?.('.column.hidden, [hidden]')) return null
-    return _voice_section(el, typeof marker == 'string' && marker ? marker : _voice_read(item, true)?.cand?.marker)
+    if (!_voice_drawn(el)) return null
+    const cands = _voice_cands(item)
+    if (!cands) return null
+    let hit = null
+    for (const c of cands) { if (c.canonical === true && c.value === value) { if (hit) return null; hit = c } }
+    return hit ? _voice_section(el, hit.marker) : null
   } catch { return null }
 }
 function _voice_payload(item, signal, read = _voice_read(item)) {
@@ -3163,8 +3174,8 @@ function _voice_payload(item, signal, read = _voice_read(item)) {
   for (const c of read.cands) { out += item.text.slice(pos, c.start); pos = c.end + (item.text[c.end] == '\n' ? 1 : 0) }
   const { sections, asked, text, cand } = read, own = (out + item.text.slice(pos)).trim(), context = _voice_context(item)
   const element = _voice_own_target(item) ? item.elem ?? null : null
-  const section = _voice_section(element, cand?.marker)
-  return { item: { id: item.id || null, saved_id: item.saved_id || null, label: item.label || null, name: item.name || null }, text, sections, asked, own, context, background: _VOICE_BG, prompt: _voice_build_prompt(item, text, sections, asked, own, context), element, section, signal }
+  const section = _voice_drawn(element) ? _voice_section(element, cand?.marker) : null
+  return { item: { id: item.id || null, saved_id: item.saved_id || null, label: item.label || null, name: item.name || null }, text, value: typeof cand?.value == 'string' ? cand.value : null, sections, asked, own, context, background: _VOICE_BG, prompt: _voice_build_prompt(item, text, sections, asked, own, context), element, section, signal }
 }
 function _voice_check_strip(sync = false) {
   if (typeof window == 'undefined' || !window._todoer_voice || _voice_owns_controls()) return
@@ -3461,13 +3472,13 @@ async function _talk_name(target) {
     clear()
   }
 }
-function _talk_goto(id) {
+function _talk_goto(id, opts = null) {
   try {
     if (typeof id != 'string' || !id || _notify_fixed_view()) return false
     const item = _item(id, { silent: true })
     if (!item) return false
     if (_notify_is_target(item)) return (_notify_show_here(item, null), true)
-    return !!_select_item(item)
+    return !!(opts?.local ? _open_here(item) : _select_item(item))
   } catch { return false }
 }
 const _talk_scan_max = 2000
@@ -4157,7 +4168,7 @@ function _row_keys() {
   ;(window._shortcuts ??= {}).todoer = _ROW_SHORTCUTS // (what the shortcuts item's menu lists for this item)
   if (typeof _voice_ready == 'function') window._voice_ready = _voice_ready
   if (typeof _voice_press_key == 'function') window._voice_press = _voice_press_key
-  if (typeof _voice_section_for == 'function') window._voice_section = _voice_section_for
+  if (typeof _voice_section_for == 'function') { if (typeof _voice_drawn == 'function') _voice_section_for.visible = _voice_drawn; window._voice_section = _voice_section_for }
   if (typeof _talk_target == 'function') window._voice_talk_target = _talk_target
   if (typeof _talk_name == 'function') window._voice_talk_name = _talk_name
   if (typeof _talk_goto == 'function') window._voice_talk_goto = _talk_goto
@@ -4645,7 +4656,7 @@ function _on_welcome() {
   }
   if (typeof _voice_ready == 'function') window._voice_ready = _voice_ready
   if (typeof _voice_press_key == 'function') window._voice_press = _voice_press_key
-  if (typeof _voice_section_for == 'function') window._voice_section = _voice_section_for
+  if (typeof _voice_section_for == 'function') { if (typeof _voice_drawn == 'function') _voice_section_for.visible = _voice_drawn; window._voice_section = _voice_section_for }
   if (typeof _talk_target == 'function') window._voice_talk_target = _talk_target
   if (typeof _talk_name == 'function') window._voice_talk_name = _talk_name
   if (typeof _talk_goto == 'function') window._voice_talk_goto = _talk_goto

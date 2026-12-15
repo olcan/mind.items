@@ -60,8 +60,8 @@
 //   rechecks that the same item is still selected and silently assigns the default label before
 //   creating the child chat. A refused naming creates no child (a cancel observed before child
 //   creation prevents the child while leaving the assigned label). Tapping `.talker-target` invokes
-//   optional `window._voice_talk_goto(id)` (falling back to `MindBox.set(name, { scroll: true })`
-//   for named items when absent) without disturbing panel state.
+//   optional `window._voice_talk_goto(id, opts)` (passing `{ local: true }` while reading; falling
+//   back to `MindBox.set(name, { scroll: true })` for unique `#`-named items when absent) without disturbing panel state.
 // - Selection quote: exposes `window._voice_talk.selectionQuote()` (synchronous, never throws,
 //   excludes selections inside this item's own UI, validates the plain allowlist) beside
 //   `supportsText`. At the press that starts a message (`Talk`, `New`, `Tell`, or a
@@ -93,9 +93,11 @@
 //   only when the detected reply's cleaned spoken text matches the arrived reply, else speaking
 //   the arrived reply without a frame); otherwise it runs directly without a frame (never
 //   unlocking audio or prompting for keys). While a reading has no visible element, it checks
-//   optional `window._voice_section(id, marker)` on cue changes/seeks and at most once per second
-//   between cues to attach or rebind highlights, active class, and scroll guard (showing `Item not
-//   on page` in the summarized hint while away) and cleans whichever element it holds on end. Live readings offer
+//   optional `window._voice_section(id, value)` (matching the payload's `value` for summarized
+//   reads or the detected reply's value for direct reads) and `window._voice_section.visible(el)`
+//   on cue changes/seeks and at most once per second
+//   between cues (keeping one scroll guard for the whole summarized reading, showing `No visible
+//   passage` when no matching frame is drawn) and cleans whichever element it holds on end. Live readings offer
 //   `Talk` alongside reading controls and stop for good on earbud `play`/`pause` (so the next tap
 //   talks), whereas `Play`-started readings pause and resume on earbud `play`/`pause`.
 // - Keys: `mindpage_soniox_api_key`, `mindpage_xai_api_key`, and `mindpage_gemini_api_key` in
@@ -289,7 +291,7 @@ const _TALKER_VOICE_MAX_ELLIPSIS_SPAN = 1500
 const _TALKER_VOICE_HINT_MAX = 120
 const _TALKER_VOICE_HINT_BEFORE = 'Nothing lit (no passage named yet)'
 const _TALKER_VOICE_HINT_CLEARED = 'Nothing lit (cleared)'
-const _TALKER_VOICE_HINT_AWAY = 'Item not on page'
+const _TALKER_VOICE_HINT_AWAY = 'No visible passage'
 const _TALKER_VOICE_REBIND_MS = 1000
 const _TALKER_VOICE_SCROLL_PAD = 48
 const _TALKER_VOICE_MANUAL_SCROLL_MS = 3000
@@ -3563,15 +3565,15 @@ function _talker_create() {
         : st.phase === 'waiting' ? (typeof st.chatId == 'string' && st.chatId ? { id: st.chatId, name: st.chatName } : null)
           : st.thread && !st.newChat ? st.thread : null
     const id = typeof src?.id == 'string' && src.id ? src.id : null
-    const name = src?.unnamed === true ? null : hashName(src?.name) || hashName(src?.label)
-    if (typeof window._voice_talk_goto == 'function') return id || name ? { ref: id || name, hook: true } : null
+    const name = src?.unnamed === true ? null : hashName(src?.name)
+    if (typeof window._voice_talk_goto == 'function') return id || name ? { ref: id || name, hook: true, local: st.phase === 'reading' } : null
     return name && typeof window.MindBox?.set == 'function' ? { ref: name, hook: false } : null
   }
   targetEl.addEventListener('click', e => {
     e.stopPropagation()
     const nav = !self.disposed && _talker_live() ? targetNav(self.state) : null
     if (!nav) return
-    try { nav.hook ? window._voice_talk_goto(nav.ref) : window.MindBox.set(nav.ref, { scroll: true }) } catch {}
+    try { nav.hook ? (nav.local ? window._voice_talk_goto(nav.ref, { local: true }) : window._voice_talk_goto(nav.ref)) : window.MindBox.set(nav.ref, { scroll: true }) } catch {}
   })
   headEl.appendChild(phaseEl)
   headEl.appendChild(targetEl)
@@ -4118,6 +4120,10 @@ function _talker_create() {
   function isScopeVisibleOnPage(el) {
     if (!_talker_is_connected_el(el)) return false
     try {
+      const drawn = window._voice_section?.visible
+      if (typeof drawn == 'function' && !drawn(el)) return false
+    } catch {}
+    try {
       if (typeof el.closest == 'function' && el.closest('[hidden]')) return false
       if (typeof el.getClientRects == 'function' && el.getClientRects().length === 0) return false
     } catch {}
@@ -4456,33 +4462,32 @@ function _talker_create() {
     createReadCueSync(r.scope, r.cues, { softDim: r.isDirect, autoScroll: !r.isDirect, canScroll: canAutoScrollRead, getPanelTop: readPanelTopBound })
   const awayHint = r =>
     !r.isDirect && _talker_has_highlights() && r.cues.length > 0 &&
-    (r.hadScope || (!!r.targetItem?.id && r.sectionMarker !== null && typeof window._voice_section == 'function'))
+    (r.hadScope || (!!r.targetItem?.id && typeof r.sectionValue == 'string' && typeof window._voice_section == 'function'))
   const detachReadScope = r => {
     if (!r.scope && !r.cueSync) return
     r.scope = r.cueSync = null
     clearReadHighlight(); clearReadActiveClass(); clearReadWait()
   }
   function ensureReadScope(read, { force = false } = {}) {
-    if (read.scope && !isScopeVisibleOnPage(read.scope)) detachReadScope(read)
-    if (read.scope && read.cueSync) return false
+    const now = readClockNowMs()
+    const due = force || read.lastProbeAt == null || now - read.lastProbeAt >= _TALKER_VOICE_REBIND_MS
+    if (read.scope && (!_talker_is_connected_el(read.scope) || (due && !isScopeVisibleOnPage(read.scope)))) detachReadScope(read)
+    if (read.scope && read.cueSync) {
+      if (due) read.lastProbeAt = now
+      return false
+    }
     const id = typeof read.targetItem?.id == 'string' && read.targetItem.id ? read.targetItem.id : null
-    if (!read.scope && _talker_has_highlights() && read.cues.length && id && read.sectionMarker !== null) {
-      const now = readClockNowMs()
-      if (force || read.lastProbeAt == null || now - read.lastProbeAt >= _TALKER_VOICE_REBIND_MS) {
-        read.lastProbeAt = now
-        let sec = null
-        try { if (typeof window._voice_section == 'function') sec = window._voice_section(id, read.sectionMarker || null) } catch {}
-        const scope = _talker_voice_scope(sec)
-        if (isScopeVisibleOnPage(scope)) {
-          if (read.sectionMarker === '') read.sectionMarker = _talker_voice_marker(sec) ?? ''
-          read.scope = scope; read.hadScope = true; setReadActiveClass(scope)
-          if (!read.isDirect && !readScrollGuard) attachReadScrollGuard()
-          read.cueSync = buildReadCueSync(read)
-          return true
-        }
+    if (!read.scope && due && _talker_has_highlights() && read.cues.length && id && typeof read.sectionValue == 'string') {
+      read.lastProbeAt = now
+      let sec = null
+      try { if (typeof window._voice_section == 'function') sec = window._voice_section(id, read.sectionValue) } catch {}
+      const scope = _talker_voice_scope(sec)
+      if (isScopeVisibleOnPage(scope)) {
+        read.scope = scope; read.hadScope = true; setReadActiveClass(scope)
+        read.cueSync = buildReadCueSync(read)
+        return true
       }
     }
-    if (!read.scope) detachReadScrollGuard()
     return false
   }
 
@@ -4676,9 +4681,12 @@ function _talker_create() {
       endReading({ outcome: 'reject', status: 'Could not play audio.' })
     }
     if (read.scope && !isScopeVisibleOnPage(read.scope)) detachReadScope(read)
-    if (read.scope && !read.cueSync) read.cueSync = buildReadCueSync(read)
+    if (read.scope && !read.cueSync) {
+      read.cueSync = buildReadCueSync(read)
+      read.lastProbeAt = readClockNowMs()
+    }
     if (!read.isDirect) ensureReadScope(read, { force: true })
-    if (!read.cueSync) detachReadScrollGuard()
+    if (read.isDirect || !read.cues.length || !_talker_has_highlights()) detachReadScrollGuard()
     dispatch({
       type: 'START_READ',
       readStage: 'playing',
@@ -4713,7 +4721,7 @@ function _talker_create() {
   async function runReadingPipeline(read, opts) {
     let xaiKey = opts.xaiKey
     let geminiKey = opts.geminiKey || ''
-    const { isDirect, voiceReply, prompt, model, cacheKey, softDim, autoScroll } = opts
+    const { isDirect, voiceReply, prompt, model, cacheKey } = opts
     const isStale = () =>
       activeRead !== read || self.disposed || !_talker_live() || !!read.abortCtrl?.signal?.aborted
     const liveSecrets = () => [...new Set([..._talker_secret_values(), xaiKey, geminiKey].filter(Boolean))]
@@ -4885,13 +4893,11 @@ function _talker_create() {
         duration,
         timedCues,
         stopPoints,
-        softDim,
-        autoScroll,
         isDirect,
         scope: read.scope,
         targetLabel: read.targetLabel,
         targetItem: read.targetItem,
-        sectionMarker: read.sectionMarker,
+        sectionValue: read.sectionValue,
       }
       setReadCache(entry)
       startReadPlayback(read, entry)
@@ -6001,7 +6007,7 @@ function _talker_create() {
       scope,
       targetLabel: entry.targetLabel || '',
       targetItem: entry.targetItem ?? null,
-      sectionMarker: entry.sectionMarker ?? null, hadScope: !!scope, lastProbeAt: null,
+      sectionValue: entry.sectionValue ?? null, hadScope: !!scope, lastProbeAt: null,
       isDirect: !!entry.isDirect,
       isLive: false,
       clock: createReadClock(),
@@ -6015,7 +6021,7 @@ function _talker_create() {
     }
     activeRead = read
     if (scope) setReadActiveClass(scope)
-    if (entry.autoScroll && scope && _talker_has_highlights()) attachReadScrollGuard()
+    if (!entry.isDirect && _talker_has_highlights()) attachReadScrollGuard()
     unlockToneAudio()
     startReadPlayback(read, entry)
   }
@@ -7472,6 +7478,7 @@ function _talker_create() {
     const a = arg && typeof arg == 'object' ? arg : {}
     const explicitSection = _talker_is_connected_el(a.section) ? a.section : null
     let scope = _talker_voice_scope(explicitSection)
+    if (scope && !isScopeVisibleOnPage(scope)) scope = null
     let voiceReply = _talker_voice_detect_reply(a.item, explicitSection)
     if (isLive && typeof liveReplyText == 'string') {
       const arrivedSpoken = _talker_voice_prepare_reply(liveReplyText)
@@ -7480,6 +7487,7 @@ function _talker_create() {
       voiceReply = {
         spoken: arrivedSpoken,
         marker: sameSpoken ? voiceReply.marker : null,
+        candValue: sameSpoken ? voiceReply.rawReply : null,
         rawReply: liveReplyText,
       }
     }
@@ -7527,9 +7535,7 @@ function _talker_create() {
           ? a.item.name
           : ''
     const targetItem = a.item && typeof a.item == 'object' ? { id: a.item.id ?? null, label: a.item.label ?? null, name: a.item.name ?? null } : null
-    const sectionMarker = isDirect ? voiceReply.marker : explicitSection ? _talker_voice_marker(explicitSection) : ''
-    const softDim = isDirect
-    const autoScroll = !isDirect
+    const sectionValue = isDirect ? (isLive ? voiceReply.candValue : voiceReply.rawReply) : typeof a.value == 'string' ? a.value : null
     let prompt = ''
     let model = ''
     let cacheKey = ''
@@ -7577,7 +7583,7 @@ function _talker_create() {
       scope,
       targetLabel,
       targetItem,
-      sectionMarker, hadScope: !!scope, lastProbeAt: null,
+      sectionValue, hadScope: !!scope, lastProbeAt: null,
       isDirect,
       isLive,
       liveReplyText: isLive && typeof liveReplyText == 'string' ? liveReplyText : null,
@@ -7604,13 +7610,13 @@ function _talker_create() {
     }
     activeRead = read
     if (scope) setReadActiveClass(scope)
-    if (autoScroll && scope && _talker_has_highlights()) attachReadScrollGuard()
+    if (!isDirect && _talker_has_highlights()) attachReadScrollGuard()
 
     if (readCache && readCache.key === cacheKey) {
       readCache.scope = scope
       readCache.targetLabel = targetLabel
       readCache.targetItem = targetItem
-      readCache.sectionMarker = sectionMarker
+      readCache.sectionValue = sectionValue
       if (!skipUnlock) unlockToneAudio()
       startReadPlayback(read, readCache)
       return promise
@@ -7628,7 +7634,7 @@ function _talker_create() {
       readLive: isLive,
       status: isDirect ? 'Generating speech...' : 'Summarizing...',
     })
-    void runReadingPipeline(read, { isDirect, voiceReply, prompt, model, xaiKey, geminiKey, cacheKey, softDim, autoScroll })
+    void runReadingPipeline(read, { isDirect, voiceReply, prompt, model, xaiKey, geminiKey, cacheKey })
     return promise
   }
 
