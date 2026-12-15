@@ -68,7 +68,7 @@ function list_instances() {
           [fage+'s', uage+'s', sync_age(x)].join('<br>'),
           [res, ua.os.name].join('<br>'),
           [ua.browser.name, cpu, /*bits,*/ gpu].join('<br>'),
-          [where, '&nbsp;&nbsp;↳ '+x.server_domain, sync_note(x)].filter(Boolean).join('<br>'),
+          [where, '&nbsp;&nbsp;↳ '+x.server_domain, sync_note(x), wake_note(x)].filter(Boolean).join('<br>'),
         ]
       }), {headers:[device], alignments:'rrll'})
     ).join('\n\n')
@@ -98,6 +98,125 @@ function sync_note(x) {
   if (p && typeof p.time == 'number')
     parts.push(`probe ${p.outcome} ${p.ms ?? '?'}ms (hidden ${round((p.hidden_ms ?? 0) / 1000)}s, ${round((Date.now() - p.time) / 1000)}s ago)`)
   return parts.length ? '&nbsp;&nbsp;' + _.escape(parts.join(' · ')) : ''
+}
+
+// the WAKE HISTORY of an instance (app: `wakes`, oldest first, bounded to 8): latest wake in plain
+// words plus earlier answer times newest first. Server data is treated as hostile: allow-listed
+// fixed words only (unknown -> `?`), escaped before insertion, at most 8 tail entries inspected.
+const WAKE_MAX = 8
+const WAKE_OUTCOMES = new Set(['ok', 'restart', 'held', 'error'])
+const WAKE_REASONS = new Set([
+  "not the phone's app", 'the restart is off', 'another window', 'other windows unknown',
+  'a save or read under way', 'a check under way', 'just restarted', 'hidden or offline',
+])
+const WAKE_DRY_REASONS = new Set([...WAKE_REASONS, 'could not confirm pending writes cleared'])
+const WAKE_LATE_OUTCOMES = new Set(['ok', 'error', 'timeout'])
+const WAKE_TRIGGERS = new Set(['timer', 'unavailable'])
+const wake_unavailable = (e, dry) => wake_word(e.trigger ?? dry?.trigger, WAKE_TRIGGERS) == 'unavailable'
+const WAKE_DRY_OUTCOMES = new Set(['restart', 'held', 'answered_first', 'read_failed'])
+const WAKE_CODES = new Set([
+  'cancelled', 'unknown', 'invalid-argument', 'deadline-exceeded', 'not-found', 'already-exists',
+  'permission-denied', 'resource-exhausted', 'failed-precondition', 'aborted', 'out-of-range',
+  'unimplemented', 'internal', 'unavailable', 'data-loss', 'unauthenticated',
+])
+const wake_word = (v, ok) => (typeof v == 'string' && ok.has(v) ? v : '?')
+const wake_num = v => (typeof v == 'number' && Number.isFinite(v) && v >= 0 ? v : null)
+const wake_obj = v => (v && typeof v == 'object' && !is_array(v) ? v : null)
+const wake_sec = ms => (ms == null ? '?' : (ms / 1000).toFixed(1).replace(/\.0$/, '') + ' s')
+function wake_away(ms) {
+  if (ms == null) return '?'
+  const total = round(ms / 1000)
+  const d = Math.floor(total / 86400), h = Math.floor((total % 86400) / 3600), m = Math.floor((total % 3600) / 60), s = total % 60
+  return d ? (h ? `${d}d ${h}h` : `${d}d`) : h ? (m ? `${h}h ${m}m` : `${h}h`) : m ? (s ? `${m}m ${s}s` : `${m}m`) : `${s}s`
+}
+function wake_unconfirmed(label, u) {
+  const o = wake_obj(u)
+  if (!o) return ''
+  const ops = wake_num(o.ops)
+  const n = ops ? Math.floor(ops) : 0
+  const bits = []
+  if (n > 0) bits.push(`${n} unconfirmed`)
+  if (o.owes === true) bits.push('a hidden save owed')
+  return bits.length ? `${label}: ${bits.join(', ')}` : ''
+}
+function wake_dry_text(d) {
+  const o = wake_word(d.outcome, WAKE_DRY_OUTCOMES)
+  const p = 'with the proposed write check, '
+  if (o == 'restart') return p + 'would restart'
+  if (o == 'held') return p + `would hold: ${wake_word(d.reason, WAKE_DRY_REASONS)}`
+  if (o == 'answered_first') return p + 'not needed, the server answered first'
+  if (o == 'read_failed') return p + (d.code === undefined ? 'not needed, the read failed' : `not needed, the read failed (${wake_word(d.code, WAKE_CODES)})`)
+  return '?'
+}
+function wake_latest(e) {
+  const t = wake_num(e.time)
+  const ago = t != null && Number.isFinite(Date.now() - t) ? status_age(Date.now() - t) : '?'
+  const away = wake_away(wake_num(e.hidden_ms))
+  const o = wake_word(e.outcome, WAKE_OUTCOMES)
+  const ms = wake_sec(wake_num(e.ms))
+  const late = wake_obj(e.late)
+  const dry = wake_obj(e.dry)
+  const unavail = wake_unavailable(e, dry)
+  let main = '?'
+  if (o == 'ok') main = `the server answered in ${ms}`
+  else if (o == 'error') main = e.code === undefined ? 'the read failed' : `the read failed (${wake_word(e.code, WAKE_CODES)})`
+  else if (o == 'restart') main = unavail ? 'the read failed (unavailable), restart requested' : `no answer in ${ms}, restart requested`
+  else if (o == 'held') {
+    if (unavail) main = 'the read failed (unavailable)'
+    else {
+      main = `no answer in ${ms}`
+      if (late) {
+        const lo = wake_word(late.outcome, WAKE_LATE_OUTCOMES)
+        if (lo == 'ok') main += `, answered after ${wake_sec(wake_num(late.ms))}`
+        else if (lo == 'timeout') main += `, none in ${wake_sec(wake_num(late.ms))}`
+        else if (lo == 'error') main += `, failed after ${wake_sec(wake_num(late.ms))}` + (late.code === undefined ? '' : ` (${wake_word(late.code, WAKE_CODES)})`)
+        else main += ', ?'
+      }
+    }
+  }
+  const tail = [`wake ${ago} ago: away ${away}, ${main}`]
+  if (dry) tail.push(wake_dry_text(dry))
+  else if (o == 'held' && e.reason !== undefined) tail.push(`held: ${wake_word(e.reason, WAKE_REASONS)}`)
+  const hide = wake_unconfirmed('at the hide', e.hide)
+  const woke = wake_unconfirmed('at the wake', e.woke)
+  if (hide) tail.push(hide)
+  if (woke) tail.push(woke)
+  return tail.join('; ')
+}
+function wake_brief(e) {
+  const o = wake_word(e.outcome, WAKE_OUTCOMES)
+  const ms = wake_sec(wake_num(e.ms))
+  const late = wake_obj(e.late)
+  const dry = wake_obj(e.dry)
+  const unavail = wake_unavailable(e, dry)
+  if (o == 'ok') return ms
+  if (o == 'error') return e.code === undefined ? 'failed' : `failed (${wake_word(e.code, WAKE_CODES)})`
+  if (o == 'restart') return unavail ? 'restart (unavailable)' : `restart (${ms})`
+  if (o == 'held') {
+    if (unavail) return 'failed (unavailable)'
+    if (late) {
+      const lo = wake_word(late.outcome, WAKE_LATE_OUTCOMES)
+      if (lo == 'ok') return wake_sec(wake_num(late.ms))
+      if (lo == 'timeout') return `none in ${wake_sec(wake_num(late.ms))}`
+      if (lo == 'error') return late.code === undefined ? 'failed' : `failed (${wake_word(late.code, WAKE_CODES)})`
+      return '?'
+    }
+    return `none in ${ms}`
+  }
+  return '?'
+}
+function wake_note(x) {
+  const raw = x?.wakes
+  if (!is_array(raw) || !raw.length) return ''
+  const list = []
+  for (let i = raw.length - 1; i >= 0 && raw.length - i <= WAKE_MAX; i--) {
+    const e = wake_obj(raw[i])
+    if (e) list.push(e)
+  }
+  if (!list.length) return ''
+  const lines = [wake_latest(list[0])]
+  if (list.length > 1) lines.push(`earlier: ${list.slice(1).map(wake_brief).join(', ')}`)
+  return lines.map(l => '&nbsp;&nbsp;' + _.escape(l)).join('<br>')
 }
 
 // the vault side (design notes/design/mind_status_item.md): this item's hidden store carries

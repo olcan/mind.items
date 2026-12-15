@@ -224,6 +224,247 @@ check('instances: the recovery reload and the probe in the note after the domain
   synced.includes('probe &lt;b&gt;ok&lt;/b&gt; &amp; &quot;x&quot; 1ms (hidden 0s, 0s ago)</td>'),
   synced.includes('<b>ok</b>'),
 ], [true, true, 1, true, false])
+// the wake history (2026-12-15): plain-words latest wake + earlier answer times (newest first),
+// silent when absent or empty, and hostile server records never throw, slow down, or render unapproved strings
+env._instances = [
+  instance({ wakes: [] }),
+  instance({
+    wakes: [
+      { time: clock.now - 300_000, hidden_ms: 60_000, outcome: 'ok', ms: 200 },
+      { time: clock.now - 240_000, hidden_ms: 180_000, outcome: 'held', ms: 3000, reason: 'the restart is off', late: { outcome: 'timeout', ms: 60_000 } },
+      { time: clock.now - 180_000, hidden_ms: 90_000, outcome: 'ok', ms: 400 },
+      { time: clock.now - 120_000, hidden_ms: 45_000, outcome: 'ok', ms: 300 },
+      { time: clock.now - 40_000, hidden_ms: 720_000, outcome: 'ok', ms: 400, hide: { ops: 0, owes: false }, woke: { ops: 0, owes: false } },
+    ],
+  }),
+  instance({
+    wakes: [
+      {
+        time: clock.now - 40_000, hidden_ms: 720_000, outcome: 'held', ms: 3000, reason: 'the restart is off',
+        late: { outcome: 'ok', ms: 7200 },
+        dry: { trigger: 'timer', outcome: 'restart', ms: 12 },
+        hide: { ops: 2, owes: true },
+        woke: { ops: 0, owes: false },
+      },
+    ],
+  }),
+  instance({
+    wakes: [
+      {
+        time: clock.now - 10_000, hidden_ms: 45_000, outcome: 'held', ms: 80, reason: 'the restart is off',
+        dry: { trigger: 'unavailable', outcome: 'held', reason: 'could not confirm pending writes cleared', ms: 250 },
+        hide: { ops: 0, owes: false },
+        woke: { ops: 1, owes: false },
+      },
+    ],
+  }),
+  instance({
+    wakes: [
+      { time: clock.now - 90_000, hidden_ms: 60_000, outcome: 'error', ms: 50 },
+      { time: clock.now - 80_000, hidden_ms: 60_000, outcome: 'restart', ms: 3000 },
+      { time: clock.now - 70_000, hidden_ms: 60_000, outcome: 'held', ms: 3000, reason: "not the phone's app", late: { outcome: 'ok', ms: 7200 } },
+      { time: clock.now - 60_000, hidden_ms: 60_000, outcome: 'held', ms: 3000, reason: "not the phone's app", late: { outcome: 'error', ms: 5100, code: 'unavailable' } },
+      { time: clock.now - 50_000, hidden_ms: 60_000, outcome: 'held', ms: 80, reason: 'the restart is off', dry: { trigger: 'unavailable', outcome: 'restart', ms: 5 } },
+      { time: clock.now - 40_000, hidden_ms: 60_000, outcome: 'held', ms: 3000, reason: "not the phone's app" },
+      {
+        time: clock.now - 10_000, hidden_ms: 3_900_000, outcome: 'held', ms: 3000, reason: 'the restart is off',
+        late: { outcome: 'ok', ms: 3200 },
+        dry: { trigger: 'timer', outcome: 'answered_first', ms: 150 },
+        hide: { ops: 0, owes: true },
+        woke: { ops: 2, owes: true },
+      },
+    ],
+  }),
+  instance({
+    wakes: [
+      {
+        time: clock.now - 10_000, hidden_ms: 120_000, outcome: 'held', ms: 3000, reason: 'the restart is off',
+        late: { outcome: 'error', ms: 3100, code: 'permission-denied' },
+        dry: { trigger: 'timer', outcome: 'read_failed', code: 'permission-denied', ms: 100 },
+      },
+    ],
+  }),
+  instance({
+    wakes: [
+      {
+        time: clock.now - 20_000, hidden_ms: 300_000, outcome: 'held', ms: 3000, reason: "not the phone's app",
+        late: { outcome: 'error', ms: 4500 },
+      },
+    ],
+  }),
+  instance({
+    wakes: [{ time: clock.now - 15_000, hidden_ms: 180_000, outcome: 'restart', ms: 3000 }],
+  }),
+  instance({
+    wakes: [{ time: clock.now - 15_000, hidden_ms: 180_000, outcome: 'error', ms: 50 }],
+  }),
+  instance({
+    wakes: [{ time: clock.now - 5_000, hidden_ms: 180_000, outcome: 'held', ms: 3000, reason: 'the restart is off' }],
+  }),
+]
+run('update_status()')
+const wakesHtml = divs['.instances'].innerHTML
+check('instances wakes: empty array shows nothing new; ok wake and earlier line newest first; zero unconfirmed omitted', [
+  (wakesHtml.match(/↳ olcan.com<\/td>/g) || []).length,
+  wakesHtml.includes('↳ olcan.com<br>&nbsp;&nbsp;wake 40s ago: away 12m, the server answered in 0.4 s<br>&nbsp;&nbsp;earlier: 0.3 s, 0.4 s, none in 60 s, 0.2 s</td>'),
+], [1, true])
+check('instances wakes: held + late ok + dry restart + hide unconfirmed (single wake has no earlier line)', [
+  wakesHtml.includes('↳ olcan.com<br>&nbsp;&nbsp;wake 40s ago: away 12m, no answer in 3 s, answered after 7.2 s; with the proposed write check, would restart; at the hide: 2 unconfirmed, a hidden save owed</td>'),
+], [true])
+check('instances wakes: unavailable trigger + dry hold reason + woke unconfirmed', [
+  wakesHtml.includes('↳ olcan.com<br>&nbsp;&nbsp;wake 10s ago: away 45s, the read failed (unavailable); with the proposed write check, would hold: could not confirm pending writes cleared; at the wake: 1 unconfirmed</td>'),
+], [true])
+check('instances wakes: dry answered_first, hide owes only + woke both, and every earlier summary shape', [
+  wakesHtml.includes('↳ olcan.com<br>&nbsp;&nbsp;wake 10s ago: away 1h 5m, no answer in 3 s, answered after 3.2 s; with the proposed write check, not needed, the server answered first; at the hide: a hidden save owed; at the wake: 2 unconfirmed, a hidden save owed<br>&nbsp;&nbsp;earlier: none in 3 s, failed (unavailable), failed (unavailable), 7.2 s, restart (3 s), failed</td>'),
+], [true])
+check('instances wakes: dry read_failed with code, desktop held without dry (apostrophe escaped), restart, error, held awaiting late', [
+  wakesHtml.includes('↳ olcan.com<br>&nbsp;&nbsp;wake 10s ago: away 2m, no answer in 3 s, failed after 3.1 s (permission-denied); with the proposed write check, not needed, the read failed (permission-denied)</td>'),
+  wakesHtml.includes('↳ olcan.com<br>&nbsp;&nbsp;wake 20s ago: away 5m, no answer in 3 s, failed after 4.5 s; held: not the phone&#39;s app</td>'),
+  wakesHtml.includes('↳ olcan.com<br>&nbsp;&nbsp;wake 15s ago: away 3m, no answer in 3 s, restart requested</td>'),
+  wakesHtml.includes('↳ olcan.com<br>&nbsp;&nbsp;wake 15s ago: away 3m, the read failed</td>'),
+  wakesHtml.includes('↳ olcan.com<br>&nbsp;&nbsp;wake 5s ago: away 3m, no answer in 3 s; held: the restart is off</td>'),
+], [true, true, true, true, true])
+
+// hostile wake records: wrong types, markup/scripts/pipes/prototype keys in every slot, huge array
+env._instances = [
+  instance({ wakes: null }),
+  instance({ wakes: '<script>alert(1)</script>' }),
+  instance({ wakes: 42 }),
+  instance({ wakes: { length: 1, 0: { time: clock.now, outcome: 'ok', ms: 100 } } }),
+  instance({ wakes: [null, 123, '<b>x</b>', []] }),
+]
+run('update_status()')
+const badTypeHtml = divs['.instances'].innerHTML
+check('instances wakes hostile: wrong types and non-object items render nothing new and never throw', [
+  (badTypeHtml.match(/↳ olcan.com<\/td>/g) || []).length,
+  badTypeHtml.includes('<script'),
+  badTypeHtml.includes('<b>'),
+], [5, false, false])
+
+env._instances = [
+  instance({
+    wakes: [{
+      time: '<script>t</script>',
+      hidden_ms: '<img src=x>',
+      ms: '<b>1</b>',
+      outcome: '<script>alert(1)</script>',
+      reason: '| **evil**',
+      late: { outcome: '<svg>', ms: 'x', code: '<script>c</script>' },
+      dry: { trigger: '<a>', outcome: '<script>d</script>', reason: '<b>r</b>', code: '<i>e</i>', ms: 'x' },
+      hide: { ops: '<script>o</script>', owes: '<script>w</script>' },
+      woke: { ops: -5, owes: 'yes' },
+    }],
+  }),
+  instance({
+    wakes: [{
+      time: clock.now - 5_000, hidden_ms: 60_000, outcome: 'held', ms: 3000,
+      reason: '<b>bad-reason</b> | **bold**',
+      late: { outcome: 'error', ms: 5000, code: '<img src=x onerror=alert(1)>' },
+    }],
+  }),
+  instance({
+    wakes: [{
+      time: clock.now - 5_000, hidden_ms: 60_000, outcome: 'held', ms: 3000, reason: 'the restart is off',
+      dry: { trigger: 'timer', outcome: 'held', reason: '<script>bad-dry</script> | **x**', ms: 10 },
+    }],
+  }),
+  instance({
+    wakes: [{
+      time: clock.now - 5_000, hidden_ms: 60_000, outcome: 'held', ms: 3000, reason: 'the restart is off',
+      dry: { trigger: 'timer', outcome: 'read_failed', code: '<svg/onload=1>', ms: 10 },
+    }],
+  }),
+  instance({
+    wakes: [{
+      time: clock.now - 5_000, hidden_ms: 60_000, outcome: 'held', ms: 3000,
+      reason: '__proto__',
+      late: { outcome: 'constructor', ms: 5000, code: 'toString' },
+    }],
+  }),
+]
+run('update_status()')
+const hostileHtml = divs['.instances'].innerHTML
+check('instances wakes hostile: markup, scripts, pipes, and unknown/prototype words never render (shown as ?) and keep 4 table cells per row', [
+  (hostileHtml.match(/<td/g) || []).length,
+  /<script|<img|<svg|<b>|<i>|<a>|onerror|onload|<strong>|evil|bad-reason|bad-dry|__proto__|constructor|toString/.test(hostileHtml),
+  hostileHtml.includes('↳ olcan.com<br>&nbsp;&nbsp;wake ? ago: away ?, ?; ?</td>'),
+  hostileHtml.includes('↳ olcan.com<br>&nbsp;&nbsp;wake 5s ago: away 1m, no answer in 3 s, failed after 5 s (?); held: ?</td>'),
+  hostileHtml.includes('↳ olcan.com<br>&nbsp;&nbsp;wake 5s ago: away 1m, no answer in 3 s; with the proposed write check, would hold: ?</td>'),
+  hostileHtml.includes('↳ olcan.com<br>&nbsp;&nbsp;wake 5s ago: away 1m, no answer in 3 s; with the proposed write check, not needed, the read failed (?)</td>'),
+  hostileHtml.includes('↳ olcan.com<br>&nbsp;&nbsp;wake 5s ago: away 1m, no answer in 3 s, ?; held: ?</td>'),
+], [20, false, true, true, true, true, true])
+
+const hugeNulls = new Array(200_000).fill(null)
+env._instances = [instance({ wakes: hugeNulls })]
+const tn0 = process.hrtime.bigint()
+run('update_status()')
+check('instances wakes hostile: huge all-null array stops after 8 tail slots and stays fast', [
+  Number(process.hrtime.bigint() - tn0) / 1e6 < 200,
+  divs['.instances'].innerHTML.includes('↳ olcan.com</td>'),
+], [true, true])
+
+// trigger without dry (hold + actual restart, both latest and earlier), timer hold with late
+// unavailable (keeps wait + later failure), negative time, nine-slot throwing index 0, and
+// direct wake_note escape check (isolates removing _.escape from the allow-list)
+env._instances = [
+  instance({
+    wakes: [
+      { time: clock.now - 90_000, hidden_ms: 60_000, outcome: 'held', trigger: 'unavailable', ms: 80, reason: "not the phone's app" },
+      { time: clock.now - 60_000, hidden_ms: 60_000, outcome: 'restart', trigger: 'unavailable', ms: 20 },
+      { time: clock.now - 20_000, hidden_ms: 60_000, outcome: 'held', trigger: 'unavailable', ms: 80, reason: "not the phone's app" },
+    ],
+  }),
+  instance({
+    wakes: [
+      { time: clock.now - 15_000, hidden_ms: 180_000, outcome: 'restart', trigger: 'unavailable', ms: 20 },
+    ],
+  }),
+  instance({
+    wakes: [
+      { time: clock.now - 20_000, hidden_ms: 60_000, outcome: 'held', trigger: 'timer', ms: 3000, reason: "not the phone's app", late: { outcome: 'error', ms: 5100, code: 'unavailable' } },
+    ],
+  }),
+  instance({
+    wakes: [{ time: -1, hidden_ms: 60_000, outcome: 'ok', ms: 200 }],
+  }),
+]
+run('update_status()')
+const trigHtml = divs['.instances'].innerHTML
+check('instances wakes: unavailable trigger without dry (hold and restart, latest and earlier), timer hold with late unavailable, negative time', [
+  trigHtml.includes('↳ olcan.com<br>&nbsp;&nbsp;wake 20s ago: away 1m, the read failed (unavailable); held: not the phone&#39;s app<br>&nbsp;&nbsp;earlier: restart (unavailable), failed (unavailable)</td>'),
+  trigHtml.includes('↳ olcan.com<br>&nbsp;&nbsp;wake 15s ago: away 3m, the read failed (unavailable), restart requested</td>'),
+  trigHtml.includes('↳ olcan.com<br>&nbsp;&nbsp;wake 20s ago: away 1m, no answer in 3 s, failed after 5.1 s (unavailable); held: not the phone&#39;s app</td>'),
+  trigHtml.includes('↳ olcan.com<br>&nbsp;&nbsp;wake ? ago: away 1m, the server answered in 0.2 s</td>'),
+], [true, true, true, true])
+
+// 9-slot array with a throwing getter at index 0: must never touch index 0
+const nine = new Array(9)
+Object.defineProperty(nine, 0, { enumerable: true, get() { throw new Error('touched index 0') } })
+for (let i = 1; i <= 8; i++) nine[i] = { time: clock.now - (9 - i) * 1000, hidden_ms: 60_000, outcome: 'ok', ms: i * 100 }
+env._instances = [instance({ wakes: nine })]
+run('update_status()')
+check('instances wakes hostile: nine-slot array never reads index 0 (throwing getter untouched)',
+  divs['.instances'].innerHTML.includes('↳ olcan.com<br>&nbsp;&nbsp;wake 1s ago: away 1m, the server answered in 0.8 s<br>&nbsp;&nbsp;earlier: 0.7 s, 0.6 s, 0.5 s, 0.4 s, 0.3 s, 0.2 s, 0.1 s</td>'), true)
+
+// direct wake_note call (before marked.parse): catches removing _.escape even while allow-list stays intact
+check('instances wakes: wake_note escapes its own output directly (apostrophe becomes &#39;)',
+  run(`wake_note({ wakes: [{ time: ${clock.now - 20_000}, hidden_ms: 300_000, outcome: 'held', trigger: 'timer', ms: 3000, reason: "not the phone's app" }] })`),
+  '&nbsp;&nbsp;wake 20s ago: away 5m, no answer in 3 s; held: not the phone&#39;s app')
+
+const hugeWakes = new Array(200_000).fill('<script>boom</script>')
+for (let i = 1; i <= 10; i++) hugeWakes.push({ time: clock.now - (11 - i) * 1000, hidden_ms: 60_000, outcome: 'ok', ms: i * 100 })
+env._instances = [instance({ wakes: hugeWakes })]
+const t0 = process.hrtime.bigint()
+run('update_status()')
+const elapsedMs = Number(process.hrtime.bigint() - t0) / 1e6
+const hugeHtml = divs['.instances'].innerHTML
+check('instances wakes hostile: huge array inspects at most 8 tail entries, stays fast, and renders no script', [
+  elapsedMs < 200,
+  hugeHtml.includes('<script'),
+  hugeHtml.includes('↳ olcan.com<br>&nbsp;&nbsp;wake 1s ago: away 1m, the server answered in 1 s<br>&nbsp;&nbsp;earlier: 0.9 s, 0.8 s, 0.7 s, 0.6 s, 0.5 s, 0.4 s, 0.3 s</td>'),
+  hugeHtml.includes('0.2 s'),
+], [true, false, true, false])
+
 env._instances = []
 run('update_status()')
 check('nothing saves during rendering', saves, [])
