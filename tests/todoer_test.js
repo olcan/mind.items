@@ -37,7 +37,7 @@ const optConsts = names => names.map(name => src.match(new RegExp(`\\nconst ${na
 const snoozePairConsts = optConsts(['SNOOZE_SOMEDAY', '_is_someday', '_snooze_count'])
 const notifyTalkConsts = optConsts(['NOTIFY_CLICK_TALK_TYPE', 'NOTIFY_CLICK_TALK_QUERY', 'NOTIFY_CLICK_DONE_TYPE', 'NOTIFY_CLICK_DONE_QUERY', 'NOTIFY_CLICK_BELL_TYPE', 'NOTIFY_CLICK_BELL_QUERY', 'NOTIFY_CLICK_SNOOZE_TYPE', 'NOTIFY_CLICK_SNOOZE_QUERY', '_NOTIFY_WAIT_RE', '_NOTIFY_TODO_TAG'])
 const notifyBtnPick = () => optPickTop(['_notify_is_todo', '_notify_write_caps', '_notify_snooze_busy', '_notify_snooze_blocks', '_notify_can_quiet', '_notify_nonneg', '_notify_bell_count', '_notify_snooze_id', '_notify_snooze_spec', '_notify_snooze_match', '_notify_wait_mark', '_notify_list_has', '_notify_second', '_notify_quiet_kind', '_notify_bell_match', '_notify_done_refused', '_notify_done_notice', '_notify_log_refusal', '_notify_log_done', '_notify_open_snooze'])
-const consts = ['_LIST_BINS', '_pending_commands', 'TODOER_VERSION', 'HGRAB_RADIUS', 'HGRAB_RATIO', 'SAVE_WAIT_MS', 'SAVE_POLL_MS', 'RESUME_GAP_MS', 'RESUME_HOLD_MS', 'SWEEP_PERIOD_MS', 'SWEEP_HIDDEN_MS', '_url_char', 'SNOOZE_LAST_KEY', 'NOTIFY_ATTENTION', 'NOTIFY_REASONS', 'NOTIFIER_KEY', 'NOTIFIER_STALE_MS', 'NOTIFIER_REFRESH_MS', '_notify_text', '_notify_permission', '_notifier_id', '_seen_record', 'CHAT_DELIMITER', 'REPLY_FOOTER', 'UNSNOOZE_SKEW_MS', 'ITEM_STAMP_MAX_AGE_MS', '_snooze_record', '_wait_key', '_item_wait_key', '_wait_key_of', 'NOTIFY_CLICK_TYPE', 'NOTIFY_CLICK_QUERY', 'NOTIFY_CLICK_STATUS', 'NOTIFY_CLICK_RELAY', 'NOTIFY_CLICK_READY', 'NOTIFY_CLICK_RECEIVED', 'NOTIFY_SW_WAIT_MS', '_notify_tag', 'NOTIFY_TEST_DELAY_MS', '_BIN_DRAFT', '_BIN_REFUSAL', 'SEND_KEY', 'SEND_CHANNEL', 'SEND_LIST_QUERY', 'SEND_ACK_MS', 'SEND_TAKE_MS', 'SEND_SAVE_MS', 'SEND_HELLO_MS', 'SEND_STALE_MS', '_send_account', '_send_beats', '_send_target_id', '_send_user_input', '_send_linked', 'SEND_HOLD_MS', 'SEND_HOLD_STEP_MS', 'SEND_ROW_EDGE', 'SEND_ROW_FOOT', 'SEND_ROW_DEPTH', '_ROW_STRIP_SEL'].map(name => src.match(new RegExp(`\\nconst ${name} = [^\\n]*\\n`))[0]).join('') + snoozePairConsts + notifyTalkConsts
+const consts = ['_LIST_BINS', '_pending_commands', 'TODOER_VERSION', 'HGRAB_RADIUS', 'HGRAB_RATIO', 'SAVE_WAIT_MS', 'SAVE_POLL_MS', 'RESUME_GAP_MS', 'RESUME_HOLD_MS', 'HOLD_ANSWER_MS', 'HOLD_ASKS', 'SWEEP_PERIOD_MS', 'SWEEP_HIDDEN_MS', '_url_char', 'SNOOZE_LAST_KEY', 'NOTIFY_ATTENTION', 'NOTIFY_REASONS', 'NOTIFIER_KEY', 'NOTIFIER_STALE_MS', 'NOTIFIER_REFRESH_MS', '_notify_text', '_notify_permission', '_notifier_id', '_seen_record', 'CHAT_DELIMITER', 'REPLY_FOOTER', 'UNSNOOZE_SKEW_MS', 'ITEM_STAMP_MAX_AGE_MS', '_snooze_record', '_wait_key', '_item_wait_key', '_wait_key_of', 'NOTIFY_CLICK_TYPE', 'NOTIFY_CLICK_QUERY', 'NOTIFY_CLICK_STATUS', 'NOTIFY_CLICK_RELAY', 'NOTIFY_CLICK_READY', 'NOTIFY_CLICK_RECEIVED', 'NOTIFY_SW_WAIT_MS', '_notify_tag', 'NOTIFY_TEST_DELAY_MS', '_BIN_DRAFT', '_BIN_REFUSAL', 'SEND_KEY', 'SEND_CHANNEL', 'SEND_LIST_QUERY', 'SEND_ACK_MS', 'SEND_TAKE_MS', 'SEND_SAVE_MS', 'SEND_HELLO_MS', 'SEND_STALE_MS', '_send_account', '_send_beats', '_send_target_id', '_send_user_input', '_send_linked', 'SEND_HOLD_MS', 'SEND_HOLD_STEP_MS', 'SEND_ROW_EDGE', 'SEND_ROW_FOOT', 'SEND_ROW_DEPTH', '_ROW_STRIP_SEL'].map(name => src.match(new RegExp(`\\nconst ${name} = [^\\n]*\\n`))[0]).join('') + snoozePairConsts + notifyTalkConsts
 const delimiter = '[\\s<>&?!,.;:"\'`(){}\\[\\]]'
 // the clock the evaluated source reads: live, or frozen at __now by the callback rows below
 const RealDate = Date
@@ -3053,6 +3053,342 @@ context.__now += 60_000
 check('held: past the new hold, observed every minute meanwhile', _held(), false)
 context.__now = null // the clock runs live again for the rows below
 console.info = info
+
+// ---- resume hold early release via window._server_check (2026-12-15) ----
+async_rows.push((async () => {
+  const HOLD_ANSWER_MS = vm.runInContext('HOLD_ANSWER_MS', context)
+  const HOLD_ASKS = vm.runInContext('HOLD_ASKS', context)
+  const makeHoldEnv = ({ serverCheck, now = 1_000_000 } = {}) => {
+    let clock = now
+    class FakeDate extends RealDate {
+      static now() { return clock }
+    }
+    const infos = []
+    let sweepsStarted = 0
+    const env = {
+      Date: FakeDate,
+      console: { info: l => infos.push(l), warn: () => {}, error: () => {}, debug: () => {} },
+      window: serverCheck === undefined ? {} : { _server_check: serverCheck },
+      _todoer: { id: 'todoer', store: {} },
+      _start_sweep: () => { sweepsStarted++ },
+    }
+    vm.createContext(env)
+    const code =
+      ['RESUME_GAP_MS', 'RESUME_HOLD_MS', 'HOLD_ANSWER_MS', 'HOLD_ASKS', 'SWEEP_PERIOD_MS', 'SWEEP_HIDDEN_MS']
+        .map(n => src.match(new RegExp(`\\nconst ${n} = [^\\n]*\\n`))[0])
+        .join('') +
+      pick(['_resume_hold', '_held', '_talk_alt_held', '_sweep_delay']).join('\n')
+    vm.runInContext(code, env)
+    return {
+      env,
+      infos,
+      sweeps: () => sweepsStarted,
+      now: () => clock,
+      setNow: t => { clock = t },
+      advance: ms => { clock += ms },
+    }
+  }
+  const defer = () => {
+    let resolve, reject
+    const promise = new Promise((res, rej) => { resolve = res; reject = rej })
+    return { promise, resolve, reject }
+  }
+  const flush = async () => {
+    for (let i = 0; i < 6; i++) await Promise.resolve()
+  }
+
+  // 1. Asked once at a new hold, never at ordinary ticks or ticks inside an existing hold
+  {
+    const asks = []
+    const h = makeHoldEnv({
+      serverCheck: () => { const d = defer(); asks.push(d); return d.promise },
+    })
+    check('hold release: initial tick asks nothing', [h.env._held(), asks.length], [false, 0])
+    h.advance(30_000)
+    check('hold release: ordinary tick asks nothing', [h.env._held(), asks.length], [false, 0])
+    h.advance(RESUME_GAP_MS + 1_000)
+    check('hold release: gap starts hold and asks once', [h.env._held(), asks.length], [true, 1])
+    h.advance(10_000)
+    check('hold release: tick inside hold does not ask again', [h.env._held(), asks.length], [true, 1])
+  }
+
+  // 2. true within HOLD_ANSWER_MS releases: hold_until becomes answer time, _held/_talk_alt_held/_sweep_delay see it, line logged, _start_sweep called
+  {
+    const asks = []
+    const h = makeHoldEnv({
+      serverCheck: () => { const d = defer(); asks.push(d); return d.promise },
+    })
+    h.env._held()
+    h.advance(100_000)
+    h.env._held() // starts hold
+    h.advance(400)
+    asks[0].resolve(true)
+    await flush()
+    const answeredAt = h.now()
+    check(
+      'hold release: true within limit releases hold, updates readers, logs line, restarts sweep',
+      [
+        h.env._todoer.store.hold_until,
+        h.env._held(),
+        h.env._talk_alt_held(),
+        h.env._sweep_delay({ now: answeredAt, hold_until: h.env._todoer.store.hold_until }),
+        h.sweeps(),
+        h.infos.at(-1),
+      ],
+      [answeredAt, false, false, SWEEP_PERIOD_MS - (answeredAt % SWEEP_PERIOD_MS), 1, 'todoer: writers released after 0.4 s, the server answered']
+    )
+  }
+
+  // 2b. Boundary values: elapsed === 0 and elapsed === HOLD_ANSWER_MS both accepted
+  for (const delta of [0, HOLD_ANSWER_MS]) {
+    const asks = []
+    const h = makeHoldEnv({ serverCheck: () => { const d = defer(); asks.push(d); return d.promise } })
+    h.env._held()
+    h.advance(100_000)
+    h.env._held()
+    h.advance(delta)
+    asks[0].resolve(true)
+    await flush()
+    check(`hold release: elapsed=${delta} ms accepted`, [h.env._held(), h.sweeps()], [false, 1])
+  }
+
+  // 3. false: hold stands, no release log, no sweep restart, no retry
+  {
+    const asks = []
+    const h = makeHoldEnv({ serverCheck: () => { const d = defer(); asks.push(d); return d.promise } })
+    h.env._held()
+    h.advance(100_000)
+    h.env._held()
+    const until = h.env._todoer.store.hold_until
+    h.advance(300)
+    asks[0].resolve(false)
+    await flush()
+    check('hold release: false keeps hold standing with no retry or release', [h.env._held(), h.env._todoer.store.hold_until, asks.length, h.sweeps(), h.infos.length], [true, until, 1, 0, 1])
+  }
+
+  // 4. Absent window._server_check: hold stands untouched
+  {
+    const h = makeHoldEnv({ serverCheck: undefined })
+    h.env._held()
+    h.advance(100_000)
+    h.env._held()
+    const until = h.env._todoer.store.hold_until
+    h.advance(500)
+    check('hold release: absent _server_check keeps hold standing', [h.env._held(), h.env._todoer.store.hold_until, h.sweeps()], [true, until, 0])
+  }
+
+  // 5. Answer for an older hold (newer gap started hold 2 before hold 1's question answered): ignored
+  {
+    const asks = []
+    const h = makeHoldEnv({ serverCheck: () => { const d = defer(); asks.push(d); return d.promise } })
+    h.env._held()
+    h.advance(100_000)
+    h.env._held() // hold 1
+    h.advance(RESUME_GAP_MS + 2_000)
+    h.env._held() // hold 2
+    const until2 = h.env._todoer.store.hold_until
+    h.advance(200)
+    asks[0].resolve(true) // hold 1's stale answer!
+    await flush()
+    check('hold release: answer for an older hold is ignored while newer hold stands', [asks.length, h.env._held(), h.env._todoer.store.hold_until, h.sweeps()], [2, true, until2, 0])
+    // Hold 2's own answer still releases hold 2
+    asks[1].resolve(true)
+    await flush()
+    check('hold release: newer hold own answer releases it', [h.env._held(), h.sweeps()], [false, 1])
+  }
+
+  // 6. A gap seen at the answer: inspect state BEFORE calling _held() again to prove the answer callback itself observed the gap
+  {
+    const asks = []
+    const h = makeHoldEnv({ serverCheck: () => { const d = defer(); asks.push(d); return d.promise } })
+    h.env._held()
+    h.advance(100_000)
+    h.env._held() // hold 1
+    h.advance(RESUME_GAP_MS + 5_000) // silent freeze until answer arrives
+    const wake2 = h.now()
+    asks[0].resolve(true)
+    await flush()
+    check(
+      'hold release: gap seen at answer starts a new hold, voids old answer, and asks a new question (before any further _held call)',
+      [
+        h.env._todoer.store.last_tick,
+        h.env._todoer.store.hold_until,
+        h.env._todoer.store.hold_id,
+        asks.length,
+        h.sweeps(),
+        h.infos.length,
+      ],
+      [wake2, wake2 + RESUME_HOLD_MS, 2, 2, 0, 2]
+    )
+    check('hold release: still held after gap at answer', h.env._held(), true)
+  }
+
+  // 7. A late answer (> HOLD_ANSWER_MS): asks again; second answer within limit releases with total waited time
+  {
+    const asks = []
+    const h = makeHoldEnv({ serverCheck: () => { const d = defer(); asks.push(d); return d.promise } })
+    h.env._held()
+    h.advance(100_000)
+    h.env._held()
+    const until = h.env._todoer.store.hold_until
+    h.advance(HOLD_ANSWER_MS + 1) // 5.001 s: late!
+    asks[0].resolve(true)
+    await flush()
+    check('hold release: late answer keeps hold and asks again', [h.env._held(), h.env._todoer.store.hold_until, asks.length, h.sweeps()], [true, until, 2, 0])
+    h.advance(400)
+    asks[1]?.resolve(true)
+    await flush()
+    check(
+      'hold release: fast retry after late answer releases with total hold duration',
+      [h.env._held(), h.sweeps(), h.infos.at(-1)],
+      [false, 1, 'todoer: writers released after 5.4 s, the server answered']
+    )
+  }
+
+  // 8. Pin three questions LITERALLY: 1st late asks 2nd, 2nd late asks 3rd, 3rd late never asks 4th; and a fast 3rd releases
+  {
+    const asks = []
+    const h = makeHoldEnv({ serverCheck: () => { const d = defer(); asks.push(d); return d.promise } })
+    h.env._held()
+    h.advance(100_000)
+    h.env._held()
+    const until = h.env._todoer.store.hold_until
+    h.advance(HOLD_ANSWER_MS + 500)
+    asks[0]?.resolve(true)
+    await flush()
+    const after1 = asks.length
+    h.advance(HOLD_ANSWER_MS + 500)
+    asks[1]?.resolve(true)
+    await flush()
+    const after2 = asks.length
+    h.advance(HOLD_ANSWER_MS + 500)
+    asks[2]?.resolve(true)
+    await flush()
+    const after3 = asks.length
+    check(
+      'hold release: three late answers ask 2nd and 3rd, never a 4th, and leave hold standing',
+      [after1, after2, after3, h.env._todoer.store.hold_until, h.env._held(), h.sweeps(), h.infos.length],
+      [2, 3, 3, until, true, 0, 1]
+    )
+  }
+  {
+    const asks = []
+    const h = makeHoldEnv({ serverCheck: () => { const d = defer(); asks.push(d); return d.promise } })
+    h.env._held()
+    h.advance(100_000)
+    h.env._held()
+    h.advance(HOLD_ANSWER_MS + 500)
+    asks[0]?.resolve(true)
+    await flush()
+    h.advance(HOLD_ANSWER_MS + 500)
+    asks[1]?.resolve(true)
+    await flush()
+    h.advance(300)
+    asks[2]?.resolve(true)
+    await flush()
+    check(
+      'hold release: the 3rd question is asked and a fast 3rd answer releases with total wait',
+      [asks.length, h.env._held(), h.sweeps(), h.infos.at(-1)],
+      [3, false, 1, 'todoer: writers released after 11.3 s, the server answered']
+    )
+  }
+
+  // 8b. Truthy non-boolean answers (1, 'true', object) do not release and do not retry
+  for (const [label, val] of [['number 1', 1], ['string true', 'true'], ['object', { ok: true }]]) {
+    const asks = []
+    const h = makeHoldEnv({ serverCheck: () => { const d = defer(); asks.push(d); return d.promise } })
+    h.env._held()
+    h.advance(100_000)
+    h.env._held()
+    const until = h.env._todoer.store.hold_until
+    h.advance(200)
+    asks[0].resolve(val)
+    await flush()
+    check(
+      `hold release: truthy non-boolean (${label}) does not release`,
+      [h.env._todoer.store.hold_until, h.env._held(), asks.length, h.sweeps(), h.infos.length],
+      [until, true, 1, 0, 1]
+    )
+  }
+
+  // 9. Clock moved backwards between question and answer: not accepted, no retry, hold stands
+  {
+    const asks = []
+    const h = makeHoldEnv({ serverCheck: () => { const d = defer(); asks.push(d); return d.promise } })
+    h.env._held()
+    h.advance(100_000)
+    h.env._held()
+    const until = h.env._todoer.store.hold_until
+    h.advance(-1) // clock stepped back 1 ms
+    asks[0].resolve(true)
+    await flush()
+    check('hold release: backwards clock is rejected with no retry', [h.env._held(), h.env._todoer.store.hold_until, asks.length, h.sweeps(), h.infos.length], [true, until, 1, 0, 1])
+  }
+
+  // 10. Answer arriving after hold has already ended by itself: does nothing
+  {
+    const asks = []
+    const h = makeHoldEnv({ serverCheck: () => { const d = defer(); asks.push(d); return d.promise } })
+    h.env._held()
+    h.advance(100_000)
+    h.env._held()
+    const until = h.env._todoer.store.hold_until
+    // Periodic observations every 60 s so no new gap occurs, past hold_until
+    h.advance(60_000); h.env._held()
+    h.advance(60_000); h.env._held()
+    h.advance(1_000)
+    asks[0].resolve(true)
+    await flush()
+    check('hold release: answer after hold ended does nothing', [h.env._todoer.store.hold_until, asks.length, h.sweeps(), h.infos.length], [until, 1, 0, 1])
+  }
+
+  // 11. Throwing _server_check, non-promise return, rejecting promise, and throwing thenable: hold stands and nothing breaks
+  for (const [label, fn] of [
+    ['throwing function', () => { throw new Error('boom') }],
+    ['returns undefined', () => undefined],
+    ['returns boolean true', () => true],
+    ['returns plain object', () => ({})],
+    ['returns rejecting promise', () => Promise.reject(new Error('nope'))],
+    ['returns throwing thenable', () => ({ then() { throw new Error('bad then') } })],
+  ]) {
+    const h = makeHoldEnv({ serverCheck: fn })
+    h.env._held()
+    h.advance(100_000)
+    let threw = false
+    try { h.env._held() } catch { threw = true }
+    const until = h.env._todoer.store.hold_until
+    await flush()
+    check(`hold release: odd _server_check (${label}) leaves hold standing cleanly`, [threw, h.env._held(), h.env._todoer.store.hold_until, h.sweeps()], [false, true, until, 0])
+  }
+
+  // 12. Error inside the answer's callback (e.g. todoer item disappeared while waiting): swallowed, no unhandled rejection, hold stands
+  {
+    const asks = []
+    const h = makeHoldEnv({ serverCheck: () => { const d = defer(); asks.push(d); return d.promise } })
+    h.env._held()
+    h.advance(100_000)
+    h.env._held()
+    const savedStore = h.env._todoer.store
+    const until = savedStore.hold_until
+    h.env._todoer = null // simulates todoer item gone while waiting
+    let unhandled = 0
+    const onUnhandled = () => { unhandled++ }
+    process.on('unhandledRejection', onUnhandled)
+    try {
+      h.advance(200)
+      asks[0].resolve(true)
+      await flush()
+      await new Promise(r => setImmediate(r))
+    } finally {
+      process.off('unhandledRejection', onUnhandled)
+    }
+    check(
+      'hold release: error inside answer callback is swallowed and leaves hold standing',
+      [unhandled, savedStore.hold_until, h.sweeps(), h.infos.length],
+      [0, until, 0, 1]
+    )
+  }
+})())
 
 // ---- bell-triggered unsnooze (_unsnooze_for_bell via _on_global_store_change and _sweep) (2026-11-25) ----
 {
