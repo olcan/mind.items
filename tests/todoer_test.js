@@ -26287,13 +26287,39 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         const marked = widgetMarks(wSA)
         const doneBefore = hasDone()
         sb.win._todoer_windows.channel.close() // gone without a word
-        sa.stall(160_000) // the lid was closed: the beat fires 160 s after setup, 130 s after it was due
+        sa.stall(160_000) // sleep is not silence: at wake SB keeps its remaining 2-minute lease
         const woke = [sa.env._send_partner(), widgetMarks(wSA), hasDone()]
-        sa.advance(30_000) // one more heartbeat
+        sa.advance(150_000) // past the remaining 2 minutes awake -> cleared at the beat
+        const afterLease = [sa.env._send_partner(), widgetMarks(wSA), hasDone()]
+        // And when the partner expires without a sleep gap while `look() == drawn` ('false|false'),
+        // the beat still reconciles the shown row and bin buttons
+        const busS2 = makeBus()
+        const sc = makeWindow(busS2, { id: 'SC', now: 1_700_000_000_000 })
+        const sd = makeWindow(busS2, { id: 'SD', now: 1_700_000_000_000 })
+        sc.env._start_windows()
+        sd.env._start_windows()
+        busS2.flush()
+        sc.makeItem('m1', { saved_id: 's_m1', name: '#m1', text: '#todo first item' })
+        sd.makeItem('m1', { saved_id: 's_m1', name: '#m1', text: '#todo first item' })
+        const wSC = sc.makeWidget({ rows: [{ id: 'm1', pageY: 540 }] })
+        sc.setBox('#todo'); sc.env._on_search('#todo')
+        sd.setBox('#m1'); sd.env._on_search('#m1')
+        sd.env._send_press(); busS2.flush()
+        sd.win._todoer_windows.channel.close()
+        sc.clock.now += 65_000
+        sc.fireWin('focus', {}); busS2.flush() // awake observation (gap 65 s <= RESUME_GAP_MS); no beat yet, drawn stays false|false
+        sc.stall(65_000) // beat fires at +130 s (gap 65 s <= RESUME_GAP_MS, now - sd.seen = 130 s > SEND_STALE_MS, look() == drawn)
+        const staleSameLook = [sc.env._send_partner(), widgetMarks(wSC), !!sc.win._key_buttons_guests?.buttons?.some(b => b.name == 'done')]
         check(
-          'list cue: a partner that vanished while the list window slept leaves no cyan row behind',
-          { marked, doneBefore, woke, afterNextBeat: [widgetMarks(wSA), hasDone()] },
-          { marked: [['m1', ['selected', 'other']]], doneBefore: true, woke: [null, [], false], afterNextBeat: [[], false] }
+          'list cue: a partner that vanished while the list window slept clears after its remaining lease, and same-look expiry clears at the beat',
+          { marked, doneBefore, woke, afterLease, staleSameLook },
+          {
+            marked: [['m1', ['selected', 'other']]],
+            doneBefore: true,
+            woke: ['SB', [['m1', ['selected', 'other']]], true],
+            afterLease: [null, [], false],
+            staleSameLook: [null, [], false],
+          }
         )
       }
 
@@ -29445,7 +29471,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           const byePlain = await runBye(false)
           const byeShift = await runBye(true)
 
-          // (7e) Sleep past stale bound (3 windows): silent close of B clears cyan in both awake A & C (still linked), and sleeping non-holder clears cyan on wake
+          // (7e) Sleep past stale bound (3 windows): silent close of B clears cyan in both awake A & C (still linked), and sleeping non-holder keeps B at wake and clears cyan after its remaining lease
           const sl = setupWins(['SLA', 'SLB', 'SLC'], ['m1'])
           const [sla, slb, slc] = sl.wins
           sla.setBox('#todo'); sla.env._on_search('#todo')
@@ -29463,6 +29489,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           s2b.env._send_press(); sl2.bus.flush()
           s2b.win._todoer_windows.channel.close()
           s2a.stall(160_000)
+          const sleeperAtWake = [s2a.env._send_partner(), marksOf(sl2.widgets.get(s2a)), btnTarget(s2a)]
+          s2a.advance(150_000)
           const sleeperWoke = [s2a.env._send_partner(), marksOf(sl2.widgets.get(s2a)), btnTarget(s2a)]
 
           // (7f) Unsaved row hand-over (3 windows): C focus keeps pending save; saves -> opens in B only; B bye mid-save -> hands off to C; timeout reverts to B
@@ -29531,7 +29559,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               provDuringWait, provAt2999, provAt3000, provOpensAfter, provConfirmed,
               waitMid, waitAt2999, waitAt3000, waitOpensAfter: faOpens, focusMidFallback, holderWhoFallback,
               silentNearStale, byePlain, byeShift,
-              awakeAfterStale, sleeperWoke,
+              awakeAfterStale, sleeperAtWake, sleeperWoke,
               unsavedMid, unsavedSaved, unsavedAfterBye, unsavedTimeout,
               hbAtBeat, hbAtEnd,
             },
@@ -29551,6 +29579,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               byePlain: [['#todo', '#todo', []], '#todo', '#todo', [], []],
               byeShift: [['#todo', '#todo', []], '#m2', '#todo', [['m2', ['selected']]], [['m2', ['selected', 'other']]]],
               awakeAfterStale: [true, true, [], []],
+              sleeperAtWake: ['S2B', [['m1', ['selected', 'other']]], 'm1'],
               sleeperWoke: [null, [], null],
               unsavedMid: [[['mu', ['selected', 'other']]], '#m1', '#todo', [['m1', ['selected', 'other']]], 'save'],
               unsavedSaved: ['#todo', '#mu', '#todo', [['mu', ['selected', 'other']]], [['mu', ['selected', 'other']]]],
@@ -30659,6 +30688,539 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
                 linkedBothSaved: [['Shift+j', true], ['Shift+k', true]],
                 soleRow: [['Shift+j', false], ['Shift+k', false]],
                 fixedView: [['Shift+j', false], ['Shift+k', false]],
+              }
+            )
+          }
+        }
+
+        // (15) A sleep is not silence: clock jumps past RESUME_GAP_MS preserve peers' remaining lease
+        {
+          const jumpClock = (wins, ms) => {
+            for (const w of wins) {
+              w.clock.now += ms
+              for (const t of w.timers.values()) t.at += ms
+            }
+          }
+
+          // (15a) The gap closed: 10-minute sleep with no timers running keeps the link lit before
+          // any use and routes a list click (immediate, direct, and split press) to the linked window
+          {
+            const t0 = 1_700_002_200_000
+            // Link look before any use (non-holder list A, holder viewer B)
+            const wLook = setupWins(['WGA', 'WGB'], ['m1', 'm2'], { now: t0 })
+            const [la, lb] = wLook.wins
+            la.setBox('#todo'); la.env._on_search('#todo')
+            lb.setBox('#m1'); lb.env._on_search('#m1')
+            lb.env._send_press(); wLook.bus.flush()
+            advanceAll(wLook.bus, [la, lb], 5_000)
+            jumpClock([la, lb], 600_000)
+            const lookBeforeUse = [btnLook(la), la.win._todoer_windows.linked(), la.env._send_partner()]
+
+            // Immediate click (pointerdown + _select_item) and direct click (no prior pointerdown)
+            const runClick = async (pfx, holderIdx, mode) => {
+              const w = setupWins([pfx + 'A', pfx + 'B'], ['m1', 'm2'], { now: t0 })
+              const [wa, wb] = w.wins
+              wa.setBox('#todo'); wa.env._on_search('#todo')
+              wb.setBox('#m1'); wb.env._on_search('#m1')
+              w.wins[holderIdx].env._send_press(); w.bus.flush()
+              advanceAll(w.bus, [wa, wb], 5_000)
+              let aOpens = 0
+              let bOpens = 0
+              const origA = wa.items.get('m2').select
+              const origB = wb.items.get('m2').select
+              wa.items.get('m2').select = () => { aOpens++; return origA() }
+              wb.items.get('m2').select = () => { bOpens++; return origB() }
+              jumpClock([wa, wb], 600_000)
+              if (mode == 'pointer') {
+                wa.fireDoc('pointerdown')
+                wa.env._select_item(wa.items.get('m2'))
+                w.bus.flush()
+              } else if (mode == 'direct') {
+                wa.env._select_item(wa.items.get('m2'))
+                w.bus.flush()
+              } else {
+                wa.fireDoc('pointerdown')
+                w.bus.flush()
+                advanceAll(w.bus, [wa, wb], 20)
+                wa.env._select_item(wa.items.get('m2'))
+                w.bus.flush()
+              }
+              advanceAll(w.bus, [wa, wb], 3_500)
+              await Promise.resolve(); await Promise.resolve(); w.bus.flush()
+              return {
+                boxes: [wa.getBox(), wb.getBox()],
+                opens: [aOpens, bOpens],
+                marksA: marksOf(w.widgets.get(wa)),
+                lookA: btnLook(wa),
+              }
+            }
+            const clickHolderA = await runClick('WC1', 0, 'pointer')
+            const clickHolderB = await runClick('WC2', 1, 'pointer')
+            const directHolderA = await runClick('WC3', 0, 'direct')
+            const directHolderB = await runClick('WC6', 1, 'direct')
+            const splitHolderA = await runClick('WC4', 0, 'split')
+            const splitHolderB = await runClick('WC5', 1, 'split')
+            const wantClick = {
+              boxes: ['#todo', '#m2'],
+              opens: [0, 1],
+              marksA: [['m2', ['selected', 'other']]],
+              lookA: 'lit',
+            }
+            check(
+              'windows sleep (15a): 10-minute sleep keeps link lit before any use and routes immediate, direct, and split-press clicks to the linked window',
+              { lookBeforeUse, clickHolderA, clickHolderB, directHolderA, directHolderB, splitHolderA, splitHolderB },
+              {
+                lookBeforeUse: ['lit', true, 'WGB'],
+                clickHolderA: wantClick,
+                clickHolderB: wantClick,
+                directHolderA: wantClick,
+                directHolderB: wantClick,
+                splitHolderA: wantClick,
+                splitHolderB: wantClick,
+              }
+            )
+          }
+
+          // (15b) Nothing changes while awake: exact RESUME_GAP_MS moves nothing; +1 ms moves every record by the gap
+          {
+            const t0 = 1_700_002_210_000
+            const { bus, wins: [a, b, c] } = setupWins(['WBA', 'WBB', 'WBC'], ['m1'], { now: t0 })
+            advanceAll(bus, [a, b, c], 10_000) // t0 + 10_000
+            b.fireWin('focus', {}); bus.flush() // in A: B.seen = t0 + 10_000, C.seen = t0, tick = t0 + 10_000
+            b.win._todoer_windows.channel.close()
+            c.win._todoer_windows.channel.close()
+            const before = [a.win._todoer_windows.peers.get('WBB').seen - t0, a.win._todoer_windows.peers.get('WBC').seen - t0]
+            jumpClock([a], 90_000) // exact RESUME_GAP_MS
+            const peerAtBound = a.env._send_peer()
+            const atBound = [a.win._todoer_windows.peers.get('WBB').seen - t0, a.win._todoer_windows.peers.get('WBC').seen - t0]
+            jumpClock([a], 90_001) // RESUME_GAP_MS + 1
+            const peerOverBound = a.env._send_peer()
+            const overBound = [a.win._todoer_windows.peers.get('WBB').seen - t0, a.win._todoer_windows.peers.get('WBC').seen - t0]
+            const cLiveOverBound = a.env._send_peer(a.clock.now, p => p.seen === t0 + 90_001)
+            check(
+              'windows sleep (15b): exact RESUME_GAP_MS gap moves no peer seen, while RESUME_GAP_MS + 1 moves every record by the gap',
+              { before, peerAtBound, atBound, peerOverBound, overBound, cLiveOverBound },
+              {
+                before: [10_000, 0],
+                peerAtBound: 'WBB',
+                atBound: [10_000, 0],
+                peerOverBound: 'WBB',
+                overBound: [100_001, 90_001],
+                cLiveOverBound: 'WBC',
+              }
+            )
+          }
+
+          // (15c) A hidden window's slow timers are no sleep: beats 60 seconds apart move nothing
+          {
+            const t0 = 1_700_002_220_000
+            const { bus, wins: [a, b], widgets } = setupWins(['WHA', 'WHB'], ['m1'], { now: t0 })
+            a.setBox('#todo'); a.env._on_search('#todo')
+            b.setBox('#m1'); b.env._on_search('#m1')
+            b.env._send_press(); bus.flush()
+            b.win._todoer_windows.channel.close()
+            a.stall(60_000)
+            const beat1 = [a.win._todoer_windows.peers.get('WHB').seen - t0, a.env._send_partner()]
+            a.stall(60_000)
+            const beat2 = [a.win._todoer_windows.peers.get('WHB').seen - t0, a.env._send_partner()]
+            a.stall(60_000)
+            const beat3 = [a.win._todoer_windows.peers.get('WHB').seen - t0, a.env._send_partner(), marksOf(widgets.get(a))]
+            check(
+              'windows sleep (15c): hidden-tab beats 60 s apart move no peer seen and let a silent peer expire past SEND_STALE_MS',
+              { beat1, beat2, beat3 },
+              {
+                beat1: [0, 'WHB'],
+                beat2: [0, 'WHB'],
+                beat3: [0, null, []],
+              }
+            )
+          }
+
+          // (15d) The receiver: receiving the first ask after sleep with no prior observation of its
+          // own takes the row and keeps its view of the holder and partner (both 2-window and 3-window)
+          {
+            const t0 = 1_700_002_230_000
+            // 2-window: A holds link, B sleeps with no own observation before A's ask arrives
+            const w2 = setupWins(['WRA', 'WRB'], ['m1', 'm2'], { now: t0 })
+            const [ra, rb] = w2.wins
+            ra.setBox('#todo'); ra.env._on_search('#todo')
+            rb.setBox('#m1'); rb.env._on_search('#m1')
+            ra.env._send_press(); w2.bus.flush()
+            const linkBefore2 = rb.env._send_link(rb.win._todoer_windows)
+            const partnerBefore2 = rb.env._send_partner()
+            let aOpens2 = 0
+            let bOpens2 = 0
+            const origRA = ra.items.get('m2').select
+            const origRB = rb.items.get('m2').select
+            ra.items.get('m2').select = () => { aOpens2++; return origRA() }
+            rb.items.get('m2').select = () => { bOpens2++; return origRB() }
+            jumpClock([ra, rb], 600_000)
+            ra.env._select_item(ra.items.get('m2')); w2.bus.flush()
+            const after2 = {
+              boxes: [ra.getBox(), rb.getBox()],
+              opens: [aOpens2, bOpens2],
+              sameHolder: rb.env._send_link(rb.win._todoer_windows)?.id === linkBefore2?.id && rb.env._send_link(rb.win._todoer_windows)?.since === linkBefore2?.since,
+              partner: rb.env._send_partner(),
+              partnerMatchesBefore: rb.env._send_partner() === partnerBefore2,
+            }
+
+            // 3-window: C holds link silently; non-holder A asks sleeping non-holder B (no own observation yet)
+            const w3 = setupWins(['WR3A', 'WR3B', 'WR3C'], ['m1', 'm2'], { now: t0 })
+            const [r3a, r3b, r3c] = w3.wins
+            r3a.setBox('#todo'); r3a.env._on_search('#todo')
+            r3b.setBox('#m1'); r3b.env._on_search('#m1')
+            r3c.setBox('#todo'); r3c.env._on_search('#todo')
+            advanceAll(w3.bus, [r3a, r3b, r3c], 1500); r3c.fireWin('focus', {}); w3.bus.flush()
+            advanceAll(w3.bus, [r3a, r3b, r3c], 1500); r3a.fireWin('focus', {}); w3.bus.flush()
+            r3c.env._send_press(); w3.bus.flush()
+            const linkBefore3 = r3b.env._send_link(r3b.win._todoer_windows)
+            const partnerBefore3 = r3b.env._send_partner()
+            let aOpens3 = 0
+            let bOpens3 = 0
+            const orig3A = r3a.items.get('m2').select
+            const orig3B = r3b.items.get('m2').select
+            r3a.items.get('m2').select = () => { aOpens3++; return orig3A() }
+            r3b.items.get('m2').select = () => { bOpens3++; return orig3B() }
+            jumpClock([r3a, r3b, r3c], 600_000)
+            r3a.env._select_item(r3a.items.get('m2')); w3.bus.flush()
+            const after3 = {
+              boxes: [r3a.getBox(), r3b.getBox()],
+              opens: [aOpens3, bOpens3],
+              sameHolder: r3b.env._send_link(r3b.win._todoer_windows)?.id === linkBefore3?.id && r3b.env._send_link(r3b.win._todoer_windows)?.since === linkBefore3?.since,
+              partner: r3b.env._send_partner(),
+              partnerMatchesBefore: r3b.env._send_partner() === partnerBefore3,
+            }
+
+            // Isolated receiver delivery: inject a non-holder ask straight into sleeping B while holder C stays silent
+            const wIso = setupWins(['WRIA', 'WRIB', 'WRIC'], ['m1', 'm2'], { now: t0 })
+            const [ria, rib, ric] = wIso.wins
+            ria.setBox('#todo'); ria.env._on_search('#todo')
+            rib.setBox('#m1'); rib.env._on_search('#m1')
+            ric.setBox('#todo'); ric.env._on_search('#todo')
+            advanceAll(wIso.bus, [ria, rib, ric], 1500); ric.fireWin('focus', {}); wIso.bus.flush()
+            advanceAll(wIso.bus, [ria, rib, ric], 1500); ria.fireWin('focus', {}); wIso.bus.flush()
+            ric.env._send_press(); wIso.bus.flush()
+            const linkBeforeIso = rib.env._send_link(rib.win._todoer_windows)
+            const partnerBeforeIso = rib.env._send_partner()
+            let bOpensIso = 0
+            const origIsoB = rib.items.get('m2').select
+            rib.items.get('m2').select = () => { bOpensIso++; return origIsoB() }
+            jumpClock([rib], 600_000)
+            wIso.bus.sent.length = 0
+            const askAt = rib.clock.now
+            wIso.bus.inject(rib.win._todoer_windows.channel, {
+              type: 'selected',
+              id: 'WRIA',
+              uid: 'u1',
+              used: ria.win._todoer_windows.used,
+              on: false,
+              since: 0,
+              to: 'WRIB',
+              item: 's_m2',
+              n: 'WRIA:99',
+              at: askAt,
+              until: askAt + 2_000,
+              target: null,
+            })
+            const isoTook = wIso.bus.sent.some(m => m.from == 'WRIB' && m.data.type == 'took' && m.data.n == 'WRIA:99')
+            const afterIso = {
+              boxB: rib.getBox(),
+              bOpens: bOpensIso,
+              isoTook,
+              sameHolder: rib.env._send_link(rib.win._todoer_windows)?.id === linkBeforeIso?.id && rib.env._send_link(rib.win._todoer_windows)?.since === linkBeforeIso?.since,
+              partner: rib.env._send_partner(),
+              partnerMatchesBefore: rib.env._send_partner() === partnerBeforeIso,
+            }
+            check(
+              'windows sleep (15d): receiver with no prior observation takes the first ask after sleep and preserves holder and partner view',
+              { after2, after3, afterIso },
+              {
+                after2: { boxes: ['#todo', '#m2'], opens: [0, 1], sameHolder: true, partner: 'WRA', partnerMatchesBefore: true },
+                after3: { boxes: ['#todo', '#m2'], opens: [0, 1], sameHolder: true, partner: 'WR3A', partnerMatchesBefore: true },
+                afterIso: { boxB: '#m2', bOpens: 1, isoTook: true, sameHolder: true, partner: 'WRIA', partnerMatchesBefore: true },
+              }
+            )
+          }
+
+          // (15e) One window frozen alone while the others stay awake
+          {
+            const t0 = 1_700_002_240_000
+            const { bus, wins: [a, b, c], widgets } = setupWins(['WFA', 'WFB', 'WFC'], ['m1', 'm2'], { now: t0 })
+            a.setBox('#todo'); a.env._on_search('#todo')
+            b.setBox('#m1'); b.env._on_search('#m1')
+            c.setBox('#todo'); c.env._on_search('#todo')
+            a.env._send_press(); bus.flush()
+            // Freeze B alone for 150 s while A and C stay awake
+            b.win._todoer_windows.channel.muted = true
+            advanceAll(bus, [a, c], 150_000)
+            const othersBeforeThaw = [a.env._send_partner(), c.env._send_partner(), marksOf(widgets.get(a)), marksOf(widgets.get(c))]
+            // B thaws without speaking yet: B treats A and C as before; A and C still treat B as gone
+            jumpClock([b], 150_000)
+            b.win._todoer_windows.channel.muted = false
+            const bAtThaw = [
+              b.win._todoer_windows.linked(),
+              b.env._send_link(b.win._todoer_windows)?.id ?? null,
+              b.env._send_peer(b.clock.now, p => p.on),
+              b.env._send_peer(b.clock.now, p => !p.on),
+            ]
+            const othersBeforeSpeak = [a.env._send_partner(), c.env._send_partner(), marksOf(widgets.get(a)), marksOf(widgets.get(c))]
+            // Once B speaks, A and C treat B as live again
+            b.fireWin('focus', {}); bus.flush()
+            const othersAfterSpeak = [a.env._send_partner(), c.env._send_partner(), marksOf(widgets.get(a)), marksOf(widgets.get(c))]
+            // Backlog variant: paused channel queues awake peers' beats and delivers them at thaw via unpause()
+            const wQ = setupWins(['WQ1', 'WQ2', 'WQ3'], ['m1', 'm2'], { now: t0 })
+            const [qa, qb, qc] = wQ.wins
+            qa.setBox('#todo'); qa.env._on_search('#todo')
+            qb.setBox('#m1'); qb.env._on_search('#m1')
+            qc.setBox('#todo'); qc.env._on_search('#todo')
+            qa.env._send_press(); wQ.bus.flush()
+            qb.win._todoer_windows.channel.paused = true
+            advanceAll(wQ.bus, [qa, qc], 150_000)
+            const queuedCount = qb.win._todoer_windows.channel.held.length
+            jumpClock([qb], 150_000)
+            qb.win._todoer_windows.channel.unpause()
+            const backlogAtThaw = [queuedCount > 0, qb.win._todoer_windows.peers.get('WQ1')?.to ?? null, qb.win._todoer_windows.linked(), qb.env._send_link(qb.win._todoer_windows)?.id ?? null, qa.env._send_partner(), wQ.bus.overflows]
+            qb.fireWin('focus', {}); wQ.bus.flush()
+            const backlogAfterSpeak = [qa.env._send_partner(), qc.env._send_partner(), marksOf(wQ.widgets.get(qa))]
+            check(
+              'windows sleep (15e): one window frozen alone treats awake peers as before on thaw (dropped or queued backlog) while they treat it as gone until it speaks',
+              { othersBeforeThaw, bAtThaw, othersBeforeSpeak, othersAfterSpeak, backlogAtThaw, backlogAfterSpeak },
+              {
+                othersBeforeThaw: ['WFC', 'WFA', [], []],
+                bAtThaw: [true, 'WFA', 'WFA', 'WFC'],
+                othersBeforeSpeak: ['WFC', 'WFA', [], []],
+                othersAfterSpeak: ['WFB', 'WFB', [['m1', ['selected', 'other']]], [['m1', ['selected', 'other']]]],
+                backlogAtThaw: [true, 'WQ3', true, 'WQ1', 'WQ3', 0],
+                backlogAfterSpeak: ['WQ2', 'WQ2', [['m1', ['selected', 'other']]]],
+              }
+            )
+          }
+
+          // (15f) A window that left during the sleep: with bye delivered at wake (gone at once),
+          // and without bye (alive for the rest of its 2 minutes, no longer, and ask falls back once)
+          {
+            const t0 = 1_700_002_250_000
+            // With bye delivered at wake -> gone at once
+            const wBye = setupWins(['WL1A', 'WL1B'], ['m1', 'm2'], { now: t0 })
+            const [ba, bb] = wBye.wins
+            ba.setBox('#todo'); ba.env._on_search('#todo')
+            bb.setBox('#m1'); bb.env._on_search('#m1')
+            bb.env._send_press(); wBye.bus.flush()
+            ba.win._todoer_windows.channel.paused = true
+            bb.fireWin('pagehide', {}); wBye.bus.flush()
+            jumpClock([ba], 600_000)
+            ba.win._todoer_windows.channel.unpause()
+            const withBye = [
+              ba.win._todoer_windows.peers.has('WL1B'),
+              ba.env._send_partner(),
+              ba.win._todoer_windows.linked(),
+              marksOf(wBye.widgets.get(ba)),
+              btnLook(ba),
+            ]
+
+            // Without bye: 20 s of lease elapsed before sleep -> 100 s remaining after 10-min sleep
+            const wLease = setupWins(['WL2A', 'WL2B'], ['m1', 'm2'], { now: t0 })
+            const [la, lb] = wLease.wins
+            la.setBox('#todo'); la.env._on_search('#todo')
+            lb.setBox('#m1'); lb.env._on_search('#m1')
+            la.env._send_press(); wLease.bus.flush()
+            advanceAll(wLease.bus, [la, lb], 30_000) // beats at t0 + 30_000 (B.seen = t0 + 30_000)
+            lb.win._todoer_windows.channel.close()
+            advanceAll(wLease.bus, [la], 20_000) // t0 + 50_000
+            la.fireWin('focus', {}); wLease.bus.flush() // A.tick = t0 + 50_000, B has 100_000 ms left
+            jumpClock([la], 600_000) // t0 + 650_000
+            const leaseAtWake = [la.env._send_partner(), marksOf(wLease.widgets.get(la))]
+            advanceAll(wLease.bus, [la], 100_000) // t0 + 750_000: exact remaining 120_000 ms bound
+            const leaseAtBound = la.env._send_partner()
+            advanceAll(wLease.bus, [la], 1) // 1 ms past the rest of its 2 minutes
+            const leasePastBound = la.env._send_partner()
+            advanceAll(wLease.bus, [la], 30_000) // next beat clears cyan mark
+            const leaseAfterBeat = marksOf(wLease.widgets.get(la))
+
+            // Without bye: ask after wake falls back locally once after SEND_ACK_MS (3 s)
+            const wAsk = setupWins(['WL3A', 'WL3B'], ['m1', 'm2'], { now: t0 })
+            const [aa, ab] = wAsk.wins
+            aa.setBox('#todo'); aa.env._on_search('#todo')
+            ab.setBox('#m1'); ab.env._on_search('#m1')
+            aa.env._send_press(); wAsk.bus.flush()
+            ab.win._todoer_windows.channel.close()
+            let aOpens = 0
+            const origA = aa.items.get('m2').select
+            aa.items.get('m2').select = () => { aOpens++; return origA() }
+            jumpClock([aa], 600_000)
+            aa.fireDoc('pointerdown')
+            aa.env._select_item(aa.items.get('m2')); wAsk.bus.flush()
+            const askRightAfter = [aa.win._todoer_windows.pending?.to ?? null, aa.getBox(), aOpens, marksOf(wAsk.widgets.get(aa))]
+            advanceAll(wAsk.bus, [aa], 2_999)
+            const askAt2999 = [aa.getBox(), aOpens]
+            advanceAll(wAsk.bus, [aa], 1)
+            await Promise.resolve(); await Promise.resolve(); wAsk.bus.flush()
+            const askAt3000 = [aa.getBox(), aOpens, aa.win._todoer_windows.peers.has('WL3B')]
+            advanceAll(wAsk.bus, [aa], 1_000)
+            await Promise.resolve()
+            check(
+              'windows sleep (15f): peer leaving during sleep is gone at once with bye, or stays for its remaining 2 minutes without bye and falls back once on ask',
+              { withBye, leaseAtWake, leaseAtBound, leasePastBound, leaseAfterBeat, askRightAfter, askAt2999, askAt3000, opensAfter: aOpens },
+              {
+                withBye: [false, null, false, [], null],
+                leaseAtWake: ['WL2B', [['m1', ['selected', 'other']]]],
+                leaseAtBound: 'WL2B',
+                leasePastBound: null,
+                leaseAfterBeat: [],
+                askRightAfter: ['WL3B', '#todo', 0, [['m2', ['selected', 'other']]]],
+                askAt2999: ['#todo', 0],
+                askAt3000: ['#m2', 1, false],
+                opensAfter: 1,
+              }
+            )
+          }
+
+          // (15g) seen never passes the present, and repeated observations without a new gap move nothing
+          {
+            const t0 = 1_700_002_260_000
+            const { bus, wins: [a, b, c, d] } = setupWins(['WSA', 'WSB', 'WSC', 'WSD'], ['m1'], { now: t0 })
+            advanceAll(bus, [a, b, c, d], 15_000)
+            c.fireWin('focus', {}); bus.flush() // C.seen = t0 + 15_000
+            advanceAll(bus, [a, b, c, d], 10_000)
+            d.fireWin('focus', {}); bus.flush() // D.seen = t0 + 25_000, A.tick = t0 + 25_000, B.seen = t0
+            for (const x of [b, c, d]) x.win._todoer_windows.channel.close()
+            const seens = () => ['WSB', 'WSC', 'WSD'].map(id => a.win._todoer_windows.peers.get(id).seen - t0)
+            const allNotFuture = () => ['WSB', 'WSC', 'WSD'].every(id => a.win._todoer_windows.peers.get(id).seen <= a.clock.now)
+            jumpClock([a], 600_000) // now = t0 + 625_000
+            a.env._send_peer()
+            const afterSleep = [seens(), allNotFuture()]
+            // Repeated observations at same ms and across non-sleep steps move nothing
+            a.env._send_peer()
+            a.win._todoer_windows.awake?.()
+            a.fireWin('focus', {})
+            const afterSameMs = [seens(), allNotFuture()]
+            advanceAll(bus, [a], 500)
+            a.env._send_peer()
+            advanceAll(bus, [a], 30_000) // beat fires
+            jumpClock([a], 60_000)
+            a.fireDoc('pointerdown')
+            jumpClock([a], 90_000) // exact RESUME_GAP_MS
+            a.env._send_peer()
+            const afterRepeats = [seens(), allNotFuture()]
+            // Backward step then forward correction (all peers already stale): neither resurrects peers nor leaves future seen
+            jumpClock([a], -600_000)
+            const afterBack = [a.env._send_peer(), allNotFuture()]
+            jumpClock([a], 600_000)
+            const afterBackFwd = [a.env._send_peer(), allNotFuture()]
+            // Reverse order: forward step then backward correction
+            jumpClock([a], 600_000)
+            const afterFwd = [a.env._send_peer(), allNotFuture()]
+            jumpClock([a], -600_000)
+            const afterFwdBack = [a.env._send_peer(), allNotFuture()]
+            check(
+              'windows sleep (15g): seen never passes the present, repeated observations move nothing, and clock step-back/forward corrections never resurrect stale peers',
+              { afterSleep, afterSameMs, afterRepeats, afterBack, afterBackFwd, afterFwd, afterFwdBack },
+              {
+                afterSleep: [[600_000, 615_000, 625_000], true],
+                afterSameMs: [[600_000, 615_000, 625_000], true],
+                afterRepeats: [[600_000, 615_000, 625_000], true],
+                afterBack: [null, true],
+                afterBackFwd: [null, true],
+                afterFwd: [null, true],
+                afterFwdBack: [null, true],
+              }
+            )
+          }
+
+          // (15h) Review 0 finding 1: when a linked list window's cyan mark lags behind a freshly
+          // expired partner, a bin key (KeyD) reconciles the mark and buttons without acting,
+          // and a fresh second press acts on the newly marked row (two wake schedules + own-target control)
+          {
+            const pressD = (win, repeat = false) => {
+              let prevented = false
+              const ev = { key: 'd', code: 'KeyD', repeat, preventDefault: () => { prevented = true } }
+              win.fireWin('keydown', ev)
+              win.fireDoc('keydown', ev)
+              win.win._on_key('KeyD', ev)
+              return prevented
+            }
+            // Schedule 1 (reviewer's exact deltas: 26, 30, 30, 30, 605 s; B silent 121 s at lid-close -> 116 s effective age at wake)
+            const t0 = 1_700_002_270_000
+            const w1 = setupWins(['WDA', 'WDB', 'WDC'], ['m1', 'm2'], { now: t0 })
+            const [a1, b1, c1] = w1.wins
+            const done1 = []
+            a1.env._complete_todo = item => { done1.push(item.id); return true }
+            a1.setBox('#todo'); a1.env._on_search('#todo')
+            b1.setBox('#m1'); b1.env._on_search('#m1')
+            c1.setBox('#m2'); c1.env._on_search('#m2')
+            a1.env._send_press(); w1.bus.flush()
+            advanceAll(w1.bus, [a1, b1, c1], 4_000)
+            b1.fireWin('focus', {}); w1.bus.flush()
+            b1.win._todoer_windows.channel.close()
+            a1.env._row_keys()
+            for (const sec of [26, 30, 30, 30, 605]) {
+              a1.clock.now += sec * 1000
+              c1.clock.now += sec * 1000
+              c1.stall(0)
+              a1.stall(0)
+            }
+            a1.clock.now += 5_000
+            c1.clock.now += 5_000
+            const beforeKey1 = [marksOf(w1.widgets.get(a1)), btnTarget(a1)]
+            const prev1 = pressD(a1, false)
+            const afterFirst1 = [prev1, done1.slice(), marksOf(w1.widgets.get(a1)), btnTarget(a1)]
+            const prevRep1 = pressD(a1, true)
+            const afterRepeat1 = [prevRep1, done1.slice()]
+            const prev2 = pressD(a1, false)
+            await Promise.resolve(); await Promise.resolve(); w1.bus.flush()
+            const afterSecond1 = [prev2, done1.slice(), w1.bus.overflows]
+
+            // Schedule 2 (review 1 button regression: fresh B lost at sleep, +121 s after wake,
+            // unrelated store refresh redraws Done button for m2 while m1 is still marked cyan)
+            const w2 = setupWins(['WD2A', 'WD2B', 'WD2C'], ['m1', 'm2'], { now: t0 })
+            const [a2, b2, c2] = w2.wins
+            const done2 = []
+            a2.env._complete_todo = item => { done2.push(item.id); return true }
+            a2.setBox('#todo'); a2.env._on_search('#todo')
+            b2.setBox('#m1'); b2.env._on_search('#m1')
+            c2.setBox('#m2'); c2.env._on_search('#m2')
+            a2.env._send_press(); w2.bus.flush()
+            advanceAll(w2.bus, [a2, b2, c2], 1_000)
+            b2.fireWin('focus', {}); w2.bus.flush()
+            b2.win._todoer_windows.channel.close()
+            a2.env._row_keys()
+            a2.clock.now += 600_000; c2.clock.now += 600_000
+            c2.stall(0); a2.stall(0) // overdue beats run at wake (t0 + 601 s -> B.seen = t0 + 601 s)
+            advanceAll(w2.bus, [a2, c2], 120_000) // beats through +120 s after wake; B at exact 120 s boundary stays marked
+            a2.clock.now += 1_000; c2.clock.now += 1_000 // +121 s after wake: B expired between beats
+            a2.env._bin_buttons(a2.env._selected_item())
+            const pressDone = () => a2.win._key_buttons_guests.buttons.find(b => b.name === 'done').press()
+            const beforeKey2 = [marksOf(w2.widgets.get(a2)), btnTarget(a2)]
+            pressDone()
+            const afterFirst2 = [done2.slice(), marksOf(w2.widgets.get(a2)), btnTarget(a2)]
+            pressDone()
+            await Promise.resolve(); await Promise.resolve(); w2.bus.flush()
+            const afterSecond2 = [done2.slice(), w2.bus.overflows]
+
+            // Control: own target in a window still acts on the first KeyD press even without .selected
+            const wOwn = setupWins(['WDOA', 'WDOB'], ['m1', 'm2'], { now: t0 })
+            const [oa] = wOwn.wins
+            const doneOwn = []
+            oa.env._complete_todo = item => { doneOwn.push(item.id); return true }
+            oa.setBox('#m2'); oa.env._on_search('#m2')
+            oa.env._row_keys()
+            wOwn.widgets.get(oa).rowNodes.get('m2').classList.remove('selected')
+            const ownUnmarked = marksOf(wOwn.widgets.get(oa))
+            pressD(oa, false)
+            await Promise.resolve(); await Promise.resolve()
+            check(
+              'windows sleep (15h): bin key and Done button on a stale cyan mark reconcile display on first press and act on fresh second press, preserving own-target key',
+              { beforeKey1, afterFirst1, afterRepeat1, afterSecond1, beforeKey2, afterFirst2, afterSecond2, ownUnmarked, doneOwn },
+              {
+                beforeKey1: [[['m1', ['selected', 'other']]], 'm1'],
+                afterFirst1: [true, [], [['m2', ['selected', 'other']]], 'm2'],
+                afterRepeat1: [true, []],
+                afterSecond1: [true, ['m2'], 0],
+                beforeKey2: [[['m1', ['selected', 'other']]], 'm2'],
+                afterFirst2: [[], [['m2', ['selected', 'other']]], 'm2'],
+                afterSecond2: [['m2'], 0],
+                ownUnmarked: [],
+                doneOwn: ['m2'],
               }
             )
           }
@@ -44930,6 +45492,314 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           without: [true, true, true, true, true],
           nonBool: [true, true, true, true],
           withTrue: [false, false, false, false, true, true, true, true, true, true, true],
+        }
+      )
+    }
+
+    // Voice panel item-name tap hook: window._voice_talk_goto(id)
+    {
+      const flushGoto = async () => { await Promise.resolve(); await Promise.resolve() }
+      const gotoCode = [
+        ...pick(['_notify_fixed_view', '_notify_is_target', '_notify_show_here', '_open_here', '_select_item', '_row_keys']),
+        ...optPickTop(['_talk_goto']),
+      ].join('\n')
+
+      const makeClassList = names => {
+        const set = new Set(names)
+        return { contains: c => set.has(c), add: c => set.add(c), remove: c => set.delete(c) }
+      }
+      const makeGotoStage = ({ search = '', linked = false, mine = false, listed = false } = {}) => {
+        const items = new Map()
+        const scrolls = []
+        const boxSets = []
+        const askCalls = []
+        const selectCalls = []
+        const win = { _todoer_windows: linked ? { hidden: false, peers: new Map([['p1', { target: 'sv-other' }]]), acted: 0, say() {}, hold() {} } : null }
+        const doc = {
+          body: { scrollTop: 0, scrollTo: (_x, y) => scrolls.push(['body', y]) },
+          querySelector: s => (s == '.header' ? { offsetTop: 40 } : null),
+        }
+        const env = {
+          window: win,
+          document: doc,
+          location: { search },
+          URLSearchParams,
+          visualViewport: { height: 900 },
+          innerHeight: 900,
+          MindBox: {
+            elem: { blur() {} },
+            set: (q, opts) => boxSets.push([q, opts]),
+            select_in_target: () => {},
+          },
+          SEND_LIST_QUERY: '#todo',
+          _scroll_to: y => scrolls.push(['scroll_to', y]),
+          _update_dom: () => Promise.resolve(),
+          _notify_account_left: () => false,
+          _send_partner: () => (linked ? 'p1' : null),
+          _send_account: () => 'u1',
+          _send_ask: (it, opts) => askCalls.push([it.id, opts]),
+          _send_selected: () => {},
+          _window_target: () => (mine ? { id: 'mine' } : null),
+          _bin_row: it => (listed && it ? { id: it.id } : null),
+          _sync_marks: () => {},
+          _bin_buttons: () => {},
+          _selected_item: () => null,
+          _move_to_row: () => {},
+          _ROW_SHORTCUTS: [],
+          _on_row_key: () => false,
+          _item: id => items.get(id) ?? null,
+        }
+        vm.createContext(env)
+        vm.runInContext(gotoCode, env)
+        env._row_keys()
+        const add = (id, { saved_id = 'sv-' + id, label = '#' + id, name = '#' + id, isTarget = false, offsetTop = 2000, throwSelect = false } = {}) => {
+          const it = {
+            id,
+            saved_id,
+            label,
+            name,
+            text: `${label} body`.trim(),
+            elem: isTarget ? { classList: makeClassList(['super-container', 'target']), offsetTop, querySelector: () => null } : null,
+            select: () => {
+              selectCalls.push(id)
+              if (throwSelect) throw new Error('select boom')
+              return true
+            },
+          }
+          items.set(id, it)
+          return it
+        }
+        return { env, win, doc, items, scrolls, boxSets, askCalls, selectCalls, add }
+      }
+
+      // 1. Assigned in both _row_keys and _on_welcome
+      const s = makeGotoStage()
+      const assignedByRowKeys = typeof s.win._voice_talk_goto == 'function' && s.win._voice_talk_goto === s.env._talk_goto
+      const welcomeSrc = pick(['_on_welcome'])[0]
+      const welcomeCtx = {
+        window: { addEventListener: () => {} },
+        document: { addEventListener: () => {}, querySelectorAll: () => [] },
+        _start_sweep: () => {},
+        _start_notifier: () => {},
+        _voice_ready: () => true,
+        _voice_press_key: () => true,
+        _talk_target: () => null,
+        _talk_name: () => null,
+        _talk_goto: () => true,
+        _talk_selected: () => null,
+        _talk_ensure_name: () => null,
+        _talk_child_header: () => null,
+      }
+      vm.createContext(welcomeCtx)
+      vm.runInContext(welcomeSrc + '\n_on_welcome()', welcomeCtx)
+      const assignedByWelcome = welcomeCtx.window._voice_talk_goto === welcomeCtx._talk_goto
+
+      // 2. Already this window's target (with active voice reading): scrolls into view, no select, no MindBox.set, voice reading stays alive
+      s.add('a1', { isTarget: true, offsetTop: 2000 })
+      const voiceCtrl = new AbortController()
+      s.win._todoer_voice = { id: 'a1', ctrl: voiceCtrl }
+      const gotoAlreadyTarget = typeof s.win._voice_talk_goto == 'function' ? s.win._voice_talk_goto('a1') : 'MISSING'
+      await flushGoto()
+      const alreadyTargetSnap = [
+        gotoAlreadyTarget,
+        s.scrolls.slice(),
+        s.selectCalls.slice(),
+        s.boxSets.slice(),
+        s.win._todoer_voice?.id === 'a1',
+        voiceCtrl.signal.aborted,
+      ]
+
+      // 3. Non-target named item & unnamed item (local window): selects via item.select()
+      s.add('b1', { isTarget: false })
+      s.add('u1', { saved_id: 'sv-u1', label: '', name: 'id:u1', isTarget: false })
+      const gotoNamed = typeof s.win._voice_talk_goto == 'function' ? s.win._voice_talk_goto('b1') : 'MISSING'
+      const gotoUnnamed = typeof s.win._voice_talk_goto == 'function' ? s.win._voice_talk_goto('u1') : 'MISSING'
+      const localSelectSnap = [gotoNamed, gotoUnnamed, s.selectCalls.slice()]
+
+      // 4. Non-target listed item in linked window: delegates to _select_item -> partner window
+      const sLink = makeGotoStage({ linked: true, mine: false, listed: true })
+      sLink.add('l1', { isTarget: false })
+      const gotoLinked = typeof sLink.win._voice_talk_goto == 'function' ? sLink.win._voice_talk_goto('l1') : 'MISSING'
+      const linkedSnap = [gotoLinked, sLink.askCalls.map(c => c[0]), sLink.selectCalls.slice()]
+
+      // 5. Fixed shared view: refuses both already-target and non-target items with zero side effects
+      const sFix = makeGotoStage({ search: '?shared=tok1' })
+      sFix.add('a1', { isTarget: true, offsetTop: 2000 })
+      sFix.add('b1', { isTarget: false })
+      const fixAlready = typeof sFix.win._voice_talk_goto == 'function' ? sFix.win._voice_talk_goto('a1') : 'MISSING'
+      const fixOther = typeof sFix.win._voice_talk_goto == 'function' ? sFix.win._voice_talk_goto('b1') : 'MISSING'
+      await flushGoto()
+      const fixedSnap = [fixAlready, fixOther, sFix.scrolls.length, sFix.selectCalls.length, sFix.boxSets.length]
+
+      // 6. Invalid ids, missing item, and throwing select/_item: return false, never throw
+      s.add('boom', { isTarget: false, throwSelect: true })
+      const badArgs = typeof s.win._voice_talk_goto == 'function'
+        ? [null, '', 42, 'missing', 'boom'].map(arg => {
+            try { return s.win._voice_talk_goto(arg) } catch { return 'THREW' }
+          })
+        : 'MISSING'
+      const origItem = s.env._item
+      s.env._item = () => { throw new Error('item boom') }
+      let threwOnItem = false
+      let itemThrowRes = null
+      try {
+        itemThrowRes = typeof s.win._voice_talk_goto == 'function' ? s.win._voice_talk_goto('b1') : 'MISSING'
+      } catch {
+        threwOnItem = true
+      }
+      s.env._item = origItem
+
+      check(
+        'window._voice_talk_goto: assigned in _row_keys and _on_welcome, scrolls already-target without re-selecting or stopping voice, selects named/unnamed/linked non-target, blocks fixed views, and catches errors',
+        {
+          assignedByRowKeys,
+          assignedByWelcome,
+          alreadyTargetSnap,
+          localSelectSnap,
+          linkedSnap,
+          fixedSnap,
+          badArgs,
+          itemThrow: [threwOnItem, itemThrowRes],
+        },
+        {
+          assignedByRowKeys: true,
+          assignedByWelcome: true,
+          alreadyTargetSnap: [true, [['scroll_to', 1775]], [], [], true, false],
+          localSelectSnap: [true, true, ['b1', 'u1']],
+          linkedSnap: [true, ['l1'], []],
+          fixedSnap: [false, false, 0, 0, 0],
+          badArgs: [false, false, false, false, false],
+          itemThrow: [false, false],
+        }
+      )
+    }
+
+    // Voice reading section re-lookup hook: window._voice_section(id, marker)
+    {
+      const secCode = [
+        ...(src.match(/(?<=^|\n)const (?:_VOICE_\w+) = (?:`[\s\S]*?`|[^\n]*)(?=\n|$)/g) ?? []).map(s => s.replace(/^const /, 'var ')),
+        ...pick(['_voice_cands', '_voice_read', '_voice_section', '_row_keys']),
+        ...optPickTop(['_voice_section_for']),
+      ].join('\n')
+
+      const makeClassList = names => {
+        const set = new Set(names)
+        return { contains: c => set.has(c) }
+      }
+      const makeSecNode = marker => ({
+        nodeType: 1,
+        marker,
+        getAttribute: a => (a == 'data-vault-marker' ? marker : null),
+      })
+      const makeElem = ({ connected = true, hiddenClass = false, hiddenAncestor = false, sections = [] } = {}) => ({
+        nodeType: 1,
+        isConnected: connected,
+        classList: makeClassList(hiddenClass ? ['super-container', 'hidden'] : ['super-container']),
+        closest: sel => (hiddenAncestor && (sel.includes('.column.hidden') || sel.includes('[hidden]')) ? {} : null),
+        querySelectorAll: sel => (sel == '[data-vault-marker]' ? sections : []),
+      })
+
+      const items = new Map()
+      const win = { __item: id => items.get(id) ?? null }
+      const env = {
+        window: win,
+        _ROW_SHORTCUTS: [],
+        _on_row_key: () => false,
+        _item: id => items.get(id) ?? null,
+      }
+      vm.createContext(env)
+      vm.runInContext(secCode, env)
+      env._row_keys()
+
+      const assignedByRowKeys = typeof win._voice_section == 'function' && win._voice_section === env._voice_section_for
+      const welcomeSrc = pick(['_on_welcome'])[0]
+      const welcomeCtx = {
+        window: { addEventListener: () => {} },
+        document: { addEventListener: () => {}, querySelectorAll: () => [] },
+        _start_sweep: () => {},
+        _start_notifier: () => {},
+        _voice_ready: () => true,
+        _voice_press_key: () => true,
+        _voice_section_for: () => null,
+        _talk_target: () => null,
+        _talk_name: () => null,
+        _talk_goto: () => true,
+        _talk_selected: () => null,
+        _talk_ensure_name: () => null,
+        _talk_child_header: () => null,
+      }
+      vm.createContext(welcomeCtx)
+      vm.runInContext(welcomeSrc + '\n_on_welcome()', welcomeCtx)
+      const assignedByWelcome = welcomeCtx.window._voice_section === welcomeCtx._voice_section_for
+
+      const secM1 = makeSecNode('m1')
+      const secM2 = makeSecNode('m2')
+      const dupA = makeSecNode('dup')
+      const dupB = makeSecNode('dup')
+      const bodyText = encodeInert('agent\nSpoken reply body.')
+      const scan = scanInert(bodyText)
+      const scanMarker = scan.candidates[0].marker
+      const secScan = makeSecNode(scanMarker)
+
+      items.set('vis', {
+        id: 'vis',
+        text: bodyText,
+        vaultScan: scan,
+        elem: makeElem({ sections: [secM1, secM2, dupA, dupB, secScan] }),
+      })
+      items.set('noElem', { id: 'noElem', text: bodyText, vaultScan: scan, elem: null })
+      items.set('detached', { id: 'detached', text: bodyText, vaultScan: scan, elem: makeElem({ connected: false, sections: [secM1] }) })
+      items.set('hiddenCls', { id: 'hiddenCls', text: bodyText, vaultScan: scan, elem: makeElem({ hiddenClass: true, sections: [secM1] }) })
+      items.set('measuringCol', { id: 'measuringCol', text: bodyText, vaultScan: scan, elem: makeElem({ hiddenAncestor: true, sections: [secM1] }) })
+      items.set('editing', { id: 'editing', text: bodyText, vaultScan: scan, elem: makeElem({ sections: [] }) })
+
+      const call = (...args) => (typeof win._voice_section == 'function' ? win._voice_section(...args) : 'MISSING')
+      const gotExplicit = call('vis', 'm1') === secM1
+      const gotOtherMarker = call('vis', 'm2') === secM2
+      const gotDupNull = call('vis', 'dup') === null
+      const gotFallbackRead = call('vis', null) === secScan
+      const gotMissingMarker = call('vis', 'nope') === null
+      const notDrawn = [
+        call('noElem', 'm1'),
+        call('detached', 'm1'),
+        call('hiddenCls', 'm1'),
+        call('measuringCol', 'm1'),
+        call('editing', 'm1'),
+        call('missing', 'm1'),
+        call('', 'm1'),
+        call(null, 'm1'),
+      ]
+
+      const origItem = env._item
+      env._item = () => { throw new Error('lookup boom') }
+      let threwOnErr = false
+      let errRes = null
+      try { errRes = call('vis', 'm1') } catch { threwOnErr = true }
+      env._item = origItem
+
+      check(
+        'window._voice_section: assigned in _row_keys and _on_welcome, returns visible section by id/marker (and falls back to _voice_read marker), ignores hidden/measuring/detached/missing items, and never throws',
+        {
+          assignedByRowKeys,
+          assignedByWelcome,
+          gotExplicit,
+          gotOtherMarker,
+          gotDupNull,
+          gotFallbackRead,
+          gotMissingMarker,
+          notDrawn,
+          errSnap: [threwOnErr, errRes],
+        },
+        {
+          assignedByRowKeys: true,
+          assignedByWelcome: true,
+          gotExplicit: true,
+          gotOtherMarker: true,
+          gotDupNull: true,
+          gotFallbackRead: true,
+          gotMissingMarker: true,
+          notDrawn: [null, null, null, null, null, null, null, null],
+          errSnap: [false, null],
         }
       )
     }

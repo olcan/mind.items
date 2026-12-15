@@ -15451,7 +15451,7 @@ async function main() {
       })
       let winTargetLoopErr = false
       try {
-        r.env.window.emit('keydown', { target: r.env.window, key: 'ArrowDown', code: 'ArrowDown', ctrlKey: true, altKey: true })
+        r.env.window.emit('keydown', { target: r.env.window, key: ' ', code: 'Space' })
       } catch {
         winTargetLoopErr = true
       }
@@ -16391,6 +16391,786 @@ async function main() {
           reopenedPicksA: [true, '#todo-a', '#todo-a'],
           midPressGuard: [true, 0, [1, true]],
           hookAfterDispose: true,
+        }
+      )
+    }
+
+    // V25a. Tapping the item name (.talker-target) goes to the item across every state without disturbing panel state
+    {
+      const r = makeReadEnv({ sonioxKey: 'fake-soniox-25a' })
+      const tA = { id: 'ta', saved_id: 'sta', label: '#todo-a', name: '#todo-a', text: '#todo-a #todo alpha' }
+      const tU = { id: 'tu', saved_id: 'stu', label: null, name: null, unnamed: true }
+      r.env.setItem(tA)
+      r.env.window._customize_child = (_it, pref) => (pref.startsWith('#todo-') ? ' #_agent/vault\n' : '')
+      let sel = null
+      const gotoCalls = []
+      r.env.window._voice_talk_target = () => sel
+      r.env.window._voice_talk_goto = id => {
+        gotoCalls.push(id)
+        return true
+      }
+      const targetEl = () => r.env.panel().children[0].children[1]
+      const cssHasPointer = /\.talker-target\.tappable\s*\{[^}]*cursor:\s*pointer/.test(pure._talker_css())
+
+      // 1. new chat (no thread): not tappable, tap does nothing
+      launcherEl(r.env).emit('click')
+      const spanCheck = [targetEl().tagName, targetEl().getAttribute('tabindex'), cssHasPointer]
+      const newChatBefore = [targetEl().textContent, targetEl().className]
+      targetEl().emit('click')
+      const newChatAfter = [gotoCalls.length, r.env.mindboxCalls.length, r.env.createCalls.length]
+
+      // 2. follow-up without an item (empty thread object): not tappable, tap does nothing
+      r.env.window._talker.state = {
+        ...r.env.window._talker.state,
+        thread: { id: null, saved_id: null, label: null, name: null },
+        newChat: false,
+      }
+      r.env.window._talker.sync()
+      const followUpBefore = [targetEl().textContent, targetEl().className]
+      targetEl().emit('click')
+      const followUpAfter = [gotoCalls.length, r.env.mindboxCalls.length]
+
+      // 3. Named thread (idle): tappable, calls _voice_talk_goto(id), no MindBox fallback, state untouched
+      sel = tA
+      r.env.window._voice_talk_target_changed?.()
+      const namedBefore = [targetEl().textContent, targetEl().className]
+      targetEl().emit('click')
+      const namedAfter = [
+        gotoCalls.slice(),
+        r.env.mindboxCalls.length,
+        r.env.createCalls.length,
+        r.env.window._talker.state.phase,
+        r.env.window._talker.state.thread?.id,
+      ]
+
+      // 4. Unnamed thread (idle): tappable when hook installed, calls _voice_talk_goto(id), stays unnamed
+      sel = tU
+      r.env.window._voice_talk_target_changed?.()
+      const unnamedBefore = [targetEl().textContent, targetEl().className]
+      targetEl().emit('click')
+      const unnamedAfter = [
+        gotoCalls.slice(),
+        r.env.mindboxCalls.length,
+        r.env.window._talker.state.thread?.id,
+        r.env.window._talker.state.thread?.unnamed === true,
+      ]
+
+      // 5. Recording (listening) with a quote on a named thread: tap goes to thread while recording & quote continue
+      sel = tA
+      r.env.window._voice_talk_target_changed?.()
+      r.env.window._selection_quote = () => 'kept quote words'
+      r.env.clickButton('Talk')
+      r.env.resolveMic()
+      await flush()
+      r.env.sockets[0].open()
+      r.env.sockets[0].receive({ tokens: [{ text: 'partial words', is_final: true }] })
+      const recBefore = [targetEl().textContent, targetEl().className]
+      targetEl().emit('click')
+      const recAfter = [
+        gotoCalls.slice(),
+        r.env.window._talker.state.phase,
+        r.env.window._talker.state.quote,
+        r.env.window._talker.state.finalText,
+        r.env.window._talker.state.thread?.id,
+        r.env.sockets[0].closed,
+        r.env.createCalls.length,
+      ]
+
+      // 6. Recording toggled to new chat: not tappable, tap does nothing, recording continues
+      r.env.window._talker.state = { ...r.env.window._talker.state, newChat: true }
+      r.env.window._talker.sync()
+      const recNewBefore = [targetEl().textContent, targetEl().className]
+      const recNewCountBefore = gotoCalls.length
+      targetEl().emit('click')
+      const recNewAfter = [gotoCalls.length - recNewCountBefore, r.env.window._talker.state.phase]
+      r.env.window._talker.state = { ...r.env.window._talker.state, newChat: false }
+      r.env.window._talker.sync()
+
+      // 7. Interrupted recording -> kept draft + quote in idle: tap goes to thread while draft & quote stay
+      r.env.document.visibilityState = 'hidden'
+      r.env.document.emit('visibilitychange')
+      r.env.document.visibilityState = 'visible'
+      r.env.document.emit('visibilitychange')
+      const draftBefore = [
+        r.env.window._talker.state.phase,
+        r.env.window._talker.state.draft,
+        r.env.window._talker.state.quote,
+        targetEl().className,
+      ]
+      targetEl().emit('click')
+      const draftAfter = [
+        gotoCalls.slice(),
+        r.env.window._talker.state.phase,
+        r.env.window._talker.state.draft,
+        r.env.window._talker.state.quote,
+        r.env.window._talker.state.thread?.id,
+        r.env.createCalls.length,
+      ]
+
+      // 8. Waiting: creating new chat (chatId null, even with prior thread) -> not tappable;
+      //    once created chat exists (chatId set) -> tappable and goes to created chat without disturbing wait
+      r.env.window._talker.state = {
+        ...r.env.window._talker.state,
+        phase: 'waiting',
+        draft: '',
+        quote: '',
+        chatId: null,
+        chatName: 'new chat',
+        thread: { ...tA },
+      }
+      r.env.window._talker.sync()
+      const waitCreatingBefore = [targetEl().textContent, targetEl().className]
+      const waitCountBefore = gotoCalls.length
+      targetEl().emit('click')
+      const waitCreatingAfter = gotoCalls.length - waitCountBefore
+
+      r.env.window._talker.state = {
+        ...r.env.window._talker.state,
+        phase: 'waiting',
+        chatId: 'chat-9',
+        chatName: '#todo-a/0',
+        thread: { id: 'chat-9', saved_id: 'sc9', label: '#todo-a/0', name: '#todo-a/0' },
+      }
+      r.env.window._talker.sync()
+      const waitCreatedBefore = [targetEl().textContent, targetEl().className]
+      targetEl().emit('click')
+      const waitCreatedAfter = [
+        gotoCalls.slice(-1)[0],
+        r.env.window._talker.state.phase,
+        r.env.window._talker.state.chatId,
+        r.env.window._talker.state.chatName,
+      ]
+      r.env.window._talker.state = { ...r.env.window._talker.state, phase: 'idle', chatId: null, chatName: '', thread: { ...tA } }
+      r.env.window._talker.sync()
+
+      // 9. Reading: with item (playing + memory replay) goes to read item & keeps reading alive; without item is not tappable
+      r.env.onFetch = async url =>
+        isGeminiUrl(url) ? mkGeminiResp('Spoken line.') : jsonResp({ audio: FAKE_MP3_B64, duration: 4.0 })
+      const readAc = new AbortController()
+      const pRead = r.env.window._voice({
+        item: { id: 'dr1', saved_id: 'sdr1', label: '#doc-r', name: '#doc-r' },
+        prompt: 'Summarize',
+        signal: readAc.signal,
+      })
+      await flush()
+      const readBefore = [targetEl().textContent, targetEl().className]
+      targetEl().emit('click')
+      const readAfter = [
+        gotoCalls.slice(-1)[0],
+        r.env.window._talker.state.phase,
+        r.env.window._talker.state.readStage,
+        readAc.signal.aborted,
+        r.env.audios[0].paused,
+      ]
+      r.env.clickButton('Stop')
+      await pRead
+
+      // Memory replay (via Play with nothing readable selected) still knows the cached item and keeps playing on tap
+      r.env.window._voice_ready = () => false
+      r.env.clickButton('Play')
+      const replayBefore = [targetEl().textContent, targetEl().className]
+      targetEl().emit('click')
+      const replayAfter = [
+        gotoCalls.slice(-1)[0],
+        r.env.window._talker.state.phase,
+        r.env.window._talker.state.readStage,
+        r.env.audios[0].paused,
+      ]
+      r.env.clickButton('Stop')
+
+      // Reading without an item -> not tappable, tap does nothing, reading continues
+      const pNoItem = r.env.window._voice({ prompt: 'Summarize anonymous text.' })
+      await flush()
+      const readNoItemBefore = [targetEl().textContent, targetEl().className]
+      const countBeforeNoItem = gotoCalls.length
+      targetEl().emit('click')
+      const readNoItemAfter = [gotoCalls.length - countBeforeNoItem, r.env.window._talker.state.phase]
+      r.env.clickButton('Stop')
+      await pNoItem
+
+      r.env.window._talker.dispose()
+      check(
+        'V25a: tapping .talker-target goes to the named/unnamed thread, created chat, or reading item without disturbing recording/draft/quote/reading, and ignores non-item labels',
+        {
+          spanCheck,
+          newChat: [newChatBefore, newChatAfter],
+          followUp: [followUpBefore, followUpAfter],
+          named: [namedBefore, namedAfter],
+          unnamed: [unnamedBefore, unnamedAfter],
+          recording: [recBefore, recAfter],
+          recordingNewChat: [recNewBefore, recNewAfter],
+          draft: [draftBefore, draftAfter],
+          waitCreating: [waitCreatingBefore, waitCreatingAfter],
+          waitCreated: [waitCreatedBefore, waitCreatedAfter],
+          reading: [readBefore, readAfter],
+          memoryReplay: [replayBefore, replayAfter],
+          readNoItem: [readNoItemBefore, readNoItemAfter],
+        },
+        {
+          spanCheck: ['SPAN', null, true],
+          newChat: [['new chat', 'talker-target'], [0, 0, 0]],
+          followUp: [['follow-up', 'talker-target'], [0, 0]],
+          named: [['#todo-a', 'talker-target tappable'], [['ta'], 0, 0, 'idle', 'ta']],
+          unnamed: [['unnamed item', 'talker-target tappable'], [['ta', 'tu'], 0, 'tu', true]],
+          recording: [['#todo-a', 'talker-target tappable'], [['ta', 'tu', 'ta'], 'listening', 'kept quote words', 'partial words', 'ta', false, 0]],
+          recordingNewChat: [['new chat', 'talker-target'], [0, 'listening']],
+          draft: [['idle', 'partial words', 'kept quote words', 'talker-target tappable'], [['ta', 'tu', 'ta', 'ta'], 'idle', 'partial words', 'kept quote words', 'ta', 0]],
+          waitCreating: [['new chat', 'talker-target'], 0],
+          waitCreated: [['#todo-a/0', 'talker-target tappable'], ['chat-9', 'waiting', 'chat-9', '#todo-a/0']],
+          reading: [['#doc-r', 'talker-target tappable'], ['dr1', 'reading', 'playing', false, false]],
+          memoryReplay: [['#doc-r', 'talker-target tappable'], ['dr1', 'reading', 'playing', false]],
+          readNoItem: [['reading', 'talker-target'], [0, 'reading']],
+        }
+      )
+    }
+
+    // V25b. Target-name tap fallback (no list hook), hook false/throw isolation, already-target scroll without selection, fixed view, and disposed/stale guard
+    {
+      const r = makeReadEnv({ sonioxKey: 'fake-soniox-25b' })
+      const tA = { id: 'ta', saved_id: 'sta', label: '#todo-a', name: '#todo-a' }
+      const tU = { id: 'tu', saved_id: 'stu', label: null, name: null, unnamed: true }
+      let sel = tA
+      r.env.window._voice_talk_target = () => sel
+      const targetEl = () => r.env.panel().children[0].children[1]
+
+      // 1. Hook absent -> MindBox.set(name, { scroll: true }) for named thread, waiting chat, and reading; nothing for unnamed thread or unnamed reading
+      launcherEl(r.env).emit('click')
+      const noHookNamedCls = targetEl().className
+      targetEl().emit('click')
+      const noHookNamedCall = r.env.mindboxCalls.slice()
+
+      sel = tU
+      r.env.window._voice_talk_target_changed?.()
+      const noHookUnnamedCls = targetEl().className
+      targetEl().emit('click')
+      const noHookUnnamedCount = r.env.mindboxCalls.length
+
+      // Waiting created chat without hook -> MindBox.set(chatName, { scroll: true })
+      r.env.window._talker.state = {
+        ...r.env.window._talker.state,
+        phase: 'waiting',
+        chatId: 'c25',
+        chatName: '#chat/vault/5',
+        thread: { id: 'c25', saved_id: 'sc25', label: '#chat/vault/5', name: '#chat/vault/5' },
+      }
+      r.env.window._talker.sync()
+      targetEl().emit('click')
+      const noHookWaitCall = r.env.mindboxCalls.slice(-1)[0]
+
+      // Reading named vs unnamed item without hook
+      r.env.window._talker.state = { ...r.env.window._talker.state, phase: 'idle', chatId: null, chatName: '', thread: { ...tA } }
+      r.env.window._talker.sync()
+      r.env.onFetch = async url =>
+        isGeminiUrl(url) ? mkGeminiResp('Spoken fallback.') : jsonResp({ audio: FAKE_MP3_B64, duration: 3.0 })
+      const pNamedRead = r.env.window._voice({ item: { id: 'rn1', label: '#doc-fb', name: '#doc-fb' }, prompt: 'Summarize' })
+      await flush()
+      const noHookReadNamedCls = targetEl().className
+      targetEl().emit('click')
+      const noHookReadNamedCall = r.env.mindboxCalls.slice(-1)[0]
+      const noHookReadStillPlaying = r.env.window._talker.state.phase === 'reading' && !r.env.audios[0].paused
+      r.env.clickButton('Stop')
+      await pNamedRead
+
+      const pUnnamedRead = r.env.window._voice({ item: { id: 'ru1', saved_id: 'sru1', label: null, name: 'id:ru1' }, prompt: 'Summarize' })
+      await flush()
+      const noHookReadUnnamedCls = targetEl().className
+      const countBeforeUnnamedRead = r.env.mindboxCalls.length
+      targetEl().emit('click')
+      const noHookReadUnnamedAdded = r.env.mindboxCalls.length - countBeforeUnnamedRead
+      r.env.clickButton('Stop')
+      await pUnnamedRead
+
+      // 2. Hook returning false -> does NOT fall back to MindBox.set
+      const countBeforeFalse = r.env.mindboxCalls.length
+      r.env.window._voice_talk_goto = () => false
+      r.env.window._talker.sync()
+      targetEl().emit('click')
+      const hookFalseFallback = r.env.mindboxCalls.length - countBeforeFalse
+
+      // 3. Hook throwing -> caught, no MindBox fallback, panel state untouched
+      r.env.window._voice_talk_goto = () => {
+        throw new Error('goto boom')
+      }
+      let hookThrew = false
+      try {
+        targetEl().emit('click')
+      } catch {
+        hookThrew = true
+      }
+      const hookThrowSnap = [hookThrew, r.env.mindboxCalls.length - countBeforeFalse, r.env.window._talker.state.open, r.env.window._talker.state.thread?.name]
+
+      // 4. Fallback MindBox.set throwing -> caught, panel state untouched
+      delete r.env.window._voice_talk_goto
+      const origSet = r.env.window.MindBox.set
+      r.env.window.MindBox.set = () => {
+        throw new Error('mindbox boom')
+      }
+      let boxThrew = false
+      try {
+        targetEl().emit('click')
+      } catch {
+        boxThrew = true
+      }
+      r.env.window.MindBox.set = origSet
+      const boxThrowSnap = [boxThrew, r.env.window._talker.state.open, r.env.window._talker.state.thread?.name]
+
+      // 5. Already-target item via hook: scrolls only, zero MindBox.set calls, panel state untouched
+      let scrollOnlyCount = 0
+      const boxBeforeAlready = r.env.mindboxCalls.length
+      r.env.window._voice_talk_goto = id => {
+        if (id === 'ta') {
+          scrollOnlyCount++
+          return true
+        }
+        return false
+      }
+      r.env.window._talker.sync()
+      targetEl().emit('click')
+      const alreadyTargetTap = [scrollOnlyCount, r.env.mindboxCalls.length - boxBeforeAlready, r.env.window._talker.state.thread?.name]
+
+      // 6. Fixed shared view (?shared=v1): not tappable, neither hook nor MindBox.set runs
+      const gotoBeforeFixed = scrollOnlyCount
+      const boxBeforeFixed = r.env.mindboxCalls.length
+      r.ctx.location.search = '?shared=v1'
+      r.env.window._talker.sync()
+      const fixedWithHookCls = targetEl().className
+      targetEl().emit('click')
+      delete r.env.window._voice_talk_goto
+      r.env.window._talker.sync()
+      const fixedNoHookCls = targetEl().className
+      targetEl().emit('click')
+      const fixedSnap = [fixedWithHookCls, fixedNoHookCls, scrollOnlyCount - gotoBeforeFixed, r.env.mindboxCalls.length - boxBeforeFixed]
+      r.ctx.location.search = ''
+
+      // 7. Disposed controller: clicking targetEl does nothing
+      let afterDisposeCalls = 0
+      r.env.window._voice_talk_goto = () => {
+        afterDisposeCalls++
+        return true
+      }
+      const elRef = targetEl()
+      r.env.window._talker.dispose()
+      elRef.emit('click')
+      const disposedSnap = [afterDisposeCalls, r.env.mindboxCalls.length - boxBeforeFixed]
+
+      check(
+        'V25b: target-name tap falls back to MindBox.set for named items without hook, ignores unnamed without hook, isolates hook/MindBox errors, handles already-target scroll, blocks fixed views and disposed panel',
+        {
+          noHookNamed: [noHookNamedCls, noHookNamedCall],
+          noHookUnnamed: [noHookUnnamedCls, noHookUnnamedCount],
+          noHookWaitCall,
+          noHookReadNamed: [noHookReadNamedCls, noHookReadNamedCall, noHookReadStillPlaying],
+          noHookReadUnnamed: [noHookReadUnnamedCls, noHookReadUnnamedAdded],
+          hookFalseFallback,
+          hookThrowSnap,
+          boxThrowSnap,
+          alreadyTargetTap,
+          fixedSnap,
+          disposedSnap,
+        },
+        {
+          noHookNamed: ['talker-target tappable', [{ name: '#todo-a', opts: { scroll: true } }]],
+          noHookUnnamed: ['talker-target', 1],
+          noHookWaitCall: { name: '#chat/vault/5', opts: { scroll: true } },
+          noHookReadNamed: ['talker-target tappable', { name: '#doc-fb', opts: { scroll: true } }, true],
+          noHookReadUnnamed: ['talker-target', 0],
+          hookFalseFallback: 0,
+          hookThrowSnap: [false, 0, true, '#todo-a'],
+          boxThrowSnap: [false, true, '#todo-a'],
+          alreadyTargetTap: [1, 0, '#todo-a'],
+          fixedSnap: ['talker-target', 'talker-target', 0, 0],
+          disposedSnap: [0, 0],
+        }
+      )
+    }
+
+    // V26a. Summarized reading dynamic section rebinding: starts without element, attaches when item appears,
+    //       swaps cleanly on redraw (old element cleaned), handles away -> return without 'not found', and cleans on Stop
+    {
+      let fakeNow = 50000
+      class FakeDate26a extends Date {
+        static now() {
+          return fakeNow
+        }
+      }
+      const GUARD_TYPES = ['pointerdown', 'touchstart', 'touchmove', 'touchend', 'touchcancel', 'wheel', 'keydown']
+      const guardCounts = env => GUARD_TYPES.map(t => (env.winListeners.get(t) ?? []).length)
+      const runTickers = env => { for (const iv of env.intervals.filter(i => !i.cleared && i.ms === 50)) iv.fn() }
+
+      const r = makeReadEnv({
+        dateCls: FakeDate26a,
+        innerHeight: 912,
+        rect: { top: 1500, bottom: 1530, width: 300, height: 30 },
+      })
+      const P1 = 'Alpha passage describes cluster deployment.'
+      const P2 = 'Beta passage describes recovery verification.'
+      const makeSec = (marker = 'm26') => {
+        const md = r.dom.makeDomEl('div', [r.dom.makeDomEl('p', [P1]), r.dom.makeDomEl('p', [P2])], {
+          classes: ['inert-markdown'],
+        })
+        const sec = r.dom.makeDomEl('div', [md], { attrs: { 'data-vault-marker': marker }, rootConnected: true })
+        return { sec, md }
+      }
+      const script = `Intro words first.\nSHOW: ${P1}\nAlpha spoken section here.\nSHOW: ${P2}\nBeta spoken section here.`
+      const parsed = pure._talker_voice_parse_script(script)
+      const ts = mkTimings(parsed.spoken, 0.35)
+      r.env.onFetch = async url =>
+        isGeminiUrl(url)
+          ? mkGeminiResp(script)
+          : jsonResp({
+              audio: FAKE_MP3_B64,
+              duration: ts.duration,
+              audio_timestamps: { graph_chars: ts.graph_chars, graph_times: ts.graph_times },
+            })
+      const aligned = pure._talker_voice_align_cues(parsed.spoken, parsed.cues, ts.graph_chars, ts.graph_times, ts.duration)
+      const atOf = idx => aligned[idx].at
+
+      let curSec = null
+      const secCalls = []
+      r.env.window._voice_section = (id, marker) => {
+        secCalls.push([id, marker])
+        return curSec
+      }
+      const statusEl = () => r.env.panel().children[2]
+      const rangesIn = el => {
+        const hl = r.dom.highlights.get('talker-voice-dim')
+        if (!hl || !hl.ranges.length) return false
+        return hl.ranges.every(rg => el.contains(rg.startContainer) && el.contains(rg.endContainer))
+      }
+
+      // 1. Start without element -> 'Item not on page' (not 'not found'), no highlights, no guard listeners
+      const p = r.env.window._voice({ item: { id: 'r26', label: '#doc-26', name: '#doc-26' }, prompt: 'Summarize', section: null })
+      await flush()
+      const audio = r.env.audios[0]
+      audio.duration = ts.duration
+      audio.onplaying?.()
+      const startAway = [statusEl().textContent, r.dom.highlights.size, guardCounts(r.env), secCalls.slice()]
+
+      // Advance to cue 0 while still away -> hint stays 'Item not on page', never 'not found'
+      fakeNow += 500
+      audio.currentTime = atOf(0) + 0.05
+      audio.ontimeupdate?.()
+      const cue0Away = [statusEl().textContent, r.dom.highlights.size]
+
+      // 2. Item appears mid-reading (still on cue 0!) -> attaches, lights cue 0, sets hint, adds active class & guard, scrolls once
+      const s1 = makeSec('m26')
+      curSec = s1.sec
+      const scrollsBeforeAttach = r.dom.scrollCalls.length
+      fakeNow += 1000
+      runTickers(r.env)
+      const afterAttach = [
+        statusEl().textContent,
+        s1.md.classList.contains('voice-active'),
+        s1.md.getAttribute('data-talker-voice-dim'),
+        rangesIn(s1.md),
+        guardCounts(r.env),
+        r.dom.scrollCalls.length - scrollsBeforeAttach,
+      ]
+
+      // Steady ticks while connected make ZERO hook calls
+      const callsAfterAttach = secCalls.length
+      for (let i = 0; i < 10; i++) {
+        fakeNow += 500
+        runTickers(r.env)
+      }
+      const callsWhileConnected = secCalls.length - callsAfterAttach
+
+      // 3. Element replaced in-place by fresh one (redraw): old element cleaned, new element lit & active
+      const s2 = makeSec('m26')
+      s1.sec._rootConnected = false
+      curSec = s2.sec
+      fakeNow += 1000
+      runTickers(r.env)
+      const afterReplace = [
+        secCalls.slice(-1)[0],
+        s1.md.classList.contains('voice-active'),
+        s1.md.getAttribute('data-talker-voice-dim'),
+        s2.md.classList.contains('voice-active'),
+        s2.md.getAttribute('data-talker-voice-dim'),
+        rangesIn(s2.md),
+        statusEl().textContent,
+      ]
+
+      // 4. Element goes away (editor opens) -> cleaned, guard detached, hint 'Item not on page' (not 'not found')
+      s2.sec._rootConnected = false
+      curSec = null
+      fakeNow += 1000
+      runTickers(r.env)
+      const afterAway = [
+        s2.md.classList.contains('voice-active'),
+        s2.md.getAttribute('data-talker-voice-dim'),
+        r.dom.highlights.size,
+        guardCounts(r.env),
+        statusEl().textContent,
+      ]
+
+      // Cue advances to cue 1 while away -> hint stays 'Item not on page'
+      fakeNow += 500
+      audio.currentTime = atOf(1) + 0.05
+      audio.ontimeupdate?.()
+      const cue1Away = [statusEl().textContent, r.dom.highlights.size]
+
+      // Element returns on cue 1 (editor closes) -> new element lights cue 1, hint says Beta passage
+      const s3 = makeSec('m26')
+      curSec = s3.sec
+      fakeNow += 1000
+      runTickers(r.env)
+      const afterReturnCue1 = [
+        s3.md.classList.contains('voice-active'),
+        s3.md.getAttribute('data-talker-voice-dim'),
+        rangesIn(s3.md),
+        guardCounts(r.env),
+        statusEl().textContent,
+      ]
+
+      // 5. End of reading (Stop) cleans whichever element it holds then (s3)
+      r.env.clickButton('Stop')
+      await p
+      const afterStop = [
+        s3.md.classList.contains('voice-active'),
+        s3.md.getAttribute('data-talker-voice-dim'),
+        r.dom.highlights.size,
+        guardCounts(r.env),
+        r.env.window._talker.state.readHint,
+      ]
+
+      r.env.window._talker.dispose()
+      check(
+        'V26a: summarized reading attaches when item appears, rebinds cleanly on redraw (old element cleaned), shows Item not on page while away, resumes on return, and cleans held element on Stop',
+        {
+          startAway,
+          cue0Away,
+          afterAttach,
+          callsWhileConnected,
+          afterReplace,
+          afterAway,
+          cue1Away,
+          afterReturnCue1,
+          afterStop,
+        },
+        {
+          startAway: ['Item not on page', 0, [0, 0, 0, 0, 0, 0, 0], [['r26', null]]],
+          cue0Away: ['Item not on page', 0],
+          afterAttach: [`Lit: "${P1}"`, true, 'hard', true, [1, 1, 1, 1, 1, 1, 1], 1],
+          callsWhileConnected: 0,
+          afterReplace: [['r26', 'm26'], false, null, true, 'hard', true, `Lit: "${P1}"`],
+          afterAway: [false, null, 0, [0, 0, 0, 0, 0, 0, 0], 'Item not on page'],
+          cue1Away: ['Item not on page', 0],
+          afterReturnCue1: [true, 'hard', true, [1, 1, 1, 1, 1, 1, 1], `Lit: "${P2}"`],
+          afterStop: [false, null, 0, [0, 0, 0, 0, 0, 0, 0], ''],
+        }
+      )
+    }
+
+    // V26b. Direct reading rebind, rate-limit check (no steady 50ms calls, <=1/s between cues, immediate on cue change),
+    //       and hook absent / null / throwing / detached element safety
+    {
+      let fakeNow = 80000
+      class FakeDate26b extends Date {
+        static now() {
+          return fakeNow
+        }
+      }
+      const GUARD_TYPES = ['pointerdown', 'touchstart', 'touchmove', 'touchend', 'touchcancel', 'wheel', 'keydown']
+      const guardCounts = env => GUARD_TYPES.map(t => (env.winListeners.get(t) ?? []).length)
+      const runTickers = env => { for (const iv of env.intervals.filter(i => !i.cleared && i.ms === 50)) iv.fn() }
+
+      // 1. Direct reading started without element -> gets frame mid-reading with known marker, soft-dims, cleans on end
+      const rDir = makeReadEnv({ dateCls: FakeDate26b })
+      const D1 = 'First direct sentence.'
+      const D2 = 'Second direct sentence.'
+      const rawReply = `${D1} ${D2}`
+      const rawText = `#chat/vault/26\n<<user>> [voice] check\n<<agent('vault/default · run aa11bb22 · $0.01 · 1s')>>\n${encodeInert(rawReply)}`
+      const scan = scanInert(rawText)
+      const dirMarker = scan.candidates[0].marker
+      rDir.env.rawById.set('d26', { text: rawText, vaultScan: scan })
+      const tsDir = mkTimings(rawReply, 0.1)
+      rDir.env.onFetch = async () =>
+        jsonResp({
+          audio: FAKE_MP3_B64,
+          duration: tsDir.duration,
+          audio_timestamps: { graph_chars: tsDir.graph_chars, graph_times: tsDir.graph_times },
+        })
+      let dirSec = null
+      const dirCalls = []
+      rDir.env.window._voice_section = (id, marker) => {
+        dirCalls.push([id, marker])
+        return dirSec
+      }
+      const pDir = rDir.env.window._voice({
+        item: { id: 'd26', saved_id: 'sd26', label: '#chat/vault/26', name: '#chat/vault/26' },
+        section: null,
+      })
+      await flush()
+      const aDir = rDir.env.audios[0]
+      aDir.duration = tsDir.duration
+      aDir.onplaying?.()
+      const dirBefore = [
+        dirCalls.slice(),
+        rDir.dom.highlights.size,
+        rDir.env.panel().children[2].textContent,
+        rDir.env.window._talker.state.readHint,
+      ]
+      const mdDir = rDir.dom.makeDomEl('div', [rDir.dom.makeDomEl('p', [rawReply])], { classes: ['inert-markdown'] })
+      dirSec = rDir.dom.makeDomEl('div', [mdDir], { attrs: { 'data-vault-marker': dirMarker }, rootConnected: true })
+      fakeNow += 1000
+      runTickers(rDir.env)
+      const dirHl = rDir.dom.highlights.get('talker-voice-dim-soft')
+      const dirAttached = [
+        mdDir.classList.contains('voice-active'),
+        mdDir.getAttribute('data-talker-voice-dim'),
+        !!dirHl && dirHl.ranges.length > 0 && dirHl.ranges.every(rg => mdDir.contains(rg.startContainer)),
+        guardCounts(rDir.env),
+        rDir.env.panel().children[2].textContent,
+      ]
+      aDir.onended?.()
+      await pDir
+      const dirEnded = [mdDir.classList.contains('voice-active'), mdDir.getAttribute('data-talker-voice-dim'), rDir.dom.highlights.size]
+      rDir.env.window._talker.dispose()
+
+      // 2. Rate-limit check: zero calls on steady 50ms ticks, at most 1/s between cues, immediate on cue change, zero while connected
+      const rRate = makeReadEnv({ dateCls: FakeDate26b })
+      const R1 = 'Rate line one.'
+      const R2 = 'Rate line two.'
+      const rateScript = `Introductory opening narration before cue zero.\nSHOW: ${R1}\nOne spoken.\nSHOW: ${R2}\nTwo spoken.`
+      const rateParsed = pure._talker_voice_parse_script(rateScript)
+      const rateTs = mkTimings(rateParsed.spoken, 0.2)
+      const rateAligned = pure._talker_voice_align_cues(rateParsed.spoken, rateParsed.cues, rateTs.graph_chars, rateTs.graph_times, rateTs.duration)
+      rRate.env.onFetch = async url =>
+        isGeminiUrl(url)
+          ? mkGeminiResp(rateScript)
+          : jsonResp({
+              audio: FAKE_MP3_B64,
+              duration: rateTs.duration,
+              audio_timestamps: { graph_chars: rateTs.graph_chars, graph_times: rateTs.graph_times },
+            })
+      let rateCalls = 0
+      let rateSec = null
+      rRate.env.window._voice_section = () => {
+        rateCalls++
+        return rateSec
+      }
+      const pRate = rRate.env.window._voice({ item: { id: 'rr', label: '#rr', name: '#rr' }, prompt: 'P', section: null })
+      await flush()
+      const aRate = rRate.env.audios[0]
+      aRate.duration = rateTs.duration
+      aRate.onplaying?.()
+      const callsAtStart = rateCalls
+      // 19 steady 50ms ticks (+50..+950ms) -> zero calls
+      for (let i = 0; i < 19; i++) {
+        fakeNow += 50
+        runTickers(rRate.env)
+      }
+      const callsAt950 = rateCalls
+      // 1 more 50ms tick (+1000ms total) -> exactly 1 call
+      fakeNow += 50
+      runTickers(rRate.env)
+      const callsAt1000 = rateCalls
+      // 10 more steady ticks (+500ms) -> zero calls
+      for (let i = 0; i < 10; i++) {
+        fakeNow += 50
+        runTickers(rRate.env)
+      }
+      const callsAt1500 = rateCalls
+      // Cue 0 change (only 500ms after last probe) -> immediate call!
+      aRate.currentTime = rateAligned[0].at + 0.05
+      aRate.ontimeupdate?.()
+      const callsOnCue0 = rateCalls
+      // Attach on cue 1 change, then 20 ticks across +2000ms -> zero further calls
+      const mdRate = rRate.dom.makeDomEl('div', [rRate.dom.makeDomEl('p', [R1]), rRate.dom.makeDomEl('p', [R2])], { classes: ['inert-markdown'] })
+      rateSec = rRate.dom.makeDomEl('div', [mdRate], { attrs: { 'data-vault-marker': 'mr' }, rootConnected: true })
+      aRate.currentTime = rateAligned[1].at + 0.05
+      aRate.ontimeupdate?.()
+      const callsOnCue1Attach = rateCalls
+      for (let i = 0; i < 20; i++) {
+        fakeNow += 100
+        runTickers(rRate.env)
+      }
+      const callsWhileAttached = rateCalls - callsOnCue1Attach
+      rRate.env.clickButton('Stop')
+      await pRate
+      rRate.env.window._talker.dispose()
+
+      // 3. Hook absent (no section -> behaves as today; detached section -> 'Item not on page'), hook throwing, hook returning detached
+      const rAbs = makeReadEnv({ dateCls: FakeDate26b })
+      rAbs.env.onFetch = async url =>
+        isGeminiUrl(url)
+          ? mkGeminiResp(rateScript)
+          : jsonResp({
+              audio: FAKE_MP3_B64,
+              duration: rateTs.duration,
+              audio_timestamps: { graph_chars: rateTs.graph_chars, graph_times: rateTs.graph_times },
+            })
+      const pAbs = rAbs.env.window._voice({ item: { id: 'ra', label: '#ra', name: '#ra' }, prompt: 'P', section: null })
+      await flush()
+      const aAbs = rAbs.env.audios[0]
+      aAbs.duration = rateTs.duration
+      aAbs.onplaying?.()
+      aAbs.currentTime = rateAligned[0].at + 0.05
+      aAbs.ontimeupdate?.()
+      const absNoSec = [rAbs.env.panel().children[2].textContent, rAbs.env.window._talker.state.readHint, rAbs.dom.highlights.size]
+      rAbs.env.clickButton('Stop')
+      await pAbs
+
+      // With initial section that detaches while hook is absent -> 'Item not on page' (not 'not found')
+      const mdAbs = rAbs.dom.makeDomEl('div', [rAbs.dom.makeDomEl('p', [R1]), rAbs.dom.makeDomEl('p', [R2])], { classes: ['inert-markdown'] })
+      const secAbs = rAbs.dom.makeDomEl('div', [mdAbs], { attrs: { 'data-vault-marker': 'ma' }, rootConnected: true })
+      const pAbs2 = rAbs.env.window._voice({ item: { id: 'ra', label: '#ra', name: '#ra' }, prompt: 'P', section: secAbs })
+      await flush()
+      const aAbs2 = rAbs.env.audios[0]
+      aAbs2.duration = rateTs.duration
+      aAbs2.onplaying?.()
+      secAbs._rootConnected = false
+      fakeNow += 1000
+      runTickers(rAbs.env)
+      const absDetached = [rAbs.env.panel().children[2].textContent, rAbs.dom.highlights.size]
+
+      // Hook throwing -> caught, reading continues, hint stays 'Item not on page'
+      rAbs.env.window._voice_section = () => {
+        throw new Error('sec boom')
+      }
+      let hookThrew = false
+      try {
+        fakeNow += 1000
+        runTickers(rAbs.env)
+      } catch {
+        hookThrew = true
+      }
+      const afterThrow = [hookThrew, rAbs.env.window._talker.state.phase, rAbs.env.panel().children[2].textContent]
+
+      // Hook returning a detached element -> ignored, no highlight
+      const detMd = rAbs.dom.makeDomEl('div', [rAbs.dom.makeDomEl('p', [R1])], { classes: ['inert-markdown'] })
+      const detSec = rAbs.dom.makeDomEl('div', [detMd], { attrs: { 'data-vault-marker': 'ma' }, rootConnected: false })
+      rAbs.env.window._voice_section = () => detSec
+      fakeNow += 1000
+      runTickers(rAbs.env)
+      const afterDetachedHook = [rAbs.dom.highlights.size, detMd.classList.contains('voice-active'), rAbs.env.panel().children[2].textContent]
+
+      rAbs.env.clickButton('Stop')
+      await pAbs2
+      rAbs.env.window._talker.dispose()
+
+      check(
+        'V26b: direct reading rebinds with soft dim and cleans up, hook rate is 0 on steady ticks / <=1/s between cues / immediate on cue change, and absent/throwing/detached hook is safe',
+        {
+          dirBefore,
+          dirAttached,
+          dirEnded,
+          rateCounts: [callsAtStart, callsAt950, callsAt1000, callsAt1500, callsOnCue0, callsOnCue1Attach, callsWhileAttached],
+          absNoSec,
+          absDetached,
+          afterThrow,
+          afterDetachedHook,
+        },
+        {
+          dirBefore: [[['d26', dirMarker]], 0, 'Playing...', ''],
+          dirAttached: [true, 'soft', true, [0, 0, 0, 0, 0, 0, 0], 'Playing...'],
+          dirEnded: [false, null, 0],
+          rateCounts: [1, 1, 2, 2, 3, 4, 0],
+          absNoSec: ['Playing...', '', 0],
+          absDetached: ['Item not on page', 0],
+          afterThrow: [false, 'reading', 'Item not on page'],
+          afterDetachedHook: [0, false, 'Item not on page'],
         }
       )
     }

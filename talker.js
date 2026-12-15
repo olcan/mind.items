@@ -59,7 +59,9 @@
 //   follows selection changes via the same shared target-reading rule as `openFromLauncher()`; on the first write (`Tell` or a spoken/typed follow-up), `window._voice_talk_name`
 //   rechecks that the same item is still selected and silently assigns the default label before
 //   creating the child chat. A refused naming creates no child (a cancel observed before child
-//   creation prevents the child while leaving the assigned label).
+//   creation prevents the child while leaving the assigned label). Tapping `.talker-target` invokes
+//   optional `window._voice_talk_goto(id)` (falling back to `MindBox.set(name, { scroll: true })`
+//   for named items when absent) without disturbing panel state.
 // - Selection quote: exposes `window._voice_talk.selectionQuote()` (synchronous, never throws,
 //   excludes selections inside this item's own UI, validates the plain allowlist) beside
 //   `supportsText`. At the press that starts a message (`Talk`, `New`, `Tell`, or a
@@ -90,7 +92,10 @@
 //   `window._voice_press()` so the list hands over the frame and owns its stops (keeping the frame
 //   only when the detected reply's cleaned spoken text matches the arrived reply, else speaking
 //   the arrived reply without a frame); otherwise it runs directly without a frame (never
-//   unlocking audio or prompting for keys). Live readings offer
+//   unlocking audio or prompting for keys). While a reading has no visible element, it checks
+//   optional `window._voice_section(id, marker)` on cue changes/seeks and at most once per second
+//   between cues to attach or rebind highlights, active class, and scroll guard (showing `Item not
+//   on page` in the summarized hint while away) and cleans whichever element it holds on end. Live readings offer
 //   `Talk` alongside reading controls and stop for good on earbud `play`/`pause` (so the next tap
 //   talks), whereas `Play`-started readings pause and resume on earbud `play`/`pause`.
 // - Keys: `mindpage_soniox_api_key`, `mindpage_xai_api_key`, and `mindpage_gemini_api_key` in
@@ -284,6 +289,8 @@ const _TALKER_VOICE_MAX_ELLIPSIS_SPAN = 1500
 const _TALKER_VOICE_HINT_MAX = 120
 const _TALKER_VOICE_HINT_BEFORE = 'Nothing lit (no passage named yet)'
 const _TALKER_VOICE_HINT_CLEARED = 'Nothing lit (cleared)'
+const _TALKER_VOICE_HINT_AWAY = 'Item not on page'
+const _TALKER_VOICE_REBIND_MS = 1000
 const _TALKER_VOICE_SCROLL_PAD = 48
 const _TALKER_VOICE_MANUAL_SCROLL_MS = 3000
 const _TALKER_VOICE_BLOCK_TAGS = new Set([
@@ -641,6 +648,7 @@ function _talker_css(glass = _TALKER_GLASS_DEFAULT, barHeight = 44, sheetLayer =
   min-width: 0;
   margin-left: auto;
 }
+.talker-target.tappable { cursor: pointer; }
 .talker-close {
   -webkit-appearance: none;
   appearance: none;
@@ -1347,17 +1355,17 @@ function _talker_voice_find_marker(rawText, marker, limit, cands, requireBoundar
   return -1
 }
 
+function _talker_voice_marker(el) {
+  if (!el) return null
+  const h = typeof el.getAttribute == 'function' && el.getAttribute('data-vault-marker') ? el : el.closest?.('[data-vault-marker]')
+  return h?.getAttribute?.('data-vault-marker') || null
+}
+
 function _talker_voice_detect_reply(item, explicitSection = null) {
   if (typeof window == 'undefined' || typeof window.__item != 'function' || !item || typeof item != 'object') return null
   let wantMarker = null
   if (explicitSection) {
-    const markerHost =
-      typeof explicitSection.getAttribute == 'function' && explicitSection.getAttribute('data-vault-marker')
-        ? explicitSection
-        : typeof explicitSection.closest == 'function'
-          ? explicitSection.closest('[data-vault-marker]')
-          : null
-    wantMarker = markerHost ? markerHost.getAttribute('data-vault-marker') || null : null
+    wantMarker = _talker_voice_marker(explicitSection)
     if (!wantMarker) return null
   }
   const refs = [item.id, item.saved_id, item.savedId, ...(Array.isArray(item.ids) ? item.ids : []), item.label].filter(
@@ -3547,6 +3555,24 @@ function _talker_create() {
   phaseEl.className = 'talker-phase'
   const targetEl = document.createElement('span')
   targetEl.className = 'talker-target'
+  const hashName = s => (typeof s == 'string' && s.startsWith('#') && s.length > 1 ? s : null)
+  const targetNav = st => {
+    if (_talker_is_fixed_shared_view()) return null
+    const src =
+      st.phase === 'reading' ? activeRead?.targetItem
+        : st.phase === 'waiting' ? (typeof st.chatId == 'string' && st.chatId ? { id: st.chatId, name: st.chatName } : null)
+          : st.thread && !st.newChat ? st.thread : null
+    const id = typeof src?.id == 'string' && src.id ? src.id : null
+    const name = src?.unnamed === true ? null : hashName(src?.name) || hashName(src?.label)
+    if (typeof window._voice_talk_goto == 'function') return id || name ? { ref: id || name, hook: true } : null
+    return name && typeof window.MindBox?.set == 'function' ? { ref: name, hook: false } : null
+  }
+  targetEl.addEventListener('click', e => {
+    e.stopPropagation()
+    const nav = !self.disposed && _talker_live() ? targetNav(self.state) : null
+    if (!nav) return
+    try { nav.hook ? window._voice_talk_goto(nav.ref) : window.MindBox.set(nav.ref, { scroll: true }) } catch {}
+  })
   headEl.appendChild(phaseEl)
   headEl.appendChild(targetEl)
 
@@ -4426,9 +4452,43 @@ function _talker_create() {
     return activeIdx
   }
 
+  const buildReadCueSync = r =>
+    createReadCueSync(r.scope, r.cues, { softDim: r.isDirect, autoScroll: !r.isDirect, canScroll: canAutoScrollRead, getPanelTop: readPanelTopBound })
+  const awayHint = r =>
+    !r.isDirect && _talker_has_highlights() && r.cues.length > 0 &&
+    (r.hadScope || (!!r.targetItem?.id && r.sectionMarker !== null && typeof window._voice_section == 'function'))
+  const detachReadScope = r => {
+    if (!r.scope && !r.cueSync) return
+    r.scope = r.cueSync = null
+    clearReadHighlight(); clearReadActiveClass(); clearReadWait()
+  }
+  function ensureReadScope(read, { force = false } = {}) {
+    if (read.scope && !isScopeVisibleOnPage(read.scope)) detachReadScope(read)
+    if (read.scope && read.cueSync) return false
+    const id = typeof read.targetItem?.id == 'string' && read.targetItem.id ? read.targetItem.id : null
+    if (!read.scope && _talker_has_highlights() && read.cues.length && id && read.sectionMarker !== null) {
+      const now = readClockNowMs()
+      if (force || read.lastProbeAt == null || now - read.lastProbeAt >= _TALKER_VOICE_REBIND_MS) {
+        read.lastProbeAt = now
+        let sec = null
+        try { if (typeof window._voice_section == 'function') sec = window._voice_section(id, read.sectionMarker || null) } catch {}
+        const scope = _talker_voice_scope(sec)
+        if (isScopeVisibleOnPage(scope)) {
+          if (read.sectionMarker === '') read.sectionMarker = _talker_voice_marker(sec) ?? ''
+          read.scope = scope; read.hadScope = true; setReadActiveClass(scope)
+          if (!read.isDirect && !readScrollGuard) attachReadScrollGuard()
+          read.cueSync = buildReadCueSync(read)
+          return true
+        }
+      }
+    }
+    if (!read.scope) detachReadScrollGuard()
+    return false
+  }
+
   function syncReadCue(read, posSec, { monotonic = true, lightFirst = false, fromSeek = false } = {}) {
     if (!read || activeRead !== read || self.disposed || !_talker_live()) return
-    if (!read.cueSync || !read.cues.length) {
+    if (!read.cues.length) {
       clearReadHighlight()
       return
     }
@@ -4441,7 +4501,15 @@ function _talker_create() {
     } else if (!monotonic) {
       read.clock.maxCueIdx = activeIdx
     }
-    if (activeIdx !== read.lastCueIdx) {
+    const cueChanged = activeIdx !== read.lastCueIdx
+    const rebound = ensureReadScope(read, { force: cueChanged || fromSeek })
+    if (!read.cueSync) {
+      read.lastCueIdx = activeIdx
+      clearReadHighlight()
+      if (awayHint(read)) setReadHint(_TALKER_VOICE_HINT_AWAY)
+      return
+    }
+    if (cueChanged || rebound) {
       read.lastCueIdx = activeIdx
       if (activeIdx >= 0) {
         const res = read.cueSync.paint(activeIdx)
@@ -4607,13 +4675,16 @@ function _talker_create() {
       if (activeRead !== read || audioGen !== playId || self.disposed || !_talker_live()) return
       endReading({ outcome: 'reject', status: 'Could not play audio.' })
     }
+    if (read.scope && !isScopeVisibleOnPage(read.scope)) detachReadScope(read)
+    if (read.scope && !read.cueSync) read.cueSync = buildReadCueSync(read)
+    if (!read.isDirect) ensureReadScope(read, { force: true })
     if (!read.cueSync) detachReadScrollGuard()
     dispatch({
       type: 'START_READ',
       readStage: 'playing',
       readTarget: read.targetLabel,
       readLive: read.isLive,
-      readHint: !read.isDirect && read.cueSync ? _TALKER_VOICE_HINT_BEFORE : '',
+      readHint: !read.isDirect && read.cueSync ? _TALKER_VOICE_HINT_BEFORE : awayHint(read) ? _TALKER_VOICE_HINT_AWAY : '',
       status: 'Playing...',
     })
     if (activeRead !== read) return
@@ -4819,14 +4890,10 @@ function _talker_create() {
         isDirect,
         scope: read.scope,
         targetLabel: read.targetLabel,
+        targetItem: read.targetItem,
+        sectionMarker: read.sectionMarker,
       }
       setReadCache(entry)
-      read.cueSync = createReadCueSync(read.scope, timedCues, {
-        softDim,
-        autoScroll,
-        canScroll: canAutoScrollRead,
-        getPanelTop: readPanelTopBound,
-      })
       startReadPlayback(read, entry)
       startedPlayback = true
     } catch {
@@ -5739,6 +5806,7 @@ function _talker_create() {
               ? 'unnamed item'
               : st.thread.name || st.thread.label || 'follow-up'
             : 'new chat'
+    targetEl.className = targetNav(st) ? 'talker-target tappable' : 'talker-target'
     const quotePrefix = _talker_is_valid_quote(st.quote) ? '"' + st.quote + '" ' : ''
     if (st.phase === 'listening') {
       transcriptEl.hidden = false
@@ -5932,6 +6000,8 @@ function _talker_create() {
       onAbort: null,
       scope,
       targetLabel: entry.targetLabel || '',
+      targetItem: entry.targetItem ?? null,
+      sectionMarker: entry.sectionMarker ?? null, hadScope: !!scope, lastProbeAt: null,
       isDirect: !!entry.isDirect,
       isLive: false,
       clock: createReadClock(),
@@ -5947,12 +6017,6 @@ function _talker_create() {
     if (scope) setReadActiveClass(scope)
     if (entry.autoScroll && scope && _talker_has_highlights()) attachReadScrollGuard()
     unlockToneAudio()
-    read.cueSync = createReadCueSync(scope, entry.timedCues, {
-      softDim: entry.softDim,
-      autoScroll: entry.autoScroll,
-      canScroll: canAutoScrollRead,
-      getPanelTop: readPanelTopBound,
-    })
     startReadPlayback(read, entry)
   }
 
@@ -7462,6 +7526,8 @@ function _talker_create() {
         : typeof a.item?.name == 'string' && a.item.name
           ? a.item.name
           : ''
+    const targetItem = a.item && typeof a.item == 'object' ? { id: a.item.id ?? null, label: a.item.label ?? null, name: a.item.name ?? null } : null
+    const sectionMarker = isDirect ? voiceReply.marker : explicitSection ? _talker_voice_marker(explicitSection) : ''
     const softDim = isDirect
     const autoScroll = !isDirect
     let prompt = ''
@@ -7510,6 +7576,8 @@ function _talker_create() {
       onAbort: null,
       scope,
       targetLabel,
+      targetItem,
+      sectionMarker, hadScope: !!scope, lastProbeAt: null,
       isDirect,
       isLive,
       liveReplyText: isLive && typeof liveReplyText == 'string' ? liveReplyText : null,
@@ -7541,13 +7609,9 @@ function _talker_create() {
     if (readCache && readCache.key === cacheKey) {
       readCache.scope = scope
       readCache.targetLabel = targetLabel
+      readCache.targetItem = targetItem
+      readCache.sectionMarker = sectionMarker
       if (!skipUnlock) unlockToneAudio()
-      read.cueSync = createReadCueSync(scope, readCache.timedCues, {
-        softDim,
-        autoScroll,
-        canScroll: canAutoScrollRead,
-        getPanelTop: readPanelTopBound,
-      })
       startReadPlayback(read, readCache)
       return promise
     }

@@ -223,8 +223,9 @@ const _todoer = _item('$id')
 //   `_on_welcome`, never throw): `_voice_ready(ref)` answers whether a reading of the selected item
 //   (and, when `ref` with `id` and/or `saved_id` is given, that exact item alone) can start now
 //   (`!window._todoer_voice && _voice_can(_voice_target())`, requiring applied and live MindBox
-//   selections to agree), and `_voice_press()` stops an active call unconditionally or starts a
-//   reading of `_voice_target()`.
+//   selections to agree), `_voice_press()` stops an active call unconditionally or starts a
+//   reading of `_voice_target()`, and `window._voice_section(id, marker)` returns the visible
+//   `[data-vault-marker]` frame for that item in this window (or `null`, setting nothing).
 // - Voice chat (experimental): active while `window._voice_talk` is a function. `_talk_kind(item)` uses
 //   `chatty` (`window._customize_child(item, label + '/0 ')` returns a non-empty string) and `named`
 //   (`item.saved_id` is set and `item.name` starts with a hash sign, the app's uniqueness flag): `follow`
@@ -254,6 +255,9 @@ const _todoer = _item('$id')
 //   conditions, and resolves to `{ id, saved_id, label, name }` or `null`.
 //   Calls optional `window._voice_talk_target_changed?.()` once per applied selection change in
 //   `__bin_buttons` and `_send_retire` (never throws; skipped while debounced or unchanged).
+//   Also exposes `window._voice_talk_goto(id)` (set in `_row_keys` and `_on_welcome`, never throws):
+//   returns `false` on invalid/missing ids or fixed views, scrolls an already-targeted item into view
+//   via `_notify_show_here(item, null)`, else delegates to `_select_item(item)`.
 //   Also exposes `window._voice_talk_selected`, `window._voice_talk_ensure_name`, and
 //   `window._voice_talk_child_header` at the same two
 //   places (never throw/reject, no dialogs, no item content written on selection): `_voice_talk_selected`
@@ -3145,6 +3149,14 @@ function _voice_section(element, marker) {
   for (const el of element.querySelectorAll('[data-vault-marker]') ?? []) if (el?.getAttribute?.('data-vault-marker') === marker) { if (hit) return null; hit = el }
   return hit
 }
+function _voice_section_for(id, marker = null) {
+  try {
+    if (typeof id != 'string' || !id) return null
+    const item = _item(id, { silent: true }), el = item?.elem
+    if (!el || el.isConnected === false || el.classList?.contains?.('hidden') || el.closest?.('.column.hidden, [hidden]')) return null
+    return _voice_section(el, typeof marker == 'string' && marker ? marker : _voice_read(item, true)?.cand?.marker)
+  } catch { return null }
+}
 function _voice_payload(item, signal, read = _voice_read(item)) {
   if (!read) return null
   let pos = 0, out = ''
@@ -3448,6 +3460,15 @@ async function _talk_name(target) {
   } finally {
     clear()
   }
+}
+function _talk_goto(id) {
+  try {
+    if (typeof id != 'string' || !id || _notify_fixed_view()) return false
+    const item = _item(id, { silent: true })
+    if (!item) return false
+    if (_notify_is_target(item)) return (_notify_show_here(item, null), true)
+    return !!_select_item(item)
+  } catch { return false }
 }
 const _talk_scan_max = 2000
 const _talk_label_raw_max = 400
@@ -4136,8 +4157,10 @@ function _row_keys() {
   ;(window._shortcuts ??= {}).todoer = _ROW_SHORTCUTS // (what the shortcuts item's menu lists for this item)
   if (typeof _voice_ready == 'function') window._voice_ready = _voice_ready
   if (typeof _voice_press_key == 'function') window._voice_press = _voice_press_key
+  if (typeof _voice_section_for == 'function') window._voice_section = _voice_section_for
   if (typeof _talk_target == 'function') window._voice_talk_target = _talk_target
   if (typeof _talk_name == 'function') window._voice_talk_name = _talk_name
+  if (typeof _talk_goto == 'function') window._voice_talk_goto = _talk_goto
   if (typeof _talk_selected == 'function') window._voice_talk_selected = _talk_selected
   if (typeof _talk_ensure_name == 'function') window._voice_talk_ensure_name = _talk_ensure_name
   if (typeof _talk_child_header == 'function') window._voice_talk_child_header = _talk_child_header
@@ -4386,6 +4409,11 @@ function _bin_press(name, id, bell_count) {
   const item = _pressed_item(name, id)
   if (!item) return
   const found = _bin_row(item)
+  if (found && !found.row.classList?.contains('selected') && !_window_target()) {
+    if (!(typeof _send_sync_shown == 'function' && _send_sync_shown(window._todoer_windows))) _sync_marks(item)
+    _bin_buttons(item)
+    return
+  }
   const list = found ? null : _todo_list(item)
   if (!found && !list && name != 'history') return void console.warn(`todoer: the press on "${name}" was not taken: its item is in no list`)
   if (!found && name != 'history' && !_todo_buttons(item, list).some(b => b.name == name))
@@ -4617,8 +4645,10 @@ function _on_welcome() {
   }
   if (typeof _voice_ready == 'function') window._voice_ready = _voice_ready
   if (typeof _voice_press_key == 'function') window._voice_press = _voice_press_key
+  if (typeof _voice_section_for == 'function') window._voice_section = _voice_section_for
   if (typeof _talk_target == 'function') window._voice_talk_target = _talk_target
   if (typeof _talk_name == 'function') window._voice_talk_name = _talk_name
+  if (typeof _talk_goto == 'function') window._voice_talk_goto = _talk_goto
   if (typeof _talk_selected == 'function') window._voice_talk_selected = _talk_selected
   if (typeof _talk_ensure_name == 'function') window._voice_talk_ensure_name = _talk_ensure_name
   if (typeof _talk_child_header == 'function') window._voice_talk_child_header = _talk_child_header
@@ -6675,6 +6705,7 @@ const SEND_ACK_MS = 3000 // (a window that is busy with its own update answers l
 const SEND_TAKE_MS = 2000 // receiver lookup deadline by the clock (< SEND_ACK_MS so the two waits do not cross)
 const SEND_SAVE_MS = 10 * 1000 // unsaved-item wait deadline by the clock
 const SEND_HELLO_MS = 30 * 1000 // a window says that it is there this often (a hidden tab's timers run about once a minute)
+// A sleep or freeze (clock jump over RESUME_GAP_MS) is not counted as silence toward SEND_STALE_MS.
 const SEND_STALE_MS = 2 * 60 * 1000 // a window not heard from for this long is taken to be gone
 
 const _send_account = () => (typeof window != 'undefined' ? (window._user?.uid ?? null) : null)
@@ -6718,6 +6749,7 @@ function _send_since() {
 // the other window used last among those heard from lately (optionally filtered by `match`); null for none
 function _send_peer(now = Date.now(), match = null) {
   if (_notify_fixed_view() || _notify_account_left()) return null
+  window._todoer_windows?.awake?.()
   let best = null
   for (const [id, peer] of window._todoer_windows?.peers ?? []) {
     if (now - peer.seen > SEND_STALE_MS || (match && !match(peer))) continue
@@ -7541,8 +7573,19 @@ function _start_windows() {
   const acted = () => { windows.acted++ }
   for (const type of ['wheel', 'touchstart', 'pointerdown', 'keydown', 'popstate', 'resize']) window.addEventListener(type, acted, { capture: true, passive: true })
   if (typeof visualViewport != 'undefined') visualViewport?.addEventListener?.('resize', acted)
+  // A sleep is not silence: when this window's own clock jumped past RESUME_GAP_MS (sleep or
+  // freeze) or stepped back, every peer's `seen` shifts by the same gap to keep its age.
+  // Observed at every use, every beat and every choice of a partner, which is also the first thing
+  // that a received message does.
+  const awake = (now = Date.now()) => {
+    const gap = now - (windows.tick ?? now)
+    windows.tick = now
+    if (gap < 0 || gap > RESUME_GAP_MS) for (const p of windows.peers.values()) p.seen += gap
+  }
+  windows.awake = awake
   const used = () => {
     windows.used = Date.now()
+    awake(windows.used)
     if (windows.used - windows.said < 1000) return
     windows.said = windows.used
     windows.say('hello')
@@ -7562,6 +7605,7 @@ function _start_windows() {
   let drawn = look()
   setInterval(() => {
     if (_notify_account_left()) return _send_retire(windows)
+    awake()
     windows.say('hello')
     // leave the shown row and bin buttons alone while a provisional link waits for an answer
     if (windows.ask_link && windows.ask_link === _send_since()) return
