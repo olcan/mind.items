@@ -2815,7 +2815,8 @@ function _shown_bell(id) {
 function __bin_buttons(target) {
   const can_voice = _voice_can(target)
   _voice_sync(target, can_voice)
-  if (typeof _talk_target_notify == 'function') _talk_target_notify(target)
+  const talk_kind = typeof _talk_has == 'function' && _talk_has() ? _talk_kind(target) : undefined
+  if (typeof _talk_target_notify == 'function') _talk_target_notify(target, talk_kind)
   const found = target ? _bin_row(target) : null
   const list = found ? null : target ? _todo_list(target) : null
   const snoozed = found ? !!found.widget._snoozed : list == 'snoozed'
@@ -2854,7 +2855,7 @@ function __bin_buttons(target) {
           press: () => _bin_press(b.name, target.id),
         }
   )
-  const voice_btns = [_talk_button(target), _voice_button(target, can_voice)].filter(Boolean)
+  const voice_btns = [_talk_button(target, talk_kind), _voice_button(target, can_voice)].filter(Boolean)
   if (voice_btns.length) { const hi = specs.findIndex(s => s.name == 'history'), at = hi >= 0 ? hi + 1 : specs.findIndex(s => s.fixed); specs.splice(at < 0 ? specs.length : at, 0, ...voice_btns) }
   const dnd = _dnd_button()
   const link = _window_button()
@@ -3368,44 +3369,52 @@ function _talk_kind(item) {
     return item.saved_id ? (typeof item.name == 'string' && item.name.startsWith('#') ? 'follow' : _talk_can_name() ? 'name' : 'held') : 'held'
   } catch { return 'held' }
 }
+function _talk_target_for(named, preKind = undefined) {
+  if (!named || named.id == null || named.id === '') return null
+  const kind = preKind !== undefined ? preKind : _talk_kind(named)
+  if (kind == 'follow') return { id: named.id, saved_id: named.saved_id || null, label: named.label || null, name: named.name || null }
+  if (
+    kind == 'name' &&
+    typeof named.saved_id == 'string' &&
+    named.saved_id &&
+    _talk_can_name_default() &&
+    !window._todoer_talk_naming &&
+    _corpus_current(window) &&
+    !_talk_alt_held()
+  ) {
+    return { id: named.id, saved_id: named.saved_id, label: named.label || null, name: null, unnamed: true }
+  }
+  return null
+}
 function _talk_target() {
   try {
     const named = _selected_item(), drafted = _selected_item(typeof MindBox != 'undefined' ? MindBox.get?.() ?? '' : '')
     if (!named || !drafted || named.id == null || named.id === '' || named.id !== drafted.id) return null
-    const kind = _talk_kind(named)
-    if (kind == 'follow') return { id: named.id, saved_id: named.saved_id || null, label: named.label || null, name: named.name || null }
-    if (
-      kind == 'name' &&
-      typeof named.saved_id == 'string' &&
-      named.saved_id &&
-      _talk_can_name_default() &&
-      !window._todoer_talk_naming &&
-      _corpus_current(window) &&
-      !_talk_alt_held()
-    ) {
-      return { id: named.id, saved_id: named.saved_id, label: named.label || null, name: null, unnamed: true }
-    }
-    return null
+    return _talk_target_for(named)
   } catch { return null }
 }
-function _talk_target_sig(target) {
+function _talk_target_sig(target, preKind = undefined) {
   try {
     const tid = target?.id ?? ''
-    const t = typeof _talk_target == 'function' ? _talk_target() : null
+    const t = target ? _talk_target_for(target, preKind) : null
     if (!tid && !t) return ''
     return `${tid}|${t?.id ?? ''}|${t?.saved_id ?? ''}|${t?.label ?? ''}|${t?.name ?? ''}|${t?.unnamed === true ? '1' : ''}`
   } catch { return '' }
 }
-function _talk_target_notify(target) {
-  if (typeof window == 'undefined' || window._mindboxDebounced) return
-  const sig = _talk_target_sig(target)
+function _talk_target_notify(target, preKind = undefined) {
+  if (typeof window == 'undefined') return
+  const fn = window._voice_talk_target_changed
+  if (typeof fn != 'function') {
+    delete window._todoer_talk_target_sig
+    return
+  }
+  if (window._mindboxDebounced) return
+  if (target === undefined && typeof _selected_item == 'function') target = _selected_item()
+  const sig = _talk_target_sig(target, preKind)
   const prev = window._todoer_talk_target_sig ?? ''
   if (sig === prev) return
   window._todoer_talk_target_sig = sig
-  const fn = window._voice_talk_target_changed
-  if (typeof fn == 'function') {
-    try { fn.call(window) } catch {}
-  }
+  try { fn.call(window) } catch {}
 }
 async function _talk_name(target) {
   let token = null
@@ -3706,8 +3715,8 @@ function _talk_run(kind, item) {
     }, fail)
   } catch (err) { fail(err) }
 }
-function _talk_button(target) {
-  const kind = _talk_has() ? _talk_kind(target) : 'held'
+function _talk_button(target, preKind = undefined) {
+  const kind = preKind !== undefined ? preKind : _talk_has() ? _talk_kind(target) : 'held'
   const spec = kind != 'held' && _BIN_BUTTONS.find(b => b.name == 'talk')
   if (!spec) return null
   const id = target?.id ?? null, hash = _voice_hash(), title = _talk_titles[kind] ?? spec.title
@@ -6778,7 +6787,7 @@ function _send_retire(windows) {
   window._todoer_lc_rows = null
   if (window._todoer_last_change && typeof _prefetch_last_change == 'function') _prefetch_last_change()
   _sync_marks(_window_target())
-  if (typeof _talk_target_notify == 'function' && typeof _selected_item == 'function') _talk_target_notify(_selected_item())
+  if (typeof _talk_target_notify == 'function') _talk_target_notify()
 }
 
 // reconciles a no-target window's mark with the current linked partner's reported saved target

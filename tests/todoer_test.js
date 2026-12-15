@@ -42247,10 +42247,48 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         sL.env._bin_buttons(sL.env._selected_item())
         const linkAfterRetireStay = linkCalls
 
-        // (h) Absent hook is harmless; throwing hook never breaks selection or buttons
+        // (h) Render cost & signature invalidation: no _selected_item or extra _customize_child calls from
+        //     _talk_target_notify on unchanged renders (both with hook absent and with hook present); removing the
+        //     hook forgets the previous signature so a re-registered hook fires on the next render
+        const seenSnapshot = [...seenTargets]
+        const prevVoiceTalk = s.win._voice_talk
+        s.win._voice_talk = () => {}
+        applySearch('#todo1')
+        let selCount = 0
+        let custCount = 0
+        const origSel = s.env._selected_item
+        const origCust = s.win._customize_child
+        s.env._selected_item = (...args) => {
+          selCount++
+          return origSel(...args)
+        }
+        s.win._customize_child = (...args) => {
+          custCount++
+          return origCust(...args)
+        }
+        // Unchanged __bin_buttons(t1) with hook + _voice_talk registered: 0 _selected_item, 1 _customize_child (shared with _talk_button)
+        selCount = 0
+        custCount = 0
+        s.env._bin_buttons(t1)
+        const unchangedWithHook = [selCount, custCount]
+
+        // Remove hook & _voice_talk: unchanged __bin_buttons(t1) makes 0 _selected_item and 0 _customize_child, forgets saved sig, and re-registering fires
         delete s.win._voice_talk_target_changed
+        delete s.win._voice_talk
+        selCount = 0
+        custCount = 0
         let absentThrew = false
-        try { applySearch('#todo1') } catch { absentThrew = true }
+        try { s.env._bin_buttons(t1) } catch { absentThrew = true }
+        const unchangedWithoutHook = [selCount, custCount, s.win._todoer_talk_target_sig === undefined]
+        let reattachCalls = 0
+        s.win._voice_talk_target_changed = () => { reattachCalls++ }
+        s.env._bin_buttons(t1)
+        const afterReattachSame = reattachCalls
+        s.env._selected_item = origSel
+        s.win._customize_child = origCust
+        s.win._voice_talk = prevVoiceTalk
+
+        // Throwing hook never breaks selection or buttons
         let throwHookRan = 0
         s.win._voice_talk_target_changed = () => {
           throwHookRan++
@@ -42262,7 +42300,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         const afterThrowErrors = s.errors.length
 
         check(
-          'window._voice_talk_target_changed fires once per applied selection change across search/keys/linked/row-left/rename/save, stays quiet on unchanged or debounced, and isolates throws',
+          'window._voice_talk_target_changed fires once per applied selection change across search/keys/linked/row-left/rename/save, stays quiet on unchanged or debounced, skips notify work when unchanged/absent, and isolates throws',
           {
             initEmptyCalls,
             afterT1,
@@ -42277,8 +42315,9 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             afterRename,
             afterUnsaved,
             afterFirstSave,
-            seenTargets,
+            seenTargets: seenSnapshot,
             linked: [linkOnSelect1, linkOnStay1, linkOnSelect2, linkRowLeft, linkRowLeftStay, linkBeforeRetire, linkAfterRetire, linkAfterRetireStay],
+            renderCost: [unchangedWithHook, unchangedWithoutHook, afterReattachSame],
             safety: [absentThrew, throwingThrew, throwHookRan, afterThrowSelected, afterThrowErrors],
           },
           {
@@ -42297,6 +42336,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             afterFirstSave: 8,
             seenTargets: ['#todo1', '#todo2', null, '#todo1', '#todo2', '#todo2_renamed', null, '#todo3'],
             linked: [1, 1, 2, 3, 3, 4, 5, 5],
+            renderCost: [[0, 1], [0, 0, true], 1],
             safety: [false, false, 1, 't2', 0],
           }
         )

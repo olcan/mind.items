@@ -54,7 +54,7 @@
 //   keys dialog only on the next tap of `New`).
 // - Unnamed target: when the round launcher opens on a selected item that accepts chat children
 //   but has no unique label yet (and default naming is ready), the panel shows
-//   `item selected on open` without naming it on open (the unnamed pin clears on Close or an empty
+//   `unnamed item` without naming it on open (the unnamed pin clears on Close or an empty
 //   reopen). While open in idle with no draft, quote, or new-chat choice, `window._voice_talk_target_changed`
 //   follows selection changes via the same shared target-reading rule as `openFromLauncher()`; on the first write (`Tell` or a spoken/typed follow-up), `window._voice_talk_name`
 //   rechecks that the same item is still selected and silently assigns the default label before
@@ -187,12 +187,13 @@
 //   summary/speech — removed at `playing` and every pre-play end, never set on cache replay — and
 //   `voice-active` on `:scope > .inert-markdown`
 //   or the handed frame, removed at end, zero DOM tree mutation; summarized dims to 0.25, shows a
-//   single-line ellipsis hint of what should be lit in `.talker-status.talker-hint` via `textContent`
-//   from dedicated `state.readHint` — never spoken, stored, logged, sent, or shown on the pocket
-//   cover, updated only on change — and smoothly scrolls the first range's own rect into the
-//   comfortable band `[48, panelTop - 48]` on the nearest vertical scroller once per cue while no
-//   finger is down and no manual scroll occurred in the last 3 s via passive capture listeners
-//   removed at every end of reading; direct dims to 0.50, shows no hint, and never scrolls). Opens the panel in `reading`
+//   hint of what should be lit in `.talker-status.talker-hint` via `textContent` (two reserved
+//   lines at <= 600px, single-line ellipsis wider) from dedicated `state.readHint` — never spoken,
+//   stored, logged, sent, or shown on the pocket cover, updated only on change — and smoothly
+//   scrolls the first range's own rect into `[48, panelTop - 48]` on the document scroller once
+//   per cue while no touch is down outside `#talker`'s own UI and 3 s after any input outside it
+//   via passive capture listeners removed at every end of reading; direct dims to 0.50, shows no
+//   hint, and never scrolls). Opens the panel in `reading`
 //   phase (`Pause`/`Resume` primary weight 2, `Back`, `Next`, `Stop`, plus `Talk` for live replies,
 //   and `Close`; only `Stop` [and `Talk` for live] plus `Close` before audio plays). Highlight
 //   timing follows a page-owned clock (anchored at `playing`, `seeked`, panel or element `pause`,
@@ -284,16 +285,6 @@ const _TALKER_VOICE_HINT_BEFORE = 'Nothing lit (no passage named yet)'
 const _TALKER_VOICE_HINT_CLEARED = 'Nothing lit (cleared)'
 const _TALKER_VOICE_SCROLL_PAD = 48
 const _TALKER_VOICE_MANUAL_SCROLL_MS = 3000
-const _TALKER_VOICE_SCROLL_KEYS = new Set([
-  'ArrowUp',
-  'ArrowDown',
-  'PageUp',
-  'PageDown',
-  'Home',
-  'End',
-  ' ',
-  'Spacebar',
-])
 const _TALKER_VOICE_BLOCK_TAGS = new Set([
   'ADDRESS', 'ARTICLE', 'ASIDE', 'BLOCKQUOTE', 'BR', 'DD', 'DETAILS', 'DIALOG',
   'DIV', 'DL', 'DT', 'FIELDSET', 'FIGCAPTION', 'FIGURE', 'FOOTER', 'FORM',
@@ -2150,196 +2141,77 @@ function _talker_voice_complement_ranges(root, keepRanges, index = null) {
 
 function _talker_voice_span_text(idx, start, end) {
   if (!idx || !Array.isArray(idx.nodes) || !Array.isArray(idx.offsets)) return ''
-  const lo = Math.max(0, Number(start) || 0)
-  const hi = Math.min(idx.nodes.length, Number(end) || 0)
+  const lo = Math.max(0, Number(start) || 0), hi = Math.min(idx.nodes.length, Number(end) || 0)
   let out = ''
-  let prevSpace = true
   for (let i = lo; i < hi; i++) {
     const node = idx.nodes[i]
-    const ch = node && typeof node.nodeValue == 'string' ? node.nodeValue[idx.offsets[i]] : ' '
-    if (ch == null) continue
-    if (/\s/.test(ch)) {
-      if (!prevSpace) {
-        out += ' '
-        prevSpace = true
-      }
-    } else {
-      out += ch
-      prevSpace = false
-    }
+    out += node && typeof node.nodeValue == 'string' ? node.nodeValue[idx.offsets[i]] ?? '' : ' '
   }
-  return out.trim()
+  return out.replace(/\s+/g, ' ').trim()
 }
 
-function _talker_voice_clip_head(str, limit) {
+function _talker_voice_clip(str, limit, fromEnd = false) {
   if (str.length <= limit) return str
-  let cut = Math.max(0, limit)
-  if (cut > 0) {
-    const code = str.charCodeAt(cut - 1)
-    if (code >= 0xd800 && code <= 0xdbff) cut--
+  const lim = Math.max(0, limit)
+  if (!fromEnd) {
+    const cut = lim > 0 && str.charCodeAt(lim - 1) >= 0xd800 && str.charCodeAt(lim - 1) <= 0xdbff ? lim - 1 : lim
+    return str.slice(0, cut).trimEnd()
   }
-  return str.slice(0, cut).trimEnd()
-}
-
-function _talker_voice_clip_tail(str, limit) {
-  if (str.length <= limit) return str
-  let start = Math.max(0, str.length - limit)
-  if (start > 0 && start < str.length) {
-    const code = str.charCodeAt(start)
-    if (code >= 0xdc00 && code <= 0xdfff) start++
-  }
+  let start = Math.max(0, str.length - lim)
+  if (start > 0 && start < str.length && str.charCodeAt(start) >= 0xdc00 && str.charCodeAt(start) <= 0xdfff) start++
   return str.slice(start).trimStart()
 }
 
 function _talker_voice_hint_snippet(raw, { mode = 'both', maxChars = 60 } = {}) {
   const clean = String(raw ?? '').replace(/\s+/g, ' ').trim()
   if (!clean) return ''
-  const limit = Math.max(8, Math.floor(maxChars))
-  const words = clean.split(' ')
+  const limit = Math.max(8, Math.floor(maxChars)), words = clean.split(' ')
   if (mode === 'start') {
     if (words.length <= 4 && clean.length <= limit) return clean
-    const maxK = Math.min(4, words.length - 1)
-    for (let k = maxK; k >= 1; k--) {
+    for (let k = Math.min(4, words.length - 1); k >= 1; k--) {
       const cand = words.slice(0, k).join(' ') + ' ...'
       if (cand.length <= limit) return cand
     }
-    return _talker_voice_clip_head(clean, Math.max(1, limit - 4)) + ' ...'
+    return _talker_voice_clip(clean, Math.max(1, limit - 4)) + ' ...'
   }
   if (words.length <= 6 && clean.length <= limit) return clean
-  for (const [hc, tc] of [
-    [3, 2],
-    [2, 2],
-    [2, 1],
-    [1, 1],
-  ]) {
+  for (const [hc, tc] of [[3, 2], [2, 2], [2, 1], [1, 1]]) {
     if (hc + tc >= words.length) continue
     const cand = words.slice(0, hc).join(' ') + ' ... ' + words.slice(-tc).join(' ')
     if (cand.length <= limit) return cand
   }
-  const avail = Math.max(2, limit - 5)
-  const headLen = Math.ceil(avail / 2)
-  const tailLen = Math.max(1, avail - headLen)
-  return _talker_voice_clip_head(clean, headLen) + ' ... ' + _talker_voice_clip_tail(clean, tailLen)
+  const avail = Math.max(2, limit - 5), headLen = Math.ceil(avail / 2)
+  return _talker_voice_clip(clean, headLen) + ' ... ' + _talker_voice_clip(clean, Math.max(1, avail - headLen), true)
 }
 
 function _talker_voice_format_hint({ beforeFirst = false, clear = false, found = [], missing = [] } = {}) {
   if (beforeFirst) return _TALKER_VOICE_HINT_BEFORE
   if (clear) return _TALKER_VOICE_HINT_CLEARED
-  const fList = Array.isArray(found) ? found.map(s => String(s ?? '').replace(/\s+/g, ' ').trim()).filter(Boolean) : []
-  const mList = Array.isArray(missing) ? missing.map(s => String(s ?? '').replace(/\s+/g, ' ').trim()).filter(Boolean) : []
-  let out = ''
-  if (fList.length && !mList.length) {
-    if (fList.length === 1) {
-      out = `Lit: "${_talker_voice_hint_snippet(fList[0], { mode: 'both', maxChars: 72 })}"`
-    } else if (fList.length === 2) {
-      out = `Lit: "${_talker_voice_hint_snippet(fList[0], { mode: 'both', maxChars: 50 })}" + "${_talker_voice_hint_snippet(fList[1], { mode: 'both', maxChars: 50 })}"`
-    } else {
-      const per = Math.min(44, Math.floor((_TALKER_VOICE_HINT_MAX - 7 - 5 * (fList.length - 1)) / fList.length))
-      if (per >= 20) {
-        out = 'Lit: ' + fList.map(s => `"${_talker_voice_hint_snippet(s, { mode: 'both', maxChars: per })}"`).join(' + ')
-      } else {
-        const more = ` (+${fList.length - 2} more)`
-        const twoPer = Math.max(16, Math.floor((_TALKER_VOICE_HINT_MAX - 12 - more.length) / 2))
-        out =
-          `Lit: "${_talker_voice_hint_snippet(fList[0], { mode: 'both', maxChars: twoPer })}" + ` +
-          `"${_talker_voice_hint_snippet(fList[1], { mode: 'both', maxChars: twoPer })}"${more}`
-      }
-    }
-  } else if (!fList.length && mList.length) {
-    if (mList.length === 1) {
-      out = `Nothing lit (not found: "${_talker_voice_hint_snippet(mList[0], { mode: 'start', maxChars: 64 })}")`
-    } else if (mList.length === 2) {
-      out =
-        `Nothing lit (not found: "${_talker_voice_hint_snippet(mList[0], { mode: 'start', maxChars: 42 })}" + ` +
-        `"${_talker_voice_hint_snippet(mList[1], { mode: 'start', maxChars: 42 })}")`
-    } else {
-      const more = ` (+${mList.length - 1} more)`
-      const per = Math.max(16, _TALKER_VOICE_HINT_MAX - 27 - more.length)
-      out = `Nothing lit (not found: "${_talker_voice_hint_snippet(mList[0], { mode: 'start', maxChars: Math.min(60, per) })}"${more})`
-    }
-  } else if (fList.length && mList.length) {
-    const fMore = fList.length > 1 ? ` (+${fList.length - 1} more)` : ''
-    const mMore = mList.length > 1 ? ` (+${mList.length - 1} more)` : ''
-    const fMax = fMore ? 38 : 50
-    const mMax = mMore ? 28 : 40
-    const fPart = `"${_talker_voice_hint_snippet(fList[0], { mode: 'both', maxChars: fMax })}"${fMore}`
-    const mPart = `"${_talker_voice_hint_snippet(mList[0], { mode: 'start', maxChars: mMax })}"${mMore}`
-    out = `Lit: ${fPart} (not found: ${mPart})`
-  } else {
-    out = _TALKER_VOICE_HINT_CLEARED
-  }
-  if (out.length > _TALKER_VOICE_HINT_MAX) {
-    return _talker_voice_clip_head(out, _TALKER_VOICE_HINT_MAX - 3) + '...'
-  }
-  return out
-}
-
-function _talker_voice_is_scroll_key(e) {
-  if (!e || typeof e != 'object') return false
-  const k = typeof e.key == 'string' ? e.key : ''
-  const c = typeof e.code == 'string' ? e.code : ''
-  if (k === ' ' || k === 'Spacebar' || c === 'Space') {
-    return !e.ctrlKey && !e.metaKey && !e.altKey
-  }
-  if (_TALKER_VOICE_SCROLL_KEYS.has(k) || _TALKER_VOICE_SCROLL_KEYS.has(c)) {
-    return !e.ctrlKey && !e.altKey
-  }
-  return false
-}
-
-function _talker_voice_is_editable(el) {
-  if (!el || typeof el != 'object') return false
-  const tag = typeof el.tagName == 'string' ? el.tagName.toUpperCase() : ''
-  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true
-  return el.isContentEditable === true
-}
-
-function _talker_voice_find_scroller(range) {
-  const elemType = typeof Node != 'undefined' ? Node.ELEMENT_NODE : 1
-  let cur =
-    range?.startContainer?.nodeType === elemType
-      ? range.startContainer
-      : range?.startContainer?.parentElement ?? range?.startContainer?.parent ?? null
-  const getStyle =
-    typeof window != 'undefined' && typeof window.getComputedStyle == 'function' ? window.getComputedStyle : null
-  while (cur) {
-    if (cur.nodeType === elemType) {
-      const sh = Number(cur.scrollHeight)
-      const ch = Number(cur.clientHeight)
-      if (Number.isFinite(sh) && Number.isFinite(ch) && sh > ch + 1) {
-        let oy = ''
-        try {
-          if (getStyle) {
-            const cs = getStyle(cur)
-            oy = String(cs?.overflowY || cs?.overflow || '').toLowerCase()
-          }
-        } catch {}
-        if (oy === 'auto' || oy === 'scroll' || oy === 'overlay') {
-          return cur
-        }
-      }
-    }
-    cur = cur.parentElement ?? cur.parent ?? null
-  }
-  if (typeof document != 'undefined') {
-    return document.scrollingElement || document.documentElement || document.body || null
-  }
-  return null
+  const norm = xs => (Array.isArray(xs) ? xs.map(s => String(s ?? '').replace(/\s+/g, ' ').trim()).filter(Boolean) : [])
+  const fList = norm(found), mList = norm(missing)
+  if (!fList.length && !mList.length) return _TALKER_VOICE_HINT_CLEARED
+  const per = fList.length + mList.length > 1 ? 44 : 72
+  const fmt = (xs, cap, mode) =>
+    xs.slice(0, cap).map(s => `"${_talker_voice_hint_snippet(s, { mode, maxChars: per })}"`).join(' + ') +
+    (xs.length > cap ? ` (+${xs.length - cap} more)` : '')
+  const out = !mList.length
+    ? `Lit: ${fmt(fList, 2, 'both')}`
+    : !fList.length
+      ? `Nothing lit (not found: ${fmt(mList, 2, 'start')})`
+      : `Lit: ${fmt(fList, 1, 'both')} (not found: ${fmt(mList, 1, 'start')})`
+  return out.length > _TALKER_VOICE_HINT_MAX ? _talker_voice_clip(out, _TALKER_VOICE_HINT_MAX - 3) + '...' : out
 }
 
 function _talker_voice_scroll_delta(rect, viewH, panelTop = null, pad = _TALKER_VOICE_SCROLL_PAD) {
-  if (!rect || !Number.isFinite(rect.top) || !Number.isFinite(rect.bottom)) return 0
-  if (rect.width === 0 && rect.height === 0) return 0
+  if (!rect || !Number.isFinite(rect.top) || !Number.isFinite(rect.bottom) || (rect.width === 0 && rect.height === 0)) return 0
   const vh = Number(viewH)
   if (!Number.isFinite(vh) || vh <= 0) return 0
   const bandTop = pad
-  const bottomLimit = Number.isFinite(panelTop) && panelTop > 0 && panelTop < vh ? panelTop : vh
-  const bandBottom = Math.max(bandTop, bottomLimit - pad)
+  const bandBottom = Math.max(bandTop, (Number.isFinite(panelTop) && panelTop > 0 && panelTop < vh ? panelTop : vh) - pad)
   if (rect.top >= bandTop && rect.bottom <= bandBottom) return 0
   const rectH = Number.isFinite(rect.height) && rect.height >= 0 ? rect.height : Math.max(0, rect.bottom - rect.top)
   const bandH = bandBottom - bandTop
-  const targetTop =
-    rectH >= bandH ? bandTop : Math.max(bandTop, Math.min(bandTop + Math.round(bandH * 0.2), bandBottom - rectH))
+  const targetTop = rectH >= bandH ? bandTop : Math.max(bandTop, Math.min(bandTop + Math.round(bandH * 0.2), bandBottom - rectH))
   const delta = Math.round(rect.top - targetTop)
   return Math.abs(delta) >= 1 ? delta : 0
 }
@@ -2347,23 +2219,12 @@ function _talker_voice_scroll_delta(rect, viewH, panelTop = null, pad = _TALKER_
 function _talker_voice_scroll_range(range, { panelTop = null } = {}) {
   try {
     if (!range || typeof range.getBoundingClientRect != 'function') return false
-    const rect = range.getBoundingClientRect()
-    const viewH = typeof window != 'undefined' ? Number(window.innerHeight) : 0
-    const delta = _talker_voice_scroll_delta(rect, viewH, panelTop)
-    if (!delta) return false
-    const scroller = _talker_voice_find_scroller(range)
-    if (!scroller) return false
-    if (typeof scroller.scrollBy == 'function') {
-      try {
-        scroller.scrollBy({ top: delta, behavior: 'smooth' })
-        return true
-      } catch {}
-    }
-    if (typeof scroller.scrollTop == 'number') {
-      scroller.scrollTop += delta
-      return true
-    }
-    return false
+    const delta = _talker_voice_scroll_delta(range.getBoundingClientRect(), typeof window != 'undefined' ? window.innerHeight : 0, panelTop)
+    if (!delta || typeof document == 'undefined') return false
+    const scroller = document.body?.scrollHeight > document.body?.clientHeight + 1 ? document.body : document.scrollingElement
+    if (typeof scroller?.scrollBy != 'function') return false
+    scroller.scrollBy({ top: delta, behavior: 'smooth' })
+    return true
   } catch {
     return false
   }
@@ -3607,6 +3468,7 @@ function _talker_create() {
   }
 
   let gen = 0
+  let pendingPromptGen = 0
   let audioGen = 0
   let activeRead = null
   let readCache = null
@@ -4061,7 +3923,7 @@ function _talker_create() {
     e.stopPropagation()
   }
   const isNodeInOwnUi = node => {
-    if (!node) return false
+    if (!node || node === window || node === document) return false
     for (const root of [panel, launcher, cover]) {
       if (!root) continue
       if (node === root) return true
@@ -4073,7 +3935,9 @@ function _talker_create() {
       let cur = node
       while (cur) {
         if (cur === root) return true
-        cur = cur.parentNode ?? cur.parent ?? null
+        const next = cur.parentNode ?? cur.parent ?? null
+        if (!next || next === cur) break
+        cur = next
       }
     }
     return false
@@ -4155,20 +4019,17 @@ function _talker_create() {
     if (currentThread?.unnamed === true) return null
     return currentThread ?? null
   }
+  const threadStamp = t => (t ? `${_talker_thread_key(t)}|${t.name ?? ''}` : '')
   function syncSelectedTarget() {
     if (self.disposed || !_talker_live()) return
     const st = self.state
-    if (!st.open || st.phase !== 'idle' || st.finalizing || st.draft || st.quote || st.newChat) return
+    if (!st.open || st.phase !== 'idle' || st.finalizing || st.draft || st.quote || st.newChat || (pendingPromptGen && pendingPromptGen === gen)) return
     const nextThread = readSelectedThread(st.thread)
-    const threadChanged =
-      _talker_thread_key(nextThread) !== _talker_thread_key(st.thread) ||
-      (nextThread?.name ?? '') !== (st.thread?.name ?? '')
-    if (threadChanged) {
+    if (threadStamp(nextThread) !== threadStamp(st.thread)) {
       dispatch({ type: 'SET_THREAD', thread: nextThread })
       return
     }
-    const nextCanPlay = readVoiceReady() || !!readCache
-    if (nextCanPlay !== st.canPlay) render()
+    if ((readVoiceReady() || !!readCache) !== st.canPlay) render()
   }
   launcher.addEventListener('pointerdown', stopProp)
   launcher.addEventListener('mousedown', preventTake)
@@ -4296,7 +4157,6 @@ function _talker_create() {
     const el = waitingVoiceEl
     waitingVoiceEl = null
     try {
-      if (!_talker_is_connected_el(el)) return
       el.removeAttribute(_TALKER_WAIT_ATTR)
     } catch {}
   }
@@ -4335,32 +4195,11 @@ function _talker_create() {
     return false
   }
 
-  function isInsideEl(target, container) {
-    if (!target || !container) return false
-    let cur = target
-    while (cur) {
-      if (cur === container) return true
-      cur = cur.parentElement ?? cur.parent ?? null
-    }
-    return false
-  }
-
   function readPanelTopBound() {
     if (panel.hidden || typeof panel.getBoundingClientRect != 'function') return null
     try {
-      const viewH = Number(window.innerHeight)
-      const r = panel.getBoundingClientRect()
-      if (
-        r &&
-        Number.isFinite(r.top) &&
-        Number.isFinite(r.height) &&
-        r.height > 0 &&
-        r.top > 0 &&
-        (!Number.isFinite(viewH) || viewH <= 0 || r.top < viewH) &&
-        (!Number.isFinite(r.bottom) || !Number.isFinite(viewH) || viewH <= 0 || r.bottom > viewH * 0.5)
-      ) {
-        return r.top
-      }
+      const vh = Number(window.innerHeight), r = panel.getBoundingClientRect()
+      if (r?.height > 0 && r.top > 0 && (!(vh > 0) || (r.top < vh && r.bottom > vh * 0.5))) return r.top
     } catch {}
     return null
   }
@@ -4369,56 +4208,41 @@ function _talker_create() {
     const g = readScrollGuard
     if (!g) return
     readScrollGuard = null
-    if (typeof window.removeEventListener == 'function') {
-      for (const [type, fn] of g.entries) {
-        try {
-          window.removeEventListener(type, fn, g.opts)
-        } catch {}
-      }
+    for (const [type, fn] of g.entries) {
+      try { window.removeEventListener?.(type, fn, g.opts) } catch {}
     }
   }
 
   function attachReadScrollGuard() {
     detachReadScrollGuard()
-    const g = {
-      fingerDown: false,
-      manualScrollAt: null,
-      opts: { capture: true, passive: true },
-      entries: [],
+    const g = { fingerDown: false, manualAt: null, opts: { capture: true, passive: true }, entries: [] }
+    const hasOutsideTouch = touches => {
+      if (!touches || typeof touches.length != 'number') return null
+      for (let i = 0; i < touches.length; i++) if (!isNodeInOwnUi(touches[i]?.target)) return true
+      return false
     }
+    const onInput = e => { if (!isNodeInOwnUi(e?.target)) g.manualAt = readClockNowMs() }
     const onTouchStart = e => {
-      if (isInsideEl(e?.target, panel)) return
-      g.fingerDown = e?.touches && typeof e.touches.length == 'number' ? e.touches.length > 0 : true
-    }
-    const onTouchMove = e => {
-      if (isInsideEl(e?.target, panel)) return
-      g.manualScrollAt = readClockNowMs()
+      const out = hasOutsideTouch(e?.touches)
+      g.fingerDown = out !== null ? out : !isNodeInOwnUi(e?.target)
+      onInput(e)
     }
     const onTouchEnd = e => {
-      g.fingerDown = e?.touches && typeof e.touches.length == 'number' ? e.touches.length > 0 : false
-    }
-    const onWheel = () => {
-      g.manualScrollAt = readClockNowMs()
-    }
-    const onKeyDown = e => {
-      if (!_talker_voice_is_scroll_key(e)) return
-      if (isInsideEl(e?.target, panel) || _talker_voice_is_editable(e?.target)) return
-      g.manualScrollAt = readClockNowMs()
+      const out = hasOutsideTouch(e?.touches)
+      g.fingerDown = out !== null ? out : false
+      if (e?.type === 'touchend') onInput(e)
     }
     g.entries = [
+      ['pointerdown', onInput],
       ['touchstart', onTouchStart],
-      ['touchmove', onTouchMove],
+      ['touchmove', onInput],
       ['touchend', onTouchEnd],
       ['touchcancel', onTouchEnd],
-      ['wheel', onWheel],
-      ['keydown', onKeyDown],
+      ['wheel', onInput],
+      ['keydown', onInput],
     ]
-    if (typeof window.addEventListener == 'function') {
-      for (const [type, fn] of g.entries) {
-        try {
-          window.addEventListener(type, fn, g.opts)
-        } catch {}
-      }
+    for (const [type, fn] of g.entries) {
+      try { window.addEventListener?.(type, fn, g.opts) } catch {}
     }
     readScrollGuard = g
   }
@@ -4427,11 +4251,7 @@ function _talker_create() {
     const g = readScrollGuard
     if (!g) return true
     if (g.fingerDown) return false
-    if (g.manualScrollAt != null) {
-      const dt = readClockNowMs() - g.manualScrollAt
-      if (dt >= 0 && dt < _TALKER_VOICE_MANUAL_SCROLL_MS) return false
-    }
-    return true
+    return g.manualAt == null || readClockNowMs() - g.manualAt >= _TALKER_VOICE_MANUAL_SCROLL_MS || readClockNowMs() < g.manualAt
   }
 
   function setReadHint(nextHint) {
@@ -4448,6 +4268,7 @@ function _talker_create() {
     if (!scope || !_talker_is_connected_el(scope) || !_talker_has_highlights() || !Array.isArray(cues) || !cues.length) {
       return null
     }
+    const wantHint = !softDim
     const idx = _talker_voice_index_text(scope)
     let cursor = 0
     const resolved = []
@@ -4462,11 +4283,7 @@ function _talker_create() {
         const hit = _talker_voice_find_quote(idx, q, cursor)
         if (hit) {
           cursor = hit.end
-          items.push({
-            quote: q,
-            range: hit.range,
-            text: _talker_voice_span_text(idx, hit.start, hit.end),
-          })
+          items.push({ quote: q, range: hit.range, text: wantHint ? _talker_voice_span_text(idx, hit.start, hit.end) : '' })
         } else {
           items.push({ quote: q, range: null, text: '' })
         }
@@ -4519,7 +4336,7 @@ function _talker_create() {
           return { count: 0, hint: _TALKER_VOICE_HINT_CLEARED }
         }
         const live = liveFor(cueIdx)
-        const hint = _talker_voice_format_hint({ clear: false, found: live.found, missing: live.missing })
+        const hint = wantHint ? _talker_voice_format_hint({ clear: false, found: live.found, missing: live.missing }) : ''
         if (!live.ranges.length) {
           clearReadHighlight()
           return { count: 0, hint }
@@ -5663,6 +5480,7 @@ function _talker_create() {
       teardownCapture(capture, { reclaimKeepalive })
       capture = null
     }
+    pendingPromptGen = 0
     pendingLiveReply = null
     pendingLiveHandoff = null
     stopPoll()
@@ -5915,7 +5733,7 @@ function _talker_create() {
           ? st.chatName
           : st.thread && !st.newChat
             ? st.thread.unnamed === true
-              ? 'item selected on open'
+              ? 'unnamed item'
               : st.thread.name || st.thread.label || 'follow-up'
             : 'new chat'
     const quotePrefix = _talker_is_valid_quote(st.quote) ? '"' + st.quote + '" ' : ''
@@ -5973,7 +5791,8 @@ function _talker_create() {
     const canPlay = st.phase === 'idle' && !st.draft ? readVoiceReady() || !!readCache : false
     const btnState = st.canPlay === canPlay ? st : (self.state = { ...st, canPlay })
     const buttons = _talker_buttons(btnState)
-    const key = JSON.stringify(buttons)
+    const idleStamp = btnState.phase === 'idle' ? threadStamp(btnState.thread) : ''
+    const key = JSON.stringify([idleStamp, buttons])
     if (key === renderedBtnKey) {
       syncSheet()
       return
@@ -6013,8 +5832,10 @@ function _talker_create() {
       }
       if (spec.disabled) btn.disabled = true
       const action = spec.id
+      const expectedStamp = btnState.phase === 'idle' ? idleStamp : null
       const runAction = () => {
         if (self.disposed || !_talker_live() || btn.disabled) return
+        if (expectedStamp !== null && (self.state.phase !== 'idle' || threadStamp(self.state.thread) !== expectedStamp)) return
         handleAction(action)
       }
       btn.addEventListener('mousedown', preventTake)
@@ -6333,7 +6154,7 @@ function _talker_create() {
   ) {
     const pendingLabel = parentThread
       ? parentThread.unnamed === true
-        ? 'item selected on open'
+        ? 'unnamed item'
         : parentThread.name || parentThread.label || ''
       : 'new chat'
     if (updateThreadEvent) dispatch({ ...updateThreadEvent, chatName: pendingLabel })
@@ -7051,6 +6872,7 @@ function _talker_create() {
   function promptKeysThen(openEvent, onReady, { unlockOnConfirm = false, fields = null, status = 'API keys needed.' } = {}) {
     stopActivity()
     const runGen = ++gen
+    pendingPromptGen = runGen
     let unlocked = false
     dispatch({ ...openEvent, type: 'OPEN_IDLE', status })
     _talker_ensure_keys(_talker_default_storage(), window._modal, {
@@ -7066,15 +6888,21 @@ function _talker_create() {
         : {}),
       ...(fields ? { fields } : {}),
       shouldContinue: () => runGen === gen && !self.disposed && _talker_live(),
-    }).then(keys => {
-      if (runGen !== gen || self.disposed || !_talker_live()) return
-      if (!keys) {
-        dispatch({ type: 'SET_STATUS', status: 'Keys not saved.' })
-        return
+    }).then(
+      keys => {
+        if (pendingPromptGen === runGen) pendingPromptGen = 0
+        if (runGen !== gen || self.disposed || !_talker_live()) return
+        if (!keys) {
+          dispatch({ type: 'SET_STATUS', status: 'Keys not saved.' })
+          return
+        }
+        clearReadCache()
+        onReady(keys, { skipUnlock: unlocked })
+      },
+      () => {
+        if (pendingPromptGen === runGen) pendingPromptGen = 0
       }
-      clearReadCache()
-      onReady(keys, { skipUnlock: unlocked })
-    })
+    )
   }
 
   function openKeysDialog() {
@@ -7085,7 +6913,11 @@ function _talker_create() {
     }
     const current = _talker_read_keys()
     const anySaved = !!(current.soniox || current.xai || current.gemini)
-    const runGen = gen
+    const runGen = ++gen
+    pendingPromptGen = runGen
+    const clearPending = () => {
+      if (pendingPromptGen === runGen) pendingPromptGen = 0
+    }
     if (anySaved) {
       const summary =
         `Soniox key: ${current.soniox ? 'saved' : 'not set'}. ` +
@@ -7093,6 +6925,7 @@ function _talker_create() {
         `Gemini key: ${current.gemini ? 'saved' : 'not set'}. ` +
         'Forget saved voice chat API keys from this browser?'
       window._modal(summary, { confirm: 'Forget keys', cancel: 'Cancel', background: 'cancel' }).then(res => {
+        clearPending()
         if (runGen !== gen || self.disposed || !_talker_live()) return
         if (res === true) {
           const ok = _talker_forget_keys()
@@ -7102,7 +6935,7 @@ function _talker_create() {
             ok ? null : { tone: 'fail' }
           )
         }
-      })
+      }, clearPending)
       return
     }
     window._modal('No voice chat API keys are saved in this browser.', {
@@ -7110,9 +6943,10 @@ function _talker_create() {
       cancel: 'Close',
       background: 'cancel',
     }).then(res => {
+      clearPending()
       if (runGen !== gen || self.disposed || !_talker_live() || res !== true) return
       promptKeysThen({}, () => dispatch({ type: 'SET_STATUS', status: _TALKER_KEYS_SAVED_MSG }))
-    })
+    }, clearPending)
   }
 
   function handleAction(action, opts = null) {
@@ -7128,6 +6962,7 @@ function _talker_create() {
       }
       const quote = readSelectionQuote()
       if (_talker_is_unavailable()) {
+        stopActivity()
         dispatch({ type: 'FAIL', status: _TALKER_UNAVAILABLE_MSG })
         return
       }
