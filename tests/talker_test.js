@@ -12043,14 +12043,22 @@ async function main() {
       r.env.audios[0].onended?.()
       await p
       const nonAllowedMutations = r.dom.mutations.filter(
-        m => m.type !== 'attributes' || (m.attributeName !== 'class' && m.attributeName !== 'data-talker-voice-dim') || m.target !== md
+        m =>
+          m.type !== 'attributes' ||
+          (m.attributeName !== 'class' && m.attributeName !== 'data-talker-voice-dim' && m.attributeName !== 'data-talker-voice-wait') ||
+          m.target !== md
       )
       check('hostile item & hostile 50k Gemini answer: zero item writes, zero DOM node mutations, only allowed marks (removed on end), clean storage, exact per-service requests & key isolation', {
         createdItems: r.env.createCalls.length,
         itemUnchanged: r.env.itemsById.get('h1').text === hostileItemText,
         nonAllowedMutations: nonAllowedMutations.length,
         sawAllowedMarks: r.dom.mutations.some(m => m.attributeName === 'class') && r.dom.mutations.some(m => m.attributeName === 'data-talker-voice-dim'),
-        marksRemovedAtEnd: [!md.classList.contains('voice-active'), md.getAttribute('data-talker-voice-dim'), r.dom.highlights.size],
+        marksRemovedAtEnd: [
+          !md.classList.contains('voice-active'),
+          md.getAttribute('data-talker-voice-dim'),
+          md.getAttribute('data-talker-voice-wait'),
+          r.dom.highlights.size,
+        ],
         storageUnchanged: JSON.stringify(r.env.storage.dump()) === JSON.stringify(storageBefore),
         urls: [gemReq.url, ttsReq.url],
         noKeyInAnyUrl: assertNoKeyInUrl(r.env.fetchCalls, ['fake-xai-hostile', 'fake-gemini-hostile', 'fake-soniox-hostile']),
@@ -12075,7 +12083,7 @@ async function main() {
         itemUnchanged: true,
         nonAllowedMutations: 0,
         sawAllowedMarks: true,
-        marksRemovedAtEnd: [true, null, 0],
+        marksRemovedAtEnd: [true, null, null, 0],
         storageUnchanged: true,
         urls: [
           'https://generativelanguage.googleapis.com/v1beta/models/gemini-4-carbon:generateContent',
@@ -15017,7 +15025,10 @@ async function main() {
 
       const allFetchStr = JSON.stringify(r.env.fetchCalls)
       const nonAllowedMutations = r.dom.mutations.filter(
-        m => m.type !== 'attributes' || (m.attributeName !== 'class' && m.attributeName !== 'data-talker-voice-dim') || m.target !== md
+        m =>
+          m.type !== 'attributes' ||
+          (m.attributeName !== 'class' && m.attributeName !== 'data-talker-voice-dim' && m.attributeName !== 'data-talker-voice-wait') ||
+          m.target !== md
       )
       check(
         'V21b: hostile hint stays plain text (zero elements/innerHTML), updates state only on change, and never leaks to pocket cover/requests/storage/items',
@@ -15604,6 +15615,466 @@ async function main() {
           afterReplaceSum: ZERO6,
           duringReplaceDir: ZERO6,
           duringNoTs: [ZERO6, 'Playing...'],
+        }
+      )
+    }
+
+    // V23a. Waiting pulse: CSS keyframes & reduced-motion rules, attribute on scope during Summarizing & Generating speech
+    //       in summarized/direct/live-reply/bare-frame modes, gone at playing, never coexisting with dim, never set on cache
+    //       or memory replay, and zero non-allowed DOM mutations
+    {
+      const mkDeferred = () => {
+        let res
+        const p = new Promise(r => {
+          res = r
+        })
+        return { p, resolve: res }
+      }
+      const checkWaitDimDisjoint = (mutations, target) => {
+        let waitOn = false
+        let dimOn = false
+        for (const m of mutations) {
+          if (m.target !== target || m.type !== 'attributes') continue
+          if (m.attributeName === 'data-talker-voice-wait') waitOn = m.newValue !== null
+          if (m.attributeName === 'data-talker-voice-dim') dimOn = m.newValue !== null
+          if (waitOn && dimOn) return false
+        }
+        return true
+      }
+
+      // (1) CSS text check: keyframes (1 -> 0.42), rule (1.6s, ease-in-out, 150ms, infinite), reduced-motion (animation: none; opacity: 0.65)
+      const css = pure._talker_css()
+      const cssOk = [
+        /@keyframes\s+talker-voice-pulse\s*\{\s*0%\s*,\s*100%\s*\{\s*opacity:\s*1;?\s*\}\s*50%\s*\{\s*opacity:\s*0\.42;?\s*\}\s*\}/.test(css),
+        /\[data-talker-voice-wait\]\s*\{\s*animation:\s*talker-voice-pulse\s+1\.6s\s+ease-in-out\s+150ms\s+infinite;?\s*\}/.test(css),
+        /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{\s*\[data-talker-voice-wait\]\s*\{\s*animation:\s*none;\s*opacity:\s*0\.65;?\s*\}\s*\}/.test(css),
+      ]
+
+      // (2) Summarized mode: both preparing stages (Summarizing... and Generating speech...), gone at playing, never with dim, clean mutations
+      const rSum = makeReadEnv()
+      const mdSum = rSum.dom.makeDomEl('div', [rSum.dom.makeDomEl('p', ['First passage text.']), rSum.dom.makeDomEl('p', ['Second line.'])], {
+        classes: ['inert-markdown'],
+      })
+      const secSum = rSum.dom.makeDomEl('div', [mdSum], { attrs: { 'data-vault-marker': 'm23s' }, rootConnected: true })
+      const scriptSum = 'SHOW: First passage text.\nFirst spoken line.'
+      const parsedSum = pure._talker_voice_parse_script(scriptSum)
+      const tsSum = mkTimings(parsedSum.spoken, 0.1)
+      const gemGate = mkDeferred()
+      const ttsGate = mkDeferred()
+      rSum.env.onFetch = async url => {
+        if (isGeminiUrl(url)) {
+          await gemGate.p
+          return mkGeminiResp(scriptSum)
+        }
+        await ttsGate.p
+        return jsonResp({ audio: FAKE_MP3_B64, duration: tsSum.duration, audio_timestamps: { graph_chars: tsSum.graph_chars, graph_times: tsSum.graph_times } })
+      }
+      rSum.dom.mutations.length = 0
+      const pSum = rSum.env.window._voice({ item: { id: 's23', label: '#s23' }, prompt: 'Summarize pulse', section: secSum })
+      await flush()
+      const duringSummarizing = [
+        rSum.env.window._talker.state.readStage,
+        mdSum.getAttribute('data-talker-voice-wait'),
+        secSum.getAttribute('data-talker-voice-wait'),
+        mdSum.getAttribute('data-talker-voice-dim'),
+      ]
+      gemGate.resolve()
+      await flush()
+      const duringSynthesizing = [
+        rSum.env.window._talker.state.readStage,
+        mdSum.getAttribute('data-talker-voice-wait'),
+        mdSum.getAttribute('data-talker-voice-dim'),
+      ]
+      ttsGate.resolve()
+      await flush()
+      const atPlayingBeforeAudio = [
+        rSum.env.window._talker.state.readStage,
+        mdSum.getAttribute('data-talker-voice-wait'),
+        mdSum.getAttribute('data-talker-voice-dim'),
+      ]
+      rSum.env.audios[0].onplaying?.()
+      const duringDim = [mdSum.getAttribute('data-talker-voice-wait'), mdSum.getAttribute('data-talker-voice-dim')]
+      rSum.env.audios[0].onended?.()
+      await pSum
+      const sumNonAllowed = rSum.dom.mutations.filter(
+        m =>
+          m.type !== 'attributes' ||
+          (m.attributeName !== 'class' && m.attributeName !== 'data-talker-voice-dim' && m.attributeName !== 'data-talker-voice-wait') ||
+          m.target !== mdSum
+      ).length
+      const sumDisjoint = checkWaitDimDisjoint(rSum.dom.mutations, mdSum)
+      const sumAfterEnd = [mdSum.getAttribute('data-talker-voice-wait'), mdSum.getAttribute('data-talker-voice-dim'), mdSum.classList.contains('voice-active')]
+
+      // (3) Cache hit via window._voice AND memory replay via Play button: NEVER sets data-talker-voice-wait
+      rSum.dom.mutations.length = 0
+      const pCache = rSum.env.window._voice({ item: { id: 's23', label: '#s23' }, prompt: 'Summarize pulse', section: secSum })
+      await flush()
+      const cacheHitWaitMuts = rSum.dom.mutations.filter(m => m.attributeName === 'data-talker-voice-wait').length
+      const cacheHitAttr = mdSum.getAttribute('data-talker-voice-wait')
+      rSum.env.audios[0].onended?.()
+      await pCache
+
+      rSum.dom.mutations.length = 0
+      rSum.env.clickButton('Play')
+      await flush()
+      const memReplayWaitMuts = rSum.dom.mutations.filter(m => m.attributeName === 'data-talker-voice-wait').length
+      const memReplayAttr = mdSum.getAttribute('data-talker-voice-wait')
+      rSum.env.audios[0].onended?.()
+      await flush()
+
+      // (4) Direct mode: pulses during Generating speech..., cleared BEFORE dim at playing
+      const rDir = makeReadEnv({ geminiKey: '' })
+      const uM = '<' + '<user>' + '>'
+      const aM = '<' + "<agent('vault/default · run a1b2c3d4 · 1s')>" + '>'
+      const dBody = 'First direct line. Second direct line.'
+      const dSrc = `<!--inert:md23-->\n${dBody}\n<!--/inert:md23-->`
+      const dFull = `#d23 #_agent/vault\n${uM} [voice] read\n${aM}\n${dSrc}`
+      const dCand = { start: dFull.indexOf(dSrc), end: dFull.indexOf(dSrc) + dSrc.length, source: dSrc, canonical: true, value: dBody, marker: 'md23' }
+      rDir.env.setItem({ id: 'd23', label: '#d23', text: dFull }, { id: 'd23', text: dFull, vaultScan: { candidates: [dCand] } })
+      const dMd = rDir.dom.makeDomEl('div', [rDir.dom.makeDomEl('p', [dBody])], { classes: ['inert-markdown'] })
+      const dSec = rDir.dom.makeDomEl('div', [dMd], { attrs: { 'data-vault-marker': 'md23' }, rootConnected: true })
+      const dTs = mkTimings(dBody, 0.1)
+      const dirGate = mkDeferred()
+      rDir.env.onFetch = async () => {
+        await dirGate.p
+        return jsonResp({ audio: FAKE_MP3_B64, duration: dTs.duration, audio_timestamps: { graph_chars: dTs.graph_chars, graph_times: dTs.graph_times } })
+      }
+      rDir.dom.mutations.length = 0
+      const pDir = rDir.env.window._voice({ item: { id: 'd23', label: '#d23' }, prompt: 'unused', section: dSec })
+      await flush()
+      const dirWhilePrep = [
+        rDir.env.window._talker.state.readStage,
+        dMd.getAttribute('data-talker-voice-wait'),
+        dMd.getAttribute('data-talker-voice-dim'),
+      ]
+      dirGate.resolve()
+      await flush()
+      const dirAtPlay = [
+        rDir.env.window._talker.state.readStage,
+        dMd.getAttribute('data-talker-voice-wait'),
+        dMd.getAttribute('data-talker-voice-dim'),
+      ]
+      rDir.env.audios[0].onended?.()
+      await pDir
+      const dirDisjoint = checkWaitDimDisjoint(rDir.dom.mutations, dMd)
+      const dirNonAllowed = rDir.dom.mutations.filter(
+        m =>
+          m.type !== 'attributes' ||
+          (m.attributeName !== 'class' && m.attributeName !== 'data-talker-voice-dim' && m.attributeName !== 'data-talker-voice-wait') ||
+          m.target !== dMd
+      ).length
+
+      // (5) Live reply with handed scope: pulses during Generating speech..., gone at playing
+      const rLive = makeReadEnv({ sonioxKey: 'fake-soniox-23' })
+      const liveBase = `#chat/vault/0 #_agent/vault\n${uM} [voice] check live`
+      const liveBody = 'Live reply one. Live reply two.'
+      const liveSrc = `<!--inert:ml23-->\n${liveBody}\n<!--/inert:ml23-->`
+      const liveFull = `${liveBase}\n${aM}\n${liveSrc}`
+      const liveCand = { start: liveFull.indexOf(liveSrc), end: liveFull.indexOf(liveSrc) + liveSrc.length, source: liveSrc, canonical: true, value: liveBody, marker: 'ml23' }
+      const liveMd = rLive.dom.makeDomEl('div', [rLive.dom.makeDomEl('p', [liveBody])], { classes: ['inert-markdown'] })
+      const liveSec = rLive.dom.makeDomEl('div', [liveMd], { attrs: { 'data-vault-marker': 'ml23' }, rootConnected: true })
+      const liveTs = mkTimings(liveBody, 0.1)
+      const liveGate = mkDeferred()
+      rLive.env.onCreate = () => {
+        const it = { id: 'lv23', saved_id: 'slv23', label: '#chat/vault/0', name: '#chat/vault/0', text: liveBase }
+        rLive.env.setItem(it, { id: 'lv23', text: liveBase, status: '', vaultScan: { candidates: [] } })
+        return it
+      }
+      rLive.env.window._voice_ready = ref => !ref || (ref.id === 'lv23' && ref.saved_id === 'slv23')
+      rLive.env.window._voice_press = () => {
+        rLive.env.window._voice({ item: { id: 'lv23', saved_id: 'slv23', label: '#chat/vault/0' }, prompt: 'unused', section: liveSec })
+      }
+      rLive.env.onFetch = async () => {
+        await liveGate.p
+        return jsonResp({ audio: FAKE_MP3_B64, duration: liveTs.duration, audio_timestamps: { graph_chars: liveTs.graph_chars, graph_times: liveTs.graph_times } })
+      }
+      rLive.env.window._voice_talk({ item: null, text: 'check live' })
+      await flush()
+      rLive.env.setItem({ id: 'lv23', saved_id: 'slv23', label: '#chat/vault/0', name: '#chat/vault/0', text: liveFull }, { id: 'lv23', text: liveFull, vaultScan: { candidates: [liveCand] } })
+      rLive.env.intervals[0].fn()
+      await flush()
+      const liveWhilePrep = [rLive.env.window._talker.state.readLive, rLive.env.window._talker.state.readStage, liveMd.getAttribute('data-talker-voice-wait')]
+      liveGate.resolve()
+      await flush()
+      const liveAtPlay = [rLive.env.window._talker.state.readStage, liveMd.getAttribute('data-talker-voice-wait')]
+      rLive.env.audios[0].onended?.()
+      await flush()
+
+      // (6) Bare frame (no .inert-markdown child): attribute goes on the handed frame itself
+      const rBare = makeReadEnv()
+      const bareSec = rBare.dom.makeDomEl('div', [rBare.dom.makeDomEl('p', ['Bare frame body.'])], {
+        attrs: { 'data-vault-marker': 'mb23' },
+        rootConnected: true,
+      })
+      const bareGate = mkDeferred()
+      rBare.env.onFetch = async url => {
+        if (isGeminiUrl(url)) {
+          await bareGate.p
+          return mkGeminiResp('SHOW: Bare frame body.\nBare spoken.')
+        }
+        return jsonResp({ audio: FAKE_MP3_B64, duration: 1.0 })
+      }
+      const pBare = rBare.env.window._voice({ item: { id: 'b23', label: '#b23' }, prompt: 'Summarize bare', section: bareSec })
+      await flush()
+      const bareWhilePrep = bareSec.getAttribute('data-talker-voice-wait')
+      bareGate.resolve()
+      await flush()
+      const bareAtPlay = bareSec.getAttribute('data-talker-voice-wait')
+      rBare.env.audios[0].onended?.()
+      await pBare
+
+      check(
+        'V23a: pulse CSS matches laptop figures, attribute runs across preparing stages in summarized/direct/live/bare-frame modes, clears at playing before dim, never set on cache/memory replay, zero extra DOM mutations',
+        {
+          cssOk,
+          duringSummarizing,
+          duringSynthesizing,
+          atPlayingBeforeAudio,
+          duringDim,
+          sumAfterEnd,
+          sumNonAllowed,
+          sumDisjoint,
+          cacheReplay: [cacheHitWaitMuts, cacheHitAttr, memReplayWaitMuts, memReplayAttr],
+          dirWhilePrep,
+          dirAtPlay,
+          dirDisjoint,
+          dirNonAllowed,
+          liveWhilePrep,
+          liveAtPlay,
+          bareFrame: [bareWhilePrep, bareAtPlay],
+        },
+        {
+          cssOk: [true, true, true],
+          duringSummarizing: ['summarizing', '', null, null],
+          duringSynthesizing: ['synthesizing', '', null],
+          atPlayingBeforeAudio: ['playing', null, null],
+          duringDim: [null, 'hard'],
+          sumAfterEnd: [null, null, false],
+          sumNonAllowed: 0,
+          sumDisjoint: true,
+          cacheReplay: [0, null, 0, null],
+          dirWhilePrep: ['synthesizing', '', null],
+          dirAtPlay: ['playing', null, 'soft'],
+          dirDisjoint: true,
+          dirNonAllowed: 0,
+          liveWhilePrep: [true, 'synthesizing', ''],
+          liveAtPlay: ['playing', null],
+          bareFrame: ['', null],
+        }
+      )
+    }
+
+    // V23b. Waiting pulse removed on EVERY end before playing (Stop, Close, Gemini fail, xAI fail, blocked play
+    //       sync & async, selection-change signal abort, hiding/pagehide/live-hide-defer, dispose, replacement by
+    //       second reading), plus detached scope needs no removal and never throws
+    {
+      const mkDeferred = () => {
+        let res
+        const p = new Promise(r => {
+          res = r
+        })
+        return { p, resolve: res }
+      }
+      const startPreparing = async ({ failAt = null, holdAt = 'gemini' } = {}) => {
+        const rx = makeReadEnv()
+        const mdx = rx.dom.makeDomEl('div', [rx.dom.makeDomEl('p', ['Prep body.'])], { classes: ['inert-markdown'] })
+        const secx = rx.dom.makeDomEl('div', [mdx], { attrs: { 'data-vault-marker': 'mp23' }, rootConnected: true })
+        const gate = mkDeferred()
+        rx.env.onFetch = async url => {
+          if (isGeminiUrl(url)) {
+            if (failAt === 'gemini') return jsonResp({}, { status: 500, ok: false })
+            if (holdAt === 'gemini') await gate.p
+            return mkGeminiResp('SHOW: Prep body.\nPrep spoken.')
+          }
+          if (failAt === 'tts') return jsonResp({}, { status: 500, ok: false })
+          if (holdAt === 'tts') await gate.p
+          return jsonResp({ audio: FAKE_MP3_B64, duration: 1.0 })
+        }
+        const ac = new AbortController()
+        if (failAt === 'playReject') {
+          rx.env.audios[0].play = () => Promise.reject(new Error('blocked'))
+        } else if (failAt === 'playThrow') {
+          rx.env.audios[0].play = () => {
+            throw new Error('blocked-sync')
+          }
+        }
+        const pr = rx.env.window._voice({ item: { id: 'p23', label: '#p23' }, prompt: 'P', section: secx, signal: ac.signal })
+        pr.catch(() => {})
+        await flush()
+        return { rx, mdx, secx, gate, ac, pr }
+      }
+
+      // 1. Stop button while summarizing
+      const sStop = await startPreparing({ holdAt: 'gemini' })
+      const sawBeforeStop = sStop.mdx.getAttribute('data-talker-voice-wait')
+      sStop.rx.env.clickButton('Stop')
+      await sStop.pr
+      const afterStop = [sawBeforeStop, sStop.mdx.getAttribute('data-talker-voice-wait')]
+
+      // 2. Close button while generating speech
+      const sClose = await startPreparing({ holdAt: 'tts' })
+      const sawBeforeClose = sClose.mdx.getAttribute('data-talker-voice-wait')
+      sClose.rx.env.clickButton('Close')
+      await sClose.pr
+      const afterClose = [sawBeforeClose, sClose.mdx.getAttribute('data-talker-voice-wait')]
+
+      // 3. Failure of Gemini service, xAI TTS service, blocked play (async reject + sync throw)
+      const sawWaitSet = s => s.rx.dom.mutations.some(m => m.target === s.mdx && m.attributeName === 'data-talker-voice-wait' && m.newValue === '')
+      const sGemFail = await startPreparing({ failAt: 'gemini' })
+      const sTtsFail = await startPreparing({ failAt: 'tts', holdAt: 'none' })
+      const sPlayRej = await startPreparing({ failAt: 'playReject', holdAt: 'none' })
+      const sPlayThrow = await startPreparing({ failAt: 'playThrow', holdAt: 'none' })
+      const afterFailures = [
+        [sawWaitSet(sGemFail), sGemFail.mdx.getAttribute('data-talker-voice-wait')],
+        [sawWaitSet(sTtsFail), sTtsFail.mdx.getAttribute('data-talker-voice-wait')],
+        [sawWaitSet(sPlayRej), sPlayRej.mdx.getAttribute('data-talker-voice-wait')],
+        [sawWaitSet(sPlayThrow), sPlayThrow.mdx.getAttribute('data-talker-voice-wait')],
+      ]
+
+      // 4. Change of selection (signal abort) while summarizing
+      const sAbort = await startPreparing({ holdAt: 'gemini' })
+      const sawBeforeAbort = sAbort.mdx.getAttribute('data-talker-voice-wait')
+      sAbort.ac.abort()
+      await sAbort.pr
+      const afterAbort = [sawBeforeAbort, sAbort.mdx.getAttribute('data-talker-voice-wait')]
+
+      // 5. Hiding (visibilitychange -> hidden, pagehide, and live reply deferred on hide)
+      const sHide = await startPreparing({ holdAt: 'gemini' })
+      const sawBeforeHide = sHide.mdx.getAttribute('data-talker-voice-wait')
+      sHide.rx.env.document.visibilityState = 'hidden'
+      sHide.rx.env.document.emit('visibilitychange')
+      await sHide.pr
+      const sPageHide = await startPreparing({ holdAt: 'tts' })
+      const sawBeforePageHide = sPageHide.mdx.getAttribute('data-talker-voice-wait')
+      sPageHide.rx.env.window.emit('pagehide')
+      await sPageHide.pr
+      const rLiveHide = makeReadEnv({ sonioxKey: 'fake-soniox-23h' })
+      const uMh = '<' + '<user>' + '>'
+      const aMh = '<' + "<agent('vault/default · run a1b2c3d4 · 1s')>" + '>'
+      const lhBase = `#chat/vault/0 #_agent/vault\n${uMh} [voice] check hide`
+      const lhBody = 'Live hide reply.'
+      const lhSrc = `<!--inert:mlh23-->\n${lhBody}\n<!--/inert:mlh23-->`
+      const lhFull = `${lhBase}\n${aMh}\n${lhSrc}`
+      const lhCand = { start: lhFull.indexOf(lhSrc), end: lhFull.indexOf(lhSrc) + lhSrc.length, source: lhSrc, canonical: true, value: lhBody, marker: 'mlh23' }
+      const lhMd = rLiveHide.dom.makeDomEl('div', [rLiveHide.dom.makeDomEl('p', [lhBody])], { classes: ['inert-markdown'] })
+      const lhSec = rLiveHide.dom.makeDomEl('div', [lhMd], { attrs: { 'data-vault-marker': 'mlh23' }, rootConnected: true })
+      const lhGate = mkDeferred()
+      rLiveHide.env.onCreate = () => {
+        const it = { id: 'lvh23', saved_id: 'slvh23', label: '#chat/vault/0', name: '#chat/vault/0', text: lhBase }
+        rLiveHide.env.setItem(it, { id: 'lvh23', text: lhBase, status: '', vaultScan: { candidates: [] } })
+        return it
+      }
+      rLiveHide.env.window._voice_ready = ref => !ref || (ref.id === 'lvh23' && ref.saved_id === 'slvh23')
+      rLiveHide.env.window._voice_press = () => {
+        rLiveHide.env.window._voice({ item: { id: 'lvh23', saved_id: 'slvh23', label: '#chat/vault/0' }, prompt: 'unused', section: lhSec })
+      }
+      rLiveHide.env.onFetch = async () => {
+        await lhGate.p
+        return jsonResp({ audio: FAKE_MP3_B64, duration: 1.0 })
+      }
+      rLiveHide.env.window._voice_talk({ item: null, text: 'check hide' })
+      await flush()
+      rLiveHide.env.setItem({ id: 'lvh23', saved_id: 'slvh23', label: '#chat/vault/0', name: '#chat/vault/0', text: lhFull }, { id: 'lvh23', text: lhFull, vaultScan: { candidates: [lhCand] } })
+      rLiveHide.env.intervals[0].fn()
+      await flush()
+      const sawBeforeLiveHide = lhMd.getAttribute('data-talker-voice-wait')
+      rLiveHide.env.document.visibilityState = 'hidden'
+      rLiveHide.env.document.emit('visibilitychange')
+      await flush()
+      const afterHide = [
+        sawBeforeHide,
+        sHide.mdx.getAttribute('data-talker-voice-wait'),
+        sawBeforePageHide,
+        sPageHide.mdx.getAttribute('data-talker-voice-wait'),
+        sawBeforeLiveHide,
+        lhMd.getAttribute('data-talker-voice-wait'),
+      ]
+
+      // 6. dispose() while preparing
+      const sDisp = await startPreparing({ holdAt: 'gemini' })
+      const sawBeforeDisp = sDisp.mdx.getAttribute('data-talker-voice-wait')
+      sDisp.rx.env.window._talker.dispose()
+      const afterDispose = [sawBeforeDisp, sDisp.mdx.getAttribute('data-talker-voice-wait')]
+
+      // 7. Second reading replacing first before playing (both onto a new scope and onto null/empty-prompt failure)
+      const sRep = await startPreparing({ holdAt: 'gemini' })
+      const sawRep1 = sRep.mdx.getAttribute('data-talker-voice-wait')
+      const md2 = sRep.rx.dom.makeDomEl('div', [sRep.rx.dom.makeDomEl('p', ['Second body.'])], { classes: ['inert-markdown'] })
+      const sec2 = sRep.rx.dom.makeDomEl('div', [md2], { attrs: { 'data-vault-marker': 'mp23b' }, rootConnected: true })
+      const pr2 = sRep.rx.env.window._voice({ item: { id: 'p23b', label: '#p23b' }, prompt: 'P2', section: sec2 })
+      pr2.catch(() => {})
+      await flush()
+      const duringRep2 = [sRep.mdx.getAttribute('data-talker-voice-wait'), md2.getAttribute('data-talker-voice-wait')]
+      // Replace second reading with an early-failing empty-prompt call -> clears md2 too
+      const pr3 = sRep.rx.env.window._voice({ item: { id: 'p23c', label: '#p23c' }, prompt: '   ', section: null })
+      pr3.catch(() => {})
+      await flush()
+      const afterRep3 = [sawRep1, duringRep2, md2.getAttribute('data-talker-voice-wait')]
+
+      // 8. Detached scope (re-rendered by app meanwhile): needs no removal and must not throw (on Stop AND on playing)
+      const sDetStop = await startPreparing({ holdAt: 'gemini' })
+      let detStopRemCalls = 0
+      const origRem1 = sDetStop.mdx.removeAttribute
+      sDetStop.mdx.removeAttribute = k => {
+        if (k === 'data-talker-voice-wait') {
+          detStopRemCalls++
+          throw new Error('should not remove on detached element')
+        }
+        return origRem1(k)
+      }
+      sDetStop.secx._rootConnected = false
+      let detStopThrew = false
+      try {
+        sDetStop.rx.env.clickButton('Stop')
+        await sDetStop.pr
+      } catch {
+        detStopThrew = true
+      }
+
+      const sDetPlay = await startPreparing({ holdAt: 'gemini' })
+      let detPlayRemCalls = 0
+      const origRem2 = sDetPlay.mdx.removeAttribute
+      sDetPlay.mdx.removeAttribute = k => {
+        if (k === 'data-talker-voice-wait') {
+          detPlayRemCalls++
+          throw new Error('should not remove on detached element')
+        }
+        return origRem2(k)
+      }
+      sDetPlay.secx._rootConnected = false
+      let detPlayThrew = false
+      try {
+        sDetPlay.gate.resolve()
+        await flush()
+        sDetPlay.rx.env.audios[0].onended?.()
+        await sDetPlay.pr
+      } catch {
+        detPlayThrew = true
+      }
+
+      check(
+        'V23b: pulse clears on every end before playing (Stop, Close, Gemini/xAI fail, blocked play, abort, hide, dispose, replacement) and skips detached scope without throwing',
+        {
+          afterStop,
+          afterClose,
+          afterFailures,
+          afterAbort,
+          afterHide,
+          afterDispose,
+          afterRep3,
+          detachedStop: [detStopThrew, detStopRemCalls],
+          detachedPlay: [detPlayThrew, detPlayRemCalls],
+        },
+        {
+          afterStop: ['', null],
+          afterClose: ['', null],
+          afterFailures: [[true, null], [true, null], [true, null], [true, null]],
+          afterAbort: ['', null],
+          afterHide: ['', null, '', null, '', null],
+          afterDispose: ['', null],
+          afterRep3: ['', [null, ''], null],
+          detachedStop: [false, 0],
+          detachedPlay: [false, 0],
         }
       )
     }

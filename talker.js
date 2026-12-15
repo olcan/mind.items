@@ -182,7 +182,9 @@
 //   bounded word-by-word alignment skipping bracket tags; missing or malformed timings play
 //   without highlights),
 //   and highlight inside `arg.section` using the CSS Custom Highlight API (`talker-voice-dim` /
-//   `talker-voice-dim-soft`, `data-talker-voice-dim`, and `voice-active` on `:scope > .inert-markdown`
+//   `talker-voice-dim-soft`, `data-talker-voice-dim`, `data-talker-voice-wait` pulse while preparing
+//   summary/speech — removed at `playing` and every pre-play end, never set on cache replay — and
+//   `voice-active` on `:scope > .inert-markdown`
 //   or the handed frame, removed at end, zero DOM tree mutation; summarized dims to 0.25, shows a
 //   single-line ellipsis hint of what should be lit in `.talker-status.talker-hint` via `textContent`
 //   from dedicated `state.readHint` — never spoken, stored, logged, sent, or shown on the pocket
@@ -272,6 +274,7 @@ const _TALKER_VOICE_SENTENCE_CLOSERS = '"\'\u201d\u2019)]'
 const _TALKER_HL_DIM = 'talker-voice-dim'
 const _TALKER_HL_SOFT = 'talker-voice-dim-soft'
 const _TALKER_DIM_ATTR = 'data-talker-voice-dim'
+const _TALKER_WAIT_ATTR = 'data-talker-voice-wait'
 const _TALKER_ACTIVE_CLASS = 'voice-active'
 const _TALKER_VOICE_ALIGN_WINDOW = 12
 const _TALKER_VOICE_MAX_ELLIPSIS_SPAN = 1500
@@ -953,6 +956,9 @@ a::highlight(${_TALKER_HL_DIM}), a ::highlight(${_TALKER_HL_DIM}) { color: rgba(
 a::highlight(${_TALKER_HL_SOFT}), a ::highlight(${_TALKER_HL_SOFT}) { color: rgba(119, 153, 238, 0.50); text-decoration-color: rgba(119, 153, 238, 0.50); }
 :is(code.tag-link, code.command-link)::highlight(${_TALKER_HL_SOFT}), :is(code.tag-link, code.command-link) ::highlight(${_TALKER_HL_SOFT}) { color: rgba(153, 187, 255, 0.50); text-decoration-color: rgba(153, 187, 255, 0.50); }
 [${_TALKER_DIM_ATTR}="soft"] li::marker { color: rgba(221, 221, 221, 0.50); }
+@keyframes talker-voice-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.42; } }
+[${_TALKER_WAIT_ATTR}] { animation: talker-voice-pulse 1.6s ease-in-out 150ms infinite; }
+@media (prefers-reduced-motion: reduce) { [${_TALKER_WAIT_ATTR}] { animation: none; opacity: 0.65; } }
 `
 }
 
@@ -3592,6 +3598,7 @@ function _talker_create() {
   let pendingLiveHandoff = null
   let dimmedEl = null
   let activeVoiceEl = null
+  let waitingVoiceEl = null
   let capture = null
   let pollTimer = null
   let pollFn = null
@@ -4253,6 +4260,25 @@ function _talker_create() {
     } catch {}
   }
 
+  function clearReadWait() {
+    if (!waitingVoiceEl) return
+    const el = waitingVoiceEl
+    waitingVoiceEl = null
+    try {
+      if (!_talker_is_connected_el(el)) return
+      el.removeAttribute(_TALKER_WAIT_ATTR)
+    } catch {}
+  }
+
+  function setReadWait(el) {
+    if (waitingVoiceEl && waitingVoiceEl !== el) clearReadWait()
+    try {
+      if (!el || !_talker_is_connected_el(el)) return
+      el.setAttribute(_TALKER_WAIT_ATTR, '')
+      waitingVoiceEl = el
+    } catch {}
+  }
+
   function applyReadDim(scope, dimRanges, softDim) {
     if (dimmedEl && dimmedEl !== scope) {
       try {
@@ -4582,6 +4608,7 @@ function _talker_create() {
     detachReadScrollGuard()
     const read = activeRead
     if (!read) {
+      clearReadWait()
       clearReadHighlight()
       clearReadActiveClass()
       return
@@ -4602,6 +4629,7 @@ function _talker_create() {
       } catch {}
     }
     stopAudio()
+    clearReadWait()
     clearReadHighlight()
     clearReadActiveClass()
     if (dispatchState && !self.disposed && _talker_live() && self.state.phase === 'reading') {
@@ -4623,6 +4651,7 @@ function _talker_create() {
 
   function startReadPlayback(read, entry) {
     if (activeRead !== read || self.disposed || !_talker_live()) return
+    clearReadWait()
     stopStatusSpeech()
     stopAudio()
     const playId = audioGen
@@ -7654,6 +7683,7 @@ function _talker_create() {
       return promise
     }
 
+    if (scope) setReadWait(scope)
     if (!skipUnlock) {
       unlockAudio()
       unlockToneAudio()
@@ -7713,6 +7743,7 @@ function _talker_create() {
     detachReadScrollGuard()
     stopActivity()
     clearReadCache()
+    clearReadWait()
     clearReadHighlight()
     clearReadActiveClass()
     teardownMediaSession()
