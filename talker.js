@@ -90,11 +90,11 @@
 //   sentence cues, page clock, CSS highlights, and one in-memory replay slot). When a live reply
 //   arrives and `window._voice_ready({ id, saved_id })` says the chat is selected, it starts via
 //   `window._voice_press()` so the list hands over the frame and owns its stops (keeping the frame
-//   only when the detected reply's cleaned spoken text matches the arrived reply, else speaking
-//   the arrived reply without a frame); otherwise it runs directly without a frame (never
+//   only when the detected reply's cleaned spoken text and raw reply match the arrived reply, else
+//   speaking the arrived reply without a frame); otherwise it runs directly without a frame (never
 //   unlocking audio or prompting for keys). While a reading has no visible element, it checks
 //   optional `window._voice_section(id, value)` (matching the payload's `value` for summarized
-//   reads or the detected reply's value for direct reads) and `window._voice_section.visible(el)`
+//   reads or the arrived/detected reply's value for direct reads) and `window._voice_section.visible(el)`
 //   on cue changes/seeks and at most once per second
 //   between cues (keeping one scroll guard for the whole summarized reading, showing `No visible
 //   passage` when no matching frame is drawn) and cleans whichever element it holds on end. Live readings offer
@@ -4472,12 +4472,12 @@ function _talker_create() {
     const now = readClockNowMs()
     const due = force || read.lastProbeAt == null || now - read.lastProbeAt >= _TALKER_VOICE_REBIND_MS
     if (read.scope && (!_talker_is_connected_el(read.scope) || (due && !isScopeVisibleOnPage(read.scope)))) detachReadScope(read)
-    if (read.scope && read.cueSync) {
+    if (read.scope) {
       if (due) read.lastProbeAt = now
       return false
     }
     const id = typeof read.targetItem?.id == 'string' && read.targetItem.id ? read.targetItem.id : null
-    if (!read.scope && due && _talker_has_highlights() && read.cues.length && id && typeof read.sectionValue == 'string') {
+    if (due && _talker_has_highlights() && read.cues.length && id && typeof read.sectionValue == 'string') {
       read.lastProbeAt = now
       let sec = null
       try { if (typeof window._voice_section == 'function') sec = window._voice_section(id, read.sectionValue) } catch {}
@@ -7480,14 +7480,14 @@ function _talker_create() {
     let scope = _talker_voice_scope(explicitSection)
     if (scope && !isScopeVisibleOnPage(scope)) scope = null
     let voiceReply = _talker_voice_detect_reply(a.item, explicitSection)
+    if (!isLive && typeof a.value === 'string' && voiceReply?.rawReply !== a.value) voiceReply = null
     if (isLive && typeof liveReplyText == 'string') {
       const arrivedSpoken = _talker_voice_prepare_reply(liveReplyText)
       const sameSpoken = !!voiceReply && voiceReply.spoken === arrivedSpoken
-      if (!sameSpoken) scope = null
+      if (!sameSpoken || voiceReply.rawReply !== liveReplyText) scope = null
       voiceReply = {
         spoken: arrivedSpoken,
-        marker: sameSpoken ? voiceReply.marker : null,
-        candValue: sameSpoken ? voiceReply.rawReply : null,
+        candValue: sameSpoken ? liveReplyText : null,
         rawReply: liveReplyText,
       }
     }

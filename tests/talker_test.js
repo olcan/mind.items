@@ -17404,8 +17404,257 @@ async function main() {
       await pNvFrame
       rNoVal.env.window._talker.dispose()
 
+      // Helper running todoer.js's actual voice functions (_voice_cands, _voice_read, _voice_section, _voice_drawn, _voice_section_for, _voice_payload)
+      const todoerSrcV26 = fs.readFileSync(path.join(rootDir, 'todoer.js'), 'utf8')
+      const pickTodoerFns = names =>
+        names.map(n => {
+          const m = todoerSrcV26.match(new RegExp(`(?<=^|\\n)function ${n}\\b[\\s\\S]*?\\n\\}(?=\\n|$)`))
+          if (!m) throw new Error('missing todoer fn: ' + n)
+          return m[0]
+        })
+      const todoerVoiceCode = [
+        ...(todoerSrcV26.match(/(?<=^|\n)const (?:_VOICE_\w+|_voice_\w+) = (?:`[\s\S]*?`|[^\n]*)(?=\n|$)/g) ?? []).map(s =>
+          s.replace(/^const /, 'var ')
+        ),
+        ...pickTodoerFns([
+          '_voice_cands',
+          '_voice_read',
+          '_voice_section',
+          '_voice_drawn',
+          '_voice_section_for',
+          '_voice_context',
+          '_voice_fmt_context',
+          '_voice_fmt_sections',
+          '_voice_template',
+          '_voice_build_prompt',
+          '_voice_payload',
+        ]),
+      ].join('\n')
+      const attachListVoice = r => {
+        const listItems = new Map()
+        const listEnv = {
+          window: r.env.window,
+          _voice_own_target: it => it,
+          _item: id => listItems.get(id) ?? null,
+        }
+        vm.createContext(listEnv)
+        vm.runInContext(todoerVoiceCode, listEnv)
+        const secCalls = []
+        const spy = (id, value) => {
+          secCalls.push([id, value])
+          return listEnv._voice_section_for(id, value)
+        }
+        spy.visible = listEnv._voice_drawn
+        r.env.window._voice_section = spy
+        const wireClosest = node => {
+          node.closest = sel => {
+            let cur = node
+            while (cur) {
+              if (sel.includes('[data-vault-marker]') && cur.getAttribute?.('data-vault-marker') != null) return cur
+              if (sel.includes('.super-container.hidden') && cur.classList?.contains('super-container') && cur.classList?.contains('hidden')) return cur
+              if (sel.includes('.column.hidden') && cur.classList?.contains('column') && cur.classList?.contains('hidden')) return cur
+              if (sel.includes('[hidden]') && cur.getAttribute?.('hidden') != null) return cur
+              cur = cur.parentElement
+            }
+            return null
+          }
+        }
+        const mountScannedItem = (id, label, rawText, { hidden = false, mounted = true } = {}) => {
+          const sc = scanInert(rawText)
+          const frames = sc.candidates.map(c => {
+            const parts = c.value.split('\n').filter(Boolean)
+            const md = r.dom.makeDomEl(
+              'div',
+              parts.map(line => r.dom.makeDomEl('p', [line])),
+              { classes: ['inert-markdown'] }
+            )
+            const sec = r.dom.makeDomEl('div', [md], { attrs: { 'data-vault-marker': c.marker } })
+            wireClosest(md)
+            wireClosest(sec)
+            return { c, sec, md }
+          })
+          let elem = null
+          if (mounted) {
+            elem = r.dom.makeDomEl(
+              'div',
+              frames.map(f => f.sec),
+              { classes: hidden ? ['super-container', 'hidden'] : ['super-container'], rootConnected: true }
+            )
+            wireClosest(elem)
+            elem.querySelectorAll = sel => (sel === '[data-vault-marker]' ? frames.map(f => f.sec) : [])
+          }
+          const item = { id, saved_id: 's_' + id, label, name: label, text: rawText, elem, ancestors: [] }
+          listItems.set(id, item)
+          r.env.setItem(item, { id, text: rawText, vaultScan: sc })
+          return { item, sc, frames, elem }
+        }
+        const rangesIn = (el, hlName) => {
+          const hl = r.dom.highlights.get(hlName)
+          return !!hl && hl.ranges.length > 0 && hl.ranges.every(rg => el.contains(rg.startContainer) && el.contains(rg.endContainer))
+        }
+        return { listEnv, listItems, secCalls, mountScannedItem, rangesIn }
+      }
+
+      // 6. Review 1 Point 1: Two complete voice turns with identical spoken text ("Done.") but different details:
+      //    fallback live start, list handoff, and memory replay must request & light ONLY turn A (never turn B)
+      const valSameA = 'Done.\n---\nDetails for A.'
+      const valSameB = 'Done.\n---\nDetails for B.'
+      const twoBase = '#chat/vault/two #_agent/vault\n<<user>> [voice] first'
+      const twoFull = [
+        twoBase,
+        "<<agent('vault/default · run aa11bb22 · $0.01 · 1s')>>",
+        encodeInert(valSameA),
+        '<<user>> [voice] second',
+        "<<agent('vault/default · run cc33dd44 · $0.01 · 1s')>>",
+        encodeInert(valSameB),
+      ].join('\n')
+      const tsDone = mkTimings('Done.', 0.2)
+
+      const runTwoLive = async ({ handoff }) => {
+        const rTwo = makeReadEnv({ dateCls: FakeDate26b, sonioxKey: 'fake-soniox-two' })
+        const list = attachListVoice(rTwo)
+        let mounted = null
+        const baseItem = { id: 'two1', saved_id: 's_two1', label: '#chat/vault/two', name: '#chat/vault/two', text: twoBase, elem: null, ancestors: [] }
+        rTwo.env.onCreate = () => {
+          rTwo.env.setItem(baseItem)
+          return baseItem
+        }
+        rTwo.env.onFetch = async () =>
+          jsonResp({
+            audio: FAKE_MP3_B64,
+            duration: tsDone.duration,
+            audio_timestamps: { graph_chars: tsDone.graph_chars, graph_times: tsDone.graph_times },
+          })
+        rTwo.env.window._voice_ready = () => handoff
+        rTwo.env.window._voice_press = () => {
+          const payload = list.listEnv._voice_payload(mounted.item, new AbortController().signal)
+          rTwo.env.window._voice(payload).catch(() => {})
+          return true
+        }
+        rTwo.env.window._voice_talk({ item: null, text: 'first' })
+        await flush()
+        mounted = list.mountScannedItem('two1', '#chat/vault/two', twoFull, { mounted: handoff })
+        for (const iv of rTwo.env.intervals.filter(i => !i.cleared && i.ms === 2000)) iv.fn()
+        await flush()
+        await flush()
+        const aud = rTwo.env.audios[0]
+        aud.duration = tsDone.duration
+        aud.onplaying?.()
+        if (!handoff) {
+          mounted = list.mountScannedItem('two1', '#chat/vault/two', twoFull, { mounted: true })
+          fakeNow += 1000
+          runTickers(rTwo.env)
+        }
+        const [fA, fB] = mounted.frames
+        const liveSnap = [
+          rTwo.env.fetchCalls.every(c => !isGeminiUrl(c.url)),
+          list.secCalls.length > 0 && list.secCalls.every(([, v]) => v === valSameA),
+          fA.md.classList.contains('voice-active'),
+          list.rangesIn(fA.md, 'talker-voice-dim-soft'),
+          fB.md.classList.contains('voice-active'),
+          list.rangesIn(fB.md, 'talker-voice-dim-soft'),
+        ]
+        rTwo.env.clickButton('Stop')
+        // Remount fresh DOM nodes and replay from memory -> still ONLY A lights!
+        mounted.elem._rootConnected = false
+        const repMounted = list.mountScannedItem('two1', '#chat/vault/two', twoFull, { mounted: true })
+        list.secCalls.length = 0
+        rTwo.env.window._voice_ready = () => false
+        rTwo.env.clickButton('Play')
+        const audRep = rTwo.env.audios[0]
+        audRep.duration = tsDone.duration
+        audRep.onplaying?.()
+        const [rA, rB] = repMounted.frames
+        const replaySnap = [
+          list.secCalls.length > 0 && list.secCalls.every(([, v]) => v === valSameA),
+          rA.md.classList.contains('voice-active'),
+          list.rangesIn(rA.md, 'talker-voice-dim-soft'),
+          rB.md.classList.contains('voice-active'),
+          list.rangesIn(rB.md, 'talker-voice-dim-soft'),
+        ]
+        rTwo.env.clickButton('Stop')
+        rTwo.env.window._talker.dispose()
+        return { liveSnap, replaySnap }
+      }
+      const sameSpokenFallback = await runTwoLive({ handoff: false })
+      const sameSpokenHandoff = await runTwoLive({ handoff: true })
+
+      // 7. Review 1 Point 2: Earlier voice reply A followed by typed turn with canonical `agent\nLatest report.` B:
+      //    Play via real _voice_payload must summarize B (NEVER speak or light A) for visible, hidden, and absent frames!
+      const mixVoiceA = 'Earlier voice reply A.'
+      const mixBodyB = 'Latest report B sentence.'
+      const mixValB = `agent\n${mixBodyB}\nExtra trailing paragraph.`
+      const mixRaw = [
+        '#chat/vault/mix #_agent/vault',
+        '<<user>> [voice] earlier',
+        "<<agent('vault/default · run aa11bb22 · $0.01 · 1s')>>",
+        encodeInert(mixVoiceA),
+        '<<user>> typed follow-up',
+        "<<agent('vault/default · run cc33dd44 · $0.01 · 1s')>>",
+        encodeInert(mixValB),
+      ].join('\n')
+      const mixScript = `Intro words.\nSHOW: ${mixBodyB}\nSummary of latest report B.`
+      const mixParsed = pure._talker_voice_parse_script(mixScript)
+      const mixTs = mkTimings(mixParsed.spoken, 0.25)
+      const mixAligned = pure._talker_voice_align_cues(mixParsed.spoken, mixParsed.cues, mixTs.graph_chars, mixTs.graph_times, mixTs.duration)
+
+      const runMixPlay = async mode => {
+        const rMix = makeReadEnv({ dateCls: FakeDate26b })
+        const list = attachListVoice(rMix)
+        let mounted = list.mountScannedItem('mix1', '#chat/vault/mix', mixRaw, {
+          hidden: mode === 'hidden',
+          mounted: mode !== 'absent',
+        })
+        let geminiCalls = 0
+        rMix.env.onFetch = async url => {
+          if (isGeminiUrl(url)) {
+            geminiCalls++
+            return mkGeminiResp(mixScript)
+          }
+          return jsonResp({
+            audio: FAKE_MP3_B64,
+            duration: mixTs.duration,
+            audio_timestamps: { graph_chars: mixTs.graph_chars, graph_times: mixTs.graph_times },
+          })
+        }
+        const payload = list.listEnv._voice_payload(mounted.item, new AbortController().signal)
+        const pMix = rMix.env.window._voice(payload)
+        await flush()
+        const aMix = rMix.env.audios[0]
+        aMix.duration = mixTs.duration
+        aMix.onplaying?.()
+        aMix.currentTime = mixAligned[0].at + 0.05
+        aMix.ontimeupdate?.()
+        if (mode === 'hidden') {
+          mounted.elem.classList.remove('hidden')
+          fakeNow += 1000
+          runTickers(rMix.env)
+        } else if (mode === 'absent') {
+          mounted = list.mountScannedItem('mix1', '#chat/vault/mix', mixRaw, { mounted: true })
+          fakeNow += 1000
+          runTickers(rMix.env)
+        }
+        const [mA, mB] = mounted.frames
+        const snap = [
+          geminiCalls,
+          mode === 'visible' ? list.secCalls.length === 0 : list.secCalls.length > 0 && list.secCalls.every(([, v]) => v === mixValB),
+          mB.md.classList.contains('voice-active'),
+          mB.md.getAttribute('data-talker-voice-dim'),
+          list.rangesIn(mB.md, 'talker-voice-dim'),
+          mA.md.classList.contains('voice-active'),
+          list.rangesIn(mA.md, 'talker-voice-dim') || list.rangesIn(mA.md, 'talker-voice-dim-soft'),
+        ]
+        rMix.env.clickButton('Stop')
+        await pMix
+        rMix.env.window._talker.dispose()
+        return snap
+      }
+      const mixVisible = await runMixPlay('visible')
+      const mixHidden = await runMixPlay('hidden')
+      const mixAbsent = await runMixPlay('absent')
+
       check(
-        'V26b: direct rebind & live mismatch disable, hidden/restored same connected node with cheap steady ticks, rate limit, absent/throwing/detached hook safety, and missing/non-string value abstention',
+        'V26b: direct rebind & live mismatch disable, hidden/restored same connected node with cheap steady ticks, rate limit, absent/throwing/detached hook safety, missing/non-string value abstention, and two-turn same-spoken live & hidden-Play selection',
         {
           dirBefore,
           dirAttached,
@@ -17423,6 +17672,11 @@ async function main() {
           afterDetachedHook,
           noValAway,
           noValWithFrame,
+          sameSpokenFallback,
+          sameSpokenHandoff,
+          mixVisible,
+          mixHidden,
+          mixAbsent,
         },
         {
           dirBefore: [[['d26', rawReply]], 0, 'Playing...', ''],
@@ -17441,7 +17695,123 @@ async function main() {
           afterDetachedHook: [0, false, 'No visible passage'],
           noValAway: [0, 0, 'Playing...', ''],
           noValWithFrame: [1, 0, 0, 'No visible passage'],
+          sameSpokenFallback: {
+            liveSnap: [true, true, true, true, false, false],
+            replaySnap: [true, true, true, false, false],
+          },
+          sameSpokenHandoff: {
+            liveSnap: [true, true, true, true, false, false],
+            replaySnap: [true, true, true, false, false],
+          },
+          mixVisible: [1, true, true, 'hard', true, false, false],
+          mixHidden: [1, true, true, 'hard', true, false, false],
+          mixAbsent: [1, true, true, 'hard', true, false, false],
         }
+      )
+    }
+
+    // V26c. Review 1 Point 3: without CSS Highlights, a retained scope with timed cues advances lastProbeAt
+    //       so steady 50ms ticks incur 0 visibility calls and 0 getClientRects() reads between 1s/cue probes
+    {
+      let fakeNow = 95000
+      class FakeDate26c extends Date {
+        static now() {
+          return fakeNow
+        }
+      }
+      const runTickers = env => { for (const iv of env.intervals.filter(i => !i.cleared && i.ms === 50)) iv.fn() }
+      const rNoHl = makeReadEnv({ withHighlights: false, dateCls: FakeDate26c })
+      const H1 = 'No-highlight cue one.'
+      const H2 = 'No-highlight cue two.'
+      const nhScript = `Intro opening words.\nSHOW: ${H1}\nFirst spoken segment with enough words.\nSHOW: ${H2}\nSecond spoken segment.`
+      const nhParsed = pure._talker_voice_parse_script(nhScript)
+      const nhTs = mkTimings(nhParsed.spoken, 0.25)
+      const nhAligned = pure._talker_voice_align_cues(nhParsed.spoken, nhParsed.cues, nhTs.graph_chars, nhTs.graph_times, nhTs.duration)
+      rNoHl.env.onFetch = async url =>
+        isGeminiUrl(url)
+          ? mkGeminiResp(nhScript)
+          : jsonResp({
+              audio: FAKE_MP3_B64,
+              duration: nhTs.duration,
+              audio_timestamps: { graph_chars: nhTs.graph_chars, graph_times: nhTs.graph_times },
+            })
+      let rectCalls = 0
+      let visCalls = 0
+      let hidden = false
+      const mdNh = rNoHl.dom.makeDomEl('div', [rNoHl.dom.makeDomEl('p', [H1]), rNoHl.dom.makeDomEl('p', [H2])], { classes: ['inert-markdown'] })
+      mdNh.getClientRects = () => {
+        rectCalls++
+        return [{ top: 100, bottom: 130, width: 300, height: 30 }]
+      }
+      const secNh = rNoHl.dom.makeDomEl('div', [mdNh], { attrs: { 'data-vault-marker': 'mnh' }, rootConnected: true })
+      const nhHook = () => null
+      nhHook.visible = el => {
+        visCalls++
+        return !!el && el.isConnected !== false && !hidden
+      }
+      rNoHl.env.window._voice_section = nhHook
+      const pNh = rNoHl.env.window._voice({
+        item: { id: 'nh1', label: '#nh1', name: '#nh1' },
+        text: `${H1}\n${H2}`,
+        value: `agent\n${H1}\n${H2}`,
+        prompt: 'P',
+        section: secNh,
+      })
+      await flush()
+      const aNh = rNoHl.env.audios[0]
+      aNh.duration = nhTs.duration
+      aNh.onplaying?.()
+      const snap = () => [visCalls, rectCalls]
+      const diff = (a, b) => [b[0] - a[0], b[1] - a[1]]
+
+      // First 19 steady 50ms ticks (+950ms) -> 0 visibility calls, 0 rect reads
+      const s0 = snap()
+      for (let i = 0; i < 19; i++) {
+        fakeNow += 50
+        runTickers(rNoHl.env)
+      }
+      const firstSteady19 = diff(s0, snap())
+
+      // Tick 20 (+1000ms) -> 1 visibility check, 1 rect read
+      const s1 = snap()
+      fakeNow += 50
+      runTickers(rNoHl.env)
+      const at1000 = diff(s1, snap())
+
+      // Next 19 steady 50ms ticks (+1950ms) -> MUST be [0, 0] (not [19, 19]!)
+      const s2 = snap()
+      for (let i = 0; i < 19; i++) {
+        fakeNow += 50
+        runTickers(rNoHl.env)
+      }
+      const secondSteady19 = diff(s2, snap())
+
+      // Cue change -> 1 visibility check, 1 rect read; followed by 10 steady ticks -> [0, 0]
+      const s3 = snap()
+      aNh.currentTime = nhAligned[0].at + 0.05
+      aNh.ontimeupdate?.()
+      const onCueChange = diff(s3, snap())
+      const s4 = snap()
+      for (let i = 0; i < 10; i++) {
+        fakeNow += 50
+        runTickers(rNoHl.env)
+      }
+      const afterCueSteady10 = diff(s4, snap())
+
+      // Hiding the same node still detaches at the next 1s cadence probe
+      hidden = true
+      fakeNow += 1000
+      runTickers(rNoHl.env)
+      const detachedWhenHidden = !mdNh.classList.contains('voice-active')
+
+      rNoHl.env.clickButton('Stop')
+      await pNh
+      rNoHl.env.window._talker.dispose()
+
+      check(
+        'V26c: without CSS Highlights, retained scope advances lastProbeAt so steady 50ms ticks make zero visibility/rect checks between 1s/cue probes',
+        { firstSteady19, at1000, secondSteady19, onCueChange, afterCueSteady10, detachedWhenHidden },
+        { firstSteady19: [0, 0], at1000: [1, 1], secondSteady19: [0, 0], onCueChange: [1, 1], afterCueSteady10: [0, 0], detachedWhenHidden: true }
       )
     }
   }
