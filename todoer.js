@@ -2234,36 +2234,111 @@ function _corpus_current(w) {
   return !!w._server_confirmed && (w._server_current ?? true)
 }
 
-// the RESUME HOLD (2026-09-26): a gap longer than RESUME_GAP_MS between OBSERVATIONS (the
-// sweep's tick, and every turn of an order save task) means the page was frozen or the device
-// asleep, and its copies may be missing what other tabs wrote meanwhile until the SDK notices
-// the dead stream and catches up (seconds to a minute); the housekeeping writers wait
-// RESUME_HOLD_MS from the observation that saw the gap. A throttled hidden page observes at
-// least every 80 s: Chrome runs its chained timers at one wake-up a minute, a timer up to a
-// minute after it is due, and the sweep's tick is due within 20 s (see _sweep_delay; until
-// 2026-10-23 its chain slipped to every 120 s there, and every tick re-armed this hold, so a
-// long-hidden page never swept and a return waited up to two minutes more); a starved page
-// (Chrome's 1% CPU budget for a hidden page's timers, used up) earns a harmless hold. both
-// writers observe (review 0: the order save's one-second task could wake before the sweep after
-// a second suspension and see an expired hold), so the gap threshold sits under the hold's span
-// and over the sweep's period. returns the hold's end
+// the RESUME HOLD (2026-09-26; server-confirmed release 2026-12-15): a gap longer than
+// RESUME_GAP_MS between OBSERVATIONS (the sweep's tick, and every turn of an order save task)
+// means the page was frozen or the device asleep, and its copies may be missing what other tabs
+// wrote meanwhile until the SDK notices the dead stream and catches up (seconds to a minute);
+// the housekeeping writers wait up to RESUME_HOLD_MS from the observation that saw the gap. A
+// throttled hidden page observes at least every 80 s: Chrome runs its chained timers at one
+// wake-up a minute, a timer up to a minute after it is due, and the sweep's tick is due within
+// 20 s (see _sweep_delay; until 2026-10-23 its chain slipped to every 120 s there, and every
+// tick re-armed this hold, so a long-hidden page never swept and a return waited up to two
+// minutes more); a starved page (Chrome's 1% CPU budget for a hidden page's timers, used up)
+// earns a harmless hold. both writers observe (review 0: the order save's one-second task could
+// wake before the sweep after a second suspension and see an expired hold), so the gap threshold
+// sits under the hold's span and over the sweep's period. returns the hold's end.
+//
+// EARLY RELEASE PROOF (2026-12-15): the hold ends before RESUME_HOLD_MS ONLY when three distinct
+// stages have all held in order after the gap was seen:
+// 1. Server RESPONSE: at the observation that starts a hold (`_held()`), `hold_id` increments and
+//    `window._server_check()` (mind.page `src/page_lifecycle.ts` `createServerCheck`, wired in
+//    `src/routes/index.svelte`) samples the page's lifetime `storage` event counter, confirms
+//    `'alone'` via `navigator.locks.query()` within `0 <= age < 1 s` by the clock (plus a 1 s
+//    timer for no answer), and only then issues an unwrapped
+//    `rawGetDocFromServer(doc(collection(db, 'items')))`. Each call allocates a fresh random id in
+//    `items` without writing; a new target starts `current = false` (`fromCache = true`), no local
+//    write, local delete, write ack, or rejected write can make it current, `getDocFromServer`
+//    rejects any cached snapshot, and the check fails closed unless `snap.exists() === false`
+//    (`fromCache === false`, after Listen `CURRENT` at a stream-wide consistent snapshot).
+// 2. DELIVERY to this window: only after that missing-document response resolves does
+//    `_server_check` register a waiter on the app's one permanent `onSnapshotsInSync` listener,
+//    which fires after the items listener's callback for any changes in the same snapshot batch.
+//    After in-sync fires, `_server_check` takes a second fresh lock sample (`'alone'` with
+//    `0 <= age < 1 s`) and requires the `storage` event counter to be UNCHANGED since before the
+//    first lock sample. The two fresh lock samples establish that no other participating window of
+//    this origin held a marker at those two moments; the unchanged `storage` counter establishes
+//    that the answer did not arrive through another window's secondary storage delivery (in a
+//    secondary tab a fresh target's first `CURRENT` must cross a `storage` event before the read
+//    resolves, and a separate query in a secondary tab can advance the `items` group's read time
+//    so the account listener retains a stale copy with `_server_current` true). Neither guard
+//    certifies uninterrupted solitude across a browser.
+// 3. APPLICATION of received changes: when `_server_check` resolves, `_held()` observes the clock
+//    FIRST (a gap seen there starts a new hold, bumps `hold_id`, and voids this answer), then
+//    requires `ok === true`, matching newest `hold_id`, the hold still active, and
+//    `0 <= answered - asked_at <= HOLD_ANSWER_MS` (5 s; backwards clock rejected; late answer
+//    retries up to `HOLD_ASKS` = 3 questions per hold). Release sets `hold_until = answered` (seen
+//    by `_held`, `_talk_alt_held`, `_sweep_delay`) and kicks `_start_sweep()`. The callback's
+//    `try/catch` keeps a vanished item (or error before updating `hold_until`) from breaking
+//    anything; it cannot undo a release if logging or `_start_sweep()` throws after `hold_until`
+//    is written. Every writer still checks `_corpus_current(window)` at each turn: because the
+//    items listener already ran before `onSnapshotsInSync` and synchronously dropped
+//    `window._server_current = false` at receipt (raising it only once its ordered application
+//    lease seals), the release is safe while a catch-up snapshot is still decrypting and applying.
+// Inherited and unchanged: the gap itself is detected by the wall clock (`Date.now()`), and at the
+// fixed `RESUME_HOLD_MS` (2 min) limit the writers proceed as before even if no answer came.
 const RESUME_GAP_MS = 90 * 1000
 const RESUME_HOLD_MS = 2 * 60 * 1000
+const HOLD_ANSWER_MS = 5 * 1000
+const HOLD_ASKS = 3
 function _resume_hold({ last_tick, now, hold_until }) {
   if (last_tick != null && now - last_tick > RESUME_GAP_MS) return now + RESUME_HOLD_MS
   return hold_until ?? 0
 }
 // whether the writers are held now: ONE observation of the clock (see _resume_hold), by
 // whichever writer runs first after a gap; a hold it starts is told on the console, the gap seen
-// and the hold's end, so that a needless hold shows in a report
+// and the hold's end, so that a needless hold shows in a report, and asks `window._server_check`
+// so the hold can end early once the server has confirmed the page's data
 function _held() {
   const now = Date.now()
   const { last_tick, hold_until = 0 } = _todoer.store
   const until = _resume_hold({ last_tick, now, hold_until })
   _todoer.store.hold_until = until
   _todoer.store.last_tick = now
-  if (until != hold_until)
+  const started = last_tick != null && now - last_tick > RESUME_GAP_MS
+  if (started) {
     console.info(`todoer: writers held until ${new Date(until).toLocaleTimeString()}, after a gap of ${Math.round((now - last_tick) / 1000)} s`)
+    const hold_id = (_todoer.store.hold_id ?? 0) + 1
+    _todoer.store.hold_id = hold_id
+    const ask = (asked_at, attempt) => {
+      const check = typeof window != 'undefined' ? window._server_check : null
+      if (typeof check != 'function') return
+      try {
+        const p = check.call(window)
+        if (!p || typeof p.then != 'function') return
+        p.then(
+          ok => {
+            try {
+              const still_held = _held()
+              if (ok !== true || _todoer.store.hold_id !== hold_id || !still_held) return
+              const answered = _todoer.store.last_tick
+              const elapsed = answered - asked_at
+              if (!(elapsed >= 0)) return
+              if (elapsed > HOLD_ANSWER_MS) {
+                if (attempt < HOLD_ASKS) ask(answered, attempt + 1)
+                return
+              }
+              _todoer.store.hold_until = answered
+              const waited = Math.max(0, answered - now) / 1000
+              console.info(`todoer: writers released after ${waited.toFixed(1)} s, the server answered`)
+              _start_sweep()
+            } catch {}
+          },
+          () => {}
+        )
+      } catch {}
+    }
+    ask(now, 1)
+  }
   return now < until
 }
 

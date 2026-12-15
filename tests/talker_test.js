@@ -14862,11 +14862,17 @@ async function main() {
       rNoHl.env.audios[0].onended?.()
       await pNoHl
 
-      // CSS style keeps hint one-line with ellipsis & string cap <= 120 chars even on extreme inputs
+      // CSS style keeps hint one-line ellipsis on wide pages, 2-line reserved clamp on <=600px, and [hidden] last
       const css = pure._talker_css()
+      const narrowRuleRe =
+        /@media\s*\(max-width:\s*600px\)\s*\{\s*\.talker-status\.talker-hint\s*\{[^}]*white-space:\s*normal;[^}]*line-height:\s*1\.4;[^}]*min-height:\s*2\.8em;[^}]*display:\s*-webkit-box;[^}]*-webkit-box-orient:\s*vertical;[^}]*-webkit-line-clamp:\s*2;[^}]*\}\s*\}/s
+      const narrowMatch = css.match(narrowRuleRe)
+      const hiddenAt = css.indexOf('.talker-status[hidden] { display: none; }')
       const hintCssOk =
         /\.talker-status\.talker-hint\s*\{[^}]*white-space:\s*nowrap;[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;/s.test(css) &&
-        /\.talker-status\s*\{[^}]*word-break:\s*break-word;/s.test(css)
+        /\.talker-status\s*\{[^}]*word-break:\s*break-word;/s.test(css) &&
+        !!narrowMatch &&
+        hiddenAt > narrowMatch.index
       const fmtHint = typeof pure._talker_voice_format_hint == 'function' ? pure._talker_voice_format_hint : () => null
       const capChecks = [
         fmtHint({ found: ['a'.repeat(200)] }),
