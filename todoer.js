@@ -1081,6 +1081,16 @@ function __render(widget, widget_item) {
   let last_unchoose_time = 0
   let chosen = false // also track chosen state to ignore unchoose-only events
 
+  const event_x = ev => (ev?.touches?.[0] ?? ev?.changedTouches?.[0] ?? ev)?.clientX
+  const wake_bins = ev => {
+    const x = ev.isPrimary === false ? null : event_x(ev)
+    if (typeof x == 'number' && x < list.getBoundingClientRect().right) wake_off()
+  }
+  const wake_off = () => {
+    widget.classList.remove('bins-asleep')
+    for (const type of ['pointermove', 'touchmove']) document.removeEventListener?.(type, wake_bins, true)
+  }
+
   // initialize sortable objects attached to list elements
   // we destroy objects as elements are removed on re-render (see above)
   // otherwise dragging items on a re-rendered list can cause flickering
@@ -1220,6 +1230,11 @@ function __render(widget, widget_item) {
     onStart: e => {
       // debug('onStart', e.originalEvent.clientX, e.originalEvent.clientY)
       widget.classList.add('dragging')
+      const x = event_x(e.originalEvent)
+      if (typeof x == 'number' && typeof list.getBoundingClientRect == 'function' && x >= list.getBoundingClientRect().right) {
+        widget.classList.add('bins-asleep')
+        for (const type of ['pointermove', 'touchmove']) document.addEventListener(type, wake_bins, true)
+      }
     },
     onUnchoose: e => {
       // debug('onUnchoose')
@@ -1231,6 +1246,7 @@ function __render(widget, widget_item) {
       if (refused) widget._dndRefused = true
       else delete widget._dndRefused
       widget.classList.remove('dragging')
+      wake_off()
       // the drag's result, for every render of this widget until a save persists it (see
       // __render and the save task's end), for a drop back INTO the list only: a rebuilt list
       // would otherwise hand the save the STORED order (the renders pending from the drag run
@@ -1342,7 +1358,8 @@ function __render(widget, widget_item) {
     },
   })
 
-  for (const elem of Object.values(bins)) elem.sortable = Sortable.create(elem, { group: widget.id })
+  for (const elem of Object.values(bins))
+    elem.sortable = Sortable.create(elem, { group: { name: widget.id, put: (_to, from) => from.el === list && !widget.classList.contains('bins-asleep') } })
   if (dnd_row)
     dnd_row.sortable = Sortable.create(dnd_row, {
       group: { name: widget.id, pull: false, put: (_to, from, el) => from.el === list && !el.getAttribute('data-waits') },

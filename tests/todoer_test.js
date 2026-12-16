@@ -26471,8 +26471,9 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           room: /padding-right:\s*4px;/.test(block('#widget .list-item {')) && /max-width:\s*calc\(100% \+ 3px \+ 4px\);/.test(block('#widget .list > .list-item-container {')),
           // (an item whose list has a selected row, in a window without the focus: this widget's own rule, by its id)
           dim: /opacity:\s*0\.95 !important/.test(block('.items:not(.focused) .super-container:has(#widget .list-item-container.selected)')),
+          binsAsleep: /filter:\s*grayscale\(1\)/.test(block('#widget.dragging.bins-asleep .bin {')),
         },
-        { selUsesVars: true, dragUsesVar: true, otherVars: true, ghostReset: true, binReset: true, room: true, dim: true }
+        { selUsesVars: true, dragUsesVar: true, otherVars: true, ghostReset: true, binReset: true, room: true, dim: true, binsAsleep: true }
       )
     }
 
@@ -38422,6 +38423,14 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       const putChecks = typeof opts?.group?.put == 'function'
         ? [opts.group.put(dnd.sortable, { el: list }, rowB), opts.group.put(dnd.sortable, { el: list }, rowR), opts.group.put(dnd.sortable, { el: w.delW.querySelector('.list') }, rowB)]
         : null
+      const doneBinOpts = w.mainW.querySelector('.done.bin')?.sortable?.options
+      const binPut = typeof doneBinOpts?.group?.put == 'function'
+        ? [
+            doneBinOpts.group.put(null, { el: list }),
+            (w.mainW.classList.add('bins-asleep'), doneBinOpts.group.put(null, { el: list })),
+            (w.mainW.classList.remove('bins-asleep'), doneBinOpts.group.put(null, { el: w.delW.querySelector('.list') })),
+          ]
+        : null
       let destroyed = false
       if (dnd?.sortable) dnd.sortable.destroy = () => { destroyed = true }
       r.resetSaves()
@@ -38442,6 +38451,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           noOtherBanners: [!w.banner(w.delW), !w.banner(w.snzW)],
           opts: opts ? [opts.group?.pull, opts.sort, opts.draggable] : null,
           putChecks,
+          binPut,
           afterWaitRow,
           destroyed,
           bSaves: b.saves,
@@ -38456,6 +38466,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           noOtherBanners: [true, true],
           opts: [false, false, '.list-item-container'],
           putChecks: [true, false, false],
+          binPut: [true, false, false],
           afterWaitRow: [1, 'list-item', true, 0, 0],
           destroyed: true,
           bSaves: 1,
