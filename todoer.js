@@ -7388,11 +7388,11 @@ function _wrap_click(windows, prop, slot, handler) {
 const _LINE_HL = 'todoer-line', _LINE_DIM_ATTR = 'data-todoer-line-dim'
 const _LINE_HL_CSS = `::highlight(${_LINE_HL}) { color: rgba(221, 221, 221, 0.25); text-decoration-color: rgba(221, 221, 221, 0.25); } a::highlight(${_LINE_HL}), a ::highlight(${_LINE_HL}) { color: rgba(119, 153, 238, 0.25); text-decoration-color: rgba(119, 153, 238, 0.25); } :is(code.tag-link, code.command-link)::highlight(${_LINE_HL}), :is(code.tag-link, code.command-link) ::highlight(${_LINE_HL}) { color: rgba(153, 187, 255, 0.25); text-decoration-color: rgba(153, 187, 255, 0.25); } [${_LINE_DIM_ATTR}] li::marker { color: rgba(221, 221, 221, 0.25); } [${_LINE_DIM_ATTR}] { text-emphasis-color: transparent; box-shadow: 0 0 0 0 transparent; }`
 
-function _line_range(root, want, norm) {
+function _line_range(root, want, norm, wantRes) {
   if (!root || !want) return null
   let cur = [], plain = '', titled = '', seen = null, hit = null, nHit = 0, first = null, last = null
   const flush = () => {
-    if (cur.length && (norm(plain) == want || norm(titled) == want) && ++nHit == 1) hit = cur
+    if (cur.length && (norm(plain) == want || norm(titled) == want || (wantRes && norm(titled) == wantRes)) && ++nHit == 1) hit = cur
     cur = []; plain = ''; titled = ''; seen = null
   }
   const walk = (el, mark) => {
@@ -7433,17 +7433,25 @@ function _light_line(item, raw) {
   const w = typeof window != 'undefined' ? window._todoer_windows : null
   if (!w || !item || typeof raw != 'string' || !raw) return
   const line = raw.replace(/\r$/, ''), lines = String(item.text ?? '').split(/\r?\n/)
-  if (!lines.includes(line)) return
+  const idx = lines.indexOf(line)
+  if (idx < 0) return
   const norm = s => String(s ?? '').replace(/[*_~`]/g, '').replace(/\s+/g, ' ').trim()
   const key = s => norm(String(s ?? '').trim().replace(/^(?:>\s*)+/, '').replace(/^(?:#{1,6}\s+|(?:[-*+]|\d+\.)\s+(?:\[[ xX]\]\s+)?)/, '').replace(/\[([^\]\[]+)\]\((?:[^()\s]+(?:\([^()\s]*\)[^()\s]*)*)(?:\s+"[^"]*")?\)/g, '$1').replace(/\[([^\]\[]+)\]\[[^\]]*\]/g, '$1'))
   const want = key(line)
   if (!want || lines.filter(l => key(l) == want).length != 1) return
+  const label = item.label
+  const resText = label && typeof _replace_tags == 'function' && typeof _resolve_tag == 'function'
+    ? _replace_tags(lines.join('\n'), '(^|\\s|\\()(#/[^#\\s<>&?!,.;:"\'`(){}\\[\\]]+)', (m, pfx, tag, off, orig) => (orig.slice(0, off + pfx.length).match(/\]\(\s*$/) ? m : pfx + (_resolve_tag(label, tag) ?? tag)))
+    : null
+  const rlines = resText ? resText.split('\n') : lines
+  const wantRes = key(rlines[idx])
+  if (rlines.filter(l => key(l) == wantRes).length != 1) return
   const light = (w.light = { id: item.id })
   _update_dom().then(() => {
     if (w.light !== light) return
     const t = document.querySelector('.column:not(.hidden) .container.target') ?? document.querySelector('.container.target')
     const root = t?.getAttribute('data-item-id') == item.id ? t.querySelector('.item > .content') : null
-    const hit = root && typeof CSS != 'undefined' && CSS?.highlights && typeof Highlight == 'function' ? _line_range(root, want, norm) : null
+    const hit = root && typeof CSS != 'undefined' && CSS?.highlights && typeof Highlight == 'function' ? _line_range(root, want, norm, wantRes != want ? wantRes : null) : null
     if (!hit) return (w.light = null)
     const { range, rest } = hit
     if (rest.length) {
