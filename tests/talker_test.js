@@ -18569,6 +18569,269 @@ async function main() {
           }
         )
       }
+
+      // V29. Real search match splitting text nodes in-place (or removing span.highlight):
+      //      createReadCueSync reindexes lazily on paint() ONLY when an indexed text node disconnects
+      //      or changes length — zero reindexing on steady 50 ms ticks or normal unchanged cue changes.
+      {
+        const r = makeReadEnv()
+        const origCreateRange = r.env.document.createRange
+        r.env.document.createRange = () => {
+          const rg = origCreateRange()
+          const origSetStart = rg.setStart.bind(rg)
+          const origSetEnd = rg.setEnd.bind(rg)
+          rg.setStart = (n, o) => {
+            if (n?.nodeType === 3 && o > n.nodeValue.length) throw new RangeError('IndexSizeError')
+            origSetStart(n, o)
+          }
+          rg.setEnd = (n, o) => {
+            if (n?.nodeType === 3 && o > n.nodeValue.length) throw new RangeError('IndexSizeError')
+            origSetEnd(n, o)
+          }
+          return rg
+        }
+        let indexCalls = 0
+        const origIndex = r.ctx._talker_voice_index_text
+        r.ctx._talker_voice_index_text = (...args) => {
+          indexCalls++
+          return origIndex(...args)
+        }
+
+        const p0 = r.dom.makeDomEl('li', ['Opening overview bullet first.'])
+        const strong1 = r.dom.makeDomEl('strong', ['Bold lead-in:'])
+        const p1 = r.dom.makeDomEl('li', [strong1, ' Plain paragraph with quoted phrase ending bright.'])
+        const strong2 = r.dom.makeDomEl('strong', ['Does every nested bullet stay lit?'])
+        const sub1 = r.dom.makeDomEl('li', ['First nested child line.'])
+        const sub2 = r.dom.makeDomEl('li', ['Second nested child line.'])
+        const sub3 = r.dom.makeDomEl('li', ['Third nested closing words.'])
+        const p2 = r.dom.makeDomEl('li', [strong2, r.dom.makeDomEl('ul', [sub1, sub2, sub3])])
+        const p3 = r.dom.makeDomEl('li', ['Plain final bullet at the very end.'])
+        const md = r.dom.makeDomEl('div', [r.dom.makeDomEl('ul', [p0, p1, p2, p3])], { classes: ['inert-markdown'] })
+        const section = r.dom.makeDomEl('div', [md], { attrs: { 'data-vault-marker': 'm29' }, rootConnected: true })
+
+        const splitMatch = (el, term) => {
+          for (const ch of [...el.childNodes]) {
+            if (ch.nodeType === 3) {
+              const at = ch.nodeValue.toLowerCase().indexOf(term.toLowerCase())
+              if (at >= 0) {
+                const pre = r.dom.makeDomEl('span', []).childNodes // unused; build text via makeDomEl wrapper trick
+                const preTxt = r.dom.makeDomEl('span', [ch.nodeValue.slice(0, at)]).childNodes[0]
+                const span = r.dom.makeDomEl('span', [ch.nodeValue.slice(at, at + term.length)], { classes: ['highlight'] })
+                const tail = ch.nodeValue.slice(at + term.length)
+                el.insertBefore(preTxt, ch)
+                el.insertBefore(span, ch)
+                ch.nodeValue = tail
+                void pre
+              }
+            } else if (ch.nodeType === 1) {
+              splitMatch(ch, term)
+            }
+          }
+        }
+        const unwrapHighlights = el => {
+          for (const ch of [...el.childNodes]) {
+            if (ch.nodeType === 1 && ch.tagName === 'SPAN' && ch.classList.contains('highlight')) {
+              const fresh = r.dom.makeDomEl('span', [ch.childNodes[0]?.nodeValue ?? '']).childNodes[0]
+              el.insertBefore(fresh, ch)
+              el.removeChild(ch)
+            } else if (ch.nodeType === 1) {
+              unwrapHighlights(ch)
+            }
+          }
+        }
+
+        const script = [
+          'SHOW: Opening overview bullet first.',
+          'Opening bullet.',
+          'SHOW: Bold lead-in: Plain ... ending bright.',
+          'Lead-in bullet.',
+          'SHOW: Does every nested ... closing words.',
+          'Nested question.',
+          'SHOW: Plain final bullet at the very end.',
+          'Final bullet.',
+        ].join('\n')
+        const parsed = pure._talker_voice_parse_script(script)
+        const ts = mkTimings(parsed.spoken, 12)
+        r.env.onFetch = async url =>
+          isGeminiUrl(url)
+            ? mkGeminiResp(script)
+            : jsonResp({
+                audio: FAKE_MP3_B64,
+                duration: ts.duration,
+                audio_timestamps: { graph_chars: ts.graph_chars, graph_times: ts.graph_times },
+              })
+
+        const dimText = () =>
+          (r.dom.highlights.get('talker-voice-dim')?.ranges ?? []).map(rg => r.dom.textOfRange(md, rg)).join('|')
+
+        const p = r.env.window._voice({ item: { id: 'v29', label: '#v29' }, prompt: 'Summarize split', section })
+        await flush()
+        await flush()
+        const a = r.env.audios[0]
+        a.duration = ts.duration
+        a.onplaying?.()
+        const idxAtStart = indexCalls
+
+        // Steady 50 ms ticks must not reindex
+        for (let t = 0; t < 4; t++) {
+          for (const iv of r.env.intervals) if (!iv.cleared && iv.ms === 50) iv.fn()
+        }
+        const idxAfterTicks = indexCalls
+
+        // Normal cue change without DOM mutation must not reindex
+        r.env.clickButton('Next')
+        const idxAfterCleanNext = indexCalls
+
+        // Real search matches split text nodes inside all three shapes
+        splitMatch(p1, 'quoted')
+        splitMatch(p2, 'nested')
+        splitMatch(p3, 'final')
+
+        // Next -> cue 2 (nested question): reindexes ONCE and lights entire cue 2 cleanly
+        r.env.clickButton('Next')
+        const cue2AfterSplit = {
+          indexCalls,
+          dimAttr: md.getAttribute('data-talker-voice-dim'),
+          hlRanges: r.dom.highlights.get('talker-voice-dim')?.ranges?.length ?? 0,
+          excludesQ: !dimText().includes('Does every nested bullet stay lit?'),
+          excludesAllChildren:
+            !dimText().includes('First nested') &&
+            !dimText().includes('Second nested') &&
+            !dimText().includes('Third nested'),
+          includesOther: dimText().includes('quoted') && dimText().includes('Plain final bullet'),
+        }
+
+        // Next -> cue 3 (plain last bullet): no second reindex, lights entire cue 3 cleanly
+        r.env.clickButton('Next')
+        const cue3AfterSplit = {
+          indexCalls,
+          dimAttr: md.getAttribute('data-talker-voice-dim'),
+          hlRanges: r.dom.highlights.get('talker-voice-dim')?.ranges?.length ?? 0,
+          excludesFinal: !dimText().includes('Plain final') && !dimText().includes('very end'),
+          includesOther: dimText().includes('Bold lead-in:') && dimText().includes('Third nested'),
+        }
+
+        // Back -> cue 2 -> Back -> cue 1 (bold lead-in + quoted): no reindex, lights entire cue 1 cleanly
+        r.env.clickButton('Back')
+        r.env.clickButton('Back')
+        const cue1AfterSplit = {
+          indexCalls,
+          dimAttr: md.getAttribute('data-talker-voice-dim'),
+          hlRanges: r.dom.highlights.get('talker-voice-dim')?.ranges?.length ?? 0,
+          excludesLeadAndPlain:
+            !dimText().includes('Bold lead-in:') &&
+            !dimText().includes('quoted') &&
+            !dimText().includes('ending bright'),
+          includesOther: dimText().includes('Opening overview') && dimText().includes('Plain final bullet'),
+        }
+
+        // Removing span.highlight (disconnecting highlight text nodes) also triggers one lazy reindex
+        unwrapHighlights(md)
+        r.env.clickButton('Next')
+        const cue2AfterUnwrap = {
+          indexCalls,
+          dimAttr: md.getAttribute('data-talker-voice-dim'),
+          excludesAll: !dimText().includes('Does every nested') && !dimText().includes('Third nested'),
+          includesOther: dimText().includes('quoted') && dimText().includes('Plain final bullet'),
+        }
+
+        // Steady ticks after reindex must still not reindex
+        for (let t = 0; t < 4; t++) {
+          for (const iv of r.env.intervals) if (!iv.cleared && iv.ms === 50) iv.fn()
+        }
+        const idxAfterFinalTicks = indexCalls
+
+        // Back twice to cue 0, split strong1 ('lead'), drive one confirmed live 50 ms tick,
+        // then restart cue 0 twice via Back: first restart rebuilds and repaints, second reuses highlight
+        r.env.clickButton('Back')
+        r.env.clickButton('Back')
+        splitMatch(strong1, 'lead')
+        const liveTicks = r.env.intervals.filter(iv => !iv.cleared && iv.ms === 50)
+        for (const iv of liveTicks) iv.fn()
+        const restartTick = { liveTickCount: liveTicks.length, indexCalls }
+
+        r.env.clickButton('Back')
+        const hlAfterRestart1 = r.dom.highlights.get('talker-voice-dim')
+        const restart1Dim = dimText()
+        const restart1 = {
+          indexCalls,
+          startsBold: restart1Dim.startsWith('Bold lead-in:'),
+          endsVeryEnd: restart1Dim.endsWith('very end.'),
+          head: restart1Dim.slice(0, 13),
+        }
+
+        r.env.clickButton('Back')
+        const restart2 = {
+          indexCalls,
+          reusedHighlight: !!hlAfterRestart1 && r.dom.highlights.get('talker-voice-dim') === hlAfterRestart1,
+        }
+
+        r.env.clickButton('Stop')
+        await p
+        r.env.window._talker.dispose()
+
+        check(
+          'V29: createReadCueSync lazily reindexes on paint when text nodes split or disconnect (real search match/unwrap) without ticking or observing',
+          {
+            idxAtStart,
+            idxAfterTicks,
+            idxAfterCleanNext,
+            cue2AfterSplit,
+            cue3AfterSplit,
+            cue1AfterSplit,
+            cue2AfterUnwrap,
+            idxAfterFinalTicks,
+            restartTick,
+            restart1,
+            restart2,
+          },
+          {
+            idxAtStart: 1,
+            idxAfterTicks: 1,
+            idxAfterCleanNext: 1,
+            cue2AfterSplit: {
+              indexCalls: 2,
+              dimAttr: 'hard',
+              hlRanges: 2,
+              excludesQ: true,
+              excludesAllChildren: true,
+              includesOther: true,
+            },
+            cue3AfterSplit: {
+              indexCalls: 2,
+              dimAttr: 'hard',
+              hlRanges: 1,
+              excludesFinal: true,
+              includesOther: true,
+            },
+            cue1AfterSplit: {
+              indexCalls: 2,
+              dimAttr: 'hard',
+              hlRanges: 2,
+              excludesLeadAndPlain: true,
+              includesOther: true,
+            },
+            cue2AfterUnwrap: {
+              indexCalls: 3,
+              dimAttr: 'hard',
+              excludesAll: true,
+              includesOther: true,
+            },
+            idxAfterFinalTicks: 3,
+            restartTick: { liveTickCount: 1, indexCalls: 3 },
+            restart1: {
+              indexCalls: 4,
+              startsBold: true,
+              endsVeryEnd: true,
+              head: 'Bold lead-in:',
+            },
+            restart2: {
+              indexCalls: 4,
+              reusedHighlight: true,
+            },
+          }
+        )
+      }
     }
   }
   console.log(`\n${failures ? `${failures} FAILED` : 'all ok'}`)

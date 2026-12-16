@@ -286,6 +286,7 @@ const _TALKER_VOICE_SENTENCE_CLOSERS = '"\'\u201d\u2019)]'
 const _TALKER_HL_DIM = 'talker-voice-dim'
 const _TALKER_HL_SOFT = 'talker-voice-dim-soft'
 const _TALKER_DIM_ATTR = 'data-talker-voice-dim'
+const _TALKER_DIM_MARK_ATTR = 'data-talker-voice-dim-mark'
 const _TALKER_WAIT_ATTR = 'data-talker-voice-wait'
 const _TALKER_ACTIVE_CLASS = 'voice-active'
 const _TALKER_VOICE_ALIGN_WINDOW = 12
@@ -971,6 +972,9 @@ a::highlight(${_TALKER_HL_DIM}), a ::highlight(${_TALKER_HL_DIM}) { color: rgba(
 a::highlight(${_TALKER_HL_SOFT}), a ::highlight(${_TALKER_HL_SOFT}) { color: rgba(119, 153, 238, 0.50); text-decoration-color: rgba(119, 153, 238, 0.50); }
 :is(code.tag-link, code.command-link)::highlight(${_TALKER_HL_SOFT}), :is(code.tag-link, code.command-link) ::highlight(${_TALKER_HL_SOFT}) { color: rgba(153, 187, 255, 0.50); text-decoration-color: rgba(153, 187, 255, 0.50); }
 [${_TALKER_DIM_ATTR}="soft"] li::marker { color: rgba(221, 221, 221, 0.50); }
+[${_TALKER_DIM_ATTR}] :is(mark, span.highlight)::highlight(${_TALKER_HL_DIM}), [${_TALKER_DIM_ATTR}] :is(mark, span.highlight) ::highlight(${_TALKER_HL_DIM}), [${_TALKER_DIM_ATTR}] :is(mark, span.highlight)::highlight(${_TALKER_HL_SOFT}), [${_TALKER_DIM_ATTR}] :is(mark, span.highlight) ::highlight(${_TALKER_HL_SOFT}) { color: currentColor; text-decoration-color: currentColor; }
+[${_TALKER_DIM_ATTR}="hard"] :is(mark, span.highlight)[${_TALKER_DIM_MARK_ATTR}] { opacity: 0.25; }
+[${_TALKER_DIM_ATTR}="soft"] :is(mark, span.highlight)[${_TALKER_DIM_MARK_ATTR}] { opacity: 0.50; }
 [${_TALKER_DIM_ATTR}] { text-emphasis-color: transparent; box-shadow: 0 0 0 0 transparent; }
 @keyframes talker-voice-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.42; } }
 [${_TALKER_WAIT_ATTR}] { animation: talker-voice-pulse 1.6s ease-in-out 150ms infinite; }
@@ -4188,6 +4192,16 @@ function _talker_create() {
     readCache = entry
   }
 
+  function syncDimMarks(el, keep) {
+    try {
+      // app search marks carry class `highlight` and no other handle
+      for (const m of el?.querySelectorAll?.('mark, span.highlight:not(mark *)') ?? []) {
+        if (keep?.length && !keep.some(r => typeof r.intersectsNode != 'function' || r.intersectsNode(m))) m.setAttribute(_TALKER_DIM_MARK_ATTR, '')
+        else m.removeAttribute(_TALKER_DIM_MARK_ATTR)
+      }
+    } catch {}
+  }
+
   function clearReadHighlight() {
     try {
       if (typeof CSS != 'undefined' && CSS && CSS.highlights && typeof CSS.highlights.delete == 'function') {
@@ -4196,6 +4210,7 @@ function _talker_create() {
       }
     } catch {}
     if (dimmedEl) {
+      syncDimMarks(dimmedEl, null)
       try {
         dimmedEl.removeAttribute(_TALKER_DIM_ATTR)
       } catch {}
@@ -4239,8 +4254,9 @@ function _talker_create() {
     } catch {}
   }
 
-  function applyReadDim(scope, dimRanges, softDim) {
+  function applyReadDim(scope, dimRanges, softDim, keepRanges = []) {
     if (dimmedEl && dimmedEl !== scope) {
+      syncDimMarks(dimmedEl, null)
       try {
         dimmedEl.removeAttribute(_TALKER_DIM_ATTR)
       } catch {}
@@ -4255,11 +4271,13 @@ function _talker_create() {
         // a workaround for an iPhone, where old dim paint stayed on text that had left the ranges
         // (cause not established): a style cycle on the frame after the new ranges; the read can lay out
         scope.removeAttribute(_TALKER_DIM_ATTR)
+        syncDimMarks(scope, keepRanges)
         void scope.offsetWidth
         scope.setAttribute(_TALKER_DIM_ATTR, softDim ? 'soft' : 'hard')
         dimmedEl = scope
         return true
       } catch {
+        syncDimMarks(scope, null)
         clearReadHighlight()
         return false
       }
@@ -4344,27 +4362,43 @@ function _talker_create() {
       return null
     }
     const wantHint = !softDim
-    const idx = _talker_voice_index_text(scope)
-    let cursor = 0
-    const resolved = []
-    for (const cue of cues) {
-      if (!cue || cue.clear) {
-        resolved.push({ clear: true, items: [] })
-        continue
+    let idx, resolved, nodeLens
+    const reindex = () => {
+      idx = _talker_voice_index_text(scope)
+      nodeLens = new Map()
+      for (const n of idx.nodes) if (n && !nodeLens.has(n)) nodeLens.set(n, n.nodeValue?.length ?? -1)
+      let cursor = 0
+      resolved = []
+      for (const cue of cues) {
+        if (!cue || cue.clear) {
+          resolved.push({ clear: true, items: [] })
+          continue
+        }
+        const quotes = Array.isArray(cue.quotes) && cue.quotes.length ? cue.quotes : cue.quote ? [cue.quote] : []
+        const items = []
+        for (const q of quotes) {
+          const hit = _talker_voice_find_quote(idx, q, cursor)
+          if (hit) {
+            cursor = hit.end
+            items.push({ quote: q, range: hit.range, text: wantHint ? _talker_voice_span_text(idx, hit.start, hit.end) : '' })
+          } else {
+            items.push({ quote: q, range: null, text: '' })
+          }
+        }
+        resolved.push({ clear: false, items })
       }
-      const quotes = Array.isArray(cue.quotes) && cue.quotes.length ? cue.quotes : cue.quote ? [cue.quote] : []
-      const items = []
-      for (const q of quotes) {
-        const hit = _talker_voice_find_quote(idx, q, cursor)
-        if (hit) {
-          cursor = hit.end
-          items.push({ quote: q, range: hit.range, text: wantHint ? _talker_voice_span_text(idx, hit.start, hit.end) : '' })
-        } else {
-          items.push({ quote: q, range: null, text: '' })
+    }
+    const ensureIndex = () => {
+      if (!_talker_is_connected_el(scope)) return false
+      for (const [n, len] of nodeLens) {
+        if (n.isConnected === false || (n.nodeValue?.length ?? -1) !== len) {
+          reindex()
+          return true
         }
       }
-      resolved.push({ clear: false, items })
+      return false
     }
+    reindex()
     const liveFor = cueIdx => {
       const entry = resolved[cueIdx]
       if (!entry || entry.clear) return { clear: true, ranges: [], found: [], missing: [] }
@@ -4400,6 +4434,7 @@ function _talker_create() {
       return _talker_voice_scroll_range(ranges[0], { panelTop })
     }
     return {
+      ensureIndex,
       paint(cueIdx) {
         const cue = cues[cueIdx]
         if (!cue) {
@@ -4417,7 +4452,7 @@ function _talker_create() {
           return { count: 0, hint }
         }
         const dimRanges = _talker_voice_complement_ranges(scope, live.ranges, idx)
-        applyReadDim(scope, dimRanges, softDim)
+        applyReadDim(scope, dimRanges, softDim, live.ranges)
         scrollFirst(live.ranges)
         return { count: live.ranges.length, hint }
       },
@@ -4554,7 +4589,9 @@ function _talker_create() {
       if (awayHint(read)) setReadHint(_TALKER_VOICE_HINT_AWAY)
       return
     }
-    if (cueChanged || rebound) {
+    const rebuilt = !rebound && (cueChanged || fromSeek) && activeIdx >= 0 &&
+      !read.cues[activeIdx]?.clear && read.cueSync.ensureIndex()
+    if (cueChanged || rebound || rebuilt) {
       read.lastCueIdx = activeIdx
       if (activeIdx >= 0) {
         const res = read.cueSync.paint(activeIdx)
