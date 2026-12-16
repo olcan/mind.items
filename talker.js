@@ -286,6 +286,7 @@ const _TALKER_VOICE_SENTENCE_CLOSERS = '"\'\u201d\u2019)]'
 const _TALKER_HL_DIM = 'talker-voice-dim'
 const _TALKER_HL_SOFT = 'talker-voice-dim-soft'
 const _TALKER_DIM_ATTR = 'data-talker-voice-dim'
+const _TALKER_DIM_MARK_ATTR = 'data-talker-voice-dim-mark'
 const _TALKER_WAIT_ATTR = 'data-talker-voice-wait'
 const _TALKER_ACTIVE_CLASS = 'voice-active'
 const _TALKER_VOICE_ALIGN_WINDOW = 12
@@ -971,6 +972,9 @@ a::highlight(${_TALKER_HL_DIM}), a ::highlight(${_TALKER_HL_DIM}) { color: rgba(
 a::highlight(${_TALKER_HL_SOFT}), a ::highlight(${_TALKER_HL_SOFT}) { color: rgba(119, 153, 238, 0.50); text-decoration-color: rgba(119, 153, 238, 0.50); }
 :is(code.tag-link, code.command-link)::highlight(${_TALKER_HL_SOFT}), :is(code.tag-link, code.command-link) ::highlight(${_TALKER_HL_SOFT}) { color: rgba(153, 187, 255, 0.50); text-decoration-color: rgba(153, 187, 255, 0.50); }
 [${_TALKER_DIM_ATTR}="soft"] li::marker { color: rgba(221, 221, 221, 0.50); }
+[${_TALKER_DIM_ATTR}] :is(mark, span.highlight)::highlight(${_TALKER_HL_DIM}), [${_TALKER_DIM_ATTR}] :is(mark, span.highlight) ::highlight(${_TALKER_HL_DIM}), [${_TALKER_DIM_ATTR}] :is(mark, span.highlight)::highlight(${_TALKER_HL_SOFT}), [${_TALKER_DIM_ATTR}] :is(mark, span.highlight) ::highlight(${_TALKER_HL_SOFT}) { color: currentColor; text-decoration-color: currentColor; }
+[${_TALKER_DIM_ATTR}="hard"] :is(mark, span.highlight)[${_TALKER_DIM_MARK_ATTR}] { opacity: 0.25; }
+[${_TALKER_DIM_ATTR}="soft"] :is(mark, span.highlight)[${_TALKER_DIM_MARK_ATTR}] { opacity: 0.50; }
 [${_TALKER_DIM_ATTR}] { text-emphasis-color: transparent; box-shadow: 0 0 0 0 transparent; }
 @keyframes talker-voice-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.42; } }
 [${_TALKER_WAIT_ATTR}] { animation: talker-voice-pulse 1.6s ease-in-out 150ms infinite; }
@@ -2277,8 +2281,7 @@ function _talker_voice_scroll_range(range, { panelTop = null } = {}) {
   }
 }
 
-// The one class lookup permitted on the handed section frame: its `.inert-markdown` child
-// where present, else the frame itself.
+// App class lookups under the handed section frame: `.inert-markdown` here and `span.highlight` in `syncDimMarks` (which writes `data-talker-voice-dim-mark` on dimmed descendants).
 function _talker_voice_scope(section) {
   if (!_talker_is_connected_el(section)) return null
   let md = null
@@ -4188,6 +4191,16 @@ function _talker_create() {
     readCache = entry
   }
 
+  function syncDimMarks(el, keep) {
+    try {
+      // app search marks carry class `highlight` and no other handle
+      for (const m of el?.querySelectorAll?.(':is(mark, span.highlight):not(:scope mark *)') ?? []) {
+        if (keep?.length && !keep.some(r => typeof r.intersectsNode != 'function' || r.intersectsNode(m))) m.setAttribute(_TALKER_DIM_MARK_ATTR, '')
+        else m.removeAttribute(_TALKER_DIM_MARK_ATTR)
+      }
+    } catch {}
+  }
+
   function clearReadHighlight() {
     try {
       if (typeof CSS != 'undefined' && CSS && CSS.highlights && typeof CSS.highlights.delete == 'function') {
@@ -4196,6 +4209,7 @@ function _talker_create() {
       }
     } catch {}
     if (dimmedEl) {
+      syncDimMarks(dimmedEl, null)
       try {
         dimmedEl.removeAttribute(_TALKER_DIM_ATTR)
       } catch {}
@@ -4239,8 +4253,9 @@ function _talker_create() {
     } catch {}
   }
 
-  function applyReadDim(scope, dimRanges, softDim) {
+  function applyReadDim(scope, dimRanges, softDim, keepRanges = []) {
     if (dimmedEl && dimmedEl !== scope) {
+      syncDimMarks(dimmedEl, null)
       try {
         dimmedEl.removeAttribute(_TALKER_DIM_ATTR)
       } catch {}
@@ -4255,11 +4270,13 @@ function _talker_create() {
         // a workaround for an iPhone, where old dim paint stayed on text that had left the ranges
         // (cause not established): a style cycle on the frame after the new ranges; the read can lay out
         scope.removeAttribute(_TALKER_DIM_ATTR)
+        syncDimMarks(scope, keepRanges)
         void scope.offsetWidth
         scope.setAttribute(_TALKER_DIM_ATTR, softDim ? 'soft' : 'hard')
         dimmedEl = scope
         return true
       } catch {
+        syncDimMarks(scope, null)
         clearReadHighlight()
         return false
       }
@@ -4434,7 +4451,7 @@ function _talker_create() {
           return { count: 0, hint }
         }
         const dimRanges = _talker_voice_complement_ranges(scope, live.ranges, idx)
-        applyReadDim(scope, dimRanges, softDim)
+        applyReadDim(scope, dimRanges, softDim, live.ranges)
         scrollFirst(live.ranges)
         return { count: live.ranges.length, hint }
       },

@@ -7385,8 +7385,8 @@ function _wrap_click(windows, prop, slot, handler) {
   return true
 }
 
-const _LINE_HL = 'todoer-line', _LINE_DIM_ATTR = 'data-todoer-line-dim'
-const _LINE_HL_CSS = `::highlight(${_LINE_HL}) { color: rgba(221, 221, 221, 0.25); text-decoration-color: rgba(221, 221, 221, 0.25); } a::highlight(${_LINE_HL}), a ::highlight(${_LINE_HL}) { color: rgba(119, 153, 238, 0.25); text-decoration-color: rgba(119, 153, 238, 0.25); } :is(code.tag-link, code.command-link)::highlight(${_LINE_HL}), :is(code.tag-link, code.command-link) ::highlight(${_LINE_HL}) { color: rgba(153, 187, 255, 0.25); text-decoration-color: rgba(153, 187, 255, 0.25); } [${_LINE_DIM_ATTR}] li::marker { color: rgba(221, 221, 221, 0.25); } [${_LINE_DIM_ATTR}] { text-emphasis-color: transparent; box-shadow: 0 0 0 0 transparent; }`
+const _LINE_HL = 'todoer-line', _LINE_DIM_ATTR = 'data-todoer-line-dim', _LINE_DIM_MARK_ATTR = 'data-todoer-line-dim-mark'
+const _LINE_HL_CSS = `::highlight(${_LINE_HL}) { color: rgba(221, 221, 221, 0.25); text-decoration-color: rgba(221, 221, 221, 0.25); } a::highlight(${_LINE_HL}), a ::highlight(${_LINE_HL}) { color: rgba(119, 153, 238, 0.25); text-decoration-color: rgba(119, 153, 238, 0.25); } :is(code.tag-link, code.command-link)::highlight(${_LINE_HL}), :is(code.tag-link, code.command-link) ::highlight(${_LINE_HL}) { color: rgba(153, 187, 255, 0.25); text-decoration-color: rgba(153, 187, 255, 0.25); } [${_LINE_DIM_ATTR}] :is(mark, span.highlight)::highlight(${_LINE_HL}), [${_LINE_DIM_ATTR}] :is(mark, span.highlight) ::highlight(${_LINE_HL}) { color: currentColor; text-decoration-color: currentColor; } [${_LINE_DIM_ATTR}] :is(mark, span.highlight)[${_LINE_DIM_MARK_ATTR}] { opacity: 0.25; } [${_LINE_DIM_ATTR}] li::marker { color: rgba(221, 221, 221, 0.25); } [${_LINE_DIM_ATTR}] { text-emphasis-color: transparent; box-shadow: 0 0 0 0 transparent; }`
 
 function _line_range(root, want, norm, wantRes) {
   if (!root || !want) return null
@@ -7420,11 +7420,22 @@ function _line_range(root, want, norm, wantRes) {
   return { range: r, rest }
 }
 
+function _dim_line_marks(root, keep) {
+  try {
+    // app search marks carry class `highlight` and no other handle
+    for (const m of root?.querySelectorAll?.(':is(mark, span.highlight):not(:scope mark *)') ?? []) {
+      if (keep?.length && !keep.some(r => typeof r.intersectsNode != 'function' || r.intersectsNode(m))) m.setAttribute(_LINE_DIM_MARK_ATTR, '')
+      else m.removeAttribute(_LINE_DIM_MARK_ATTR)
+    }
+  } catch (e) {}
+}
+
 function _clear_line_light() {
   const w = typeof window != 'undefined' ? window._todoer_windows : null
   const el = w?.light?.el
   if (w) w.light = null
   try { if (typeof CSS != 'undefined' && CSS?.highlights) CSS.highlights.delete(_LINE_HL) } catch (e) {}
+  _dim_line_marks(el, null)
   try { el?.removeAttribute?.(_LINE_DIM_ATTR) } catch (e) {}
 }
 
@@ -7459,7 +7470,7 @@ function _light_line(item, raw) {
       if (!st) { st = document.createElement('style'); st.id = 'todoer-line-light-style'; document.head.appendChild(st) }
       if (st.textContent != _LINE_HL_CSS) st.textContent = _LINE_HL_CSS
       CSS.highlights.set(_LINE_HL, new Highlight(...rest))
-      root.removeAttribute?.(_LINE_DIM_ATTR); void root.offsetWidth; root.setAttribute?.(_LINE_DIM_ATTR, '')
+      root.removeAttribute?.(_LINE_DIM_ATTR); _dim_line_marks(root, [range]); void root.offsetWidth; root.setAttribute?.(_LINE_DIM_ATTR, '')
       light.el = root
     } else w.light = null
     const r = range.getBoundingClientRect?.(), vh = typeof visualViewport != 'undefined' ? visualViewport?.height : innerHeight

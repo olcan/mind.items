@@ -10580,6 +10580,28 @@ async function main() {
             }
             return null
           },
+          querySelectorAll(sel) {
+            const s = String(sel).trim()
+            const scoped = s === ':is(mark, span.highlight):not(:scope mark *)'
+            const parts = scoped ? [] : s.split(',').map(x => x.trim())
+            const wantMark = scoped || parts.includes('mark')
+            const wantHl = scoped || parts.includes('span.highlight') || parts.includes('span.highlight:not(mark *)')
+            const exclHlInMark = scoped || (parts.includes('span.highlight:not(mark *)') && !parts.includes('span.highlight'))
+            const out = []
+            const walk = (cur, inMark) => {
+              for (const ch of cur.childNodes ?? []) {
+                if (ch.nodeType === 1) {
+                  const isMark = ch.tagName === 'MARK'
+                  if ((wantMark && isMark) || (wantHl && ch.tagName === 'SPAN' && ch.classList?.contains('highlight') && (!exclHlInMark || !inMark))) {
+                    out.push(ch)
+                  }
+                  if (!(scoped && isMark)) walk(ch, inMark || isMark)
+                }
+              }
+            }
+            walk(el, false)
+            return out
+          },
           getBoundingClientRect() {
             return typeof el._getRect == 'function' ? el._getRect() : el._rect
           },
@@ -10679,6 +10701,16 @@ async function main() {
             if (how === 1) return cmpPoints(this.endContainer, this.endOffset, other.startContainer, other.startOffset)
             if (how === 2) return cmpPoints(this.endContainer, this.endOffset, other.endContainer, other.endOffset)
             return cmpPoints(this.startContainer, this.startOffset, other.endContainer, other.endOffset)
+          },
+          intersectsNode(node) {
+            const par = node?.parentElement
+            if (!par || !this.startContainer || !this.endContainer) return false
+            const idx = par.childNodes.indexOf(node)
+            if (idx < 0 || pathOf(par, idx).root !== pathOf(this.startContainer, this.startOffset).root) return false
+            return (
+              cmpPoints(par, idx, this.endContainer, this.endOffset) < 0 &&
+              cmpPoints(par, idx + 1, this.startContainer, this.startOffset) > 0
+            )
           },
           getClientRects() {
             if (this.collapsed || isHiddenNode(this.startContainer) || isHiddenNode(this.endContainer)) return []
@@ -18829,6 +18861,139 @@ async function main() {
               indexCalls: 4,
               reusedHighlight: true,
             },
+          }
+        )
+      }
+
+      // V30. Dimmed tag pills (<mark>) and search marks (span.highlight): marks outside lit passage get
+      //      data-talker-voice-dim-mark, lit & edge-cut marks stay unmarked, search marks inside <mark> stay
+      //      left to <mark>, marks follow passage changes (hard and soft), and clear removes every mark attribute.
+      {
+        const DIM_MARK = 'data-talker-voice-dim-mark'
+        const css = pure._talker_css()
+        const cssOk = {
+          hardOpacity: /\[data-talker-voice-dim="hard"\]\s+:is\(mark,\s*span\.highlight\)\[data-talker-voice-dim-mark\]\s*\{[^}]*opacity:\s*0\.25/.test(css),
+          softOpacity: /\[data-talker-voice-dim="soft"\]\s+:is\(mark,\s*span\.highlight\)\[data-talker-voice-dim-mark\]\s*\{[^}]*opacity:\s*0\.50?/.test(css),
+          hlCurrentColor:
+            css.includes('[data-talker-voice-dim] :is(mark, span.highlight)::highlight(talker-voice-dim)') &&
+            css.includes('[data-talker-voice-dim] :is(mark, span.highlight) ::highlight(talker-voice-dim-soft) { color: currentColor;'),
+        }
+
+        const r = makeReadEnv()
+        const shInTag = r.dom.makeDomEl('span', ['alpha'], { classes: ['highlight'] })
+        const mAlpha = r.dom.makeDomEl('mark', [shInTag])
+        const mSplit = r.dom.makeDomEl('mark', ['beta/gamma'])
+        const mDelta = r.dom.makeDomEl('mark', ['delta'])
+        const mOmega = r.dom.makeDomEl('mark', ['omega'])
+        const sh0 = r.dom.makeDomEl('span', ['note'], { classes: ['highlight'] })
+        const sh1 = r.dom.makeDomEl('span', ['note'], { classes: ['highlight'] })
+        const sh2 = r.dom.makeDomEl('span', ['note'], { classes: ['highlight'] })
+        const md = r.dom.makeDomEl(
+          'div',
+          [
+            r.dom.makeDomEl('p', ['First ', sh0, ' about ', mAlpha, ' details.']),
+            r.dom.makeDomEl('p', ['Second ', sh1, ' splits ', mSplit, ' and ', mDelta, ' here.']),
+            r.dom.makeDomEl('p', ['Third ', sh2, ' ends with ', mOmega, ' now.']),
+          ],
+          { classes: ['inert-markdown'] }
+        )
+        const section = r.dom.makeDomEl('div', [md], { attrs: { 'data-vault-marker': 'm30' }, rootConnected: true })
+        const marks = () => [mAlpha, mSplit, mDelta, mOmega, sh0, sh1, sh2, shInTag].map(m => m.getAttribute(DIM_MARK))
+
+        const script = [
+          'SHOW: First note about alpha details.',
+          'SHOW: Third note ends with omega now.',
+          'First spoken.',
+          'SHOW: gamma and delta here.',
+          'Second spoken.',
+          'SHOW: Second note splits beta',
+          'Third spoken.',
+          'SHOW: te ends with omega now.',
+          'Fourth spoken.',
+        ].join('\n')
+        const parsed = pure._talker_voice_parse_script(script)
+        const ts = mkTimings(parsed.spoken, 12)
+        r.env.onFetch = async url =>
+          isGeminiUrl(url)
+            ? mkGeminiResp(script)
+            : jsonResp({
+                audio: FAKE_MP3_B64,
+                duration: ts.duration,
+                audio_timestamps: { graph_chars: ts.graph_chars, graph_times: ts.graph_times },
+              })
+
+        const p = r.env.window._voice({ item: { id: 'v30', label: '#v30' }, prompt: 'Summarize tags', section })
+        await flush()
+        await flush()
+        const a = r.env.audios[0]
+        a.duration = ts.duration
+        a.onplaying?.()
+        const cue0 = marks()
+        r.env.clickButton('Next')
+        const cue1StartCut = marks()
+        r.env.clickButton('Next')
+        const cue2EndCut = marks()
+        r.env.clickButton('Next')
+        const cue3SearchCut = marks()
+        r.env.clickButton('Back')
+        const backToCue2 = marks()
+        r.env.clickButton('Stop')
+        await p
+        const afterStop = [md.getAttribute('data-talker-voice-dim'), ...marks()]
+        r.env.window._talker.dispose()
+
+        // Soft dim (direct mode) follows passage changes for tags and search marks and clears on Stop
+        const rSoft = makeReadEnv()
+        const softBody = 'First tag one. Second tag two.'
+        const softFull = `#v30s #_agent/vault\n${uMark27} [voice] read\n${aMark27}\n${encodeInert(softBody)}`
+        const softScan = scanInert(softFull)
+        const softMarker = softScan.vaultScan ? softScan.vaultScan.candidates[0].marker : softScan.candidates[0].marker
+        rSoft.env.setItem({ id: 'v30s', label: '#v30s', text: softFull }, { id: 'v30s', text: softFull, vaultScan: softScan })
+        const sShInTag = rSoft.dom.makeDomEl('span', ['one'], { classes: ['highlight'] })
+        const sM0 = rSoft.dom.makeDomEl('mark', [sShInTag])
+        const sM1 = rSoft.dom.makeDomEl('mark', ['two'])
+        const sSh0 = rSoft.dom.makeDomEl('span', ['tag'], { classes: ['highlight'] })
+        const sSh1 = rSoft.dom.makeDomEl('span', ['tag'], { classes: ['highlight'] })
+        const softMd = rSoft.dom.makeDomEl(
+          'div',
+          [rSoft.dom.makeDomEl('p', ['First ', sSh0, ' ', sM0, '. Second ', sSh1, ' ', sM1, '.'])],
+          { classes: ['inert-markdown'] }
+        )
+        const softSec = rSoft.dom.makeDomEl('div', [softMd], { attrs: { 'data-vault-marker': softMarker }, rootConnected: true })
+        const softTs = mkTimings(softBody, 4)
+        rSoft.env.onFetch = async () =>
+          jsonResp({
+            audio: FAKE_MP3_B64,
+            duration: softTs.duration,
+            audio_timestamps: { graph_chars: softTs.graph_chars, graph_times: softTs.graph_times },
+          })
+        const pSoft = rSoft.env.window._voice({ item: { id: 'v30s', label: '#v30s' }, prompt: 'UNUSED', section: softSec })
+        await flush()
+        rSoft.env.audios[0].duration = softTs.duration
+        rSoft.env.audios[0].onplaying?.()
+        const softAttrs = () => [softMd.getAttribute('data-talker-voice-dim'), sM0, sM1, sSh0, sSh1, sShInTag].map((x, i) => (i ? x.getAttribute(DIM_MARK) : x))
+        const softCue0 = softAttrs()
+        rSoft.env.clickButton('Next')
+        const softCue1 = softAttrs()
+        rSoft.env.clickButton('Stop')
+        await pSoft
+        const softAfterStop = softAttrs()
+        rSoft.env.window._talker.dispose()
+
+        check(
+          'V30: dimmed tag pills & search marks marked outside lit passage, lit/cut/in-tag unmarked, follow passage changes (hard/soft), and clear on Stop',
+          { cssOk, cue0, cue1StartCut, cue2EndCut, cue3SearchCut, backToCue2, afterStop, softCue0, softCue1, softAfterStop },
+          {
+            cssOk: { hardOpacity: true, softOpacity: true, hlCurrentColor: true },
+            cue0: [null, '', '', null, null, '', null, null],
+            cue1StartCut: ['', null, null, '', '', '', '', null],
+            cue2EndCut: ['', null, '', '', '', null, '', null],
+            cue3SearchCut: ['', '', '', null, '', '', null, null],
+            backToCue2: ['', null, '', '', '', null, '', null],
+            afterStop: [null, null, null, null, null, null, null, null, null],
+            softCue0: ['soft', null, '', null, '', null],
+            softCue1: ['soft', '', null, '', null, null],
+            softAfterStop: [null, null, null, null, null, null],
           }
         )
       }

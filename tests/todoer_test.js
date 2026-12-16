@@ -16732,7 +16732,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         '_extract_todo_snippet',
         '_todo_line',
         '__render',
-      ]).concat(dndPick(), optPickTop(['_line_range', '_clear_line_light', '_light_line', '_on_item_change'])).join('\n') + optConsts(['_LINE_HL', '_LINE_HL_CSS'])
+      ]).concat(dndPick(), optPickTop(['_line_range', '_dim_line_marks', '_clear_line_light', '_light_line', '_on_item_change'])).join('\n') + optConsts(['_LINE_HL', '_LINE_HL_CSS'])
 
     class WinDomNode {
       constructor(tag = 'div', attrs = {}) {
@@ -31441,24 +31441,63 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           bus.flush()
 
           // tiny DOM builder for stubbed rendered `.item > .content`
-          const DIM_ATTR = 'data-todoer-line-dim'
-          const T = s => ({ nodeType: 3, nodeValue: s })
+          const DIM_ATTR = 'data-todoer-line-dim', DIM_MARK_ATTR = 'data-todoer-line-dim-mark'
+          const T = s => ({ nodeType: 3, nodeValue: s, parentElement: null })
           const E = (tag, attrs, ...kids) => {
             const a = { ...(attrs || {}) }
             const ops = []
-            return {
+            const el = {
               nodeType: 1,
               tagName: tag.toUpperCase(),
               attrs: a,
               _ops: ops,
+              parentElement: null,
               hidden: !!(a && a.hidden),
               classList: { contains: c => String((a && a.class) || '').split(/\s+/).includes(c) },
               getAttribute: k => (Object.prototype.hasOwnProperty.call(a, k) ? a[k] : null),
               setAttribute(k, v) { a[k] = String(v); ops.push(['set', k, String(v)]) },
               removeAttribute(k) { delete a[k]; ops.push(['rm', k]) },
               get offsetWidth() { ops.push(['layout', Object.prototype.hasOwnProperty.call(a, DIM_ATTR)]); return 100 },
+              querySelectorAll(sel) {
+                const s = String(sel).trim()
+                const scoped = s === ':is(mark, span.highlight):not(:scope mark *)'
+                const parts = scoped ? [] : s.split(',').map(x => x.trim())
+                const wantMark = scoped || parts.includes('mark')
+                const wantHl = scoped || parts.includes('span.highlight') || parts.includes('span.highlight:not(mark *)')
+                const exclHlInMark = scoped || (parts.includes('span.highlight:not(mark *)') && !parts.includes('span.highlight'))
+                const out = []
+                const walk = (cur, inMark) => {
+                  for (const ch of cur.childNodes ?? []) {
+                    if (ch.nodeType === 1) {
+                      const isMark = ch.tagName === 'MARK'
+                      if ((wantMark && isMark) || (wantHl && ch.tagName === 'SPAN' && ch.classList?.contains('highlight') && (!exclHlInMark || !inMark))) out.push(ch)
+                      if (!(scoped && isMark)) walk(ch, inMark || isMark)
+                    }
+                  }
+                }
+                walk(el, false)
+                return out
+              },
               childNodes: kids,
             }
+            for (const ch of kids) if (ch && typeof ch == 'object') ch.parentElement = el
+            return el
+          }
+          const pathOf = node => {
+            const steps = []
+            let cur = node
+            while (cur && cur.parentElement) {
+              steps.push(cur.parentElement.childNodes.indexOf(cur))
+              cur = cur.parentElement
+            }
+            steps.reverse()
+            return { root: cur, steps }
+          }
+          const cmpPts = (n1, o1, n2, o2) => {
+            if (n1 === n2) return o1 === o2 ? 0 : o1 < o2 ? -1 : 1
+            const p1 = pathOf(n1), p2 = pathOf(n2), len = Math.min(p1.steps.length, p2.steps.length)
+            for (let i = 0; i < len; i++) if (p1.steps[i] !== p2.steps[i]) return p1.steps[i] < p2.steps[i] ? -1 : 1
+            return p1.steps.length < p2.steps.length ? (o1 <= p2.steps[p1.steps.length] ? -1 : 1) : (p1.steps[p2.steps.length] < o2 ? -1 : 1)
           }
           const LI = (...kids) => E('li', null, E('span', { class: 'list-item' }, ...kids))
           const UL = (...lis) => E('div', { class: 'content' }, E('ul', null, ...lis))
@@ -31476,6 +31515,13 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             setEnd(n, o) { this.endContainer = n; this.endOffset = o },
             setEndBefore(n) { this.endBefore = n },
             setStartAfter(n) { this.startAfter = n },
+            intersectsNode(node) {
+              const p = node?.parentElement
+              if (!p || !this.startContainer || !this.endContainer) return false
+              const idx = p.childNodes.indexOf(node)
+              if (idx < 0 || pathOf(p).root !== pathOf(this.startContainer).root) return false
+              return cmpPts(p, idx, this.endContainer, this.endOffset) < 0 && cmpPts(p, idx + 1, this.startContainer, this.startOffset) > 0
+            },
             getBoundingClientRect: () => ({ top: 120, bottom: 140, height: 20 }),
           })
           let activeTarget = null, activeContent = null
@@ -32088,6 +32134,92 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               colRelDark: null,
               colAbsDark: null,
               dupDrawDark: null,
+            }
+          )
+
+          // Dimmed tag pills (and label) + search marks (`span.highlight`): outermost marks and standalone hits
+          // outside lit line get DIM_MARK_ATTR; lit, edge-cut, nested tag inside mark.link, and in-tag hits stay
+          // unmarked; clear removes every mark attribute
+          const pillItem = b.makeItem('npills', {
+            saved_id: 's_npills',
+            name: '#map/pills',
+            label: '#map/pills',
+            text: '#map/pills\n- before hit [see #tag/a](#tag/outer)\n- middle hit with #tag/b\n- after hit with #tag/c',
+            tags: [],
+            tags_visible: [],
+          })
+          const mLabel = E('mark', { class: 'label', title: '#map/pills' }, T('map/pills'))
+          const shInMark = E('span', { class: 'highlight' }, T('tag/a'))
+          const mBefore = E('mark', { title: '#tag/a' }, shInMark)
+          const mLink = E('mark', { class: 'link', title: '#tag/outer' }, T('see '), mBefore)
+          const mLit = E('mark', { title: '#tag/b' }, T('tag/b'))
+          const mAfter = E('mark', { title: '#tag/c' }, T('tag/c'))
+          const shBefore = E('span', { class: 'highlight' }, T('hit'))
+          const shLit = E('span', { class: 'highlight' }, T('hit'))
+          const shAfter = E('span', { class: 'highlight' }, T('hit'))
+          const pillRoot = E(
+            'div',
+            { class: 'content' },
+            E('p', null, mLabel),
+            E(
+              'ul',
+              null,
+              LI(T('before '), shBefore, T(' '), mLink),
+              LI(T('middle '), shLit, T(' with '), mLit),
+              LI(T('after '), shAfter, T(' with '), mAfter)
+            )
+          )
+          const markAttrs = (...ms) => ms.map(m => m.getAttribute(DIM_MARK_ATTR))
+          mountContent('npills', pillRoot)
+          b.env._light_line(pillItem, '- middle hit with #tag/b')
+          await Promise.resolve()
+          const pillStyle = b.env.document.getElementById('todoer-line-light-style')?.textContent ?? ''
+          const pillCssOk = [
+            pillStyle.includes(`[${DIM_ATTR}] :is(mark, span.highlight)[${DIM_MARK_ATTR}] { opacity: 0.25;`),
+            pillStyle.includes(`[${DIM_ATTR}] :is(mark, span.highlight)::highlight(todoer-line)`) &&
+              pillStyle.includes(`[${DIM_ATTR}] :is(mark, span.highlight) ::highlight(todoer-line) { color: currentColor;`),
+          ]
+          const pillsMid = markAttrs(mLabel, mLink, mBefore, mLit, mAfter, shBefore, shLit, shAfter, shInMark)
+          b.env._clear_line_light()
+          const pillsCleared = markAttrs(mLabel, mLink, mBefore, mLit, mAfter, shBefore, shLit, shAfter, shInMark)
+          b.env._light_line(pillItem, '#map/pills')
+          await Promise.resolve()
+          const pillsLabelLit = markAttrs(mLabel, mLink, mBefore, mLit, mAfter, shBefore, shLit, shAfter, shInMark)
+          b.env._light_line(pillItem, '- before hit [see #tag/a](#tag/outer)')
+          await Promise.resolve()
+          const pillsLinkLit = markAttrs(mLabel, mLink, mBefore, mLit, mAfter, shBefore, shLit, shAfter, shInMark)
+          b.env._clear_line_light()
+
+          const cutItem = b.makeItem('ncut', {
+            saved_id: 's_ncut',
+            name: '#map/cut',
+            label: '#map/cut',
+            text: '#map/cut\nfirst\nsecond\n- tail #tag/z',
+            tags: [],
+            tags_visible: [],
+          })
+          const mCutLabel = E('mark', { class: 'label', title: '#map/cut' }, T('map/cut'))
+          const mCut = E('mark', { class: 'link', title: '#tag/split' }, T('first'), E('br', null), T('second'))
+          const mCutTail = E('mark', { title: '#tag/z' }, T('tag/z'))
+          const cutRoot = E('div', { class: 'content' }, E('p', null, mCutLabel), E('p', null, mCut), E('ul', null, LI(T('tail '), mCutTail)))
+          mountContent('ncut', cutRoot)
+          b.env._light_line(cutItem, 'second')
+          await Promise.resolve()
+          const pillsCut = markAttrs(mCutLabel, mCut, mCutTail)
+          b.env._clear_line_light()
+          const pillsCutCleared = markAttrs(mCutLabel, mCut, mCutTail)
+
+          check(
+            'windows receiving-side line light: dimmed tag/label/search marks marked, lit/cut/nested/in-tag unmarked, cleared on off',
+            { pillCssOk, pillsMid, pillsCleared, pillsLabelLit, pillsLinkLit, pillsCut, pillsCutCleared },
+            {
+              pillCssOk: [true, true],
+              pillsMid: ['', '', null, null, '', '', null, '', null],
+              pillsCleared: [null, null, null, null, null, null, null, null, null],
+              pillsLabelLit: [null, '', null, '', '', '', '', '', null],
+              pillsLinkLit: ['', null, null, '', '', null, '', '', null],
+              pillsCut: ['', null, ''],
+              pillsCutCleared: [null, null, null],
             }
           )
         }
