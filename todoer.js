@@ -2582,6 +2582,7 @@ function _on_command_todo(text) {
 // `#todoer`'s own store (when the item arrived or updated after its stamp)
 function _on_item_change(id, label, prev_label, deleted, remote, dependency) {
   if (dependency) return // ignore dependency changes
+  if (typeof _clear_line_light == 'function' && window._todoer_windows?.light?.id == id) _clear_line_light()
   const item = _item(id, { silent: true }) // can be null if item deleted
   if (item) {
     _notify_reply(item, remote)
@@ -2731,6 +2732,7 @@ function _on_search(text) {
   const live = typeof window != 'undefined' && window._mindboxDebounced ? undefined : text
   const target_item = _window_target(live)
   const windows = typeof window != 'undefined' ? window._todoer_windows : null
+  if (typeof _clear_line_light == 'function' && windows?.light && target_item?.id !== windows.light.id) _clear_line_light()
   if (typeof window != 'undefined') window._todoer_after_render?.()
   if (typeof _send_selected == 'function') _send_selected(target_item)
   if (windows) {
@@ -6821,6 +6823,7 @@ function _set_shown(windows, id) {
 // drops all deferred link work (pending handoff, scroll hold, linked mark, and dedup state)
 function _send_retire(windows) {
   if (!windows) return
+  if (typeof _clear_line_light == 'function') _clear_line_light()
   windows.ask_link = 0
   _send_cancel(windows)
   windows.hold?.()
@@ -6914,7 +6917,7 @@ function _send_ask(item, { fallback = false, acted_at = null, selection = null, 
   const open_raw = tag_fallback ? fallback : live => (edit ? _edit_item(live, selection, checked) : _open_here(live, selection, checked))
   const opener = row_fallback || tag_fallback ? (open ?? (typeof window._carry_input == 'function' ? window._carry_input(open_raw) : open_raw)) : null
   if (is_query) windows.say('query', { tag: ask_query, ...(clear_id ? { item: clear_id } : {}), target: _send_target_id(), to, n, at, until: Date.now() + SEND_TAKE_MS, user: ask_user })
-  else windows.say('selected', { item: id, target: _send_target_id(), to, n, at, until: Date.now() + SEND_TAKE_MS, user: ask_user })
+  else windows.say('selected', { item: id, target: _send_target_id(), to, n, at, until: Date.now() + SEND_TAKE_MS, user: ask_user, ...(!fallback && typeof selection == 'string' && selection ? { selection } : {}) })
   const sentAt = Date.now()
   return new Promise(resolve => {
     const req = {
@@ -7076,7 +7079,13 @@ function _send_take(message, asked, until = null) {
   const acted = windows.acted
   // capture the relayed channel input synchronously while the BroadcastChannel message event is in
   // dispatch so an item that arrives on a later attempt within SEND_TAKE_MS still opens as a step
-  const open_raw = item => _open_here(item, null, false)
+  const sel = asked && typeof message.selection == 'string' && message.selection ? message.selection : null
+  const open_raw = item => {
+    if (!_open_here(item, null, false)) return false
+    if (sel && typeof _light_line == 'function') _light_line(item, sel)
+    else if (typeof _clear_line_light == 'function') _clear_line_light()
+    return true
+  }
   const open = asked && message.user === true && typeof window._carry_channel_input == 'function'
     ? window._carry_channel_input(open_raw)
     : open_raw
@@ -7173,6 +7182,7 @@ function _send_take_query(message, until = null) {
   windows.sel = stamp
   windows.seen_at = Math.max(windows.seen_at ?? 0, stamp.at)
   const apply = () => {
+    if (typeof _clear_line_light == 'function') _clear_line_light()
     MindBox.elem?.blur?.()
     if (clearing) {
       MindBox.clear()
@@ -7373,12 +7383,76 @@ function _wrap_click(windows, prop, slot, handler) {
   return true
 }
 
+const _LINE_HL = 'todoer-line', _LINE_HL_CSS = '::highlight(todoer-line) { background-color: rgba(255, 214, 102, 0.28); }'
+
+function _line_range(root, want, norm) {
+  if (!root || !want) return null
+  let cur = [], plain = '', titled = '', seen = null, hit = null, nHit = 0
+  const flush = () => {
+    if (cur.length && (norm(plain) == want || norm(titled) == want) && ++nHit == 1) hit = cur
+    cur = []; plain = ''; titled = ''; seen = null
+  }
+  const walk = (el, mark) => {
+    for (const n of el.childNodes ?? []) {
+      if (n.nodeType === 3 && n.nodeValue) {
+        cur.push({ n, t: n.nodeValue }); plain += n.nodeValue
+        if (mark) { if (seen !== mark) { titled += mark.getAttribute('title'); seen = mark } } else { titled += n.nodeValue; seen = null }
+      } else if (n.nodeType === 1 && !n.hidden && !/^(?:SCRIPT|STYLE|NOSCRIPT|TEMPLATE|SVG)$/.test(n.tagName) && !n.classList?.contains('child-tag') && !(typeof getComputedStyle == 'function' && getComputedStyle(n).display == 'none')) {
+        if (n.tagName == 'BR') flush()
+        else if (/^(?:P|LI|UL|OL|DIV|H[1-6]|BLOCKQUOTE|TR|TD|TH|PRE|HR|TABLE|SECTION|DETAILS|SUMMARY)$/.test(n.tagName)) { flush(); walk(n, null); flush() }
+        else walk(n, n.tagName == 'MARK' && !n.classList?.contains('link') && n.getAttribute?.('title') ? n : mark)
+      }
+    }
+  }
+  walk(root, null); flush()
+  if (nHit != 1) return null
+  const a = hit.find(p => /\S/.test(p.t)), b = hit.findLast(p => /\S/.test(p.t))
+  if (!a || !b) return null
+  const r = document.createRange(); r.setStart(a.n, a.t.search(/\S/)); r.setEnd(b.n, b.t.trimEnd().length)
+  return r
+}
+
+function _clear_line_light() {
+  const w = typeof window != 'undefined' ? window._todoer_windows : null
+  if (w) w.light = null
+  try { if (typeof CSS != 'undefined' && CSS?.highlights) CSS.highlights.delete(_LINE_HL) } catch (e) {}
+}
+
+function _light_line(item, raw) {
+  _clear_line_light()
+  const w = typeof window != 'undefined' ? window._todoer_windows : null
+  if (!w || !item || typeof raw != 'string' || !raw) return
+  const line = raw.replace(/\r$/, ''), lines = String(item.text ?? '').split(/\r?\n/)
+  if (!lines.includes(line)) return
+  const norm = s => String(s ?? '').replace(/[*_~`]/g, '').replace(/\s+/g, ' ').trim()
+  const key = s => norm(String(s ?? '').trim().replace(/^(?:>\s*)+/, '').replace(/^(?:#{1,6}\s+|(?:[-*+]|\d+\.)\s+(?:\[[ xX]\]\s+)?)/, '').replace(/\[([^\]\[]+)\]\((?:[^()\s]+(?:\([^()\s]*\)[^()\s]*)*)(?:\s+"[^"]*")?\)/g, '$1').replace(/\[([^\]\[]+)\]\[[^\]]*\]/g, '$1'))
+  const want = key(line)
+  if (!want || lines.filter(l => key(l) == want).length != 1) return
+  const light = (w.light = { id: item.id })
+  _update_dom().then(() => {
+    if (w.light !== light) return
+    const t = document.querySelector('.column:not(.hidden) .container.target') ?? document.querySelector('.container.target')
+    const root = t?.getAttribute('data-item-id') == item.id ? t.querySelector('.item > .content') : null
+    const range = root && typeof CSS != 'undefined' && CSS?.highlights && typeof Highlight == 'function' ? _line_range(root, want, norm) : null
+    if (!range) return (w.light = null)
+    let st = document.getElementById('todoer-line-light-style')
+    if (!st) { st = document.createElement('style'); st.id = 'todoer-line-light-style'; document.head.appendChild(st) }
+    if (st.textContent != _LINE_HL_CSS) st.textContent = _LINE_HL_CSS
+    CSS.highlights.set(_LINE_HL, new Highlight(range))
+    const r = range.getBoundingClientRect?.(), vh = typeof visualViewport != 'undefined' ? visualViewport?.height : innerHeight
+    if (r?.height > 0 && vh > 0 && (r.top < 80 || r.bottom > vh - 60)) {
+      const to = Math.max(0, document.body.scrollTop + r.top - vh / 3)
+      typeof _scroll_to == 'function' ? _scroll_to(to) : document.body?.scrollTo?.(0, to)
+    }
+  })
+}
+
 // the windows' channel, once per page (skipped on fixed shared views): each window says it is
 // there (start, when asked, every SEND_HELLO_MS, and at a use, at most once a second) with its
 // last use time, and `bye` at pagehide. Another account's message or a left account is ignored
 function _start_windows() {
   if (typeof BroadcastChannel != 'function' || _notify_fixed_view()) return
-  const api = { show: item => _send_ask(item), linked: _send_linked, toggle: _send_press }
+  const api = { show: (item, selection = null) => _send_ask(item, typeof selection == 'string' && selection ? { selection } : {}), linked: _send_linked, toggle: _send_press }
   const install_wrappers = w => {
     w.wrap_tag = () => typeof _wrap_click == 'function' && _wrap_click(w, '_handleTagClick', 'tag', _handle_tag_click)
     w.wrap_num = () => typeof _wrap_click == 'function' && _wrap_click(w, '_handleNumberClick', 'num', _handle_number_click)
