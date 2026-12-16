@@ -2682,7 +2682,9 @@ function _window_target(text = undefined) {
           ? MindBox.get?.()
           : ''
   if (typeof q != 'string' || q.startsWith('/')) return null
-  const terms = q.trim().split(/\s+/).filter(Boolean)
+  const terms = typeof window != 'undefined' && typeof window._mindboxTerms == 'function'
+    ? window._mindboxTerms(q)
+    : q.trim().split(/\s+/).filter(Boolean)
   const listed = terms[0]?.startsWith('#') && terms[0].toLowerCase() != '#log' ? _item(terms[0], { silent: true }) : null
   if (listed) return listed
   for (const t of terms) if (t.toLowerCase().startsWith('id:')) { const it = _item('id:' + t.slice(3), { silent: true }); if (it) return it }
