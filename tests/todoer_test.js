@@ -3767,7 +3767,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
   pointer('pointermove', 105, 51)
   check('grab: a short move is undecided', [calls, touchmove().prevented], [[], false])
   pointer('pointermove', 112, 52)
-  check('grab: a sideways move presses the row again without the delay, at the touch', calls, [['_disableDelayedDrag'], ['_onDrop'], ['option', 'delay', 0], ['_onTapStart', { type: 'pointerdown', pointerType: 'touch', button: 0, cancelable: true, target: 'text', clientX: 112, clientY: 52 }, 0], ['option', 'delay', 250]])
+  check('grab: a sideways move presses the row again without the delay, at the touch', calls, [['_disableDelayedDrag'], ['_onDrop'], ['option', 'delay', 0], ['_onTapStart', { type: 'pointerdown', pointerType: 'touch', button: 0, cancelable: true, target: 'text', clientX: 112, clientY: 52, pressX: 100 }, 0], ['option', 'delay', 250]])
   check('grab: the delay is restored', sortable.options.delay, 250)
   calls.length = 0
   pointer('pointermove', 112, 90)
@@ -26471,8 +26471,9 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           room: /padding-right:\s*4px;/.test(block('#widget .list-item {')) && /max-width:\s*calc\(100% \+ 3px \+ 4px\);/.test(block('#widget .list > .list-item-container {')),
           // (an item whose list has a selected row, in a window without the focus: this widget's own rule, by its id)
           dim: /opacity:\s*0\.95 !important/.test(block('.items:not(.focused) .super-container:has(#widget .list-item-container.selected)')),
+          binsAsleep: /filter:\s*grayscale\(1\)/.test(block('#widget.dragging.bins-asleep .bin {')),
         },
-        { selUsesVars: true, dragUsesVar: true, otherVars: true, ghostReset: true, binReset: true, room: true, dim: true }
+        { selUsesVars: true, dragUsesVar: true, otherVars: true, ghostReset: true, binReset: true, room: true, dim: true, binsAsleep: true }
       )
     }
 
@@ -37052,8 +37053,13 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       removeChild(c) { const i = this.children.indexOf(c); if (i >= 0) this.children.splice(i, 1); c.parentElement = c.parentNode = null; return c }
       prepend(...xs) { for (const x of xs.reverse()) if (typeof x != 'string') this.insertBefore(x, this.children[0] ?? null) }
       remove() { this.parentElement?.removeChild(this) }
-      addEventListener() {}
-      getBoundingClientRect() { return { width: this._width ? this._width(this) : 0 } }
+      addEventListener(t, fn, cap = false) { (this._listeners ??= []).push({ t, fn, cap }) }
+      removeEventListener(t, fn, cap = false) {
+        const ls = this._listeners ?? []
+        const i = ls.findIndex(l => l.t == t && l.fn === fn && l.cap === cap)
+        if (i >= 0) ls.splice(i, 1)
+      }
+      getBoundingClientRect() { return { width: this._width ? this._width(this) : 0, right: this._right ?? 0 } }
       closest(s) { for (let cur = this; cur; cur = cur.parentElement) if (s.split(',').some(p => matchSel(cur, p.trim()))) return cur; return null }
       querySelectorAll(sel) {
         const out = []
@@ -37249,9 +37255,16 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       bus.on(wid, e => { for (const fn of storageHandlers) fn(e) })
       const wJSON = { parse: s => (parses++, JSON.parse(s)), stringify: v => JSON.stringify(v) }
       class FDate extends RealDate { static now() { return clock } }
+      const docListeners = []
       const env = {
         window: win, location: { search: fixed ? '?shared=1' : '' }, URLSearchParams, localStorage: bus.api(wid, { throwWrite }),
-        document: { head, body, createElement: t => new El(t), getElementById: id => head.children.find(c => c.id == id) ?? null, querySelectorAll: s => body.querySelectorAll(s), querySelector: s => body.querySelector(s), addEventListener: () => {}, hasFocus: () => true, activeElement: null, visibilityState: 'visible' },
+        document: {
+          head, body, createElement: t => new El(t), getElementById: id => head.children.find(c => c.id == id) ?? null,
+          querySelectorAll: s => body.querySelectorAll(s), querySelector: s => body.querySelector(s),
+          addEventListener: (t, fn, cap) => docListeners.push({ t, fn, cap }),
+          removeEventListener: (t, fn, cap) => { const i = docListeners.findIndex(l => l.t == t && l.fn === fn && l.cap === cap); if (i >= 0) docListeners.splice(i, 1) },
+          hasFocus: () => true, activeElement: null, visibilityState: 'visible',
+        },
         navigator: { userAgent: 'Chrome', onLine: true }, Notification: { permission: 'granted' },
         console: { debug() {}, warn() {}, error() {}, info() {}, log() {} },
         Date: FDate, Set, Map, Array, Object, String, Number, Math, RegExp, JSON: wJSON, Promise, Sortable: win.Sortable,
@@ -37291,7 +37304,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         tasks.get(`save.${w.id}.${key}`)?.()
       }
       return {
-        env, win, body, pinned, todoerItem, mainW, delW, snzW, mkW, addPin, cards, cmds, bus,
+        env, win, body, pinned, todoerItem, mainW, delW, snzW, mkW, addPin, cards, cmds, bus, docListeners,
         makeItem, removeItem: id => { const i = items.findIndex(x => x.id == id); if (i >= 0) items.splice(i, 1); byId.delete(id) }, render, rows, banner, count, btns, saveOrder, timers, getBox: () => box,
         setNow: t => (clock = t), setBox: v => (box = v), saves: () => todoerSaves,
         parses: () => parses, resetParses: () => (parses = 0), eval: s => vm.runInContext(s, env),
@@ -38422,6 +38435,14 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       const putChecks = typeof opts?.group?.put == 'function'
         ? [opts.group.put(dnd.sortable, { el: list }, rowB), opts.group.put(dnd.sortable, { el: list }, rowR), opts.group.put(dnd.sortable, { el: w.delW.querySelector('.list') }, rowB)]
         : null
+      const doneBinOpts = w.mainW.querySelector('.done.bin')?.sortable?.options
+      const binPut = typeof doneBinOpts?.group?.put == 'function'
+        ? [
+            doneBinOpts.group.put(null, { el: list }),
+            (w.mainW.classList.add('bins-asleep'), doneBinOpts.group.put(null, { el: list })),
+            (w.mainW.classList.remove('bins-asleep'), doneBinOpts.group.put(null, { el: w.delW.querySelector('.list') })),
+          ]
+        : null
       let destroyed = false
       if (dnd?.sortable) dnd.sortable.destroy = () => { destroyed = true }
       r.resetSaves()
@@ -38442,6 +38463,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           noOtherBanners: [!w.banner(w.delW), !w.banner(w.snzW)],
           opts: opts ? [opts.group?.pull, opts.sort, opts.draggable] : null,
           putChecks,
+          binPut,
           afterWaitRow,
           destroyed,
           bSaves: b.saves,
@@ -38456,6 +38478,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           noOtherBanners: [true, true],
           opts: [false, false, '.list-item-container'],
           putChecks: [true, false, false],
+          binPut: [true, false, false],
           afterWaitRow: [1, 'list-item', true, 0, 0],
           destroyed: true,
           bSaves: 1,
@@ -38464,6 +38487,113 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           count: '1',
           bannerKids: ['list-item'],
           orderHasDnd: false,
+        }
+      )
+      // Bins-asleep callback rules: press & start edges, sideways original pressX, start-event wake type, touch/mouse wake, unchoose cleanup
+      const sList = w.mainW.querySelector('.list')
+      const sOpts = sList.sortable.options
+      sList._right = 200
+      const baseDocListeners = w.docListeners.length
+      const addedListeners = () => w.docListeners.slice(baseDocListeners)
+      const fireDoc = ev => { for (const l of addedListeners().slice()) if (l.t == ev.type) l.fn(ev) }
+      const snap = () => [w.mainW.classList.contains('bins-asleep'), addedListeners().map(l => [l.t, l.cap])]
+      const drive = (chooseEv, startEv) => {
+        sOpts.onChoose({ originalEvent: chooseEv })
+        sOpts.onStart({ originalEvent: startEv })
+        return snap()
+      }
+      const unchoose = () => { sOpts.onUnchoose({ to: sList }); return snap() }
+      const leftPressRightStart = drive({ type: 'pointerdown', clientX: 195 }, { type: 'pointermove', clientX: 205 })
+      unchoose()
+      const bothRight = drive({ type: 'pointerdown', clientX: 220 }, { type: 'pointermove', clientX: 226 })
+      fireDoc({ type: 'pointermove', isPrimary: false, clientX: 100 })
+      const afterSecondary = snap()
+      const afterUnchoose = unchoose()
+      const atEdge = drive({ type: 'pointerdown', clientX: 200 }, { type: 'pointermove', clientX: 200 })
+      const afterEdgeUnchoose = unchoose()
+      const sidewaysLeftPress = drive({ type: 'pointerdown', pointerType: 'touch', clientX: 204, pressX: 192 }, { type: 'pointermove', pointerType: 'touch', clientX: 212 })
+      unchoose()
+      const sidewaysRightPress = drive({ type: 'pointerdown', pointerType: 'touch', clientX: 222, pressX: 210 }, { type: 'pointermove', pointerType: 'touch', clientX: 228 })
+      unchoose()
+      const rightPressLeftStart = drive({ type: 'pointerdown', clientX: 220 }, { type: 'pointermove', clientX: 195 })
+      unchoose()
+      const touchStart = drive({ type: 'touchstart', touches: [{ clientX: 230 }] }, { type: 'touchmove', touches: [{ clientX: 236 }] })
+      fireDoc({ type: 'touchmove', touches: [{ clientX: 205 }] })
+      const touchStillRight = snap()
+      fireDoc({ type: 'touchmove', touches: [{ clientX: 199 }] })
+      const touchWoke = snap()
+      unchoose()
+      const mouseStart = drive({ type: 'mousedown', clientX: 230 }, { type: 'mousemove', clientX: 236 })
+      sList._right = 190 // live edge read on wake
+      fireDoc({ type: 'mousemove', clientX: 195 })
+      const mouseLiveRight = snap()
+      fireDoc({ type: 'mousemove', clientX: 189 })
+      const mouseWoke = snap()
+      unchoose()
+      // Sleeping mouse release stops just the one ensuing widget-targeted click; awake/touch add nothing; no-click cleans up on timer
+      const clickListeners = () => (w.mainW._listeners ?? []).filter(l => l.t == 'click')
+      const fireClick = target => {
+        let stopped = false
+        for (const l of clickListeners().slice()) l.fn({ type: 'click', target, stopPropagation: () => { stopped = true } })
+        return stopped
+      }
+      sList._right = 200
+      drive({ type: 'pointerdown', clientX: 220 }, { type: 'pointermove', clientX: 226 })
+      sOpts.onUnchoose({ to: sList, originalEvent: { type: 'mouseup' } })
+      const asleepMouseClickArmed = clickListeners().length
+      const childClickStopped = fireClick(sList)
+      const widgetClickStopped = fireClick(w.mainW)
+      const secondWidgetClickStopped = fireClick(w.mainW)
+      const clickListenersAfterConsume = clickListeners().length
+      // No-click cleanup via zero-delay timer
+      drive({ type: 'pointerdown', clientX: 220 }, { type: 'pointermove', clientX: 226 })
+      const timersBefore = w.timers.length
+      sOpts.onUnchoose({ to: sList, originalEvent: { type: 'mouseup' } })
+      const noClickArmed = clickListeners().length
+      while (w.timers.length > timersBefore) w.timers.pop()()
+      const afterTimerClean = [clickListeners().length, fireClick(w.mainW)]
+      // Awake mouse release and sleeping touch release add no click listener
+      drive({ type: 'pointerdown', clientX: 195 }, { type: 'pointermove', clientX: 205 })
+      sOpts.onUnchoose({ to: sList, originalEvent: { type: 'mouseup' } })
+      const awakeMouseListeners = clickListeners().length
+      drive({ type: 'touchstart', touches: [{ clientX: 230 }] }, { type: 'touchmove', touches: [{ clientX: 236 }] })
+      sOpts.onUnchoose({ to: sList, originalEvent: { type: 'touchend' } })
+      const asleepTouchListeners = clickListeners().length
+      check(
+        'bins-asleep: sleeps only when press and start are at or right of edge, wakes on start event type, cleans up on unchoose',
+        {
+          leftPressRightStart, bothRight, afterSecondary, afterUnchoose,
+          atEdge, afterEdgeUnchoose, sidewaysLeftPress, sidewaysRightPress,
+          rightPressLeftStart, touchStart, touchStillRight, touchWoke,
+          mouseStart, mouseLiveRight, mouseWoke,
+          asleepMouseClickArmed, childClickStopped, widgetClickStopped, secondWidgetClickStopped,
+          clickListenersAfterConsume, noClickArmed, afterTimerClean, awakeMouseListeners, asleepTouchListeners,
+        },
+        {
+          leftPressRightStart: [false, []],
+          bothRight: [true, [['pointermove', true]]],
+          afterSecondary: [true, [['pointermove', true]]],
+          afterUnchoose: [false, []],
+          atEdge: [true, [['pointermove', true]]],
+          afterEdgeUnchoose: [false, []],
+          sidewaysLeftPress: [false, []],
+          sidewaysRightPress: [true, [['pointermove', true]]],
+          rightPressLeftStart: [false, []],
+          touchStart: [true, [['touchmove', true]]],
+          touchStillRight: [true, [['touchmove', true]]],
+          touchWoke: [false, []],
+          mouseStart: [true, [['mousemove', true]]],
+          mouseLiveRight: [true, [['mousemove', true]]],
+          mouseWoke: [false, []],
+          asleepMouseClickArmed: 1,
+          childClickStopped: false,
+          widgetClickStopped: true,
+          secondWidgetClickStopped: false,
+          clickListenersAfterConsume: 0,
+          noClickArmed: 1,
+          afterTimerClean: [0, false],
+          awakeMouseListeners: 0,
+          asleepTouchListeners: 0,
         }
       )
     }

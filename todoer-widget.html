@@ -180,6 +180,9 @@
   #widget.dragging .bin.agent {
     margin-right: 10px; /* >= 10px prevents flickering while dragging across */
   }
+  #widget.dragging.bins-asleep .bin {
+    filter: grayscale(1);
+  }
   /* (a row's marks, tags and links have a translucent white for their background: on the item's
      own background it is the grey they had, 1a1a1a here and 222 below, and on a selected row's
      tint it follows the tint: the owner, 2026-11-24, "so they adapt better to the background") */
