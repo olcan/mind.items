@@ -204,7 +204,7 @@ check('nav look: valid arrows are green (#9f9) and invalid arrows dim to look.di
     sheet.includes('.key-buttons > button.valid { color: #9f9 }'),
     sheet.includes(`.key-buttons > button.dim > svg { opacity: ${look.dim} }`),
     sheet.includes(`.key-buttons-reload.desktop { left: auto; right: ${right + width + look.group}px }`),
-    sheet.includes(`.key-buttons-reload:not(.desktop) { left: ${right - (look.size - width) / 2}px; bottom: ${look.reload.bottom - (look.size - width) / 2}px; width: ${look.size}px; height: ${look.size}px }`),
+    sheet.includes(`.key-buttons-reload:not(.desktop) { left: ${right - (look.size - width) / 2}px; bottom: ${look.reload.bottom - (look.size - width) / 2}px; width: ${look.size}px; height: ${look.size}px; color: ${look.color} }`),
     sheet.includes(`.key-buttons-guests > button:active, .key-buttons-guests > button.busy { background: ${look.pressed} }`),
     sheet.includes(`.key-buttons-nav { position: fixed; right: ${right + 2 * width + 2 * look.group}px; bottom: ${bottom}px; z-index: ${look.layer}; display: flex; gap: ${look.gap}px;`),
     sheet.includes(`.key-buttons-nav > button[data-lead]:not(:first-child) { margin-left: ${look.group - look.gap}px }`),
@@ -226,6 +226,38 @@ check('nav look: valid arrows are green (#9f9) and invalid arrows dim to look.di
     frame.includes('class="key-buttons-bg-svg split"') && frame.includes('class="key-buttons-bg-svg strip"'),
     look.layer - 1 < look.layer && look.layer < Number(layer[1])],
   [18, '#9f9', 0.25, { fill: 'rgba(17, 17, 17, 0.65)', blur: '4px', border: 'rgba(255, 255, 255, 0.09)', shadow: 'rgba(0, 0, 0, 1)', shadow_blur: 12, merge: 480 }, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true])
+const reload_rules = s => s.split('\n').filter(line => line.includes('.key-buttons-reload'))
+const reload_touch_rules = s => reload_rules(s).filter(line => line.includes(':not(.desktop)'))
+const reload_desktop_rules = s => reload_rules(s).filter(line => !line.includes(':not(.desktop)'))
+const custom_reload_sheet = v1('key_buttons_css({ ...KEY_BUTTONS_LOOK, color: "#eee", pressed: "#666" })')
+check('reload touch look: touch stylesheet gives the reload button full colour at rest and the pressed background; computer reload rules are unchanged from before',
+  [
+    reload_touch_rules(sheet),
+    reload_touch_rules(custom_reload_sheet),
+    reload_desktop_rules(sheet),
+  ],
+  [
+    [
+      `.key-buttons-reload:not(.desktop) { left: ${touch_reload.left}px; bottom: ${touch_reload.bottom}px; width: ${touch_reload.size}px; height: ${touch_reload.size}px; color: ${look.color} }`,
+      `.key-buttons-reload:not(.desktop):active { background: ${look.pressed} }`,
+    ],
+    [
+      `.key-buttons-reload:not(.desktop) { left: ${touch_reload.left}px; bottom: ${touch_reload.bottom}px; width: ${touch_reload.size}px; height: ${touch_reload.size}px; color: #eee }`,
+      '.key-buttons-reload:not(.desktop):active { background: #666 }',
+    ],
+    [
+      '.key-buttons-away :is(.key-buttons, .key-buttons-reload, .key-buttons-reset, .key-buttons-nav, .key-buttons-guests, .key-buttons-pill, .key-buttons-bg, .vault-sparkle) { display: none }',
+      '.key-buttons-reload { position: fixed; left: 14px; bottom: 10px; z-index: 88; display: flex; align-items: center; justify-content: center; width: 24px; height: 24px; margin: 0; padding: 0; border: 0; border-radius: 50%; background: #222; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5); color: rgba(255, 255, 255, 0.45); cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: manipulation; -webkit-tap-highlight-color: transparent }',
+      '.key-buttons-reload.desktop { left: auto; right: 56px }',
+      '.key-buttons-reload[hidden] { display: none }',
+      '.key-buttons-reload:focus { outline: none }',
+      '.key-buttons-reload:focus-visible { outline: 1px solid #fff }',
+      '@media (hover: hover) { .key-buttons-reload:hover { color: rgba(255, 255, 255, 0.9) } }',
+      '.key-buttons-reload:active { color: #fff }',
+      '.key-buttons-reload > svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; pointer-events: none }',
+      '@media (max-width: 339px) { .key-buttons-reload.desktop { right: 44px } .key-buttons-nav { right: 74px } .key-buttons-nav > button[data-lead]:not(:first-child) { margin-left: 0 } }',
+    ],
+  ])
 check('backdrop geom & frame: one right piece (w_piece 340, h_col 0, h_tot 44, top-left radius 12) and its split and strip clip, shadow-caster and border SVG paths',
   [geom.w_col, geom.h_col, geom.h_row, geom.h_tot, geom.w_piece, geom.r, geom.pad, geom.narrow,
     geom.clip_split, geom.clip_strip, geom.shape_split, geom.border_split, geom.shape_strip, geom.border_strip,

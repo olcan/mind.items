@@ -626,13 +626,14 @@ function key_buttons_css(look, guests = 0, strip = 0, split = false, floor = 0, 
 .key-buttons > button > svg { display: block; width: ${look.icon}px; height: ${look.icon}px; fill: none; stroke: currentColor; stroke-width: ${look.line}; stroke-linecap: round; stroke-linejoin: round; pointer-events: none }
 .key-buttons > button.dim > svg { opacity: ${look.dim} }
 .key-buttons-reload { position: fixed; left: ${look.reload.left}px; bottom: ${look.reload.bottom}px; z-index: ${look.layer}; display: flex; align-items: center; justify-content: center; width: ${look.reload.size}px; height: ${look.reload.size}px; margin: 0; padding: 0; border: 0; border-radius: 50%; background: ${look.background}; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5); color: ${look.reload.idle}; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: manipulation; -webkit-tap-highlight-color: transparent }
-.key-buttons-reload:not(.desktop) { left: ${touch.left}px; bottom: ${touch.bottom}px; width: ${touch.size}px; height: ${touch.size}px }
+.key-buttons-reload:not(.desktop) { left: ${touch.left}px; bottom: ${touch.bottom}px; width: ${touch.size}px; height: ${touch.size}px; color: ${look.color} }
 .key-buttons-reload.desktop { left: auto; right: ${look.reload.left + look.reload.size + look.group}px }
 .key-buttons-reload[hidden] { display: none }
 .key-buttons-reload:focus { outline: none }
 .key-buttons-reload:focus-visible { outline: 1px solid ${look.color} }
 @media (hover: hover) { .key-buttons-reload:hover { color: ${look.reload.hover} } }
 .key-buttons-reload:active { color: ${look.color} }
+.key-buttons-reload:not(.desktop):active { background: ${look.pressed} }
 .key-buttons-reload > svg { display: block; width: ${look.reload.icon}px; height: ${look.reload.icon}px; fill: none; stroke: currentColor; stroke-width: ${look.line}; stroke-linecap: round; stroke-linejoin: round; pointer-events: none }
 .key-buttons-reset { position: fixed; left: ${touch.left}px; bottom: ${look.size + 3 * look.bottom}px; z-index: ${look.layer}; display: flex; align-items: center; justify-content: center; width: ${look.size}px; height: ${look.size}px; margin: 0; padding: 0; border: 0; border-radius: 50%; background: ${look.background}; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5); color: ${look.color}; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: manipulation; -webkit-tap-highlight-color: transparent }
 .key-buttons-reset[hidden] { display: none }
