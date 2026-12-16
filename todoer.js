@@ -7423,7 +7423,7 @@ function _line_range(root, want, norm, wantRes) {
 function _dim_line_marks(root, keep) {
   try {
     // app search marks carry class `highlight` and no other handle
-    for (const m of root?.querySelectorAll?.('mark, span.highlight:not(mark *)') ?? []) {
+    for (const m of root?.querySelectorAll?.(':is(mark, span.highlight):not(:scope mark *)') ?? []) {
       if (keep?.length && !keep.some(r => typeof r.intersectsNode != 'function' || r.intersectsNode(m))) m.setAttribute(_LINE_DIM_MARK_ATTR, '')
       else m.removeAttribute(_LINE_DIM_MARK_ATTR)
     }

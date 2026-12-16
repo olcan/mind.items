@@ -2281,8 +2281,7 @@ function _talker_voice_scroll_range(range, { panelTop = null } = {}) {
   }
 }
 
-// The one class lookup permitted on the handed section frame: its `.inert-markdown` child
-// where present, else the frame itself.
+// App class lookups under the handed section frame: `.inert-markdown` here and `span.highlight` in `syncDimMarks` (which writes `data-talker-voice-dim-mark` on dimmed descendants).
 function _talker_voice_scope(section) {
   if (!_talker_is_connected_el(section)) return null
   let md = null
@@ -4195,7 +4194,7 @@ function _talker_create() {
   function syncDimMarks(el, keep) {
     try {
       // app search marks carry class `highlight` and no other handle
-      for (const m of el?.querySelectorAll?.('mark, span.highlight:not(mark *)') ?? []) {
+      for (const m of el?.querySelectorAll?.(':is(mark, span.highlight):not(:scope mark *)') ?? []) {
         if (keep?.length && !keep.some(r => typeof r.intersectsNode != 'function' || r.intersectsNode(m))) m.setAttribute(_TALKER_DIM_MARK_ATTR, '')
         else m.removeAttribute(_TALKER_DIM_MARK_ATTR)
       }
