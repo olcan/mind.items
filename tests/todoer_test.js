@@ -16703,7 +16703,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         '_extract_todo_snippet',
         '_todo_line',
         '__render',
-      ]).concat(dndPick()).join('\n')
+      ]).concat(dndPick(), optPickTop(['_line_range', '_clear_line_light', '_light_line', '_on_item_change'])).join('\n') + optConsts(['_LINE_HL', '_LINE_HL_CSS'])
 
     class WinDomNode {
       constructor(tag = 'div', attrs = {}) {
@@ -31279,6 +31279,578 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             )
           }
         }
+
+        // (16) windows show(item, selection): passes ONLY a string selection (no other _send_ask option
+        //      reachable), show(null) sends nothing (sender never clears), and unlinked sends nothing
+        {
+          const bus = makeBus()
+          const a = makeWindow(bus, { id: 'GLA', now: 1_700_003_000_000 })
+          const b = makeWindow(bus, { id: 'GLB', now: 1_700_003_000_000 })
+          a.env._start_windows()
+          b.env._start_windows()
+          bus.flush()
+          a.makeItem('g1', { saved_id: 's_g1', name: '#map/goals', text: '#map/goals\n- end goals\n  - child', tags: [], tags_visible: [] })
+          b.makeItem('g1', { saved_id: 's_g1', name: '#map/goals', text: '#map/goals\n- end goals\n  - child', tags: [], tags_visible: [] })
+          a.setBox('#stay_a')
+          b.setBox('#stay_b')
+
+          // unlinked: show(name, line) and show(null) send nothing and resolve false
+          bus.sent.length = 0
+          const unlinkedLine = await a.win._todoer_windows.show('#map/goals', '- end goals')
+          const unlinkedNull = await a.win._todoer_windows.show(null)
+          const unlinkedSent = bus.sent.length
+
+          // link A and B
+          a.env._send_press()
+          bus.flush()
+          bus.sent.length = 0
+
+          // show(name, line): sends selection on `selected` message, B opens #map/goals
+          const pLine = a.win._todoer_windows.show('#map/goals', '- end goals')
+          const sentLine = bus.sent.filter(m => m.from == 'GLA' && m.data.type == 'selected').map(m => m.data.selection ?? null)
+          bus.flush()
+          const okLine = await pLine
+
+          // show(name, { fallback: true, edit: true, query: '#x', clear: true, shift: true }):
+          // non-string 2nd arg MUST NOT reach _send_ask (no query, no selection, no local fallback on timeout)
+          bus.sent.length = 0
+          b.win._todoer_windows.channel.muted = true
+          let optsRes = 'pending'
+          a.win._todoer_windows.show('#map/goals', { fallback: true, edit: true, query: '#evil', clear: true, shift: true }).then(v => (optsRes = v))
+          const sentOptsTypes = bus.sent.filter(m => m.from == 'GLA').map(m => [m.data.type, m.data.selection ?? null, m.data.tag ?? null])
+          advanceAll(bus, [a, b], 3500)
+          await Promise.resolve()
+          const afterOptsTimeout = [optsRes, a.getBox(), a.selects.length]
+          b.win._todoer_windows.channel.muted = false
+          b.advance(2000)
+          b.fireWin('focus')
+          bus.flush()
+
+          // show(name) with no line: sends NO selection
+          bus.sent.length = 0
+          const pNoLine = a.win._todoer_windows.show('#map/goals')
+          const sentNoLine = bus.sent.filter(m => m.from == 'GLA' && m.data.type == 'selected').map(m => 'selection' in m.data)
+          bus.flush()
+          const okNoLine = await pNoLine
+
+          // show(null): sender never clears — sends nothing, resolves false, leaves B untouched
+          bus.sent.length = 0
+          const boxBeforeNull = b.getBox()
+          const selBeforeNull = b.win._todoer_windows.sel
+          const pNull = a.win._todoer_windows.show(null)
+          const sentNull = bus.sent.filter(m => m.from == 'GLA').map(m => [m.data.type, m.data.to])
+          bus.flush()
+          const okNull = await pNull
+          const afterNull = [b.getBox() == boxBeforeNull, b.win._todoer_windows.sel === selBeforeNull]
+
+          check(
+            'windows show(item, selection): forwards only string selection, blocks other _send_ask options, and show(null) sends nothing',
+            { unlinkedLine, unlinkedNull, unlinkedSent, sentLine, okLine, sentOptsTypes, afterOptsTimeout, sentNoLine, okNoLine, sentNull, okNull, afterNull },
+            {
+              unlinkedLine: false,
+              unlinkedNull: false,
+              unlinkedSent: 0,
+              sentLine: ['- end goals'],
+              okLine: true,
+              sentOptsTypes: [['selected', null, null]],
+              afterOptsTimeout: [false, '#stay_a', 0],
+              sentNoLine: [false],
+              okNoLine: true,
+              sentNull: [],
+              okNull: false,
+              afterNull: [true, true],
+            }
+          )
+        }
+
+        // (17) receiving-side line light: one normal form (`norm`), unique match or nothing,
+        //      table of source/DOM/expected-node cases + pending-take, delayed DOM, and off-triggers
+        {
+          const bus = makeBus()
+          const a = makeWindow(bus, { id: 'HLA', now: 1_700_003_100_000 })
+          const b = makeWindow(bus, { id: 'HLB', now: 1_700_003_100_000, autoSearch: true })
+          a.env._start_windows()
+          b.env._start_windows()
+          bus.flush()
+          a.env._send_press()
+          bus.flush()
+
+          // tiny DOM builder for stubbed rendered `.item > .content`
+          const T = s => ({ nodeType: 3, nodeValue: s })
+          const E = (tag, attrs, ...kids) => ({
+            nodeType: 1,
+            tagName: tag.toUpperCase(),
+            attrs: attrs || {},
+            hidden: !!(attrs && attrs.hidden),
+            classList: { contains: c => String((attrs && attrs.class) || '').split(/\s+/).includes(c) },
+            getAttribute: k => (attrs && Object.prototype.hasOwnProperty.call(attrs, k) ? attrs[k] : null),
+            childNodes: kids,
+          })
+          const LI = (...kids) => E('li', null, E('span', { class: 'list-item' }, ...kids))
+          const UL = (...lis) => E('div', { class: 'content' }, E('ul', null, ...lis))
+          const hlMap = new Map()
+          const logged = []
+          b.env.console = { info: () => {}, warn: (...xs) => logged.push(['warn', ...xs]), error: (...xs) => logged.push(['error', ...xs]), debug: () => {} }
+          b.env.CSS = { highlights: hlMap }
+          b.env.Highlight = class { constructor(...ranges) { this.ranges = ranges } }
+          b.env.document.createRange = () => ({
+            setStart(n, o) { this.startContainer = n; this.startOffset = o },
+            setEnd(n, o) { this.endContainer = n; this.endOffset = o },
+            getBoundingClientRect: () => ({ top: 120, bottom: 140, height: 20 }),
+          })
+          let activeTarget = null
+          const origQS = b.env.document.querySelector
+          b.env.document.querySelector = sel => (sel == '.container.target' ? activeTarget : origQS(sel))
+          const mountContent = (itemId, contentEl) => {
+            activeTarget = {
+              getAttribute: k => (k == 'data-item-id' ? itemId : null),
+              querySelector: sel => (sel == '.item > .content' ? contentEl : null),
+            }
+          }
+          const litRange = () => {
+            const h = hlMap.get('todoer-line')
+            return h && h.ranges?.length ? h.ranges[0] : null
+          }
+          const litSpan = () => {
+            const r = litRange()
+            if (!r) return null
+            return [r.startContainer.nodeValue.slice(r.startOffset), r.endContainer.nodeValue.slice(0, r.endOffset)]
+          }
+          const litNodes = (sNode, eNode = sNode) => {
+            const r = litRange()
+            return !!r && r.startContainer === sNode && r.endContainer === eNode
+          }
+          const askAndCheck = async (itemRef, line) => {
+            const p = line !== undefined ? a.win._todoer_windows.show(itemRef, line) : a.win._todoer_windows.show(itemRef)
+            bus.flush()
+            await p
+            await Promise.resolve()
+            return litSpan()
+          }
+
+          // Table of [caseName, itemText, quotedLine, buildDom() => { root, want: null | [startNode, endNode] }]
+          const table = [
+            // Round 1 fault 1: two drawn lines normalize identically -> NULL (never light the first)
+            [
+              'r1_crossed_out_5pct',
+              '#map/c1\n- growth ~~5%~~\n- growth 5%',
+              '- growth 5%',
+              () => ({
+                root: UL(
+                  LI(T('growth '), E('del', null, T('5%'))),
+                  LI(T('growth 5%'))
+                ),
+                want: null,
+              }),
+            ],
+            [
+              'r1_two_links_same_label',
+              '#map/c2\n- [forecast](#first)\n- [forecast](#second)',
+              '- [forecast](#second)',
+              () => ({
+                root: UL(
+                  LI(E('mark', { class: 'link', title: '#first' }, T('forecast'))),
+                  LI(E('mark', { class: 'link', title: '#second' }, T('forecast')))
+                ),
+                want: null,
+              }),
+            ],
+            [
+              'r1_unchecked_before_checked',
+              '#map/c3\n- [ ] plan\n- [x] plan',
+              '- [x] plan',
+              () => ({
+                root: UL(
+                  LI(E('input', { type: 'checkbox' }), T(' plan')),
+                  LI(E('input', { type: 'checkbox', checked: 'checked' }), T(' plan'))
+                ),
+                want: null,
+              }),
+            ],
+            // Round 1 fault 2: ordinary links render label alone (no destination suffix in brackets)
+            [
+              'r1_report_pair',
+              '#map/c4\n- [report](2026)\n- report (2026)',
+              '- [report](2026)',
+              () => {
+                const tFirst = T('report')
+                return {
+                  root: UL(
+                    LI(E('a', { href: '2026' }, tFirst)),
+                    LI(T('report (2026)'))
+                  ),
+                  want: [tFirst, tFirst],
+                }
+              },
+            ],
+            // Round 1 fault 3: code fence stays dark (never reverses sign to +5%); return pair lights first
+            [
+              'r1_fence_no_sign_flip',
+              '#map/c5\n- growth +5%\n\n```text\ngrowth -5%\nrevised\n```',
+              'growth -5%',
+              () => ({
+                root: E('div', { class: 'content' },
+                  E('ul', null, LI(T('growth +5%'))),
+                  E('pre', null, E('code', null, T('growth -5%\nrevised')))
+                ),
+                want: null,
+              }),
+            ],
+            [
+              'r1_return_pair',
+              '#map/c6\n- return -5% [source](reports)\n- return +5% (source: reports)',
+              '- return -5% [source](reports)',
+              () => {
+                const tS = T('return -5% '), tE = T('source')
+                return {
+                  root: UL(
+                    LI(tS, E('a', { href: 'reports' }, tE)),
+                    LI(T('return +5% (source: reports)'))
+                  ),
+                  want: [tS, tE],
+                }
+              },
+            ],
+            // Round 0 four pairs: each lights the exact quoted text node
+            [
+              'r0_decimal_1_5_vs_15',
+              '#map/c7\n- growth 1.5%\n- growth 15%',
+              '- growth 15%',
+              () => {
+                const t = T('growth 15%')
+                return { root: UL(LI(T('growth 1.5%')), LI(t)), want: [t, t] }
+              },
+            ],
+            [
+              'r0_sign_plus_vs_minus',
+              '#map/c8\n- growth +5%\n- growth -5%',
+              '- growth -5%',
+              () => {
+                const t = T('growth -5%')
+                return { root: UL(LI(T('growth +5%')), LI(t)), want: [t, t] }
+              },
+            ],
+            [
+              'r0_space_nowhere_vs_now_here',
+              '#map/c9\n- nowhere\n- now here',
+              '- now here',
+              () => {
+                const t = T('now here')
+                return { root: UL(LI(T('nowhere')), LI(t)), want: [t, t] }
+              },
+            ],
+            [
+              'r0_link_mark_proceed_vs_stop_now',
+              '#map/c10\n- [proceed](#stop/now)\n- stop now',
+              '- stop now',
+              () => {
+                const t = T('stop now')
+                return {
+                  root: UL(LI(E('mark', { class: 'link', title: '#stop/now' }, T('proceed'))), LI(t)),
+                  want: [t, t],
+                }
+              },
+            ],
+            [
+              'r0_link_mark_vs_real_tag',
+              '#map/c11\n- [proceed](#stop/now)\n- #stop/now',
+              '- #stop/now',
+              () => {
+                const t = T('stop/now')
+                return {
+                  root: UL(
+                    LI(E('mark', { class: 'link', title: '#stop/now' }, T('proceed'))),
+                    LI(E('mark', { title: '#stop/now' }, t))
+                  ),
+                  want: [t, t],
+                }
+              },
+            ],
+            // Tag read by its title, bold + code, formatted sign, parent/child & <br> isolation, CRLF, stale, partial
+            [
+              'tag_read_by_title',
+              '#map/c12\n- for #map/goals/company, the weather around the decision',
+              '- for #map/goals/company, the weather around the decision',
+              () => {
+                const tS = T('for '), tE = T(', the weather around the decision')
+                return {
+                  root: UL(LI(tS, E('mark', { title: '#map/goals/company' }, T('goals/company')), tE)),
+                  want: [tS, tE],
+                }
+              },
+            ],
+            [
+              'bold_and_code_with_link',
+              "#map/c13\n    - the lab leads on [Epoch's index](https://epoch.ai/data/eci_scores.csv) with `a * b`, **bold**, *italic*",
+              "    - the lab leads on [Epoch's index](https://epoch.ai/data/eci_scores.csv) with `a * b`, **bold**, *italic*",
+              () => {
+                const tS = T('the lab leads on '), tE = T('italic')
+                return {
+                  root: UL(LI(
+                    tS,
+                    E('a', { href: 'https://epoch.ai/data/eci_scores.csv' }, T("Epoch's index")),
+                    T(' with '), E('code', null, T('a * b')), T(', '),
+                    E('strong', null, T('bold')), T(', '), E('em', null, tE)
+                  )),
+                  want: [tS, tE],
+                }
+              },
+            ],
+            [
+              'formatted_minus_beside_plus',
+              '#map/c14\n- +5%\n- **-5%**',
+              '- **-5%**',
+              () => {
+                const t = T('-5%')
+                return { root: UL(LI(T('+5%')), LI(E('strong', null, t))), want: [t, t] }
+              },
+            ],
+            [
+              'parent_bullet_child_untouched',
+              '#map/c15\n- end goals\n  - child bullet under end goals',
+              '- end goals',
+              () => {
+                const t = T('end goals\n')
+                return {
+                  root: UL(LI(t, E('ul', null, LI(T('child bullet under end goals'))))),
+                  want: [t, t],
+                }
+              },
+            ],
+            [
+              'br_paragraph_line',
+              '#map/c16\nfirst plain line\nsecond plain line',
+              'first plain line',
+              () => {
+                const t = T('first plain line')
+                return {
+                  root: E('div', { class: 'content' }, E('p', null, t, E('br'), T('second plain line'))),
+                  want: [t, t],
+                }
+              },
+            ],
+            [
+              'crlf_complete_line',
+              '#map/c17\r\n- growth 15%\r\n- other',
+              '- growth 15%',
+              () => {
+                const t = T('growth 15%')
+                return { root: UL(LI(t), LI(T('other'))), want: [t, t] }
+              },
+            ],
+            [
+              'stale_line_null',
+              '#map/c18\n- growth +5%\n- growth -5% if ready',
+              '- growth -5%',
+              () => ({ root: UL(LI(T('growth +5%')), LI(T('growth -5% if ready'))), want: null }),
+            ],
+            [
+              'partial_line_null',
+              '#map/c19\n- end goals',
+              'end goals',
+              () => ({ root: UL(LI(T('end goals'))), want: null }),
+            ],
+            [
+              'missing_line_null',
+              '#map/c20\n- end goals',
+              '- does not exist in item',
+              () => ({ root: UL(LI(T('end goals'))), want: null }),
+            ],
+            // Round 2: source-key collision cases (quoted line unreadable or rewritten, another line shares key) -> NULL
+            [
+              'r2_fence_snake_case',
+              '#map/c21\n- snakecase\n\n```text\nsnake_case\nrevised\n```',
+              'snake_case',
+              () => ({
+                root: E('div', { class: 'content' },
+                  E('ul', null, LI(T('snakecase'))),
+                  E('pre', null, E('code', null, T('snake_case\nrevised')))
+                ),
+                want: null,
+              }),
+            ],
+            [
+              'r2_fence_2_star_5',
+              '#map/c22\n- 25%\n\n```text\n2*5%\nrevised\n```',
+              '2*5%',
+              () => ({
+                root: E('div', { class: 'content' },
+                  E('ul', null, LI(T('25%'))),
+                  E('pre', null, E('code', null, T('2*5%\nrevised')))
+                ),
+                want: null,
+              }),
+            ],
+            [
+              'r2_fence_crossed_out',
+              '#map/c23\n- growth ~~5%~~\n\n```text\ngrowth 5%\nrevised\n```',
+              'growth 5%',
+              () => ({
+                root: E('div', { class: 'content' },
+                  E('ul', null, LI(T('growth '), E('del', null, T('5%')))),
+                  E('pre', null, E('code', null, T('growth 5%\nrevised')))
+                ),
+                want: null,
+              }),
+            ],
+            [
+              'r2_code_spans_a01_a0',
+              '#map/c24\n- `a[0][1]`\n- `a0`',
+              '- `a[0][1]`',
+              () => ({
+                root: UL(LI(E('code', null, T('a[0][1]'))), LI(E('code', null, T('a0')))),
+                want: null,
+              }),
+            ],
+            [
+              'r2_rel_tag_vs_code',
+              '#map/c25\n- ask about #/market\n- ask about `#/market`',
+              '- ask about #/market',
+              () => ({
+                root: UL(
+                  LI(T('ask about '), E('mark', { title: '#map/c25/market' }, T('market'))),
+                  LI(T('ask about '), E('code', null, T('#/market')))
+                ),
+                want: null,
+              }),
+            ],
+            // Round 2: distinct source keys that draw identically (`&#53;` -> `5`) -> caught by drawn nHit == 1 check
+            [
+              'r2_entity_53_vs_5',
+              '#map/c26\n- growth &#53;%\n- growth 5%',
+              '- growth 5%',
+              () => ({
+                root: UL(LI(T('growth 5%')), LI(T('growth 5%'))),
+                want: null,
+              }),
+            ],
+          ]
+
+          const tableGot = {}
+          const tableExp = {}
+          for (let idx = 0; idx < table.length; idx++) {
+            const [name, text, raw, build] = table[idx]
+            const id = `tbl_${idx}`, saved_id = `s_tbl_${idx}`, label = text.split(/\r?\n/)[0]
+            a.makeItem(id, { saved_id, name: label, label, text, tags: [], tags_visible: [] })
+            b.makeItem(id, { saved_id, name: label, label, text, tags: [], tags_visible: [] })
+            const { root, want } = build()
+            mountContent(id, root)
+            const span = await askAndCheck(label, raw)
+            if (want == null) {
+              tableGot[name] = span
+              tableExp[name] = null
+            } else {
+              tableGot[name] = [span, litNodes(want[0], want[1])]
+              tableExp[name] = [[want[0].nodeValue.trimStart(), want[1].nodeValue.trimEnd()], true]
+            }
+          }
+
+          // Off-triggers, pending-take isolation, and delayed DOM callback
+          const rawParent = '- end goals'
+          const n1Text = '#map/goals/company\n- end goals\n  - child'
+          a.makeItem('n1', { saved_id: 's_n1', name: '#map/goals/company', label: '#map/goals/company', text: n1Text, tags: [], tags_visible: [] })
+          b.makeItem('n1', { saved_id: 's_n1', name: '#map/goals/company', label: '#map/goals/company', text: n1Text, tags: [], tags_visible: [] })
+          a.makeItem('n2', { saved_id: 's_n2', name: '#map/other', label: '#map/other', text: '#map/other\n- other line', tags: [], tags_visible: [] })
+          b.makeItem('n2', { saved_id: 's_n2', name: '#map/other', label: '#map/other', text: '#map/other\n- other line', tags: [], tags_visible: [] })
+          const tParent = T('end goals\n')
+          const content1 = UL(LI(tParent, E('ul', null, LI(T('child')))))
+          mountContent('n1', content1)
+          b.env._notify_reply = () => {}
+          b.env._item_writes = () => null
+          b.env._waits = () => null
+          b.env._listed = () => false
+          b.env._held_listed = () => false
+
+          // unlight messages on the bus are ignored (sender never clears)
+          await askAndCheck('#map/goals/company', rawParent)
+          a.win._todoer_windows.say('unlight', { to: 'HLB' })
+          bus.flush()
+          await Promise.resolve()
+          const keptAfterUnlightBus = litNodes(tParent)
+
+          // show without a line clears light
+          await askAndCheck('#map/goals/company', rawParent)
+          const afterNoLineShow = await askAndCheck('#map/goals/company')
+
+          // shown item change clears light; unlit item change does NOT clear
+          await askAndCheck('#map/goals/company', rawParent)
+          b.env._on_item_change?.('n2', '#map/other', '#map/other', false, false, false)
+          const keptAfterOtherEdit = litNodes(tParent)
+          b.env._on_item_change?.('n1', '#map/goals/company', '#map/goals/company', false, false, false)
+          const afterItemChange = litSpan()
+
+          // pending take for Y survives X's edit
+          await askAndCheck('#map/goals/company', rawParent)
+          a.makeItem('ny', { saved_id: 's_ny', name: '#map/later', label: '#map/later', text: '#map/later\n- target in Y', tags: [], tags_visible: [] })
+          const pLater = a.win._todoer_windows.show('#map/later', '- target in Y')
+          bus.flush()
+          advanceAll(bus, [a, b], 100)
+          b.env._on_item_change?.('n1', '#map/goals/company', '#map/goals/company', false, true, false)
+          const clearedXDuringPending = litSpan()
+          const tLater = T('target in Y')
+          b.makeItem('ny', { saved_id: 's_ny', name: '#map/later', label: '#map/later', text: '#map/later\n- target in Y', tags: [], tags_visible: [] })
+          mountContent('ny', UL(LI(tLater)))
+          advanceAll(bus, [a, b], 200)
+          await pLater
+          await Promise.resolve()
+          const litYAfterXEdit = [litSpan(), litNodes(tLater)]
+
+          // delayed _update_dom callback after clear must NOT light
+          mountContent('n1', content1)
+          const origUpdateDom = b.env._update_dom
+          let releaseDom = null
+          b.env._update_dom = () => new Promise(r => (releaseDom = r))
+          const pDelayed = a.win._todoer_windows.show('#map/goals/company', rawParent)
+          bus.flush()
+          await pDelayed
+          b.env._on_item_change?.('n1', '#map/goals/company', '#map/goals/company', false, false, false)
+          releaseDom()
+          await Promise.resolve()
+          await Promise.resolve()
+          b.env._update_dom = origUpdateDom
+          const afterDelayedDom = litSpan()
+
+          // target change clears light (same target keeps it)
+          await askAndCheck('#map/goals/company', rawParent)
+          b.env._on_search('#map/goals/company')
+          const keptSameTarget = litNodes(tParent)
+          b.setBox('#map/other')
+          b.env._on_search('#map/other')
+          bus.flush()
+          const afterTargetChange = litSpan()
+
+          // link retirement clears light
+          await askAndCheck('#map/goals/company', rawParent)
+          const litBeforeUnlink = litNodes(tParent)
+          a.env._send_press()
+          bus.flush()
+          const afterUnlink = litSpan()
+
+          check(
+            'windows receiving-side line light: single norm unique-or-nothing table, pending-take isolation, delayed DOM, and off-triggers',
+            {
+              ...tableGot,
+              logged, keptAfterUnlightBus, afterNoLineShow, keptAfterOtherEdit, afterItemChange,
+              clearedXDuringPending, litYAfterXEdit, afterDelayedDom,
+              keptSameTarget, afterTargetChange, litBeforeUnlink, afterUnlink,
+            },
+            {
+              ...tableExp,
+              logged: [],
+              keptAfterUnlightBus: true,
+              afterNoLineShow: null,
+              keptAfterOtherEdit: true,
+              afterItemChange: null,
+              clearedXDuringPending: null,
+              litYAfterXEdit: [['target in Y', 'target in Y'], true],
+              afterDelayedDom: null,
+              keptSameTarget: true,
+              afterTargetChange: null,
+              litBeforeUnlink: true,
+              afterUnlink: null,
+            }
+          )
+        }
       }
     }
   })())
@@ -38978,7 +39550,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         })
     }
 
-    // 2. _voice_payload: exact 11 members, own rename, context array, prompt string, null defaults, exact background
+    // 2. _voice_payload: exact 12 members, own rename, context array, prompt string, null defaults, exact background
     {
       const st = makeVoiceStage()
       const elem = { tagName: 'DIV', id: 'super-container-v1' }

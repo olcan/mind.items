@@ -17814,6 +17814,554 @@ async function main() {
         { firstSteady19: [0, 0], at1000: [1, 1], secondSteady19: [0, 0], onCueChange: [1, 1], afterCueSteady10: [0, 0], detachedWhenHidden: true }
       )
     }
+
+    // V27. Spoken-words table (todo -> to-do, todos -> to-dos) applied only to TTS text with cue offset remapping
+    {
+      const sw = pure._talker_spoken_words
+      const hasSw = typeof sw == 'function'
+
+      // V27a. Pure helper: whole words, two words in three cases each, longer words, punctuation, already hyphenated, empty/non-string, no-match identity
+      if (!hasSw) {
+        check('V27a: _talker_spoken_words replaces whole words in three cases, protects longer/hyphenated words, and preserves identity on no-match', 'missing', 'function')
+      } else {
+        const longer = 'todoer mastodon my_todo todo_1 todo2 2todo atodo todosa caf\u00e9todo todo\u00e9 todo\u0662'
+        const punct = 'todo. "Todo", (todos)! [TODOS]? /todo/ a/todos: todo-list; todos\u2014ok'
+        const hyp = 'to-do and to-dos and To-Do and TO-DOS'
+        const plain = 'Plain sentence without target words.'
+        const plainCues = [{ charIndex: 0, quote: plain, quotes: [plain], clear: false }]
+        const emptyCues = []
+        const outLonger = sw(longer)
+        const outHyp = sw(hyp)
+        const outPlain = sw(plain, plainCues)
+        const outEmpty = sw('', emptyCues)
+        check(
+          'V27a: _talker_spoken_words replaces whole words in three cases, protects longer/hyphenated words, and preserves identity on no-match',
+          {
+            threeCases: [sw('todo').text, sw('Todo').text, sw('TODO').text, sw('todos').text, sw('Todos').text, sw('TODOS').text],
+            longer: [outLonger.text, outLonger.text === longer],
+            punct: sw(punct).text,
+            alreadyHyphenated: [outHyp.text, outHyp.text === hyp],
+            empty: [outEmpty.text, outEmpty.cues === emptyCues, sw('').cues],
+            nonStrings: [sw(null), sw(undefined), sw(42), sw({})],
+            noTableWord: [outPlain.text === plain, outPlain.cues === plainCues],
+          },
+          {
+            threeCases: ['to-do', 'to-do', 'to-do', 'to-dos', 'to-dos', 'to-dos'],
+            longer: [longer, true],
+            punct: 'to-do. "to-do", (to-dos)! [to-dos]? /to-do/ a/to-dos: to-do-list; to-dos\u2014ok',
+            alreadyHyphenated: [hyp, true],
+            empty: ['', true, null],
+            nonStrings: [
+              { text: '', cues: null },
+              { text: '', cues: null },
+              { text: '', cues: null },
+              { text: '', cues: null },
+            ],
+            noTableWord: [true, true],
+          }
+        )
+      }
+
+      // V27b. Pure helper: cue offsets shifted after 1, 2, and 7 replacements before them (plus start of replaced word, trailing raw.length, no mutation)
+      if (!hasSw) {
+        check('V27b: _talker_spoken_words shifts cue charIndex after 1, 2, and 7 replacements without mutating original cues', 'missing', 'function')
+      } else {
+        const raw = 'Zero. Todo one. Second todo two. Third todo todo todo todo todo. Tail.'
+        const rawCues = [
+          ...pure._talker_voice_sentence_cues(raw),
+          { charIndex: raw.length, quote: '', quotes: [], clear: true },
+        ]
+        const beforeIdx = rawCues.map(c => c.charIndex)
+        const out = sw(raw, rawCues)
+        const expectedOffsets = [
+          0,
+          out.text.indexOf('to-do one.'),
+          out.text.indexOf('Second to-do two.'),
+          out.text.indexOf('Third to-do'),
+          out.text.indexOf('Tail.'),
+          out.text.length,
+        ]
+        const deltas = out.cues.map((c, i) => c.charIndex - beforeIdx[i])
+        check(
+          'V27b: _talker_spoken_words shifts cue charIndex after 1, 2, and 7 replacements without mutating original cues',
+          {
+            movedOffsets: out.cues.map(c => c.charIndex),
+            deltas,
+            quotesPreserved: out.cues.slice(0, 5).map(c => c.quote),
+            originalsUnmutated: rawCues.map(c => c.charIndex),
+          },
+          {
+            movedOffsets: expectedOffsets,
+            deltas: [0, 0, 1, 2, 7, 7],
+            quotesPreserved: [
+              'Zero.',
+              'Todo one.',
+              'Second todo two.',
+              'Third todo todo todo todo todo.',
+              'Tail.',
+            ],
+            originalsUnmutated: beforeIdx,
+          }
+        )
+      }
+
+      // Helper for V27c: equal audio segment timings for written text vs replaced TTS text
+      const mkSegTimings = segs => {
+        const graph_chars = []
+        const graph_times = []
+        let t = 0
+        for (const [text, dur] of segs) {
+          const chars = [...text]
+          const step = chars.length ? dur / chars.length : 0
+          for (let i = 0; i < chars.length; i++) {
+            graph_chars.push(chars[i])
+            graph_times.push([
+              Math.round((t + i * step) * 1000) / 1000,
+              Math.round((t + (i + 1) * step) * 1000) / 1000,
+            ])
+          }
+          t += dur
+        }
+        return { graph_chars, graph_times, duration: Math.round(t * 1000) / 1000 }
+      }
+      const uMark27 = '<' + '<user>' + '>'
+      const aMark27 = '<' + "<agent('vault/default · run f00d2700 · 1s')>" + '>'
+      const dimTextOf = (r, md, hlName) =>
+        (r.dom.highlights.get(hlName)?.ranges ?? []).map(rg => r.dom.textOfRange(md, rg)).join('')
+
+      // V27c. Highlight timing parity across all 7 failing cases (pure alignment + real window._voice controller)
+      {
+        const alignWithHelper = (spoken, rawCues, ts) => {
+          if (!hasSw) return pure._talker_voice_align_cues(spoken, rawCues, ts.graph_chars, ts.graph_times, ts.duration)
+          const moved = sw(spoken, rawCues)
+          return pure._talker_voice_align_cues(moved.text, moved.cues, ts.graph_chars, ts.graph_times, ts.duration).map((c, i) => ({
+            ...c,
+            charIndex: rawCues[i]?.charIndex ?? c.charIndex,
+          }))
+        }
+        const cueSummary = list => list.map(c => [c.at, c.end, c.charIndex, c.quote])
+        const pairCase = (spoken, writtenSegs, sentSegs, customCues = null) => {
+          const cues = customCues ?? pure._talker_voice_sentence_cues(spoken)
+          const tsW = mkSegTimings(writtenSegs)
+          const tsS = mkSegTimings(sentSegs)
+          return {
+            actual: cueSummary(alignWithHelper(spoken, cues, tsS)),
+            expected: cueSummary(pure._talker_voice_align_cues(spoken, cues, tsW.graph_chars, tsW.graph_times, tsW.duration)),
+          }
+        }
+
+        // 1. Start of first sentence
+        const c1 = pairCase(
+          'Todo item is ready. Last sentence.',
+          [['Todo', 0.5], [' item is ready. ', 1.5], ['Last sentence.', 1.5]],
+          [['to-do', 0.5], [' item is ready. ', 1.5], ['Last sentence.', 1.5]]
+        )
+        // 2. Start of later sentence
+        const c2 = pairCase(
+          'First sentence. Todo item is ready. Last sentence.',
+          [['First sentence. ', 1.5], ['Todo', 0.5], [' item is ready. ', 1.5], ['Last sentence.', 1.5]],
+          [['First sentence. ', 1.5], ['to-do', 0.5], [' item is ready. ', 1.5], ['Last sentence.', 1.5]]
+        )
+        // 3. One-word sentence in the middle
+        const c3 = pairCase(
+          'First sentence. Todo. Last sentence.',
+          [['First sentence. ', 1.5], ['Todo', 0.5], ['. ', 0.2], ['Last sentence.', 1.4]],
+          [['First sentence. ', 1.5], ['to-do', 0.5], ['. ', 0.2], ['Last sentence.', 1.4]]
+        )
+        // 4. One-word sentence at the end
+        const c4 = pairCase(
+          'First sentence. Todo.',
+          [['First sentence. ', 1.5], ['Todo', 0.5], ['.', 0.1]],
+          [['First sentence. ', 1.5], ['to-do', 0.5], ['.', 0.1]]
+        )
+        // 5. SHOW: cue before the word (summarized)
+        const c5Script = 'SHOW: First passage\nFirst sentence.\nSHOW: Todo passage\nTodo item is ready.\nSHOW: Final passage\nLast sentence.'
+        const c5Parsed = pure._talker_voice_parse_script(c5Script)
+        const c5 = pairCase(
+          c5Parsed.spoken,
+          [['First sentence. ', 1.5], ['Todo', 0.5], [' item is ready. ', 1.5], ['Last sentence.', 1.5]],
+          [['First sentence. ', 1.5], ['to-do', 0.5], [' item is ready. ', 1.5], ['Last sentence.', 1.5]],
+          c5Parsed.cues
+        )
+        // 6. Seven of the word in a row
+        const c6Spoken = 'First. todo todo todo todo todo todo todo. Last sentence.'
+        const c6 = pairCase(
+          c6Spoken,
+          [['First. ', 0.7], ['todo todo todo todo todo todo todo. ', 4.2], ['Last sentence.', 1.4]],
+          [['First. ', 0.7], ['to-do to-do to-do to-do to-do to-do to-do. ', 4.2], ['Last sentence.', 1.4]]
+        )
+        // 7. Unrelated difference in the service's characters right before the word (5 -> five)
+        const c7 = pairCase(
+          'First 5. Todo item is ready. Last sentence.',
+          [['First ', 0.6], ['five', 0.5], ['. ', 0.2], ['Todo', 0.5], [' item is ready. ', 1.5], ['Last sentence.', 1.5]],
+          [['First ', 0.6], ['five', 0.5], ['. ', 0.2], ['to-do', 0.5], [' item is ready. ', 1.5], ['Last sentence.', 1.5]]
+        )
+
+        // Controller end-to-end verification on direct case 2 (Todo at sentence 2 start), case 6 (7 todos -> catches unshifted cues!), and case 5 (summarized SHOW: before Todo)
+        const runDirectHighlight = async (body, sentSegs, nextSteps, probeT) => {
+          const r = makeReadEnv()
+          const full = `#v27h #_agent/vault\n${uMark27} [voice] read\n${aMark27}\n${encodeInert(body)}`
+          const scanned = scanInert(full)
+          const marker = scanned.vaultScan ? scanned.vaultScan.candidates[0].marker : scanned.candidates[0].marker
+          r.env.setItem({ id: 'v27h', label: '#v27h', text: full }, { id: 'v27h', text: full, vaultScan: scanned })
+          const md = r.dom.makeDomEl('div', [r.dom.makeDomEl('p', [body])], { classes: ['inert-markdown'] })
+          const section = r.dom.makeDomEl('div', [md], { attrs: { 'data-vault-marker': marker }, rootConnected: true })
+          const ts = mkSegTimings(sentSegs)
+          r.env.onFetch = async () =>
+            jsonResp({ audio: FAKE_MP3_B64, duration: ts.duration, audio_timestamps: { graph_chars: ts.graph_chars, graph_times: ts.graph_times } })
+          const p = r.env.window._voice({ item: { id: 'v27h', label: '#v27h' }, prompt: 'UNUSED', section })
+          await flush()
+          const ttsText = JSON.parse(r.env.fetchCalls[0].opts.body).text
+          const a = r.env.audios[0]
+          a.duration = ts.duration
+          a.onplaying?.()
+          const stops = []
+          for (let i = 0; i < nextSteps; i++) {
+            r.env.clickButton('Next')
+            stops.push(a.currentTime)
+          }
+          const dims = {}
+          for (const [label, t] of probeT) {
+            a.currentTime = t
+            a.ontimeupdate?.()
+            dims[label] = dimTextOf(r, md, 'talker-voice-dim-soft')
+          }
+          a.onended?.()
+          await p
+          r.env.window._talker.dispose()
+          return { ttsText, stops, dims }
+        }
+
+        const ctrl2Stops = await runDirectHighlight(
+          'First sentence. Todo item is ready. Last sentence.',
+          [['First sentence. ', 1.5], ['to-do', 0.5], [' item is ready. ', 1.5], ['Last sentence.', 1.5]],
+          2,
+          []
+        )
+        const ctrl2Dims = await runDirectHighlight(
+          'First sentence. Todo item is ready. Last sentence.',
+          [['First sentence. ', 1.5], ['to-do', 0.5], [' item is ready. ', 1.5], ['Last sentence.', 1.5]],
+          0,
+          [['duringTodo', 1.6]]
+        )
+        // Step directly to t=4.5 (still in the 7 todos) then t=4.95 (in Last sentence.) with fresh playback so monotonic doesn't lock from Next
+        const ctrl6Stops = await runDirectHighlight(
+          c6Spoken,
+          [['First. ', 0.7], ['to-do to-do to-do to-do to-do to-do to-do. ', 4.2], ['Last sentence.', 1.4]],
+          2,
+          []
+        )
+        const ctrl6Dims = await runDirectHighlight(
+          c6Spoken,
+          [['First. ', 0.7], ['to-do to-do to-do to-do to-do to-do to-do. ', 4.2], ['Last sentence.', 1.4]],
+          0,
+          [['beforeLast', 4.5], ['atLast', 4.95]]
+        )
+        const ctrl7 = await runDirectHighlight(
+          'First 5. Todo item is ready. Last sentence.',
+          [['First ', 0.6], ['five', 0.5], ['. ', 0.2], ['to-do', 0.5], [' item is ready. ', 1.5], ['Last sentence.', 1.5]],
+          2,
+          []
+        )
+
+        // Summarized controller check for SHOW: before Todo
+        const rSum = makeReadEnv()
+        const mdSum = rSum.dom.makeDomEl(
+          'div',
+          [
+            rSum.dom.makeDomEl('p', ['First passage']),
+            rSum.dom.makeDomEl('p', ['Todo passage']),
+            rSum.dom.makeDomEl('p', ['Final passage']),
+          ],
+          { classes: ['inert-markdown'] }
+        )
+        const secSum = rSum.dom.makeDomEl('div', [mdSum], { attrs: { 'data-vault-marker': 'ms27' }, rootConnected: true })
+        const tsSum = mkSegTimings([['First sentence. ', 1.5], ['to-do', 0.5], [' item is ready. ', 1.5], ['Last sentence.', 1.5]])
+        rSum.env.onFetch = async url =>
+          isGeminiUrl(url)
+            ? mkGeminiResp(c5Script)
+            : jsonResp({ audio: FAKE_MP3_B64, duration: tsSum.duration, audio_timestamps: { graph_chars: tsSum.graph_chars, graph_times: tsSum.graph_times } })
+        const pSum = rSum.env.window._voice({ item: { id: 's27', label: '#s27' }, prompt: 'Summarize', section: secSum })
+        await flush()
+        const sumTtsText = JSON.parse(rSum.env.fetchCalls.find(c => c.url.includes('/tts')).opts.body).text
+        const aSum = rSum.env.audios[0]
+        aSum.duration = tsSum.duration
+        aSum.onplaying?.()
+        aSum.currentTime = 1.6
+        aSum.ontimeupdate?.()
+        const sumHintAtTodo = rSum.env.window._talker.state.readHint
+        const sumDimAtTodo = dimTextOf(rSum, mdSum, 'talker-voice-dim')
+        aSum.onended?.()
+        await pSum
+        rSum.env.window._talker.dispose()
+
+        check(
+          'V27c: highlight cues match written-audio start and end across all 7 cases (sentence starts, 1-word mid/end, SHOW:, 7 todos, adjacent diff)',
+          {
+            c1: c1.actual,
+            c2: c2.actual,
+            c3: c3.actual,
+            c4: c4.actual,
+            c5: c5.actual,
+            c6: c6.actual,
+            c7: c7.actual,
+            ctrl2Sent: ctrl2Stops.ttsText,
+            ctrl2Stops: ctrl2Stops.stops,
+            ctrl2LightsTodoAsWritten:
+              ctrl2Dims.dims.duringTodo.includes('First sentence.') &&
+              !ctrl2Dims.dims.duringTodo.includes('Todo item is ready.') &&
+              ctrl2Dims.dims.duringTodo.includes('Last sentence.'),
+            ctrl6Stops: ctrl6Stops.stops,
+            ctrl6LightsSevenTodosBeforeLast:
+              !ctrl6Dims.dims.beforeLast.includes('todo todo') && ctrl6Dims.dims.beforeLast.includes('Last sentence.'),
+            ctrl6LightsLastAt495:
+              ctrl6Dims.dims.atLast.includes('todo todo') && !ctrl6Dims.dims.atLast.includes('Last sentence.'),
+            ctrl7Stops: ctrl7.stops,
+            sumTtsText,
+            sumHintAtTodo,
+            sumLightsTodoPassage:
+              sumDimAtTodo.includes('First passage') && !sumDimAtTodo.includes('Todo passage') && sumDimAtTodo.includes('Final passage'),
+          },
+          {
+            c1: c1.expected,
+            c2: c2.expected,
+            c3: c3.expected,
+            c4: c4.expected,
+            c5: c5.expected,
+            c6: c6.expected,
+            c7: c7.expected,
+            ctrl2Sent: 'First sentence. to-do item is ready. Last sentence.',
+            ctrl2Stops: [1.5, 3.5],
+            ctrl2LightsTodoAsWritten: true,
+            ctrl6Stops: [0.7, 4.9],
+            ctrl6LightsSevenTodosBeforeLast: true,
+            ctrl6LightsLastAt495: true,
+            ctrl7Stops: [1.3, 3.3],
+            sumTtsText: 'First sentence. to-do item is ready. Last sentence.',
+            sumHintAtTodo: 'Lit: "Todo passage"',
+            sumLightsTodoPassage: true,
+          }
+        )
+      }
+
+      // Helper for V27d–V27f waiting spoken-status tests
+      const startWait27 = async ({ xaiKey = 'fake-xai-token', sonioxKey = 'fake-soniox-token', sounds = true } = {}) => {
+        const s = makeStep1Env({
+          storageInit: {
+            mindpage_soniox_api_key: sonioxKey,
+            mindpage_xai_api_key: xaiKey,
+            mindpage_talker_sounds: sounds ? '1' : '0',
+          },
+        })
+        let now = 200000
+        vm.runInContext('Date', s.ctx).now = () => now
+        const baseText = `#chat/vault/27 #_agent/vault\n${userTag}[voice] check status`
+        s.env.onCreate = () => {
+          s.env.setItem({ id: 'w27', saved_id: 'ws27', label: '#chat/vault/27', name: '#chat/vault/27', text: baseText, status: '' })
+          return Promise.resolve(undefined)
+        }
+        s.ctx._on_welcome()
+        s.env.window._voice_talk({ item: null, text: 'check status' })
+        await flush()
+        await flush()
+        return {
+          ...s,
+          advance(ms) { now += ms },
+          setStatus(st) {
+            const it = s.env.itemsById.get('w27')
+            it.status = st
+            s.env.rawById.set('w27', { text: it.text, status: st, vaultScan: { candidates: [] } })
+          },
+          poll() { s.env.intervals[0].fn() },
+        }
+      }
+
+      // V27d. Both TTS places (reading + spoken status) send replaced text while cues, DOM highlights, cache key, panel status, and repeat key stay as written
+      {
+        // Place 1: direct reading
+        const r = makeReadEnv()
+        const body = 'Check the todo list. Your todos are done.'
+        const full = `#v27d #_agent/vault\n${uMark27} [voice] check\n${aMark27}\n${encodeInert(body)}`
+        const scanned = scanInert(full)
+        const marker = scanned.vaultScan ? scanned.vaultScan.candidates[0].marker : scanned.candidates[0].marker
+        r.env.setItem({ id: 'v27d', label: '#v27d', text: full }, { id: 'v27d', text: full, vaultScan: scanned })
+        const md = r.dom.makeDomEl('div', [r.dom.makeDomEl('p', [body])], { classes: ['inert-markdown'] })
+        const section = r.dom.makeDomEl('div', [md], { attrs: { 'data-vault-marker': marker }, rootConnected: true })
+        const tsD = mkSegTimings([['Check the to-do list. ', 2.0], ['Your to-dos are done.', 2.0]])
+        r.env.onFetch = async () =>
+          jsonResp({ audio: FAKE_MP3_B64, duration: tsD.duration, audio_timestamps: { graph_chars: tsD.graph_chars, graph_times: tsD.graph_times } })
+        const p1 = r.env.window._voice({ item: { id: 'v27d', label: '#v27d' }, prompt: 'UNUSED', section })
+        await flush()
+        const readSentText = JSON.parse(r.env.fetchCalls[0].opts.body).text
+        const a1 = r.env.audios[0]
+        a1.duration = tsD.duration
+        a1.onplaying?.()
+        const dim1 = dimTextOf(r, md, 'talker-voice-dim-soft')
+        a1.currentTime = 2.5
+        a1.ontimeupdate?.()
+        const dim2 = dimTextOf(r, md, 'talker-voice-dim-soft')
+        a1.onended?.()
+        await p1
+        // Cache replay on identical written text makes 0 extra fetches
+        const p2 = r.env.window._voice({ item: { id: 'v27d', label: '#v27d' }, prompt: 'UNUSED', section })
+        await flush()
+        const fetchCountAfterReplay = r.env.fetchCalls.length
+        r.env.audios[0].onended?.()
+        await p2
+        r.env.window._talker.dispose()
+
+        // Place 2: spoken waiting status
+        const w = await startWait27()
+        w.setStatus('bot-1 is checking todo and todos')
+        w.poll()
+        await flush()
+        await flush()
+        const panelStatusWritten = w.env.window._talker.state.status
+        w.env.audios[0].onended?.()
+        w.advance(5000)
+        // Case-variant repeat of same written text is skipped
+        w.setStatus('BOT-1 is Checking TODO and TODOS')
+        w.poll()
+        await flush()
+        const countAfterCaseRepeat = w.env.fetchCalls.length
+        // Distinct written text ('to-do and to-dos') IS spoken because repeat key stays on text as written
+        w.advance(5000)
+        w.setStatus('bot-1 is checking to-do and to-dos')
+        w.poll()
+        await flush()
+        await flush()
+        w.env.audios[0].onended?.()
+        const statusSentBodies = w.env.fetchCalls.map(c => JSON.parse(c.opts.body))
+        w.env.window._talker.dispose()
+
+        check(
+          'V27d: both TTS places send replaced text while cues, DOM highlights, cache key, panel status, and repeat key stay on text as written',
+          {
+            readSentText,
+            dim1LightsTodoWritten: !dim1.includes('Check the todo list.') && dim1.includes('Your todos are done.'),
+            dim2LightsTodosWritten: dim2.includes('Check the todo list.') && !dim2.includes('Your todos are done.'),
+            fetchCountAfterReplay,
+            panelStatusWritten,
+            countAfterCaseRepeat,
+            statusSentTexts: statusSentBodies.map(b => b.text),
+            statusNoTimestamps: statusSentBodies.every(b => b.with_timestamps === undefined),
+          },
+          {
+            readSentText: 'Check the to-do list. Your to-dos are done.',
+            dim1LightsTodoWritten: true,
+            dim2LightsTodosWritten: true,
+            fetchCountAfterReplay: 1,
+            panelStatusWritten: 'bot-1 is checking todo and todos',
+            countAfterCaseRepeat: 1,
+            statusSentTexts: ['checking to-do and to-dos', 'checking to-do and to-dos'],
+            statusNoTimestamps: true,
+          }
+        )
+      }
+
+      // V27e. Key refusal runs on the exact sent text at direct early check, summarized reading, and spoken status
+      {
+        // 1. Direct early check (key appears ONLY after todo -> to-do replacement)
+        const rDir = makeReadEnv({ xaiKey: 'fake-xai-key', sonioxKey: 'check to-do now' })
+        const dirBody = 'Please check todo now.'
+        const dirFull = `#v27kd #_agent/vault\n${uMark27} [voice] hi\n${aMark27}\n${encodeInert(dirBody)}`
+        const dirScan = scanInert(dirFull)
+        const dirMarker = dirScan.vaultScan ? dirScan.vaultScan.candidates[0].marker : dirScan.candidates[0].marker
+        rDir.env.setItem({ id: 'v27kd', label: '#v27kd', text: dirFull }, { id: 'v27kd', text: dirFull, vaultScan: dirScan })
+        const dirMd = rDir.dom.makeDomEl('div', [rDir.dom.makeDomEl('p', [dirBody])], { classes: ['inert-markdown'] })
+        const dirSec = rDir.dom.makeDomEl('div', [dirMd], { attrs: { 'data-vault-marker': dirMarker }, rootConnected: true })
+        rDir.env.onFetch = async () =>
+          jsonResp({ audio: FAKE_MP3_B64, duration: 1, audio_timestamps: { graph_chars: [], graph_times: [] } })
+        let dirErr = null
+        try {
+          const pDir = rDir.env.window._voice({ item: { id: 'v27kd', label: '#v27kd' }, prompt: 'UNUSED', section: dirSec })
+          pDir.catch(() => {})
+          await flush()
+          rDir.env.audios[0]?.onended?.()
+          await pDir
+        } catch (e) {
+          dirErr = e.message
+        }
+        const dirSnap = [dirErr, rDir.env.fetchCalls.length, rDir.env.window._talker.state.phase, rDir.env.window._talker.state.canPlay]
+        rDir.env.window._talker.dispose()
+
+        // 2. Summarized reading check (Gemini returns written 'todo'; replaced 'to-do' matches saved key -> 0 TTS fetches)
+        const rSumK = makeReadEnv({ xaiKey: 'fake-xai-key', geminiKey: 'fake-gemini-key', sonioxKey: 'check to-do now' })
+        rSumK.env.onFetch = async url =>
+          isGeminiUrl(url)
+            ? mkGeminiResp('Please check todo now.')
+            : jsonResp({ audio: FAKE_MP3_B64, duration: 1, audio_timestamps: { graph_chars: [], graph_times: [] } })
+        let sumErr = null
+        try {
+          const pSumK = rSumK.env.window._voice({ item: { id: 'v27ks', label: '#v27ks' }, prompt: 'Summarize plain item' })
+          pSumK.catch(() => {})
+          await flush()
+          await flush()
+          rSumK.env.audios[0]?.onended?.()
+          await pSumK
+        } catch (e) {
+          sumErr = e.message
+        }
+        const sumTtsFetches = rSumK.env.fetchCalls.filter(c => c.url.includes('/tts')).length
+        const sumSnap = [sumErr, rSumK.env.fetchCalls.length, sumTtsFetches]
+        rSumK.env.window._talker.dispose()
+
+        // 3. Spoken status check (written status does not match key; replaced sent text does -> 0 TTS fetches)
+        const wK = await startWait27({ sonioxKey: 'checking to-do now' })
+        wK.setStatus('bot-1 is checking todo now')
+        wK.poll()
+        await flush()
+        await flush()
+        const statusKeyFetches = wK.env.fetchCalls.length
+        wK.env.window._talker.dispose()
+
+        check(
+          'V27e: saved-key refusal blocks sends matching the replaced sent text at direct early check, summarized reading, and spoken status',
+          { dirSnap, sumSnap, statusKeyFetches },
+          {
+            dirSnap: ['Not spoken: text matched a saved API key.', 0, 'idle', false],
+            sumSnap: ['Not spoken: text matched a saved API key.', 1, 0],
+            statusKeyFetches: 0,
+          }
+        )
+      }
+
+      // V27f. Spoken status of exact 100-char limit holding todo is still spoken (sending 101 chars), while 101-char written status stays refused
+      {
+        const rest100 = ('checking todo ' + 'a'.repeat(86))
+        const rest101 = ('checking todo ' + 'a'.repeat(87))
+        const wLim = await startWait27()
+        wLim.setStatus('bot-1 is ' + rest100)
+        wLim.poll()
+        await flush()
+        await flush()
+        const sent100 = wLim.env.fetchCalls[0] ? JSON.parse(wLim.env.fetchCalls[0].opts.body).text : ''
+        wLim.env.audios[0]?.onended?.()
+        wLim.advance(5000)
+        wLim.setStatus('bot-1 is ' + rest101)
+        wLim.poll()
+        await flush()
+        await flush()
+        const totalFetches = wLim.env.fetchCalls.length
+        wLim.env.window._talker.dispose()
+
+        check(
+          'V27f: 100-char spoken status holding todo is still spoken (101 chars sent) while 101-char written status stays refused',
+          {
+            writtenLens: [rest100.length, rest101.length],
+            totalFetches,
+            sentLen: sent100.length,
+            sentHasHyphenated: sent100.startsWith('checking to-do ') && !/(?<![\p{L}\p{N}_])todo(?![\p{L}\p{N}_])/iu.test(sent100),
+          },
+          {
+            writtenLens: [100, 101],
+            totalFetches: 1,
+            sentLen: 101,
+            sentHasHyphenated: true,
+          }
+        )
+      }
+    }
   }
   console.log(`\n${failures ? `${failures} FAILED` : 'all ok'}`)
   process.exit(failures ? 1 : 0)

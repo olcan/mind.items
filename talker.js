@@ -185,7 +185,9 @@
 //   set to `'LOW'`; default model `gemini-4-carbon`, overridden by a valid `model` block on
 //   `#voice`), joins non-thought `candidates[0].content.parts` text, and parses `SHOW:` cues via
 //   `_talker_voice_parse_script`. Both modes cap spoken text at 12,000 UTF-16 code units, check
-//   all three saved API keys before every request, request xAI TTS with
+//   all three saved API keys before every request, apply `_TALKER_SPOKEN_WORDS` (`todo` -> `to-do`,
+//   `todos` -> `to-dos`, whole words only, applied only to TTS text and checked against saved keys,
+//   with cue offsets shifted into the sent text and restored afterwards), request xAI TTS with
 //   `with_timestamps: true`, align cues to timestamps (direct index when characters match, else
 //   bounded word-by-word alignment skipping bracket tags; missing or malformed timings play
 //   without highlights),
@@ -969,6 +971,7 @@ a::highlight(${_TALKER_HL_DIM}), a ::highlight(${_TALKER_HL_DIM}) { color: rgba(
 a::highlight(${_TALKER_HL_SOFT}), a ::highlight(${_TALKER_HL_SOFT}) { color: rgba(119, 153, 238, 0.50); text-decoration-color: rgba(119, 153, 238, 0.50); }
 :is(code.tag-link, code.command-link)::highlight(${_TALKER_HL_SOFT}), :is(code.tag-link, code.command-link) ::highlight(${_TALKER_HL_SOFT}) { color: rgba(153, 187, 255, 0.50); text-decoration-color: rgba(153, 187, 255, 0.50); }
 [${_TALKER_DIM_ATTR}="soft"] li::marker { color: rgba(221, 221, 221, 0.50); }
+[${_TALKER_DIM_ATTR}] { text-emphasis-color: transparent; box-shadow: 0 0 0 0 transparent; }
 @keyframes talker-voice-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.42; } }
 [${_TALKER_WAIT_ATTR}] { animation: talker-voice-pulse 1.6s ease-in-out 150ms infinite; }
 @media (prefers-reduced-motion: reduce) { [${_TALKER_WAIT_ATTR}] { animation: none; opacity: 0.65; } }
@@ -1141,6 +1144,39 @@ function _talker_spoken_text(raw, maxLen = _TALKER_SPOKEN_MAX) {
     if (lastSpace >= Math.floor(maxLen * 0.8)) out = out.slice(0, lastSpace)
   }
   return out.trimEnd()
+}
+
+const _TALKER_SPOKEN_WORDS = new Map([['todo', 'to-do'], ['todos', 'to-dos']])
+const _TALKER_SPOKEN_WORDS_RE = new RegExp(
+  '(?<![\\p{L}\\p{N}_])(?:' +
+    [..._TALKER_SPOKEN_WORDS.keys()].sort((a, b) => b.length - a.length).map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') +
+    ')(?![\\p{L}\\p{N}_])',
+  'giu'
+)
+
+// Replace whole-word entries in `_TALKER_SPOKEN_WORDS` for TTS only, moving cue offsets into the sent text.
+function _talker_spoken_words(raw, cues = null) {
+  if (typeof raw != 'string' || !raw) return { text: '', cues }
+  const shifts = []
+  const text = raw.replace(_TALKER_SPOKEN_WORDS_RE, (m, off) => {
+    const rep = _TALKER_SPOKEN_WORDS.get(m.toLowerCase())
+    if (rep == null) return m
+    shifts.push([off, off + m.length, rep.length - m.length])
+    return rep
+  })
+  if (!shifts.length) return { text: raw, cues }
+  if (!Array.isArray(cues) || !cues.length) return { text, cues }
+  const moved = cues.map(c => {
+    if (!Number.isInteger(c?.charIndex)) return c
+    const idx = Math.max(0, c.charIndex)
+    let delta = 0
+    for (const [s, e, d] of shifts) {
+      if (e <= idx) delta += d
+      else { if (s < idx) delta += s - idx; break }
+    }
+    return { ...c, charIndex: idx + delta }
+  })
+  return { text, cues: moved }
 }
 
 function _talker_contains_key(text, secrets) {
@@ -4216,6 +4252,9 @@ function _talker_create() {
       try {
         CSS.highlights.delete(otherHl)
         CSS.highlights.set(hlName, new Highlight(...dimRanges))
+        // Force a paint-only style cycle on the frame so WebKit clears stale ::highlight paint.
+        scope.removeAttribute(_TALKER_DIM_ATTR)
+        void scope.offsetWidth
         scope.setAttribute(_TALKER_DIM_ATTR, softDim ? 'soft' : 'hard')
         dimmedEl = scope
         return true
@@ -4791,7 +4830,7 @@ function _talker_create() {
           return
         }
         const postSecrets = liveSecrets()
-        if (_talker_contains_key(rawScript, postSecrets) || _talker_contains_key(spoken, postSecrets)) {
+        if (_talker_contains_key(rawScript, postSecrets) || _talker_contains_key(spoken, postSecrets) || _talker_contains_key(_talker_spoken_words(spoken).text, postSecrets)) {
           endReading({ outcome: 'reject', status: 'Not spoken: text matched a saved API key.' })
           return
         }
@@ -4803,8 +4842,9 @@ function _talker_create() {
         endReading({ outcome: 'reject', status: 'Nothing to speak.' })
         return
       }
+      const tts = _talker_spoken_words(spoken, rawCues)
       const ttsSecrets = liveSecrets()
-      if (_talker_contains_key(rawSource, ttsSecrets) || _talker_contains_key(spoken, ttsSecrets)) {
+      if (_talker_contains_key(rawSource, ttsSecrets) || _talker_contains_key(spoken, ttsSecrets) || _talker_contains_key(tts.text, ttsSecrets)) {
         endReading({ outcome: 'reject', status: 'Not spoken: text matched a saved API key.' })
         return
       }
@@ -4820,7 +4860,7 @@ function _talker_create() {
             Authorization: 'Bearer ' + xaiKey,
           },
           body: JSON.stringify({
-            text: spoken,
+            text: tts.text,
             voice_id: _TALKER_XAI_VOICE,
             language: 'auto',
             with_timestamps: true,
@@ -4877,7 +4917,8 @@ function _talker_create() {
           if (Number.isFinite(lastEnd) && lastEnd > 0) duration = lastEnd
         }
       }
-      const timedCues = _talker_voice_align_cues(spoken, rawCues, graphChars, graphTimes, duration)
+      const timedCues = _talker_voice_align_cues(tts.text, tts.cues, graphChars, graphTimes, duration)
+        .map((c, i) => ({ ...c, charIndex: rawCues[i]?.charIndex ?? c.charIndex }))
       const stopPoints = _talker_voice_stop_points(timedCues, duration)
       const blob = new Blob([bytes], { type: 'audio/mpeg' })
       const blobUrl = URL.createObjectURL(blob)
@@ -6052,6 +6093,7 @@ function _talker_create() {
     if (key === waitSpeech.lastKey) return
     const now = Date.now()
     if (waitSpeech.lastAt != null && now - waitSpeech.lastAt < _TALKER_STATUS_SPEAK_MS) return
+    const ttsText = _talker_spoken_words(spoken).text
     const keys = _talker_read_keys()
     const secrets = [keys.soniox, keys.xai, keys.gemini].filter(Boolean)
     const xaiKey = keys.xai
@@ -6062,7 +6104,8 @@ function _talker_create() {
       !xaiKey ||
       _talker_contains_key(rawStatus, secrets) ||
       _talker_contains_key(narrowed, secrets) ||
-      _talker_contains_key(spoken, secrets)
+      _talker_contains_key(spoken, secrets) ||
+      _talker_contains_key(ttsText, secrets)
     ) {
       return
     }
@@ -6081,7 +6124,7 @@ function _talker_create() {
           Authorization: 'Bearer ' + xaiKey,
         },
         body: JSON.stringify({
-          text: spoken,
+          text: ttsText,
           voice_id: _TALKER_XAI_VOICE,
           language: 'auto',
           output_format: {
@@ -7540,7 +7583,7 @@ function _talker_create() {
     let model = ''
     let cacheKey = ''
     if (isDirect) {
-      if (_talker_contains_key(voiceReply.rawReply, secrets) || _talker_contains_key(voiceReply.spoken, secrets)) {
+      if (_talker_contains_key(voiceReply.rawReply, secrets) || _talker_contains_key(voiceReply.spoken, secrets) || _talker_contains_key(_talker_spoken_words(voiceReply.spoken).text, secrets)) {
         const msg = 'Not spoken: text matched a saved API key.'
         dispatch({ type: 'FAIL', status: msg })
         scheduleCanPlaySync()
