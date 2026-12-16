@@ -4344,27 +4344,43 @@ function _talker_create() {
       return null
     }
     const wantHint = !softDim
-    const idx = _talker_voice_index_text(scope)
-    let cursor = 0
-    const resolved = []
-    for (const cue of cues) {
-      if (!cue || cue.clear) {
-        resolved.push({ clear: true, items: [] })
-        continue
+    let idx, resolved, nodeLens
+    const reindex = () => {
+      idx = _talker_voice_index_text(scope)
+      nodeLens = new Map()
+      for (const n of idx.nodes) if (n && !nodeLens.has(n)) nodeLens.set(n, n.nodeValue?.length ?? -1)
+      let cursor = 0
+      resolved = []
+      for (const cue of cues) {
+        if (!cue || cue.clear) {
+          resolved.push({ clear: true, items: [] })
+          continue
+        }
+        const quotes = Array.isArray(cue.quotes) && cue.quotes.length ? cue.quotes : cue.quote ? [cue.quote] : []
+        const items = []
+        for (const q of quotes) {
+          const hit = _talker_voice_find_quote(idx, q, cursor)
+          if (hit) {
+            cursor = hit.end
+            items.push({ quote: q, range: hit.range, text: wantHint ? _talker_voice_span_text(idx, hit.start, hit.end) : '' })
+          } else {
+            items.push({ quote: q, range: null, text: '' })
+          }
+        }
+        resolved.push({ clear: false, items })
       }
-      const quotes = Array.isArray(cue.quotes) && cue.quotes.length ? cue.quotes : cue.quote ? [cue.quote] : []
-      const items = []
-      for (const q of quotes) {
-        const hit = _talker_voice_find_quote(idx, q, cursor)
-        if (hit) {
-          cursor = hit.end
-          items.push({ quote: q, range: hit.range, text: wantHint ? _talker_voice_span_text(idx, hit.start, hit.end) : '' })
-        } else {
-          items.push({ quote: q, range: null, text: '' })
+    }
+    const ensureIndex = () => {
+      if (!_talker_is_connected_el(scope)) return false
+      for (const [n, len] of nodeLens) {
+        if (n.isConnected === false || (n.nodeValue?.length ?? -1) !== len) {
+          reindex()
+          return true
         }
       }
-      resolved.push({ clear: false, items })
+      return false
     }
+    reindex()
     const liveFor = cueIdx => {
       const entry = resolved[cueIdx]
       if (!entry || entry.clear) return { clear: true, ranges: [], found: [], missing: [] }
@@ -4400,6 +4416,7 @@ function _talker_create() {
       return _talker_voice_scroll_range(ranges[0], { panelTop })
     }
     return {
+      ensureIndex,
       paint(cueIdx) {
         const cue = cues[cueIdx]
         if (!cue) {
@@ -4554,7 +4571,9 @@ function _talker_create() {
       if (awayHint(read)) setReadHint(_TALKER_VOICE_HINT_AWAY)
       return
     }
-    if (cueChanged || rebound) {
+    const rebuilt = !rebound && (cueChanged || fromSeek) && activeIdx >= 0 &&
+      !read.cues[activeIdx]?.clear && read.cueSync.ensureIndex()
+    if (cueChanged || rebound || rebuilt) {
       read.lastCueIdx = activeIdx
       if (activeIdx >= 0) {
         const res = read.cueSync.paint(activeIdx)
