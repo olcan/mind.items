@@ -971,6 +971,7 @@ a::highlight(${_TALKER_HL_DIM}), a ::highlight(${_TALKER_HL_DIM}) { color: rgba(
 a::highlight(${_TALKER_HL_SOFT}), a ::highlight(${_TALKER_HL_SOFT}) { color: rgba(119, 153, 238, 0.50); text-decoration-color: rgba(119, 153, 238, 0.50); }
 :is(code.tag-link, code.command-link)::highlight(${_TALKER_HL_SOFT}), :is(code.tag-link, code.command-link) ::highlight(${_TALKER_HL_SOFT}) { color: rgba(153, 187, 255, 0.50); text-decoration-color: rgba(153, 187, 255, 0.50); }
 [${_TALKER_DIM_ATTR}="soft"] li::marker { color: rgba(221, 221, 221, 0.50); }
+[${_TALKER_DIM_ATTR}] { text-emphasis-color: transparent; box-shadow: 0 0 0 0 transparent; }
 @keyframes talker-voice-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.42; } }
 [${_TALKER_WAIT_ATTR}] { animation: talker-voice-pulse 1.6s ease-in-out 150ms infinite; }
 @media (prefers-reduced-motion: reduce) { [${_TALKER_WAIT_ATTR}] { animation: none; opacity: 0.65; } }
@@ -4251,6 +4252,10 @@ function _talker_create() {
       try {
         CSS.highlights.delete(otherHl)
         CSS.highlights.set(hlName, new Highlight(...dimRanges))
+        // a workaround for an iPhone, where old dim paint stayed on text that had left the ranges
+        // (cause not established): a style cycle on the frame after the new ranges; the read can lay out
+        scope.removeAttribute(_TALKER_DIM_ATTR)
+        void scope.offsetWidth
         scope.setAttribute(_TALKER_DIM_ATTR, softDim ? 'soft' : 'hard')
         dimmedEl = scope
         return true
