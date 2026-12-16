@@ -1081,6 +1081,18 @@ function __render(widget, widget_item) {
   let last_unchoose_time = 0
   let chosen = false // also track chosen state to ignore unchoose-only events
 
+  // a bin takes a row only when the row is dragged INTO it (the owner, 2026-12-16: a row grabbed
+  // on the right "can be already on top of bin so it can't be dropped again at the same place").
+  // The bins open over the right part of the list, so a row pressed there had a bin under the
+  // pointer at once: Sortable put it in within a few tens of ms of the drag's start, and a release
+  // ran the bin's action. A drag pressed and started at or right of the list's edge (onStart, with
+  // the bins laid out) now puts the bins to sleep: they refuse the row (their `put` below, which
+  // covers both of Sortable's ways in: the element under the pointer and the nearest empty
+  // list) and are drawn grey (todoer-widget.html). They wake once the pointer is left of the
+  // list's right edge; a release in place before that leaves the row where it was. The moves are
+  // heard on the document on the start event's own type (pointer, touch or mouse move, Sortable's
+  // own choice for this browser)
+  let press_x = null, wake_type = null
   const event_x = ev => (ev?.touches?.[0] ?? ev?.changedTouches?.[0] ?? ev)?.clientX
   const wake_bins = ev => {
     const x = ev.isPrimary === false ? null : event_x(ev)
@@ -1088,7 +1100,10 @@ function __render(widget, widget_item) {
   }
   const wake_off = () => {
     widget.classList.remove('bins-asleep')
-    for (const type of ['pointermove', 'touchmove']) document.removeEventListener?.(type, wake_bins, true)
+    press_x = null
+    if (!wake_type) return
+    document.removeEventListener(wake_type, wake_bins, true)
+    wake_type = null
   }
 
   // initialize sortable objects attached to list elements
@@ -1225,15 +1240,16 @@ function __render(widget, widget_item) {
       // debug('onChoose', e.originalEvent.clientX, e.originalEvent.clientY)
       chosen = true
       last_choose_time = Date.now()
+      press_x = e.originalEvent?.pressX ?? event_x(e.originalEvent)
       // widget.classList.add('dragging')
     },
     onStart: e => {
       // debug('onStart', e.originalEvent.clientX, e.originalEvent.clientY)
       widget.classList.add('dragging')
-      const x = event_x(e.originalEvent)
-      if (typeof x == 'number' && typeof list.getBoundingClientRect == 'function' && x >= list.getBoundingClientRect().right) {
+      const x = event_x(e.originalEvent), type = e.originalEvent?.type
+      if (typeof press_x == 'number' && typeof x == 'number' && type && Math.min(press_x, x) >= list.getBoundingClientRect().right) {
         widget.classList.add('bins-asleep')
-        for (const type of ['pointermove', 'touchmove']) document.addEventListener(type, wake_bins, true)
+        document.addEventListener((wake_type = type), wake_bins, true)
       }
     },
     onUnchoose: e => {
@@ -2447,7 +2463,7 @@ function _grab_on_sideways_touch(list) {
       if (!press || e.pointerId != press.id) return
       const sideways = _sideways(e.clientX - press.x, e.clientY - press.y)
       if (sideways === null) return
-      const { target } = press
+      const { target, x: pressX } = press
       press = null // classified either way
       const sortable = list.sortable
       const row = Sortable.dragged // the row of the pending (or cancelled) press, if any
@@ -2461,7 +2477,7 @@ function _grab_on_sideways_touch(list) {
       sortable.option('delay', 0)
       try {
         const { clientX, clientY } = e
-        sortable._onTapStart({ type: 'pointerdown', pointerType: 'touch', button: 0, cancelable: true, target, clientX, clientY })
+        sortable._onTapStart({ type: 'pointerdown', pointerType: 'touch', button: 0, cancelable: true, target, clientX, clientY, pressX })
       } finally {
         sortable.option('delay', delay)
       }
