@@ -37053,7 +37053,12 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       removeChild(c) { const i = this.children.indexOf(c); if (i >= 0) this.children.splice(i, 1); c.parentElement = c.parentNode = null; return c }
       prepend(...xs) { for (const x of xs.reverse()) if (typeof x != 'string') this.insertBefore(x, this.children[0] ?? null) }
       remove() { this.parentElement?.removeChild(this) }
-      addEventListener() {}
+      addEventListener(t, fn, cap = false) { (this._listeners ??= []).push({ t, fn, cap }) }
+      removeEventListener(t, fn, cap = false) {
+        const ls = this._listeners ?? []
+        const i = ls.findIndex(l => l.t == t && l.fn === fn && l.cap === cap)
+        if (i >= 0) ls.splice(i, 1)
+      }
       getBoundingClientRect() { return { width: this._width ? this._width(this) : 0, right: this._right ?? 0 } }
       closest(s) { for (let cur = this; cur; cur = cur.parentElement) if (s.split(',').some(p => matchSel(cur, p.trim()))) return cur; return null }
       querySelectorAll(sel) {
@@ -38525,6 +38530,35 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       fireDoc({ type: 'mousemove', clientX: 189 })
       const mouseWoke = snap()
       unchoose()
+      // Sleeping mouse release stops just the one ensuing widget-targeted click; awake/touch add nothing; no-click cleans up on timer
+      const clickListeners = () => (w.mainW._listeners ?? []).filter(l => l.t == 'click')
+      const fireClick = target => {
+        let stopped = false
+        for (const l of clickListeners().slice()) l.fn({ type: 'click', target, stopPropagation: () => { stopped = true } })
+        return stopped
+      }
+      sList._right = 200
+      drive({ type: 'pointerdown', clientX: 220 }, { type: 'pointermove', clientX: 226 })
+      sOpts.onUnchoose({ to: sList, originalEvent: { type: 'mouseup' } })
+      const asleepMouseClickArmed = clickListeners().length
+      const childClickStopped = fireClick(sList)
+      const widgetClickStopped = fireClick(w.mainW)
+      const secondWidgetClickStopped = fireClick(w.mainW)
+      const clickListenersAfterConsume = clickListeners().length
+      // No-click cleanup via zero-delay timer
+      drive({ type: 'pointerdown', clientX: 220 }, { type: 'pointermove', clientX: 226 })
+      const timersBefore = w.timers.length
+      sOpts.onUnchoose({ to: sList, originalEvent: { type: 'mouseup' } })
+      const noClickArmed = clickListeners().length
+      while (w.timers.length > timersBefore) w.timers.pop()()
+      const afterTimerClean = [clickListeners().length, fireClick(w.mainW)]
+      // Awake mouse release and sleeping touch release add no click listener
+      drive({ type: 'pointerdown', clientX: 195 }, { type: 'pointermove', clientX: 205 })
+      sOpts.onUnchoose({ to: sList, originalEvent: { type: 'mouseup' } })
+      const awakeMouseListeners = clickListeners().length
+      drive({ type: 'touchstart', touches: [{ clientX: 230 }] }, { type: 'touchmove', touches: [{ clientX: 236 }] })
+      sOpts.onUnchoose({ to: sList, originalEvent: { type: 'touchend' } })
+      const asleepTouchListeners = clickListeners().length
       check(
         'bins-asleep: sleeps only when press and start are at or right of edge, wakes on start event type, cleans up on unchoose',
         {
@@ -38532,6 +38566,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           atEdge, afterEdgeUnchoose, sidewaysLeftPress, sidewaysRightPress,
           rightPressLeftStart, touchStart, touchStillRight, touchWoke,
           mouseStart, mouseLiveRight, mouseWoke,
+          asleepMouseClickArmed, childClickStopped, widgetClickStopped, secondWidgetClickStopped,
+          clickListenersAfterConsume, noClickArmed, afterTimerClean, awakeMouseListeners, asleepTouchListeners,
         },
         {
           leftPressRightStart: [false, []],
@@ -38549,6 +38585,15 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           mouseStart: [true, [['mousemove', true]]],
           mouseLiveRight: [true, [['mousemove', true]]],
           mouseWoke: [false, []],
+          asleepMouseClickArmed: 1,
+          childClickStopped: false,
+          widgetClickStopped: true,
+          secondWidgetClickStopped: false,
+          clickListenersAfterConsume: 0,
+          noClickArmed: 1,
+          afterTimerClean: [0, false],
+          awakeMouseListeners: 0,
+          asleepTouchListeners: 0,
         }
       )
     }

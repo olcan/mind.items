@@ -1262,6 +1262,12 @@ function __render(widget, widget_item) {
       if (refused) widget._dndRefused = true
       else delete widget._dndRefused
       widget.classList.remove('dragging')
+      if (dragged && widget.classList.contains('bins-asleep') && e.originalEvent?.type == 'mouseup') {
+        // mouseup over a sibling bin targets the click at the widget itself, bypassing the row's stop
+        const drop_click = ev => ev.target === widget && (ev.stopPropagation(), widget.removeEventListener('click', drop_click))
+        widget.addEventListener('click', drop_click)
+        setTimeout(() => widget.removeEventListener('click', drop_click), 0)
+      }
       wake_off()
       // the drag's result, for every render of this widget until a save persists it (see
       // __render and the save task's end), for a drop back INTO the list only: a rebuilt list
