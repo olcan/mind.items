@@ -4252,7 +4252,8 @@ function _talker_create() {
       try {
         CSS.highlights.delete(otherHl)
         CSS.highlights.set(hlName, new Highlight(...dimRanges))
-        // Force a paint-only style cycle on the frame so WebKit clears stale ::highlight paint.
+        // a workaround for an iPhone, where old dim paint stayed on text that had left the ranges
+        // (cause not established): a style cycle on the frame after the new ranges; the read can lay out
         scope.removeAttribute(_TALKER_DIM_ATTR)
         void scope.offsetWidth
         scope.setAttribute(_TALKER_DIM_ATTR, softDim ? 'soft' : 'hard')

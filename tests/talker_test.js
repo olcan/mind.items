@@ -18361,6 +18361,214 @@ async function main() {
           }
         )
       }
+ 
+      // V28. Repaint step on each dim-range change: removes data-talker-voice-dim, forces a style flush while absent,
+      //      and sets it back with a paint-affecting CSS declaration tied to that attribute (no opacity/layer/scroll change)
+      {
+        const css = pure._talker_css()
+        const dimRuleMatch = css.match(/\[data-talker-voice-dim\]\s*\{([^}]*)\}/)
+        const dimRuleBody = dimRuleMatch ? dimRuleMatch[1] : ''
+        const cssOk = {
+          hasTextEmphasisColor: /text-emphasis-color\s*:\s*transparent/i.test(dimRuleBody),
+          hasBoxShadow: /box-shadow\s*:\s*0\s+0\s+0\s+0\s+transparent/i.test(dimRuleBody),
+          noOpacityOrLayer: !/(?:opacity|transform|will-change|text-shadow)/i.test(dimRuleBody),
+        }
+
+        const r = makeReadEnv()
+        const md = r.dom.makeDomEl(
+          'div',
+          [
+            r.dom.makeDomEl('p', ['Repaint alpha passage first.']),
+            r.dom.makeDomEl('p', ['Repaint beta passage second.']),
+            r.dom.makeDomEl('p', ['Repaint gamma passage third.']),
+          ],
+          { classes: ['inert-markdown'] }
+        )
+        const section = r.dom.makeDomEl('div', [md], { attrs: { 'data-vault-marker': 'm28s' }, rootConnected: true })
+        const flushes = []
+        Object.defineProperty(md, 'offsetWidth', {
+          configurable: true,
+          get() {
+            flushes.push({
+              attr: md.getAttribute('data-talker-voice-dim'),
+              hlRanges: r.dom.highlights.get('talker-voice-dim')?.ranges?.length ?? 0,
+              scrollTop: r.env.document.body.scrollTop,
+            })
+            return 390
+          },
+        })
+        r.env.document.body.scrollTop = 120
+
+        const script = [
+          'SHOW: Repaint alpha passage first.',
+          'Alpha spoken first.',
+          'SHOW: Repaint beta passage second.',
+          'Beta spoken second.',
+          'SHOW: Repaint gamma passage third.',
+          'Gamma spoken third.',
+        ].join('\n')
+        const parsed = pure._talker_voice_parse_script(script)
+        const ts = mkTimings(parsed.spoken, 9)
+        const aligned = pure._talker_voice_align_cues(parsed.spoken, parsed.cues, ts.graph_chars, ts.graph_times, ts.duration)
+        r.env.onFetch = async url =>
+          isGeminiUrl(url)
+            ? mkGeminiResp(script)
+            : jsonResp({
+                audio: FAKE_MP3_B64,
+                duration: ts.duration,
+                audio_timestamps: { graph_chars: ts.graph_chars, graph_times: ts.graph_times },
+              })
+
+        r.dom.mutations.length = 0
+        const p = r.env.window._voice({ item: { id: 'v28s', label: '#v28s' }, prompt: 'Summarize repaint', section })
+        await flush()
+        await flush()
+        const beforePlayCount = flushes.length
+        const a = r.env.audios[0]
+        a.duration = ts.duration
+        a.onplaying?.()
+        const afterCue0 = {
+          count: flushes.length,
+          last: flushes[flushes.length - 1] ?? null,
+          dimAttr: md.getAttribute('data-talker-voice-dim'),
+          scrollTop: r.env.document.body.scrollTop,
+          dimmed: (r.dom.highlights.get('talker-voice-dim')?.ranges ?? []).map(rg => r.dom.textOfRange(md, rg)).join('|'),
+        }
+
+        // Steady 50 ms ticks without cue change must not flush again
+        for (let t = 0; t < 3; t++) {
+          for (const iv of r.env.intervals) if (!iv.cleared && iv.ms === 50) iv.fn()
+        }
+        const afterSteadyTicks = flushes.length
+
+        // Natural advance to cue 1
+        a.currentTime = aligned[1].at + 0.05
+        a.ontimeupdate?.()
+        const afterCue1 = {
+          count: flushes.length,
+          last: flushes[flushes.length - 1] ?? null,
+          dimAttr: md.getAttribute('data-talker-voice-dim'),
+          scrollTop: r.env.document.body.scrollTop,
+          dimmed: (r.dom.highlights.get('talker-voice-dim')?.ranges ?? []).map(rg => r.dom.textOfRange(md, rg)).join('|'),
+        }
+
+        // Next to cue 2
+        r.env.clickButton('Next')
+        const afterNext = {
+          count: flushes.length,
+          last: flushes[flushes.length - 1] ?? null,
+          dimAttr: md.getAttribute('data-talker-voice-dim'),
+          scrollTop: r.env.document.body.scrollTop,
+          dimmed: (r.dom.highlights.get('talker-voice-dim')?.ranges ?? []).map(rg => r.dom.textOfRange(md, rg)).join('|'),
+        }
+
+        // Back to cue 1
+        r.env.clickButton('Back')
+        const afterBack = {
+          count: flushes.length,
+          last: flushes[flushes.length - 1] ?? null,
+          dimAttr: md.getAttribute('data-talker-voice-dim'),
+          scrollTop: r.env.document.body.scrollTop,
+          dimmed: (r.dom.highlights.get('talker-voice-dim')?.ranges ?? []).map(rg => r.dom.textOfRange(md, rg)).join('|'),
+        }
+
+        r.env.clickButton('Stop')
+        await p
+        const afterStop = {
+          count: flushes.length,
+          dimAttr: md.getAttribute('data-talker-voice-dim'),
+          hlSize: r.dom.highlights.size,
+          scrollTop: r.env.document.body.scrollTop,
+          badMuts: r.dom.mutations.filter(
+            m =>
+              m.type !== 'attributes' ||
+              m.target !== md ||
+              (m.attributeName !== 'class' && m.attributeName !== 'data-talker-voice-dim' && m.attributeName !== 'data-talker-voice-wait')
+          ).length,
+        }
+        r.env.window._talker.dispose()
+
+        // Direct mode (soft dim): also runs once per sentence change
+        const rDir = makeReadEnv()
+        const dirBody = 'Direct first line. Direct second line.'
+        const dirFull = `#v28d #_agent/vault\n${uMark27} [voice] read\n${aMark27}\n${encodeInert(dirBody)}`
+        const dirScan = scanInert(dirFull)
+        const dirMarker = dirScan.vaultScan ? dirScan.vaultScan.candidates[0].marker : dirScan.candidates[0].marker
+        rDir.env.setItem({ id: 'v28d', label: '#v28d', text: dirFull }, { id: 'v28d', text: dirFull, vaultScan: dirScan })
+        const dirMd = rDir.dom.makeDomEl('div', [rDir.dom.makeDomEl('p', [dirBody])], { classes: ['inert-markdown'] })
+        const dirSec = rDir.dom.makeDomEl('div', [dirMd], { attrs: { 'data-vault-marker': dirMarker }, rootConnected: true })
+        const dirFlushes = []
+        Object.defineProperty(dirMd, 'offsetWidth', {
+          configurable: true,
+          get() {
+            dirFlushes.push({
+              attr: dirMd.getAttribute('data-talker-voice-dim'),
+              hlRanges: rDir.dom.highlights.get('talker-voice-dim-soft')?.ranges?.length ?? 0,
+            })
+            return 390
+          },
+        })
+        const dirTs = mkTimings(dirBody, 4)
+        rDir.env.onFetch = async () =>
+          jsonResp({
+            audio: FAKE_MP3_B64,
+            duration: dirTs.duration,
+            audio_timestamps: { graph_chars: dirTs.graph_chars, graph_times: dirTs.graph_times },
+          })
+        const pDir = rDir.env.window._voice({ item: { id: 'v28d', label: '#v28d' }, prompt: 'UNUSED', section: dirSec })
+        await flush()
+        rDir.env.audios[0].duration = dirTs.duration
+        rDir.env.audios[0].onplaying?.()
+        rDir.env.clickButton('Next')
+        const dirAfterNext = {
+          count: dirFlushes.length,
+          attrsDuringFlush: dirFlushes.map(f => f.attr),
+          dimAttr: dirMd.getAttribute('data-talker-voice-dim'),
+        }
+        rDir.env.clickButton('Stop')
+        await pDir
+        rDir.env.window._talker.dispose()
+
+        check(
+          'V28: applyReadDim flushes style between removing and setting data-talker-voice-dim once per dim-range change, leaving ranges, dim attr, and scrollTop intact',
+          { cssOk, beforePlayCount, afterCue0, afterSteadyTicks, afterCue1, afterNext, afterBack, afterStop, dirAfterNext },
+          {
+            cssOk: { hasTextEmphasisColor: true, hasBoxShadow: true, noOpacityOrLayer: true },
+            beforePlayCount: 0,
+            afterCue0: {
+              count: 1,
+              last: { attr: null, hlRanges: 1, scrollTop: 120 },
+              dimAttr: 'hard',
+              scrollTop: 120,
+              dimmed: 'Repaint beta passage second.Repaint gamma passage third.',
+            },
+            afterSteadyTicks: 1,
+            afterCue1: {
+              count: 2,
+              last: { attr: null, hlRanges: 2, scrollTop: 120 },
+              dimAttr: 'hard',
+              scrollTop: 120,
+              dimmed: 'Repaint alpha passage first.|Repaint gamma passage third.',
+            },
+            afterNext: {
+              count: 3,
+              last: { attr: null, hlRanges: 1, scrollTop: 120 },
+              dimAttr: 'hard',
+              scrollTop: 120,
+              dimmed: 'Repaint alpha passage first.Repaint beta passage second.',
+            },
+            afterBack: {
+              count: 4,
+              last: { attr: null, hlRanges: 2, scrollTop: 120 },
+              dimAttr: 'hard',
+              scrollTop: 120,
+              dimmed: 'Repaint alpha passage first.|Repaint gamma passage third.',
+            },
+            afterStop: { count: 4, dimAttr: null, hlSize: 0, scrollTop: 120, badMuts: 0 },
+            dirAfterNext: { count: 2, attrsDuringFlush: [null, null], dimAttr: 'soft' },
+          }
+        )
+      }
     }
   }
   console.log(`\n${failures ? `${failures} FAILED` : 'all ok'}`)

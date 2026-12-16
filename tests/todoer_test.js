@@ -12493,6 +12493,35 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           { prevented: true, forwarded: 0, res: null, actions: [['bell-click', 'dlBell']], selected: [] },
         ])
 
+      // 8a2. _window_target asks window._mindboxTerms when available (two-ID quoted query) and falls back to space split when absent
+      {
+        const { s, sharedWin, send } = setupKeys()
+        const t0 = s.makeItem('t0', { saved_id: 'saved0', name: 'id:saved0' })
+        const t1 = s.makeItem('t1', { saved_id: 'saved1', name: 'id:saved1' })
+        s.items.set('id:saved0', t0)
+        s.items.set('id:saved1', t1)
+        s.makeWidget({ rows: [{ id: 't0' }, { id: 't1' }] })
+        const quotedTwoId = '"ref id:saved0 note" id:saved1'
+        sharedWin._mindboxTerms = q => (q === quotedTwoId ? ['"ref"id:saved0"note', 'id:saved1'] : q.trim().split(/\s+/).filter(Boolean))
+        s.setBox(quotedTwoId)
+        const withHook = send('KeyD')
+        await tick()
+        const actsWithHook = s.actions.slice()
+        // without _mindboxTerms (older app), the same two-ID input falls back to space split and completes t0
+        const f = setupKeys()
+        const f0 = f.s.makeItem('t0', { saved_id: 'saved0', name: 'id:saved0' })
+        const f1 = f.s.makeItem('t1', { saved_id: 'saved1', name: 'id:saved1' })
+        f.s.items.set('id:saved0', f0)
+        f.s.items.set('id:saved1', f1)
+        f.s.makeWidget({ rows: [{ id: 't0' }, { id: 't1' }] })
+        f.s.setBox(quotedTwoId)
+        const fallback = f.send('KeyD')
+        await tick()
+        check('row keys with _mindboxTerms: two-ID quoted query completes the unquoted second todo (not the quoted first); without _mindboxTerms the same input falls back to space split and completes the first',
+          [withHook.prevented, actsWithHook, fallback.prevented, f.s.actions],
+          [true, [['complete', 't1', '#todo t1']], true, [['complete', 't0', '#todo t0']]])
+      }
+
       // 8b. Not the rows': empty box or unlisted item -> forwarded with default left
       {
         const { s, priorCalls, send } = setupKeys()
@@ -23226,6 +23255,42 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           got(''),
         ],
         ['wt1', 'wt1', 'wt1', 'wt1', null, null, null, null, null]
+      )
+    }
+
+    // 63b. Linked windows: _window_target asks window._mindboxTerms so `"" #own` completes own (not partner's peer);
+    //      without _mindboxTerms, _window_target itself falls back to space split (#own extra -> own, `"" #own` -> null)
+    {
+      const bus = makeBus()
+      const a = makeWindow(bus, { id: 'A' })
+      const b = makeWindow(bus, { id: 'B' })
+      a.makeItem('own', { saved_id: 's_own', name: '#own' })
+      a.makeItem('peer', { saved_id: 's_peer', name: '#peer' })
+      b.makeItem('own', { saved_id: 's_own', name: '#own' })
+      b.makeItem('peer', { saved_id: 's_peer', name: '#peer' })
+      a.makeWidget({ rows: [{ id: 'own' }, { id: 'peer' }] })
+      b.makeWidget({ rows: [{ id: 'own' }, { id: 'peer' }] })
+      const doneHits = []
+      a.env._complete_todo = it => (doneHits.push(it.id), true)
+      a.env._start_windows()
+      b.env._start_windows()
+      bus.flush()
+      a.setBox('#todo'); a.env._on_search('#todo')
+      b.setBox('#peer'); b.env._on_search('#peer')
+      a.env._send_press(); bus.flush()
+      a.env._row_keys()
+      a.win._mindboxTerms = q => (q === '"" #own' ? ['#own'] : q.trim().split(/\s+/).filter(Boolean))
+      a.setBox('"" #own'); a.env._on_search('"" #own'); bus.flush()
+      let prevented = false
+      a.win._on_key('KeyD', { key: 'd', code: 'KeyD', preventDefault: () => { prevented = true } })
+      await Promise.resolve(); await Promise.resolve(); bus.flush()
+      delete a.win._mindboxTerms
+      const fallbackTarget = a.env._window_target('#own extra')?.id ?? null
+      const fallbackEmptyPair = a.env._window_target('"" #own')?.id ?? null
+      check(
+        'windows _mindboxTerms linked action: `"" #own` completes own (not linked partner peer); without _mindboxTerms, _window_target falls back to space split (`#own extra` -> own, `"" #own` -> null)',
+        [prevented, doneHits, fallbackTarget, fallbackEmptyPair],
+        [true, ['own'], 'own', null]
       )
     }
 
