@@ -7385,18 +7385,20 @@ function _wrap_click(windows, prop, slot, handler) {
   return true
 }
 
-const _LINE_HL = 'todoer-line', _LINE_HL_CSS = '::highlight(todoer-line) { background-color: rgba(255, 214, 102, 0.28); }'
+const _LINE_HL = 'todoer-line', _LINE_DIM_ATTR = 'data-todoer-line-dim'
+const _LINE_HL_CSS = `::highlight(${_LINE_HL}) { color: rgba(221, 221, 221, 0.25); text-decoration-color: rgba(221, 221, 221, 0.25); } a::highlight(${_LINE_HL}), a ::highlight(${_LINE_HL}) { color: rgba(119, 153, 238, 0.25); text-decoration-color: rgba(119, 153, 238, 0.25); } :is(code.tag-link, code.command-link)::highlight(${_LINE_HL}), :is(code.tag-link, code.command-link) ::highlight(${_LINE_HL}) { color: rgba(153, 187, 255, 0.25); text-decoration-color: rgba(153, 187, 255, 0.25); } [${_LINE_DIM_ATTR}] li::marker { color: rgba(221, 221, 221, 0.25); } [${_LINE_DIM_ATTR}] { text-emphasis-color: transparent; box-shadow: 0 0 0 0 transparent; }`
 
-function _line_range(root, want, norm) {
+function _line_range(root, want, norm, wantRes) {
   if (!root || !want) return null
-  let cur = [], plain = '', titled = '', seen = null, hit = null, nHit = 0
+  let cur = [], plain = '', titled = '', seen = null, hit = null, nHit = 0, first = null, last = null
   const flush = () => {
-    if (cur.length && (norm(plain) == want || norm(titled) == want) && ++nHit == 1) hit = cur
+    if (cur.length && (norm(plain) == want || norm(titled) == want || (wantRes && norm(titled) == wantRes)) && ++nHit == 1) hit = cur
     cur = []; plain = ''; titled = ''; seen = null
   }
   const walk = (el, mark) => {
     for (const n of el.childNodes ?? []) {
       if (n.nodeType === 3 && n.nodeValue) {
+        if (/\S/.test(n.nodeValue)) { if (!first) first = n; last = n }
         cur.push({ n, t: n.nodeValue }); plain += n.nodeValue
         if (mark) { if (seen !== mark) { titled += mark.getAttribute('title'); seen = mark } } else { titled += n.nodeValue; seen = null }
       } else if (n.nodeType === 1 && !n.hidden && !/^(?:SCRIPT|STYLE|NOSCRIPT|TEMPLATE|SVG)$/.test(n.tagName) && !n.classList?.contains('child-tag') && !(typeof getComputedStyle == 'function' && getComputedStyle(n).display == 'none')) {
@@ -7410,14 +7412,20 @@ function _line_range(root, want, norm) {
   if (nHit != 1) return null
   const a = hit.find(p => /\S/.test(p.t)), b = hit.findLast(p => /\S/.test(p.t))
   if (!a || !b) return null
-  const r = document.createRange(); r.setStart(a.n, a.t.search(/\S/)); r.setEnd(b.n, b.t.trimEnd().length)
-  return r
+  const aOff = a.t.search(/\S/), bOff = b.t.trimEnd().length
+  const r = document.createRange(); r.setStart(a.n, aOff); r.setEnd(b.n, bOff)
+  const rest = []
+  if (first !== a.n) { const x = document.createRange(); x.setStart(root, 0); x.setEndBefore(a.n); rest.push(x) }
+  if (last !== b.n) { const x = document.createRange(); x.setStartAfter(b.n); x.setEnd(root, root.childNodes.length); rest.push(x) }
+  return { range: r, rest }
 }
 
 function _clear_line_light() {
   const w = typeof window != 'undefined' ? window._todoer_windows : null
+  const el = w?.light?.el
   if (w) w.light = null
   try { if (typeof CSS != 'undefined' && CSS?.highlights) CSS.highlights.delete(_LINE_HL) } catch (e) {}
+  try { el?.removeAttribute?.(_LINE_DIM_ATTR) } catch (e) {}
 }
 
 function _light_line(item, raw) {
@@ -7425,22 +7433,35 @@ function _light_line(item, raw) {
   const w = typeof window != 'undefined' ? window._todoer_windows : null
   if (!w || !item || typeof raw != 'string' || !raw) return
   const line = raw.replace(/\r$/, ''), lines = String(item.text ?? '').split(/\r?\n/)
-  if (!lines.includes(line)) return
+  const idx = lines.indexOf(line)
+  if (idx < 0) return
   const norm = s => String(s ?? '').replace(/[*_~`]/g, '').replace(/\s+/g, ' ').trim()
   const key = s => norm(String(s ?? '').trim().replace(/^(?:>\s*)+/, '').replace(/^(?:#{1,6}\s+|(?:[-*+]|\d+\.)\s+(?:\[[ xX]\]\s+)?)/, '').replace(/\[([^\]\[]+)\]\((?:[^()\s]+(?:\([^()\s]*\)[^()\s]*)*)(?:\s+"[^"]*")?\)/g, '$1').replace(/\[([^\]\[]+)\]\[[^\]]*\]/g, '$1'))
   const want = key(line)
   if (!want || lines.filter(l => key(l) == want).length != 1) return
+  const label = item.label
+  const resText = label && typeof _replace_tags == 'function' && typeof _resolve_tag == 'function'
+    ? _replace_tags(lines.join('\n'), '(^|\\s|\\()(#/[^#\\s<>&?!,.;:"\'`(){}\\[\\]]+)', (m, pfx, tag, off, orig) => (orig.slice(0, off + pfx.length).trimEnd().endsWith('](') ? m : pfx + (_resolve_tag(label, tag) ?? tag)))
+    : null
+  const rlines = resText ? resText.split('\n') : lines
+  const wantRes = key(rlines[idx])
+  if (rlines.filter(l => key(l) == wantRes).length != 1) return
   const light = (w.light = { id: item.id })
   _update_dom().then(() => {
     if (w.light !== light) return
     const t = document.querySelector('.column:not(.hidden) .container.target') ?? document.querySelector('.container.target')
     const root = t?.getAttribute('data-item-id') == item.id ? t.querySelector('.item > .content') : null
-    const range = root && typeof CSS != 'undefined' && CSS?.highlights && typeof Highlight == 'function' ? _line_range(root, want, norm) : null
-    if (!range) return (w.light = null)
-    let st = document.getElementById('todoer-line-light-style')
-    if (!st) { st = document.createElement('style'); st.id = 'todoer-line-light-style'; document.head.appendChild(st) }
-    if (st.textContent != _LINE_HL_CSS) st.textContent = _LINE_HL_CSS
-    CSS.highlights.set(_LINE_HL, new Highlight(range))
+    const hit = root && typeof CSS != 'undefined' && CSS?.highlights && typeof Highlight == 'function' ? _line_range(root, want, norm, wantRes != want ? wantRes : null) : null
+    if (!hit) return (w.light = null)
+    const { range, rest } = hit
+    if (rest.length) {
+      let st = document.getElementById('todoer-line-light-style')
+      if (!st) { st = document.createElement('style'); st.id = 'todoer-line-light-style'; document.head.appendChild(st) }
+      if (st.textContent != _LINE_HL_CSS) st.textContent = _LINE_HL_CSS
+      CSS.highlights.set(_LINE_HL, new Highlight(...rest))
+      root.removeAttribute?.(_LINE_DIM_ATTR); void root.offsetWidth; root.setAttribute?.(_LINE_DIM_ATTR, '')
+      light.el = root
+    } else w.light = null
     const r = range.getBoundingClientRect?.(), vh = typeof visualViewport != 'undefined' ? visualViewport?.height : innerHeight
     if (r?.height > 0 && vh > 0 && (r.top < 80 || r.bottom > vh - 60)) {
       const to = Math.max(0, document.body.scrollTop + r.top - vh / 3)

@@ -31441,56 +31441,92 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           bus.flush()
 
           // tiny DOM builder for stubbed rendered `.item > .content`
+          const DIM_ATTR = 'data-todoer-line-dim'
           const T = s => ({ nodeType: 3, nodeValue: s })
-          const E = (tag, attrs, ...kids) => ({
-            nodeType: 1,
-            tagName: tag.toUpperCase(),
-            attrs: attrs || {},
-            hidden: !!(attrs && attrs.hidden),
-            classList: { contains: c => String((attrs && attrs.class) || '').split(/\s+/).includes(c) },
-            getAttribute: k => (attrs && Object.prototype.hasOwnProperty.call(attrs, k) ? attrs[k] : null),
-            childNodes: kids,
-          })
+          const E = (tag, attrs, ...kids) => {
+            const a = { ...(attrs || {}) }
+            const ops = []
+            return {
+              nodeType: 1,
+              tagName: tag.toUpperCase(),
+              attrs: a,
+              _ops: ops,
+              hidden: !!(a && a.hidden),
+              classList: { contains: c => String((a && a.class) || '').split(/\s+/).includes(c) },
+              getAttribute: k => (Object.prototype.hasOwnProperty.call(a, k) ? a[k] : null),
+              setAttribute(k, v) { a[k] = String(v); ops.push(['set', k, String(v)]) },
+              removeAttribute(k) { delete a[k]; ops.push(['rm', k]) },
+              get offsetWidth() { ops.push(['layout', Object.prototype.hasOwnProperty.call(a, DIM_ATTR)]); return 100 },
+              childNodes: kids,
+            }
+          }
           const LI = (...kids) => E('li', null, E('span', { class: 'list-item' }, ...kids))
           const UL = (...lis) => E('div', { class: 'content' }, E('ul', null, ...lis))
           const hlMap = new Map()
+          const origHlSet = hlMap.set.bind(hlMap)
+          hlMap.set = (k, v) => { activeContent?._ops.push(['hl', k]); return origHlSet(k, v) }
           const logged = []
           b.env.console = { info: () => {}, warn: (...xs) => logged.push(['warn', ...xs]), error: (...xs) => logged.push(['error', ...xs]), debug: () => {} }
           b.env.CSS = { highlights: hlMap }
           b.env.Highlight = class { constructor(...ranges) { this.ranges = ranges } }
+          b.env._replace_tags = replaceTags
+          b.env._resolve_tag = require(path.join(app, 'src', 'lineage.ts')).resolveTag
           b.env.document.createRange = () => ({
             setStart(n, o) { this.startContainer = n; this.startOffset = o },
             setEnd(n, o) { this.endContainer = n; this.endOffset = o },
+            setEndBefore(n) { this.endBefore = n },
+            setStartAfter(n) { this.startAfter = n },
             getBoundingClientRect: () => ({ top: 120, bottom: 140, height: 20 }),
           })
-          let activeTarget = null
+          let activeTarget = null, activeContent = null
           const origQS = b.env.document.querySelector
           b.env.document.querySelector = sel => (sel == '.container.target' ? activeTarget : origQS(sel))
           const mountContent = (itemId, contentEl) => {
+            activeContent = contentEl
             activeTarget = {
               getAttribute: k => (k == 'data-item-id' ? itemId : null),
               querySelector: sel => (sel == '.item > .content' ? contentEl : null),
             }
           }
-          const litRange = () => {
-            const h = hlMap.get('todoer-line')
-            return h && h.ranges?.length ? h.ranges[0] : null
+          const visibleTexts = root => {
+            const out = []
+            const walk = el => {
+              for (const n of el.childNodes ?? []) {
+                if (n.nodeType === 3 && /\S/.test(n.nodeValue || '')) out.push(n)
+                else if (n.nodeType === 1 && !n.hidden && !/^(?:SCRIPT|STYLE|NOSCRIPT|TEMPLATE|SVG)$/.test(n.tagName) && !n.classList?.contains('child-tag')) walk(n)
+              }
+            }
+            walk(root)
+            return out
           }
-          const litSpan = () => {
-            const r = litRange()
-            if (!r) return null
-            return [r.startContainer.nodeValue.slice(r.startOffset), r.endContainer.nodeValue.slice(0, r.endOffset)]
+          const hlRanges = () => { const h = hlMap.get('todoer-line'); return h && Array.isArray(h.ranges) ? h.ranges : null }
+          const dimState = (root = activeContent) => {
+            const rs = hlRanges(), attr = root?.getAttribute(DIM_ATTR) ?? null
+            return !rs && attr === null ? null : { n: rs ? rs.length : 0, attr }
           }
-          const litNodes = (sNode, eNode = sNode) => {
-            const r = litRange()
-            return !!r && r.startContainer === sNode && r.endContainer === eNode
+          const dimMatches = (root, sNode, eNode = sNode) => {
+            const rs = hlRanges(), vis = visibleTexts(root)
+            const hasBefore = vis[0] !== sNode, hasAfter = vis[vis.length - 1] !== eNode
+            const wantN = (hasBefore ? 1 : 0) + (hasAfter ? 1 : 0)
+            if (wantN === 0) return !rs && root.getAttribute(DIM_ATTR) === null
+            if (!rs || rs.length !== wantN || root.getAttribute(DIM_ATTR) === null) return false
+            let i = 0
+            if (hasBefore) {
+              const r = rs[i++]
+              if (r.startContainer !== root || r.startOffset !== 0 || r.endBefore !== sNode || r.endContainer !== undefined) return false
+            }
+            if (hasAfter) {
+              const r = rs[i++]
+              if (r.startAfter !== eNode || r.startContainer !== undefined || r.endContainer !== root || r.endOffset !== root.childNodes.length) return false
+            }
+            return true
           }
           const askAndCheck = async (itemRef, line) => {
             const p = line !== undefined ? a.win._todoer_windows.show(itemRef, line) : a.win._todoer_windows.show(itemRef)
             bus.flush()
-            await p
+            if ((await p) !== true) throw new Error(`show(${itemRef}) rejected`)
             await Promise.resolve()
-            return litSpan()
+            return dimState()
           }
 
           // Table of [caseName, itemText, quotedLine, buildDom() => { root, want: null | [startNode, endNode] }]
@@ -31634,29 +31670,29 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             // Tag read by its title, bold + code, formatted sign, parent/child & <br> isolation, CRLF, stale, partial
             [
               'tag_read_by_title',
-              '#map/c12\n- for #map/goals/company, the weather around the decision',
+              '#map/c12\n- for #map/goals/company, the weather around the decision\n- after tag line',
               '- for #map/goals/company, the weather around the decision',
               () => {
                 const tS = T('for '), tE = T(', the weather around the decision')
                 return {
-                  root: UL(LI(tS, E('mark', { title: '#map/goals/company' }, T('goals/company')), tE)),
+                  root: E('div', { class: 'content' }, E('p', null, T('#map/c12')), E('ul', null, LI(tS, E('mark', { title: '#map/goals/company' }, T('goals/company')), tE), LI(T('after tag line')))),
                   want: [tS, tE],
                 }
               },
             ],
             [
               'bold_and_code_with_link',
-              "#map/c13\n    - the lab leads on [Epoch's index](https://epoch.ai/data/eci_scores.csv) with `a * b`, **bold**, *italic*",
+              "#map/c13\n    - the lab leads on [Epoch's index](https://epoch.ai/data/eci_scores.csv) with `a * b`, **bold**, *italic*\n- after bold line",
               "    - the lab leads on [Epoch's index](https://epoch.ai/data/eci_scores.csv) with `a * b`, **bold**, *italic*",
               () => {
                 const tS = T('the lab leads on '), tE = T('italic')
                 return {
-                  root: UL(LI(
+                  root: E('div', { class: 'content' }, E('p', null, T('#map/c13')), E('ul', null, LI(
                     tS,
                     E('a', { href: 'https://epoch.ai/data/eci_scores.csv' }, T("Epoch's index")),
                     T(' with '), E('code', null, T('a * b')), T(', '),
                     E('strong', null, T('bold')), T(', '), E('em', null, tE)
-                  )),
+                  ), LI(T('after bold line')))),
                   want: [tS, tE],
                 }
               },
@@ -31800,13 +31836,15 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             b.makeItem(id, { saved_id, name: label, label, text, tags: [], tags_visible: [] })
             const { root, want } = build()
             mountContent(id, root)
-            const span = await askAndCheck(label, raw)
+            const st = await askAndCheck(label, raw)
             if (want == null) {
-              tableGot[name] = span
+              tableGot[name] = st
               tableExp[name] = null
             } else {
-              tableGot[name] = [span, litNodes(want[0], want[1])]
-              tableExp[name] = [[want[0].nodeValue.trimStart(), want[1].nodeValue.trimEnd()], true]
+              const vis = visibleTexts(root)
+              const wantN = (vis[0] !== want[0] ? 1 : 0) + (vis[vis.length - 1] !== want[1] ? 1 : 0)
+              tableGot[name] = [st?.n ?? 0, dimMatches(root, want[0], want[1])]
+              tableExp[name] = [wantN, true]
             }
           }
 
@@ -31831,18 +31869,18 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           a.win._todoer_windows.say('unlight', { to: 'HLB' })
           bus.flush()
           await Promise.resolve()
-          const keptAfterUnlightBus = litNodes(tParent)
+          const keptAfterUnlightBus = dimMatches(content1, tParent)
 
-          // show without a line clears light
+          // show without a line clears light and dim attribute
           await askAndCheck('#map/goals/company', rawParent)
           const afterNoLineShow = await askAndCheck('#map/goals/company')
 
-          // shown item change clears light; unlit item change does NOT clear
+          // shown item change clears light and dim attribute; unlit item change does NOT clear
           await askAndCheck('#map/goals/company', rawParent)
           b.env._on_item_change?.('n2', '#map/other', '#map/other', false, false, false)
-          const keptAfterOtherEdit = litNodes(tParent)
+          const keptAfterOtherEdit = dimMatches(content1, tParent)
           b.env._on_item_change?.('n1', '#map/goals/company', '#map/goals/company', false, false, false)
-          const afterItemChange = litSpan()
+          const afterItemChange = dimState(content1)
 
           // pending take for Y survives X's edit
           await askAndCheck('#map/goals/company', rawParent)
@@ -31851,14 +31889,15 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           bus.flush()
           advanceAll(bus, [a, b], 100)
           b.env._on_item_change?.('n1', '#map/goals/company', '#map/goals/company', false, true, false)
-          const clearedXDuringPending = litSpan()
+          const clearedXDuringPending = dimState(content1)
           const tLater = T('target in Y')
+          const contentY = E('div', { class: 'content' }, E('p', null, T('#map/later')), E('ul', null, LI(tLater)))
           b.makeItem('ny', { saved_id: 's_ny', name: '#map/later', label: '#map/later', text: '#map/later\n- target in Y', tags: [], tags_visible: [] })
-          mountContent('ny', UL(LI(tLater)))
+          mountContent('ny', contentY)
           advanceAll(bus, [a, b], 200)
           await pLater
           await Promise.resolve()
-          const litYAfterXEdit = [litSpan(), litNodes(tLater)]
+          const litYAfterXEdit = [dimState(contentY), dimMatches(contentY, tLater)]
 
           // delayed _update_dom callback after clear must NOT light
           mountContent('n1', content1)
@@ -31873,23 +31912,62 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           await Promise.resolve()
           await Promise.resolve()
           b.env._update_dom = origUpdateDom
-          const afterDelayedDom = litSpan()
+          const afterDelayedDom = dimState(content1)
 
-          // target change clears light (same target keeps it)
+          // target change clears light and dim attribute (same target keeps it)
           await askAndCheck('#map/goals/company', rawParent)
           b.env._on_search('#map/goals/company')
-          const keptSameTarget = litNodes(tParent)
+          const keptSameTarget = dimMatches(content1, tParent)
           b.setBox('#map/other')
           b.env._on_search('#map/other')
           bus.flush()
-          const afterTargetChange = litSpan()
+          const afterTargetChange = dimState(content1)
 
-          // link retirement clears light
+          // link retirement clears light and dim attribute
           await askAndCheck('#map/goals/company', rawParent)
-          const litBeforeUnlink = litNodes(tParent)
+          const litBeforeUnlink = dimMatches(content1, tParent)
           a.env._send_press()
           bus.flush()
-          const afterUnlink = litSpan()
+          const afterUnlink = dimState(content1)
+
+          // Direct dim-the-rest checks: two ranges (middle), one range (first / last), zero (only line),
+          // repaint toggle (remove -> offsetWidth -> set), stylesheet rules, and _clear_line_light cleanup
+          const dimItemText = '#map/dim\n- alpha line\n- beta middle\n- gamma tail'
+          const dimItem = b.makeItem('ndim', { saved_id: 's_ndim', name: '#map/dim', label: '#map/dim', text: dimItemText, tags: [], tags_visible: [] })
+          const tAlpha = T('alpha line'), tBeta = T('beta middle'), tGamma = T('gamma tail')
+          const dimRoot = E('div', { class: 'content' }, E('ul', null, LI(tAlpha), LI(tBeta), LI(tGamma)))
+          mountContent('ndim', dimRoot)
+          b.env._light_line(dimItem, '- beta middle')
+          await Promise.resolve()
+          const midState = dimState(dimRoot)
+          const midMatches = dimMatches(dimRoot, tBeta)
+          const midRepaintOps = dimRoot._ops.slice(-4)
+          const styleText = b.env.document.getElementById('todoer-line-light-style')?.textContent ?? ''
+          const cssChecks = [
+            styleText.includes('rgba(221, 221, 221, 0.25)'),
+            styleText.includes('rgba(119, 153, 238, 0.25)'),
+            styleText.includes('rgba(153, 187, 255, 0.25)'),
+            styleText.includes(`[${DIM_ATTR}] li::marker`),
+            styleText.includes('text-emphasis-color: transparent') && styleText.includes('box-shadow: 0 0 0 0 transparent'),
+            !styleText.includes('rgba(255, 214, 102'),
+          ]
+          b.env._clear_line_light()
+          const afterDirectClear = dimState(dimRoot)
+
+          b.env._light_line(dimItem, '- alpha line')
+          await Promise.resolve()
+          const firstState = dimState(dimRoot), firstMatches = dimMatches(dimRoot, tAlpha)
+
+          b.env._light_line(dimItem, '- gamma tail')
+          await Promise.resolve()
+          const lastState = dimState(dimRoot), lastMatches = dimMatches(dimRoot, tGamma)
+
+          const onlyItem = b.makeItem('nonly', { saved_id: 's_nonly', name: '#map/only', label: '#map/only', text: '- solo line', tags: [], tags_visible: [] })
+          const onlyRoot = UL(LI(T('solo line')))
+          mountContent('nonly', onlyRoot)
+          b.env._light_line(onlyItem, '- solo line')
+          await Promise.resolve()
+          const onlyState = dimState(onlyRoot)
 
           check(
             'windows receiving-side line light: single norm unique-or-nothing table, pending-take isolation, delayed DOM, and off-triggers',
@@ -31907,12 +31985,109 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               keptAfterOtherEdit: true,
               afterItemChange: null,
               clearedXDuringPending: null,
-              litYAfterXEdit: [['target in Y', 'target in Y'], true],
+              litYAfterXEdit: [{ n: 1, attr: '' }, true],
               afterDelayedDom: null,
               keptSameTarget: true,
               afterTargetChange: null,
               litBeforeUnlink: true,
               afterUnlink: null,
+            }
+          )
+
+          check(
+            'windows receiving-side line light: dim-the-rest ranges (middle/first/last/only), repaint attribute lifecycle, and CSS rules',
+            { midState, midMatches, midRepaintOps, cssChecks, afterDirectClear, firstState, firstMatches, lastState, lastMatches, onlyState },
+            {
+              midState: { n: 2, attr: '' },
+              midMatches: true,
+              midRepaintOps: [['hl', 'todoer-line'], ['rm', DIM_ATTR], ['layout', false], ['set', DIM_ATTR, '']],
+              cssChecks: [true, true, true, true, true, true],
+              afterDirectClear: null,
+              firstState: { n: 1, attr: '' },
+              firstMatches: true,
+              lastState: { n: 1, attr: '' },
+              lastMatches: true,
+              onlyState: null,
+            }
+          )
+
+          // Relative-tag lines: resolved key against drawn `titled` form, code-span exclusion,
+          // sibling/child/absolute disambiguation, and source + drawn collision darkness
+          const mkRel = (id, text) => b.makeItem(id, { saved_id: 's_' + id, name: '#dl/goals/company', label: '#dl/goals/company', text, tags: [], tags_visible: [] })
+          const relItem = mkRel('nrel', '#dl/goals/company\n- keep options open\n    - reopen if cats are seen to want it (#/market)\n- revisit next quarter')
+          const tRelS = T('reopen if cats are seen to want it ('), tRelE = T(')')
+          const relRoot = E('div', { class: 'content' }, E('p', null, T('#dl/goals/company')), E('ul', null, LI(T('keep options open')), LI(tRelS, E('mark', { title: '#dl/goals/company/market' }, T('market')), tRelE), LI(T('revisit next quarter'))))
+          mountContent('nrel', relRoot)
+          b.env._light_line(relItem, '    - reopen if cats are seen to want it (#/market)')
+          await Promise.resolve()
+          const relLit = [dimState(relRoot), dimMatches(relRoot, tRelS, tRelE)]
+          b.env._clear_line_light()
+
+          const codeItem = mkRel('ncode', '#dl/goals/company\n- note `#/market`\n- note #dl/goals/company/market')
+          const tCodeS = T('note '), tCodeE = T('#/market'), tAbsS = T('note '), tAbsM = T('market')
+          const codeRoot = E('div', { class: 'content' }, E('p', null, T('#dl/goals/company')), E('ul', null, LI(tCodeS, E('code', null, tCodeE)), LI(tAbsS, E('mark', { title: '#dl/goals/company/market' }, tAbsM))))
+          mountContent('ncode', codeRoot)
+          b.env._light_line(codeItem, '- note `#/market`')
+          await Promise.resolve()
+          const codeLitCode = [dimState(codeRoot)?.n ?? 0, dimMatches(codeRoot, tCodeS, tCodeE)]
+          b.env._light_line(codeItem, '- note #dl/goals/company/market')
+          await Promise.resolve()
+          const codeLitAbs = [dimState(codeRoot)?.n ?? 0, dimMatches(codeRoot, tAbsS, tAbsM)]
+
+          const codeOnlyItem = mkRel('ncodeonly', '#dl/goals/company\n- check `#/market`\n- other')
+          const codeOnlyRoot = E('div', { class: 'content' }, E('p', null, T('#dl/goals/company')), E('ul', null, LI(T('check '), E('mark', { title: '#dl/goals/company/market' }, T('market'))), LI(T('other'))))
+          mountContent('ncodeonly', codeOnlyRoot)
+          b.env._light_line(codeOnlyItem, '- check `#/market`')
+          await Promise.resolve()
+          const codeSpanNoMatchMark = dimState(codeOnlyRoot)
+
+          const sibItem = mkRel('nsib', '#dl/goals/company\n- watch (#/market)\n- watch (#//market)\n- watch (#other/market)')
+          const tChildS = T('watch ('), tChildE = T(')'), tSibS = T('watch ('), tSibE = T(')'), tExtS = T('watch ('), tExtE = T(')')
+          const sibRoot = E('div', { class: 'content' }, E('p', null, T('#dl/goals/company')), E('ul', null, LI(tChildS, E('mark', { title: '#dl/goals/company/market' }, T('market')), tChildE), LI(tSibS, E('mark', { title: '#dl/goals/market' }, T('market')), tSibE), LI(tExtS, E('mark', { title: '#other/market' }, T('market')), tExtE)))
+          mountContent('nsib', sibRoot)
+          b.env._light_line(sibItem, '- watch (#/market)')
+          await Promise.resolve()
+          const sibLitChild = [dimState(sibRoot)?.n ?? 0, dimMatches(sibRoot, tChildS, tChildE)]
+          b.env._light_line(sibItem, '- watch (#//market)')
+          await Promise.resolve()
+          const sibLitSibling = [dimState(sibRoot)?.n ?? 0, dimMatches(sibRoot, tSibS, tSibE)]
+          b.env._light_line(sibItem, '- watch (#other/market)')
+          await Promise.resolve()
+          const sibLitAbsolute = [dimState(sibRoot)?.n ?? 0, dimMatches(sibRoot, tExtS, tExtE)]
+
+          // Source alias collision (absolute line removed from DOM so source uniqueness alone guards both directions)
+          const colItem = mkRel('ncol', '#dl/goals/company\n- reopen (#/market)\n<!--removed-->\n- reopen (#dl/goals/company/market)\n<!--/removed-->')
+          const colRoot = E('div', { class: 'content' }, E('p', null, T('#dl/goals/company')), E('ul', null, LI(T('reopen ('), E('mark', { title: '#dl/goals/company/market' }, T('market')), T(')'))))
+          mountContent('ncol', colRoot)
+          b.env._light_line(colItem, '- reopen (#/market)')
+          await Promise.resolve()
+          const colRelDark = dimState(colRoot)
+          b.env._light_line(colItem, '- reopen (#dl/goals/company/market)')
+          await Promise.resolve()
+          const colAbsDark = dimState(colRoot)
+
+          // Two drawn lines matching the resolved form (entity decodes to plain text in renderer) -> lights nothing
+          const dupDrawItem = mkRel('ndup', '#dl/goals/company\n- reopen (#/market)\n- reopen (&#35;dl/goals/company/market)')
+          const dupDrawRoot = E('div', { class: 'content' }, E('p', null, T('#dl/goals/company')), E('ul', null, LI(T('reopen ('), E('mark', { title: '#dl/goals/company/market' }, T('market')), T(')')), LI(T('reopen (#dl/goals/company/market)'))))
+          mountContent('ndup', dupDrawRoot)
+          b.env._light_line(dupDrawItem, '- reopen (#/market)')
+          await Promise.resolve()
+          const dupDrawDark = dimState(dupDrawRoot)
+
+          check(
+            'windows receiving-side line light: relative tags resolve via app grammar, skip code spans, separate sibling/absolute, and stay dark on collisions',
+            { relLit, codeLitCode, codeLitAbs, codeSpanNoMatchMark, sibLitChild, sibLitSibling, sibLitAbsolute, colRelDark, colAbsDark, dupDrawDark },
+            {
+              relLit: [{ n: 2, attr: '' }, true],
+              codeLitCode: [2, true],
+              codeLitAbs: [1, true],
+              codeSpanNoMatchMark: null,
+              sibLitChild: [2, true],
+              sibLitSibling: [2, true],
+              sibLitAbsolute: [1, true],
+              colRelDark: null,
+              colAbsDark: null,
+              dupDrawDark: null,
             }
           )
         }
