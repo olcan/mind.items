@@ -7440,39 +7440,40 @@ function _clear_line_light() {
 }
 
 function _light_line(item, raw) {
-  _clear_line_light()
   const w = typeof window != 'undefined' ? window._todoer_windows : null
-  if (!w || !item || typeof raw != 'string' || !raw) return
+  if (!w || !item || typeof raw != 'string' || !raw) return _clear_line_light()
   const line = raw.replace(/\r$/, ''), lines = String(item.text ?? '').split(/\r?\n/)
   const idx = lines.indexOf(line)
-  if (idx < 0) return
+  if (idx < 0) return _clear_line_light()
   const norm = s => String(s ?? '').replace(/[*_~`]/g, '').replace(/\s+/g, ' ').trim()
   const key = s => norm(String(s ?? '').trim().replace(/^(?:>\s*)+/, '').replace(/^(?:#{1,6}\s+|(?:[-*+]|\d+\.)\s+(?:\[[ xX]\]\s+)?)/, '').replace(/\[([^\]\[]+)\]\((?:[^()\s]+(?:\([^()\s]*\)[^()\s]*)*)(?:\s+"[^"]*")?\)/g, '$1').replace(/\[([^\]\[]+)\]\[[^\]]*\]/g, '$1'))
   const want = key(line)
-  if (!want || lines.filter(l => key(l) == want).length != 1) return
+  if (!want || lines.filter(l => key(l) == want).length != 1) return _clear_line_light()
   const label = item.label
   const resText = label && typeof _replace_tags == 'function' && typeof _resolve_tag == 'function'
     ? _replace_tags(lines.join('\n'), '(^|\\s|\\()(#/[^#\\s<>&?!,.;:"\'`(){}\\[\\]]+)', (m, pfx, tag, off, orig) => (orig.slice(0, off + pfx.length).trimEnd().endsWith('](') ? m : pfx + (_resolve_tag(label, tag) ?? tag)))
     : null
   const rlines = resText ? resText.split('\n') : lines
   const wantRes = key(rlines[idx])
-  if (rlines.filter(l => key(l) == wantRes).length != 1) return
-  const light = (w.light = { id: item.id })
+  if (rlines.filter(l => key(l) == wantRes).length != 1) return _clear_line_light()
+  const prevEl = item.id != null && w.light?.id === item.id ? w.light.el : (_clear_line_light(), null)
+  const light = (w.light = { id: item.id, el: prevEl })
   _update_dom().then(() => {
     if (w.light !== light) return
     const t = document.querySelector('.column:not(.hidden) .container.target') ?? document.querySelector('.container.target')
     const root = t?.getAttribute('data-item-id') == item.id ? t.querySelector('.item > .content') : null
     const hit = root && typeof CSS != 'undefined' && CSS?.highlights && typeof Highlight == 'function' ? _line_range(root, want, norm, wantRes != want ? wantRes : null) : null
-    if (!hit) return (w.light = null)
+    if (!hit) return _clear_line_light()
     const { range, rest } = hit
     if (rest.length) {
+      if (prevEl && prevEl !== root) { _dim_line_marks(prevEl, null); try { prevEl.removeAttribute?.(_LINE_DIM_ATTR) } catch (e) {} }
       let st = document.getElementById('todoer-line-light-style')
       if (!st) { st = document.createElement('style'); st.id = 'todoer-line-light-style'; document.head.appendChild(st) }
       if (st.textContent != _LINE_HL_CSS) st.textContent = _LINE_HL_CSS
       CSS.highlights.set(_LINE_HL, new Highlight(...rest))
       root.removeAttribute?.(_LINE_DIM_ATTR); _dim_line_marks(root, [range]); void root.offsetWidth; root.setAttribute?.(_LINE_DIM_ATTR, '')
       light.el = root
-    } else w.light = null
+    } else _clear_line_light()
     const r = range.getBoundingClientRect?.(), vh = typeof visualViewport != 'undefined' ? visualViewport?.height : innerHeight
     if (r?.height > 0 && vh > 0 && (r.top < 80 || r.bottom > vh - 60)) {
       const to = Math.max(0, document.body.scrollTop + r.top - vh / 3)

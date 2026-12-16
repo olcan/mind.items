@@ -32222,6 +32222,145 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               pillsCutCleared: [null, null, null],
             }
           )
+
+          // Same-item switch keeps the prior highlight and dim attribute until _update_dom settles (no bright frame);
+          // another item, missing line, failed lookup in .then(), or overtaking same-item calls behave as specified
+          const flItem = b.makeItem('nflicker', {
+            saved_id: 's_nflicker',
+            name: '#map/flicker',
+            label: '#map/flicker',
+            text: '#map/flicker\n- alpha with #tag/a\n- beta with #tag/b\n- gamma with #tag/c',
+            tags: [],
+            tags_visible: [],
+          })
+          const flLabel = E('mark', { class: 'label', title: '#map/flicker' }, T('map/flicker'))
+          const tFlA = T('alpha with '), tFlATag = T('tag/a'), mFlA = E('mark', { title: '#tag/a' }, tFlATag)
+          const tFlB = T('beta with '), tFlBTag = T('tag/b'), mFlB = E('mark', { title: '#tag/b' }, tFlBTag)
+          const tFlC = T('gamma with '), tFlCTag = T('tag/c'), mFlC = E('mark', { title: '#tag/c' }, tFlCTag)
+          const flRoot = E(
+            'div',
+            { class: 'content' },
+            E('p', null, flLabel),
+            E('ul', null, LI(tFlA, mFlA), LI(tFlB, mFlB), LI(tFlC, mFlC))
+          )
+          const otherFlItem = b.makeItem('nflicker2', {
+            saved_id: 's_nflicker2',
+            name: '#map/flicker2',
+            label: '#map/flicker2',
+            text: '#map/flicker2\n- one\n- two',
+            tags: [],
+            tags_visible: [],
+          })
+          const tOtherOne = T('one'), tOtherTwo = T('two')
+          const otherFlRoot = E('div', { class: 'content' }, E('p', null, T('map/flicker2')), E('ul', null, LI(tOtherOne), LI(tOtherTwo)))
+
+          const flTrace = []
+          const origHlSet2 = hlMap.set, origHlDel = hlMap.delete.bind(hlMap)
+          hlMap.set = (k, v) => { flTrace.push(['hl-set', k]); return origHlSet2(k, v) }
+          hlMap.delete = k => { flTrace.push(['hl-del', k]); return origHlDel(k) }
+          const pendingDom = []
+          const origUpdDom2 = b.env._update_dom
+          b.env._update_dom = () => new Promise(r => pendingDom.push(r))
+          const flushNextDom = async () => { pendingDom.shift()?.(); await Promise.resolve() }
+          const dimSnap = root => [hlMap.has('todoer-line'), root.getAttribute(DIM_ATTR) !== null]
+
+          // 1. Line A lit, then line B of same item: no clear before wait, atomic swap in .then()
+          mountContent('nflicker', flRoot)
+          b.env._light_line(flItem, '- alpha with #tag/a')
+          await flushNextDom()
+          flTrace.length = 0
+          flRoot._ops.length = 0
+          b.env._light_line(flItem, '- beta with #tag/b')
+          const sameBeforeSettle = {
+            snap: dimSnap(flRoot),
+            traceBefore: flTrace.slice(),
+            rootOpsBefore: flRoot._ops.slice(),
+          }
+          await flushNextDom()
+          const sameAfterSettle = {
+            snap: dimSnap(flRoot),
+            hadDelete: flTrace.some(e => e[0] === 'hl-del'),
+            rootOps: flRoot._ops.slice(),
+            litIsB: dimMatches(flRoot, tFlB, tFlBTag),
+            marks: markAttrs(flLabel, mFlA, mFlB, mFlC),
+          }
+
+          // 2. Two calls in a row for same item (C then A) before first settles: A wins, never un-dimmed
+          flTrace.length = 0
+          b.env._light_line(flItem, '- gamma with #tag/c')
+          const afterCall1 = dimSnap(flRoot)
+          b.env._light_line(flItem, '- alpha with #tag/a')
+          const afterCall2 = dimSnap(flRoot)
+          await flushNextDom() // stale C
+          const afterStaleFirst = { snap: dimSnap(flRoot), stillB: dimMatches(flRoot, tFlB, tFlBTag), marks: markAttrs(flLabel, mFlA, mFlB, mFlC) }
+          await flushNextDom() // winning A
+          const afterWinSecond = {
+            snap: dimSnap(flRoot),
+            hadDelete: flTrace.some(e => e[0] === 'hl-del'),
+            litIsA: dimMatches(flRoot, tFlA, tFlATag),
+            marks: markAttrs(flLabel, mFlA, mFlB, mFlC),
+          }
+
+          // 3. Same item lit (A), then line not found: cleared synchronously (no wait queued)
+          b.env._light_line(flItem, '- missing line')
+          const afterMissing = {
+            snap: dimSnap(flRoot),
+            marks: markAttrs(flLabel, mFlA, mFlB, mFlC),
+            queued: pendingDom.length,
+          }
+
+          // 4. Same item lit (A), then another item: old item cleared BEFORE the wait, new item lights after
+          b.env._light_line(flItem, '- alpha with #tag/a')
+          await flushNextDom()
+          mountContent('nflicker2', otherFlRoot)
+          b.env._light_line(otherFlItem, '- two')
+          const otherBeforeSettle = {
+            oldSnap: dimSnap(flRoot),
+            oldMarks: markAttrs(flLabel, mFlA, mFlB, mFlC),
+            newSnap: dimSnap(otherFlRoot),
+          }
+          await flushNextDom()
+          const otherAfterSettle = {
+            newSnap: dimSnap(otherFlRoot),
+            litIsTwo: dimMatches(otherFlRoot, tOtherTwo, tOtherTwo),
+          }
+
+          // 5. Same item lit, then same-item switch whose .then() finds no target: old dim cleared in .then()
+          mountContent('nflicker', flRoot)
+          b.env._light_line(flItem, '- alpha with #tag/a')
+          await flushNextDom()
+          b.env._light_line(flItem, '- beta with #tag/b')
+          mountContent('nflicker2', otherFlRoot) // target switched away before .then()
+          await flushNextDom()
+          const afterLostTarget = { snap: dimSnap(flRoot), marks: markAttrs(flLabel, mFlA, mFlB, mFlC) }
+
+          b.env._clear_line_light()
+          b.env._update_dom = origUpdDom2
+          hlMap.set = origHlSet2
+          hlMap.delete = origHlDel
+
+          check(
+            'windows receiving-side line light: same-item switch keeps dim across _update_dom (no bright frame), overtakes cleanly, and clears on other item / missing / lost target',
+            { sameBeforeSettle, sameAfterSettle, afterCall1, afterCall2, afterStaleFirst, afterWinSecond, afterMissing, otherBeforeSettle, otherAfterSettle, afterLostTarget },
+            {
+              sameBeforeSettle: { snap: [true, true], traceBefore: [], rootOpsBefore: [] },
+              sameAfterSettle: {
+                snap: [true, true],
+                hadDelete: false,
+                rootOps: [['hl', 'todoer-line'], ['rm', DIM_ATTR], ['layout', false], ['set', DIM_ATTR, '']],
+                litIsB: true,
+                marks: ['', '', null, ''],
+              },
+              afterCall1: [true, true],
+              afterCall2: [true, true],
+              afterStaleFirst: { snap: [true, true], stillB: true, marks: ['', '', null, ''] },
+              afterWinSecond: { snap: [true, true], hadDelete: false, litIsA: true, marks: ['', null, '', ''] },
+              afterMissing: { snap: [false, false], marks: [null, null, null, null], queued: 0 },
+              otherBeforeSettle: { oldSnap: [false, false], oldMarks: [null, null, null, null], newSnap: [false, false] },
+              otherAfterSettle: { newSnap: [true, true], litIsTwo: true },
+              afterLostTarget: { snap: [false, false], marks: [null, null, null, null] },
+            }
+          )
         }
       }
     }
