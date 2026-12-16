@@ -420,7 +420,7 @@ const RETRY_TIMER_ATTEMPTS = 8 // attempts before the timer stops (about 45 minu
 async function _retry_on_connectivity(
   run,
   { log, warn },
-  env = { window, document, now: Date.now, setTimeout, clearTimeout }
+  env = { window, document, now: Date.now, setTimeout: setTimeout.bind(globalThis), clearTimeout: clearTimeout.bind(globalThis) }
 ) {
   let last_attempt = -Infinity
   let attempts = 0

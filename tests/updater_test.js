@@ -200,6 +200,53 @@ const retry_rows = async () => {
     await tick()
     check('an event still retries, and the success disarms', [state.runs, env.armed()], [RETRY_TIMER_ATTEMPTS + 2, [0, 0]])
   }
+  {
+    // default env: browser timers require global `this` (calling `env.setTimeout` / `env.clearTimeout`
+    // as methods of the plain default `env` object threw TypeError: Illegal invocation)
+    const listeners = { online: new Set(), visibilitychange: new Set() }
+    const timers = new Map()
+    let next_timer = 1
+    let time = 1_000_000
+    const ctx = {
+      console,
+      Date: { now: () => time },
+      window: { addEventListener: (t, f) => listeners[t].add(f), removeEventListener: (t, f) => listeners[t].delete(f) },
+      document: {
+        visibilityState: 'visible',
+        addEventListener: (t, f) => listeners[t].add(f),
+        removeEventListener: (t, f) => listeners[t].delete(f),
+      },
+      setTimeout(fn, delay) {
+        if (this !== global_obj) throw new TypeError('Illegal invocation')
+        const id = next_timer++
+        timers.set(id, { fn, at: time + delay })
+        return id
+      },
+      clearTimeout(id) {
+        if (this !== global_obj) throw new TypeError('Illegal invocation')
+        timers.delete(id)
+      },
+    }
+    vm.createContext(ctx)
+    const global_obj = vm.runInContext('globalThis', ctx)
+    vm.runInContext(pick(['_retry_on_connectivity']).join('\n') + consts + arrows, ctx)
+    const logs = []
+    const { run, state } = scripted([failed, null])
+    let err = null
+    try {
+      await ctx._retry_on_connectivity(run, logger(logs))
+      time += RETRY_SPACING
+      for (const f of [...listeners.online]) f()
+      await tick()
+    } catch (e) {
+      err = String(e)
+    }
+    check(
+      'default env: global setTimeout and clearTimeout keep global this across retry and disarm',
+      [err, state.runs, timers.size, listeners.online.size, listeners.visibilitychange.size],
+      [null, 2, 0, 0, 0]
+    )
+  }
   check('infra: a plain fetch failure', is_infra_error(new TypeError('Failed to fetch')), true)
   check('infra: safari wording', is_infra_error({ message: 'Load failed' }), true)
   check('infra: a rate limit', is_infra_error({ status: 403, message: 'rate limit' }), true)
