@@ -69,8 +69,8 @@ const KEY_BUTTONS_PARTS = {
   // not be reproduced on the phone, and a repeated scroll was seen once
   caret_clear: false,
   // a round button that reloads the page: at the page's lower left on a phone (the mirror of the
-  // #vault item's sparkle at the lower right), beside the sparkle on a device with a keyboard, and
-  // like it on every device (KEY_BUTTONS_RELOAD)
+  // #vault item's sparkle at the lower right; not shown on a device with a keyboard since
+  // 2026-12-16; KEY_BUTTONS_RELOAD)
   reload_button: true,
 }
 
@@ -110,9 +110,9 @@ const KEY_BUTTONS_ARROW_NAMES = new Set(KEY_BUTTONS_ARROWS.map(b => b.name))
 const KEY_BUTTONS_SCROLL_NAMES = new Set(KEY_BUTTONS.filter(b => b.ctrl && b.alt && b.key.startsWith('Arrow')).map(b => b.name))
 // the strip of a device with a keyboard: the main row's buttons in one row at the page's lower
 // right, in groups with a wider gap between them, left to right: the two jumps, the four arrows,
-// the new item; then the reload button, then the #vault item's sparkle (the owner, 2026-11-23:
-// "reload is next to sparkle, plus is next to reload, then the arrow keys, then the jump-up/down
-// buttons"). `lead` marks a group's first
+// the new item; then the #vault item's sparkle (the owner, 2026-11-23: "plus is next to reload,
+// then the arrow keys, then the jump-up/down buttons"; 2026-12-16: "how about we just drop the
+// reload button on the desktop"). `lead` marks a group's first
 const KEY_BUTTONS_STRIP = [['top', 'back'], ['left', 'up', 'down', 'right'], ['create']]
 const KEY_BUTTONS_STRIP_SPECS = KEY_BUTTONS_STRIP.flatMap(names => names.map((name, i) => ({ ...KEY_BUTTONS.find(b => b.name == name), lead: i == 0 })))
 const KEY_BUTTONS_NONE = { left: false, up: false, down: false, right: false }
@@ -144,7 +144,7 @@ const KEY_BUTTONS_RESET = {
 const KEY_BUTTONS_LOOK = {
   size: 32, // a button's width and height (the sparkle's is 24)
   gap: 6, // between two buttons: seven buttons take 7 * 32 + 6 * 6 = 260
-  group: 18, // between the groups of the strip on a device with a keyboard, and beside its reload button
+  group: 18, // between the groups of the strip on a device with a keyboard, and beside the sparkle
   right: 46, // the row's right edge from the window's: past the sparkle (14 + 24) and a gap of 8
   bottom: 6, // the row's bottom edge from the window's: 10 + (24 - 32) / 2, the sparkle's centre line
   icon: 16, // an icon's width and height
@@ -165,7 +165,7 @@ const KEY_BUTTONS_LOOK = {
   // sparkle by its own stylesheet's rule for a coarse pointer, the reload button by key_buttons_reload_touch
   reload: { size: 24, left: 14, bottom: 10, icon: 16, idle: 'rgba(255, 255, 255, 0.45)', hover: 'rgba(255, 255, 255, 0.9)' },
   // dark frosted-glass background behind the buttons: full-width bottom strip on a phone; on a
-  // keyboard device, one rounded piece at the lower right (strip + reload + sparkle), becoming
+  // keyboard device, one rounded piece at the lower right (strip + sparkle), becoming
   // the full-width strip below `merge` px; raised with a 1 px light border along free edges only
   // and a soft outer shadow outside the glass only
   backdrop: { fill: 'rgba(17, 17, 17, 0.65)', blur: '4px', border: 'rgba(255, 255, 255, 0.09)', shadow: 'rgba(0, 0, 0, 1)', shadow_blur: 12, merge: 480 },
@@ -334,7 +334,7 @@ function key_buttons_caret_line(textarea, doc) {
 }
 
 // geometry of the desktop frosted-glass backdrop, in CSS pixels: one piece at the page's lower
-// right, behind the #vault sparkle, the reload button and the strip (its top-left corner rounded),
+// right, behind the #vault sparkle and the strip (its top-left corner rounded),
 // or the full merged strip below look.backdrop.merge px: glass clip paths (origin at the pane's
 // top-left), shadow-caster / outside-mask paths (origin pad px above and pad px left of the
 // glass, extended past the viewport's edges so the outer shadow stays uniform to the screen
@@ -347,14 +347,14 @@ function key_buttons_backdrop_geom(look, guests = 0, strip = 0, split = false, f
   const h_row = look.reload.size + 2 * look.reload.bottom
   const h_tot = h_row
   const [count, groups] = [KEY_BUTTONS_STRIP.flat().length, KEY_BUTTONS_STRIP.length]
-  // from the right: the sparkle, the reload button and each group, a group's gap between them
+  // from the right: the sparkle and each group, a group's gap between them
   // and a button's gap inside a group, in the sparkle's margin at both ends
   // a guest group of `guests` buttons (self.guest in key_buttons_create) is one more group at the
   // piece's left end: its buttons, a button's gap between them (plus one wider group gap when
   // `split` sets fixed-end buttons apart from others), and a group's gap to the strip
   const extra = guests > 1 && split ? look.group - look.gap : 0
   const w_guests = guests ? guests * look.reload.size + (guests - 1) * look.gap + extra + look.group : 0
-  const w_piece = 2 * look.reload.left + (2 + count) * look.reload.size + (count - groups) * look.gap + (groups + 1) * look.group + w_guests
+  const w_piece = 2 * look.reload.left + (1 + count) * look.reload.size + (count - groups) * look.gap + groups * look.group + w_guests
   const r = look.reload.size / 2
   const pad = Math.max(24, look.backdrop.shadow_blur * 3)
   // the merged strip is drawn as wide as the widest window it shows in: `merge` px, or `strip` px
@@ -473,7 +473,7 @@ function key_buttons_pill_box(vw, bg_mode, reload_shown, look = KEY_BUTTONS_LOOK
     const own = key_buttons_backdrop_geom(look).w_piece
     const compact = vw < own
     const [count, groups] = [KEY_BUTTONS_STRIP.flat().length, KEY_BUTTONS_STRIP.length]
-    const nav_right = look.reload.left + 2 * look.reload.size + 2 * (compact ? look.gap : look.group)
+    const nav_right = look.reload.left + look.reload.size + (compact ? look.gap : look.group)
     const nav_w =
       count * look.reload.size +
       (compact ? (count - 1) * look.gap : (count - groups) * look.gap + (groups - 1) * look.group)
@@ -590,7 +590,7 @@ function key_buttons_backdrop_frame(look, guests = 0, strip = 0, split = false, 
 // the stylesheet. On a device with a keyboard the strip keeps its wider gaps between groups where
 // the window has room for the whole piece; in a narrower window they shrink to a button's gap, so
 // that the strip's first button is not cut off at the window's left edge (with today's sizes the
-// seven buttons, the reload button and the sparkle then fit down to 292 px).
+// seven buttons and the sparkle then fit down to 262 px).
 // A WINDOW BESIDE THE ONE WITH THE FOCUS SHOWS NO BAR (the owner, 2026-11-28: "the rest of the bar
 // is also not useful unless window is focused"): under the class that key_buttons_create keeps on
 // the document's root the bar's pieces are not displayed, and neither is the vault item's sparkle,
@@ -625,24 +625,21 @@ function key_buttons_css(look, guests = 0, strip = 0, split = false, floor = 0, 
 .key-buttons > button.valid { color: ${look.valid} }
 .key-buttons > button > svg { display: block; width: ${look.icon}px; height: ${look.icon}px; fill: none; stroke: currentColor; stroke-width: ${look.line}; stroke-linecap: round; stroke-linejoin: round; pointer-events: none }
 .key-buttons > button.dim > svg { opacity: ${look.dim} }
-.key-buttons-reload { position: fixed; left: ${look.reload.left}px; bottom: ${look.reload.bottom}px; z-index: ${look.layer}; display: flex; align-items: center; justify-content: center; width: ${look.reload.size}px; height: ${look.reload.size}px; margin: 0; padding: 0; border: 0; border-radius: 50%; background: ${look.background}; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5); color: ${look.reload.idle}; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: manipulation; -webkit-tap-highlight-color: transparent }
-.key-buttons-reload:not(.desktop) { left: ${touch.left}px; bottom: ${touch.bottom}px; width: ${touch.size}px; height: ${touch.size}px; color: ${look.color} }
-.key-buttons-reload.desktop { left: auto; right: ${look.reload.left + look.reload.size + look.group}px }
+.key-buttons-reload { position: fixed; left: ${touch.left}px; bottom: ${touch.bottom}px; z-index: ${look.layer}; display: flex; align-items: center; justify-content: center; width: ${touch.size}px; height: ${touch.size}px; margin: 0; padding: 0; border: 0; border-radius: 50%; background: ${look.background}; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5); color: ${look.color}; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: manipulation; -webkit-tap-highlight-color: transparent }
 .key-buttons-reload[hidden] { display: none }
 .key-buttons-reload:focus { outline: none }
 .key-buttons-reload:focus-visible { outline: 1px solid ${look.color} }
 @media (hover: hover) { .key-buttons-reload:hover { color: ${look.reload.hover} } }
-.key-buttons-reload:active { color: ${look.color} }
-.key-buttons-reload:not(.desktop):active { background: ${look.pressed} }
+.key-buttons-reload:active { background: ${look.pressed}; color: ${look.color} }
 .key-buttons-reload > svg { display: block; width: ${look.reload.icon}px; height: ${look.reload.icon}px; fill: none; stroke: currentColor; stroke-width: ${look.line}; stroke-linecap: round; stroke-linejoin: round; pointer-events: none }
 .key-buttons-reset { position: fixed; left: ${touch.left}px; bottom: ${look.size + 3 * look.bottom}px; z-index: ${look.layer}; display: flex; align-items: center; justify-content: center; width: ${look.size}px; height: ${look.size}px; margin: 0; padding: 0; border: 0; border-radius: 50%; background: ${look.background}; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5); color: ${look.color}; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: manipulation; -webkit-tap-highlight-color: transparent }
 .key-buttons-reset[hidden] { display: none }
 .key-buttons-reset:focus { outline: none }
 .key-buttons-reset:active { background: ${look.pressed} }
 .key-buttons-reset > svg { display: block; width: ${look.icon}px; height: ${look.icon}px; fill: none; stroke: currentColor; stroke-width: ${look.line}; stroke-linecap: round; stroke-linejoin: round; pointer-events: none }
-.key-buttons-nav { position: fixed; right: ${look.reload.left + 2 * look.reload.size + 2 * look.group}px; bottom: ${look.reload.bottom}px; z-index: ${look.layer}; display: flex; gap: ${look.gap}px; margin: 0; padding: 0; pointer-events: none }
+.key-buttons-nav { position: fixed; right: ${look.reload.left + look.reload.size + look.group}px; bottom: ${look.reload.bottom}px; z-index: ${look.layer}; display: flex; gap: ${look.gap}px; margin: 0; padding: 0; pointer-events: none }
 .key-buttons-nav > button[data-lead]:not(:first-child) { margin-left: ${look.group - look.gap}px }
-@media (max-width: ${own - 1}px) { .key-buttons-reload.desktop { right: ${look.reload.left + look.reload.size + look.gap}px } .key-buttons-nav { right: ${look.reload.left + 2 * look.reload.size + 2 * look.gap}px } .key-buttons-nav > button[data-lead]:not(:first-child) { margin-left: 0 } }
+@media (max-width: ${own - 1}px) { .key-buttons-nav { right: ${look.reload.left + look.reload.size + look.gap}px } .key-buttons-nav > button[data-lead]:not(:first-child) { margin-left: 0 } }
 .key-buttons-nav[hidden] { display: none }
 .key-buttons-nav > button { pointer-events: auto; flex: none; display: flex; align-items: center; justify-content: center; width: ${look.reload.size}px; height: ${look.reload.size}px; margin: 0; padding: 0; border: 0; border-radius: 50%; background: ${look.background}; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5); color: ${look.color}; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: manipulation; -webkit-tap-highlight-color: transparent }
 .key-buttons-nav > button.valid { color: ${look.valid} }
@@ -899,11 +896,13 @@ const key_buttons_backdrop = (win, keyboard, shown, look = KEY_BUTTONS_LOOK) =>
           ? 'desktop-strip'
           : 'desktop-split'
         : null
-// whether the reload button shows: on every device, as the sparkle does; not while a keyboard
-// is on the screen (the rows' own reading), and not where the main row, while it shows, would
-// reach it (a window so narrow that the row's left end comes within a gap of the button)
+// whether the reload button shows: on a touch device alone (never on a device with a keyboard, the
+// owner 2026-12-16); not while a keyboard is on the screen (the rows' own reading), and not where
+// the main row, while it shows, would reach it (a window so narrow that the row's left end comes
+// within a gap of the button)
 const key_buttons_reload_shown = (win, keyboard, shown, look, parts = KEY_BUTTONS_PARTS) =>
   !!parts.reload_button &&
+  key_buttons_device(win) &&
   !keyboard.up &&
   !(
     shown == 'main' &&
@@ -1387,8 +1386,8 @@ function key_buttons_create() {
   resetter.addEventListener('touchstart', e => (e.stopPropagation(), key_buttons_down(resetter, e)), { passive: true })
   resetter.addEventListener('contextmenu', taken)
   document.body.appendChild(resetter)
-  // the strip of a device with a keyboard, in a row at the lower right that ends beside the reload
-  // button: the main row's buttons in the reload button's circle look, the arrows dimmed when they would not move
+  // the strip of a device with a keyboard, in a row at the lower right that ends beside the sparkle:
+  // the main row's buttons in the sparkle's circle look, the arrows dimmed when they would not move
   // and still clickable. The scroll buttons (top, back) dispatch through key_buttons_target(document)
   // even while an item is open for editing, matching Ctrl+Alt+Up/Down from every editor without
   // disturbing focus, caret or text. The arrows and create dispatch on document.body so they reach
@@ -1697,9 +1696,9 @@ function key_buttons_create() {
   }
   // apply the last computed arrow state to the mobile row's arrows and the desktop strip:
   // arrows that would move are green (`valid`), arrows that would not are dimmed (`dim`);
-  // non-arrows on the mobile row never change; desktop always shows the strip and puts the reload
-  // button beside the sparkle, and while any item is open for editing dims the five guarded
-  // desktop buttons (arrows and create) while leaving top and back untouched
+  // non-arrows on the mobile row never change; desktop always shows the strip, and while any item
+  // is open for editing dims the five guarded desktop buttons (arrows and create) while leaving
+  // top and back untouched
   self.apply_nav = () => {
     const nav = self.nav
     for (const button of bar.children) {
@@ -1707,8 +1706,6 @@ function key_buttons_create() {
     }
     const desktop = key_buttons_desktop_shown(window, { up: self.keyboard_up })
     nav_strip.hidden = !desktop
-    // the reload button stands beside the sparkle there, and at the lower left on a phone
-    reloader.className = desktop ? 'key-buttons-reload desktop' : 'key-buttons-reload'
     const editing = (self.editing = desktop && key_buttons_any_editing(window))
     for (const button of nav_strip.children) {
       const name = button.dataset.key
