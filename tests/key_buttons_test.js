@@ -162,21 +162,27 @@ const sheet = v1('key_buttons_css(KEY_BUTTONS_LOOK)')
 check('reload: one button, its icon drawn as the others are, that says what it does', [reload.name, reload.title, /^M[\d\s.,MmLlHhVvAa-]+$/.test(reload.icon)], ['reload', 'Reload the page', true])
 check('reload: the sparkle\'s mirror: as far from the left as the sparkle is from the right, at its height over the bottom, of its size, its drawing of the sparkle\'s size',
   [look.reload.left, look.reload.bottom, look.reload.size, look.reload.size, look.reload.icon, look.reload.icon], [right, bottom, width, height, Number(drawing[1]), Number(drawing[2])])
-check('reload: its circle and shadow, its dim idle look, its brighter look under a mouse and its focus ring are the sparkle\'s, in the icons\' white; its layer is the rows\', under the sparkle\'s menu layer',
-  [`.key-buttons-reload { position: fixed; left: ${right}px; bottom: ${bottom}px; z-index: ${look.layer};`,
-    `width: ${width}px; height: ${height}px; margin: 0; padding: 0; border: 0; border-radius: 50%; background: ${sparkle[6]}; box-shadow: ${sparkle[7]}; color: rgba(255, 255, 255, ${idle[1]});`,
+const touch_reload = v1('key_buttons_reload_touch(KEY_BUTTONS_LOOK)')
+check('reload: its circle, shadow, full touch colour, hover look and focus ring are the sparkle\'s mirror on a phone; its layer is the rows\', under the sparkle\'s menu layer',
+  [`.key-buttons-reload { position: fixed; left: ${touch_reload.left}px; bottom: ${touch_reload.bottom}px; z-index: ${look.layer};`,
+    `width: ${touch_reload.size}px; height: ${touch_reload.size}px; margin: 0; padding: 0; border: 0; border-radius: 50%; background: ${sparkle[6]}; box-shadow: ${sparkle[7]}; color: ${look.color};`,
     `@media (hover: hover) { .key-buttons-reload:hover { color: rgba(255, 255, 255, ${hover[1]}) } }`,
     `.key-buttons-reload:focus { outline: none }\n.key-buttons-reload:focus-visible { outline: ${ring[1]} #fff }`,
     `.key-buttons-reload > svg { display: block; width: ${drawing[1]}px; height: ${drawing[2]}px;`,
     '.key-buttons-reload[hidden] { display: none }'].map(rule => sheet.includes(rule)).concat(look.layer < Number(layer[1])),
   [true, true, true, true, true, true, true])
-const reload_shown = (wide, up, shown_row, switches) => v1('key_buttons_reload_shown(__args.win, __args.keyboard, __args.row, KEY_BUTTONS_LOOK, __args.parts ?? KEY_BUTTONS_PARTS)', { win: { innerWidth: wide }, keyboard: { up }, row: shown_row, parts: switches })
-check('reload: it shows on every device, a desktop too; not while a keyboard is on the screen; not where the main row, while it shows, comes within a gap of it (a window under 354 px, the button being as large as a button of the row on a phone); and never with its part off',
-  [reload_shown(1280, false, null), reload_shown(390, false, 'main'), reload_shown(390, true, 'keyboard'), reload_shown(390, true, null), reload_shown(354, false, 'main'), reload_shown(353, false, 'main'), reload_shown(320, false, 'main'), reload_shown(320, false, null), reload_shown(390, false, 'main', { reload_button: false })],
-  [true, true, false, false, true, false, false, true, false])
+const reload_shown = (wide, up, shown_row, switches, coarse = true) =>
+  v1('key_buttons_reload_shown(__args.win, __args.keyboard, __args.row, KEY_BUTTONS_LOOK, __args.parts ?? KEY_BUTTONS_PARTS)', {
+    win: { innerWidth: wide, matchMedia: q => ({ matches: q == '(pointer: coarse)' && coarse }) },
+    keyboard: { up },
+    row: shown_row,
+    parts: switches,
+  })
+check('reload: it shows on a touch device alone (never on a device with a keyboard); not while a keyboard is on the screen; not where the main row, while it shows, comes within a gap of it (a window under 354 px, the button being as large as a button of the row on a phone); and never with its part off',
+  [reload_shown(1280, false, null, undefined, false), reload_shown(390, false, null, undefined, false), reload_shown(390, false, 'main'), reload_shown(390, true, 'keyboard'), reload_shown(390, true, null), reload_shown(354, false, 'main'), reload_shown(353, false, 'main'), reload_shown(320, false, 'main'), reload_shown(320, false, null), reload_shown(390, false, 'main', { reload_button: false })],
+  [false, false, true, false, false, true, false, false, true, false])
 // touch size of both corner buttons: the row's 32 px, centred on the desktop 24 px button's point,
 // matched against vault.md's @media (pointer: coarse) rule for .vault-sparkle and its menu
-const touch_reload = v1('key_buttons_reload_touch(KEY_BUTTONS_LOOK)')
 const touch_sparkle = vault.match(/@media \(pointer: coarse\) \{ \.vault-sparkle \{ right: (\d+)px; bottom: (\d+)px; width: (\d+)px; height: (\d+)px \} \.vault-sparkle-menu \{ bottom: (\d+)px \} \}/)
 const custom_touch = v1('key_buttons_reload_touch({ size: 40, reload: { size: 24, left: 14, bottom: 10 } })')
 check('reload touch size: 32 px centred on the desktop point (26, 22), mirrored by vault.md coarse-pointer sparkle (32 px at 10/6, menu bottom 46), and scales with look',
@@ -190,23 +196,23 @@ check('reload touch size: 32 px centred on the desktop point (26, 22), mirrored 
   [{ size: 32, left: 10, bottom: 6 }, [26, 22], [26, 22], [10, 6, 32, 32, 46], { size: 40, left: 6, bottom: 2 }])
 const geom = v1('key_buttons_backdrop_geom(KEY_BUTTONS_LOOK)')
 const frame = v1('key_buttons_backdrop_frame(KEY_BUTTONS_LOOK)')
-check("nav look: in a window narrower than the piece the group gaps shrink to the button gap, so the strip's first button stays inside at 320 and 300 px (it began left of the window with the wide gaps)",
-  [sheet.includes(`@media (max-width: ${geom.w_piece - 1}px) { .key-buttons-reload.desktop { right: ${right + width + look.gap}px } .key-buttons-nav { right: ${right + 2 * width + 2 * look.gap}px } .key-buttons-nav > button[data-lead]:not(:first-child) { margin-left: 0 } }`),
+check("nav look: in a window narrower than the piece plus a pill's smallest room (324 px) the group gaps shrink to the button gap, so the strip's first button stays inside at 280 and 260 px (it began left of the window with the wide gaps)",
+  [sheet.includes(`@media (max-width: ${geom.w_piece + look.reload.size + 1}px) { .key-buttons-nav { right: ${right + width + look.gap}px } .key-buttons-nav > button[data-lead]:not(:first-child) { margin-left: 0 } }`),
     geom.w_piece,
-    [320, 300].map(vw => vw - (right + 2 * width + 2 * look.group) - (7 * width + 4 * look.gap + 2 * look.group)),
-    [320, 300].map(vw => vw - (right + 2 * width + 2 * look.gap) - (7 * width + 6 * look.gap))],
-  [true, 340, [-6, -26], [42, 22]])
-check('nav look: valid arrows are green (#9f9) and invalid arrows dim to look.dim; desktop strip and reload sit at the lower right with group gaps; raised frosted-glass backdrop (4 px blur, 1 px free-edge border, soft outer shadow) draws one right piece on wide desktop (bg-right never shown) and merges to a strip on narrow desktop and mobile',
+    [280, 260].map(vw => vw - (right + width + look.group) - (7 * width + 4 * look.gap + 2 * look.group)),
+    [280, 260].map(vw => vw - (right + width + look.gap) - (7 * width + 6 * look.gap))],
+  [true, 298, [-4, -24], [32, 12]])
+check('nav look: valid arrows are green (#9f9) and invalid arrows dim to look.dim; desktop strip sits a group gap left of the sparkle with no desktop reload rule; raised frosted-glass backdrop (4 px blur, 1 px free-edge border, soft outer shadow) draws one right piece on wide desktop (bg-right never shown) and merges to a strip on narrow desktop and mobile',
   [look.group,
     look.valid,
     look.dim,
     look.backdrop,
     sheet.includes('.key-buttons > button.valid { color: #9f9 }'),
     sheet.includes(`.key-buttons > button.dim > svg { opacity: ${look.dim} }`),
-    sheet.includes(`.key-buttons-reload.desktop { left: auto; right: ${right + width + look.group}px }`),
-    sheet.includes(`.key-buttons-reload:not(.desktop) { left: ${right - (look.size - width) / 2}px; bottom: ${look.reload.bottom - (look.size - width) / 2}px; width: ${look.size}px; height: ${look.size}px; color: ${look.color} }`),
+    !sheet.includes('.key-buttons-reload.desktop'),
+    !sheet.includes('.key-buttons-reload:not(.desktop)'),
     sheet.includes(`.key-buttons-guests > button:active, .key-buttons-guests > button.busy { background: ${look.pressed} }`),
-    sheet.includes(`.key-buttons-nav { position: fixed; right: ${right + 2 * width + 2 * look.group}px; bottom: ${bottom}px; z-index: ${look.layer}; display: flex; gap: ${look.gap}px;`),
+    sheet.includes(`.key-buttons-nav { position: fixed; right: ${right + width + look.group}px; bottom: ${bottom}px; z-index: ${look.layer}; display: flex; gap: ${look.gap}px;`),
     sheet.includes(`.key-buttons-nav > button[data-lead]:not(:first-child) { margin-left: ${look.group - look.gap}px }`),
     !sheet.includes('.key-buttons-nav.vertical'),
     sheet.includes(`.key-buttons-nav > button { pointer-events: auto; flex: none; display: flex; align-items: center; justify-content: center; width: ${width}px; height: ${height}px; margin: 0; padding: 0; border: 0; border-radius: 50%; background: ${sparkle[6]}; box-shadow: ${sparkle[7]}; color: #fff;`),
@@ -227,38 +233,29 @@ check('nav look: valid arrows are green (#9f9) and invalid arrows dim to look.di
     look.layer - 1 < look.layer && look.layer < Number(layer[1])],
   [18, '#9f9', 0.25, { fill: 'rgba(17, 17, 17, 0.65)', blur: '4px', border: 'rgba(255, 255, 255, 0.09)', shadow: 'rgba(0, 0, 0, 1)', shadow_blur: 12, merge: 480 }, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true])
 const reload_rules = s => s.split('\n').filter(line => line.includes('.key-buttons-reload'))
-const reload_touch_rules = s => reload_rules(s).filter(line => line.includes(':not(.desktop)'))
-const reload_desktop_rules = s => reload_rules(s).filter(line => !line.includes(':not(.desktop)'))
 const custom_reload_sheet = v1('key_buttons_css({ ...KEY_BUTTONS_LOOK, color: "#eee", pressed: "#666" })')
-check('reload touch look: touch stylesheet gives the reload button full colour at rest and the pressed background; computer reload rules are unchanged from before',
+check('reload touch look: reload stylesheet rules are phone-only (32 px at 10/6, full colour at rest, pressed background, no desktop rules) and scale with custom colour and pressed',
   [
-    reload_touch_rules(sheet),
-    reload_touch_rules(custom_reload_sheet),
-    reload_desktop_rules(sheet),
+    reload_rules(sheet),
+    reload_rules(custom_reload_sheet).filter(line => line.startsWith('.key-buttons-reload {') || line.startsWith('.key-buttons-reload:active')),
   ],
   [
     [
-      `.key-buttons-reload:not(.desktop) { left: ${touch_reload.left}px; bottom: ${touch_reload.bottom}px; width: ${touch_reload.size}px; height: ${touch_reload.size}px; color: ${look.color} }`,
-      `.key-buttons-reload:not(.desktop):active { background: ${look.pressed} }`,
-    ],
-    [
-      `.key-buttons-reload:not(.desktop) { left: ${touch_reload.left}px; bottom: ${touch_reload.bottom}px; width: ${touch_reload.size}px; height: ${touch_reload.size}px; color: #eee }`,
-      '.key-buttons-reload:not(.desktop):active { background: #666 }',
-    ],
-    [
       '.key-buttons-away :is(.key-buttons, .key-buttons-reload, .key-buttons-reset, .key-buttons-nav, .key-buttons-guests, .key-buttons-pill, .key-buttons-bg, .vault-sparkle) { display: none }',
-      '.key-buttons-reload { position: fixed; left: 14px; bottom: 10px; z-index: 88; display: flex; align-items: center; justify-content: center; width: 24px; height: 24px; margin: 0; padding: 0; border: 0; border-radius: 50%; background: #222; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5); color: rgba(255, 255, 255, 0.45); cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: manipulation; -webkit-tap-highlight-color: transparent }',
-      '.key-buttons-reload.desktop { left: auto; right: 56px }',
+      '.key-buttons-reload { position: fixed; left: 10px; bottom: 6px; z-index: 88; display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; margin: 0; padding: 0; border: 0; border-radius: 50%; background: #222; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5); color: #fff; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: manipulation; -webkit-tap-highlight-color: transparent }',
       '.key-buttons-reload[hidden] { display: none }',
       '.key-buttons-reload:focus { outline: none }',
       '.key-buttons-reload:focus-visible { outline: 1px solid #fff }',
       '@media (hover: hover) { .key-buttons-reload:hover { color: rgba(255, 255, 255, 0.9) } }',
-      '.key-buttons-reload:active { color: #fff }',
+      '.key-buttons-reload:active { background: #555; color: #fff }',
       '.key-buttons-reload > svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; pointer-events: none }',
-      '@media (max-width: 339px) { .key-buttons-reload.desktop { right: 44px } .key-buttons-nav { right: 74px } .key-buttons-nav > button[data-lead]:not(:first-child) { margin-left: 0 } }',
+    ],
+    [
+      '.key-buttons-reload { position: fixed; left: 10px; bottom: 6px; z-index: 88; display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; margin: 0; padding: 0; border: 0; border-radius: 50%; background: #222; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5); color: #eee; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: manipulation; -webkit-tap-highlight-color: transparent }',
+      '.key-buttons-reload:active { background: #666; color: #eee }',
     ],
   ])
-check('backdrop geom & frame: one right piece (w_piece 340, h_col 0, h_tot 44, top-left radius 12) and its split and strip clip, shadow-caster and border SVG paths',
+check('backdrop geom & frame: one right piece (w_piece 298, h_col 0, h_tot 44, top-left radius 12) and its split and strip clip, shadow-caster and border SVG paths',
   [geom.w_col, geom.h_col, geom.h_row, geom.h_tot, geom.w_piece, geom.r, geom.pad, geom.narrow,
     geom.clip_split, geom.clip_strip, geom.shape_split, geom.border_split, geom.shape_strip, geom.border_strip,
     frame.includes(`<path d="${geom.shape_split}" fill="#000"/>`),
@@ -266,11 +263,11 @@ check('backdrop geom & frame: one right piece (w_piece 340, h_col 0, h_tot 44, t
     frame.includes(`<path d="${geom.border_split}" fill="none" stroke="${look.backdrop.border}" stroke-width="1"`),
     frame.includes(`<path d="${geom.shape_strip}" fill="${look.backdrop.shadow}"`),
     frame.includes(`<path d="${geom.border_strip}" fill="none" stroke="${look.backdrop.border}" stroke-width="1"`)],
-  [52, 0, 44, 44, 340, 12, 36, 480,
-    'M 12 0 H 340 V 44 H 0 V 12 A 12 12 0 0 1 12 0 Z',
+  [52, 0, 44, 44, 298, 12, 36, 480,
+    'M 12 0 H 298 V 44 H 0 V 12 A 12 12 0 0 1 12 0 Z',
     'M 0 0 H 480 V 44 H 0 Z',
-    'M 48 36 H 412 V 116 H 36 V 48 A 12 12 0 0 1 48 36 Z',
-    'M 36.5 80 V 48 A 11.5 11.5 0 0 1 48 36.5 H 376',
+    'M 48 36 H 370 V 116 H 36 V 48 A 12 12 0 0 1 48 36 Z',
+    'M 36.5 80 V 48 A 11.5 11.5 0 0 1 48 36.5 H 334',
     'M -36 36 H 516 V 116 H -36 Z',
     'M 0 36.5 H 480',
     true, true, true, true, true])
@@ -475,17 +472,17 @@ check('desktop nav & backdrop: desktop shows right piece at >= 480 px and merges
   [[true, false, false, false], ['mobile', 'mobile', null, null, 'desktop-split', 'desktop-split', 'desktop-strip', 'desktop-strip', null]])
 const in_glass = (x, dy, mode, right_shown = false, vw = 1000, vh = 600) =>
   v1('key_buttons_in_glass(__args.x, __args.y, __args.vw, __args.vh, __args.mode, __args.right, KEY_BUTTONS_LOOK)', { x, y: vh - dy, vw, vh, mode, right: right_shown })
-// on vw=1000, vh=600 the split piece sits at the lower right: x 660..1000 (w_piece=340), dy 0..44 (h_row=44),
-// top-left corner rounded by r=12 (arc centre at x=672, dy=32)
+// on vw=1000, vh=600 the split piece sits at the lower right: x 702..1000 (w_piece=298), dy 0..44 (h_row=44),
+// top-left corner rounded by r=12 (arc centre at x=714, dy=32)
 check('glass hit test: piece at the right (inside, under the sparkle regardless of right_shown, gaps between groups, left of it, lower left has no glass, above the row); merged strip below 480 px; phone strip; none when keyboard up',
   [
     in_glass(800, 22, 'desktop-split'), // inside right piece, under the arrows
     in_glass(974, 22, 'desktop-split', false), // under the sparkle's place (right_shown false: ignored)
     in_glass(974, 22, 'desktop-split', true), // under the sparkle's place (right_shown true)
-    in_glass(737, 22, 'desktop-split'), // 18 px gap between back and left (groups 1 and 2)
-    in_glass(869, 22, 'desktop-split'), // 18 px gap between right and create (groups 2 and 3)
-    in_glass(911, 22, 'desktop-split'), // 18 px gap between create and reload
-    in_glass(655, 22, 'desktop-split'), // left of the right piece (on its outer shadow)
+    in_glass(779, 22, 'desktop-split'), // 18 px gap between back and left (groups 1 and 2)
+    in_glass(911, 22, 'desktop-split'), // 18 px gap between right and create (groups 2 and 3)
+    in_glass(953, 22, 'desktop-split'), // 18 px gap between create and sparkle
+    in_glass(697, 22, 'desktop-split'), // left of the right piece (on its outer shadow)
     in_glass(20, 22, 'desktop-split'), // old lower-left reload place: no glass there now
     in_glass(71, 22, 'desktop-split'), // old lower-left arrow gap: no glass there now
     in_glass(800, 48, 'desktop-split'), // above the row (on its outer shadow)
@@ -503,11 +500,11 @@ check('glass hit test: piece at the right (inside, under the sparkle regardless 
   [true, true, true, true, true, true, false, false, false, false, true, true, true, true, false, false, true, true, false, false])
 check('glass hit test: top-left rounded corner of the right piece excludes its cut-away tip outside the 12 px arc',
   [
-    in_glass(664, 38, 'desktop-split'), // inside 12 px top-left arc: (336-328)^2 + (38-32)^2 = 100 <= 144
-    in_glass(661, 43, 'desktop-split'), // cut-away tip outside 12 px arc: (339-328)^2 + (43-32)^2 = 242 > 144
-    in_glass(660, 44, 'desktop-split'), // outer square corner: outside arc
-    in_glass(672, 44, 'desktop-split'), // top tangent of arc: inside
-    in_glass(660, 32, 'desktop-split'), // left tangent of arc: inside
+    in_glass(706, 38, 'desktop-split'), // inside 12 px top-left arc: (294-286)^2 + (38-32)^2 = 100 <= 144
+    in_glass(703, 43, 'desktop-split'), // cut-away tip outside 12 px arc: (297-286)^2 + (43-32)^2 = 242 > 144
+    in_glass(702, 44, 'desktop-split'), // outer square corner: outside arc
+    in_glass(714, 44, 'desktop-split'), // top tangent of arc: inside
+    in_glass(702, 32, 'desktop-split'), // left tangent of arc: inside
   ],
   [true, false, false, true, true])
 
@@ -556,11 +553,20 @@ check('controller: the page\'s welcome draws one style, the backdrop (with its p
   [log, parts('style').length, parts('nav-vertical').length, parts('nav-horizontal').length, bg.parent === page.body, bg.children.map(c => c.className), bg.children[1].innerHTML === frame, bar.parent === page.body, keys.parent === page.body, nav_strip.parent === page.body, bar.children.map(b => b.dataset.key), keys.children.map(b => b.dataset.key), nav_strip.children.map(b => [b.dataset.key, b.dataset.lead ?? null]), nav_strip.className, bg.className, bg.attrs['aria-hidden'], bg.hidden, bar.hidden, keys.hidden, nav_strip.hidden, nav_strip.children.map(b => [b.dataset.key, b.className ?? '']), tasks.key_buttons.delay, tasks.key_buttons.repeat],
   [['+style', '+backdrop hidden', '+bar hidden', '+keyboard hidden', '+reload hidden', '+reset hidden', '+nav-strip hidden', '+guests hidden', '+pill hidden', 'task key_buttons'], 1, 0, 0, true, ['key-buttons-bg-pane', 'key-buttons-bg-frame', 'key-buttons-bg-right', 'key-buttons-bg-floor'], true, true, true, true, buttons.map(b => b.name), above.map(b => b.name), [['top', '1'], ['back', null], ['left', '1'], ['up', null], ['down', null], ['right', null], ['create', '1']], 'key-buttons-nav', 'key-buttons-bg desktop', 'true', false, true, true, false, [['top', ''], ['back', ''], ['left', 'dim'], ['up', 'dim'], ['down', 'dim'], ['right', 'dim'], ['create', '']], 15000, 15000])
 const again = parts('reload')[0]
-check('reload: drawn under the body with the rows and shown on a desktop with class desktop; named for a screen reader, its icon a line drawing, and within the Tab order as the sparkle is',
-  [parts('reload').length, again.parent === page.body, again.hidden, again.className, again.title, again.attrs['aria-label'], again.innerHTML, 'tabIndex' in again],
-  [1, true, false, 'key-buttons-reload desktop', 'Reload the page', 'Reload the page', `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="${reload.icon}"/></svg>`, false])
+const desktop_reload_click = again.fire('click')
+const desktop_reload_keys = [again.fire('keydown', { key: 'Enter' }), again.fire('keydown', { key: ' ' })]
+check('reload: drawn under the body with the rows, hidden on a device with a keyboard (takes no click or key there, carries no desktop class); named for a screen reader, its icon a line drawing, and within the Tab order as the sparkle is',
+  [parts('reload').length, again.parent === page.body, again.hidden, again.className, reloads, desktop_reload_click.prevented, desktop_reload_keys.map(e => e.prevented), again.title, again.attrs['aria-label'], again.innerHTML, 'tabIndex' in again],
+  [1, true, true, 'key-buttons-reload', [], 1, [1, 1], 'Reload the page', 'Reload the page', `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="${reload.icon}"/></svg>`, false])
+check('controller: a button is a finger\'s: named for a screen reader by what its key does, outside the Tab order, its icon a line drawing',
+  [bar.children[2].attrs['aria-label'], bar.children[2].title, bar.children[2].tabIndex, bar.children[2].innerHTML, keys.children[1].title, keys.className],
+  [spec('create').title, spec('create').title, -1, `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="${spec('create').icon}"/></svg>`, spec('indent').title, 'key-buttons keyboard'])
+pointer.matches = true
+clock.now += 2000
+pointer.fire('change')
+check('controller: a finger as the primary pointer shows the main row, at the change itself, the reload button beside it', [bar.hidden, keys.hidden, again.hidden, again.className], [false, true, false, 'key-buttons-reload'])
 const reloaded = again.fire('click')
-check('reload: a press reloads the page, once, and is nothing else to the page', [reloads, reloaded.prevented, reloaded.stopped], [['page'], 1, 1])
+check('reload: on a phone, a press reloads the page, once, and is nothing else to the page', [reloads, reloaded.prevented, reloaded.stopped], [['page'], 1, 1])
 reloads.length = 0
 const keyed = (more = {}) => again.fire('keydown', { key: 'Enter', ...more })
 const own_keys = [keyed(), keyed({ key: ' ' }), keyed({ repeat: true }), keyed({ shiftKey: true }), keyed({ ctrlKey: true }), keyed({ key: 'a' })]
@@ -579,15 +585,6 @@ again.fire('click')
 win._key_buttons.reload = page_reload
 check('reload: the press goes through the controller\'s own reload, which a test can stand in for', reloads, ['stood in'])
 reloads.length = 0
-check('controller: a button is a finger\'s: named for a screen reader by what its key does, outside the Tab order, its icon a line drawing',
-  [bar.children[2].attrs['aria-label'], bar.children[2].title, bar.children[2].tabIndex, bar.children[2].innerHTML, keys.children[1].title, keys.className],
-  [spec('create').title, spec('create').title, -1, `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="${spec('create').icon}"/></svg>`, spec('indent').title, 'key-buttons keyboard'])
-const reload_on_desktop = again.className
-pointer.matches = true
-clock.now += 2000
-pointer.fire('change')
-check('controller: a finger as the primary pointer shows the main row, at the change itself, the reload button beside it', [bar.hidden, keys.hidden, again.hidden], [false, true, false])
-check('reload: desktop class is set on a keyboard device and cleared on a phone', [reload_on_desktop, again.className], ['key-buttons-reload desktop', 'key-buttons-reload'])
 win.innerWidth = 320
 pointer.fire('change')
 const narrow = [bar.hidden, again.hidden, again.fire('click').prevented, [...reloads]]
@@ -748,7 +745,7 @@ check('controller: an item that only carries the code draws nothing and leaves t
   const states_mobile = () => bar_now.children.slice(3).map(b => [b.dataset.key, b.className])
   const states_desktop = () => ({
     shown: !nav_strip_now.hidden,
-    reload: reload_now.className,
+    reload_hidden: reload_now.hidden,
     strip: nav_strip_now.children.map(b => [b.dataset.key, b.dataset.lead ?? null, b.hidden, b.className ?? '']),
   })
   const non_arrows_desktop = () => ['top', 'back', 'create'].map(k => [k, strip_btn(k).className ?? ''])
@@ -760,7 +757,7 @@ check('controller: an item that only carries the code draws nothing and leaves t
   const desk_all = [states_desktop(), bg_now.hidden, bg_now.className]
   const strip_order_leads = nav_strip_now.children.map(b => [b.dataset.key, b.dataset.lead ?? null])
   const non_arrows_all = non_arrows_desktop()
-  const reload_desktop_cls = reload_now.className
+  const reload_desktop = [reload_now.hidden, reload_now.className]
   // resizing below 480 px merges the split desktop backdrop into the full-width strip, and back
   win.innerWidth = 479
   viewport.fire('resize')
@@ -789,10 +786,10 @@ check('controller: an item that only carries the code draws nothing and leaves t
   v2('_on_search("#map/b")') // left, up, right valid; down dim
   const desk_up_horiz = states_desktop()
   // mobile: main row keeps full-width strip (even at wide width), marks valid green and invalid dim,
-  // never changes non-arrows; reload loses desktop class; on-screen keyboard hides backdrop with main row
+  // never changes non-arrows; reload shows on phone; on-screen keyboard hides backdrop with main row
   pointer.matches = true
   pointer.fire('change')
-  const reload_phone_cls = reload_now.className
+  const reload_phone = [reload_now.hidden, reload_now.className]
   const mob_b = [states_mobile(), bar_now.children.slice(0, 3).map(b => b.className ?? ''), nav_strip_now.hidden, reload_now.className, bg_now.hidden, bg_now.className]
   page.body.got.length = 0
   bar_now.children.find(b => b.dataset.key == 'down').fire('click')
@@ -995,7 +992,7 @@ check('controller: an item that only carries the code draws nothing and leaves t
   tIntervals[0].fn()
   const dim_ticker_close = tClasses()
   // A WINDOW BESIDE THE ONE WITH THE FOCUS SHOWS NO BAR, on this same page (1000 by 800, the
-  // desktop's strip; its glass gap between back and left at x 737, 22 px over the bottom), with
+  // desktop's strip; its glass gap between back and left at x 779, 22 px over the bottom), with
   // the page's clock, its timers and its channel to the app's other windows in the test's hand
   // (a tick comes every 200 ms).
   // - With the focus a press in the gap is the glass's: stopped.
@@ -1028,7 +1025,7 @@ check('controller: an item that only carries the code draws nothing and leaves t
   //   moves nothing; one that starts in the window with the focus says so once (the same
   //   review: a window opened beside another had the focus before its controller was there)
   const tUnder = new FakeNode('div')
-  const tPress = (type, more = {}) => (ev => [ev.prevented, ev.stopped])(tDoc.fire(type, { target: tUnder, clientX: 737, clientY: 800 - 22, ...more }))
+  const tPress = (type, more = {}) => (ev => [ev.prevented, ev.stopped])(tDoc.fire(type, { target: tUnder, clientX: 779, clientY: 800 - 22, ...more }))
   const tAway = () => tDoc.documentElement.classList.contains('key-buttons-away')
   const tPointer = { pointerType: 'mouse', isPrimary: true }
   // (the window's timers: each runs once the clock has passed its time, before a tick)
@@ -1118,14 +1115,14 @@ check('controller: an item that only carries the code draws nothing and leaves t
   blur()
   page.body.got.length = editor.got.length = box.got.length = 0
   log.length = 0
-  check('desktop strip: seven buttons in order with group leads, arrows alone lit or dimmed (top, back and create never carry valid or dim), reload carries desktop class on a keyboard device and none on a phone',
-    [strip_order_leads, non_arrows_all, non_arrows_down, non_arrows_empty, reload_desktop_cls, reload_phone_cls],
+  check('desktop strip: seven buttons in order with group leads, arrows alone lit or dimmed (top, back and create never carry valid or dim), reload hidden on a keyboard device and shown on a phone',
+    [strip_order_leads, non_arrows_all, non_arrows_down, non_arrows_empty, reload_desktop, reload_phone],
     [[['top', '1'], ['back', null], ['left', '1'], ['up', null], ['down', null], ['right', null], ['create', '1']],
       [['top', ''], ['back', ''], ['create', '']],
       [['top', ''], ['back', ''], ['create', '']],
       [['top', ''], ['back', ''], ['create', '']],
-      'key-buttons-reload desktop',
-      'key-buttons-reload'])
+      [true, 'key-buttons-reload'],
+      [false, 'key-buttons-reload']])
   check('desktop strip clicks & editing guard: top and back dispatch via key_buttons_target even while an item is editing (editor, MindBox, body); arrows and create dispatch from body and send nothing while any item is editing (including saving), resuming once closed; falls back to _items when __items absent, and read_nav honors __item(id).danglingTags',
     [v2('[...KEY_BUTTONS_SCROLL_NAMES]'), strip_action_clicks, edit_blocked, edit_scroll_editor, edit_scroll_box, edit_scroll_body, after_edit, fallback_editing, fallback_clean, read_dangling, read_live],
     [['top', 'back'],
@@ -1157,7 +1154,7 @@ check('controller: an item that only carries the code draws nothing and leaves t
       [[], [...told(events('left')), ...told(events('create'))]]])
   const strip_expect = (l, u, d, r) => ({
     shown: true,
-    reload: 'key-buttons-reload desktop',
+    reload_hidden: true,
     strip: [['top', '1', false, ''], ['back', null, false, ''], ['left', '1', false, l], ['up', null, false, u], ['down', null, false, d], ['right', null, false, r], ['create', '1', false, '']],
   })
   check('nav live: valid arrows green and invalid dim on mobile and desktop strip; desktop shows right piece at >= 480 px and merges below 480 px; dim arrows still dispatch on body even with MindBox focused; phone keeps full-width strip and hides it under keyboard; item changes restart 150 ms wait; empty schedules none; _labels skips other roots; reconcile reads textarea-mindbox (ZWSP stripped) and keeps shape without reload',
@@ -1558,12 +1555,12 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
     const g6 = v1('key_buttons_backdrop_geom(KEY_BUTTONS_LOOK, 6)')
     const css6 = v1('key_buttons_css(KEY_BUTTONS_LOOK, 6)')
     const frame6 = v1('key_buttons_backdrop_frame(KEY_BUTTONS_LOOK, 6)')
-    check('guests geom & css: guest group widens split w_piece by n*24 + (n-1)*6 + 18 while keeping narrow-gap @media keyed on own piece (339 px)',
+    check('guests geom & css: guest group widens split w_piece by n*24 + (n-1)*6 + 18 while keeping narrow-gap @media keyed on own piece (297 px)',
       [
         [g0.w_guests, g0.w_piece],
         [g4.w_guests, g4.w_piece],
         [g6.w_guests, g6.w_piece],
-        css6.includes(`@media (max-width: ${g0.w_piece - 1}px)`),
+        css6.includes(`@media (max-width: ${g0.w_piece + look.reload.size + 1}px)`),
         css6.includes(`.key-buttons-guests { position: fixed; right: ${g0.w_piece - look.reload.left + look.group}px; bottom: ${look.reload.bottom}px;`),
         css6.includes(`.key-buttons-guests.floor { right: auto; left: ${look.reload.left}px; bottom: ${g0.h_row + look.reload.bottom}px }`),
         css6.includes(`.key-buttons-guests.floor.touch { left: ${touch_reload.left}px; bottom: ${look.size + 3 * look.bottom}px }`) &&
@@ -1572,7 +1569,7 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
         css6.includes(`width: ${g6.w_piece}px; -webkit-clip-path: path('${g6.clip_split}')`),
         frame6.includes(`<path d="${g6.border_split}"`),
       ],
-      [[0, 340], [132, 472], [192, 532], true, true, true, true, true, true])
+      [[0, 298], [132, 430], [192, 490], true, true, true, true, true, true])
     // third parameter `strip`: defaults to merge (480); widens narrow, strip paths, CSS clip, and frame SVG
     const gStripDef = v1('key_buttons_backdrop_geom(KEY_BUTTONS_LOOK, 0)')
     const gStripSmall = v1('key_buttons_backdrop_geom(KEY_BUTTONS_LOOK, 0, 400)')
@@ -1610,13 +1607,13 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
       ])
     const in_glass = (x, y, vw, vh, mode, guests, floor) =>
       v1('key_buttons_in_glass(__args.x, __args.y, __args.vw, __args.vh, __args.mode, false, KEY_BUTTONS_LOOK, __args.guests, __args.floor)', { x, y, vw, vh, mode, guests, floor })
-    // vw=1000, vh=600: with 6 guests split extends from x=1000-532=468..1000 (without guests 660..1000);
+    // vw=1000, vh=600: with 6 guests split extends from x=1000-490=510..1000 (without guests 702..1000);
     // second floor width=202 covers x<=202, dy in (44, 88] => y in [512, 556)
     check('guests in_glass: split piece includes guest extension (and group gap) only when guests > 0; second floor covers x<=floor, row < dy <= 2*row on desktop-strip and mobile',
       [
-        in_glass(500, 578, 1000, 600, 'desktop-split', 0, 0),
-        in_glass(500, 578, 1000, 600, 'desktop-split', 6, 0),
-        in_glass(460, 578, 1000, 600, 'desktop-split', 6, 0),
+        in_glass(540, 578, 1000, 600, 'desktop-split', 0, 0),
+        in_glass(540, 578, 1000, 600, 'desktop-split', 6, 0),
+        in_glass(502, 578, 1000, 600, 'desktop-split', 6, 0),
         in_glass(100, 530, 500, 600, 'desktop-strip', 0, 0),
         in_glass(100, 530, 500, 600, 'desktop-strip', 0, 202),
         in_glass(203, 530, 500, 600, 'desktop-strip', 0, 202),
@@ -1712,12 +1709,12 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
     const built = gEl.children.map(b => [b.dataset.guest, b.className ?? '', b.style.color, b.title, b.attrs['aria-label'], b.children[0].attrs.viewBox])
     const wideState = [takenCalls, gEl.hidden, gEl.className, gBg.className, ctrl.guest_count, ctrl.guest_floor, gFloor.style]
     const stripWide = stripDraw()
-    // narrow desktop between merge (480) and w_piece(6) (532): switches to desktop-strip + second floor
-    win.innerWidth = 500
+    // narrow desktop between merge (480) and w_piece(6) (490): switches to desktop-strip + second floor
+    win.innerWidth = 485
     viewport.fire('resize')
     const midNarrow = [gEl.hidden, gEl.className, gBg.className, ctrl.bg_mode, ctrl.guest_count, ctrl.guest_floor, { ...gFloor.style }]
     const strip500 = stripDraw()
-    // narrow desktop below merge (430): stays on desktop floor, strip still drawn to 532
+    // narrow desktop below merge (430): stays on desktop floor, strip still drawn to 490
     win.innerWidth = 430
     viewport.fire('resize')
     const belowMerge = [gEl.hidden, gEl.className, gBg.className, ctrl.guest_floor]
@@ -1746,24 +1743,24 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
     pointer.matches = false
     win.innerWidth = 1000
     pointer.fire('change')
-    // wide desktop split with 6 guests (w_piece=532 -> x in [468, 1000], dy=22 -> y=778): x=500 in guest glass rejected, x=450 outside passed
+    // wide desktop split with 6 guests (w_piece=490 -> x in [510, 1000], dy=22 -> y=778): x=542 in guest glass rejected, x=492 outside passed
     const extHit = [
-      page.fire('pointerdown', { target: gUnder, clientX: 500, clientY: 778, pointerType: 'mouse', isPrimary: true }).stopped,
-      page.fire('pointerdown', { target: gUnder, clientX: 450, clientY: 778, pointerType: 'mouse', isPrimary: true }).stopped,
+      page.fire('pointerdown', { target: gUnder, clientX: 542, clientY: 778, pointerType: 'mouse', isPrimary: true }).stopped,
+      page.fire('pointerdown', { target: gUnder, clientX: 492, clientY: 778, pointerType: 'mouse', isPrimary: true }).stopped,
     ]
     const b0 = gEl.children[0]
     const b1 = gEl.children[1]
     const b2 = gEl.children[2]
-    b0.getBoundingClientRect = () => ({ left: 500, right: 524, top: 766, bottom: 790, width: 24, height: 24 })
-    // tap started on bare glass beside b0 (x=495, y=778), click arrives on b0 -> rejected and warned
-    page.fire('pointerdown', { target: b0, clientX: 495, clientY: 778, pointerType: 'touch', isPrimary: true })
-    page.fire('pointerup', { target: b0, clientX: 495, clientY: 778, pointerType: 'touch', isPrimary: true })
+    b0.getBoundingClientRect = () => ({ left: 542, right: 566, top: 766, bottom: 790, width: 24, height: 24 })
+    // tap started on bare glass beside b0 (x=537, y=778), click arrives on b0 -> rejected and warned
+    page.fire('pointerdown', { target: b0, clientX: 537, clientY: 778, pointerType: 'touch', isPrimary: true })
+    page.fire('pointerup', { target: b0, clientX: 537, clientY: 778, pointerType: 'touch', isPrimary: true })
     b0.fire('click', { detail: 1, pointerType: 'touch', timeStamp: 990 })
     const droppedWarn = [...gWarns]
     const pressedAfterDrop = [...pressed]
     // valid click on b0 (async promise): stays .busy until resolved
-    page.fire('pointerdown', { target: b0, clientX: 512, clientY: 778, pointerType: 'mouse', isPrimary: true })
-    page.fire('pointerup', { target: b0, clientX: 512, clientY: 778, pointerType: 'mouse', isPrimary: true })
+    page.fire('pointerdown', { target: b0, clientX: 554, clientY: 778, pointerType: 'mouse', isPrimary: true })
+    page.fire('pointerup', { target: b0, clientX: 554, clientY: 778, pointerType: 'mouse', isPrimary: true })
     b0.fire('click', { detail: 1, pointerType: 'mouse', timeStamp: 990 })
     const busyWhilePending = b0.classList.contains('busy')
     resolveAsync()
@@ -1772,12 +1769,12 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
     // overlapping second tap on b0 while first promise is pending returns at once: .busy stays lit
     // until the first promise resolves (counted per button)
     pressed.length = 0
-    page.fire('pointerdown', { target: b0, clientX: 512, clientY: 778, pointerType: 'mouse', isPrimary: true })
-    page.fire('pointerup', { target: b0, clientX: 512, clientY: 778, pointerType: 'mouse', isPrimary: true })
+    page.fire('pointerdown', { target: b0, clientX: 554, clientY: 778, pointerType: 'mouse', isPrimary: true })
+    page.fire('pointerup', { target: b0, clientX: 554, clientY: 778, pointerType: 'mouse', isPrimary: true })
     b0.fire('click', { detail: 1, pointerType: 'mouse', timeStamp: 990 })
     const busyFirstTap = b0.classList.contains('busy')
-    page.fire('pointerdown', { target: b0, clientX: 512, clientY: 778, pointerType: 'mouse', isPrimary: true })
-    page.fire('pointerup', { target: b0, clientX: 512, clientY: 778, pointerType: 'mouse', isPrimary: true })
+    page.fire('pointerdown', { target: b0, clientX: 554, clientY: 778, pointerType: 'mouse', isPrimary: true })
+    page.fire('pointerup', { target: b0, clientX: 554, clientY: 778, pointerType: 'mouse', isPrimary: true })
     b0.fire('click', { detail: 1, pointerType: 'mouse', timeStamp: 995 })
     await settled()
     const busyAfterSecondTap = b0.classList.contains('busy')
@@ -1790,29 +1787,29 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
     // scrolling over glass (no click) and clicking bare glass outside any button stay quiet
     gWarns.length = 0
     pressed.length = 0
-    page.fire('pointerdown', { target: b0, clientX: 495, clientY: 778, pointerType: 'touch', isPrimary: true })
-    page.fire('touchstart', { target: b0, touches: [{ clientX: 495, clientY: 778 }] })
-    page.fire('pointerup', { target: b0, clientX: 495, clientY: 778, pointerType: 'touch', isPrimary: true })
-    page.fire('touchend', { target: b0, touches: [], changedTouches: [{ clientX: 495, clientY: 778 }] })
+    page.fire('pointerdown', { target: b0, clientX: 537, clientY: 778, pointerType: 'touch', isPrimary: true })
+    page.fire('touchstart', { target: b0, touches: [{ clientX: 537, clientY: 778 }] })
+    page.fire('pointerup', { target: b0, clientX: 537, clientY: 778, pointerType: 'touch', isPrimary: true })
+    page.fire('touchend', { target: b0, touches: [], changedTouches: [{ clientX: 537, clientY: 778 }] })
     const capBtn = page.fire('click', { target: b0, detail: 1, pointerType: 'touch', timeStamp: 990 })
     if (!capBtn.stopped) b0.fire('click', { detail: 1, pointerType: 'touch', timeStamp: 990 })
     const glassTapBtn = [capBtn.stopped, capBtn.prevented, [...pressed], [...gWarns]]
     gWarns.length = 0
-    page.fire('pointerdown', { target: b0.children[0], clientX: 495, clientY: 778, pointerType: 'touch', isPrimary: true })
-    page.fire('pointerup', { target: b0.children[0], clientX: 495, clientY: 778, pointerType: 'touch', isPrimary: true })
+    page.fire('pointerdown', { target: b0.children[0], clientX: 537, clientY: 778, pointerType: 'touch', isPrimary: true })
+    page.fire('pointerup', { target: b0.children[0], clientX: 537, clientY: 778, pointerType: 'touch', isPrimary: true })
     const capSvg = page.fire('click', { target: b0.children[0], detail: 1, pointerType: 'touch', timeStamp: 990 })
     if (!capSvg.stopped) b0.fire('click', { detail: 1, pointerType: 'touch', timeStamp: 990 })
     const glassTapSvg = [capSvg.stopped, [...pressed], [...gWarns]]
     gWarns.length = 0
-    page.fire('pointerdown', { target: gUnder, clientX: 495, clientY: 778, pointerType: 'touch', isPrimary: true })
-    page.fire('touchstart', { target: gUnder, touches: [{ clientX: 495, clientY: 778 }] })
-    page.fire('touchmove', { target: gUnder, touches: [{ clientX: 495, clientY: 740 }] })
+    page.fire('pointerdown', { target: gUnder, clientX: 537, clientY: 778, pointerType: 'touch', isPrimary: true })
+    page.fire('touchstart', { target: gUnder, touches: [{ clientX: 537, clientY: 778 }] })
+    page.fire('touchmove', { target: gUnder, touches: [{ clientX: 537, clientY: 740 }] })
     page.fire('pointercancel', { target: gUnder, pointerType: 'touch', isPrimary: true })
-    page.fire('touchend', { target: gUnder, touches: [], changedTouches: [{ clientX: 495, clientY: 740 }] })
+    page.fire('touchend', { target: gUnder, touches: [], changedTouches: [{ clientX: 537, clientY: 740 }] })
     const glassScroll = [[...pressed], [...gWarns]]
     gWarns.length = 0
-    page.fire('pointerdown', { target: gUnder, clientX: 495, clientY: 778, pointerType: 'touch', isPrimary: true })
-    page.fire('pointerup', { target: gUnder, clientX: 495, clientY: 778, pointerType: 'touch', isPrimary: true })
+    page.fire('pointerdown', { target: gUnder, clientX: 537, clientY: 778, pointerType: 'touch', isPrimary: true })
+    page.fire('pointerup', { target: gUnder, clientX: 537, clientY: 778, pointerType: 'touch', isPrimary: true })
     const capBare = page.fire('click', { target: gUnder, detail: 1, pointerType: 'touch', timeStamp: 990 })
     const glassBareClick = [capBare.stopped, [...gWarns]]
     // valid synthetic clicks on b1 (rejects) and b2 (sync throws): both log console.error and clear .busy
@@ -1820,15 +1817,15 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
     b2.fire('click', { isTrusted: false })
     await settled()
     const errorsAfterFail = [b1.classList.contains('busy'), b2.classList.contains('busy'), [...gErrors]]
-    // returning to 500 px raises guest_strip to 532 again; widening back to 1000 px (room for wider piece) resets to 0
-    win.innerWidth = 500
+    // returning to 485 px raises guest_strip to 490 again; widening back to 1000 px (room for wider piece) resets to 0
+    win.innerWidth = 485
     viewport.fire('resize')
     const stripBack500 = stripDraw()
     win.innerWidth = 1000
     viewport.fire('resize')
     const stripBackWide = stripDraw()
-    // clearing guests while at 500 px (no floor stands) also resets guest_strip to 0
-    win.innerWidth = 500
+    // clearing guests while at 485 px (no floor stands) also resets guest_strip to 0
+    win.innerWidth = 485
     viewport.fire('resize')
     win._key_buttons_guests = { buttons: [] }
     ctrl.guest()
@@ -1845,7 +1842,7 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
     ctrl.dispose()
     delete win._key_buttons_guests
     win.innerWidth = 390
-    check('guests controller: builds guest buttons on welcome, places inline on wide desktop, moves to second floor when narrow (500 and 430) and on phone touch (width 292 with reset+spacer), hides under keyboard',
+    check('guests controller: builds guest buttons on welcome, places inline on wide desktop, moves to second floor when narrow (485 and 430) and on phone touch (width 292 with reset+spacer), hides under keyboard',
       [built.slice(0, 3), built[4], wideState, midNarrow, belowMerge, phoneFloor, kbdHidden],
       [
         [['up', '', '#fff', 'Title 0', 'Title 0', '0 0 16 16'], ['down', '', '#fff', 'Title 1', 'Title 1', '0 0 16 16'], ['agent', 'fill', '#fff', 'Title 2', 'Title 2', '0 0 24 24']],
@@ -1857,10 +1854,10 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
         [true, true, 0, { width: '', bottom: '', height: '' }],
       ])
     const STRIP_480 = [0, 'M 0 0 H 480 V 44 H 0 Z', 'M 0 36.5 H 480', '480']
-    const STRIP_532 = [532, 'M 0 0 H 532 V 44 H 0 Z', 'M 0 36.5 H 532', '532']
-    check('guests controller strip: 500 px and 430 px desktop floors draw strip to w_piece (532) in guest_strip, stylesheet clip, and frame; resets to 0 (480) on mobile, wide desktop, or when floor clears',
+    const STRIP_490 = [490, 'M 0 0 H 490 V 44 H 0 Z', 'M 0 36.5 H 490', '490']
+    check('guests controller strip: 485 px and 430 px desktop floors draw strip to w_piece (490) in guest_strip, stylesheet clip, and frame; resets to 0 (480) on mobile, wide desktop, or when floor clears',
       [stripWide, strip500, strip430, stripPhone, stripBack500, stripBackWide, stripCleared500],
-      [STRIP_480, STRIP_532, STRIP_532, STRIP_480, STRIP_532, STRIP_480, STRIP_480])
+      [STRIP_480, STRIP_490, STRIP_490, STRIP_480, STRIP_490, STRIP_480, STRIP_480])
     check('guests controller: rejects bare glass on guest extension and second floor, rejects click started off button with console.warn, keeps .busy until promise settles (resolve, reject, sync throw), logs press/taken errors, hides when cleared',
       [floorHit, extHit, droppedWarn, pressedAfterDrop, busyWhilePending, busyAfterResolve, errorsAfterFail, clearedState],
       [
@@ -1903,12 +1900,12 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
       ],
       [
         [
-          [0, 0, 340, 340],
-          [42, 42, 382, 382],
-          [72, 84, 412, 424],
-          [132, 144, 472, 484],
-          [192, 204, 532, 544],
-          [222, 234, 562, 574],
+          [0, 0, 298, 298],
+          [42, 42, 340, 340],
+          [72, 84, 370, 382],
+          [132, 144, 430, 442],
+          [192, 204, 490, 502],
+          [222, 234, 520, 532],
         ],
         true,
         true,
@@ -1919,15 +1916,15 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
       ])
     const in_glass_split = (x, y, vw, vh, mode, guests, floor, split) =>
       v1('key_buttons_in_glass(__args.x, __args.y, __args.vw, __args.vh, __args.mode, false, KEY_BUTTONS_LOOK, __args.guests, __args.floor, __args.split)', { x, y, vw, vh, mode, guests, floor, split })
-    // vw=1000, vh=600, guests=6: split widens glass from rx<=532 (x>=468) to rx<=544 (x>=456);
-    // top-left corner arc centre (rx=532, dy=32) => (x=468, y=568), radius 12
+    // vw=1000, vh=600, guests=6: split widens glass from rx<=490 (x>=510) to rx<=502 (x>=498);
+    // top-left corner arc centre (rx=490, dy=32) => (x=510, y=568), radius 12
     check('guests fixed in_glass: split glass includes the extra 12 px extension and rounded corner on wide split, and widened floor on desktop/phone',
       [
-        in_glass_split(460, 578, 1000, 600, 'desktop-split', 6, 0, false), // outside 532 without split
-        in_glass_split(460, 578, 1000, 600, 'desktop-split', 6, 0, true),  // inside 544 with split
-        in_glass_split(455, 578, 1000, 600, 'desktop-split', 6, 0, true),  // 1 px outside 544
-        in_glass_split(457, 557, 1000, 600, 'desktop-split', 6, 0, true),  // outer corner sliver (11^2 + 11^2 > 144)
-        in_glass_split(460, 560, 1000, 600, 'desktop-split', 6, 0, true),  // inside corner arc (8^2 + 8^2 <= 144)
+        in_glass_split(502, 578, 1000, 600, 'desktop-split', 6, 0, false), // outside 490 without split
+        in_glass_split(502, 578, 1000, 600, 'desktop-split', 6, 0, true),  // inside 502 with split
+        in_glass_split(497, 578, 1000, 600, 'desktop-split', 6, 0, true),  // 1 px outside 502
+        in_glass_split(499, 557, 1000, 600, 'desktop-split', 6, 0, true),  // outer corner sliver (11^2 + 11^2 > 144)
+        in_glass_split(502, 560, 1000, 600, 'desktop-split', 6, 0, true),  // inside corner arc (8^2 + 8^2 <= 144)
         in_glass_split(208, 530, 500, 600, 'desktop-strip', 0, 214, false), // widened desktop floor (202 -> 214)
         in_glass_split(215, 530, 500, 600, 'desktop-strip', 0, 214, false), // 1 px outside desktop floor
         in_glass_split(248, 778, 390, 844, 'mobile', 0, 254, false),        // widened phone floor (242 -> 254)
@@ -1944,7 +1941,7 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
     gWarns.length = 0
     gErrors.length = 0
     const mkBtn = (name, fixed = false) => ({ name, title: name, icon: 'M0 0h10', color: '#fff', ...(fixed ? { fixed: true } : {}), press: () => {} })
-    // start with 6 unmarked buttons (w_piece = 532)
+    // start with 6 unmarked buttons (w_piece = 490)
     win._key_buttons_guests = { buttons: ['a', 'b', 'c', 'd', 'e', 'f'].map(n => mkBtn(n, false)) }
     vm.runInContext('_on_welcome()', gContext)
     const fCtrl = win._key_buttons
@@ -1956,18 +1953,18 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
     const splitWidthOf = () => Number(fStyle.textContent.match(/\.key-buttons-bg\.desktop\.split > \.key-buttons-bg-pane \{ left: auto; right: 0; width: (\d+)px;/)?.[1] ?? 0)
     const stripWidthOf = () => Number(fStyle.textContent.match(/clip-path: path\('M 0 0 H (\d+) V 44 H 0 Z'\)/)?.[1] ?? 0)
     const unmarked6 = [fCtrl.guest_count, fCtrl.guest_split, splitWidthOf(), fEl.children.map(b => [b.dataset.guest, b.dataset.fixed ?? null, b.className ?? ''])]
-    // same count (6), now with 2 marked handed interleaved/first -> bar places non-fixed first, fixed last, widens to 544
+    // same count (6), now with 2 marked handed interleaved/first -> bar places non-fixed first, fixed last, widens to 502
     win._key_buttons_guests = { buttons: [mkBtn('up', true), mkBtn('agent'), mkBtn('done'), mkBtn('down', true), mkBtn('snooze'), mkBtn('cancel')] }
     fCtrl.guest()
     const split6 = [
       fCtrl.guest_count,
       fCtrl.guest_split,
       splitWidthOf(),
-      fFrame.innerHTML.includes(`H ${544 + 72}`),
+      fFrame.innerHTML.includes(`H ${502 + 72}`),
       fEl.children.map(b => [b.dataset.guest, b.dataset.fixed ?? null, b.className ?? '']),
     ]
-    // mid-narrow 538 px (between 532 and 544): split 6 goes to floor (width 214, strip 544); unmarked 6 fits inline!
-    win.innerWidth = 538
+    // mid-narrow 496 px (between 490 and 502): split 6 goes to floor (width 214, strip 502); unmarked 6 fits inline!
+    win.innerWidth = 496
     viewport.fire('resize')
     const splitAt538 = [fCtrl.bg_mode, fEl.className, fCtrl.guest_count, fCtrl.guest_split, fCtrl.guest_floor, fFloor.style.width, fCtrl.guest_strip, stripWidthOf()]
     win._key_buttons_guests = { buttons: ['a', 'b', 'c', 'd', 'e', 'f'].map(n => mkBtn(n, false)) }
@@ -2000,30 +1997,28 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
       return ev.stopped
     }
     const phoneGlassHits = [probeGlass(139, 734), probeGlass(298, 734), probeGlass(310, 734)]
-    // glass capture on wide desktop (vw=1000, vh=800, 6 split -> w_piece=544, x in [456..1000]):
-    // buttons right-aligned at right=344 (x=656): down [632..656], up [602..626], 18 px gap [584..602], cancel [560..584], ..., agent [470..494]
+    // glass capture on wide desktop (vw=1000, vh=800, 6 split -> w_piece=502, x in [498..1000]):
+    // buttons right-aligned at right=302 (x=698): down [674..698], up [644..668], 18 px gap [626..644], cancel [602..626], ..., agent [512..536]
     pointer.matches = false
     win.innerWidth = 1000
     viewport.fire('resize')
-    const fRectsWide = { agent: [470, 494], done: [500, 524], snooze: [530, 554], cancel: [560, 584], up: [602, 626], down: [632, 656] }
+    const fRectsWide = { agent: [512, 536], done: [542, 566], snooze: [572, 596], cancel: [602, 626], up: [644, 668], down: [674, 698] }
     for (const b of fEl.children) {
       const [l, r] = fRectsWide[b.dataset.guest]
       b.getBoundingClientRect = () => ({ left: l, right: r, top: 766, bottom: 790, width: 24, height: 24 })
     }
     const wideGlassHits = [
-      probeGlass(593, 778), // middle of wider 18 px gap between cancel and up -> blocked
-      probeGlass(460, 778), // leftmost widened 12 px edge (532 < rx=540 <= 544) -> blocked
-      probeGlass(450, 778), // outside widened 544 px edge -> passes through
+      probeGlass(635, 778), // middle of wider 18 px gap between cancel and up -> blocked
+      probeGlass(502, 778), // leftmost widened 12 px edge (490 < rx=498 <= 502) -> blocked
+      probeGlass(492, 778), // outside widened 502 px edge -> passes through
     ]
     // adjusted tap starting in the wider 18 px gap onto `up` is dropped with one warning
     gWarns.length = 0
     const upBtn = fEl.children.find(b => b.dataset.guest == 'up')
-    const wideGapToUp = [probeGlass(593, 778, upBtn), [...gWarns]]
+    const wideGapToUp = [probeGlass(635, 778, upBtn), [...gWarns]]
 
-    // Stable row choice with optional `max`: with max=8 (fit_w = w_piece(8, true) = 604), short groups
-    // stay on the second row at intermediate widths (538, 603) with floor sized to shown buttons and
-    // lower strip glass/clip/frame spanning 604 px; at 604 px inline glass stays sized to shown buttons;
-    // without `max`, short groups still fit inline at 538 px as before.
+    // Row choice by handed count: inline whenever innerWidth >= w_piece(handed, split) (and >= merge 480),
+    // second row otherwise, ignoring any stale `max` property a caller might leave on `_key_buttons_guests`.
     const setGuests = (btns, max) => {
       win._key_buttons_guests = max === undefined ? { buttons: btns } : { buttons: btns, max }
       fCtrl.guest()
@@ -2032,52 +2027,62 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
     const deleg4 = [mkBtn('agent'), mkBtn('owner'), mkBtn('up', true), mkBtn('down', true)]
     const todo6 = [mkBtn('agent'), mkBtn('done'), mkBtn('snooze'), mkBtn('cancel'), mkBtn('up', true), mkBtn('down', true)]
     const winOnly1 = [mkBtn('window')]
-    win.innerWidth = 538
-    setGuests(reply3, 8)
-    const maxReply538 = [
-      fCtrl.bg_mode, fEl.className, fCtrl.guest_count, fCtrl.guest_split,
-      fCtrl.guest_floor, fFloor.style.width, fCtrl.guest_strip, stripWidthOf(),
-      fFrame.innerHTML.includes('M 0 36.5 H 604'),
-    ]
-    setGuests(deleg4, 8)
-    const maxDeleg538 = [fCtrl.bg_mode, fEl.className, fCtrl.guest_floor, fCtrl.guest_strip, stripWidthOf()]
-    setGuests(todo6, 8)
-    const maxTodo538 = [fCtrl.bg_mode, fEl.className, fCtrl.guest_floor, fCtrl.guest_strip, stripWidthOf()]
-    // single unmarked button with max=8 still stays on second row (fit_w uses wider gap -> 604) up to 603 px
-    win.innerWidth = 603
-    setGuests(winOnly1, 8)
-    const maxWinOnly603 = [fCtrl.bg_mode, fEl.className, fCtrl.guest_floor, fCtrl.guest_strip, stripWidthOf()]
-    // 3-button split group at 603 px: floor glass sized to 3 shown buttons (124 px), lower strip covers 603 px
-    setGuests(reply3, 8)
-    const fRectsFloor3 = { up: [14, 38], down: [44, 68], bell: [86, 110] }
-    for (const b of fEl.children) {
-      const [l, r] = fRectsFloor3[b.dataset.guest]
-      b.getBoundingClientRect = () => ({ left: l, right: r, top: 722, bottom: 746, width: 24, height: 24 })
-    }
-    const maxReply603Glass = [
-      probeGlass(590, 778), // lower strip past 480 and past wide_w(454) -> blocked
-      probeGlass(77, 734),  // wider 18 px gap on second floor between down and bell -> blocked
-      probeGlass(130, 734), // outside 124 px second floor -> passes through
-    ]
-    // at 604 px (exact threshold where 8 split buttons fit), short group moves inline with glass sized to 3 buttons (454 px)
-    win.innerWidth = 604
-    viewport.fire('resize')
-    const maxReply604 = [
+    const owner8 = ['bell', 'history', 'talk', 'voice', 'dnd', 'window'].map(n => mkBtn(n)).concat([mkBtn('up', true), mkBtn('down', true)])
+    const split11 = ['bell', 'history', 'talk', 'voice', 'agent', 'done', 'snooze', 'cancel', 'dnd'].map(n => mkBtn(n)).concat([mkBtn('up', true), mkBtn('down', true)])
+    const full12 = ['bell', 'history', 'talk', 'voice', 'agent', 'done', 'snooze', 'cancel', 'dnd', 'window'].map(n => mkBtn(n)).concat([mkBtn('up', true), mkBtn('down', true)])
+    // At 677 px (5 px below w_piece(12, split)=682, 7 px above unsplit 670): 8 split (562) and 11 split (652)
+    // stand inline even if a stale `max: 12` is present, while 12 split (682) moves to the second floor
+    win.innerWidth = 677
+    setGuests(owner8, 12)
+    const fit8At677 = [
       fCtrl.bg_mode, fEl.className, fCtrl.guest_count, fCtrl.guest_split,
       fCtrl.guest_floor, fCtrl.guest_strip, splitWidthOf(),
-      fFrame.innerHTML.includes(`H ${454 + 72}`),
+      fFrame.innerHTML.includes(`H ${562 + 72}`),
     ]
+    const fit8At677Glass = [
+      probeGlass(125, 778), // inside 562 px inline piece (677 - 562 = 115) -> blocked
+      probeGlass(100, 778), // outside inline piece -> passes through
+    ]
+    setGuests(split11, 12)
+    const fit11At677 = [fCtrl.bg_mode, fEl.className, fCtrl.guest_count, fCtrl.guest_split, splitWidthOf()]
+    setGuests(full12, 12)
+    const fit12At677 = [
+      fCtrl.bg_mode, fEl.className, fCtrl.guest_count, fCtrl.guest_split,
+      fCtrl.guest_floor, fFloor.style.width, fCtrl.guest_strip, stripWidthOf(),
+      fFrame.innerHTML.includes('M 0 36.5 H 682'),
+    ]
+    // 12 split buttons flip from second row at 681 px to inline at 682 px (and stay inline at 719 px)
+    win.innerWidth = 681
+    viewport.fire('resize')
+    const fit12At681 = [fCtrl.bg_mode, fEl.className, fCtrl.guest_floor, fCtrl.guest_strip, stripWidthOf()]
+    win.innerWidth = 682
+    viewport.fire('resize')
+    const fit12At682 = [fCtrl.bg_mode, fEl.className, fCtrl.guest_count, fCtrl.guest_split, fCtrl.guest_floor, fCtrl.guest_strip, splitWidthOf()]
+    // At 496 px: short groups (3->412, 4->442, 1->340) fit inline even with max=8; 6 split (502) stays on second row with 502 strip
+    win.innerWidth = 496
+    setGuests(reply3, 8)
+    const fitReply496 = [fCtrl.bg_mode, fEl.className, fCtrl.guest_count, fCtrl.guest_split, fCtrl.guest_floor, splitWidthOf()]
+    setGuests(deleg4, 8)
+    const fitDeleg496 = [fCtrl.bg_mode, fEl.className, fCtrl.guest_count, fCtrl.guest_split, fCtrl.guest_floor, splitWidthOf()]
+    setGuests(winOnly1, 8)
+    const fitWinOnly496 = [fCtrl.bg_mode, fEl.className, fCtrl.guest_count, fCtrl.guest_split, fCtrl.guest_floor, splitWidthOf()]
     setGuests(todo6, 8)
-    const maxTodo604 = [fCtrl.bg_mode, fCtrl.guest_count, fCtrl.guest_split, splitWidthOf()]
-    // empty group with max=8 hides guests and keeps normal desktop-split bar at 538 px
-    win.innerWidth = 538
-    setGuests([], 8)
-    const maxEmpty538 = [fCtrl.bg_mode, fEl.hidden, fCtrl.guest_count, fCtrl.guest_floor, fCtrl.guest_strip]
-    // guest without `max` is treated as today: 3 split buttons fit inline (454 <= 538) while 6 split move to second row
+    const fitTodo496 = [
+      fCtrl.bg_mode, fEl.className, fCtrl.guest_count, fCtrl.guest_split,
+      fCtrl.guest_floor, fFloor.style.width, fCtrl.guest_strip, stripWidthOf(),
+      fFrame.innerHTML.includes('M 0 36.5 H 502'),
+    ]
+    win.innerWidth = 502
+    viewport.fire('resize')
+    const fitTodo502 = [fCtrl.bg_mode, fEl.className, fCtrl.guest_count, fCtrl.guest_split, fCtrl.guest_floor, fCtrl.guest_strip, splitWidthOf()]
+    // Below merge (479 px < 480): even 3 split buttons (412 <= 479) stay on second row over the merged strip
+    win.innerWidth = 479
     setGuests(reply3)
-    const noMaxReply538 = [fCtrl.bg_mode, fEl.className, fCtrl.guest_count, fCtrl.guest_split, fCtrl.guest_floor, splitWidthOf()]
-    setGuests(todo6)
-    const noMaxTodo538 = [fCtrl.bg_mode, fEl.className, fCtrl.guest_count, fCtrl.guest_floor, fCtrl.guest_strip, stripWidthOf()]
+    const fitReply479 = [fCtrl.bg_mode, fEl.className, fCtrl.guest_count, fCtrl.guest_floor, fCtrl.guest_strip, stripWidthOf()]
+    // Empty group hides guests and keeps normal desktop-split bar at 496 px
+    win.innerWidth = 496
+    setGuests([], 8)
+    const fitEmpty496 = [fCtrl.bg_mode, fEl.hidden, fCtrl.guest_count, fCtrl.guest_floor, fCtrl.guest_strip]
 
     // optional second-floor guest buttons: when a floor exceeds viewport width, buttons marked
     // `optional: true` hide first (in order), shrinking `guest_floor` and excluding hidden buttons
@@ -2093,7 +2098,7 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
     pointer.matches = true
     win.innerWidth = 390
     win.innerHeight = 844
-    setGuests(max10, 10)
+    setGuests(max10)
     const dropPhone390 = [fCtrl.bg_mode, fCtrl.guest_floor, fFloor.style.width, visNames().length, hidNames()]
     // hidden button excluded from own_buttons hit-test even with a non-empty mock rect inside floor glass
     const dndBtn = fEl.children.find(b => b.dataset.guest == 'dnd')
@@ -2106,49 +2111,52 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
     win.innerWidth = 340
     viewport.fire('resize')
     const dropPhone340One = [fCtrl.guest_floor, visNames().length, hidNames()]
-    setGuests(max10.map(b => (b.name == 'history' ? { ...b, optional: true } : b)), 10)
+    setGuests(max10.map(b => (b.name == 'history' ? { ...b, optional: true } : b)))
     const dropPhone340Two = [fCtrl.guest_floor, visNames().length, hidNames()]
     // no row selected on 375 px phone: only dnd + window (90 px <= 375) -> dnd stays visible
     win.innerWidth = 375
-    setGuests([mkOptBtn('dnd', false, true), mkOptBtn('window')], 10)
+    setGuests([mkOptBtn('dnd', false, true), mkOptBtn('window')])
     const shortPhone375 = [fCtrl.guest_floor, visNames(), hidNames()]
     // wide desktop unhides all guest buttons
     pointer.matches = false
     win.innerWidth = 1000
     win.innerHeight = 800
-    setGuests(max10, 10)
+    setGuests(max10)
     const restoreDesktop = [fCtrl.bg_mode, fCtrl.guest_count, hidNames()]
 
     fCtrl.dispose()
     delete win._key_buttons_guests
     win.innerWidth = 390
-    check('guests fixed controller: partitions marked buttons last with data-fixed, widens split/floor/strip by 12 px only when split, flips at 538 px, and blocks bare glass in wider gap and edge',
+    check('guests fixed controller: partitions marked buttons last with data-fixed, widens split/floor/strip by 12 px only when split, flips at 496 px, and blocks bare glass in wider gap and edge',
       [unmarked6, split6, splitAt538, unmarkedAt538, fixedOnlyWide, fixedOnlyPhone, split6Phone, phoneGlassHits, wideGlassHits, wideGapToUp],
       [
-        [6, false, 532, ['a', 'b', 'c', 'd', 'e', 'f'].map(n => [n, null, ''])],
-        [6, true, 544, true, [['agent', null, ''], ['done', null, ''], ['snooze', null, ''], ['cancel', null, ''], ['up', '1', ''], ['down', '1', '']]],
-        ['desktop-strip', 'key-buttons-guests floor', 0, false, 214, '214px', 544, 544],
+        [6, false, 490, ['a', 'b', 'c', 'd', 'e', 'f'].map(n => [n, null, ''])],
+        [6, true, 502, true, [['agent', null, ''], ['done', null, ''], ['snooze', null, ''], ['cancel', null, ''], ['up', '1', ''], ['down', '1', '']]],
+        ['desktop-strip', 'key-buttons-guests floor', 0, false, 214, '214px', 502, 502],
         ['desktop-split', 'key-buttons-guests', 6, false, 0, 0],
-        [2, false, 412],
+        [2, false, 370],
         ['key-buttons-guests floor touch spaced', 140, '140px'],
         ['key-buttons-guests floor touch spaced', 304, '304px'],
         [1, 1, 0],
         [1, 1, 0],
         [1, ['key buttons: a tap on "up" was not taken: it began on the glass beside the button']],
       ])
-    check('guests fixed max: keeps short groups on second row below w_piece(max, split) with shown-sized floor and full strip, inline at/above with shown-sized glass, and leaves guests without max unchanged',
-      [maxReply538, maxDeleg538, maxTodo538, maxWinOnly603, maxReply603Glass, maxReply604, maxTodo604, maxEmpty538, noMaxReply538, noMaxTodo538],
+    check('guests fit by handed count: places guests inline whenever w_piece(handed, split) fits (8 and 11 at 677 px, 12 at 682 px, 1/3/4 at 496 px), ignores stale max, flips 12 at 681/682 and 6 at 496/502, and keeps merged strip below 480 px',
+      [fit8At677, fit8At677Glass, fit11At677, fit12At677, fit12At681, fit12At682, fitReply496, fitDeleg496, fitWinOnly496, fitTodo496, fitTodo502, fitReply479, fitEmpty496],
       [
-        ['desktop-strip', 'key-buttons-guests floor', 0, false, 124, '124px', 604, 604, true],
-        ['desktop-strip', 'key-buttons-guests floor', 154, 604, 604],
-        ['desktop-strip', 'key-buttons-guests floor', 214, 604, 604],
-        ['desktop-strip', 'key-buttons-guests floor', 52, 604, 604],
-        [1, 1, 0],
-        ['desktop-split', 'key-buttons-guests', 3, true, 0, 0, 454, true],
-        ['desktop-split', 6, true, 544],
+        ['desktop-split', 'key-buttons-guests', 8, true, 0, 0, 562, true],
+        [1, 0],
+        ['desktop-split', 'key-buttons-guests', 11, true, 652],
+        ['desktop-strip', 'key-buttons-guests floor', 0, false, 394, '394px', 682, 682, true],
+        ['desktop-strip', 'key-buttons-guests floor', 394, 682, 682],
+        ['desktop-split', 'key-buttons-guests', 12, true, 0, 0, 682],
+        ['desktop-split', 'key-buttons-guests', 3, true, 0, 412],
+        ['desktop-split', 'key-buttons-guests', 4, true, 0, 442],
+        ['desktop-split', 'key-buttons-guests', 1, false, 0, 340],
+        ['desktop-strip', 'key-buttons-guests floor', 0, false, 214, '214px', 502, 502, true],
+        ['desktop-split', 'key-buttons-guests', 6, true, 0, 0, 502],
+        ['desktop-strip', 'key-buttons-guests floor', 0, 124, 412, 480],
         ['desktop-split', true, 0, 0, 0],
-        ['desktop-split', 'key-buttons-guests', 3, true, 0, 454],
-        ['desktop-strip', 'key-buttons-guests floor', 0, 214, 544, 544],
       ])
     check('guests floor optional: hides optional guest buttons first (in order) when a second-floor group exceeds viewport width, shrinks floor glass, excludes hidden buttons from hit-testing, stops at required buttons, and keeps short/wide groups intact',
       [dropPhone390, hiddenHitBlocked, dropPhone375, dropPhone340One, dropPhone340Two, shortPhone375, restoreDesktop],
@@ -2784,7 +2792,7 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
     const pillBox = (vw, mode, reloadShown) =>
       v1('key_buttons_pill_box(__args.vw, __args.mode, __args.reloadShown)', { vw, mode, reloadShown })
     const reloadShownAt = vw =>
-      v1('key_buttons_reload_shown({ innerWidth: __args.vw }, { up: false }, "main", KEY_BUTTONS_LOOK)', { vw })
+      v1('key_buttons_reload_shown({ innerWidth: __args.vw, matchMedia: q => ({ matches: q == "(pointer: coarse)" }) }, { up: false }, "main", KEY_BUTTONS_LOOK)', { vw })
 
     // 1. Pure pill box geometry for the five phone widths (320, 390, 420, 430, 844) and desktop modes
     const fiveWidths = [320, 390, 420, 430, 844]
@@ -2800,21 +2808,24 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
         [48, 484, 6, 32, false],
       ]
     )
-    const desktopStripBoxes = [320, 390, 420, 430, 538].map(vw => pillBox(vw, 'desktop-strip', true))
+    const desktopStripBoxes = [290, 320, 323, 324, 390, 420, 430, 538].map(vw => pillBox(vw, 'desktop-strip', false))
     check(
       'pill geom (desktop-strip vs desktop-split/keyboard): strip widths follow nav strip; split and keyboard get null',
       [
         desktopStripBoxes.map(b => (b ? [b.left, b.width, b.bottom, b.height, b.round] : null)),
-        pillBox(844, 'desktop-split', true),
+        pillBox(844, 'desktop-split', false),
         pillBox(420, null, false),
       ],
       [
         [
           [14, 24, 10, 24, true],
-          [14, 32, 10, 24, false],
-          [14, 62, 10, 24, false],
-          [14, 72, 10, 24, false],
-          [14, 180, 10, 24, false],
+          [14, 52, 10, 24, false],
+          [14, 55, 10, 24, false],
+          [14, 24, 10, 24, true],
+          [14, 74, 10, 24, false],
+          [14, 104, 10, 24, false],
+          [14, 114, 10, 24, false],
+          [14, 222, 10, 24, false],
         ],
         null,
         null,
@@ -3029,12 +3040,12 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
     pWin._key_buttons_guests = { buttons: ['a', 'b', 'c', 'd', 'e', 'f'].map(mkGuest) }
     pCtrl1.guest()
     const desktopInline = [pCtrl1.bg_mode, pCtrl1.guest_count, pillEl().hidden, pCtrl1.pill_drawn, changeLog.map(c => [c.drawn, c.height])]
-    // Narrow to 500 px: 6 guests move to second floor -> bg_mode becomes desktop-strip -> pill drawn with height 88!
-    pWin.innerWidth = 500
-    pViewport.width = 500
+    // Narrow to 485 px: 6 guests move to second floor (w_piece 490) -> bg_mode becomes desktop-strip -> pill drawn with height 88!
+    pWin.innerWidth = 485
+    pViewport.width = 485
     pWin.fire('resize')
     const desktopFloor = [pCtrl1.bg_mode, pCtrl1.guest_count, pillEl().hidden, pCtrl1.pill_box?.width, pCtrl1.pill_height, changeLog.map(c => [c.drawn, c.height])]
-    // Clear guests at 500 px -> returns to desktop-split -> pill hidden, drawn: false
+    // Clear guests at 485 px -> returns to desktop-split -> pill hidden, drawn: false
     pWin._key_buttons_guests = { buttons: [] }
     pCtrl1.guest()
     const desktopSplitNoGuests = [pCtrl1.bg_mode, pillEl().hidden, pCtrl1.pill_drawn, changeLog.map(c => [c.drawn, c.height])]
@@ -3043,7 +3054,7 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
       [desktopInline, desktopFloor, desktopSplitNoGuests],
       [
         ['desktop-split', 6, true, false, [[false, 0]]],
-        ['desktop-strip', 0, false, 142, 88, [[false, 0], [true, 88]]],
+        ['desktop-strip', 0, false, 169, 88, [[false, 0], [true, 88]]],
         ['desktop-split', true, false, [[false, 0], [true, 88], [false, 0]]],
       ]
     )
@@ -3428,7 +3439,7 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
     const afterLitWithdraw = [sBg.className, sCtrl.pill_on, sFloor.style.width, probePoint(330, 846)]
 
     // Re-register with on:true: 320 px phone (no pill fits) and wide desktop (desktop-split) never get pill-on;
-    // narrow desktop (desktop-strip at 500 px with 6 guests) gets unified stepped floor off and full-width borderless on
+    // narrow desktop (desktop-strip at 485 px with 6 guests) gets unified stepped floor off and full-width borderless on
     sWin._key_buttons_pill = sReg
     sReg.on = true
     sWin.innerWidth = 320
@@ -3440,20 +3451,20 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
     sViewport.width = 1000
     sPointer.fire('change')
     const atWideDesktopLit = [sCtrl.bg_mode, sCtrl.pill_drawn, sCtrl.pill_on, sBg.className]
-    sWin.innerWidth = 500
-    sViewport.width = 500
+    sWin.innerWidth = 485
+    sViewport.width = 485
     sWin.fire('resize')
     const atDesktopFloorOn = [sCtrl.bg_mode, sCtrl.pill_drawn, sCtrl.pill_on, sBg.className, sFloor.style.width]
     sReg.on = false
     sCtrl.pill()
-    const gDesk500 = v1('key_buttons_backdrop_geom(KEY_BUTTONS_LOOK, 0, 532, false, 202, 532, 44)')
+    const gDesk500 = v1('key_buttons_backdrop_geom(KEY_BUTTONS_LOOK, 0, 490, false, 202, 490, 44)')
     const atDesktopFloorOff = [sBg.className, sFloor.style.width, sFrame.innerHTML.includes(gDesk500.border_floor), sStyle.textContent.includes(gDesk500.clip_floor)]
 
-    // Narrow desktop 12-button main-list group (394 px piece, max=12 -> fit_w=724, equivalent to
+    // Narrow desktop 12-button main-list group (394 px piece, 12 split -> fit_w=682, equivalent to
     // todoer_test.js lines 39955-40040: 2 fixed up/down, 3 optional talk/voice/dnd, 7 required):
     // when vw < floor_w + r (394 + 12 = 406), floor_span uses vw so emitted CSS clip/SVG frame and
     // key_buttons_in_glass agree at 396x600 (2 px inward turn) and 394x600 (flat rectangle), and
-    // across every width from 300 to 725 px
+    // across every width from 300 to 683 px
     const mk12 = (name, fixed = false, optional = false) => ({
       name,
       title: name,
@@ -3518,7 +3529,7 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
 
     sWin.innerHeight = 600
     sViewport.height = 600
-    sWin._key_buttons_guests = { buttons: main12, max: 12 }
+    sWin._key_buttons_guests = { buttons: main12 }
     sWin.innerWidth = 396
     sViewport.width = 396
     sCtrl.guest()
@@ -3540,11 +3551,11 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
       aboveTop: [pointInEmittedClip(draw394.clip, 393, 511, 600), probeMouse(393, 511)],
     }
 
-    // Sweep every integer width 300..725 px: emitted clip, SVG border, and press test agree everywhere
+    // Sweep every integer width 300..683 px: emitted clip, SVG border, and press test agree everywhere
     const sweepMismatches = []
     const sweepSplitWidths = []
     const sweepExtendedWrong = []
-    for (let w = 300; w <= 725; w++) {
+    for (let w = 300; w <= 683; w++) {
       sWin.innerWidth = w
       sViewport.width = w
       sWin.fire('resize')
@@ -3554,7 +3565,7 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
       }
       const fw = sCtrl.guest_floor
       const { clip, maskW, border } = readFloorDraw()
-      const expectSpan = w < fw + 12 ? w : 724
+      const expectSpan = w < fw + 12 ? w : 682
       if (maskW !== expectSpan) sweepExtendedWrong.push([w, fw, maskW, expectSpan])
       const pts = []
       if (fw >= w) {
@@ -3605,7 +3616,7 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
       ]
     )
     check(
-      'seamless desktop narrow-turn parity: 12-button 394 px piece uses actual viewport span at 396x600 (2 px turn) and 394x600 (flat rect), and emitted clip/SVG agree with presses across 300..725 px',
+      'seamless desktop narrow-turn parity: 12-button 394 px piece uses actual viewport span at 396x600 (2 px turn) and 394x600 (flat rect), and emitted clip/SVG agree with presses across 300..683 px',
       [draw396, press396, draw394, press394, sweepMismatches, sweepExtendedWrong, sweepSplitWidths],
       [
         {
@@ -3631,7 +3642,7 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
         },
         [],
         [],
-        [724, 725],
+        [682, 683],
       ]
     )
   }
@@ -3836,13 +3847,13 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
     uWin.fire('resize')
     const at320Undrawn = [uCtrl.pill_drawn, uCtrl.pill_sheet, uBg.className, uStyle.textContent.includes('pill-sheet'), uChanges.slice()]
 
-    // Desktop-strip (500x600 fine pointer, 6 guests) vs desktop-split (1000x600)
+    // Desktop-strip (485x600 fine pointer, 6 guests) vs desktop-split (1000x600)
     uChanges.length = 0
     uPointer.matches = false
     uWin._key_buttons_guests = { buttons: ['a', 'b', 'c', 'd', 'e', 'f'].map(mkGuest) }
-    uWin.innerWidth = 500
+    uWin.innerWidth = 485
     uWin.innerHeight = 600
-    uViewport.width = 500
+    uViewport.width = 485
     uViewport.height = 600
     uCtrl.guest()
     const desktopStripSheet = [uCtrl.bg_mode, uCtrl.pill_sheet, uBg.className, uStyle.textContent.includes(sheetPaneRule), uChanges.slice()]

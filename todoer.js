@@ -156,8 +156,7 @@ const _todoer = _item('$id')
 //   speaker button (placed after `history`, else first among extra buttons; a late-attached
 //   `window._voice` appears on the next draw) or press plain **`v`** (no modifier, no focused field,
 //   once per press while held). While any call is recorded, **`v`** stops it and counts as the rows'
-//   key before testing whether a new call could start. Counted into the bar's largest group count
-//   only while `window._voice` or `window._voice_talk` is a function (10 and 664 px with neither; 11 and 694 px with one; 12 and 724 px with both).
+//   key before testing whether a new call could start.
 //   While off, `voice` is left out after `talk` when room is short (`optional: true` after `talk`
 //   and before `dnd` in the strip; after `talk` and before `dnd` and `history` in the own toolbar). While on for the
 //   selected item, it is the stop (not optional in the strip; last of the three after `dnd` and
@@ -231,7 +230,7 @@ const _todoer = _item('$id')
 //   (`item.saved_id` is set and `item.name` starts with a hash sign, the app's uniqueness flag): `follow`
 //   if both, `name` when `chatty`, saved, not `named`, and `window._name_item` is a function, `new` if no
 //   item or not `chatty`, else `held` (including missing/throwing hook; does nothing). Button `talk`
-//   (`optional: true`, grey, after `history` else before the first fixed button; +1 to `max` while set) shows
+//   (`optional: true`, grey, after `history` else before the first fixed button) shows
 //   on `follow`, `name` (asks for a name first) and `new` (starts a new voice chat), never `held`.
 //   **`Shift+v`** (alone, outside a field, once while held, deduped on `window._todoer_talk_event` across
 //   updates) or the button calls `window._voice_talk` once with `{ item }` (`null` for `new`, else `{ id,
@@ -2954,9 +2953,8 @@ function __bin_buttons(target) {
       250
     )
   }
-  const max = _BIN_BUTTONS_MAX + (_voice_has() ? 1 : 0) + (_talk_has() ? 1 : 0)
-  const changed = window._key_buttons_guests?.drawn !== drawn || window._key_buttons_guests?.max !== max
-  if (changed) window._key_buttons_guests = { drawn, buttons: specs, max, taken: () => void document.querySelector('.todoer-bin-buttons')?.remove() }
+  const changed = window._key_buttons_guests?.drawn !== drawn
+  if (changed) window._key_buttons_guests = { drawn, buttons: specs, taken: () => void document.querySelector('.todoer-bin-buttons')?.remove() }
   const strip = window._key_buttons
   if (typeof strip?.guest == 'function') {
     piece?.remove() // a piece of their own, drawn before the strip could take them
@@ -3810,11 +3808,6 @@ function _talk_button(target, preKind = undefined) {
 
 // the row buttons and their keys: which way each goes in the walk
 const _ROW_STEP = { up: -1, down: 1 }
-
-// largest guest group this item can hand over: bell, history, the longest list's bins, the
-// do-not-disturb switch, the windows' link button, and the step pair (so key buttons keeps one
-// row for every selection at a given window width)
-const _BIN_BUTTONS_MAX = _BIN_BUTTONS.filter(b => b.name == 'bell' || b.name == 'history' || b.name == 'dnd' || b.name == 'window' || b.name in _ROW_STEP).length + Math.max(...Object.values(_LIST_BINS).map(b => b.length))
 
 // the keys of a row's other buttons, by the key's code: the first letter of what each button
 // says, x for the delete button (the owner, 2026-11-25, of this suggestion: "i want them")
