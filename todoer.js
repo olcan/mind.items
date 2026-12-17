@@ -215,8 +215,10 @@ const _todoer = _item('$id')
 //   12,000 total with the earliest left out first, whole sections only; `{text}` is never cut. Lines beginning
 //   with `SHOW:` are a convention of the default template alone: the list does nothing with what
 //   the function's model answers. A provider that draws its own playback controls sets
-//   `window._voice.ownsControls === true`, which omits only the two stops for a hidden or clipped
-//   own button (`_voice_check_strip` and `_bin_buttons_room`) while keeping every other stop.
+//   `window._voice.ownsControls === true`, which omits the two stops for a hidden or clipped
+//   own button (`_voice_check_strip` and `_bin_buttons_room`) while keeping every other stop,
+//   and omits the `voice` button on a touch device (`(pointer: coarse)`) while the voice panel's
+//   pill is registered (`window._key_buttons_pill` with `name === 'voice'`; **`v`** still acts).
 //   Also exposes `window._voice_ready` and `window._voice_press` (set in `_row_keys` and
 //   `_on_welcome`, never throw): `_voice_ready(ref)` answers whether a reading of the selected item
 //   (and, when `ref` with `id` and/or `saved_id` is given, that exact item alone) can start now
@@ -231,7 +233,9 @@ const _todoer = _item('$id')
 //   if both, `name` when `chatty`, saved, not `named`, and `window._name_item` is a function, `new` if no
 //   item or not `chatty`, else `held` (including missing/throwing hook; does nothing). Button `talk`
 //   (`optional: true`, grey, after `history` else before the first fixed button) shows
-//   on `follow`, `name` (asks for a name first) and `new` (starts a new voice chat), never `held`.
+//   on `follow`, `name` (asks for a name first) and `new` (starts a new voice chat), never `held`, and is
+//   omitted on a touch device (`(pointer: coarse)`) while `window._key_buttons_pill` has `name === 'voice'`
+//   (**`Shift+v`** still acts).
 //   **`Shift+v`** (alone, outside a field, once while held, deduped on `window._todoer_talk_event` across
 //   updates) or the button calls `window._voice_talk` once with `{ item }` (`null` for `new`, else `{ id,
 //   saved_id, label, name }` plus optional `preview`, also on `text` calls); on `name`, calls `window._name_item(item.id)` once (guarded across evals by
@@ -2913,7 +2917,11 @@ function __bin_buttons(target) {
           press: () => _bin_press(b.name, target.id),
         }
   )
-  const voice_btns = [_talk_button(target, talk_kind), _voice_button(target, can_voice)].filter(Boolean)
+  // on a touch device while the voice panel's pill is registered, omit talk (and voice when the
+  // reading function owns its own controls); keys v and Shift+v stay untouched
+  let panel_touch = false
+  try { panel_touch = typeof window != 'undefined' && !!window.matchMedia?.('(pointer: coarse)')?.matches && typeof window._key_buttons_pill == 'object' && window._key_buttons_pill?.name === 'voice' } catch {}
+  const voice_btns = [panel_touch ? null : _talk_button(target, talk_kind), panel_touch && _voice_owns_controls() ? null : _voice_button(target, can_voice)].filter(Boolean)
   if (voice_btns.length) { const hi = specs.findIndex(s => s.name == 'history'), at = hi >= 0 ? hi + 1 : specs.findIndex(s => s.fixed); specs.splice(at < 0 ? specs.length : at, 0, ...voice_btns) }
   const dnd = _dnd_button()
   const link = _window_button()

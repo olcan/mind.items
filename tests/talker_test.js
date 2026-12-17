@@ -5025,7 +5025,7 @@ async function main() {
 
   // 37. Sitting 5 Point 1 (talker side): unnamed selected target, silent naming on first write, hostile/refused answers
   {
-    const NAME_FAILED = "This item could not be given a label. Use the list's talk button."
+    const NAME_FAILED = "This item could not be given a label. Select it again, or give it a unique label."
     const makeUnnamedEnv = ({ dupLabel = false } = {}) => {
       const u = makeStep1Env({ withMediaSession: false })
       const rawItem = {

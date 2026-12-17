@@ -46841,6 +46841,163 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       )
     }
 
+    // Touch device + registered voice panel pill: omit redundant talk and ownsControls voice buttons
+    // while leaving other buttons, non-touch devices, other pills, non-ownsControls voice, and keys untouched
+    {
+      const setup = ({ coarse = true, pill = undefined, ownsControls = null, withStrip = true } = {}) => {
+        const s = makeVoiceStage({ rows: [{ id: 't1' }, { id: 't2' }] })
+        const t1 = s.addItem('t1', { saved_id: 's1', text: '#t1 #todo\n' + encodeInert('agent\nRead me aloud.') })
+        const t2 = s.addItem('t2', { saved_id: 's2', text: '#t2 #todo\n' + encodeInert('agent\nSecond item.') })
+        s.box.text = '#t1'
+        s.win._customize_child = () => ' #_chat/vault\n<<user>> '
+        const voiceCalls = []
+        const talkCalls = []
+        const targetChanges = []
+        const vfn = payload => { voiceCalls.push(payload); return new Promise(() => {}) }
+        if (ownsControls !== null) vfn.ownsControls = ownsControls
+        s.win._voice = vfn
+        s.win._voice_talk = arg => talkCalls.push(arg)
+        s.win._voice_talk_target_changed = () => targetChanges.push(s.box.text)
+        if (coarse === 'throw') s.win.matchMedia = () => { throw new Error('mm boom') }
+        else if (coarse !== 'missing') s.win.matchMedia = q => ({ matches: q === '(pointer: coarse)' && !!coarse })
+        if (pill !== undefined) s.win._key_buttons_pill = pill
+        let piece = null
+        if (!withStrip) {
+          delete s.win._key_buttons
+          const mkEl = tag => {
+            const el = {
+              tagName: tag.toUpperCase(),
+              className: '',
+              hidden: false,
+              style: {},
+              children: [],
+              get childElementCount() { return this.children.length },
+              setAttribute: () => {},
+              replaceChildren(...kids) { this.children = kids },
+              querySelector: sel => el.children.find(c => sel == 'button.' + c.className.split(' ')[0]) ?? null,
+              getBoundingClientRect: () => ({ width: el.children.filter(c => !c.hidden).length * 42 + 28 }),
+              remove() { if (piece === el) piece = null },
+            }
+            return el
+          }
+          s.doc.createElement = tag => mkEl(tag)
+          s.doc.body.appendChild = el => { if (el.className == 'todoer-bin-buttons') piece = el }
+          const origQS = s.doc.querySelector
+          s.doc.querySelector = sel => (sel == '.todoer-bin-buttons' ? piece : origQS(sel))
+        }
+        const names = () => (s.win._key_buttons_guests?.buttons ?? []).map(b => b.name)
+        const ownNames = () => (piece?.children ?? []).map(b => b.className.split(' ')[0])
+        return { s, t1, t2, voiceCalls, talkCalls, targetChanges, names, ownNames }
+      }
+
+      const voicePill = { name: 'voice', label: 'Voice', press: () => {} }
+      const baselineOrder = ['history', 'talk', 'voice', 'agent', 'done', 'snooze', 'cancel', 'dnd', 'up', 'down']
+      const strippedOrder = ['history', 'agent', 'done', 'snooze', 'cancel', 'dnd', 'up', 'down']
+      const voiceOnlyOrder = ['history', 'voice', 'agent', 'done', 'snooze', 'cancel', 'dnd', 'up', 'down']
+
+      // 1. Touch + voice pill + ownsControls: neither talk nor voice is handed, other buttons and order unchanged;
+      //    no-selection global talk is omitted too; target_changed still notifies; active reading keeps running
+      const cTouch = setup({ coarse: true, pill: voicePill, ownsControls: true })
+      cTouch.s.env._bin_buttons(cTouch.t1)
+      const touchSelected = cTouch.names()
+      cTouch.s.box.text = ''
+      cTouch.s.env._bin_buttons(null)
+      const touchNone = cTouch.names()
+      cTouch.s.box.text = '#t1'
+      cTouch.s.env._bin_buttons(cTouch.t1)
+      // Start a reading while pill is absent, then register pill and redraw: button drops, reading stays alive
+      delete cTouch.s.win._key_buttons_pill
+      cTouch.s.env._bin_buttons(cTouch.t1)
+      const beforeReg = cTouch.names()
+      cTouch.s.env._voice_press(cTouch.t1)
+      const activeBefore = !!cTouch.s.win._todoer_voice && !cTouch.voiceCalls[0].signal.aborted
+      cTouch.s.win._key_buttons_pill = voicePill
+      cTouch.s.env._bin_buttons(cTouch.t1)
+      const afterReg = cTouch.names()
+      const activeAfter = !!cTouch.s.win._todoer_voice && !cTouch.voiceCalls[0].signal.aborted
+      cTouch.s.env._voice_stop(false)
+      // Keys v and Shift+v still act on touch with voice pill registered
+      const keyStart = cTouch.s.env._on_row_key('KeyV', {})
+      const keyStarted = !!cTouch.s.win._todoer_voice && cTouch.voiceCalls.length === 2
+      const keyStop = cTouch.s.env._on_row_key('KeyV', {})
+      const keyStopped = !cTouch.s.win._todoer_voice && cTouch.voiceCalls[1].signal.aborted
+      const keyTalk = cTouch.s.env._on_row_key('KeyV', { shiftKey: true })
+      const keyTalked = cTouch.talkCalls.length === 1 && cTouch.talkCalls[0]?.item?.id === 't1'
+
+      // 2. Touch without pill, with another pill's name, null, primitive, or function named 'voice': unchanged
+      const cNoPill = setup({ coarse: true, pill: undefined, ownsControls: true })
+      cNoPill.s.env._bin_buttons(cNoPill.t1)
+      const noPillNames = cNoPill.names()
+      const otherNames = []
+      for (const bad of [{ name: 'other', press: () => {} }, { label: 'Voice', press: () => {} }, null, 'voice', function voice() {}]) {
+        cNoPill.s.win._key_buttons_pill = bad
+        cNoPill.s.env._bin_buttons(cNoPill.t1)
+        otherNames.push(cNoPill.names())
+      }
+
+      // 3. Keyboard device (coarse false, missing matchMedia, throwing matchMedia) with voice pill: unchanged
+      const cDesk = setup({ coarse: false, pill: voicePill, ownsControls: true })
+      cDesk.s.env._bin_buttons(cDesk.t1)
+      const cNoMM = setup({ coarse: 'missing', pill: voicePill, ownsControls: true })
+      cNoMM.s.env._bin_buttons(cNoMM.t1)
+      const cThrowMM = setup({ coarse: 'throw', pill: voicePill, ownsControls: true })
+      cThrowMM.s.env._bin_buttons(cThrowMM.t1)
+
+      // 4. Touch + voice pill + reading function without ownsControls === true: talk omitted, voice stays (also non-bool truthy)
+      const cExt = setup({ coarse: true, pill: voicePill, ownsControls: null })
+      cExt.s.env._bin_buttons(cExt.t1)
+      const extNames = cExt.names()
+      cExt.s.win._voice.ownsControls = 1
+      cExt.s.env._bin_buttons(cExt.t1)
+      const nonBoolNames = cExt.names()
+      // Active non-ownsControls reading keeps non-optional stop button
+      cExt.s.env._voice_press(cExt.t1)
+      const extActiveBtn = (cExt.s.win._key_buttons_guests?.buttons ?? []).find(b => b.name == 'voice')
+      cExt.s.env._voice_stop(false)
+
+      // 5. Fallback toolbar (.todoer-bin-buttons, no key_buttons strip): same rule applies
+      const cOwn = setup({ coarse: true, pill: voicePill, ownsControls: true, withStrip: false })
+      cOwn.s.env._bin_buttons(cOwn.t1)
+      const ownWithPill = cOwn.ownNames()
+      delete cOwn.s.win._key_buttons_pill
+      cOwn.s.env._bin_buttons(cOwn.t1)
+      const ownWithoutPill = cOwn.ownNames()
+
+      check(
+        'voice panel pill on touch: omits talk and ownsControls voice, keeps other buttons/order, active reading, and target_changed',
+        { touchSelected, touchNone, beforeReg, afterReg, activeBefore, activeAfter, targetChangedCount: cTouch.targetChanges.length },
+        { touchSelected: strippedOrder, touchNone: ['dnd', 'up', 'down'], beforeReg: baselineOrder, afterReg: strippedOrder, activeBefore: true, activeAfter: true, targetChangedCount: 3 }
+      )
+      check(
+        'voice panel pill on touch: absent pill or non-voice pill keeps talk and voice',
+        { noPillNames, otherAllBaseline: otherNames.every(n => JSON.stringify(n) === JSON.stringify(baselineOrder)) },
+        { noPillNames: baselineOrder, otherAllBaseline: true }
+      )
+      check(
+        'voice panel pill on keyboard: coarse false, missing or throwing matchMedia keeps talk and voice',
+        { desktopNames: cDesk.names(), missingMMNames: cNoMM.names(), throwMMNames: cThrowMM.names() },
+        { desktopNames: baselineOrder, missingMMNames: baselineOrder, throwMMNames: baselineOrder }
+      )
+      check(
+        'voice panel pill on touch: reading function without ownsControls keeps voice button (and active stop)',
+        { extNames, nonBoolNames, extActiveStop: extActiveBtn ? [extActiveBtn.title, extActiveBtn.optional] : null },
+        { extNames: voiceOnlyOrder, nonBoolNames: voiceOnlyOrder, extActiveStop: ['Stop the voice (v)', false] }
+      )
+      check(
+        'voice panel pill on touch: v and Shift+v keys still act',
+        [keyStart, keyStarted, keyStop, keyStopped, keyTalk, keyTalked],
+        [true, true, true, true, true, true]
+      )
+      check(
+        'voice panel pill on touch: fallback toolbar (.todoer-bin-buttons) follows the same rule',
+        { ownWithPill, ownWithoutPill },
+        {
+          ownWithPill: ['up', 'down', 'history', 'agent', 'done', 'snooze', 'cancel', 'dnd'],
+          ownWithoutPill: ['up', 'down', 'history', 'talk', 'voice', 'agent', 'done', 'snooze', 'cancel', 'dnd'],
+        }
+      )
+    }
+
     // Voice panel item-name tap hook: window._voice_talk_goto(id)
     {
       const flushGoto = async () => { await Promise.resolve(); await Promise.resolve() }
