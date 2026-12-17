@@ -68,12 +68,18 @@
     /* transition: background-color 1s ease-out; */
   }
   #widget.dragging .list {
-    width: 70%;
+    width: min(70%, calc(100% - 150px));
     margin-right: 5px; /* >= 5px prevents flickering while dragging across */
+  }
+  #widget.dragging .list > .list-item-container {
+    min-width: min(260px, calc(100% + 7px));
   }
   #widget.dragging .bin {
     max-width: 100%;
     opacity: 0.75;
+  }
+  #widget.dragging .bin:not(:empty) {
+    flex-grow: 1.5;
   }
   #widget.dragging .bin:empty {
     opacity: 0.15;
