@@ -26472,8 +26472,11 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           // (an item whose list has a selected row, in a window without the focus: this widget's own rule, by its id)
           dim: /opacity:\s*0\.95 !important/.test(block('.items:not(.focused) .super-container:has(#widget .list-item-container.selected)')),
           binsAsleep: /filter:\s*grayscale\(1\)/.test(block('#widget.dragging.bins-asleep .bin {')),
+          dragListWidth: /width:\s*min\(70%,\s*calc\(100%\s*-\s*150px\)\)/.test(block('#widget.dragging .list {')),
+          dragRowMinWidth: /min-width:\s*min\(260px,\s*calc\(100%\s*\+\s*7px\)\)/.test(block('#widget.dragging .list > .list-item-container {')),
+          activeBinGrow: /flex-grow:\s*1\.5\b/.test(block('#widget.dragging .bin:not(:empty) {')),
         },
-        { selUsesVars: true, dragUsesVar: true, otherVars: true, ghostReset: true, binReset: true, room: true, dim: true, binsAsleep: true }
+        { selUsesVars: true, dragUsesVar: true, otherVars: true, ghostReset: true, binReset: true, room: true, dim: true, binsAsleep: true, dragListWidth: true, dragRowMinWidth: true, activeBinGrow: true }
       )
     }
 
@@ -38545,12 +38548,21 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       const widgetClickStopped = fireClick(w.mainW)
       const secondWidgetClickStopped = fireClick(w.mainW)
       const clickListenersAfterConsume = clickListeners().length
-      // No-click cleanup via zero-delay timer
+      // No-click cleanup via zero-delay timer (only callbacks with zero or omitted delay run)
       drive({ type: 'pointerdown', clientX: 220 }, { type: 'pointermove', clientX: 226 })
-      const timersBefore = w.timers.length
-      sOpts.onUnchoose({ to: sList, originalEvent: { type: 'mouseup' } })
+      const zeroTimers = []
+      const origSetTimeout = w.env.setTimeout
+      w.env.setTimeout = (fn, ms) => {
+        if (ms == null || ms === 0) zeroTimers.push(fn)
+        return origSetTimeout(fn, ms)
+      }
+      try {
+        sOpts.onUnchoose({ to: sList, originalEvent: { type: 'mouseup' } })
+      } finally {
+        w.env.setTimeout = origSetTimeout
+      }
       const noClickArmed = clickListeners().length
-      while (w.timers.length > timersBefore) w.timers.pop()()
+      while (zeroTimers.length) zeroTimers.pop()()
       const afterTimerClean = [clickListeners().length, fireClick(w.mainW)]
       // Awake mouse release and sleeping touch release add no click listener
       drive({ type: 'pointerdown', clientX: 195 }, { type: 'pointermove', clientX: 205 })

@@ -72,7 +72,7 @@
     margin-right: 5px; /* >= 5px prevents flickering while dragging across */
   }
   #widget.dragging .list > .list-item-container {
-    min-width: 0;
+    min-width: min(260px, calc(100% + 7px));
   }
   #widget.dragging .bin {
     max-width: 100%;
