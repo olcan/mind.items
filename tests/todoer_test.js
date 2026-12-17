@@ -10788,7 +10788,6 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       src.match(/\nconst _BIN_BUTTONS = \[[\s\S]*?\n\]\n/)[0],
       src.match(/\nconst _BIN_BUTTONS_CSS = `[\s\S]*?\n`\n/)[0],
       src.match(/\nconst _ROW_STEP = [^\n]*\n/)[0],
-      src.match(/\nconst _BIN_BUTTONS_MAX = [^\n]*\n/)[0],
       src.match(/\nconst _BIN_KEYS = [^\n]*\n/)[0],
       src.match(/\nconst _pending_commands = [^\n]*\n/)[0],
       src.match(/\nconst CHAT_DELIMITER = [^\n]*\n/)[0],
@@ -11473,57 +11472,6 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           [['bell', null], ['agent', null], ['owner', null], ['dnd', null], ['window', null], ['up', true], ['down', true]],
           [['dnd', null], ['window', null], ['up', true], ['down', true]],
         ])
-      // Largest group count (_BIN_BUTTONS_MAX): 10 without window._voice function, 11 with it, never exceeded by any row
-      const binMax = s.eval('_BIN_BUTTONS_MAX')
-      const handedByMode = { off: [], nonFn: [], on: [] }
-      const origT2Text = t2.text
-      s.win.__item = id => { const it = s.items.get(id); return it ? { vaultScan: scanInert(it.text) } : null }
-      for (const mode of ['off', 'nonFn', 'on']) {
-        if (mode == 'on') { s.win._voice = () => {}; t2.text = origT2Text + '\n' + encodeInert('hi') }
-        else if (mode == 'nonFn') { s.win._voice = { notFn: true }; t2.text = origT2Text + '\n' + encodeInert('hi') }
-        else { delete s.win._voice; t2.text = origT2Text }
-        for (const withPusher of [false, true]) {
-          if (withPusher) s.makeItem('pusher', { name: '#pusher', tags: ['#pusher'], tags_raw: ['#pusher', '#_listen'], store: { dest: 'olcan/vault' } })
-          for (const peer of [false, true]) {
-            for (const it of [t1, t2, rep, snz, dlPlain, dlg, null]) {
-              const btns = hand(it, peer)
-              handedByMode[mode].push([btns.length, s.win._key_buttons_guests?.max])
-            }
-          }
-          if (withPusher) {
-            s.items.delete('pusher')
-            s.items.delete('s-pusher')
-            s.items.delete('#pusher')
-          }
-        }
-      }
-      // Toggling window._voice on the same item without inert sections updates handed max too
-      delete s.win._voice
-      t2.text = origT2Text
-      hand(t1, false)
-      const maxSameOff = s.win._key_buttons_guests?.max
-      s.win._voice = () => {}
-      hand(t1, false)
-      const maxSameOn = s.win._key_buttons_guests?.max
-      delete s.win._voice
-      delete s.win.__item
-      hand(t1, false)
-      const maxSameOff2 = s.win._key_buttons_guests?.max
-      check('bin buttons max: hands 10 without _voice (and non-function), 11 with _voice function, and no handed group exceeds its count',
-        {
-          binMax,
-          off: [handedByMode.off.every(([, m]) => m === 10), handedByMode.off.every(([n, m]) => n <= m), Math.max(...handedByMode.off.map(([n]) => n))],
-          nonFn: [handedByMode.nonFn.every(([, m]) => m === 10), handedByMode.nonFn.every(([n, m]) => n <= m), Math.max(...handedByMode.nonFn.map(([n]) => n))],
-          on: [handedByMode.on.every(([, m]) => m === 11), handedByMode.on.every(([n, m]) => n <= m), Math.max(...handedByMode.on.map(([n]) => n))],
-          toggleSame: [maxSameOff, maxSameOn, maxSameOff2],
-        },
-        {
-          binMax: 10,
-          off: [true, true, 10],
-          nonFn: [true, true, 10],
-          on: [true, true, 11],
-          toggleSame: [10, 11, 10],
-        })
       // Own piece (without #key_buttons): puts fixed buttons first (left) with data-fixed="1",
       // while window._key_buttons_guests still hands them last; keeps its own 18 px gap with no extra margin
       delete s.win._key_buttons
@@ -16726,7 +16674,6 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       src.match(/\nconst _BIN_BUTTONS = \[[\s\S]*?\n\]\n/)[0],
       src.match(/\nconst _BIN_BUTTONS_CSS = `[\s\S]*?\n`\n/)[0],
       src.match(/\nconst _ROW_STEP = [^\n]*\n/)[0],
-      src.match(/\nconst _BIN_BUTTONS_MAX = [^\n]*\n/)[0],
       src.match(/\nconst _BIN_KEYS = [^\n]*\n/)[0],
       src.match(/\nconst _BIN_DRAFT = [^\n]*\n/)[0],
       src.match(/\nconst _BIN_REFUSAL = [^\n]*\n/)[0],
@@ -37199,7 +37146,6 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       consts + '\n' +
       src.match(/\nconst _BIN_BUTTONS = \[[\s\S]*?\n\]\n/)[0] +
       src.match(/\nconst _ROW_STEP = [^\n]*\n/)[0] +
-      src.match(/\nconst _BIN_BUTTONS_MAX = [^\n]*\n/)[0] +
       src.match(/\nconst _BIN_BUTTONS_CSS = `[\s\S]*?\n`\n/)[0] + src.match(/\nconst _ROW_SAVED = [^\n]*\n/)[0] + src.match(/\nconst _row_has = [^\n]*\n/)[0] + src.match(/\nconst _BIN_KEYS = [^\n]*\n/)[0] +
       src.match(/\nconst _ROW_SHORTCUTS = \[[\s\S]*?\n\]\n/)[0] +
       pick([
@@ -39875,7 +39821,6 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         src.match(/\nconst _BIN_BUTTONS = \[[\s\S]*?\n\]\n/)[0],
         src.match(/\nconst _BIN_BUTTONS_CSS = `[\s\S]*?\n`\n/)[0],
         src.match(/\nconst _ROW_STEP = [^\n]*\n/)[0],
-        src.match(/\nconst _BIN_BUTTONS_MAX = [^\n]*\n/)[0],
         src.match(/\nconst _BIN_KEYS = [^\n]*\n/)[0],
         src.match(/\nconst _BIN_DRAFT = [^\n]*\n/)[0],
         src.match(/\nconst _BIN_REFUSAL = [^\n]*\n/)[0],
@@ -42418,14 +42363,14 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         const L = kbCtx._L
         const s = makeTalkStage({ rows: [{ id: 't1', bell: true }], withPeer: true, withHistory: true })
         const t1 = s.add('t1', { label: '#t1', name: '#t1', tags: ['#todo'], text: '#t1 #todo\n' + encodeInert('agent\nhi') })
-        const maxAndInline = (v, t) => {
+        const handedAndInline = (v, t) => {
           if (v) s.win._voice = () => new Promise(() => {}); else delete s.win._voice
           if (t) s.win._voice_talk = () => {}; else delete s.win._voice_talk
           s.env._bin_buttons(t1)
-          const m = s.win._key_buttons_guests.max
-          return [m, kbCtx._g(L, m, 0, true).w_piece]
+          const n = s.win._key_buttons_guests.buttons.length
+          return [n, kbCtx._g(L, n, 0, true).w_piece, 'max' in s.win._key_buttons_guests]
         }
-        const modes = [maxAndInline(false, false), maxAndInline(true, false), maxAndInline(false, true), maxAndInline(true, true)]
+        const modes = [handedAndInline(false, false), handedAndInline(true, false), handedAndInline(false, true), handedAndInline(true, true)]
         const dropAt = (specs, limit, mobile) => {
           const size = mobile ? L.size : L.reload.size
           const left = mobile ? kbCtx._rt(L).left : L.reload.left
@@ -42470,7 +42415,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           return [btns.filter(b => b.hidden).map(b => b.name), stopped]
         }
         check(
-          'voice talk widths: max 10/11/12 (664/694/724 px), strip drops talk before voice and dnd, fallback toolbar drops talk first',
+          'voice talk widths: fullest handed 10/11/12 (622/652/682 px) with no max field, strip drops talk before voice and dnd, fallback toolbar drops talk first',
           {
             fullLen: fullSpecs.length,
             modes,
@@ -42482,7 +42427,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           },
           {
             fullLen: 12,
-            modes: [[10, 664], [11, 694], [11, 694], [12, 724]],
+            modes: [[10, 622, false], [11, 652, false], [11, 652, false], [12, 682, false]],
             mob: [
               [482, [], 12, 482],
               [481, ['talk'], 11, 444],
