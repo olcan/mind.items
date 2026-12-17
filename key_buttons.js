@@ -56,6 +56,11 @@
 // When the second floor is too wide for the viewport, it gives up first the group spacer after
 // this button, then optional guest buttons (in order), and last this button itself (restoring
 // the guests' pre-existing layout so no required guest is ever hidden or pushed off-screen).
+// Wide touch single-row bar (key_buttons_touch_inline): on a coarse-pointer window wide enough
+// for every shown button (never below look.backdrop.merge, 480 px), reload stays alone at the
+// lower left, the voice pill stretches in the free room down to one round button, guests and
+// reset sit inline at thumb size (32 px) to the left of the seven keys, and the glass stays
+// one full-width 44 px floor; below that width the second floor returns unchanged.
 
 // ---- what to adjust: the parts, the buttons, their icons, their size and their place -----------
 
@@ -432,13 +437,51 @@ const key_buttons_glass = (look = KEY_BUTTONS_LOOK) => ({
   shadow_blur: look.backdrop.shadow_blur,
 })
 
+// single-row geometry for a wide touch window (landscape phone or tablet): from the right,
+// the sparkle and the seven keys (look.right + nav_w), a group gap, the reset button (32 px
+// at fixed right 324), and when guests are handed another group gap and the guests (32 px
+// each at fixed right 374, plus a group gap when split). From the left, reload at the corner
+// (10..42 when shown), a group gap, the voice pill when registered (at least one 32 px round
+// button, stretching to fill free room), and a group gap to the right-side block. `fit_w` is
+// the smallest viewport width where all shown buttons fit on one row, never below `merge`.
+function key_buttons_touch_inline(look = KEY_BUTTONS_LOOK, guests = 0, split = false, reload_shown = true, has_pill = false) {
+  const touch = key_buttons_reload_touch(look)
+  const nav_w = KEY_BUTTONS.length * look.size + (KEY_BUTTONS.length - 1) * look.gap
+  const reset_right = look.right + nav_w + look.group
+  const guests_right = reset_right + look.size + look.group
+  const extra = guests > 1 && split ? look.group - look.gap : 0
+  const w_guests = guests ? guests * look.size + (guests - 1) * look.gap + extra : 0
+  const right_block = guests ? guests_right + w_guests : reset_right + look.size
+  const pill_left = reload_shown ? touch.left + touch.size + look.group : touch.left
+  const min_left = has_pill
+    ? pill_left + look.size + look.group
+    : reload_shown
+      ? touch.left + touch.size + look.group
+      : touch.left
+  const raw_fit = min_left + right_block
+  const fit_w = Math.max(look.backdrop.merge, raw_fit)
+  return { reset_right, guests_right, w_guests, right_block, pill_left, raw_fit, fit_w }
+}
+
 // geometry of the single pill button in a full-width strip ('mobile' or 'desktop-strip'), or
 // null where no pill fits or no full-width strip shows ('desktop-split', keyboard up, none).
 // Never narrower than a button of the row; round when the free space fits only a button's width
-function key_buttons_pill_box(vw, bg_mode, reload_shown, look = KEY_BUTTONS_LOOK, parts = KEY_BUTTONS_PARTS) {
+function key_buttons_pill_box(vw, bg_mode, reload_shown, look = KEY_BUTTONS_LOOK, parts = KEY_BUTTONS_PARTS, guests = 0, split = false) {
   if (typeof vw != 'number' || !Number.isFinite(vw) || vw <= 0) return null
   if (bg_mode == 'mobile') {
     if (parts.reload_button && !reload_shown) return null
+    const inline = key_buttons_touch_inline(look, guests, split, reload_shown, true)
+    if (vw >= inline.fit_w) {
+      const wide = vw - inline.right_block - look.group - inline.pill_left
+      return {
+        left: inline.pill_left,
+        width: wide,
+        bottom: look.bottom,
+        height: look.size,
+        icon: look.icon,
+        round: wide <= look.size,
+      }
+    }
     const touch = key_buttons_reload_touch(look)
     const left_edge = reload_shown ? touch.left + touch.size : touch.left
     const left_gap = reload_shown ? look.gap : 0
@@ -617,6 +660,7 @@ function key_buttons_css(look, guests = 0, strip = 0, split = false, floor = 0, 
   const g = key_buttons_backdrop_geom(look, guests, strip, split, floor, floor_span, floor_row)
   const own = key_buttons_backdrop_geom(look).w_piece // the piece without a guest group: the strip's own room
   const touch = key_buttons_reload_touch(look)
+  const ti = key_buttons_touch_inline(look)
   return `
 .key-buttons { position: fixed; right: ${look.right}px; bottom: ${look.bottom}px; z-index: ${look.layer}; display: flex; gap: ${look.gap}px; margin: 0; padding: 0; pointer-events: none }
 .key-buttons.keyboard { right: auto; bottom: auto }
@@ -637,6 +681,7 @@ function key_buttons_css(look, guests = 0, strip = 0, split = false, floor = 0, 
 .key-buttons-reload:active { background: ${look.pressed}; color: ${look.color} }
 .key-buttons-reload > svg { display: block; width: ${look.reload.icon}px; height: ${look.reload.icon}px; fill: none; stroke: currentColor; stroke-width: ${look.line}; stroke-linecap: round; stroke-linejoin: round; pointer-events: none }
 .key-buttons-reset { position: fixed; left: ${touch.left}px; bottom: ${look.size + 3 * look.bottom}px; z-index: ${look.layer}; display: flex; align-items: center; justify-content: center; width: ${look.size}px; height: ${look.size}px; margin: 0; padding: 0; border: 0; border-radius: 50%; background: ${look.background}; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5); color: ${look.color}; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: manipulation; -webkit-tap-highlight-color: transparent }
+.key-buttons-reset.inline { left: auto; right: ${ti.reset_right}px; bottom: ${look.bottom}px }
 .key-buttons-reset[hidden] { display: none }
 .key-buttons-reset:focus { outline: none }
 .key-buttons-reset:active { background: ${look.pressed} }
@@ -663,6 +708,9 @@ function key_buttons_css(look, guests = 0, strip = 0, split = false, floor = 0, 
 .key-buttons-guests > button > svg { display: block; width: ${look.reload.icon}px; height: ${look.reload.icon}px; fill: none; stroke: currentColor; stroke-width: ${look.line}; stroke-linecap: round; stroke-linejoin: round; pointer-events: none }
 .key-buttons-guests > button.fill > svg { fill: currentColor; stroke: none }
 .key-buttons-guests > button:not([data-fixed]) + button[data-fixed] { margin-left: ${look.group - look.gap}px }
+.key-buttons-guests.touch { right: ${ti.guests_right}px; bottom: ${look.bottom}px }
+.key-buttons-guests.touch > button { width: ${look.size}px; height: ${look.size}px }
+.key-buttons-guests.touch > button > svg { width: ${look.icon}px; height: ${look.icon}px }
 .key-buttons-guests.floor { right: auto; left: ${look.reload.left}px; bottom: ${g.h_row + look.reload.bottom}px }
 .key-buttons-guests.floor > button[data-fixed] { order: -1 }
 .key-buttons-guests.floor > button:not([data-fixed]) + button[data-fixed] { margin-left: 0 }
@@ -670,8 +718,6 @@ function key_buttons_css(look, guests = 0, strip = 0, split = false, floor = 0, 
 .key-buttons-guests.floor.touch { left: ${touch.left}px; bottom: ${look.size + 3 * look.bottom}px }
 .key-buttons-guests.floor.touch.beside { left: ${touch.left + look.size + look.gap}px }
 .key-buttons-guests.floor.touch.spaced { left: ${touch.left + look.size + look.group}px }
-.key-buttons-guests.floor.touch > button { width: ${look.size}px; height: ${look.size}px }
-.key-buttons-guests.floor.touch > button > svg { width: ${look.icon}px; height: ${look.icon}px }
 .key-buttons-pill { position: fixed; left: 0; bottom: ${look.bottom}px; z-index: ${look.layer}; display: flex; align-items: center; justify-content: center; gap: 0; height: ${look.size}px; margin: 0; padding: 0; box-sizing: border-box; border: 0; border-radius: 9999px; background: ${look.background}; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5); color: ${look.color}; font: 500 12px/1 -apple-system, BlinkMacSystemFont, sans-serif; white-space: nowrap; overflow: hidden; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: manipulation; -webkit-tap-highlight-color: transparent }
 .key-buttons-pill.labeled { gap: 4px; padding: 0 8px }
 .key-buttons-pill.desktop { height: ${look.reload.size}px; bottom: ${look.reload.bottom}px; font-size: 11px }
@@ -1461,7 +1507,7 @@ function key_buttons_create() {
   pill.addEventListener('contextmenu', taken)
   document.body.appendChild(pill)
   const viewport = window.visualViewport
-  Object.assign(self, { tallest: {}, shown: undefined, changes: [], cleared: false, nav: { ...KEY_BUTTONS_NONE }, query: undefined, keyboard_up: false, nav_pending: false, editing: false, bg_mode: null, guest_count: 0, guest_split: false, guest_floor: 0, guest_strip: 0, reset_shown: false, reset_spaced: false, bg_floor_w: 0, bg_floor_span: 0, bg_floor_row: 0, bg_pill_sheet: false, pill_box: null, pill_drawn: false, pill_height: 0, pill_on: false, pill_sheet: false, pill_spec: null, pill_notified: null })
+  Object.assign(self, { tallest: {}, shown: undefined, changes: [], cleared: false, nav: { ...KEY_BUTTONS_NONE }, query: undefined, keyboard_up: false, nav_pending: false, editing: false, bg_mode: null, touch_inline: false, guest_count: 0, guest_split: false, guest_floor: 0, guest_strip: 0, reset_shown: false, reset_spaced: false, bg_floor_w: 0, bg_floor_span: 0, bg_floor_row: 0, bg_pill_sheet: false, pill_box: null, pill_drawn: false, pill_height: 0, pill_on: false, pill_sheet: false, pill_spec: null, pill_notified: null })
   // a task of the item a moment from now (a later one of the same name replaces it); nothing
   // once the item is gone (its own task's cancel disposes this controller)
   const later = (name, run, ms) => {
@@ -1490,6 +1536,7 @@ function key_buttons_create() {
     // strip that spans the window. The piece, its frame and what counts as glass are drawn for
     // the buttons that show; none show while a keyboard is on the screen
     let bg_mode = key_buttons_backdrop(window, keyboard, shown, KEY_BUTTONS_LOOK)
+    const vw = Number.isFinite(window.innerWidth) && window.innerWidth > 0 ? window.innerWidth : 0
     const all_guests = [...guests.children]
     for (const b of all_guests) b.hidden = false
     const handed = all_guests.length
@@ -1500,10 +1547,22 @@ function key_buttons_create() {
     const room = !!handed && bg_mode == 'desktop-split' && (window.innerWidth ?? Infinity) >= fit_w
     if (handed && bg_mode == 'desktop-split' && !room) bg_mode = 'desktop-strip'
     self.bg_mode = bg_mode
-    let reset_shown = bg_mode == 'mobile'
-    const floor = reset_shown || (!!handed && !room && !!bg_mode)
     const spec = self.pill_spec
-    const box = spec ? key_buttons_pill_box(window.innerWidth, bg_mode, !reloader.hidden, KEY_BUTTONS_LOOK, KEY_BUTTONS_PARTS) : null
+    const touch_fit =
+      bg_mode == 'mobile'
+        ? key_buttons_touch_inline(KEY_BUTTONS_LOOK, handed, split, !reloader.hidden, !!spec)
+        : null
+    const touch_inline = !!(
+      touch_fit &&
+      (!KEY_BUTTONS_PARTS.reload_button || !reloader.hidden) &&
+      vw >= touch_fit.fit_w
+    )
+    self.touch_inline = touch_inline
+    let reset_shown = bg_mode == 'mobile'
+    const floor = (bg_mode == 'mobile' && !touch_inline) || (!!handed && !room && bg_mode == 'desktop-strip')
+    const box = spec
+      ? key_buttons_pill_box(vw, bg_mode, !reloader.hidden, KEY_BUTTONS_LOOK, KEY_BUTTONS_PARTS, handed, split)
+      : null
     const pill_on = !!(box && spec?.on)
     const pill_sheet = !!(pill_on && spec?.sheet)
     self.pill_on = pill_on
@@ -1554,11 +1613,14 @@ function key_buttons_create() {
       floor_w = floor_width(vis, reset_shown, reset_spaced)
     }
     resetter.hidden = !reset_shown
+    resetter.className = touch_inline ? 'key-buttons-reset inline' : 'key-buttons-reset'
     self.reset_shown = reset_shown
     self.reset_spaced = reset_spaced
-    guests.hidden = !(room || (floor && vis_guests > 0))
+    guests.hidden = !(room || (touch_inline && handed > 0) || (floor && vis_guests > 0))
     guests.className = !floor
-      ? 'key-buttons-guests'
+      ? touch_inline
+        ? 'key-buttons-guests touch'
+        : 'key-buttons-guests'
       : bg_mode == 'mobile'
         ? reset_spaced
           ? 'key-buttons-guests floor touch spaced'
@@ -1576,7 +1638,6 @@ function key_buttons_create() {
     // a strip under a second floor also shows in a window of `merge` px and more, up to the width
     // that has room for the wider piece (`fit_w`): its glass, border and shadow are drawn to that width
     const guest_strip = floor && bg_mode == 'desktop-strip' ? fit_w : 0
-    const vw = Number.isFinite(window.innerWidth) && window.innerWidth > 0 ? window.innerWidth : 0
     // use the actual window width when the turn would run past the right edge of the window so the
     // drawn clip/border and key_buttons_in_glass agree at every width; keep the extended span elsewhere
     const floor_span = !floor
@@ -2201,6 +2262,7 @@ function key_buttons_create() {
     keys.remove()
     reloader.remove()
     resetter.remove()
+    self.touch_inline = false
     self.reset_shown = false
     self.reset_spaced = false
     nav_strip.remove()

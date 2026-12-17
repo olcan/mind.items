@@ -1166,10 +1166,10 @@ check('controller: an item that only carries the code draws nothing and leaves t
       [['keydown ArrowUp', 'keyup ArrowUp', 'keydown ArrowRight', 'keyup ArrowRight'], 0, 1, 1, 1, 1],
       strip_expect('dim', 'valid', 'dim', 'dim'),
       strip_expect('valid', 'valid', 'dim', 'valid'),
-      [[['left', 'valid'], ['up', 'valid'], ['down', 'dim'], ['right', 'valid']], ['', '', ''], true, 'key-buttons-reload', false, 'key-buttons-bg floor'],
+      [[['left', 'valid'], ['up', 'valid'], ['down', 'dim'], ['right', 'valid']], ['', '', ''], true, 'key-buttons-reload', false, 'key-buttons-bg'],
       ['keydown ArrowDown', 'keyup ArrowDown'],
       [true, true],
-      [false, false, 'key-buttons-bg floor'],
+      [false, false, 'key-buttons-bg'],
       [['left', 'valid'], ['up', 'valid'], ['down', 'valid'], ['right', 'valid']],
       [2, 150, [['left', 'valid'], ['up', 'valid'], ['down', 'valid'], ['right', 'valid']]],
       [['left', 'dim'], ['up', 'valid'], ['down', 'valid'], ['right', 'dim']],
@@ -2798,14 +2798,14 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
     const fiveWidths = [320, 390, 420, 430, 844]
     const mobileBoxes = fiveWidths.map(vw => pillBox(vw, 'mobile', reloadShownAt(vw)))
     check(
-      'pill geom (mobile): five widths 320 (none), 390 (32 round), 420 (60 pill), 430 (70 pill), 844 (484 pill)',
+      'pill geom (mobile): five widths 320 (none), 390 (32 round), 420 (60 pill), 430 (70 pill), 844 (410 inline pill)',
       mobileBoxes.map(b => (b ? [b.left, b.width, b.bottom, b.height, b.round] : null)),
       [
         null,
         [47, 32, 6, 32, true],
         [48, 60, 6, 32, false],
         [48, 70, 6, 32, false],
-        [48, 484, 6, 32, false],
+        [60, 410, 6, 32, false],
       ]
     )
     const desktopStripBoxes = [290, 320, 323, 324, 390, 420, 430, 538].map(vw => pillBox(vw, 'desktop-strip', false))
@@ -2991,14 +2991,14 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
       ])
     }
     check(
-      'pill live controller across five phone widths: 390 round 32 (no label), 320 hidden (not drawn), 420 60 (no label), 430 70 (no label by 7px estimate -> 71 > 70, 844 484 labeled)',
+      'pill live controller across five phone widths: 390 round 32 (no label), 320 hidden (not drawn), 420 60 (no label), 430 70 (no label by 7px estimate -> 71 > 70, 844 410 inline labeled)',
       widthSnaps,
       [
         [390, false, 47, 32, true, true],
         [320, true, null, null, true, false],
         [420, false, 48, 60, true, true],
         [430, false, 48, 70, true, true],
-        [844, false, 48, 484, false, true],
+        [844, false, 60, 410, false, true],
       ]
     )
     // Verify real DOM measured label width fits at 430 (70 px when "Voice" measures 32 px: 16+4+32+16=68<=70) and hides at 420 (68>60)
@@ -4653,6 +4653,407 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
         [false, true, false, 'key-buttons-guests floor touch beside', 406, '406px', 9, ['voice'], 88],
         [true, false, false, 'key-buttons-guests floor touch', 368, '368px', 9, ['voice', 'dnd'], 88],
         [[false, 0], [true, 88], [false, 0], [true, 88]],
+      ]
+    )
+  }
+
+
+  // ---- wide touch single-row bar: geometry, pill stretching/shrink, CSS cascade, controller & glass ----
+  {
+    const ti = (guests, split, reloadShown, hasPill) =>
+      v1('key_buttons_touch_inline(KEY_BUTTONS_LOOK, __args.guests, __args.split, __args.reloadShown, __args.hasPill)', {
+        guests,
+        split,
+        reloadShown,
+        hasPill,
+      })
+    check(
+      'wide touch inline geom: reset_right=324, guests_right=374, exact fit_w across guest counts, split, pill, reload, and 480 merge floor',
+      [
+        ti(0, false, true, true),
+        ti(0, false, true, false),
+        ti(1, false, true, true),
+        ti(1, false, true, false),
+        ti(2, false, true, true),
+        ti(3, false, true, true),
+        ti(3, true, true, true),
+        ti(3, true, true, false),
+        ti(3, true, false, true),
+        ti(3, true, false, false),
+        ti(6, true, true, true),
+        ti(8, true, true, true),
+        ti(11, true, true, true),
+        ti(12, true, true, true),
+      ].map(g => [g.reset_right, g.guests_right, g.w_guests, g.right_block, g.pill_left, g.raw_fit, g.fit_w]),
+      [
+        [324, 374, 0, 356, 60, 466, 480],
+        [324, 374, 0, 356, 60, 416, 480],
+        [324, 374, 32, 406, 60, 516, 516],
+        [324, 374, 32, 406, 60, 466, 480],
+        [324, 374, 70, 444, 60, 554, 554],
+        [324, 374, 108, 482, 60, 592, 592],
+        [324, 374, 120, 494, 60, 604, 604],
+        [324, 374, 120, 494, 60, 554, 554],
+        [324, 374, 120, 494, 10, 554, 554],
+        [324, 374, 120, 494, 10, 504, 504],
+        [324, 374, 234, 608, 60, 718, 718],
+        [324, 374, 310, 684, 60, 794, 794],
+        [324, 374, 424, 798, 60, 908, 908],
+        [324, 374, 462, 836, 60, 946, 946],
+      ]
+    )
+
+    const pBox = (vw, guests, split, reloadShown = true, reloadPart = true) =>
+      v1(
+        'key_buttons_pill_box(__args.vw, "mobile", __args.reloadShown, KEY_BUTTONS_LOOK, { ...KEY_BUTTONS_PARTS, reload_button: __args.reloadPart }, __args.guests, __args.split)',
+        { vw, guests, split, reloadShown, reloadPart }
+      )
+    const fmt = b => (b ? [b.left, b.width, b.bottom, b.height, b.round] : null)
+    check(
+      'wide touch pill box: stretches in free room, shrinks to 32 px round at fit_w, falls back to 2-floor box 1 px below',
+      [
+        fmt(pBox(479, 0, false)),
+        fmt(pBox(480, 0, false)),
+        fmt(pBox(603, 3, true)),
+        fmt(pBox(604, 3, true)),
+        fmt(pBox(605, 3, true)),
+        fmt(pBox(910, 3, true)),
+        fmt(pBox(1024, 3, true)),
+        fmt(pBox(717, 6, true)),
+        fmt(pBox(718, 6, true)),
+        fmt(pBox(910, 6, true)),
+        fmt(pBox(910, 12, true)),
+        fmt(pBox(1024, 12, true)),
+        fmt(pBox(554, 3, true, false, false)),
+        fmt(pBox(553, 3, true, false, false)),
+      ],
+      [
+        [48, 119, 6, 32, false],
+        [60, 46, 6, 32, false],
+        [48, 243, 6, 32, false],
+        [60, 32, 6, 32, true],
+        [60, 33, 6, 32, false],
+        [60, 338, 6, 32, false],
+        [60, 452, 6, 32, false],
+        [48, 357, 6, 32, false],
+        [60, 32, 6, 32, true],
+        [60, 224, 6, 32, false],
+        [48, 550, 6, 32, false],
+        [60, 110, 6, 32, false],
+        [10, 32, 6, 32, true],
+        [10, 231, 6, 32, false],
+      ]
+    )
+
+    const cssInline = v1('key_buttons_css(KEY_BUTTONS_LOOK)')
+    const idxTouchGuests = cssInline.indexOf('.key-buttons-guests.touch { right: 374px; bottom: 6px }')
+    const idxFloorGuests = cssInline.indexOf('.key-buttons-guests.floor { right: auto;')
+    check(
+      'wide touch CSS: emits inline reset (right 324, bottom 6) and thumb-sized touch guests (right 374, bottom 6, 32 px) before .floor cascade',
+      [
+        cssInline.includes('.key-buttons-reset.inline { left: auto; right: 324px; bottom: 6px }'),
+        idxTouchGuests >= 0,
+        cssInline.includes('.key-buttons-guests.touch > button { width: 32px; height: 32px }'),
+        cssInline.includes('.key-buttons-guests.touch > button > svg { width: 16px; height: 16px }'),
+        idxTouchGuests < idxFloorGuests,
+      ],
+      [true, true, true, true, true]
+    )
+
+    // Controller integration across sideways phone (910x420), panel open/sheet, exact fit boundary (604/603),
+    // upright phone (390x844), tablet (1024x768, 1180x820), guest growth, pill toggle at 580, optional guests,
+    // on-screen keyboard, bare-glass hit-testing, pointer switching, and dispose
+    const wHead = new FakeNode('head')
+    const wBody = new FakeNode('body')
+    const wDocEl = new FakeNode('html')
+    const wUnder = new FakeNode('div')
+    const wDoc = {
+      head: wHead,
+      body: wBody,
+      documentElement: wDocEl,
+      activeElement: null,
+      visibilityState: 'visible',
+      hasFocus: () => true,
+      createElement: tag => new FakeNode(tag),
+      createElementNS: (_ns, tag) => new FakeNode(tag),
+      getElementById: () => null,
+      querySelector: () => null,
+      addEventListener(type, fn) { ;(this._ls ??= {})[type] ??= []; this._ls[type].push(fn) },
+      removeEventListener(type, fn) { if (this._ls?.[type]) this._ls[type] = this._ls[type].filter(f => f !== fn) },
+      fire(type, extra = {}) {
+        const ev = { type, prevented: 0, stopped: 0, preventDefault() { this.prevented++ }, stopPropagation() { this.stopped++ }, ...extra }
+        for (const fn of [...(this._ls?.[type] ?? [])]) fn(ev)
+        return ev
+      },
+    }
+    const wViewport = {
+      width: 910, height: 420, offsetLeft: 0, offsetTop: 0, scale: 1,
+      addEventListener(t, fn) { ;(this._ls ??= {})[t] ??= []; this._ls[t].push(fn) },
+      removeEventListener(t, fn) { if (this._ls?.[t]) this._ls[t] = this._ls[t].filter(f => f !== fn) },
+      fire(t) { for (const fn of [...(this._ls?.[t] ?? [])]) fn() },
+    }
+    const wPointer = {
+      matches: true,
+      addEventListener(t, fn) { ;(this._ls ??= {})[t] ??= []; this._ls[t].push(fn) },
+      removeEventListener(t, fn) { if (this._ls?.[t]) this._ls[t] = this._ls[t].filter(f => f !== fn) },
+      fire(t) { for (const fn of [...(this._ls?.[t] ?? [])]) fn() },
+    }
+    const wWin = {
+      innerWidth: 910, innerHeight: 420, visualViewport: wViewport, _focused: true, _modal_visible: () => false,
+      matchMedia: q => (q == '(pointer: coarse)' ? wPointer : { matches: false }),
+      addEventListener(t, fn) { ;(this._ls ??= {})[t] ??= []; this._ls[t].push(fn) },
+      removeEventListener(t, fn) { if (this._ls?.[t]) this._ls[t] = this._ls[t].filter(f => f !== fn) },
+      fire(t) { for (const fn of [...(this._ls?.[t] ?? [])]) fn() },
+    }
+    const wPillChanges = []
+    let wPillPresses = 0
+    const wReg = {
+      name: 'voice',
+      icon: 'M8 2v12',
+      box: 16,
+      label: 'Voice',
+      title: 'Open voice chat',
+      on: false,
+      sheet: false,
+      press: () => { wPillPresses++ },
+      change: info => wPillChanges.push([info.drawn, info.height, info.layer]),
+    }
+    const mkWG = (name, fixed = false, optional = false) => ({
+      name,
+      title: name,
+      icon: 'M3 8h10',
+      ...(fixed ? { fixed: true } : {}),
+      ...(optional ? { optional: true } : {}),
+      press: () => {},
+    })
+    const guests3 = [mkWG('bell'), mkWG('up', true), mkWG('down', true)]
+    const guests6 = [mkWG('agent'), mkWG('done'), mkWG('snooze'), mkWG('cancel'), mkWG('up', true), mkWG('down', true)]
+    const guests11 = [
+      mkWG('a'), mkWG('b'), mkWG('c'), mkWG('d'), mkWG('e'), mkWG('f'), mkWG('g'), mkWG('h'), mkWG('dnd', false, true),
+      mkWG('up', true), mkWG('down', true),
+    ]
+    const guests12 = [...guests11.slice(0, 9), mkWG('j'), ...guests11.slice(9)]
+    wWin._key_buttons_guests = { buttons: guests3 }
+    wWin._key_buttons_pill = wReg
+    const wItem = { id: 'kb-wide', deephash: 'v-wide-1', dispatch_task: () => ({ _on_cancel() {} }) }
+    const wCtx = vm.createContext({
+      _this: wItem,
+      _item: label => (label == '#key_buttons' ? wItem : null),
+      document: wDoc,
+      window: wWin,
+      KeyboardEvent: FakeKey,
+      Date: { now: () => 5000 },
+      performance: { now: () => 5000 },
+      console: { warn: () => {}, error: () => {} },
+    })
+    vm.runInContext(code, wCtx)
+    wCtx._on_welcome()
+    const wCtrl = wWin._key_buttons
+    const wBg = wBody.children.find(n => n.dataset.keyButtons == 'backdrop')
+    const wReset = wBody.children.find(n => n.dataset.keyButtons == 'reset')
+    const wGuests = wBody.children.find(n => n.dataset.keyButtons == 'guests')
+    const wReload = wBody.children.find(n => n.dataset.keyButtons == 'reload')
+    const wPill = wBody.children.find(n => n.dataset.keyButtons == 'pill')
+    const wBar = wBody.children.find(n => n.dataset.keyButtons == 'bar')
+    const wKeys = wBody.children.find(n => n.dataset.keyButtons == 'keyboard')
+    const wStyle = () => wHead.children.find(n => n.dataset.keyButtons == 'style')
+    const wResize = (w, h = 420) => {
+      wWin.innerWidth = w
+      wWin.innerHeight = h
+      wViewport.width = w
+      wViewport.height = h
+      wWin.fire('resize')
+    }
+    const wSnap = () => [
+      wCtrl.touch_inline,
+      wCtrl.bg_mode,
+      wCtrl.guest_floor,
+      wBg.className,
+      wReset.hidden,
+      wReset.className,
+      wGuests.hidden,
+      wGuests.className,
+      wReload.hidden,
+      wPill.hidden,
+      wCtrl.pill_box ? [wCtrl.pill_box.left, wCtrl.pill_box.width, wCtrl.pill_box.round] : null,
+      wPill.children[1]?.hidden ?? true,
+      wCtrl.pill_height,
+    ]
+    const wProbeGlass = (x, y) => {
+      const pd = wDoc.fire('pointerdown', { target: wUnder, clientX: x, clientY: y, pointerType: 'touch', isPrimary: true })
+      const cl = wDoc.fire('click', { target: wUnder, clientX: x, clientY: y, detail: 1, pointerType: 'touch' })
+      wDoc.fire('pointerup', { target: wUnder, clientX: x, clientY: y, pointerType: 'touch', isPrimary: true })
+      return pd.stopped > 0 && cl.prevented > 0
+    }
+
+    // 1. Sideways phone 910x420 with 3 split guests + pill closed: 1 row, pill 338 px labeled, height 44
+    const snap910Closed = wSnap()
+    // Glass hit-testing on 910x420: gaps inside 44 px bar rejected, above 44 px passes
+    const glass910 = [
+      wProbeGlass(51, 398),  // gap between reload (10..42) and pill (60..398)
+      wProbeGlass(407, 398), // gap between pill and guests (416..536)
+      wProbeGlass(545, 398), // gap between guests and reset (554..586)
+      wProbeGlass(595, 398), // gap between reset and 7 keys (604..864)
+      wProbeGlass(51, 360),  // above 44 px bar -> passes!
+    ]
+
+    // 2. Voice panel open (on: true, sheet: true) at 910x420: stays 1 row, height 44, sheet-trim emitted
+    wPillChanges.length = 0
+    wReg.on = true
+    wReg.sheet = true
+    wCtrl.pill()
+    const snap910Open = [
+      wSnap(),
+      wStyle().textContent.includes(':root:not(.key-buttons-away) { --key-buttons-sheet-trim: 0px }'),
+      wProbeGlass(51, 398),
+      wProbeGlass(51, 360),
+      wPillChanges.slice(),
+    ]
+
+    // 3. Exact round-pill boundary for 3 split guests: 604 -> 1 row (32 px round, label hidden, height 44); 603 -> 2 floors (height 88)
+    wPillChanges.length = 0
+    wResize(604, 420)
+    const snap604 = wSnap()
+    wResize(603, 420)
+    const snap603 = [wSnap(), wPillChanges.slice()]
+    wReg.on = false
+    wReg.sheet = false
+    wCtrl.pill()
+
+    // 4. Upright phone 390x844 unchanged (2 floors, floor_w 190, pill 32 round at 47)
+    wResize(390, 844)
+    const snap390 = wSnap()
+
+    // 5. Tablet 1024x768 (3 guests, 6 guests, 12 guests -> all fit in 1 row!) and 1180x820 (6 guests)
+    wResize(1024, 768)
+    const snapTablet3 = wSnap()
+    wWin._key_buttons_guests = { buttons: guests6 }
+    wCtrl.guest()
+    const snapTablet6 = wSnap()
+    wWin._key_buttons_guests = { buttons: guests12 }
+    wCtrl.guest()
+    const snapTablet12 = wSnap()
+    wResize(1180, 820)
+    wWin._key_buttons_guests = { buttons: guests6 }
+    wCtrl.guest()
+    const snapTablet1180 = wSnap()
+
+    // 6. Dynamic guest growth on 910x420: 11 split (with optional dnd) fits 1 row (pill 34 px, dnd visible!), 12 drops to 2 floors (height 88, dnd still visible on floor!)
+    wResize(910, 420)
+    wWin._key_buttons_guests = { buttons: guests11 }
+    wCtrl.guest()
+    const snap910_11 = [wCtrl.touch_inline, wCtrl.pill_box?.width, wCtrl.pill_height, wGuests.children.filter(b => b.hidden).length]
+    wWin._key_buttons_guests = { buttons: guests12 }
+    wCtrl.guest()
+    const snap910_12 = [wCtrl.touch_inline, wCtrl.guest_floor, wCtrl.pill_box?.width, wCtrl.pill_height, wGuests.children.filter(b => b.hidden).length]
+
+    // 7. Pill withdrawal & re-registration at 580 px with 3 split guests: 554 <= 580 < 604 -> 2 floors with pill, 1 row without pill
+    wResize(580, 420)
+    wWin._key_buttons_guests = { buttons: guests3 }
+    wCtrl.guest()
+    const at580WithPill = [wCtrl.touch_inline, wCtrl.guest_floor, wReset.className, wGuests.className, wCtrl.pill_drawn]
+    delete wWin._key_buttons_pill
+    wCtrl.pill()
+    const at580NoPill = [wCtrl.touch_inline, wCtrl.guest_floor, wReset.className, wGuests.className, wCtrl.pill_drawn]
+    wWin._key_buttons_pill = wReg
+    wCtrl.pill()
+    const at580PillBack = [wCtrl.touch_inline, wCtrl.guest_floor, wReset.className, wGuests.className, wCtrl.pill_drawn]
+
+    // 8. 0 guests at 479 vs 480 (merge floor clamp): 479 -> 2 floors (52 px reset tab), 480 -> 1 row (reset inline, 46 px pill)
+    wWin._key_buttons_guests = { buttons: [] }
+    wCtrl.guest()
+    wResize(479, 420)
+    const zero479 = [wCtrl.touch_inline, wCtrl.guest_floor, wReset.className, wGuests.hidden, wCtrl.pill_box?.width, wCtrl.pill_height]
+    wResize(480, 420)
+    const zero480 = [wCtrl.touch_inline, wCtrl.guest_floor, wReset.className, wGuests.hidden, wCtrl.pill_box?.width, wCtrl.pill_height]
+
+    // 9. On-screen keyboard up on 910x420 hides bar/reset/guests/reload/pill/backdrop, shows keyboard row; closing restores 1-row bar
+    wResize(910, 420)
+    wWin._key_buttons_guests = { buttons: guests3 }
+    wCtrl.guest()
+    wPillChanges.length = 0
+    const wEd = new FakeNode('textarea')
+    wEd.id = 'textarea-mindbox'
+    wDoc.activeElement = wEd
+    wViewport.height = 200
+    wViewport.fire('resize')
+    const kbdUp910 = [wCtrl.touch_inline, wBar.hidden, wKeys.hidden, wReset.hidden, wGuests.hidden, wReload.hidden, wPill.hidden, wBg.hidden, wPillChanges.slice()]
+    wViewport.height = 420
+    wDoc.activeElement = null
+    wViewport.fire('resize')
+    const kbdDown910 = [wCtrl.touch_inline, wBar.hidden, wKeys.hidden, wReset.hidden, wReset.className, wGuests.hidden, wGuests.className, wPill.hidden, wCtrl.pill_height]
+
+    // 10. Pointer switch to desktop (fine pointer) at 910 and back to touch
+    wPointer.matches = false
+    wPointer.fire('change')
+    const asDesk910 = [wCtrl.bg_mode, wCtrl.touch_inline, wReset.hidden, wReset.className, wGuests.className, wPill.hidden]
+    wPointer.matches = true
+    wPointer.fire('change')
+    const backTouch910 = [wCtrl.bg_mode, wCtrl.touch_inline, wReset.hidden, wReset.className, wGuests.className, wPill.hidden, wCtrl.pill_height]
+
+    wCtrl.dispose()
+    delete wWin._key_buttons_guests
+    delete wWin._key_buttons_pill
+    const afterDisposeWide = [wCtrl.touch_inline, wBody.children.length]
+
+    check(
+      'wide touch controller: 910x420 1-row closed & panel open (sheet, height 44), 604 round vs 603 2-floor, 390 upright unchanged, tablet 1024/1180, guest growth 11/12, 580 pill toggle, 479/480 merge floor, keyboard up/down, pointer switch, glass, and dispose',
+      [
+        snap910Closed,
+        glass910,
+        snap910Open,
+        snap604,
+        snap603,
+        snap390,
+        snapTablet3,
+        snapTablet6,
+        snapTablet12,
+        snapTablet1180,
+        snap910_11,
+        snap910_12,
+        at580WithPill,
+        at580NoPill,
+        at580PillBack,
+        zero479,
+        zero480,
+        kbdUp910,
+        kbdDown910,
+        asDesk910,
+        backTouch910,
+        afterDisposeWide,
+      ],
+      [
+        [true, 'mobile', 0, 'key-buttons-bg', false, 'key-buttons-reset inline', false, 'key-buttons-guests touch', false, false, [60, 338, false], false, 44],
+        [true, true, true, true, false],
+        [
+          [true, 'mobile', 0, 'key-buttons-bg pill-on pill-sheet', false, 'key-buttons-reset inline', false, 'key-buttons-guests touch', false, false, [60, 338, false], false, 44],
+          true,
+          true,
+          false,
+          [],
+        ],
+        [true, 'mobile', 0, 'key-buttons-bg pill-on pill-sheet', false, 'key-buttons-reset inline', false, 'key-buttons-guests touch', false, false, [60, 32, true], true, 44],
+        [
+          [false, 'mobile', 190, 'key-buttons-bg floor pill-on pill-sheet', false, 'key-buttons-reset', false, 'key-buttons-guests floor touch spaced', false, false, [48, 243, false], false, 88],
+          [[true, 88, 87]],
+        ],
+        [false, 'mobile', 190, 'key-buttons-bg floor', false, 'key-buttons-reset', false, 'key-buttons-guests floor touch spaced', false, false, [47, 32, true], true, 88],
+        [true, 'mobile', 0, 'key-buttons-bg', false, 'key-buttons-reset inline', false, 'key-buttons-guests touch', false, false, [60, 452, false], false, 44],
+        [true, 'mobile', 0, 'key-buttons-bg', false, 'key-buttons-reset inline', false, 'key-buttons-guests touch', false, false, [60, 338, false], false, 44],
+        [true, 'mobile', 0, 'key-buttons-bg', false, 'key-buttons-reset inline', false, 'key-buttons-guests touch', false, false, [60, 110, false], false, 44],
+        [true, 'mobile', 0, 'key-buttons-bg', false, 'key-buttons-reset inline', false, 'key-buttons-guests touch', false, false, [60, 494, false], false, 44],
+        [true, 34, 44, 0],
+        [false, 532, 550, 88, 0],
+        [false, 190, 'key-buttons-reset', 'key-buttons-guests floor touch spaced', true],
+        [true, 0, 'key-buttons-reset inline', 'key-buttons-guests touch', false],
+        [false, 190, 'key-buttons-reset', 'key-buttons-guests floor touch spaced', true],
+        [false, 52, 'key-buttons-reset', true, 119, 88],
+        [true, 0, 'key-buttons-reset inline', true, 46, 44],
+        [false, true, false, true, true, true, true, true, [[false, 0, 87]]],
+        [true, false, true, false, 'key-buttons-reset inline', false, 'key-buttons-guests touch', false, 44],
+        ['desktop-split', false, true, 'key-buttons-reset', 'key-buttons-guests', true],
+        ['mobile', true, false, 'key-buttons-reset inline', 'key-buttons-guests touch', false, 44],
+        [false, 0],
       ]
     )
   }
