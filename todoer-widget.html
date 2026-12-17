@@ -197,10 +197,22 @@
     background: rgba(255, 255, 255, 0.04);
     font-size: 90%;
   }
-  /* delegated rows' age mark carries the app's inert tag-link tint; snoozed rows keep the grey above */
+  /* delegated rows' age mark carries the sparkle count's blue; snoozed rows keep the grey above */
   #widget:has(> .bin.owner) .list-item mark.age {
-    color: #9bf;
-    background: rgba(102, 153, 255, 0.15);
+    color: #6af;
+    background: rgba(102, 170, 255, 0.15);
+  }
+  /* a delegated row with an armed wake draws a clock face after its bare age, matching mark.waits::before */
+  #widget .list-item mark.age.wake::after {
+    content: '';
+    display: inline-block;
+    width: 0.95em;
+    height: 0.95em;
+    margin-left: 4px;
+    vertical-align: -0.12em;
+    background: currentColor;
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 2.4a7.6 7.6 0 1 1 0 15.2 7.6 7.6 0 0 1 0-15.2zm-1 2.1h2v5.1l3.9 2.3-1 1.7L11 12.7V6.5z'/%3E%3C/svg%3E") center / contain no-repeat;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 2.4a7.6 7.6 0 1 1 0 15.2 7.6 7.6 0 0 1 0-15.2zm-1 2.1h2v5.1l3.9 2.3-1 1.7L11 12.7V6.5z'/%3E%3C/svg%3E") center / contain no-repeat;
   }
   /* the bell of a row that is not a todo: an item that waits on the owner, named by what it waits
      for (todoer.js, _waits) */
@@ -255,17 +267,29 @@
     border-radius: 4px;
   }
   /* a row whose text comes before the todo tag truncates on the left inside .rtl-text while
-     prepended marks (age, time-left, bell) stay at the left edge */
-  #widget .list-item.rtl {
+     prepended marks (age, time-left, bell) stay at the left edge; a delegated row that reads from
+     the left with content before the todo tag (a name, a state marker, a child's arrow) shares the
+     same flex layout with a shrinkable .ltr-lead (down to 2ch with an ellipsis; 1ch for a bare
+     child arrow) before .ltr-text so the tag and adjacent text keep their 13ch floor */
+  #widget .list-item:is(.rtl, .ltr) {
     display: flex;
     align-items: baseline;
     gap: 1ch;
   }
-  #widget .list-item.rtl > :is(mark.age, mark.waits) {
+  #widget .list-item:is(.rtl, .ltr) > :is(mark.age, mark.waits) {
     flex: none;
     line-height: normal;
   }
-  #widget .list-item.rtl > .rtl-text {
+  #widget .list-item.ltr > .ltr-lead {
+    flex: 0 1 auto;
+    min-width: 2ch;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  #widget .list-item.ltr > .ltr-lead:not(:has(> *)) {
+    min-width: 1ch;
+  }
+  #widget .list-item:is(.rtl, .ltr) > :is(.rtl-text, .ltr-text) {
     flex: 1 0 13ch;
     min-width: 13ch;
     overflow: hidden;
