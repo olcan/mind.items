@@ -471,7 +471,7 @@ function key_buttons_pill_box(vw, bg_mode, reload_shown, look = KEY_BUTTONS_LOOK
   }
   if (bg_mode == 'desktop-strip') {
     const own = key_buttons_backdrop_geom(look).w_piece
-    const compact = vw < own
+    const compact = vw < own + look.reload.size + 2 // (the stylesheet's own limit: see key_buttons_css)
     const [count, groups] = [KEY_BUTTONS_STRIP.flat().length, KEY_BUTTONS_STRIP.length]
     const nav_right = look.reload.left + look.reload.size + (compact ? look.gap : look.group)
     const nav_w =
@@ -590,7 +590,11 @@ function key_buttons_backdrop_frame(look, guests = 0, strip = 0, split = false, 
 // the stylesheet. On a device with a keyboard the strip keeps its wider gaps between groups where
 // the window has room for the whole piece; in a narrower window they shrink to a button's gap, so
 // that the strip's first button is not cut off at the window's left edge (with today's sizes the
-// seven buttons and the sparkle then fit down to 262 px).
+// seven buttons and the sparkle then fit down to 262 px). The gaps shrink already below the piece's
+// width plus a pill's smallest room (a button and 2 px: 324 px), in the stylesheet and in
+// key_buttons_pill_box alike, so that a registered pill keeps its place beside the strip: with the
+// wide gaps it had none between 298 and 323 px, and the item that registered it drew its own
+// launcher over the last guest button (the code review of 2026-12-16).
 // A WINDOW BESIDE THE ONE WITH THE FOCUS SHOWS NO BAR (the owner, 2026-11-28: "the rest of the bar
 // is also not useful unless window is focused"): under the class that key_buttons_create keeps on
 // the document's root the bar's pieces are not displayed, and neither is the vault item's sparkle,
@@ -639,7 +643,7 @@ function key_buttons_css(look, guests = 0, strip = 0, split = false, floor = 0, 
 .key-buttons-reset > svg { display: block; width: ${look.icon}px; height: ${look.icon}px; fill: none; stroke: currentColor; stroke-width: ${look.line}; stroke-linecap: round; stroke-linejoin: round; pointer-events: none }
 .key-buttons-nav { position: fixed; right: ${look.reload.left + look.reload.size + look.group}px; bottom: ${look.reload.bottom}px; z-index: ${look.layer}; display: flex; gap: ${look.gap}px; margin: 0; padding: 0; pointer-events: none }
 .key-buttons-nav > button[data-lead]:not(:first-child) { margin-left: ${look.group - look.gap}px }
-@media (max-width: ${own - 1}px) { .key-buttons-nav { right: ${look.reload.left + look.reload.size + look.gap}px } .key-buttons-nav > button[data-lead]:not(:first-child) { margin-left: 0 } }
+@media (max-width: ${own + look.reload.size + 1}px) { .key-buttons-nav { right: ${look.reload.left + look.reload.size + look.gap}px } .key-buttons-nav > button[data-lead]:not(:first-child) { margin-left: 0 } }
 .key-buttons-nav[hidden] { display: none }
 .key-buttons-nav > button { pointer-events: auto; flex: none; display: flex; align-items: center; justify-content: center; width: ${look.reload.size}px; height: ${look.reload.size}px; margin: 0; padding: 0; border: 0; border-radius: 50%; background: ${look.background}; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5); color: ${look.color}; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: manipulation; -webkit-tap-highlight-color: transparent }
 .key-buttons-nav > button.valid { color: ${look.valid} }
