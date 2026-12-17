@@ -268,6 +268,7 @@ const picked =
     '_window_target',
     '_selected_item',
     '_sync_marks',
+    '_sync_item_meta',
     '_set_shown',
     '_send_sync_shown',
     '_move_to_row',
@@ -4277,6 +4278,106 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       '?\nnot acknowledged yet',
     ]
   )
+}
+
+// ITEM META PUBLICATION (_sync_item_meta -> window._set_item_meta): publishes selected delegated
+// todo's full status line and tooltip, clears on deselect/non-delegated/widget destroy, does not
+// fight across two delegated widgets, skips non-delegated widgets, refreshes on the minute beat,
+// and stays a no-op on older apps without window._set_item_meta
+{
+  const metaCalls = []
+  const metaWidgets = []
+  let selectedMetaItem = null
+  let metaNow = Date.UTC(2026, 10, 26, 20, 0, 0)
+  const metaCtx = {
+    window: { _set_item_meta: map => metaCalls.push(map) },
+    Date: class extends Date {
+      constructor(...a) { super(...(a.length ? a : [metaNow])) }
+      static now() { return metaNow }
+    },
+    _mounted_lists: () => metaWidgets.filter(w => !w._hidden),
+    _selected_item: () => selectedMetaItem,
+  }
+  vm.createContext(metaCtx)
+  vm.runInContext(
+    pick(['_task_state', '_age', '_cost_text', '_stats_suffix', '_age_title', '_wake_suffix', '_sync_item_meta']).join('\n'),
+    metaCtx
+  )
+  const syncMeta = vm.runInContext('_sync_item_meta', metaCtx)
+  const mkItem = (id, state) => ({ id, _global_store: state ? { _agent: { state } } : {} })
+  const wakeAt = metaNow + 24 * 3_600_000
+  const delA = mkItem('da', {
+    held: 'agent',
+    reason: 'delegated',
+    updated: metaNow - 41 * 60_000,
+    stats: { workers: 1, cost: 10.79, sub: 10.79, since: metaNow - 3_600_000 },
+  })
+  const delB = mkItem('db', {
+    held: 'agent',
+    reason: 'delegated',
+    project: true,
+    updated: metaNow - 5 * 60_000,
+    wake: wakeAt,
+    stats: { children: 3, workers: 5, cost: 41.2, sub: 12.5 },
+  })
+  const mainC = mkItem('mc', null)
+
+  // Two delegated lists with disjoint subsets + one main list
+  const wMain = { _delegated: false, _meta: new Set(['mc']) }
+  const wDel1 = { _delegated: true, _meta: new Set(['da']) }
+  const wDel2 = { _delegated: true, _meta: new Set(['db']) }
+  metaWidgets.push(wMain, wDel1, wDel2)
+
+  const prevTz = process.env.TZ
+  process.env.TZ = 'UTC'
+  try {
+    // Selected delegated todo in wDel1 -> publishes exact status line and tooltip
+    selectedMetaItem = delA
+    syncMeta()
+    const last1 = metaCalls[metaCalls.length - 1]
+    check('item meta: publishes selected delegated todo text and tooltip', [Object.keys(last1), last1.da.text, last1.da.title.split('\n')[0]], [['da'], '41m · 1w · $10.79 (sub)', '41m · 1w · $10.79 (sub)'])
+
+    // Two delegated lists do not fight: selecting db (in wDel2 only) still publishes db even when wDel1 does not hold it
+    selectedMetaItem = delB
+    syncMeta()
+    const last2 = metaCalls[metaCalls.length - 1]
+    check('item meta: two delegated lists do not fight over the one map', [Object.keys(last2), last2.db.text], [['db'], '5m · 3c · 5w · $41.20 (sub $12.50) · wake 11/27 20:00'])
+
+    // Minute beat: advancing clock updates published age text
+    metaNow += 60_000
+    selectedMetaItem = delA
+    syncMeta()
+    check('item meta: minute beat updates age text', metaCalls[metaCalls.length - 1].da.text, '42m · 1w · $10.79 (sub)')
+
+    // Selecting a main-list todo clears item meta
+    selectedMetaItem = mainC
+    syncMeta()
+    check('item meta: selecting a main-list todo clears', metaCalls[metaCalls.length - 1], null)
+
+    // Selecting nothing clears item meta
+    selectedMetaItem = delA
+    syncMeta()
+    selectedMetaItem = null
+    syncMeta()
+    check('item meta: selecting nothing clears', metaCalls[metaCalls.length - 1], null)
+
+    // Widget going away (hidden/unmounted) clears item meta
+    selectedMetaItem = delA
+    syncMeta()
+    wDel1._hidden = true
+    syncMeta()
+    check('item meta: delegated widget hidden clears', metaCalls[metaCalls.length - 1], null)
+    wDel1._hidden = false
+
+    // Older app without window._set_item_meta: no error
+    delete metaCtx.window._set_item_meta
+    let threw = false
+    try { syncMeta() } catch { threw = true }
+    check('item meta: absent window._set_item_meta is a silent no-op', threw, false)
+  } finally {
+    if (prevTz === undefined) delete process.env.TZ
+    else process.env.TZ = prevTz
+  }
 }
 
 // THE DONE BIN (the owner, 2026-11-17: "done" never deletes, it always converts the todo to

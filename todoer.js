@@ -668,6 +668,11 @@ function __render(widget, widget_item) {
   const prev_members = widget_item.store._todoer.items[widget.id]
   const prev_timer = widget_item.store._todoer.held_timer[widget.id]
   const members = (widget_item.store._todoer.items[widget.id] = new Set())
+  if (delegated) {
+    widget._meta = members
+    widget._destroy = () => { delete widget._delegated; if (typeof _sync_item_meta == 'function') _sync_item_meta() }
+    widget.setAttribute?.('_destroy', '')
+  } else delete widget._meta
   const held_ids = (widget_item.store._todoer.held[widget.id] = new Set())
   const is_main = !snoozed && !delegated
   const dnd_val = _todoer.store?.dnd_suppress ? null : _dnd_sync()
@@ -1403,6 +1408,7 @@ function __render(widget, widget_item) {
 
   // the bin buttons follow the list as drawn: a row that came or went for the selected item
   if (typeof _bin_buttons == 'function') _bin_buttons(_selected_item())
+  if (delegated && typeof _sync_item_meta == 'function') _sync_item_meta()
   if (typeof window != 'undefined' && window._todoer_after_render) window._todoer_after_render(widget, members)
 
   // NOTE: this is no longer needed w/ 'dragging' class moved to onStart instead of onChoose, preventing the list item div from being shrunk under the cursor prematurely, sending clicks to the widget instead
@@ -2754,6 +2760,18 @@ function _sync_marks(item = _selected_item(undefined, { mounted: false }), other
       set(r, 'other', hit && is_other)
     })
   })
+  if (typeof _sync_item_meta == 'function') _sync_item_meta(item)
+}
+
+// publish the selected delegated todo's status line above its item (or clear it); scans all
+// mounted delegated widgets so two delegated lists on a page never fight over the one map
+function _sync_item_meta(item = _selected_item(undefined, { mounted: false })) {
+  if (typeof window == 'undefined' || typeof window._set_item_meta != 'function') return
+  const id = item?.id ?? null
+  const listed = !!id && (typeof _mounted_lists == 'function' ? _mounted_lists() : []).some(w => w._delegated && w._meta?.has(id))
+  if (!listed) return void window._set_item_meta(null)
+  const state = _task_state(item), now = Date.now(), text = _age(state?.updated, now) + _stats_suffix(state?.stats) + _wake_suffix(state?.wake, now)
+  window._set_item_meta({ [id]: { text, title: text + '\n' + _age_title(state?.updated, state?.stats, state?.wake) } })
 }
 
 // detect query changes: update buttons, announce target (or none) to partner, and sync marks
@@ -2776,7 +2794,7 @@ function _on_search(text) {
   }
   const selected = _selected_item(live, { mounted: false })
   if (typeof _bin_buttons == 'function') _bin_buttons(_selected_item(live)) // (a table loads this function alone)
-  if (!selected && !document.querySelector('.todoer-widget .list-item-container.selected')) return
+  if (!selected && !document.querySelector('.todoer-widget .list-item-container.selected')) { if (typeof _sync_item_meta == 'function') _sync_item_meta(null); return }
   _sync_marks(selected, !target_item)
 }
 
@@ -8455,6 +8473,7 @@ function _start_notifier() {
       _claim_notifier(true)
       _scan_notify()
       _rows_start()
+      if (typeof _sync_item_meta == 'function') _sync_item_meta()
     },
     NOTIFIER_REFRESH_MS,
     NOTIFIER_REFRESH_MS
