@@ -197,6 +197,23 @@
     background: rgba(255, 255, 255, 0.04);
     font-size: 90%;
   }
+  /* delegated rows' age mark carries the sparkle count's blue; snoozed rows keep the grey above */
+  #widget:has(> .bin.owner) .list-item mark.age {
+    color: #6af;
+    background: rgba(102, 170, 255, 0.15);
+  }
+  /* a delegated row with an armed wake draws a clock face after its bare age, matching mark.waits::before */
+  #widget .list-item mark.age.wake::after {
+    content: '';
+    display: inline-block;
+    width: 0.95em;
+    height: 0.95em;
+    margin-left: 4px;
+    vertical-align: -0.12em;
+    background: currentColor;
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 2.4a7.6 7.6 0 1 1 0 15.2 7.6 7.6 0 0 1 0-15.2zm-1 2.1h2v5.1l3.9 2.3-1 1.7L11 12.7V6.5z'/%3E%3C/svg%3E") center / contain no-repeat;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 2.4a7.6 7.6 0 1 1 0 15.2 7.6 7.6 0 0 1 0-15.2zm-1 2.1h2v5.1l3.9 2.3-1 1.7L11 12.7V6.5z'/%3E%3C/svg%3E") center / contain no-repeat;
+  }
   /* the bell of a row that is not a todo: an item that waits on the owner, named by what it waits
      for (todoer.js, _waits) */
   #widget .list-item mark.waits {
@@ -250,16 +267,10 @@
     border-radius: 4px;
   }
   /* a row whose text comes before the todo tag truncates on the left inside .rtl-text while
-     prepended marks (age, time-left, bell) stay at the left edge, and a delegated row that reads
-     from the left with a long age mark uses the same flex layout with .ltr-text (and whatever
-     stands before the todo tag, a name, a state marker, a child's arrow, in a shrinkable
-     .ltr-lead before it, so .ltr-text begins at the tag); on a narrow delegated row, width goes
-     first to the bell (whole), then to the text box (keeping the tag and a little adjacent
-     text), then to that lead (down to 2ch with an ellipsis; 1ch where it is an arrow alone, so
-     that an unnamed child's tag stands where it stood), and the delegated age mark takes
-     what is left with a trailing ellipsis down to its leading age (the short snoozed time-left
-     mark stays uncut). On .ltr rows mark.age fixes its line height to the widget font's own
-     (JetBrains Mono: 1.32) so the clock in a wake suffix never grows its box */
+     prepended marks (age, time-left, bell) stay at the left edge; a delegated row that reads from
+     the left with content before the todo tag (a name, a state marker, a child's arrow) shares the
+     same flex layout with a shrinkable .ltr-lead (down to 2ch with an ellipsis; 1ch for a bare
+     child arrow) before .ltr-text so the tag and adjacent text keep their 13ch floor */
   #widget .list-item:is(.rtl, .ltr) {
     display: flex;
     align-items: baseline;
@@ -268,17 +279,6 @@
   #widget .list-item:is(.rtl, .ltr) > :is(mark.age, mark.waits) {
     flex: none;
     line-height: normal;
-  }
-  #widget:has(> .bin.owner) .list-item:is(.rtl, .ltr) > mark.age {
-    flex: 0 1 auto;
-    min-width: 4ch;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  #widget:has(> .bin.owner) .list-item.ltr > mark.age {
-    flex-shrink: 100000;
-    line-height: 1.32;
-    line-height: round(1.32em, 1px);
   }
   #widget .list-item.ltr > .ltr-lead {
     flex: 0 1 auto;

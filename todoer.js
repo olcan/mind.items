@@ -6,10 +6,8 @@ const _todoer = _item('$id')
 // - Delegate a todo to the vault agent by dragging it to the widget's agent bin (or `/delegate`;
 //   `/delegate text` creates `#todo text` and delegates it, a `#todo` first word kept as written);
 //   it moves to the delegated list below the main one, and comes back when the agent hands it back
-//   (design: the vault's `notes/design/mind_task_agents.md`); on a narrow window a delegated
-//   row's long age mark cuts at its end with an ellipsis (its whole text first in its tooltip) so
-//   the bell and the row's tag stay inside the row, whether the row reads from the left or is cut
-//   on the left.
+//   (design: the vault's `notes/design/mind_task_agents.md`); a delegated row's mark shows its
+//   bare age (with a drawn clock when a wake is armed) and carries the full status line first in its tooltip.
 // - A pinned item created before the delegated list exists shows only the main widget: add
 //   `todoer_widget({delegated: true})` below it (new pins carry both).
 // - Snooze a todo by dropping it on the widget's snooze bin and picking a time; a snoozed list
@@ -316,7 +314,7 @@ const _todoer = _item('$id')
 //   when the extension sets `supportsChatChild = true` and uses `_voice_talk_child_header`, after open tabs
 //   reload `#todoer`'s `_init` hook); on `name` when `window._name_item_default`
 //   is a function, single-window delivery holds and `window._todoer_talk_naming` is unset, silently
-//   names the item with the next free `thread_<n>` label via `window._name_item_default(item.id)` (without checking
+//   names the item with the next free `#<n>` label via `window._name_item_default(item.id)` (without checking
 //   task state or directive words), then ends quietly if the account was left, background talk capability is gone or
 //   the view became a fixed shared view, falls back with `id:` and `saved_id` if naming returned no `#`-prefixed name,
 //   the corpus is no longer current or `_held()` runs, else rereads the item by `saved_id` and starts the child chat
@@ -875,32 +873,22 @@ function __render(widget, widget_item) {
 
     // determine suffix vs prefix snippet based on #todo suffix match
     // (a row that ends in its question reads from the left, as a suffix snippet does)
-    const rtl = !question && !!text.match(/(?:^|\s|\()#todo$/)
-    const updated = delegated ? state?.updated : undefined
-    const age_now = delegated ? Date.now() : 0
-    const age_label = delegated
-      ? _age(updated, age_now) + _stats_suffix(state?.stats) + _wake_suffix(state?.wake, age_now)
-      : ''
-    // a delegated row that reads from the left uses the same flex layout and inner text box as a
-    // left-cut row whenever its mark is longer than the 4ch floor (a shorter bare age cannot be
-    // cut and stays inline so min-width: 4ch never widens it)
-    const cut_age = !rtl && delegated && age_label.length > 4
-    if (!rtl) {
+    if (question || !text.match(/(?:^|\s|\()#todo$/)) {
       if (!question && !text.startsWith('#todo')) fatal('missing #todo prefix') // sanity check
-      if (cut_age) {
-        // what stands before the todo tag (a name, a state marker, a child's arrow) goes into a
-        // box of its own that can shrink (.ltr-lead), so that .ltr-text begins with the tag itself
-        const at = html.search(/<mark>#todo<\/mark>/i)
+      // on a delegated row with content before the todo tag (a name, a state marker, a child's
+      // arrow), put that lead in a shrinkable box (.ltr-lead) and start .ltr-text at the tag so a
+      // long lead cannot push the tag and title past the row's right edge; a row starting at the
+      // tag stays inline
+      const at = delegated ? html.search(/<mark>#todo<\/mark>/i) : -1
+      if (at > 0) {
         div.classList.add('ltr')
-        if (at > 0) {
-          const lead = document.createElement('span')
-          lead.className = 'ltr-lead'
-          lead.innerHTML = html.slice(0, at)
-          div.appendChild(lead)
-        }
+        const lead = document.createElement('span')
+        lead.className = 'ltr-lead'
+        lead.innerHTML = html.slice(0, at)
+        div.appendChild(lead)
         const span = document.createElement('span')
         span.className = 'ltr-text'
-        span.innerHTML = at > 0 ? html.slice(at) : html
+        span.innerHTML = html.slice(at)
         div.appendChild(span)
       } else {
         div.innerHTML = html
@@ -946,14 +934,17 @@ function __render(widget, widget_item) {
     }
 
     if (delegated) {
+      const updated = state?.updated
+      const age_now = Date.now()
+      const bare_age = _age(updated, age_now)
+      const wake_suffix = _wake_suffix(state?.wake, age_now)
+      const age_label = bare_age + _stats_suffix(state?.stats) + wake_suffix
       const age = document.createElement('mark')
-      age.className = 'age'
-      // the age since the last state change, then the stats the bridge projects (vault design
-      // mind_task_agents 9.6): workers started and the summed nominal cost, when present
-      age.innerText = age_label
-      // on a row whose mark a narrow window can cut at its end, its tooltip begins with the whole
-      // label so what the ellipsis hides can still be read
-      age.title = (rtl || cut_age ? age_label + '\n' : '') + _age_title(updated, state?.stats, state?.wake)
+      age.className = wake_suffix ? 'age wake' : 'age'
+      // bare age in the row (with a drawn clock via .wake::after when a wake is armed); full status
+      // line first in the tooltip
+      age.innerText = bare_age
+      age.title = age_label + '\n' + _age_title(updated, state?.stats, state?.wake)
       div.prepend(age, ' ')
     } else if (snoozed) {
       const left = _snooze_left(snoozed_until, Date.now())
@@ -4960,18 +4951,18 @@ function _age_title(updated, stats, wake = undefined) {
 }
 
 // a project's next wake as a row suffix (the projection's `wake`, the vault's project design
-// 2.10): ` · ⏰ 18:14` for a wake later today, ` · ⏰ 10/1 18:14` on another day, ` · ⏰ due` when
+// 2.10): ` · wake 18:14` for a wake later today, ` · wake 10/1 18:14` on another day, ` · wake due` when
 // rendered after its deadline (the suffix describes the clock at render time; the bridge's tick
 // clears the wake as it claims the turn); nothing without one; the browser's zone (the owner's,
 // assumed the bridge host's). Without it a project between turns looked like one mid-turn:
 // `[working]` with no run in `#vault` (the owner, 2026-09-30)
 function _wake_suffix(wake, now) {
   if (typeof wake != 'number' || !(wake > 0)) return ''
-  if (wake <= now) return ' · ⏰ due'
+  if (wake <= now) return ' · wake due'
   const at = new Date(wake), today = new Date(now)
   const hhmm = String(at.getHours()).padStart(2, '0') + ':' + String(at.getMinutes()).padStart(2, '0')
   const same_day = at.getFullYear() == today.getFullYear() && at.getMonth() == today.getMonth() && at.getDate() == today.getDate()
-  return ' · ⏰ ' + (same_day ? hhmm : `${at.getMonth() + 1}/${at.getDate()} ${hhmm}`)
+  return ' · wake ' + (same_day ? hhmm : `${at.getMonth() + 1}/${at.getDate()} ${hhmm}`)
 }
 
 // a fresh command id (the wrapper name suffix; the bridge disposes of every id it observes once)
