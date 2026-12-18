@@ -547,6 +547,20 @@ function makeEnv({
         return [...itemsById.values()]
       },
       _exists: ref => !!lookup(ref),
+      _labels: selector => {
+        const seen = new Map()
+        for (const it of itemsById.values()) {
+          const lbl = typeof it.label == 'string' ? it.label.toLowerCase() : ''
+          if (!lbl) continue
+          const arr = seen.get(lbl) ?? []
+          arr.push(it.id)
+          seen.set(lbl, arr)
+        }
+        if (!selector) return [...seen.keys()]
+        const out = []
+        for (const [lbl, ids] of seen.entries()) if (selector(lbl, ids)) out.push(lbl)
+        return out
+      },
     })
     vm.runInContext(code, ctx, { filename: 'talker.js' })
     return ctx
@@ -18999,6 +19013,418 @@ async function main() {
       }
     }
   }
+  // 51. Real todoer.md _customize_child + talker: plain named item, todo, vault chat, and every exclusion
+  // (owner's word of 2026-12-17: one rule for every way in)
+  {
+    const todoerMd = fs.readFileSync(path.join(rootDir, 'todoer.md'), 'utf8')
+    const initSrc = todoerMd.match(/```js:js_init_removed\n([\s\S]*?)\n```/)[1]
+    const corpus = {}
+    const byLabel = lbl => Object.values(corpus).filter(it => (it.label ?? '').toLowerCase() === String(lbl ?? '').toLowerCase())
+    const hookCtx = vm.createContext({
+      console: { warn: () => {} },
+      window: { _grammar: { routed: t => /(^|\s)#_agent\/vault(\s|$)/.test(t) } },
+      _exists: (ref, multiple = true) => (multiple ? byLabel(ref).length > 0 : byLabel(ref).length === 1),
+      _item: ref => {
+        if (corpus[ref]) return corpus[ref]
+        const found = byLabel(ref)
+        return found.length === 1 ? found[0] : null
+      },
+    })
+    vm.runInContext(initSrc + '\n_init()', hookCtx)
+    const realCustomize = hookCtx.window._customize_child
+
+    const defItem = (id, label, txt, dependencies = [], extra = {}) => {
+      const words = txt.split(/\s+/).filter(w => w.startsWith('#'))
+      const hidden = words.filter(w => w.startsWith('#_')).map(t => t.replace(/^#_/, '#'))
+      const all = [...new Set([...(label ? [label] : []), ...words.map(t => t.replace(/^#_/, '#'))])]
+      const raw = [...new Set([...(label ? [label] : []), ...words])].map(t => t.toLowerCase())
+      const it = {
+        id,
+        saved_id: 'sv-' + id,
+        label,
+        name: extra.name !== undefined ? extra.name : label && label.toLowerCase() !== '#log' ? label : 'id:' + id,
+        text: txt,
+        tags: all,
+        tags_hidden: hidden,
+        tags_raw: raw,
+        dependencies,
+        ...extra,
+      }
+      corpus[id] = it
+      return it
+    }
+    const clearCorpus = () => {
+      for (const k of Object.keys(corpus)) delete corpus[k]
+    }
+    const seedCore = () => {
+      clearCorpus()
+      defItem('chat', '#chat', '#chat #_autodep', [])
+      defItem('chat_vault', '#chat/vault', '#chat/vault #_agent/vault', ['chat'])
+    }
+    const userTag = '<' + '<user>> '
+    const STANDALONE = ` #_chat/vault #_autodep\n${userTag}`
+
+    seedCore()
+    const diagram = defItem('diag', '#map/diagram', '#map/diagram Architecture diagram', [])
+    const todo = defItem('t1', '#todo1', '#todo1 #todo Fix build', [])
+    const vChat = defItem('vc1', '#chat/vault/1', '#chat/vault/1 #_agent/vault\n' + userTag + 'hi', ['chat', 'chat_vault'])
+    const vRoot = defItem('vr', '#vault', '#vault dashboard', [])
+    const vChild = defItem('vch', '#vault/agents/x', '#vault/agents/x synced', [])
+    const adRoot = defItem('adr', '#ad', '#ad #_autodep carrier', [])
+    const adSub = defItem('ads', '#ad/sub', '#ad/sub under carrier', ['adr'], { ancestors: ['#ad'] })
+    const gpt = defItem('gpt1', '#chat/gpt/1', '#chat/gpt/1\n' + userTag + 'hi', ['chat'])
+    const logIt = defItem('lg', '#log', '#log daily', [])
+    const dupA = defItem('da', '#dup', '#dup one', [], { name: 'id:da' })
+    defItem('db', '#dup', '#dup two', [], { name: 'id:db' })
+    const unlbl = defItem('ul', '', 'plain unnamed', [], { name: 'id:ul' })
+
+    // Wire talker with real _customize_child and a target reader mirroring todoer's _talk_kind
+    const s = makeStep1Env({ withMediaSession: false })
+    for (const it of Object.values(corpus)) s.env.setItem(it)
+    s.env.window._customize_child = realCustomize
+    let selected = null
+    s.env.window._voice_talk_target = () => {
+      if (!selected) return null
+      const out = realCustomize(selected, (selected.label ?? '') + '/0 ')
+      if (typeof out !== 'string' || !out) return null
+      if (!selected.saved_id || typeof selected.name !== 'string' || !selected.name.startsWith('#')) return null
+      return { id: selected.id, saved_id: selected.saved_id, label: selected.label, name: selected.name }
+    }
+    s.env.onCreate = t => {
+      const lbl = t.split(/[\s\n]/)[0]
+      const created = defItem('cr_' + s.env.createCalls.length, lbl, t, ['chat', 'chat_vault'])
+      s.env.setItem(created)
+      return created
+    }
+    s.ctx._init()
+    const launcher = s.env.body.children.find(c => c.className === 'talker-launcher')
+    const targetEl = () => s.env.panel().children[0].children[1]
+    const btnTexts = () => s.env.panel().children[3].children.map(b => b.textContent)
+
+    // 1. Plain named item (#map/diagram): panel names it, offers Tell, and Tell creates standalone chat child
+    selected = diagram
+    launcher.emit('click')
+    const diagramPanel = [targetEl().textContent, btnTexts()]
+    let diagramTellText = null
+    if (diagramPanel[1].includes('Tell')) {
+      s.env.clickButton('Tell')
+      await flush()
+      await flush()
+      diagramTellText = s.env.createCalls.at(-1)?.text ?? null
+      s.env.clickButton('Cancel')
+    }
+    s.env.clickButton('Close')
+
+    // 2. Todo and vault chat still work as before
+    selected = todo
+    launcher.emit('click')
+    const todoPanel = [targetEl().textContent, btnTexts()]
+    s.env.clickButton('Tell')
+    await flush()
+    await flush()
+    const todoTellText = s.env.createCalls.at(-1)?.text ?? null
+    s.env.clickButton('Cancel')
+    s.env.clickButton('Close')
+
+    selected = vChat
+    launcher.emit('click')
+    const chatPanel = [targetEl().textContent, btnTexts()]
+    s.env.clickButton('Tell')
+    await flush()
+    await flush()
+    const chatTellText = s.env.createCalls.at(-1)?.text ?? null
+    s.env.clickButton('Cancel')
+    s.env.clickButton('Close')
+
+    // 3. Each exclusion: real _customize_child returns null, _talker_create_chat refuses, and a fresh panel stays on new chat without Tell
+    const excluded = [
+      ['vaultRoot', vRoot],
+      ['vaultChild', vChild],
+      ['autodepRoot', adRoot],
+      ['autodepSub', adSub],
+      ['nonVaultChat', gpt],
+      ['chatRootSelf', corpus.chat],
+      ['reservedLog', logIt],
+      ['duplicate', dupA],
+      ['unlabeled', unlbl],
+    ]
+    const exclResults = []
+    for (const [label, item] of excluded) {
+      const hookOut = realCustomize(item, (item.label ?? '') + '/0 ')
+      const createdRes = await s.ctx._talker_create_chat('Tell me about this', {
+        id: item.id,
+        saved_id: item.saved_id,
+        label: item.label,
+        name: item.name,
+      })
+      const fresh = makeStep1Env({ withMediaSession: false })
+      fresh.env.setItem(item)
+      fresh.env.window._customize_child = realCustomize
+      fresh.env.window._voice_talk_target = () => {
+        const out = realCustomize(item, (item.label ?? '') + '/0 ')
+        return typeof out === 'string' && out && item.saved_id && item.name.startsWith('#')
+          ? { id: item.id, saved_id: item.saved_id, label: item.label, name: item.name }
+          : null
+      }
+      fresh.ctx._init()
+      fresh.env.body.children.find(c => c.className === 'talker-launcher').emit('click')
+      const freshTarget = fresh.env.panel().children[0].children[1].textContent
+      const freshBtns = fresh.env.panel().children[3].children.map(b => b.textContent)
+      exclResults.push([label, hookOut, createdRes.ok, freshTarget, freshBtns.includes('Tell')])
+      fresh.env.window._talker.dispose()
+    }
+
+    // 4. Missing and duplicate #chat root also refuse plain named item
+    delete corpus.chat
+    const noRootOut = realCustomize(diagram, '#map/diagram/0 ')
+    defItem('chat1', '#chat', '#chat one', [])
+    defItem('chat2', '#chat', '#chat two', [])
+    const dupRootOut = realCustomize(diagram, '#map/diagram/0 ')
+    s.env.window._talker.dispose()
+
+    check(
+      'real todoer.md _customize_child + talker: plain named item gets standalone chat & Tell; todo and vault chat unchanged; every exclusion gives null and new chat',
+      {
+        diagramPanel,
+        diagramTellText,
+        todoPanel,
+        todoTellText,
+        chatPanel,
+        chatTellText,
+        exclResults,
+        noRootOut,
+        dupRootOut,
+      },
+      {
+        diagramPanel: ['#map/diagram', ['Talk', 'Tell', 'New']],
+        diagramTellText: `#map/diagram/0${STANDALONE}[voice] Tell me about this`,
+        todoPanel: ['#todo1', ['Talk', 'Tell', 'New']],
+        todoTellText: `#todo1/0${STANDALONE}[voice] Tell me about this`,
+        chatPanel: ['#chat/vault/1', ['Talk', 'Tell', 'New']],
+        chatTellText: `#chat/vault/1/0\n${userTag}[voice] Tell me about this`,
+        exclResults: excluded.map(([label]) => [label, null, false, 'new chat', false]),
+        noRootOut: null,
+        dupRootOut: null,
+      }
+    )
+  }
+
+  // 52. B1: surviving descendant reserves child number in talker allocator, keeps note plain,
+  // keeps chat.js inheriting_chats deletion set empty, and Tell on kept note names kept note
+  {
+    const todoerMd = fs.readFileSync(path.join(rootDir, 'todoer.md'), 'utf8')
+    const initSrc = todoerMd.match(/```js:js_init_removed\n([\s\S]*?)\n```/)[1]
+    const chatSrc = fs.readFileSync(path.join(rootDir, 'chat.js'), 'utf8')
+
+    // (a) Direct allocator checks: surviving descendant, case-insensitive, duplicates, segment boundaries, hostile label, fallbacks
+    const allocPure = makeEnv().load()
+    const neverExists = () => false
+    check(
+      'B1 talker allocator: reserves exact & surviving descendant numbers case-insensitively at segment boundaries, duplicates included',
+      {
+        empty: allocPure._talker_next_child_label('#map/diagram', neverExists, []),
+        surviving: allocPure._talker_next_child_label('#map/diagram', neverExists, ['#map/diagram', '#map/diagram/0/agent']),
+        caseInsens: allocPure._talker_next_child_label('#Map/Diagram', neverExists, ['#map/diagram', '#MAP/DIAGRAM/0/Agent']),
+        dupSurviving: allocPure._talker_next_child_label('#map/diagram', neverExists, ['#map/diagram/0/agent', '#map/diagram/0/agent']),
+        deepGap: allocPure._talker_next_child_label('#map/diagram', neverExists, ['#map/diagram/0/a/b', '#map/diagram/2/c']),
+        lookalikes: allocPure._talker_next_child_label('#map/diagram', neverExists, [
+          '#map/diagram',
+          '#map/diagram/00',
+          '#map/diagram/00/agent',
+          '#map/diagram/01/agent',
+          '#map/diagram/0x',
+          '#map/diagram/0_a',
+          '#map/diagram2/0',
+          '#map/diagram_0/0/agent',
+        ]),
+        hostile: allocPure._talker_next_child_label('#map/a\\b/$name·x', neverExists, ['#map/a\\b/$name·x', '#map/a\\b/$name·x/0/note']),
+        existsFallback: allocPure._talker_next_child_label('#map/diagram', r => r === '#map/diagram/0', null),
+      },
+      {
+        empty: '#map/diagram/0',
+        surviving: '#map/diagram/1',
+        caseInsens: '#Map/Diagram/1',
+        dupSurviving: '#map/diagram/1',
+        deepGap: '#map/diagram/1',
+        lookalikes: '#map/diagram/0',
+        hostile: '#map/a\\b/$name·x/1',
+        existsFallback: '#map/diagram/1',
+      }
+    )
+
+    // (b) End-to-end B1 scenario with real todoer.md _customize_child, real talker _talker_create_chat,
+    // real autodep dependency recomputation, and real chat.js inheriting_chats()
+    const b1Env = makeEnv()
+    const b1Ctx = b1Env.load()
+    const corpus = new Map()
+    const recomputeDeps = () => {
+      const byLow = new Map()
+      for (const it of corpus.values()) {
+        const k = (it.label ?? '').toLowerCase()
+        if (!k) continue
+        const arr = byLow.get(k) ?? []
+        arr.push(it)
+        byLow.set(k, arr)
+      }
+      const uniq = lbl => {
+        const arr = byLow.get(lbl.toLowerCase())
+        return arr && arr.length === 1 ? arr[0] : null
+      }
+      const ancestorsOf = lbl => {
+        const out = []
+        let cur = lbl.toLowerCase()
+        while (cur.includes('/')) {
+          cur = cur.slice(0, cur.lastIndexOf('/'))
+          out.push(cur)
+        }
+        return out
+      }
+      const closure = (it, seen = new Set()) => {
+        const acc = []
+        const visit = node => {
+          if (!node || seen.has(node.id)) return
+          seen.add(node.id)
+          const ancs = ancestorsOf(node.label ?? '')
+          const adopts = ancs.some(a => uniq(a)?.tags_raw?.includes('#_autodep'))
+          if (adopts && ancs.length) visit(uniq(ancs[0]))
+          for (const h of node.tags_hidden ?? []) visit(uniq(h))
+          if (node.id !== it.id) acc.push(node.id)
+        }
+        visit(it)
+        return acc
+      }
+      for (const it of corpus.values()) {
+        it.dependencies = closure(it)
+        it.dependents = []
+      }
+      for (const it of corpus.values()) {
+        for (const depId of it.dependencies) corpus.get(depId)?.dependents.push(it.id)
+      }
+    }
+    const addCorpusItem = (id, label, txt) => {
+      const words = txt.split(/\s+/).filter(w => w.startsWith('#'))
+      const hidden = words.filter(w => w.startsWith('#_')).map(t => t.replace(/^#_/, '#'))
+      const all = [...new Set([...(label ? [label] : []), ...words.map(t => t.replace(/^#_/, '#'))])]
+      const raw = [...new Set([...(label ? [label] : []), ...words])].map(t => t.toLowerCase())
+      const it = {
+        id,
+        saved_id: 'sv-' + id,
+        label,
+        name: label || 'id:' + id,
+        text: txt,
+        tags: all,
+        tags_hidden: hidden,
+        tags_raw: raw,
+        dependencies: [],
+        dependents: [],
+        read: () => it.text,
+      }
+      corpus.set(id, it)
+      b1Env.setItem(it)
+      recomputeDeps()
+      return it
+    }
+
+    const userTag = '<' + '<user>> '
+    addCorpusItem('chat', '#chat', '#chat #_autodep')
+    addCorpusItem('chat_vault', '#chat/vault', '#chat/vault #_agent/vault')
+    const diag = addCorpusItem('diag', '#map/diagram', '#map/diagram Architecture diagram')
+    const kept = addCorpusItem('kept', '#map/diagram/0/agent', '#map/diagram/0/agent Kept plain note')
+
+    const hookCtx = vm.createContext({
+      console: { warn: () => {} },
+      window: { _grammar: { routed: t => /(^|\s)#_agent\/vault(\s|$)/.test(t) } },
+      _exists: (ref, multiple = true) => {
+        const hits = [...corpus.values()].filter(i => (i.label ?? '').toLowerCase() === String(ref ?? '').toLowerCase())
+        return multiple ? hits.length > 0 : hits.length === 1
+      },
+      _item: ref => {
+        if (corpus.has(ref)) return corpus.get(ref)
+        const hits = [...corpus.values()].filter(i => (i.label ?? '').toLowerCase() === String(ref ?? '').toLowerCase())
+        return hits.length === 1 ? hits[0] : null
+      },
+    })
+    vm.runInContext(initSrc + '\n_init()', hookCtx)
+    b1Env.window._customize_child = hookCtx.window._customize_child
+
+    let nextId = 1
+    b1Env.onCreate = txt => {
+      const lbl = (txt.match(/^#\S+/) ?? [''])[0]
+      return addCorpusItem(`created_${nextId++}`, lbl, txt)
+    }
+
+    const tellDiag = await b1Ctx._talker_create_chat('Tell me about this', { id: diag.id, saved_id: diag.saved_id, label: diag.label, name: diag.name })
+    const newChat = tellDiag.item
+
+    // Load real chat.js inheriting_chats() against the live corpus
+    const chatCtx = vm.createContext({
+      _item: ref => (ref === '$id' ? corpus.get('chat') : corpus.get(ref) ?? null),
+      equal: (a, b) => JSON.stringify(a) === JSON.stringify(b),
+      lower: s => String(s ?? '').toLowerCase(),
+      defined: x => x !== undefined && x !== null,
+      is_item: x => Boolean(x && typeof x === 'object' && typeof x.read === 'function'),
+      is_string: x => typeof x === 'string',
+      html: s => String(s ?? ''),
+      fatal: msg => { throw new Error(msg) },
+      _this: newChat,
+    })
+    const chatApi = vm.runInContext(chatSrc + '\n;({ is_chat_item, chat_parent, inheriting_chats })', chatCtx)
+    const keptIsChatAfterNew = chatApi.is_chat_item(kept)
+    const deletionSetIds = chatApi.inheriting_chats(newChat).map(d => d.id)
+
+    // Next Tell on kept note must start a standalone chat under #map/diagram/0/agent (parent = #map/diagram/0/agent, NOT #map/diagram)
+    const tellKept = await b1Ctx._talker_create_chat('Tell me about this', { id: kept.id, saved_id: kept.saved_id, label: kept.label, name: kept.name })
+    const tellKeptItem = tellKept.item
+    const tellKeptParentChat = chatApi.chat_parent(tellKeptItem).parent?.label ?? null
+    // Mirror lib/mindpage_lineage.py plain_chat_parent: walk chat_parent to the first chat link under #chat/vault
+    let firstChatLink = tellKeptItem
+    while (firstChatLink) {
+      const p = chatApi.chat_parent(firstChatLink).parent
+      if (!p || p.label.toLowerCase() === '#chat/vault') break
+      firstChatLink = p
+    }
+    const tellKeptBridgeParent = firstChatLink.label.slice(0, firstChatLink.label.lastIndexOf('/'))
+
+    check(
+      'B1 end-to-end (talker + real todoer.md + real chat.js): allocates /1, kept note stays plain, deletion set excludes it, Tell on kept note names kept note, zero _items() calls',
+      {
+        newChatLabel: newChat?.label ?? null,
+        newChatText: newChat?.text ?? null,
+        keptIsChatAfterNew,
+        keptDeps: kept.dependencies,
+        deletionSetIds,
+        tellKeptLabel: tellKeptItem?.label ?? null,
+        tellKeptText: tellKeptItem?.text ?? null,
+        tellKeptParentChat,
+        tellKeptBridgeParent,
+        itemsCalls: b1Env.itemsCalls,
+      },
+      {
+        newChatLabel: '#map/diagram/1',
+        newChatText: `#map/diagram/1 #_chat/vault #_autodep\n${userTag}[voice] Tell me about this`,
+        keptIsChatAfterNew: false,
+        keptDeps: [],
+        deletionSetIds: [],
+        tellKeptLabel: '#map/diagram/0/agent/0',
+        tellKeptText: `#map/diagram/0/agent/0 #_chat/vault #_autodep\n${userTag}[voice] Tell me about this`,
+        tellKeptParentChat: '#chat/vault',
+        tellKeptBridgeParent: '#map/diagram/0/agent',
+        itemsCalls: 0,
+      }
+    )
+
+    // (c) __items fallback when _labels is absent still reserves surviving descendants
+    const noLabelsEnv = makeEnv()
+    const noLabelsCtx = noLabelsEnv.load()
+    noLabelsCtx._labels = undefined
+    noLabelsEnv.window.__items = [{ id: 'd1', labelText: '#map/diagram' }, { id: 'k1', labelText: '#MAP/DIAGRAM/0/Agent' }]
+    check(
+      'B1 talker allocator falls back to window.__items when _labels is absent',
+      noLabelsCtx._talker_next_child_label('#map/diagram', () => false),
+      '#map/diagram/1'
+    )
+  }
+
   console.log(`\n${failures ? `${failures} FAILED` : 'all ok'}`)
   process.exit(failures ? 1 : 0)
 }

@@ -41,16 +41,14 @@
 // item's label prefix) is VALID TO ITS ROOT (an ambiguous step or a cycle anywhere on it, a
 // routed item included, gives nothing: the bridge could not resolve such a chat either) and
 // carries an item the app's grammar view routes to the vault (window._grammar.routed); any
-// other parent is left as the app makes it — unless the caller passes a third argument
-// `{ chat: true }` asking for a chat child (the app's own Ctrl/Shift+Enter call passes two
-// arguments, so it stays unchanged), in which case a non-chat, non-todo parent with a resolved
-// `#chat` root, a unique label (neither `#log`, duplicate, `#vault`, nor under `#vault/`,
-// whose visible children break Mind Sync discovery) and no `#_autodep` on itself or its
-// ancestors (judged by resolved `tags_raw` where exposed, so `#//_autodep` is caught too;
-// adoption would make the child depend on the non-chat parent first, failing `is_chat_item`)
-// gets the standalone vault-chat header (` #_chat/vault #_autodep` and the first user turn;
-// `#_chat/vault` supplies the `#chat` closure and `#_agent/vault` route, and `#_autodep` lets
-// continuations under the new chat resolve by label prefix). The walk takes one parent per step, never revisits
+// other non-chat, non-todo parent with a resolved unique chat root, not the chat root itself,
+// with a unique label (neither the log label, duplicate, the vault item, nor under the vault
+// item, whose visible children break Mind Sync discovery) and no autodep tag on itself or its
+// ancestors (judged by resolved `tags_raw` where exposed, so relative autodep forms are caught
+// too; adoption would make the child depend on the non-chat parent first, failing
+// `is_chat_item`) gets the standalone vault-chat header (the vault chat route tag, the autodep
+// tag, and the first user turn, so continuations under the new chat resolve by label prefix);
+// every other parent is left as the app makes it. The walk takes one parent per step, never revisits
 // an item, and looks an item up at most once (a memo, a label aliased to its id), at most
 // LOOKUPS uncached lookups for the lineage walk and the label-ancestor scan together: a lineage
 // past the bound stops at once with nothing and one console warning, whatever it had found; a
@@ -210,7 +208,7 @@ function _init() {
     }
     return true
   }
-  window._customize_child = (parent, text, options = null) => {
+  window._customize_child = (parent, text) => {
     if (!parent || typeof text != 'string') return null
     // the macro opener is escaped for the app (an item's text is a macro source, code blocks
     // included: an unescaped opener here evaluated `user` in the todoer's own context on every
@@ -224,15 +222,12 @@ function _init() {
       if (autodep_ancestor(parent, budget)) return '\n\<<user>> '
       return ` #_${(parent.label ?? '').replace(/^#/, '')}\n\<<user>> `
     }
-    if (options?.chat === true) {
-      const root = chat_root(budget)
-      if (!root || is_chat_item(parent, root)) return null
-      if (/^vault(?:\/|$)/.test(label_of(parent))) return null
-      if (!unique_label(parent, budget)) return null
-      if (autodep_ancestor(parent, budget, false, true) || budget.exhausted) return null
-      return ' #_chat/vault #_autodep\n\<<user>> '
-    }
-    return null
+    const root = chat_root(budget)
+    if (!root || label_of(parent) == 'chat' || is_chat_item(parent, root)) return null
+    if (/^vault(?:\/|$)/.test(label_of(parent))) return null
+    if (!unique_label(parent, budget)) return null
+    if (autodep_ancestor(parent, budget, false, true) || budget.exhausted) return null
+    return ' #_chat/vault #_autodep\n\<<user>> '
   }
 }
 ```
