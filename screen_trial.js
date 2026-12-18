@@ -61,7 +61,7 @@ const SCREEN_TRIAL_VEIL_CSS = `
 body::before { content: ''; position: fixed; z-index: 2147482000; top: 0; left: 0; right: 0; height: env(safe-area-inset-top, 0px); background: rgba(17, 17, 17, 0.35); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); pointer-events: none }
 `
 const SCREEN_TRIAL_FROST_CSS = `
-body::before { content: ''; position: fixed; z-index: 2147482000; top: 0; left: 0; right: 0; height: env(safe-area-inset-top, 0px); background: rgba(255, 255, 255, 0.14); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); pointer-events: none }
+body::before { content: ''; position: fixed; z-index: 2147482000; top: 0; left: 0; right: 0; height: env(safe-area-inset-top, 0px); background: rgba(255, 255, 255, 0.08); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); pointer-events: none }
 `
 const SCREEN_TRIAL_PAD_CSS = `
 body { box-sizing: border-box; padding-top: env(safe-area-inset-top, 0px); padding-left: env(safe-area-inset-left, 0px); padding-right: env(safe-area-inset-right, 0px) }
