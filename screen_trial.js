@@ -58,10 +58,10 @@ html, body { height: 100vh !important }
 `
 // the status bar's strip veiled: no pointer is caught (the phone keeps the strip's taps anyway)
 const SCREEN_TRIAL_VEIL_CSS = `
-body::before { content: ''; position: fixed; z-index: 2147482000; top: 0; left: 0; right: 0; height: env(safe-area-inset-top, 0px); box-sizing: border-box; background: rgba(17, 17, 17, 0.35); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); border-bottom: 1px solid rgba(255, 255, 255, 0.09); pointer-events: none }
+body::before { content: ''; position: fixed; z-index: 2147482000; top: 0; left: 0; right: 0; height: env(safe-area-inset-top, 0px); background: rgba(17, 17, 17, 0.35); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); pointer-events: none }
 `
 const SCREEN_TRIAL_FROST_CSS = `
-body::before { content: ''; position: fixed; z-index: 2147482000; top: 0; left: 0; right: 0; height: env(safe-area-inset-top, 0px); box-sizing: border-box; background: rgba(255, 255, 255, 0.14); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); border-bottom: 1px solid rgba(255, 255, 255, 0.12); pointer-events: none }
+body::before { content: ''; position: fixed; z-index: 2147482000; top: 0; left: 0; right: 0; height: env(safe-area-inset-top, 0px); background: rgba(255, 255, 255, 0.14); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); pointer-events: none }
 `
 const SCREEN_TRIAL_PAD_CSS = `
 body { box-sizing: border-box; padding-top: env(safe-area-inset-top, 0px); padding-left: env(safe-area-inset-left, 0px); padding-right: env(safe-area-inset-right, 0px) }
