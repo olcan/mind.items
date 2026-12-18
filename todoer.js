@@ -2299,13 +2299,16 @@ function _corpus_current(w) {
 // wake before the sweep after a second suspension and see an expired hold), so the gap threshold
 // sits under the hold's span and over the sweep's period. returns the hold's end.
 //
-// EARLY RELEASE PROOF (2026-12-15): the hold ends before RESUME_HOLD_MS ONLY when three distinct
-// stages have all held in order after the gap was seen:
+// EARLY RELEASE (2026-12-15; shared windows enabled 2026-12-18): the hold can end before
+// RESUME_HOLD_MS. Three stages are told apart after the gap was seen; a timely positive check can
+// end the hold while application is still under way, since every writer separately checks
+// `_corpus_current(window)` on each turn:
 // 1. Server RESPONSE: at the observation that starts a hold (`_held()`), `hold_id` increments and
 //    `window._server_check()` (mind.page `src/page_lifecycle.ts` `createServerCheck`, wired in
-//    `src/routes/index.svelte`) samples the page's lifetime `storage` event counter, confirms
-//    `'alone'` via `navigator.locks.query()` within `0 <= age < 1 s` by the clock (plus a 1 s
-//    timer for no answer), and only then issues an unwrapped
+//    `src/routes/index.svelte`) verifies via `navigator.locks.query()` within `0 <= age < 1 s`
+//    (plus a 1 s timer for no answer) that this window holds its revision-tagged `mindpage-tab:`
+//    lock and every other held or pending `mindpage-tab:` window in the same browser carries the
+//    same revision (`mindpage-tab:r2:`), and only then issues an unwrapped
 //    `rawGetDocFromServer(doc(collection(db, 'items')))`. Each call allocates a fresh random id in
 //    `items` without writing; a new target starts `current = false` (`fromCache = true`), no local
 //    write, local delete, write ack, or rejected write can make it current, `getDocFromServer`
@@ -2313,16 +2316,14 @@ function _corpus_current(w) {
 //    (`fromCache === false`, after Listen `CURRENT` at a stream-wide consistent snapshot).
 // 2. DELIVERY to this window: only after that missing-document response resolves does
 //    `_server_check` register a waiter on the app's one permanent `onSnapshotsInSync` listener,
-//    which fires after the items listener's callback for any changes in the same snapshot batch.
-//    After in-sync fires, `_server_check` takes a second fresh lock sample (`'alone'` with
-//    `0 <= age < 1 s`) and requires the `storage` event counter to be UNCHANGED since before the
-//    first lock sample. The two fresh lock samples establish that no other participating window of
-//    this origin held a marker at those two moments; the unchanged `storage` counter establishes
-//    that the answer did not arrive through another window's secondary storage delivery (in a
-//    secondary tab a fresh target's first `CURRENT` must cross a `storage` event before the read
-//    resolves, and a separate query in a secondary tab can advance the `items` group's read time
-//    so the account listener retains a stale copy with `_server_current` true). Neither guard
-//    certifies uninterrupted solitude across a browser.
+//    which fires after the items listener's callback for any changes in the same snapshot batch,
+//    and then takes a second fresh peer-revision lock sample (`0 <= age < 1 s`). In a shared
+//    browser, early release rests on the app's carried `@firebase/firestore` patch
+//    (`vendor/firebase-firestore-4.17.1.patch`): watch-bounded `collectionGroupReadTime` plus
+//    `View.isSynced` in the primary's no-snapshot `current` fallback. In the three late cases of
+//    the round-11 limbo sequence, `_server_check` itself still answers `true`; what stays down
+//    until the original holder finishes its lookup is the account's live signal
+//    (`window._server_current`), which writers check on every turn via `_corpus_current(window)`.
 // 3. APPLICATION of received changes: when `_server_check` resolves, `_held()` observes the clock
 //    FIRST (a gap seen there starts a new hold, bumps `hold_id`, and voids this answer), then
 //    requires `ok === true`, matching newest `hold_id`, the hold still active, and
@@ -2331,12 +2332,30 @@ function _corpus_current(w) {
 //    by `_held`, `_talk_alt_held`, `_sweep_delay`) and kicks `_start_sweep()`. The callback's
 //    `try/catch` keeps a vanished item (or error before updating `hold_until`) from breaking
 //    anything; it cannot undo a release if logging or `_start_sweep()` throws after `hold_until`
-//    is written. Every writer still checks `_corpus_current(window)` at each turn: because the
-//    items listener already ran before `onSnapshotsInSync` and synchronously dropped
-//    `window._server_current = false` at receipt (raising it only once its ordered application
-//    lease seals), the release is safe while a catch-up snapshot is still decrypting and applying.
-// Inherited and unchanged: the gap itself is detected by the wall clock (`Date.now()`), and at the
-// fixed `RESUME_HOLD_MS` (2 min) limit the writers proceed as before even if no answer came.
+//    is written. Every writer still checks `_corpus_current(window)` at each turn: the items
+//    listener runs before `onSnapshotsInSync` for receipts delivered in the same batch and
+//    synchronously drops `window._server_current = false` (raising it once its ordered application
+//    lease seals), keeping writers deferred while a received catch-up snapshot decrypts/applies.
+// ACCEPTED LIMITS (owner's two decisions of 2026-12-18; this is not a guarantee against a wrong
+// early end):
+// - Shared-window early release depends on the carried `@firebase/firestore` patch; dropping the
+//   carry must also revert shared-window early release and remove the `mindpage-tab:r2:` prefix.
+// - Peer lock samples see `mindpage-tab:` markers at two moments within one Web Locks scope (with
+//   an older build's window open, new windows wait the two minutes: a missed early end). They do
+//   not say which client answered the probe, do not follow which window holds the connection, and
+//   do not see a window that opens and closes between samples or a client without a marker.
+// - Five residual multi-tab SDK ways are accepted (two from `resume_hold` round 12 and three from
+//   `wake_small` round 1): (1) LRU-collected deletion while a secondary's storage events are
+//   paused; (2) rejected local write after a secondary pulled the local overlay; (3) a returning
+//   holder reacquiring an expired lease on a Watch snapshot and skipping an already-stored
+//   renewal; (4) a replacement holder resuming after a Bloom/membership removal and forgetting
+//   the previous holder's unfinished deletion lookup; (5) a successful write under the same
+//   overlay pull when Watch delivers a newer revision before the write acknowledgement. In the
+//   reviewer's round-2 runs all five views stayed stale through 128 simulated seconds on the
+//   first carry; early release can let an eligible writer act on that stale view sooner.
+// - Inherited and unchanged: the gap itself is detected by the wall clock (`Date.now()`), and at
+//   the fixed `RESUME_HOLD_MS` (2 min) limit the writers proceed as before even if no answer came
+//   (logging one numeric warning via `_todoer.warn` if a visible window asked and ran the full 2 min).
 const RESUME_GAP_MS = 90 * 1000
 const RESUME_HOLD_MS = 2 * 60 * 1000
 const HOLD_ANSWER_MS = 5 * 1000
@@ -2348,7 +2367,8 @@ function _resume_hold({ last_tick, now, hold_until }) {
 // whether the writers are held now: ONE observation of the clock (see _resume_hold), by
 // whichever writer runs first after a gap; a hold it starts is told on the console, the gap seen
 // and the hold's end, so that a needless hold shows in a report, and asks `window._server_check`
-// so the hold can end early once the server has confirmed the page's data
+// so the hold can end early on a timely positive answer (which does not by itself say that the
+// page's data is complete)
 function _held() {
   const now = Date.now()
   const { last_tick, hold_until = 0 } = _todoer.store
@@ -2360,25 +2380,31 @@ function _held() {
     console.info(`todoer: writers held until ${new Date(until).toLocaleTimeString()}, after a gap of ${Math.round((now - last_tick) / 1000)} s`)
     const hold_id = (_todoer.store.hold_id ?? 0) + 1
     _todoer.store.hold_id = hold_id
+    const diag = { until, asks: 0, last_ms: null }
+    _todoer.store.hold_diag = diag
     const ask = (asked_at, attempt) => {
       const check = typeof window != 'undefined' ? window._server_check : null
       if (typeof check != 'function') return
       try {
         const p = check.call(window)
         if (!p || typeof p.then != 'function') return
+        diag.asks++
         p.then(
           ok => {
             try {
               const still_held = _held()
-              if (ok !== true || _todoer.store.hold_id !== hold_id || !still_held) return
+              if (_todoer.store.hold_id !== hold_id || !still_held) return
               const answered = _todoer.store.last_tick
               const elapsed = answered - asked_at
+              if (answered >= now) diag.last_ms = answered - now
+              if (ok !== true) return
               if (!(elapsed >= 0)) return
               if (elapsed > HOLD_ANSWER_MS) {
                 if (attempt < HOLD_ASKS) ask(answered, attempt + 1)
                 return
               }
               _todoer.store.hold_until = answered
+              _todoer.store.hold_diag = null
               const waited = Math.max(0, answered - now) / 1000
               console.info(`todoer: writers released after ${waited.toFixed(1)} s, the server answered`)
               _start_sweep()
@@ -2389,6 +2415,19 @@ function _held() {
       } catch {}
     }
     ask(now, 1)
+  } else {
+    const diag = _todoer.store.hold_diag
+    if (diag && now >= diag.until) {
+      _todoer.store.hold_diag = null
+      if (diag.asks > 0 && typeof document != 'undefined' && document.visibilityState == 'visible') {
+        const answer = diag.last_ms == null ? 'no answer' : `last answer ${(diag.last_ms / 1000).toFixed(1)} s`
+        const line = `todoer: writers hold ran full ${Math.round(RESUME_HOLD_MS / 1000)} s (${diag.asks} ${diag.asks == 1 ? 'ask' : 'asks'}, ${answer})`
+        try {
+          if (typeof _todoer.warn == 'function') _todoer.warn(line)
+          else console.warn(line)
+        } catch {}
+      }
+    }
   }
   return now < until
 }

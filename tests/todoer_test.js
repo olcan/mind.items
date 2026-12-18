@@ -3063,18 +3063,20 @@ console.info = info
 async_rows.push((async () => {
   const HOLD_ANSWER_MS = vm.runInContext('HOLD_ANSWER_MS', context)
   const HOLD_ASKS = vm.runInContext('HOLD_ASKS', context)
-  const makeHoldEnv = ({ serverCheck, now = 1_000_000 } = {}) => {
+  const makeHoldEnv = ({ serverCheck, now = 1_000_000, visibilityState } = {}) => {
     let clock = now
     class FakeDate extends RealDate {
       static now() { return clock }
     }
     const infos = []
+    const warns = []
     let sweepsStarted = 0
     const env = {
       Date: FakeDate,
-      console: { info: l => infos.push(l), warn: () => {}, error: () => {}, debug: () => {} },
+      console: { info: l => infos.push(l), warn: l => warns.push(l), error: () => {}, debug: () => {} },
       window: serverCheck === undefined ? {} : { _server_check: serverCheck },
-      _todoer: { id: 'todoer', store: {} },
+      ...(visibilityState !== undefined ? { document: { visibilityState } } : {}),
+      _todoer: { id: 'todoer', store: {}, warn: l => warns.push(l) },
       _start_sweep: () => { sweepsStarted++ },
     }
     vm.createContext(env)
@@ -3087,6 +3089,7 @@ async_rows.push((async () => {
     return {
       env,
       infos,
+      warns,
       sweeps: () => sweepsStarted,
       now: () => clock,
       setNow: t => { clock = t },
@@ -3391,6 +3394,94 @@ async_rows.push((async () => {
       'hold release: error inside answer callback is swallowed and leaves hold standing',
       [unhandled, savedStore.hold_until, h.sweeps(), h.infos.length],
       [0, until, 0, 1]
+    )
+  }
+
+  // 13. Full 2-minute hold in a visible window warns once with asks and last answer time (or absence)
+  {
+    const asks = []
+    const h = makeHoldEnv({
+      serverCheck: () => { const d = defer(); asks.push(d); return d.promise },
+      visibilityState: 'visible',
+    })
+    h.env._held()
+    h.advance(100_000)
+    h.env._held() // starts hold, ask 1 pending (never answers)
+    h.advance(60_000); h.env._held()
+    check('hold full warn: nothing warned before 2 minutes elapse', h.warns, [])
+    h.advance(60_000); h.env._held() // 120 s reached
+    h.advance(30_000); h.env._held() // subsequent tick must not warn twice
+    check('hold full warn: visible full hold with no answer warns once', h.warns, [
+      'todoer: writers hold ran full 120 s (1 ask, no answer)',
+    ])
+  }
+  {
+    const asks = []
+    const h = makeHoldEnv({
+      serverCheck: () => { const d = defer(); asks.push(d); return d.promise },
+      visibilityState: 'visible',
+    })
+    h.env._held()
+    h.advance(100_000)
+    h.env._held()
+    h.advance(500)
+    asks[0].resolve(false)
+    await flush()
+    h.advance(60_000); h.env._held()
+    h.advance(60_000); h.env._held()
+    check('hold full warn: visible full hold after false answer reports last answer time', h.warns, [
+      'todoer: writers hold ran full 120 s (1 ask, last answer 0.5 s)',
+    ])
+  }
+  {
+    const asks = []
+    const h = makeHoldEnv({
+      serverCheck: () => { const d = defer(); asks.push(d); return d.promise },
+      visibilityState: 'visible',
+    })
+    h.env._held()
+    h.advance(100_000)
+    h.env._held()
+    h.advance(HOLD_ANSWER_MS + 1_000); asks[0].resolve(true); await flush()
+    h.advance(HOLD_ANSWER_MS + 1_000); asks[1].resolve(true); await flush()
+    h.advance(HOLD_ANSWER_MS + 1_000); asks[2].resolve(true); await flush()
+    h.advance(60_000); h.env._held()
+    h.advance(60_000); h.env._held()
+    check('hold full warn: visible full hold after 3 late asks reports count and last answer time', h.warns, [
+      'todoer: writers hold ran full 120 s (3 asks, last answer 18.0 s)',
+    ])
+  }
+  {
+    // Early release, hidden expiry, or absent _server_check must NOT warn
+    const asks = []
+    const hEarly = makeHoldEnv({
+      serverCheck: () => { const d = defer(); asks.push(d); return d.promise },
+      visibilityState: 'visible',
+    })
+    hEarly.env._held(); hEarly.advance(100_000); hEarly.env._held()
+    hEarly.advance(300); asks[0].resolve(true); await flush()
+    hEarly.advance(60_000); hEarly.env._held()
+    hEarly.advance(60_000); hEarly.env._held()
+
+    const hHidden = makeHoldEnv({
+      serverCheck: () => defer().promise,
+      visibilityState: 'hidden',
+    })
+    hHidden.env._held(); hHidden.advance(100_000); hHidden.env._held()
+    hHidden.advance(60_000); hHidden.env._held()
+    hHidden.advance(60_000); hHidden.env._held()
+    hHidden.env.document.visibilityState = 'visible'
+    hHidden.advance(10_000); hHidden.env._held()
+
+    const hNoCheck = makeHoldEnv({ serverCheck: undefined, visibilityState: 'visible' })
+    hNoCheck.env._held(); hNoCheck.advance(100_000); hNoCheck.env._held()
+    hNoCheck.advance(60_000); hNoCheck.env._held()
+    hNoCheck.advance(60_000); hNoCheck.env._held()
+
+    check(
+      'hold full warn: no warning on early release, hidden expiry, or absent _server_check',
+      [hEarly.warns, hHidden.warns, hNoCheck.warns],
+      [[], [], []]
     )
   }
 })())
