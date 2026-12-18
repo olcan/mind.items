@@ -8,9 +8,10 @@
 // - fix: after a turn of the phone, when the page is left displaced (the window scrolled although it
 //   cannot scroll, or reported shorter than the screen while sideways), corrections are tried one
 //   after another until the page sits right, and ONE line says which was tried and what it gave
-//   (scroll: the window scrolled back; scale: the viewport tag's largest scale changed by a hair
-//   and restored; meta: the tag's fit changed and restored, which worked on the owner's phone on
-//   2026-12-17 where scrolling, a scrollable document and a taller page did nothing).
+//   (scroll: the window scrolled back; meta1, meta: the viewport tag's fit changed and restored one
+//   frame or two later, which worked on the owner's phone on 2026-12-17, 8 times of 8, where
+//   scrolling, a scrollable document, a taller page and a hair's change of the largest scale did
+//   nothing). The window is looked at 60 to 1,500 ms after a turn, and the line gives the times.
 //   Only in a Home Screen app, and never while the keyboard is up.
 // - log: writes the numbers now (for a state the panel cannot notice, like an open voice panel)
 // The choices are kept in localStorage under one key. Switching all off restores the page as it
@@ -20,13 +21,14 @@
 // viewport and its top offset; scr: the screen; safe: the four insets; vh, dvh: 100 of each
 // unit in px; doc: the document's top edge; sy: the window's scroll; sa: launched from the Home
 // Screen; st, fs: the standalone and fullscreen display modes).
-// The fix line: `screen trial: fix was <what was off> <step>=<what is off after it, or ok> ... now
+// The fix line: `screen trial: fix was <what was off> at N ms <step>=<what is off after it, or ok> ... by N ms now
 // <land|port> inner WxH vv WxH+top safe t/r/b/l vh N dvh N sy N cover0|1 pad0|1`.
 // The panel shows on a phone or a tablet only; `window._screen_trial.show()` shows it elsewhere.
 
 const SCREEN_TRIAL_KEY = 'screen_trial'
 const SCREEN_TRIAL_NAMES = ['cover', 'pad', 'fix']
-const SCREEN_TRIAL_FIXES = ['scroll', 'scale', 'meta']
+const SCREEN_TRIAL_FIXES = ['scroll', 'meta1', 'meta']
+const SCREEN_TRIAL_LOOKS = [60, 200, 450, 900, 1500] // ms after a turn or a resize at which the window is looked at
 const SCREEN_TRIAL_CSS = `
 .screen-trial-panel { position: fixed; z-index: 2147483000; top: calc(2px + env(safe-area-inset-top, 0px)); left: 50%; transform: translateX(-50%); max-width: 96vw; box-sizing: border-box; padding: 4px 6px; border-radius: 8px; background: rgba(20, 20, 20, 0.88); color: rgb(220, 220, 220); font: 11px/1.3 -apple-system, BlinkMacSystemFont, sans-serif; text-align: center; -webkit-user-select: none; user-select: none }
 .screen-trial-panel[hidden] { display: none }
@@ -91,7 +93,8 @@ function screen_trial_off() {
   if (sy) off.push('sy' + sy)
   const top = vv ? Math.round(vv.offsetTop) : 0
   if (top) off.push('vv' + top)
-  if (navigator.standalone === true && window.innerWidth > window.innerHeight) {
+  const side = typeof window.orientation != 'number' || Math.abs(window.orientation) == 90
+  if (navigator.standalone === true && side && window.innerWidth > window.innerHeight) {
     const short = screen_trial_px('100vh') - Math.round(window.innerHeight)
     if (short > 1) off.push('short' + short)
   }
@@ -116,24 +119,9 @@ function screen_trial_wait(ms) {
 async function screen_trial_step(name) {
   if (name == 'scroll') {
     window.scrollTo(0, 0)
-  } else if (name == 'scale') {
-    // the viewport tag's largest scale changed by a hair and restored: the system works the
-    // viewport out anew, and the page keeps its width meanwhile
-    const meta = document.querySelector('meta[name="viewport"]')
-    if (!meta) return
-    const now = meta.getAttribute('content') || ''
-    const scale = /maximum-scale=[0-9.]+/
-    meta.setAttribute('content', scale.test(now) ? now.replace(scale, 'maximum-scale=1.01') : now + ',maximum-scale=1.01')
-    try {
-      await screen_trial_frame()
-      await screen_trial_frame()
-    } finally {
-      meta.setAttribute('content', now)
-    }
-    await screen_trial_frame()
-    window.scrollTo(0, 0)
-  } else if (name == 'meta') {
-    // the viewport tag's fit changed and restored (the page's width changes for a moment)
+  } else if (name == 'meta1' || name == 'meta') {
+    // the viewport tag's fit changed, and restored one frame later (meta1) or two (meta): the page's
+    // width changes for that moment
     const meta = document.querySelector('meta[name="viewport"]')
     if (!meta) return
     const now = meta.getAttribute('content') || ''
@@ -141,7 +129,7 @@ async function screen_trial_step(name) {
     meta.setAttribute('content', cover.test(now) ? now.replace(cover, '') : now + ',viewport-fit=cover')
     try {
       await screen_trial_frame()
-      await screen_trial_frame()
+      if (name == 'meta') await screen_trial_frame()
     } finally {
       meta.setAttribute('content', now)
     }
@@ -151,7 +139,7 @@ async function screen_trial_step(name) {
 }
 
 function screen_trial_create() {
-  const self = { on: screen_trial_load(), viewport: undefined, last: '', timer: null, fixing: false, fixed: 0 }
+  const self = { on: screen_trial_load(), viewport: undefined, last: '', timer: null, looks: [], at: Date.now(), runs: 0, fixing: false, fixed: 0 }
   const style = document.createElement('style')
   document.head.appendChild(style)
   const panel = document.createElement('div')
@@ -193,20 +181,22 @@ function screen_trial_create() {
     if (always || body != self.last) console.warn(line)
     self.last = body
   }
-  // a displaced page put right when `fix` is on (one run at a time, and none right after a run, whose
-  // own steps resize the window); otherwise the numbers as they are
-  self.check = async why => {
+  // a displaced page put right when `fix` is on: one run at a time, none right after a run (whose own
+  // steps resize the window), and two at most per turn; otherwise, at a last look, the numbers
+  self.check = async (why, last = true) => {
     if (self.fixing) return
     const was = screen_trial_off()
     const run = self.on.fix && was && navigator.standalone === true && !screen_trial_keyboard()
-    if (!run || Date.now() - self.fixed < 1500) return self.report(why)
+    if (!run || self.runs >= 2 || Date.now() - self.fixed < 800) return last ? self.report(why) : undefined
     self.fixing = true
+    self.runs++
+    const began = Date.now() - self.at
     const tried = []
     try {
       // a scroll cannot help a window that is only reported short
       for (const name of SCREEN_TRIAL_FIXES.filter(name => name != 'scroll' || /sy|vv/.test(was))) {
         await screen_trial_step(name)
-        await screen_trial_wait(300)
+        await screen_trial_wait(200)
         const now = screen_trial_off()
         tried.push(name + '=' + (now || 'ok'))
         if (!now) break
@@ -222,8 +212,16 @@ function screen_trial_create() {
       .replace(/ doc \S+/, '')
       .replace(/ sa\d st\d fs\d/, '')
       .replace(/ fix\d$/, '')
-    console.warn(`screen trial: fix was ${was} ${tried.join(' ')} now ${now}`)
-    self.report('fixed')
+    console.warn(`screen trial: fix was ${was} at ${began} ms ${tried.join(' ')} by ${Date.now() - self.at} ms now ${now}`)
+  }
+  // after a turn or a resize the window is looked at several times, so that a displaced page is put
+  // right early; only the last look writes the numbers
+  self.watch = why => {
+    if (self.fixing) return
+    self.at = Date.now()
+    clearTimeout(self.timer)
+    for (const look of self.looks) clearTimeout(look)
+    self.looks = SCREEN_TRIAL_LOOKS.map((ms, i) => setTimeout(() => self.check(why, i == SCREEN_TRIAL_LOOKS.length - 1), ms))
   }
   self.step = screen_trial_step
   self.soon = (why, ms = 600) => {
@@ -236,18 +234,28 @@ function screen_trial_create() {
       self.on[name] = !self.on[name]
       screen_trial_save(self.on)
       self.apply()
+      self.runs = 0
       self.soon(name, 400)
     })
   buttons.log.addEventListener('click', () => self.report('log', true))
   buttons.hide.addEventListener('click', () => (panel.hidden = true))
-  window.addEventListener('orientationchange', () => self.soon('turn', 900))
-  window.addEventListener('resize', () => self.soon('size'))
+  window.addEventListener('orientationchange', () => {
+    self.runs = 0
+    self.watch('turn')
+  })
+  window.addEventListener('resize', () => self.watch('size'))
+  // the app brought back to the front: the owner found the page displaced also without a turn
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState != 'visible') return
+    self.runs = 0
+    self.watch('show')
+  })
   self.show = () => (panel.hidden = false)
   // a phone or a tablet only: elsewhere the panel waits for `show()`
   const coarse = typeof window.matchMedia == 'function' && window.matchMedia('(pointer: coarse)').matches
   if (navigator.standalone === undefined && !coarse) panel.hidden = true
   self.apply()
-  self.soon('start', 1200)
+  self.watch('start')
   return self
 }
 
