@@ -453,52 +453,7 @@
     background: rgba(255, 170, 68, 0.28);
     border-color: #fc6;
   }
-  /* passive local preview of snoozed todos whose deadline has passed on this device while
-     unsnoozing waits (resume hold, non-primary window, or unconfirmed corpus); sits outside
-     .list so Sortable, keys, selection, and order save never see it */
-  #widget > .due-preview {
-    display: block;
-    width: fit-content;
-    max-width: calc(100% + 3px + 4px);
-    min-width: min(260px, calc(100% + 7px));
-    box-sizing: border-box;
-    margin-left: -3px;
-    padding: 3px 6px;
-    overflow: hidden;
-    font-family: 'JetBrains Mono', monospace;
-    font-size: 80%;
-    line-height: 1.35;
-    color: #cb8;
-    background: rgba(255, 170, 68, 0.06);
-    border: 1px dashed rgba(255, 170, 68, 0.45);
-    border-radius: 4px;
-  }
-  #widget > .due-preview:has(+ .list:not(:empty)),
-  #widget.dragging > .due-preview {
-    margin-bottom: 7px;
-  }
-  #widget.dragging > .due-preview {
-    flex: 0 0 100%;
-    max-width: calc(100% + 3px + 4px);
-  }
-  #widget > .due-preview > .due-preview-head {
-    color: #fa4;
-    font-size: 90%;
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-  }
-  #widget > .due-preview.due-preview-many > .due-preview-head {
-    font-size: 100%;
-  }
-  #widget > .due-preview > .due-preview-line {
-    color: #ccc;
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-  }
   #widget:has(> .dnd-row) .list:empty:before,
-  #widget:has(> .due-preview) .list:empty:before,
   #widget.dragging > .list:empty:before {
     content: none;
   }

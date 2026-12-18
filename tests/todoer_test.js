@@ -29,7 +29,7 @@ const voicePick = () => [
 ]
 const dndPick = () => [
   ...(src.match(/(?<=^|\n)const (?:DND_KEY|_dnd_\w+|_in_field) = (?:[^\n]*\{\n[\s\S]*?\n\}|[^\n]*)(?=\n|$)/g) ?? []).map(s => s.replace(/^const /, 'var ')),
-  ...optPickTop(['_widget_options', '_notify_fixed_view', '_notify_account_left', '_held_listed', ...(src.match(/\n(?:async )?function _dnd_\w+\(/g) ?? []).map(s => s.slice(s.indexOf('_dnd_'), -1)), ...(src.match(/\n(?:async )?function _due_\w+\(/g) ?? []).map(s => s.slice(s.indexOf('_due_'), -1))]),
+  ...optPickTop(['_widget_options', '_notify_fixed_view', '_notify_account_left', '_held_listed', ...(src.match(/\n(?:async )?function _dnd_\w+\(/g) ?? []).map(s => s.slice(s.indexOf('_dnd_'), -1))]),
   ...voicePick(),
   ...notifyBtnPick(),
 ]
@@ -3885,14 +3885,6 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       child.remove()
       this.children.push(child)
       this.suffix.push(child)
-      child.parentElement = this
-      return child
-    }
-    insertBefore(child, ref) {
-      child.remove()
-      const idx = ref ? this.children.indexOf(ref) : -1
-      if (idx < 0) this.children.push(child)
-      else this.children.splice(idx, 0, child)
       child.parentElement = this
       return child
     }
@@ -37287,7 +37279,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     }
     class El {
       constructor(tag) {
-        Object.assign(this, { tagName: tag.toUpperCase(), id: '', style: {}, dataset: {}, title: '', innerText: '', hidden: false, children: [], parentElement: null, parentNode: null, _a: new Map(), _cls: new Set(), _html: '', _text: '' })
+        Object.assign(this, { tagName: tag.toUpperCase(), id: '', style: {}, dataset: {}, title: '', innerText: '', hidden: false, children: [], parentElement: null, parentNode: null, _a: new Map(), _cls: new Set(), _html: '' })
         this.classList = { add: (...xs) => xs.forEach(c => this._cls.add(c)), remove: (...xs) => xs.forEach(c => this._cls.delete(c)), contains: c => this._cls.has(c), toggle: (c, f) => (f === undefined ? (this._cls.has(c) ? (this._cls.delete(c), false) : (this._cls.add(c), true)) : (f ? this._cls.add(c) : this._cls.delete(c), !!f)) }
       }
       get className() { return [...this._cls].join(' ') }
@@ -37296,8 +37288,6 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       get firstChild() { return this.children[0] ?? null }
       get innerHTML() { return this._html }
       set innerHTML(v) { this._html = String(v ?? '') }
-      get textContent() { return this.children.length ? this.children.map(c => c.textContent).join('') : this._text }
-      set textContent(v) { for (const c of this.children) c.parentElement = c.parentNode = null; this.children = []; this._text = String(v ?? '') }
       setAttribute(k, v) { this._a.set(k, String(v)); if (k == 'class') this.className = v; if (k == 'id') this.id = String(v) }
       getAttribute(k) { return this._a.get(k) ?? null }
       appendChild(c) { c.remove?.(); c.parentElement = c.parentNode = this; this.children.push(c); return c }
@@ -37305,7 +37295,6 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       removeChild(c) { const i = this.children.indexOf(c); if (i >= 0) this.children.splice(i, 1); c.parentElement = c.parentNode = null; return c }
       prepend(...xs) { for (const x of xs.reverse()) if (typeof x != 'string') this.insertBefore(x, this.children[0] ?? null) }
       remove() { this.parentElement?.removeChild(this) }
-      contains(n) { for (let cur = n; cur; cur = cur.parentElement) if (cur === this) return true; return false }
       addEventListener(t, fn, cap = false) { (this._listeners ??= []).push({ t, fn, cap }) }
       removeEventListener(t, fn, cap = false) {
         const ls = this._listeners ?? []
@@ -37390,7 +37379,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       }
     }
     let nextWinId = 0
-    const mkDnd = ({ now = 1_700_000_000_000, bus = makeBus(), uid = 'u1', fixed = false, throwWrite = false, realNotifyShow = false, primary = true, mainOnly = false, pinnedStore = null, todoerStore = null, enqueueDoc = null } = {}) => {
+    const mkDnd = ({ now = 1_700_000_000_000, bus = makeBus(), uid = 'u1', fixed = false, throwWrite = false, realNotifyShow = false, primary = true, pinnedStore = null, todoerStore = null, enqueueDoc = null } = {}) => {
       let clock = now
       let box = ''
       let todoerSaves = 0
@@ -37418,14 +37407,12 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         if (notify) (gs._todoer ??= {}).notify = true
         if (state) (gs._agent ??= {}).state = JSON.parse(JSON.stringify(state))
         let saves = 0
-        let storeSaves = 0
         const it = {
           id, saved_id, label: lbl, name: lbl ?? 'id:' + (saved_id ?? id), text, hash: hash ?? 'h_' + id, time: time ?? ++clock,
           tags, tags_visible: [...vis], tags_hidden: [...hiddenTags], tags_raw: [...tags], store: {}, _global_store: gs,
           get global_store() { saves++; return this._global_store },
           get saves() { return saves },
-          get storeSaves() { return storeSaves },
-          resetSaves() { saves = 0; storeSaves = 0 },
+          resetSaves() { saves = 0 },
           read() { return String(this.text ?? '').replace(/<!--inert-->\n[\s\S]*?\n<!--\/inert-->/g, '<!--inert-token-->') },
           select() { box = this.name; return true },
           write(nextText) {
@@ -37436,7 +37423,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             this.tags_raw = [...found]
             return true
           },
-          save_global_store() { storeSaves++ },
+          save_global_store() {},
         }
         items.push(it)
         byId.set(id, it)
@@ -37454,20 +37441,15 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       pinned.elem = root
       pinIds.add('pinned')
       const mainW = mkW('w_main', {})
-      const delW = mainOnly ? null : mkW('w_del', { delegated: true })
-      const snzW = mainOnly ? null : mkW('w_snz', { snoozed: true })
-      const taskMeta = new Map()
-      const schedTask = (key, fn, delay = 0, repeat = null) => {
-        tasks.set(key, fn)
-        taskMeta.set(key, { fn, delay: delay ?? 0, repeat: repeat ?? null, at: clock + (delay ?? 0) })
-      }
+      const delW = mkW('w_del', { delegated: true })
+      const snzW = mkW('w_snz', { snoozed: true })
       const todoerItem = {
         id: 'todoer', saved_id: 's_todoer', tags: ['#todoer'], tags_visible: ['#todoer'], deephash: 'v1', dependents: ['pinned'], store: {},
         _global_store: todoerStore ? JSON.parse(JSON.stringify(todoerStore)) : { rows_base: {}, bells_base: {}, items_base: {}, _agent: { wrote: {} }, notify: { reasons: ['question', 'blocked', 'proposal', 'budget', 'done', 'reply', 'item', 'checkin'] } },
         get global_store() { todoerSaves++; return this._global_store },
         save_global_store() { todoerSaves++ },
-        dispatch_task: (n, fn, delay = 0, repeat = null) => schedTask('t:' + n, fn, delay, repeat),
-        cancel_task: n => { tasks.delete('t:' + n); taskMeta.delete('t:' + n) },
+        dispatch_task: (n, fn) => tasks.set('t:' + n, fn),
+        cancel_task: n => tasks.delete('t:' + n),
       }
       const addPin = (id, store = null) => {
         const host = new El('div')
@@ -37530,7 +37512,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         MindBox: { get: () => box, set: v => { box = v } },
         _primary: primary, _item, _items: () => items.filter(it => !pinIds.has(it.id)).sort((a, b) => b.time - a.time), _exists: id => !!_item(id),
         _todoer: todoerItem, _this: todoerItem, _command_id: () => 'cmd-' + (++cmdSeq),
-        dispatch_task: (n, fn, delay = 0, repeat = null) => schedTask(n, fn, delay, repeat), setTimeout: fn => (timers.push(fn), timers.length), clearTimeout: () => {},
+        dispatch_task: (n, fn) => tasks.set(n, fn), setTimeout: fn => (timers.push(fn), timers.length), clearTimeout: () => {},
         fatal: m => { throw new Error(m) }, debug() {}, alert() {},
         is_string: x => typeof x == 'string', is_number: x => typeof x == 'number' && Number.isFinite(x),
         uniq: xs => [...new Set(xs)], each: (xs, f) => xs.forEach(f), values: o => Object.values(o ?? {}),
@@ -37550,46 +37532,23 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       vm.runInContext(dndCode + (realNotifyShow ? '\n' + pick(['_notify_show', '_notify_show_page', '_notify_registration', '_notify_confirmed_worker']).join('\n') : ''), env)
       const render = () => {
         env.__render(mainW, pinned)
-        if (delW) env.__render(delW, pinned)
-        if (snzW) env.__render(snzW, pinned)
+        env.__render(delW, pinned)
+        env.__render(snzW, pinned)
       }
       const rows = w => w.querySelector('.list')?.children.map(r => r.getAttribute('data-id')) ?? []
       const banner = w => w.querySelector('.dnd-row')
       const count = w => banner(w)?.getAttribute('data-dnd-count') ?? null
-      const preview = (w = mainW) => w.querySelector('.due-preview')
-      const previewLines = (w = mainW) => preview(w)?.querySelectorAll('.due-preview-line').map(el => el.textContent) ?? []
-      const previewHead = (w = mainW) => preview(w)?.querySelector('.due-preview-head')?.textContent ?? null
-      const previewCount = (w = mainW) => preview(w)?.getAttribute('data-due-count') ?? null
-      const flushTimers = () => { while (timers.length) timers.shift()() }
-      const runTask = key => {
-        const meta = taskMeta.get(key)
-        if (!meta) return undefined
-        const out = meta.fn()
-        if (out === null) {
-          tasks.delete(key)
-          taskMeta.delete(key)
-        } else if (typeof out == 'number' && out >= 0) {
-          meta.at = clock + out
-        } else if (meta.repeat != null) {
-          meta.at = clock + meta.repeat
-        }
-        return out
-      }
-      const runSweepTask = () => runTask('t:unsnooze')
-      const runOrderRetry = (key = '#todo', w = mainW) => runTask(`save.${w.id}.${key}`)
       const btns = () => (win._key_buttons_guests?.buttons ?? []).map(b => ({ name: b.name, color: b.color, title: b.title, optional: !!b.optional, press: b.press }))
       // Runs only the requested widget's own order save so two pins advance independently
       const saveOrder = (key = '#todo', w = mainW) => {
         w.querySelector('.list')?.sortable?.save()
-        runTask(`save.${w.id}.${key}`)
+        tasks.get(`save.${w.id}.${key}`)?.()
       }
       return {
         env, win, body, pinned, todoerItem, mainW, delW, snzW, mkW, addPin, cards, cmds, bus, docListeners,
-        tasks, taskMeta, makeItem, removeItem: id => { const i = items.findIndex(x => x.id == id); if (i >= 0) items.splice(i, 1); byId.delete(id) },
-        render, rows, banner, count, preview, previewLines, previewHead, previewCount, btns, saveOrder, runTask, runSweepTask, runOrderRetry, flushTimers, timers, getBox: () => box,
-        setNow: t => (clock = t), advance: ms => (clock += ms), getNow: () => clock, setBox: v => (box = v),
-        setPrimary: v => (env._primary = v), setServerCurrent: v => (win._server_current = v), setServerConfirmed: v => (win._server_confirmed = v), setOnline: v => (env.navigator.onLine = v),
-        saves: () => todoerSaves, parses: () => parses, resetParses: () => (parses = 0), eval: s => vm.runInContext(s, env),
+        makeItem, removeItem: id => { const i = items.findIndex(x => x.id == id); if (i >= 0) items.splice(i, 1); byId.delete(id) }, render, rows, banner, count, btns, saveOrder, timers, getBox: () => box,
+        setNow: t => (clock = t), setBox: v => (box = v), saves: () => todoerSaves,
+        parses: () => parses, resetParses: () => (parses = 0), eval: s => vm.runInContext(s, env),
         val: (u = uid) => JSON.parse(bus.map.get(u ? `mindpage_todoer_dnd:${u}` : 'mindpage_todoer_dnd') ?? 'null'),
       }
     }
@@ -38885,648 +38844,6 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           afterTimerClean: [0, false],
           awakeMouseListeners: 0,
           asleepTouchListeners: 0,
-        }
-      )
-    }
-    // ---- Passive due-on-this-device preview (main-only pin, fake clock, no new timer) ----------
-    // (a) Gap wake without manual redraw, second deadline during hold, order retry, untouched pin/rows/listeners/cards,
-    //     stepped (<90 s) expiry with application held separately, one genuine wake with no duplicate preview, and 120 s jump re-arming hold
-    {
-      const w = mkDnd({ now: T0, mainOnly: true, pinnedStore: { _todoer: { '#todo': 's_base', version: 1 } } })
-      const unsnoozeEvents = []
-      w.todoerItem.store.on_unsnooze = { spy: (it, snip) => unsnoozeEvents.push([it.id, snip]) }
-      const base = w.makeItem('base', '#base\n#todo standing task', { todo: true, time: T0 - 5000 })
-      const t1 = w.makeItem('t1', '#t1\n#todo first due task', { todo: true, snoozed: T0 + 30_000, notify: true, time: T0 - 4000 })
-      const t2 = w.makeItem('t2', '#t2\n#todo second due task', { todo: true, snoozed: T0 + 140_000, notify: true, time: T0 - 3000 })
-      const some = w.makeItem('some', '#some\n#todo someday task', { todo: true, snoozed: Number.MAX_SAFE_INTEGER, time: T0 - 2000 })
-      w.env._start_notifier()
-      w.render()
-      w.flushTimers()
-      w.runOrderRetry() // settles `was` with 0 pin saves (already matches 's_base', version 1)
-      w.env._start_sweep()
-      const initDelay = w.runSweepTask()
-      const taskNamesAfterStart = [...w.tasks.keys()].sort()
-      const listBefore = w.mainW.querySelector('.list')
-      const pinSnap0 = JSON.stringify(w.pinned._global_store)
-      const t1Snap0 = JSON.stringify(t1._global_store)
-      const t2Snap0 = JSON.stringify(t2._global_store)
-      const baseSnap0 = JSON.stringify(base._global_store)
-      const beforeGap = {
-        noDelSnz: [!w.delW, !w.snzW],
-        tasks: taskNamesAfterStart,
-        initDelay,
-        preview: w.previewCount(),
-        rows: w.rows(w.mainW),
-        saves: [w.pinned.saves, w.pinned.storeSaves, t1.saves, t2.saves, w.saves()],
-      }
-
-      // Cross t1's due time during a >90 s gap WITHOUT manually redrawing; first running sweep turn shows preview
-      w.setNow(T0 + 100_000)
-      const gapDelay = w.runSweepTask()
-      const p1 = w.preview()
-      const afterGap = {
-        heldUntil: w.todoerItem.store.hold_until === T0 + 220_000,
-        gapDelay,
-        outsideList: !!p1 && p1.parentElement === w.mainW && !listBefore.contains(p1) && w.mainW.children[0] === p1,
-        sameListNode: w.mainW.querySelector('.list') === listBefore,
-        head: w.previewHead(),
-        lines: w.previewLines(),
-        count: w.previewCount(),
-        rows: w.rows(w.mainW),
-        rowSeq: w.env._row_sequence().seq.map(r => r.id),
-        untouched: [
-          JSON.stringify(w.pinned._global_store) === pinSnap0,
-          JSON.stringify(t1._global_store) === t1Snap0,
-          JSON.stringify(t2._global_store) === t2Snap0,
-          JSON.stringify(base._global_store) === baseSnap0,
-          w.pinned.saves, w.pinned.storeSaves, t1.saves, t2.saves, w.saves(),
-          unsnoozeEvents.length, w.cards.length,
-        ],
-      }
-
-      // Run the actual order retry during the hold (dispatch via sortable.save() and tick its repeating task)
-      listBefore.sortable.save()
-      const retryOut1 = w.runOrderRetry()
-      const afterOrderRetry = {
-        retryOut1,
-        retryStillQueued: w.tasks.has('save.w_main.#todo'),
-        sameListNode: w.mainW.querySelector('.list') === listBefore,
-        samePreviewNode: w.preview() === p1,
-        pinUntouched: JSON.stringify(w.pinned._global_store) === pinSnap0 && w.pinned.storeSaves === 0 && w.pinned.saves === 0,
-        t1Untouched: JSON.stringify(t1._global_store) === t1Snap0 && t1.saves === 0,
-        listenersCards: [unsnoozeEvents.length, w.cards.length],
-      }
-
-      // Advance in steps < 90 s: at +20 s (T0 + 120 s) unchanged preview does zero DOM replacement; at +20 s (T0 + 140 s) second deadline joins
-      w.advance(20_000) // T0 + 120_000 (step 20 s < 90 s)
-      w.runSweepTask()
-      const unchangedSameNode = w.preview() === p1
-      w.advance(20_000) // T0 + 140_000 (t2 due during hold!)
-      w.runSweepTask()
-      const afterSecondDeadline = {
-        unchangedSameNode,
-        sameListNode: w.mainW.querySelector('.list') === listBefore,
-        head: w.previewHead(),
-        lines: w.previewLines(),
-        count: w.previewCount(),
-        rows: w.rows(w.mainW),
-        untouched: [
-          JSON.stringify(w.pinned._global_store) === pinSnap0,
-          JSON.stringify(t1._global_store) === t1Snap0,
-          JSON.stringify(t2._global_store) === t2Snap0,
-          w.pinned.storeSaves, t1.saves, t2.saves, w.saves(),
-          unsnoozeEvents.length, w.cards.length,
-        ],
-      }
-
-      // Advance in steps < 90 s through hold expiry (T0 + 180 s, then T0 + 220 s), holding application separately (_server_current = false)
-      w.setServerCurrent(false)
-      w.advance(40_000) // T0 + 180_000
-      w.runSweepTask()
-      w.advance(40_000) // T0 + 220_000 (hold expired, but application still held)
-      w.runSweepTask()
-      const heldAppStillWaiting = {
-        heldNow: w.env._held(),
-        count: w.previewCount(),
-        lines: w.previewLines(),
-        t1Snoozed: t1._global_store._todoer.snoozed === T0 + 30_000,
-        t2Snoozed: t2._global_store._todoer.snoozed === T0 + 140_000,
-        saves: [w.pinned.storeSaves, t1.saves, t2.saves],
-        listenersCards: [unsnoozeEvents.length, w.cards.length],
-      }
-
-      // Application completes (_server_current = true) -> ONE genuine wake, preview clears immediately, no duplicate after store hook
-      w.setServerCurrent(true)
-      w.runSweepTask()
-      const rightAfterWake = {
-        previewGoneAtSweep: w.preview() === null,
-        snoozedZero: [t1._global_store._todoer.snoozed, t2._global_store._todoer.snoozed],
-        wakeBy: [t1._global_store._todoer.wake?.by ?? null, t2._global_store._todoer.wake?.by ?? null],
-        someStillSomeday: some._global_store._todoer.snoozed === Number.MAX_SAFE_INTEGER,
-        listeners: unsnoozeEvents.map(e => e[0]),
-        cardKinds: w.cards.map(c => `${c.reason}:${c.id}`).sort(),
-      }
-      w.env._on_global_store_change('t1', false)
-      w.env._on_global_store_change('t2', false)
-      const afterApply = {
-        previewGoneAfterRender: w.preview() === null,
-        rows: w.rows(w.mainW),
-        noDuplicateWake: [unsnoozeEvents.length, w.cards.length],
-      }
-
-      // A single 120 s clock jump (> 90 s) starts ANOTHER 2-minute hold rather than unsnoozing
-      const t3 = w.makeItem('t3', '#t3\n#todo third after second jump', { todo: true, snoozed: T0 + 250_000, notify: true, time: T0 - 1000 })
-      w.render()
-      w.runSweepTask() // last_tick = T0 + 220_000
-      w.advance(120_000) // single 120 s jump to T0 + 340_000 -> starts new hold until T0 + 460_000
-      w.runSweepTask()
-      const afterSingle120Jump = {
-        newHoldUntil: w.todoerItem.store.hold_until === T0 + 460_000,
-        t3StillSnoozed: t3._global_store._todoer.snoozed === T0 + 250_000,
-        t3Saves: t3.saves,
-        previewLines: w.previewLines(),
-        noNewListenersOrCards: [unsnoozeEvents.length, w.cards.length],
-        noExtraTask: [...w.tasks.keys()].filter(k => k.startsWith('t:')),
-      }
-
-      check(
-        'due preview (gap, second deadline, order retry, held app, genuine wake, 120 s jump): passive on main-only pin with no new timer',
-        { beforeGap, afterGap, afterOrderRetry, afterSecondDeadline, heldAppStillWaiting, rightAfterWake, afterApply, afterSingle120Jump },
-        {
-          beforeGap: {
-            noDelSnz: [true, true],
-            tasks: ['t:notifier', 't:unsnooze'],
-            initDelay: 30_000,
-            preview: null,
-            rows: ['base'],
-            saves: [0, 0, 0, 0, 0],
-          },
-          afterGap: {
-            heldUntil: true,
-            gapDelay: 40_000,
-            outsideList: true,
-            sameListNode: true,
-            head: 'Due on this device',
-            lines: ['#todo first due task'],
-            count: '1',
-            rows: ['base'],
-            rowSeq: ['base'],
-            untouched: [true, true, true, true, 0, 0, 0, 0, 0, 0, 0],
-          },
-          afterOrderRetry: {
-            retryOut1: undefined,
-            retryStillQueued: true,
-            sameListNode: true,
-            samePreviewNode: true,
-            pinUntouched: true,
-            t1Untouched: true,
-            listenersCards: [0, 0],
-          },
-          afterSecondDeadline: {
-            unchangedSameNode: true,
-            sameListNode: true,
-            head: 'Due on this device',
-            lines: ['#todo first due task', '#todo second due task'],
-            count: '2',
-            rows: ['base'],
-            untouched: [true, true, true, 0, 0, 0, 0, 0, 0],
-          },
-          heldAppStillWaiting: {
-            heldNow: false,
-            count: '2',
-            lines: ['#todo first due task', '#todo second due task'],
-            t1Snoozed: true,
-            t2Snoozed: true,
-            saves: [0, 0, 0],
-            listenersCards: [0, 0],
-          },
-          rightAfterWake: {
-            previewGoneAtSweep: true,
-            snoozedZero: [0, 0],
-            wakeBy: ['timer', 'timer'],
-            someStillSomeday: true,
-            listeners: ['t2', 't1'],
-            cardKinds: ['unsnoozed:s_t1', 'unsnoozed:s_t2'],
-          },
-          afterApply: {
-            previewGoneAfterRender: true,
-            rows: ['t2', 't1', 'base'],
-            noDuplicateWake: [2, 2],
-          },
-          afterSingle120Jump: {
-            newHoldUntil: true,
-            t3StillSnoozed: true,
-            t3Saves: 0,
-            previewLines: ['#todo third after second jump'],
-            noNewListenersOrCards: [2, 2],
-            noExtraTask: ['t:notifier', 't:unsnooze'],
-          },
-        }
-      )
-    }
-
-    // (b) Future renewal, deletion on main-only pin, tag loss (removed & hidden #_todo), widget filters, delegation, snoozed/delegated widgets, and >3 collapse
-    {
-      const w = mkDnd({ now: T0, mainOnly: true, pinnedStore: { _todoer: { '#todo': 's_base', '#todo,#work': 's_base', '#todo,!#work': 's_base', version: 1 } } })
-      const unsnoozeEvents = []
-      w.todoerItem.store.on_unsnooze = { spy: it => unsnoozeEvents.push(it.id) }
-      const workW = w.mkW('w_work', { tags: ['#work'] })
-      const noWorkW = w.mkW('w_nowork', { tags: ['!#work'] })
-      const otherPin = w.addPin('other_pin')
-      const otherDelW = w.mkW('w_odel', { delegated: true }, otherPin.pin, otherPin.pin.elem)
-      const otherSnzW = w.mkW('w_osnz', { snoozed: true }, otherPin.pin, otherPin.pin.elem)
-      const renderAll = () => {
-        w.render()
-        w.env.__render(workW, w.pinned)
-        w.env.__render(noWorkW, w.pinned)
-        w.env.__render(otherPin.mainW, otherPin.pin)
-        w.env.__render(otherDelW, otherPin.pin)
-        w.env.__render(otherSnzW, otherPin.pin)
-      }
-
-      w.makeItem('base', '#base\n#todo standing', { todo: true, time: T0 - 9000 })
-      const tRenew = w.makeItem('t_renew', '#tr\n#todo renew me', { todo: true, extraTags: ['#work'], snoozed: T0 + 10_000, notify: true, time: T0 - 8000 })
-      const tDel = w.makeItem('t_del', '#td\n#todo delete me', { todo: true, snoozed: T0 + 20_000, notify: true, time: T0 - 7000 })
-      const tTagLoss = w.makeItem('t_loss', '#tl\n#todo lose tag', { todo: true, snoozed: T0 + 30_000, time: T0 - 6000 })
-      const tHiddenTodo = w.makeItem('t_hid', '#th\n#_todo hidden only', { todo: false, hiddenTags: ['#todo'], snoozed: T0 + 5_000, time: T0 - 5000 })
-      w.makeItem('t_menu', '#tm\n#todo #menu menu item', { todo: true, extraTags: ['#menu'], snoozed: T0 + 5_000, time: T0 - 4500 })
-      w.makeItem('t_ag', '#ta\n#todo agent held', { todo: true, snoozed: T0 + 5_000, state: { held: 'agent', reason: 'working', epoch: 1, rev: 1 }, time: T0 - 4000 })
-      const parentProj = w.makeItem('p_proj', '#pp\n#todo parent project', { todo: true, state: { held: 'agent', reason: 'working', project: true, epoch: 1, rev: 1 }, time: T0 - 3500 })
-      w.makeItem('t_child', '#tc\n#todo bound child', { todo: true, snoozed: T0 + 5_000, state: { held: 'owner', parent: parentProj.id, epoch: 1, rev: 1 }, time: T0 - 3000 })
-      const tPendDel = w.makeItem('t_pdel', '#tp\n#todo pending delegate', { todo: true, snoozed: T0 + 5_000, time: T0 - 2500 })
-      w.todoerItem.store.pending = { [tPendDel.id]: { id: 'c1', kind: 'delegate' } }
-
-      w.env._start_notifier()
-      renderAll()
-      w.env._start_sweep()
-      w.runSweepTask()
-      const pinSnap = JSON.stringify(w.pinned._global_store)
-      const mainListBefore = w.mainW.querySelector('.list')
-
-      // Gap crosses all deadlines -> held
-      w.setNow(T0 + 100_000)
-      w.runSweepTask()
-      const afterGapFilters = {
-        mainLines: w.previewLines(w.mainW),
-        workLines: w.previewLines(workW),
-        noWorkLines: w.previewLines(noWorkW),
-        otherDelPreview: w.previewCount(otherDelW),
-        otherSnzPreview: w.previewCount(otherSnzW),
-        snzStillHasRows: ['t_renew', 't_del', 't_loss'].every(id => w.rows(otherSnzW).includes(id)),
-        hiddenExcluded: !w.previewLines(w.mainW).some(l => l.includes('hidden only')),
-      }
-
-      // 1. Future renewal clears t_renew immediately across mainW & workW
-      tRenew._global_store._todoer.snoozed = T0 + 3_600_000
-      w.env._on_global_store_change('t_renew', true)
-      const afterRenewal = {
-        mainLines: w.previewLines(w.mainW),
-        workPreview: w.previewCount(workW),
-        noWorkLines: w.previewLines(noWorkW),
-      }
-
-      // 2. Deletion of t_del on main-only pin clears t_del via _due_listed WITHOUT redrawing mainW's list
-      const mainListBeforeDel = w.mainW.querySelector('.list')
-      w.removeItem('t_del')
-      w.env._on_item_change('t_del', '#td', '#td', true, true, false)
-      const afterDeletion = {
-        mainLines: w.previewLines(w.mainW),
-        sameListNode: w.mainW.querySelector('.list') === mainListBeforeDel,
-        noWorkLines: w.previewLines(noWorkW),
-      }
-
-      // 3. Tag loss on main-only pin: remove #todo completely -> clears via _due_listed without redrawing
-      tTagLoss.write('#tl no longer a todo')
-      w.env._on_item_change('t_loss', '#tl', '#tl', false, true, false)
-      const afterTagLoss = {
-        mainPreview: w.previewCount(w.mainW),
-        sameListNode: w.mainW.querySelector('.list') === mainListBeforeDel,
-        noWorkPreview: w.previewCount(noWorkW),
-      }
-
-      // 4. Visible #todo replaced with hidden #_todo -> clears preview
-      const tVisToHid = w.makeItem('t_vh', '#tvh\n#todo soon hidden', { todo: true, snoozed: T0 + 10_000, time: T0 - 2000 })
-      w.runSweepTask()
-      const beforeHide = w.previewLines(w.mainW)
-      tVisToHid.tags_visible = ['#tvh']
-      tVisToHid.tags_hidden = ['#todo']
-      tVisToHid.tags = ['#tvh', '#todo']
-      w.env._on_item_change('t_vh', '#tvh', '#tvh', false, true, false)
-      const afterHide = w.previewCount(w.mainW)
-
-      // 5. >3 due todos collapse to one compact count line, then expand back to 3 lines when one is renewed
-      const m1 = w.makeItem('m1', '#m1\n#todo many one', { todo: true, snoozed: T0 + 1000, time: T0 - 1500 })
-      const m2 = w.makeItem('m2', '#m2\n#todo many two', { todo: true, snoozed: T0 + 2000, time: T0 - 1400 })
-      const m3 = w.makeItem('m3', '#m3\n#todo many three', { todo: true, snoozed: T0 + 3000, time: T0 - 1300 })
-      const m4 = w.makeItem('m4', '#m4\n#todo many four', { todo: true, snoozed: T0 + 4000, time: T0 - 1200 })
-      const m5 = w.makeItem('m5', '#m5\n#todo many five', { todo: true, snoozed: T0 + 5000, time: T0 - 1100 })
-      w.runSweepTask()
-      const many5 = {
-        cls: w.preview(w.mainW)?.className ?? null,
-        head: w.previewHead(w.mainW),
-        lines: w.previewLines(w.mainW),
-        count: w.previewCount(w.mainW),
-        titleHasAll: [m1, m2, m3, m4, m5].every((_, i) => (w.preview(w.mainW)?.title ?? '').includes(`many ${['one', 'two', 'three', 'four', 'five'][i]}`)),
-      }
-      m4._global_store._todoer.snoozed = T0 + 9_000_000
-      m5._global_store._todoer.snoozed = T0 + 9_000_000
-      w.runSweepTask()
-      const backTo3 = {
-        cls: w.preview(w.mainW)?.className ?? null,
-        head: w.previewHead(w.mainW),
-        lines: w.previewLines(w.mainW),
-        count: w.previewCount(w.mainW),
-      }
-
-      check(
-        'due preview (renewal, deletion, tag loss, filters, delegation, hidden #_todo, >3 collapse): all respected with zero saves',
-        {
-          afterGapFilters,
-          afterRenewal,
-          afterDeletion,
-          afterTagLoss,
-          beforeHide,
-          afterHide,
-          many5,
-          backTo3,
-          zeroSideEffects: [
-            JSON.stringify(w.pinned._global_store) === pinSnap,
-            w.pinned.storeSaves, w.pinned.saves, tRenew.saves, tHiddenTodo.saves, w.saves(),
-            unsnoozeEvents.length, w.cards.length,
-            mainListBefore !== null,
-          ],
-        },
-        {
-          afterGapFilters: {
-            mainLines: ['#todo renew me', '#todo delete me', '#todo lose tag'],
-            workLines: ['#todo renew me'],
-            noWorkLines: ['#todo delete me', '#todo lose tag'],
-            otherDelPreview: null,
-            otherSnzPreview: null,
-            snzStillHasRows: true,
-            hiddenExcluded: true,
-          },
-          afterRenewal: {
-            mainLines: ['#todo delete me', '#todo lose tag'],
-            workPreview: null,
-            noWorkLines: ['#todo delete me', '#todo lose tag'],
-          },
-          afterDeletion: {
-            mainLines: ['#todo lose tag'],
-            sameListNode: true,
-            noWorkLines: ['#todo lose tag'],
-          },
-          afterTagLoss: {
-            mainPreview: null,
-            sameListNode: true,
-            noWorkPreview: null,
-          },
-          beforeHide: ['#todo soon hidden'],
-          afterHide: null,
-          many5: {
-            cls: 'due-preview due-preview-many',
-            head: 'Due on this device: 5 todos',
-            lines: [],
-            count: '5',
-            titleHasAll: true,
-          },
-          backTo3: {
-            cls: 'due-preview',
-            head: 'Due on this device',
-            lines: ['#todo many one', '#todo many two', '#todo many three'],
-            count: '3',
-          },
-          zeroSideEffects: [true, 0, 0, 0, 0, 0, 0, 0, true],
-        }
-      )
-    }
-
-    // (c) Do Not Disturb suppresses due preview (on toggle, on sweep while on, and restores on toggle off while still held)
-    {
-      const w = mkDnd({ now: T0, mainOnly: true, pinnedStore: { _todoer: { '#todo': 's_base', version: 1 } } })
-      const unsnoozeEvents = []
-      w.todoerItem.store.on_unsnooze = { spy: it => unsnoozeEvents.push(it.id) }
-      w.makeItem('base', '#base\n#todo standing', { todo: true, time: T0 - 5000 })
-      const t1 = w.makeItem('t1', '#t1\n#todo dnd first', { todo: true, snoozed: T0 + 20_000, notify: true, time: T0 - 4000 })
-      const t2 = w.makeItem('t2', '#t2\n#todo dnd second', { todo: true, snoozed: T0 + 130_000, notify: true, time: T0 - 3000 })
-      w.env._start_notifier()
-      w.render()
-      w.env._start_sweep()
-      w.runSweepTask()
-      const pinSnap = JSON.stringify(w.pinned._global_store)
-
-      w.setNow(T0 + 100_000)
-      w.runSweepTask()
-      const beforeDnd = w.previewLines()
-
-      w.env._dnd_toggle(true)
-      const rightAfterDndOn = [w.previewCount(), w.count(w.mainW)]
-
-      w.setNow(T0 + 140_000) // t2 crosses deadline while DND is ON
-      w.runSweepTask()
-      const afterSecondWhileDnd = [w.previewCount(), w.count(w.mainW)]
-
-      w.env._dnd_toggle(false) // still held until T0 + 220_000 -> preview returns with both
-      const afterDndOff = [!!w.banner(w.mainW), w.previewLines()]
-
-      check(
-        'due preview (do-not-disturb): suppressed while DND is on, restored when DND turns off during hold, zero saves',
-        {
-          beforeDnd,
-          rightAfterDndOn,
-          afterSecondWhileDnd,
-          afterDndOff,
-          untouched: [
-            JSON.stringify(w.pinned._global_store) === pinSnap,
-            t1._global_store._todoer.snoozed === T0 + 20_000,
-            t2._global_store._todoer.snoozed === T0 + 130_000,
-            w.pinned.storeSaves, t1.saves, t2.saves, w.saves(),
-            unsnoozeEvents.length, w.cards.length,
-          ],
-        },
-        {
-          beforeDnd: ['#todo dnd first'],
-          rightAfterDndOn: [null, '0'],
-          afterSecondWhileDnd: [null, '0'],
-          afterDndOff: [false, ['#todo dnd first', '#todo dnd second']],
-          untouched: [true, true, true, 0, 0, 0, 0, 0, 0],
-        }
-      )
-    }
-
-    // (d) Non-primary window shows preview without unsnoozing; actual order retry leaves pin & snoozed todo untouched; remote unsnooze clears preview
-    {
-      const w = mkDnd({ now: T0, mainOnly: true, primary: false, pinnedStore: { _todoer: { '#todo': 's_base', version: 1 } } })
-      const unsnoozeEvents = []
-      w.todoerItem.store.on_unsnooze = { spy: it => unsnoozeEvents.push(it.id) }
-      w.makeItem('base', '#base\n#todo standing', { todo: true, time: T0 - 5000 })
-      const t1 = w.makeItem('t1', '#t1\n#todo non-primary due', { todo: true, snoozed: T0 + 20_000, notify: true, time: T0 - 4000 })
-      w.env._start_notifier()
-      w.render()
-      w.flushTimers()
-      w.runOrderRetry()
-      w.env._start_sweep()
-      w.runSweepTask()
-      const pinSnap = JSON.stringify(w.pinned._global_store)
-      const t1Snap = JSON.stringify(t1._global_store)
-      const listBefore = w.mainW.querySelector('.list')
-
-      // Advance 30 s (< 90 s, so NOT held! Only non-primary keeps it snoozed)
-      w.advance(30_000)
-      w.runSweepTask()
-      const afterNonPrimarySweep = {
-        notHeld: !w.env._held(),
-        lines: w.previewLines(),
-        sameListNode: w.mainW.querySelector('.list') === listBefore,
-        rows: w.rows(w.mainW),
-        t1Untouched: JSON.stringify(t1._global_store) === t1Snap && t1.saves === 0,
-      }
-
-      // Actual order retry runs when confirmed & not held -> saves only .list, pin unchanged, 0 storeSaves
-      listBefore.sortable.save()
-      const retryDone = w.runOrderRetry()
-      const afterRetry = {
-        retryDone,
-        pinUntouched: JSON.stringify(w.pinned._global_store) === pinSnap && w.pinned.storeSaves === 0 && w.pinned.saves === 0,
-        t1Untouched: JSON.stringify(t1._global_store) === t1Snap && t1.saves === 0,
-        lines: w.previewLines(),
-        listenersCards: [unsnoozeEvents.length, w.cards.length],
-      }
-
-      // Remote unsnooze arrives from primary -> clears preview and shows real row with no duplicate
-      t1._global_store._todoer = { snoozed: 0, unsnoozed: w.getNow(), wake: { by: 'timer', at: w.getNow() } }
-      w.env._on_global_store_change('t1', true)
-      const afterRemoteUnsnooze = {
-        preview: w.previewCount(),
-        rows: w.rows(w.mainW),
-      }
-
-      check(
-        'due preview (non-primary + actual order retry): shows without unsnoozing, leaves pin & todo untouched, clears on remote unsnooze',
-        { afterNonPrimarySweep, afterRetry, afterRemoteUnsnooze },
-        {
-          afterNonPrimarySweep: {
-            notHeld: true,
-            lines: ['#todo non-primary due'],
-            sameListNode: true,
-            rows: ['base'],
-            t1Untouched: true,
-          },
-          afterRetry: {
-            retryDone: null,
-            pinUntouched: true,
-            t1Untouched: true,
-            lines: ['#todo non-primary due'],
-            listenersCards: [0, 0],
-          },
-          afterRemoteUnsnooze: {
-            preview: null,
-            rows: ['t1', 'base'],
-          },
-        }
-      )
-    }
-
-    // (e) Pending press & active drag: preview neither inserts nor removes above .list until release, then updates without full redraw
-    {
-      const w = mkDnd({ now: T0, mainOnly: true, pinnedStore: { _todoer: { '#todo': 's_base', version: 1 } } })
-      w.makeItem('base', '#base\n#todo standing', { todo: true, time: T0 - 5000 })
-      const t1 = w.makeItem('t1', '#t1\n#todo pending press due', { todo: true, snoozed: T0 + 20_000, time: T0 - 4000 })
-      w.env._start_notifier()
-      w.render()
-      w.flushTimers()
-      w.runOrderRetry()
-      w.env._start_sweep()
-      w.runSweepTask()
-      const list = w.mainW.querySelector('.list')
-      const baseRow = list.children[0]
-      const pinSnap = JSON.stringify(w.pinned._global_store)
-
-      // Pending press on baseRow (Sortable.dragged set) when deadline crosses during gap
-      w.win.Sortable.dragged = baseRow
-      w.setNow(T0 + 100_000)
-      w.runSweepTask()
-      const duringPress = {
-        preview: w.previewCount(),
-        dueDeferred: w.mainW._duePendingDragging === w.pinned,
-        noFullRenderDeferred: w.mainW._renderPendingDragging === undefined && w.mainW._renderOwed === undefined,
-        sameListNode: w.mainW.querySelector('.list') === list,
-      }
-
-      // Release press -> onUnchoose runs _run_deferred_renders -> preview appears with NO full redraw and NO save
-      w.win.Sortable.dragged = null
-      list.sortable.options.onUnchoose({ to: list, item: baseRow })
-      w.flushTimers()
-      const afterPressRelease = {
-        lines: w.previewLines(),
-        sameListNode: w.mainW.querySelector('.list') === list,
-        dueDeferredCleared: w.mainW._duePendingDragging === undefined,
-        noSaveQueued: !w.tasks.has('save.w_main.#todo'),
-        untouched: [JSON.stringify(w.pinned._global_store) === pinSnap, w.pinned.storeSaves, t1.saves],
-      }
-
-      // Active drag while preview is shown and item is deleted -> preview stays put until drag ends, then clears without full redraw
-      w.mainW.classList.add('dragging')
-      w.removeItem('t1')
-      w.env._on_item_change('t1', '#t1', '#t1', true, true, false)
-      const duringDragDelete = {
-        linesStillPresent: w.previewLines(),
-        dueDeferred: w.mainW._duePendingDragging === w.pinned,
-      }
-      w.mainW.classList.remove('dragging')
-      list.sortable.options.onUnchoose({ to: list, item: baseRow })
-      w.flushTimers()
-      const afterDragRelease = {
-        preview: w.previewCount(),
-        sameListNode: w.mainW.querySelector('.list') === list,
-        untouched: [JSON.stringify(w.pinned._global_store) === pinSnap, w.pinned.storeSaves],
-      }
-
-      check(
-        'due preview (pending press & active drag): never shifts rows under a press or drag, refreshes in place on release without full redraw',
-        { duringPress, afterPressRelease, duringDragDelete, afterDragRelease },
-        {
-          duringPress: { preview: null, dueDeferred: true, noFullRenderDeferred: true, sameListNode: true },
-          afterPressRelease: { lines: ['#todo pending press due'], sameListNode: true, dueDeferredCleared: true, noSaveQueued: true, untouched: [true, 0, 0] },
-          duringDragDelete: { linesStillPresent: ['#todo pending press due'], dueDeferred: true },
-          afterDragRelease: { preview: null, sameListNode: true, untouched: [true, 0] },
-        }
-      )
-    }
-
-    // (f) Cost & zero-DOM-work check with 200 snoozed todos
-    {
-      const w = mkDnd({ now: T0, mainOnly: true, pinnedStore: { _todoer: { version: 1 } } })
-      for (let i = 0; i < 10; i++) w.makeItem(`r${i}`, `#r${i}\n#todo regular ${i}`, { todo: true, time: T0 - 10_000 - i })
-      const snoozedItems = []
-      for (let i = 0; i < 200; i++) {
-        snoozedItems.push(w.makeItem(`s${i}`, `#s${i}\n#todo snoozed ${i}`, { todo: true, snoozed: T0 + 3_600_000 + i * 1000, time: T0 - 20_000 - i }))
-      }
-      let itemsCalls = 0, itemsVisited = 0, snippetCalls = 0, createCalls = 0, insertCalls = 0, removeCalls = 0
-      const origItems = w.env._items
-      w.env._items = () => { itemsCalls++; const xs = origItems(); itemsVisited += xs.length; return xs }
-      const origSnippet = w.env._extract_todo_snippet
-      w.env._extract_todo_snippet = (...args) => { snippetCalls++; return origSnippet(...args) }
-      const origCreate = w.env.document.createElement
-      w.env.document.createElement = (...args) => { createCalls++; return origCreate(...args) }
-      const origInsert = w.mainW.insertBefore.bind(w.mainW)
-      w.mainW.insertBefore = (...args) => { insertCalls++; return origInsert(...args) }
-      const origRemove = w.mainW.removeChild.bind(w.mainW)
-      w.mainW.removeChild = (...args) => { removeCalls++; return origRemove(...args) }
-      const resetCounts = () => { itemsCalls = itemsVisited = snippetCalls = createCalls = insertCalls = removeCalls = 0 }
-
-      w.env._start_notifier()
-      resetCounts()
-      w.render()
-      const renderZeroDue = { itemsCalls, itemsVisited, snippetCalls, insertCalls, preview: w.previewCount() }
-
-      w.env._start_sweep()
-      resetCounts()
-      w.runSweepTask()
-      const sweepZeroDue = { itemsCalls, itemsVisited, snippetCalls, createCalls, insertCalls, removeCalls }
-
-      // Make 2 out of 200 snoozed todos due during a hold
-      snoozedItems[0]._global_store._todoer.snoozed = T0 + 10_000
-      snoozedItems[1]._global_store._todoer.snoozed = T0 + 20_000
-      w.setNow(T0 + 100_000)
-      resetCounts()
-      w.runSweepTask()
-      const sweepTwoDueFirst = { itemsCalls, itemsVisited, snippetCalls, insertCalls, removeCalls, count: w.previewCount() }
-
-      // Next sweep tick with same 2 due todos -> zero DOM mutations
-      w.advance(20_000)
-      resetCounts()
-      w.runSweepTask()
-      const sweepTwoDueRepeat = { itemsCalls, itemsVisited, snippetCalls, createCalls, insertCalls, removeCalls }
-
-      check(
-        'due preview (cost with 200 snoozed todos): single scan per render/sweep, 0 DOM work when empty or unchanged, only due items extract snippets',
-        { renderZeroDue, sweepZeroDue, sweepTwoDueFirst, sweepTwoDueRepeat },
-        {
-          renderZeroDue: { itemsCalls: 1, itemsVisited: 210, snippetCalls: 10, insertCalls: 0, preview: null },
-          sweepZeroDue: { itemsCalls: 1, itemsVisited: 210, snippetCalls: 0, createCalls: 0, insertCalls: 0, removeCalls: 0 },
-          sweepTwoDueFirst: { itemsCalls: 1, itemsVisited: 210, snippetCalls: 2, insertCalls: 1, removeCalls: 0, count: '2' },
-          sweepTwoDueRepeat: { itemsCalls: 1, itemsVisited: 210, snippetCalls: 2, createCalls: 0, insertCalls: 0, removeCalls: 0 },
         }
       )
     }

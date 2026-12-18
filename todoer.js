@@ -625,10 +625,6 @@ function __render(widget, widget_item) {
   widget._dnd_row?.sortable?.destroy()
   widget._dnd_row?.remove()
   delete widget._dnd_row
-  widget._due_preview?.remove()
-  delete widget._due_preview
-  delete widget._due_sig
-  delete widget._duePendingDragging
 
   const list = document.createElement('div')
   list.className = 'list'
@@ -660,13 +656,12 @@ function __render(widget, widget_item) {
   // storage_key, such as two delegated widgets, while holding different rows; snoozed widgets
   // do not save an order and record null as their key)
   widget._storage_key = snoozed ? null : storage_key
-  widget_item.store._todoer ??= { items: {}, order: {}, was: {}, held: {}, held_timer: {}, due: {} }
+  widget_item.store._todoer ??= { items: {}, order: {}, was: {}, held: {}, held_timer: {} }
   widget_item.store._todoer.items ??= {}
   widget_item.store._todoer.order ??= {}
   widget_item.store._todoer.was ??= {}
   widget_item.store._todoer.held ??= {}
   widget_item.store._todoer.held_timer ??= {}
-  widget_item.store._todoer.due ??= {}
   const prev_members = widget_item.store._todoer.items[widget.id]
   const prev_timer = widget_item.store._todoer.held_timer[widget.id]
   const members = (widget_item.store._todoer.items[widget.id] = new Set())
@@ -676,7 +671,6 @@ function __render(widget, widget_item) {
     widget.setAttribute?.('_destroy', '')
   } else delete widget._meta
   const held_ids = (widget_item.store._todoer.held[widget.id] = new Set())
-  const due_ids = (widget_item.store._todoer.due[widget.id] = new Set())
   const is_main = !snoozed && !delegated
   const replies_omitted = is_main && tags.length == 1 && !_todoer.store?.reply_seen
   const dnd_val = _todoer.store?.dnd_suppress ? null : _dnd_sync()
@@ -692,8 +686,6 @@ function __render(widget, widget_item) {
   const selected_other = !!selected && _window_target()?.id != selected
   // insert all todo items into list
   let have_unsnoozed = false
-  const render_now = Date.now()
-  const due_items = []
   let review_anchor // the #vault item's review-anchor builder, resolved at the first task row that needs it
   for (const item of _items()) {
     // a todo by its VISIBLE tags: the status tag is the item's own #todo, never a hidden
@@ -784,23 +776,9 @@ function __render(widget, widget_item) {
       if (task_list != 'delegated') continue
     } else {
       if (task_list == 'delegated') continue
-      // skip based on snoozed state (via metadata in item's own global store); on a main widget
-      // outside do-not-disturb, a snoozed todo whose deadline has passed on this device is noted
-      // for the passive preview above .list while staying snoozed
+      // skip based on snoozed state (via metadata in item's own global store)
       const todoer = item._global_store._todoer
-      if (!!snoozed != !!todoer?.snoozed) {
-        if (is_main && !dnd_on && typeof _due_snoozed_at == 'function') {
-          const due_at = _due_snoozed_at(item, render_now)
-          if (due_at) {
-            const line = _due_item_line(item)
-            if (line) {
-              due_items.push({ id: item.id, due_at, line })
-              due_ids.add(item.id)
-            }
-          }
-        }
-        continue
-      }
+      if (!!snoozed != !!todoer?.snoozed) continue
       // (the saved order cannot tell that a todo is BACK from a snooze: it keeps the id of a todo whose
       // leaving no tab saw at its last save. the record that an unsnooze writes, a zero snooze beside
       // its time, stands until a list that shows the todo saves its order. the bridge's own stamp, a
@@ -1065,15 +1043,6 @@ function __render(widget, widget_item) {
   if (is_main && dnd_on) {
     dnd_row = widget._dnd_row = _dnd_row(held_ids.size)
     widget.insertBefore(dnd_row, list)
-  }
-  if (is_main && !dnd_on && due_items.length && typeof _due_preview_elem == 'function') {
-    if (due_items.length > 1) due_items.sort((a, b) => a.due_at - b.due_at)
-    const preview = _due_preview_elem(due_items)
-    widget._due_preview = preview
-    widget._due_sig = _due_preview_sig(due_items)
-    widget.insertBefore(preview, list)
-  } else {
-    widget._due_sig = ''
   }
 
   const item_for_elem = e => _item(e.getAttribute('data-id'))
@@ -2607,24 +2576,15 @@ function _extract_todo_snippet(item, cut = {}) {
 function _run_deferred_renders() {
   document.querySelectorAll('.todoer-widget').forEach(w => {
     const item = w._renderPendingDragging
-    if (item) {
-      delete w._renderPendingDragging
-      delete w._duePendingDragging
-      setTimeout(() => {
-        try {
-          __render(w, item)
-        } catch (e) {
-          if (typeof window != 'undefined') window._todoer_after_render?.(w, null)
-          throw e
-        }
-      })
-      return
-    }
-    const due_item = w._duePendingDragging
-    if (!due_item) return
-    delete w._duePendingDragging
+    if (!item) return
+    delete w._renderPendingDragging
     setTimeout(() => {
-      if (typeof _due_refresh_widget == 'function') _due_refresh_widget(w, due_item)
+      try {
+        __render(w, item)
+      } catch (e) {
+        if (typeof window != 'undefined') window._todoer_after_render?.(w, null)
+        throw e
+      }
     })
   })
 }
@@ -2687,8 +2647,6 @@ function _on_item_change(id, label, prev_label, deleted, remote, dependency) {
       item.elem?.querySelectorAll('.todoer-widget').forEach(widget => {
         _render_todoer_widget(widget, item)
       })
-    } else if (typeof _due_listed == 'function' && _due_listed(item, id)) {
-      if (typeof _due_refresh_item == 'function') _due_refresh_item(item)
     }
   })
   // reconcile the strip on every item change (a remote rename leaving the box naming nobody,
@@ -2705,11 +2663,6 @@ function _listed(pinned, id) {
 // whether any widget of a pinned item counts the item as held behind do-not-disturb
 function _held_listed(pinned, id) {
   return Object.values(pinned.store._todoer?.held ?? {}).some(set => set.has(id))
-}
-
-// whether any widget of a pinned item currently previews this item as due on this device
-function _due_listed(pinned, id) {
-  return Object.values(pinned?.store?._todoer?.due ?? {}).some(set => set.has(id))
 }
 
 // detect any changes to global stores: todoer's own store carries agent item write stamps
@@ -2730,15 +2683,7 @@ function _on_global_store_change(id, remote) {
     // a row that is not a todo follows its item's store: a clear made here or on another device;
     // any other store change still reconciles the strip (a no-op when `drawn` is unchanged)
     if (item && (_waits(item) || (_todoer.dependents ?? []).some(dep => _listed(_item(dep), id) || _held_listed(_item(dep), id)))) _rerender_todoer_widgets()
-    else {
-      if (typeof _due_listed == 'function' && typeof _due_refresh_item == 'function') {
-        each(_todoer.dependents ?? [], dep => {
-          const pinned = _item(dep, { silent: true })
-          if (pinned && _due_listed(pinned, id)) _due_refresh_item(pinned)
-        })
-      }
-      if (typeof _bin_buttons == 'function') _bin_buttons(_selected_item())
-    }
+    else if (typeof _bin_buttons == 'function') _bin_buttons(_selected_item())
     return
   }
   _unsnooze_for_bell(item)
@@ -4827,201 +4772,10 @@ function _unsnooze_for_bell(item, step = null) {
 // task, as the app's dispatch_task ends a task whose function throws), and the delay to the next
 // tick is returned, from the clock reading the pass decided by: a second reading after the pass
 // saw a time this tick woke a millisecond early for as past and slept to the next minute (60 s late)
-// ---- passive local due-on-this-device preview --------------------------------------------
-// Shows snoozed todos whose stored deadline has passed on this device's clock while automatic
-// unsnoozing waits (resume hold, non-primary window, unconfirmed or offline corpus). Plain text
-// outside .list (like .dnd-row): writes no store, order, wake, notification, or listener, takes
-// no selection, keys, or drag, and never moves a row under a drag or pending press.
-
-// positive snooze deadline that has already passed on this device's clock, or 0
-function _due_snoozed_at(item, now) {
-  const snoozed = item?._global_store?._todoer?.snoozed
-  return typeof snoozed == 'number' && Number.isFinite(snoozed) && snoozed > 0 && !_is_someday(snoozed) && now >= snoozed ? snoozed : 0
-}
-
-// whether a due snoozed item would appear in a main widget with normalized `tags` once unsnoozed
-// (mirrors __render's visible #todo, tag filter, #menu exclusion, and delegation rules with zero
-// mutations to pending commands or stores)
-function _due_matches(item, tags) {
-  if (!item?.tags_visible?.includes('#todo')) return false
-  if (
-    !tags.every(tag => {
-      if (tag[0] == '#') return item.tags.includes(tag)
-      return !item.tags.includes(tag.substr(1))
-    })
-  )
-    return false
-  if (item.tags.includes('#menu')) return false
-  const state = _task_state(item)
-  const pending = _pending_commands()[item.id]
-  const parent_item = state?.parent ? _item(state.parent, { silent: true }) : null
-  const parent_state = parent_item ? _task_state(parent_item) : null
-  return _task_list(state, pending, parent_state) != 'delegated'
-}
-
-// plain-text local snippet for one due snoozed todo, or null when no #todo snippet exists
-function _due_item_line(item) {
-  const text = _extract_todo_snippet(item)
-  if (!text) return null
-  const question = typeof _row_question == 'function' ? _row_question(item, text) : null
-  const snippet_shown = (typeof _visible == 'function' ? _visible(text) : text).replace(/\s+/g, ' ').trim()
-  const asked = question ? (typeof _visible == 'function' ? _visible(question.raw) : question.raw) + (question.more ? ' …' : '') : ''
-  const asked_shown = asked.replace(/\s+/g, ' ').trim()
-  const shown = asked_shown ? `${snippet_shown} ${asked_shown}` : snippet_shown
-  if (!shown) return null
-  const label = typeof _row_label == 'function' ? _row_label(item, shown) : null
-  return label ? `${label} ${shown}` : shown
-}
-
-// deterministic signature of the preview entries (order + id + visible plain text)
-function _due_preview_sig(entries) {
-  if (!entries.length) return ''
-  return entries.map(e => `${e.id}\0${e.line}`).join('\n')
-}
-
-// plain-text preview element placed outside Sortable's .list (one line per due todo up to 3, or
-// one compact count line when more than 3 are due so a phone list stays reachable)
-function _due_preview_elem(entries) {
-  const max_lines = 3
-  const box = document.createElement('div')
-  box.className = entries.length > max_lines ? 'due-preview due-preview-many' : 'due-preview'
-  box.setAttribute('data-due-preview', '1')
-  box.setAttribute('data-due-count', String(entries.length))
-  box.title = `Due on this device:\n${entries.map(e => e.line).join('\n')}`
-  const head = document.createElement('div')
-  head.className = 'due-preview-head'
-  if (entries.length > max_lines) {
-    head.textContent = `Due on this device: ${entries.length} todos`
-    box.appendChild(head)
-    return box
-  }
-  head.textContent = 'Due on this device'
-  box.appendChild(head)
-  for (const entry of entries) {
-    const line = document.createElement('div')
-    line.className = 'due-preview-line'
-    line.textContent = entry.line
-    box.appendChild(line)
-  }
-  return box
-}
-
-// whether any todoer widget is dragging or holds a pending press (same guard as __render)
-function _due_drag_busy(widget) {
-  return !!(
-    widget?.classList?.contains('dragging') ||
-    document.querySelector?.('.todoer-widget.dragging') ||
-    (typeof Sortable != 'undefined' && Sortable.dragged?.closest?.('.todoer-widget'))
-  )
-}
-
-// direct .list child of a rendered widget, or null if not yet mounted/rendered
-function _due_widget_list(widget) {
-  return [...(widget?.children ?? [])].find(c => c.classList?.contains('list')) ?? null
-}
-
-// filter and sort due preview entries from `candidates` for a main widget with normalized `tags`
-function _due_entries(candidates, tags, now) {
-  const entries = []
-  for (const item of candidates) {
-    const due_at = _due_snoozed_at(item, now)
-    if (!due_at) continue
-    if (!_due_matches(item, tags)) continue
-    const line = _due_item_line(item)
-    if (!line) continue
-    entries.push({ id: item.id, due_at, line })
-  }
-  if (entries.length > 1) entries.sort((a, b) => a.due_at - b.due_at)
-  return entries
-}
-
-// update ONLY widget._due_preview above `list` when the due set changed; zero DOM work when
-// unchanged or when empty with nothing mounted; defers while dragging or under a pending press
-function _due_apply_widget(widget, widget_item, list, entries) {
-  const sig = _due_preview_sig(entries)
-  const prev_sig = widget._due_sig ?? ''
-  if (sig === prev_sig && (!sig || widget._due_preview?.parentElement === widget)) return false
-  if (_due_drag_busy(widget)) {
-    widget._duePendingDragging = widget_item
-    return false
-  }
-  delete widget._duePendingDragging
-  widget._due_preview?.remove()
-  delete widget._due_preview
-  widget._due_sig = sig
-  const due_map = ((widget_item.store._todoer ??= {}).due ??= {})
-  due_map[widget.id] = new Set(entries.map(e => e.id))
-  if (!sig) return true
-  const preview = _due_preview_elem(entries)
-  widget._due_preview = preview
-  widget.insertBefore(preview, list)
-  return true
-}
-
-// refresh due previews across all mounted main widgets from already-scanned due snoozed
-// `candidates` (called by _sweep; never re-scans _items() and does zero DOM work when empty)
-function _due_sync_widgets(candidates, now) {
-  const deps = _todoer?.dependents
-  if (!deps?.length) return
-  let dnd_on = null
-  for (const dep of deps) {
-    const widget_item = _item(dep, { silent: true })
-    const widgets = widget_item?.elem?.querySelectorAll?.('.todoer-widget')
-    if (!widgets?.length) continue
-    widgets.forEach(widget => {
-      if (widget._snoozed || widget._delegated) return
-      const has_preview = !!widget._due_sig || !!widget._due_preview
-      if (!candidates.length && !has_preview) return
-      const list = _due_widget_list(widget)
-      if (!list) return
-      const spec = _widget_options(widget_item.store?.[widget.id]?.options, false)
-      if (!spec || spec.snoozed || spec.delegated) return
-      if (dnd_on === null) dnd_on = typeof _dnd_on == 'function' && _dnd_on()
-      const entries = dnd_on || !candidates.length ? [] : _due_entries(candidates, spec.tags, now)
-      _due_apply_widget(widget, widget_item, list, entries)
-    })
-  }
-}
-
-// refresh one mounted main widget's due preview from the current corpus (after a drag/press end)
-function _due_refresh_widget(widget, widget_item, now = Date.now()) {
-  if (!widget || !widget_item || widget._snoozed || widget._delegated) return false
-  const list = _due_widget_list(widget)
-  if (!list) return false
-  const spec = _widget_options(widget_item.store?.[widget.id]?.options, false)
-  if (!spec || spec.snoozed || spec.delegated) return false
-  const dnd_on = typeof _dnd_on == 'function' && _dnd_on()
-  const entries = dnd_on ? [] : _due_entries(_items(), spec.tags, now)
-  return _due_apply_widget(widget, widget_item, list, entries)
-}
-
-// refresh due previews across mounted main widgets of one pinned item (on deletion / tag loss)
-function _due_refresh_item(widget_item, now = Date.now()) {
-  const widgets = widget_item?.elem?.querySelectorAll?.('.todoer-widget')
-  if (!widgets?.length) return
-  let dnd_on = null
-  let candidates = null
-  widgets.forEach(widget => {
-    if (widget._snoozed || widget._delegated) return
-    const list = _due_widget_list(widget)
-    if (!list) return
-    const spec = _widget_options(widget_item.store?.[widget.id]?.options, false)
-    if (!spec || spec.snoozed || spec.delegated) return
-    if (dnd_on === null) dnd_on = typeof _dnd_on == 'function' && _dnd_on()
-    if (dnd_on) {
-      _due_apply_widget(widget, widget_item, list, [])
-      return
-    }
-    if (candidates === null) candidates = _items().filter(it => _due_snoozed_at(it, now) > 0)
-    _due_apply_widget(widget, widget_item, list, _due_entries(candidates, spec.tags, now))
-  })
-}
-
 function _sweep() {
   const step = _sweep_step({ primary: _primary, confirmed: _corpus_current(window), online: navigator.onLine, held: _held() })
   const now = Date.now()
   const snoozes = [] // the snooze times left
-  const due_candidates = [] // snoozed items already due on this device that this tick did not unsnooze
   each(_items(), item => {
     const snoozed = item._global_store?._todoer?.snoozed
     if (!snoozed) return
@@ -5032,18 +4786,8 @@ function _sweep() {
       } catch (e) {
         console.error(`todoer: unsnooze reminder failed for ${item.name}: ${e?.message ?? e}`)
       }
-    } else {
-      snoozes.push(snoozed)
-      if (typeof _due_snoozed_at == 'function' && _due_snoozed_at(item, now)) due_candidates.push(item)
-    }
+    } else snoozes.push(snoozed)
   })
-  if (typeof _due_sync_widgets == 'function') {
-    try {
-      _due_sync_widgets(due_candidates, now)
-    } catch (e) {
-      console.error(`todoer: due preview refresh failed: ${e?.message ?? e}`)
-    }
-  }
   return _sweep_delay({ now, snoozes, hold_until: _todoer.store.hold_until, hidden: document.visibilityState == 'hidden' })
 }
 
