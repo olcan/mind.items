@@ -347,7 +347,18 @@ const wiring = ({ real_check = false, real_update = false } = {}) => {
     },
   }
   vm.createContext(context)
-  if (real_check || real_update) vm.runInContext('async function pace_github_call() {}', context)
+  if (real_check || real_update)
+    vm.runInContext(
+      'async function pace_github_call() {}\n' +
+        pick([
+          '_github_error_status',
+          '_current_github_token',
+          '_publish_github_token',
+          '_clear_refused_github_token',
+          '_github_call',
+        ]).join('\n'),
+      context
+    )
   if (real_check) vm.runInContext(pick(['check_updates']).join('\n'), context) // the declaration replaces the stub
   if (real_update) vm.runInContext(pick(['update_item']).join('\n'), context)
   vm.runInContext(pick(['init_updater', '_retry_on_connectivity', '_on_global_store_change', 'completion_marker', 'update_completed']).join('\n') + consts + arrows + "\nconst installed_named_items = () => _labels((_, ids) => ids.length == 1).map(label => _item(label)).filter(item => item.attr?.source)\n", context)
@@ -1271,11 +1282,12 @@ const token_rows = async () => {
   } = {}) => {
     const ls = new Map(stored != null ? [['mindpage_github_token', stored]] : [])
     const modals = []
-    const touches = { ls_get: 0, ls_set: 0, updater_get: 0, updater_set: 0, item_call: 0 }
+    const touches = { ls_get: 0, ls_set: 0, ls_del: 0, updater_get: 0, updater_set: 0, item_call: 0 }
     let updater_tok = updater_token
     const updater_store = {}
     Object.defineProperty(updater_store, 'token', {
       enumerable: true,
+      configurable: true,
       get: () => (touches.updater_get++, updater_tok),
       set: v => {
         touches.updater_set++
@@ -1287,6 +1299,7 @@ const token_rows = async () => {
       localStorage: {
         getItem: k => (touches.ls_get++, ls.get(k) ?? null),
         setItem: (k, v) => (touches.ls_set++, ls.set(k, v)),
+        removeItem: k => (touches.ls_del++, ls.delete(k)),
       },
       _this: { name: '#updater', global_store: updater_store },
       _item: name => {
@@ -1296,7 +1309,15 @@ const token_rows = async () => {
       _modal: async opts => (modals.push(opts), prompt_result),
     }
     vm.createContext(ctx)
-    vm.runInContext(pick(['github_token']).join('\n'), ctx)
+    vm.runInContext(
+      pick([
+        'github_token',
+        '_current_github_token',
+        '_publish_github_token',
+        '_clear_refused_github_token',
+      ]).join('\n'),
+      ctx
+    )
     return { ctx, ls, modals, touches }
   }
   {
@@ -1308,80 +1329,547 @@ const token_rows = async () => {
       prompt_result: 'prompted-tok',
     })
     const got = await ctx.github_token({ attr: { token: 'item-tok' } })
+    const cur = ctx._current_github_token()
+    ctx._publish_github_token('browser-tok')
+    ctx._clear_refused_github_token('browser-tok')
     check(
-      'github_token: returns null on isolated shared origin with no storage, store, or modal access',
-      [got, touches.ls_get, touches.ls_set, touches.updater_get, touches.updater_set, touches.item_call, modals.length],
-      [null, 0, 0, 0, 0, 0, 0]
+      'github_token + token helpers: no-op on isolated shared origin with no storage, store, or modal access',
+      [got, cur, touches.ls_get, touches.ls_set, touches.ls_del, touches.updater_get, touches.updater_set, touches.item_call, modals.length],
+      [null, null, 0, 0, 0, 0, 0, 0, 0]
     )
   }
   {
-    const { ctx, modals } = make_token_ctx({ stored: 'browser-tok' })
+    const { ctx, modals, touches } = make_token_ctx({ stored: 'ghp_TEST_browser_1' })
     const got = await ctx.github_token({ attr: { token: 'item-tok' } })
-    check('github_token: reads browser localStorage and ignores item.attr.token', [got, ctx._this.global_store.token, modals.length], ['browser-tok', 'browser-tok', 0])
+    check(
+      'github_token: reads browser localStorage without publishing to synced store (ignores item.attr.token)',
+      [got, ctx._this.global_store.token, touches.updater_set, modals.length],
+      ['ghp_TEST_browser_1', undefined, 0, 0]
+    )
   }
   {
-    const { ctx, modals } = make_token_ctx({ updater_token: 'updater-store-tok' })
+    const { ctx, modals, touches } = make_token_ctx({ updater_token: 'ghp_TEST_updater_1' })
     const got = await ctx.github_token({ attr: { token: 'item-tok' } })
-    check('github_token: falls back to #updater global_store (not item.attr.token)', [got, modals.length], ['updater-store-tok', 0])
+    check(
+      'github_token: falls back to #updater global_store without rewriting it (not item.attr.token)',
+      [got, touches.updater_set, modals.length],
+      ['ghp_TEST_updater_1', 0, 0]
+    )
   }
   {
-    const { ctx, modals } = make_token_ctx({ pusher_token: 'pusher-store-tok' })
+    const { ctx, modals, touches } = make_token_ctx({ pusher_token: 'ghp_TEST_pusher_1' })
     const got = await ctx.github_token({ attr: { token: 'item-tok' } })
-    check('github_token: falls back to #pusher global_store (not item.attr.token)', [got, ctx._this.global_store.token, modals.length], ['pusher-store-tok', 'pusher-store-tok', 0])
+    check(
+      'github_token: falls back to #pusher global_store without publishing to #updater synced store',
+      [got, ctx._this.global_store.token, touches.updater_set, modals.length],
+      ['ghp_TEST_pusher_1', undefined, 0, 0]
+    )
   }
   {
-    const { ctx, ls, modals } = make_token_ctx({ prompt_result: 'prompted-tok' })
+    const { ctx, ls, modals, touches } = make_token_ctx({ prompt_result: 'ghp_TEST_prompt_1' })
     const got = await ctx.github_token({ attr: { token: 'item-tok' } })
-    check('github_token: prompts when browser and stores are empty (never reads item.attr.token)', [got, ls.get('mindpage_github_token'), ctx._this.global_store.token, modals.length], ['prompted-tok', 'prompted-tok', 'prompted-tok', 1])
+    check(
+      'github_token: prompts when browser and stores are empty, keeps token device-local until accepted',
+      [got, ls.get('mindpage_github_token'), ctx._this.global_store.token, touches.updater_set, modals.length],
+      ['ghp_TEST_prompt_1', 'ghp_TEST_prompt_1', undefined, 0, 1]
+    )
   }
-  {
-    // update_item: a content update writes no token into item.attr (neither during item.write nor
-    // afterward, nor on a refused write rollback) and authenticates with the browser's token
-    const page = wiring({ real_update: true })
-    const ls = new Map([['mindpage_github_token', 'browser-tok']])
-    page.context.localStorage = { getItem: k => ls.get(k) ?? null, setItem: (k, v) => ls.set(k, v) }
-    vm.runInContext(pick(['github_token']).join('\n'), page.context)
-    const tokens_seen = []
-    page.context.github_client = tok => (tokens_seen.push(tok), page.github)
+
+  // helper for real github_token + _github_call tests across scan, check_updates, update_item, /update
+  const make_auth_page = ({
+    stored = null,
+    updater_token = undefined,
+    pusher_token = undefined,
+    real_check = true,
+    real_update = true,
+    include_cmd = false,
+  } = {}) => {
+    const page = wiring({ real_check, real_update })
+    const ls = new Map(stored != null ? [['mindpage_github_token', stored]] : [])
+    page.ls = ls
+    if (updater_token !== undefined) page.context._this.global_store.token = updater_token
+    if (pusher_token !== undefined) page.pusher = { global_store: { token: pusher_token }, store: {} }
+    page.context.localStorage = {
+      getItem: k => ls.get(k) ?? null,
+      setItem: (k, v) => ls.set(k, v),
+      removeItem: k => ls.delete(k),
+    }
     page.context.window._grammar = { version: 2, containsOpaqueMarker: () => false, edit: (t, fn) => fn(t) }
     page.context.decodeBase64 = b64 => Buffer.from(b64, 'base64').toString('utf8')
     page.context._parse_label = t => t.match(/^#\S+/)?.[0] ?? ''
-    page.context._parse_tags = () => ({ all: [] })
+    page.context._parse_tags = t => ({ all: [...new Set((t.match(/#[\w/.-]+/g) ?? []))] })
     page.context._resolve_tags = (_, tags) => tags
     page.context._special_tag = () => false
-    page.context._exists = () => true
+    page.context._exists = ref => !!Object.values(page.items).find(i => i.name.toLowerCase() == ref.toLowerCase())
     page.context._autodep_parent = async () => null
     page.context.uniq = xs => [...new Set(xs)]
-    page.github = {
-      repos: {
-        getContent: async () => ({ data: { content: Buffer.from('#a updated body').toString('base64') } }),
-      },
+    page.context.is_promise = v => !!v && typeof v.then == 'function'
+    page.context.lower = s => String(s).toLowerCase()
+    page.context.resolve_embed_path = (p, attr) => (p.startsWith('/') || !attr.path.includes('/', 1) ? p : attr.path.substr(0, attr.path.lastIndexOf('/')) + '/' + p)
+    page.context._items = label => Object.values(page.items).filter(i => i.name == label)
+    page.alerts = []
+    page.context.alert = m => page.alerts.push(m)
+    const to_load = ['github_token']
+    if (include_cmd) to_load.push('_on_command_update')
+    vm.runInContext(pick(to_load).join('\n'), page.context)
+    page.tokens_seen = []
+    page.clients = {}
+    page.context.github_client = tok => {
+      page.tokens_seen.push(tok)
+      return page.clients[tok] ?? page.github
     }
     const it = page.item('#a', 'i1')
     it.attr.sha = 'sha1'
     it.text = '#a old body'
     it.write_accepts = true
     it.read = () => it.text
+    it.write = text => ((it.text = text), true)
+    page.it = it
+    return page
+  }
+  const fetch_wrapped_err = (status, msg = 'Bad credentials') =>
+    Object.assign(new Error(`fetch failed: ${status}`), {
+      status: 500,
+      request: { url: 'https://api.github.com/repos/o/r/commits' },
+      cause: Object.assign(new Error(`fetch failed: ${status}`), { resp: { status }, body: msg }),
+    })
+  const plain_err = (status, msg = 'Bad credentials') =>
+    Object.assign(new Error(msg), { status, request: { url: 'https://api.github.com/repos/o/r/commits' } })
+  const defer = () => {
+    let resolve, reject
+    const promise = new Promise((res, rej) => ((resolve = res), (reject = rej)))
+    return { promise, resolve, reject }
+  }
+
+  {
+    // update_item: a content update writes no token into item.attr (neither during item.write nor
+    // afterward, nor on a refused write rollback), authenticates with the browser's token, and
+    // publishes it to the synced store only after GitHub accepts it
+    const page = make_auth_page({ stored: 'ghp_TEST_browser_2', real_check: false, real_update: true })
+    const pending = defer()
+    page.github = {
+      repos: {
+        getContent: () => pending.promise,
+      },
+    }
     const attrs_at_write = []
-    it.write = text => {
-      attrs_at_write.push({ ...it.attr })
-      it.text = text
+    page.it.write = text => {
+      attrs_at_write.push({ ...page.it.attr })
+      page.it.text = text
       return true
     }
-    const ok = await page.context.update_item(it, { 'a.md': 'sha2' })
+    const run = page.context.update_item(page.it, { 'a.md': 'sha2' })
+    await tick()
     check(
-      'update_item: authenticates from browser store and writes no token into item.attr',
-      [ok, tokens_seen, it.attr.sha, 'token' in it.attr, attrs_at_write.map(a => 'token' in a), it.text],
-      [true, ['browser-tok'], 'sha2', false, [false], '#a updated body']
+      'update_item: synced store stays empty while GitHub request is still in flight',
+      [page.tokens_seen, page.context._this.global_store.token],
+      [['ghp_TEST_browser_2'], undefined]
+    )
+    pending.resolve({ data: { content: Buffer.from('#a updated body').toString('base64') } })
+    const ok = await run
+    check(
+      'update_item: publishes accepted token after GitHub succeeds and writes no token into item.attr',
+      [ok, page.context._this.global_store.token, page.it.attr.sha, 'token' in page.it.attr, attrs_at_write.map(a => 'token' in a), page.it.text],
+      [true, 'ghp_TEST_browser_2', 'sha2', false, [false], '#a updated body']
     )
     // refused write: rolls back sha and still leaves no token property on item.attr
-    it.write = () => false
-    const refused = await page.context.update_item(it, { 'a.md': 'sha3' })
+    page.it.write = () => false
+    page.github.repos.getContent = async () => ({ data: { content: Buffer.from('#a updated body').toString('base64') } })
+    const refused = await page.context.update_item(page.it, { 'a.md': 'sha3' })
     check(
       'update_item: refused write rolls back sha and introduces no token key',
-      [refused, it.attr.sha, 'token' in it.attr],
+      [refused, page.it.attr.sha, 'token' in page.it.attr],
       [false, 'sha2', false]
     )
+  }
+
+  {
+    // refused token (401 plain, 401 fetch-wrapped, 403, 500, network) is NEVER published to synced
+    // store; 401 clears the refused candidate from localStorage, non-401 leaves localStorage intact
+    for (const [label, err, clears_local] of [
+      ['plain 401', plain_err(401), true],
+      ['window.fetch-wrapped 401', fetch_wrapped_err(401), true],
+      ['403 rate limit', fetch_wrapped_err(403, 'rate limit'), false],
+      ['500 server error', plain_err(500, 'server error'), false],
+      ['network failure', new TypeError('Failed to fetch'), false],
+    ]) {
+      const tok = `ghp_TEST_refused_${label.replace(/\W+/g, '_')}`
+      const page = make_auth_page({ stored: tok, real_check: true, real_update: false })
+      page.github = { repos: { listCommits: async () => { throw err } } }
+      let caught = null
+      try {
+        await page.context.check_updates(page.it)
+      } catch (e) {
+        caught = e
+      }
+      check(
+        `check_updates: refused token (${label}) is never published to synced store`,
+        [!!caught, 'token' in page.context._this.global_store, page.ls.get('mindpage_github_token') ?? null],
+        [true, false, clears_local ? null : tok]
+      )
+    }
+
+    // prompted bad token refused with 401: never reaches synced store and is cleared from localStorage
+    const page = make_auth_page({ real_check: true, real_update: false })
+    page.github = { repos: { listCommits: async () => { throw fetch_wrapped_err(401) } } }
+    const p = page.context.check_updates(page.it).catch(e => e)
+    await tick()
+    page.answer('ghp_TEST_prompt_bad_1')
+    const err = await p
+    check(
+      'check_updates: prompted bad token (401) is never published and is cleared from localStorage',
+      [err instanceof Error, 'token' in page.context._this.global_store, page.ls.has('mindpage_github_token')],
+      [true, false, false]
+    )
+  }
+
+  {
+    // on-load scan (init_updater -> scan_installed -> check_updates) and /update (_on_command_update):
+    // accepted token published only after GitHub succeeds; refused token never published
+    const scan_bad = make_auth_page({ stored: 'ghp_TEST_scan_bad', real_check: true, real_update: false })
+    scan_bad.github = { repos: { listCommits: async () => { throw fetch_wrapped_err(401) } } }
+    await scan_bad.init()
+    await tick()
+    check(
+      'on-load scan: refused token (401) is not published and clears localStorage',
+      ['token' in scan_bad.context._this.global_store, scan_bad.ls.has('mindpage_github_token')],
+      [false, false]
+    )
+
+    const scan_ok = make_auth_page({ stored: 'ghp_TEST_scan_ok', real_check: true, real_update: false })
+    const d = defer()
+    scan_ok.github = {
+      repos: {
+        listCommits: () => d.promise,
+        getCommit: async () => ({ data: { files: [{ filename: 'a.md', sha: 'h:#a old body' }] } }),
+      },
+    }
+    const init_p = scan_ok.init()
+    await tick()
+    check('on-load scan: synced store stays empty before GitHub responds', scan_ok.context._this.global_store.token, undefined)
+    d.resolve({ data: [{ sha: 'sha1' }] })
+    await init_p
+    await tick()
+    check('on-load scan: publishes accepted token after GitHub responds OK', scan_ok.context._this.global_store.token, 'ghp_TEST_scan_ok')
+
+    const cmd_bad = make_auth_page({ stored: 'ghp_TEST_cmd_bad', real_check: true, real_update: true, include_cmd: true })
+    cmd_bad.github = { repos: { listCommits: async () => { throw fetch_wrapped_err(401) } } }
+    const cmd_bad_p = cmd_bad.context._on_command_update('#a')
+    await tick()
+    cmd_bad.answer(true) // acknowledge "Update stopped ..." modal
+    await cmd_bad_p
+    check(
+      '/update: refused token (401) is not published and clears localStorage',
+      ['token' in cmd_bad.context._this.global_store, cmd_bad.ls.has('mindpage_github_token')],
+      [false, false]
+    )
+
+    const cmd_ok = make_auth_page({ pusher_token: 'ghp_TEST_pusher_ok', real_check: true, real_update: true, include_cmd: true })
+    cmd_ok.github = { repos: { listCommits: async () => ({ data: [{ sha: 'sha1' }] }) } }
+    const cmd_ok_p = cmd_ok.context._on_command_update('#a')
+    await tick()
+    cmd_ok.answer(true) // acknowledge "Updated 0 of 1 item" modal
+    await cmd_ok_p
+    check(
+      '/update: publishes accepted #pusher fallback token after GitHub succeeds',
+      cmd_ok.context._this.global_store.token,
+      'ghp_TEST_pusher_ok'
+    )
+  }
+
+  {
+    // update_item embed-only path (updates[path] absent) and _autodep_parent 401 path
+    const emb = make_auth_page({ stored: 'ghp_TEST_embed_ok', real_check: false, real_update: true })
+    emb.it.attr.embeds = [{ path: 'e.js', sha: 'e0', body: 'orig' }]
+    emb.it.text = '#a body\n```js:e.js\nold_embed\n```'
+    emb.github = { repos: { getContent: async () => ({ data: { content: Buffer.from('new_embed').toString('base64') } }) } }
+    const ok = await emb.context.update_item(emb.it, { 'e.js': 'e1' })
+    check(
+      'update_item (embed-only): publishes accepted token after embed getContent succeeds',
+      [ok, emb.context._this.global_store.token],
+      [true, 'ghp_TEST_embed_ok']
+    )
+
+    const emb_bad = make_auth_page({ stored: 'ghp_TEST_embed_bad', real_check: false, real_update: true })
+    emb_bad.it.attr.embeds = [{ path: 'e.js', sha: 'e0', body: 'orig' }]
+    emb_bad.it.text = '#a body\n```js:e.js\nold_embed\n```'
+    emb_bad.github = { repos: { getContent: async () => { throw fetch_wrapped_err(401) } } }
+    let caught = null
+    try {
+      await emb_bad.context.update_item(emb_bad.it, { 'e.js': 'e1' })
+    } catch (e) {
+      caught = e
+    }
+    check(
+      'update_item (embed-only): refused token (401) is not published and clears localStorage',
+      [!!caught, 'token' in emb_bad.context._this.global_store, emb_bad.ls.has('mindpage_github_token')],
+      [true, false, false]
+    )
+
+    const auto_401 = make_auth_page({ stored: 'ghp_TEST_autodep_revoked', updater_token: 'ghp_TEST_autodep_revoked', real_check: false, real_update: true })
+    auto_401.github = { repos: { getContent: async () => ({ data: { content: Buffer.from('#a updated').toString('base64') } }) } }
+    auto_401.context._autodep_parent = async () => { throw fetch_wrapped_err(401) }
+    let auto_err = null
+    try {
+      await auto_401.context.update_item(auto_401.it, { 'a.md': 'sha2' })
+    } catch (e) {
+      auto_err = e
+    }
+    check(
+      'update_item (_autodep_parent 401): clears refused token from localStorage and synced store',
+      [!!auto_err, 'token' in auto_401.context._this.global_store, auto_401.ls.has('mindpage_github_token')],
+      [true, false, false]
+    )
+  }
+
+  {
+    // already-stored synced token refused: ONLY 401 clears it; 403, 404, 429, 500, network keep it
+    for (const [label, err] of [
+      ['403', fetch_wrapped_err(403, 'forbidden')],
+      ['404', fetch_wrapped_err(404, 'not found')],
+      ['429', fetch_wrapped_err(429, 'rate limit')],
+      ['500', plain_err(500, 'server error')],
+      ['network', new TypeError('Failed to fetch')],
+    ]) {
+      const page = make_auth_page({ stored: 'ghp_TEST_stored_keep', updater_token: 'ghp_TEST_stored_keep', real_check: true, real_update: false })
+      page.github = { repos: { listCommits: async () => { throw err } } }
+      await page.context.check_updates(page.it).catch(() => {})
+      check(
+        `stored token kept on non-401 (${label})`,
+        [page.context._this.global_store.token, page.ls.get('mindpage_github_token')],
+        ['ghp_TEST_stored_keep', 'ghp_TEST_stored_keep']
+      )
+    }
+    const revoked = make_auth_page({ stored: 'ghp_TEST_stored_revoked', updater_token: 'ghp_TEST_stored_revoked', real_check: true, real_update: false })
+    revoked.github = { repos: { listCommits: async () => { throw fetch_wrapped_err(401) } } }
+    await revoked.context.check_updates(revoked.it).catch(() => {})
+    check(
+      'stored token cleared on HTTP 401 (both synced store and localStorage)',
+      ['token' in revoked.context._this.global_store, revoked.ls.has('mindpage_github_token')],
+      [false, false]
+    )
+    const synced_only = make_auth_page({ updater_token: 'ghp_TEST_synced_only_401', real_check: true, real_update: false })
+    synced_only.github = { repos: { listCommits: async () => { throw plain_err(401) } } }
+    await synced_only.context.check_updates(synced_only.it).catch(() => {})
+    check(
+      'stored synced-only token cleared on HTTP 401',
+      'token' in synced_only.context._this.global_store,
+      false
+    )
+    const typo = make_auth_page({ stored: 'ghp_TEST_local_typo', updater_token: 'ghp_TEST_stored_valid', real_check: true, real_update: false })
+    typo.github = { repos: { listCommits: async () => { throw fetch_wrapped_err(401) } } }
+    await typo.context.check_updates(typo.it).catch(() => {})
+    check(
+      '401 on a different localStorage candidate clears only localStorage, keeping synced store token',
+      [typo.context._this.global_store.token, typo.ls.has('mindpage_github_token')],
+      ['ghp_TEST_stored_valid', false]
+    )
+  }
+
+  {
+    // rotation: replacing an older stored token goes through the same door (refused candidate keeps
+    // old stored token; accepted candidate replaces it only after GitHub answers OK)
+    const page = make_auth_page({ stored: 'ghp_TEST_rot_bad', updater_token: 'ghp_TEST_rot_old', real_check: true, real_update: false })
+    page.clients['ghp_TEST_rot_bad'] = { repos: { listCommits: async () => { throw fetch_wrapped_err(401) } } }
+    await page.context.check_updates(page.it).catch(() => {})
+    check(
+      'rotation: refused replacement leaves older stored token intact',
+      [page.context._this.global_store.token, page.ls.has('mindpage_github_token')],
+      ['ghp_TEST_rot_old', false]
+    )
+    page.ls.set('mindpage_github_token', 'ghp_TEST_rot_new')
+    const d = defer()
+    page.clients['ghp_TEST_rot_new'] = { repos: { listCommits: () => d.promise } }
+    const p = page.context.check_updates(page.it)
+    await tick()
+    check('rotation: older stored token remains while new token call is in flight', page.context._this.global_store.token, 'ghp_TEST_rot_old')
+    d.resolve({ data: [{ sha: 'sha1' }] })
+    await p
+    check('rotation: accepted new token replaces older stored token after success', page.context._this.global_store.token, 'ghp_TEST_rot_new')
+  }
+
+  {
+    // late completion of an older call must NOT overwrite a newer token (nor clear it on late 401)
+    const page = make_auth_page({ stored: 'ghp_TEST_race_old', real_check: true, real_update: false })
+    const old_call = defer()
+    const new_call = defer()
+    page.clients['ghp_TEST_race_old'] = { repos: { listCommits: () => old_call.promise } }
+    page.clients['ghp_TEST_race_new'] = { repos: { listCommits: () => new_call.promise } }
+    const p1 = page.context.check_updates(page.it)
+    await tick()
+    page.ls.set('mindpage_github_token', 'ghp_TEST_race_new')
+    const p2 = page.context.check_updates(page.it)
+    await tick()
+    new_call.resolve({ data: [{ sha: 'sha1' }] })
+    await p2
+    check('late completion: newer call published newer token first', page.context._this.global_store.token, 'ghp_TEST_race_new')
+    old_call.resolve({ data: [{ sha: 'sha1' }] })
+    await p1
+    check('late completion: older call resolving later does not overwrite newer token', page.context._this.global_store.token, 'ghp_TEST_race_new')
+
+    // older call completing after localStorage rotated before the newer call even ran
+    const page2 = make_auth_page({ stored: 'ghp_TEST_race2_old', real_check: true, real_update: false })
+    const d2 = defer()
+    page2.clients['ghp_TEST_race2_old'] = { repos: { listCommits: () => d2.promise } }
+    const p_old = page2.context.check_updates(page2.it)
+    await tick()
+    page2.ls.set('mindpage_github_token', 'ghp_TEST_race2_new')
+    d2.resolve({ data: [{ sha: 'sha1' }] })
+    await p_old
+    check('late completion: older call does not publish once localStorage moved to a newer candidate', 'token' in page2.context._this.global_store, false)
+
+    // older call completing after remote sync updated the synced store (empty localStorage)
+    const page3 = make_auth_page({ updater_token: 'ghp_TEST_sync_old', real_check: true, real_update: false })
+    const d3 = defer()
+    page3.clients['ghp_TEST_sync_old'] = { repos: { listCommits: () => d3.promise } }
+    const p_sync = page3.context.check_updates(page3.it)
+    await tick()
+    page3.context._this.global_store.token = 'ghp_TEST_sync_remote'
+    d3.resolve({ data: [{ sha: 'sha1' }] })
+    await p_sync
+    check('late completion: older call does not overwrite remotely synced newer token', page3.context._this.global_store.token, 'ghp_TEST_sync_remote')
+
+    // late 401 of an older call must NOT clear a newer token
+    const page4 = make_auth_page({ stored: 'ghp_TEST_late401_old', updater_token: 'ghp_TEST_late401_old', real_check: true, real_update: false })
+    const d4 = defer()
+    page4.clients['ghp_TEST_late401_old'] = { repos: { listCommits: () => d4.promise } }
+    page4.clients['ghp_TEST_late401_new'] = { repos: { listCommits: async () => ({ data: [{ sha: 'sha1' }] }) } }
+    const p4_old = page4.context.check_updates(page4.it).catch(() => {})
+    await tick()
+    page4.ls.set('mindpage_github_token', 'ghp_TEST_late401_new')
+    await page4.context.check_updates(page4.it)
+    d4.reject(fetch_wrapped_err(401))
+    await p4_old
+    check(
+      'late 401: older call failing with 401 leaves newer token intact in both slots',
+      [page4.context._this.global_store.token, page4.ls.get('mindpage_github_token')],
+      ['ghp_TEST_late401_new', 'ghp_TEST_late401_new']
+    )
+  }
+
+  {
+    // dependency install: issues no token in command text, box history, modals, logs, or error
+    // lines; ensures localStorage holds the accepted token when initially empty (synced store)
+    const MARKER = 'ghp_TEST_DEP_MARKER_7c4e'
+    const page = make_auth_page({ updater_token: MARKER, real_check: false, real_update: true })
+    page.context._this.store.modified_ids = []
+    const commands = []
+    const history = []
+    const auth_used_by_install = []
+    page.context.MindBox = {
+      create: cmd => {
+        commands.push(cmd)
+        history.unshift(cmd.trim()) // mirrors index.svelte onEditorDone when emulate_button: true
+        const before_arrow = cmd.slice('/_install '.length, cmd.indexOf('<-')).trim()
+        const [dep_path, repo, branch, owner, cmd_tok] = before_arrow.split(/\s+/)
+        const resolved_tok = cmd_tok || page.context.localStorage.getItem('mindpage_github_token')
+        auth_used_by_install.push({ dep_path, repo, branch, owner, cmd_tok: cmd_tok ?? null, resolved_tok })
+        const dep = page.item('#' + dep_path, 'i_dep')
+        return Promise.resolve(dep)
+      },
+    }
+    page.github = {
+      repos: {
+        getContent: async () => ({ data: { content: Buffer.from('#a body using #dep').toString('base64') } }),
+      },
+    }
+    const run = page.context.update_item(page.it, { 'a.md': 'sha2' })
+    await tick()
+    page.answer(true) // confirm missing dependency install
+    const ok = await run
+    const all_text = [
+      ...commands,
+      ...history,
+      ...page.modals.map(m => m.content),
+      ...page.logs.map(([, msg]) => String(msg)),
+    ]
+    check(
+      'dependency install: command omits token and seeds localStorage from accepted synced token',
+      [ok, commands, history, auth_used_by_install, page.ls.get('mindpage_github_token')],
+      [
+        true,
+        ['/_install dep r master o <- #a'],
+        ['/_install dep r master o <- #a'],
+        [{ dep_path: 'dep', repo: 'r', branch: 'master', owner: 'o', cmd_tok: null, resolved_tok: MARKER }],
+        MARKER,
+      ]
+    )
+    check(
+      'dependency install: marker absent from issued command, box history, modals, and logs',
+      all_text.filter(s => s.includes(MARKER)),
+      []
+    )
+
+    // dependency install with concurrent rotation into localStorage during confirm modal: never
+    // overwrites the newer localStorage token with the older accepted token
+    const OLD = 'ghp_TEST_DEP_OLD_1'
+    const NEW = 'ghp_TEST_DEP_NEW_2'
+    const rot_page = make_auth_page({ updater_token: OLD, real_check: false, real_update: true })
+    rot_page.context._this.store.modified_ids = []
+    const rot_cmds = []
+    rot_page.context.MindBox = {
+      create: cmd => {
+        rot_cmds.push(cmd)
+        return Promise.resolve(rot_page.item('#dep', 'i_dep'))
+      },
+    }
+    rot_page.github = {
+      repos: {
+        getContent: async () => ({ data: { content: Buffer.from('#a body using #dep').toString('base64') } }),
+      },
+    }
+    const rot_run = rot_page.context.update_item(rot_page.it, { 'a.md': 'sha2' })
+    await tick()
+    rot_page.ls.set('mindpage_github_token', NEW) // rotated while modal was open
+    rot_page.answer(true)
+    await rot_run
+    check(
+      'dependency install: does not overwrite newer localStorage token placed during confirm modal',
+      [rot_page.ls.get('mindpage_github_token'), rot_cmds.some(c => c.includes(OLD) || c.includes(NEW))],
+      [NEW, false]
+    )
+
+    // dependency install failure paths: no token in command, history, logs, or error messages
+    for (const [label, create_fn] of [
+      ['null return', () => Promise.resolve(null)],
+      ['non-promise return', () => 'bad'],
+      ['mismatched name', () => Promise.resolve({ name: '#other' })],
+      ['rejected promise', () => Promise.reject(new Error('install failed for dep.md: 503'))],
+    ]) {
+      const fp = make_auth_page({ stored: MARKER, real_check: false, real_update: true })
+      fp.context._this.store.modified_ids = []
+      const f_cmds = []
+      const f_hist = []
+      fp.context.MindBox = {
+        create: cmd => {
+          f_cmds.push(cmd)
+          f_hist.unshift(cmd.trim())
+          return create_fn()
+        },
+      }
+      fp.github = {
+        repos: {
+          getContent: async () => ({ data: { content: Buffer.from('#a body using #dep').toString('base64') } }),
+        },
+      }
+      let thrown = ''
+      const f_run = fp.context.update_item(fp.it, { 'a.md': 'sha2' }).catch(e => ((thrown = String(e)), false))
+      await tick()
+      fp.answer(true)
+      const res = await f_run
+      const sweep = [
+        ...f_cmds,
+        ...f_hist,
+        ...fp.modals.map(m => m.content),
+        ...fp.logs.map(([, msg]) => String(msg)),
+        thrown,
+      ]
+      check(
+        `dependency install failure (${label}): marker absent from command, history, logs, and errors`,
+        [res, f_cmds.length, sweep.filter(s => s.includes(MARKER))],
+        [false, 1, []]
+      )
+    }
   }
 }
 

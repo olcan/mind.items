@@ -527,8 +527,53 @@ async function github_token() {
     })
     if (token) localStorage.setItem('mindpage_github_token', token)
   }
-  // save token in global store if missing there
-  return token ? (_this.global_store.token = token) : null
+  // candidate is published to the synced store only after a GitHub call succeeds (see _github_call)
+  return token || null
+}
+
+// real HTTP status from an Octokit or fetch error: mind.page's window.fetch throws on non-OK
+// responses ({ resp }), which Octokit rewraps as status-500 RequestError with cause = that error
+function _github_error_status(e) {
+  return e?.cause?.resp?.status ?? e?.resp?.status ?? e?.status ?? null
+}
+
+// current candidate token in github_token()'s lookup order, without prompting
+function _current_github_token() {
+  if (typeof window != 'undefined' && window._shared_origin) return null
+  const ls = typeof localStorage != 'undefined' ? localStorage.getItem('mindpage_github_token') : null
+  if (ls) return ls
+  const own = (_this._global_store ?? _this.global_store).token
+  if (own) return own
+  const pusher = _item('#pusher', { silent: true })
+  return (pusher?._global_store ?? pusher?.global_store)?.token || null
+}
+
+// publish an accepted token to the synced store only while it is still the current candidate
+function _publish_github_token(token) {
+  if (!token || _current_github_token() !== token) return
+  if ((_this._global_store ?? _this.global_store).token !== token) _this.global_store.token = token
+}
+
+// clear a token that GitHub explicitly rejected (HTTP 401) when a slot still holds that exact
+// token; non-401 failures (403, 404, 429, 5xx, network) leave stored tokens intact
+function _clear_refused_github_token(token) {
+  if (!token || (typeof window != 'undefined' && window._shared_origin)) return
+  if (typeof localStorage != 'undefined' && localStorage.getItem('mindpage_github_token') === token)
+    localStorage.removeItem?.('mindpage_github_token')
+  if ((_this._global_store ?? _this.global_store).token === token) delete _this.global_store.token
+}
+
+// run one authenticated GitHub call: publish the token after success if still current, or clear
+// it on an explicit 401 refusal
+async function _github_call(token, fn) {
+  try {
+    const result = await fn()
+    _publish_github_token(token)
+    return result
+  } catch (e) {
+    if (_github_error_status(e) == 401) _clear_refused_github_token(token)
+    throw e
+  }
 }
 
 // computes github sha, see https://stackoverflow.com/a/39874235
@@ -671,7 +716,11 @@ async function check_updates(item, mark_pushables = false) {
     // 2026-09-23). A single-path item's one query is consistent by itself: no extra call
     if (attr.embeds?.length) {
       await pace_github_call()
-      at = (await github.repos.listCommits({ owner, repo, sha: attr.branch, per_page: 1 }))?.data?.[0]?.sha
+      at = (
+        await _github_call(token, () =>
+          github.repos.listCommits({ owner, repo, sha: attr.branch, per_page: 1 })
+        )
+      )?.data?.[0]?.sha
       if (!at) throw new Error(`no commit at ${source}`)
       if (outdated()) return null
     }
@@ -679,11 +728,13 @@ async function check_updates(item, mark_pushables = false) {
     await pace_github_call()
     const {
       data: [{ sha }],
-    } = await github.repos.listCommits({
-      ...attr,
-      sha: at,
-      per_page: 1,
-    })
+    } = await _github_call(token, () =>
+      github.repos.listCommits({
+        ...attr,
+        sha: at,
+        per_page: 1,
+      })
+    )
     if (outdated()) return null
     // _this.debug(`listCommits returned sha ${sha} for ${path}`)
     if (sha != attr.sha) updates[path] = sha
@@ -692,7 +743,7 @@ async function check_updates(item, mark_pushables = false) {
       await pace_github_call()
       const {
         data: { files },
-      } = await github.repos.getCommit({ ...attr, ref: attr.sha })
+      } = await _github_call(token, () => github.repos.getCommit({ ...attr, ref: attr.sha }))
       if (outdated()) return null
       const file_sha = files.find(f => f.filename == path)?.sha
       let text = item.text
@@ -760,12 +811,14 @@ async function check_updates(item, mark_pushables = false) {
         // NOTE: there may be no commit/sha for new embeds
         await pace_github_call()
         const sha = (
-          await github.repos.listCommits({
-            ...attr,
-            path: embed.path,
-            sha: at,
-            per_page: 1,
-          })
+          await _github_call(token, () =>
+            github.repos.listCommits({
+              ...attr,
+              path: embed.path,
+              sha: at,
+              per_page: 1,
+            })
+          )
         )?.data[0]?.sha
         if (outdated()) return null
         // _this.debug(`listCommits returned sha ${sha} for ${embed.path}`)
@@ -780,7 +833,9 @@ async function check_updates(item, mark_pushables = false) {
             await pace_github_call()
             const {
               data: { files },
-            } = await github.repos.getCommit({ ...attr, ref: embed.sha })
+            } = await _github_call(token, () =>
+              github.repos.getCommit({ ...attr, ref: embed.sha })
+            )
             if (outdated()) return null
             const file_sha = files.find(f => f.filename == embed.path)?.sha
             if (file_sha != github_sha(embed_text[embed.path])) {
@@ -910,12 +965,14 @@ async function update_item(item, updates) {
       await pace_github_call()
       text = decodeBase64(
         (
-          await github.repos.getContent({
-            owner,
-            repo,
-            ref: sha, // content in latest commit
-            path,
-          })
+          await _github_call(token, () =>
+            github.repos.getContent({
+              owner,
+              repo,
+              ref: sha, // content in latest commit
+              path,
+            })
+          )
         )?.data?.content ?? ''
       )
 
@@ -974,7 +1031,13 @@ async function update_item(item, updates) {
         // item's closure; a missing parent rides the same confirm/install/restart flow below.
         // guarded so stale app clients without the seam keep the old text-tags-only behavior
         if (empty(missing_deps) && typeof _autodep_parent == 'function') {
-          const parent = await _autodep_parent({ label, text, owner, repo, branch, path, token })
+          let parent
+          try {
+            parent = await _autodep_parent({ label, text, owner, repo, branch, path, token })
+          } catch (e) {
+            if (_github_error_status(e) == 401) _clear_refused_github_token(token)
+            throw e
+          }
           if (parent && !_exists(parent)) {
             deps.push(parent) // installed by the deps loop below
             missing_deps = [parent]
@@ -1001,6 +1064,15 @@ async function update_item(item, updates) {
             )
             return false
           }
+          // ensure this device's localStorage holds the accepted token so /_install reads it
+          // without carrying the token in the command text (never overwriting a newer token)
+          if (
+            !(typeof window != 'undefined' && window._shared_origin) &&
+            typeof localStorage != 'undefined' &&
+            !localStorage.getItem('mindpage_github_token') &&
+            _current_github_token() === token
+          )
+            localStorage.setItem('mindpage_github_token', token)
           for (let dep of deps) {
             if (_exists(dep)) {
               if (!_exists(dep, false /*allow_multiple*/))
@@ -1009,9 +1081,7 @@ async function update_item(item, updates) {
             }
             _this.log(`installing dependency ${dep} for ${label} ...`)
             const dep_path = dep.slice(1) // path assumed same as tag
-            const command = `/_install ${dep_path} ${repo} ${branch} ${owner} ${
-              token || ''
-            } <- ${label}`
+            const command = `/_install ${dep_path} ${repo} ${branch} ${owner} <- ${label}`
             const install = MindBox.create(command) // trigger install
             if (!is_promise(install))
               throw new Error(`invalid return from /_install command`)
@@ -1096,12 +1166,14 @@ async function update_item(item, updates) {
           await pace_github_call()
           embed_text[path] = decodeBase64(
             (
-              await github.repos.getContent({
-                owner,
-                repo,
-                ref: sha, // content in latest commit
-                path,
-              })
+              await _github_call(token, () =>
+                github.repos.getContent({
+                  owner,
+                  repo,
+                  ref: sha, // content in latest commit
+                  path,
+                })
+              )
             )?.data?.content ?? ''
           )
         }
