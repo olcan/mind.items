@@ -26,9 +26,12 @@
 // beside `window._key_buttons_guests`, for ONE button drawn by this item in its own look in the
 // full-width bottom strip (the phone's layout and a narrow window's strip; never in the
 // keyboard device's lower-right piece or while an on-screen keyboard is up). The caller places
-// data on `window._key_buttons_pill` (`{ name, icon, box, fill, label, title, on, sheet, press,
-// change }`) and calls `window._key_buttons?.pill?.()` whenever the registration is created,
-// updated, or withdrawn (deleted). Elements are built from the data (never parsed as markup):
+// data on `window._key_buttons_pill` (`{ name, icon, box, fill, label, title, on, sheet, tint,
+// mark, press, change }`) and calls `window._key_buttons?.pill?.()` whenever the registration is
+// created, updated, or withdrawn (deleted). Optional `tint` (`'active'`) and `mark` (`'rec',
+// 'wait', 'read', 'pause', 'draft', 'armed'`) style the folded pill alone and never set `on` or
+// `sheet` (leaving toolbar glass, frame and hit-testing unchanged); older callers omit them.
+// Elements are built from the data (never parsed as markup):
 // the icon always, the label only where it fits without cutting; never narrower than a row
 // button (round when no wider). `change({ drawn, height, glass, layer })` is called whenever
 // `drawn`, the toolbar's `height` (one floor, or two with a guest group on a second floor),
@@ -142,6 +145,8 @@ const KEY_BUTTONS_RESET = {
   title: 'Clear the box and scroll to the top',
   icon: 'M3 2.5h10M4.5 6.5l7 7M11.5 6.5l-7 7',
 }
+const KEY_BUTTONS_PILL_MARKS = new Set(['rec', 'wait', 'read', 'pause', 'draft', 'armed'])
+const KEY_BUTTONS_PILL_CUE_ICON = 'M3 10.5V8a5 5 0 0 1 10 0v2.5M3 9.5h2v3.5H3zM11 9.5h2v3.5h-2z'
 
 // the look, in CSS pixels: a row along the window's bottom edge that ends left of the #vault
 // item's sparkle (a 24 px circle at right 14 and bottom 10, vault.md) and is centred on it. The
@@ -725,11 +730,19 @@ function key_buttons_css(look, guests = 0, strip = 0, split = false, floor = 0, 
 .key-buttons-pill[hidden], .key-buttons-pill-label[hidden] { display: none }
 .key-buttons-pill:focus { outline: none }
 .key-buttons-pill:focus-visible { outline: 1px solid currentColor }
-@media (hover: hover) { .key-buttons-pill:hover { background: #333 } }
+.key-buttons-pill.marked { gap: 4px }
+.key-buttons-pill.round.marked { gap: 2px }
+.key-buttons-pill.active { background: rgba(43, 125, 233, 0.38); box-shadow: inset 0 0 0 1px #5ca2ff, 0 1px 4px rgba(0, 0, 0, 0.5) }
+@media (hover: hover) { .key-buttons-pill:hover { background: #333 } .key-buttons-pill.active:hover { background: rgba(43, 125, 233, 0.48) } }
 .key-buttons-pill:active, .key-buttons-pill.on { background: ${look.pressed} }
 .key-buttons-pill > svg { flex: none; display: block; width: ${look.icon}px; height: ${look.icon}px; fill: none; stroke: currentColor; stroke-width: ${look.line}; stroke-linecap: round; stroke-linejoin: round; pointer-events: none }
 .key-buttons-pill.desktop > svg { width: ${look.reload.icon}px; height: ${look.reload.icon}px }
 .key-buttons-pill.fill > svg { fill: currentColor; stroke: none }
+.key-buttons-pill-rec { fill: #ff4d4d; stroke: none }
+.key-buttons-pill-dot { fill: currentColor; stroke: none }
+.key-buttons-pill-draft { flex: none; width: 6px; height: 6px; border-radius: 50%; background: #ffcf7a; pointer-events: none }
+.key-buttons-pill > svg.key-buttons-pill-cue { width: 11px; height: 11px; opacity: 0.75 }
+.key-buttons-pill.desktop > svg.key-buttons-pill-cue { width: 10px; height: 10px }
 .key-buttons-pill-label { flex: none; pointer-events: none }
 .key-buttons-bg > .key-buttons-bg-floor { display: none; position: absolute; left: 0; box-sizing: border-box; border: 0; background: none; box-shadow: none; pointer-events: none }
 .key-buttons-bg.floor > .key-buttons-bg-floor { display: block }
@@ -1717,21 +1730,26 @@ function key_buttons_create() {
           bottom: box.bottom + 'px',
           height: box.height + 'px',
         })
+        const has_mark = spec.mark === 'draft' || spec.mark === 'armed'
         const base_cls =
           'key-buttons-pill' +
           (desktop_pill ? ' desktop' : '') +
           (spec.on ? ' on' : '') +
+          (spec.tint === 'active' ? ' active' : '') +
+          (has_mark ? ' marked' : '') +
+          (has_mark && box.round ? ' round' : '') +
           (spec.fill ? ' fill' : '')
         let show_label = false
         if (spec.label && !box.round) {
           const pad = desktop_pill ? 7 : 8
           const gap = 4
           const char_w = desktop_pill ? 6.5 : 7
+          const mark_w = spec.mark === 'draft' ? 6 + gap : spec.mark === 'armed' ? (desktop_pill ? 10 : 11) + gap : 0
           pill_label.hidden = false
           pill.className = base_cls + ' labeled'
           const lw = pill_label.getBoundingClientRect?.().width ?? 0
-          if (lw > 0) show_label = box.icon + gap + Math.ceil(lw) + 2 * pad <= box.width
-          else show_label = box.icon + gap + spec.label.length * char_w + 2 * pad <= box.width
+          if (lw > 0) show_label = box.icon + mark_w + gap + Math.ceil(lw) + 2 * pad <= box.width
+          else show_label = box.icon + mark_w + gap + spec.label.length * char_w + 2 * pad <= box.width
         }
         pill_label.hidden = !show_label
         pill.className = base_cls + (show_label ? ' labeled' : '')
@@ -1841,8 +1859,8 @@ function key_buttons_create() {
     self.show()
   }
   // the single pill button, from what another item has put on window._key_buttons_pill:
-  // { name, icon, box, fill, label, title, on, press, change }. Elements are built from data
-  // (never parsed as markup). Deleting window._key_buttons_pill and calling this withdraws it
+  // { name, icon, box, fill, label, title, on, sheet, tint, mark, press, change }. Elements are
+  // built from data (never parsed as markup). Deleting window._key_buttons_pill withdraws it
   self.pill = () => {
     if (self.disposed) return
     const raw = window._key_buttons_pill
@@ -1851,6 +1869,9 @@ function key_buttons_create() {
       self.pill_spec = null
       self.pill_notified = null
       pill.hidden = true
+      pill.className = 'key-buttons-pill'
+      delete pill.dataset.mark
+      pill_svg_key = ''
       self.pill_box = null
       self.pill_drawn = false
       self.pill_height = 0
@@ -1872,22 +1893,60 @@ function key_buttons_create() {
     const title = typeof raw.title == 'string' ? raw.title : ''
     const on = !!raw.on
     const sheet = !!raw.sheet
+    const tint = raw.tint === 'active' ? 'active' : ''
+    const mark = typeof raw.mark == 'string' && KEY_BUTTONS_PILL_MARKS.has(raw.mark) ? raw.mark : ''
     const change = typeof raw.change == 'function' ? raw.change : null
-    self.pill_spec = { name, icon, box, fill, label, title, on, sheet, press: raw.press, change }
+    self.pill_spec = { name, icon, box, fill, label, title, on, sheet, tint, mark, press: raw.press, change }
     pill.dataset.pill = name
+    if (mark) pill.dataset.mark = mark
+    else delete pill.dataset.mark
     pill.title = title
     pill.setAttribute('aria-label', title || label || name)
     pill.setAttribute('aria-pressed', on ? 'true' : 'false')
-    const svg_key = `${box}|${icon}`
+    const svg_key = `${box}|${icon}|${mark}`
     if (svg_key !== pill_svg_key) {
       pill_svg_key = svg_key
-      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+      const ns = 'http://www.w3.org/2000/svg'
+      const svg = document.createElementNS(ns, 'svg')
       svg.setAttribute('viewBox', `0 0 ${box} ${box}`)
       svg.setAttribute('aria-hidden', 'true')
-      const path = document.createElementNS('http://www.w3.org/2000/svg', 'path')
-      path.setAttribute('d', icon)
-      svg.appendChild(path)
-      pill.replaceChildren(svg, pill_label)
+      if (mark === 'wait') {
+        for (const cx of ['3.5', '8', '12.5']) {
+          const dot = document.createElementNS(ns, 'circle')
+          dot.setAttribute('class', 'key-buttons-pill-dot')
+          dot.setAttribute('cx', cx)
+          dot.setAttribute('cy', '8')
+          dot.setAttribute('r', '1.3')
+          svg.appendChild(dot)
+        }
+      } else {
+        const path = document.createElementNS(ns, 'path')
+        path.setAttribute('d', icon)
+        svg.appendChild(path)
+        if (mark === 'rec') {
+          const rec = document.createElementNS(ns, 'circle')
+          rec.setAttribute('class', 'key-buttons-pill-rec')
+          rec.setAttribute('cx', '13')
+          rec.setAttribute('cy', '3')
+          rec.setAttribute('r', '2.2')
+          svg.appendChild(rec)
+        }
+      }
+      let mark_el = null
+      if (mark === 'draft') {
+        mark_el = document.createElement('span')
+        mark_el.className = 'key-buttons-pill-draft'
+        mark_el.setAttribute('aria-hidden', 'true')
+      } else if (mark === 'armed') {
+        mark_el = document.createElementNS(ns, 'svg')
+        mark_el.setAttribute('class', 'key-buttons-pill-cue')
+        mark_el.setAttribute('viewBox', '0 0 16 16')
+        mark_el.setAttribute('aria-hidden', 'true')
+        const p = document.createElementNS(ns, 'path')
+        p.setAttribute('d', KEY_BUTTONS_PILL_CUE_ICON)
+        mark_el.appendChild(p)
+      }
+      pill.replaceChildren(...(mark_el ? [svg, mark_el, pill_label] : [svg, pill_label]))
     }
     pill_label.textContent = label
     self.show()
