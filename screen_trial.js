@@ -25,9 +25,10 @@
 //   the layer shows that what lies under it is out of reach. The line's `tap N` is the highest
 //   point (px from the window's top) that any tap reached since the start, `-` before the first
 // - box: under a Home Screen icon of the `t` address, where the app rests the box below the status
-//   bar: the box's own frame reaches up under the bar (its padding takes the bar's height, in place
-//   of an empty strip above the frame), and the Create and Clear buttons are cut at the bar's lower
-//   edge, as the screen's edge cuts them elsewhere. Does nothing under another icon or in a tab.
+//   bar: the strip above the box is the page's own padding above the box (the header is pulled up
+//   over it and lets taps through, so the padding takes them and the history shows over it), and
+//   the Create and Clear buttons are cut by the bar's lower edge as they move, as the screen's edge
+//   cuts them elsewhere. Does nothing under another icon or in a tab. Reload after switching.
 // - log: writes the numbers now (for a state the panel cannot notice, like an open voice panel)
 // The choices are kept in localStorage under one key. Switching all off restores the page as it
 // was, and deleting this item ends every trial at the next reload.
@@ -67,12 +68,13 @@ body::before { content: ''; position: fixed; z-index: 2147482000; top: 0; left: 
 const SCREEN_TRIAL_FROST_CSS = `
 body::before { content: ''; position: fixed; z-index: 2147482000; top: 0; left: 0; right: 0; height: env(safe-area-inset-top, 0px); background: rgba(255, 255, 255, 0.08); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); pointer-events: none }
 `
-// the box's own frame up under the bar, and its two buttons cut at the bar's lower edge (16 px: what
-// the screen's edge cuts off them where the frame starts at the top)
+// the header pulled up over the page's own padding above it by the bar's height (the app's padding
+// of that height stays), with taps passing through its own area to that padding; the history hangs
+// from the box's frame again. The two buttons' cut moves with them: see `cut` below
 const SCREEN_TRIAL_BOX_CSS = `
-html[data-translucent='active'] .header { padding-top: 0 !important }
-html[data-translucent='active'] .header .header-container { padding-top: calc(10px + env(safe-area-inset-top, 0px)) !important }
-html[data-translucent='active'] .header .editor .buttons { -webkit-clip-path: inset(16px 0 0 0) !important; clip-path: inset(16px 0 0 0) !important }
+html[data-translucent='active'] .header { margin-top: calc(-1 * env(safe-area-inset-top, 0px)) !important; padding-top: env(safe-area-inset-top, 0px) !important; pointer-events: none !important }
+html[data-translucent='active'] .header > * { pointer-events: auto }
+html[data-translucent='active'] .header .history { top: env(safe-area-inset-top, 0px) !important }
 `
 const SCREEN_TRIAL_PAD_CSS = `
 body { box-sizing: border-box; padding-top: env(safe-area-inset-top, 0px); padding-left: env(safe-area-inset-left, 0px); padding-right: env(safe-area-inset-right, 0px) }
@@ -253,6 +255,39 @@ function screen_trial_create() {
       SCREEN_TRIAL_CSS + (self.on.pad ? SCREEN_TRIAL_PAD_CSS : '') + (self.on.tall ? SCREEN_TRIAL_TALL_CSS : '') + (self.on.frost ? SCREEN_TRIAL_FROST_CSS : self.on.veil ? SCREEN_TRIAL_VEIL_CSS : '') + (self.on.box ? SCREEN_TRIAL_BOX_CSS : '')
     for (const name of SCREEN_TRIAL_NAMES) buttons[name].className = self.on[name] ? 'on' : ''
     self.hint()
+    self.inset = null
+    self.cut()
+  }
+  // the box's two buttons cut by the bar's lower edge wherever they are (box): what lies above that
+  // line is clipped off them, as the screen's edge clips them where no bar lies over the page
+  self.cut = () => {
+    try {
+      const row = document.querySelector('.header .editor .buttons')
+      if (!row) return
+      let cut = 0
+      if (self.on.box && document.documentElement.dataset.translucent === 'active') {
+        if (self.inset == null) self.inset = screen_trial_px('env(safe-area-inset-top, 0px)')
+        const rect = row.getBoundingClientRect()
+        cut = Math.max(0, Math.min(rect.height, self.inset - rect.top))
+      }
+      const want = cut > 0 ? `inset(${Math.round(cut * 10) / 10}px 0 0 0)` : ''
+      if (row.__screen_trial_cut === want) return
+      row.__screen_trial_cut = want
+      row.style.setProperty('-webkit-clip-path', want)
+      row.style.setProperty('clip-path', want)
+    } catch {}
+  }
+  // (box) the header's own top moves with the switch: a page that rested at the header is put there again
+  self.rest = () => {
+    try {
+      const header = document.querySelector('.header')
+      if (!header || document.documentElement.dataset.translucent !== 'active') return
+      if (self.inset == null) self.inset = screen_trial_px('env(safe-area-inset-top, 0px)')
+      const top = header.offsetTop
+      const now = document.body.scrollTop
+      if (now != top && Math.abs(now - top) <= self.inset + 2) document.body.scrollTo(0, top)
+      self.cut()
+    } catch {}
   }
   self.hint = () => {
     try {
@@ -326,6 +361,7 @@ function screen_trial_create() {
       self.on[name] = !self.on[name]
       screen_trial_save(self.on)
       self.apply()
+      if (name == 'box') setTimeout(self.rest, 50)
       self.runs = 0
       self.soon(name, 400)
     })
@@ -336,6 +372,9 @@ function screen_trial_create() {
     self.watch('turn')
   })
   window.addEventListener('resize', () => self.watch('size'))
+  // the buttons' cut follows every scroll of the page and every change of the window
+  document.addEventListener('scroll', () => self.cut(), { capture: true, passive: true })
+  window.addEventListener('resize', () => ((self.inset = null), self.cut()))
   // the app brought back to the front: the owner found the page displaced also without a turn
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState != 'visible') return
@@ -360,6 +399,7 @@ function screen_trial_create() {
   const coarse = typeof window.matchMedia == 'function' && window.matchMedia('(pointer: coarse)').matches
   if (navigator.standalone === undefined && !coarse) panel.hidden = true
   self.apply()
+  if (self.on.box) for (const after of [300, 1500]) setTimeout(self.rest, after)
   self.watch('start')
   for (const after of [8, 20])
     setTimeout(() => {
