@@ -6814,6 +6814,8 @@ const SEND_SAVE_MS = 10 * 1000 // unsaved-item wait deadline by the clock
 const SEND_HELLO_MS = 30 * 1000 // a window says that it is there this often (a hidden tab's timers run about once a minute)
 // A sleep or freeze (clock jump over RESUME_GAP_MS) is not counted as silence toward SEND_STALE_MS.
 const SEND_STALE_MS = 2 * 60 * 1000 // a window not heard from for this long is taken to be gone
+const SEND_LOG_START_MS = 30 * 1000 // first coarse-pointer channel record line after page start
+const SEND_LOG_LIMIT_MS = 10 * 60 * 1000 // at most one coarse-pointer channel record line per window
 
 const _send_account = () => (typeof window != 'undefined' ? (window._user?.uid ?? null) : null)
 
@@ -7781,6 +7783,7 @@ function _start_windows() {
       if (document.body.scrollTop > top) _hold_scroll(document.body.scrollTop)
     }
     if (lcChanged || yielded || look() != before || windows.shown !== prevShown) _bin_buttons(_selected_item())
+    log_windows()
   }
   const acted = () => { windows.acted++ }
   for (const type of ['wheel', 'touchstart', 'pointerdown', 'keydown', 'popstate', 'resize']) window.addEventListener(type, acted, { capture: true, passive: true })
@@ -7795,6 +7798,36 @@ function _start_windows() {
     if (gap < 0 || gap > RESUME_GAP_MS) for (const p of windows.peers.values()) p.seen += gap
   }
   windows.awake = awake
+  // on a coarse-pointer device, emit one numbers-only record line via the item's `warn` ~30 s
+  // after start and again when the live peer count changes (at most once in 10 minutes), skipping
+  // a lone wide window (!peers && w >= 500) before recording state so its first join still logs
+  let log_ready = false
+  let log_at = -Infinity
+  let log_peers = null
+  const coarse_pointer = () => {
+    try { return !!window.matchMedia?.('(pointer: coarse)')?.matches } catch { return false }
+  }
+  const log_windows = (now = Date.now()) => {
+    if (!log_ready || windows.hidden || _notify_account_left() || _notify_fixed_view() || !coarse_pointer()) return
+    awake(now)
+    let peers = 0
+    for (const p of windows.peers.values()) if (now - p.seen <= SEND_STALE_MS) peers++
+    const w = Math.round(Number(window.innerWidth) || 0)
+    if (!peers && w >= 500) return
+    if (peers === log_peers || now - log_at < SEND_LOG_LIMIT_MS) return
+    log_peers = peers
+    log_at = now
+    const bar = document.querySelector('.key-buttons-guests')
+    let btn = bar && !bar.hidden ? [...bar.children].find(b => (b.dataset?.guest ?? b.getAttribute?.('data-guest')) == 'window' && !b.hidden) : null
+    if (!btn) {
+      const ownBar = document.querySelector('.todoer-bin-buttons')
+      btn = ownBar && !ownBar.hidden ? ownBar.querySelector('button.window') : null
+      if (btn?.hidden) btn = null
+    }
+    const r = btn?.getBoundingClientRect?.()
+    const edge = btn && r && r.width > 0 && r.height > 0 && Number.isFinite(r.right) ? ` in=${Math.round(w - r.right)}` : ''
+    if (typeof warn == 'function') warn(`todoer windows: peers=${peers} link=${_send_linked() ? 1 : 0} btn=${btn ? 1 : 0}${edge} w=${w}`)
+  }
   const used = () => {
     windows.used = Date.now()
     awake(windows.used)
@@ -7826,7 +7859,12 @@ function _start_windows() {
     const moved = _send_sync_shown(windows)
     if (moved || look() != drawn) _bin_buttons(_selected_item())
     drawn = look()
+    log_windows()
   }, SEND_HELLO_MS)
+  setTimeout(() => {
+    log_ready = true
+    log_windows()
+  }, SEND_LOG_START_MS)
   windows.say('who')
 }
 

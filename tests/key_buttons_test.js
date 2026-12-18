@@ -2100,7 +2100,7 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
     win.innerWidth = 375
     viewport.fire('resize')
     const dropPhone375 = [fCtrl.guest_floor, visNames().length, hidNames()]
-    // 340 px with only dnd optional: drops dnd and stops (required buttons stay); with two optional, drops in order
+    // 340 px with only dnd optional: drops dnd, keeps all 9 required buttons, and compacts gaps to fit 340 px; with two optional, drops in order
     win.innerWidth = 340
     viewport.fire('resize')
     const dropPhone340One = [fCtrl.guest_floor, visNames().length, hidNames()]
@@ -2110,12 +2110,56 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
     win.innerWidth = 375
     setGuests([mkOptBtn('dnd', false, true), mkOptBtn('window')])
     const shortPhone375 = [fCtrl.guest_floor, visNames(), hidNames()]
+    // floor fit + CSS refresh on existing controller (reusing max10, setGuests, fStyle):
+    // 334 px fits 9 required at full 32 px (width 332, gap 3); fixed 323 px switching 8 -> 9 -> 8
+    // keeps guest_floor=323 throughout so ONLY bg_floor_fit refreshes gap/extra/size in fStyle;
+    // 320/260/250 px stop shrinking at 24 px with no icon scaling; 669 px and desktop stay unchanged
+    const fitCssSnap = () => {
+      const s = fStyle.textContent
+      const g = s.match(/\.key-buttons-guests\.floor \{ gap: (\d+)px; height: 24px; align-items: center \}/)?.[1]
+      const ex = s.match(/\.key-buttons-guests\.floor > button:not\(\[data-fixed\]\):not\(\[hidden\]\) ~ button\[data-fixed\]:last-child \{ margin-right: (\d+)px \}/g)
+      const lastEx = ex && ex.length > 1 ? Number(ex[ex.length - 1].match(/margin-right: (\d+)px/)[1]) : null
+      const sz = s.match(/\.key-buttons-guests\.floor > button \{ width: (\d+)px; height: (\d+)px \}/)
+      return [g ? Number(g) : null, lastEx, sz ? [Number(sz[1]), Number(sz[2])] : null, s.includes('.key-buttons-guests.floor > button > svg')]
+    }
+    const req9Only = max10.filter(b => b.name != 'dnd')
+    const req8Only = req9Only.filter(b => b.name != 'history')
+    win.innerWidth = 334
+    setGuests(max10)
+    const live334 = [fCtrl.reset_shown, fCtrl.guest_floor, visNames(), hidNames(), fitCssSnap()]
+    win.innerWidth = 323
+    setGuests(req8Only)
+    const live323_8a = [fCtrl.guest_floor, fitCssSnap()]
+    setGuests(req9Only)
+    const live323_9 = [fCtrl.guest_floor, fitCssSnap()]
+    setGuests(req8Only)
+    const live323_8b = [fCtrl.guest_floor, fitCssSnap()]
+    win.innerWidth = 320
+    setGuests(max10)
+    const live320 = [fCtrl.guest_floor, fitCssSnap()]
+    win.innerWidth = 260
+    viewport.fire('resize')
+    const live260 = [fCtrl.guest_floor, fitCssSnap()]
+    win.innerWidth = 250
+    viewport.fire('resize')
+    const live250 = [fCtrl.guest_floor, fitCssSnap()]
+    win.innerWidth = 669
+    viewport.fire('resize')
+    const plain669Css = v1('key_buttons_css(KEY_BUTTONS_LOOK, 0, 0, false, 456, 669, 44, false)')
+    const live669 = [fCtrl.reset_shown, fCtrl.reset_spaced, fCtrl.guest_floor, hidNames().length, fStyle.textContent === plain669Css, fitCssSnap()]
+
     // wide desktop unhides all guest buttons
     pointer.matches = false
     win.innerWidth = 1000
     win.innerHeight = 800
     setGuests(max10)
     const restoreDesktop = [fCtrl.bg_mode, fCtrl.guest_count, hidNames()]
+    const plainDesk1000Css = v1('key_buttons_css(KEY_BUTTONS_LOOK, 10, 0, true, 0, 0, 0, false)')
+    const liveDesk1000 = [fCtrl.bg_mode, fCtrl.guest_count, fCtrl.guest_floor, fStyle.textContent === plainDesk1000Css]
+    win.innerWidth = 400
+    viewport.fire('resize')
+    const plainDesk400Css = v1('key_buttons_css(KEY_BUTTONS_LOOK, 0, 622, false, 334, 622, 44, false)')
+    const liveDesk400 = [fCtrl.bg_mode, fCtrl.guest_floor, fStyle.textContent === plainDesk400Css]
 
     fCtrl.dispose()
     delete win._key_buttons_guests
@@ -2157,11 +2201,98 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
         ['mobile', 368, '368px', 9, ['dnd']],
         1,
         [368, 9, ['dnd']],
-        [368, 9, ['dnd']],
+        [340, 9, ['dnd']],
         [330, 8, ['history', 'dnd']],
         [140, ['dnd', 'window'], []],
         ['desktop-split', 10, []],
       ])
+    const minGap = v1('KEY_BUTTONS_FLOOR_MIN_GAP')
+    const minSize = v1('KEY_BUTTONS_FLOOR_MIN_SIZE')
+    const fitOf = (count, fixed, left, size, own, spaced, limit) =>
+      v1(
+        '(() => { const fit = {}; const width = key_buttons_floor_width(__args.count, __args.fixed, __args.left, __args.size, KEY_BUTTONS_LOOK, __args.own, __args.spaced, __args.limit, fit); return { width, ...fit } })()',
+        { count, fixed, left, size, own, spaced, limit }
+      )
+    const f334 = fitOf(9, 2, 10, 32, false, false, 334)
+    const f334Right = 10 + 9 * f334.size + 8 * f334.gap + f334.extra
+    const f360 = fitOf(9, 2, 10, 32, false, false, 360)
+    const f356 = fitOf(9, 2, 10, 32, false, false, 356)
+    const f340 = fitOf(9, 2, 10, 32, false, false, 340)
+    const f320 = fitOf(9, 2, 10, 32, false, false, 320)
+    const f280 = fitOf(9, 2, 10, 32, false, false, 280)
+    const f260 = fitOf(9, 2, 10, 32, false, false, 260)
+    const f250 = fitOf(9, 2, 10, 32, false, false, 250)
+    const f10at334 = fitOf(10, 2, 10, 32, false, false, 334)
+    const f669_9 = fitOf(9, 2, 10, 32, false, false, 669)
+    const f669_10reset = fitOf(10, 2, 10, 32, true, true, 669)
+    const f375_9 = fitOf(9, 2, 10, 32, false, false, 375)
+    const fDesk400_6 = fitOf(6, 2, 14, 24, false, false, 400)
+    const fDesk400_9 = fitOf(9, 2, 14, 24, false, false, 400)
+    const fDesk280_9 = fitOf(9, 2, 14, 24, false, false, 280)
+    const fDesk250_9 = fitOf(9, 2, 14, 24, false, false, 250)
+    check(
+      'floor fit: 9 required buttons fit 334 px (width 332, gap 3, full 32 px boxes, right edge 322), gap never under minGap (3 px), size stops at 24 px with no icon scaling, fixed-323 8->9->8 refreshes style at constant width, and 669 px / 375 px / desktop stay unchanged',
+      [
+        [minGap, minSize],
+        [f334, f334.width <= 334, f334Right <= 334, f334Right],
+        [f360, f356, f340],
+        [f320, f280, f260, f250, f10at334],
+        [f320.gap >= minGap, f280.gap >= minGap, f260.gap >= minGap, f250.gap >= minGap, f10at334.gap >= minGap],
+        [f669_9, f669_10reset, f375_9, fDesk400_6, fDesk400_9, fDesk280_9, fDesk250_9],
+        live334,
+        [live323_8a, live323_9, live323_8b],
+        live320,
+        live260,
+        live250,
+        live669,
+        liveDesk1000,
+        liveDesk400,
+      ],
+      [
+        [3, 24],
+        [{ width: 332, gap: 3, extra: 0, size: 32, compact: true }, true, true, 322],
+        [
+          { width: 360, gap: 6, extra: 4, size: 32, compact: true },
+          { width: 356, gap: 6, extra: 0, size: 32, compact: true },
+          { width: 340, gap: 4, extra: 0, size: 32, compact: true },
+        ],
+        [
+          { width: 314, gap: 3, extra: 0, size: 30, compact: true },
+          { width: 278, gap: 3, extra: 0, size: 26, compact: true },
+          { width: 260, gap: 3, extra: 0, size: 24, compact: true },
+          { width: 260, gap: 3, extra: 0, size: 24, compact: true },
+          { width: 327, gap: 3, extra: 0, size: 28, compact: true },
+        ],
+        [true, true, true, true, true],
+        [
+          { width: 368, gap: 6, extra: 12, size: 32, compact: false },
+          { width: 456, gap: 6, extra: 12, size: 32, compact: false },
+          { width: 368, gap: 6, extra: 12, size: 32, compact: false },
+          { width: 214, gap: 6, extra: 12, size: 24, compact: false },
+          { width: 304, gap: 6, extra: 12, size: 24, compact: false },
+          { width: 276, gap: 4, extra: 0, size: 24, compact: true },
+          { width: 268, gap: 3, extra: 0, size: 24, compact: true },
+        ],
+        [
+          false,
+          332,
+          ['bell', 'history', 'agent', 'done', 'snooze', 'cancel', 'window', 'up', 'down'],
+          ['dnd'],
+          [3, 0, [32, 32], false],
+        ],
+        [
+          [323, [6, 5, [32, 32], false]],
+          [323, [3, 0, [31, 31], false]],
+          [323, [6, 5, [32, 32], false]],
+        ],
+        [314, [3, 0, [30, 30], false]],
+        [260, [3, 0, [24, 24], false]],
+        [260, [3, 0, [24, 24], false]],
+        [true, true, 456, 0, true, [null, null, null, false]],
+        ['desktop-split', 10, 0, true],
+        ['desktop-strip', 334, true],
+      ]
+    )
   }
 
   // ---- timing diagnostics: thresholds, waited/slow_line/timed/down/dropped, and stuck ticker ----
