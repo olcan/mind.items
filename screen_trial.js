@@ -7,7 +7,10 @@
 // - pad: the page pads itself by the screen's safe-area insets
 // - fix: after a turn of the phone, when the page is left displaced (the window scrolled although it
 //   cannot scroll, or reported shorter than the screen while sideways), corrections are tried one
-//   after another until the page sits right, and ONE line says which was tried and what it gave.
+//   after another until the page sits right, and ONE line says which was tried and what it gave
+//   (scroll: the window scrolled back; scale: the viewport tag's largest scale changed by a hair
+//   and restored; meta: the tag's fit changed and restored, which worked on the owner's phone on
+//   2026-12-17 where scrolling, a scrollable document and a taller page did nothing).
 //   Only in a Home Screen app, and never while the keyboard is up.
 // - log: writes the numbers now (for a state the panel cannot notice, like an open voice panel)
 // The choices are kept in localStorage under one key. Switching all off restores the page as it
@@ -23,7 +26,7 @@
 
 const SCREEN_TRIAL_KEY = 'screen_trial'
 const SCREEN_TRIAL_NAMES = ['cover', 'pad', 'fix']
-const SCREEN_TRIAL_FIXES = ['scroll', 'grow', 'tall', 'meta']
+const SCREEN_TRIAL_FIXES = ['scroll', 'scale', 'meta']
 const SCREEN_TRIAL_CSS = `
 .screen-trial-panel { position: fixed; z-index: 2147483000; top: calc(2px + env(safe-area-inset-top, 0px)); left: 50%; transform: translateX(-50%); max-width: 96vw; box-sizing: border-box; padding: 4px 6px; border-radius: 8px; background: rgba(20, 20, 20, 0.88); color: rgb(220, 220, 220); font: 11px/1.3 -apple-system, BlinkMacSystemFont, sans-serif; text-align: center; -webkit-user-select: none; user-select: none }
 .screen-trial-panel[hidden] { display: none }
@@ -113,35 +116,24 @@ function screen_trial_wait(ms) {
 async function screen_trial_step(name) {
   if (name == 'scroll') {
     window.scrollTo(0, 0)
-  } else if (name == 'grow') {
-    // the document can scroll for a moment: scrolled by a point and back
-    const prop = document.createElement('div')
-    prop.style.cssText = 'position:absolute;left:0;top:100%;width:1px;height:200px;visibility:hidden;pointer-events:none'
-    document.documentElement.appendChild(prop)
-    try {
-      await screen_trial_frame()
-      window.scrollTo(0, 1)
-      await screen_trial_frame()
-      window.scrollTo(0, 0)
-      await screen_trial_frame()
-    } finally {
-      prop.remove()
-    }
-  } else if (name == 'tall') {
-    // the page a point taller for a moment: its size goes to the system anew
-    const rule = document.createElement('style')
-    rule.textContent = 'html { height: calc(100% + 1px) !important }'
-    document.head.appendChild(rule)
+  } else if (name == 'scale') {
+    // the viewport tag's largest scale changed by a hair and restored: the system works the
+    // viewport out anew, and the page keeps its width meanwhile
+    const meta = document.querySelector('meta[name="viewport"]')
+    if (!meta) return
+    const now = meta.getAttribute('content') || ''
+    const scale = /maximum-scale=[0-9.]+/
+    meta.setAttribute('content', scale.test(now) ? now.replace(scale, 'maximum-scale=1.01') : now + ',maximum-scale=1.01')
     try {
       await screen_trial_frame()
       await screen_trial_frame()
     } finally {
-      rule.remove()
+      meta.setAttribute('content', now)
     }
     await screen_trial_frame()
     window.scrollTo(0, 0)
   } else if (name == 'meta') {
-    // the viewport tag changed and restored: the system works the viewport out anew
+    // the viewport tag's fit changed and restored (the page's width changes for a moment)
     const meta = document.querySelector('meta[name="viewport"]')
     if (!meta) return
     const now = meta.getAttribute('content') || ''
@@ -211,9 +203,10 @@ function screen_trial_create() {
     self.fixing = true
     const tried = []
     try {
-      for (const name of SCREEN_TRIAL_FIXES) {
+      // a scroll cannot help a window that is only reported short
+      for (const name of SCREEN_TRIAL_FIXES.filter(name => name != 'scroll' || /sy|vv/.test(was))) {
         await screen_trial_step(name)
-        await screen_trial_wait(350)
+        await screen_trial_wait(300)
         const now = screen_trial_off()
         tried.push(name + '=' + (now || 'ok'))
         if (!now) break
