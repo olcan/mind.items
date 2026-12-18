@@ -1616,14 +1616,15 @@ const token_rows = async () => {
       auto_err = e
     }
     check(
-      'update_item (_autodep_parent 401): clears refused token from localStorage and synced store',
-      [!!auto_err, 'token' in auto_401.context._this.global_store, auto_401.ls.has('mindpage_github_token')],
-      [true, false, false]
+      'update_item (_autodep_parent 401): clears matching localStorage copy and leaves synced store untouched',
+      [!!auto_err, auto_401.context._this.global_store.token, auto_401.ls.has('mindpage_github_token')],
+      [true, 'ghp_TEST_autodep_revoked', false]
     )
   }
 
   {
-    // already-stored synced token refused: ONLY 401 clears it; 403, 404, 429, 500, network keep it
+    // already-stored synced token refused: synced store stays untouched; 401 clears ONLY this
+    // device's localStorage copy when it equals the refused token; non-401 keeps both slots
     for (const [label, err] of [
       ['403', fetch_wrapped_err(403, 'forbidden')],
       ['404', fetch_wrapped_err(404, 'not found')],
@@ -1644,17 +1645,30 @@ const token_rows = async () => {
     revoked.github = { repos: { listCommits: async () => { throw fetch_wrapped_err(401) } } }
     await revoked.context.check_updates(revoked.it).catch(() => {})
     check(
-      'stored token cleared on HTTP 401 (both synced store and localStorage)',
-      ['token' in revoked.context._this.global_store, revoked.ls.has('mindpage_github_token')],
-      [false, false]
+      'stored token 401: leaves synced store untouched and clears matching localStorage copy',
+      [revoked.context._this.global_store.token, revoked.ls.has('mindpage_github_token')],
+      ['ghp_TEST_stored_revoked', false]
     )
     const synced_only = make_auth_page({ updater_token: 'ghp_TEST_synced_only_401', real_check: true, real_update: false })
     synced_only.github = { repos: { listCommits: async () => { throw plain_err(401) } } }
     await synced_only.context.check_updates(synced_only.it).catch(() => {})
     check(
-      'stored synced-only token cleared on HTTP 401',
-      'token' in synced_only.context._this.global_store,
-      false
+      'stored synced-only token 401: leaves synced store untouched',
+      synced_only.context._this.global_store.token,
+      'ghp_TEST_synced_only_401'
+    )
+    const synced_diff = make_auth_page({ updater_token: 'ghp_TEST_synced_401_a', real_check: true, real_update: false })
+    const d_diff = defer()
+    synced_diff.github = { repos: { listCommits: () => d_diff.promise } }
+    const p_diff = synced_diff.context.check_updates(synced_diff.it).catch(() => {})
+    await tick()
+    synced_diff.ls.set('mindpage_github_token', 'ghp_TEST_local_other_b')
+    d_diff.reject(fetch_wrapped_err(401))
+    await p_diff
+    check(
+      'stored synced token 401: leaves synced store untouched and keeps non-matching localStorage copy',
+      [synced_diff.context._this.global_store.token, synced_diff.ls.get('mindpage_github_token')],
+      ['ghp_TEST_synced_401_a', 'ghp_TEST_local_other_b']
     )
     const typo = make_auth_page({ stored: 'ghp_TEST_local_typo', updater_token: 'ghp_TEST_stored_valid', real_check: true, real_update: false })
     typo.github = { repos: { listCommits: async () => { throw fetch_wrapped_err(401) } } }
@@ -1749,7 +1763,8 @@ const token_rows = async () => {
 
   {
     // dependency install: issues no token in command text, box history, modals, logs, or error
-    // lines; ensures localStorage holds the accepted token when initially empty (synced store)
+    // lines; temporarily fills empty localStorage from the accepted synced token for /_install and
+    // empties it again in finally (on success and on every failure), unless replaced meanwhile
     const MARKER = 'ghp_TEST_DEP_MARKER_7c4e'
     const page = make_auth_page({ updater_token: MARKER, real_check: false, real_update: true })
     page.context._this.store.modified_ids = []
@@ -1784,14 +1799,14 @@ const token_rows = async () => {
       ...page.logs.map(([, msg]) => String(msg)),
     ]
     check(
-      'dependency install: command omits token and seeds localStorage from accepted synced token',
-      [ok, commands, history, auth_used_by_install, page.ls.get('mindpage_github_token')],
+      'dependency install: command omits token, seeds localStorage during install, and empties it after success',
+      [ok, commands, history, auth_used_by_install, page.ls.has('mindpage_github_token')],
       [
         true,
         ['/_install dep r master o <- #a'],
         ['/_install dep r master o <- #a'],
         [{ dep_path: 'dep', repo: 'r', branch: 'master', owner: 'o', cmd_tok: null, resolved_tok: MARKER }],
-        MARKER,
+        false,
       ]
     )
     check(
@@ -1800,8 +1815,29 @@ const token_rows = async () => {
       []
     )
 
+    // dependency install when localStorage was ALREADY filled: keeps pre-existing localStorage copy
+    const prefilled = make_auth_page({ stored: MARKER, real_check: false, real_update: true })
+    prefilled.context._this.store.modified_ids = []
+    prefilled.context.MindBox = {
+      create: () => Promise.resolve(prefilled.item('#dep', 'i_dep')),
+    }
+    prefilled.github = {
+      repos: {
+        getContent: async () => ({ data: { content: Buffer.from('#a body using #dep').toString('base64') } }),
+      },
+    }
+    const pre_run = prefilled.context.update_item(prefilled.it, { 'a.md': 'sha2' })
+    await tick()
+    prefilled.answer(true)
+    await pre_run
+    check(
+      'dependency install: pre-existing localStorage token stays after install completes',
+      prefilled.ls.get('mindpage_github_token'),
+      MARKER
+    )
+
     // dependency install with concurrent rotation into localStorage during confirm modal: never
-    // overwrites the newer localStorage token with the older accepted token
+    // overwrites the newer localStorage token with the older accepted token, nor removes it after
     const OLD = 'ghp_TEST_DEP_OLD_1'
     const NEW = 'ghp_TEST_DEP_NEW_2'
     const rot_page = make_auth_page({ updater_token: OLD, real_check: false, real_update: true })
@@ -1824,24 +1860,62 @@ const token_rows = async () => {
     rot_page.answer(true)
     await rot_run
     check(
-      'dependency install: does not overwrite newer localStorage token placed during confirm modal',
+      'dependency install: does not overwrite or remove newer localStorage token placed during confirm modal',
       [rot_page.ls.get('mindpage_github_token'), rot_cmds.some(c => c.includes(OLD) || c.includes(NEW))],
       [NEW, false]
     )
 
-    // dependency install failure paths: no token in command, history, logs, or error messages
+    // token put into localStorage DURING the dependency install itself (after seeding): finally
+    // must NOT remove the newer token (tested on both success and failure)
+    for (const [label, settle] of [
+      ['success', (d, p) => d.resolve(p.item('#dep', 'i_dep'))],
+      ['failure', d => d.reject(new Error('install failed for dep.md: 503'))],
+    ]) {
+      const mid = make_auth_page({ updater_token: OLD, real_check: false, real_update: true })
+      mid.context._this.store.modified_ids = []
+      const d = defer()
+      let seen_seeded = null
+      mid.context.MindBox = {
+        create: () => {
+          seen_seeded = mid.ls.get('mindpage_github_token') ?? null
+          return d.promise
+        },
+      }
+      mid.github = {
+        repos: {
+          getContent: async () => ({ data: { content: Buffer.from('#a body using #dep').toString('base64') } }),
+        },
+      }
+      const mid_run = mid.context.update_item(mid.it, { 'a.md': 'sha2' }).catch(() => false)
+      await tick()
+      mid.answer(true)
+      await tick()
+      mid.ls.set('mindpage_github_token', NEW) // typed or rotated while install was in flight
+      settle(d, mid)
+      await mid_run
+      check(
+        `dependency install (${label}): token written to localStorage during install is not removed by finally`,
+        [seen_seeded, mid.ls.get('mindpage_github_token')],
+        [OLD, NEW]
+      )
+    }
+
+    // dependency install failure paths (empty localStorage initially): temporarily seeded slot is
+    // emptied again on every failure, and marker is absent from command, history, logs, and errors
     for (const [label, create_fn] of [
       ['null return', () => Promise.resolve(null)],
       ['non-promise return', () => 'bad'],
       ['mismatched name', () => Promise.resolve({ name: '#other' })],
       ['rejected promise', () => Promise.reject(new Error('install failed for dep.md: 503'))],
     ]) {
-      const fp = make_auth_page({ stored: MARKER, real_check: false, real_update: true })
+      const fp = make_auth_page({ updater_token: MARKER, real_check: false, real_update: true })
       fp.context._this.store.modified_ids = []
       const f_cmds = []
       const f_hist = []
+      let seeded_during = null
       fp.context.MindBox = {
         create: cmd => {
+          seeded_during = fp.ls.get('mindpage_github_token') ?? null
           f_cmds.push(cmd)
           f_hist.unshift(cmd.trim())
           return create_fn()
@@ -1865,9 +1939,9 @@ const token_rows = async () => {
         thrown,
       ]
       check(
-        `dependency install failure (${label}): marker absent from command, history, logs, and errors`,
-        [res, f_cmds.length, sweep.filter(s => s.includes(MARKER))],
-        [false, 1, []]
+        `dependency install failure (${label}): seeded slot emptied again and marker absent everywhere`,
+        [res, f_cmds.length, seeded_during, fp.ls.has('mindpage_github_token'), sweep.filter(s => s.includes(MARKER))],
+        [false, 1, MARKER, false, []]
       )
     }
   }

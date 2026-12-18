@@ -554,13 +554,13 @@ function _publish_github_token(token) {
   if ((_this._global_store ?? _this.global_store).token !== token) _this.global_store.token = token
 }
 
-// clear a token that GitHub explicitly rejected (HTTP 401) when a slot still holds that exact
-// token; non-401 failures (403, 404, 429, 5xx, network) leave stored tokens intact
+// clear a token that GitHub explicitly rejected (HTTP 401) from this device's localStorage
+// when that slot still holds that exact token; the synced store is left untouched, and non-401
+// failures (403, 404, 429, 5xx, network) leave both slots intact
 function _clear_refused_github_token(token) {
   if (!token || (typeof window != 'undefined' && window._shared_origin)) return
   if (typeof localStorage != 'undefined' && localStorage.getItem('mindpage_github_token') === token)
     localStorage.removeItem?.('mindpage_github_token')
-  if ((_this._global_store ?? _this.global_store).token === token) delete _this.global_store.token
 }
 
 // run one authenticated GitHub call: publish the token after success if still current, or clear
@@ -1064,39 +1064,52 @@ async function update_item(item, updates) {
             )
             return false
           }
-          // ensure this device's localStorage holds the accepted token so /_install reads it
-          // without carrying the token in the command text (never overwriting a newer token)
+          // temporarily fill this device's empty localStorage slot with the accepted token so
+          // /_install reads it without carrying the token in command text; empty it again once
+          // the dependency installs finish (only if still holding that exact token)
+          let seeded_local_token = false
           if (
             !(typeof window != 'undefined' && window._shared_origin) &&
             typeof localStorage != 'undefined' &&
             !localStorage.getItem('mindpage_github_token') &&
             _current_github_token() === token
-          )
+          ) {
             localStorage.setItem('mindpage_github_token', token)
-          for (let dep of deps) {
-            if (_exists(dep)) {
-              if (!_exists(dep, false /*allow_multiple*/))
-                _this.warn(`invalid (ambiguous) dependency ${dep} for ${label}`)
-              continue
+            seeded_local_token = true
+          }
+          try {
+            for (let dep of deps) {
+              if (_exists(dep)) {
+                if (!_exists(dep, false /*allow_multiple*/))
+                  _this.warn(`invalid (ambiguous) dependency ${dep} for ${label}`)
+                continue
+              }
+              _this.log(`installing dependency ${dep} for ${label} ...`)
+              const dep_path = dep.slice(1) // path assumed same as tag
+              const command = `/_install ${dep_path} ${repo} ${branch} ${owner} <- ${label}`
+              const install = MindBox.create(command) // trigger install
+              if (!is_promise(install))
+                throw new Error(`invalid return from /_install command`)
+              const item = await install
+              if (!item)
+                throw new Error(
+                  `failed to install dependency ${dep} for ${label}`
+                )
+              // name/path consistency should be enforced by _install for dependency
+              if (lower(item.name) != lower(dep))
+                throw new Error(
+                  `invalid name ${item.name} for installed ` +
+                    `dependency ${dep} of ${label}`
+                )
+              _this.log(`installed dependency ${dep} for ${label}`)
             }
-            _this.log(`installing dependency ${dep} for ${label} ...`)
-            const dep_path = dep.slice(1) // path assumed same as tag
-            const command = `/_install ${dep_path} ${repo} ${branch} ${owner} <- ${label}`
-            const install = MindBox.create(command) // trigger install
-            if (!is_promise(install))
-              throw new Error(`invalid return from /_install command`)
-            const item = await install
-            if (!item)
-              throw new Error(
-                `failed to install dependency ${dep} for ${label}`
-              )
-            // name/path consistency should be enforced by _install for dependency
-            if (lower(item.name) != lower(dep))
-              throw new Error(
-                `invalid name ${item.name} for installed ` +
-                  `dependency ${dep} of ${label}`
-              )
-            _this.log(`installed dependency ${dep} for ${label}`)
+          } finally {
+            if (
+              seeded_local_token &&
+              typeof localStorage != 'undefined' &&
+              localStorage.getItem('mindpage_github_token') === token
+            )
+              localStorage.removeItem?.('mindpage_github_token')
           }
           // trigger another update (recursively) if still needed
           // skip if already in queue for another update
