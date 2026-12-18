@@ -563,16 +563,28 @@ function _clear_refused_github_token(token) {
     localStorage.removeItem?.('mindpage_github_token')
 }
 
-// run one authenticated GitHub call: publish the token after success if still current, or clear
-// it on an explicit 401 refusal
-async function _github_call(token, fn) {
-  try {
-    const result = await fn()
-    _publish_github_token(token)
+// per-operation wrapper for authenticated GitHub calls: publishes at most once on the first
+// accepted call, only if the synced store still holds the value it had when the operation began
+// (so a late response never overwrites a rotation synced from another device), and clears this
+// device's matching localStorage copy on an explicit 401 refusal
+function _github_call(token) {
+  const shared = typeof window != 'undefined' && window._shared_origin
+  const before = shared ? undefined : (_this._global_store ?? _this.global_store).token
+  let accepted = false
+  return async fn => {
+    let result
+    try {
+      result = await fn()
+    } catch (e) {
+      if (_github_error_status(e) == 401) _clear_refused_github_token(token)
+      throw e
+    }
+    if (!accepted) {
+      accepted = true
+      if (!shared && before !== token && (_this._global_store ?? _this.global_store).token === before)
+        _publish_github_token(token)
+    }
     return result
-  } catch (e) {
-    if (_github_error_status(e) == 401) _clear_refused_github_token(token)
-    throw e
   }
 }
 
@@ -701,6 +713,7 @@ async function check_updates(item, mark_pushables = false) {
   }
   if (outdated()) return null // (the token prompt is awaited too)
   const github = github_client(token)
+  const call = _github_call(token)
   const updates = {} // path->hash object of available updates
   let at = attr.branch // the ref every history query below reads at
   let complete = false // every query answered (a finding cut short by an error is not provenanced)
@@ -717,7 +730,7 @@ async function check_updates(item, mark_pushables = false) {
     if (attr.embeds?.length) {
       await pace_github_call()
       at = (
-        await _github_call(token, () =>
+        await call(() =>
           github.repos.listCommits({ owner, repo, sha: attr.branch, per_page: 1 })
         )
       )?.data?.[0]?.sha
@@ -728,7 +741,7 @@ async function check_updates(item, mark_pushables = false) {
     await pace_github_call()
     const {
       data: [{ sha }],
-    } = await _github_call(token, () =>
+    } = await call(() =>
       github.repos.listCommits({
         ...attr,
         sha: at,
@@ -743,7 +756,7 @@ async function check_updates(item, mark_pushables = false) {
       await pace_github_call()
       const {
         data: { files },
-      } = await _github_call(token, () => github.repos.getCommit({ ...attr, ref: attr.sha }))
+      } = await call(() => github.repos.getCommit({ ...attr, ref: attr.sha }))
       if (outdated()) return null
       const file_sha = files.find(f => f.filename == path)?.sha
       let text = item.text
@@ -811,7 +824,7 @@ async function check_updates(item, mark_pushables = false) {
         // NOTE: there may be no commit/sha for new embeds
         await pace_github_call()
         const sha = (
-          await _github_call(token, () =>
+          await call(() =>
             github.repos.listCommits({
               ...attr,
               path: embed.path,
@@ -833,7 +846,7 @@ async function check_updates(item, mark_pushables = false) {
             await pace_github_call()
             const {
               data: { files },
-            } = await _github_call(token, () =>
+            } = await call(() =>
               github.repos.getCommit({ ...attr, ref: embed.sha })
             )
             if (outdated()) return null
@@ -953,6 +966,7 @@ async function update_item(item, updates) {
       `update cancelled for ${item.name} from ${source}/${path} due to missing token`
     )
   const github = github_client(token)
+  const call = _github_call(token)
   _this.log(`updating ${item.name} from ${source}/${path} ...`)
   try {
     // compute updated text, reusing existing text if no updates
@@ -965,7 +979,7 @@ async function update_item(item, updates) {
       await pace_github_call()
       text = decodeBase64(
         (
-          await _github_call(token, () =>
+          await call(() =>
             github.repos.getContent({
               owner,
               repo,
@@ -1031,13 +1045,10 @@ async function update_item(item, updates) {
         // item's closure; a missing parent rides the same confirm/install/restart flow below.
         // guarded so stale app clients without the seam keep the old text-tags-only behavior
         if (empty(missing_deps) && typeof _autodep_parent == 'function') {
-          let parent
-          try {
-            parent = await _autodep_parent({ label, text, owner, repo, branch, path, token })
-          } catch (e) {
-            if (_github_error_status(e) == 401) _clear_refused_github_token(token)
-            throw e
-          }
+          // main getContent already accepted the token above, so call() handles 401 without re-publishing
+          const parent = await call(() =>
+            _autodep_parent({ label, text, owner, repo, branch, path, token })
+          )
           if (parent && !_exists(parent)) {
             deps.push(parent) // installed by the deps loop below
             missing_deps = [parent]
@@ -1064,52 +1075,33 @@ async function update_item(item, updates) {
             )
             return false
           }
-          // temporarily fill this device's empty localStorage slot with the accepted token so
-          // /_install reads it without carrying the token in command text; empty it again once
-          // the dependency installs finish (only if still holding that exact token)
-          let seeded_local_token = false
-          if (
-            !(typeof window != 'undefined' && window._shared_origin) &&
-            typeof localStorage != 'undefined' &&
-            !localStorage.getItem('mindpage_github_token') &&
-            _current_github_token() === token
-          ) {
-            localStorage.setItem('mindpage_github_token', token)
-            seeded_local_token = true
-          }
-          try {
-            for (let dep of deps) {
-              if (_exists(dep)) {
-                if (!_exists(dep, false /*allow_multiple*/))
-                  _this.warn(`invalid (ambiguous) dependency ${dep} for ${label}`)
-                continue
-              }
-              _this.log(`installing dependency ${dep} for ${label} ...`)
-              const dep_path = dep.slice(1) // path assumed same as tag
-              const command = `/_install ${dep_path} ${repo} ${branch} ${owner} <- ${label}`
-              const install = MindBox.create(command) // trigger install
-              if (!is_promise(install))
-                throw new Error(`invalid return from /_install command`)
-              const item = await install
-              if (!item)
-                throw new Error(
-                  `failed to install dependency ${dep} for ${label}`
-                )
-              // name/path consistency should be enforced by _install for dependency
-              if (lower(item.name) != lower(dep))
-                throw new Error(
-                  `invalid name ${item.name} for installed ` +
-                    `dependency ${dep} of ${label}`
-                )
-              _this.log(`installed dependency ${dep} for ${label}`)
+          for (let dep of deps) {
+            if (_exists(dep)) {
+              if (!_exists(dep, false /*allow_multiple*/))
+                _this.warn(`invalid (ambiguous) dependency ${dep} for ${label}`)
+              continue
             }
-          } finally {
-            if (
-              seeded_local_token &&
-              typeof localStorage != 'undefined' &&
-              localStorage.getItem('mindpage_github_token') === token
-            )
-              localStorage.removeItem?.('mindpage_github_token')
+            _this.log(`installing dependency ${dep} for ${label} ...`)
+            const dep_path = dep.slice(1) // path assumed same as tag
+            if (!dep_path || dep_path.startsWith('/'))
+              throw new Error(`invalid dependency path: ${dep_path}`)
+            const command = `/_install ${dep_path} ${repo} ${branch} ${owner} <- ${label}`
+            // pass the token in memory so it never enters command text, history, or localStorage
+            const install = MindBox.create(command, { install_token: token }) // trigger install
+            if (!is_promise(install))
+              throw new Error(`invalid return from /_install command`)
+            const item = await install
+            if (!item)
+              throw new Error(
+                `failed to install dependency ${dep} for ${label}`
+              )
+            // name/path consistency should be enforced by _install for dependency
+            if (lower(item.name) != lower(dep))
+              throw new Error(
+                `invalid name ${item.name} for installed ` +
+                  `dependency ${dep} of ${label}`
+              )
+            _this.log(`installed dependency ${dep} for ${label}`)
           }
           // trigger another update (recursively) if still needed
           // skip if already in queue for another update
@@ -1179,7 +1171,7 @@ async function update_item(item, updates) {
           await pace_github_call()
           embed_text[path] = decodeBase64(
             (
-              await _github_call(token, () =>
+              await call(() =>
                 github.repos.getContent({
                   owner,
                   repo,
@@ -1385,13 +1377,23 @@ async function _on_command_update(label) {
       alert(`/update: no installed items${label ? ` matching ${label}` : ''}`)
       return label ? '/update ' + label : '/update'
     }
+    // prompt for a missing token BEFORE opening the progress modal so the prompt does not queue
+    // behind it (e.g. after a 401 cleared localStorage) and cancelling exits cleanly
+    if (items.some(item => !removed_source(item.attr)) && !(await github_token())) {
+      _this.warn(`/update cancelled due to missing token`)
+      return
+    }
     modal = _modal({
       content: `Updating ${items.length} item${s} ...`,
       cancel: 'Cancel',
       background: 'block',
     })
-    // modal resolves early only via its cancel button (see final confirm below)
-    modal.then(() => (cancelled = true))
+    // modal resolves early only via its cancel button (see final confirm below); clear `modal`
+    // immediately so neither _modal_update nor finally's _modal_close touches a closed promise
+    modal.then(() => {
+      cancelled = true
+      modal = null
+    })
     await (_this.store._update = Promise.allSettled([
       _this.store._update,
       _item('#pusher', { silent: true })?.store._push,
@@ -1399,8 +1401,6 @@ async function _on_command_update(label) {
       let updated = 0
       for (const [i, item] of items.entries()) {
         if (cancelled) {
-          // modal already closed by cancel button
-          modal = null
           _this.warn(`/update cancelled at ${item.name}`)
           alert(
             `/update cancelled at ${i}/${items.length}; ` +
@@ -1424,16 +1424,29 @@ async function _on_command_update(label) {
             ? ' — likely github rate limit, wait a minute and retry'
             : ''
           _this.error(`/update stopped at ${item.name}: ${e}`)
-          await _modal_update(modal, {
-            content:
-              `Update stopped at ${i + 1}/${items.length} (${item.name}) ` +
-              `after updating ${updated} item${updated == 1 ? '' : 's'}: ${e}${hint}`,
-            confirm: 'OK',
-            background: 'confirm',
-          })
-          modal = null // closed by await
+          const msg =
+            `Update stopped at ${i + 1}/${items.length} (${item.name}) ` +
+            `after updating ${updated} item${updated == 1 ? '' : 's'}: ${e}${hint}`
+          if (modal) {
+            await _modal_update(modal, {
+              content: msg,
+              confirm: 'OK',
+              background: 'confirm',
+            })
+            modal = null // closed by await
+          } else {
+            alert(msg)
+          }
           return
         }
+      }
+      if (cancelled || !modal) {
+        _this.warn(`/update cancelled after ${items.length} item${s}`)
+        alert(
+          `/update cancelled at ${items.length}/${items.length}; ` +
+            `updated ${updated} item${updated == 1 ? '' : 's'}`
+        )
+        return
       }
       await _modal_update(modal, {
         content: `Updated ${updated} of ${items.length} item${s}`,

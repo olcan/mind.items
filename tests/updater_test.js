@@ -13,6 +13,7 @@
 const fs = require('fs')
 const path = require('path')
 const vm = require('vm')
+const { createRequire, stripTypeScriptTypes } = require('node:module')
 
 const src = fs.readFileSync(path.join(__dirname, '..', 'updater.js'), 'utf8')
 const pick = names => names.map(name => {
@@ -1312,9 +1313,11 @@ const token_rows = async () => {
     vm.runInContext(
       pick([
         'github_token',
+        '_github_error_status',
         '_current_github_token',
         '_publish_github_token',
         '_clear_refused_github_token',
+        '_github_call',
       ]).join('\n'),
       ctx
     )
@@ -1332,6 +1335,8 @@ const token_rows = async () => {
     const cur = ctx._current_github_token()
     ctx._publish_github_token('browser-tok')
     ctx._clear_refused_github_token('browser-tok')
+    const call = ctx._github_call('browser-tok')
+    await call(async () => 'ok')
     check(
       'github_token + token helpers: no-op on isolated shared origin with no storage, store, or modal access',
       [got, cur, touches.ls_get, touches.ls_set, touches.ls_del, touches.updater_get, touches.updater_set, touches.item_call, modals.length],
@@ -1759,28 +1764,75 @@ const token_rows = async () => {
       [page4.context._this.global_store.token, page4.ls.get('mindpage_github_token')],
       ['ghp_TEST_late401_new', 'ghp_TEST_late401_new']
     )
+
+    // Lead B: remote rotation arrives in synced store while an in-flight call on a device whose
+    // localStorage still holds the older token finishes — must NOT overwrite the remote rotation
+    for (const [label, init_synced] of [
+      ['synced started equal to A', 'ghp_TEST_B_A'],
+      ['synced started as older token', 'ghp_TEST_B_OLD'],
+      ['synced started empty', undefined],
+    ]) {
+      const pg = make_auth_page({ stored: 'ghp_TEST_B_A', updater_token: init_synced, real_check: true, real_update: false })
+      const d = defer()
+      pg.github = { repos: { listCommits: () => d.promise } }
+      const run = pg.context.check_updates(pg.it)
+      await tick()
+      pg.context._this.global_store.token = 'ghp_TEST_B_REMOTE' // remote rotation arrives mid-call
+      d.resolve({ data: [{ sha: 'sha1' }] })
+      await run
+      check(
+        `Lead B (${label}): late listCommits does not overwrite remote rotation while localStorage still holds A`,
+        pg.context._this.global_store.token,
+        'ghp_TEST_B_REMOTE'
+      )
+    }
+
+    // Lead B (one publication per operation): listCommits publishes A over OLD, then remote
+    // rotation B arrives before getCommit finishes — second call in same operation keeps B
+    const pg_multi = make_auth_page({ stored: 'ghp_TEST_B2_A', updater_token: 'ghp_TEST_B2_OLD', real_check: true, real_update: false })
+    const d_commit = defer()
+    pg_multi.github = {
+      repos: {
+        listCommits: async () => ({ data: [{ sha: 'sha1' }] }),
+        getCommit: () => d_commit.promise,
+      },
+    }
+    const run_multi = pg_multi.context.check_updates(pg_multi.it, true)
+    await tick()
+    const published_after_first = pg_multi.context._this.global_store.token
+    pg_multi.context._this.global_store.token = 'ghp_TEST_B2_REMOTE'
+    d_commit.resolve({ data: { files: [{ filename: 'a.md', sha: 'h:#a old body' }] } })
+    await run_multi
+    check(
+      'Lead B (one publish per operation): late getCommit after remote rotation keeps B',
+      [published_after_first, pg_multi.context._this.global_store.token],
+      ['ghp_TEST_B2_A', 'ghp_TEST_B2_REMOTE']
+    )
   }
 
   {
-    // dependency install: issues no token in command text, box history, modals, logs, or error
-    // lines; temporarily fills empty localStorage from the accepted synced token for /_install and
-    // empties it again in finally (on success and on every failure), unless replaced meanwhile
+    // Lead A (updater side): dependency install passes token IN MEMORY via { install_token },
+    // keeps command text token-free, and NEVER writes localStorage (before, during, or after —
+    // verified against a second context running keys.js /keys pack while the install is in flight)
     const MARKER = 'ghp_TEST_DEP_MARKER_7c4e'
     const page = make_auth_page({ updater_token: MARKER, real_check: false, real_update: true })
     page.context._this.store.modified_ids = []
     const commands = []
     const history = []
     const auth_used_by_install = []
+    const install_def = defer()
+    let slot_during = null
+    let packed_during = null
     page.context.MindBox = {
-      create: cmd => {
+      create: (cmd, opts) => {
+        slot_during = page.ls.has('mindpage_github_token')
         commands.push(cmd)
-        history.unshift(cmd.trim()) // mirrors index.svelte onEditorDone when emulate_button: true
+        history.unshift(cmd.trim())
         const before_arrow = cmd.slice('/_install '.length, cmd.indexOf('<-')).trim()
         const [dep_path, repo, branch, owner, cmd_tok] = before_arrow.split(/\s+/)
-        const resolved_tok = cmd_tok || page.context.localStorage.getItem('mindpage_github_token')
-        auth_used_by_install.push({ dep_path, repo, branch, owner, cmd_tok: cmd_tok ?? null, resolved_tok })
-        const dep = page.item('#' + dep_path, 'i_dep')
-        return Promise.resolve(dep)
+        const resolved_tok = cmd_tok || opts?.install_token || page.context.localStorage.getItem('mindpage_github_token')
+        auth_used_by_install.push({ dep_path, repo, branch, owner, cmd_tok: cmd_tok ?? null, opt_tok: opts?.install_token ?? null, resolved_tok })
+        return install_def.promise
       },
     }
     page.github = {
@@ -1791,6 +1843,17 @@ const token_rows = async () => {
     const run = page.context.update_item(page.it, { 'a.md': 'sha2' })
     await tick()
     page.answer(true) // confirm missing dependency install
+    await tick()
+    // second context runs keys.js /keys pack while dependency install is in flight
+    const other = {
+      _this: { saved_id: 'KEYS', _global_store: {}, save_global_store() {} },
+      localStorage: page.context.localStorage,
+      window: { _server_current: true, _server_confirmed: true, _user: { uid: 'mock' } },
+    }
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'keys.js'), 'utf8'), other)
+    await other._on_command_keys('pack')
+    packed_during = !!other._this._global_store._keys?.includes(MARKER)
+    install_def.resolve(page.item('#dep', 'i_dep'))
     const ok = await run
     const all_text = [
       ...commands,
@@ -1799,13 +1862,15 @@ const token_rows = async () => {
       ...page.logs.map(([, msg]) => String(msg)),
     ]
     check(
-      'dependency install: command omits token, seeds localStorage during install, and empties it after success',
-      [ok, commands, history, auth_used_by_install, page.ls.has('mindpage_github_token')],
+      'Lead A (updater): passes token in memory via install_token, never writes localStorage, /keys pack sees nothing',
+      [ok, commands, history, auth_used_by_install, slot_during, packed_during, page.ls.has('mindpage_github_token')],
       [
         true,
         ['/_install dep r master o <- #a'],
         ['/_install dep r master o <- #a'],
-        [{ dep_path: 'dep', repo: 'r', branch: 'master', owner: 'o', cmd_tok: null, resolved_tok: MARKER }],
+        [{ dep_path: 'dep', repo: 'r', branch: 'master', owner: 'o', cmd_tok: null, opt_tok: MARKER, resolved_tok: MARKER }],
+        false,
+        false,
         false,
       ]
     )
@@ -1815,93 +1880,7 @@ const token_rows = async () => {
       []
     )
 
-    // dependency install when localStorage was ALREADY filled: keeps pre-existing localStorage copy
-    const prefilled = make_auth_page({ stored: MARKER, real_check: false, real_update: true })
-    prefilled.context._this.store.modified_ids = []
-    prefilled.context.MindBox = {
-      create: () => Promise.resolve(prefilled.item('#dep', 'i_dep')),
-    }
-    prefilled.github = {
-      repos: {
-        getContent: async () => ({ data: { content: Buffer.from('#a body using #dep').toString('base64') } }),
-      },
-    }
-    const pre_run = prefilled.context.update_item(prefilled.it, { 'a.md': 'sha2' })
-    await tick()
-    prefilled.answer(true)
-    await pre_run
-    check(
-      'dependency install: pre-existing localStorage token stays after install completes',
-      prefilled.ls.get('mindpage_github_token'),
-      MARKER
-    )
-
-    // dependency install with concurrent rotation into localStorage during confirm modal: never
-    // overwrites the newer localStorage token with the older accepted token, nor removes it after
-    const OLD = 'ghp_TEST_DEP_OLD_1'
-    const NEW = 'ghp_TEST_DEP_NEW_2'
-    const rot_page = make_auth_page({ updater_token: OLD, real_check: false, real_update: true })
-    rot_page.context._this.store.modified_ids = []
-    const rot_cmds = []
-    rot_page.context.MindBox = {
-      create: cmd => {
-        rot_cmds.push(cmd)
-        return Promise.resolve(rot_page.item('#dep', 'i_dep'))
-      },
-    }
-    rot_page.github = {
-      repos: {
-        getContent: async () => ({ data: { content: Buffer.from('#a body using #dep').toString('base64') } }),
-      },
-    }
-    const rot_run = rot_page.context.update_item(rot_page.it, { 'a.md': 'sha2' })
-    await tick()
-    rot_page.ls.set('mindpage_github_token', NEW) // rotated while modal was open
-    rot_page.answer(true)
-    await rot_run
-    check(
-      'dependency install: does not overwrite or remove newer localStorage token placed during confirm modal',
-      [rot_page.ls.get('mindpage_github_token'), rot_cmds.some(c => c.includes(OLD) || c.includes(NEW))],
-      [NEW, false]
-    )
-
-    // token put into localStorage DURING the dependency install itself (after seeding): finally
-    // must NOT remove the newer token (tested on both success and failure)
-    for (const [label, settle] of [
-      ['success', (d, p) => d.resolve(p.item('#dep', 'i_dep'))],
-      ['failure', d => d.reject(new Error('install failed for dep.md: 503'))],
-    ]) {
-      const mid = make_auth_page({ updater_token: OLD, real_check: false, real_update: true })
-      mid.context._this.store.modified_ids = []
-      const d = defer()
-      let seen_seeded = null
-      mid.context.MindBox = {
-        create: () => {
-          seen_seeded = mid.ls.get('mindpage_github_token') ?? null
-          return d.promise
-        },
-      }
-      mid.github = {
-        repos: {
-          getContent: async () => ({ data: { content: Buffer.from('#a body using #dep').toString('base64') } }),
-        },
-      }
-      const mid_run = mid.context.update_item(mid.it, { 'a.md': 'sha2' }).catch(() => false)
-      await tick()
-      mid.answer(true)
-      await tick()
-      mid.ls.set('mindpage_github_token', NEW) // typed or rotated while install was in flight
-      settle(d, mid)
-      await mid_run
-      check(
-        `dependency install (${label}): token written to localStorage during install is not removed by finally`,
-        [seen_seeded, mid.ls.get('mindpage_github_token')],
-        [OLD, NEW]
-      )
-    }
-
-    // dependency install failure paths (empty localStorage initially): temporarily seeded slot is
-    // emptied again on every failure, and marker is absent from command, history, logs, and errors
+    // dependency install failure paths: localStorage stays empty and marker absent everywhere
     for (const [label, create_fn] of [
       ['null return', () => Promise.resolve(null)],
       ['non-promise return', () => 'bad'],
@@ -1912,13 +1891,13 @@ const token_rows = async () => {
       fp.context._this.store.modified_ids = []
       const f_cmds = []
       const f_hist = []
-      let seeded_during = null
+      let slot_seen = null
       fp.context.MindBox = {
-        create: cmd => {
-          seeded_during = fp.ls.get('mindpage_github_token') ?? null
+        create: (cmd, opts) => {
+          slot_seen = fp.ls.has('mindpage_github_token')
           f_cmds.push(cmd)
           f_hist.unshift(cmd.trim())
-          return create_fn()
+          return create_fn(opts)
         },
       }
       fp.github = {
@@ -1939,11 +1918,323 @@ const token_rows = async () => {
         thrown,
       ]
       check(
-        `dependency install failure (${label}): seeded slot emptied again and marker absent everywhere`,
-        [res, f_cmds.length, seeded_during, fp.ls.has('mindpage_github_token'), sweep.filter(s => s.includes(MARKER))],
-        [false, 1, MARKER, false, []]
+        `dependency install failure (${label}): localStorage untouched and marker absent everywhere`,
+        [res, f_cmds.length, slot_seen, fp.ls.has('mindpage_github_token'), sweep.filter(s => s.includes(MARKER))],
+        [false, 1, false, false, []]
       )
     }
+
+    // malformed dependency tag (#_ resolving to '#') in updater.js fails before MindBox.create
+    const bad_dep = make_auth_page({ updater_token: MARKER, real_check: false, real_update: true })
+    bad_dep.context._this.store.modified_ids = []
+    bad_dep.context._parse_tags = () => ({ all: ['#a', '#'] })
+    const bad_cmds = []
+    bad_dep.context.MindBox = { create: cmd => (bad_cmds.push(cmd), Promise.resolve(null)) }
+    bad_dep.github = {
+      repos: {
+        getContent: async () => ({ data: { content: Buffer.from('#a #_').toString('base64') } }),
+      },
+    }
+    let bad_err = ''
+    const bad_run = bad_dep.context.update_item(bad_dep.it, { 'a.md': 'sha2' }).catch(e => ((bad_err = String(e)), false))
+    await tick()
+    bad_dep.answer(true)
+    const bad_ok = await bad_run
+    check(
+      'Lead A (updater): empty dep_path (#_) rejected before MindBox.create with no token in logs or error',
+      [bad_ok, bad_cmds.length, bad_err.includes('invalid dependency path'), bad_err.includes(MARKER), bad_dep.logs.some(([, m]) => String(m).includes(MARKER))],
+      [false, 0, true, false, false]
+    )
+  }
+
+  {
+    // Lead C (stub modals): /update prompts for missing token BEFORE opening the progress modal
+    // (skipping prompt when only retired items are targeted), and cancelling exits cleanly
+    const p_cancel = make_auth_page({ real_check: true, real_update: true, include_cmd: true })
+    const run_c = p_cancel.context._on_command_update('#a')
+    await tick()
+    const first_is_token = p_cancel.modals.length == 1 && p_cancel.modals[0].content.includes('Personal Access Token')
+    p_cancel.answer(null) // cancel token prompt
+    await run_c
+    check(
+      'Lead C (stub): /update prompts for token before opening progress modal and cancels cleanly',
+      [first_is_token, p_cancel.modals.length, p_cancel.closes, p_cancel.logs.some(([lvl, m]) => lvl == 'warn' && m.includes('missing token'))],
+      [true, 1, 0, true]
+    )
+
+    const p_retired = make_auth_page({ real_check: true, real_update: true, include_cmd: true })
+    p_retired.it.attr.repo = 'mind.items'
+    p_retired.it.attr.path = 'chat/fable.md'
+    p_retired.it.delete = () => true
+    const run_r = p_retired.context._on_command_update('#a')
+    await tick()
+    const progress_first = p_retired.modals[0]?.content.startsWith('Updating ')
+    p_retired.answer(false) // Keep retired item at confirm modal (second modal)
+    await tick()
+    p_retired.answer(true)
+    await run_r
+    check(
+      'Lead C (stub): /update on retired-only item skips token prompt',
+      [progress_first, p_retired.modals.some(m => m.content.includes('Personal Access Token'))],
+      [true, false]
+    )
+  }
+
+  // Real app route (Lead A) + real Modal.svelte queue (Lead C) checks when mind.page is reachable
+  const app_dir = process.env.MIND_PAGE_DIR ?? path.join(__dirname, '..', '..', 'mind.page')
+  const index_file = path.join(app_dir, 'src', 'routes', 'index.svelte')
+  if (!fs.existsSync(index_file)) {
+    if (process.env.MIND_PAGE_DIR) throw new Error(`MIND_PAGE_DIR set but missing ${index_file}`)
+    console.log('skip real route/modal checks (sibling mind.page absent; set MIND_PAGE_DIR)')
+  } else {
+    const slice = (file, a, b) => fs.readFileSync(file, 'utf8').split('\n').slice(a - 1, b).join('\n')
+    const { Octokit } = createRequire(path.join(app_dir, 'package.json'))('@octokit/rest')
+    const ek_ctx = {}
+    vm.runInNewContext(
+      stripTypeScriptTypes(fs.readFileSync(path.join(app_dir, 'src', 'event_key.ts'), 'utf8')).replaceAll('export ', ''),
+      ek_ctx
+    )
+    const index_lines = fs.readFileSync(index_file, 'utf8').split('\n')
+    const line_of = pat => {
+      const i = index_lines.findIndex(l => pat.test(l))
+      if (i < 0) throw new Error(`pattern ${pat} not found in index.svelte`)
+      return i + 1
+    }
+    const route_slice = (a, b) => index_lines.slice(a - 1, b).join('\n')
+    const create_start = line_of(/^  function _create\(/)
+    const create_end = line_of(/^  function _items\(/) - 1
+    const on_done_start = line_of(/^  function onEditorDone\(/)
+    const on_done_end = index_lines.findIndex((l, i) => i > on_done_start && /^  \}$/.test(l)) + 1
+    const resolve_tag_start = line_of(/^  function resolveTag\(/)
+    const resolve_tags_start = line_of(/^  function resolveTags\(/)
+    const record_hist_start = line_of(/^  function recordSessionHistory\(/)
+    const special_tag_start = line_of(/^  function isSpecialTag\(/)
+    const exists_start = line_of(/^  function _exists\(/)
+    const route_code = stripTypeScriptTypes([
+      route_slice(exists_start, exists_start + 13),
+      route_slice(create_start, create_end),
+      route_slice(special_tag_start, special_tag_start + 20),
+      route_slice(record_hist_start, record_hist_start + 8),
+      route_slice(resolve_tag_start, resolve_tag_start + 4),
+      route_slice(resolve_tags_start, resolve_tags_start + 2),
+      route_slice(on_done_start, on_done_end),
+      slice(path.join(app_dir, 'src', 'util.js'), 204, 277).replaceAll('export ', ''),
+      slice(path.join(app_dir, 'src', 'lineage.ts'), 60, 72).replace('export function resolveTag', 'function resolveRelativeTag'),
+      'class MindBox {',
+      slice(path.join(__dirname, '..', 'util', 'core.js'), 1883, 1887),
+      '}; window._create = _create; window.MindBox = MindBox',
+    ].join('\n'))
+
+    const MARKER = 'ghp_TEST_ROUTE_MEM_9b3c'
+    const run_route = async ({ cmd, opts, repo_body, shared = false, prefill_ls = false }) => {
+      const out = { requests: [], prompts: 0, logs: [] }
+      const ls = new Map(prefill_ls ? [['mindpage_github_token', MARKER]] : [])
+      const env = {
+        window: {}, hostname: 'invalid', isSharedOrigin: () => shared, specialTagFunctions: [], idsFromLabel: new Map(),
+        localStorage: { getItem: k => ls.get(k) ?? null, setItem: (k, v) => ls.set(k, v), removeItem: k => ls.delete(k) },
+        eventKey: ek_ctx.eventKey, editorText: '', sessionHistory: [], sessionHistoryIndex: 0,
+        disableScrollingOnLayout: false, installing: false, fixed: false,
+        document: {}, textArea: () => null, removeZWSP: s => s,
+        onEditorChange: t => { env.editorText = t; env.recordSessionHistory(t) },
+        merge: Object.assign, literalText: s => s, _: { uniq: xs => [...new Set(xs)] },
+        _modal_close: async () => {}, _modal_alert: () => {},
+        _modal: async p => { if (p && typeof p == 'object' && 'input' in p) out.prompts++ },
+        console: { debug: () => {}, error: e => out.logs.push(String(e)) },
+        decode_base64: s => Buffer.from(s, 'base64').toString(),
+      }
+      env.window.Octokit = class {
+        constructor(cfg) {
+          const auth = cfg?.auth
+          const request = {
+            fetch: async (url, init) => {
+              out.requests.push({
+                url,
+                tokenInUrl: url.includes(MARKER),
+                auth: init?.headers?.authorization ?? null,
+                lsHasToken: ls.has('mindpage_github_token'),
+              })
+              if (url.includes(MARKER)) throw new Error('token leaked into URL')
+              const data = url.includes('/contents/')
+                ? { content: Buffer.from(repo_body(url)).toString('base64') }
+                : [{ sha: 'testsha' }]
+              return Response.json(data)
+            },
+          }
+          return new Octokit({ auth, request, log: { error: e => out.logs.push(String(e)) } })
+        }
+      }
+      vm.runInNewContext(route_code, env)
+      await env.window.MindBox.create(cmd, opts)
+      return {
+        ...out,
+        lsAfter: ls.has('mindpage_github_token'),
+        markerInEditor: env.editorText.includes(MARKER),
+        markerInHistory: env.sessionHistory.some(s => s.includes(MARKER)),
+        markerInLog: out.logs.some(s => s.includes(MARKER)),
+        markerInUrl: out.requests.some(r => r.tokenInUrl),
+      }
+    }
+
+    // (1) Direct + nested dependency install using in-memory install_token with EMPTY localStorage
+    const nested = await run_route({
+      cmd: '/_install dep mind.items master o <- #parent',
+      opts: { install_token: MARKER },
+      repo_body: url => (url.includes('/contents/dep.md') ? '#dep #leaf' : '#leaf body'),
+    })
+    check(
+      'Lead A (route): direct + nested /_install authenticate via install_token with empty localStorage and zero leakage',
+      [
+        nested.requests.length >= 4,
+        nested.requests.every(r => r.auth === `token ${MARKER}` && !r.lsHasToken),
+        nested.lsAfter,
+        nested.prompts,
+        nested.markerInEditor,
+        nested.markerInHistory,
+        nested.markerInLog,
+        nested.markerInUrl,
+      ],
+      [true, true, false, 0, false, false, false, false]
+    )
+
+    // (2) Malformed nested tags (#_ on mind.items and dotless repo, both empty and prefilled
+    // localStorage, plus #foo.bar): zero leakage into editorText, history, logs, or request URLs
+    for (const [repo, tag, prefill_ls] of [
+      ['mind.items', '#_', false],
+      ['repo', '#_', false],
+      ['repo', '#_', true],
+      ['mind.items', '#foo.bar', false],
+    ]) {
+      const r = await run_route({
+        cmd: `/_install dep ${repo} master o <- #parent`,
+        opts: { install_token: prefill_ls ? null : MARKER },
+        repo_body: () => `#dep ${tag}`,
+        prefill_ls,
+      })
+      check(
+        `Lead A (route malformed ${repo} ${tag}${prefill_ls ? ' prefilled' : ''}): marker absent from editorText, history, logs, and URLs`,
+        [r.lsAfter, r.markerInEditor, r.markerInHistory, r.markerInLog, r.markerInUrl],
+        [prefill_ls, false, false, false, false]
+      )
+    }
+
+    // (3) Backward compatibility (old updater passing text token arg on new app)
+    const legacy = await run_route({
+      cmd: `/_install dep mind.items master o ${MARKER} <- #parent`,
+      opts: undefined,
+      repo_body: () => '#dep #leaf',
+    })
+    check(
+      'Lead A (mixed pairing: old item on new app): text token arg still authenticates direct + nested install',
+      [legacy.requests.length >= 4, legacy.requests.every(r => r.auth === `token ${MARKER}`), legacy.lsAfter],
+      [true, true, false]
+    )
+
+    // (4) Isolated shared origin ignores install_token too
+    const shared_r = await run_route({
+      cmd: '/_install dep mind.items master o <- #parent',
+      opts: { install_token: MARKER },
+      repo_body: () => '#dep body',
+      shared: true,
+    })
+    check(
+      'Lead A (route): isolated shared origin ignores install_token',
+      [shared_r.requests.every(r => r.auth !== `token ${MARKER}`), shared_r.lsAfter],
+      [true, false]
+    )
+
+    // Lead C (real Modal.svelte queue): after 401 clears localStorage, next /update opens token
+    // prompt FIRST (pending: 0, progress: false), cancelling finishes with no error, entering a
+    // new token succeeds, and cancelling the progress modal mid-item finishes cleanly
+    const make_modal = () => {
+      const m = { window: { UAParser: class { getBrowser() { return {} } } }, document: { activeElement: null }, navigator: {} }
+      const modal_code = stripTypeScriptTypes(
+        slice(path.join(app_dir, 'src', 'components', 'Modal.svelte'), 7, 278)
+      ).replaceAll('export function', 'function')
+      vm.runInNewContext(
+        modal_code + '\nfunction state(){return {visible:_visible,progress:content.startsWith("Updating "),token:content.includes("Personal Access Token"),pending:pending_options.size}}',
+        m
+      )
+      return m
+    }
+
+    const mc = make_auth_page({ stored: 'ghp_TEST_C_BAD', real_check: true, real_update: true, include_cmd: true })
+    const modal = make_modal()
+    mc.context._modal = modal.show
+    mc.context._modal_update = modal.update
+    mc.context._modal_close = modal.close
+    mc.github = { repos: { listCommits: async () => { throw fetch_wrapped_err(401) } } }
+    const c1 = mc.context._on_command_update('#a')
+    await tick()
+    modal._onConfirm() // acknowledge "Update stopped ..."
+    await c1
+    let done_cancel = 'pending'
+    const c2 = mc.context._on_command_update('#a').then(() => (done_cancel = 'ok'), e => (done_cancel = e.message))
+    await tick()
+    const st_prompt = modal.state()
+    if (modal.state().visible) modal._onCancel() // cancel token prompt
+    await tick()
+    const st_after_cancel = modal.state()
+    // drain any lingering queued modal (so a mutant never hangs with an unresolved promise)
+    while (modal.state().visible) {
+      modal.close()
+      await tick()
+    }
+    await Promise.race([c2, tick(20)])
+    check(
+      'Lead C (real Modal.svelte): after 401, /update shows token prompt before progress modal and cancels cleanly',
+      [st_prompt, st_after_cancel, done_cancel],
+      [
+        { visible: true, progress: false, token: true, pending: 0 },
+        { visible: false, progress: false, token: true, pending: 0 },
+        'ok',
+      ]
+    )
+
+    // entering a new token at the prompt runs progress modal, succeeds, publishes token
+    mc.github = { repos: { listCommits: async () => ({ data: [{ sha: 'sha1' }] }) } }
+    let done_retry = 'pending'
+    const c3 = mc.context._on_command_update('#a').then(() => (done_retry = 'ok'), e => (done_retry = e.message))
+    await tick()
+    const st_retry_prompt = modal.state()
+    if (st_retry_prompt.token) {
+      vm.runInContext("input = 'ghp_TEST_C_FRESH'", modal)
+      modal._onConfirm() // submit new token
+      await tick()
+    }
+    const st_done_modal = modal.state()
+    while (modal.state().visible) {
+      modal._onConfirm() // click OK on "Updated 0 of 1 item" (or drain on mutant)
+      await tick()
+      if (modal.state().visible) modal.close()
+      await tick()
+    }
+    await Promise.race([c3, tick(20)])
+    check(
+      'Lead C (real Modal.svelte): entering new token proceeds to update and publishes accepted token',
+      [st_retry_prompt.token, st_done_modal.visible, st_done_modal.token, st_done_modal.pending, done_retry, mc.context._this.global_store.token],
+      [true, true, false, 0, 'ok', 'ghp_TEST_C_FRESH']
+    )
+
+    // cancelling progress modal while last item's check is in flight exits cleanly without throwing
+    const mc_mid = make_auth_page({ stored: 'ghp_TEST_C_MID', real_check: true, real_update: true, include_cmd: true })
+    const modal_mid = make_modal()
+    mc_mid.context._modal = modal_mid.show
+    mc_mid.context._modal_update = modal_mid.update
+    mc_mid.context._modal_close = modal_mid.close
+    const d_mid = defer()
+    mc_mid.github = { repos: { listCommits: () => d_mid.promise } }
+    let done_mid = false
+    const c_mid = mc_mid.context._on_command_update('#a').then(() => (done_mid = 'ok'), e => (done_mid = e.message))
+    await tick()
+    modal_mid._onCancel() // cancel progress modal while item is in flight
+    await tick()
+    d_mid.resolve({ data: [{ sha: 'sha1' }] })
+    await c_mid
+    check(
+      'Lead C (real Modal.svelte): cancelling progress modal mid-item finishes cleanly without modal close error',
+      [done_mid, modal_mid.state().visible, mc_mid.alerts.some(a => a.includes('/update cancelled'))],
+      ['ok', false, true]
+    )
   }
 }
 
