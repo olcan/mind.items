@@ -5038,6 +5038,244 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
     )
   }
 
+  // ---- pill tint & mark fields across guest, resize, keyboard, and mixed-pairing changes --------
+  {
+    const pmHead = new FakeNode('head')
+    const pmBody = new FakeNode('body')
+    const pmDocEl = new FakeNode('html')
+    const pmUnder = new FakeNode('div')
+    const pmDoc = {
+      head: pmHead,
+      body: pmBody,
+      documentElement: pmDocEl,
+      activeElement: null,
+      visibilityState: 'visible',
+      hasFocus: () => true,
+      createElement: tag => new FakeNode(tag),
+      createElementNS: (_ns, tag) => new FakeNode(tag),
+      getElementById: () => null,
+      querySelector: () => null,
+      addEventListener(type, fn) { ;(this._ls ??= {})[type] ??= []; this._ls[type].push(fn) },
+      removeEventListener(type, fn) { if (this._ls?.[type]) this._ls[type] = this._ls[type].filter(f => f !== fn) },
+      fire(type, extra = {}) {
+        const ev = { type, prevented: 0, stopped: 0, preventDefault() { this.prevented++ }, stopPropagation() { this.stopped++ }, ...extra }
+        for (const fn of [...(this._ls?.[type] ?? [])]) fn(ev)
+        return ev
+      },
+    }
+    const pmViewport = {
+      width: 669, height: 844, offsetLeft: 0, offsetTop: 0, scale: 1,
+      addEventListener(t, fn) { ;(this._ls ??= {})[t] ??= []; this._ls[t].push(fn) },
+      removeEventListener(t, fn) { if (this._ls?.[t]) this._ls[t] = this._ls[t].filter(f => f !== fn) },
+      fire(t) { for (const fn of [...(this._ls?.[t] ?? [])]) fn() },
+    }
+    const pmPointer = {
+      matches: true,
+      addEventListener(t, fn) { ;(this._ls ??= {})[t] ??= []; this._ls[t].push(fn) },
+      removeEventListener(t, fn) { if (this._ls?.[t]) this._ls[t] = this._ls[t].filter(f => f !== fn) },
+      fire(t) { for (const fn of [...(this._ls?.[t] ?? [])]) fn() },
+    }
+    const pmWin = {
+      innerWidth: 669, innerHeight: 844, visualViewport: pmViewport, _focused: true, _modal_visible: () => false,
+      matchMedia: q => (q == '(pointer: coarse)' ? pmPointer : { matches: false }),
+      addEventListener(t, fn) { ;(this._ls ??= {})[t] ??= []; this._ls[t].push(fn) },
+      removeEventListener(t, fn) { if (this._ls?.[t]) this._ls[t] = this._ls[t].filter(f => f !== fn) },
+      fire(t) { for (const fn of [...(this._ls?.[t] ?? [])]) fn() },
+    }
+    const pmChanges = []
+    let pmOwns = null
+    let pmOwnsKind = ''
+    const mkG = (name, fixed = false) => ({ name, title: name, icon: 'M3 8h10', ...(fixed ? { fixed: true } : {}), press: () => {} })
+    const g3 = [mkG('bell'), mkG('up', true), mkG('down', true)]
+    const g7 = [mkG('a'), mkG('b'), mkG('c'), mkG('d'), mkG('e'), mkG('up', true), mkG('down', true)]
+    const pmReg = {
+      name: 'voice',
+      icon: 'M8 2v12',
+      box: 16,
+      label: 'Voice',
+      title: 'Open voice chat',
+      on: false,
+      sheet: false,
+      press: () => {},
+      change: info => {
+        pmOwns = info.owns
+        pmOwnsKind = info.owns === null ? 'null' : typeof info.owns
+        pmChanges.push([info.drawn, info.height, pmOwnsKind])
+      },
+    }
+    pmWin._key_buttons_guests = { buttons: g3 }
+    pmWin._key_buttons_pill = pmReg
+    const pmItem = { id: 'kb-pm', deephash: 'v-pm-1', dispatch_task: () => ({ _on_cancel() {} }) }
+    const pmCtx = vm.createContext({
+      _this: pmItem,
+      _item: label => (label == '#key_buttons' ? pmItem : null),
+      document: pmDoc,
+      window: pmWin,
+      KeyboardEvent: FakeKey,
+      Date: { now: () => 5000 },
+      performance: { now: () => 5000 },
+      console: { warn: () => {}, error: () => {} },
+    })
+    vm.runInContext(code, pmCtx)
+    pmCtx._on_welcome()
+    const pmCtrl = pmWin._key_buttons
+    const pmBg = pmBody.children.find(n => n.dataset.keyButtons == 'backdrop')
+    const pmBgFloor = pmBg.children.find(n => n.className == 'key-buttons-bg-floor')
+    const pmPill = pmBody.children.find(n => n.dataset.keyButtons == 'pill')
+    const pmStyle = () => pmHead.children.find(n => n.dataset.keyButtons == 'style')
+    const pmResize = (w, h) => {
+      pmWin.innerWidth = w
+      pmWin.innerHeight = h
+      pmViewport.width = w
+      pmViewport.height = h
+      pmWin.fire('resize')
+    }
+    const pmSnap = () => {
+      const lbl = pmPill.children[pmPill.children.length - 1]
+      const svg = pmPill.children[0]
+      const mid = pmPill.children.length === 3 ? pmPill.children[1] : null
+      return {
+        cls: pmPill.className,
+        mark: pmPill.dataset.mark ?? null,
+        aria: pmPill.attrs['aria-label'],
+        pressed: pmPill.attrs['aria-pressed'],
+        svgTags: svg.children.map(c => c.tag + (c.attrs.class ? '.' + c.attrs.class : '')),
+        mid: mid ? (mid.tag + '.' + (mid.className || mid.attrs.class || '')) : null,
+        lbl: lbl.hidden ? null : lbl.textContent,
+        pillOn: pmCtrl.pill_on,
+        pillSheet: pmCtrl.pill_sheet,
+        bgCls: pmBg.className,
+        sheetTrim: pmStyle().textContent.includes('--key-buttons-sheet-trim'),
+      }
+    }
+
+    // 1. Older talker (no tint/mark fields) and bogus values ignored cleanly; owns recognizes pill + descendants only
+    const legacySnap = pmSnap()
+    const ownsDrawn = [
+      typeof pmOwns,
+      pmOwns(pmPill),
+      pmOwns(pmPill.children[0]),
+      pmOwns(pmUnder),
+      pmOwns(null),
+    ]
+    Object.assign(pmReg, { tint: 'bogus', mark: 'unknown' })
+    pmCtrl.pill()
+    const bogusSnap = pmSnap()
+
+    // 2. Folded listening (live capture): active tint + rec circle inside SVG, on/sheet/bg glass untouched
+    Object.assign(pmReg, { tint: 'active', mark: 'rec', icon: 'M8 2v12', fill: false, label: 'Listening', title: 'Listening, show voice controls', on: false, sheet: false })
+    pmCtrl.pill()
+    const rec669 = pmSnap()
+
+    // Guest growth at 669 (3 -> 7) flips 1-row (44) -> 2-floor (88): active tint & rec mark persist, floor stays compact (NOT 100% pill-on)
+    pmWin._key_buttons_guests = { buttons: g7 }
+    pmCtrl.guest()
+    const rec669TwoFloor = [pmSnap(), pmCtrl.pill_height, pmBgFloor.style.width]
+    // Bare glass above floor-2 piece on right side passes through because pill_on is false even though tint is active!
+    const probeRightFloor2 = (() => {
+      const pd = pmDoc.fire('pointerdown', { target: pmUnder, clientX: 600, clientY: 844 - 66, pointerType: 'touch', isPrimary: true })
+      const cl = pmDoc.fire('click', { target: pmUnder, clientX: 600, clientY: 844 - 66, detail: 1, pointerType: 'touch' })
+      pmDoc.fire('pointerup', { target: pmUnder, clientX: 600, clientY: 844 - 66, pointerType: 'touch', isPrimary: true })
+      return pd.stopped > 0 && cl.prevented > 0
+    })()
+
+    // 3. Folded waiting (3 dots), reading (speaker), paused, draft (amber dot, untinted), armed (headphones cue, untinted)
+    pmResize(951, 420)
+    pmWin._key_buttons_guests = { buttons: g3 }
+    pmCtrl.guest()
+    Object.assign(pmReg, { tint: 'active', mark: 'wait', icon: 'M2 8h1', fill: true, label: 'Waiting', title: 'Waiting, show voice controls' })
+    pmCtrl.pill()
+    const wait951 = pmSnap()
+
+    Object.assign(pmReg, { tint: 'active', mark: 'read', icon: 'M2.5 6.2v3.6', fill: false, label: 'Reading', title: 'Reading, show voice controls' })
+    pmCtrl.pill()
+    const read951 = pmSnap()
+
+    Object.assign(pmReg, { tint: '', mark: 'draft', icon: 'M8 2v12', fill: false, label: 'Draft', title: 'Draft ready, show voice controls' })
+    pmCtrl.pill()
+    const draft951 = pmSnap()
+
+    Object.assign(pmReg, { tint: '', mark: 'armed', icon: 'M8 2v12', fill: false, label: 'Voice', title: 'Voice chat (earbuds on), show voice controls' })
+    pmCtrl.pill()
+    const armed951 = pmSnap()
+
+    // 4. Draft mark through round width (390x844) + keyboard up/down + restore
+    Object.assign(pmReg, { tint: '', mark: 'draft', label: 'Draft', title: 'Draft ready, show voice controls' })
+    pmCtrl.pill()
+    pmResize(390, 844)
+    const draftRound390 = pmSnap()
+
+    // Keyboard up hides pill and notifies drawn: false; keyboard down restores pill with draft mark intact
+    pmResize(951, 420)
+    pmChanges.length = 0
+    const pmEd = new FakeNode('textarea')
+    pmEd.id = 'textarea-mindbox'
+    pmDoc.activeElement = pmEd
+    pmViewport.height = 180
+    pmViewport.fire('resize')
+    const afterKbdUp = [pmPill.hidden, pmChanges.slice()]
+    pmViewport.height = 420
+    pmDoc.activeElement = null
+    pmViewport.fire('resize')
+    const afterKbdDown = [pmPill.hidden, pmSnap()]
+
+    // 5. Withdrawal and disposal omit owns (not a function; prior predicate returns false)
+    const ownsBeforeWithdraw = pmOwns
+    delete pmWin._key_buttons_pill
+    pmCtrl.pill()
+    const afterWithdraw = [pmPill.hidden, pmPill.dataset.mark ?? null, pmPill.className, pmOwnsKind, ownsBeforeWithdraw(pmPill)]
+
+    pmWin._key_buttons_pill = pmReg
+    pmCtrl.pill()
+    const ownsBeforeDispose = pmOwns
+    pmCtrl.dispose()
+    const afterDispose = [pmOwnsKind, ownsBeforeDispose(pmPill)]
+    delete pmWin._key_buttons_pill
+    delete pmWin._key_buttons_guests
+
+    check(
+      'pill tint & mark: legacy/unknown ignored; rec/wait/read/draft/armed draw own classes & SVG/mark nodes without pill_on/sheet/glass expansion; survive guest 1-row<->2-floor, round width, keyboard up/down, and clean up on withdrawal',
+      [
+        ownsDrawn,
+        legacySnap,
+        bogusSnap,
+        rec669,
+        rec669TwoFloor,
+        probeRightFloor2,
+        wait951,
+        read951,
+        draft951,
+        armed951,
+        draftRound390,
+        afterKbdUp,
+        afterKbdDown,
+        afterWithdraw,
+        afterDispose,
+      ],
+      [
+        ['function', true, true, false, false],
+        { cls: 'key-buttons-pill labeled', mark: null, aria: 'Open voice chat', pressed: 'false', svgTags: ['path'], mid: null, lbl: 'Voice', pillOn: false, pillSheet: false, bgCls: 'key-buttons-bg', sheetTrim: false },
+        { cls: 'key-buttons-pill labeled', mark: null, aria: 'Open voice chat', pressed: 'false', svgTags: ['path'], mid: null, lbl: 'Voice', pillOn: false, pillSheet: false, bgCls: 'key-buttons-bg', sheetTrim: false },
+        { cls: 'key-buttons-pill active', mark: 'rec', aria: 'Listening, show voice controls', pressed: 'false', svgTags: ['path', 'circle.key-buttons-pill-rec'], mid: null, lbl: null, pillOn: false, pillSheet: false, bgCls: 'key-buttons-bg', sheetTrim: false },
+        [
+          { cls: 'key-buttons-pill active labeled', mark: 'rec', aria: 'Listening, show voice controls', pressed: 'false', svgTags: ['path', 'circle.key-buttons-pill-rec'], mid: null, lbl: 'Listening', pillOn: false, pillSheet: false, bgCls: 'key-buttons-bg floor', sheetTrim: false },
+          88,
+          '342px',
+        ],
+        false,
+        { cls: 'key-buttons-pill active fill labeled', mark: 'wait', aria: 'Waiting, show voice controls', pressed: 'false', svgTags: ['path'], mid: null, lbl: 'Waiting', pillOn: false, pillSheet: false, bgCls: 'key-buttons-bg', sheetTrim: false },
+        { cls: 'key-buttons-pill active labeled', mark: 'read', aria: 'Reading, show voice controls', pressed: 'false', svgTags: ['path'], mid: null, lbl: 'Reading', pillOn: false, pillSheet: false, bgCls: 'key-buttons-bg', sheetTrim: false },
+        { cls: 'key-buttons-pill marked labeled', mark: 'draft', aria: 'Draft ready, show voice controls', pressed: 'false', svgTags: ['path'], mid: 'span.key-buttons-pill-draft', lbl: 'Draft', pillOn: false, pillSheet: false, bgCls: 'key-buttons-bg', sheetTrim: false },
+        { cls: 'key-buttons-pill marked labeled', mark: 'armed', aria: 'Voice chat (earbuds on), show voice controls', pressed: 'false', svgTags: ['path'], mid: 'svg.key-buttons-pill-cue', lbl: 'Voice', pillOn: false, pillSheet: false, bgCls: 'key-buttons-bg', sheetTrim: false },
+        { cls: 'key-buttons-pill marked round', mark: 'draft', aria: 'Draft ready, show voice controls', pressed: 'false', svgTags: ['path'], mid: 'span.key-buttons-pill-draft', lbl: null, pillOn: false, pillSheet: false, bgCls: 'key-buttons-bg floor', sheetTrim: false },
+        [true, [[false, 0, 'null']]],
+        [false, { cls: 'key-buttons-pill marked labeled', mark: 'draft', aria: 'Draft ready, show voice controls', pressed: 'false', svgTags: ['path'], mid: 'span.key-buttons-pill-draft', lbl: 'Draft', pillOn: false, pillSheet: false, bgCls: 'key-buttons-bg', sheetTrim: false }],
+        [true, null, 'key-buttons-pill', 'undefined', false],
+        ['undefined', false],
+      ]
+    )
+  }
+
   if (failures) {
     console.log(`${failures} FAILED`)
     process.exit(1)

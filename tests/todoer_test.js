@@ -43475,7 +43475,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             await s.flush()
             await s.flush()
             const msg = createdTexts[createdTexts.length - 1]
-            clickPanelBtn('Cancel')
+            clickPanelBtn('Stop waiting')
             return msg
           }
           return { s, t1, u1, u2, u3, u4, panel, launcher, finishTurn }

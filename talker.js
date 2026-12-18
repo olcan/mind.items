@@ -7,16 +7,17 @@
 // `window._customize_child` (such as `todoer`) for follow-ups.
 //
 // Pipeline:
-// - Toolbar pill and fallback launcher: offers one button as data (`{ name, icon, box, label,
-//   title, on, sheet, press, change }`) on `window._key_buttons_pill` and calls
-//   `window._key_buttons?.pill?.()` whenever `talker` owns `window._voice_talk` on a writable
-//   non-shared page (withdrawing it otherwise or on disposal). `key_buttons` draws the pill in
-//   the full-width bottom strip and reports `{ drawn, height, glass, layer }` through `change`
-//   whenever drawn state, toolbar height (one or two floors), backdrop glass, or glass `layer`
-//   changes (including `drawn: false` on desktop lower-right layout, keyboard up, too-narrow
-//   width, or disposal). Neither item reads the other's elements or classes. While the pill is
-//   drawn, the round launcher hides, the pill lights while open and closes an idle panel by the
-//   same path as Close, and the panel docks full-width on top of the toolbar: while open and
+// - Toolbar pill and fallback launcher: offers one button as data (`{ name, icon, box, fill,
+//   label, title, on, sheet, tint, mark, press, change }`) on `window._key_buttons_pill` and
+//   calls `window._key_buttons?.pill?.()` whenever `talker` owns `window._voice_talk` on a
+//   writable non-shared page (withdrawing it otherwise or on disposal). `key_buttons` draws the
+//   pill in the full-width bottom strip and reports `{ drawn, height, glass, layer, owns }`
+//   through `change` whenever drawn state, toolbar height (one or two floors), backdrop glass,
+//   or glass `layer` changes (including `drawn: false` on desktop lower-right layout, keyboard
+//   up, too-narrow width, or disposal). Neither item reads the other's elements or classes.
+//   While the pill is drawn, the round launcher hides, tapping the pill opens the panel, folds
+//   an open panel without closing the session, and restores a folded panel (explicit Close ends
+//   the session), and the panel docks full-width on top of the toolbar: while open, expanded and
 //   docked, `sheet` is true on the registration and a single `.talker-sheet` element on the
 //   reported `layer` carries the unified frosted glass (tint, blur, top border, upward shadow)
 //   from the panel's top edge to the window's bottom (following panel height via synchronous
@@ -224,6 +225,19 @@
 //   attaches a persistent `play` listener on the main `<audio>` element (removed on disposal) that
 //   pauses immediately unless the element is muted or owned by the active reading, wait tick, or
 //   spoken status.
+// - Wide docked row & folding: when docked (`pillHost.drawn`) and the panel's own width is at
+//   least 652 px, CSS switches the reused panel elements into a single 46 px row (actions left,
+//   two-line context middle with separate destination and message-review taps, switches right with
+//   Keys at the inner edge, Media/Pocket as icons below 760 px and words from 760 px, and Close
+//   in a reserved far-right slot; tapping the message area opens `.talker-transcript` above the
+//   row from its beginning without sending). One `folded` flag separate from `state.open` lets
+//   the toolbar voice button fold and restore in any phase without closing or disrupting capture,
+//   waiting, reading, drafts, or earbuds; folding hides the panel, unmounts `.talker-sheet`,
+//   clears `on` and `sheet`, and sends optional `tint` (`'active'`) and `mark` (`'rec'` only
+//   during live capture, `'wait'`, `'read'`, `'pause'`, `'draft'`, `'armed'`) on
+//   `window._key_buttons_pill`. A newly interrupted draft or actionable error reveals once (on
+//   return if hidden); losing the toolbar pill while folded reveals the floating panel; reading
+//   uses the toolbar top as scroll bound while folded.
 
 const _talker_code = typeof _this != 'undefined' ? _this?.deephash ?? null : null
 const _talker_id = typeof _this != 'undefined' ? _this?.id ?? null : null
@@ -529,6 +543,43 @@ const _TALKER_MIC_SVG =
   '"/></svg>'
 const _TALKER_CLOSE_SVG =
   '<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M4 4l8 8M12 4l-8 8"/></svg>'
+const _TALKER_ROW_MIN_W = 652
+const _TALKER_WORDS_MIN_W = 760
+const _TALKER_ICONS = {
+  mic: _TALKER_MIC_PATH,
+  send: 'M14 2L7.2 8.8M14 2L9.6 14l-2.4-5.2L2 6.4z',
+  cancel: 'M4 4l8 8M12 4l-8 8',
+  play: 'M2.5 6.2v3.6H5L8.5 13V3L5 6.2zM11 5.6a3.4 3.4 0 0 1 0 4.8M12.9 3.7a6 6 0 0 1 0 8.6',
+  discard: 'M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5',
+  pause: 'M5.5 3.5v9M10.5 3.5v9',
+  resume: 'M5 3l8 5-8 5z',
+  prev: 'M4 3.5v9M12.5 3.5L6.5 8l6 4.5z',
+  next: 'M12 3.5v9M3.5 3.5L9.5 8l-6 4.5z',
+  stop: 'M4.5 4.5h7v7h-7z',
+  sounds: 'M4.5 11V7.5a3.5 3.5 0 0 1 7 0V11l1 1.5h-9zM6.8 14h2.4',
+  earbuds: 'M3 10.5V8a5 5 0 0 1 10 0v2.5M3 9.5h2v3.5H3zM11 9.5h2v3.5h-2z',
+  media: 'M6 12V4l7-1.5V10.5M6 12a1.8 1.8 0 1 1-3.6 0A1.8 1.8 0 0 1 6 12zM13 10.5a1.8 1.8 0 1 1-3.6 0 1.8 1.8 0 0 1 3.6 0z',
+  pocket: 'M4.8 1.8h6.4v12.4H4.8zM4.8 6.2l6.4-3M4.8 9.8l6.4-3M4.8 13.4l6.4-3',
+  keys: 'M10.3 7.9a2.6 2.6 0 1 0-2.4-1.6L2.8 11.4v1.9h1.9v-1.3h1.3v-1.3h1.3l.9-.9',
+  fold: 'M4 6l4 4 4-4',
+  open: 'M4 10l4-4 4 4',
+  dots: 'M2.2 8a1.3 1.3 0 1 0 2.6 0a1.3 1.3 0 1 0-2.6 0M6.7 8a1.3 1.3 0 1 0 2.6 0a1.3 1.3 0 1 0-2.6 0M11.2 8a1.3 1.3 0 1 0 2.6 0a1.3 1.3 0 1 0-2.6 0',
+}
+const _TALKER_ACTION_ICON = {
+  talk: 'mic',
+  send: 'send',
+  send_draft: 'send',
+  play: 'play',
+  discard_draft: 'discard',
+  cancel: 'cancel',
+  read_prev: 'prev',
+  read_next: 'next',
+  read_stop: 'stop',
+}
+const _talker_svg = path =>
+  '<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="' +
+  path +
+  '"/></svg>'
 
 // Fallback glass constants matching key_buttons's KEY_BUTTONS_LOOK.backdrop when no toolbar hosts the pill.
 const _TALKER_GLASS_DEFAULT = {
@@ -749,10 +800,21 @@ function _talker_css(glass = _TALKER_GLASS_DEFAULT, barHeight = 44, sheetLayer =
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
 }
-.talker-btn.primary {
+.talker-face { display: contents; }
+.talker-ic { display: none; }
+.talker-close .talker-face > svg { display: block; width: 14px; height: 14px; pointer-events: none; }
+.talker-quote { display: none; }
+.talker-review-note { display: block; margin-bottom: 4px; font-size: 12.5px; opacity: 0.84; }
+.talker-review-note.warn { color: #ffcf7a; opacity: 1; }
+.talker-btn.primary, .talker-btn.send {
   background: #2b7de9;
   border-color: #2b7de9;
   color: #fff;
+}
+.talker-btn.send.muted {
+  background: rgba(43, 125, 233, 0.28);
+  border-color: rgba(92, 162, 255, 0.48);
+  color: rgba(242, 242, 245, 0.82);
 }
 .talker-btn.on {
   background: rgba(43, 125, 233, 0.35);
@@ -838,7 +900,7 @@ function _talker_css(glass = _TALKER_GLASS_DEFAULT, barHeight = 44, sheetLayer =
     min-width: 44px;
     min-height: 44px;
   }
-  .talker-close > svg { width: 16px; height: 16px; }
+  .talker-close > svg, .talker-close .talker-face > svg { width: 16px; height: 16px; }
   .talker-btn {
     font-size: 15px;
     min-height: 72px;
@@ -969,6 +1031,259 @@ function _talker_css(glass = _TALKER_GLASS_DEFAULT, barHeight = 44, sheetLayer =
     font-size: 14px;
   }
 }
+.talker-panel.docked.wide {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto 32px;
+  grid-template-rows: auto 23px 23px;
+  column-gap: 12px;
+  row-gap: 0;
+  align-items: center;
+  padding: 0 12px;
+  overflow: hidden;
+}
+.talker-panel.docked.wide.review-open { overflow-y: auto; }
+.talker-panel.docked.wide:not(.review-open) .talker-transcript { display: none; }
+.talker-panel.docked.wide.review-open .talker-transcript {
+  grid-column: 1 / -1;
+  grid-row: 1;
+  margin: 8px 0 6px 0;
+  max-height: 120px;
+  overflow-y: auto;
+}
+.talker-panel.docked.wide .talker-actions {
+  grid-column: 1;
+  grid-row: 2 / 4;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 46px;
+}
+.talker-panel.docked.wide .talker-head {
+  grid-column: 2;
+  grid-row: 2;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  min-width: 0;
+  height: 23px;
+  margin: 0;
+}
+.talker-panel.docked.wide.one-line .talker-head { grid-row: 2 / 4; height: 46px; }
+.talker-panel.docked.wide .talker-phase {
+  order: 0;
+  font-size: 13px;
+  font-weight: 600;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 55%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.talker-panel.docked.wide .talker-phase[hidden] { display: none; }
+.talker-panel.docked.wide .talker-phase.warn { color: #ffcf7a; }
+.talker-panel.docked.wide .talker-quote {
+  display: inline;
+  order: 1;
+  font-size: 12px;
+  opacity: 0.78;
+  flex: none;
+}
+.talker-panel.docked.wide .talker-quote[hidden] { display: none; }
+.talker-panel.docked.wide .talker-target {
+  order: 2;
+  margin-left: auto;
+  flex: 0 1 auto;
+  min-width: 0;
+  font-size: 12px;
+  opacity: 0.78;
+  line-height: 23px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.talker-panel.docked.wide .talker-target.tappable {
+  text-decoration: underline;
+  text-decoration-color: rgba(255, 255, 255, 0.38);
+  text-underline-offset: 2px;
+}
+.talker-panel.docked.wide.one-line .talker-target { font-size: 13px; opacity: 0.85; line-height: 46px; }
+.talker-panel.docked.wide .talker-status {
+  grid-column: 2;
+  grid-row: 3;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  height: 23px;
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.2;
+  opacity: 0.92;
+  white-space: nowrap;
+  overflow: hidden;
+  word-break: normal;
+}
+.talker-panel.docked.wide .talker-status[hidden] { display: none; }
+.talker-panel.docked.wide .talker-status.tappable { cursor: pointer; }
+.talker-panel.docked.wide .talker-status.detail { opacity: 0.84; }
+.talker-panel.docked.wide .talker-status.warn { color: #ffcf7a; opacity: 1; }
+.talker-panel.docked.wide .talker-chev {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 11px;
+  height: 11px;
+  opacity: 0.72;
+}
+.talker-panel.docked.wide .talker-chev > svg { display: block; width: 11px; height: 11px; pointer-events: none; }
+.talker-panel.docked.wide.review-open .talker-chev > svg { -webkit-transform: rotate(180deg); transform: rotate(180deg); }
+.talker-panel.docked.wide .talker-l2-quote { flex: none; font-size: 12px; opacity: 0.88; }
+.talker-panel.docked.wide .talker-l2-quote[hidden] { display: none; }
+.talker-panel.docked.wide .talker-l2-body {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  white-space: nowrap;
+}
+.talker-panel.docked.wide .talker-l2-body.fade-left {
+  justify-content: flex-end;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 24px);
+  mask-image: linear-gradient(90deg, transparent, #000 24px);
+}
+.talker-panel.docked.wide .talker-l2-body.fade-right {
+  -webkit-mask-image: linear-gradient(270deg, transparent, #000 24px);
+  mask-image: linear-gradient(270deg, transparent, #000 24px);
+}
+.talker-panel.docked.wide .talker-l2-run, .talker-panel.docked.wide .talker-l2-text { flex: none; white-space: nowrap; }
+.talker-panel.docked.wide .talker-l2-interim { opacity: 0.58; }
+.talker-panel.docked.wide .talker-options {
+  grid-column: 3;
+  grid-row: 2 / 4;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  height: 46px;
+  margin: 0;
+  padding: 0;
+}
+.talker-panel.docked.wide .talker-options-end { display: contents; }
+.talker-panel.docked.wide .talker-keys { order: -1; }
+.talker-panel.docked.wide .talker-switch[data-talker-switch="pocket"] { order: 1; }
+.talker-panel.docked.wide .talker-close {
+  position: absolute;
+  right: 12px;
+  bottom: 0;
+  width: 32px;
+  min-width: 32px;
+  height: 46px;
+  min-height: 46px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.talker-panel.docked.wide .talker-btn, .talker-panel.docked.wide .talker-switch {
+  height: 46px;
+  min-height: 46px;
+  width: auto;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  overflow: visible;
+  font-size: 12.5px;
+}
+.talker-panel.docked.wide .talker-face {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  min-width: 32px;
+  padding: 0;
+  border-radius: 16px;
+  border: 0;
+  box-sizing: border-box;
+  font: 600 12.5px/1 -apple-system, BlinkMacSystemFont, sans-serif;
+  color: #f2f2f5;
+  background: rgba(255, 255, 255, 0.14);
+  pointer-events: none;
+}
+.talker-panel.docked.wide .talker-ic {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  pointer-events: none;
+}
+.talker-panel.docked.wide .talker-ic > svg, .talker-panel.docked.wide .talker-close .talker-face > svg {
+  display: block;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  pointer-events: none;
+}
+.talker-panel.docked.wide .talker-btn.main .talker-face { min-width: 96px; padding: 0 12px; }
+.talker-panel.docked.wide .talker-btn.worded .talker-face { width: auto; padding: 0 12px; }
+.talker-panel.docked.wide .talker-btn.icon-only .talker-face { width: 32px; padding: 0; }
+.talker-panel.docked.wide .talker-btn.icon-only .talker-lbl { display: none; }
+.talker-panel.docked.wide .talker-btn.primary .talker-face, .talker-panel.docked.wide .talker-btn.send .talker-face {
+  background: #2b7de9;
+  color: #fff;
+}
+.talker-panel.docked.wide .talker-btn.send.muted .talker-face {
+  background: rgba(43, 125, 233, 0.28);
+  box-shadow: inset 0 0 0 1px rgba(92, 162, 255, 0.48);
+  color: rgba(242, 242, 245, 0.82);
+}
+.talker-panel.docked.wide .talker-btn.gap-before { margin-left: 10px; }
+.talker-panel.docked.wide .talker-btn.after-send { margin-left: 200px; }
+.talker-panel.docked.wide .talker-switch .talker-face {
+  width: 32px;
+  background: rgba(255, 255, 255, 0.11);
+  color: rgba(242, 242, 245, 0.86);
+  font-weight: 500;
+}
+.talker-panel.docked.wide .talker-switch .talker-lbl { display: none; }
+.talker-panel.docked.wide .talker-switch.on .talker-face {
+  background: rgba(43, 125, 233, 0.42);
+  box-shadow: inset 0 0 0 1px #5ca2ff;
+  color: #fff;
+}
+.talker-panel.docked.wide .talker-keys .talker-face {
+  width: 32px;
+  background: rgba(255, 255, 255, 0.12);
+  color: rgba(242, 242, 245, 0.88);
+}
+.talker-panel.docked.wide.wide-words .talker-switch[data-talker-switch="media"] .talker-face,
+.talker-panel.docked.wide.wide-words .talker-switch[data-talker-switch="pocket"] .talker-face {
+  width: auto;
+  padding: 0 12px;
+}
+.talker-panel.docked.wide.wide-words .talker-switch[data-talker-switch="media"] .talker-ic,
+.talker-panel.docked.wide.wide-words .talker-switch[data-talker-switch="pocket"] .talker-ic { display: none; }
+.talker-panel.docked.wide.wide-words .talker-switch[data-talker-switch="media"] .talker-lbl,
+.talker-panel.docked.wide.wide-words .talker-switch[data-talker-switch="pocket"] .talker-lbl { display: inline; }
+.talker-panel.docked.wide .talker-close .talker-face {
+  width: 32px;
+  background: rgba(255, 255, 255, 0.09);
+  color: rgba(242, 242, 245, 0.84);
+}
+
 ::highlight(${_TALKER_HL_DIM}) { color: rgba(221, 221, 221, 0.25); text-decoration-color: rgba(221, 221, 221, 0.25); }
 a::highlight(${_TALKER_HL_DIM}), a ::highlight(${_TALKER_HL_DIM}) { color: rgba(119, 153, 238, 0.25); text-decoration-color: rgba(119, 153, 238, 0.25); }
 :is(code.tag-link, code.command-link)::highlight(${_TALKER_HL_DIM}), :is(code.tag-link, code.command-link) ::highlight(${_TALKER_HL_DIM}) { color: rgba(153, 187, 255, 0.25); text-decoration-color: rgba(153, 187, 255, 0.25); }
@@ -2847,7 +3162,7 @@ function _talker_buttons(state) {
     ]
   }
   if (state.phase === 'waiting') {
-    return [{ id: 'cancel', label: 'Cancel', weight: 1 }]
+    return [{ id: 'cancel', label: 'Stop waiting', weight: 1 }]
   }
   if (state.phase === 'reading') {
     const out = []
@@ -2869,6 +3184,129 @@ function _talker_buttons(state) {
     return out
   }
   return []
+}
+
+function _talker_short_target(full, maxLen = 18) {
+  if (typeof full != 'string' || full.length <= maxLen || !full.startsWith('#') || !full.includes('/')) return full ?? ''
+  const parts = full.split('/')
+  let tail = parts[parts.length - 1]
+  for (let i = parts.length - 2; i >= 1; i--) {
+    const cand = parts[i] + '/' + tail
+    if (cand.length + 2 > maxLen) break
+    tail = cand
+  }
+  return '\u2026/' + tail
+}
+
+const _talker_listen_word = st => (st?.finalizing ? 'Finishing' : st?.micReady ? 'Listening' : 'Starting')
+const _talker_listen_text = st =>
+  st.finalText || st.interimText
+    ? [st.finalText, st.interimText]
+    : ['', st.finalizing ? 'Finishing...' : st.micReady ? 'Speak now...' : 'Starting microphone...']
+
+function _talker_pill_view(state, { folded = false, drawn = false, armed = false } = {}) {
+  if (!state?.open) {
+    return {
+      on: false,
+      sheet: false,
+      tint: '',
+      mark: '',
+      icon: _TALKER_MIC_PATH,
+      fill: false,
+      label: 'Voice',
+      title: 'Open voice chat',
+    }
+  }
+  if (!folded) {
+    let title = 'Hide voice controls'
+    if (state.phase === 'listening') {
+      title = state.finalizing
+        ? 'Finishing recording, hide voice controls'
+        : state.micReady
+          ? 'Listening, hide voice controls'
+          : 'Starting microphone, hide voice controls'
+    } else if (state.phase === 'waiting') {
+      title = 'Waiting, hide voice controls'
+    } else if (state.phase === 'reading') {
+      title = state.readStage === 'paused' ? 'Reading paused, hide voice controls' : 'Reading, hide voice controls'
+    } else if (state.draft) {
+      title = 'Draft ready, hide voice controls'
+    }
+    return {
+      on: true,
+      sheet: !!drawn,
+      tint: '',
+      mark: '',
+      icon: _TALKER_ICONS.fold,
+      fill: false,
+      label: 'Voice',
+      title,
+    }
+  }
+  if (state.phase === 'listening') {
+    const live = !!state.micReady && !state.finalizing
+    return {
+      on: false,
+      sheet: false,
+      tint: 'active',
+      mark: live ? 'rec' : '',
+      icon: _TALKER_MIC_PATH,
+      fill: false,
+      label: _talker_listen_word(state),
+      title: state.finalizing
+        ? 'Finishing recording, show voice controls'
+        : state.micReady
+          ? 'Listening, show voice controls'
+          : 'Starting microphone, show voice controls',
+    }
+  }
+  if (state.phase === 'waiting') {
+    return {
+      on: false,
+      sheet: false,
+      tint: 'active',
+      mark: 'wait',
+      icon: _TALKER_ICONS.dots,
+      fill: true,
+      label: 'Waiting',
+      title: 'Waiting, show voice controls',
+    }
+  }
+  if (state.phase === 'reading') {
+    const paused = state.readStage === 'paused'
+    return {
+      on: false,
+      sheet: false,
+      tint: 'active',
+      mark: paused ? 'pause' : 'read',
+      icon: paused ? _TALKER_ICONS.pause : _TALKER_ICONS.play,
+      fill: false,
+      label: paused ? 'Paused' : 'Reading',
+      title: paused ? 'Reading paused, show voice controls' : 'Reading, show voice controls',
+    }
+  }
+  if (state.draft) {
+    return {
+      on: false,
+      sheet: false,
+      tint: '',
+      mark: 'draft',
+      icon: _TALKER_MIC_PATH,
+      fill: false,
+      label: 'Draft',
+      title: 'Draft ready, show voice controls',
+    }
+  }
+  return {
+    on: false,
+    sheet: false,
+    tint: '',
+    mark: armed ? 'armed' : '',
+    icon: _TALKER_MIC_PATH,
+    fill: false,
+    label: 'Voice',
+    title: armed ? 'Voice chat (earbuds on), show voice controls' : 'Voice chat hidden, show voice controls',
+  }
 }
 
 function _talker_offer_pill({
@@ -3553,6 +3991,9 @@ function _talker_create() {
     sync: null,
     withdrawVoice: null,
     dispose: null,
+    get folded() {
+      return folded
+    },
   }
 
   let gen = 0
@@ -3605,9 +4046,17 @@ function _talker_create() {
   let pocketHoldTouchId = null
   let pocketStartX = null
   let pocketStartY = null
-  let pillHost = { drawn: false, height: 0, glass: { ..._TALKER_GLASS_DEFAULT }, layer: _TALKER_LAYER_DEFAULT }
+  let pillHost = { drawn: false, height: 0, glass: { ..._TALKER_GLASS_DEFAULT }, layer: _TALKER_LAYER_DEFAULT, owns: null }
   let ownPill = null
   let lastPillSig = ''
+  let folded = false
+  let pendingReveal = false
+  let transcriptOpen = false
+  let wideMode = false
+  let wideWords = false
+  let wideMeasured = false
+  let reviewable = false
+  let wideStatusMounted = false
   let sheetMounted = false
   let sheetObserver = null
 
@@ -3652,12 +4101,21 @@ function _talker_create() {
     if (!nav) return
     try { nav.hook ? (nav.local ? window._voice_talk_goto(nav.ref, { local: true }) : window._voice_talk_goto(nav.ref)) : window.MindBox.set(nav.ref, { scroll: true }) } catch {}
   })
+  const quoteEl = document.createElement('span')
+  quoteEl.className = 'talker-quote'
+  quoteEl.setAttribute('aria-hidden', 'true')
+  quoteEl.setAttribute('title', 'With a quote')
+  quoteEl.textContent = '\u275D'
+  quoteEl.hidden = true
   headEl.appendChild(phaseEl)
   headEl.appendChild(targetEl)
+  headEl.appendChild(quoteEl)
 
   const transcriptEl = document.createElement('div')
   transcriptEl.className = 'talker-transcript'
   transcriptEl.hidden = true
+  const reviewNoteEl = document.createElement('div')
+  reviewNoteEl.className = 'talker-review-note'
   const finalEl = document.createElement('span')
   const interimEl = document.createElement('span')
   interimEl.className = 'talker-interim'
@@ -3667,6 +4125,68 @@ function _talker_create() {
   const statusEl = document.createElement('div')
   statusEl.className = 'talker-status'
   statusEl.hidden = true
+  const l2Chev = document.createElement('span')
+  l2Chev.className = 'talker-chev'
+  l2Chev.setAttribute('aria-hidden', 'true')
+  l2Chev.innerHTML = _talker_svg(_TALKER_ICONS.open)
+  const l2Quote = document.createElement('span')
+  l2Quote.className = 'talker-l2-quote'
+  l2Quote.setAttribute('aria-hidden', 'true')
+  l2Quote.setAttribute('title', 'With a quote')
+  l2Quote.textContent = '\u275D'
+  l2Quote.hidden = true
+  const l2Body = document.createElement('span')
+  l2Body.className = 'talker-l2-body'
+  const l2Run = document.createElement('span')
+  l2Run.className = 'talker-l2-run'
+  const l2Final = document.createElement('span')
+  const l2Interim = document.createElement('span')
+  l2Interim.className = 'talker-l2-interim'
+  l2Run.appendChild(l2Final)
+  l2Run.appendChild(l2Interim)
+  const l2Text = document.createElement('span')
+  l2Text.className = 'talker-l2-text'
+  l2Body.appendChild(l2Text)
+  const toggleReview = () => {
+    if (self.disposed || !_talker_live() || !wideMode || !reviewable) return
+    transcriptOpen = !transcriptOpen
+    render()
+    if (transcriptOpen) {
+      try {
+        transcriptEl.scrollTop = 0
+      } catch {}
+    }
+  }
+  headEl.addEventListener('click', e => {
+    if (!wideMode || !reviewable) return
+    const t = e.target
+    if (t === targetEl || (typeof targetEl.contains == 'function' && targetEl.contains(t))) return
+    if (typeof t?.closest == 'function' && t.closest('button')) return
+    e.stopPropagation()
+    toggleReview()
+  })
+  statusEl.addEventListener('mousedown', e => {
+    if (wideMode && reviewable) {
+      e.preventDefault()
+      e.stopPropagation()
+    }
+  })
+  statusEl.addEventListener('click', e => {
+    if (!wideMode || !reviewable) return
+    e.stopPropagation()
+    toggleReview()
+  })
+  statusEl.addEventListener('keydown', e => {
+    if (!wideMode || !reviewable || window._modal_visible?.()) return
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault()
+      e.stopPropagation()
+      if (!e.repeat) toggleReview()
+    }
+  })
+  statusEl.addEventListener('keyup', e => {
+    if (wideMode && reviewable && (e.key === 'Enter' || e.key === ' ')) e.stopPropagation()
+  })
 
   const actionsEl = document.createElement('div')
   actionsEl.className = 'talker-actions'
@@ -3674,12 +4194,30 @@ function _talker_create() {
   const optionsEl = document.createElement('div')
   optionsEl.className = 'talker-options'
 
-  const makeSwitch = (label, switchId) => {
+  const fillFace = (btn, label, iconPath) => {
+    const face = document.createElement('span')
+    face.className = 'talker-face'
+    if (iconPath) {
+      const ic = document.createElement('span')
+      ic.className = 'talker-ic'
+      ic.setAttribute('aria-hidden', 'true')
+      ic.innerHTML = _talker_svg(iconPath)
+      face.appendChild(ic)
+    }
+    const lbl = document.createElement('span')
+    lbl.className = 'talker-lbl'
+    lbl.textContent = label
+    face.appendChild(lbl)
+    btn.appendChild(face)
+  }
+  const makeSwitch = (label, switchId, title) => {
     const btn = document.createElement('button')
     btn.type = 'button'
     btn.className = 'talker-switch'
     btn.dataset.talkerSwitch = switchId
-    btn.textContent = label
+    fillFace(btn, label, _TALKER_ICONS[switchId])
+    btn.setAttribute('title', title || label)
+    btn.setAttribute('aria-label', label)
     btn.setAttribute('aria-pressed', 'false')
     const runSwitch = () => {
       if (self.disposed || !_talker_live()) return
@@ -3702,10 +4240,10 @@ function _talker_create() {
     })
     return btn
   }
-  const soundsBtn = makeSwitch('Sounds', 'sounds')
-  const earbudsBtn = makeSwitch('Earbuds', 'earbuds')
-  const mediaBtn = makeSwitch('Media', 'media')
-  const pocketBtn = makeSwitch('Pocket', 'pocket')
+  const soundsBtn = makeSwitch('Sounds', 'sounds', 'Sounds')
+  const earbudsBtn = makeSwitch('Earbuds', 'earbuds', 'Earbuds')
+  const mediaBtn = makeSwitch('Media', 'media', 'Media: quiet waiting')
+  const pocketBtn = makeSwitch('Pocket', 'pocket', 'Pocket: cover the screen')
   const optionsEndEl = document.createElement('div')
   optionsEndEl.className = 'talker-options-end'
   optionsEndEl.appendChild(pocketBtn)
@@ -4030,6 +4568,11 @@ function _talker_create() {
   }
   const isNodeInOwnUi = node => {
     if (!node || node === window || node === document) return false
+    if (pillHost.drawn && typeof pillHost.owns == 'function') {
+      try {
+        if (pillHost.owns(node)) return true
+      } catch {}
+    }
     for (const root of [panel, launcher, cover]) {
       if (!root) continue
       if (node === root) return true
@@ -4324,11 +4867,16 @@ function _talker_create() {
   }
 
   function readPanelTopBound() {
-    if (panel.hidden || typeof panel.getBoundingClientRect != 'function') return null
-    try {
-      const vh = Number(window.innerHeight), r = panel.getBoundingClientRect()
-      if (r?.height > 0 && r.top > 0 && (!(vh > 0) || (r.top < vh && r.bottom > vh * 0.5))) return r.top
-    } catch {}
+    const vh = Number(window.innerHeight)
+    if (!panel.hidden && typeof panel.getBoundingClientRect == 'function') {
+      try {
+        const r = panel.getBoundingClientRect()
+        if (r?.height > 0 && r.top > 0 && (!(vh > 0) || (r.top < vh && r.bottom > vh * 0.5))) return r.top
+      } catch {}
+    }
+    if (panel.hidden && pillHost.drawn && pillHost.height > 0 && vh > pillHost.height) {
+      return vh - pillHost.height
+    }
     return null
   }
 
@@ -5701,7 +6249,7 @@ function _talker_create() {
       document.body.appendChild(cover)
       coverMounted = true
     }
-    coverPhaseEl.textContent = _TALKER_PHASE_LABEL[st.phase] ?? 'Voice'
+    coverPhaseEl.textContent = st.phase === 'listening' ? _talker_listen_word(st) : _TALKER_PHASE_LABEL[st.phase] ?? 'Voice'
     coverStatusEl.hidden = !st.status
     coverStatusEl.textContent = st.status
     const showWakeWarn =
@@ -5712,11 +6260,21 @@ function _talker_create() {
 
   function onPillPress() {
     if (self.disposed || !_talker_live() || window._modal_visible?.()) return
-    if (self.state.open) {
-      if (self.state.phase === 'idle' || self.state.phase === 'reading') handleAction('close')
+    if (!self.state.open) {
+      openFromLauncher()
       return
     }
-    openFromLauncher()
+    if (folded) {
+      folded = false
+      pendingReveal = false
+      render()
+      return
+    }
+    if (pocketOn || !pillHost.drawn) return
+    folded = true
+    pendingReveal = false
+    transcriptOpen = false
+    render()
   }
 
   function measurePanelHeight() {
@@ -5728,10 +6286,49 @@ function _talker_create() {
     return Number.isFinite(oh) && oh > 0 ? oh : 0
   }
 
+  function measurePanelWidth() {
+    if (!panel.hidden) {
+      if (typeof panel.getBoundingClientRect == 'function') {
+        const r = panel.getBoundingClientRect()
+        if (r && Number.isFinite(r.width) && r.width > 0) return r.width
+      }
+      const cw = Number(panel.clientWidth || panel.offsetWidth)
+      if (Number.isFinite(cw) && cw > 0) return cw
+    }
+    const iw = Number(window.innerWidth)
+    return Number.isFinite(iw) && iw > 0 ? iw : 0
+  }
+
+  function syncWideFade() {
+    if (panel.hidden || !wideMode || statusEl.hidden) return
+    const mode = l2Body.dataset.mode || 'from'
+    const inner = mode === 'run' ? l2Run : l2Text
+    const bw = Number(l2Body.clientWidth || (typeof l2Body.getBoundingClientRect == 'function' ? l2Body.getBoundingClientRect().width : 0))
+    const iw = Number(inner.scrollWidth || inner.offsetWidth || (typeof inner.getBoundingClientRect == 'function' ? inner.getBoundingClientRect().width : 0))
+    const over = Number.isFinite(bw) && bw > 0 && Number.isFinite(iw) && iw > bw + 1
+    l2Body.className = 'talker-l2-body' + (over ? (mode === 'run' ? ' fade-left' : ' fade-right') : '')
+  }
+
   function syncSheetRect() {
-    if (!sheetMounted || self.disposed || !self.state.open || !pillHost.drawn) return
+    if (!sheetMounted || self.disposed || !self.state.open || folded || !pillHost.drawn) return
     const nextH = pillHost.height + measurePanelHeight() + 'px'
     if (sheet.style && sheet.style.height !== nextH) sheet.style.height = nextH
+  }
+
+  function syncPanelLayout() {
+    if (self.disposed || !_talker_live() || !self.state.open || folded || panel.hidden) return
+    const w = pillHost.drawn ? measurePanelWidth() : 0
+    const nextWide = !!(pillHost.drawn && w >= _TALKER_ROW_MIN_W)
+    const nextWords = !!(nextWide && w >= _TALKER_WORDS_MIN_W)
+    wideMeasured = true
+    if (nextWide !== wideMode || nextWords !== wideWords) {
+      wideMode = nextWide
+      wideWords = nextWords
+      render()
+      return
+    }
+    if (wideMode) syncWideFade()
+    syncSheetRect()
   }
 
   function unmountSheet() {
@@ -5749,7 +6346,7 @@ function _talker_create() {
   }
 
   function syncSheet() {
-    const active = !self.disposed && _talker_live() && self.state.open && pillHost.drawn
+    const active = !self.disposed && _talker_live() && self.state.open && !folded && pillHost.drawn
     if (!active) {
       unmountSheet()
       return
@@ -5770,7 +6367,7 @@ function _talker_create() {
       if (RO) {
         try {
           sheetObserver = new RO(() => {
-            syncSheetRect()
+            syncPanelLayout()
           })
           sheetObserver.observe(panel)
         } catch {
@@ -5788,6 +6385,7 @@ function _talker_create() {
     const height = drawn && Number.isFinite(rawH) && rawH > 0 ? Math.min(400, Math.round(rawH)) : 0
     const glass = _talker_sanitize_glass(info?.glass)
     const layer = _talker_sanitize_layer(info?.layer)
+    const owns = drawn && typeof info?.owns == 'function' ? info.owns : null
     const same =
       pillHost.drawn === drawn &&
       pillHost.height === height &&
@@ -5797,8 +6395,12 @@ function _talker_create() {
       pillHost.glass.border === glass.border &&
       pillHost.glass.shadow === glass.shadow &&
       pillHost.glass.shadow_blur === glass.shadow_blur
-    if (same) return
-    pillHost = { drawn, height, glass, layer }
+    if (same) {
+      pillHost.owns = owns
+      return
+    }
+    wideMeasured = false
+    pillHost = { drawn, height, glass, layer, owns }
     if (_talker_live()) render()
   }
 
@@ -5806,7 +6408,8 @@ function _talker_create() {
     const prev = ownPill
     ownPill = null
     lastPillSig = ''
-    pillHost = { drawn: false, height: 0, glass: pillHost.glass, layer: pillHost.layer }
+    wideMeasured = false
+    pillHost = { drawn: false, height: 0, glass: pillHost.glass, layer: pillHost.layer, owns: null }
     if (prev) prev.sheet = false
     if (prev && window._key_buttons_pill === prev) {
       delete window._key_buttons_pill
@@ -5831,27 +6434,32 @@ function _talker_create() {
       withdrawPill()
       return
     }
-    const on = !!self.state.open
-    const sheetOn = !!(on && pillHost.drawn)
-    const title =
-      !on ? 'Open voice chat' : self.state.phase === 'idle' || self.state.phase === 'reading' ? 'Close voice chat' : 'Voice chat'
-    const sig = `${on ? 1 : 0}|${sheetOn ? 1 : 0}|${title}`
+    const view = _talker_pill_view(self.state, { folded, drawn: pillHost.drawn, armed: isMediaActive() })
+    const sig = `${view.on ? 1 : 0}|${view.sheet ? 1 : 0}|${view.tint}|${view.mark}|${view.icon}|${view.fill ? 1 : 0}|${view.label}|${view.title}`
     if (!ownPill) {
       ownPill = {
         name: 'voice',
-        icon: _TALKER_MIC_PATH,
+        icon: view.icon,
         box: 16,
-        label: 'Voice',
-        title,
-        on,
-        sheet: sheetOn,
+        fill: view.fill,
+        label: view.label,
+        title: view.title,
+        on: view.on,
+        sheet: view.sheet,
+        tint: view.tint,
+        mark: view.mark,
         press: onPillPress,
         change: onPillChange,
       }
     } else {
-      ownPill.title = title
-      ownPill.on = on
-      ownPill.sheet = sheetOn
+      ownPill.icon = view.icon
+      ownPill.fill = view.fill
+      ownPill.label = view.label
+      ownPill.title = view.title
+      ownPill.on = view.on
+      ownPill.sheet = view.sheet
+      ownPill.tint = view.tint
+      ownPill.mark = view.mark
     }
     const hostMissing = window._key_buttons_pill !== ownPill
     if (hostMissing) window._key_buttons_pill = ownPill
@@ -5884,6 +6492,10 @@ function _talker_create() {
         cancelPocketHold()
       }
     }
+    if (!st.open || !pillHost.drawn) {
+      folded = false
+      pendingReveal = false
+    }
     syncPill()
     syncMediaSession()
     syncWakeLock()
@@ -5896,9 +6508,9 @@ function _talker_create() {
       renderedCssKey = cssKey
       style.textContent = _talker_css(g, barH, sl)
     }
-    panel.className = pillHost.drawn ? 'talker-panel docked' : 'talker-panel'
     if (panel.style) panel.style.bottom = pillHost.drawn ? barH + 'px' : ''
-    panel.hidden = !st.open
+    const panelHidden = !st.open || folded
+    panel.hidden = panelHidden
     launcher.hidden = !_talker_show_launcher(st, {
       ownsHook: window._voice_talk === voiceTalk,
       readonly: !!window._readonly,
@@ -5907,18 +6519,64 @@ function _talker_create() {
       pillDrawn: pillHost.drawn,
     })
     renderCover()
-    if (!st.open) {
-      unmountSheet()
+    const clearStatusAttrs = () => {
+      if (typeof statusEl.removeAttribute == 'function') {
+        for (const a of ['role', 'tabindex', 'aria-expanded', 'aria-label', 'title']) statusEl.removeAttribute(a)
+      }
+    }
+    const clearTranscriptView = () => {
+      reviewNoteEl.remove()
+      reviewNoteEl.textContent = ''
       transcriptEl.hidden = true
       finalEl.textContent = ''
       interimEl.textContent = ''
+    }
+    const clearWideUi = () => {
+      if (wideStatusMounted) {
+        while (statusEl.firstChild) statusEl.removeChild(statusEl.firstChild)
+        wideStatusMounted = false
+      }
+      clearStatusAttrs()
+      if (typeof targetEl.removeAttribute == 'function') targetEl.removeAttribute('title')
+      l2Final.textContent = ''
+      l2Interim.textContent = ''
+      l2Text.textContent = ''
+      quoteEl.hidden = true
+      l2Quote.hidden = true
+      reviewable = false
+      transcriptOpen = false
+    }
+    if (panelHidden) {
+      panel.className = pillHost.drawn ? 'talker-panel docked' : 'talker-panel'
+      wideMode = false
+      wideWords = false
+      wideMeasured = false
+      unmountSheet()
+      clearWideUi()
+      clearTranscriptView()
       statusEl.className = 'talker-status'
       statusEl.hidden = true
       statusEl.textContent = ''
       return
     }
-    phaseEl.textContent = _TALKER_PHASE_LABEL[st.phase] ?? 'Voice'
-    targetEl.textContent =
+    if (!pillHost.drawn) {
+      panel.className = 'talker-panel'
+      wideMode = false
+      wideWords = false
+      wideMeasured = false
+    } else if (!wideMeasured) {
+      if (!panel.className.includes('docked')) panel.className = 'talker-panel docked'
+      const panelW = measurePanelWidth()
+      wideMode = panelW >= _TALKER_ROW_MIN_W
+      wideWords = wideMode && panelW >= _TALKER_WORDS_MIN_W
+      wideMeasured = true
+    }
+    if (!wideMode) {
+      panel.className = pillHost.drawn ? 'talker-panel docked' : 'talker-panel'
+      transcriptOpen = false
+    }
+
+    const fullTarget =
       st.phase === 'reading'
         ? st.readTarget || 'reading'
         : st.phase === 'waiting' && st.chatName
@@ -5928,35 +6586,155 @@ function _talker_create() {
               ? 'unnamed item'
               : st.thread.name || st.thread.label || 'follow-up'
             : 'new chat'
-    targetEl.className = targetNav(st) ? 'talker-target tappable' : 'talker-target'
-    const quotePrefix = _talker_is_valid_quote(st.quote) ? '"' + st.quote + '" ' : ''
-    if (st.phase === 'listening') {
-      transcriptEl.hidden = false
-      if (st.finalText || st.interimText) {
-        finalEl.textContent = quotePrefix + st.finalText
-        interimEl.textContent = st.interimText
-      } else {
-        finalEl.textContent = quotePrefix
-        interimEl.textContent = st.micReady ? 'Speak now...' : 'Starting microphone...'
-      }
-    } else if (st.phase === 'idle' && st.draft) {
-      transcriptEl.hidden = false
-      finalEl.textContent = quotePrefix + st.draft
-      interimEl.textContent = ''
-    } else {
-      transcriptEl.hidden = true
-      finalEl.textContent = ''
-      interimEl.textContent = ''
-    }
+    const nav = targetNav(st)
+    targetEl.textContent = wideMode ? _talker_short_target(fullTarget) : fullTarget
+    targetEl.className = nav ? 'talker-target tappable' : 'talker-target'
+    if (wideMode) targetEl.setAttribute('title', nav ? 'Go to ' + fullTarget : fullTarget)
+
+    const hasQuote = _talker_is_valid_quote(st.quote)
+    const quotePrefix = hasQuote ? '"' + st.quote + '" ' : ''
     const showHint =
       st.phase === 'reading' &&
       (st.readStage === 'playing' || st.readStage === 'paused') &&
       !!st.readHint &&
       (st.status === 'Playing...' || st.status === 'Paused.')
     const statusText = showHint ? st.readHint : st.status
-    statusEl.className = showHint ? 'talker-status talker-hint' : 'talker-status'
-    statusEl.hidden = !statusText
-    statusEl.textContent = statusText
+    const isDraft = st.phase === 'idle' && !!st.draft
+    const isDraftMismatch = isDraft && st.status === _TALKER_DRAFT_PARENT_CHANGED_MSG
+    const isDraftInstruction =
+      isDraft &&
+      !!st.status &&
+      st.status !== _TALKER_DRAFT_STOPPED_MSG &&
+      st.status !== _TALKER_DRAFT_HIDDEN_MSG
+    const [listenFinal, listenInterim] = st.phase === 'listening' ? _talker_listen_text(st) : ['', '']
+
+    if (!wideMode) {
+      clearWideUi()
+      phaseEl.hidden = false
+      phaseEl.className = 'talker-phase'
+      phaseEl.textContent = st.phase === 'listening' ? _talker_listen_word(st) : _TALKER_PHASE_LABEL[st.phase] ?? 'Voice'
+      if (st.phase === 'listening') {
+        reviewNoteEl.remove()
+        reviewNoteEl.textContent = ''
+        transcriptEl.hidden = false
+        finalEl.textContent = quotePrefix + listenFinal
+        interimEl.textContent = listenInterim
+      } else if (isDraft) {
+        reviewNoteEl.remove()
+        reviewNoteEl.textContent = ''
+        transcriptEl.hidden = false
+        finalEl.textContent = quotePrefix + st.draft
+        interimEl.textContent = ''
+      } else {
+        clearTranscriptView()
+      }
+      statusEl.className = showHint ? 'talker-status talker-hint' : 'talker-status'
+      statusEl.hidden = !statusText
+      statusEl.textContent = statusText
+    } else {
+      const hasL2 = st.phase === 'listening' || isDraft || !!statusText
+      reviewable = hasL2
+      if (!reviewable) transcriptOpen = false
+      panel.className =
+        'talker-panel docked wide' +
+        (wideWords ? ' wide-words' : '') +
+        (!hasL2 ? ' one-line' : '') +
+        (transcriptOpen ? ' review-open' : '')
+      const stateWord =
+        isDraftMismatch
+          ? 'Item changed.'
+          : isDraft
+            ? 'Draft'
+            : st.phase === 'listening'
+              ? _talker_listen_word(st)
+              : st.phase === 'idle'
+                ? ''
+                : _TALKER_PHASE_LABEL[st.phase] ?? ''
+      phaseEl.hidden = !stateWord
+      phaseEl.className = isDraftInstruction ? 'talker-phase warn' : 'talker-phase'
+      phaseEl.textContent = stateWord
+      quoteEl.hidden = !(hasQuote && (st.phase === 'listening' || (isDraft && !isDraftInstruction)))
+      if (!wideStatusMounted) {
+        statusEl.textContent = ''
+        statusEl.appendChild(l2Chev)
+        statusEl.appendChild(l2Quote)
+        statusEl.appendChild(l2Body)
+        wideStatusMounted = true
+      }
+      statusEl.hidden = !hasL2
+      l2Quote.hidden = !(hasQuote && isDraftInstruction)
+      if (st.phase === 'listening') {
+        l2Body.dataset.mode = 'run'
+        if (l2Run.parentNode !== l2Body) {
+          l2Text.remove()
+          l2Body.appendChild(l2Run)
+        }
+        l2Text.textContent = ''
+        l2Final.textContent = listenFinal
+        l2Interim.textContent = listenInterim
+        statusEl.className = 'talker-status tappable'
+      } else {
+        l2Body.dataset.mode = 'from'
+        if (l2Text.parentNode !== l2Body) {
+          l2Run.remove()
+          l2Body.appendChild(l2Text)
+        }
+        l2Final.textContent = ''
+        l2Interim.textContent = ''
+        l2Text.textContent = !hasL2
+          ? ''
+          : isDraftMismatch
+            ? 'Send as new, or discard.'
+            : isDraftInstruction
+              ? st.status
+              : isDraft
+                ? st.draft
+                : statusText
+        statusEl.className =
+          'talker-status' +
+          (isDraftInstruction ? ' warn' : isDraft ? '' : ' detail') +
+          (reviewable ? ' tappable' : '')
+      }
+      if (reviewable) {
+        statusEl.setAttribute('role', 'button')
+        statusEl.setAttribute('tabindex', '0')
+        statusEl.setAttribute('aria-expanded', transcriptOpen ? 'true' : 'false')
+        const tip = transcriptOpen ? 'Hide full message' : 'Show full message'
+        const l2Summary = (
+          st.phase === 'listening'
+            ? listenFinal + listenInterim
+            : (l2Quote.hidden ? '' : 'Quoted: ') + l2Text.textContent
+        ).trim()
+        const cleanSummary = l2Summary.replace(/\.+$/, '')
+        statusEl.setAttribute('aria-label', cleanSummary ? `${cleanSummary}. ${tip}` : tip)
+        statusEl.setAttribute('title', tip)
+      } else {
+        clearStatusAttrs()
+      }
+      if (transcriptOpen) {
+        transcriptEl.hidden = false
+        if (isDraft && st.status) {
+          reviewNoteEl.className = isDraftInstruction ? 'talker-review-note warn' : 'talker-review-note'
+          reviewNoteEl.textContent = st.status
+          if (reviewNoteEl.parentNode !== transcriptEl) transcriptEl.insertBefore(reviewNoteEl, finalEl)
+        } else {
+          reviewNoteEl.remove()
+          reviewNoteEl.textContent = ''
+        }
+        if (st.phase === 'listening') {
+          finalEl.textContent = quotePrefix + listenFinal
+          interimEl.textContent = listenInterim
+        } else if (isDraft) {
+          finalEl.textContent = quotePrefix + st.draft
+          interimEl.textContent = ''
+        } else {
+          finalEl.textContent = statusText
+          interimEl.textContent = ''
+        }
+      } else {
+        clearTranscriptView()
+      }
+    }
 
     const soundsOn = isSoundsOn()
     soundsBtn.className = 'talker-switch' + (soundsOn ? ' on' : '')
@@ -5985,8 +6763,9 @@ function _talker_create() {
     const btnState = st.canPlay === canPlay ? st : (self.state = { ...st, canPlay })
     const buttons = _talker_buttons(btnState)
     const idleStamp = btnState.phase === 'idle' ? threadStamp(btnState.thread) : ''
-    const key = JSON.stringify([idleStamp, buttons])
+    const key = JSON.stringify([idleStamp, btnState.phase, isDraftMismatch, buttons])
     if (key === renderedBtnKey) {
+      if (wideMode) syncWideFade()
       syncSheet()
       return
     }
@@ -6000,27 +6779,44 @@ function _talker_create() {
       btn.type = 'button'
       if (spec.place === 'head') {
         btn.className = 'talker-close'
-        btn.innerHTML = _TALKER_CLOSE_SVG
+        btn.innerHTML = '<span class="talker-face">' + _TALKER_CLOSE_SVG + '</span>'
         btn.setAttribute('aria-label', spec.label)
         btn.setAttribute('title', spec.title || spec.label)
         btn.dataset.talkerPlace = 'head'
       } else if (spec.place === 'options') {
         btn.className = 'talker-switch talker-keys'
-        btn.textContent = spec.label
-        if (spec.title) btn.setAttribute('title', spec.title)
+        fillFace(btn, spec.label, _TALKER_ICONS.keys)
+        btn.setAttribute('aria-label', spec.ariaLabel || spec.label)
+        btn.setAttribute('title', spec.title || spec.label)
         btn.dataset.talkerPlace = 'options'
       } else {
         const weight = Number.isInteger(spec.weight) && spec.weight > 0 ? spec.weight : 1
         actionWeights.push(weight)
+        const isSendDraft = spec.id === 'send_draft'
+        const isMain = !!spec.primary || isSendDraft
+        const isWaitCancel = spec.id === 'cancel' && btnState.phase === 'waiting'
+        const isWordOnly = spec.id === 'tell_me' || spec.id === 'new_chat' || spec.id === 'send_draft_new' || isWaitCancel
+        const iconKey = isWaitCancel
+          ? null
+          : spec.id === 'read_toggle'
+            ? spec.label === 'Resume'
+              ? 'resume'
+              : 'pause'
+            : _TALKER_ACTION_ICON[spec.id] ?? null
         btn.className =
           'talker-btn' +
           (spec.primary ? ' primary' : '') +
+          (isSendDraft ? (isDraftMismatch ? ' send muted' : ' send') : '') +
+          (isMain ? ' main' : isWordOnly ? ' worded' : ' icon-only') +
+          (spec.id === 'discard_draft' || (spec.id === 'cancel' && !isWaitCancel) ? ' gap-before' : '') +
+          (isWaitCancel ? ' after-send' : '') +
           (spec.pressed ? ' on' : '') +
           (spec.secondary ? ' secondary' : '')
-        btn.textContent = spec.label
+        fillFace(btn, spec.label, iconKey ? _TALKER_ICONS[iconKey] : null)
         btn.dataset.talkerWeight = String(weight)
-        if (spec.ariaLabel) btn.setAttribute('aria-label', spec.ariaLabel)
-        if (spec.title) btn.setAttribute('title', spec.title)
+        btn.dataset.talkerAction = spec.id
+        btn.setAttribute('aria-label', spec.ariaLabel || spec.label)
+        btn.setAttribute('title', spec.title || spec.ariaLabel || spec.label)
         if (spec.toggle) btn.setAttribute('aria-pressed', spec.pressed ? 'true' : 'false')
       }
       if (spec.disabled) btn.disabled = true
@@ -6064,6 +6860,7 @@ function _talker_create() {
     if (actionsEl.style) {
       actionsEl.style.gridTemplateColumns = actionWeights.map(w => `minmax(0, ${w}fr)`).join(' ')
     }
+    if (wideMode) syncWideFade()
     syncSheet()
   }
 
@@ -6071,9 +6868,31 @@ function _talker_create() {
     if (self.disposed || !_talker_live()) return
     const prev = self.state
     self.state = _talker_transition(prev, event)
+    if (folded && self.state.open && event?.type === 'TRANSCRIPT') return
     if (!self.state.open || (!prev.open && self.state.open)) {
       pocketOn = false
       cancelPocketHold()
+      folded = false
+      pendingReveal = false
+      transcriptOpen = false
+    } else if (folded && self.state.open) {
+      const shouldReveal =
+        (!prev.draft && !!self.state.draft) ||
+        event?.type === 'FAIL' ||
+        !!opts?.reveal ||
+        (event?.type === 'OPEN_IDLE' && opts?.tone === 'fail') ||
+        (event?.type === 'READ_STAGE' && event.readStage === 'paused' && event.status === 'Tap Resume to continue.')
+      if (shouldReveal) {
+        if (document.visibilityState === 'hidden') {
+          pendingReveal = true
+        } else {
+          folded = false
+          pendingReveal = false
+        }
+      }
+    }
+    if (prev.phase !== self.state.phase || prev.draft !== self.state.draft) {
+      transcriptOpen = false
     }
     if (self.state.phase !== 'waiting') {
       stopWaitTick()
@@ -7065,7 +7884,7 @@ function _talker_create() {
     const runGen = ++gen
     pendingPromptGen = runGen
     let unlocked = false
-    dispatch({ ...openEvent, type: 'OPEN_IDLE', status })
+    dispatch({ ...openEvent, type: 'OPEN_IDLE', status }, { reveal: true })
     _talker_ensure_keys(_talker_default_storage(), window._modal, {
       ...(unlockOnConfirm
         ? {
@@ -7297,12 +8116,12 @@ function _talker_create() {
       if (self.state.open && isMediaActive()) startKeepaliveAudio()
     } else if (action === 'cancel') {
       resumeToneAudio()
-      const wasWaiting = self.state.phase === 'waiting'
+      const hadChat = self.state.phase === 'waiting' && !!self.state.chatId
       gen++
       stopActivity()
       dispatch({
         type: 'CANCEL',
-        status: typeof opts?.status == 'string' ? opts.status : wasWaiting ? 'Cancelled (chat continues).' : 'Cancelled.',
+        status: typeof opts?.status == 'string' ? opts.status : hadChat ? 'Cancelled (chat continues).' : 'Cancelled.',
       })
       if (self.state.open && isMediaActive()) startKeepaliveAudio()
     } else if (action === 'keys') {
@@ -7405,6 +8224,9 @@ function _talker_create() {
       render()
     } else if (action === 'close') {
       if (self.state.phase !== 'idle' && self.state.phase !== 'reading') return
+      folded = false
+      pendingReveal = false
+      transcriptOpen = false
       cancelPocketHold()
       pocketOn = false
       gen++
@@ -7492,6 +8314,11 @@ function _talker_create() {
     if (document.visibilityState === 'visible' && needsWakeLock()) {
       syncWakeLock({ force: true })
     }
+    if (document.visibilityState === 'visible' && pendingReveal && self.state.open && folded) {
+      pendingReveal = false
+      folded = false
+      render()
+    }
     if (isPocketActive()) renderCover()
     if (document.visibilityState === 'visible' && self.state.phase === 'waiting') {
       if (pendingLiveReply && pendingLiveReply.runGen === gen) {
@@ -7519,6 +8346,7 @@ function _talker_create() {
   window.addEventListener('blur', onBlur)
   window.addEventListener('hashchange', onNavChange)
   window.addEventListener('popstate', onNavChange)
+  window.addEventListener('resize', syncPanelLayout)
 
   const startVoiceTalk = function (opts = null, { allowTextQuote = false } = {}) {
     if (self.disposed || !_talker_live()) return
@@ -7782,6 +8610,9 @@ function _talker_create() {
     self.disposed = true
     withdrawPill()
     gen++
+    folded = false
+    pendingReveal = false
+    transcriptOpen = false
     cancelPocketHold()
     pocketOn = false
     wakeLockAttempted = false
@@ -7813,6 +8644,7 @@ function _talker_create() {
     window.removeEventListener('blur', onBlur)
     window.removeEventListener('hashchange', onNavChange)
     window.removeEventListener('popstate', onNavChange)
+    window.removeEventListener('resize', syncPanelLayout)
     cover.remove()
     coverMounted = false
     coverPhaseEl.textContent = ''
@@ -7830,7 +8662,10 @@ function _talker_create() {
     if (window._voice_talk === voiceTalk) delete window._voice_talk
     if (window._talker === self) delete window._talker
   }
-  self.sync = render
+  self.sync = () => {
+    wideMeasured = false
+    render()
+  }
   self.targetChangedFn = syncSelectedTarget
 
   window._talker = self
