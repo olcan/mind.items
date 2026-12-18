@@ -3861,6 +3861,142 @@ if (realMarked) {
       status._global_store._status.hosts = fresh
     }
 
+    // ---- sparkle keyboard hiding across follows, scale > 1.01, and focus/scroll/window-resize orders
+    {
+      const kStore = { _bridge: { host: 'test-host', watcher: { ...watching } } }
+      const kTasks = {}
+      status._global_store._status.hosts = at(clock.now - 1000)
+      const kEval = evaluation(99, 'vault2-id', { store: kStore, tasks: kTasks })
+      const origWinH = win.innerHeight
+      const origVp = { width: viewport.width, height: viewport.height, scale: viewport.scale }
+      const origActive = page.activeElement
+      try {
+        win.innerHeight = 951
+        Object.assign(viewport, { width: 669, height: 951, scale: 1 })
+        page.activeElement = page.body
+        kEval('_on_welcome()')
+        const sNode = parts('node')[0]
+        const before = sNode.hidden
+
+        // 1. Window height follows keyboard (innerHeight === vv.height === 615) with MindBox focused -> hides sparkle (even via focusin without vv.resize)
+        const ed = Object.assign(new FakeNode('textarea'), { tagName: 'TEXTAREA', id: 'textarea-mindbox' })
+        win.innerHeight = 615
+        viewport.height = 615
+        page.activeElement = ed
+        page.fire('focusin')
+        const hiddenOnFollowsFocusin = sNode.hidden
+
+        // 2. Open menu closes when keyboard rises via follows + window.resize
+        win.innerHeight = 951
+        viewport.height = 951
+        page.activeElement = page.body
+        viewport.fire('resize')
+        sNode.fire('click')
+        const menuWasOpen = parts('menu').length
+        win.innerHeight = 615
+        viewport.height = 615
+        page.activeElement = ed
+        for (const fn of [...(win_listeners.resize ?? [])]) fn()
+        const hiddenAndMenuClosed = [sNode.hidden, parts('menu').length]
+
+        // 3. visualViewport.scroll alone hides sparkle when vv.height already shrunk (no vv.resize)
+        win.innerHeight = 951
+        viewport.height = 951
+        page.activeElement = page.body
+        viewport.fire('resize')
+        win.innerHeight = 951
+        viewport.height = 615
+        page.activeElement = ed
+        viewport.fire('scroll')
+        const hiddenOnScroll = sNode.hidden
+
+        // 4. Slight zoom (scale 1.05, width scaled down) + keyboard + editable focus -> hides sparkle
+        win.innerHeight = 951
+        Object.assign(viewport, { width: 669, height: 951, scale: 1 })
+        page.activeElement = page.body
+        viewport.fire('resize')
+        Object.assign(viewport, { width: 669 / 1.05, height: 585, scale: 1.05 })
+        page.activeElement = ed
+        viewport.fire('resize')
+        const hiddenOnScaledKbd = sNode.hidden
+
+        // 5. Desktop window resized shorter WITHOUT editable focus stays visible (by_view requires editable focus)
+        win.innerHeight = 615
+        Object.assign(viewport, { width: 669, height: 615, scale: 1 })
+        page.activeElement = page.body
+        viewport.fire('resize')
+        const visibleWithoutFocus = sNode.hidden
+
+        // 6. focusout schedules sparkle_focus (150 ms): moving to another editor keeps sparkle hidden; blurring restores after 150 ms
+        page.activeElement = ed
+        page.fire('focusin')
+        const ed2 = Object.assign(new FakeNode('textarea'), { tagName: 'TEXTAREA', id: 'textarea-item-1' })
+        page.activeElement = page.body
+        page.fire('focusout')
+        const focusDelay = kTasks.sparkle_focus?.delay
+        const stillHiddenBeforeDelay = sNode.hidden
+        page.activeElement = ed2
+        page.fire('focusin')
+        kTasks.sparkle_focus?.fn()
+        const stillHiddenOnEd2 = sNode.hidden
+        page.activeElement = page.body
+        page.fire('focusout')
+        kTasks.sparkle_focus?.fn()
+        const restoredAfterBlur = sNode.hidden
+
+        // 7. dispose removes every keyboard/viewport/focus listener cleanly
+        win._vault_sparkle.dispose()
+        const listenersAfterDispose = [
+          (viewport.listeners.resize ?? []).length,
+          (viewport.listeners.scroll ?? []).length,
+          (win_listeners.resize ?? []).length,
+          (page.listeners.focusin ?? []).length,
+          (page.listeners.focusout ?? []).length,
+        ]
+
+        check(
+          'sparkle keyboard: hides across innerHeight-following keyboard, zoom, focusin/scroll/window.resize without vv.resize, closes menu, keeps non-editable resize visible, defers focusout 150 ms, and cleans up listeners on dispose',
+          [
+            before,
+            hiddenOnFollowsFocusin,
+            menuWasOpen,
+            hiddenAndMenuClosed,
+            hiddenOnScroll,
+            hiddenOnScaledKbd,
+            visibleWithoutFocus,
+            focusDelay,
+            stillHiddenBeforeDelay,
+            stillHiddenOnEd2,
+            restoredAfterBlur,
+            listenersAfterDispose,
+          ],
+          [
+            false,
+            true,
+            1,
+            [true, 0],
+            true,
+            true,
+            false,
+            150,
+            true,
+            true,
+            false,
+            [0, 0, 0, 0, 0],
+          ]
+        )
+      } finally {
+        win._vault_sparkle?.dispose?.()
+        win.innerHeight = origWinH
+        if (origVp.width === undefined) delete viewport.width
+        else viewport.width = origVp.width
+        viewport.height = origVp.height
+        viewport.scale = origVp.scale
+        page.activeElement = origActive
+        status._global_store._status.hosts = fresh
+      }
+    }
+
     if (failures) { console.log(`${failures} failure(s)`); process.exit(1) }
     console.log('all checks passed')
   })()

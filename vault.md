@@ -758,6 +758,7 @@ const VAULT_STATUS_STALE_MS = 3 * 60000 // the #status item's own stale interval
 const VAULT_SPARKLE_TICK_MS = 15000 // the look at the time's part of the bridge's freshness
 const VAULT_MARK_MS = 30000 // how long a command this tab sent shows as under way
 const VAULT_KEYBOARD_PX = 150 // a visual viewport this much shorter than the window: a keyboard, probably
+const VAULT_FOCUS_MS = 150 // a focus that left is looked at this much later: moving between editors flips no sparkle
 const VAULT_AGENTS = { claude: 'Claude', codex: 'Codex' } // the agents a start can ask for
 const VAULT_NOTE_CHARS = 200 // how much of the bridge's note on a start the sparkle's title takes
 const VAULT_DELAY_MAX = 600 // longest wake delay announced on a follow rule, in whole seconds
@@ -959,6 +960,26 @@ function vault_sparkle_entries(state) {
 const vault_keyboard_open = win => {
   const view = win.visualViewport
   return !!view && view.scale <= 1.01 && win.innerHeight - view.height > VAULT_KEYBOARD_PX
+}
+// an element that takes typed text (same predicate as key_buttons_editable in key_buttons.js)
+const vault_editable = element =>
+  !!element &&
+  (element.tagName == 'TEXTAREA' ||
+    (element.tagName == 'INPUT' && !/^(button|checkbox|color|file|hidden|image|radio|range|reset|submit)$/i.test(element.type ?? '')) ||
+    element.tagName == 'IFRAME' ||
+    element.isContentEditable === true)
+// keyboard up by either signal: the window's test (vault_keyboard_open), or the visual viewport
+// much shorter than the tallest view seen at this width while an editable field holds focus
+// (catches a window whose innerHeight follows the keyboard or a slight zoom, matching key_buttons)
+function vault_keyboard_up(win, doc, tallest = {}) {
+  const view = win.visualViewport
+  if (!view) return false
+  const by_window = vault_keyboard_open(win)
+  const scale = view.scale || 1
+  const [width, height] = [Math.round(view.width * scale), Math.round(view.height * scale)]
+  if (Number.isFinite(width) && Number.isFinite(height)) tallest[width] = Math.max(tallest[width] ?? 0, height)
+  const by_view = Number.isFinite(width) && Number.isFinite(height) && tallest[width] - height > VAULT_KEYBOARD_PX
+  return by_window || (vault_editable(doc?.activeElement) && by_view)
 }
 
 const vault_command_id = () =>
@@ -1549,7 +1570,7 @@ function vault_sparkle_create() {
   // and `warned` whether a slow look was warned of
   // `acts` are the agent's marks last applied (vault_agent_marks), for a change of the items,
   // and `acting` this tab's acting marks (vault_mark_acting's record), for the end
-  const self = { code: vault_code, item: _this.id, shown: null, marks: {}, menu: null, disposed: false, rule: '[]', follows: [], all: false, checks: false, found: null, look_pending: false, marks_key: 'null', took: 0, warned: false, acts: [], acting: vault_acting_held() }
+  const self = { code: vault_code, item: _this.id, shown: null, marks: {}, menu: null, disposed: false, tallest: {}, rule: '[]', follows: [], all: false, checks: false, found: null, look_pending: false, marks_key: 'null', took: 0, warned: false, acts: [], acting: vault_acting_held() }
   let element_css = null
   const style = (self.style = document.createElement('style'))
   style.dataset.vaultSparkle = 'style'
@@ -1651,7 +1672,7 @@ function vault_sparkle_create() {
     // the items an agent says it is about to act on, read like the rules only while the
     // bridge is fresh: this tab's acting marks follow what is listed
     vault_apply_marks(self, state ? vault_agent_marks(bridge.watcher) : [])
-    const keyboard = vault_keyboard_open(window)
+    const keyboard = vault_keyboard_up(window, document, self.tallest)
     if (self.menu && (!state || keyboard || state.key !== self.menu.key || self.lines().key !== self.menu.lines)) self.close()
     self.shown = state
     node.hidden = !state || keyboard
@@ -2057,11 +2078,21 @@ function vault_sparkle_create() {
   node.addEventListener('focusout', e => {
     if (self.menu && !self.menu.element.contains(e.relatedTarget)) self.close()
   })
-  // a phone's keyboard hides the sparkle, and its going shows it again: at the viewport's own
-  // events, not at the task's next look
+  // a phone's keyboard hides the sparkle, and its going shows it again: at the viewport's,
+  // window's and focus's own events, not only visualViewport resize (which lags or misses
+  // innerHeight-following keyboards and focus-only transitions)
   const viewport = window.visualViewport
   const on_viewport = () => self.show()
+  const on_focusout = () => {
+    try {
+      _this.dispatch_task('sparkle_focus', () => void (self.disposed || self.show()), VAULT_FOCUS_MS)
+    } catch {}
+  }
   viewport?.addEventListener('resize', on_viewport)
+  viewport?.addEventListener('scroll', on_viewport)
+  window.addEventListener?.('resize', on_viewport)
+  document.addEventListener?.('focusin', on_viewport, true)
+  document.addEventListener?.('focusout', on_focusout, true)
   // the app says when an item begins or ends running or carrying a mark, or is deleted while it
   // does (its event `mindpage-running-change`; an app without it says nothing, and the badge
   // then follows the sparkle's other looks). The words are said once at the end of that turn,
@@ -2096,6 +2127,10 @@ function vault_sparkle_create() {
     // look, in the same turn (vault_sparkle_reconcile)
     vault_apply_marks(self, [])
     viewport?.removeEventListener('resize', on_viewport)
+    viewport?.removeEventListener('scroll', on_viewport)
+    window.removeEventListener?.('resize', on_viewport)
+    document.removeEventListener?.('focusin', on_viewport, true)
+    document.removeEventListener?.('focusout', on_focusout, true)
     window.removeEventListener('mindpage-running-change', on_running_change)
     node.remove()
     style.remove()

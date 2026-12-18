@@ -20363,6 +20363,63 @@ async function main() {
     )
   }
 
+  // VR8: On-screen keyboard hiding the toolbar pill keeps fallback launcher hidden and folded panel folded
+  {
+    const pureKbd = [
+      pure._talker_show_launcher({ open: false }, { ownsHook: true, readonly: false, sharedOrigin: false, pillDrawn: false, keyboardUp: false }),
+      pure._talker_show_launcher({ open: false }, { ownsHook: true, readonly: false, sharedOrigin: false, pillDrawn: false, keyboardUp: true }),
+    ]
+    const kbdEnv = makeStep1Env({ withMediaSession: false })
+    kbdEnv.ctx._init()
+    const launcherEl = () => kbdEnv.env.body.children.find(c => c.className === 'talker-launcher')
+    const panelEl = () => kbdEnv.env.panel()
+    const customGlass = { fill: 'rgba(17, 17, 17, 0.65)', blur: '4px', border: 'rgba(255, 255, 255, 0.09)', shadow: 'rgba(0, 0, 0, 1)', shadow_blur: 12 }
+
+    // 1. Drawn -> keyboard up (drawn: false, keyboard: true) -> launcher stays hidden; keyboard down -> stays hidden
+    kbdEnv.env.window._key_buttons_pill.change({ drawn: true, height: 44, glass: customGlass, layer: 87, keyboard: false })
+    const closedDrawn = launcherEl().hidden
+    kbdEnv.env.window._key_buttons_pill.change({ drawn: false, height: 0, glass: customGlass, layer: 87, keyboard: true })
+    const closedKbdUp = launcherEl().hidden
+    kbdEnv.env.window._key_buttons_pill.change({ drawn: true, height: 44, glass: customGlass, layer: 87, keyboard: false })
+    const closedKbdDown = launcherEl().hidden
+
+    // 2. Host loses pill without keyboard (drawn: false, keyboard: false) -> launcher reappears; keyboard up from undrawn -> hides; keyboard down -> reappears
+    kbdEnv.env.window._key_buttons_pill.change({ drawn: false, height: 0, glass: customGlass, layer: 87, keyboard: false })
+    const undrawnNoKbd = launcherEl().hidden
+    kbdEnv.env.window._key_buttons_pill.change({ drawn: false, height: 0, glass: customGlass, layer: 87, keyboard: true })
+    const undrawnKbdUp = launcherEl().hidden
+    kbdEnv.env.window._key_buttons_pill.change({ drawn: false, height: 0, glass: customGlass, layer: 87, keyboard: false })
+    const undrawnKbdDown = launcherEl().hidden
+
+    // 3. Folded panel stays folded across keyboard up/down, and STILL unfolds if toolbar loses pill without keyboard
+    kbdEnv.env.window._key_buttons_pill.change({ drawn: true, height: 44, glass: customGlass, layer: 87, keyboard: false })
+    kbdEnv.env.window._key_buttons_pill.press() // open idle
+    kbdEnv.env.window._key_buttons_pill.press() // fold
+    kbdEnv.env.window._key_buttons_pill.change({ drawn: false, height: 0, glass: customGlass, layer: 87, keyboard: true })
+    const foldedKbdUp = [kbdEnv.env.window._talker.folded, panelEl().hidden, launcherEl().hidden]
+    kbdEnv.env.window._key_buttons_pill.change({ drawn: true, height: 44, glass: customGlass, layer: 87, keyboard: false })
+    const foldedKbdDown = [kbdEnv.env.window._talker.folded, panelEl().hidden, launcherEl().hidden]
+    kbdEnv.env.window._key_buttons_pill.change({ drawn: false, height: 0, glass: customGlass, layer: 87, keyboard: false })
+    const foldedHostLost = [kbdEnv.env.window._talker.folded, panelEl().hidden, panelEl().className, launcherEl().hidden]
+
+    check(
+      'VR8: pill change keyboard:true keeps fallback launcher hidden (from drawn or undrawn) and preserves folded panel, while keyboard:false restores fallback launcher and unfolds on genuine pill loss',
+      [pureKbd, closedDrawn, closedKbdUp, closedKbdDown, undrawnNoKbd, undrawnKbdUp, undrawnKbdDown, foldedKbdUp, foldedKbdDown, foldedHostLost],
+      [
+        [true, false],
+        true,
+        true,
+        true,
+        false,
+        true,
+        false,
+        [true, true, true],
+        [true, true, true],
+        [false, false, 'talker-panel', true],
+      ]
+    )
+  }
+
   console.log(`\n${failures ? `${failures} FAILED` : 'all ok'}`)
   process.exit(failures ? 1 : 0)
 }
