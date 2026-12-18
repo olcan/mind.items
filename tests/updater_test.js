@@ -2063,7 +2063,7 @@ const token_rows = async () => {
       const st_ret = modal_ret.state()
       await modal_ret.drain()
       await Promise.race([c_ret, tick(20)])
-      check('Lead C (real Modal.svelte): /update on retired-only item skips token prompt', [st_ret.progress, st_ret.token], [true, false])
+      check('Lead C (real Modal.svelte): /update on retired-only item skips token prompt and opens progress box', [st_ret.progress, st_ret.token, mc_ret.ls.size], [true, false, 0])
     }
 
     // Sitting 4 Finding 1 (overlap + mid-progress drop) & Finding 2 (ineligible embed targets)
@@ -2359,6 +2359,216 @@ const token_rows = async () => {
         [queried, non_tok.logs.some(([lvl, m]) => lvl == 'warn' && m.includes('contains a vault result'))],
         [['ref', 'a.md', 'b.md'], true]
       )
+
+      // Sitting 7 Finding 1 (worker): 401 at load with local+synced A -> webhook for #a #b #c ->
+      // Update -> Cancel token prompt -> 1 prompt total, all 3 held, none consumed
+      {
+        const wk = make_auth_page({ stored: 'ghp_TEST_S7_A', updater_token: 'ghp_TEST_S7_A', extra_items: ['#b', '#c'] })
+        const wm = attach_modal(wk)
+        wk.github = { repos: { listCommits: async () => { throw fetch_wrapped_err(401) } } }
+        await wk.init()
+        await tick()
+        wk.push_commits([['sha2', ['a.md', 'b.md', 'c.md']]])
+        await tick()
+        const ready_msg = wm.state().content
+        wm._onConfirm() // click Update on ready dialog
+        const prompts = []
+        for (let i = 0; i < 5; i++) {
+          await tick()
+          const st = wm.state()
+          if (!st.visible || !st.token) break
+          prompts.push(st.token)
+          wm._onCancel()
+        }
+        await tick()
+        check(
+          'Sitting 7.1 (worker): asks once per batch and holds all 3 items on cancel without consuming any',
+          [
+            ready_msg.includes('3 installed items'),
+            prompts.length,
+            Object.keys(wk.store().held_updates).sort(),
+            Object.keys(wk.store().accepted_updates),
+            wk.tokens_seen,
+            wk.logs.filter(([, m]) => String(m).includes('update no longer needed')).length,
+            wk.logs.some(([lvl, m]) => lvl == 'error' && m.includes('update batch stopped') && m.includes('missing GitHub token')),
+          ],
+          [true, 1, ['i1', 'i2', 'i3'], [], ['ghp_TEST_S7_A'], 0, true]
+        )
+      }
+
+      // Sitting 7 Finding 2 (scan): empty stores -> eligible #a prompts -> embed acquires opaque
+      // marker while prompt is open -> Cancel -> #b must NOT prompt again
+      {
+        const sc = make_auth_page({ extra_items: ['#b'] })
+        const sm = attach_modal(sc)
+        sc.it.attr.embeds = [{ path: 'e.js', sha: 'e0', body: 'orig' }]
+        sc.it.text = '#a\n```js:e.js\norig\n```'
+        sc.context.window._grammar = { version: 2, containsOpaqueMarker: body => body.includes('OPAQUE_MARKER'), edit: (t, fn) => fn(t) }
+        const init_p = sc.init()
+        const prompts = []
+        for (let i = 0; i < 4; i++) {
+          await tick()
+          const st = sm.state()
+          if (!st.visible || !st.token) break
+          prompts.push(st.token)
+          if (i == 0) sc.it.text = '#a\n```js:e.js\nOPAQUE_MARKER\n```' // mutates while prompt is open
+          sm._onCancel()
+        }
+        await init_p
+        await tick()
+        const missing_warns = sc.logs.filter(([lvl, m]) => lvl == 'warn' && m.includes('missing token'))
+        check(
+          'Sitting 7.2 (scan): prompts once even if #a embed acquires opaque marker while prompt is open',
+          [prompts.length, missing_warns.length, sc.tokens_seen.length],
+          [1, 1, 0]
+        )
+      }
+
+      // Sitting 7 Finding 3 (prompt): held startup request A -> another tab clears local A ->
+      // /update opens prompt -> startup 401 creates _refused_tokens -> user submits A -> A is used
+      {
+        const rt = make_auth_page({ stored: 'ghp_TEST_S7_E', include_cmd: true })
+        const rm = attach_modal(rt)
+        const d_start = defer()
+        let calls = 0
+        rt.github = {
+          repos: {
+            listCommits: () => (++calls == 1 ? d_start.promise : Promise.resolve(ok_commits())),
+          },
+        }
+        const init_p = rt.init()
+        await tick()
+        rt.ls.delete('mindpage_github_token') // cleared from another tab while startup holds A
+        let done_rt = 'pending'
+        const cmd_p = rt.context._on_command_update('#a').then(() => (done_rt = 'ok'), e => (done_rt = e.message))
+        await tick()
+        const st_open = rm.state()
+        d_start.reject(fetch_wrapped_err(401)) // creates _this.store._refused_tokens = Set(['ghp_TEST_S7_E'])
+        await init_p
+        await tick()
+        if (st_open.token) await rm.submit('ghp_TEST_S7_E')
+        const st_done = rm.state()
+        await rm.drain(true)
+        await Promise.race([cmd_p, tick(20)])
+        check(
+          'Sitting 7.3 (prompt): re-typed A is used even when 401 created _refused_tokens while prompt was open',
+          [
+            st_open.token,
+            rt.tokens_seen,
+            [...(rt.store()._refused_tokens ?? [])],
+            rt.ls.get('mindpage_github_token'),
+            st_done.content.includes('Updated 0 of 1 item'),
+            done_rt,
+          ],
+          [true, ['ghp_TEST_S7_E', 'ghp_TEST_S7_E'], [], 'ghp_TEST_S7_E', true, 'ok']
+        )
+      }
+
+      // Sitting 7 Finding 4a (command): token cleared during last listCommits -> stops with ONE
+      // missing-token log line, no rate-limit hint, and no "Updated 0 of 1"
+      {
+        const c4a = make_auth_page({ stored: 'ghp_TEST_S7_L', include_cmd: true })
+        const m4a = attach_modal(c4a)
+        c4a.github = {
+          repos: {
+            listCommits: async () => (c4a.ls.delete('mindpage_github_token'), { data: [{ sha: 'sha2' }] }),
+          },
+        }
+        let done4a = 'pending'
+        const p4a = c4a.context._on_command_update('#a').then(() => (done4a = 'ok'), e => (done4a = e.message))
+        await tick()
+        const msg4a = m4a.state().content
+        await m4a.drain(true)
+        await Promise.race([p4a, tick(20)])
+        const tok_logs = c4a.logs.filter(([, m]) => String(m).includes('missing') && String(m).includes('token'))
+        check(
+          'Sitting 7.4a (command): token cleared during listCommits stops with 1 missing-token line, no rate-limit hint, no Updated 0 of 1',
+          [
+            msg4a.includes('Update stopped at 1/1 (#a) after updating 0 items') && msg4a.includes('missing GitHub token'),
+            msg4a.includes('rate limit'),
+            msg4a.includes('Updated 0 of 1'),
+            tok_logs.length,
+            c4a.alerts,
+            done4a,
+          ],
+          [true, false, false, 1, [], 'ok']
+        )
+      }
+
+      // Sitting 7 Finding 4b (command): concurrent 401 during dependency install -> restart lookup
+      // throws missingToken so parent is NOT counted as updated without a write
+      {
+        const c4b = make_auth_page({ stored: 'ghp_TEST_S7_D', include_cmd: true })
+        const m4b = attach_modal(c4b)
+        c4b.context._this.store.modified_ids = []
+        let writes = 0
+        c4b.it.write = t => (writes++, (c4b.it.text = t), true)
+        c4b.github = {
+          repos: {
+            listCommits: async () => ({ data: [{ sha: 'sha2' }] }),
+            getContent: async () => b64_content('#a #dep'),
+          },
+        }
+        c4b.context.MindBox = {
+          create: async () => {
+            // concurrent 401 clears localStorage and remembers token refused while dep installs
+            await c4b.context._github_call('ghp_TEST_S7_D')(async () => { throw fetch_wrapped_err(401) }).catch(() => {})
+            return c4b.item('#dep', 'i_dep')
+          },
+        }
+        let done4b = 'pending'
+        const p4b = c4b.context._on_command_update('#a').then(() => (done4b = 'ok'), e => (done4b = e.message))
+        await tick()
+        m4b._onCancel() // unblock queued missing-dep confirm behind progress
+        await tick()
+        m4b._onConfirm() // confirm dependency install
+        await tick()
+        await m4b.drain(true)
+        await Promise.race([p4b, tick(20)])
+        check(
+          'Sitting 7.4b (command): concurrent 401 during dep install stops with 0 updated and 0 parent writes',
+          [
+            writes,
+            c4b.it.attr.sha,
+            c4b.it.text,
+            c4b.alerts.length == 1 && c4b.alerts[0].includes('after updating 0 items') && c4b.alerts[0].includes('missing GitHub token'),
+            c4b.alerts.some(a => a.includes('updated 1 item')),
+            done4b,
+          ],
+          [0, 'sha1', '#a old body', true, false, 'ok']
+        )
+      }
+
+      // Sitting 7 Finding 4c (command): post-write check is optional so an accepted write still
+      // counts even if the token disappears right after item.write()
+      {
+        const c4c = make_auth_page({ stored: 'ghp_TEST_S7_PW', include_cmd: true })
+        const m4c = attach_modal(c4c)
+        c4c.context._this.store.modified_ids = []
+        c4c.it.write = t => {
+          c4c.it.text = t
+          c4c.ls.delete('mindpage_github_token')
+          delete c4c.context._this.global_store.token
+          return true
+        }
+        c4c.github = {
+          repos: {
+            listCommits: async () => ({ data: [{ sha: 'sha2' }] }),
+            getContent: async () => b64_content('#a new body'),
+          },
+        }
+        let done4c = 'pending'
+        const p4c = c4c.context._on_command_update('#a').then(() => (done4c = 'ok'), e => (done4c = e.message))
+        await tick()
+        const st4c = m4c.state()
+        await m4c.drain(true)
+        await Promise.race([p4c, tick(20)])
+        check(
+          'Sitting 7.4c (command): post-write check is optional so accepted write counts when token vanishes after write',
+          [c4c.it.text, c4c.it.attr.sha, st4c.token, st4c.content, done4c],
+          ['#a new body', 'sha2', false, 'Updated 1 of 1 item', 'ok']
+        )
+      }
     }
   }
 }

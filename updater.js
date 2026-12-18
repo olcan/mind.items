@@ -131,14 +131,14 @@ async function init_updater() {
           }
           let started = false
           try {
-            const updates = await check_updates(item)
+            const updates = await check_updates(item, false, { required: true })
             if (!(id in accepted)) {
               _this.log(`update of ${item.name} done remotely; skipped`) // during the check
               continue
             }
             delete accepted[id] // started (a remote completion can no longer cancel it)
             started = true
-            if (updates) await update_item(item, updates)
+            if (updates) await update_item(item, updates, { required: true })
             else _this.log(`update no longer needed for ${item.name}`)
           } catch (e) {
             // an error fatal to all items: this item (unless cancelled during its check) and the
@@ -178,17 +178,14 @@ async function init_updater() {
     ]).then(async () => {
       let may_prompt = first && !store._refused_tokens?.size
       let no_token = false
+      const onLookup = token => { may_prompt = false; no_token = !token }
       for (let item of installed_named_items()) {
-        const retired = Boolean(removed_source(item.attr))
-        if (no_token && !retired) continue
-        const updates = await check_updates(item, true /* mark_pushables */, { prompt: may_prompt })
+        if (no_token && !removed_source(item.attr)) continue
+        const updates = await check_updates(item, true /* mark_pushables */, { prompt: may_prompt, onLookup })
         // queued under the check's path -> commit snapshot: a completion elsewhere publishes
         // the snapshot it wrote, so one covering every path here dismisses the dialog
         if (updates) queue_update(item, updates)
-        if (!retired && !_embed_preflight_reason(item)) {
-          may_prompt = false
-          if (updates === false && !(await github_token(item, { prompt: false }))) no_token = true
-        }
+
       }
     })
     store._scan = scan
@@ -540,11 +537,14 @@ async function github_token(_target, options) {
       input: '',
     })
     if (token) {
-      refused?.delete(token)
+      _this.store?._refused_tokens?.delete(token)
       localStorage.setItem('mindpage_github_token', token)
     }
   }
   // candidate is published to the synced store only after a GitHub call succeeds (see _github_call)
+  options?.onLookup?.(token)
+  if (!token && options?.required)
+    throw Object.assign(new Error('missing GitHub token — run /update again to enter one'), { missingToken: true })
   return token || null
 }
 
@@ -1292,7 +1292,7 @@ async function update_item(item, updates, options = {}) {
     // also perform another update check with mark_pushables=true
     // this can detect a partial push/update where item remains pushable
     item.pushable = false
-    updates = await check_updates(item, true /* mark_pushables */, options)
+    updates = await check_updates(item, true /* mark_pushables */, { ...options, required: false, prompt: false })
     if (item.pushable) {
       _this.warn(
         `update for ${item.name} from ${source}/${path} ` +
@@ -1420,23 +1420,7 @@ async function _on_command_update(label) {
         })
       }
       let updated = 0
-      const stop_missing_token = async (i, item) => {
-        const msg =
-          `Update stopped at ${i + 1}/${items.length} (${item.name}) ` +
-          `after updating ${updated} item${updated == 1 ? '' : 's'}: ` +
-          `missing GitHub token — run /update again to enter one`
-        _this.warn(msg)
-        if (modal) {
-          await _modal_update(modal, {
-            content: msg,
-            confirm: 'OK',
-            background: 'confirm',
-          })
-          modal = null // closed by await
-        } else {
-          alert(msg)
-        }
-      }
+      const options = { prompt: false, required: true }
       for (const [i, item] of items.entries()) {
         if (cancelled) {
           _this.warn(`/update cancelled at ${item.name}`)
@@ -1451,34 +1435,19 @@ async function _on_command_update(label) {
           await check_updates(item, false, { prompt: false })
           continue
         }
-        if (!retired && !(await github_token(item, { prompt: false }))) {
-          await stop_missing_token(i, item)
-          return
-        }
         open_progress(`Updating ${i + 1}/${items.length} (${item.name}) ...`)
         try {
           // never prompt behind an open progress modal: pass { prompt: false } through
-          const updates = await check_updates(item, false, { prompt: false })
+          const updates = await check_updates(item, false, options)
           if (cancelled) continue
-          if (updates === false && !retired && !_embed_preflight_reason(item) && !(await github_token(item, { prompt: false }))) {
-            await stop_missing_token(i, item)
-            return
-          }
-          if (updates) {
-            const ok = await update_item(item, updates, { prompt: false })
-            if (ok) updated++
-            else if (!cancelled && !retired && !(await github_token(item, { prompt: false }))) {
-              await stop_missing_token(i, item)
-              return
-            }
-          }
+          if (updates && await update_item(item, updates, options)) updated++
         } catch (e) {
           // stop and report: error is fatal to all items (see is_infra_error),
           // so continuing would just fail (and log an error) for every item;
           // network/CORS failures are usually github secondary rate limits,
           // whose error responses lack CORS headers (hiding status/Retry-After)
           const network = !e?.status || /failed to fetch|load failed|networkerror/i.test(e?.message ?? '')
-          const hint = network || e?.status == 403 || e?.status == 429
+          const hint = e?.missingToken ? '' : network || e?.status == 403 || e?.status == 429
             ? ' — likely github rate limit, wait a minute and retry'
             : ''
           _this.error(`/update stopped at ${item.name}: ${e}`)
