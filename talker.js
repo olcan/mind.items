@@ -46,16 +46,21 @@
 //   regardless of any device's shortcut hosts); drops empty transcripts and transcripts ending in
 //   `cancel message`. New chats invoke
 //   `window._create('/vault ' + payload, { command: true, edit: false, save: true, return_alerts: true })`
-//   without opening the editor. Follow-ups allocate the lowest unused `/<n>` child label under the
-//   thread's last chat only when `window._customize_child` returns a non-empty string for that
-//   item. When idle on a thread with no draft, `Tell` (`Tell me about this`) asks about the item
-//   the panel names as a child chat (with no naming prompt and no fresh chat fallback), and `New`
-//   (`New chat`) starts listening for a new chat at once when both keys are saved (and after the
-//   keys dialog only on the next tap of `New`).
-// - Unnamed target: when the round launcher opens on a selected item that accepts chat children
-//   but has no unique label yet (and default naming is ready), the panel shows
-//   `unnamed item` without naming it on open (the unnamed pin clears on Close or an empty
-//   reopen). While open in idle with no draft, quote, or new-chat choice, `window._voice_talk_target_changed`
+//   without opening the editor. Follow-ups allocate the lowest numeric child label under the
+//   targeted item that has neither an exact label nor any surviving descendant (case-insensitively
+//   at segment boundaries, duplicates included, collected once at allocation; any saved uniquely
+//   named item accepted by `window._customize_child`: a chat, a todo, or a plain named item) only
+//   when `window._customize_child` returns a non-empty string for
+//   that item. When idle on a target with no draft, `Tell` (`Tell me about this`) asks about the
+//   item the panel names as a child chat (with no naming prompt and no fresh chat fallback), and
+//   `New` (`New chat`) starts listening for a new chat at once when both keys are saved (and after
+//   the keys dialog only on the next tap of `New`).
+// - Target selection: when the toolbar pill or round launcher opens, it reads
+//   `window._voice_talk_target` — which names any saved uniquely named item accepted by
+//   `window._customize_child` (a chat, a todo, or a plain named item) so `Talk` and `Tell` create a
+//   child chat under it, or an unnamed todo or vault chat (`unnamed item`, when default naming is
+//   ready) without naming it on open (the unnamed pin clears on Close or an empty reopen). While
+//   open in idle with no draft, quote, or new-chat choice, `window._voice_talk_target_changed`
 //   follows selection changes via the same shared target-reading rule as `openFromLauncher()`; on the first write (`Tell` or a spoken/typed follow-up), `window._voice_talk_name`
 //   rechecks that the same item is still selected and silently assigns the default label before
 //   creating the child chat. A refused naming creates no child (a cancel observed before child
@@ -3203,10 +3208,43 @@ async function _talker_ensure_keys(
 
 // ---- MindPage chat creation and validated reply reading
 
-function _talker_next_child_label(baseLabel, existsFn) {
+function _talker_occupied_child_numbers(baseLabel, labels) {
+  const base = (baseLabel.startsWith('#') ? baseLabel : '#' + baseLabel).toLowerCase()
+  const prefix = base + '/'
+  const taken = new Set()
+  if (labels) {
+    for (const raw of labels) {
+      if (typeof raw != 'string') continue
+      const low = raw.toLowerCase()
+      if (!low.startsWith(prefix)) continue
+      const rest = low.slice(prefix.length)
+      const slash = rest.indexOf('/')
+      const seg = slash < 0 ? rest : rest.slice(0, slash)
+      if (/^(?:0|[1-9]\d*)$/.test(seg)) taken.add(seg)
+    }
+  }
+  return taken
+}
+
+function _talker_all_labels() {
+  if (typeof _labels == 'function') return _labels()
+  if (typeof window != 'undefined' && typeof window._labels == 'function') return window._labels()
+  if (typeof window != 'undefined' && Array.isArray(window.__items)) {
+    const out = []
+    for (const it of window.__items) {
+      const lbl = it?.labelText ?? it?.label
+      if (typeof lbl == 'string' && lbl) out.push(lbl)
+    }
+    return out
+  }
+  return null
+}
+
+function _talker_next_child_label(baseLabel, existsFn, labels = _talker_all_labels()) {
   const base = baseLabel.startsWith('#') ? baseLabel : '#' + baseLabel
+  const taken = _talker_occupied_child_numbers(base, labels)
   let suffix = 0
-  while (existsFn(base + '/' + suffix)) suffix++
+  while (taken.has(String(suffix)) || existsFn(base + '/' + suffix)) suffix++
   return base + '/' + suffix
 }
 
