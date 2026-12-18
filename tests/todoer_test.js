@@ -37,7 +37,7 @@ const optConsts = names => names.map(name => src.match(new RegExp(`\\nconst ${na
 const snoozePairConsts = optConsts(['SNOOZE_SOMEDAY', '_is_someday', '_snooze_count'])
 const notifyTalkConsts = optConsts(['NOTIFY_CLICK_TALK_TYPE', 'NOTIFY_CLICK_TALK_QUERY', 'NOTIFY_CLICK_DONE_TYPE', 'NOTIFY_CLICK_DONE_QUERY', 'NOTIFY_CLICK_BELL_TYPE', 'NOTIFY_CLICK_BELL_QUERY', 'NOTIFY_CLICK_SNOOZE_TYPE', 'NOTIFY_CLICK_SNOOZE_QUERY', '_NOTIFY_WAIT_RE', '_NOTIFY_TODO_TAG'])
 const notifyBtnPick = () => optPickTop(['_notify_is_todo', '_notify_write_caps', '_notify_snooze_busy', '_notify_snooze_blocks', '_notify_can_quiet', '_notify_nonneg', '_notify_bell_count', '_notify_snooze_id', '_notify_snooze_spec', '_notify_snooze_match', '_notify_wait_mark', '_notify_list_has', '_notify_second', '_notify_quiet_kind', '_notify_bell_match', '_notify_done_refused', '_notify_done_notice', '_notify_log_refusal', '_notify_log_done', '_notify_open_snooze'])
-const consts = ['_LIST_BINS', '_pending_commands', 'TODOER_VERSION', 'HGRAB_RADIUS', 'HGRAB_RATIO', 'SAVE_WAIT_MS', 'SAVE_POLL_MS', 'RESUME_GAP_MS', 'RESUME_HOLD_MS', 'HOLD_ANSWER_MS', 'HOLD_ASKS', 'SWEEP_PERIOD_MS', 'SWEEP_HIDDEN_MS', '_url_char', 'SNOOZE_LAST_KEY', 'NOTIFY_ATTENTION', 'NOTIFY_REASONS', 'NOTIFIER_KEY', 'NOTIFIER_STALE_MS', 'NOTIFIER_REFRESH_MS', '_notify_text', '_notify_permission', '_notifier_id', '_seen_record', 'CHAT_DELIMITER', 'REPLY_FOOTER', 'UNSNOOZE_SKEW_MS', 'ITEM_STAMP_MAX_AGE_MS', '_snooze_record', '_wait_key', '_item_wait_key', '_wait_key_of', 'NOTIFY_CLICK_TYPE', 'NOTIFY_CLICK_QUERY', 'NOTIFY_CLICK_STATUS', 'NOTIFY_CLICK_RELAY', 'NOTIFY_CLICK_READY', 'NOTIFY_CLICK_RECEIVED', 'NOTIFY_SW_WAIT_MS', '_notify_tag', 'NOTIFY_TEST_DELAY_MS', '_BIN_DRAFT', '_BIN_REFUSAL', 'SEND_KEY', 'SEND_CHANNEL', 'SEND_LIST_QUERY', 'SEND_ACK_MS', 'SEND_TAKE_MS', 'SEND_SAVE_MS', 'SEND_HELLO_MS', 'SEND_STALE_MS', '_send_account', '_send_beats', '_send_target_id', '_send_user_input', '_send_linked', 'SEND_HOLD_MS', 'SEND_HOLD_STEP_MS', 'SEND_ROW_EDGE', 'SEND_ROW_FOOT', 'SEND_ROW_DEPTH', '_ROW_STRIP_SEL'].map(name => src.match(new RegExp(`\\nconst ${name} = [^\\n]*\\n`))[0]).join('') + snoozePairConsts + notifyTalkConsts
+const consts = ['_LIST_BINS', '_pending_commands', 'TODOER_VERSION', 'HGRAB_RADIUS', 'HGRAB_RATIO', 'SAVE_WAIT_MS', 'SAVE_POLL_MS', 'RESUME_GAP_MS', 'RESUME_HOLD_MS', 'HOLD_ANSWER_MS', 'HOLD_ASKS', 'SWEEP_PERIOD_MS', 'SWEEP_HIDDEN_MS', '_url_char', 'SNOOZE_LAST_KEY', 'NOTIFY_ATTENTION', 'NOTIFY_REASONS', 'NOTIFIER_KEY', 'NOTIFIER_STALE_MS', 'NOTIFIER_REFRESH_MS', '_notify_text', '_notify_permission', '_notifier_id', '_seen_record', 'CHAT_DELIMITER', 'REPLY_FOOTER', 'UNSNOOZE_SKEW_MS', 'ITEM_STAMP_MAX_AGE_MS', '_snooze_record', '_wait_key', '_item_wait_key', '_wait_key_of', 'NOTIFY_CLICK_TYPE', 'NOTIFY_CLICK_QUERY', 'NOTIFY_CLICK_STATUS', 'NOTIFY_CLICK_RELAY', 'NOTIFY_CLICK_READY', 'NOTIFY_CLICK_RECEIVED', 'NOTIFY_SW_WAIT_MS', '_notify_tag', 'NOTIFY_TEST_DELAY_MS', '_BIN_DRAFT', '_BIN_REFUSAL', 'SEND_KEY', 'SEND_CHANNEL', 'SEND_LIST_QUERY', 'SEND_ACK_MS', 'SEND_TAKE_MS', 'SEND_SAVE_MS', 'SEND_HELLO_MS', 'SEND_STALE_MS', 'SEND_LOG_START_MS', 'SEND_LOG_LIMIT_MS', '_send_account', '_send_beats', '_send_target_id', '_send_user_input', '_send_linked', 'SEND_HOLD_MS', 'SEND_HOLD_STEP_MS', 'SEND_ROW_EDGE', 'SEND_ROW_FOOT', 'SEND_ROW_DEPTH', '_ROW_STRIP_SEL'].map(name => src.match(new RegExp(`\\nconst ${name} = [^\\n]*\\n`))[0]).join('') + snoozePairConsts + notifyTalkConsts
 const delimiter = '[\\s<>&?!,.;:"\'`(){}\\[\\]]'
 // the clock the evaluated source reads: live, or frozen at __now by the callback rows below
 const RealDate = Date
@@ -10800,7 +10800,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       src.match(/\nconst _ROW_SAVED = [^\n]*\n/)[0],
       src.match(/\nconst _row_has = [^\n]*\n/)[0],
       src.match(/\nconst _ROW_SHORTCUTS = \[[\s\S]*?\n\]\n/)[0],
-      ...['SEND_KEY', 'SEND_CHANNEL', 'SEND_LIST_QUERY', 'SEND_ACK_MS', 'SEND_TAKE_MS', 'SEND_SAVE_MS', 'SEND_HELLO_MS', 'SEND_STALE_MS', '_send_account', '_send_beats', '_send_target_id', '_send_user_input', '_send_linked', 'SEND_HOLD_MS', 'SEND_HOLD_STEP_MS', 'SEND_ROW_EDGE', 'SEND_ROW_FOOT', 'SEND_ROW_DEPTH', '_ROW_STRIP_SEL'].map(name => src.match(new RegExp(`\\nconst ${name} = [^\\n]*\\n`))[0]),
+      ...['SEND_KEY', 'SEND_CHANNEL', 'SEND_LIST_QUERY', 'SEND_ACK_MS', 'SEND_TAKE_MS', 'SEND_SAVE_MS', 'SEND_HELLO_MS', 'SEND_STALE_MS', 'SEND_LOG_START_MS', 'SEND_LOG_LIMIT_MS', '_send_account', '_send_beats', '_send_target_id', '_send_user_input', '_send_linked', 'SEND_HOLD_MS', 'SEND_HOLD_STEP_MS', 'SEND_ROW_EDGE', 'SEND_ROW_FOOT', 'SEND_ROW_DEPTH', '_ROW_STRIP_SEL'].map(name => src.match(new RegExp(`\\nconst ${name} = [^\\n]*\\n`))[0]),
       snoozePairConsts,
     ].join('\n')
     const binCode =
@@ -16684,7 +16684,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       src.match(/\nconst _ROW_SAVED = [^\n]*\n/)[0],
       src.match(/\nconst _row_has = [^\n]*\n/)[0],
       src.match(/\nconst _ROW_SHORTCUTS = \[[\s\S]*?\n\]\n/)[0],
-      ...['RESUME_GAP_MS', 'RESUME_HOLD_MS', 'SEND_KEY', 'SEND_CHANNEL', 'SEND_LIST_QUERY', 'SEND_ACK_MS', 'SEND_TAKE_MS', 'SEND_SAVE_MS', 'SEND_HELLO_MS', 'SEND_STALE_MS', '_send_account', '_send_beats', '_send_target_id', '_send_user_input', '_send_linked', 'SEND_HOLD_MS', 'SEND_HOLD_STEP_MS', 'SEND_ROW_EDGE', 'SEND_ROW_FOOT', 'SEND_ROW_DEPTH', '_ROW_STRIP_SEL', '_notifier_id', 'NOTIFY_CLICK_TYPE', 'NOTIFY_CLICK_QUERY', 'NOTIFY_CLICK_STATUS', 'NOTIFY_CLICK_RELAY', 'NOTIFY_CLICK_READY', 'NOTIFY_CLICK_RECEIVED', '_snooze_record', 'CHAT_DELIMITER'].map(name => src.match(new RegExp(`\\nconst ${name} = [^\\n]*\\n`))[0]),
+      ...['RESUME_GAP_MS', 'RESUME_HOLD_MS', 'SEND_KEY', 'SEND_CHANNEL', 'SEND_LIST_QUERY', 'SEND_ACK_MS', 'SEND_TAKE_MS', 'SEND_SAVE_MS', 'SEND_HELLO_MS', 'SEND_STALE_MS', 'SEND_LOG_START_MS', 'SEND_LOG_LIMIT_MS', '_send_account', '_send_beats', '_send_target_id', '_send_user_input', '_send_linked', 'SEND_HOLD_MS', 'SEND_HOLD_STEP_MS', 'SEND_ROW_EDGE', 'SEND_ROW_FOOT', 'SEND_ROW_DEPTH', '_ROW_STRIP_SEL', '_notifier_id', 'NOTIFY_CLICK_TYPE', 'NOTIFY_CLICK_QUERY', 'NOTIFY_CLICK_STATUS', 'NOTIFY_CLICK_RELAY', 'NOTIFY_CLICK_READY', 'NOTIFY_CLICK_RECEIVED', '_snooze_record', 'CHAT_DELIMITER'].map(name => src.match(new RegExp(`\\nconst ${name} = [^\\n]*\\n`))[0]),
       snoozePairConsts,
       notifyTalkConsts,
     ].join('\n')
@@ -32436,6 +32436,266 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             }
           )
         }
+      }
+
+      // Coarse-pointer channel record line: one numbers-only line via item's `warn` ~30 s after
+      // start and again when live peer count changes, at most once in 10 minutes; desktop silent
+      {
+        const setupCoarse = (winObj, coarse, width = 334) => {
+          winObj.win.innerWidth = width
+          winObj.win.matchMedia = q => ({ matches: q == '(pointer: coarse)' && coarse })
+          const warns = []
+          winObj.env.warn = m => warns.push(m)
+          return warns
+        }
+        const attachGuestsBtn = (winObj, rect, hidden = false) => {
+          const bar = winObj.body.appendChild(new WinDomNode('div', { className: 'key-buttons-guests' }))
+          const btn = bar.appendChild(new WinDomNode('button', { 'data-guest': 'window' }))
+          btn.dataset = { guest: 'window' }
+          btn.hidden = hidden
+          btn._rect = rect
+          return { bar, btn }
+        }
+
+        // (a) Desktop (coarse: false) and missing matchMedia emit nothing at 30 s, on join/leave, or across 20 min
+        const busDesk = makeBus()
+        const dA = makeWindow(busDesk, { id: 'desk-id-A', now: 1_700_000_000_000 })
+        const dB = makeWindow(busDesk, { id: 'desk-id-B', now: 1_700_000_000_000 })
+        const dWarns = setupCoarse(dA, false, 1100)
+        const dNoMmWarns = []
+        dB.env.warn = m => dNoMmWarns.push(m)
+        dA.env._start_windows()
+        advanceAll(busDesk, [dA], 30_000)
+        dB.env._start_windows()
+        advanceAll(busDesk, [dA, dB], 650_000)
+        dB.fireWin('pagehide')
+        advanceAll(busDesk, [dA, dB], 650_000)
+
+        // (b) Coarse-pointer steady state: silent before 30 s, one line at 30 s, silent for 16+ min with steady peers
+        const busSteady = makeBus()
+        const sA = makeWindow(busSteady, { id: 'secret-win-A', now: 1_700_000_000_000 })
+        const sB = makeWindow(busSteady, { id: 'secret-win-B', now: 1_700_000_000_000 })
+        sA.makeItem('#secret_todo\n#todo private item text', { saved_id: 'secret-item-id' })
+        sA.win._device_name = 'secret-iphone-duo'
+        const sWarns = setupCoarse(sA, true, 334)
+        attachGuestsBtn(sA, { left: 290, right: 322, top: 869, bottom: 901, width: 32, height: 32 })
+        sA.env._start_windows()
+        advanceAll(busSteady, [sA], 5_000)
+        sB.env._start_windows()
+        advanceAll(busSteady, [sA, sB], 24_999) // t = 29,999 ms: still before 30 s
+        const before30s = sWarns.length
+        advanceAll(busSteady, [sA, sB], 1) // t = 30,000 ms: first line
+        const at30s = sWarns.slice()
+        advanceAll(busSteady, [sA, sB], 1_000_000) // > 16 min with steady peer count: no repeat
+        const afterSteady = sWarns.length
+
+        // (c) Peer count changes + 10-minute rate limit + overflow negative edge + immediate emit after cooldown
+        const busRate = makeBus()
+        const rA = makeWindow(busRate, { id: 'rate-A', now: 1_700_000_000_000 })
+        const rB = makeWindow(busRate, { id: 'rate-B', now: 1_700_000_000_000 })
+        const rC = makeWindow(busRate, { id: 'rate-C', now: 1_700_000_000_000 })
+        const rWarns = setupCoarse(rA, true, 334)
+        const { bar: rBar, btn: rBtn } = attachGuestsBtn(rA, { left: 326, right: 358, top: 869, bottom: 901, width: 32, height: 32 }, true)
+        rA.env._start_windows()
+        advanceAll(busRate, [rA], 30_000) // t = 30s: 0 peers, btn hidden -> btn=0
+        const rLine1 = rWarns.slice()
+        // At t = 40s (10s into cooldown): B and C join, link turns on, button visible & overflowing by 24 px
+        advanceAll(busRate, [rA], 10_000)
+        rB.env._start_windows()
+        rC.env._start_windows()
+        busRate.flush()
+        rA.env._send_toggle(true)
+        rBtn.hidden = false
+        advanceAll(busRate, [rA, rB, rC], 589_000) // t = 629s (599s since first line): still suppressed!
+        const duringCooldown = rWarns.length
+        advanceAll(busRate, [rA, rB, rC], 1_000) // t = 630s (600s = 10 min since first line): emits line 2!
+        const atCooldownEnd = rWarns.slice()
+        // Rapid churn right after line 2: C leaves at t = 640s -> suppressed
+        advanceAll(busRate, [rA, rB, rC], 10_000)
+        rC.fireWin('pagehide')
+        busRate.flush()
+        const afterRapidLeave = rWarns.length
+        // Wait past another 10 min (advance 610s to t = 1250s; note peers changed 2 -> 1 during cooldown so tick at t = 1230s emits peers=1)
+        advanceAll(busRate, [rA, rB], 610_000)
+        const afterSecondWindow = rWarns.slice()
+        // Wait another 10 min+ with steady peers=1 (to t = 1860s: still no emit), then B leaves via bye -> emits IMMEDIATELY in onmessage!
+        advanceAll(busRate, [rA, rB], 610_000)
+        const beforeImmediateBye = rWarns.length
+        rA.env._send_toggle(false)
+        rBtn.hidden = true
+        rBar.hidden = true
+        rB.fireWin('pagehide')
+        busRate.flush()
+        const afterImmediateBye = rWarns.slice()
+
+        // (d) Unfocused/away toolbar button (zero rect -> btn=1 without `in=`), standalone `.todoer-bin-buttons` fallback, and account-left/hidden silence
+        const busEdge = makeBus()
+        const eA = makeWindow(busEdge, { id: 'edge-A', now: 1_700_000_000_000 })
+        const eB = makeWindow(busEdge, { id: 'edge-B', now: 1_700_000_000_000 })
+        const eWarns = setupCoarse(eA, true, 334)
+        attachGuestsBtn(eA, { left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 })
+        eA.env._start_windows()
+        eB.env._start_windows()
+        advanceAll(busEdge, [eA, eB], 30_000)
+        const awayLine = eWarns.slice()
+
+        const busOwn = makeBus()
+        const oA = makeWindow(busOwn, { id: 'own-A', now: 1_700_000_000_000 })
+        const oB = makeWindow(busOwn, { id: 'own-B', now: 1_700_000_000_000 })
+        delete oA.win._key_buttons
+        const oWarns = setupCoarse(oA, true, 334)
+        oA.env._start_windows()
+        oB.env._start_windows()
+        busOwn.flush()
+        const ownBtn = oA.doc.querySelector('.todoer-bin-buttons button.window')
+        if (ownBtn) ownBtn._rect = { left: 266, right: 290, top: 917, bottom: 941, width: 24, height: 24 }
+        advanceAll(busOwn, [oA, oB], 30_000)
+        const ownBarLine = oWarns.slice()
+
+        const busSilent = makeBus()
+        const qLeft = makeWindow(busSilent, { id: 'left-A', now: 1_700_000_000_000 })
+        const qHid = makeWindow(busSilent, { id: 'hid-A', now: 1_700_000_000_000 })
+        const qLeftW = setupCoarse(qLeft, true, 334)
+        const qHidW = setupCoarse(qHid, true, 334)
+        qLeft.env._start_windows()
+        qHid.env._start_windows()
+        qLeft.win._notification_account_left = true
+        qHid.fireWin('pagehide')
+        advanceAll(busSilent, [qLeft, qHid], 60_000)
+
+        // (e) Wide phone (669 px, >= 500 px) with 0 peers stays silent at 30 s and does not consume
+        //     cooldown, so the first peer join at 40 s logs immediately; 499 px with 0 peers still logs,
+        //     while 500 px with 0 peers stays silent
+        const busWide = makeBus()
+        const wA = makeWindow(busWide, { id: 'wide-A', now: 1_700_000_000_000 })
+        const wB = makeWindow(busWide, { id: 'wide-B', now: 1_700_000_000_000 })
+        const wWarns = setupCoarse(wA, true, 669)
+        const { btn: wBtn } = attachGuestsBtn(wA, { left: 414, right: 446, top: 869, bottom: 901, width: 32, height: 32 }, true)
+        wA.env._start_windows()
+        advanceAll(busWide, [wA], 30_000) // t = 30s at 669 px, 0 peers -> silent
+        const wideSilentAt30s = wWarns.length
+        advanceAll(busWide, [wA], 10_000) // t = 40s: first join logs immediately (not held by cooldown)
+        wBtn.hidden = false
+        wB.env._start_windows()
+        busWide.flush()
+        const wideAt40sJoin = wWarns.slice()
+
+        const bus499 = makeBus()
+        const i499 = makeWindow(bus499, { id: 'iso-499', now: 1_700_000_000_000 })
+        const i499W = setupCoarse(i499, true, 499)
+        i499.env._start_windows()
+        advanceAll(bus499, [i499], 30_000)
+        const bus500 = makeBus()
+        const i500 = makeWindow(bus500, { id: 'iso-500', now: 1_700_000_000_000 })
+        const i500W = setupCoarse(i500, true, 500)
+        i500.env._start_windows()
+        advanceAll(bus500, [i500], 30_000)
+
+        // (f) Blocking clock-reversal pin: time passing inside `_bin_buttons` during a join message
+        //     must NOT shift peers' `seen` backwards when `log_windows()` runs afterward (even when
+        //     cooldown suppresses emission); peer stays live at receipt + 119,999 ms and expires at + 120,001 ms
+        const busClock = makeBus()
+        const tA = makeWindow(busClock, { id: 'tick-A', now: 1_700_000_000_000 })
+        const tB = makeWindow(busClock, { id: 'tick-B', now: 1_700_000_000_000 })
+        setupCoarse(tA, true, 334)
+        tA.env._start_windows()
+        advanceAll(busClock, [tA], 30_000) // logs 0 peers; cooldown now active
+        advanceAll(busClock, [tA], 10_000) // t = 40s
+        const receipt = tA.clock.now
+        let bumped = false
+        const origBinButtonsTick = tA.env._bin_buttons
+        tA.env._bin_buttons = target => {
+          if (!bumped) {
+            bumped = true
+            tA.clock.now += 17
+          }
+          return origBinButtonsTick(target)
+        }
+        tB.clock.now = receipt
+        tB.env._start_windows()
+        busClock.flush()
+        const seenExact = tA.win._todoer_windows.peers.get('tick-B')?.seen === receipt
+        // advance ONLY A (keeping its own beats, while B sends nothing more) to receipt + 119,999 ms
+        tA.advance(119_999 - (tA.clock.now - receipt))
+        const peerAt119999 = tA.env._send_peer(receipt + 119_999)
+        tA.advance(2) // receipt + 120,001 ms
+        const peerAt120001 = tA.env._send_peer(receipt + 120_001)
+
+        const leakCheck = sWarns.concat(rWarns, awayLine, ownBarLine, wWarns, i499W).every(
+          line =>
+            /^todoer windows: peers=\d+ link=[01] btn=[01](?: in=-?\d+)? w=\d+$/.test(line) &&
+            !/secret|private|iphone|rate-|edge-|own-|wide-|iso-/.test(line)
+        )
+
+        check(
+          'windows coarse-pointer record line: numbers-only via item warn at ~30 s and on peer-count change, capped at 1 per 10 min, silent on desktop/wide-alone/left/hidden, and never shifts peer seen on handler elapsed time',
+          [
+            dWarns.length,
+            dNoMmWarns.length,
+            before30s,
+            at30s,
+            afterSteady,
+            rLine1,
+            duringCooldown,
+            atCooldownEnd,
+            afterRapidLeave,
+            afterSecondWindow,
+            beforeImmediateBye,
+            afterImmediateBye,
+            awayLine,
+            ownBarLine,
+            qLeftW.length,
+            qHidW.length,
+            wideSilentAt30s,
+            wideAt40sJoin,
+            i499W,
+            i500W.length,
+            bumped,
+            seenExact,
+            peerAt119999,
+            peerAt120001,
+            leakCheck,
+          ],
+          [
+            0,
+            0,
+            0,
+            ['todoer windows: peers=1 link=0 btn=1 in=12 w=334'],
+            1,
+            ['todoer windows: peers=0 link=0 btn=0 w=334'],
+            1,
+            [
+              'todoer windows: peers=0 link=0 btn=0 w=334',
+              'todoer windows: peers=2 link=1 btn=1 in=-24 w=334',
+            ],
+            2,
+            [
+              'todoer windows: peers=0 link=0 btn=0 w=334',
+              'todoer windows: peers=2 link=1 btn=1 in=-24 w=334',
+              'todoer windows: peers=1 link=1 btn=1 in=-24 w=334',
+            ],
+            3,
+            [
+              'todoer windows: peers=0 link=0 btn=0 w=334',
+              'todoer windows: peers=2 link=1 btn=1 in=-24 w=334',
+              'todoer windows: peers=1 link=1 btn=1 in=-24 w=334',
+              'todoer windows: peers=0 link=0 btn=0 w=334',
+            ],
+            ['todoer windows: peers=1 link=0 btn=1 w=334'],
+            ['todoer windows: peers=1 link=0 btn=1 in=44 w=334'],
+            0,
+            0,
+            0,
+            ['todoer windows: peers=1 link=0 btn=1 in=223 w=669'],
+            ['todoer windows: peers=0 link=0 btn=0 w=499'],
+            0,
+            true,
+            true,
+            'tick-B',
+            null,
+            true,
+          ]
+        )
       }
     }
   })())

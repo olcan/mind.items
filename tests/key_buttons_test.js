@@ -326,14 +326,27 @@ check('keyboard: with an editor focused and the view at its tallest, none; the v
   [flags(reads(a_window(844, 844), editor, seen)), flags(reads(a_window(844, 508), editor, seen)), seen], [[false, false, false, true], [true, true, true, true], { 390: 844 }])
 check('keyboard: where the window\'s own height follows the keyboard the window reads nothing, and the view against the tallest seen decides: up',
   reads(a_window(508, 508), editor, seen), { up: true, focus: true, editor: true, by_window: false, by_view: true, window: 508, view: 508, width: 390, tallest: 844, scale: 1 })
+check('keyboard: a body-focus read at a short follows height between two editors preserves tallest so the second editor stays up', (() => {
+  const sw = {}
+  reads(a_window(951, 951, { width: 669 }), page.body, sw)
+  reads(a_window(646, 556, { width: 669 }), page.body, sw)
+  const onSecond = reads(a_window(646, 556, { width: 669 }), editor, sw)
+  return [onSecond.up, onSecond.by_view, onSecond.tallest, sw[669]]
+})(), [true, true, 951, 951])
 check('keyboard: where no taller view has been seen at this width (a page drawn with the keyboard up) the view reads nothing, and the window decides: up',
   flags(reads(a_window(844, 508), editor, {})), [true, true, false, true])
 check('keyboard: with no element focused that takes text there is no keyboard, whatever the heights say: nothing focused, the body, a button, a checkbox',
   [null, page.body, new FakeNode('button'), Object.assign(new FakeNode('input'), { type: 'checkbox' })].map(active => flags(reads(a_window(844, 508), active, seen))),
   [[false, true, true, false], [false, true, true, false], [false, true, true, false], [false, true, true, false]])
-check('keyboard: an element takes text when it is a textarea, a text input of any kind, an editable element or a frame',
-  [editor, other, Object.assign(new FakeNode('input'), { type: 'text' }), new FakeNode('input'), Object.assign(new FakeNode('input'), { type: 'search' }), Object.assign(new FakeNode('div'), { isContentEditable: true }), new FakeNode('iframe'), new FakeNode('div'), Object.assign(new FakeNode('input'), { type: 'RANGE' })].map(element => v1('key_buttons_editable(__args)', element)),
-  [true, true, true, true, true, true, true, false, false])
+const iframeInput = Object.assign(new FakeNode('iframe'), { contentDocument: { activeElement: Object.assign(new FakeNode('input'), { type: 'text' }) } })
+const iframeChart = Object.assign(new FakeNode('iframe'), { contentDocument: { activeElement: page.body } })
+const iframeCross = Object.defineProperty(new FakeNode('iframe'), 'contentDocument', { get() { throw new Error('SecurityError') } })
+check('keyboard: an element takes text when it is a textarea, a text input, an editable element, or a same-origin frame with one focused; a chart frame or cross-origin frame does not',
+  [editor, other, Object.assign(new FakeNode('input'), { type: 'text' }), new FakeNode('input'), Object.assign(new FakeNode('input'), { type: 'search' }), Object.assign(new FakeNode('div'), { isContentEditable: true }), iframeInput, iframeChart, new FakeNode('iframe'), iframeCross, new FakeNode('div'), Object.assign(new FakeNode('input'), { type: 'RANGE' })].map(element => v1('key_buttons_editable(__args)', element)),
+  [true, true, true, true, true, true, true, false, false, false, false, false])
+check('keyboard: a stale viewport with a tapped chart or cross-origin frame keeps no keyboard',
+  [iframeChart, iframeCross, iframeInput].map(active => reads(a_window(844, 508), active, seen).up),
+  [false, false, true])
 check('keyboard: a pinch zoom is taken out of the view: zoomed with no keyboard none, zoomed with one up by the view alone (the window\'s test refuses a zoom)',
   [flags(reads({ innerHeight: 422, visualViewport: { width: 195, height: 422, scale: 2 } }, editor, seen)), flags(reads({ innerHeight: 422, visualViewport: { width: 195, height: 254, scale: 2 } }, editor, seen))],
   [[false, false, false, true], [true, false, true, true]])
@@ -342,9 +355,9 @@ check('keyboard: a turned phone is another width with a tallest view of its own:
   [flags(reads(turn(), editor, seen)), flags(reads(turn({ height: 190 }), editor, seen)), seen], [[false, false, false, true], [true, true, true, true], { 390: 844, 844: 390 }])
 check('keyboard: a bar of under 150 px (a hardware keyboard\'s) is no keyboard, and neither is a window without a visual viewport',
   [flags(reads(a_window(844, 784), editor, seen)), reads({ innerHeight: 844 }, editor, seen)], [[false, false, false, true], { up: false, focus: true, editor: true, by_window: false, by_view: false, window: 844, view: null, width: null, tallest: null, scale: null }])
-check('keyboard: it also says whether the focused element is an editor of the app: an edited item\'s textarea and the MindBox\'s are; a textarea of an item\'s own markup in a box of class editor, another textarea, an input and a frame are fields that take text and no editor',
-  [editor, box, widget, other, Object.assign(new FakeNode('input'), { type: 'text' }), new FakeNode('iframe'), null].map(active => (read => [read.focus, read.editor])(reads(a_window(844, 508), active, seen))),
-  [[true, true], [true, true], [true, false], [true, false], [true, false], [true, false], [false, false]])
+check('keyboard: it also says whether the focused element is an editor of the app: an edited item\'s textarea and the MindBox\'s are; a textarea of an item\'s own markup in a box of class editor, another textarea, an input and a same-origin frame with a text input are fields that take text and no editor; a chart frame is neither',
+  [editor, box, widget, other, Object.assign(new FakeNode('input'), { type: 'text' }), iframeInput, iframeChart, null].map(active => (read => [read.focus, read.editor])(reads(a_window(844, 508), active, seen))),
+  [[true, true], [true, true], [true, false], [true, false], [true, false], [true, false], [false, false], [false, false]])
 check('editor: the app\'s editors are told by the names the app gives their textareas: the MindBox\'s, and the textarea of an item that is being edited; not a textarea of an item\'s own markup in a box of class editor, nor one named for an item that is not being edited, for no item, by an edited item\'s label, by an id: prefix or by nothing, nor another element under the MindBox\'s name, a textarea with no name, or nothing at all',
   [box, editor, widget, boxed('textarea', 'textarea-item-2'), boxed('textarea', 'textarea-item-9'), boxed('textarea', 'textarea-#edited'), boxed('textarea', 'textarea-id:item-1'), boxed('textarea', 'textarea-'), boxed('input', 'textarea-mindbox'), other, null].map(element => v1('key_buttons_editor(__args)', element)),
   [true, true, false, false, false, false, false, false, false, false, false])
@@ -2097,12 +2110,56 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
     win.innerWidth = 375
     setGuests([mkOptBtn('dnd', false, true), mkOptBtn('window')])
     const shortPhone375 = [fCtrl.guest_floor, visNames(), hidNames()]
+    // floor fit + CSS refresh on existing controller (reusing max10, setGuests, fStyle):
+    // 334 px fits 9 required at full 32 px (width 332, gap 3); fixed 323 px switching 8 -> 9 -> 8
+    // keeps guest_floor=323 throughout so ONLY bg_floor_fit refreshes gap/extra/size in fStyle;
+    // 320/260/250 px stop shrinking at 24 px with no icon scaling; 669 px and desktop stay unchanged
+    const fitCssSnap = () => {
+      const s = fStyle.textContent
+      const g = s.match(/\.key-buttons-guests\.floor \{ gap: (\d+)px; height: 24px; align-items: center \}/)?.[1]
+      const ex = s.match(/\.key-buttons-guests\.floor > button:not\(\[data-fixed\]\):not\(\[hidden\]\) ~ button\[data-fixed\]:last-child \{ margin-right: (\d+)px \}/g)
+      const lastEx = ex && ex.length > 1 ? Number(ex[ex.length - 1].match(/margin-right: (\d+)px/)[1]) : null
+      const sz = s.match(/\.key-buttons-guests\.floor > button \{ width: (\d+)px; height: (\d+)px \}/)
+      return [g ? Number(g) : null, lastEx, sz ? [Number(sz[1]), Number(sz[2])] : null, s.includes('.key-buttons-guests.floor > button > svg')]
+    }
+    const req9Only = max10.filter(b => b.name != 'dnd')
+    const req8Only = req9Only.filter(b => b.name != 'history')
+    win.innerWidth = 334
+    setGuests(max10)
+    const live334 = [fCtrl.reset_shown, fCtrl.guest_floor, visNames(), hidNames(), fitCssSnap()]
+    win.innerWidth = 323
+    setGuests(req8Only)
+    const live323_8a = [fCtrl.guest_floor, fitCssSnap()]
+    setGuests(req9Only)
+    const live323_9 = [fCtrl.guest_floor, fitCssSnap()]
+    setGuests(req8Only)
+    const live323_8b = [fCtrl.guest_floor, fitCssSnap()]
+    win.innerWidth = 320
+    setGuests(max10)
+    const live320 = [fCtrl.guest_floor, fitCssSnap()]
+    win.innerWidth = 260
+    viewport.fire('resize')
+    const live260 = [fCtrl.guest_floor, fitCssSnap()]
+    win.innerWidth = 250
+    viewport.fire('resize')
+    const live250 = [fCtrl.guest_floor, fitCssSnap()]
+    win.innerWidth = 669
+    viewport.fire('resize')
+    const plain669Css = v1('key_buttons_css(KEY_BUTTONS_LOOK, 0, 0, false, 456, 669, 44, false)')
+    const live669 = [fCtrl.reset_shown, fCtrl.reset_spaced, fCtrl.guest_floor, hidNames().length, fStyle.textContent === plain669Css, fitCssSnap()]
+
     // wide desktop unhides all guest buttons
     pointer.matches = false
     win.innerWidth = 1000
     win.innerHeight = 800
     setGuests(max10)
     const restoreDesktop = [fCtrl.bg_mode, fCtrl.guest_count, hidNames()]
+    const plainDesk1000Css = v1('key_buttons_css(KEY_BUTTONS_LOOK, 10, 0, true, 0, 0, 0, false)')
+    const liveDesk1000 = [fCtrl.bg_mode, fCtrl.guest_count, fCtrl.guest_floor, fStyle.textContent === plainDesk1000Css]
+    win.innerWidth = 400
+    viewport.fire('resize')
+    const plainDesk400Css = v1('key_buttons_css(KEY_BUTTONS_LOOK, 0, 622, false, 334, 622, 44, false)')
+    const liveDesk400 = [fCtrl.bg_mode, fCtrl.guest_floor, fStyle.textContent === plainDesk400Css]
 
     fCtrl.dispose()
     delete win._key_buttons_guests
@@ -2149,6 +2206,93 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
         [140, ['dnd', 'window'], []],
         ['desktop-split', 10, []],
       ])
+    const minGap = v1('KEY_BUTTONS_FLOOR_MIN_GAP')
+    const minSize = v1('KEY_BUTTONS_FLOOR_MIN_SIZE')
+    const fitOf = (count, fixed, left, size, own, spaced, limit) =>
+      v1(
+        '(() => { const fit = {}; const width = key_buttons_floor_width(__args.count, __args.fixed, __args.left, __args.size, KEY_BUTTONS_LOOK, __args.own, __args.spaced, __args.limit, fit); return { width, ...fit } })()',
+        { count, fixed, left, size, own, spaced, limit }
+      )
+    const f334 = fitOf(9, 2, 10, 32, false, false, 334)
+    const f334Right = 10 + 9 * f334.size + 8 * f334.gap + f334.extra
+    const f360 = fitOf(9, 2, 10, 32, false, false, 360)
+    const f356 = fitOf(9, 2, 10, 32, false, false, 356)
+    const f340 = fitOf(9, 2, 10, 32, false, false, 340)
+    const f320 = fitOf(9, 2, 10, 32, false, false, 320)
+    const f280 = fitOf(9, 2, 10, 32, false, false, 280)
+    const f260 = fitOf(9, 2, 10, 32, false, false, 260)
+    const f250 = fitOf(9, 2, 10, 32, false, false, 250)
+    const f10at334 = fitOf(10, 2, 10, 32, false, false, 334)
+    const f669_9 = fitOf(9, 2, 10, 32, false, false, 669)
+    const f669_10reset = fitOf(10, 2, 10, 32, true, true, 669)
+    const f375_9 = fitOf(9, 2, 10, 32, false, false, 375)
+    const fDesk400_6 = fitOf(6, 2, 14, 24, false, false, 400)
+    const fDesk400_9 = fitOf(9, 2, 14, 24, false, false, 400)
+    const fDesk280_9 = fitOf(9, 2, 14, 24, false, false, 280)
+    const fDesk250_9 = fitOf(9, 2, 14, 24, false, false, 250)
+    check(
+      'floor fit: 9 required buttons fit 334 px (width 332, gap 3, full 32 px boxes, right edge 322), gap never under minGap (3 px), size stops at 24 px with no icon scaling, fixed-323 8->9->8 refreshes style at constant width, and 669 px / 375 px / desktop stay unchanged',
+      [
+        [minGap, minSize],
+        [f334, f334.width <= 334, f334Right <= 334, f334Right],
+        [f360, f356, f340],
+        [f320, f280, f260, f250, f10at334],
+        [f320.gap >= minGap, f280.gap >= minGap, f260.gap >= minGap, f250.gap >= minGap, f10at334.gap >= minGap],
+        [f669_9, f669_10reset, f375_9, fDesk400_6, fDesk400_9, fDesk280_9, fDesk250_9],
+        live334,
+        [live323_8a, live323_9, live323_8b],
+        live320,
+        live260,
+        live250,
+        live669,
+        liveDesk1000,
+        liveDesk400,
+      ],
+      [
+        [3, 24],
+        [{ width: 332, gap: 3, extra: 0, size: 32, compact: true }, true, true, 322],
+        [
+          { width: 360, gap: 6, extra: 4, size: 32, compact: true },
+          { width: 356, gap: 6, extra: 0, size: 32, compact: true },
+          { width: 340, gap: 4, extra: 0, size: 32, compact: true },
+        ],
+        [
+          { width: 314, gap: 3, extra: 0, size: 30, compact: true },
+          { width: 278, gap: 3, extra: 0, size: 26, compact: true },
+          { width: 260, gap: 3, extra: 0, size: 24, compact: true },
+          { width: 260, gap: 3, extra: 0, size: 24, compact: true },
+          { width: 327, gap: 3, extra: 0, size: 28, compact: true },
+        ],
+        [true, true, true, true, true],
+        [
+          { width: 368, gap: 6, extra: 12, size: 32, compact: false },
+          { width: 456, gap: 6, extra: 12, size: 32, compact: false },
+          { width: 368, gap: 6, extra: 12, size: 32, compact: false },
+          { width: 214, gap: 6, extra: 12, size: 24, compact: false },
+          { width: 304, gap: 6, extra: 12, size: 24, compact: false },
+          { width: 276, gap: 4, extra: 0, size: 24, compact: true },
+          { width: 268, gap: 3, extra: 0, size: 24, compact: true },
+        ],
+        [
+          false,
+          332,
+          ['bell', 'history', 'agent', 'done', 'snooze', 'cancel', 'window', 'up', 'down'],
+          ['dnd'],
+          [3, 0, [32, 32], false],
+        ],
+        [
+          [323, [6, 5, [32, 32], false]],
+          [323, [3, 0, [31, 31], false]],
+          [323, [6, 5, [32, 32], false]],
+        ],
+        [314, [3, 0, [30, 30], false]],
+        [260, [3, 0, [24, 24], false]],
+        [260, [3, 0, [24, 24], false]],
+        [true, true, 456, 0, true, [null, null, null, false]],
+        ['desktop-split', 10, 0, true],
+        ['desktop-strip', 334, true],
+      ]
+    )
   }
 
   // ---- timing diagnostics: thresholds, waited/slow_line/timed/down/dropped, and stuck ticker ----
@@ -5461,210 +5605,6 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
         [[false, 0, false]],
         [[false, 0, true]],
         [[false, 0, false]],
-      ]
-    )
-  }
-
-  // ---- second-floor fit when required buttons alone exceed the viewport (2026-12-18) -----------
-  {
-    const minGap = v1('KEY_BUTTONS_FLOOR_MIN_GAP')
-    const minSize = v1('KEY_BUTTONS_FLOOR_MIN_SIZE')
-    const fitOf = (count, fixed, left, size, own, spaced, limit) =>
-      v1(
-        '(() => { const fit = {}; const width = key_buttons_floor_width(__args.count, __args.fixed, __args.left, __args.size, KEY_BUTTONS_LOOK, __args.own, __args.spaced, __args.limit, fit); return { width, ...fit } })()',
-        { count, fixed, left, size, own, spaced, limit }
-      )
-    // 9 required split touch buttons (up, down + 7 others): normal width is 368 px
-    const f334 = fitOf(9, 2, 10, 32, false, false, 334)
-    const f334Right = 10 + 9 * f334.size + 8 * f334.gap + f334.extra
-    const f360 = fitOf(9, 2, 10, 32, false, false, 360)
-    const f356 = fitOf(9, 2, 10, 32, false, false, 356)
-    const f340 = fitOf(9, 2, 10, 32, false, false, 340)
-    // below 332 px (and with 10 required buttons at 334 px): gap NEVER drops below minGap; further step shrinks size
-    const f320 = fitOf(9, 2, 10, 32, false, false, 320)
-    const f280 = fitOf(9, 2, 10, 32, false, false, 280)
-    const f100 = fitOf(9, 2, 10, 32, false, false, 100)
-    const f10at334 = fitOf(10, 2, 10, 32, false, false, 334)
-    // unchanged wherever the row fits today: 669 px phone (with/without reset), 375 px phone, and desktop rows
-    const f669_9 = fitOf(9, 2, 10, 32, false, false, 669)
-    const f669_10reset = fitOf(10, 2, 10, 32, true, true, 669)
-    const f375_9 = fitOf(9, 2, 10, 32, false, false, 375)
-    const fDesk400_6 = fitOf(6, 2, 14, 24, false, false, 400)
-    const fDesk400_9 = fitOf(9, 2, 14, 24, false, false, 400)
-    const fDesk280_9 = fitOf(9, 2, 14, 24, false, false, 280)
-    // live controller: 334 px compacts gaps (9 buttons full 32 px), 320 px keeps minGap & shrinks size,
-    // 220 px also scales icons, 669 px and desktop emit exact uncompacted CSS
-    const cHead = new FakeNode('head')
-    const cBody = new FakeNode('body')
-    const cDocEl = new FakeNode('html')
-    const cDoc = {
-      head: cHead, body: cBody, documentElement: cDocEl, activeElement: null, visibilityState: 'visible',
-      hasFocus: () => true,
-      createElement: tag => new FakeNode(tag),
-      createElementNS: (_ns, tag) => new FakeNode(tag),
-      getElementById: () => null,
-      querySelector: () => null,
-      addEventListener(t, fn) { ;(this._ls ??= {})[t] ??= []; this._ls[t].push(fn) },
-      removeEventListener(t, fn) { if (this._ls?.[t]) this._ls[t] = this._ls[t].filter(f => f !== fn) },
-    }
-    const cVp = {
-      width: 334, height: 951, offsetLeft: 0, offsetTop: 0, scale: 1,
-      addEventListener(t, fn) { ;(this._ls ??= {})[t] ??= []; this._ls[t].push(fn) },
-      removeEventListener(t, fn) { if (this._ls?.[t]) this._ls[t] = this._ls[t].filter(f => f !== fn) },
-      fire(t) { for (const fn of [...(this._ls?.[t] ?? [])]) fn() },
-    }
-    const cPtr = {
-      matches: true,
-      addEventListener(t, fn) { ;(this._ls ??= {})[t] ??= []; this._ls[t].push(fn) },
-      removeEventListener(t, fn) { if (this._ls?.[t]) this._ls[t] = this._ls[t].filter(f => f !== fn) },
-      fire(t) { for (const fn of [...(this._ls?.[t] ?? [])]) fn() },
-    }
-    const cWin = {
-      innerWidth: 334, innerHeight: 951, visualViewport: cVp, _focused: true, _modal_visible: () => false,
-      matchMedia: q => (q == '(pointer: coarse)' ? cPtr : { matches: false }),
-      addEventListener(t, fn) { ;(this._ls ??= {})[t] ??= []; this._ls[t].push(fn) },
-      removeEventListener(t, fn) { if (this._ls?.[t]) this._ls[t] = this._ls[t].filter(f => f !== fn) },
-      fire(t) { for (const fn of [...(this._ls?.[t] ?? [])]) fn() },
-    }
-    const cItem = { id: 'kb-fit', deephash: 'v-fit-1', dispatch_task: () => ({ _on_cancel() {} }) }
-    const cCtx = vm.createContext({
-      _this: cItem, _item: label => (label == '#key_buttons' ? cItem : null),
-      document: cDoc, window: cWin, KeyboardEvent: FakeKey,
-      Date: { now: () => 5000 }, performance: { now: () => 5000 },
-      console: { warn: () => {}, error: () => {} },
-    })
-    vm.runInContext(code, cCtx)
-    cCtx._on_welcome()
-    const cCtrl = cWin._key_buttons
-    const cStyle = cHead.children.find(n => n.dataset.keyButtons == 'style')
-    const cGuests = cBody.children.find(n => n.dataset.keyButtons == 'guests')
-    const cReset = cBody.children.find(n => n.dataset.keyButtons == 'reset')
-    const mkFitG = (name, fixed = false, optional = false) => ({
-      name, title: name, icon: 'M3 8h10',
-      ...(fixed ? { fixed: true } : {}),
-      ...(optional ? { optional: true } : {}),
-      press: () => {},
-    })
-    const belled10 = [
-      mkFitG('bell'), mkFitG('history'), mkFitG('agent'), mkFitG('done'), mkFitG('snooze'), mkFitG('cancel'),
-      mkFitG('dnd', false, true), mkFitG('window'), mkFitG('up', true), mkFitG('down', true),
-    ]
-    const resizeTo = (w, h = 951, coarse = true) => {
-      cPtr.matches = coarse
-      cWin.innerWidth = w
-      cWin.innerHeight = h
-      cVp.width = w
-      cVp.height = h
-      cWin.fire('resize')
-    }
-    cWin._key_buttons_guests = { buttons: belled10 }
-    cCtrl.guest()
-    const live334 = [
-      cReset.hidden,
-      cCtrl.guest_floor,
-      cCtrl.floor_fit,
-      cGuests.children.filter(b => !b.hidden).map(b => b.dataset.guest),
-      cGuests.children.filter(b => b.hidden).map(b => b.dataset.guest),
-      cStyle.textContent.includes('.key-buttons-guests.floor { gap: 3px; height: 24px; align-items: center }'),
-      cStyle.textContent.includes('margin-right: 0px'),
-      cStyle.textContent.includes('.key-buttons-guests.floor > button { width: 32px; height: 32px }'),
-    ]
-    resizeTo(320)
-    const live320 = [
-      cCtrl.guest_floor,
-      cCtrl.floor_fit,
-      cStyle.textContent.includes('.key-buttons-guests.floor { gap: 3px; height: 24px; align-items: center }'),
-      cStyle.textContent.includes('.key-buttons-guests.floor > button { width: 30px; height: 30px }'),
-    ]
-    resizeTo(220)
-    const live220Icon = [
-      cCtrl.floor_fit,
-      cStyle.textContent.includes('.key-buttons-guests.floor > button > svg { width: 11px; height: 11px }'),
-    ]
-    resizeTo(669)
-    const plain669Css = v1('key_buttons_css(KEY_BUTTONS_LOOK, 0, 0, false, 456, 669, 44, false)')
-    const live669 = [
-      cReset.hidden,
-      cCtrl.reset_spaced,
-      cCtrl.guest_floor,
-      cCtrl.floor_fit,
-      cGuests.children.filter(b => b.hidden).length,
-      cStyle.textContent === plain669Css,
-    ]
-    resizeTo(1000, 800, false)
-    const plainDesk1000Css = v1('key_buttons_css(KEY_BUTTONS_LOOK, 10, 0, true, 0, 0, 0, false)')
-    const liveDesk1000 = [
-      cCtrl.bg_mode,
-      cCtrl.guest_count,
-      cCtrl.guest_floor,
-      cCtrl.floor_fit,
-      cStyle.textContent === plainDesk1000Css,
-    ]
-    resizeTo(400, 800, false)
-    const plainDesk400Css = v1('key_buttons_css(KEY_BUTTONS_LOOK, 0, 622, false, 334, 622, 44, false)')
-    const liveDesk400 = [
-      cCtrl.bg_mode,
-      cCtrl.guest_floor,
-      cCtrl.floor_fit,
-      cStyle.textContent === plainDesk400Css,
-    ]
-    cCtrl.dispose()
-    delete cWin._key_buttons_guests
-
-    check(
-      'floor fit: 9 required buttons fit 334 px (width 332, gap 3, full 32 px boxes, right edge 322), gap never drops below minGap (3 px), size shrinks only below that, and 669 px / 375 px / desktop stay unchanged',
-      [
-        [minGap, minSize],
-        [f334, f334.width <= 334, f334Right <= 334, f334Right],
-        [f360, f356, f340],
-        [f320, f280, f100, f10at334],
-        [f320.gap >= minGap, f280.gap >= minGap, f100.gap >= minGap, f10at334.gap >= minGap],
-        [f669_9, f669_10reset, f375_9, fDesk400_6, fDesk400_9, fDesk280_9],
-        live334,
-        live320,
-        live220Icon,
-        live669,
-        liveDesk1000,
-        liveDesk400,
-      ],
-      [
-        [3, 16],
-        [{ width: 332, gap: 3, extra: 0, size: 32, compact: true }, true, true, 322],
-        [
-          { width: 360, gap: 6, extra: 4, size: 32, compact: true },
-          { width: 356, gap: 6, extra: 0, size: 32, compact: true },
-          { width: 340, gap: 4, extra: 0, size: 32, compact: true },
-        ],
-        [
-          { width: 314, gap: 3, extra: 0, size: 30, compact: true },
-          { width: 278, gap: 3, extra: 0, size: 26, compact: true },
-          { width: 188, gap: 3, extra: 0, size: 16, compact: true },
-          { width: 327, gap: 3, extra: 0, size: 28, compact: true },
-        ],
-        [true, true, true, true],
-        [
-          { width: 368, gap: 6, extra: 12, size: 32, compact: false },
-          { width: 456, gap: 6, extra: 12, size: 32, compact: false },
-          { width: 368, gap: 6, extra: 12, size: 32, compact: false },
-          { width: 214, gap: 6, extra: 12, size: 24, compact: false },
-          { width: 304, gap: 6, extra: 12, size: 24, compact: false },
-          { width: 276, gap: 4, extra: 0, size: 24, compact: true },
-        ],
-        [
-          true,
-          332,
-          { gap: 3, extra: 0, size: 32, compact: true },
-          ['bell', 'history', 'agent', 'done', 'snooze', 'cancel', 'window', 'up', 'down'],
-          ['dnd'],
-          true,
-          true,
-          true,
-        ],
-        [314, { gap: 3, extra: 0, size: 30, compact: true }, true, true],
-        [{ gap: 3, extra: 0, size: 19, compact: true }, true],
-        [false, true, 456, null, 0, true],
-        ['desktop-split', 10, 0, null, true],
-        ['desktop-strip', 334, null, true],
       ]
     )
   }

@@ -212,14 +212,24 @@ const key_buttons_keyboard_open = win => {
   return !!view && view.scale <= 1.01 && win.innerHeight - view.height > KEY_BUTTONS_KEYBOARD_PX
 }
 const key_buttons_device = win => !!win.matchMedia?.(KEY_BUTTONS_DEVICE).matches
-// an element that takes typed text: a keyboard on the screen belongs to one (a frame may hold
-// one, so a focused frame counts)
-const key_buttons_editable = element =>
-  !!element &&
-  (element.tagName == 'TEXTAREA' ||
-    (element.tagName == 'INPUT' && !/^(button|checkbox|color|file|hidden|image|radio|range|reset|submit)$/i.test(element.type ?? '')) ||
-    element.tagName == 'IFRAME' ||
-    element.isContentEditable === true)
+// an element that takes typed text: a keyboard on the screen belongs to one. For an IFRAME,
+// follow same-origin contentDocument.activeElement (bounded); cross-origin frames and frames
+// without a focused text field return false so a tapped chart/embed does not hold the rule open
+const key_buttons_editable = element => {
+  for (let depth = 0; element && element.tagName == 'IFRAME' && depth < 4; depth++) {
+    try {
+      element = element.contentDocument?.activeElement ?? null
+    } catch {
+      return false
+    }
+  }
+  return (
+    !!element &&
+    (element.tagName == 'TEXTAREA' ||
+      (element.tagName == 'INPUT' && !/^(button|checkbox|color|file|hidden|image|radio|range|reset|submit)$/i.test(element.type ?? '')) ||
+      element.isContentEditable === true)
+  )
+}
 
 // the keyboard on the screen, read two ways and decided from both (the owner's phone showed
 // the wrong row once, 2026-11-17, with the window's test alone).
@@ -227,8 +237,9 @@ const key_buttons_editable = element =>
 // reads nothing where the window's own height follows the keyboard, and it refuses a pinch zoom.
 // The VIEW's signal needs no window: the view much shorter than the TALLEST view seen at this
 // width (`tallest`, the controller's memory, noted here; a width is an orientation, and a
-// keyboard leaves it alone), with any zoom taken out of both. It reads nothing until a taller
-// view has been seen at this width (a page drawn, or turned, while the keyboard was up).
+// keyboard leaves it alone; a window that became shorter at the same width is left for later),
+// with any zoom taken out of both. It reads nothing until a taller view has been seen at this
+// width (a page drawn, or turned, while the keyboard was up).
 // A keyboard belongs to an element that takes text: with none focused there is no keyboard,
 // whatever the heights say (a view that has not caught up with a keyboard that left); with
 // one focused, either signal is enough
@@ -633,10 +644,11 @@ function key_buttons_backdrop_frame(look, guests = 0, strip = 0, split = false, 
 // without a box is in nobody's way (the todoer keeps a selected row clear of the strip by the
 // strip's box, and an invisible strip still had one: the code review of 2026-11-28)
 // smallest inter-button gap (px) and button diameter (px) when required second-floor buttons alone
-// exceed the viewport width: 3 px is half of look.gap (keeps a 3 px bare-glass guard between 32 px
-// touch boxes at 35 px pitch, fitting 9 full-size 32 px buttons into 332 <= 334 px)
+// exceed the viewport width: 3 px is half of look.gap (fitting 9 full-size 32 px buttons into
+// 332 <= 334 px); button shrinking stops at 24 px (the toolbar's existing desktop size, fitting
+// 9 touch buttons down to 260 px, below which the row overflows as today)
 const KEY_BUTTONS_FLOOR_MIN_GAP = 3
-const KEY_BUTTONS_FLOOR_MIN_SIZE = 16
+const KEY_BUTTONS_FLOOR_MIN_SIZE = 24
 
 // width of the second-floor piece in CSS pixels: `count` guest buttons (plus 1 when the phone's
 // own reset button stands on the far left), `fixed` marked guest buttons (separated from unmarked
@@ -683,10 +695,8 @@ function key_buttons_css(look, guests = 0, strip = 0, split = false, floor = 0, 
   const own = key_buttons_backdrop_geom(look).w_piece // the piece without a guest group: the strip's own room
   const touch = key_buttons_reload_touch(look)
   const ti = key_buttons_touch_inline(look)
-  const max_icon = Math.max(look.icon, look.reload.icon)
   const fit_css = floor_fit?.compact
-    ? `\n.key-buttons-guests.floor { gap: ${floor_fit.gap}px; height: ${look.reload.size}px; align-items: center }\n.key-buttons-guests.floor.touch { height: ${look.size}px }\n.key-buttons-guests.floor > button:not([data-fixed]):not([hidden]) ~ button[data-fixed]:last-child { margin-right: ${floor_fit.extra}px }\n.key-buttons-guests.floor > button { width: ${floor_fit.size}px; height: ${floor_fit.size}px }` +
-      (floor_fit.size < max_icon + 8 ? `\n.key-buttons-guests.floor > button > svg { width: ${Math.max(10, floor_fit.size - 8)}px; height: ${Math.max(10, floor_fit.size - 8)}px }` : '')
+    ? `\n.key-buttons-guests.floor { gap: ${floor_fit.gap}px; height: ${look.reload.size}px; align-items: center }\n.key-buttons-guests.floor.touch { height: ${look.size}px }\n.key-buttons-guests.floor > button:not([data-fixed]):not([hidden]) ~ button[data-fixed]:last-child { margin-right: ${floor_fit.extra}px }\n.key-buttons-guests.floor > button { width: ${floor_fit.size}px; height: ${floor_fit.size}px }`
     : ''
   return `
 .key-buttons { position: fixed; right: ${look.right}px; bottom: ${look.bottom}px; z-index: ${look.layer}; display: flex; gap: ${look.gap}px; margin: 0; padding: 0; pointer-events: none }
@@ -1685,7 +1695,6 @@ function key_buttons_create() {
           : Math.max(KEY_BUTTONS_LOOK.backdrop.merge, guest_strip, vw)
     const floor_row_used = floor ? floor_row : 0
     const floor_fit_key = floor_fit.compact ? `${floor_fit.gap}|${floor_fit.extra}|${floor_fit.size}` : ''
-    self.floor_fit = floor_fit.compact ? floor_fit : null
     const geom_changed =
       guest_count !== self.guest_count ||
       guest_split !== self.guest_split ||

@@ -756,6 +756,7 @@ function _on_focus() {
 // bridge's own heartbeat as this page has it, by which the bridge drops one that comes late
 const VAULT_STATUS_STALE_MS = 3 * 60000 // the #status item's own stale interval (status.md)
 const VAULT_SPARKLE_TICK_MS = 15000 // the look at the time's part of the bridge's freshness
+const VAULT_STALE_WARN_MS = 1000 // minimum visible duration of a stale-bridge hidden stretch before logging one warning on recovery
 const VAULT_MARK_MS = 30000 // how long a command this tab sent shows as under way
 const VAULT_KEYBOARD_PX = 150 // a visual viewport this much shorter than the window: a keyboard, probably
 const VAULT_FOCUS_MS = 150 // a focus that left is looked at this much later: moving between editors flips no sparkle
@@ -878,6 +879,32 @@ function vault_poke_outcome(mark, told, follows, now) {
 // the bridge has not named yet: starting for that long, then NOT CONFIRMED until the owner acts
 // on it or the bridge names that id (another start's record never acknowledges this one, and
 // an agent that watches only hides it: it need not be the one this start asked for)
+// age in ms of a valid bridge status entry when it is past VAULT_STATUS_STALE_MS, else null
+function vault_stale_age(bridge, hosts, now) {
+  const entry = typeof bridge?.host == 'string' && hosts ? hosts[bridge.host] : null
+  if (!entry || entry.publisher != 'bridge' || typeof entry.updated != 'number' || !Number.isFinite(entry.updated)) return null
+  const age = now - entry.updated
+  return age > VAULT_STATUS_STALE_MS ? age : null
+}
+// whether the page is visible (minimal stubs without visibilityState count as visible)
+const vault_page_visible = doc => !doc || doc.visibilityState === undefined || doc.visibilityState === 'visible'
+// track visible time spent hidden for a stale bridge entry; returns { stale, warn } where `warn`
+// holds { visible_ms, start_age } once the entry is fresh again after >= VAULT_STALE_WARN_MS
+function vault_stale_step(stale, stale_age, fresh, visible, now) {
+  const add = s => (s.visible_since !== null && now > s.visible_since ? s.visible_ms + (now - s.visible_since) : s.visible_ms)
+  if (stale_age !== null) {
+    if (visible) return { stale: stale ? { ...stale, visible_ms: add(stale), visible_since: now } : { start_age: stale_age, visible_ms: 0, visible_since: now }, warn: null }
+    return { stale: stale ? { ...stale, visible_ms: add(stale), visible_since: null } : null, warn: null }
+  }
+  if (!stale) return { stale: null, warn: null }
+  const visible_ms = add(stale)
+  return { stale: null, warn: fresh && visible_ms >= VAULT_STALE_WARN_MS ? { visible_ms, start_age: stale.start_age } : null }
+}
+// one diagnostic line when a stale-bridge hidden stretch ends: visible time hidden and entry age
+// when the stretch began, in seconds (numbers only)
+function vault_stale_warn_line(visible_ms, start_age_ms) {
+  return `vault: sparkle was hidden for stale bridge ${Math.round(visible_ms / 1000)}s (entry age ${Math.round(start_age_ms / 1000)}s)`
+}
 function vault_sparkle_state(bridge, hosts, now, marks = {}) {
   const entry = typeof bridge?.host == 'string' && hosts ? hosts[bridge.host] : null
   if (!entry || entry.publisher != 'bridge' || typeof entry.updated != 'number') return null
@@ -961,28 +988,42 @@ const vault_keyboard_open = win => {
   const view = win.visualViewport
   return !!view && view.scale <= 1.01 && win.innerHeight - view.height > VAULT_KEYBOARD_PX
 }
-// an element that takes typed text (same predicate as key_buttons_editable in key_buttons.js)
-const vault_editable = element =>
-  !!element &&
-  (element.tagName == 'TEXTAREA' ||
-    (element.tagName == 'INPUT' && !/^(button|checkbox|color|file|hidden|image|radio|range|reset|submit)$/i.test(element.type ?? '')) ||
-    element.tagName == 'IFRAME' ||
-    element.isContentEditable === true)
+// an element that takes typed text (same predicate as key_buttons_editable in key_buttons.js).
+// For an IFRAME, follow same-origin contentDocument.activeElement (bounded); cross-origin frames
+// and frames without a focused text field return false so a tapped chart/embed does not hold the
+// keyboard rule open
+const vault_editable = element => {
+  for (let depth = 0; element && element.tagName == 'IFRAME' && depth < 4; depth++) {
+    try {
+      element = element.contentDocument?.activeElement ?? null
+    } catch {
+      return false
+    }
+  }
+  return (
+    !!element &&
+    (element.tagName == 'TEXTAREA' ||
+      (element.tagName == 'INPUT' && !/^(button|checkbox|color|file|hidden|image|radio|range|reset|submit)$/i.test(element.type ?? '')) ||
+      element.isContentEditable === true)
+  )
+}
 // coarse-pointer device (phone/tablet, matching key_buttons_device in key_buttons.js)
 const vault_touch = win => !!win.matchMedia?.('(pointer: coarse)').matches
-// keyboard up by either signal: the window's test (vault_keyboard_open, also without focus), or on
-// a coarse-pointer device the visual viewport much shorter than the tallest view seen at this width
-// while an editable field holds focus (catches an innerHeight-following keyboard or slight zoom
-// without hiding the sparkle during a desktop window resize)
+// keyboard up by either signal, both requiring a focused element that takes text (vault_editable):
+// the window's test (vault_keyboard_open), or on a coarse-pointer device the visual viewport much
+// shorter than the tallest view seen at this width (catches an innerHeight-following keyboard or
+// slight zoom without hiding the sparkle during a desktop window resize; a window that became
+// shorter at the same width is left for later)
 function vault_keyboard_up(win, doc, tallest = {}) {
   const view = win.visualViewport
   if (!view) return false
-  const by_window = vault_keyboard_open(win)
   const scale = view.scale || 1
   const [width, height] = [Math.round(view.width * scale), Math.round(view.height * scale)]
   if (Number.isFinite(width) && Number.isFinite(height)) tallest[width] = Math.max(tallest[width] ?? 0, height)
+  if (!vault_editable(doc?.activeElement)) return false
+  if (vault_keyboard_open(win)) return true
   const by_view = Number.isFinite(width) && Number.isFinite(height) && tallest[width] - height > VAULT_KEYBOARD_PX
-  return by_window || (vault_touch(win) && vault_editable(doc?.activeElement) && by_view)
+  return by_view && vault_touch(win)
 }
 
 const vault_command_id = () =>
@@ -1573,7 +1614,7 @@ function vault_sparkle_create() {
   // and `warned` whether a slow look was warned of
   // `acts` are the agent's marks last applied (vault_agent_marks), for a change of the items,
   // and `acting` this tab's acting marks (vault_mark_acting's record), for the end
-  const self = { code: vault_code, item: _this.id, shown: null, marks: {}, menu: null, disposed: false, tallest: { ...window._key_buttons?.tallest }, rule: '[]', follows: [], all: false, checks: false, found: null, look_pending: false, marks_key: 'null', took: 0, warned: false, acts: [], acting: vault_acting_held() }
+  const self = { code: vault_code, item: _this.id, shown: null, marks: {}, menu: null, disposed: false, tallest: { ...window._key_buttons?.tallest }, stale: null, rule: '[]', follows: [], all: false, checks: false, found: null, look_pending: false, marks_key: 'null', took: 0, warned: false, acts: [], acting: vault_acting_held() }
   let element_css = null
   const style = (self.style = document.createElement('style'))
   style.dataset.vaultSparkle = 'style'
@@ -1679,6 +1720,13 @@ function vault_sparkle_create() {
     if (self.menu && (!state || keyboard || state.key !== self.menu.key || self.lines().key !== self.menu.lines)) self.close()
     self.shown = state
     node.hidden = !state || keyboard
+    const stale_step = vault_stale_step(self.stale, state ? null : vault_stale_age(bridge, hosts, now), !!state, vault_page_visible(document), now)
+    self.stale = stale_step.stale
+    if (stale_step.warn) {
+      const line = vault_stale_warn_line(stale_step.warn.visible_ms, stale_step.warn.start_age)
+      if (typeof _this.warn == 'function') _this.warn(line)
+      else console.warn(line)
+    }
     // the watching or starting agent's herdr tab, for an extension of the browser that can
     // bring it up at a click on the sparkle (the click is the menu's here, as everywhere else):
     // none while there is nothing to show, the hidden element included (review 37)
@@ -2096,8 +2144,14 @@ function vault_sparkle_create() {
   viewport?.addEventListener('resize', on_viewport)
   viewport?.addEventListener('scroll', on_viewport)
   window.addEventListener?.('resize', on_viewport)
+  const on_visibility = () => {
+    if (self.disposed) return
+    if (vault_page_visible(document)) vault_sparkle_reconcile()
+    else if (self.stale) self.stale = vault_stale_step(self.stale, self.stale.start_age, false, false, Date.now()).stale
+  }
   document.addEventListener?.('focusin', on_viewport, true)
   document.addEventListener?.('focusout', on_focusout, true)
+  document.addEventListener?.('visibilitychange', on_visibility)
   // the app says when an item begins or ends running or carrying a mark, or is deleted while it
   // does (its event `mindpage-running-change`; an app without it says nothing, and the badge
   // then follows the sparkle's other looks). The words are said once at the end of that turn,
@@ -2136,6 +2190,7 @@ function vault_sparkle_create() {
     window.removeEventListener?.('resize', on_viewport)
     document.removeEventListener?.('focusin', on_viewport, true)
     document.removeEventListener?.('focusout', on_focusout, true)
+    document.removeEventListener?.('visibilitychange', on_visibility)
     window.removeEventListener('mindpage-running-change', on_running_change)
     node.remove()
     style.remove()
