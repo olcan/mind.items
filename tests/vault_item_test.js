@@ -3944,6 +3944,24 @@ if (realMarked) {
         kTasks.sparkle_focus?.fn()
         const restoredAfterBlur = sNode.hidden
 
+        // 6b. an event that leaves the keyboard's state as it was asks for no look (bursts of
+        // view scrolls and focus moves cost nothing); a change of it asks for one
+        const sparkle = win._vault_sparkle
+        const realShow = sparkle.show
+        let looks = 0
+        sparkle.show = () => (looks++, realShow())
+        viewport.fire('scroll')
+        viewport.fire('scroll')
+        page.fire('focusin')
+        const looksUnchanged = looks
+        win.innerHeight = 615
+        viewport.height = 615
+        page.activeElement = ed
+        viewport.fire('scroll')
+        viewport.fire('scroll')
+        const looksAfterChange = [looks, sNode.hidden]
+        sparkle.show = realShow
+
         // 7. dispose removes every keyboard/viewport/focus listener cleanly
         win._vault_sparkle.dispose()
         const listenersAfterDispose = [
@@ -3968,6 +3986,8 @@ if (realMarked) {
             stillHiddenBeforeDelay,
             stillHiddenOnEd2,
             restoredAfterBlur,
+            looksUnchanged,
+            looksAfterChange,
             listenersAfterDispose,
           ],
           [
@@ -3982,6 +4002,8 @@ if (realMarked) {
             true,
             true,
             false,
+            0,
+            [1, true],
             [0, 0, 0, 0, 0],
           ]
         )

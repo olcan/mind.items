@@ -94,7 +94,7 @@ const KEY_BUTTONS = [
   { name: 'create', key: 'Enter', shift: true, title: 'New item, under the named item: a reply (Shift+Enter)', icon: 'M8 3v10M3 8h10' },
   { name: 'left', key: 'ArrowLeft', title: 'Previous sibling (Left)', icon: 'M13 8H3.5M7.5 4l-4 4 4 4' },
   { name: 'up', key: 'ArrowUp', title: 'Up: to the parent (Up)', icon: 'M8 13V3.5M4 7.5l4-4 4 4' },
-  { name: 'down', key: 'ArrowDown', title: 'Down: to the first child (Down)', icon: 'M8 3v9.5M4 8.5l4 4 4-4' },
+  { name: 'down', key: 'ArrowDown', title: 'Down: to the highest numbered child, else the first child (Down)', icon: 'M8 3v9.5M4 8.5l4 4 4-4' },
   { name: 'right', key: 'ArrowRight', title: 'Next sibling (Right)', icon: 'M3 8h9.5M8.5 4l4 4-4 4' },
 ]
 

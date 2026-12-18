@@ -1672,7 +1672,7 @@ function vault_sparkle_create() {
     // the items an agent says it is about to act on, read like the rules only while the
     // bridge is fresh: this tab's acting marks follow what is listed
     vault_apply_marks(self, state ? vault_agent_marks(bridge.watcher) : [])
-    const keyboard = vault_keyboard_up(window, document, self.tallest)
+    const keyboard = (self.keyboard = vault_keyboard_up(window, document, self.tallest))
     if (self.menu && (!state || keyboard || state.key !== self.menu.key || self.lines().key !== self.menu.lines)) self.close()
     self.shown = state
     node.hidden = !state || keyboard
@@ -2081,11 +2081,13 @@ function vault_sparkle_create() {
   // a phone's keyboard hides the sparkle, and its going shows it again: at the viewport's,
   // window's and focus's own events, not only visualViewport resize (which lags or misses
   // innerHeight-following keyboards and focus-only transitions)
+  // these events come in bursts (a view's scroll, every focus): a look only when the keyboard's
+  // state changed (`self.keyboard`, what the last look saw)
   const viewport = window.visualViewport
-  const on_viewport = () => self.show()
+  const on_viewport = () => void (vault_keyboard_up(window, document, self.tallest) !== self.keyboard && self.show())
   const on_focusout = () => {
     try {
-      _this.dispatch_task('sparkle_focus', () => void (self.disposed || self.show()), VAULT_FOCUS_MS)
+      _this.dispatch_task('sparkle_focus', () => void (self.disposed || on_viewport()), VAULT_FOCUS_MS)
     } catch {}
   }
   viewport?.addEventListener('resize', on_viewport)
