@@ -11,11 +11,14 @@
 //   label, title, on, sheet, tint, mark, press, change }`) on `window._key_buttons_pill` and
 //   calls `window._key_buttons?.pill?.()` whenever `talker` owns `window._voice_talk` on a
 //   writable non-shared page (withdrawing it otherwise or on disposal). `key_buttons` draws the
-//   pill in the full-width bottom strip and reports `{ drawn, height, glass, layer, owns }`
+//   pill in the full-width bottom strip and reports `{ drawn, height, glass, layer, owns, keyboard }`
 //   through `change` whenever drawn state, toolbar height (one or two floors), backdrop glass,
-//   or glass `layer` changes (including `drawn: false` on desktop lower-right layout, keyboard
-//   up, too-narrow width, or disposal). Neither item reads the other's elements or classes.
-//   While the pill is drawn, the round launcher hides, tapping the pill opens the panel, folds
+//   glass `layer`, or `keyboard` changes (including `drawn: false, keyboard: true` while an
+//   on-screen keyboard hides the bar, and `drawn: false, keyboard: false` on desktop lower-right
+//   layout, too-narrow width, or disposal). Neither item reads the other's elements or classes.
+//   While the pill is drawn or `keyboard` is true, the round launcher hides (and an idle folded
+//   panel stays folded across an on-screen keyboard, whereas an active session unfolds so its cue
+//   and cancel control remain visible); tapping the pill opens the panel, folds
 //   an open panel without closing the session, and restores a folded panel (explicit Close ends
 //   the session), and the panel docks full-width on top of the toolbar: while open, expanded and
 //   docked, `sheet` is true on the registration and a single `.talker-sheet` element on the
@@ -3320,9 +3323,9 @@ function _talker_offer_pill({
 
 function _talker_show_launcher(
   state,
-  { ownsHook = false, readonly = false, sharedOrigin = false, fixedShared = false, pillDrawn = false } = {}
+  { ownsHook = false, readonly = false, sharedOrigin = false, fixedShared = false, pillDrawn = false, keyboardUp = false } = {}
 ) {
-  return _talker_offer_pill({ ownsHook, readonly, sharedOrigin, fixedShared }) && !state?.open && !pillDrawn
+  return _talker_offer_pill({ ownsHook, readonly, sharedOrigin, fixedShared }) && !state?.open && !pillDrawn && !keyboardUp
 }
 
 // ---- API key helpers (never stored on window or written on Cancel / Escape)
@@ -4046,7 +4049,7 @@ function _talker_create() {
   let pocketHoldTouchId = null
   let pocketStartX = null
   let pocketStartY = null
-  let pillHost = { drawn: false, height: 0, glass: { ..._TALKER_GLASS_DEFAULT }, layer: _TALKER_LAYER_DEFAULT, owns: null }
+  let pillHost = { drawn: false, height: 0, glass: { ..._TALKER_GLASS_DEFAULT }, layer: _TALKER_LAYER_DEFAULT, owns: null, keyboard: false }
   let ownPill = null
   let lastPillSig = ''
   let folded = false
@@ -6386,10 +6389,12 @@ function _talker_create() {
     const glass = _talker_sanitize_glass(info?.glass)
     const layer = _talker_sanitize_layer(info?.layer)
     const owns = drawn && typeof info?.owns == 'function' ? info.owns : null
+    const keyboard = !drawn && !!info?.keyboard
     const same =
       pillHost.drawn === drawn &&
       pillHost.height === height &&
       pillHost.layer === layer &&
+      pillHost.keyboard === keyboard &&
       pillHost.glass.fill === glass.fill &&
       pillHost.glass.blur === glass.blur &&
       pillHost.glass.border === glass.border &&
@@ -6400,7 +6405,7 @@ function _talker_create() {
       return
     }
     wideMeasured = false
-    pillHost = { drawn, height, glass, layer, owns }
+    pillHost = { drawn, height, glass, layer, owns, keyboard }
     if (_talker_live()) render()
   }
 
@@ -6409,7 +6414,7 @@ function _talker_create() {
     ownPill = null
     lastPillSig = ''
     wideMeasured = false
-    pillHost = { drawn: false, height: 0, glass: pillHost.glass, layer: pillHost.layer, owns: null }
+    pillHost = { drawn: false, height: 0, glass: pillHost.glass, layer: pillHost.layer, owns: null, keyboard: false }
     if (prev) prev.sheet = false
     if (prev && window._key_buttons_pill === prev) {
       delete window._key_buttons_pill
@@ -6492,7 +6497,7 @@ function _talker_create() {
         cancelPocketHold()
       }
     }
-    if (!st.open || !pillHost.drawn) {
+    if (!st.open || (!pillHost.drawn && (!pillHost.keyboard || st.phase !== 'idle'))) {
       folded = false
       pendingReveal = false
     }
@@ -6517,6 +6522,7 @@ function _talker_create() {
       sharedOrigin: _talker_is_shared_origin(),
       fixedShared: _talker_is_fixed_shared_view(),
       pillDrawn: pillHost.drawn,
+      keyboardUp: pillHost.keyboard,
     })
     renderCover()
     const clearStatusAttrs = () => {

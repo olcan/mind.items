@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// plain-node table for the minimal visible text of six installed items (key_buttons.md,
-// vault.md, shortcuts.md, wiki_links.md, mind_sync.md, agent/vault.md; the owner's rule in
+// plain-node table for the minimal visible text of seven installed items (key_buttons.md,
+// vault.md, shortcuts.md, wiki_links.md, mind_sync.md, agent/vault.md, keys.md; the owner's rule in
 // docs/mind_page_item_code.md): each item's visible text (before the first fenced block, or
 // before `---` for vault.md) has at most seven lines and 900 characters and starts with the
 // item's label; agent/vault.md keeps its user marker escaped; shortcuts.js documents the full
@@ -25,6 +25,7 @@ const ITEMS = [
   { file: 'wiki_links.md', label: '#wiki_links', boundary: /^```/m },
   { file: 'mind_sync.md', label: '#mind_sync', boundary: /^```/m },
   { file: 'agent/vault.md', label: '#agent/vault', boundary: /^```/m },
+  { file: 'keys.md', label: '#keys', boundary: /^```/m },
 ]
 
 for (const { file, label, boundary } of ITEMS) {

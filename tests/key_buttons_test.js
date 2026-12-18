@@ -5276,6 +5276,195 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
     )
   }
 
+  // ---- pill host keyboard flag: distinguishes keyboard-hidden bar from missing pill slot --------
+  {
+    const kbHead = new FakeNode('head')
+    const kbBody = new FakeNode('body')
+    const kbHtml = new FakeNode('html')
+    const kbDoc = new FakeNode('document')
+    kbDoc.head = kbHead
+    kbDoc.body = kbBody
+    kbDoc.documentElement = kbHtml
+    kbDoc.activeElement = kbBody
+    kbDoc.visibilityState = 'visible'
+    kbDoc.createElement = tag => new FakeNode(tag)
+    kbDoc.createElementNS = (_ns, tag) => new FakeNode(tag)
+    kbDoc.getElementById = () => null
+    const kbViewport = new FakeNode('viewport')
+    Object.assign(kbViewport, { width: 669, height: 951, offsetLeft: 0, offsetTop: 0, scale: 1 })
+    const kbMedia = new FakeNode('media')
+    kbMedia.matches = true
+    const kbWin = new FakeNode('window')
+    Object.assign(kbWin, {
+      innerWidth: 669,
+      innerHeight: 951,
+      visualViewport: kbViewport,
+      _focused: true,
+      _modal_visible: () => false,
+      matchMedia: q => (q == '(pointer: coarse)' ? kbMedia : { matches: false }),
+      setTimeout: () => 0,
+      clearTimeout: () => {},
+      setInterval: () => 0,
+      clearInterval: () => {},
+    })
+    const events = []
+    const reg = {
+      name: 'voice',
+      icon: 'M8 2v12',
+      box: 16,
+      label: 'Voice',
+      title: 'Open voice chat',
+      on: false,
+      sheet: false,
+      press: () => {},
+      change: info => events.push([info.drawn, info.height, info.keyboard]),
+    }
+    kbWin._key_buttons_pill = reg
+    const kbItem = { id: 'kb-kbdflag', deephash: 'v-kbd-1', dispatch_task: () => ({ _on_cancel() {} }) }
+    const kbCtx = vm.createContext({
+      _this: kbItem,
+      _item: label => (label == '#key_buttons' ? kbItem : null),
+      document: kbDoc,
+      window: kbWin,
+      KeyboardEvent: FakeKey,
+      Date: { now: () => 5000 },
+      performance: { now: () => 5000 },
+      console: { warn: () => {}, error: () => {} },
+    })
+    vm.runInContext(code, kbCtx)
+    kbCtx._on_welcome()
+    const ctrl = kbWin._key_buttons
+    const initial = events.splice(0)
+
+    const ed = new FakeNode('textarea')
+    ed.id = 'textarea-mindbox'
+    kbDoc.activeElement = ed
+    // 1. Keyboard up (visual viewport shrinks) -> drawn: false, keyboard: true
+    kbViewport.height = 615
+    kbViewport.fire('resize')
+    const onUp = events.splice(0)
+
+    // 2. Window height follows keyboard (innerHeight === vv.height === 615) -> stays keyboard: true (no false drop)
+    kbWin.innerHeight = 615
+    kbWin.fire('resize')
+    const onFollows = events.splice(0)
+
+    // 3. Keyboard down -> drawn: true, height: 44, keyboard: false
+    kbWin.innerHeight = 951
+    kbViewport.height = 951
+    kbDoc.activeElement = kbBody
+    kbViewport.fire('resize')
+    const onDown = events.splice(0)
+
+    // 4. Desktop-split (fine pointer): focused resize 1200x951 -> 1200x615 (equal heights), blur, and refocus never report keyboard: true
+    kbMedia.matches = false
+    kbWin.innerWidth = 1200
+    kbWin.innerHeight = 951
+    kbViewport.width = 1200
+    kbViewport.height = 951
+    kbMedia.fire('change')
+    const onDesktop = events.splice(0)
+    kbDoc.activeElement = ed
+    kbDoc.fire('focusin')
+    kbWin.innerHeight = 615
+    kbViewport.height = 615
+    kbWin.fire('resize')
+    kbViewport.fire('resize')
+    const onDesktopFocusedResize = events.splice(0)
+    kbDoc.activeElement = kbBody
+    kbWin.fire('resize')
+    const onDesktopBlur = events.splice(0)
+    kbDoc.activeElement = ed
+    kbDoc.fire('focusin')
+    const onDesktopRefocus = events.splice(0)
+    kbWin.innerHeight = 951
+    kbViewport.height = 951
+    kbDoc.activeElement = kbBody
+    kbWin.fire('resize')
+    events.length = 0
+
+    // 5. Back to narrow 320 px touch (pill not drawn, keyboard: false), then keyboard up -> keyboard: true, then down -> keyboard: false
+    kbMedia.matches = true
+    kbWin.innerWidth = 320
+    kbViewport.width = 320
+    kbWin.fire('resize')
+    const onNarrow320 = events.splice(0)
+    kbDoc.activeElement = ed
+    kbViewport.height = 615
+    kbViewport.fire('resize')
+    const onNarrowKbdUp = events.splice(0)
+    kbViewport.height = 951
+    kbDoc.activeElement = kbBody
+    kbViewport.fire('resize')
+    const onNarrowKbdDown = events.splice(0)
+
+    // 6. Callback replacement and explicit withdrawal while keyboard is up both clear keyboard: false on the prior callback
+    kbWin.innerWidth = 669
+    kbViewport.width = 669
+    kbWin.fire('resize')
+    events.length = 0
+    kbDoc.activeElement = ed
+    kbViewport.height = 615
+    kbViewport.fire('resize')
+    const beforeSwap = events.splice(0)
+    const events2 = []
+    const reg2 = { ...reg, change: info => events2.push([info.drawn, info.height, info.keyboard]) }
+    kbWin._key_buttons_pill = reg2
+    ctrl.pill()
+    const onCallbackSwap = [events.splice(0), events2.splice(0)]
+    delete kbWin._key_buttons_pill
+    ctrl.pill()
+    const onWithdrawWhileKbd = events2.splice(0)
+
+    // 7. Dispose while keyboard is up -> notifies drawn: false, keyboard: false so caller is never stuck hidden
+    kbWin._key_buttons_pill = reg
+    ctrl.pill()
+    const beforeDispose = events.splice(0)
+    ctrl.dispose()
+    const onDisposeWhileKbd = events.splice(0)
+    delete kbWin._key_buttons_pill
+
+    check(
+      'pill keyboard flag: reports keyboard:true on touch (up, follows, narrow undrawn), stays false across desktop focused resize/blur/refocus, and clears on callback swap, withdrawal, and dispose while up',
+      [
+        initial,
+        onUp,
+        onFollows,
+        onDown,
+        onDesktop,
+        onDesktopFocusedResize,
+        onDesktopBlur,
+        onDesktopRefocus,
+        onNarrow320,
+        onNarrowKbdUp,
+        onNarrowKbdDown,
+        beforeSwap,
+        onCallbackSwap,
+        onWithdrawWhileKbd,
+        beforeDispose,
+        onDisposeWhileKbd,
+      ],
+      [
+        [[true, 44, false]],
+        [[false, 0, true]],
+        [],
+        [[true, 44, false]],
+        [[false, 0, false]],
+        [],
+        [],
+        [],
+        [],
+        [[false, 0, true]],
+        [[false, 0, false]],
+        [[false, 0, true]],
+        [[[false, 0, false]], [[false, 0, true]]],
+        [[false, 0, false]],
+        [[false, 0, true]],
+        [[false, 0, false]],
+      ]
+    )
+  }
+
   if (failures) {
     console.log(`${failures} FAILED`)
     process.exit(1)

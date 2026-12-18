@@ -33,11 +33,12 @@
 // `sheet` (leaving toolbar glass, frame and hit-testing unchanged); older callers omit them.
 // Elements are built from the data (never parsed as markup):
 // the icon always, the label only where it fits without cutting; never narrower than a row
-// button (round when no wider). `change({ drawn, height, glass, layer, owns })` is called whenever
-// `drawn`, the toolbar's `height` (one floor, or two with a guest group on a second floor),
-// `glass` (`fill`, `blur`, `border`, `shadow`, `shadow_blur`), or `layer` (the bar glass's
-// z-index) changes, including `{ drawn: false, ... }` when the pill stops showing or this
-// controller is disposed. Neither item reads the other's elements or classes.
+// button (round when no wider). `change({ drawn, height, glass, layer, owns, keyboard })` is called
+// whenever `drawn`, the toolbar's `height` (one floor, or two with a guest group on a second floor),
+// `glass` (`fill`, `blur`, `border`, `shadow`, `shadow_blur`), `layer` (the bar glass's z-index), or
+// `keyboard` (true while an on-screen keyboard on a touch device hides the bar) changes, including `{ drawn: false,
+// ..., keyboard: false }` when the pill stops showing without a keyboard or this controller is
+// disposed. Neither item reads the other's elements or classes.
 // Seamless lower toolbar outline: a second floor of guest buttons shares one frosted-glass
 // surface with the first floor (no line or shadow between them), clipped and outlined by one
 // SVG path along the free edges — top of the second-floor piece, rounded outer corner, right
@@ -93,7 +94,7 @@ const KEY_BUTTONS = [
   { name: 'create', key: 'Enter', shift: true, title: 'New item, under the named item: a reply (Shift+Enter)', icon: 'M8 3v10M3 8h10' },
   { name: 'left', key: 'ArrowLeft', title: 'Previous sibling (Left)', icon: 'M13 8H3.5M7.5 4l-4 4 4 4' },
   { name: 'up', key: 'ArrowUp', title: 'Up: to the parent (Up)', icon: 'M8 13V3.5M4 7.5l4-4 4 4' },
-  { name: 'down', key: 'ArrowDown', title: 'Down: to the first child (Down)', icon: 'M8 3v9.5M4 8.5l4 4 4-4' },
+  { name: 'down', key: 'ArrowDown', title: 'Down: to the highest numbered child, else the first child (Down)', icon: 'M8 3v9.5M4 8.5l4 4 4-4' },
   { name: 'right', key: 'ArrowRight', title: 'Next sibling (Right)', icon: 'M3 8h9.5M8.5 4l4 4-4 4' },
 ]
 
@@ -1663,14 +1664,15 @@ function key_buttons_create() {
       }
     }
     const pill_owns = node => !self.disposed && !pill.hidden && !!node && (node === pill || !!pill.contains?.(node))
-    const notify_pill = (change_fn, drawn, height) => {
+    const notify_pill = (change_fn, drawn, height, kb = false) => {
       const glass = key_buttons_glass(KEY_BUTTONS_LOOK)
       const layer = KEY_BUTTONS_LOOK.layer - 1
       const glass_key = `${glass.fill}|${glass.blur}|${glass.border}|${glass.shadow}|${glass.shadow_blur}`
+      const kbd = !drawn && !!kb
       const prev = self.pill_notified
-      if (prev && prev.change !== change_fn && prev.drawn) {
+      if (prev && prev.change !== change_fn && (prev.drawn || prev.keyboard)) {
         try {
-          prev.change({ drawn: false, height: 0, glass, layer, owns: null })
+          prev.change({ drawn: false, height: 0, glass, layer, owns: null, keyboard: false })
         } catch (error) {
           console.error(`key buttons: the pill's change() failed: ${error}`)
         }
@@ -1679,10 +1681,10 @@ function key_buttons_create() {
         self.pill_notified = null
         return
       }
-      if (prev && prev.change === change_fn && prev.drawn === drawn && prev.height === height && prev.glass_key === glass_key && prev.layer === layer) return
-      self.pill_notified = { change: change_fn, drawn, height, glass_key, layer }
+      if (prev && prev.change === change_fn && prev.drawn === drawn && prev.height === height && prev.glass_key === glass_key && prev.layer === layer && prev.keyboard === kbd) return
+      self.pill_notified = { change: change_fn, drawn, height, glass_key, layer, keyboard: kbd }
       try {
-        change_fn({ drawn, height, glass, layer, owns: drawn ? pill_owns : null })
+        change_fn({ drawn, height, glass, layer, owns: drawn ? pill_owns : null, keyboard: kbd })
       } catch (error) {
         console.error(`key buttons: the pill's change() failed: ${error}`)
       }
@@ -1698,7 +1700,7 @@ function key_buttons_create() {
         self.pill_box = null
         self.pill_drawn = false
         self.pill_height = 0
-        notify_pill(spec.change, false, 0)
+        notify_pill(spec.change, false, 0, keyboard.up && key_buttons_device(window))
       } else {
         const bar_height = floor ? 2 * floor_row : floor_row
         const desktop_pill = bg_mode == 'desktop-strip'
@@ -1735,7 +1737,7 @@ function key_buttons_create() {
         }
         pill_label.hidden = !show_label
         pill.className = base_cls + (show_label ? ' labeled' : '')
-        notify_pill(spec.change, true, bar_height)
+        notify_pill(spec.change, true, bar_height, false)
       }
     }
     self.keyboard_up = keyboard.up
@@ -1857,9 +1859,9 @@ function key_buttons_create() {
       self.pill_box = null
       self.pill_drawn = false
       self.pill_height = 0
-      if (prev?.drawn && typeof prev.change == 'function') {
+      if ((prev?.drawn || prev?.keyboard) && typeof prev.change == 'function') {
         try {
-          prev.change({ drawn: false, height: 0, glass: key_buttons_glass(KEY_BUTTONS_LOOK), layer: KEY_BUTTONS_LOOK.layer - 1 })
+          prev.change({ drawn: false, height: 0, glass: key_buttons_glass(KEY_BUTTONS_LOOK), layer: KEY_BUTTONS_LOOK.layer - 1, keyboard: false })
         } catch (error) {
           console.error(`key buttons: the pill's change() failed: ${error}`)
         }
@@ -2296,9 +2298,9 @@ function key_buttons_create() {
     self.bg_pill_sheet = false
     style.remove()
     if (window._key_buttons === self) delete window._key_buttons
-    if (prev_pill?.drawn && typeof prev_pill.change == 'function') {
+    if ((prev_pill?.drawn || prev_pill?.keyboard) && typeof prev_pill.change == 'function') {
       try {
-        prev_pill.change({ drawn: false, height: 0, glass: key_buttons_glass(KEY_BUTTONS_LOOK), layer: KEY_BUTTONS_LOOK.layer - 1 })
+        prev_pill.change({ drawn: false, height: 0, glass: key_buttons_glass(KEY_BUTTONS_LOOK), layer: KEY_BUTTONS_LOOK.layer - 1, keyboard: false })
       } catch (error) {
         console.error(`key buttons: the pill's change() failed: ${error}`)
       }
