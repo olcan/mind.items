@@ -15,11 +15,15 @@
 //   Only in a Home Screen app, and never while the keyboard is up.
 // - tall: the page as tall as the whole screen (for a Home Screen icon whose status bar is drawn over
 //   the page: the phone leaves a strip of the bar's size at the bottom otherwise)
+// - nofill, search: the page's text boxes say that they want no autofill (nofill: autocomplete off and
+//   a plain name) or are named as a search field (search), for the owner's report of 2026-12-17 that
+//   the phone's keyboard offers credit cards in the app's boxes. Tap outside a box and into it again
+//   after a switch: the keyboard decides when a box takes the focus.
 // - log: writes the numbers now (for a state the panel cannot notice, like an open voice panel)
 // The choices are kept in localStorage under one key. Switching all off restores the page as it
 // was, and deleting this item ends every trial at the next reload.
 // The line: `screen trial: <why> <land|port> inner WxH vv WxH+top sc <scale> bh <the body's height> scr WxH safe t/r/b/l vh N dvh N
-// doc N sy N sa0|1 st0|1 fs0|1 cover0|1 pad0|1 fix0|1 tall0|1` (inner: the window; vv: the visual
+// doc N sy N sa0|1 st0|1 fs0|1 cover0|1 pad0|1 fix0|1 tall0|1 nofill0|1 search0|1` (inner: the window; vv: the visual
 // viewport and its top offset; scr: the screen; safe: the four insets; vh, dvh: 100 of each
 // unit in px; doc: the document's top edge; sy: the window's scroll; sa: launched from the Home
 // Screen; st, fs: the standalone and fullscreen display modes).
@@ -32,7 +36,7 @@
 // The panel shows on a phone or a tablet only; `window._screen_trial.show()` shows it elsewhere.
 
 const SCREEN_TRIAL_KEY = 'screen_trial'
-const SCREEN_TRIAL_NAMES = ['cover', 'pad', 'fix', 'tall']
+const SCREEN_TRIAL_NAMES = ['cover', 'pad', 'fix', 'tall', 'nofill', 'search']
 const SCREEN_TRIAL_FIXES = ['scroll', 'meta1', 'meta']
 const SCREEN_TRIAL_LOOKS = [60, 200, 450, 900, 1500] // ms after a turn or a resize at which the window is looked at
 const SCREEN_TRIAL_CSS = `
@@ -52,7 +56,7 @@ body { box-sizing: border-box; padding-top: env(safe-area-inset-top, 0px); paddi
 `
 
 function screen_trial_load() {
-  const on = { cover: false, pad: false, fix: false, tall: false }
+  const on = { cover: false, pad: false, fix: false, tall: false, nofill: false, search: false }
   try {
     const saved = JSON.parse(localStorage.getItem(SCREEN_TRIAL_KEY) || '{}')
     for (const name of SCREEN_TRIAL_NAMES) on[name] = saved?.[name] === true
@@ -91,8 +95,28 @@ function screen_trial_line(on, why) {
     ` vh ${screen_trial_px('100vh')} dvh ${screen_trial_px('100dvh')}` +
     ` doc ${r(document.documentElement.getBoundingClientRect().top)} sy ${r(window.scrollY)}` +
     ` sa${navigator.standalone === true ? 1 : 0} st${mm('(display-mode: standalone)')} fs${mm('(display-mode: fullscreen)')}` +
-    ` cover${on.cover ? 1 : 0} pad${on.pad ? 1 : 0} fix${on.fix ? 1 : 0} tall${on.tall ? 1 : 0}`
+    ` cover${on.cover ? 1 : 0} pad${on.pad ? 1 : 0} fix${on.fix ? 1 : 0} tall${on.tall ? 1 : 0}` +
+    ` nofill${on.nofill ? 1 : 0} search${on.search ? 1 : 0}`
   )
+}
+
+// each text box's own autocomplete and name, kept to give them back when both switches are off
+const SCREEN_TRIAL_BOXES = new WeakMap()
+
+// the page's text boxes told what the two switches say; a box made later gets it before it takes the focus
+function screen_trial_hint(on) {
+  const want = on.nofill || on.search
+  for (const box of document.querySelectorAll('textarea')) {
+    let own = SCREEN_TRIAL_BOXES.get(box)
+    if (!want && !own) continue
+    if (!own) SCREEN_TRIAL_BOXES.set(box, (own = { autocomplete: box.getAttribute('autocomplete'), name: box.getAttribute('name') }))
+    const wanted = want ? { autocomplete: on.nofill ? 'off' : own.autocomplete, name: on.search ? 'search' : 'note' } : own
+    for (const [name, value] of Object.entries(wanted)) {
+      if (value === null) box.removeAttribute(name)
+      else if (box.getAttribute(name) != value) box.setAttribute(name, value)
+    }
+    if (!want) SCREEN_TRIAL_BOXES.delete(box)
+  }
 }
 
 // what is off about the page's place, as fixed words and numbers ('' when nothing is): the window
@@ -204,6 +228,12 @@ function screen_trial_create() {
     }
     style.textContent = SCREEN_TRIAL_CSS + (self.on.pad ? SCREEN_TRIAL_PAD_CSS : '') + (self.on.tall ? SCREEN_TRIAL_TALL_CSS : '')
     for (const name of SCREEN_TRIAL_NAMES) buttons[name].className = self.on[name] ? 'on' : ''
+    self.hint()
+  }
+  self.hint = () => {
+    try {
+      screen_trial_hint(self.on)
+    } catch {}
   }
   // the numbers on the panel now, and to the console when they differ from the last line written
   self.report = (why, always = false) => {
@@ -249,7 +279,7 @@ function screen_trial_create() {
       .replace(/ sc \S+ bh \S+/, '')
       .replace(/ doc \S+/, '')
       .replace(/ sa\d st\d fs\d/, '')
-      .replace(/ fix\d tall\d$/, '')
+      .replace(/ fix\d tall\d nofill\d search\d$/, '')
     console.warn(`screen trial: fix was ${was} at ${began} ms ${tried.join(' ')} by ${Date.now() - self.at} ms now ${now}`)
   }
   // after a turn or a resize the window is looked at several times, so that a displaced page is put
@@ -288,6 +318,9 @@ function screen_trial_create() {
     self.runs = 0
     self.watch('show')
   })
+  // a box made after the switch (an item opened for editing) is told before it takes the focus
+  for (const type of ['pointerdown', 'focusin'])
+    document.addEventListener(type, () => (self.on.nofill || self.on.search) && self.hint(), { capture: true, passive: true })
   self.show = () => (panel.hidden = false)
   // a phone or a tablet only: elsewhere the panel waits for `show()`
   const coarse = typeof window.matchMedia == 'function' && window.matchMedia('(pointer: coarse)').matches
