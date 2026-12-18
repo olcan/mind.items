@@ -3,9 +3,8 @@
 // parts' switches in one place, the keyboard events one press sends and where, the keyboard read
 // by two signals and decided from both (the window's is the sparkle's own test, held to the same
 // answers as vault.md's), which row shows, the place of the keyboard's row from a visual viewport,
-// the Shift+Space that is a Tab and the devices that get it, the scroll that clears the caret's
-// line and its once for each opening of the keyboard, the reload button as the sparkle's mirror,
-// and the controller over a fake page.
+// the scroll that clears the caret's line and its once for each opening of the keyboard, the
+// reload button as the sparkle's mirror, and the controller over a fake page.
 // What the app does with a sent key is the browser lane's (mind.page tests/e2e/key_buttons.spec.ts).
 // run: node external/mind.items/tests/key_buttons_test.js
 const fs = require('fs')
@@ -76,8 +75,8 @@ const win = Object.assign(new FakeNode('window'), {
   _reload: () => { reloads.push('page'); return Promise.resolve(true) },
   _modal: text => { asked.push(text); return typeof dialog.answer == 'function' ? dialog.answer() : Promise.resolve(dialog.answer) },
 })
-// the listeners held: the view's size and place, the pointer, the keys, the focus that comes and the focus that leaves
-const listening = () => [viewport.listeners.resize, viewport.listeners.scroll, pointer.listeners.change, win.listeners.keydown, page.listeners.focusin, page.listeners.focusout].map(list => (list ?? []).length)
+// the listeners held: the view's size and place, the pointer, the focus that comes and the focus that leaves
+const listening = () => [viewport.listeners.resize, viewport.listeners.scroll, pointer.listeners.change, page.listeners.focusin, page.listeners.focusout].map(list => (list ?? []).length)
 class FakeKey { constructor(type, init) { Object.assign(this, { type, ...init }) } }
 // two editors of the app, by the names the app gives their textareas (Editor.svelte), each in its .editor box:
 // an item's while it is being edited (`textarea-<item id>`) and the MindBox's (`textarea-mindbox`); a textarea
@@ -139,8 +138,8 @@ check('buttons: desktop strip has seven buttons in three groups (top and back, t
     [['top', true], ['back', false], ['left', true], ['up', false], ['down', false], ['right', false], ['create', true]],
     ['Ctrl+Alt+ArrowUp', 'Ctrl+Alt+ArrowDown', 'ArrowLeft', 'ArrowUp', 'ArrowDown', 'ArrowRight', 'Shift+Enter'],
     'Scroll back down (Ctrl+Alt+Down)'])
-check('parts: the four later parts each have a switch of their own: the row above the keyboard, Shift+Space and the reload button on, the caret\'s scroll off',
-  [v1('KEY_BUTTONS_PARTS'), v1('KEY_BUTTONS_CARET')], [{ keyboard_row: true, shift_space_tab: true, caret_clear: false, reload_button: true }, { margin: 8, settle: 150 }])
+check('parts: the three later parts each have a switch of their own: the row above the keyboard and the reload button on, the caret\'s scroll off',
+  [v1('KEY_BUTTONS_PARTS'), v1('KEY_BUTTONS_CARET')], [{ keyboard_row: true, caret_clear: false, reload_button: true }, { margin: 8, settle: 150 }])
 // the sparkle's place and look, read from vault.md: the row is laid out against them
 const sparkle = vault.match(/\n\.vault-sparkle \{[^}]*right: (\d+)px; bottom: (\d+)px; z-index: (\d+);[^}]*width: (\d+)px; height: (\d+)px;[^}]*background: (#\w+); box-shadow: ([^;]+); color: (#\w+)/)
 const layer = vault.match(/\n\.vault-sparkle-backdrop \{[^}]*z-index: (\d+)/)
@@ -361,16 +360,6 @@ check('says: the row, the decision, each signal with its numbers, the focus and 
   ['keys: row keyboard · keyboard up · by window no (window 508 − view 508 = 0) · by view yes (tallest 844 − view 508 = 336 at width 390) · focus yes · editor yes · scale 1',
     'keys before: 3 s ago keyboard (window no, view yes, focus yes) · 48 s ago none (window yes, view no, focus no)'])
 check('says: with no change yet it says so', v1('key_buttons_says(__args, null, [], 0)', { up: false, focus: false, by_window: false, by_view: false, window: 844, view: 844, width: 390, tallest: 844, scale: 1 })[1], 'keys before: nothing yet')
-
-// ---- Shift+Space -------------------------------------------------------------------------------
-const key = (more = {}) => ({ code: 'Space', key: ' ', shiftKey: true, target: editor, ...more })
-const taken = (e, coarse = true) => v1('key_buttons_shift_space(__args.e, __args.win)', { e, win: fingers(coarse) })
-check('shift+space: it is a Tab on a touch device, in an editor of the app, by the code or, from a keyboard that gives none, by the key',
-  [taken(key()), taken(key({ code: 'Unidentified' })), taken(key({ code: '' })), taken(key({ getModifierState: () => false }))], [true, true, true, true])
-check('shift+space: not a plain space, another key, a space with one more modifier, one inside a composition or under a caps lock the event names, nor one outside an editor of the app (a textarea of an item\'s own markup in a box of class editor, another textarea, the page, nothing)',
-  [{ shiftKey: false }, { code: 'KeyA', key: 'A' }, { ctrlKey: true }, { altKey: true }, { metaKey: true }, { isComposing: true }, { getModifierState: name => name == 'CapsLock' }, { target: widget }, { target: other }, { target: page.body }, { target: null }].map(more => taken(key(more))),
-  [false, false, false, false, false, false, false, false, false, false, false])
-check('shift+space: never on a desktop, whatever the key', [taken(key(), false), v1('KEY_BUTTONS_SHIFT_SPACE')], [false, { key: 'Tab' }])
 
 // ---- the caret's line and the keyboard ---------------------------------------------------------
 const clear = (line, view, reserve = 44, margin = 8) => v1('key_buttons_clear(__args.line, __args.view, __args.reserve, __args.margin)', { line, view, reserve, margin })
@@ -670,18 +659,11 @@ const pressed = name => ['mousedown', 'touchstart', 'contextmenu'].map(type => b
 check('controller: a press is not the app\'s and takes no focus, in either row: a mouse press is prevented and stopped, a touch only stopped (its tap is the click), a long press opens no menu',
   [pressed('up'), pressed('indent'), editor.got.length], [[[1, 1], [0, 1], [1, 1]], [[1, 1], [0, 1], [1, 1]], 0])
 
-// Shift+Space at the window, before the editor
-const space = (more = {}) => win.fire('keydown', key(more))
-const tab = space()
-const tabbed = got(editor)
+// Shift+Space on a touch device is not intercepted: it reaches the editor as a space and sends no Tab
+const space = win.fire('keydown', { code: 'Space', key: ' ', shiftKey: true, target: editor })
+check('controller: Shift+Space in an editor on a touch device is not intercepted (types a space, sends no Tab, no window keydown listener)',
+  [space.prevented, space.stopped, got(editor), (win.listeners.keydown ?? []).length], [0, 0, [], 0])
 editor.got.length = 0
-const left = [space({ shiftKey: false }), space({ target: other })]
-pointer.matches = false
-left.push(space())
-pointer.matches = true
-check('controller: Shift+Space in an editor types no space and never reaches the editor, which gets a Tab instead',
-  [tab.prevented, tab.stopped, tabbed], [1, 1, ['keydown Tab', 'keyup Tab']])
-check('controller: a plain space, a space outside an editor and a desktop\'s Shift+Space are left as typed', [left.map(e => [e.prevented, e.stopped]), editor.got.length], [[[0, 0], [0, 0], [0, 0]], 0])
 
 // the caret's line: the part is off
 caret.line = low
@@ -716,8 +698,8 @@ bar.hidden = false // as if it were still shown: only its disposal keeps a repla
 button('down').fire('click')
 again.hidden = false
 again.fire('click')
-check('controller: the replaced rows and button send nothing, reload nothing and listen to nothing: one listener each for the view\'s size and place, the pointer, the keys and the focus, the new controller\'s',
-  [page.body.got.length, reloads, listening()], [0, [], [1, 1, 1, 1, 1, 1]])
+check('controller: the replaced rows and button send nothing, reload nothing and listen to nothing: one listener each for the view\'s size and place, the pointer and the focus, the new controller\'s',
+  [page.body.got.length, reloads, listening()], [0, [], [1, 1, 1, 1, 1]])
 focus(editor)
 viewport.height = 400
 viewport.fire('resize')
@@ -1366,14 +1348,14 @@ check('controller: an item that only carries the code draws nothing and leaves t
   win.innerHeight = 800
   pointer.matches = prev_pointer
 }
-check('controller: the item renamed, its code kept, takes its rows and its button away', [log, parts('backdrop').length, parts('bar').length, parts('keyboard').length, parts('reload').length, parts('reset').length, parts('nav-strip').length, parts('nav-vertical').length, parts('nav-horizontal').length, parts('style').length, listening(), v2('typeof window._key_buttons')], [['-backdrop', '-bar', '-keyboard', '-reload', '-reset', '-nav-strip', '-guests', '-pill', '-style'], 0, 0, 0, 0, 0, 0, 0, 0, 0, [0, 0, 0, 0, 0, 0], 'undefined'])
+check('controller: the item renamed, its code kept, takes its rows and its button away', [log, parts('backdrop').length, parts('bar').length, parts('keyboard').length, parts('reload').length, parts('reset').length, parts('nav-strip').length, parts('nav-vertical').length, parts('nav-horizontal').length, parts('style').length, listening(), v2('typeof window._key_buttons')], [['-backdrop', '-bar', '-keyboard', '-reload', '-reset', '-nav-strip', '-guests', '-pill', '-style'], 0, 0, 0, 0, 0, 0, 0, 0, 0, [0, 0, 0, 0, 0], 'undefined'])
 items['#key_buttons'] = { id: 'keys-id' }
 v2('_on_item_change("keys-id")')
 check('controller: named #key_buttons again it draws again', [parts('backdrop').length, parts('bar').length, parts('keyboard').length, parts('reload').length, parts('nav-strip').length, parts('nav-vertical').length, parts('nav-horizontal').length], [1, 1, 1, 1, 1, 0, 0])
 log.length = 0
 tasks.key_buttons._on_cancel() // the app, at the task's next run after the item's deletion
 check('controller: the item\'s deletion removes the rows, their style and the listeners at the task\'s cancel, and its task then ends',
-  [log, parts('backdrop').length, parts('bar').length, parts('reload').length, parts('reset').length, parts('nav-strip').length, listening(), tasks.key_buttons.fn()], [['-backdrop', '-bar', '-keyboard', '-reload', '-reset', '-nav-strip', '-guests', '-pill', '-style'], 0, 0, 0, 0, 0, [0, 0, 0, 0, 0, 0], null])
+  [log, parts('backdrop').length, parts('bar').length, parts('reload').length, parts('reset').length, parts('nav-strip').length, listening(), tasks.key_buttons.fn()], [['-backdrop', '-bar', '-keyboard', '-reload', '-reset', '-nav-strip', '-guests', '-pill', '-style'], 0, 0, 0, 0, 0, [0, 0, 0, 0, 0], null])
 
 // ---- the caret's scroll, switched on in the table: once for each opening of the keyboard ---------
 {
@@ -1452,17 +1434,15 @@ const scene = source => { // a touch device, an editor focused with its caret lo
   viewport.height = 464
   viewport.fire('resize')
   own.key_buttons_caret?.fn() // the one look, where the part asked for it
-  const typed = win.fire('keydown', key())
-  const seen = { rows: [parts('bar')[0].hidden, parts('keyboard')[0].hidden, parts('keyboard')[0].children.length], typed: [typed.prevented, got(editor)], scrolled: [...scrolled], look: 'key_buttons_caret' in own, reload: parts('reload').map(node => node.hidden), listening: listening() }
+  const seen = { rows: [parts('bar')[0].hidden, parts('keyboard')[0].hidden, parts('keyboard')[0].children.length], scrolled: [...scrolled], look: 'key_buttons_caret' in own, reload: parts('reload').map(node => node.hidden), listening: listening() }
   run('window._key_buttons.dispose()')
   return seen
 }
 const whole = scene(code)
-check('parts: as the table has them, the keyboard brings its row and Shift+Space is a Tab, and the caret\'s line is left where it is',
-  whole, { rows: [true, false, 3], typed: [1, ['keydown Tab', 'keyup Tab']], scrolled: [], look: false, reload: [true], listening: [1, 1, 1, 1, 1, 1] })
+check('parts: as the table has them, the keyboard brings its row and the caret\'s line is left where it is',
+  whole, { rows: [true, false, 3], scrolled: [], look: false, reload: [true], listening: [1, 1, 1, 1, 1] })
 check('parts: without the reload button none is drawn', scene(turned('reload_button', false)), { ...whole, reload: [] })
 check('parts: without the keyboard\'s row nothing shows above the keyboard (the main row hides as before)', scene(turned('keyboard_row', false)), { ...whole, rows: [true, true, 0] })
-check('parts: without Shift+Space the key is a space as typed, and nothing listens for it', scene(turned('shift_space_tab', false)), { ...whole, typed: [0, []], listening: [1, 1, 1, 0, 1, 1] })
 check('parts: with the caret\'s scroll switched on, the keyboard\'s opening gets its one look and the covered line is scrolled clear', scene(turned('caret_clear', true)), { ...whole, scrolled: [[0, 308]], look: true })
 check('parts: with the caret\'s scroll on and no row above the keyboard, the line is cleared of the keyboard alone',
   scene(turned('caret_clear', true).replace('  keyboard_row: true,', '  keyboard_row: false,')), { ...whole, rows: [true, true, 0], scrolled: [[0, 264]], look: true })
@@ -1486,14 +1466,14 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
   const retired = [own.key_buttons.fn(), [...log], ['backdrop', 'bar', 'keyboard', 'reload', 'nav-strip', 'style'].map(kind => parts(kind).length), listening(), run('typeof window._key_buttons')]
   log.length = 0
   check('stale: the task keeps a controller whose code is still the item\'s; once the item\'s hash is another (its code removed, or the app\'s #_debug tag put on it: no hook says so) the next run retires it: the rows, the button, the style and every listener go, the task ends, and a later run does nothing',
-    [kept, retired, own.key_buttons.fn(), log], [[undefined, 1, [1, 1, 1, 1, 1, 1]], [null, ['-backdrop', '-bar', '-keyboard', '-reload', '-reset', '-nav-strip', '-guests', '-pill', '-style'], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0], 'undefined'], null, []])
+    [kept, retired, own.key_buttons.fn(), log], [[undefined, 1, [1, 1, 1, 1, 1]], [null, ['-backdrop', '-bar', '-keyboard', '-reload', '-reset', '-nav-strip', '-guests', '-pill', '-style'], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0], 'undefined'], null, []])
   const theirs = {}
   const gone = evaluation(7, 'keys-id', theirs)
   gone('_on_welcome()')
   Object.defineProperty(gone.item, 'deephash', { get() { throw new Error('item keys-id is deleted') } })
   log.length = 0
   check('stale: a controller whose item can no longer be read (deleted, should the app not have cancelled its task) is retired the same way',
-    [theirs.key_buttons.fn(), [...log], listening(), gone('typeof window._key_buttons')], [null, ['-backdrop', '-bar', '-keyboard', '-reload', '-reset', '-nav-strip', '-guests', '-pill', '-style'], [0, 0, 0, 0, 0, 0], 'undefined'])
+    [theirs.key_buttons.fn(), [...log], listening(), gone('typeof window._key_buttons')], [null, ['-backdrop', '-bar', '-keyboard', '-reload', '-reset', '-nav-strip', '-guests', '-pill', '-style'], [0, 0, 0, 0, 0], 'undefined'])
   log.length = 0
 }
 
@@ -5054,6 +5034,244 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
         ['desktop-split', false, true, 'key-buttons-reset', 'key-buttons-guests', true],
         ['mobile', true, false, 'key-buttons-reset inline', 'key-buttons-guests touch', false, 44],
         [false, 0],
+      ]
+    )
+  }
+
+  // ---- pill tint & mark fields across guest, resize, keyboard, and mixed-pairing changes --------
+  {
+    const pmHead = new FakeNode('head')
+    const pmBody = new FakeNode('body')
+    const pmDocEl = new FakeNode('html')
+    const pmUnder = new FakeNode('div')
+    const pmDoc = {
+      head: pmHead,
+      body: pmBody,
+      documentElement: pmDocEl,
+      activeElement: null,
+      visibilityState: 'visible',
+      hasFocus: () => true,
+      createElement: tag => new FakeNode(tag),
+      createElementNS: (_ns, tag) => new FakeNode(tag),
+      getElementById: () => null,
+      querySelector: () => null,
+      addEventListener(type, fn) { ;(this._ls ??= {})[type] ??= []; this._ls[type].push(fn) },
+      removeEventListener(type, fn) { if (this._ls?.[type]) this._ls[type] = this._ls[type].filter(f => f !== fn) },
+      fire(type, extra = {}) {
+        const ev = { type, prevented: 0, stopped: 0, preventDefault() { this.prevented++ }, stopPropagation() { this.stopped++ }, ...extra }
+        for (const fn of [...(this._ls?.[type] ?? [])]) fn(ev)
+        return ev
+      },
+    }
+    const pmViewport = {
+      width: 669, height: 844, offsetLeft: 0, offsetTop: 0, scale: 1,
+      addEventListener(t, fn) { ;(this._ls ??= {})[t] ??= []; this._ls[t].push(fn) },
+      removeEventListener(t, fn) { if (this._ls?.[t]) this._ls[t] = this._ls[t].filter(f => f !== fn) },
+      fire(t) { for (const fn of [...(this._ls?.[t] ?? [])]) fn() },
+    }
+    const pmPointer = {
+      matches: true,
+      addEventListener(t, fn) { ;(this._ls ??= {})[t] ??= []; this._ls[t].push(fn) },
+      removeEventListener(t, fn) { if (this._ls?.[t]) this._ls[t] = this._ls[t].filter(f => f !== fn) },
+      fire(t) { for (const fn of [...(this._ls?.[t] ?? [])]) fn() },
+    }
+    const pmWin = {
+      innerWidth: 669, innerHeight: 844, visualViewport: pmViewport, _focused: true, _modal_visible: () => false,
+      matchMedia: q => (q == '(pointer: coarse)' ? pmPointer : { matches: false }),
+      addEventListener(t, fn) { ;(this._ls ??= {})[t] ??= []; this._ls[t].push(fn) },
+      removeEventListener(t, fn) { if (this._ls?.[t]) this._ls[t] = this._ls[t].filter(f => f !== fn) },
+      fire(t) { for (const fn of [...(this._ls?.[t] ?? [])]) fn() },
+    }
+    const pmChanges = []
+    let pmOwns = null
+    let pmOwnsKind = ''
+    const mkG = (name, fixed = false) => ({ name, title: name, icon: 'M3 8h10', ...(fixed ? { fixed: true } : {}), press: () => {} })
+    const g3 = [mkG('bell'), mkG('up', true), mkG('down', true)]
+    const g7 = [mkG('a'), mkG('b'), mkG('c'), mkG('d'), mkG('e'), mkG('up', true), mkG('down', true)]
+    const pmReg = {
+      name: 'voice',
+      icon: 'M8 2v12',
+      box: 16,
+      label: 'Voice',
+      title: 'Open voice chat',
+      on: false,
+      sheet: false,
+      press: () => {},
+      change: info => {
+        pmOwns = info.owns
+        pmOwnsKind = info.owns === null ? 'null' : typeof info.owns
+        pmChanges.push([info.drawn, info.height, pmOwnsKind])
+      },
+    }
+    pmWin._key_buttons_guests = { buttons: g3 }
+    pmWin._key_buttons_pill = pmReg
+    const pmItem = { id: 'kb-pm', deephash: 'v-pm-1', dispatch_task: () => ({ _on_cancel() {} }) }
+    const pmCtx = vm.createContext({
+      _this: pmItem,
+      _item: label => (label == '#key_buttons' ? pmItem : null),
+      document: pmDoc,
+      window: pmWin,
+      KeyboardEvent: FakeKey,
+      Date: { now: () => 5000 },
+      performance: { now: () => 5000 },
+      console: { warn: () => {}, error: () => {} },
+    })
+    vm.runInContext(code, pmCtx)
+    pmCtx._on_welcome()
+    const pmCtrl = pmWin._key_buttons
+    const pmBg = pmBody.children.find(n => n.dataset.keyButtons == 'backdrop')
+    const pmBgFloor = pmBg.children.find(n => n.className == 'key-buttons-bg-floor')
+    const pmPill = pmBody.children.find(n => n.dataset.keyButtons == 'pill')
+    const pmStyle = () => pmHead.children.find(n => n.dataset.keyButtons == 'style')
+    const pmResize = (w, h) => {
+      pmWin.innerWidth = w
+      pmWin.innerHeight = h
+      pmViewport.width = w
+      pmViewport.height = h
+      pmWin.fire('resize')
+    }
+    const pmSnap = () => {
+      const lbl = pmPill.children[pmPill.children.length - 1]
+      const svg = pmPill.children[0]
+      const mid = pmPill.children.length === 3 ? pmPill.children[1] : null
+      return {
+        cls: pmPill.className,
+        mark: pmPill.dataset.mark ?? null,
+        aria: pmPill.attrs['aria-label'],
+        pressed: pmPill.attrs['aria-pressed'],
+        svgTags: svg.children.map(c => c.tag + (c.attrs.class ? '.' + c.attrs.class : '')),
+        mid: mid ? (mid.tag + '.' + (mid.className || mid.attrs.class || '')) : null,
+        lbl: lbl.hidden ? null : lbl.textContent,
+        pillOn: pmCtrl.pill_on,
+        pillSheet: pmCtrl.pill_sheet,
+        bgCls: pmBg.className,
+        sheetTrim: pmStyle().textContent.includes('--key-buttons-sheet-trim'),
+      }
+    }
+
+    // 1. Older talker (no tint/mark fields) and bogus values ignored cleanly; owns recognizes pill + descendants only
+    const legacySnap = pmSnap()
+    const ownsDrawn = [
+      typeof pmOwns,
+      pmOwns(pmPill),
+      pmOwns(pmPill.children[0]),
+      pmOwns(pmUnder),
+      pmOwns(null),
+    ]
+    Object.assign(pmReg, { tint: 'bogus', mark: 'unknown' })
+    pmCtrl.pill()
+    const bogusSnap = pmSnap()
+
+    // 2. Folded listening (live capture): active tint + rec circle inside SVG, on/sheet/bg glass untouched
+    Object.assign(pmReg, { tint: 'active', mark: 'rec', icon: 'M8 2v12', fill: false, label: 'Listening', title: 'Listening, show voice controls', on: false, sheet: false })
+    pmCtrl.pill()
+    const rec669 = pmSnap()
+
+    // Guest growth at 669 (3 -> 7) flips 1-row (44) -> 2-floor (88): active tint & rec mark persist, floor stays compact (NOT 100% pill-on)
+    pmWin._key_buttons_guests = { buttons: g7 }
+    pmCtrl.guest()
+    const rec669TwoFloor = [pmSnap(), pmCtrl.pill_height, pmBgFloor.style.width]
+    // Bare glass above floor-2 piece on right side passes through because pill_on is false even though tint is active!
+    const probeRightFloor2 = (() => {
+      const pd = pmDoc.fire('pointerdown', { target: pmUnder, clientX: 600, clientY: 844 - 66, pointerType: 'touch', isPrimary: true })
+      const cl = pmDoc.fire('click', { target: pmUnder, clientX: 600, clientY: 844 - 66, detail: 1, pointerType: 'touch' })
+      pmDoc.fire('pointerup', { target: pmUnder, clientX: 600, clientY: 844 - 66, pointerType: 'touch', isPrimary: true })
+      return pd.stopped > 0 && cl.prevented > 0
+    })()
+
+    // 3. Folded waiting (3 dots), reading (speaker), paused, draft (amber dot, untinted), armed (headphones cue, untinted)
+    pmResize(951, 420)
+    pmWin._key_buttons_guests = { buttons: g3 }
+    pmCtrl.guest()
+    Object.assign(pmReg, { tint: 'active', mark: 'wait', icon: 'M2 8h1', fill: true, label: 'Waiting', title: 'Waiting, show voice controls' })
+    pmCtrl.pill()
+    const wait951 = pmSnap()
+
+    Object.assign(pmReg, { tint: 'active', mark: 'read', icon: 'M2.5 6.2v3.6', fill: false, label: 'Reading', title: 'Reading, show voice controls' })
+    pmCtrl.pill()
+    const read951 = pmSnap()
+
+    Object.assign(pmReg, { tint: '', mark: 'draft', icon: 'M8 2v12', fill: false, label: 'Draft', title: 'Draft ready, show voice controls' })
+    pmCtrl.pill()
+    const draft951 = pmSnap()
+
+    Object.assign(pmReg, { tint: '', mark: 'armed', icon: 'M8 2v12', fill: false, label: 'Voice', title: 'Voice chat (earbuds on), show voice controls' })
+    pmCtrl.pill()
+    const armed951 = pmSnap()
+
+    // 4. Draft mark through round width (390x844) + keyboard up/down + restore
+    Object.assign(pmReg, { tint: '', mark: 'draft', label: 'Draft', title: 'Draft ready, show voice controls' })
+    pmCtrl.pill()
+    pmResize(390, 844)
+    const draftRound390 = pmSnap()
+
+    // Keyboard up hides pill and notifies drawn: false; keyboard down restores pill with draft mark intact
+    pmResize(951, 420)
+    pmChanges.length = 0
+    const pmEd = new FakeNode('textarea')
+    pmEd.id = 'textarea-mindbox'
+    pmDoc.activeElement = pmEd
+    pmViewport.height = 180
+    pmViewport.fire('resize')
+    const afterKbdUp = [pmPill.hidden, pmChanges.slice()]
+    pmViewport.height = 420
+    pmDoc.activeElement = null
+    pmViewport.fire('resize')
+    const afterKbdDown = [pmPill.hidden, pmSnap()]
+
+    // 5. Withdrawal and disposal omit owns (not a function; prior predicate returns false)
+    const ownsBeforeWithdraw = pmOwns
+    delete pmWin._key_buttons_pill
+    pmCtrl.pill()
+    const afterWithdraw = [pmPill.hidden, pmPill.dataset.mark ?? null, pmPill.className, pmOwnsKind, ownsBeforeWithdraw(pmPill)]
+
+    pmWin._key_buttons_pill = pmReg
+    pmCtrl.pill()
+    const ownsBeforeDispose = pmOwns
+    pmCtrl.dispose()
+    const afterDispose = [pmOwnsKind, ownsBeforeDispose(pmPill)]
+    delete pmWin._key_buttons_pill
+    delete pmWin._key_buttons_guests
+
+    check(
+      'pill tint & mark: legacy/unknown ignored; rec/wait/read/draft/armed draw own classes & SVG/mark nodes without pill_on/sheet/glass expansion; survive guest 1-row<->2-floor, round width, keyboard up/down, and clean up on withdrawal',
+      [
+        ownsDrawn,
+        legacySnap,
+        bogusSnap,
+        rec669,
+        rec669TwoFloor,
+        probeRightFloor2,
+        wait951,
+        read951,
+        draft951,
+        armed951,
+        draftRound390,
+        afterKbdUp,
+        afterKbdDown,
+        afterWithdraw,
+        afterDispose,
+      ],
+      [
+        ['function', true, true, false, false],
+        { cls: 'key-buttons-pill labeled', mark: null, aria: 'Open voice chat', pressed: 'false', svgTags: ['path'], mid: null, lbl: 'Voice', pillOn: false, pillSheet: false, bgCls: 'key-buttons-bg', sheetTrim: false },
+        { cls: 'key-buttons-pill labeled', mark: null, aria: 'Open voice chat', pressed: 'false', svgTags: ['path'], mid: null, lbl: 'Voice', pillOn: false, pillSheet: false, bgCls: 'key-buttons-bg', sheetTrim: false },
+        { cls: 'key-buttons-pill active', mark: 'rec', aria: 'Listening, show voice controls', pressed: 'false', svgTags: ['path', 'circle.key-buttons-pill-rec'], mid: null, lbl: null, pillOn: false, pillSheet: false, bgCls: 'key-buttons-bg', sheetTrim: false },
+        [
+          { cls: 'key-buttons-pill active labeled', mark: 'rec', aria: 'Listening, show voice controls', pressed: 'false', svgTags: ['path', 'circle.key-buttons-pill-rec'], mid: null, lbl: 'Listening', pillOn: false, pillSheet: false, bgCls: 'key-buttons-bg floor', sheetTrim: false },
+          88,
+          '342px',
+        ],
+        false,
+        { cls: 'key-buttons-pill active fill labeled', mark: 'wait', aria: 'Waiting, show voice controls', pressed: 'false', svgTags: ['path'], mid: null, lbl: 'Waiting', pillOn: false, pillSheet: false, bgCls: 'key-buttons-bg', sheetTrim: false },
+        { cls: 'key-buttons-pill active labeled', mark: 'read', aria: 'Reading, show voice controls', pressed: 'false', svgTags: ['path'], mid: null, lbl: 'Reading', pillOn: false, pillSheet: false, bgCls: 'key-buttons-bg', sheetTrim: false },
+        { cls: 'key-buttons-pill marked labeled', mark: 'draft', aria: 'Draft ready, show voice controls', pressed: 'false', svgTags: ['path'], mid: 'span.key-buttons-pill-draft', lbl: 'Draft', pillOn: false, pillSheet: false, bgCls: 'key-buttons-bg', sheetTrim: false },
+        { cls: 'key-buttons-pill marked labeled', mark: 'armed', aria: 'Voice chat (earbuds on), show voice controls', pressed: 'false', svgTags: ['path'], mid: 'svg.key-buttons-pill-cue', lbl: 'Voice', pillOn: false, pillSheet: false, bgCls: 'key-buttons-bg', sheetTrim: false },
+        { cls: 'key-buttons-pill marked round', mark: 'draft', aria: 'Draft ready, show voice controls', pressed: 'false', svgTags: ['path'], mid: 'span.key-buttons-pill-draft', lbl: null, pillOn: false, pillSheet: false, bgCls: 'key-buttons-bg floor', sheetTrim: false },
+        [true, [[false, 0, 'null']]],
+        [false, { cls: 'key-buttons-pill marked labeled', mark: 'draft', aria: 'Draft ready, show voice controls', pressed: 'false', svgTags: ['path'], mid: 'span.key-buttons-pill-draft', lbl: 'Draft', pillOn: false, pillSheet: false, bgCls: 'key-buttons-bg', sheetTrim: false }],
+        [true, null, 'key-buttons-pill', 'undefined', false],
+        ['undefined', false],
       ]
     )
   }

@@ -65,7 +65,7 @@ const makeEl = tag => {
     className: '',
     textWrites,
     get textContent() {
-      return textContent
+      return textContent || (this.children.length ? this.children.map(c => c.textContent).join('') : '')
     },
     set textContent(v) {
       textContent = v
@@ -83,6 +83,9 @@ const makeEl = tag => {
     dataset: {},
     children: [],
     parent: null,
+    get parentNode() {
+      return this.parent
+    },
     get firstChild() {
       return this.children[0] ?? null
     },
@@ -115,6 +118,9 @@ const makeEl = tag => {
     },
     setAttribute(k, v) {
       attrs.set(k, String(v))
+    },
+    removeAttribute(k) {
+      attrs.delete(k)
     },
     getAttribute(k) {
       return attrs.has(k) ? attrs.get(k) : null
@@ -1221,7 +1227,7 @@ async function main() {
   check('New button sends /vault instead of child follow-up', extra.createCalls[0]?.text, '/vault [voice] fresh topic')
 
   // Waiting cancel leaves created item intact and returns to idle
-  if (extra.window._talker.state.phase === 'waiting') extra.clickButton('Cancel')
+  if (extra.window._talker.state.phase === 'waiting') extra.clickButton('Stop waiting')
   check('Cancel while waiting returns to idle keeping item', [extra.window._talker.state.phase, extra.itemsById.has('new-top')], ['idle', true])
 
   // Idle Keys button: Cancel preserves keys, Confirm (true) forgets both keys
@@ -1885,7 +1891,7 @@ async function main() {
   await flush()
   dlCancel.document.visibilityState = 'hidden'
   dlCancel.document.emit('visibilitychange')
-  if (dlCancel.window._talker.state.phase === 'waiting') dlCancel.clickButton('Cancel')
+  if (dlCancel.window._talker.state.phase === 'waiting') dlCancel.clickButton('Stop waiting')
   dlCancel.document.visibilityState = 'visible'
   dlCancel.document.emit('visibilitychange')
   await flush()
@@ -2746,7 +2752,7 @@ async function main() {
     await flush()
     tEnv.drainTones()
     const tickBeforeCancel = tEnv.env.timeouts.filter(t => !t.cleared && t.ms === 4000).pop()
-    tEnv.env.clickButton('Cancel')
+    tEnv.env.clickButton('Stop waiting')
     check('Cancel while waiting plays cancel tone and clears tick timer', [
       tEnv.drainTones(),
       tickBeforeCancel.cleared,
@@ -2803,7 +2809,7 @@ async function main() {
     ], [true, false, ['740']])
 
     // Closing the panel also closes tone AudioContext
-    tEnv.env.clickButton('Cancel')
+    tEnv.env.clickButton('Stop waiting')
     tEnv.drainTones()
     tEnv.env.clickButton('Close')
     check('closing panel closes tone AudioContext', recreatedToneCtx._closed, true)
@@ -2863,7 +2869,7 @@ async function main() {
     silentEnv.env.sockets[0].receive({ tokens: [], finished: true })
     await flush()
     await flush()
-    silentEnv.env.clickButton('Cancel')
+    silentEnv.env.clickButton('Stop waiting')
     check('Sounds off plays zero tones, creates no tone AudioContext, and schedules no 4000 ms tick', [
       silentEnv.drainTones(),
       silentEnv.toneCtxs.length,
@@ -4437,7 +4443,7 @@ async function main() {
     await flush()
     fireNextTick()
     const inWait2 = [ka.src === silentUrl, activeTickTimers().length, !mainAudio.paused, typeof mainAudio.onended]
-    wEnv.env.clickButton('Cancel')
+    wEnv.env.clickButton('Stop waiting')
     await flush()
     check('leaving waiting on Cancel stops active tick clip, clears tick timer, and keeps silent loop', [
       inWait2,
@@ -4742,7 +4748,7 @@ async function main() {
     ])
 
     // Media play in idle with thread runs Talk, never Tell me
-    tme.env.clickButton('Cancel')
+    tme.env.clickButton('Stop waiting')
     tme.clickSwitch('earbuds')
     const micBeforeMedia = tme.env.events.filter(e => e === 'getUserMedia').length
     const createsBeforeMedia = tme.env.createCalls.length
@@ -4939,7 +4945,7 @@ async function main() {
     ], [
       ['Talk'],
       ['Stop and send', 'Cancel'],
-      ['Cancel'],
+      ['Stop waiting'],
       ['Pause', 'Back', 'Next', 'Stop', 'Talk'],
       ['Talk', 'Play', 'Tell', 'New'],
     ])
@@ -5136,6 +5142,30 @@ async function main() {
       [`#thread_0/0 #_chat/vault #_autodep\n${userTag}[voice] Tell me about this`],
       'waiting',
     ])
+
+    // (b2) Stop waiting during naming aborts before child creation (0 creates, 'Cancelled.')
+    {
+      const u = makeUnnamedEnv()
+      const name = u.env.window._voice_talk_name
+      let release
+      u.env.window._voice_talk_name = target =>
+        new Promise(resolve => {
+          release = () => resolve(name(target))
+        })
+      u.launcher().emit('click')
+      u.env.clickButton('Tell')
+      await flush()
+      u.env.clickButton('Stop waiting')
+      release()
+      await flush()
+      await flush()
+      const { phase, status } = u.env.window._talker.state
+      check(
+        'Stop during naming prevents child creation',
+        [u.nameCalls.length, u.env.createCalls.length, phase, status],
+        [1, 0, 'idle', 'Cancelled.']
+      )
+    }
 
     // (c) Spoken send on unnamed target names once at write time (not during listen) and writes under new name
     const uSpeak = makeUnnamedEnv()
@@ -5484,7 +5514,7 @@ async function main() {
     sTextWl.env.window._voice_talk({ item: null, text: 'hello direct' })
     await flush()
     const textWaiting = [sTextWl.env.window._talker.state.phase, wlText.requests.slice(), wlText.sentinels[0]?.releaseCalls]
-    sTextWl.env.clickButton('Cancel')
+    sTextWl.env.clickButton('Stop waiting')
     const textAfterCancel = [sTextWl.env.window._talker.state.phase, wlText.sentinels[0]?.releaseCalls]
     check('Sitting 6: wake lock held through listening, finalizing, waiting, live reading, and Play replay; re-asked on visible; released on idle', [
       atStart,
@@ -6640,7 +6670,7 @@ async function main() {
     wCancelFetch.setStatus('bot-1 is planning changes')
     wCancelFetch.poll()
     const cancelSig = wCancelFetch.env.fetchCalls[0]?.opts.signal
-    wCancelFetch.env.clickButton('Cancel')
+    wCancelFetch.env.clickButton('Stop waiting')
     cancelStatusResolve?.({ ok: true, status: 200, blob: async () => new Blob([new Uint8Array([1])], { type: 'audio/mpeg' }) })
     await flush()
     check('Sitting 9: Cancel during status fetch aborts fetch and leaves idle with no Play cache', [
@@ -6656,7 +6686,7 @@ async function main() {
     await flush()
     const cancelPlayUrl = wCancelPlay.env.audios[0].src
     const pausesBeforeCancel = wCancelPlay.env.events.filter(e => e === 'audio.pause').length
-    wCancelPlay.env.clickButton('Cancel')
+    wCancelPlay.env.clickButton('Stop waiting')
     check('Sitting 9: Cancel during status playback stops audio and leaves no Play cache', [
       wCancelPlay.env.events.filter(e => e === 'audio.pause').length > pausesBeforeCancel,
       wCancelPlay.env.revokedUrls.includes(cancelPlayUrl),
@@ -6806,7 +6836,7 @@ async function main() {
       [['send', 'Stop and send', null, 2, true], ['cancel', 'Cancel', null, 1, false]],
       [['send', 'Stop and send', null, 2, true], ['cancel', 'Cancel', null, 1, false]],
       [['send', 'Stop and send', null, 2, true], ['cancel', 'Cancel', null, 1, false]],
-      [['cancel', 'Cancel', null, 1, false]],
+      [['cancel', 'Stop waiting', null, 1, false]],
       [['read_stop', 'Stop', null, 1, false], ['talk', 'Talk', null, 1, false]],
       [['read_toggle', 'Pause', null, 2, true], ['read_prev', 'Back', null, 1, false], ['read_next', 'Next', null, 1, false], ['read_stop', 'Stop', null, 1, false], ['talk', 'Talk', null, 1, false]],
       [['read_toggle', 'Pause', null, 2, true], ['read_prev', 'Back', null, 1, false], ['read_next', 'Next', null, 1, false], ['read_stop', 'Stop', null, 1, false]],
@@ -8533,17 +8563,24 @@ async function main() {
     // Toolbar gains second floor of guests -> height updates 44 -> 88
     dockEnv.env.window._key_buttons_pill.change({ drawn: true, height: 88, glass: customGlass })
     const drawn88 = [panelEl().className, panelEl().style.bottom, styleEl().textContent.includes('bottom: 88px;')]
-    // Press pill while listening -> does NOT close or corrupt active turn, and title is neutral 'Voice chat'
+    // Press pill while listening -> folds without closing or corrupting active turn, clears on/sheet, tints active
     dockEnv.env.clickButton('Talk')
     dockEnv.env.window._key_buttons_pill.press()
     const pressWhileListening = [
       dockEnv.env.window._talker.state.open,
+      dockEnv.env.window._talker.folded,
       dockEnv.env.window._talker.state.phase,
+      panelEl().hidden,
+      dockEnv.env.window._key_buttons_pill.on,
+      dockEnv.env.window._key_buttons_pill.sheet,
+      dockEnv.env.window._key_buttons_pill.tint,
+      dockEnv.env.window._key_buttons_pill.mark,
       dockEnv.env.window._key_buttons_pill.title,
     ]
-    dockEnv.env.clickButton('Cancel')
-    // Second press on pill while open & idle -> closes panel by same path as Close, unlights pill
+    // Restore via pill, cancel listening, then close via explicit Close button
     dockEnv.env.window._key_buttons_pill.press()
+    dockEnv.env.clickButton('Cancel')
+    dockEnv.env.clickButton('Close')
     const afterClosePress = [
       dockEnv.env.window._talker.state.open,
       panelEl().hidden,
@@ -8554,7 +8591,7 @@ async function main() {
     // Host reports drawn: false (desktop-split / keyboard / 320 / disposed) -> launcher reappears, panel reverts to floating card
     dockEnv.env.window._key_buttons_pill.change({ drawn: false, height: 0, glass: customGlass })
     const afterUndrawn = [launcherEl().hidden, panelEl().className, panelEl().style.bottom]
-    check('Pill docking, lit toggle, non-idle guard, toolbar height tracking (44/88), glass sync, and launcher fallback', [
+    check('Pill docking, fold/restore toggle, active tint, toolbar height tracking (44/88), glass sync, and launcher fallback', [
       fallbackSnap,
       drawn44,
       afterOpenPress,
@@ -8565,14 +8602,14 @@ async function main() {
     ], [
       [false, 'talker-panel', '', true, true],
       [true, 'talker-panel docked', '44px', true, true, true, true],
-      [true, 'idle', false, true, 'Close voice chat', true],
+      [true, 'idle', false, true, 'Hide voice controls', true],
       ['talker-panel docked', '88px', true],
-      [true, 'listening', 'Voice chat'],
+      [true, true, 'listening', true, false, false, 'active', '', 'Starting microphone, show voice controls'],
       [false, true, false, 'Open voice chat', true],
       [false, 'talker-panel', ''],
     ])
 
-    // (b2) Pill title across every phase: Open voice chat (closed), Close voice chat (open idle), neutral Voice chat (listening/waiting/speaking)
+    // (b2) Pill title across every phase: Open voice chat (closed), Hide voice controls when expanded, state + show when folded
     const titleEnv = makeStep1Env({ withMediaSession: false })
     const tBase = `#chat/vault/0 #_agent/vault\n${userTag}[voice] title check`
     titleEnv.env.onCreate = () => {
@@ -8581,10 +8618,15 @@ async function main() {
       return it
     }
     titleEnv.ctx._init()
+    titleEnv.env.window._key_buttons_pill.change({ drawn: true, height: 44, glass: customGlass })
     const titleClosed = titleEnv.env.window._key_buttons_pill.title
     titleEnv.env.window._key_buttons_pill.press()
     const titleIdleOpen = titleEnv.env.window._key_buttons_pill.title
     titleEnv.env.clickButton('Talk')
+    const titleStarting = titleEnv.env.window._key_buttons_pill.title
+    titleEnv.env.resolveMic()
+    await flush()
+    await flush()
     const titleListening = titleEnv.env.window._key_buttons_pill.title
     titleEnv.env.clickButton('Cancel')
     titleEnv.env.window._voice_talk({ item: null, text: 'title check' })
@@ -8600,11 +8642,12 @@ async function main() {
     const titleSpeaking = titleEnv.env.window._key_buttons_pill.title
     titleEnv.env.clickButton('Stop')
     const titleBackIdle = titleEnv.env.window._key_buttons_pill.title
-    titleEnv.env.window._key_buttons_pill.press()
+    titleEnv.env.clickButton('Close')
     const titleBackClosed = titleEnv.env.window._key_buttons_pill.title
-    check('Pill title matches press action across every phase (Open / Close in idle and reading / neutral Voice chat in listening and waiting)', [
+    check('Pill title matches state and fold/open action across every phase', [
       titleClosed,
       titleIdleOpen,
+      titleStarting,
       titleListening,
       titleWaiting,
       titleSpeaking,
@@ -8612,11 +8655,12 @@ async function main() {
       titleBackClosed,
     ], [
       'Open voice chat',
-      'Close voice chat',
-      'Voice chat',
-      'Voice chat',
-      'Close voice chat',
-      'Close voice chat',
+      'Hide voice controls',
+      'Starting microphone, hide voice controls',
+      'Listening, hide voice controls',
+      'Waiting, hide voice controls',
+      'Reading, hide voice controls',
+      'Hide voice controls',
       'Open voice chat',
     ])
 
@@ -8967,7 +9011,7 @@ async function main() {
       qOff.env.audios[0]._plays.filter(p => !p.muted).length,
       statusElOf(qOff.env).textContent,
     ]
-    qOff.env.clickButton('Cancel')
+    qOff.env.clickButton('Stop waiting')
     check('Media on with Sounds off: no toneCtx/ticks/status requests; turning Sounds on mid-wait keeps wait quiet while enabling feedback tones', [
       offSnap,
       afterSoundsBackOn,
@@ -9904,7 +9948,7 @@ async function main() {
       liveQuote = 'later selection'
       await completeTurn(env, [{ tokens: [{ text: 'new question', is_final: true }] }])
       const newCreate = env.createCalls[1]?.text
-      env.clickButton('Cancel')
+      env.clickButton('Stop waiting')
 
       // Tell captures quote at press (voice item's own text path)
       liveQuote = 'tell quote here'
@@ -9913,14 +9957,14 @@ async function main() {
       env.clickButton('Tell')
       await flush()
       const tellCreate = env.createCalls[2]?.text
-      env.clickButton('Cancel')
+      env.clickButton('Stop waiting')
 
       // Without selection, Tell is byte for byte today's text
       liveQuote = ''
       env.clickButton('Tell')
       await flush()
       const tellPlain = env.createCalls[3]?.text
-      env.clickButton('Cancel')
+      env.clickButton('Stop waiting')
 
       // External voiceTalk carrying text gets NO quote even with live selection and opts.quote
       liveQuote = 'should not quote'
@@ -9987,7 +10031,7 @@ async function main() {
       env.clickButton('Tell')
       await flush()
       const tellInTranscript = env.createCalls[0]?.text
-      env.clickButton('Cancel')
+      env.clickButton('Stop waiting')
       // Simulate selection inside statusEl -> ignored on voiceTalk({ item, quote })
       env.window.getSelection = () => ({ isCollapsed: false, anchorNode: statusEl, focusNode: statusEl })
       env.window._voice_talk({ item: null, quote: 'panel own text' })
@@ -10023,7 +10067,7 @@ async function main() {
       env.window._voice_talk({ item: null })
       await completeTurn(env, [{ tokens: [{ text: 'after cancel', is_final: true }] }])
       const afterBtnCancelText = env.createCalls[0]?.text
-      env.clickButton('Cancel')
+      env.clickButton('Stop waiting')
 
       liveQuote = 'drop on spoken cancel'
       env.window._voice_talk({ item: null })
@@ -10145,7 +10189,7 @@ async function main() {
         env.clickButton('Send')
         await flush()
         sentDraftText = env.createCalls[1]?.text
-        env.clickButton('Cancel')
+        env.clickButton('Stop waiting')
       }
 
       // Hidden-page interrupt keeps draft + quote, As new sends as /vault with quote, Discard clears both
@@ -10165,7 +10209,7 @@ async function main() {
       env.clickButton('As new')
       await flush()
       const sentAsNewText = env.createCalls[2]?.text
-      env.clickButton('Cancel')
+      env.clickButton('Stop waiting')
 
       // Discard clears quote
       liveQuote = 'discard me'
@@ -10244,12 +10288,12 @@ async function main() {
       env.window._voice_talk({ item: null, quote: 'please cancel message' })
       await completeTurn(env, [{ tokens: [{ text: 'keep going', is_final: true }] }])
       const cancelInQuote = env.createCalls[0]?.text
-      env.clickButton('Cancel')
+      env.clickButton('Stop waiting')
 
       env.window._voice_talk({ item: null, quote: 'then send message' })
       await completeTurn(env, [{ tokens: [{ text: 'still talking', is_final: true }] }])
       const sendInQuote = env.createCalls[1]?.text
-      env.clickButton('Cancel')
+      env.clickButton('Stop waiting')
 
       // Quote alone with no spoken words sends nothing and drops quote
       env.window._voice_talk({ item: null, quote: 'quote without words' })
@@ -10405,7 +10449,7 @@ async function main() {
       await completeTurn(env, [{ tokens: [{ text: 'check the date', is_final: true }] }])
       const readsAfterEmpty = appReads
       const emptyMsg = env.createCalls[0]?.text
-      env.clickButton('Cancel')
+      env.clickButton('Stop waiting')
 
       // Direct caller omitting quote still gets a fresh read (1 app read)
       const readsBeforeDirect = appReads
@@ -10413,7 +10457,7 @@ async function main() {
       await completeTurn(env, [{ tokens: [{ text: 'direct call', is_final: true }] }])
       const readsAfterDirect = appReads
       const directMsg = env.createCalls[1]?.text
-      env.clickButton('Cancel')
+      env.clickButton('Stop waiting')
 
       // Disposed controller's selectionQuote returns '' with 0 reads
       const readsBeforeDispose = appReads
@@ -13719,7 +13763,7 @@ async function main() {
       const pBeforeStatusPhantom = pauseCount(rWait.env)
       const statusHandlersGone = deliverBlockedSeq(wAudio)
       const statusPhantomAfterEnd = [pauseCount(rWait.env) - pBeforeStatusPhantom, wAudio.paused, statusHandlersGone, rWait.env.window._talker.state.phase]
-      rWait.env.clickButton('Cancel')
+      rWait.env.clickButton('Stop waiting')
 
       // (3) Muted unlock (unlockAudio): first and second play while muted before promise settles are never cut;
       //     once promise settles (muted=false), phantom play is paused
@@ -15356,6 +15400,87 @@ async function main() {
         }
       )
     }
+      // V22a-folded: folded reading uses toolbar top (vh - 44 / vh - 88) as scroll bound,
+      // and a real touch on the toolbar pill (via host `owns`) does not trigger the outside-input guard
+      {
+        const runFoldedBound = async (barH, { priorOutsideTouch = false } = {}) => {
+          let scTop = 0
+          const scCalls = []
+          const rf = makeReadEnv({
+            innerHeight: 600,
+            rangeRect: range => {
+              const txt = range.startContainer?.nodeValue || ''
+              if (txt.includes('Low cue line')) return { top: 490 - scTop, bottom: 520 - scTop, width: 300, height: 30 }
+              return { top: 100 - scTop, bottom: 130 - scTop, width: 200, height: 30 }
+            },
+          })
+          const bodyEl = rf.dom.makeDomEl('body', [], { scrollHeight: 2000, clientHeight: 600, rootConnected: true })
+          Object.defineProperty(bodyEl, 'scrollTop', { get: () => scTop, set: v => { scTop = v }, configurable: true })
+          bodyEl.scrollBy = opts => {
+            scCalls.push(opts)
+            scTop += Number(opts?.top) || 0
+          }
+          rf.env.document.body = bodyEl
+          rf.env.document.scrollingElement = bodyEl
+          const pEl = rf.dom.makeDomEl('p', ['Top intro. ', 'Low cue line near toolbar.'], {})
+          pEl._getRect = () => ({ top: 0 - scTop, bottom: 1500 - scTop, width: 380, height: 1500 })
+          const mdEl = rf.dom.makeDomEl('div', [pEl], { classes: ['inert-markdown'] })
+          const secEl = rf.dom.makeDomEl('div', [mdEl], { attrs: { 'data-vault-marker': 'mt22f' } })
+          bodyEl.appendChild(secEl)
+          const pillChild = rf.dom.makeDomEl('span', ['Voice'], {})
+          const pillNode = rf.dom.makeDomEl('button', [pillChild], {})
+          pillNode.contains = node => node === pillNode || node === pillChild
+          const script = ['SHOW: Top intro.', 'One top.', 'SHOW: Low cue line near toolbar.', 'Two low cue.'].join('\n')
+          const parsed = pure._talker_voice_parse_script(script)
+          const ts = mkTimings(parsed.spoken, 0.1)
+          rf.env.onFetch = async url =>
+            isGeminiUrl(url)
+              ? mkGeminiResp(script)
+              : jsonResp({ audio: FAKE_MP3_B64, duration: ts.duration, audio_timestamps: { graph_chars: ts.graph_chars, graph_times: ts.graph_times } })
+          rf.env.window._key_buttons_pill.change({
+            drawn: true,
+            height: barH,
+            glass: { fill: 'rgba(17,17,17,0.65)', blur: '4px', border: 'rgba(255,255,255,0.09)', shadow: 'rgba(0,0,0,1)', shadow_blur: 12 },
+            layer: 87,
+            owns: node => !!node && (node === pillNode || pillNode.contains(node)),
+          })
+          const pr = rf.env.window._voice({ item: { id: 't22f', label: '#t22f' }, prompt: 'Summarize folded', section: secEl })
+          await flush()
+          if (priorOutsideTouch) {
+            rf.env.window.emit('pointerdown', { target: bodyEl })
+            rf.env.window.emit('touchstart', { target: bodyEl, touches: [{ target: bodyEl }] })
+            rf.env.window.emit('touchend', { type: 'touchend', target: bodyEl, touches: [] })
+          }
+          // Real fold gesture on the toolbar pill child before .press() must NOT count as outside input
+          rf.env.window.emit('pointerdown', { target: pillChild })
+          rf.env.window.emit('touchstart', { target: pillChild, touches: [{ target: pillChild }] })
+          rf.env.window.emit('touchend', { type: 'touchend', target: pillChild, touches: [] })
+          rf.env.window._key_buttons_pill.press()
+          const foldedBeforeCue = [rf.env.window._talker.folded, rf.env.panel().hidden]
+          const a = rf.env.audios[0]
+          a.duration = ts.duration
+          const at = s => Math.round(parsed.spoken.indexOf(s) * 0.1 * 1000) / 1000
+          a.currentTime = 0
+          a.onplaying?.()
+          a.currentTime = at('Two low') + 0.05
+          a.ontimeupdate?.()
+          a.onended?.()
+          await pr
+          return [foldedBeforeCue, scCalls.length, scCalls[0]?.top ?? null]
+        }
+        const b44 = await runFoldedBound(44)
+        const b88 = await runFoldedBound(88)
+        const bOutside = await runFoldedBound(44, { priorOutsideTouch: true })
+        check(
+          'V22a-folded: folded reading scrolls cues clear of 44 px and 88 px toolbar top after a real pill touch while preserving genuine prior outside input',
+          [b44, b88, bOutside],
+          [
+            [[true, true], 1, 350],
+            [[true, true], 1, 359],
+            [[true, true], 0, null],
+          ]
+        )
+      }
 
     // V22b. Minimal outside-input scroll guard: touch down outside own UI, 3s after ANY outside input
     //       (pointerdown, touchstart/move/end, wheel, any key incl. Top Ctrl+Alt+ArrowUp & plain editor key),
@@ -19111,7 +19236,7 @@ async function main() {
       await flush()
       await flush()
       diagramTellText = s.env.createCalls.at(-1)?.text ?? null
-      s.env.clickButton('Cancel')
+      s.env.clickButton('Stop waiting')
     }
     s.env.clickButton('Close')
 
@@ -19123,7 +19248,7 @@ async function main() {
     await flush()
     await flush()
     const todoTellText = s.env.createCalls.at(-1)?.text ?? null
-    s.env.clickButton('Cancel')
+    s.env.clickButton('Stop waiting')
     s.env.clickButton('Close')
 
     selected = vChat
@@ -19133,7 +19258,7 @@ async function main() {
     await flush()
     await flush()
     const chatTellText = s.env.createCalls.at(-1)?.text ?? null
-    s.env.clickButton('Cancel')
+    s.env.clickButton('Stop waiting')
     s.env.clickButton('Close')
 
     // 3. Each exclusion: real _customize_child returns null, _talker_create_chat refuses, and a fresh panel stays on new chat without Tell
@@ -19422,6 +19547,819 @@ async function main() {
       'B1 talker allocator falls back to window.__items when _labels is absent',
       noLabelsCtx._talker_next_child_label('#map/diagram', () => false),
       '#map/diagram/1'
+    )
+  }
+
+
+  // ---- Wide one-row layout & folding (VR1-VR6) ----
+  {
+    const customGlass = { fill: 'rgba(12, 14, 16, 0.7)', blur: '6px', border: 'rgba(255, 255, 255, 0.12)', shadow: 'rgba(0, 0, 0, 1)', shadow_blur: 14 }
+    const sheetOf = env => env.body.children.find(c => c.dataset?.talker === 'sheet') ?? null
+
+    // VR1: Pure _talker_pill_view across every phase/flag and _talker_short_target
+    const s0 = pure._talker_initial_state()
+    const sIdle = pure._talker_transition(s0, { type: 'OPEN_IDLE', thread: null })
+    const sStart = pure._talker_transition(sIdle, { type: 'START_LISTEN', thread: null })
+    const sLive = pure._talker_transition(sStart, { type: 'MIC_READY' })
+    const sFin = pure._talker_transition(sLive, { type: 'FINALIZE' })
+    const sWait = pure._talker_transition(sFin, { type: 'START_WAIT', thread: null, chatId: 'c1', chatName: '#chat/vault/0' })
+    const sRead = pure._talker_transition(sWait, { type: 'START_READ', readStage: 'playing', readLive: true })
+    const sPause = pure._talker_transition(sRead, { type: 'READ_STAGE', readStage: 'paused', status: 'Paused.' })
+    const sDraft = pure._talker_transition(sLive, { type: 'CANCEL', draft: 'kept words', quote: 'kept quote' })
+    const pv = (st, opts) => {
+      const v = pure._talker_pill_view(st, opts)
+      return [v.on, v.sheet, v.tint, v.mark, v.fill, v.label, v.title]
+    }
+    check(
+      'VR1: _talker_pill_view separates open/folded, restricts red rec mark strictly to live capture, and _talker_short_target preserves recognizable suffixes',
+      [
+        pv(s0, { folded: false, drawn: true }),
+        pv(sIdle, { folded: false, drawn: true }),
+        pv(sStart, { folded: true, drawn: true }),
+        pv(sLive, { folded: true, drawn: true }),
+        pv(sFin, { folded: true, drawn: true }),
+        pv(sWait, { folded: true, drawn: true }),
+        pv(sRead, { folded: true, drawn: true }),
+        pv(sPause, { folded: true, drawn: true }),
+        pv(sDraft, { folded: true, drawn: true }),
+        pv(sIdle, { folded: true, drawn: true, armed: false }),
+        pv(sIdle, { folded: true, drawn: true, armed: true }),
+        [
+          pure._talker_short_target('#chat/vault/7/0/2'),
+          pure._talker_short_target('#very/long/project/voice/7/0/2'),
+          pure._talker_short_target('new chat'),
+          pure._talker_short_target('unnamed item'),
+          pure._talker_short_target('#single_very_long_segment_without_slash'),
+        ],
+      ],
+      [
+        [false, false, '', '', false, 'Voice', 'Open voice chat'],
+        [true, true, '', '', false, 'Voice', 'Hide voice controls'],
+        [false, false, 'active', '', false, 'Starting', 'Starting microphone, show voice controls'],
+        [false, false, 'active', 'rec', false, 'Listening', 'Listening, show voice controls'],
+        [false, false, 'active', '', false, 'Finishing', 'Finishing recording, show voice controls'],
+        [false, false, 'active', 'wait', true, 'Waiting', 'Waiting, show voice controls'],
+        [false, false, 'active', 'read', false, 'Reading', 'Reading, show voice controls'],
+        [false, false, 'active', 'pause', false, 'Paused', 'Reading paused, show voice controls'],
+        [false, false, '', 'draft', false, 'Draft', 'Draft ready, show voice controls'],
+        [false, false, '', '', false, 'Voice', 'Voice chat hidden, show voice controls'],
+        [false, false, '', 'armed', false, 'Voice', 'Voice chat (earbuds on), show voice controls'],
+        ['#chat/vault/7/0/2', '\u2026/voice/7/0/2', 'new chat', 'unnamed item', '#single_very_long_segment_without_slash'],
+      ]
+    )
+
+    // VR2: Folded full lifecycle: starting (no rec) -> live (rec) -> tokens (0 pill calls, 0 layout calls) -> spoken send (no rec) -> wait -> live reading (no audio restart on restore/refold) -> idle (untinted)
+    const fEnv = makeStep1Env({ withMediaSession: false })
+    let pillCalls = 0
+    let rectCalls = 0
+    const fBase = `#chat/vault/0 #_agent/vault\n${userTag}[voice] check the server`
+    fEnv.env.onCreate = () => {
+      const it = { id: 'f0', saved_id: 'sf0', label: '#chat/vault/0', name: '#chat/vault/0', text: fBase }
+      fEnv.env.setItem(it)
+      return it
+    }
+    fEnv.env.window._key_buttons = { disposed: false, pill: () => { pillCalls++ } }
+    fEnv.ctx._init()
+    fEnv.env.panel().getBoundingClientRect = () => {
+      rectCalls++
+      return { top: 800, bottom: 846, height: 46, width: 669 }
+    }
+    fEnv.env.window._key_buttons_pill.change({ drawn: true, height: 44, glass: customGlass, layer: 87 })
+    fEnv.env.window._key_buttons_pill.press() // open
+    fEnv.env.clickButton('Talk') // starting
+    fEnv.env.window._key_buttons_pill.press() // fold while starting
+    const foldStarting = [
+      fEnv.env.window._talker.folded,
+      fEnv.env.panel().hidden,
+      sheetOf(fEnv.env) === null,
+      fEnv.env.window._key_buttons_pill.on,
+      fEnv.env.window._key_buttons_pill.sheet,
+      fEnv.env.window._key_buttons_pill.tint,
+      fEnv.env.window._key_buttons_pill.mark,
+    ]
+    fEnv.env.resolveMic()
+    await flush()
+    await flush()
+    fEnv.env.sockets[0].open()
+    const foldLive = [
+      fEnv.env.window._talker.folded,
+      fEnv.env.window._key_buttons_pill.tint,
+      fEnv.env.window._key_buttons_pill.mark,
+    ]
+    // Restore & refold during Starting (before micReady) -> shows Starting / Starting microphone...
+    // (tested after folding on Starting below via dedicated check in VR6; here verify folded TRANSCRIPT skips DOM writes)
+    let hiddenWrites = 0
+    let classWrites = 0
+    const fPanel = fEnv.env.panel()
+    let fHiddenVal = fPanel.hidden
+    let fClassVal = fPanel.className
+    Object.defineProperty(fPanel, 'hidden', {
+      get: () => fHiddenVal,
+      set: v => {
+        hiddenWrites++
+        fHiddenVal = v
+      },
+      configurable: true,
+    })
+    Object.defineProperty(fPanel, 'className', {
+      get: () => fClassVal,
+      set: v => {
+        classWrites++
+        fClassVal = v
+      },
+      configurable: true,
+    })
+    const pillsBeforeWords = pillCalls
+    const rectsBeforeWords = rectCalls
+    fEnv.env.sockets[0].receive({ tokens: [{ text: 'check ', is_final: true }, { text: 'the', is_final: false }] })
+    fEnv.env.sockets[0].receive({ tokens: [{ text: 'the server ', is_final: true }] })
+    const afterWords = [pillCalls - pillsBeforeWords, rectCalls - rectsBeforeWords, hiddenWrites, classWrites]
+    // Spoken send message -> FINALIZE clears red rec mark; restoring while Finishing shows Finishing & keeps words
+    fEnv.env.sockets[0].receive({ tokens: [{ text: 'send message', is_final: true }, { text: '<end>', is_final: true }] })
+    const foldFinishing = [
+      fEnv.env.window._talker.state.finalizing,
+      fEnv.env.window._talker.folded,
+      fEnv.env.window._key_buttons_pill.tint,
+      fEnv.env.window._key_buttons_pill.mark,
+    ]
+    fEnv.env.window._key_buttons_pill.press() // restore while finalizing (wide 669)
+    const restoredFinishing = [
+      fEnv.env.panel().children[0].children[0].textContent,
+      fEnv.env.panel().children[2].children[2].children[0].textContent,
+    ]
+    fEnv.env.window._key_buttons_pill.press() // refold before <fin>
+    fEnv.env.sockets[0].receive({ tokens: [{ text: '<fin>', is_final: true }] })
+    fEnv.env.sockets[0].receive({ tokens: [], finished: true })
+    await flush()
+    await flush()
+    const foldWaiting = [
+      fEnv.env.window._talker.state.phase,
+      fEnv.env.window._talker.folded,
+      fEnv.env.window._key_buttons_pill.tint,
+      fEnv.env.window._key_buttons_pill.mark,
+      fEnv.env.createCalls.length,
+    ]
+    // Bridge reply arrives -> live reading while still folded
+    const fSrc = makeInert('Server is green.')
+    const fFull = `${fBase}\n${agentTag(PUB_FOOTER)}\n${fSrc}`
+    fEnv.env.itemsById.get('f0').text = fFull
+    fEnv.env.rawById.set('f0', { text: fFull, vaultScan: { candidates: [candFor(fFull, fSrc, 'Server is green.')] } })
+    fEnv.env.intervals[0].fn()
+    await flush()
+    await flush()
+    const unmutedPlays = () => fEnv.env.audios[0]._plays.filter(p => !p.muted).length
+    const foldReading = [
+      fEnv.env.window._talker.state.phase,
+      fEnv.env.window._talker.folded,
+      fEnv.env.panel().hidden,
+      fEnv.env.window._key_buttons_pill.tint,
+      fEnv.env.window._key_buttons_pill.mark,
+      unmutedPlays(),
+    ]
+    // Restore and refold during live reading -> zero audio restart, zero duplicate send
+    fEnv.env.window._key_buttons_pill.press()
+    fEnv.env.window._key_buttons_pill.press()
+    const playsAfterToggle = unmutedPlays()
+    fEnv.env.audios[0].onended?.()
+    await flush()
+    const foldIdleDone = [
+      fEnv.env.window._talker.state.open,
+      fEnv.env.window._talker.folded,
+      fEnv.env.window._talker.state.phase,
+      fEnv.env.window._key_buttons_pill.tint,
+      fEnv.env.window._key_buttons_pill.mark,
+      fEnv.env.createCalls.length,
+      unmutedPlays(),
+    ]
+    check(
+      'VR2: folded recording -> spoken send -> wait -> reading -> idle keeps session folded, skips per-word pill/layout/DOM work, restricts rec mark to live capture, restores Finishing cleanly, and has no duplicate send or audio restart',
+      [foldStarting, foldLive, afterWords, foldFinishing, restoredFinishing, foldWaiting, foldReading, playsAfterToggle, foldIdleDone],
+      [
+        [true, true, true, false, false, 'active', ''],
+        [true, 'active', 'rec'],
+        [0, 0, 0, 0],
+        [true, true, 'active', ''],
+        ['Finishing', 'check the server send message'],
+        ['waiting', true, 'active', 'wait', 1],
+        ['reading', true, true, 'active', 'read', 1],
+        1,
+        [true, true, 'idle', '', '', 1, 1],
+      ]
+    )
+
+    // VR3: Interruption -> quoted draft -> reveal ONCE on return -> second fold -> hide/return stays folded -> restore without re-reading selection
+    const qEnv = makeStep1Env({ withMediaSession: true })
+    let liveTarget = { id: 'q-th', saved_id: 'sq-th', label: '#proj/chat/1', name: '#proj/chat/1' }
+    let liveQuote = 'quoted excerpt here'
+    qEnv.env.window._voice_talk_target = () => liveTarget
+    qEnv.env.window._selection_quote = () => liveQuote
+    qEnv.ctx._init()
+    qEnv.env.window._key_buttons_pill.change({ drawn: true, height: 44, glass: customGlass, layer: 87 })
+    qEnv.env.window._key_buttons_pill.press() // open idle on #proj/chat/1
+    qEnv.env.clickButton('Talk')
+    qEnv.env.resolveMic()
+    await flush()
+    await flush()
+    qEnv.env.sockets[0].open()
+    qEnv.env.window._key_buttons_pill.press() // fold while listening
+    qEnv.env.sockets[0].receive({ tokens: [{ text: 'follow up words', is_final: true }] })
+    // Page hides -> captures interrupted quoted draft, holds pendingReveal while hidden
+    qEnv.env.document.visibilityState = 'hidden'
+    qEnv.env.document.emit('visibilitychange')
+    const whileHiddenDraft = [
+      qEnv.env.window._talker.folded,
+      qEnv.env.panel().hidden,
+      qEnv.env.window._talker.state.draft,
+      qEnv.env.window._talker.state.quote,
+      qEnv.env.window._key_buttons_pill.tint,
+      qEnv.env.window._key_buttons_pill.mark,
+      qEnv.env.window._key_buttons_pill.on,
+      qEnv.env.window._key_buttons_pill.sheet,
+    ]
+    // Page returns -> auto-reveals ONCE
+    qEnv.env.document.visibilityState = 'visible'
+    qEnv.env.document.emit('visibilitychange')
+    const afterFirstReturn = [
+      qEnv.env.window._talker.folded,
+      qEnv.env.panel().hidden,
+      sheetOf(qEnv.env) !== null,
+      qEnv.env.window._key_buttons_pill.on,
+      qEnv.env.window._key_buttons_pill.sheet,
+    ]
+    // Second fold (refold draft) -> stays folded with amber draft mark & no blue
+    qEnv.env.window._key_buttons_pill.press()
+    const afterRefold = [
+      qEnv.env.window._talker.folded,
+      qEnv.env.panel().hidden,
+      sheetOf(qEnv.env) === null,
+      qEnv.env.window._key_buttons_pill.tint,
+      qEnv.env.window._key_buttons_pill.mark,
+    ]
+    // Second hide + return -> respects refold, stays folded!
+    qEnv.env.document.visibilityState = 'hidden'
+    qEnv.env.document.emit('visibilitychange')
+    qEnv.env.document.visibilityState = 'visible'
+    qEnv.env.document.emit('visibilitychange')
+    const afterSecondReturn = [qEnv.env.window._talker.folded, qEnv.env.panel().hidden]
+    // Change selected item, restore via pill -> keeps original thread, draft & quote without re-reading selection
+    liveTarget = { id: 'other-th', saved_id: 's-other', label: '#other/item', name: '#other/item' }
+    qEnv.env.window._key_buttons_pill.press()
+    const afterRestore = [
+      qEnv.env.window._talker.folded,
+      qEnv.env.panel().hidden,
+      qEnv.env.window._talker.state.thread?.name,
+      qEnv.env.window._talker.state.draft,
+      qEnv.env.window._talker.state.quote,
+      qEnv.env.createCalls.length,
+    ]
+    check(
+      'VR3: interrupted quoted draft reveals once on return, respects second fold across hide/return, and restores same thread/draft/quote without re-reading selection',
+      [whileHiddenDraft, afterFirstReturn, afterRefold, afterSecondReturn, afterRestore],
+      [
+        [true, true, 'follow up words', 'quoted excerpt here', '', 'draft', false, false],
+        [false, false, true, true, true],
+        [true, true, true, '', 'draft'],
+        [true, true],
+        [false, false, '#proj/chat/1', 'follow up words', 'quoted excerpt here', 0],
+      ]
+    )
+
+    // VR4: Earbud taps while folded (idle armed -> listen -> send -> read_stop) and NO send on draft
+    const ebEnv = makeStep1Env({ withMediaSession: true })
+    const ebBase = `#chat/vault/0 #_agent/vault\n${userTag}[voice] earbud folded`
+    ebEnv.env.onCreate = () => {
+      const it = { id: 'eb0', saved_id: 'seb0', label: '#chat/vault/0', name: '#chat/vault/0', text: ebBase }
+      ebEnv.env.setItem(it)
+      return it
+    }
+    ebEnv.ctx._init()
+    ebEnv.env.window._key_buttons_pill.change({ drawn: true, height: 44, glass: customGlass, layer: 87 })
+    ebEnv.env.window._key_buttons_pill.press() // open
+    ebEnv.clickSwitch('earbuds')
+    ebEnv.env.window._key_buttons_pill.press() // fold while idle armed
+    const ebIdleArmed = [ebEnv.env.window._talker.folded, ebEnv.env.window._key_buttons_pill.tint, ebEnv.env.window._key_buttons_pill.mark]
+    ebEnv.mediaSession.trigger('play') // start listening while folded
+    ebEnv.env.resolveMic()
+    await flush()
+    await flush()
+    ebEnv.env.sockets[0].open()
+    const ebListenFolded = [ebEnv.env.window._talker.state.phase, ebEnv.env.window._talker.folded, ebEnv.env.window._key_buttons_pill.mark]
+    ebEnv.env.sockets[0].receive({ tokens: [{ text: 'earbud folded', is_final: true }] })
+    ebEnv.mediaSession.trigger('play') // send while folded
+    ebEnv.env.sockets[0].receive({ tokens: [{ text: '<fin>', is_final: true }] })
+    ebEnv.env.sockets[0].receive({ tokens: [], finished: true })
+    await flush()
+    await flush()
+    const ebSrc = makeInert('Done.')
+    const ebFull = `${ebBase}\n${agentTag(PUB_FOOTER)}\n${ebSrc}`
+    ebEnv.env.itemsById.get('eb0').text = ebFull
+    ebEnv.env.rawById.set('eb0', { text: ebFull, vaultScan: { candidates: [candFor(ebFull, ebSrc, 'Done.')] } })
+    ebEnv.env.intervals[0].fn()
+    await flush()
+    await flush()
+    const ebReadingFolded = [ebEnv.env.window._talker.state.phase, ebEnv.env.window._talker.folded]
+    ebEnv.mediaSession.trigger('play') // read_stop while folded
+    const ebStoppedFolded = [ebEnv.env.window._talker.state.phase, ebEnv.env.window._talker.folded, ebEnv.env.window._key_buttons_pill.mark, ebEnv.env.createCalls.length]
+    // Earbud play/pause on kept draft (both expanded and folded) NEVER sends
+    ebEnv.mediaSession.trigger('play')
+    ebEnv.env.resolveMic()
+    await flush()
+    await flush()
+    ebEnv.env.sockets[1].open()
+    ebEnv.env.sockets[1].receive({ tokens: [{ text: 'keep me draft', is_final: true }] })
+    ebEnv.env.lastTrack.end() // capture fail -> draft + reveals once
+    const createsBeforeDraftEb = ebEnv.env.createCalls.length
+    ebEnv.mediaSession.trigger('play')
+    ebEnv.mediaSession.trigger('pause')
+    ebEnv.env.window._key_buttons_pill.press() // fold draft
+    ebEnv.mediaSession.trigger('play')
+    ebEnv.mediaSession.trigger('pause')
+    const ebDraftNoSend = [ebEnv.env.createCalls.length - createsBeforeDraftEb, ebEnv.env.window._talker.state.draft, ebEnv.env.window._talker.folded]
+    // Discard draft, refold, and pin second earbud tap during Starting (before resolveMic):
+    // cancels with 'Nothing heard.', 0 creates, stays folded
+    ebEnv.env.window._key_buttons_pill.press()
+    ebEnv.env.clickButton('Discard')
+    ebEnv.env.window._key_buttons_pill.press() // fold idle armed
+    const socketsBeforeStartTap = ebEnv.env.sockets.length
+    const createsBeforeStartTap = ebEnv.env.createCalls.length
+    ebEnv.mediaSession.trigger('play') // enters Starting (micReady: false)
+    const ebStarting = [ebEnv.env.window._talker.state.phase, ebEnv.env.window._talker.state.micReady, ebEnv.env.window._talker.folded]
+    ebEnv.mediaSession.trigger('play') // second command during Starting
+    const ebStartSecondTap = [
+      ebEnv.env.window._talker.state.phase,
+      ebEnv.env.window._talker.state.status,
+      ebEnv.env.window._talker.folded,
+      ebEnv.env.createCalls.length - createsBeforeStartTap,
+      ebEnv.env.sockets.length - socketsBeforeStartTap,
+    ]
+    check(
+      'VR4: earbud taps work through folded idle/listen/send/read_stop, NEVER send a kept draft, and pin second command during Starting',
+      [ebIdleArmed, ebListenFolded, ebReadingFolded, ebStoppedFolded, ebDraftNoSend, ebStarting, ebStartSecondTap],
+      [
+        [true, '', 'armed'],
+        ['listening', true, 'rec'],
+        ['reading', true],
+        ['idle', true, 'armed', 1],
+        [0, 'keep me draft', true],
+        ['listening', false, true],
+        ['idle', 'Nothing heard.', true, 0, 0],
+      ]
+    )
+
+    // VR5: Actionable failure reveals once, refold stays folded; real Close drops kept draft/quote/unnamed/media; toolbar losing pill reveals floating panel
+    const failEnv = makeStep1Env({ withMediaSession: true })
+    failEnv.env.window._voice_talk_target = () => ({ id: 'u1', saved_id: 'su1', label: null, name: null, unnamed: true })
+    failEnv.env.window._selection_quote = () => 'unnamed kept quote'
+    failEnv.ctx._init()
+    failEnv.env.window._key_buttons_pill.change({ drawn: true, height: 44, glass: customGlass, layer: 87 })
+    failEnv.env.window._key_buttons_pill.press() // open on unnamed item
+    failEnv.clickSwitch('earbuds')
+    failEnv.env.clickButton('Talk')
+    failEnv.env.resolveMic()
+    await flush()
+    await flush()
+    failEnv.env.sockets[0].open()
+    failEnv.env.window._key_buttons_pill.press() // fold while listening
+    failEnv.env.sockets[0].receive({ error_code: 500, error_type: 'server_error' }) // actionable FAIL while visible
+    const afterFailReveal = [failEnv.env.window._talker.folded, failEnv.env.panel().hidden, failEnv.env.window._talker.state.status]
+    // Record words + interrupt to create a real kept draft + quote on the unnamed item
+    failEnv.env.clickButton('Talk')
+    failEnv.env.resolveMic()
+    await flush()
+    await flush()
+    failEnv.env.sockets[1].open()
+    failEnv.env.sockets[1].receive({ tokens: [{ text: 'kept draft on unnamed', is_final: true }] })
+    failEnv.env.lastTrack.end()
+    failEnv.env.window._key_buttons_pill.press() // refold keeping draft + quote
+    const afterFailRefold = [
+      failEnv.env.window._talker.folded,
+      failEnv.env.panel().hidden,
+      failEnv.env.window._talker.state.draft,
+      failEnv.env.window._talker.state.quote,
+    ]
+    // Toolbar takes pill away while folded -> reveals floating panel with draft + quote intact!
+    failEnv.env.window._key_buttons_pill.change({ drawn: false, height: 0, glass: customGlass, layer: 87 })
+    const launcherOf = env => env.body.children.find(c => c.className === 'talker-launcher')
+    const afterHostLost = [
+      failEnv.env.window._talker.folded,
+      failEnv.env.panel().hidden,
+      failEnv.env.panel().className,
+      sheetOf(failEnv.env) === null,
+      launcherOf(failEnv.env).hidden,
+      failEnv.env.window._talker.state.open,
+      failEnv.env.window._talker.state.draft,
+      failEnv.env.window._talker.state.quote,
+    ]
+    // Re-dock and test real Close vs Fold (Close drops draft, quote, unnamed thread, and Media Session)
+    failEnv.env.window._key_buttons_pill.change({ drawn: true, height: 44, glass: customGlass, layer: 87 })
+    failEnv.env.clickButton('Close')
+    const afterRealClose = [
+      failEnv.env.window._talker.state.open,
+      failEnv.env.window._talker.folded,
+      failEnv.env.window._talker.state.thread,
+      failEnv.env.window._talker.state.draft,
+      failEnv.env.window._talker.state.quote,
+      failEnv.env.panel().hidden,
+      sheetOf(failEnv.env) === null,
+      failEnv.env.window._key_buttons_pill.on,
+      failEnv.env.window._key_buttons_pill.sheet,
+      failEnv.env.window._key_buttons_pill.title,
+      failEnv.mediaSession.handlers.size,
+    ]
+    check(
+      'VR5: failure while folded reveals once, host losing pill reveals floating panel, and real Close drops draft/quote/unnamed/media',
+      [afterFailReveal, afterFailRefold, afterHostLost, afterRealClose],
+      [
+        [false, false, 'Soniox service error. Try again shortly.'],
+        [true, true, 'kept draft on unnamed', 'unnamed kept quote'],
+        [false, false, 'talker-panel', true, true, true, 'kept draft on unnamed', 'unnamed kept quote'],
+        [false, false, null, '', '', true, true, false, false, 'Open voice chat', 0],
+      ]
+    )
+
+    // VR6: Wide docked cutoffs (651/652/760), quoted draft item-changed correction, muted Send (not primary), review toggle sends nothing, As new sends once
+    const wEnv = makeStep1Env({ withMediaSession: true })
+    let mockW = 651
+    const longItem = { id: 'long-1', saved_id: 'sv-long-1', label: '#very/long/project/path/7/0/2', name: '#very/long/project/path/7/0/2', text: '#very/long/project/path/7/0/2 hello' }
+    wEnv.env.setItem(longItem)
+    wEnv.env.window._voice_talk_target = () => ({ id: longItem.id, saved_id: longItem.saved_id, label: longItem.label, name: longItem.name })
+    wEnv.env.window._selection_quote = () => 'quoted spec line'
+    wEnv.env.onCreate = text => {
+      const it = { id: 'asnew-1', saved_id: 'sv-asnew-1', label: '#chat/vault/9', name: '#chat/vault/9', text: `#chat/vault/9 #_chat/vault\n${userTag}${text}` }
+      wEnv.env.setItem(it)
+      return it
+    }
+    wEnv.ctx._init()
+    wEnv.env.panel().getBoundingClientRect = () => ({ top: 330, bottom: 376, height: 46, width: mockW })
+    wEnv.env.window._key_buttons_pill.change({ drawn: true, height: 44, glass: customGlass, layer: 87 })
+    wEnv.env.window._key_buttons_pill.press() // open at 651 -> narrow
+    const cls651 = wEnv.env.panel().className
+    mockW = 652
+    wEnv.env.window.emit?.('resize')
+    wEnv.env.window._talker.sync()
+    const cls652 = wEnv.env.panel().className
+    mockW = 760
+    wEnv.env.window._talker.sync()
+    const cls760 = wEnv.env.panel().className
+    mockW = 669
+    wEnv.env.window._talker.sync()
+    // Record a quoted draft, then mutate item saved_id so Send refuses with item-changed instruction
+    wEnv.env.clickButton('Talk')
+    wEnv.env.resolveMic()
+    await flush()
+    await flush()
+    wEnv.env.sockets[0].open()
+    wEnv.env.sockets[0].receive({ tokens: [{ text: 'check both lists carefully', is_final: true }] })
+    wEnv.env.lastTrack.end()
+    // Normal draft at 669: Send has .send (NOT .primary, NOT .muted)
+    const sendBtnBefore = wEnv.env.panel().children[3].children[0]
+    const draftNormalSnap = [
+      sendBtnBefore.className.includes('send'),
+      sendBtnBefore.className.includes('primary'),
+      sendBtnBefore.className.includes('muted'),
+      wEnv.env.panel().children[0].children[0].textContent,
+      wEnv.env.panel().children[0].children[1].textContent,
+      wEnv.env.panel().children[0].children[2].hidden,
+    ]
+    // Mutate item saved_id and tap Send -> refused with _TALKER_DRAFT_PARENT_CHANGED_MSG
+    longItem.saved_id = 'sv-changed'
+    wEnv.env.clickButton('Send')
+    await flush()
+    const sendBtnAfter = wEnv.env.panel().children[3].children[0]
+    const headEl = wEnv.env.panel().children[0]
+    const txEl = wEnv.env.panel().children[1]
+    const statusEl = wEnv.env.panel().children[2]
+    const mismatchSnap = [
+      wEnv.env.createCalls.length,
+      headEl.children[0].textContent,
+      headEl.children[0].className,
+      headEl.children[1].textContent,
+      headEl.children[2].hidden, // quote mark moved from line 1 to line 2
+      statusEl.children[1].hidden, // line 2 quote mark visible
+      statusEl.children[2].children[0].textContent,
+      sendBtnAfter.className.includes('send'),
+      sendBtnAfter.className.includes('muted'),
+      sendBtnAfter.className.includes('primary'),
+      txEl.hidden,
+    ]
+    const mismatchAriaClosed = statusEl.getAttribute('aria-label')
+    // Tap message area (statusEl) -> opens review box with full instruction, quote & draft; sends nothing
+    statusEl.emit('click')
+    const mismatchAriaOpen = statusEl.getAttribute('aria-label')
+    const reviewOpenSnap = [
+      wEnv.env.createCalls.length,
+      wEnv.env.panel().className.includes('review-open'),
+      txEl.hidden,
+      txEl.children[0].className, // reviewNoteEl inserted first
+      txEl.children[0].textContent,
+      txEl.children[1].textContent, // finalEl with full quote + draft
+    ]
+    // Tap As new -> sends kept quote & words ONCE, enters waiting with Stop waiting (.after-send), closes review
+    wEnv.env.clickButton('As new')
+    await flush()
+    const afterAsNewSnap = [
+      wEnv.env.createCalls.length,
+      wEnv.env.createCalls[0]?.text,
+      wEnv.env.window._talker.state.phase,
+      wEnv.env.panel().className.includes('review-open'),
+      wEnv.env.panel().children[3].children[0].textContent,
+      wEnv.env.panel().children[3].children[0].className.includes('after-send'),
+    ]
+    const waitingAria = statusEl.getAttribute('aria-label')
+    wEnv.env.clickButton('Stop waiting')
+    const postCreateCancelStatus = wEnv.env.window._talker.state.status
+    const switchAriaAndTitles = collectButtons(wEnv.env.panel())
+      .filter(b => b.dataset?.talkerSwitch)
+      .map(b => [b.dataset.talkerSwitch, b.getAttribute('aria-label'), b.getAttribute('title')])
+
+    // F1: Starting, Listening, Finishing (empty & nonempty) in wide preview, wide review, and after restore from folded pill
+    const readWideListen = env => {
+      const p = env.panel()
+      const ph = p.children[0].children[0].textContent
+      const tx = p.children[1]
+      const st = p.children[2]
+      const l2Run = st.children[2].children[0]
+      return {
+        phase: ph,
+        l2: (l2Run.children[0]?.textContent || '') + (l2Run.children[1]?.textContent || ''),
+        txHidden: tx.hidden,
+        txFinal: tx.children[0]?.textContent || '',
+        txInterim: tx.children[1]?.textContent || '',
+        aria: st.getAttribute('aria-label'),
+      }
+    }
+    wEnv.env.window._selection_quote = () => ''
+    wEnv.env.clickButton('Talk') // Starting (empty)
+    const f1StartPreview = readWideListen(wEnv.env)
+    wEnv.env.panel().children[2].emit('click') // open review while Starting
+    const f1StartReview = readWideListen(wEnv.env)
+    wEnv.env.resolveMic()
+    await flush()
+    await flush()
+    wEnv.env.sockets[1].open() // Listening (empty)
+    const f1ListenEmpty = readWideListen(wEnv.env)
+    // Click Stop and send with NO words yet -> Finishing (empty): never Listening, never Speak now...
+    wEnv.env.clickButton('Stop and send')
+    const f1FinEmptyReview = readWideListen(wEnv.env)
+    wEnv.env.panel().children[2].emit('click') // close review -> preview
+    const f1FinEmptyPreview = readWideListen(wEnv.env)
+    wEnv.env.window._key_buttons_pill.press() // fold while Finishing empty
+    wEnv.env.window._key_buttons_pill.press() // restore while Finishing empty
+    const f1FinEmptyRestored = readWideListen(wEnv.env)
+    wEnv.env.clickButton('Cancel')
+    // Nonempty Finishing: words kept, state says Finishing in preview, review, and after restore
+    wEnv.env.clickButton('Talk')
+    wEnv.env.resolveMic()
+    await flush()
+    await flush()
+    wEnv.env.sockets[2].open()
+    wEnv.env.sockets[2].receive({ tokens: [{ text: 'keep these words', is_final: true }] })
+    wEnv.env.clickButton('Stop and send')
+    const f1FinWordsPreview = readWideListen(wEnv.env)
+    wEnv.env.panel().children[2].emit('click') // open review
+    const f1FinWordsReview = readWideListen(wEnv.env)
+    wEnv.env.window._key_buttons_pill.press() // fold while Finishing nonempty
+    wEnv.env.window._key_buttons_pill.press() // restore while Finishing nonempty
+    const f1FinWordsRestored = readWideListen(wEnv.env)
+    // Fold while Finishing, resize to 390 (narrow docked), and restore -> narrow header says Finishing (not Listening)
+    wEnv.env.window._key_buttons_pill.press()
+    mockW = 390
+    wEnv.env.window._key_buttons_pill.press()
+    const readNarrowListen = env => {
+      const p = env.panel()
+      return [
+        p.className,
+        p.children[0].children[0].textContent,
+        p.children[1].children[0]?.textContent || '',
+        p.children[1].children[1]?.textContent || '',
+        p.children[2].textContent,
+      ]
+    }
+    const f1FinNarrowRestore = readNarrowListen(wEnv.env)
+    // Fold while Finishing and lose toolbar -> floating fallback header also says Finishing
+    wEnv.env.window._key_buttons_pill.press()
+    wEnv.env.window._key_buttons_pill.change({ drawn: false, height: 0, glass: customGlass, layer: 87 })
+    const f1FinFloatingFallback = readNarrowListen(wEnv.env)
+    // Pocket cover during Finishing also says Finishing without exposing words
+    wEnv.clickSwitch('pocket')
+    const wCover = wEnv.env.body.children.find(c => c.className === 'talker-pocket-cover')
+    const f1FinPocketCover = [
+      wCover?.children[0]?.children[0]?.textContent ?? null,
+      wCover?.children[0]?.children[1]?.textContent ?? null,
+      (wCover?.textContent ?? '').includes('keep these words'),
+    ]
+    wEnv.env.clickButton('Cancel')
+
+    check(
+      'VR6: wide docked 651/652/760 cutoffs, quoted draft item-changed layout, switch product names, Starting/Listening/Finishing (wide, narrow restore, floating fallback, Pocket), review toggle, and As new -> Stop waiting',
+      [
+        cls651,
+        cls652,
+        cls760,
+        draftNormalSnap,
+        mismatchSnap,
+        reviewOpenSnap,
+        afterAsNewSnap,
+        [mismatchAriaClosed, mismatchAriaOpen, waitingAria],
+        postCreateCancelStatus,
+        switchAriaAndTitles,
+        [f1StartPreview.phase, f1StartPreview.l2, f1StartReview.txInterim],
+        [f1ListenEmpty.phase, f1ListenEmpty.l2, f1ListenEmpty.txInterim],
+        [f1FinEmptyReview.phase, f1FinEmptyReview.l2, f1FinEmptyReview.txInterim, f1FinEmptyPreview.phase, f1FinEmptyPreview.l2, f1FinEmptyRestored.phase, f1FinEmptyRestored.l2],
+        [f1FinWordsPreview.phase, f1FinWordsPreview.l2, f1FinWordsReview.txFinal, f1FinWordsReview.txInterim, f1FinWordsRestored.phase, f1FinWordsRestored.l2],
+        f1FinNarrowRestore,
+        f1FinFloatingFallback,
+        f1FinPocketCover,
+      ],
+      [
+        'talker-panel docked',
+        'talker-panel docked wide one-line',
+        'talker-panel docked wide wide-words one-line',
+        [true, false, false, 'Draft', '\u2026/path/7/0/2', false],
+        [0, 'Item changed.', 'talker-phase warn', '\u2026/path/7/0/2', true, false, 'Send as new, or discard.', true, true, false, true],
+        [0, true, false, 'talker-review-note warn', 'This item changed. Send as new, or discard.', '"quoted spec line" check both lists carefully'],
+        [1, '/vault [voice] "quoted spec line" check both lists carefully', 'waiting', false, 'Stop waiting', true],
+        [
+          'Quoted: Send as new, or discard. Show full message',
+          'Quoted: Send as new, or discard. Hide full message',
+          'Waiting for reply. Show full message',
+        ],
+        'Cancelled (chat continues).',
+        [
+          ['sounds', 'Sounds', 'Sounds'],
+          ['earbuds', 'Earbuds', 'Earbuds'],
+          ['media', 'Media', 'Media: quiet waiting'],
+          ['pocket', 'Pocket', 'Pocket: cover the screen'],
+        ],
+        ['Starting', 'Starting microphone...', 'Starting microphone...'],
+        ['Listening', 'Speak now...', 'Speak now...'],
+        ['Finishing', 'Finishing...', 'Finishing...', 'Finishing', 'Finishing...', 'Finishing', 'Finishing...'],
+        ['Finishing', 'keep these words', 'keep these words', '', 'Finishing', 'keep these words'],
+        ['talker-panel docked', 'Finishing', 'keep these words', '', 'Finishing...'],
+        ['talker-panel', 'Finishing', 'keep these words', '', 'Finishing...'],
+        ['Finishing', 'Finishing...', false],
+      ]
+    )
+
+    // VR7: Sitting-2 cleanup (Discard, folded spoken cancel, wide->Close->narrow, wide->undock)
+    //      and key-prompt reveal (visible + deferred hidden)
+    const cEnv = makeStep1Env({ withMediaSession: true })
+    let cW = 669
+    let cTarget = { id: 'one-1', saved_id: 's1', label: '#one', name: '#one' }
+    cEnv.env.window._voice_talk_target = () => cTarget
+    cEnv.env.window._selection_quote = () => 'secret quote'
+    cEnv.ctx._init()
+    cEnv.env.panel().getBoundingClientRect = () => ({ top: 330, bottom: 376, height: 46, width: cW })
+    cEnv.env.window._key_buttons_pill.change({ drawn: true, height: 44, glass: customGlass, layer: 87 })
+    cEnv.env.window._key_buttons_pill.press()
+    const cPanel = cEnv.env.panel()
+    const cTargetEl = cPanel.children[0].children[1]
+    const cTxEl = cPanel.children[1]
+    const cStatusEl = cPanel.children[2]
+    const readHiddenText = () => {
+      const l2Quote = cStatusEl.children[1]
+      const l2Body = cStatusEl.children[2]
+      return {
+        txHidden: cTxEl.hidden,
+        txText: cTxEl.textContent,
+        statusHidden: cStatusEl.hidden,
+        statusBody: l2Body ? l2Body.textContent : cStatusEl.textContent,
+        l2QuoteHidden: l2Quote ? !!l2Quote.hidden : true,
+        role: cStatusEl.getAttribute('role'),
+        tabindex: cStatusEl.getAttribute('tabindex'),
+        expanded: cStatusEl.getAttribute('aria-expanded'),
+        aria: cStatusEl.getAttribute('aria-label'),
+        title: cStatusEl.getAttribute('title'),
+        targetTitle: cTargetEl.getAttribute('title'),
+      }
+    }
+    // (a) Open quoted draft review -> Discard clears hidden transcript & line-2 spans + statusEl attrs
+    cEnv.env.clickButton('Talk')
+    cEnv.env.resolveMic()
+    await flush()
+    await flush()
+    cEnv.env.sockets[0].open()
+    cEnv.env.sockets[0].receive({ tokens: [{ text: 'private draft words', is_final: true }] })
+    cEnv.env.lastTrack.end()
+    cStatusEl.emit('click') // open review
+    const beforeDiscardTx = cTxEl.textContent
+    cEnv.env.clickButton('Discard')
+    const afterDiscard = readHiddenText()
+
+    // (b) Open review while listening -> fold -> spoken "cancel message" clears hidden preview & review
+    cEnv.env.clickButton('Talk')
+    cEnv.env.resolveMic()
+    await flush()
+    await flush()
+    cEnv.env.sockets[1].open()
+    cEnv.env.sockets[1].receive({ tokens: [{ text: 'private spoken words ', is_final: true }] })
+    cStatusEl.emit('click') // open review
+    cEnv.env.window._key_buttons_pill.press() // fold while review open
+    const whileFoldedCancel = readHiddenText()
+    cEnv.env.sockets[1].receive({ tokens: [{ text: 'cancel message', is_final: true }, { text: '<end>', is_final: true }] })
+    const afterSpokenCancelFolded = [cEnv.env.window._talker.state.phase, cEnv.env.window._talker.state.status, readHiddenText().txText, readHiddenText().statusBody]
+    cEnv.env.window._key_buttons_pill.press() // restore after spoken cancel
+    const afterSpokenCancelRestored = [
+      cTxEl.hidden,
+      cTxEl.textContent,
+      cStatusEl.textContent.includes('private spoken words'),
+      cStatusEl.textContent.includes('Message cancelled.'),
+      cStatusEl.getAttribute('aria-label'),
+    ]
+
+    // (c) Open wide review on #one -> Close -> resize to 390 -> open on #two: plain status, no stale attrs or title
+    cStatusEl.emit('click') // open review on #one
+    cEnv.env.clickButton('Close')
+    cW = 390
+    cTarget = { id: 'two-2', saved_id: 's2', label: '#two', name: '#two' }
+    cEnv.env.window._key_buttons_pill.press()
+    const afterWideCloseNarrow = [cTargetEl.textContent, readHiddenText()]
+    // Direct wide -> undock (host loses pill while wide review open) also cleans up via the same path
+    cW = 669
+    cEnv.env.window._talker.sync()
+    cEnv.env.window._talker.state = { ...cEnv.env.window._talker.state, status: 'Network error.' }
+    cEnv.env.window._talker.sync()
+    cStatusEl.emit('click') // open wide review
+    const wideErrorAria = cStatusEl.getAttribute('aria-label')
+    cEnv.env.window._key_buttons_pill.change({ drawn: false, height: 0, glass: customGlass, layer: 87 })
+    const afterWideUndock = readHiddenText()
+
+    // (d) F4: Folded idle with no keys + Earbuds armed -> earbud play reveals ONCE (visible confirm & cancel, deferred hidden)
+    const kEnv = makeStep1Env({ storageInit: {}, withMediaSession: true })
+    let modalSeq = ['sk-soniox', 'sk-xai']
+    kEnv.env.window._modal = async () => (modalSeq.length ? modalSeq.shift() : null)
+    kEnv.ctx._init()
+    kEnv.env.window._key_buttons_pill.change({ drawn: true, height: 44, glass: customGlass, layer: 87 })
+    kEnv.env.window._key_buttons_pill.press()
+    kEnv.clickSwitch('earbuds')
+    kEnv.env.window._key_buttons_pill.press() // fold while idle armed, no keys
+    kEnv.mediaSession.trigger('play') // enters promptKeysThen -> reveals ONCE immediately while visible
+    const keyRevealOnEnter = [kEnv.env.window._talker.folded, kEnv.env.panel().hidden, kEnv.env.window._talker.state.status]
+    await flush()
+    await flush()
+    const keyAfterSave = [kEnv.env.window._talker.folded, kEnv.env.panel().hidden, kEnv.env.window._talker.state.status]
+    // Refold after save -> ordinary status updates do NOT reopen
+    kEnv.env.window._key_buttons_pill.press()
+    kEnv.env.window._talker.state = { ...kEnv.env.window._talker.state, status: 'Idle note.' }
+    kEnv.env.window._talker.sync()
+    const stayedFoldedAfterStatus = [kEnv.env.window._talker.folded, kEnv.env.panel().hidden]
+    // Clear keys while folded, cancel modal -> reveals ONCE and shows 'Keys not saved.' in visible panel
+    kEnv.env.storage.removeItem('mindpage_soniox_api_key')
+    kEnv.env.storage.removeItem('mindpage_xai_api_key')
+    modalSeq = [null]
+    kEnv.mediaSession.trigger('play')
+    await flush()
+    await flush()
+    const keyAfterCancel = [kEnv.env.window._talker.folded, kEnv.env.panel().hidden, kEnv.env.window._talker.state.status, stayedFoldedAfterStatus]
+    // Refold and test hidden defer: promptKeysThen while hidden defers reveal until return, and refolding stays folded
+    kEnv.env.window._key_buttons_pill.press() // fold
+    kEnv.env.document.visibilityState = 'hidden'
+    modalSeq = [null]
+    kEnv.env.window._voice_talk()
+    await flush()
+    await flush()
+    const keyWhileHidden = [kEnv.env.window._talker.folded, kEnv.env.panel().hidden, kEnv.env.window._talker.state.status]
+    kEnv.env.document.visibilityState = 'visible'
+    kEnv.env.document.emit('visibilitychange')
+    const keyAfterReturn = [kEnv.env.window._talker.folded, kEnv.env.panel().hidden, kEnv.env.window._talker.state.status]
+    kEnv.env.window._key_buttons_pill.press() // refold
+    kEnv.env.document.visibilityState = 'hidden'
+    kEnv.env.document.emit('visibilitychange')
+    kEnv.env.document.visibilityState = 'visible'
+    kEnv.env.document.emit('visibilitychange')
+    const keyAfterSecondReturn = [kEnv.env.window._talker.folded, kEnv.env.panel().hidden]
+
+    check(
+      'VR7: Discard/folded-cancel/Close/undock clear hidden text & wide attrs, and key prompts reveal once (deferred if hidden)',
+      [
+        beforeDiscardTx.includes('private draft words') && beforeDiscardTx.includes('secret quote'),
+        afterDiscard,
+        [whileFoldedCancel.txText, whileFoldedCancel.statusBody, whileFoldedCancel.role],
+        afterSpokenCancelFolded,
+        afterSpokenCancelRestored,
+        afterWideCloseNarrow,
+        wideErrorAria,
+        [afterWideUndock.role, afterWideUndock.tabindex, afterWideUndock.expanded, afterWideUndock.aria, afterWideUndock.title, afterWideUndock.targetTitle],
+        [keyRevealOnEnter, keyAfterSave, keyAfterCancel, keyWhileHidden, keyAfterReturn, keyAfterSecondReturn],
+      ],
+      [
+        true,
+        { txHidden: true, txText: '', statusHidden: true, statusBody: '', l2QuoteHidden: true, role: null, tabindex: null, expanded: null, aria: null, title: null, targetTitle: 'Go to #one' },
+        ['', '', null],
+        ['idle', 'Message cancelled.', '', ''],
+        [true, '', false, true, 'Message cancelled. Show full message'],
+        ['#two', { txHidden: true, txText: '', statusHidden: true, statusBody: '', l2QuoteHidden: true, role: null, tabindex: null, expanded: null, aria: null, title: null, targetTitle: null }],
+        'Network error. Hide full message',
+        [null, null, null, null, null, null],
+        [
+          [false, false, 'API keys needed.'],
+          [false, false, 'Keys saved. Tap Talk to start.'],
+          [false, false, 'Keys not saved.', [true, true]],
+          [true, true, 'Keys not saved.'],
+          [false, false, 'Keys not saved.'],
+          [true, true],
+        ],
+      ]
     )
   }
 

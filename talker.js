@@ -7,16 +7,17 @@
 // `window._customize_child` (such as `todoer`) for follow-ups.
 //
 // Pipeline:
-// - Toolbar pill and fallback launcher: offers one button as data (`{ name, icon, box, label,
-//   title, on, sheet, press, change }`) on `window._key_buttons_pill` and calls
-//   `window._key_buttons?.pill?.()` whenever `talker` owns `window._voice_talk` on a writable
-//   non-shared page (withdrawing it otherwise or on disposal). `key_buttons` draws the pill in
-//   the full-width bottom strip and reports `{ drawn, height, glass, layer }` through `change`
-//   whenever drawn state, toolbar height (one or two floors), backdrop glass, or glass `layer`
-//   changes (including `drawn: false` on desktop lower-right layout, keyboard up, too-narrow
-//   width, or disposal). Neither item reads the other's elements or classes. While the pill is
-//   drawn, the round launcher hides, the pill lights while open and closes an idle panel by the
-//   same path as Close, and the panel docks full-width on top of the toolbar: while open and
+// - Toolbar pill and fallback launcher: offers one button as data (`{ name, icon, box, fill,
+//   label, title, on, sheet, tint, mark, press, change }`) on `window._key_buttons_pill` and
+//   calls `window._key_buttons?.pill?.()` whenever `talker` owns `window._voice_talk` on a
+//   writable non-shared page (withdrawing it otherwise or on disposal). `key_buttons` draws the
+//   pill in the full-width bottom strip and reports `{ drawn, height, glass, layer, owns }`
+//   through `change` whenever drawn state, toolbar height (one or two floors), backdrop glass,
+//   or glass `layer` changes (including `drawn: false` on desktop lower-right layout, keyboard
+//   up, too-narrow width, or disposal). Neither item reads the other's elements or classes.
+//   While the pill is drawn, the round launcher hides, tapping the pill opens the panel, folds
+//   an open panel without closing the session, and restores a folded panel (explicit Close ends
+//   the session), and the panel docks full-width on top of the toolbar: while open, expanded and
 //   docked, `sheet` is true on the registration and a single `.talker-sheet` element on the
 //   reported `layer` carries the unified frosted glass (tint, blur, top border, upward shadow)
 //   from the panel's top edge to the window's bottom (following panel height via synchronous
@@ -563,6 +564,17 @@ const _TALKER_ICONS = {
   fold: 'M4 6l4 4 4-4',
   open: 'M4 10l4-4 4 4',
   dots: 'M2.2 8a1.3 1.3 0 1 0 2.6 0a1.3 1.3 0 1 0-2.6 0M6.7 8a1.3 1.3 0 1 0 2.6 0a1.3 1.3 0 1 0-2.6 0M11.2 8a1.3 1.3 0 1 0 2.6 0a1.3 1.3 0 1 0-2.6 0',
+}
+const _TALKER_ACTION_ICON = {
+  talk: 'mic',
+  send: 'send',
+  send_draft: 'send',
+  play: 'play',
+  discard_draft: 'discard',
+  cancel: 'cancel',
+  read_prev: 'prev',
+  read_next: 'next',
+  read_stop: 'stop',
 }
 const _talker_svg = path =>
   '<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="' +
@@ -1239,7 +1251,7 @@ function _talker_css(glass = _TALKER_GLASS_DEFAULT, barHeight = 44, sheetLayer =
   color: rgba(242, 242, 245, 0.82);
 }
 .talker-panel.docked.wide .talker-btn.gap-before { margin-left: 10px; }
-.talker-panel.docked.wide .talker-btn.after-send { margin-left: 152px; }
+.talker-panel.docked.wide .talker-btn.after-send { margin-left: 200px; }
 .talker-panel.docked.wide .talker-switch .talker-face {
   width: 32px;
   background: rgba(255, 255, 255, 0.11);
@@ -3186,6 +3198,12 @@ function _talker_short_target(full, maxLen = 18) {
   return '\u2026/' + tail
 }
 
+const _talker_listen_word = st => (st?.finalizing ? 'Finishing' : st?.micReady ? 'Listening' : 'Starting')
+const _talker_listen_text = st =>
+  st.finalText || st.interimText
+    ? [st.finalText, st.interimText]
+    : ['', st.finalizing ? 'Finishing...' : st.micReady ? 'Speak now...' : 'Starting microphone...']
+
 function _talker_pill_view(state, { folded = false, drawn = false, armed = false } = {}) {
   if (!state?.open) {
     return {
@@ -3234,7 +3252,7 @@ function _talker_pill_view(state, { folded = false, drawn = false, armed = false
       mark: live ? 'rec' : '',
       icon: _TALKER_MIC_PATH,
       fill: false,
-      label: state.finalizing ? 'Finishing' : state.micReady ? 'Listening' : 'Starting',
+      label: _talker_listen_word(state),
       title: state.finalizing
         ? 'Finishing recording, show voice controls'
         : state.micReady
@@ -4028,7 +4046,7 @@ function _talker_create() {
   let pocketHoldTouchId = null
   let pocketStartX = null
   let pocketStartY = null
-  let pillHost = { drawn: false, height: 0, glass: { ..._TALKER_GLASS_DEFAULT }, layer: _TALKER_LAYER_DEFAULT }
+  let pillHost = { drawn: false, height: 0, glass: { ..._TALKER_GLASS_DEFAULT }, layer: _TALKER_LAYER_DEFAULT, owns: null }
   let ownPill = null
   let lastPillSig = ''
   let folded = false
@@ -4036,6 +4054,7 @@ function _talker_create() {
   let transcriptOpen = false
   let wideMode = false
   let wideWords = false
+  let wideMeasured = false
   let reviewable = false
   let wideStatusMounted = false
   let sheetMounted = false
@@ -4198,7 +4217,7 @@ function _talker_create() {
     btn.dataset.talkerSwitch = switchId
     fillFace(btn, label, _TALKER_ICONS[switchId])
     btn.setAttribute('title', title || label)
-    btn.setAttribute('aria-label', title || label)
+    btn.setAttribute('aria-label', label)
     btn.setAttribute('aria-pressed', 'false')
     const runSwitch = () => {
       if (self.disposed || !_talker_live()) return
@@ -4549,6 +4568,11 @@ function _talker_create() {
   }
   const isNodeInOwnUi = node => {
     if (!node || node === window || node === document) return false
+    if (pillHost.drawn && typeof pillHost.owns == 'function') {
+      try {
+        if (pillHost.owns(node)) return true
+      } catch {}
+    }
     for (const root of [panel, launcher, cover]) {
       if (!root) continue
       if (node === root) return true
@@ -6225,7 +6249,7 @@ function _talker_create() {
       document.body.appendChild(cover)
       coverMounted = true
     }
-    coverPhaseEl.textContent = _TALKER_PHASE_LABEL[st.phase] ?? 'Voice'
+    coverPhaseEl.textContent = st.phase === 'listening' ? _talker_listen_word(st) : _TALKER_PHASE_LABEL[st.phase] ?? 'Voice'
     coverStatusEl.hidden = !st.status
     coverStatusEl.textContent = st.status
     const showWakeWarn =
@@ -6296,7 +6320,10 @@ function _talker_create() {
     const w = pillHost.drawn ? measurePanelWidth() : 0
     const nextWide = !!(pillHost.drawn && w >= _TALKER_ROW_MIN_W)
     const nextWords = !!(nextWide && w >= _TALKER_WORDS_MIN_W)
+    wideMeasured = true
     if (nextWide !== wideMode || nextWords !== wideWords) {
+      wideMode = nextWide
+      wideWords = nextWords
       render()
       return
     }
@@ -6358,6 +6385,7 @@ function _talker_create() {
     const height = drawn && Number.isFinite(rawH) && rawH > 0 ? Math.min(400, Math.round(rawH)) : 0
     const glass = _talker_sanitize_glass(info?.glass)
     const layer = _talker_sanitize_layer(info?.layer)
+    const owns = drawn && typeof info?.owns == 'function' ? info.owns : null
     const same =
       pillHost.drawn === drawn &&
       pillHost.height === height &&
@@ -6367,8 +6395,12 @@ function _talker_create() {
       pillHost.glass.border === glass.border &&
       pillHost.glass.shadow === glass.shadow &&
       pillHost.glass.shadow_blur === glass.shadow_blur
-    if (same) return
-    pillHost = { drawn, height, glass, layer }
+    if (same) {
+      pillHost.owns = owns
+      return
+    }
+    wideMeasured = false
+    pillHost = { drawn, height, glass, layer, owns }
     if (_talker_live()) render()
   }
 
@@ -6376,7 +6408,8 @@ function _talker_create() {
     const prev = ownPill
     ownPill = null
     lastPillSig = ''
-    pillHost = { drawn: false, height: 0, glass: pillHost.glass, layer: pillHost.layer }
+    wideMeasured = false
+    pillHost = { drawn: false, height: 0, glass: pillHost.glass, layer: pillHost.layer, owns: null }
     if (prev) prev.sheet = false
     if (prev && window._key_buttons_pill === prev) {
       delete window._key_buttons_pill
@@ -6486,33 +6519,62 @@ function _talker_create() {
       pillDrawn: pillHost.drawn,
     })
     renderCover()
+    const clearStatusAttrs = () => {
+      if (typeof statusEl.removeAttribute == 'function') {
+        for (const a of ['role', 'tabindex', 'aria-expanded', 'aria-label', 'title']) statusEl.removeAttribute(a)
+      }
+    }
+    const clearTranscriptView = () => {
+      reviewNoteEl.remove()
+      reviewNoteEl.textContent = ''
+      transcriptEl.hidden = true
+      finalEl.textContent = ''
+      interimEl.textContent = ''
+    }
+    const clearWideUi = () => {
+      if (wideStatusMounted) {
+        while (statusEl.firstChild) statusEl.removeChild(statusEl.firstChild)
+        wideStatusMounted = false
+      }
+      clearStatusAttrs()
+      if (typeof targetEl.removeAttribute == 'function') targetEl.removeAttribute('title')
+      l2Final.textContent = ''
+      l2Interim.textContent = ''
+      l2Text.textContent = ''
+      quoteEl.hidden = true
+      l2Quote.hidden = true
+      reviewable = false
+      transcriptOpen = false
+    }
     if (panelHidden) {
       panel.className = pillHost.drawn ? 'talker-panel docked' : 'talker-panel'
       wideMode = false
       wideWords = false
-      transcriptOpen = false
-      reviewable = false
+      wideMeasured = false
       unmountSheet()
-      if (!st.open) {
-        reviewNoteEl.remove()
-        transcriptEl.hidden = true
-        finalEl.textContent = ''
-        interimEl.textContent = ''
-        if (wideStatusMounted) {
-          while (statusEl.firstChild) statusEl.removeChild(statusEl.firstChild)
-          wideStatusMounted = false
-        }
-        statusEl.className = 'talker-status'
-        statusEl.hidden = true
-        statusEl.textContent = ''
-      }
+      clearWideUi()
+      clearTranscriptView()
+      statusEl.className = 'talker-status'
+      statusEl.hidden = true
+      statusEl.textContent = ''
       return
     }
-    panel.className = pillHost.drawn ? 'talker-panel docked' : 'talker-panel'
-    const panelW = pillHost.drawn ? measurePanelWidth() : 0
-    wideMode = !!(pillHost.drawn && panelW >= _TALKER_ROW_MIN_W)
-    wideWords = !!(wideMode && panelW >= _TALKER_WORDS_MIN_W)
-    if (!wideMode) transcriptOpen = false
+    if (!pillHost.drawn) {
+      panel.className = 'talker-panel'
+      wideMode = false
+      wideWords = false
+      wideMeasured = false
+    } else if (!wideMeasured) {
+      if (!panel.className.includes('docked')) panel.className = 'talker-panel docked'
+      const panelW = measurePanelWidth()
+      wideMode = panelW >= _TALKER_ROW_MIN_W
+      wideWords = wideMode && panelW >= _TALKER_WORDS_MIN_W
+      wideMeasured = true
+    }
+    if (!wideMode) {
+      panel.className = pillHost.drawn ? 'talker-panel docked' : 'talker-panel'
+      transcriptOpen = false
+    }
 
     const fullTarget =
       st.phase === 'reading'
@@ -6544,42 +6606,27 @@ function _talker_create() {
       !!st.status &&
       st.status !== _TALKER_DRAFT_STOPPED_MSG &&
       st.status !== _TALKER_DRAFT_HIDDEN_MSG
+    const [listenFinal, listenInterim] = st.phase === 'listening' ? _talker_listen_text(st) : ['', '']
 
     if (!wideMode) {
-      reviewable = false
+      clearWideUi()
       phaseEl.hidden = false
       phaseEl.className = 'talker-phase'
-      phaseEl.textContent = _TALKER_PHASE_LABEL[st.phase] ?? 'Voice'
-      quoteEl.hidden = true
-      reviewNoteEl.remove()
+      phaseEl.textContent = st.phase === 'listening' ? _talker_listen_word(st) : _TALKER_PHASE_LABEL[st.phase] ?? 'Voice'
       if (st.phase === 'listening') {
+        reviewNoteEl.remove()
+        reviewNoteEl.textContent = ''
         transcriptEl.hidden = false
-        if (st.finalText || st.interimText) {
-          finalEl.textContent = quotePrefix + st.finalText
-          interimEl.textContent = st.interimText
-        } else {
-          finalEl.textContent = quotePrefix
-          interimEl.textContent = st.micReady ? 'Speak now...' : 'Starting microphone...'
-        }
+        finalEl.textContent = quotePrefix + listenFinal
+        interimEl.textContent = listenInterim
       } else if (isDraft) {
+        reviewNoteEl.remove()
+        reviewNoteEl.textContent = ''
         transcriptEl.hidden = false
         finalEl.textContent = quotePrefix + st.draft
         interimEl.textContent = ''
       } else {
-        transcriptEl.hidden = true
-        finalEl.textContent = ''
-        interimEl.textContent = ''
-      }
-      if (wideStatusMounted) {
-        while (statusEl.firstChild) statusEl.removeChild(statusEl.firstChild)
-        wideStatusMounted = false
-        if (typeof statusEl.removeAttribute == 'function') {
-          statusEl.removeAttribute('role')
-          statusEl.removeAttribute('tabindex')
-          statusEl.removeAttribute('aria-expanded')
-          statusEl.removeAttribute('aria-label')
-          statusEl.removeAttribute('title')
-        }
+        clearTranscriptView()
       }
       statusEl.className = showHint ? 'talker-status talker-hint' : 'talker-status'
       statusEl.hidden = !statusText
@@ -6598,9 +6645,11 @@ function _talker_create() {
           ? 'Item changed.'
           : isDraft
             ? 'Draft'
-            : st.phase === 'idle'
-              ? ''
-              : _TALKER_PHASE_LABEL[st.phase] ?? ''
+            : st.phase === 'listening'
+              ? _talker_listen_word(st)
+              : st.phase === 'idle'
+                ? ''
+                : _TALKER_PHASE_LABEL[st.phase] ?? ''
       phaseEl.hidden = !stateWord
       phaseEl.className = isDraftInstruction ? 'talker-phase warn' : 'talker-phase'
       phaseEl.textContent = stateWord
@@ -6620,13 +6669,9 @@ function _talker_create() {
           l2Text.remove()
           l2Body.appendChild(l2Run)
         }
-        if (st.finalText || st.interimText) {
-          l2Final.textContent = st.finalText
-          l2Interim.textContent = st.interimText
-        } else {
-          l2Final.textContent = ''
-          l2Interim.textContent = st.micReady ? 'Speak now...' : 'Starting microphone...'
-        }
+        l2Text.textContent = ''
+        l2Final.textContent = listenFinal
+        l2Interim.textContent = listenInterim
         statusEl.className = 'talker-status tappable'
       } else {
         l2Body.dataset.mode = 'from'
@@ -6634,13 +6679,17 @@ function _talker_create() {
           l2Run.remove()
           l2Body.appendChild(l2Text)
         }
-        l2Text.textContent = isDraftMismatch
-          ? 'Send as new, or discard.'
-          : isDraftInstruction
-            ? st.status
-            : isDraft
-              ? st.draft
-              : statusText
+        l2Final.textContent = ''
+        l2Interim.textContent = ''
+        l2Text.textContent = !hasL2
+          ? ''
+          : isDraftMismatch
+            ? 'Send as new, or discard.'
+            : isDraftInstruction
+              ? st.status
+              : isDraft
+                ? st.draft
+                : statusText
         statusEl.className =
           'talker-status' +
           (isDraftInstruction ? ' warn' : isDraft ? '' : ' detail') +
@@ -6651,8 +6700,16 @@ function _talker_create() {
         statusEl.setAttribute('tabindex', '0')
         statusEl.setAttribute('aria-expanded', transcriptOpen ? 'true' : 'false')
         const tip = transcriptOpen ? 'Hide full message' : 'Show full message'
-        statusEl.setAttribute('aria-label', tip)
+        const l2Summary = (
+          st.phase === 'listening'
+            ? listenFinal + listenInterim
+            : (l2Quote.hidden ? '' : 'Quoted: ') + l2Text.textContent
+        ).trim()
+        const cleanSummary = l2Summary.replace(/\.+$/, '')
+        statusEl.setAttribute('aria-label', cleanSummary ? `${cleanSummary}. ${tip}` : tip)
         statusEl.setAttribute('title', tip)
+      } else {
+        clearStatusAttrs()
       }
       if (transcriptOpen) {
         transcriptEl.hidden = false
@@ -6662,15 +6719,11 @@ function _talker_create() {
           if (reviewNoteEl.parentNode !== transcriptEl) transcriptEl.insertBefore(reviewNoteEl, finalEl)
         } else {
           reviewNoteEl.remove()
+          reviewNoteEl.textContent = ''
         }
         if (st.phase === 'listening') {
-          if (st.finalText || st.interimText) {
-            finalEl.textContent = quotePrefix + st.finalText
-            interimEl.textContent = st.interimText
-          } else {
-            finalEl.textContent = quotePrefix
-            interimEl.textContent = st.micReady ? 'Speak now...' : 'Starting microphone...'
-          }
+          finalEl.textContent = quotePrefix + listenFinal
+          interimEl.textContent = listenInterim
         } else if (isDraft) {
           finalEl.textContent = quotePrefix + st.draft
           interimEl.textContent = ''
@@ -6679,8 +6732,7 @@ function _talker_create() {
           interimEl.textContent = ''
         }
       } else {
-        reviewNoteEl.remove()
-        transcriptEl.hidden = true
+        clearTranscriptView()
       }
     }
 
@@ -6744,18 +6796,13 @@ function _talker_create() {
         const isMain = !!spec.primary || isSendDraft
         const isWaitCancel = spec.id === 'cancel' && btnState.phase === 'waiting'
         const isWordOnly = spec.id === 'tell_me' || spec.id === 'new_chat' || spec.id === 'send_draft_new' || isWaitCancel
-        const isIconOnly = !isMain && !isWordOnly
-        const iconKey =
-          spec.id === 'talk' ? 'mic'
-            : spec.id === 'send' || isSendDraft ? 'send'
-              : spec.id === 'play' ? 'play'
-                : spec.id === 'discard_draft' ? 'discard'
-                  : spec.id === 'cancel' && !isWaitCancel ? 'cancel'
-                    : spec.id === 'read_toggle' ? (spec.label === 'Resume' ? 'resume' : 'pause')
-                      : spec.id === 'read_prev' ? 'prev'
-                        : spec.id === 'read_next' ? 'next'
-                          : spec.id === 'read_stop' ? 'stop'
-                            : null
+        const iconKey = isWaitCancel
+          ? null
+          : spec.id === 'read_toggle'
+            ? spec.label === 'Resume'
+              ? 'resume'
+              : 'pause'
+            : _TALKER_ACTION_ICON[spec.id] ?? null
         btn.className =
           'talker-btn' +
           (spec.primary ? ' primary' : '') +
@@ -6821,6 +6868,7 @@ function _talker_create() {
     if (self.disposed || !_talker_live()) return
     const prev = self.state
     self.state = _talker_transition(prev, event)
+    if (folded && self.state.open && event?.type === 'TRANSCRIPT') return
     if (!self.state.open || (!prev.open && self.state.open)) {
       pocketOn = false
       cancelPocketHold()
@@ -6831,6 +6879,7 @@ function _talker_create() {
       const shouldReveal =
         (!prev.draft && !!self.state.draft) ||
         event?.type === 'FAIL' ||
+        !!opts?.reveal ||
         (event?.type === 'OPEN_IDLE' && opts?.tone === 'fail') ||
         (event?.type === 'READ_STAGE' && event.readStage === 'paused' && event.status === 'Tap Resume to continue.')
       if (shouldReveal) {
@@ -7835,7 +7884,7 @@ function _talker_create() {
     const runGen = ++gen
     pendingPromptGen = runGen
     let unlocked = false
-    dispatch({ ...openEvent, type: 'OPEN_IDLE', status })
+    dispatch({ ...openEvent, type: 'OPEN_IDLE', status }, { reveal: true })
     _talker_ensure_keys(_talker_default_storage(), window._modal, {
       ...(unlockOnConfirm
         ? {
@@ -8067,12 +8116,12 @@ function _talker_create() {
       if (self.state.open && isMediaActive()) startKeepaliveAudio()
     } else if (action === 'cancel') {
       resumeToneAudio()
-      const wasWaiting = self.state.phase === 'waiting'
+      const hadChat = self.state.phase === 'waiting' && !!self.state.chatId
       gen++
       stopActivity()
       dispatch({
         type: 'CANCEL',
-        status: typeof opts?.status == 'string' ? opts.status : wasWaiting ? 'Cancelled (chat continues).' : 'Cancelled.',
+        status: typeof opts?.status == 'string' ? opts.status : hadChat ? 'Cancelled (chat continues).' : 'Cancelled.',
       })
       if (self.state.open && isMediaActive()) startKeepaliveAudio()
     } else if (action === 'keys') {
@@ -8613,7 +8662,10 @@ function _talker_create() {
     if (window._voice_talk === voiceTalk) delete window._voice_talk
     if (window._talker === self) delete window._talker
   }
-  self.sync = render
+  self.sync = () => {
+    wideMeasured = false
+    render()
+  }
   self.targetChangedFn = syncSelectedTarget
 
   window._talker = self
