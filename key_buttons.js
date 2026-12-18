@@ -212,14 +212,24 @@ const key_buttons_keyboard_open = win => {
   return !!view && view.scale <= 1.01 && win.innerHeight - view.height > KEY_BUTTONS_KEYBOARD_PX
 }
 const key_buttons_device = win => !!win.matchMedia?.(KEY_BUTTONS_DEVICE).matches
-// an element that takes typed text: a keyboard on the screen belongs to one (a frame may hold
-// one, so a focused frame counts)
-const key_buttons_editable = element =>
-  !!element &&
-  (element.tagName == 'TEXTAREA' ||
-    (element.tagName == 'INPUT' && !/^(button|checkbox|color|file|hidden|image|radio|range|reset|submit)$/i.test(element.type ?? '')) ||
-    element.tagName == 'IFRAME' ||
-    element.isContentEditable === true)
+// an element that takes typed text: a keyboard on the screen belongs to one. For an IFRAME,
+// follow same-origin contentDocument.activeElement (bounded); cross-origin frames and frames
+// without a focused text field return false so a tapped chart/embed does not hold the rule open
+const key_buttons_editable = element => {
+  for (let depth = 0; element && element.tagName == 'IFRAME' && depth < 4; depth++) {
+    try {
+      element = element.contentDocument?.activeElement ?? null
+    } catch {
+      return false
+    }
+  }
+  return (
+    !!element &&
+    (element.tagName == 'TEXTAREA' ||
+      (element.tagName == 'INPUT' && !/^(button|checkbox|color|file|hidden|image|radio|range|reset|submit)$/i.test(element.type ?? '')) ||
+      element.isContentEditable === true)
+  )
+}
 
 // the keyboard on the screen, read two ways and decided from both (the owner's phone showed
 // the wrong row once, 2026-11-17, with the window's test alone).
@@ -227,8 +237,9 @@ const key_buttons_editable = element =>
 // reads nothing where the window's own height follows the keyboard, and it refuses a pinch zoom.
 // The VIEW's signal needs no window: the view much shorter than the TALLEST view seen at this
 // width (`tallest`, the controller's memory, noted here; a width is an orientation, and a
-// keyboard leaves it alone), with any zoom taken out of both. It reads nothing until a taller
-// view has been seen at this width (a page drawn, or turned, while the keyboard was up).
+// keyboard leaves it alone; a window that became shorter at the same width is left for later),
+// with any zoom taken out of both. It reads nothing until a taller view has been seen at this
+// width (a page drawn, or turned, while the keyboard was up).
 // A keyboard belongs to an element that takes text: with none focused there is no keyboard,
 // whatever the heights say (a view that has not caught up with a keyboard that left); with
 // one focused, either signal is enough

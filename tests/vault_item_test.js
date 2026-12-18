@@ -1592,6 +1592,7 @@ if (realMarked) {
   const evaluation = (deephash, id = 'vault-id', own = { store, tasks }, page_seams = {}) => {
     const _this = {
       id, deephash, _global_store: own.store, store: {}, save_global_store() {},
+      warn(...args) { own.warns?.push(args.join(' ')) },
       dispatch_task(name, fn, delay, repeat) {
         own.tasks[name]?._on_cancel?.() // the app: cancel any existing task under the name
         const task = { fn, delay, repeat }
@@ -1727,7 +1728,12 @@ if (realMarked) {
   node.fire('click')
   viewport.height = 400
   viewport.fire('resize')
+  check('sparkle: a short visual viewport without a focused text field leaves the sparkle and its menu alone', [parts('menu').length, node.hidden], [1, false])
+  const kbd_ed = Object.assign(new FakeNode('textarea'), { tagName: 'TEXTAREA', id: 'textarea-mindbox' })
+  page.activeElement = kbd_ed
+  viewport.fire('resize')
   check('sparkle: a keyboard closes an open menu', [parts('menu').length, node.hidden], [0, true])
+  page.activeElement = page.body
   viewport.height = 800
   viewport.fire('resize')
   node.fire('click')
@@ -1757,13 +1763,15 @@ if (realMarked) {
   check('sparkle: the task\'s look ends the stopping after half a minute', node.title, shown.title)
   clock.now = T
   status._global_store._status.hosts = fresh
-  // a phone's keyboard
+  // a phone's keyboard (requires a focused text field)
+  page.activeElement = kbd_ed
   viewport.height = 400
   viewport.fire('resize')
-  check('sparkle: a short visual viewport hides it at the viewport\'s own event', node.hidden, true)
+  check('sparkle: a short visual viewport with a focused text field hides it at the viewport\'s own event', node.hidden, true)
   viewport.height = 800
   viewport.fire('resize')
   check('sparkle: and its return shows it again', node.hidden, false)
+  page.activeElement = page.body
   // an update of the item's code: the old controller goes BEFORE the new one draws, and the old
   // task's cancellation, which the app runs when the new task is dispatched, removes nothing new
   node.fire('click')
@@ -3980,7 +3988,7 @@ if (realMarked) {
         viewport.fire('resize')
         const hiddenOnScaledKbd = sNode.hidden
 
-        // 5. Coarse pointer without editable focus stays visible; fine pointer focused resize 1200x951 -> 1200x615, blur, and refocus all stay visible (while by_window still hides without focus)
+        // 5. Coarse pointer without editable focus stays visible; fine pointer focused resize 1200x951 -> 1200x615, blur, and refocus all stay visible; by_window stays visible without focus and hides with focus
         win.innerHeight = 615
         Object.assign(viewport, { width: 669, height: 615, scale: 1 })
         page.activeElement = page.body
@@ -4008,13 +4016,21 @@ if (realMarked) {
         page.activeElement = page.body
         viewport.fire('resize')
         const fineByWindowNoFocus = sNode.hidden
+        page.activeElement = ed
+        page.fire('focusin')
+        const fineByWindowFocused = sNode.hidden
         kCoarse = true
-        win.innerHeight = 615
-        Object.assign(viewport, { width: 669, height: 615, scale: 1 })
+        win.innerHeight = 951
+        Object.assign(viewport, { width: 669, height: 951, scale: 1 })
         page.activeElement = page.body
         viewport.fire('resize')
 
-        // 6. focusout schedules sparkle_focus (150 ms): moving to another editor keeps sparkle hidden; blurring restores after 150 ms
+        // 6. focusout schedules sparkle_focus (150 ms): after a move to another editor the sparkle is
+        // hidden again once that editor has the focus, also when a #status store change fires while
+        // body has focus in between (during that change it can show beside the row for a moment:
+        // issues/Keyboard Row Backfills); blurring restores after 150 ms
+        win.innerHeight = 615
+        Object.assign(viewport, { width: 669, height: 615, scale: 1 })
         page.activeElement = ed
         page.fire('focusin')
         const ed2 = Object.assign(new FakeNode('textarea'), { tagName: 'TEXTAREA', id: 'textarea-item-1' })
@@ -4022,6 +4038,7 @@ if (realMarked) {
         page.fire('focusout')
         const focusDelay = kTasks.sparkle_focus?.delay
         const stillHiddenBeforeDelay = sNode.hidden
+        kEval("_on_global_store_change('status-id')")
         page.activeElement = ed2
         page.fire('focusin')
         kTasks.sparkle_focus?.fn()
@@ -4030,6 +4047,9 @@ if (realMarked) {
         page.fire('focusout')
         kTasks.sparkle_focus?.fn()
         const restoredAfterBlur = sNode.hidden
+        win.innerHeight = 951
+        Object.assign(viewport, { width: 669, height: 951, scale: 1 })
+        viewport.fire('resize')
 
         // 6b. an event that leaves the keyboard's state as it was asks for no look (bursts of
         // view scrolls and focus moves cost nothing); a change of it asks for one
@@ -4057,10 +4077,11 @@ if (realMarked) {
           (win_listeners.resize ?? []).length,
           (page.listeners.focusin ?? []).length,
           (page.listeners.focusout ?? []).length,
+          (page.listeners.visibilitychange ?? []).length,
         ]
 
         check(
-          'sparkle keyboard: hides on coarse pointer across innerHeight-following keyboard, zoom, focusin/scroll/window.resize without vv.resize, closes menu, stays visible on desktop focused resize/blur/refocus (preserving by_window), defers focusout 150 ms, skips unchanged looks, and cleans up listeners on dispose',
+          'sparkle keyboard: hides on coarse pointer across innerHeight-following keyboard, zoom, focusin/scroll/window.resize without vv.resize, closes menu, stays visible on desktop focused resize/blur/refocus and unfocused by_window (hiding focused by_window), defers focusout 150 ms, skips unchanged looks, and cleans up listeners on dispose',
           [
             before,
             hiddenOnFollowsFocusin,
@@ -4069,7 +4090,7 @@ if (realMarked) {
             hiddenOnScroll,
             hiddenOnScaledKbd,
             visibleWithoutFocus,
-            [fineFocusedResize, fineAfterBlur, fineAfterRefocus, fineByWindowNoFocus],
+            [fineFocusedResize, fineAfterBlur, fineAfterRefocus, fineByWindowNoFocus, fineByWindowFocused],
             focusDelay,
             stillHiddenBeforeDelay,
             stillHiddenOnEd2,
@@ -4086,14 +4107,14 @@ if (realMarked) {
             true,
             true,
             false,
-            [false, false, false, true],
+            [false, false, false, false, true],
             150,
             true,
             true,
             false,
             0,
             [1, true],
-            [0, 0, 0, 0, 0],
+            [0, 0, 0, 0, 0, 0],
           ]
         )
       } finally {
@@ -4106,6 +4127,249 @@ if (realMarked) {
         viewport.height = origVp.height
         viewport.scale = origVp.scale
         page.activeElement = origActive
+        status._global_store._status.hosts = fresh
+      }
+    }
+
+    // ---- Sitting 3: focus guard (Way 1), bounded IFRAME lookup, 3-minute rule without wake grace
+    // (including updated: NaN, previously stale -> gap, fresh -> long gap -> tap -> fresh),
+    // foreground visibilitychange refresh, and stale-bridge recovery warning (visible time >= 1s only)
+    {
+      const sStore = { _bridge: { host: 'test-host', watcher: { ...watching, jump: JUMP, marks: [{ id: 't1', name: 'agent', what: 'editing' }] } } }
+      const sTasks = {}
+      const sWarns = []
+      const origMatchMedia = win.matchMedia
+      const origWinH = win.innerHeight
+      const origVp = { width: viewport.width, height: viewport.height, scale: viewport.scale }
+      const origActive = page.activeElement
+      const origVis = page.visibilityState
+      const origClock = clock.now
+      win.matchMedia = q => ({ matches: q == '(pointer: coarse)' })
+      const sArgs = {}
+      const sEval = evaluation(103, 'vault2-id', { store: sStore, tasks: sTasks, warns: sWarns }, { __sArgs: sArgs })
+      const bodyEl = Object.assign(new FakeNode('body'), { tagName: 'BODY' })
+      const ta = Object.assign(new FakeNode('textarea'), { tagName: 'TEXTAREA', id: 'textarea-mindbox' })
+      const txtInput = Object.assign(new FakeNode('input'), { tagName: 'INPUT', type: 'text' })
+      const chkInput = Object.assign(new FakeNode('input'), { tagName: 'INPUT', type: 'checkbox' })
+      const btn = Object.assign(new FakeNode('button'), { tagName: 'BUTTON' })
+      const editableDiv = Object.assign(new FakeNode('div'), { tagName: 'DIV', isContentEditable: true })
+      const iframeWithInput = Object.assign(new FakeNode('iframe'), { tagName: 'IFRAME', contentDocument: { activeElement: txtInput } })
+      const iframeNestedInput = Object.assign(new FakeNode('iframe'), { tagName: 'IFRAME', contentDocument: { activeElement: iframeWithInput } })
+      const iframeChart = Object.assign(new FakeNode('iframe'), { tagName: 'IFRAME', contentDocument: { activeElement: bodyEl } })
+      const iframeCrossNull = Object.assign(new FakeNode('iframe'), { tagName: 'IFRAME', contentDocument: null })
+      const iframeCrossThrow = Object.defineProperty(Object.assign(new FakeNode('iframe'), { tagName: 'IFRAME' }), 'contentDocument', { get() { throw new Error('SecurityError') } })
+      const iframeCycle = Object.assign(new FakeNode('iframe'), { tagName: 'IFRAME' })
+      iframeCycle.contentDocument = { activeElement: iframeCycle }
+      try {
+        // 1. Bounded IFRAME lookup & vault_editable
+        const edResults = [ta, txtInput, editableDiv, iframeWithInput, iframeNestedInput, iframeChart, iframeCrossNull, iframeCrossThrow, iframeCycle, chkInput, btn, bodyEl, null]
+          .map(el => { sArgs.el = el; return sEval('vault_editable(__sArgs.el)') })
+        check(
+          'sparkle keyboard editable: text fields and same-origin frames with focused text fields count; chart frames, cross-origin frames, and cycles do not',
+          edResults,
+          [true, true, true, true, true, false, false, false, false, false, false, false, false]
+        )
+
+        // 2. Way 1 (stale visualViewport without focused text field, or with chart/cross-origin frame)
+        // keeps sparkle visible; focused text field or same-origin frame input hides it; per-width max tallest stays intact
+        const kbUp = (innerH, w, h, active, tallest, scale = 1, coarse = true) => {
+          sArgs.kb = {
+            win: { innerHeight: innerH, visualViewport: { width: w, height: h, scale }, matchMedia: q => ({ matches: q == '(pointer: coarse)' && coarse }) },
+            doc: { activeElement: active },
+            tallest,
+          }
+          return sEval('vault_keyboard_up(__sArgs.kb.win, __sArgs.kb.doc, __sArgs.kb.tallest)')
+        }
+        const tMap = { 390: 844 }
+        check(
+          'sparkle keyboard Way 1: stale visualViewport without a focused text field (or with chart/cross-origin frame) stays false and keeps tallest; focused text field or same-origin frame input returns true',
+          [
+            kbUp(844, 390, 508, bodyEl, tMap),
+            kbUp(844, 390, 508, iframeChart, tMap),
+            kbUp(844, 390, 508, iframeCrossThrow, tMap),
+            kbUp(844, 390, 508, ta, tMap),
+            kbUp(844, 390, 508, iframeWithInput, tMap),
+            kbUp(508, 390, 508, bodyEl, tMap),
+            kbUp(508, 390, 508, ta, tMap),
+            tMap[390],
+          ],
+          [false, false, false, true, true, false, true, 844]
+        )
+
+        // 3. updated: NaN answers nothing (no stale sparkle, no stale warning)
+        sArgs.nan = { bridge: { host: 'test-host', watcher: watching }, hosts: { 'test-host': { v: 1, updated: Number.NaN, boot: 1, publisher: 'bridge' } }, now: T }
+        const nanState = sEval('vault_sparkle_state(__sArgs.nan.bridge, __sArgs.nan.hosts, __sArgs.nan.now)')
+        const nanAge = sEval('vault_stale_age(__sArgs.nan.bridge, __sArgs.nan.hosts, __sArgs.nan.now)')
+        check('sparkle freshness: updated: NaN returns null state and null stale age', [nanState, nanAge], [null, null])
+
+        // 4. Controller: no wake grace (previously stale -> gap stays hidden; fresh -> 557s gap -> foreground visibilitychange
+        // hides at once with no menu, command, jump, or marks; fresh arrival 4.4s later restores sparkle, enables a working
+        // command carrying the new seen, and logs ONE recovery warning via _this.warn)
+        clock.now = T + 2_000_000
+        let baseT = clock.now
+        win.innerHeight = 844
+        Object.assign(viewport, { width: 390, height: 844, scale: 1 })
+        page.activeElement = bodyEl
+        page.visibilityState = 'visible'
+        status._global_store._status.hosts = at(baseT - 1000)
+        sEval('_on_welcome()')
+        const sNode = parts('node')[0]
+        // Way 1 in controller: keyboard rose then blurred while vv stayed stale at 508 -> sparkle stays visible
+        page.activeElement = ta
+        viewport.height = 508
+        viewport.fire('resize')
+        const ctrlKbdUp = sNode.hidden
+        page.activeElement = bodyEl
+        page.fire('focusout')
+        sTasks.sparkle_focus.fn()
+        const ctrlWay1Visible = sNode.hidden
+        viewport.height = 844
+        viewport.fire('resize')
+        // Also verify no capturing input listener was registered (keyboard warning removed)
+        const noInputListener = (page.listeners.input ?? []).length
+        check('sparkle controller Way 1: stale viewport after blur restores sparkle and no input listener is attached', [ctrlKbdUp, ctrlWay1Visible, noInputListener], [true, false, 0])
+
+        // 4a. Previously stale (400s old) -> 100s gap -> STILL hidden (no stale menu, jump, or acting marks)
+        sWarns.length = 0
+        status._global_store._status.hosts = at(baseT - 400000)
+        sEval("_on_global_store_change('status-id')")
+        const staleBeforeGap = [sNode.hidden, 'vaultJump' in sNode.dataset, win._vault_sparkle.acts.length]
+        clock.now = baseT + 100000
+        sTasks.sparkle.fn()
+        sNode.fire('click')
+        const staleAfterGap = [sNode.hidden, parts('menu').length, 'vaultJump' in sNode.dataset, win._vault_sparkle.acts.length]
+        check(
+          'sparkle freshness: previously stale entry stays hidden across a 100s gap with no menu, jump, or marks',
+          [staleBeforeGap, staleAfterGap],
+          [[true, false, 0], [true, 0, false, 0]]
+        )
+
+        // 4b. Fresh (1s old) -> hidden -> 557s sleep -> foreground visibilitychange -> hidden at once (no menu/command/jump/marks);
+        // fresh status at +4.4s restores sparkle, logs ONE recovery warning (4s, entry age 558s), and menu action uses NEW seen
+        sent.length = 0
+        baseT = clock.now + 1000
+        clock.now = baseT
+        sStore._bridge.watcher = { state: 'none' }
+        status._global_store._status.hosts = at(baseT - 1000)
+        sEval("_on_global_store_change('status-id')")
+        sWarns.length = 0
+        page.visibilityState = 'hidden'
+        page.fire('visibilitychange')
+        const wakeT = baseT + 557000
+        clock.now = wakeT
+        page.visibilityState = 'visible'
+        page.fire('visibilitychange') // wakes with 558s-old cached entry -> hides at once
+        sNode.fire('click')
+        const atWake = [sNode.hidden, parts('menu').length, sent.length, 'vaultJump' in sNode.dataset, sWarns.length]
+        const freshAt = wakeT + 4400
+        clock.now = freshAt
+        status._global_store._status.hosts = at(freshAt - 200)
+        sEval("_on_global_store_change('status-id')")
+        const afterCatchup = [sNode.hidden, [...sWarns]]
+        // Menu opens now and sends command with the NEW heartbeat seen (not pre-sleep)
+        sNode.fire('click')
+        parts('menu')[0]?.children?.[0]?.fire('click')
+        const sentSeen = sent.at(-1)?.item?.seen
+        // Next fresh tick emits no second warning
+        clock.now = freshAt + 15000
+        status._global_store._status.hosts = at(clock.now - 1000)
+        sTasks.sparkle.fn()
+        check(
+          'sparkle stale recovery: hides immediately on wake (no stale command/menu/jump), recovers on fresh status with new seen, and logs one visible-duration warning via _this.warn',
+          [atWake, afterCatchup, sentSeen === freshAt - 200, sWarns.length, sWarns.every(w => !w.includes('test-host'))],
+          [[true, 0, 0, false, 0], [false, ['vault: sparkle was hidden for stale bridge 4s (entry age 558s)']], true, 1, true]
+        )
+
+        // 5. Recovery warning edge cases: < 1s visible logs nothing; hidden-only stale stretch logs nothing;
+        // mixed visible(3s) + hidden(100s) + visible(2s) counts ONLY 5s of visible time; stale -> missing logs nothing
+        sWarns.length = 0
+        // 5a. Short visible stretch (999ms) -> 0 warnings
+        baseT = clock.now + 1000
+        clock.now = baseT
+        status._global_store._status.hosts = at(baseT - 190000)
+        sEval("_on_global_store_change('status-id')")
+        clock.now = baseT + 999
+        status._global_store._status.hosts = at(clock.now)
+        sEval("_on_global_store_change('status-id')")
+        const warnsUnder1s = sWarns.length
+
+        // 5b. Entirely hidden stale stretch -> 0 warnings (even when recovered)
+        baseT = clock.now + 1000
+        clock.now = baseT
+        page.visibilityState = 'hidden'
+        page.fire('visibilitychange')
+        status._global_store._status.hosts = at(baseT - 200000)
+        sEval("_on_global_store_change('status-id')")
+        clock.now = baseT + 30000
+        sTasks.sparkle.fn()
+        status._global_store._status.hosts = at(clock.now)
+        sEval("_on_global_store_change('status-id')")
+        page.visibilityState = 'visible'
+        page.fire('visibilitychange')
+        const warnsHiddenOnly = sWarns.length
+
+        // 5c. Mixed visible (3s) + hidden (100s) + visible (2s) -> logs 5s (not 105s) with start age 181s
+        baseT = clock.now + 1000
+        clock.now = baseT
+        status._global_store._status.hosts = at(baseT - 181000)
+        sEval("_on_global_store_change('status-id')") // visible stale starts (entry age 181s)
+        const warnsWhileStillStale = sWarns.length
+        clock.now = baseT + 3000
+        page.visibilityState = 'hidden'
+        page.fire('visibilitychange') // pauses visible accumulator at 3s
+        clock.now = baseT + 103000
+        page.visibilityState = 'visible'
+        page.fire('visibilitychange') // resumes visible accumulator
+        clock.now = baseT + 105000
+        status._global_store._status.hosts = at(clock.now)
+        sEval("_on_global_store_change('status-id')") // recovers after 5s visible
+        const mixedWarn = [...sWarns]
+
+        // 5d. Stale entry replaced by non-bridge publisher (never fresh) -> 0 new warnings
+        baseT = clock.now + 1000
+        clock.now = baseT
+        status._global_store._status.hosts = at(baseT - 200000)
+        sEval("_on_global_store_change('status-id')")
+        clock.now = baseT + 5000
+        status._global_store._status.hosts = { 'test-host': { v: 1, updated: clock.now, boot: 1, publisher: 'cli' } }
+        sEval("_on_global_store_change('status-id')")
+        const warnsAfterCli = sWarns.length
+
+        // 5e. Second genuine stale stretch (2s visible) logs a second line
+        baseT = clock.now + 1000
+        clock.now = baseT
+        status._global_store._status.hosts = at(baseT - 250000)
+        sEval("_on_global_store_change('status-id')")
+        clock.now = baseT + 2000
+        status._global_store._status.hosts = at(clock.now)
+        sEval("_on_global_store_change('status-id')")
+        const secondStretchWarn = sWarns.slice(1)
+
+        check(
+          'sparkle stale recovery warning: ignores < 1s and hidden-only stretches, counts visible time only across hide/show, stays quiet while stale or non-bridge, and warns once per recovered stretch',
+          [warnsUnder1s, warnsHiddenOnly, warnsWhileStillStale, mixedWarn, warnsAfterCli, secondStretchWarn],
+          [
+            0,
+            0,
+            0,
+            ['vault: sparkle was hidden for stale bridge 5s (entry age 181s)'],
+            1,
+            ['vault: sparkle was hidden for stale bridge 2s (entry age 250s)'],
+          ]
+        )
+      } finally {
+        win._vault_sparkle?.dispose?.()
+        if (origMatchMedia === undefined) delete win.matchMedia
+        else win.matchMedia = origMatchMedia
+        win.innerHeight = origWinH
+        if (origVp.width === undefined) delete viewport.width
+        else viewport.width = origVp.width
+        viewport.height = origVp.height
+        viewport.scale = origVp.scale
+        page.activeElement = origActive
+        if (origVis === undefined) delete page.visibilityState
+        else page.visibilityState = origVis
+        clock.now = origClock
         status._global_store._status.hosts = fresh
       }
     }

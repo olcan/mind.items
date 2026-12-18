@@ -326,14 +326,27 @@ check('keyboard: with an editor focused and the view at its tallest, none; the v
   [flags(reads(a_window(844, 844), editor, seen)), flags(reads(a_window(844, 508), editor, seen)), seen], [[false, false, false, true], [true, true, true, true], { 390: 844 }])
 check('keyboard: where the window\'s own height follows the keyboard the window reads nothing, and the view against the tallest seen decides: up',
   reads(a_window(508, 508), editor, seen), { up: true, focus: true, editor: true, by_window: false, by_view: true, window: 508, view: 508, width: 390, tallest: 844, scale: 1 })
+check('keyboard: a body-focus read at a short follows height between two editors preserves tallest so the second editor stays up', (() => {
+  const sw = {}
+  reads(a_window(951, 951, { width: 669 }), page.body, sw)
+  reads(a_window(646, 556, { width: 669 }), page.body, sw)
+  const onSecond = reads(a_window(646, 556, { width: 669 }), editor, sw)
+  return [onSecond.up, onSecond.by_view, onSecond.tallest, sw[669]]
+})(), [true, true, 951, 951])
 check('keyboard: where no taller view has been seen at this width (a page drawn with the keyboard up) the view reads nothing, and the window decides: up',
   flags(reads(a_window(844, 508), editor, {})), [true, true, false, true])
 check('keyboard: with no element focused that takes text there is no keyboard, whatever the heights say: nothing focused, the body, a button, a checkbox',
   [null, page.body, new FakeNode('button'), Object.assign(new FakeNode('input'), { type: 'checkbox' })].map(active => flags(reads(a_window(844, 508), active, seen))),
   [[false, true, true, false], [false, true, true, false], [false, true, true, false], [false, true, true, false]])
-check('keyboard: an element takes text when it is a textarea, a text input of any kind, an editable element or a frame',
-  [editor, other, Object.assign(new FakeNode('input'), { type: 'text' }), new FakeNode('input'), Object.assign(new FakeNode('input'), { type: 'search' }), Object.assign(new FakeNode('div'), { isContentEditable: true }), new FakeNode('iframe'), new FakeNode('div'), Object.assign(new FakeNode('input'), { type: 'RANGE' })].map(element => v1('key_buttons_editable(__args)', element)),
-  [true, true, true, true, true, true, true, false, false])
+const iframeInput = Object.assign(new FakeNode('iframe'), { contentDocument: { activeElement: Object.assign(new FakeNode('input'), { type: 'text' }) } })
+const iframeChart = Object.assign(new FakeNode('iframe'), { contentDocument: { activeElement: page.body } })
+const iframeCross = Object.defineProperty(new FakeNode('iframe'), 'contentDocument', { get() { throw new Error('SecurityError') } })
+check('keyboard: an element takes text when it is a textarea, a text input, an editable element, or a same-origin frame with one focused; a chart frame or cross-origin frame does not',
+  [editor, other, Object.assign(new FakeNode('input'), { type: 'text' }), new FakeNode('input'), Object.assign(new FakeNode('input'), { type: 'search' }), Object.assign(new FakeNode('div'), { isContentEditable: true }), iframeInput, iframeChart, new FakeNode('iframe'), iframeCross, new FakeNode('div'), Object.assign(new FakeNode('input'), { type: 'RANGE' })].map(element => v1('key_buttons_editable(__args)', element)),
+  [true, true, true, true, true, true, true, false, false, false, false, false])
+check('keyboard: a stale viewport with a tapped chart or cross-origin frame keeps no keyboard',
+  [iframeChart, iframeCross, iframeInput].map(active => reads(a_window(844, 508), active, seen).up),
+  [false, false, true])
 check('keyboard: a pinch zoom is taken out of the view: zoomed with no keyboard none, zoomed with one up by the view alone (the window\'s test refuses a zoom)',
   [flags(reads({ innerHeight: 422, visualViewport: { width: 195, height: 422, scale: 2 } }, editor, seen)), flags(reads({ innerHeight: 422, visualViewport: { width: 195, height: 254, scale: 2 } }, editor, seen))],
   [[false, false, false, true], [true, false, true, true]])
@@ -342,9 +355,9 @@ check('keyboard: a turned phone is another width with a tallest view of its own:
   [flags(reads(turn(), editor, seen)), flags(reads(turn({ height: 190 }), editor, seen)), seen], [[false, false, false, true], [true, true, true, true], { 390: 844, 844: 390 }])
 check('keyboard: a bar of under 150 px (a hardware keyboard\'s) is no keyboard, and neither is a window without a visual viewport',
   [flags(reads(a_window(844, 784), editor, seen)), reads({ innerHeight: 844 }, editor, seen)], [[false, false, false, true], { up: false, focus: true, editor: true, by_window: false, by_view: false, window: 844, view: null, width: null, tallest: null, scale: null }])
-check('keyboard: it also says whether the focused element is an editor of the app: an edited item\'s textarea and the MindBox\'s are; a textarea of an item\'s own markup in a box of class editor, another textarea, an input and a frame are fields that take text and no editor',
-  [editor, box, widget, other, Object.assign(new FakeNode('input'), { type: 'text' }), new FakeNode('iframe'), null].map(active => (read => [read.focus, read.editor])(reads(a_window(844, 508), active, seen))),
-  [[true, true], [true, true], [true, false], [true, false], [true, false], [true, false], [false, false]])
+check('keyboard: it also says whether the focused element is an editor of the app: an edited item\'s textarea and the MindBox\'s are; a textarea of an item\'s own markup in a box of class editor, another textarea, an input and a same-origin frame with a text input are fields that take text and no editor; a chart frame is neither',
+  [editor, box, widget, other, Object.assign(new FakeNode('input'), { type: 'text' }), iframeInput, iframeChart, null].map(active => (read => [read.focus, read.editor])(reads(a_window(844, 508), active, seen))),
+  [[true, true], [true, true], [true, false], [true, false], [true, false], [true, false], [false, false], [false, false]])
 check('editor: the app\'s editors are told by the names the app gives their textareas: the MindBox\'s, and the textarea of an item that is being edited; not a textarea of an item\'s own markup in a box of class editor, nor one named for an item that is not being edited, for no item, by an edited item\'s label, by an id: prefix or by nothing, nor another element under the MindBox\'s name, a textarea with no name, or nothing at all',
   [box, editor, widget, boxed('textarea', 'textarea-item-2'), boxed('textarea', 'textarea-item-9'), boxed('textarea', 'textarea-#edited'), boxed('textarea', 'textarea-id:item-1'), boxed('textarea', 'textarea-'), boxed('input', 'textarea-mindbox'), other, null].map(element => v1('key_buttons_editor(__args)', element)),
   [true, true, false, false, false, false, false, false, false, false, false])
