@@ -2836,6 +2836,8 @@ check('order: nothing stored', _merged_order(['a', 'b'], undefined), 'a,b')
 check('order: an empty DOM keeps the stored ids', _merged_order([], 'a,b'), 'a,b')
 check('order: drop removes known departed ids while keeping unresolved ids in place', _merged_order(['a', 'b'], 'd0,a,d1,x,b,d2', id => id.startsWith('d')), 'a,x,b')
 check('order: drop emptying a list keeps unresolved ids and drops departed ones', [_merged_order([], 'd1,x,d2', id => id.startsWith('d')), _merged_order([], 'd1,d2', id => id.startsWith('d'))], ['x', ''])
+check('order: fresh_first places a leading fresh prefix ahead of omitted leading ids (unresolved included, preserving their rank)', [_merged_order(['p1', 'p2', 'm'], 'r0,m', null, true), _merged_order(['p1', 'm'], 'u0,r0,m', null, true), _merged_order(['p1', 'm'], 'u0,r0,m', null, false)], ['p1,p2,r0,m', 'p1,u0,r0,m', 'u0,r0,p1,m'])
+check('order: fresh_first reproduces a settled delivery with no fresh prefix and leaves mid-list new rows in place', [_merged_order(['a', 'b'], 'r0,a,x,b', null, true), _merged_order(['a', 'n', 'b'], 'r0,a,x,b', null, true), _merged_order(['n1', 'n2'], 'u0,r0', null, true), _merged_order([], 'u0,r0', null, true)], ['r0,a,x,b', 'r0,a,x,n,b', 'n1,n2,u0,r0', 'u0,r0'])
 check('version: a newer writer blocks this build', _order_blocked({ version: TODOER_VERSION + 1 }), true)
 check('version: the same or an older writer does not', [_order_blocked({ version: TODOER_VERSION }), _order_blocked({}), _order_blocked(undefined)], [false, false, false])
 // one turn of the order save: the corpus server-confirmed first, then every listed item saved,
@@ -37089,6 +37091,175 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           'departed order: window B with agent write stamp and older item text preserves window A middle drag',
           [bFirstSave, aAfterB, bFinalRows, b.pinned._global_store._todoer?.['#todo'], b.getSaves()],
           [[0, 's3,s5,s1'], [0, ['#sm_two', '#sm_note', '#sm_one'], 's3,s5,s1'], ['#sm_two', '#sm_note', '#sm_one'], 's3,s5,s1', 0]
+        )
+      }
+    }
+
+    // 23. Pre-welcome automatic order save (real _vault_replies, real _waits, real __render +
+    //     _merged_order): a newly opened window whose untagged main list draws before welcome's
+    //     reply_seen scan omits a leading waiting reply; its automatic save puts the fresh DOM
+    //     prefix ahead of omitted leading ids (mirroring store.get), while an explicit drag
+    //     (_orderAfterDrag) keeps the existing merge rule and saves even if welcome never runs.
+    {
+      const REPLY = "#sm_reply/0\n<<user>> q\n<<agent('vault/default · run ab12cd34 · 1s')>>\n<!--inert-->\nHere.\n<!--/inert-->"
+      const redeliver = (src, stored) => {
+        const peer = orderWorld({ preWelcome: true, realWaits: true })
+        peer.octx._todoer._global_store = { rows_base: {}, bells_base: {}, items_base: {} }
+        peer.smReply.text = REPLY
+        peer.pinned._global_store._todoer = { '#todo': stored, version: 1 }
+        peer.octx._start_notifier()
+        deliverStore(src, peer)
+        peer.octx.__render(peer.getWidget(), peer.pinned)
+        peer.flush(); peer.resetSaves()
+        peer.saveNow('save.w1.#todo')
+        return [peer.rowNames(), peer.pinned._global_store._todoer?.['#todo'], peer.getSaves()]
+      }
+
+      // 23a. Mounted pre-welcome automatic save (the red run) + post-welcome redraw + second delivery
+      {
+        const w = orderWorld({ preWelcome: true, realWaits: true })
+        w.octx._todoer._global_store = { rows_base: {}, bells_base: {}, items_base: {} }
+        w.smReply.text = REPLY
+        w.pinned._global_store._todoer = { '#todo': 's2,s1', version: 1 }
+        w.octx.__render(w.getWidget(), w.pinned)
+        const firstDraw = w.rowNames()
+        w.flush(); w.resetSaves()
+        w.saveNow('save.w1.#todo')
+        const preSave = [w.getSaves(), w.pinned._global_store._todoer?.['#todo']]
+        w.octx._start_notifier()
+        const postDraw = w.rowNames()
+        w.flush(); w.resetSaves()
+        w.saveNow('save.w1.#todo')
+        const postSave = [w.getSaves(), w.pinned._global_store._todoer?.['#todo']]
+        const secondDelivery = redeliver(w, 's2,s1')
+        check(
+          'pre-welcome order (mounted): automatic save keeps leading waiting reply below new todo and second delivery writes nothing',
+          [firstDraw, preSave, postDraw, postSave, secondDelivery],
+          [['#sm_two', '#sm_one'], [1, 's3,s2,s1'], ['#sm_two', '#sm_reply/0', '#sm_one'], [0, 's3,s2,s1'], [['#sm_two', '#sm_reply/0', '#sm_one'], 's3,s2,s1', 0]]
+        )
+      }
+
+      // 23b & 23c. 21A varied by starting order 's2,s1' (edited pin and cached widget parked before welcome)
+      const runUnmountedLeading = (label, makeElem) => {
+        const w = orderWorld({ preWelcome: true, realWaits: true })
+        w.octx._todoer._global_store = { rows_base: {}, bells_base: {}, items_base: {} }
+        w.smReply.text = REPLY
+        w.pinned._global_store._todoer = { '#todo': 's2,s1', version: 1 }
+        w.win._server_confirmed = false
+        w.octx.__render(w.getWidget(), w.pinned)
+        w.flush(); w.saveNow('save.w1.#todo') // waits on unconfirmed corpus
+        w.resetSaves()
+        const realElem = w.pinned.elem
+        w.pinned.elem = makeElem()
+        w.octx._start_notifier() // sets reply_seen; skips unmounted/cached pinned widget
+        w.win._server_confirmed = true
+        w.saveNow('save.w1.#todo') // pending save from pre-welcome draw runs with reply_seen now set
+        const during = [w.getSaves(), w.pinned._global_store._todoer?.['#todo'], w.pinned.store._todoer?.was?.['#todo'] === undefined]
+        w.pinned.elem = realElem
+        w.octx.__render(w.getWidget(), w.pinned)
+        const afterRows = w.rowNames()
+        w.flush(); w.resetSaves()
+        w.saveNow('save.w1.#todo')
+        const afterSave = [w.getSaves(), w.pinned._global_store._todoer?.['#todo']]
+        const secondDelivery = redeliver(w, 's2,s1')
+        check(
+          label,
+          [during, afterRows, afterSave, secondDelivery],
+          [[1, 's3,s2,s1', true], ['#sm_two', '#sm_reply/0', '#sm_one'], [0, 's3,s2,s1'], [['#sm_two', '#sm_reply/0', '#sm_one'], 's3,s2,s1', 0]]
+        )
+      }
+      runUnmountedLeading(
+        'pre-welcome order (edited pin): pending save keeps leading waiting reply below new todo and redraw writes nothing',
+        () => ({ querySelectorAll: () => [] })
+      )
+      runUnmountedLeading(
+        'pre-welcome order (cached widget): pending save keeps leading waiting reply below new todo and remount writes nothing',
+        () => null
+      )
+
+      // 23d. Press-deferred welcome redraw (21B1 varied by starting order 's2,s1')
+      {
+        const wd = orderWorld({ preWelcome: true, realWaits: true })
+        wd.octx._todoer._global_store = { rows_base: {}, bells_base: {}, items_base: {} }
+        wd.smReply.text = REPLY
+        wd.pinned._global_store._todoer = { '#todo': 's2,s1', version: 1 }
+        wd.win._server_confirmed = false
+        wd.octx.__render(wd.getWidget(), wd.pinned)
+        wd.flush(); wd.saveNow('save.w1.#todo')
+        wd.resetSaves()
+        wd.win.Sortable.dragged = { closest: s => (s == '.todoer-widget' ? wd.getWidget() : null) }
+        wd.octx._start_notifier()
+        wd.win.Sortable.dragged = null
+        wd.octx._run_deferred_renders()
+        wd.win._server_confirmed = true
+        wd.saveNow('save.w1.#todo') // runs before deferred __render timer
+        const duringOwed = [wd.getSaves(), wd.pinned._global_store._todoer?.['#todo'], wd.pinned.store._todoer?.was?.['#todo'] === undefined]
+        wd.flush(); wd.resetSaves()
+        const afterRows = wd.rowNames()
+        wd.saveNow('save.w1.#todo')
+        const afterSave = [wd.getSaves(), wd.pinned._global_store._todoer?.['#todo']]
+        const secondDelivery = redeliver(wd, 's2,s1')
+        check(
+          'pre-welcome order (press-deferred): pending save before deferred redraw keeps leading waiting reply below new todo and redraw writes nothing',
+          [duringOwed, afterRows, afterSave, secondDelivery],
+          [[1, 's3,s2,s1', true], ['#sm_two', '#sm_reply/0', '#sm_one'], [0, 's3,s2,s1'], [['#sm_two', '#sm_reply/0', '#sm_one'], 's3,s2,s1', 0]]
+        )
+      }
+
+      // 23e. Leading unresolved id alongside leading waiting reply (explicit placement tradeoff)
+      {
+        const wu = orderWorld({ preWelcome: true, realWaits: true })
+        wu.octx._todoer._global_store = { rows_base: {}, bells_base: {}, items_base: {} }
+        wu.smReply.text = REPLY
+        wu.pinned._global_store._todoer = { '#todo': 'u_missing,s2,s1', version: 1 }
+        wu.octx.__render(wu.getWidget(), wu.pinned)
+        wu.flush(); wu.resetSaves()
+        wu.saveNow('save.w1.#todo')
+        const preSave = [wu.getSaves(), wu.pinned._global_store._todoer?.['#todo']]
+        wu.octx._start_notifier()
+        const postDraw = wu.rowNames()
+        wu.flush(); wu.resetSaves()
+        wu.saveNow('save.w1.#todo')
+        const postSave = [wu.getSaves(), wu.pinned._global_store._todoer?.['#todo']]
+        const secondDelivery = redeliver(wu, 'u_missing,s2,s1')
+        check(
+          'pre-welcome order (leading unresolved id): fresh prefix leads both unresolved id and waiting reply in rank, and second delivery writes nothing',
+          [preSave, postDraw, postSave, secondDelivery],
+          [[1, 's3,u_missing,s2,s1'], ['#sm_two', '#sm_reply/0', '#sm_one'], [0, 's3,u_missing,s2,s1'], [['#sm_two', '#sm_reply/0', '#sm_one'], 's3,u_missing,s2,s1', 0]]
+        )
+      }
+
+      // 23f. Drag with no welcome at all: saves immediately and keeps existing merge rule for _orderAfterDrag
+      {
+        // (i) ordinary reorder with no welcome ever run
+        const w1 = orderWorld({ preWelcome: true, realWaits: true })
+        w1.octx._todoer._global_store = { rows_base: {}, bells_base: {}, items_base: {} }
+        w1.pinned._global_store._todoer = { '#todo': 's3,s1', version: 1 }
+        w1.octx.__render(w1.getWidget(), w1.pinned)
+        w1.flush(); w1.resetSaves()
+        w1.drag(w1.getWidget(), ['t1', 't2'], 't1')
+        w1.saveNow('save.w1.#todo')
+        const dragOrdinary = [w1.getSaves(), w1.pinned._global_store._todoer?.['#todo'], w1.getWidget()._orderAfterDrag]
+        w1.resetSaves()
+        w1.octx.__render(w1.getWidget(), w1.pinned)
+        w1.flush(); w1.saveNow('save.w1.#todo')
+        const afterOrdinary = [w1.getSaves(), w1.pinned._global_store._todoer?.['#todo']]
+
+        // (ii) explicit drag on a pre-welcome draw with a leading omitted id keeps the existing merge rule
+        const w2 = orderWorld({ preWelcome: true, realWaits: true })
+        w2.octx._todoer._global_store = { rows_base: {}, bells_base: {}, items_base: {} }
+        w2.smReply.text = REPLY
+        w2.pinned._global_store._todoer = { '#todo': 's2,s1', version: 1 }
+        w2.octx.__render(w2.getWidget(), w2.pinned)
+        w2.flush(); w2.resetSaves()
+        w2.drag(w2.getWidget(), ['t2', 't1'], 't2') // explicit drag over 's2,s1' sets _orderAfterDrag -> existing rule keeps s2 leading
+        w2.saveNow('save.w1.#todo')
+        const dragWithLeading = [w2.getSaves(), w2.pinned._global_store._todoer?.['#todo'], w2.getWidget()._orderAfterDrag]
+
+        check(
+          'pre-welcome order (drag without welcome): explicit drag saves immediately with no welcome and keeps existing merge rule for leading ids',
+          [dragOrdinary, afterOrdinary, dragWithLeading],
+          [[1, 's1,s3', undefined], [0, 's1,s3'], [1, 's2,s3,s1', undefined]]
         )
       }
     }

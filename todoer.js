@@ -672,6 +672,7 @@ function __render(widget, widget_item) {
   } else delete widget._meta
   const held_ids = (widget_item.store._todoer.held[widget.id] = new Set())
   const is_main = !snoozed && !delegated
+  const replies_omitted = is_main && tags.length == 1 && !_todoer.store?.reply_seen
   const dnd_val = _todoer.store?.dnd_suppress ? null : _dnd_sync()
   const dnd_on = !!(_todoer.store?.dnd_suppress || dnd_val?.on)
   const dnd_at = dnd_val?.on ? dnd_val.at : null
@@ -1190,7 +1191,7 @@ function __render(widget, widget_item) {
                         return !!it && it.saved_id != null && String(it.saved_id) == id && !kept.has(it.id)
                       }
                     : null
-                gs._todoer[storage_key] = _merged_order(saved_ids, gs._todoer[storage_key], drop)
+                gs._todoer[storage_key] = _merged_order(saved_ids, gs._todoer[storage_key], drop, replies_omitted && !widget._orderAfterDrag)
                 gs._todoer = pick_by(gs._todoer, v => typeof v != 'string' || v.length > 0)
                 gs._todoer.version = TODOER_VERSION
                 if (kept) {
@@ -2170,20 +2171,30 @@ const TODOER_VERSION = 1
 // unless `drop(id)` marks an id as known to have left every widget saving under the same key;
 // unresolved ids stay in place so a tab holding part of the items (a partial view, a stale
 // device mid-sync, a deleted item) cannot rewrite the others' order, and a render caused by a
-// delivery of a settled order reproduces the delivered string and writes nothing
-function _merged_order(dom_ids, stored, drop = null) {
+// delivery of a settled order reproduces the delivered string and writes nothing. When
+// `fresh_first` is true (an automatic save from an untagged main list drawn before welcome's
+// reply_seen scan) and `leading` is nonempty, consecutive DOM ids absent from the stored order
+// go ahead of `leading` (mirroring store.get) so an omitted leading waiting reply is not
+// hoisted above newly added rows; other omitted leading ids follow that fresh prefix in rank
+function _merged_order(dom_ids, stored, drop = null, fresh_first = false) {
   const known = new Set(dom_ids)
+  const stored_ids = (stored ?? '').split(',').filter(id => id)
   const leading = []
   const after = new Map() // known id -> the unknown ids that followed it in the stored order
   let last = null
-  for (const id of (stored ?? '').split(',').filter(id => id)) {
+  for (const id of stored_ids) {
     if (known.has(id)) last = id
     else if (drop?.(id)) continue
     else if (last === null) leading.push(id)
     else (after.get(last) ?? after.set(last, []).get(last)).push(id)
   }
-  const out = [...leading]
-  for (const id of dom_ids) out.push(id, ...(after.get(id) ?? []))
+  let split = 0
+  if (fresh_first && leading.length) {
+    const stored_set = new Set(stored_ids)
+    while (split < dom_ids.length && !stored_set.has(dom_ids[split])) split++
+  }
+  const out = [...dom_ids.slice(0, split), ...leading]
+  for (let i = split; i < dom_ids.length; i++) out.push(dom_ids[i], ...(after.get(dom_ids[i]) ?? []))
   return out.join()
 }
 
