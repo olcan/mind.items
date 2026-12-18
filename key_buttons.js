@@ -632,23 +632,62 @@ function key_buttons_backdrop_frame(look, guests = 0, strip = 0, split = false, 
 // which stands in the bar and has no pulse there. NOT DISPLAYED, not merely invisible: a piece
 // without a box is in nobody's way (the todoer keeps a selected row clear of the strip by the
 // strip's box, and an invisible strip still had one: the code review of 2026-11-28)
+// smallest inter-button gap (px) and button diameter (px) when required second-floor buttons alone
+// exceed the viewport width: 3 px is half of look.gap (keeps a 3 px bare-glass guard between 32 px
+// touch boxes at 35 px pitch, fitting 9 full-size 32 px buttons into 332 <= 334 px)
+const KEY_BUTTONS_FLOOR_MIN_GAP = 3
+const KEY_BUTTONS_FLOOR_MIN_SIZE = 16
+
 // width of the second-floor piece in CSS pixels: `count` guest buttons (plus 1 when the phone's
 // own reset button stands on the far left), `fixed` marked guest buttons (separated from unmarked
 // guest buttons by a group gap), and `spaced` (a group gap after the reset button when there is
-// at least one guest button and room for it)
-function key_buttons_floor_width(count, fixed, floor_left, floor_size, look = KEY_BUTTONS_LOOK, own = false, spaced = false) {
+// at least one guest button and room for it). When `limit` is given and the row still exceeds it,
+// shrink the group gap, then the button gap down to KEY_BUTTONS_FLOOR_MIN_GAP, and only if that is
+// not enough shrink the button size. Pass `fit` to receive `{ gap, extra, size, compact }`.
+function key_buttons_floor_width(count, fixed, floor_left, floor_size, look = KEY_BUTTONS_LOOK, own = false, spaced = false, limit = Infinity, fit = null) {
   const total = count + (own ? 1 : 0)
-  if (total <= 0) return 0
-  const guest_extra = fixed > 0 && fixed < count ? look.group - look.gap : 0
+  if (total <= 0) {
+    if (fit) Object.assign(fit, { gap: look.gap, extra: 0, size: floor_size, compact: false })
+    return 0
+  }
+  const n_gaps = total - 1
+  const normal_extra = fixed > 0 && fixed < count ? look.group - look.gap : 0
   const own_extra = own && spaced && count > 0 ? look.group - look.gap : 0
-  return 2 * floor_left + total * floor_size + (total - 1) * look.gap + guest_extra + own_extra
+  let gap = look.gap
+  let extra = normal_extra
+  let size = floor_size
+  const width_of = () => 2 * floor_left + total * size + n_gaps * gap + extra + own_extra
+  let width = width_of()
+  let compact = false
+  if (Number.isFinite(limit) && limit > 0 && width > limit) {
+    compact = true
+    extra -= Math.min(extra, width - limit)
+    width = width_of()
+    if (width > limit && n_gaps > 0) {
+      const min_gap = Math.min(look.gap, KEY_BUTTONS_FLOOR_MIN_GAP)
+      gap -= Math.min(gap - min_gap, Math.ceil((width - limit) / n_gaps))
+      width = width_of()
+    }
+    if (width > limit) {
+      const avail = limit - 2 * floor_left - n_gaps * gap - extra - own_extra
+      size = Math.min(floor_size, Math.max(KEY_BUTTONS_FLOOR_MIN_SIZE, Math.floor(avail / total)))
+      width = width_of()
+    }
+  }
+  if (fit) Object.assign(fit, { gap, extra, size, compact })
+  return width
 }
 
-function key_buttons_css(look, guests = 0, strip = 0, split = false, floor = 0, floor_span = 0, floor_row = 0, sheet = false) {
+function key_buttons_css(look, guests = 0, strip = 0, split = false, floor = 0, floor_span = 0, floor_row = 0, sheet = false, floor_fit = null) {
   const g = key_buttons_backdrop_geom(look, guests, strip, split, floor, floor_span, floor_row)
   const own = key_buttons_backdrop_geom(look).w_piece // the piece without a guest group: the strip's own room
   const touch = key_buttons_reload_touch(look)
   const ti = key_buttons_touch_inline(look)
+  const max_icon = Math.max(look.icon, look.reload.icon)
+  const fit_css = floor_fit?.compact
+    ? `\n.key-buttons-guests.floor { gap: ${floor_fit.gap}px; height: ${look.reload.size}px; align-items: center }\n.key-buttons-guests.floor.touch { height: ${look.size}px }\n.key-buttons-guests.floor > button:not([data-fixed]):not([hidden]) ~ button[data-fixed]:last-child { margin-right: ${floor_fit.extra}px }\n.key-buttons-guests.floor > button { width: ${floor_fit.size}px; height: ${floor_fit.size}px }` +
+      (floor_fit.size < max_icon + 8 ? `\n.key-buttons-guests.floor > button > svg { width: ${Math.max(10, floor_fit.size - 8)}px; height: ${Math.max(10, floor_fit.size - 8)}px }` : '')
+    : ''
   return `
 .key-buttons { position: fixed; right: ${look.right}px; bottom: ${look.bottom}px; z-index: ${look.layer}; display: flex; gap: ${look.gap}px; margin: 0; padding: 0; pointer-events: none }
 .key-buttons.keyboard { right: auto; bottom: auto }
@@ -705,7 +744,7 @@ function key_buttons_css(look, guests = 0, strip = 0, split = false, floor = 0, 
 .key-buttons-guests.floor > button:not([data-fixed]):not([hidden]) ~ button[data-fixed]:last-child { margin-right: ${look.group - look.gap}px }
 .key-buttons-guests.floor.touch { left: ${touch.left}px; bottom: ${look.size + 3 * look.bottom}px }
 .key-buttons-guests.floor.touch.beside { left: ${touch.left + look.size + look.gap}px }
-.key-buttons-guests.floor.touch.spaced { left: ${touch.left + look.size + look.group}px }
+.key-buttons-guests.floor.touch.spaced { left: ${touch.left + look.size + look.group}px }${fit_css}
 .key-buttons-pill { position: fixed; left: 0; bottom: ${look.bottom}px; z-index: ${look.layer}; display: flex; align-items: center; justify-content: center; gap: 0; height: ${look.size}px; margin: 0; padding: 0; box-sizing: border-box; border: 0; border-radius: 9999px; background: ${look.background}; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5); color: ${look.color}; font: 500 12px/1 -apple-system, BlinkMacSystemFont, sans-serif; white-space: nowrap; overflow: hidden; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: manipulation; -webkit-tap-highlight-color: transparent }
 .key-buttons-pill.labeled { gap: 4px; padding: 0 8px }
 .key-buttons-pill.desktop { height: ${look.reload.size}px; bottom: ${look.reload.bottom}px; font-size: 11px }
@@ -1574,13 +1613,15 @@ function key_buttons_create() {
     let floor_w = 0
     let reset_spaced = false
     let vis_guests = 0
+    const floor_fit = { gap: KEY_BUTTONS_LOOK.gap, extra: 0, size: floor_size, compact: false }
     if (floor) {
       // when a second-floor group exceeds the viewport width, give things up in order: first the
-      // spacer after the reset button, then optional guest buttons (in order), and last the reset
+      // spacer after the reset button, then optional guest buttons (in order), then the reset
       // button itself (restoring optional guests that fit without it; a required guest is never
-      // hidden or pushed out of the window by the reset button)
-      const floor_width = (list, own, spaced = false) =>
-        key_buttons_floor_width(list.length, list.filter(b => b.dataset.fixed).length, floor_left, floor_size, KEY_BUTTONS_LOOK, own, spaced)
+      // hidden or pushed out of the window by the reset button), and last — when required buttons
+      // alone still exceed the window — compact them in key_buttons_floor_width
+      const floor_width = (list, own, spaced = false, max = Infinity, fit = null) =>
+        key_buttons_floor_width(list.length, list.filter(b => b.dataset.fixed).length, floor_left, floor_size, KEY_BUTTONS_LOOK, own, spaced, max, fit)
       const limit = window.innerWidth ?? Infinity
       const drop_optional = (own, min_vis) => {
         const vis = [...all_guests]
@@ -1605,7 +1646,7 @@ function key_buttons_create() {
       for (const b of all_guests) b.hidden = !kept.has(b)
       vis_guests = vis.length
       reset_spaced = reset_shown && vis.length > 0 && floor_width(vis, true, true) <= limit
-      floor_w = floor_width(vis, reset_shown, reset_spaced)
+      floor_w = floor_width(vis, reset_shown, reset_spaced, reset_shown ? Infinity : limit, floor_fit)
     }
     resetter.hidden = !reset_shown
     resetter.className = touch_inline ? 'key-buttons-reset inline' : 'key-buttons-reset'
@@ -1643,6 +1684,8 @@ function key_buttons_create() {
           ? vw
           : Math.max(KEY_BUTTONS_LOOK.backdrop.merge, guest_strip, vw)
     const floor_row_used = floor ? floor_row : 0
+    const floor_fit_key = floor_fit.compact ? `${floor_fit.gap}|${floor_fit.extra}|${floor_fit.size}` : ''
+    self.floor_fit = floor_fit.compact ? floor_fit : null
     const geom_changed =
       guest_count !== self.guest_count ||
       guest_split !== self.guest_split ||
@@ -1650,7 +1693,7 @@ function key_buttons_create() {
       floor_w !== self.bg_floor_w ||
       floor_span !== self.bg_floor_span ||
       floor_row_used !== self.bg_floor_row
-    if (geom_changed || pill_sheet !== self.bg_pill_sheet) {
+    if (geom_changed || pill_sheet !== self.bg_pill_sheet || floor_fit_key !== self.bg_floor_fit) {
       self.guest_count = guest_count
       self.guest_split = guest_split
       self.guest_strip = guest_strip
@@ -1658,7 +1701,8 @@ function key_buttons_create() {
       self.bg_floor_span = floor_span
       self.bg_floor_row = floor_row_used
       self.bg_pill_sheet = pill_sheet
-      style.textContent = key_buttons_css(KEY_BUTTONS_LOOK, guest_count, guest_strip, guest_split, floor_w, floor_span, floor_row_used, pill_sheet)
+      self.bg_floor_fit = floor_fit_key
+      style.textContent = key_buttons_css(KEY_BUTTONS_LOOK, guest_count, guest_strip, guest_split, floor_w, floor_span, floor_row_used, pill_sheet, floor_fit)
       if (geom_changed) {
         backdrop_frame.innerHTML = key_buttons_backdrop_frame(KEY_BUTTONS_LOOK, guest_count, guest_strip, guest_split, floor_w, floor_span, floor_row_used)
       }
