@@ -2325,6 +2325,40 @@ const token_rows = async () => {
         [rec_m.state().visible, rec.tokens_seen, rec.browser.pending(), rec.browser.armed()],
         [false, ['ghp_TEST_S5_REC_A', 'ghp_TEST_S5_REC_B', 'ghp_TEST_S5_REC_B', 'ghp_TEST_S5_REC_B'], 0, [0, 0]]
       )
+
+      // Sitting 6: a non-token `false` return from check_updates (here a transient opaque marker
+      // landing in #a's embed during getCommit) must NOT set no_token when a valid token is present
+      const non_tok = make_auth_page({ stored: 'ghp_TEST_S6_OK', extra_items: ['#b'] })
+      non_tok.it.attr.embeds = [{ path: 'e.js', sha: 'e0', body: 'orig' }]
+      non_tok.it.text = '#a\n```js:e.js\norig\n```'
+      let opaque_now = false
+      non_tok.it.read = () => (opaque_now ? '#a\n```js:e.js\nOPAQUE_MARKER\n```' : non_tok.it.text)
+      non_tok.context.window._grammar = {
+        version: 2,
+        containsOpaqueMarker: body => {
+          const hit = body.includes('OPAQUE_MARKER')
+          if (hit) opaque_now = false
+          return hit
+        },
+        edit: (t, fn) => fn(t),
+      }
+      const queried = []
+      non_tok.github = {
+        repos: {
+          listCommits: async ({ path: fp }) => (queried.push(fp ?? 'ref'), ok_commits()),
+          getCommit: async ({ path: fp }) => {
+            if (fp == 'a.md') opaque_now = true
+            return { data: { files: [{ filename: fp, sha: `h:#${fp[0]} old body` }] } }
+          },
+        },
+      }
+      await non_tok.init()
+      await tick()
+      check(
+        'Sitting 6: non-token false return from check_updates still checks subsequent items when token exists',
+        [queried, non_tok.logs.some(([lvl, m]) => lvl == 'warn' && m.includes('contains a vault result'))],
+        [['ref', 'a.md', 'b.md'], true]
+      )
     }
   }
 }

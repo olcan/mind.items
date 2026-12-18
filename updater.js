@@ -187,7 +187,7 @@ async function init_updater() {
         if (updates) queue_update(item, updates)
         if (!retired && !_embed_preflight_reason(item)) {
           may_prompt = false
-          if (updates === false) no_token = true
+          if (updates === false && !(await github_token(item, { prompt: false }))) no_token = true
         }
       }
     })
@@ -532,7 +532,7 @@ async function github_token(_target, options) {
     token = usable((pusher?._global_store ?? pusher?.global_store)?.token)
   }
   // if still missing, prompt user for token and store in local storage (unless suppressed)
-  if (!token && options?.prompt !== false && _target?.prompt !== false) {
+  if (!token && options?.prompt !== false) {
     token = await _modal({
       content: `${_this.name} needs your [Personal Access Token](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/creating-a-personal-access-token) for updating items from GitHub. Token is required even for public repos to avoid strict rate limits imposed on token-free access by GitHub.`,
       confirm: 'Use Token',
@@ -1451,7 +1451,7 @@ async function _on_command_update(label) {
           await check_updates(item, false, { prompt: false })
           continue
         }
-        if (!retired && !(await github_token({ prompt: false }))) {
+        if (!retired && !(await github_token(item, { prompt: false }))) {
           await stop_missing_token(i, item)
           return
         }
@@ -1460,14 +1460,14 @@ async function _on_command_update(label) {
           // never prompt behind an open progress modal: pass { prompt: false } through
           const updates = await check_updates(item, false, { prompt: false })
           if (cancelled) continue
-          if (updates === false && !retired && !_embed_preflight_reason(item) && !(await github_token({ prompt: false }))) {
+          if (updates === false && !retired && !_embed_preflight_reason(item) && !(await github_token(item, { prompt: false }))) {
             await stop_missing_token(i, item)
             return
           }
           if (updates) {
             const ok = await update_item(item, updates, { prompt: false })
             if (ok) updated++
-            else if (!cancelled && !retired && !(await github_token({ prompt: false }))) {
+            else if (!cancelled && !retired && !(await github_token(item, { prompt: false }))) {
               await stop_missing_token(i, item)
               return
             }
