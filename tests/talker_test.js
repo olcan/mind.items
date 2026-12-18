@@ -19747,6 +19747,56 @@ async function main() {
       ]
     )
 
+    // VR2b: Folded active Listening unfolds when on-screen keyboard hides the pill (keeps cue & Cancel visible while mic is live)
+    {
+      const kActEnv = makeStep1Env({ withMediaSession: false })
+      kActEnv.ctx._init()
+      const kLauncher = () => kActEnv.env.body.children.find(c => c.className === 'talker-launcher')
+      kActEnv.env.window._key_buttons_pill.change({ drawn: true, height: 44, glass: customGlass, layer: 87, keyboard: false })
+      kActEnv.env.window._key_buttons_pill.press() // open idle
+      kActEnv.env.clickButton('Talk')
+      kActEnv.env.resolveMic()
+      await flush()
+      await flush()
+      kActEnv.env.sockets[0].open()
+      kActEnv.env.window._key_buttons_pill.press() // fold while Listening (mark: rec)
+      const beforeKbd = [
+        kActEnv.env.window._talker.state.phase,
+        kActEnv.env.window._talker.state.micReady,
+        kActEnv.env.window._talker.folded,
+        kActEnv.env.panel().hidden,
+        kActEnv.env.window._key_buttons_pill.mark,
+      ]
+      // Keyboard hides toolbar pill (drawn: false, keyboard: true, mirroring 669x951 -> 615/615 with MindBox focused)
+      kActEnv.env.window._key_buttons_pill.change({ drawn: false, height: 0, glass: customGlass, layer: 87, keyboard: true })
+      const onKbdActive = [
+        kActEnv.env.window._talker.state.phase,
+        kActEnv.env.window._talker.state.micReady,
+        kActEnv.env.tracksStopped,
+        kActEnv.env.window._talker.folded,
+        kActEnv.env.panel().hidden,
+        kActEnv.env.panel().className,
+        kLauncher().hidden,
+        kActEnv.env.panel().children[3].children.some(b => b.textContent === 'Cancel' || b.getAttribute('aria-label') === 'Cancel'),
+      ]
+      kActEnv.env.clickButton('Cancel')
+      const afterCancel = [
+        kActEnv.env.window._talker.state.phase,
+        kActEnv.env.window._talker.state.micReady,
+        kActEnv.env.tracksStopped,
+        kLauncher().hidden,
+      ]
+      check(
+        'VR2b: folded live Listening unfolds into floating panel with Cancel when keyboard hides the pill, keeping launcher hidden and mic live until Cancel',
+        [beforeKbd, onKbdActive, afterCancel],
+        [
+          ['listening', true, true, true, 'rec'],
+          ['listening', true, 0, false, false, 'talker-panel', true, true],
+          ['idle', false, 1, true],
+        ]
+      )
+    }
+
     // VR3: Interruption -> quoted draft -> reveal ONCE on return -> second fold -> hide/return stays folded -> restore without re-reading selection
     const qEnv = makeStep1Env({ withMediaSession: true })
     let liveTarget = { id: 'q-th', saved_id: 'sq-th', label: '#proj/chat/1', name: '#proj/chat/1' }
@@ -19905,6 +19955,49 @@ async function main() {
         ['idle', 'Nothing heard.', true, 0, 0],
       ]
     )
+
+    // VR4b: Earbuds armed, folded idle under keyboard -> stays folded while idle, then Media Session Play + mic unfolds panel when leaving idle
+    {
+      const ebKbdEnv = makeStep1Env({ withMediaSession: true })
+      ebKbdEnv.ctx._init()
+      const ebLauncher = () => ebKbdEnv.env.body.children.find(c => c.className === 'talker-launcher')
+      ebKbdEnv.env.window._key_buttons_pill.change({ drawn: true, height: 44, glass: customGlass, layer: 87, keyboard: false })
+      ebKbdEnv.env.window._key_buttons_pill.press() // open idle
+      ebKbdEnv.clickSwitch('earbuds')
+      ebKbdEnv.env.window._key_buttons_pill.press() // fold idle armed
+      ebKbdEnv.env.window._key_buttons_pill.change({ drawn: false, height: 0, glass: customGlass, layer: 87, keyboard: true })
+      const idleUnderKbd = [
+        ebKbdEnv.env.window._talker.state.phase,
+        ebKbdEnv.env.window._talker.folded,
+        ebKbdEnv.env.panel().hidden,
+        ebLauncher().hidden,
+      ]
+      ebKbdEnv.mediaSession.trigger('play')
+      ebKbdEnv.env.resolveMic()
+      await flush()
+      await flush()
+      ebKbdEnv.env.sockets[0].open()
+      const hasCancel = ebKbdEnv.env.panel().children[3].children.some(b => b.textContent === 'Cancel' || b.getAttribute('aria-label') === 'Cancel')
+      const activeAfterPlay = [
+        ebKbdEnv.env.window._talker.state.phase,
+        ebKbdEnv.env.window._talker.state.micReady,
+        ebKbdEnv.env.tracksStopped,
+        ebKbdEnv.env.window._talker.folded,
+        ebKbdEnv.env.panel().hidden,
+        ebKbdEnv.env.panel().className,
+        ebLauncher().hidden,
+        hasCancel,
+      ]
+      check(
+        'VR4b: folded idle Earbuds stays folded under keyboard until Media Session Play starts capture, then unfolds floating panel with Cancel and keeps launcher hidden',
+        [idleUnderKbd, activeAfterPlay],
+        [
+          ['idle', true, true, true],
+          ['listening', true, 0, false, false, 'talker-panel', true, true],
+        ]
+      )
+      if (hasCancel) ebKbdEnv.env.clickButton('Cancel')
+    }
 
     // VR5: Actionable failure reveals once, refold stays folded; real Close drops kept draft/quote/unnamed/media; toolbar losing pill reveals floating panel
     const failEnv = makeStep1Env({ withMediaSession: true })

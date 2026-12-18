@@ -5356,10 +5356,32 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
     kbViewport.fire('resize')
     const onDown = events.splice(0)
 
-    // 4. Desktop-split (no keyboard) -> drawn: false, keyboard: false
+    // 4. Desktop-split (fine pointer): focused resize 1200x951 -> 1200x615 (equal heights), blur, and refocus never report keyboard: true
     kbMedia.matches = false
+    kbWin.innerWidth = 1200
+    kbWin.innerHeight = 951
+    kbViewport.width = 1200
+    kbViewport.height = 951
     kbMedia.fire('change')
     const onDesktop = events.splice(0)
+    kbDoc.activeElement = ed
+    kbDoc.fire('focusin')
+    kbWin.innerHeight = 615
+    kbViewport.height = 615
+    kbWin.fire('resize')
+    kbViewport.fire('resize')
+    const onDesktopFocusedResize = events.splice(0)
+    kbDoc.activeElement = kbBody
+    kbWin.fire('resize')
+    const onDesktopBlur = events.splice(0)
+    kbDoc.activeElement = ed
+    kbDoc.fire('focusin')
+    const onDesktopRefocus = events.splice(0)
+    kbWin.innerHeight = 951
+    kbViewport.height = 951
+    kbDoc.activeElement = kbBody
+    kbWin.fire('resize')
+    events.length = 0
 
     // 5. Back to narrow 320 px touch (pill not drawn, keyboard: false), then keyboard up -> keyboard: true, then down -> keyboard: false
     kbMedia.matches = true
@@ -5376,7 +5398,7 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
     kbViewport.fire('resize')
     const onNarrowKbdDown = events.splice(0)
 
-    // 6. Dispose while keyboard is up -> notifies drawn: false, keyboard: false so caller is never stuck hidden
+    // 6. Callback replacement and explicit withdrawal while keyboard is up both clear keyboard: false on the prior callback
     kbWin.innerWidth = 669
     kbViewport.width = 669
     kbWin.fire('resize')
@@ -5384,14 +5406,44 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
     kbDoc.activeElement = ed
     kbViewport.height = 615
     kbViewport.fire('resize')
+    const beforeSwap = events.splice(0)
+    const events2 = []
+    const reg2 = { ...reg, change: info => events2.push([info.drawn, info.height, info.keyboard]) }
+    kbWin._key_buttons_pill = reg2
+    ctrl.pill()
+    const onCallbackSwap = [events.splice(0), events2.splice(0)]
+    delete kbWin._key_buttons_pill
+    ctrl.pill()
+    const onWithdrawWhileKbd = events2.splice(0)
+
+    // 7. Dispose while keyboard is up -> notifies drawn: false, keyboard: false so caller is never stuck hidden
+    kbWin._key_buttons_pill = reg
+    ctrl.pill()
     const beforeDispose = events.splice(0)
     ctrl.dispose()
     const onDisposeWhileKbd = events.splice(0)
     delete kbWin._key_buttons_pill
 
     check(
-      'pill keyboard flag: reports keyboard:true when on-screen keyboard hides the bar (up, follows, and from narrow undrawn), keyboard:false on close/desktop/narrow, and clears on dispose while keyboard is up',
-      [initial, onUp, onFollows, onDown, onDesktop, onNarrow320, onNarrowKbdUp, onNarrowKbdDown, beforeDispose, onDisposeWhileKbd],
+      'pill keyboard flag: reports keyboard:true on touch (up, follows, narrow undrawn), stays false across desktop focused resize/blur/refocus, and clears on callback swap, withdrawal, and dispose while up',
+      [
+        initial,
+        onUp,
+        onFollows,
+        onDown,
+        onDesktop,
+        onDesktopFocusedResize,
+        onDesktopBlur,
+        onDesktopRefocus,
+        onNarrow320,
+        onNarrowKbdUp,
+        onNarrowKbdDown,
+        beforeSwap,
+        onCallbackSwap,
+        onWithdrawWhileKbd,
+        beforeDispose,
+        onDisposeWhileKbd,
+      ],
       [
         [[true, 44, false]],
         [[false, 0, true]],
@@ -5399,7 +5451,13 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
         [[true, 44, false]],
         [[false, 0, false]],
         [],
+        [],
+        [],
+        [],
         [[false, 0, true]],
+        [[false, 0, false]],
+        [[false, 0, true]],
+        [[[false, 0, false]], [[false, 0, true]]],
         [[false, 0, false]],
         [[false, 0, true]],
         [[false, 0, false]],

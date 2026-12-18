@@ -968,9 +968,12 @@ const vault_editable = element =>
     (element.tagName == 'INPUT' && !/^(button|checkbox|color|file|hidden|image|radio|range|reset|submit)$/i.test(element.type ?? '')) ||
     element.tagName == 'IFRAME' ||
     element.isContentEditable === true)
-// keyboard up by either signal: the window's test (vault_keyboard_open), or the visual viewport
-// much shorter than the tallest view seen at this width while an editable field holds focus
-// (catches a window whose innerHeight follows the keyboard or a slight zoom, matching key_buttons)
+// coarse-pointer device (phone/tablet, matching key_buttons_device in key_buttons.js)
+const vault_touch = win => !!win.matchMedia?.('(pointer: coarse)').matches
+// keyboard up by either signal: the window's test (vault_keyboard_open, also without focus), or on
+// a coarse-pointer device the visual viewport much shorter than the tallest view seen at this width
+// while an editable field holds focus (catches an innerHeight-following keyboard or slight zoom
+// without hiding the sparkle during a desktop window resize)
 function vault_keyboard_up(win, doc, tallest = {}) {
   const view = win.visualViewport
   if (!view) return false
@@ -979,7 +982,7 @@ function vault_keyboard_up(win, doc, tallest = {}) {
   const [width, height] = [Math.round(view.width * scale), Math.round(view.height * scale)]
   if (Number.isFinite(width) && Number.isFinite(height)) tallest[width] = Math.max(tallest[width] ?? 0, height)
   const by_view = Number.isFinite(width) && Number.isFinite(height) && tallest[width] - height > VAULT_KEYBOARD_PX
-  return by_window || (vault_editable(doc?.activeElement) && by_view)
+  return by_window || (vault_touch(win) && vault_editable(doc?.activeElement) && by_view)
 }
 
 const vault_command_id = () =>
@@ -1570,7 +1573,7 @@ function vault_sparkle_create() {
   // and `warned` whether a slow look was warned of
   // `acts` are the agent's marks last applied (vault_agent_marks), for a change of the items,
   // and `acting` this tab's acting marks (vault_mark_acting's record), for the end
-  const self = { code: vault_code, item: _this.id, shown: null, marks: {}, menu: null, disposed: false, tallest: {}, rule: '[]', follows: [], all: false, checks: false, found: null, look_pending: false, marks_key: 'null', took: 0, warned: false, acts: [], acting: vault_acting_held() }
+  const self = { code: vault_code, item: _this.id, shown: null, marks: {}, menu: null, disposed: false, tallest: { ...window._key_buttons?.tallest }, rule: '[]', follows: [], all: false, checks: false, found: null, look_pending: false, marks_key: 'null', took: 0, warned: false, acts: [], acting: vault_acting_held() }
   let element_css = null
   const style = (self.style = document.createElement('style'))
   style.dataset.vaultSparkle = 'style'

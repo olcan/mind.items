@@ -36,7 +36,7 @@
 // button (round when no wider). `change({ drawn, height, glass, layer, owns, keyboard })` is called
 // whenever `drawn`, the toolbar's `height` (one floor, or two with a guest group on a second floor),
 // `glass` (`fill`, `blur`, `border`, `shadow`, `shadow_blur`), `layer` (the bar glass's z-index), or
-// `keyboard` (true while an on-screen keyboard hides the bar) changes, including `{ drawn: false,
+// `keyboard` (true while an on-screen keyboard on a touch device hides the bar) changes, including `{ drawn: false,
 // ..., keyboard: false }` when the pill stops showing without a keyboard or this controller is
 // disposed. Neither item reads the other's elements or classes.
 // Seamless lower toolbar outline: a second floor of guest buttons shares one frosted-glass
@@ -1700,7 +1700,7 @@ function key_buttons_create() {
         self.pill_box = null
         self.pill_drawn = false
         self.pill_height = 0
-        notify_pill(spec.change, false, 0, keyboard.up)
+        notify_pill(spec.change, false, 0, keyboard.up && key_buttons_device(window))
       } else {
         const bar_height = floor ? 2 * floor_row : floor_row
         const desktop_pill = bg_mode == 'desktop-strip'

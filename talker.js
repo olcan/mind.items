@@ -16,8 +16,9 @@
 //   glass `layer`, or `keyboard` changes (including `drawn: false, keyboard: true` while an
 //   on-screen keyboard hides the bar, and `drawn: false, keyboard: false` on desktop lower-right
 //   layout, too-narrow width, or disposal). Neither item reads the other's elements or classes.
-//   While the pill is drawn or `keyboard` is true, the round launcher hides (and a folded panel
-//   stays folded across an on-screen keyboard rather than unfolding over the editor); tapping the pill opens the panel, folds
+//   While the pill is drawn or `keyboard` is true, the round launcher hides (and an idle folded
+//   panel stays folded across an on-screen keyboard, whereas an active session unfolds so its cue
+//   and cancel control remain visible); tapping the pill opens the panel, folds
 //   an open panel without closing the session, and restores a folded panel (explicit Close ends
 //   the session), and the panel docks full-width on top of the toolbar: while open, expanded and
 //   docked, `sheet` is true on the registration and a single `.talker-sheet` element on the
@@ -6496,7 +6497,7 @@ function _talker_create() {
         cancelPocketHold()
       }
     }
-    if (!st.open || (!pillHost.drawn && !pillHost.keyboard)) {
+    if (!st.open || (!pillHost.drawn && (!pillHost.keyboard || st.phase !== 'idle'))) {
       folded = false
       pendingReveal = false
     }
