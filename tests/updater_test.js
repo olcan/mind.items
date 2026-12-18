@@ -357,6 +357,7 @@ const wiring = ({ real_check = false, real_update = false } = {}) => {
           '_publish_github_token',
           '_clear_refused_github_token',
           '_github_call',
+          '_embed_preflight_reason',
         ]).join('\n'),
       context
     )
@@ -2020,6 +2021,8 @@ const token_rows = async () => {
       route_slice(on_done_start, on_done_end),
       slice(path.join(app_dir, 'src', 'util.js'), 204, 277).replaceAll('export ', ''),
       slice(path.join(app_dir, 'src', 'lineage.ts'), 60, 72).replace('export function resolveTag', 'function resolveRelativeTag'),
+      'const __orig_onEditorDone = onEditorDone;',
+      'onEditorDone = function (text, ...rest) { __recorded_commands.push(String(text)); return __orig_onEditorDone.call(this, text, ...rest) };',
       'class MindBox {',
       slice(path.join(__dirname, '..', 'util', 'core.js'), 1883, 1887),
       '}; window._create = _create; window.MindBox = MindBox',
@@ -2027,9 +2030,10 @@ const token_rows = async () => {
 
     const MARKER = 'ghp_TEST_ROUTE_MEM_9b3c'
     const run_route = async ({ cmd, opts, repo_body, shared = false, prefill_ls = false }) => {
-      const out = { requests: [], prompts: 0, logs: [] }
+      const out = { commands: [], requests: [], prompts: 0, logs: [] }
       const ls = new Map(prefill_ls ? [['mindpage_github_token', MARKER]] : [])
       const env = {
+        __recorded_commands: out.commands,
         window: {}, hostname: 'invalid', isSharedOrigin: () => shared, specialTagFunctions: [], idsFromLabel: new Map(),
         localStorage: { getItem: k => ls.get(k) ?? null, setItem: (k, v) => ls.set(k, v), removeItem: k => ls.delete(k) },
         eventKey: ek_ctx.eventKey, editorText: '', sessionHistory: [], sessionHistoryIndex: 0,
@@ -2075,15 +2079,18 @@ const token_rows = async () => {
       }
     }
 
-    // (1) Direct + nested dependency install using in-memory install_token with EMPTY localStorage
+    // (1) Direct + nested dependency /_install auth headers & command-entry sweep with EMPTY
+    // localStorage (minimal route slice omits installTimeAutodepParent, so this asserts header
+    // coverage and command/editor/history/log/URL freedom; full install completion is in admin.spec.ts)
     const nested = await run_route({
       cmd: '/_install dep mind.items master o <- #parent',
       opts: { install_token: MARKER },
       repo_body: url => (url.includes('/contents/dep.md') ? '#dep #leaf' : '#leaf body'),
     })
     check(
-      'Lead A (route): direct + nested /_install authenticate via install_token with empty localStorage and zero leakage',
+      'Lead A (route): direct + nested /_install send install_token auth headers with empty localStorage and token-free commands',
       [
+        nested.commands.map(c => c.includes(MARKER)),
         nested.requests.length >= 4,
         nested.requests.every(r => r.auth === `token ${MARKER}` && !r.lsHasToken),
         nested.lsAfter,
@@ -2093,11 +2100,12 @@ const token_rows = async () => {
         nested.markerInLog,
         nested.markerInUrl,
       ],
-      [true, true, false, 0, false, false, false, false]
+      [[false, false], true, true, false, 0, false, false, false, false]
     )
 
     // (2) Malformed nested tags (#_ on mind.items and dotless repo, both empty and prefilled
-    // localStorage, plus #foo.bar): zero leakage into editorText, history, logs, or request URLs
+    // localStorage, plus #foo.bar): for #_, require one command (no recursive shift), two requests,
+    // and `invalid dependency path`; zero marker leakage everywhere
     for (const [repo, tag, prefill_ls] of [
       ['mind.items', '#_', false],
       ['repo', '#_', false],
@@ -2110,21 +2118,38 @@ const token_rows = async () => {
         repo_body: () => `#dep ${tag}`,
         prefill_ls,
       })
-      check(
-        `Lead A (route malformed ${repo} ${tag}${prefill_ls ? ' prefilled' : ''}): marker absent from editorText, history, logs, and URLs`,
-        [r.lsAfter, r.markerInEditor, r.markerInHistory, r.markerInLog, r.markerInUrl],
-        [prefill_ls, false, false, false, false]
-      )
+      if (tag === '#_') {
+        check(
+          `Lead A (route malformed ${repo} ${tag}${prefill_ls ? ' prefilled' : ''}): stops at invalid dependency path with 1 command, 2 requests, and zero leakage`,
+          [
+            r.commands.length,
+            r.requests.length,
+            r.logs.some(l => l.includes('invalid dependency path')),
+            r.lsAfter,
+            r.markerInEditor,
+            r.markerInHistory,
+            r.markerInLog,
+            r.markerInUrl,
+          ],
+          [1, 2, true, prefill_ls, false, false, false, false]
+        )
+      } else {
+        check(
+          `Lead A (route malformed ${repo} ${tag}): marker absent from commands, editorText, history, logs, and URLs`,
+          [r.commands.every(c => !c.includes(MARKER)), r.lsAfter, r.markerInEditor, r.markerInHistory, r.markerInLog, r.markerInUrl],
+          [true, prefill_ls, false, false, false, false]
+        )
+      }
     }
 
-    // (3) Backward compatibility (old updater passing text token arg on new app)
+    // (3) Backward compatibility (old updater passing text token arg on new app: header coverage)
     const legacy = await run_route({
       cmd: `/_install dep mind.items master o ${MARKER} <- #parent`,
       opts: undefined,
       repo_body: () => '#dep #leaf',
     })
     check(
-      'Lead A (mixed pairing: old item on new app): text token arg still authenticates direct + nested install',
+      'Lead A (mixed pairing: old item on new app): text token arg sends auth headers on direct + nested requests',
       [legacy.requests.length >= 4, legacy.requests.every(r => r.auth === `token ${MARKER}`), legacy.lsAfter],
       [true, true, false]
     )
@@ -2235,6 +2260,143 @@ const token_rows = async () => {
       [done_mid, modal_mid.state().visible, mc_mid.alerts.some(a => a.includes('/update cancelled'))],
       ['ok', false, true]
     )
+
+    // Finding 1 overlap (real Modal.svelte): local A only, startup 500 -> confirm webhook -> hold
+    // worker check on store._update -> /update #a waits for store._update BEFORE prompting or
+    // opening progress -> worker 401 clears A -> /update prompts FIRST (progress=false, pending=0),
+    // entering B runs the check, publishes B, and completes without any /update cancelled alert
+    const ov = make_auth_page({ stored: 'ghp_TEST_OV_A', real_check: true, real_update: true, include_cmd: true })
+    const ov_modal = make_modal()
+    ov.context._modal = ov_modal.show
+    ov.context._modal_update = ov_modal.update
+    ov.context._modal_close = ov_modal.close
+    const d_worker = defer()
+    let ov_calls = 0
+    ov.github = {
+      repos: {
+        listCommits: () => {
+          ov_calls++
+          if (ov_calls == 1) return Promise.reject(Object.assign(new Error('500'), { status: 500 }))
+          if (ov_calls == 2) return d_worker.promise
+          return Promise.resolve({ data: [{ sha: 'sha1' }] })
+        },
+      },
+    }
+    await ov.init()
+    ov.push('#a', 'sha2')
+    await tick()
+    ov_modal._onConfirm() // confirm webhook dialog -> worker starts check (held on d_worker)
+    await tick()
+    let ov_done = 'pending'
+    const ov_cmd = ov.context._on_command_update('#a').then(() => (ov_done = 'ok'), e => (ov_done = e.message))
+    await tick()
+    const st_while_waiting = ov_modal.state() // must NOT open progress while worker is in flight
+    d_worker.reject(fetch_wrapped_err(401)) // worker 401 clears local A
+    await tick()
+    const st_after_worker_401 = ov_modal.state() // token prompt directly, NEVER behind progress
+    if (st_after_worker_401.token) {
+      vm.runInContext("input = 'ghp_TEST_OV_B'", ov_modal)
+      ov_modal._onConfirm()
+      await tick()
+    }
+    while (ov_modal.state().visible) {
+      ov_modal._onConfirm()
+      await tick()
+      if (ov_modal.state().visible) ov_modal.close()
+      await tick()
+    }
+    await Promise.race([ov_cmd, tick(20)])
+    check(
+      'Finding 1 (overlap): /update serializes before prompting/progress, shows token prompt in front after worker 401, and completes cleanly',
+      [
+        st_while_waiting.visible,
+        st_after_worker_401,
+        ov_done,
+        ov.context._this.global_store.token,
+        ov.alerts,
+      ],
+      [
+        false,
+        { visible: true, progress: false, token: true, pending: 0 },
+        'ok',
+        'ghp_TEST_OV_B',
+        [],
+      ]
+    )
+
+    // Finding 1 (disappearing token DURING progress): if localStorage is cleared while progress is
+    // already open (e.g. a concurrent background scan or another tab), /update never queues a
+    // prompt behind progress — it stops cleanly in one line on the progress box
+    const mid_drop = make_auth_page({ stored: 'ghp_TEST_DROP_A', real_check: true, real_update: true, include_cmd: true })
+    const it_b = mid_drop.item('#b', 'i2')
+    it_b.attr.sha = 'sha1'
+    it_b.text = '#b body'
+    it_b.write_accepts = true
+    it_b.read = () => it_b.text
+    it_b.write = t => ((it_b.text = t), true)
+    const drop_modal = make_modal()
+    mid_drop.context._modal = drop_modal.show
+    mid_drop.context._modal_update = drop_modal.update
+    mid_drop.context._modal_close = drop_modal.close
+    const d_first = defer()
+    mid_drop.github = {
+      repos: {
+        listCommits: ({ path: p }) => (p == 'a.md' ? d_first.promise : Promise.resolve({ data: [{ sha: 'sha1' }] })),
+      },
+    }
+    let drop_done = 'pending'
+    const drop_cmd = mid_drop.context._on_command_update().then(() => (drop_done = 'ok'), e => (drop_done = e.message))
+    await tick()
+    // clear localStorage (and keep synced empty) while #a's check is in flight under progress modal
+    mid_drop.ls.delete('mindpage_github_token')
+    d_first.resolve({ data: [{ sha: 'sha1' }] })
+    await tick()
+    const st_dropped = drop_modal.state()
+    const dropped_text = vm.runInContext('content', drop_modal)
+    while (drop_modal.state().visible) {
+      drop_modal._onConfirm()
+      await tick()
+      if (drop_modal.state().visible) drop_modal.close()
+      await tick()
+    }
+    await Promise.race([drop_cmd, tick(20)])
+    check(
+      'Finding 1 (token cleared mid-progress): never prompts behind progress; stops cleanly with one-line message',
+      [st_dropped.visible, st_dropped.token, st_dropped.pending, dropped_text.includes('missing GitHub token'), drop_done],
+      [true, false, 0, true, 'ok']
+    )
+
+    // Finding 2 (ineligible embed targets): empty stores, embed on grammar v1 OR opaque marker —
+    // /update does NOT prompt, writes 0 localStorage keys, makes 0 GitHub calls, and skips cleanly
+    for (const [label, grammar] of [
+      ['grammar v1', { version: 1 }],
+      ['opaque marker', { version: 2, containsOpaqueMarker: () => true }],
+    ]) {
+      const inel = make_auth_page({ real_check: true, real_update: true, include_cmd: true })
+      const inel_modal = make_modal()
+      inel.context._modal = inel_modal.show
+      inel.context._modal_update = inel_modal.update
+      inel.context._modal_close = inel_modal.close
+      inel.context.window._grammar = grammar
+      inel.it.attr.embeds = [{ path: 'e.js', sha: 'e0', body: 'orig' }]
+      inel.it.text = '#a\n```js:e.js\nbody\n```'
+      let gh_calls = 0
+      inel.github = { repos: { listCommits: async () => (gh_calls++, { data: [{ sha: 'sha1' }] }) } }
+      let inel_done = 'pending'
+      const inel_cmd = inel.context._on_command_update('#a').then(() => (inel_done = 'ok'), e => (inel_done = e.message))
+      await tick()
+      const prompted = inel_modal.state().visible
+      while (inel_modal.state().visible) {
+        inel_modal.close()
+        await tick()
+      }
+      await Promise.race([inel_cmd, tick(20)])
+      check(
+        `Finding 2 (${label}): /update does not prompt or store a token when target fails embed preflight`,
+        [prompted, inel.ls.size, gh_calls, inel_done, inel.alerts],
+        [false, 0, 0, 'ok', ['Updated 0 of 1 item']]
+      )
+    }
   }
 }
 
@@ -2247,5 +2409,10 @@ const main = async () => {
     process.exit(1)
   }
   console.log('all ok')
+  process.exit(0)
 }
-main()
+process.exitCode = 1
+main().catch(err => {
+  console.error(err)
+  process.exit(1)
+})

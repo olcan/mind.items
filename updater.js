@@ -506,8 +506,8 @@ const is_infra_error = e =>
   /failed to fetch|load failed|networkerror/i.test(e?.message ?? '')
 
 // return auth token for updating items from github
-// returns null if no token is available
-async function github_token() {
+// returns null if no token is available; pass { prompt: false } to suppress the modal prompt
+async function github_token(_target, options) {
   // never read, store, or prompt for a token on the isolated shared-page origin
   if (typeof window != 'undefined' && window._shared_origin) return null
   // try in this order (tokens are never stored in or read from item.attr):
@@ -517,8 +517,8 @@ async function github_token() {
   let token = localStorage.getItem('mindpage_github_token')
   if (!token) token = _this.global_store.token
   if (!token) token = _item('#pusher', { silent: true })?.global_store.token
-  // if still missing, prompt user for token and store in local storage
-  if (!token) {
+  // if still missing, prompt user for token and store in local storage (unless suppressed)
+  if (!token && options?.prompt !== false && _target?.prompt !== false) {
     token = await _modal({
       content: `${_this.name} needs your [Personal Access Token](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/creating-a-personal-access-token) for updating items from GitHub. Token is required even for public repos to avoid strict rate limits imposed on token-free access by GitHub.`,
       confirm: 'Use Token',
@@ -650,10 +650,25 @@ function completion_marker(updates) {
   return { last_update: updates, certified: at ? JSON.stringify({ at, last_update: updates }) : null }
 }
 
+// early refusal before token/network work for an embed-bearing item (stale app runtime or a
+// real embed holding an opaque vault-result marker); returns warning string or null if eligible
+function _embed_preflight_reason(item) {
+  if (!item.attr?.embeds) return null
+  const app_grammar = window._grammar
+  if (!(app_grammar?.version >= 2))
+    return `skipping update check for ${item.name}: app update required (reload)`
+  for (const [m, pfx, sfx, body] of item.read().matchAll(/```(\S+):(\S+?)\n(.*?)\n```/gs)) {
+    if (!sfx.includes('.')) continue // not path
+    if (app_grammar.containsOpaqueMarker(body))
+      return `embed ${sfx} in ${item.name} contains a vault result; skipping update check`
+  }
+  return null
+}
+
 // checks for updates to item, returns path->hash object of updates or null
 // (or, for a removed source, the one key `removed`: the reason, see REMOVED_SOURCES)
 // similar to /_updates command defined in index.svelte in mind.page repo
-async function check_updates(item, mark_pushables = false) {
+async function check_updates(item, mark_pushables = false, options = {}) {
   const attr = item.attr
   // guard against non-installed items: without a github source there is
   // nothing to check, and attempting one would throw (null attr) or fire a
@@ -682,28 +697,15 @@ async function check_updates(item, mark_pushables = false) {
     return true
   }
   // _this.log(`checking for updates to ${item.name} from ${source}/${path} ...`)
-  // EARLY refusals before token/network work (reviews 152 §2.2, 153 §2): a stale
-  // runtime cannot scan (read() is raw, so the marker prefix can never match) -- refuse
-  // the embed-bearing pushable check outright rather than after github calls
+  // EARLY refusals before token/network work (reviews 152 §2.2, 153 §2, 180 §3.2): shared with
+  // /update so neither prompts or touches storage when an embed-bearing item cannot be checked
   const app_grammar = window._grammar
-  if (item.attr?.embeds && !(app_grammar?.version >= 2)) {
-    // the fence covers EVERY grammar-sensitive embed path (review 180 §3.2), not only
-    // mark_pushables: the marker preflight below must warn-and-return on a stale app,
-    // never throw, and never reach token/network work
-    _this.warn(`skipping update check for ${item.name}: app update required (reload)`)
+  const preflight = _embed_preflight_reason(item)
+  if (preflight) {
+    _this.warn(preflight)
     return false
   }
-  // real-embed marker preflight: a REAL embed whose grammar-view body holds a vault
-  // result refuses the check before any token or github work
-  if (item.attr?.embeds)
-    for (const [m, pfx, sfx, body] of item.read().matchAll(/```(\S+):(\S+?)\n(.*?)\n```/gs)) {
-      if (!sfx.includes('.')) continue // not path
-      if (app_grammar.containsOpaqueMarker(body)) {
-        _this.warn(`embed ${sfx} in ${item.name} contains a vault result; skipping update check`)
-        return false
-      }
-    }
-  const token = await github_token(item)
+  const token = await github_token(item, options)
   if (!token) {
     _this.warn(
       `unable to check for updates to ${item.name} from ` +
@@ -898,7 +900,7 @@ function resolve_embed_path(path, attr) {
 // write when post-write housekeeping fails -- the text/metadata and the once-per-accepted-
 // write global_store._updater marker are then retained (published only at acceptance,
 // never up front, so pre-write failures need no marker restoration)
-async function update_item(item, updates) {
+async function update_item(item, updates, options = {}) {
   // the _updater.last_update marker is published once per ACCEPTED write (review 144
   // SS3, wording per 146 SS5: acceptance is the synchronous writer result -- the queued
   // save settles later): publishing it up front made it durable and visible to other
@@ -960,7 +962,7 @@ async function update_item(item, updates) {
       if (app_grammar.containsOpaqueMarker(body))
         return fail_update(`embed ${sfx} in ${item.name} contains a vault result; cannot update`)
     }
-  const token = await github_token(item)
+  const token = await github_token(item, options)
   if (!token)
     return fail_update(
       `update cancelled for ${item.name} from ${source}/${path} due to missing token`
@@ -1105,13 +1107,13 @@ async function update_item(item, updates) {
           }
           // trigger another update (recursively) if still needed
           // skip if already in queue for another update
-          const updates = await check_updates(item)
+          const updates = await check_updates(item, false, options)
           if (updates && !_this.store.modified_ids.includes(item.id)) {
             _this.log(
               `update restarted for ${item.name} from ` +
                 `${source}/${path} after dependencies installed`
             )
-            return await update_item(item, updates)
+            return await update_item(item, updates, options)
           } else {
             _this.log(
               `update no longer needed for ${item.name} from ` +
@@ -1281,7 +1283,7 @@ async function update_item(item, updates) {
     // also perform another update check with mark_pushables=true
     // this can detect a partial push/update where item remains pushable
     item.pushable = false
-    updates = await check_updates(item, true /* mark_pushables */)
+    updates = await check_updates(item, true /* mark_pushables */, options)
     if (item.pushable) {
       _this.warn(
         `update for ${item.name} from ${source}/${path} ` +
@@ -1293,7 +1295,7 @@ async function update_item(item, updates) {
         `additional updates found for ${item.name} from ` +
           `${source}/${path}; performing another update recursively ...`
       )
-      return await update_item(item, updates)
+      return await update_item(item, updates, options)
     }
 
     _this.log(
@@ -1377,28 +1379,55 @@ async function _on_command_update(label) {
       alert(`/update: no installed items${label ? ` matching ${label}` : ''}`)
       return label ? '/update ' + label : '/update'
     }
-    // prompt for a missing token BEFORE opening the progress modal so the prompt does not queue
-    // behind it (e.g. after a 401 cleared localStorage) and cancelling exits cleanly
-    if (items.some(item => !removed_source(item.attr)) && !(await github_token())) {
-      _this.warn(`/update cancelled due to missing token`)
-      return
-    }
-    modal = _modal({
-      content: `Updating ${items.length} item${s} ...`,
-      cancel: 'Cancel',
-      background: 'block',
-    })
-    // modal resolves early only via its cancel button (see final confirm below); clear `modal`
-    // immediately so neither _modal_update nor finally's _modal_close touches a closed promise
-    modal.then(() => {
-      cancelled = true
-      modal = null
-    })
     await (_this.store._update = Promise.allSettled([
       _this.store._update,
       _item('#pusher', { silent: true })?.store._push,
     ]).then(async () => {
+      // serialize FIRST so any in-flight check/update/push settles (including a 401 clearing
+      // localStorage), then check eligibility via the same preflight as check_updates before
+      // prompting, and open the progress modal lazily only after credentials are ready
+      const needs_token = items.some(
+        item => !removed_source(item.attr) && !_embed_preflight_reason(item)
+      )
+      if (needs_token && !(await github_token())) {
+        _this.warn(`/update cancelled due to missing token`)
+        return
+      }
+      const open_progress = text => {
+        if (modal) {
+          _modal_update(modal, { content: text })
+          return
+        }
+        modal = _modal({
+          content: text,
+          cancel: 'Cancel',
+          background: 'block',
+        })
+        // modal resolves early only via its cancel button (see final confirm below); clear `modal`
+        // immediately so neither _modal_update nor finally's _modal_close touches a closed promise
+        modal.then(() => {
+          cancelled = true
+          modal = null
+        })
+      }
       let updated = 0
+      const stop_missing_token = async (i, item) => {
+        const msg =
+          `Update stopped at ${i + 1}/${items.length} (${item.name}) ` +
+          `after updating ${updated} item${updated == 1 ? '' : 's'}: ` +
+          `missing GitHub token — run /update again to enter one`
+        _this.warn(msg)
+        if (modal) {
+          await _modal_update(modal, {
+            content: msg,
+            confirm: 'OK',
+            background: 'confirm',
+          })
+          modal = null // closed by await
+        } else {
+          alert(msg)
+        }
+      }
       for (const [i, item] of items.entries()) {
         if (cancelled) {
           _this.warn(`/update cancelled at ${item.name}`)
@@ -1408,12 +1437,32 @@ async function _on_command_update(label) {
           )
           return
         }
-        _modal_update(modal, {
-          content: `Updating ${i + 1}/${items.length} (${item.name}) ...`,
-        })
+        const retired = Boolean(removed_source(item.attr))
+        if (!retired && _embed_preflight_reason(item)) {
+          await check_updates(item, false, { prompt: false })
+          continue
+        }
+        if (!retired && !(await github_token({ prompt: false }))) {
+          await stop_missing_token(i, item)
+          return
+        }
+        open_progress(`Updating ${i + 1}/${items.length} (${item.name}) ...`)
         try {
-          const updates = await check_updates(item)
-          if (updates && (await update_item(item, updates))) updated++
+          // never prompt behind an open progress modal: pass { prompt: false } through
+          const updates = await check_updates(item, false, { prompt: false })
+          if (cancelled) continue
+          if (updates === false && !retired && !_embed_preflight_reason(item) && !(await github_token({ prompt: false }))) {
+            await stop_missing_token(i, item)
+            return
+          }
+          if (updates) {
+            const ok = await update_item(item, updates, { prompt: false })
+            if (ok) updated++
+            else if (!cancelled && !retired && !(await github_token({ prompt: false }))) {
+              await stop_missing_token(i, item)
+              return
+            }
+          }
         } catch (e) {
           // stop and report: error is fatal to all items (see is_infra_error),
           // so continuing would just fail (and log an error) for every item;
@@ -1440,7 +1489,7 @@ async function _on_command_update(label) {
           return
         }
       }
-      if (cancelled || !modal) {
+      if (cancelled) {
         _this.warn(`/update cancelled after ${items.length} item${s}`)
         alert(
           `/update cancelled at ${items.length}/${items.length}; ` +
@@ -1448,12 +1497,16 @@ async function _on_command_update(label) {
         )
         return
       }
-      await _modal_update(modal, {
-        content: `Updated ${updated} of ${items.length} item${s}`,
-        confirm: 'OK',
-        background: 'confirm',
-      })
-      modal = null // closed by await
+      if (modal) {
+        await _modal_update(modal, {
+          content: `Updated ${updated} of ${items.length} item${s}`,
+          confirm: 'OK',
+          background: 'confirm',
+        })
+        modal = null // closed by await
+      } else {
+        alert(`Updated ${updated} of ${items.length} item${s}`)
+      }
     }))
   } finally {
     if (modal) _modal_close(modal) // close if left open
