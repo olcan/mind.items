@@ -171,16 +171,24 @@ async function init_updater() {
   // checks instead of failing (and logging an error for) every remaining item, and they resume
   // when the connection returns (see _retry_on_connectivity): a load while offline or asleep
   // used to skip the catch-up until the next page load
-  const scan_installed = () => {
+  const scan_installed = (first = true) => {
     const scan = Promise.allSettled([
       store._update,
       _item('#pusher', { silent: true })?.store._push,
     ]).then(async () => {
+      let may_prompt = first && !store._refused_tokens?.size
+      let no_token = false
       for (let item of installed_named_items()) {
-        const updates = await check_updates(item, true /* mark_pushables */)
+        const retired = Boolean(removed_source(item.attr))
+        if (no_token && !retired) continue
+        const updates = await check_updates(item, true /* mark_pushables */, { prompt: may_prompt })
         // queued under the check's path -> commit snapshot: a completion elsewhere publishes
         // the snapshot it wrote, so one covering every path here dismisses the dialog
         if (updates) queue_update(item, updates)
+        if (!retired && !_embed_preflight_reason(item)) {
+          may_prompt = false
+          if (updates === false) no_token = true
+        }
       }
     })
     store._scan = scan
@@ -453,7 +461,7 @@ async function _retry_on_connectivity(
     last_attempt = env.now()
     try {
       if (!first) log('retrying update checks')
-      await run()
+      await run(first)
       disarm()
       return true
     } catch (e) {
@@ -510,13 +518,19 @@ const is_infra_error = e =>
 async function github_token(_target, options) {
   // never read, store, or prompt for a token on the isolated shared-page origin
   if (typeof window != 'undefined' && window._shared_origin) return null
-  // try in this order (tokens are never stored in or read from item.attr):
+  // try in this order (tokens are never stored in or read from item.attr), skipping any token
+  // refused with HTTP 401 in this window's memory:
   // local storage (mindpage_github_token, also used by /_update)
   // #updater (_this) global store
   // #pusher global store
-  let token = localStorage.getItem('mindpage_github_token')
-  if (!token) token = _this.global_store.token
-  if (!token) token = _item('#pusher', { silent: true })?.global_store.token
+  const refused = _this.store?._refused_tokens
+  const usable = t => (t && !refused?.has(t) ? t : null)
+  let token = usable(localStorage.getItem('mindpage_github_token'))
+  if (!token) token = usable((_this._global_store ?? _this.global_store).token)
+  if (!token) {
+    const pusher = _item('#pusher', { silent: true })
+    token = usable((pusher?._global_store ?? pusher?.global_store)?.token)
+  }
   // if still missing, prompt user for token and store in local storage (unless suppressed)
   if (!token && options?.prompt !== false && _target?.prompt !== false) {
     token = await _modal({
@@ -525,7 +539,10 @@ async function github_token(_target, options) {
       cancel: 'Cancel',
       input: '',
     })
-    if (token) localStorage.setItem('mindpage_github_token', token)
+    if (token) {
+      refused?.delete(token)
+      localStorage.setItem('mindpage_github_token', token)
+    }
   }
   // candidate is published to the synced store only after a GitHub call succeeds (see _github_call)
   return token || null
@@ -537,52 +554,42 @@ function _github_error_status(e) {
   return e?.cause?.resp?.status ?? e?.resp?.status ?? e?.status ?? null
 }
 
-// current candidate token in github_token()'s lookup order, without prompting
-function _current_github_token() {
-  if (typeof window != 'undefined' && window._shared_origin) return null
-  const ls = typeof localStorage != 'undefined' ? localStorage.getItem('mindpage_github_token') : null
-  if (ls) return ls
-  const own = (_this._global_store ?? _this.global_store).token
-  if (own) return own
-  const pusher = _item('#pusher', { silent: true })
-  return (pusher?._global_store ?? pusher?.global_store)?.token || null
-}
-
-// publish an accepted token to the synced store only while it is still the current candidate
-function _publish_github_token(token) {
-  if (!token || _current_github_token() !== token) return
-  if ((_this._global_store ?? _this.global_store).token !== token) _this.global_store.token = token
-}
-
-// clear a token that GitHub explicitly rejected (HTTP 401) from this device's localStorage
-// when that slot still holds that exact token; the synced store is left untouched, and non-401
-// failures (403, 404, 429, 5xx, network) leave both slots intact
-function _clear_refused_github_token(token) {
-  if (!token || (typeof window != 'undefined' && window._shared_origin)) return
-  if (typeof localStorage != 'undefined' && localStorage.getItem('mindpage_github_token') === token)
-    localStorage.removeItem?.('mindpage_github_token')
-}
-
 // per-operation wrapper for authenticated GitHub calls: publishes at most once on the first
-// accepted call, only if the synced store still holds the value it had when the operation began
-// (so a late response never overwrites a rotation synced from another device), and clears this
-// device's matching localStorage copy on an explicit 401 refusal
+// accepted call while still the current candidate and the synced store still holds its pre-call
+// value (so a late response never overwrites a rotation); on an explicit 401 refusal, remembers
+// the token in window memory (so lookups skip it) and clears matching localStorage only (synced
+// stores are never deleted; non-401 errors leave everything intact)
 function _github_call(token) {
   const shared = typeof window != 'undefined' && window._shared_origin
-  const before = shared ? undefined : (_this._global_store ?? _this.global_store).token
+  const synced = () => (_this._global_store ?? _this.global_store).token
+  const current = () => {
+    const refused = _this.store?._refused_tokens
+    const usable = t => (t && !refused?.has(t) ? t : null)
+    const ls = typeof localStorage != 'undefined' ? usable(localStorage.getItem('mindpage_github_token')) : null
+    if (ls) return ls
+    const own = usable(synced())
+    if (own) return own
+    const pusher = _item('#pusher', { silent: true })
+    return usable((pusher?._global_store ?? pusher?.global_store)?.token)
+  }
+  const before = shared ? undefined : synced()
   let accepted = false
   return async fn => {
     let result
     try {
       result = await fn()
     } catch (e) {
-      if (_github_error_status(e) == 401) _clear_refused_github_token(token)
+      if (_github_error_status(e) == 401 && token && !shared) {
+        if (_this.store) (_this.store._refused_tokens ??= new Set()).add(token)
+        if (typeof localStorage != 'undefined' && localStorage.getItem('mindpage_github_token') === token)
+          localStorage.removeItem?.('mindpage_github_token')
+      }
       throw e
     }
     if (!accepted) {
       accepted = true
-      if (!shared && before !== token && (_this._global_store ?? _this.global_store).token === before)
-        _publish_github_token(token)
+      if (!shared && token && before !== token && synced() === before && current() === token)
+        _this.global_store.token = token
     }
     return result
   }
@@ -709,7 +716,8 @@ async function check_updates(item, mark_pushables = false, options = {}) {
   if (!token) {
     _this.warn(
       `unable to check for updates to ${item.name} from ` +
-        `${source}/${path} due to missing token`
+        `${source}/${path} due to missing token` +
+        (options?.prompt === false ? ' (not prompting; run /update to enter one)' : '')
     )
     return false
   }
@@ -965,7 +973,8 @@ async function update_item(item, updates, options = {}) {
   const token = await github_token(item, options)
   if (!token)
     return fail_update(
-      `update cancelled for ${item.name} from ${source}/${path} due to missing token`
+      `update cancelled for ${item.name} from ${source}/${path} due to missing token` +
+        (options?.prompt === false ? ' (not prompting; run /update to enter one)' : '')
     )
   const github = github_client(token)
   const call = _github_call(token)
