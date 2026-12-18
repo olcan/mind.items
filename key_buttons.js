@@ -5,11 +5,11 @@
 // the app decides what the key does and on which item, exactly as for a keyboard (its window
 // handler, `onKeyDown` in index.svelte, or the focused editor's first). Nothing of the app's
 // navigation is copied here, and nothing changes in the app.
-// Since the owner's first try on a phone (2026-11-17) the item has three more parts, each with
+// Since the owner's first try on a phone (2026-11-17) the item has two more parts, each with
 // a switch of its own (KEY_BUTTONS_PARTS): a short row just above the on-screen keyboard (Tab,
-// Shift+Tab, Shift+Enter), Shift+Space as a Tab in an editor on a touch device, and a scroll
-// that keeps the caret's line clear of a keyboard that comes up. They are built here so that
-// they can be tried on the phone at once; each says below what the app's own version would be.
+// Shift+Tab, Shift+Enter) and a scroll that keeps the caret's line clear of a keyboard that
+// comes up. They are built here so that they can be tried on the phone at once; each says below
+// what the app's own version would be.
 // After the owner's second try (the same day): the keyboard is read by two signals and decided
 // from both, since the window's test alone chose the wrong row once (key_buttons_keyboard), and
 // the caret's scroll is switched off and, should it be switched on again, acts once for each
@@ -68,7 +68,6 @@
 // nothing and sends nothing. The main row (KEY_BUTTONS) has no switch: deleting the item is its
 const KEY_BUTTONS_PARTS = {
   keyboard_row: true, // the short row just above the on-screen keyboard (KEY_BUTTONS_KEYBOARD_ROW)
-  shift_space_tab: true, // Shift+Space in an editor of the app is a Tab, on a touch device
   // a keyboard that comes up over the caret's line: the page scrolls the line clear, once for
   // each opening of the keyboard. OFF since the owner's second try: what it was built for could
   // not be reproduced on the phone, and a repeated scroll was seen once
@@ -178,8 +177,6 @@ const KEY_BUTTONS_LOOK = {
 // the caret's line and a keyboard that comes up: the space kept free above and below the line,
 // and how long the view has to stay as it is before the one look (the keyboard has taken its room)
 const KEY_BUTTONS_CARET = { margin: 8, settle: 150 }
-// what Shift+Space sends to the editor
-const KEY_BUTTONS_SHIFT_SPACE = { key: 'Tab' }
 
 // which devices show the buttons: one whose primary pointer is a finger (a phone, a tablet).
 // A desktop or a laptop, whose primary pointer is a mouse or a trackpad, never shows them,
@@ -279,7 +276,7 @@ const key_buttons_place = (view, count, look) => ({
 // an item's, Item.svelte), so the name is what is asked, and of an item's that the item with
 // that very id is being edited. A textarea of an item's own markup is no editor of the app,
 // whatever its classes and whatever is around it (a box of class `editor` included): the
-// keyboard's row and Shift+Space are not for it
+// keyboard's row is not for it
 const key_buttons_editor = element => {
   if (element?.tagName != 'TEXTAREA' || typeof element.id != 'string' || !element.id.startsWith('textarea-')) return false
   const id = element.id.slice('textarea-'.length)
@@ -291,21 +288,6 @@ const key_buttons_editor = element => {
     return false
   }
 }
-
-// whether a keydown is the Shift+Space that stands for a Tab: on a touch device alone (on a
-// desktop, a Shift still held while typing capitals makes Shift+Space an accident), in an
-// editor of the app, with no other modifier, outside a composition, and not under a caps
-// lock the event names. A soft keyboard names the space by `key` when it gives no `code`.
-// What an iOS keyboard reports is not known here (see the item's notes): the app's editors
-// turn automatic capitals off, so no automatic Shift is on at a sentence's start, but should
-// the keyboard report its caps lock as a held Shift, every space typed under it is a Tab.
-// KEY_BUTTONS_PARTS.shift_space_tab turns the key off
-const key_buttons_shift_space = (e, win) =>
-  key_buttons_device(win) &&
-  (e.code == 'Space' || e.key == ' ') &&
-  e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && !e.isComposing &&
-  !e.getModifierState?.('CapsLock') &&
-  key_buttons_editor(e.target)
 
 // how far the page has to scroll (px, down the page; negative: up) for a line of text to be
 // clear of the keyboard: the line's top and bottom and the view are in the window's own
@@ -2067,18 +2049,6 @@ function key_buttons_create() {
   for (const type of KEY_BUTTONS_GLASS_PASSIVE) document.addEventListener(type, glass_touch, { capture: true, passive: true })
   for (const type of KEY_BUTTONS_GLASS_RESET) document.addEventListener(type, glass_reset, { capture: true, passive: true })
 
-  // Shift+Space as a Tab: the key is caught at the window before the editor sees it (a
-  // capturing listener; the editor's is on its textarea), no space is typed, and the editor
-  // gets the Tab it understands. Other listeners at the window still see the key.
-  // The app's own version: one more test beside the Tab's in the Editor's key handler
-  const typed = e => {
-    if (self.disposed || !key_buttons_shift_space(e, window)) return
-    e.preventDefault()
-    e.stopPropagation()
-    key_buttons_press(KEY_BUTTONS_SHIFT_SPACE, document)
-  }
-  if (KEY_BUTTONS_PARTS.shift_space_tab) window.addEventListener('keydown', typed, true)
-
   // DIAGNOSTICS: the page's own clock. A tick that comes a second or more late, the page in front before
   // and after it, is a page that did not respond for that long (a tap made meanwhile waits as long)
   const in_front = () => document.visibilityState == 'visible'
@@ -2249,7 +2219,6 @@ function key_buttons_create() {
     for (const type of KEY_BUTTONS_GLASS_STOP) document.removeEventListener(type, glass_pointerdown, true)
     for (const type of KEY_BUTTONS_GLASS_PASSIVE) document.removeEventListener(type, glass_touch, { capture: true, passive: true })
     for (const type of KEY_BUTTONS_GLASS_RESET) document.removeEventListener(type, glass_reset, { capture: true, passive: true })
-    window.removeEventListener('keydown', typed, true)
     window.removeEventListener?.('blur', lost)
     window.removeEventListener?.('focus', got)
     if (back != null) window.clearTimeout?.(back)
