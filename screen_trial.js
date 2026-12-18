@@ -16,13 +16,17 @@
 // - log: writes the numbers now (for a state the panel cannot notice, like an open voice panel)
 // The choices are kept in localStorage under one key. Switching all off restores the page as it
 // was, and deleting this item ends every trial at the next reload.
-// The line: `screen trial: <why> <land|port> inner WxH vv WxH+top scr WxH safe t/r/b/l vh N dvh N
+// The line: `screen trial: <why> <land|port> inner WxH vv WxH+top sc <scale> bh <the body's height> scr WxH safe t/r/b/l vh N dvh N
 // doc N sy N sa0|1 st0|1 fs0|1 cover0|1 pad0|1 fix0|1` (inner: the window; vv: the visual
 // viewport and its top offset; scr: the screen; safe: the four insets; vh, dvh: 100 of each
 // unit in px; doc: the document's top edge; sy: the window's scroll; sa: launched from the Home
 // Screen; st, fs: the standalone and fullscreen display modes).
 // The fix line: `screen trial: fix was <what was off> at N ms <step>=<what is off after it, or ok> ... by N ms now
 // <land|port> inner WxH vv WxH+top safe t/r/b/l vh N dvh N sy N cover0|1 pad0|1`.
+// A loading overlay that still covers the page 8 and 20 s after this item started is reported as
+// `screen trial: over N s <opaque|translucent> st <the body's scroll> ht <the header's offset> hr
+// <its place in the window> max <the furthest scroll> sc <scale> dpr N in N out N cw N zoom <the
+// app's own zoom, or -> rows N flat <rows without height>`.
 // The panel shows on a phone or a tablet only; `window._screen_trial.show()` shows it elsewhere.
 
 const SCREEN_TRIAL_KEY = 'screen_trial'
@@ -74,6 +78,7 @@ function screen_trial_line(on, why) {
     `screen trial: ${why} ${window.innerWidth > window.innerHeight ? 'land' : 'port'}` +
     ` inner ${r(window.innerWidth)}x${r(window.innerHeight)}` +
     ` vv ${vv ? r(vv.width) + 'x' + r(vv.height) + '+' + r(vv.offsetTop) : 'none'}` +
+    ` sc ${vv ? Math.round(vv.scale * 1000) / 1000 : 'none'} bh ${r(document.body.offsetHeight)}` +
     ` scr ${r(screen.width)}x${r(screen.height)}` +
     ` safe ${safe.join('/')}` +
     ` vh ${screen_trial_px('100vh')} dvh ${screen_trial_px('100dvh')}` +
@@ -136,6 +141,31 @@ async function screen_trial_step(name) {
     await screen_trial_frame()
     window.scrollTo(0, 0)
   }
+}
+
+// a loading overlay that stays (the owner's report of 2026-12-17: stuck on reload in iPhone Safari
+// at a zoom under 100%): what holds it, as numbers. '' when the overlay is gone
+function screen_trial_overlay_line(after) {
+  const over = document.querySelector('.loading')
+  if (!over || !over.classList.contains('visible')) return ''
+  const r = n => Math.round(n * 100) / 100
+  const body = document.body
+  const head = document.querySelector('.header')
+  const vv = window.visualViewport
+  let zoom = '-'
+  try {
+    zoom = String(localStorage.getItem('mindpage_zoom') || '').replace(/[^0-9.]/g, '').slice(0, 6) || '-'
+  } catch {}
+  const rows = document.querySelectorAll('[id^="super-container-"]')
+  let flat = 0
+  for (const row of rows) if (!row.offsetHeight) flat++
+  return (
+    `screen trial: over ${after} s ${over.classList.contains('translucent') ? 'translucent' : 'opaque'}` +
+    ` st ${r(body.scrollTop)} ht ${head ? head.offsetTop : 'none'} hr ${head ? r(head.getBoundingClientRect().top) : 'none'}` +
+    ` max ${r(body.scrollHeight - body.clientHeight)} sc ${vv ? r(vv.scale) : 'none'} dpr ${r(window.devicePixelRatio)}` +
+    ` in ${window.innerWidth} out ${window.outerWidth} cw ${document.documentElement.clientWidth} zoom ${zoom}` +
+    ` rows ${rows.length} flat ${flat}`
+  )
 }
 
 function screen_trial_create() {
@@ -209,6 +239,7 @@ function screen_trial_create() {
     const now = screen_trial_line(self.on, 'fix')
       .replace(/^screen trial: fix /, '')
       .replace(/ scr \S+/, '')
+      .replace(/ sc \S+ bh \S+/, '')
       .replace(/ doc \S+/, '')
       .replace(/ sa\d st\d fs\d/, '')
       .replace(/ fix\d$/, '')
@@ -256,6 +287,13 @@ function screen_trial_create() {
   if (navigator.standalone === undefined && !coarse) panel.hidden = true
   self.apply()
   self.watch('start')
+  for (const after of [8, 20])
+    setTimeout(() => {
+      try {
+        const line = screen_trial_overlay_line(after)
+        if (line) console.warn(line)
+      } catch {}
+    }, after * 1000)
   return self
 }
 
