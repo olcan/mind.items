@@ -24,11 +24,15 @@
 //   Screen icon whose bar is drawn over the page: the phone keeps taps on that strip for itself, and
 //   the layer shows that what lies under it is out of reach. The line's `tap N` is the highest
 //   point (px from the window's top) that any tap reached since the start, `-` before the first
+// - box: under a Home Screen icon of the `t` address, where the app rests the box below the status
+//   bar: the box's own frame reaches up under the bar (its padding takes the bar's height, in place
+//   of an empty strip above the frame), and the Create and Clear buttons are cut at the bar's lower
+//   edge, as the screen's edge cuts them elsewhere. Does nothing under another icon or in a tab.
 // - log: writes the numbers now (for a state the panel cannot notice, like an open voice panel)
 // The choices are kept in localStorage under one key. Switching all off restores the page as it
 // was, and deleting this item ends every trial at the next reload.
 // The line: `screen trial: <why> <land|port> inner WxH vv WxH+top sc <scale> bh <the body's height> scr WxH safe t/r/b/l vh N dvh N
-// doc N sy N sa0|1 st0|1 fs0|1 cover0|1 pad0|1 fix0|1 tall0|1 nofill0|1 search0|1 veil0|1 frost0|1 tap N` (inner: the window; vv: the visual
+// doc N sy N sa0|1 st0|1 fs0|1 cover0|1 pad0|1 fix0|1 tall0|1 nofill0|1 search0|1 veil0|1 frost0|1 box0|1 tap N` (inner: the window; vv: the visual
 // viewport and its top offset; scr: the screen; safe: the four insets; vh, dvh: 100 of each
 // unit in px; doc: the document's top edge; sy: the window's scroll; sa: launched from the Home
 // Screen; st, fs: the standalone and fullscreen display modes).
@@ -41,7 +45,7 @@
 // The panel shows on a phone or a tablet only; `window._screen_trial.show()` shows it elsewhere.
 
 const SCREEN_TRIAL_KEY = 'screen_trial'
-const SCREEN_TRIAL_NAMES = ['cover', 'pad', 'fix', 'tall', 'nofill', 'search', 'veil', 'frost']
+const SCREEN_TRIAL_NAMES = ['cover', 'pad', 'fix', 'tall', 'nofill', 'search', 'veil', 'frost', 'box']
 const SCREEN_TRIAL_FIXES = ['scroll', 'meta1', 'meta']
 const SCREEN_TRIAL_LOOKS = [60, 200, 450, 900, 1500] // ms after a turn or a resize at which the window is looked at
 const SCREEN_TRIAL_CSS = `
@@ -63,12 +67,19 @@ body::before { content: ''; position: fixed; z-index: 2147482000; top: 0; left: 
 const SCREEN_TRIAL_FROST_CSS = `
 body::before { content: ''; position: fixed; z-index: 2147482000; top: 0; left: 0; right: 0; height: env(safe-area-inset-top, 0px); background: rgba(255, 255, 255, 0.08); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); pointer-events: none }
 `
+// the box's own frame up under the bar, and its two buttons cut at the bar's lower edge (16 px: what
+// the screen's edge cuts off them where the frame starts at the top)
+const SCREEN_TRIAL_BOX_CSS = `
+html[data-translucent='active'] .header { padding-top: 0 !important }
+html[data-translucent='active'] .header .header-container { padding-top: calc(10px + env(safe-area-inset-top, 0px)) !important }
+html[data-translucent='active'] .header .editor .buttons { -webkit-clip-path: inset(16px 0 0 0) !important; clip-path: inset(16px 0 0 0) !important }
+`
 const SCREEN_TRIAL_PAD_CSS = `
 body { box-sizing: border-box; padding-top: env(safe-area-inset-top, 0px); padding-left: env(safe-area-inset-left, 0px); padding-right: env(safe-area-inset-right, 0px) }
 `
 
 function screen_trial_load() {
-  const on = { cover: false, pad: false, fix: false, tall: false, nofill: false, search: false, veil: false, frost: false }
+  const on = { cover: false, pad: false, fix: false, tall: false, nofill: false, search: false, veil: false, frost: false, box: false }
   try {
     const saved = JSON.parse(localStorage.getItem(SCREEN_TRIAL_KEY) || '{}')
     for (const name of SCREEN_TRIAL_NAMES) on[name] = saved?.[name] === true
@@ -108,7 +119,7 @@ function screen_trial_line(on, why, tap = null) {
     ` doc ${r(document.documentElement.getBoundingClientRect().top)} sy ${r(window.scrollY)}` +
     ` sa${navigator.standalone === true ? 1 : 0} st${mm('(display-mode: standalone)')} fs${mm('(display-mode: fullscreen)')}` +
     ` cover${on.cover ? 1 : 0} pad${on.pad ? 1 : 0} fix${on.fix ? 1 : 0} tall${on.tall ? 1 : 0}` +
-    ` nofill${on.nofill ? 1 : 0} search${on.search ? 1 : 0} veil${on.veil ? 1 : 0} frost${on.frost ? 1 : 0} tap ${tap == null ? '-' : Math.round(tap)}`
+    ` nofill${on.nofill ? 1 : 0} search${on.search ? 1 : 0} veil${on.veil ? 1 : 0} frost${on.frost ? 1 : 0} box${on.box ? 1 : 0} tap ${tap == null ? '-' : Math.round(tap)}`
   )
 }
 
@@ -239,7 +250,7 @@ function screen_trial_create() {
       if (meta.getAttribute('content') != want) meta.setAttribute('content', want)
     }
     style.textContent =
-      SCREEN_TRIAL_CSS + (self.on.pad ? SCREEN_TRIAL_PAD_CSS : '') + (self.on.tall ? SCREEN_TRIAL_TALL_CSS : '') + (self.on.frost ? SCREEN_TRIAL_FROST_CSS : self.on.veil ? SCREEN_TRIAL_VEIL_CSS : '')
+      SCREEN_TRIAL_CSS + (self.on.pad ? SCREEN_TRIAL_PAD_CSS : '') + (self.on.tall ? SCREEN_TRIAL_TALL_CSS : '') + (self.on.frost ? SCREEN_TRIAL_FROST_CSS : self.on.veil ? SCREEN_TRIAL_VEIL_CSS : '') + (self.on.box ? SCREEN_TRIAL_BOX_CSS : '')
     for (const name of SCREEN_TRIAL_NAMES) buttons[name].className = self.on[name] ? 'on' : ''
     self.hint()
   }
@@ -292,7 +303,7 @@ function screen_trial_create() {
       .replace(/ sc \S+ bh \S+/, '')
       .replace(/ doc \S+/, '')
       .replace(/ sa\d st\d fs\d/, '')
-      .replace(/ fix\d tall\d nofill\d search\d veil\d frost\d tap \S+$/, '')
+      .replace(/ fix\d tall\d nofill\d search\d veil\d frost\d box\d tap \S+$/, '')
     console.warn(`screen trial: fix was ${was} at ${began} ms ${tried.join(' ')} by ${Date.now() - self.at} ms now ${now}`)
   }
   // after a turn or a resize the window is looked at several times, so that a displaced page is put
