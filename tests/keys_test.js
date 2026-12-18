@@ -593,6 +593,21 @@ function makeEnv({
       "Nothing is packed in this device's view; cleanup sync retry was requested.",
     ])
 
+    const emptyStore = {}
+    const envEmpty = makeEnv({ store: emptyStore })
+    const retEmptyClear = await envEmpty.cmd('clear')
+    check('explicit clear on zero-field empty store {}: still requests save retry', [
+      retEmptyClear === undefined,
+      envEmpty.calls.saves,
+      emptyStore,
+      envEmpty.calls.modals,
+    ], [
+      true,
+      [{ invalidate_elem_cache: false }],
+      {},
+      ["Nothing is packed in this device's view; cleanup sync retry was requested."],
+    ])
+
     // Clear with an active pack deletes ONLY _keys and preserves _updater and _pusher
     const store2 = {
       _updater: { sha: 'def' },
@@ -849,10 +864,11 @@ function makeEnv({
       {
         name: 'pack updated remotely during confirm',
         mutate: env => {
-          env.store._keys = JSON.stringify({
+          const newRaw = JSON.stringify({
             at: tPack + 1000,
             keys: { mindpage_github_token: SECRETS.githubNew },
           })
+          env.setStore({ ...env.store, _keys: newRaw })
         },
         expectedModal: 'The packed keys changed while confirming; nothing was written.',
       },
@@ -1081,11 +1097,18 @@ function makeEnv({
       storage: makeStorage({ mindpage_github_token: SECRETS.github }),
     })
     await envCase.cmd('  Pack  ')
+    check('case-insensitive trimmed Pack creates scalar _keys and saves once', [
+      typeof envCase.store._keys,
+      envCase.calls.saves.length,
+      envCase.calls.modals[0].startsWith('Copied locally (1): GitHub token'),
+    ], ['string', 1, true])
     await envCase.cmd('  Clear ')
-    check('case-insensitive trimmed Pack and Clear work', [
+    check('case-insensitive trimmed Clear removes _keys and saves again', [
       envCase.calls.modals.length,
+      envCase.calls.saves.length,
       Object.keys(envCase.store),
-    ], [2, []])
+      envCase.calls.modals[1],
+    ], [2, 2, [], 'Cleanup requested (1): GitHub token'])
   }
 
   // 10. ONE sweep check over ENTIRE raw modal arguments (all keys & values, including confirm/cancel),
