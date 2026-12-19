@@ -5955,10 +5955,13 @@ function _dnd_release_refused(e, dnd_row) {
 // emptyInsertThreshold: empty bins take a row synchronously while the list lags (50 ms timer,
 // 150 ms animation), and a bottom row entering one bin shrinks every bin's bottom above the pointer
 // so moving across other bins or gaps never hands the row off. Checked in x alone from live rects
-// in onUnchoose while .dragging still holds the strip layout; missing coords defer, zero-width skipped
+// in onUnchoose while .dragging still holds the strip layout; missing coords defer, zero-width skipped.
+// Within those 5 px outside the holder a release inside another bin's live span is refused too: at
+// a small zoom the gap between two bins is narrower than the reach, and the neighbour's column wins
 function _bin_release_refused(e, bins, list) {
   const to = e?.item?.parentElement ?? e?.to
-  if (!to || !Object.values(bins).includes(to)) return false
+  const bs = Object.values(bins)
+  if (!to || !bs.includes(to)) return false
   const ev = e?.originalEvent
   if (ev?.type == 'touchcancel') return true
   const x = (ev?.changedTouches?.[0] ?? ev)?.clientX
@@ -5967,7 +5970,13 @@ function _bin_release_refused(e, bins, list) {
   if (lr && Number.isFinite(lr.right) && lr.width > 0 && x <= lr.right) return true
   const br = to.getBoundingClientRect?.()
   if (!br || !Number.isFinite(br.left) || !Number.isFinite(br.right) || !(br.width > 0)) return false
-  return x < br.left - 5 || x > br.right + 5
+  if (x < br.left - 5 || x > br.right + 5) return true
+  if (x >= br.left && x <= br.right) return false
+  return bs.some(b => {
+    if (b === to) return false
+    const r = b?.getBoundingClientRect?.()
+    return !!r && Number.isFinite(r.left) && Number.isFinite(r.right) && r.width > 0 && x >= r.left && x <= r.right
+  })
 }
 function _dnd_watch() {
   if (typeof window == 'undefined' || window._todoer_dnd_watch || !window.addEventListener) return

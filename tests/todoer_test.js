@@ -40003,6 +40003,12 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       }
       w.saveOrder('#todo', w.mainW)
       const listSide = [w.cmds.length, b.saves, w.rows(w.mainW), agentBin.children.length, w.pinned._global_store._todoer['#todo']]
+      const box = (left, right) => ({ getBoundingClientRect: () => ({ left, right, width: right - left }) })
+      const list = box(26, 298.5), agent = box(300.5, 334.75), done = box(338.75, 361.6)
+      const refused = (to, clientX) => w.env._bin_release_refused({ to, originalEvent: { clientX } }, { agent, done }, list)
+      check('40% zoom: list and adjacent columns beat the 5 px reach, gap still allowed',
+        [refused(agent, 298), refused(agent, 339), refused(done, 334), refused(agent, 337)],
+        [true, true, true, false])
 
       // 2. Outside holding bin's [left - 5, right + 5]: other bins, distant gaps (done-snooze, snooze-cancel, far half of agent-done), and > 5 px right of cancel
       const origBText = b.text
