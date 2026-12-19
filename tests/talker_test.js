@@ -19136,6 +19136,231 @@ async function main() {
           }
         )
       }
+
+      // V31. Anonymous-block dimming CSS (hard/soft + :where lit restore) and data-talker-voice-lit
+      //      host exemption: set on parent bullets, nested lit hosts, multi-bullet passages, and quoted
+      //      <p> inside bullets; omitted on top-level plain <p>; moved on Next/Back (also while paused)
+      //      and SHOW: clear; cleared on Stop, Close, switching item, scope detach/redraw, natural end,
+      //      and dispose.
+      {
+        const LIT_ATTR = 'data-talker-voice-lit'
+        const css = pure._talker_css()
+        const cssOk = {
+          hardRule: /\.content \[data-talker-voice-dim="hard"\] :is\(span\.list-item, div, blockquote, section, details, td, th, li\):not\(\[data-talker-voice-lit\]\):has\(> :is\([^)]*ul[^)]*\)\) \{ color: rgba\(221, 221, 221, 0\.25\); \}/.test(css),
+          softRule: /\.content \[data-talker-voice-dim="soft"\] :is\(span\.list-item, div, blockquote, section, details, td, th, li\):not\(\[data-talker-voice-lit\]\):has\(> :is\([^)]*ul[^)]*\)\) \{ color: rgba\(221, 221, 221, 0\.50\); \}/.test(css),
+          litRestore: css.includes(':where([data-talker-voice-dim] [data-talker-voice-lit]) { color: rgb(221, 221, 221); }'),
+        }
+
+        const buildTree = dom => {
+          const topP = dom.makeDomEl('p', ['Top intro line.'])
+          const l2Leaf = dom.makeDomEl('span', ['Level two leaf alpha.'], { classes: ['list-item'] })
+          const l3Leaf = dom.makeDomEl('span', ['Level three leaf target.'], { classes: ['list-item'] })
+          const l2Parent = dom.makeDomEl(
+            'span',
+            ['Level two target parent.', dom.makeDomEl('ul', [dom.makeDomEl('li', [l3Leaf])])],
+            { classes: ['list-item'] }
+          )
+          const l1Parent = dom.makeDomEl(
+            'span',
+            [
+              'Level one parent alpha.',
+              dom.makeDomEl('ul', [dom.makeDomEl('li', [l2Leaf]), dom.makeDomEl('li', [l2Parent])]),
+            ],
+            { classes: ['list-item'] }
+          )
+          const quotedP = dom.makeDomEl('p', ['Quoted child paragraph.'])
+          const quotedBq = dom.makeDomEl('blockquote', [quotedP])
+          const l1QuoteParent = dom.makeDomEl('span', ['Quote parent bullet.', quotedBq], { classes: ['list-item'] })
+          const l1Leaf = dom.makeDomEl('span', ['Level one leaf plain.'], { classes: ['list-item'] })
+          const md = dom.makeDomEl(
+            'div',
+            [topP, dom.makeDomEl('ul', [dom.makeDomEl('li', [l1Parent]), dom.makeDomEl('li', [l1QuoteParent]), dom.makeDomEl('li', [l1Leaf])])],
+            { classes: ['inert-markdown'] }
+          )
+          const sec = dom.makeDomEl('div', [md], { attrs: { 'data-vault-marker': 'm31' }, rootConnected: true })
+          const all = [topP, l1Parent, l2Leaf, l2Parent, l3Leaf, l1QuoteParent, quotedBq, quotedP, l1Leaf]
+          const snap = () => all.map(el => el.getAttribute(LIT_ATTR))
+          return { sec, md, topP, l1Parent, l2Leaf, l2Parent, l3Leaf, l1QuoteParent, quotedBq, quotedP, l1Leaf, snap }
+        }
+
+        // (a) Hard dim: parent bullet -> multi-bullet -> quoted <p> -> top <p> -> SHOW: clear -> Back while paused -> Stop
+        const r = makeReadEnv()
+        const t = buildTree(r.dom)
+        const script = [
+          'SHOW: Level two target parent.',
+          'First spoken cue.',
+          'SHOW: Level two target parent. ... Level three leaf target.',
+          'Second spoken cue.',
+          'SHOW: Quoted child paragraph.',
+          'Third spoken cue.',
+          'SHOW: Top intro line.',
+          'Fourth spoken cue.',
+          'SHOW: clear',
+          'Fifth spoken cue.',
+          'SHOW: Level two leaf alpha.',
+          'Sixth spoken cue.',
+        ].join('\n')
+        const parsed = pure._talker_voice_parse_script(script)
+        const ts = mkTimings(parsed.spoken, 18)
+        r.env.onFetch = async url =>
+          isGeminiUrl(url)
+            ? mkGeminiResp(script)
+            : jsonResp({
+                audio: FAKE_MP3_B64,
+                duration: ts.duration,
+                audio_timestamps: { graph_chars: ts.graph_chars, graph_times: ts.graph_times },
+              })
+
+        const p = r.env.window._voice({ item: { id: 'v31', label: '#v31' }, prompt: 'Summarize list', section: t.sec })
+        await flush()
+        await flush()
+        const a = r.env.audios[0]
+        a.duration = ts.duration
+        a.onplaying?.()
+        const cue0Parent = t.snap()
+        r.env.clickButton('Next')
+        const cue1Multi = t.snap()
+        r.env.clickButton('Next')
+        const cue2QuotedP = t.snap()
+        r.env.clickButton('Next')
+        const cue3TopP = t.snap()
+        r.env.clickButton('Next')
+        const cue4Clear = [t.md.getAttribute('data-talker-voice-dim'), ...t.snap()]
+        r.env.clickButton('Next')
+        const cue5NestedLeaf = t.snap()
+        // Pause keeps lit attr; Back while paused moves lit attr to clear, Back again moves to top <p>, Back again to quotedP
+        r.env.clickButton('Pause')
+        const whilePaused = t.snap()
+        r.env.clickButton('Back')
+        const pausedBackClear = t.snap()
+        r.env.clickButton('Back')
+        r.env.clickButton('Back')
+        const pausedBackQuoted = t.snap()
+        r.env.clickButton('Stop')
+        await p
+        const afterStop = [t.md.getAttribute('data-talker-voice-dim'), ...t.snap()]
+
+        // (b) Switching to another item's reading clears the first item's lit hosts, and Close clears the second's
+        const t2 = buildTree(r.dom)
+        t2.sec.setAttribute('data-vault-marker', 'm31b')
+        const pA = r.env.window._voice({ item: { id: 'v31a', label: '#v31a' }, prompt: 'Summarize list', section: t.sec })
+        await flush()
+        r.env.audios[0].duration = ts.duration
+        r.env.audios[0].onplaying?.()
+        const itemABeforeSwitch = t.snap()
+        const pB = r.env.window._voice({ item: { id: 'v31b', label: '#v31b' }, prompt: 'Summarize list', section: t2.sec })
+        await pA
+        await flush()
+        r.env.audios[0].duration = ts.duration
+        r.env.audios[0].onplaying?.()
+        const afterItemSwitch = [t.snap(), t2.snap()]
+        r.env.clickButton('Close')
+        await pB
+        const afterClose = [t2.md.getAttribute('data-talker-voice-dim'), ...t2.snap()]
+
+        // (c) Redraw / scope detach clears old detached host and marks new scope's host; natural end clears
+        const tOld = buildTree(r.dom)
+        const tNew = buildTree(r.dom)
+        let activeSec = tOld.sec
+        r.env.window._voice_section = () => activeSec
+        const pRe = r.env.window._voice({ item: { id: 'v31r', label: '#v31r' }, prompt: 'Summarize list', value: 'v31r-val', section: tOld.sec })
+        await flush()
+        r.env.audios[0].duration = ts.duration
+        r.env.audios[0].onplaying?.()
+        const beforeDetach = tOld.l2Parent.getAttribute(LIT_ATTR)
+        tOld.sec._rootConnected = false
+        activeSec = tNew.sec
+        r.env.clickButton('Next')
+        const afterRedraw = [tOld.l2Parent.getAttribute(LIT_ATTR), tNew.l2Parent.getAttribute(LIT_ATTR), tNew.l3Leaf.getAttribute(LIT_ATTR)]
+        r.env.audios[0].onended?.()
+        await pRe
+        const afterEnded = [tNew.md.getAttribute('data-talker-voice-dim'), ...tNew.snap()]
+        r.env.window._talker.dispose()
+
+        // (d) Soft dim (direct mode): marks parent bullet host, moves on Next, clears on dispose
+        const rSoft = makeReadEnv({ geminiKey: '' })
+        const sBody = 'Level one parent alpha. Level two target parent. Level three leaf target.'
+        const sFull = `#v31s #_agent/vault\n${uMark27} [voice] read\n${aMark27}\n${encodeInert(sBody)}`
+        const sScan = scanInert(sFull)
+        const sMarker = sScan.vaultScan ? sScan.vaultScan.candidates[0].marker : sScan.candidates[0].marker
+        rSoft.env.setItem({ id: 'v31s', label: '#v31s', text: sFull }, { id: 'v31s', text: sFull, vaultScan: sScan })
+        const sL3 = rSoft.dom.makeDomEl('span', ['Level three leaf target.'], { classes: ['list-item'] })
+        const sL2 = rSoft.dom.makeDomEl('span', ['Level two target parent.', rSoft.dom.makeDomEl('ul', [rSoft.dom.makeDomEl('li', [sL3])])], { classes: ['list-item'] })
+        const sL1 = rSoft.dom.makeDomEl('span', ['Level one parent alpha.', rSoft.dom.makeDomEl('ul', [rSoft.dom.makeDomEl('li', [sL2])])], { classes: ['list-item'] })
+        const sMd = rSoft.dom.makeDomEl('div', [rSoft.dom.makeDomEl('ul', [rSoft.dom.makeDomEl('li', [sL1])])], { classes: ['inert-markdown'] })
+        const sSec = rSoft.dom.makeDomEl('div', [sMd], { attrs: { 'data-vault-marker': sMarker }, rootConnected: true })
+        const sTs = mkTimings(sBody, 6)
+        rSoft.env.onFetch = async () =>
+          jsonResp({
+            audio: FAKE_MP3_B64,
+            duration: sTs.duration,
+            audio_timestamps: { graph_chars: sTs.graph_chars, graph_times: sTs.graph_times },
+          })
+        const sSnap = () => [sMd.getAttribute('data-talker-voice-dim'), sL1.getAttribute(LIT_ATTR), sL2.getAttribute(LIT_ATTR), sL3.getAttribute(LIT_ATTR)]
+        const pSoft = rSoft.env.window._voice({ item: { id: 'v31s', label: '#v31s' }, prompt: 'UNUSED', section: sSec })
+        await flush()
+        rSoft.env.audios[0].duration = sTs.duration
+        rSoft.env.audios[0].onplaying?.()
+        const softCue0 = sSnap()
+        rSoft.env.clickButton('Next')
+        const softCue1 = sSnap()
+        rSoft.env.clickButton('Next')
+        const softCue2 = sSnap()
+        rSoft.env.window._talker.dispose()
+        await pSoft
+        const softAfterDispose = sSnap()
+
+        const NONE9 = [null, null, null, null, null, null, null, null, null]
+        check(
+          'V31: anonymous-block dimming CSS and data-talker-voice-lit hosts set, moved (also paused/clear/multi/quoted/soft), and cleared on Stop, Close, item switch, redraw, end, and dispose',
+          {
+            cssOk,
+            cue0Parent,
+            cue1Multi,
+            cue2QuotedP,
+            cue3TopP,
+            cue4Clear,
+            cue5NestedLeaf,
+            whilePaused,
+            pausedBackClear,
+            pausedBackQuoted,
+            afterStop,
+            itemABeforeSwitch,
+            afterItemSwitch,
+            afterClose,
+            beforeDetach,
+            afterRedraw,
+            afterEnded,
+            softCue0,
+            softCue1,
+            softCue2,
+            softAfterDispose,
+          },
+          {
+            cssOk: { hardRule: true, softRule: true, litRestore: true },
+            cue0Parent: [null, null, null, '', null, null, null, null, null],
+            cue1Multi: [null, null, null, '', '', null, null, null, null],
+            cue2QuotedP: [null, null, null, null, null, null, null, '', null],
+            cue3TopP: NONE9,
+            cue4Clear: [null, ...NONE9],
+            cue5NestedLeaf: [null, null, '', null, null, null, null, null, null],
+            whilePaused: [null, null, '', null, null, null, null, null, null],
+            pausedBackClear: NONE9,
+            pausedBackQuoted: [null, null, null, null, null, null, null, '', null],
+            afterStop: [null, ...NONE9],
+            itemABeforeSwitch: [null, null, null, '', null, null, null, null, null],
+            afterItemSwitch: [NONE9, [null, null, null, '', null, null, null, null, null]],
+            afterClose: [null, ...NONE9],
+            beforeDetach: '',
+            afterRedraw: [null, '', ''],
+            afterEnded: [null, ...NONE9],
+            softCue0: ['soft', '', null, null],
+            softCue1: ['soft', null, '', null],
+            softCue2: ['soft', null, null, ''],
+            softAfterDispose: [null, null, null, null],
+          }
+        )
+      }
     }
   }
   // 51. Real todoer.md _customize_child + talker: plain named item, todo, vault chat, and every exclusion
