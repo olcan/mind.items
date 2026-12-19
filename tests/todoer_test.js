@@ -29,7 +29,7 @@ const voicePick = () => [
 ]
 const dndPick = () => [
   ...(src.match(/(?<=^|\n)const (?:DND_KEY|_dnd_\w+|_in_field) = (?:[^\n]*\{\n[\s\S]*?\n\}|[^\n]*)(?=\n|$)/g) ?? []).map(s => s.replace(/^const /, 'var ')),
-  ...optPickTop(['_widget_options', '_notify_fixed_view', '_notify_account_left', '_held_listed', ...(src.match(/\n(?:async )?function _dnd_\w+\(/g) ?? []).map(s => s.slice(s.indexOf('_dnd_'), -1))]),
+  ...optPickTop(['_widget_options', '_notify_fixed_view', '_notify_account_left', '_held_listed', '_bin_release_refused', ...(src.match(/\n(?:async )?function _dnd_\w+\(/g) ?? []).map(s => s.slice(s.indexOf('_dnd_'), -1))]),
   ...voicePick(),
   ...notifyBtnPick(),
 ]
@@ -32152,12 +32152,12 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           await Promise.resolve()
           const midState = dimState(dimRoot)
           const midMatches = dimMatches(dimRoot, tBeta)
-          const midRepaintOps = dimRoot._ops.slice(-4)
+          const midRepaintOps = dimRoot._ops.slice(-5)
           const styleText = b.env.document.getElementById('todoer-line-light-style')?.textContent ?? ''
           const cssChecks = [
-            styleText.includes('rgba(221, 221, 221, 0.25)'),
-            styleText.includes('rgba(119, 153, 238, 0.25)'),
-            styleText.includes('rgba(153, 187, 255, 0.25)'),
+            styleText.includes('rgba(221, 221, 221, 0.5)'),
+            styleText.includes('rgba(119, 153, 238, 0.5)'),
+            styleText.includes('rgba(153, 187, 255, 0.5)'),
             styleText.includes(`[${DIM_ATTR}] li::marker`),
             styleText.includes('text-emphasis-color: transparent') && styleText.includes('box-shadow: 0 0 0 0 transparent'),
             !styleText.includes('rgba(255, 214, 102'),
@@ -32211,7 +32211,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             {
               midState: { n: 2, attr: '' },
               midMatches: true,
-              midRepaintOps: [['hl', 'todoer-line'], ['rm', DIM_ATTR], ['layout', false], ['set', DIM_ATTR, '']],
+              midRepaintOps: [['hl', 'todoer-line'], ['rm', DIM_ATTR], ['layout', false], ['set', DIM_ATTR, ''], ['set', '_clickable', '']],
               cssChecks: [true, true, true, true, true, true],
               afterDirectClear: null,
               firstState: { n: 1, attr: '' },
@@ -32340,7 +32340,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           await Promise.resolve()
           const pillStyle = b.env.document.getElementById('todoer-line-light-style')?.textContent ?? ''
           const pillCssOk = [
-            pillStyle.includes(`[${DIM_ATTR}] :is(mark, span.highlight)[${DIM_MARK_ATTR}] { opacity: 0.25;`),
+            pillStyle.includes(`[${DIM_ATTR}] :is(mark, span.highlight)[${DIM_MARK_ATTR}] { opacity: 0.5;`),
             pillStyle.includes(`[${DIM_ATTR}] :is(mark, span.highlight)::highlight(todoer-line)`) &&
               pillStyle.includes(`[${DIM_ATTR}] :is(mark, span.highlight) ::highlight(todoer-line) { color: currentColor;`),
           ]
@@ -32512,7 +32512,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               sameAfterSettle: {
                 snap: [true, true],
                 hadDelete: false,
-                rootOps: [['hl', 'todoer-line'], ['rm', DIM_ATTR], ['layout', false], ['set', DIM_ATTR, '']],
+                rootOps: [['hl', 'todoer-line'], ['rm', DIM_ATTR], ['layout', false], ['set', DIM_ATTR, ''], ['set', '_clickable', '']],
                 litIsB: true,
                 marks: ['', '', null, ''],
               },
@@ -32524,6 +32524,120 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               otherBeforeSettle: { oldSnap: [false, false], oldMarks: [null, null, null, null], newSnap: [false, false] },
               otherAfterSettle: { newSnap: [true, true], litIsTwo: true },
               afterLostTarget: { snap: [false, false], marks: [null, null, null, null] },
+            }
+          )
+
+          // Anonymous-block dimming CSS and data-todoer-line-lit host lifecycle (WebKit parent-bullet fix)
+          const LIT_ATTR = 'data-todoer-line-lit'
+          const mkSpanLi = (...kids) => {
+            const sp = E('span', { class: 'list-item' }, ...kids)
+            return { li: E('li', null, sp), sp }
+          }
+          const nestedItem = b.makeItem('nnested', {
+            saved_id: 's_nnested',
+            name: '#map/nested',
+            label: '#map/nested',
+            text: '#map/nested\n- l1 parent\n    - **l2** target parent\n        - l3 child\n    - l2 sibling\n- bq host\n    > quoted lit',
+            tags: [],
+            tags_visible: [],
+          })
+          const tL3 = T('l3 child')
+          const nL3 = mkSpanLi(tL3)
+          const tL2Bold = T('l2'), tL2Tail = T(' target parent')
+          const nL2Target = mkSpanLi(E('strong', null, tL2Bold), tL2Tail, E('ul', null, nL3.li))
+          const tL2Sib = T('l2 sibling')
+          const nL2Sib = mkSpanLi(tL2Sib)
+          const tL1 = T('l1 parent')
+          const nL1 = mkSpanLi(tL1, E('ul', null, nL2Target.li, nL2Sib.li))
+          const tBqLit = T('quoted lit')
+          const nBqP = E('p', null, tBqLit)
+          const nBqHost = mkSpanLi(T('bq host'), E('blockquote', null, nBqP))
+          const nestedRoot = E('div', { class: 'content' }, E('p', null, T('#map/nested')), E('ul', null, nL1.li, nBqHost.li))
+          const litAttrs = (...els) => els.map(el => el.getAttribute(LIT_ATTR))
+
+          const pendingLitDom = []
+          const origUpdDom3 = b.env._update_dom
+          b.env._update_dom = () => new Promise(r => pendingLitDom.push(r))
+          const flushLitDom = async () => { pendingLitDom.shift()?.(); await Promise.resolve() }
+
+          mountContent('nnested', nestedRoot)
+          b.env._light_line(nestedItem, '    - **l2** target parent')
+          await flushLitDom()
+          const litCss = b.env.document.getElementById('todoer-line-light-style')?.textContent ?? ''
+          const litCssOk = [
+            litCss.includes(`.content[${DIM_ATTR}] :is(span.list-item, div, blockquote, section, details, td, th, li):not([${LIT_ATTR}]):has(> :is(ul, ol, div, p, pre, blockquote, table, hr, h1, h2, h3, h4, h5, h6, section, details, summary)) { color: rgba(221, 221, 221, 0.5); }`),
+            litCss.includes(`:where([${DIM_ATTR}] [${LIT_ATTR}]) { color: rgb(221, 221, 221); }`),
+          ]
+          // Inline <strong> walks up to span.list-item; enclosing L1, child L3, sibling, and root stay unmarked
+          const litOnL2Target = [
+            litAttrs(nestedRoot, nL1.sp, nL2Target.sp, nL3.sp, nL2Sib.sp, nBqHost.sp, nBqP),
+            dimMatches(nestedRoot, tL2Bold, tL2Tail),
+          ]
+
+          // Same-item switch to sibling: old lit stays marked before settle, then swaps cleanly
+          b.env._light_line(nestedItem, '    - l2 sibling')
+          const litBeforeSwap = litAttrs(nL2Target.sp, nL2Sib.sp)
+          await flushLitDom()
+          const litAfterSwap = [litAttrs(nL2Target.sp, nL2Sib.sp), dimMatches(nestedRoot, tL2Sib)]
+
+          // Overtaking same-item switch (L1 then quoted <p> inside <blockquote> inside span.list-item):
+          // stops at <p>, leaving enclosing bqHost span.list-item unmarked so its bare text stays dimmed
+          b.env._light_line(nestedItem, '- l1 parent')
+          b.env._light_line(nestedItem, '    > quoted lit')
+          await flushLitDom() // stale L1
+          const litAfterStale = litAttrs(nL1.sp, nL2Sib.sp, nBqHost.sp, nBqP)
+          await flushLitDom() // winning quoted <p>
+          const litOnBlockquoteP = [litAttrs(nL1.sp, nL2Sib.sp, nBqHost.sp, nBqP), dimMatches(nestedRoot, tBqLit)]
+
+          // Remounted root for same item id: old root's lit clears, new root's lit marks
+          const remountSp = mkSpanLi(T('l2 sibling'))
+          const remountRoot = E('div', { class: 'content' }, E('p', null, T('#map/nested')), E('ul', null, remountSp.li))
+          mountContent('nnested', remountRoot)
+          b.env._light_line(nestedItem, '    - l2 sibling')
+          await flushLitDom()
+          const litAfterRemount = [nBqP.getAttribute(LIT_ATTR), nestedRoot.getAttribute(DIM_ATTR), remountSp.sp.getAttribute(LIT_ATTR), remountRoot.getAttribute(DIM_ATTR)]
+
+          // Direct text child of root itself never sets LIT_ATTR on root
+          const bareItem = b.makeItem('nbare', { saved_id: 's_nbare', name: '#map/bare', label: '#map/bare', text: 'bare lit\n- other', tags: [], tags_visible: [] })
+          const bareRoot = E('div', { class: 'content' }, T('bare lit'), E('ul', null, LI(T('other'))))
+          mountContent('nbare', bareRoot)
+          b.env._light_line(bareItem, 'bare lit')
+          await flushLitDom()
+          const litBareRoot = [remountSp.sp.getAttribute(LIT_ATTR), bareRoot.getAttribute(LIT_ATTR), bareRoot.getAttribute(DIM_ATTR)]
+
+          // Clear removes LIT_ATTR even on single-line empty-rest switch
+          mountContent('nnested', nestedRoot)
+          b.env._light_line(nestedItem, '    - **l2** target parent')
+          await flushLitDom()
+          mountContent('nnested', UL(LI(T('l2 sibling'))))
+          b.env._light_line(nestedItem, '    - l2 sibling')
+          await flushLitDom()
+          const litAfterClear = [nL2Target.sp.getAttribute(LIT_ATTR), dimSnap(nestedRoot)]
+
+          // A tap on the lit content: the app's _clickable switch comes with the light, takes the light away, and goes with it
+          mountContent('nnested', nestedRoot)
+          b.env._light_line(nestedItem, '    - **l2** target parent')
+          await flushLitDom()
+          const tapSet = [nestedRoot.getAttribute('_clickable'), typeof nestedRoot._clickable, nestedRoot.getAttribute(DIM_ATTR)]
+          const tapTook = nestedRoot._clickable()
+          const litTap = [tapSet, tapTook, nestedRoot.getAttribute('_clickable'), typeof nestedRoot._clickable, nestedRoot.getAttribute(DIM_ATTR), nL2Target.sp.getAttribute(LIT_ATTR)]
+
+          b.env._update_dom = origUpdDom3
+
+          check(
+            'windows receiving-side line light: anonymous-block CSS and data-todoer-line-lit host targeting, swap, remount, clear, and the tap that takes the light away',
+            { litCssOk, litOnL2Target, litBeforeSwap, litAfterSwap, litAfterStale, litOnBlockquoteP, litAfterRemount, litBareRoot, litAfterClear, litTap },
+            {
+              litCssOk: [true, true],
+              litOnL2Target: [[null, null, '', null, null, null, null], true],
+              litBeforeSwap: ['', null],
+              litAfterSwap: [[null, ''], true],
+              litAfterStale: [null, '', null, null],
+              litOnBlockquoteP: [[null, null, null, ''], true],
+              litAfterRemount: [null, null, '', ''],
+              litBareRoot: [null, null, ''],
+              litAfterClear: [null, [false, false]],
+              litTap: [['', 'function', ''], true, null, 'undefined', null, null],
             }
           )
         }
@@ -39653,6 +39767,10 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       doneBin.appendChild(rowR)
       drop(list, { item: rowR, to: doneBin, oldIndex: 2, originalEvent: { changedTouches: [{ clientX: 10, clientY: 100 }] } })
       const inBinTouch = [r.saves, r._global_store._todoer?.cleared ?? null, w.rows(w.mainW)]
+      dnd.appendChild(rowB)
+      drop(list, { item: rowB, to: dnd, oldIndex: 1, originalEvent: { type: 'touchcancel', changedTouches: [{ clientX: 100, clientY: 115 }] } })
+      check('touchcancel on the orange row restores without waiting',
+        [b.saves, b._global_store._todoer?.wake ?? null, w.rows(w.mainW), w.count(w.mainW)], [0, null, ['a', 'b', 'r'], '0'])
       // 3. Plain todo released inside dnd -> waits
       dnd.appendChild(rowB)
       drop(list, { item: rowB, to: dnd, oldIndex: 1, originalEvent: { clientX: 100, clientY: 115 } })
@@ -39927,6 +40045,259 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           savedDuringDrag: 's_a,s_r,s_b',
           afterRedraw: ['a', 'r', 'b'],
           saved: 's_a,s_r,s_b',
+        }
+      )
+    }
+    // Bin drop release-x check (_bin_release_refused): refuses touchcancel, x <= list.right (list wins over bin reach), or x outside holding bin's live span +/- 5 px
+    {
+      const delState = { held: 'agent', reason: 'delegated', epoch: 0, rev: 1, updated: T0, acked: {} }
+      const due = T0 + 3600_000
+      const zeroRect = { left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 }
+      const dragListRect = { left: 10, right: 690, top: 100, bottom: 200, width: 680, height: 100 }
+      const fullListRect = { left: 10, right: 980, top: 100, bottom: 200, width: 970, height: 100 }
+      const binRects = {
+        agent: { left: 695, right: 775, top: 100, bottom: 200, width: 80, height: 100 },
+        done: { left: 785, right: 845, top: 100, bottom: 200, width: 60, height: 100 },
+        snooze: { left: 855, right: 915, top: 100, bottom: 200, width: 60, height: 100 },
+        cancel: { left: 925, right: 985, top: 100, bottom: 200, width: 60, height: 100 },
+        delAgent: { left: 695, right: 835, top: 100, bottom: 200, width: 140, height: 100 },
+        owner: { left: 845, right: 985, top: 100, bottom: 200, width: 140, height: 100 },
+        snz: { left: 695, right: 985, top: 100, bottom: 200, width: 290, height: 100 },
+      }
+      const listRect = w => () => (w.classList.contains('dragging') ? dragListRect : fullListRect)
+      const liveRect = (w, r) => () => (w.classList.contains('dragging') ? r : zeroRect)
+      const release = (l, ev) => {
+        l.sortable.options.onStart(ev)
+        l.sortable.options.onUnchoose(ev)
+        l.sortable.options.onEnd(ev)
+        l.sortable.save()
+      }
+      const w = mkDnd({ now: T0, pinnedStore: { _todoer: { '#todo': 's_a,s_b,s_r', version: 1 } } })
+      const a = w.makeItem('a', '#a\n#todo first', { todo: true, time: T0 })
+      const b = w.makeItem('b', '#b\n#todo second', { todo: true, time: T0 - 1 })
+      const r = w.makeItem('r', CHAT('#r', 'ee55', 'waiting reply'), { time: T0 - 2 })
+      const d1 = w.makeItem('d1', '#d1\n#todo del one', { todo: true, time: T0, state: delState })
+      const s1 = w.makeItem('s1', '#s1\n#todo snoozed one', { todo: true, time: T0, snoozed: due, notify: true })
+      let deletes = 0
+      let snoozeCalls = 0
+      b.delete_asking = () => (++deletes, true)
+      b.delete = () => (++deletes, true)
+      r.delete_asking = () => (++deletes, true)
+      w.env._snooze_dialog = async () => (++snoozeCalls, { time: due })
+      w.env._start_notifier()
+      w.render()
+      const mainList = w.mainW.querySelector('.list')
+      mainList.getBoundingClientRect = listRect(w.mainW)
+      const agentBin = w.mainW.querySelector('.agent.bin')
+      const doneBin = w.mainW.querySelector('.done.bin')
+      const snoozeBin = w.mainW.querySelector('.snooze.bin')
+      const cancelBin = w.mainW.querySelector('.cancel.bin')
+      agentBin.getBoundingClientRect = liveRect(w.mainW, binRects.agent)
+      doneBin.getBoundingClientRect = liveRect(w.mainW, binRects.done)
+      snoozeBin.getBoundingClientRect = liveRect(w.mainW, binRects.snooze)
+      cancelBin.getBoundingClientRect = liveRect(w.mainW, binRects.cancel)
+      const delList = w.delW.querySelector('.list')
+      delList.getBoundingClientRect = listRect(w.delW)
+      const delAgentBin = w.delW.querySelector('.agent.bin')
+      const ownerBin = w.delW.querySelector('.owner.bin')
+      delAgentBin.getBoundingClientRect = liveRect(w.delW, binRects.delAgent)
+      ownerBin.getBoundingClientRect = liveRect(w.delW, binRects.owner)
+      const snzList = w.snzW.querySelector('.list')
+      snzList.getBoundingClientRect = listRect(w.snzW)
+      const snzBin = w.snzW.querySelector('.snooze.bin')
+      snzBin.getBoundingClientRect = liveRect(w.snzW, binRects.snz)
+
+      const rowA = mainList.children.find(el => el.getAttribute('data-id') == 'a')
+      const rowB = mainList.children.find(el => el.getAttribute('data-id') == 'b')
+      const rowR = mainList.children.find(el => el.getAttribute('data-id') == 'r')
+      const rowD1 = delList.children.find(el => el.getAttribute('data-id') == 'd1')
+      const rowS1 = snzList.children.find(el => el.getAttribute('data-id') == 's1')
+
+      // 1. List side (x <= list.right, incl. left margin and small-zoom overlap where x >= agent.left - 5); saveOrder preserves persisted order
+      b.resetSaves()
+      for (const [cx, cy] of [[-5, 150], [5, 150], [400, 150], [689, 500], [690, 500]]) {
+        agentBin.appendChild(rowB)
+        release(mainList, { item: rowB, to: agentBin, oldIndex: 1, originalEvent: { type: 'mouseup', clientX: cx, clientY: cy } })
+      }
+      w.saveOrder('#todo', w.mainW)
+      const listSide = [w.cmds.length, b.saves, w.rows(w.mainW), agentBin.children.length, w.pinned._global_store._todoer['#todo']]
+      const box = (left, right) => ({ getBoundingClientRect: () => ({ left, right, width: right - left }) })
+      const list = box(26, 298.5), agent = box(300.5, 334.75), done = box(338.75, 361.6)
+      const refused = (to, clientX) => w.env._bin_release_refused({ to, originalEvent: { clientX } }, { agent, done }, list)
+      check('40% zoom: list and adjacent columns beat the 5 px reach, gap still allowed',
+        [refused(agent, 298), refused(agent, 339), refused(done, 334), refused(agent, 337)],
+        [true, true, true, false])
+      mainList.appendChild(rowB)
+      release(mainList, { item: rowB, to: mainList, oldIndex: 1, originalEvent: { type: 'touchcancel', changedTouches: [{ clientX: 663, clientY: 190 }] } })
+      w.saveOrder('#todo', w.mainW)
+      check('touchcancel after list re-entry restores the displayed and stored order',
+        [w.rows(w.mainW), w.pinned._global_store._todoer['#todo']], [['a', 'b', 'r'], 's_a,s_b,s_r'])
+
+      // 2. Outside holding bin's [left - 5, right + 5]: other bins, distant gaps (done-snooze, snooze-cancel, far half of agent-done), and > 5 px right of cancel
+      const origBText = b.text
+      for (const [bin, cx] of [
+        [agentBin, 781], [agentBin, 815], [agentBin, 850], [agentBin, 885], [agentBin, 920], [agentBin, 955], [agentBin, 995],
+        [cancelBin, 885], [cancelBin, 850], [cancelBin, 735], [cancelBin, 991],
+        [snoozeBin, 735], [snoozeBin, 849], [snoozeBin, 921], [snoozeBin, 955],
+        [doneBin, 735], [doneBin, 885],
+      ]) {
+        bin.appendChild(rowB)
+        release(mainList, { item: rowB, to: bin, oldIndex: 1, originalEvent: { type: 'mouseup', clientX: cx, clientY: 500 } })
+      }
+      delAgentBin.appendChild(rowD1)
+      release(delList, { item: rowD1, to: delAgentBin, oldIndex: 0, originalEvent: { type: 'mouseup', clientX: 900, clientY: 500 } })
+      ownerBin.appendChild(rowD1)
+      release(delList, { item: rowD1, to: ownerBin, oldIndex: 0, originalEvent: { type: 'mouseup', clientX: 750, clientY: 500 } })
+      const outsideHolding = [w.cmds.length, b.text === origBText, snoozeCalls, deletes, w.rows(w.mainW), w.rows(w.delW)]
+
+      // 3. Touch: changedTouches[0] on list side or outside holding bin refuses (even while touches[0] is in holding bin); touchcancel in bin refuses
+      for (const cx of [400, 5, 850, 885, 995]) {
+        agentBin.appendChild(rowB)
+        release(mainList, { item: rowB, to: agentBin, oldIndex: 1, originalEvent: { type: 'touchend', touches: [{ clientX: 735, clientY: 150 }], changedTouches: [{ clientX: cx, clientY: 500 }] } })
+      }
+      agentBin.appendChild(rowB)
+      release(mainList, { item: rowB, to: agentBin, oldIndex: 1, originalEvent: { type: 'touchcancel', changedTouches: [{ clientX: 735, clientY: 150 }] } })
+      const touchRefused = [w.cmds.length, w.rows(w.mainW), agentBin.children.length]
+
+      // 4. Waiting reply row and delegated/snoozed widgets refuse on list side and outside holding bin
+      r.resetSaves()
+      doneBin.appendChild(rowR)
+      release(mainList, { item: rowR, to: doneBin, oldIndex: 2, originalEvent: { type: 'mouseup', clientX: 400, clientY: 150 } })
+      cancelBin.appendChild(rowR)
+      release(mainList, { item: rowR, to: cancelBin, oldIndex: 2, originalEvent: { type: 'mouseup', clientX: 885, clientY: 150 } })
+      ownerBin.appendChild(rowD1)
+      release(delList, { item: rowD1, to: ownerBin, oldIndex: 0, originalEvent: { type: 'mouseup', clientX: 2, clientY: 150 } })
+      s1.resetSaves()
+      snzBin.appendChild(rowS1)
+      release(snzList, { item: rowS1, to: snzBin, oldIndex: 0, originalEvent: { type: 'mouseup', clientX: 2, clientY: 150 } })
+      const otherListsRefused = [w.cmds.length, r.saves, r._global_store._todoer?.cleared ?? null, s1.saves, s1._global_store._todoer?.snoozed, w.rows(w.mainW), w.rows(w.delW), w.rows(w.snzW)]
+
+      // 5. Zero-width boxes are skipped: zero-width list still refuses outside holding bin; zero-width holding bin defers
+      const savedListRect = mainList.getBoundingClientRect
+      const savedSnoozeRect = snoozeBin.getBoundingClientRect
+      mainList.getBoundingClientRect = () => ({ left: 10, right: 10, top: 100, bottom: 200, width: 0, height: 100 })
+      agentBin.appendChild(rowB)
+      release(mainList, { item: rowB, to: agentBin, oldIndex: 1, originalEvent: { type: 'mouseup', clientX: 885, clientY: 150 } })
+      const zeroListStillChecksBin = [w.cmds.length, w.rows(w.mainW)]
+      mainList.getBoundingClientRect = savedListRect
+      snoozeBin.getBoundingClientRect = () => ({ left: 855, right: 855, top: 100, bottom: 200, width: 0, height: 100 })
+      snoozeBin.appendChild(rowA)
+      release(mainList, { item: rowA, to: snoozeBin, oldIndex: 0, originalEvent: { type: 'mouseup', clientX: 995, clientY: 150 } })
+      snoozeBin.getBoundingClientRect = savedSnoozeRect
+
+      // 6. Controls: own span (any y, before .dragging clears), exact +/- 5 px reach (incl. 5 px list-agent gap), touch in own span, and missing coords act
+      snoozeBin.appendChild(rowA)
+      release(mainList, { item: rowA, to: snoozeBin, oldIndex: 0, originalEvent: { type: 'mouseup', clientX: 885, clientY: 10 } })
+      snoozeBin.appendChild(rowA)
+      release(mainList, { item: rowA, to: snoozeBin, oldIndex: 0, originalEvent: { type: 'mouseup', clientX: 850, clientY: 10 } })
+      snoozeBin.appendChild(rowA)
+      release(mainList, { item: rowA, to: snoozeBin, oldIndex: 0, originalEvent: { type: 'mouseup', clientX: 920, clientY: 10 } })
+      snoozeBin.appendChild(rowA)
+      release(mainList, { item: rowA, to: snoozeBin, oldIndex: 0 })
+      agentBin.appendChild(rowB)
+      release(mainList, { item: rowB, to: agentBin, oldIndex: 1, originalEvent: { type: 'mouseup', clientX: 692, clientY: 500 } })
+      snzBin.appendChild(rowS1)
+      release(snzList, { item: rowS1, to: snzBin, oldIndex: 0, originalEvent: { type: 'touchend', changedTouches: [{ clientX: 730, clientY: 10 }] } })
+      const controlsOk = [w.cmds.map(c => [c.cmd.kind, c.cmd.task]), s1._global_store._todoer?.snoozed, snoozeCalls]
+
+      check(
+        'bin release-x: refuses x <= list.right (incl. left margin and overlap), outside holding bin span +/- 5 px (other bins, distant gaps, > 5 px right of cancel), touchcancel, and changedTouches; skips zero-width boxes; allows own span +/- 5 px (incl. 5 px gap) and missing coords',
+        { listSide, outsideHolding, touchRefused, otherListsRefused, zeroListStillChecksBin, controlsOk },
+        {
+          listSide: [0, 0, ['a', 'b', 'r'], 0, 's_a,s_b,s_r'],
+          outsideHolding: [0, true, 0, 0, ['a', 'b', 'r'], ['d1']],
+          touchRefused: [0, ['a', 'b', 'r'], 0],
+          otherListsRefused: [0, 0, null, 0, due, ['a', 'b', 'r'], ['d1'], ['s1']],
+          zeroListStillChecksBin: [0, ['a', 'b', 'r']],
+          controlsOk: [[['delegate', 's_b']], 0, 5],
+        }
+      )
+    }
+    // Drag height hold: onStart snapshots list height (unzoomed CSS px via getComputedStyle, clearing stale minHeight first,
+    // falling back to offsetHeight) and onUnchoose clears minHeight and any empty style attr after release checks
+    {
+      const w = mkDnd({ now: T0 })
+      w.makeItem('a', '#a\n#todo first', { todo: true, time: T0 })
+      w.makeItem('b', '#b\n#todo second', { todo: true, time: T0 - 1 })
+      w.render()
+      const mainList = w.mainW.querySelector('.list')
+      const agentBin = w.mainW.querySelector('.agent.bin')
+      const rowB = mainList.children.find(el => el.getAttribute('data-id') == 'b')
+      let styleAttr = null
+      let removedStyle = 0
+      mainList.getAttribute = k => (k == 'style' ? styleAttr : mainList._a.get(k) ?? null)
+      mainList.removeAttribute = k => { if (k == 'style') { removedStyle++; styleAttr = null } }
+      let seenBeforeMeasure = null
+      let seenInUnchoose = null
+      w.env.getComputedStyle = el => {
+        if (el !== mainList) return { height: '0px' }
+        seenBeforeMeasure = mainList.style.minHeight
+        return { height: '130.667px' }
+      }
+      mainList.getBoundingClientRect = () => {
+        if (w.mainW.classList.contains('dragging')) seenInUnchoose = mainList.style.minHeight
+        return { left: 10, right: 690, width: 680, height: 130.667 }
+      }
+      agentBin.getBoundingClientRect = () => ({ left: 695, right: 775, width: 80, height: 130.667 })
+
+      // 1. Stale minHeight reset before measure; held through onUnchoose's bin check; cleared + empty style attr removed
+      mainList.style.minHeight = '999px'
+      styleAttr = ''
+      mainList.sortable.options.onStart({ originalEvent: { type: 'mousedown', clientX: 40 } })
+      const heldCss = mainList.style.minHeight
+      agentBin.appendChild(rowB)
+      mainList.sortable.options.onUnchoose({ item: rowB, to: agentBin, originalEvent: { type: 'mouseup', clientX: 400 } })
+      mainList.sortable.options.onEnd({ item: rowB, to: agentBin, oldIndex: 1 })
+      const afterRefused = [seenBeforeMeasure, heldCss, seenInUnchoose, mainList.style.minHeight, styleAttr, removedStyle]
+
+      // 2. List drop and touchcancel also clear minHeight and empty style attr
+      styleAttr = ''
+      mainList.sortable.options.onStart({ originalEvent: { type: 'mousedown', clientX: 40 } })
+      mainList.sortable.options.onUnchoose({ item: rowB, to: mainList, originalEvent: { type: 'mouseup', clientX: 40 } })
+      const afterListDrop = [mainList.style.minHeight, removedStyle]
+      styleAttr = ''
+      mainList.sortable.options.onStart({ originalEvent: { type: 'touchstart', touches: [{ clientX: 40 }] } })
+      agentBin.appendChild(rowB)
+      mainList.sortable.options.onUnchoose({ item: rowB, to: agentBin, originalEvent: { type: 'touchcancel', changedTouches: [{ clientX: 730 }] } })
+      mainList.sortable.options.onEnd({ item: rowB, to: agentBin, oldIndex: 1 })
+      const afterTouchCancel = [mainList.style.minHeight, removedStyle]
+
+      // 3. Non-empty inline style attribute is preserved; plain click (no onStart) touches nothing
+      styleAttr = 'color: red;'
+      mainList.sortable.options.onStart({ originalEvent: { type: 'mousedown', clientX: 40 } })
+      mainList.sortable.options.onUnchoose({ item: rowB, to: mainList, originalEvent: { type: 'mouseup', clientX: 40 } })
+      const keptOtherStyle = [mainList.style.minHeight, styleAttr, removedStyle]
+      styleAttr = ''
+      mainList.sortable.options.onUnchoose({ item: rowB, to: mainList, originalEvent: { type: 'mouseup', clientX: 40 } })
+      const plainClickUntouched = [mainList.style.minHeight, styleAttr, removedStyle]
+
+      // 4. Fallback to offsetHeight when getComputedStyle is absent; zero / auto height is a no-op
+      w.env.getComputedStyle = () => ({ height: 'auto' })
+      mainList.sortable.options.onStart({ originalEvent: { type: 'mousedown', clientX: 40 } })
+      const autoNoop = mainList.style.minHeight
+      mainList.sortable.options.onUnchoose({ item: rowB, to: mainList, originalEvent: { type: 'mouseup', clientX: 40 } })
+      delete w.env.getComputedStyle
+      mainList.offsetHeight = 96
+      mainList.sortable.options.onStart({ originalEvent: { type: 'mousedown', clientX: 40 } })
+      const offsetFallback = mainList.style.minHeight
+      mainList.sortable.options.onUnchoose({ item: rowB, to: mainList, originalEvent: { type: 'mouseup', clientX: 40 } })
+      mainList.offsetHeight = 0
+      mainList.sortable.options.onStart({ originalEvent: { type: 'mousedown', clientX: 40 } })
+      const zeroNoop = mainList.style.minHeight
+      mainList.sortable.options.onUnchoose({ item: rowB, to: mainList, originalEvent: { type: 'mouseup', clientX: 40 } })
+
+      check(
+        'drag height hold: snapshots unzoomed list height on start, holds through unchoose, clears minHeight and empty style on all endings, preserves other styles, falls back to offsetHeight',
+        { afterRefused, afterListDrop, afterTouchCancel, keptOtherStyle, plainClickUntouched, autoNoop, offsetFallback, zeroNoop },
+        {
+          afterRefused: ['', '130.667px', '130.667px', '', null, 1],
+          afterListDrop: ['', 2],
+          afterTouchCancel: ['', 3],
+          keptOtherStyle: ['', 'color: red;', 3],
+          plainClickUntouched: ['', '', 3],
+          autoNoop: '',
+          offsetFallback: '96px',
+          zeroNoop: '',
         }
       )
     }

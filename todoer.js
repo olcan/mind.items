@@ -1240,6 +1240,12 @@ function __render(widget, widget_item) {
     onStart: e => {
       // debug('onStart', e.originalEvent.clientX, e.originalEvent.clientY)
       widget.classList.add('dragging')
+      // hold the list's drag-start height so moving a row into a bin keeps the bins' height
+      if (list.style) {
+        list.style.minHeight = ''
+        const h = typeof getComputedStyle == 'function' ? parseFloat(getComputedStyle(list).height) : list.offsetHeight
+        if (h > 0) list.style.minHeight = `${h}px`
+      }
       const x = event_x(e.originalEvent), type = e.originalEvent?.type
       if (typeof press_x == 'number' && typeof x == 'number' && type && Math.min(press_x, x) >= list.getBoundingClientRect().right) {
         widget.classList.add('bins-asleep')
@@ -1252,10 +1258,15 @@ function __render(widget, widget_item) {
       if (chosen) last_unchoose_time = Date.now()
       chosen = false
       const dragged = widget.classList.contains('dragging') // a drag started (onStart), not a mere press or click
-      const refused = dragged && _dnd_release_refused(e, dnd_row)
+      // a cancelled touch never acts, wherever the row is: in a bin, on the orange row, or back in the list
+      const refused = dragged && (e.originalEvent?.type == 'touchcancel' || _dnd_release_refused(e, dnd_row) || _bin_release_refused(e, bins, list))
       if (refused) widget._dndRefused = true
       else delete widget._dndRefused
       widget.classList.remove('dragging')
+      if (list.style?.minHeight) {
+        list.style.minHeight = ''
+        if (!list.getAttribute?.('style')) list.removeAttribute?.('style')
+      }
       if (dragged && widget.classList.contains('bins-asleep') && e.originalEvent?.type == 'mouseup') {
         // mouseup over a sibling bin targets the click at the widget itself, bypassing the row's stop
         const drop_click = ev => ev.target === widget && (ev.stopPropagation(), widget.removeEventListener('click', drop_click))
@@ -5949,6 +5960,34 @@ function _dnd_release_refused(e, dnd_row) {
   }
   return hit || (!!dnd_row && to == dnd_row)
 }
+// whether a bin drop should be cancelled because the release's x is at or left of the dragging
+// list's right edge (list wins where a bin's reach overlaps it at small zoom), or lies outside the
+// holding bin's live span widened by Sortable's 5 px default emptyInsertThreshold: empty bins take
+// a row synchronously while the list lags (50 ms timer, 150 ms animation), and once a bin holds the
+// row a pointer beyond every bin's reach (below the strip, in a gap) hands it to no other bin.
+// Checked in x alone from live rects in onUnchoose while .dragging still holds the strip layout;
+// missing coords defer, zero-width skipped. A cancelled touch is refused in onUnchoose itself.
+// Within those 5 px outside the holder a release inside another bin's live span is refused too: at
+// a small zoom the gap between two bins is narrower than the reach, and the neighbour's column wins
+function _bin_release_refused(e, bins, list) {
+  const to = e?.item?.parentElement ?? e?.to
+  const bs = Object.values(bins)
+  if (!to || !bs.includes(to)) return false
+  const ev = e?.originalEvent
+  const x = (ev?.changedTouches?.[0] ?? ev)?.clientX
+  if (!Number.isFinite(x)) return false
+  const lr = list?.getBoundingClientRect?.()
+  if (lr && Number.isFinite(lr.right) && lr.width > 0 && x <= lr.right) return true
+  const br = to.getBoundingClientRect?.()
+  if (!br || !Number.isFinite(br.left) || !Number.isFinite(br.right) || !(br.width > 0)) return false
+  if (x < br.left - 5 || x > br.right + 5) return true
+  if (x >= br.left && x <= br.right) return false
+  return bs.some(b => {
+    if (b === to) return false
+    const r = b?.getBoundingClientRect?.()
+    return !!r && Number.isFinite(r.left) && Number.isFinite(r.right) && r.width > 0 && x >= r.left && x <= r.right
+  })
+}
 function _dnd_watch() {
   if (typeof window == 'undefined' || window._todoer_dnd_watch || !window.addEventListener) return
   window._todoer_dnd_watch = true
@@ -7479,8 +7518,9 @@ function _wrap_click(windows, prop, slot, handler) {
   return true
 }
 
-const _LINE_HL = 'todoer-line', _LINE_DIM_ATTR = 'data-todoer-line-dim', _LINE_DIM_MARK_ATTR = 'data-todoer-line-dim-mark'
-const _LINE_HL_CSS = `::highlight(${_LINE_HL}) { color: rgba(221, 221, 221, 0.25); text-decoration-color: rgba(221, 221, 221, 0.25); } a::highlight(${_LINE_HL}), a ::highlight(${_LINE_HL}) { color: rgba(119, 153, 238, 0.25); text-decoration-color: rgba(119, 153, 238, 0.25); } :is(code.tag-link, code.command-link)::highlight(${_LINE_HL}), :is(code.tag-link, code.command-link) ::highlight(${_LINE_HL}) { color: rgba(153, 187, 255, 0.25); text-decoration-color: rgba(153, 187, 255, 0.25); } [${_LINE_DIM_ATTR}] :is(mark, span.highlight)::highlight(${_LINE_HL}), [${_LINE_DIM_ATTR}] :is(mark, span.highlight) ::highlight(${_LINE_HL}) { color: currentColor; text-decoration-color: currentColor; } [${_LINE_DIM_ATTR}] :is(mark, span.highlight)[${_LINE_DIM_MARK_ATTR}] { opacity: 0.25; } [${_LINE_DIM_ATTR}] li::marker { color: rgba(221, 221, 221, 0.25); } [${_LINE_DIM_ATTR}] { text-emphasis-color: transparent; box-shadow: 0 0 0 0 transparent; }`
+const _LINE_HL = 'todoer-line', _LINE_DIM_ATTR = 'data-todoer-line-dim', _LINE_DIM_MARK_ATTR = 'data-todoer-line-dim-mark', _LINE_LIT_ATTR = 'data-todoer-line-lit', _LINE_BLK = 'ul, ol, div, p, pre, blockquote, table, hr, h1, h2, h3, h4, h5, h6, section, details, summary'
+// WebKit builds before its fix of bug 290307 skip ::highlight() on text inside an anonymous block (text beside a block child such as a nested list); dim those containers by color except the lit line's own host (the .content prefix outranks the app's rule for a bullet's wrapper and yields to a widget's own colors)
+const _LINE_HL_CSS = `::highlight(${_LINE_HL}) { color: rgba(221, 221, 221, 0.5); text-decoration-color: rgba(221, 221, 221, 0.5); } a::highlight(${_LINE_HL}), a ::highlight(${_LINE_HL}) { color: rgba(119, 153, 238, 0.5); text-decoration-color: rgba(119, 153, 238, 0.5); } :is(code.tag-link, code.command-link)::highlight(${_LINE_HL}), :is(code.tag-link, code.command-link) ::highlight(${_LINE_HL}) { color: rgba(153, 187, 255, 0.5); text-decoration-color: rgba(153, 187, 255, 0.5); } [${_LINE_DIM_ATTR}] :is(mark, span.highlight)::highlight(${_LINE_HL}), [${_LINE_DIM_ATTR}] :is(mark, span.highlight) ::highlight(${_LINE_HL}) { color: currentColor; text-decoration-color: currentColor; } [${_LINE_DIM_ATTR}] :is(mark, span.highlight)[${_LINE_DIM_MARK_ATTR}] { opacity: 0.5; } .content[${_LINE_DIM_ATTR}] :is(span.list-item, div, blockquote, section, details, td, th, li):not([${_LINE_LIT_ATTR}]):has(> :is(${_LINE_BLK})) { color: rgba(221, 221, 221, 0.5); } :where([${_LINE_DIM_ATTR}] [${_LINE_LIT_ATTR}]) { color: rgb(221, 221, 221); } [${_LINE_DIM_ATTR}] li::marker { color: rgba(221, 221, 221, 0.5); } [${_LINE_DIM_ATTR}] { text-emphasis-color: transparent; box-shadow: 0 0 0 0 transparent; }`
 
 function _line_range(root, want, norm, wantRes) {
   if (!root || !want) return null
@@ -7511,7 +7551,9 @@ function _line_range(root, want, norm, wantRes) {
   const rest = []
   if (first !== a.n) { const x = document.createRange(); x.setStart(root, 0); x.setEndBefore(a.n); rest.push(x) }
   if (last !== b.n) { const x = document.createRange(); x.setStartAfter(b.n); x.setEnd(root, root.childNodes.length); rest.push(x) }
-  return { range: r, rest }
+  let lit = a.n.parentElement
+  while (lit && lit !== root && !lit.classList?.contains('list-item') && !/^(?:P|LI|UL|OL|DIV|H[1-6]|BLOCKQUOTE|TR|TD|TH|PRE|HR|TABLE|SECTION|DETAILS|SUMMARY)$/.test(lit.tagName)) lit = lit.parentElement
+  return { range: r, rest, lit: lit && lit !== root ? lit : null }
 }
 
 function _dim_line_marks(root, keep) {
@@ -7526,11 +7568,12 @@ function _dim_line_marks(root, keep) {
 
 function _clear_line_light() {
   const w = typeof window != 'undefined' ? window._todoer_windows : null
-  const el = w?.light?.el
+  const el = w?.light?.el, lit = w?.light?.lit
   if (w) w.light = null
   try { if (typeof CSS != 'undefined' && CSS?.highlights) CSS.highlights.delete(_LINE_HL) } catch (e) {}
   _dim_line_marks(el, null)
-  try { el?.removeAttribute?.(_LINE_DIM_ATTR) } catch (e) {}
+  try { lit?.removeAttribute?.(_LINE_LIT_ATTR) } catch (e) {}
+  try { el?.removeAttribute?.(_LINE_DIM_ATTR); el?.removeAttribute?.('_clickable'); if (el) delete el._clickable } catch (e) {}
 }
 
 function _light_line(item, raw) {
@@ -7551,22 +7594,26 @@ function _light_line(item, raw) {
   const wantRes = key(rlines[idx])
   if (rlines.filter(l => key(l) == wantRes).length != 1) return _clear_line_light()
   const prevEl = item.id != null && w.light?.id === item.id ? w.light.el : (_clear_line_light(), null)
-  const light = (w.light = { id: item.id, el: prevEl })
+  const prevLit = prevEl ? w.light?.lit ?? null : null
+  const light = (w.light = { id: item.id, el: prevEl, lit: prevLit })
   _update_dom().then(() => {
     if (w.light !== light) return
     const t = document.querySelector('.column:not(.hidden) .container.target') ?? document.querySelector('.container.target')
     const root = t?.getAttribute('data-item-id') == item.id ? t.querySelector('.item > .content') : null
     const hit = root && typeof CSS != 'undefined' && CSS?.highlights && typeof Highlight == 'function' ? _line_range(root, want, norm, wantRes != want ? wantRes : null) : null
     if (!hit) return _clear_line_light()
-    const { range, rest } = hit
+    const { range, rest, lit } = hit
     if (rest.length) {
-      if (prevEl && prevEl !== root) { _dim_line_marks(prevEl, null); try { prevEl.removeAttribute?.(_LINE_DIM_ATTR) } catch (e) {} }
+      if (prevEl && prevEl !== root) { _dim_line_marks(prevEl, null); try { prevEl.removeAttribute?.(_LINE_DIM_ATTR); prevEl.removeAttribute?.('_clickable'); delete prevEl._clickable } catch (e) {} }
+      if (prevLit && prevLit !== lit) try { prevLit.removeAttribute?.(_LINE_LIT_ATTR) } catch (e) {}
       let st = document.getElementById('todoer-line-light-style')
       if (!st) { st = document.createElement('style'); st.id = 'todoer-line-light-style'; document.head.appendChild(st) }
       if (st.textContent != _LINE_HL_CSS) st.textContent = _LINE_HL_CSS
       CSS.highlights.set(_LINE_HL, new Highlight(...rest))
-      root.removeAttribute?.(_LINE_DIM_ATTR); _dim_line_marks(root, [range]); void root.offsetWidth; root.setAttribute?.(_LINE_DIM_ATTR, '')
-      light.el = root
+      root.removeAttribute?.(_LINE_DIM_ATTR); _dim_line_marks(root, [range]); try { lit?.setAttribute?.(_LINE_LIT_ATTR, '') } catch (e) {}; void root.offsetWidth; root.setAttribute?.(_LINE_DIM_ATTR, '')
+      light.el = root; light.lit = lit
+      // a tap on the lit item's content takes the light away in place of opening the editor: the app asks an element's _clickable before it edits (the owner, 2026-12-19)
+      try { root.setAttribute?.('_clickable', ''); root._clickable = () => (_clear_line_light(), true) } catch (e) {}
     } else _clear_line_light()
     const r = range.getBoundingClientRect?.(), vh = typeof visualViewport != 'undefined' ? visualViewport?.height : innerHeight
     if (r?.height > 0 && vh > 0 && (r.top < 80 || r.bottom > vh - 60)) {
