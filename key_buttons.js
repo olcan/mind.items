@@ -99,22 +99,19 @@ const KEY_BUTTONS = [
 ]
 
 // the row just above the on-screen keyboard, shown while the keyboard is up (the main row is
-// hidden then), left to right: Escape on the far left (opposite done), the five hard-to-reach
-// syntax characters (slash, underscore, the hash sign, backtick, percent sign), and the three
-// released editing keys (outdent, indent, done) pinned in their fixed places at the right end.
-// `optional` ranks the added keys for narrow screens (highest drops first; released keys never
-// drop); `lead` marks a group's first button for a wider group gap where room allows; `insert`
-// marks a character key (drawn as text from data and inserted after an unprevented keydown)
+// hidden then), left to right: the five hard-to-reach syntax characters (slash, underscore, the
+// hash sign, backtick, percent sign) in priority order, and the three released editing keys
+// (outdent, indent, done) pinned in their fixed places at the right end. `lead` marks a group's
+// first button for a wider group gap where room allows; `insert` marks a character key (drawn as
+// text from data and inserted after an unprevented keydown)
 const KEY_BUTTONS_KEYBOARD_ROW = [
-  // cross: Escape cancels an item edit (asking if unsaved) or blurs the box and clears a command
-  { name: 'escape', key: 'Escape', optional: 6, title: 'Cancel edit or dismiss keyboard (Escape)', icon: 'M4.5 4.5l7 7M11.5 4.5l-7 7' },
   // syntax characters: commands and nested paths, private commands and hidden tags, tags and
   // headings, inline/fenced code and math, zoom and percentages
-  { name: 'slash', key: '/', code: 'Slash', insert: '/', lead: true, optional: 1, title: 'Insert slash (/)' },
-  { name: 'underscore', key: '_', code: 'Minus', shift: true, insert: '_', optional: 2, title: 'Insert underscore (_)' },
-  { name: 'hash', key: '#', code: 'Digit3', shift: true, insert: '#', optional: 3, title: 'Insert hash sign (#)' },
-  { name: 'backtick', key: '`', code: 'Backquote', insert: '`', optional: 4, title: 'Insert backtick (`)' },
-  { name: 'percent', key: '%', code: 'Digit5', shift: true, insert: '%', optional: 5, title: 'Insert percent sign (%)' },
+  { name: 'slash', key: '/', code: 'Slash', insert: '/', title: 'Insert slash (/)' },
+  { name: 'underscore', key: '_', code: 'Minus', shift: true, insert: '_', title: 'Insert underscore (_)' },
+  { name: 'hash', key: '#', code: 'Digit3', shift: true, insert: '#', title: 'Insert hash sign (#)' },
+  { name: 'backtick', key: '`', code: 'Backquote', insert: '`', title: 'Insert backtick (`)' },
+  { name: 'percent', key: '%', code: 'Digit5', shift: true, insert: '%', title: 'Insert percent sign (%)' },
   // an arrow left to a bar, and an arrow right to a bar: the Tab key's own sign, both ways
   { name: 'outdent', key: 'Tab', shift: true, lead: true, title: 'Outdent the line (Shift+Tab)', icon: 'M2.5 3v10M13.5 8H5.5M8.5 5l-3 3 3 3' },
   { name: 'indent', key: 'Tab', title: 'Indent the line (Tab)', icon: 'M13.5 3v10M2.5 8h8M7.5 5l3 3-3 3' },
@@ -301,23 +298,21 @@ const key_buttons_place = (view, count, look, extra = 0) => ({
 })
 
 // which buttons of the keyboard row fit in the visual viewport's width (inside symmetric `edge`
-// margins), whether the wider group gaps fit as well, and the row's fixed left/top. Optional
-// buttons drop highest rank first so the released controls stay at the right in their exact
-// places and sizes; where the group gaps would push past the margin, they collapse to `look.gap`
-// before another button is dropped
+// margins), whether the wider group gap fits as well, and the row's fixed left/top. Character
+// keys are ordered highest priority first, so the longest prefix that fits stays beside the
+// fixed controls (pinned at the right in their exact places and sizes); where the group gap
+// would push past the margin, it collapses to `look.gap` before dropping a character key
 function key_buttons_keyboard_layout(view, specs = KEY_BUTTONS_KEYBOARD_ROW, look = KEY_BUTTONS_LOOK) {
   const avail = view.width - 2 * look.edge
   const extra_of = list => list.slice(1).filter(s => s.lead).length * (look.group - look.gap)
   const width_of = (list, spaced) =>
     list.length ? list.length * look.size + (list.length - 1) * look.gap + (spaced ? extra_of(list) : 0) : 0
-  const kept = [...specs]
-  while (width_of(kept, false) > avail) {
-    let drop = -1
-    for (let i = 0; i < kept.length; i++) {
-      if (kept[i].optional > 0 && (drop < 0 || kept[i].optional > kept[drop].optional)) drop = i
-    }
-    if (drop < 0) break
-    kept.splice(drop, 1)
+  const chars = specs.filter(s => s.insert)
+  const fixed = specs.filter(s => !s.insert)
+  let kept = [...chars, ...fixed]
+  for (let n = chars.length; n >= 0; n--) {
+    kept = [...chars.slice(0, n), ...fixed]
+    if (width_of(kept, false) <= avail) break
   }
   const spaced = width_of(kept, true) <= avail
   const extra = spaced ? extra_of(kept) : 0
@@ -1292,48 +1287,19 @@ const key_buttons_down_taken = button => {
 // why a tap was not taken, for the console
 const key_buttons_dropped = (name, why) => console.warn(`key buttons: a tap on "${name}" was not taken: ${why}`)
 
-// insert text into a focused text field as a typed key would: `execCommand('insertText')` fires
-// `beforeinput` and `input`, replaces any selection, advances the caret, and joins the browser's
-// native undo stack. Where `execCommand` is unavailable or returns false without a `beforeinput`
-// listener having prevented it, fall back to `setRangeText` (or a value splice) plus an `input`
-// event so the editor's backdrop, draft and box handlers still run (no native undo in that case).
-// Returns 'exec', 'fallback', or null (not focused, disabled/readOnly, or prevented at beforeinput)
+// insert text into a focused text field with one guarded `execCommand('insertText')` call (as
+// Editor.svelte's paste handler does): replaces a selection, advances the caret, fires `input`,
+// and joins native undo in supporting browsers (`beforeinput` delivery is browser-dependent).
+// When unavailable, throwing, or returning false, nothing is written so value, selection and
+// native undo stay intact while key releases still run.
 function key_buttons_insert(target, text, doc) {
-  if (!text || !target || doc.activeElement !== target || target.disabled || target.readOnly) return null
-  if (typeof target.value != 'string') return null
-  let canceled = false
-  const on_beforeinput = e => {
-    if (e?.defaultPrevented) canceled = true
-  }
-  target.addEventListener?.('beforeinput', on_beforeinput)
-  doc.addEventListener?.('beforeinput', on_beforeinput)
-  let ok = false
+  if (!text || !target || doc.activeElement !== target || target.disabled || target.readOnly) return false
+  if (typeof target.value != 'string' || typeof doc.execCommand != 'function') return false
   try {
-    ok = typeof doc.execCommand == 'function' && doc.execCommand('insertText', false, text) === true
+    return doc.execCommand('insertText', false, text) === true
   } catch (e) {
-    ok = false
-  } finally {
-    target.removeEventListener?.('beforeinput', on_beforeinput)
-    doc.removeEventListener?.('beforeinput', on_beforeinput)
+    return false
   }
-  if (ok) return 'exec'
-  if (canceled) return null
-  const start = typeof target.selectionStart == 'number' ? target.selectionStart : target.value.length
-  const end = typeof target.selectionEnd == 'number' ? target.selectionEnd : start
-  if (typeof target.setRangeText == 'function') {
-    target.setRangeText(text, start, end, 'end')
-  } else {
-    target.value = target.value.slice(0, start) + text + target.value.slice(end)
-    target.selectionStart = target.selectionEnd = start + text.length
-  }
-  const ev =
-    typeof InputEvent == 'function'
-      ? new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text })
-      : typeof Event == 'function'
-        ? new Event('input', { bubbles: true })
-        : { type: 'input', bubbles: true, inputType: 'insertText', data: text }
-  target.dispatchEvent(ev)
-  return 'fallback'
 }
 
 // one press: the key's events, on the element that has the focus when the press begins (a
@@ -1434,12 +1400,13 @@ function key_buttons_create() {
   // here so the button click handlers below can check that a click belongs to a press started in
   // that button's rectangle and targeted at it)
   let glass_press = null
+  const composing = new Set()
   // an event made by code (`isTrusted` false) is never the user's press: the app's own keyboard
   // shortcuts toggle and navigate through clicks and mousedowns that it dispatches, so such an
   // event passes and neither reads nor changes the record of the physical press
   const made_by_code = e => e.isTrusted === false
-  const own_click_ok = (button, e) =>
-    !glass_press || made_by_code(e) || (e.detail === 0 && !e.pointerType) || (!glass_press.rejected && glass_press.button === button)
+  const physical_click = e => !!glass_press && !made_by_code(e) && !(e.detail === 0 && !e.pointerType)
+  const own_click_ok = (button, e) => !physical_click(e) || (!glass_press.rejected && glass_press.button === button)
   // a row of buttons, hidden until the first look: `kind` names it in the page (`bar`, the
   // main row; `keyboard`, the row above the keyboard)
   const row = (kind, specs, label) => {
@@ -1475,7 +1442,12 @@ function key_buttons_create() {
         e.stopPropagation()
         if (self.disposed || bar.hidden || button.hidden) return
         if (!own_click_ok(button, e)) return key_buttons_dropped(spec.name, 'it did not start on this button')
-        if (kind == 'bar' || key_buttons_editor(document.activeElement)) key_buttons_timed(spec.name, e, key_buttons_down_taken(button), () => void key_buttons_press(spec, document))
+        if (kind == 'bar') return key_buttons_timed(spec.name, e, key_buttons_down_taken(button), () => void key_buttons_press(spec, document))
+        const active = document.activeElement
+        if (!key_buttons_editor(active)) return
+        if (physical_click(e) && glass_press.editor !== active) return key_buttons_dropped(spec.name, 'the focused editor changed during the tap')
+        if (spec.insert && composing.has(active)) return key_buttons_dropped(spec.name, 'composition is in progress')
+        key_buttons_timed(spec.name, e, key_buttons_down_taken(button), () => void key_buttons_press(spec, document))
       })
       // a press on a button is not the app's and takes no focus (the sparkle's rule, and the
       // way the app's own create button keeps the box's focus on a phone): the key goes to
@@ -2144,7 +2116,17 @@ function key_buttons_create() {
   // task's next run. A focus that leaves is looked at a moment later: a focus that moves from
   // one editor to the next, the keyboard staying up, flips no row in between
   const look = () => self.show()
-  const left = () => later('key_buttons_focus', look, KEY_BUTTONS_FOCUS_MS)
+  const comp_start = e => {
+    if (e?.target) composing.add(e.target)
+  }
+  const comp_end = e => {
+    if (e?.target && e.target !== document) composing.delete(e.target)
+    else composing.clear()
+  }
+  const left = e => {
+    comp_end(e)
+    later('key_buttons_focus', look, KEY_BUTTONS_FOCUS_MS)
+  }
   const device = window.matchMedia?.(KEY_BUTTONS_DEVICE)
   window.addEventListener?.('resize', look)
   viewport?.addEventListener('resize', look)
@@ -2152,6 +2134,9 @@ function key_buttons_create() {
   device?.addEventListener?.('change', look)
   document.addEventListener('focusin', look, true)
   document.addEventListener('focusout', left, true)
+  document.addEventListener('compositionstart', comp_start, true)
+  document.addEventListener('compositionend', comp_end, true)
+  document.addEventListener('blur', comp_end, true)
 
   // reject presses/clicks on visible frosted glass by where each press STARTS (the first of
   // pointerdown, touchstart or mousedown of a gesture), while letting the item's own buttons and
@@ -2180,14 +2165,15 @@ function key_buttons_create() {
     return null
   }
   const glass_start = (e, source, touch) => {
-    if (self.disposed || window._modal_visible?.()) return { source, touch, rejected: false, button: null, mouse_seen: source == 'mouse', up: false }
+    if (self.disposed || window._modal_visible?.()) return { source, touch, rejected: false, button: null, editor: null, mouse_seen: source == 'mouse', up: false }
     // the bar is away (`stand`, below): nothing of it is on the page, so the press has neither its
     // glass nor a button of its under it, and is the page's. Decided here, at the press's start,
     // and kept to its release: the press is marked, and the bar stays away until it is over
-    if (self.away) return { source, touch, rejected: false, button: null, mouse_seen: source == 'mouse', up: false, away: key_buttons_now() }
+    if (self.away) return { source, touch, rejected: false, button: null, editor: null, mouse_seen: source == 'mouse', up: false, away: key_buttons_now() }
     const pt = glass_point(e)
     const hit = pt ? own_button_at(pt[0], pt[1]) : null
     const button = hit && (e.target === hit || hit.contains?.(e.target)) ? hit : null
+    const editor = key_buttons_editor(document.activeElement) ? document.activeElement : null
     let rejected = false
     if (pt && !button && !backdrop.hidden && self.bg_mode) {
       const el = e.target?.closest ? e.target : e.target?.parentElement
@@ -2197,7 +2183,7 @@ function key_buttons_create() {
         rejected = key_buttons_in_glass(pt[0], pt[1], window.innerWidth, window.innerHeight, self.bg_mode, right_shown, KEY_BUTTONS_LOOK, self.guest_count, self.guest_floor, self.guest_split, self.pill_on)
       }
     }
-    return { source, touch, rejected, button, mouse_seen: source == 'mouse', up: false }
+    return { source, touch, rejected, button, editor, mouse_seen: source == 'mouse', up: false }
   }
   const glass_pointerdown = e => {
     if (self.disposed || made_by_code(e)) return
@@ -2421,6 +2407,10 @@ function key_buttons_create() {
     device?.removeEventListener?.('change', look)
     document.removeEventListener('focusin', look, true)
     document.removeEventListener('focusout', left, true)
+    composing.clear()
+    document.removeEventListener('compositionstart', comp_start, true)
+    document.removeEventListener('compositionend', comp_end, true)
+    document.removeEventListener('blur', comp_end, true)
     glass_press = null
     for (const type of KEY_BUTTONS_GLASS_BLOCK) document.removeEventListener(type, glass_block, true)
     for (const type of KEY_BUTTONS_GLASS_STOP) document.removeEventListener(type, glass_pointerdown, true)
