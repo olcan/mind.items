@@ -32526,6 +32526,109 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               afterLostTarget: { snap: [false, false], marks: [null, null, null, null] },
             }
           )
+
+          // Anonymous-block dimming CSS and data-todoer-line-lit host lifecycle (WebKit parent-bullet fix)
+          const LIT_ATTR = 'data-todoer-line-lit'
+          const mkSpanLi = (...kids) => {
+            const sp = E('span', { class: 'list-item' }, ...kids)
+            return { li: E('li', null, sp), sp }
+          }
+          const nestedItem = b.makeItem('nnested', {
+            saved_id: 's_nnested',
+            name: '#map/nested',
+            label: '#map/nested',
+            text: '#map/nested\n- l1 parent\n    - **l2** target parent\n        - l3 child\n    - l2 sibling\n- bq host\n    > quoted lit',
+            tags: [],
+            tags_visible: [],
+          })
+          const tL3 = T('l3 child')
+          const nL3 = mkSpanLi(tL3)
+          const tL2Bold = T('l2'), tL2Tail = T(' target parent')
+          const nL2Target = mkSpanLi(E('strong', null, tL2Bold), tL2Tail, E('ul', null, nL3.li))
+          const tL2Sib = T('l2 sibling')
+          const nL2Sib = mkSpanLi(tL2Sib)
+          const tL1 = T('l1 parent')
+          const nL1 = mkSpanLi(tL1, E('ul', null, nL2Target.li, nL2Sib.li))
+          const tBqLit = T('quoted lit')
+          const nBqP = E('p', null, tBqLit)
+          const nBqHost = mkSpanLi(T('bq host'), E('blockquote', null, nBqP))
+          const nestedRoot = E('div', { class: 'content' }, E('p', null, T('#map/nested')), E('ul', null, nL1.li, nBqHost.li))
+          const litAttrs = (...els) => els.map(el => el.getAttribute(LIT_ATTR))
+
+          const pendingLitDom = []
+          const origUpdDom3 = b.env._update_dom
+          b.env._update_dom = () => new Promise(r => pendingLitDom.push(r))
+          const flushLitDom = async () => { pendingLitDom.shift()?.(); await Promise.resolve() }
+
+          mountContent('nnested', nestedRoot)
+          b.env._light_line(nestedItem, '    - **l2** target parent')
+          await flushLitDom()
+          const litCss = b.env.document.getElementById('todoer-line-light-style')?.textContent ?? ''
+          const litCssOk = [
+            litCss.includes(`[${DIM_ATTR}] :is(span.list-item, div, blockquote, section, details, td, th, li):not([${LIT_ATTR}]):has(> :is(ul, ol, div, p, pre, blockquote, table, hr, h1, h2, h3, h4, h5, h6, section, details, summary)) { color: rgba(221, 221, 221, 0.25) !important; }`),
+            litCss.includes(`:where([${DIM_ATTR}] [${LIT_ATTR}]) { color: rgb(221, 221, 221); }`),
+          ]
+          // Inline <strong> walks up to span.list-item; enclosing L1, child L3, sibling, and root stay unmarked
+          const litOnL2Target = [
+            litAttrs(nestedRoot, nL1.sp, nL2Target.sp, nL3.sp, nL2Sib.sp, nBqHost.sp, nBqP),
+            dimMatches(nestedRoot, tL2Bold, tL2Tail),
+          ]
+
+          // Same-item switch to sibling: old lit stays marked before settle, then swaps cleanly
+          b.env._light_line(nestedItem, '    - l2 sibling')
+          const litBeforeSwap = litAttrs(nL2Target.sp, nL2Sib.sp)
+          await flushLitDom()
+          const litAfterSwap = [litAttrs(nL2Target.sp, nL2Sib.sp), dimMatches(nestedRoot, tL2Sib)]
+
+          // Overtaking same-item switch (L1 then quoted <p> inside <blockquote> inside span.list-item):
+          // stops at <p>, leaving enclosing bqHost span.list-item unmarked so its bare text stays dimmed
+          b.env._light_line(nestedItem, '- l1 parent')
+          b.env._light_line(nestedItem, '    > quoted lit')
+          await flushLitDom() // stale L1
+          const litAfterStale = litAttrs(nL1.sp, nL2Sib.sp, nBqHost.sp, nBqP)
+          await flushLitDom() // winning quoted <p>
+          const litOnBlockquoteP = [litAttrs(nL1.sp, nL2Sib.sp, nBqHost.sp, nBqP), dimMatches(nestedRoot, tBqLit)]
+
+          // Remounted root for same item id: old root's lit clears, new root's lit marks
+          const remountSp = mkSpanLi(T('l2 sibling'))
+          const remountRoot = E('div', { class: 'content' }, E('p', null, T('#map/nested')), E('ul', null, remountSp.li))
+          mountContent('nnested', remountRoot)
+          b.env._light_line(nestedItem, '    - l2 sibling')
+          await flushLitDom()
+          const litAfterRemount = [nBqP.getAttribute(LIT_ATTR), nestedRoot.getAttribute(DIM_ATTR), remountSp.sp.getAttribute(LIT_ATTR), remountRoot.getAttribute(DIM_ATTR)]
+
+          // Direct text child of root itself never sets LIT_ATTR on root
+          const bareItem = b.makeItem('nbare', { saved_id: 's_nbare', name: '#map/bare', label: '#map/bare', text: 'bare lit\n- other', tags: [], tags_visible: [] })
+          const bareRoot = E('div', { class: 'content' }, T('bare lit'), E('ul', null, LI(T('other'))))
+          mountContent('nbare', bareRoot)
+          b.env._light_line(bareItem, 'bare lit')
+          await flushLitDom()
+          const litBareRoot = [remountSp.sp.getAttribute(LIT_ATTR), bareRoot.getAttribute(LIT_ATTR), bareRoot.getAttribute(DIM_ATTR)]
+
+          // Clear removes LIT_ATTR even on single-line empty-rest switch
+          mountContent('nnested', nestedRoot)
+          b.env._light_line(nestedItem, '    - **l2** target parent')
+          await flushLitDom()
+          b.env._clear_line_light()
+          const litAfterClear = nL2Target.sp.getAttribute(LIT_ATTR)
+
+          b.env._update_dom = origUpdDom3
+
+          check(
+            'windows receiving-side line light: anonymous-block CSS and data-todoer-line-lit host targeting, swap, remount, and clear',
+            { litCssOk, litOnL2Target, litBeforeSwap, litAfterSwap, litAfterStale, litOnBlockquoteP, litAfterRemount, litBareRoot, litAfterClear },
+            {
+              litCssOk: [true, true],
+              litOnL2Target: [[null, null, '', null, null, null, null], true],
+              litBeforeSwap: ['', null],
+              litAfterSwap: [[null, ''], true],
+              litAfterStale: [null, '', null, null],
+              litOnBlockquoteP: [[null, null, null, ''], true],
+              litAfterRemount: [null, null, '', ''],
+              litBareRoot: [null, null, ''],
+              litAfterClear: null,
+            }
+          )
         }
       }
 

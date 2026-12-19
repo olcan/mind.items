@@ -7518,8 +7518,9 @@ function _wrap_click(windows, prop, slot, handler) {
   return true
 }
 
-const _LINE_HL = 'todoer-line', _LINE_DIM_ATTR = 'data-todoer-line-dim', _LINE_DIM_MARK_ATTR = 'data-todoer-line-dim-mark'
-const _LINE_HL_CSS = `::highlight(${_LINE_HL}) { color: rgba(221, 221, 221, 0.25); text-decoration-color: rgba(221, 221, 221, 0.25); } a::highlight(${_LINE_HL}), a ::highlight(${_LINE_HL}) { color: rgba(119, 153, 238, 0.25); text-decoration-color: rgba(119, 153, 238, 0.25); } :is(code.tag-link, code.command-link)::highlight(${_LINE_HL}), :is(code.tag-link, code.command-link) ::highlight(${_LINE_HL}) { color: rgba(153, 187, 255, 0.25); text-decoration-color: rgba(153, 187, 255, 0.25); } [${_LINE_DIM_ATTR}] :is(mark, span.highlight)::highlight(${_LINE_HL}), [${_LINE_DIM_ATTR}] :is(mark, span.highlight) ::highlight(${_LINE_HL}) { color: currentColor; text-decoration-color: currentColor; } [${_LINE_DIM_ATTR}] :is(mark, span.highlight)[${_LINE_DIM_MARK_ATTR}] { opacity: 0.25; } [${_LINE_DIM_ATTR}] li::marker { color: rgba(221, 221, 221, 0.25); } [${_LINE_DIM_ATTR}] { text-emphasis-color: transparent; box-shadow: 0 0 0 0 transparent; }`
+const _LINE_HL = 'todoer-line', _LINE_DIM_ATTR = 'data-todoer-line-dim', _LINE_DIM_MARK_ATTR = 'data-todoer-line-dim-mark', _LINE_LIT_ATTR = 'data-todoer-line-lit', _LINE_BLK = 'ul, ol, div, p, pre, blockquote, table, hr, h1, h2, h3, h4, h5, h6, section, details, summary'
+// WebKit skips ::highlight() on text inside an anonymous block (text beside a block child such as a nested list); dim those containers by color except the lit line's own host
+const _LINE_HL_CSS = `::highlight(${_LINE_HL}) { color: rgba(221, 221, 221, 0.25); text-decoration-color: rgba(221, 221, 221, 0.25); } a::highlight(${_LINE_HL}), a ::highlight(${_LINE_HL}) { color: rgba(119, 153, 238, 0.25); text-decoration-color: rgba(119, 153, 238, 0.25); } :is(code.tag-link, code.command-link)::highlight(${_LINE_HL}), :is(code.tag-link, code.command-link) ::highlight(${_LINE_HL}) { color: rgba(153, 187, 255, 0.25); text-decoration-color: rgba(153, 187, 255, 0.25); } [${_LINE_DIM_ATTR}] :is(mark, span.highlight)::highlight(${_LINE_HL}), [${_LINE_DIM_ATTR}] :is(mark, span.highlight) ::highlight(${_LINE_HL}) { color: currentColor; text-decoration-color: currentColor; } [${_LINE_DIM_ATTR}] :is(mark, span.highlight)[${_LINE_DIM_MARK_ATTR}] { opacity: 0.25; } [${_LINE_DIM_ATTR}] :is(span.list-item, div, blockquote, section, details, td, th, li):not([${_LINE_LIT_ATTR}]):has(> :is(${_LINE_BLK})) { color: rgba(221, 221, 221, 0.25) !important; } :where([${_LINE_DIM_ATTR}] [${_LINE_LIT_ATTR}]) { color: rgb(221, 221, 221); } [${_LINE_DIM_ATTR}] li::marker { color: rgba(221, 221, 221, 0.25); } [${_LINE_DIM_ATTR}] { text-emphasis-color: transparent; box-shadow: 0 0 0 0 transparent; }`
 
 function _line_range(root, want, norm, wantRes) {
   if (!root || !want) return null
@@ -7550,7 +7551,9 @@ function _line_range(root, want, norm, wantRes) {
   const rest = []
   if (first !== a.n) { const x = document.createRange(); x.setStart(root, 0); x.setEndBefore(a.n); rest.push(x) }
   if (last !== b.n) { const x = document.createRange(); x.setStartAfter(b.n); x.setEnd(root, root.childNodes.length); rest.push(x) }
-  return { range: r, rest }
+  let lit = a.n.parentElement
+  while (lit && lit !== root && !lit.classList?.contains('list-item') && !/^(?:P|LI|UL|OL|DIV|H[1-6]|BLOCKQUOTE|TR|TD|TH|PRE|HR|TABLE|SECTION|DETAILS|SUMMARY)$/.test(lit.tagName)) lit = lit.parentElement
+  return { range: r, rest, lit: lit && lit !== root ? lit : null }
 }
 
 function _dim_line_marks(root, keep) {
@@ -7565,10 +7568,11 @@ function _dim_line_marks(root, keep) {
 
 function _clear_line_light() {
   const w = typeof window != 'undefined' ? window._todoer_windows : null
-  const el = w?.light?.el
+  const el = w?.light?.el, lit = w?.light?.lit
   if (w) w.light = null
   try { if (typeof CSS != 'undefined' && CSS?.highlights) CSS.highlights.delete(_LINE_HL) } catch (e) {}
   _dim_line_marks(el, null)
+  try { lit?.removeAttribute?.(_LINE_LIT_ATTR) } catch (e) {}
   try { el?.removeAttribute?.(_LINE_DIM_ATTR) } catch (e) {}
 }
 
@@ -7590,22 +7594,24 @@ function _light_line(item, raw) {
   const wantRes = key(rlines[idx])
   if (rlines.filter(l => key(l) == wantRes).length != 1) return _clear_line_light()
   const prevEl = item.id != null && w.light?.id === item.id ? w.light.el : (_clear_line_light(), null)
-  const light = (w.light = { id: item.id, el: prevEl })
+  const prevLit = prevEl ? w.light?.lit ?? null : null
+  const light = (w.light = { id: item.id, el: prevEl, lit: prevLit })
   _update_dom().then(() => {
     if (w.light !== light) return
     const t = document.querySelector('.column:not(.hidden) .container.target') ?? document.querySelector('.container.target')
     const root = t?.getAttribute('data-item-id') == item.id ? t.querySelector('.item > .content') : null
     const hit = root && typeof CSS != 'undefined' && CSS?.highlights && typeof Highlight == 'function' ? _line_range(root, want, norm, wantRes != want ? wantRes : null) : null
     if (!hit) return _clear_line_light()
-    const { range, rest } = hit
+    const { range, rest, lit } = hit
     if (rest.length) {
       if (prevEl && prevEl !== root) { _dim_line_marks(prevEl, null); try { prevEl.removeAttribute?.(_LINE_DIM_ATTR) } catch (e) {} }
+      if (prevLit && prevLit !== lit) try { prevLit.removeAttribute?.(_LINE_LIT_ATTR) } catch (e) {}
       let st = document.getElementById('todoer-line-light-style')
       if (!st) { st = document.createElement('style'); st.id = 'todoer-line-light-style'; document.head.appendChild(st) }
       if (st.textContent != _LINE_HL_CSS) st.textContent = _LINE_HL_CSS
       CSS.highlights.set(_LINE_HL, new Highlight(...rest))
-      root.removeAttribute?.(_LINE_DIM_ATTR); _dim_line_marks(root, [range]); void root.offsetWidth; root.setAttribute?.(_LINE_DIM_ATTR, '')
-      light.el = root
+      root.removeAttribute?.(_LINE_DIM_ATTR); _dim_line_marks(root, [range]); try { lit?.setAttribute?.(_LINE_LIT_ATTR, '') } catch (e) {}; void root.offsetWidth; root.setAttribute?.(_LINE_DIM_ATTR, '')
+      light.el = root; light.lit = lit
     } else _clear_line_light()
     const r = range.getBoundingClientRect?.(), vh = typeof visualViewport != 'undefined' ? visualViewport?.height : innerHeight
     if (r?.height > 0 && vh > 0 && (r.top < 80 || r.bottom > vh - 60)) {
