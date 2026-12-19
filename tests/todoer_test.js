@@ -32565,7 +32565,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           await flushLitDom()
           const litCss = b.env.document.getElementById('todoer-line-light-style')?.textContent ?? ''
           const litCssOk = [
-            litCss.includes(`[${DIM_ATTR}] :is(span.list-item, div, blockquote, section, details, td, th, li):not([${LIT_ATTR}]):has(> :is(ul, ol, div, p, pre, blockquote, table, hr, h1, h2, h3, h4, h5, h6, section, details, summary)) { color: rgba(221, 221, 221, 0.25) !important; }`),
+            litCss.includes(`.content[${DIM_ATTR}] :is(span.list-item, div, blockquote, section, details, td, th, li):not([${LIT_ATTR}]):has(> :is(ul, ol, div, p, pre, blockquote, table, hr, h1, h2, h3, h4, h5, h6, section, details, summary)) { color: rgba(221, 221, 221, 0.25); }`),
             litCss.includes(`:where([${DIM_ATTR}] [${LIT_ATTR}]) { color: rgb(221, 221, 221); }`),
           ]
           // Inline <strong> walks up to span.list-item; enclosing L1, child L3, sibling, and root stay unmarked
@@ -32609,8 +32609,10 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           mountContent('nnested', nestedRoot)
           b.env._light_line(nestedItem, '    - **l2** target parent')
           await flushLitDom()
-          b.env._clear_line_light()
-          const litAfterClear = nL2Target.sp.getAttribute(LIT_ATTR)
+          mountContent('nnested', UL(LI(T('l2 sibling'))))
+          b.env._light_line(nestedItem, '    - l2 sibling')
+          await flushLitDom()
+          const litAfterClear = [nL2Target.sp.getAttribute(LIT_ATTR), dimSnap(nestedRoot)]
 
           b.env._update_dom = origUpdDom3
 
@@ -32626,7 +32628,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               litOnBlockquoteP: [[null, null, null, ''], true],
               litAfterRemount: [null, null, '', ''],
               litBareRoot: [null, null, ''],
-              litAfterClear: null,
+              litAfterClear: [null, [false, false]],
             }
           )
         }
