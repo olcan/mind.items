@@ -1824,6 +1824,7 @@ const token_rows = async () => {
         localStorage: { getItem: k => ls.get(k) ?? null, setItem: (k, v) => ls.set(k, v), removeItem: k => ls.delete(k) },
         eventKey: ek_ctx.eventKey, editorText: '', sessionHistory: [], sessionHistoryIndex: 0,
         disableScrollingOnLayout: false, ignoreEditorChanges: false, lastEditorChangeTime: 0,
+        armNoTargetScroll: () => {}, // the route's own (arms its no-target scroll at a local creation): nothing to do here
         showDotted: false, installing: false, fixed: false,
         document: {}, textArea: () => null, removeZWSP: s => s, setTimeout: () => 0,
         onEditorChange: t => { env.editorText = t; env.recordSessionHistory(t) },
