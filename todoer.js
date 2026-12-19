@@ -1258,7 +1258,8 @@ function __render(widget, widget_item) {
       if (chosen) last_unchoose_time = Date.now()
       chosen = false
       const dragged = widget.classList.contains('dragging') // a drag started (onStart), not a mere press or click
-      const refused = dragged && (_dnd_release_refused(e, dnd_row) || _bin_release_refused(e, bins, list))
+      // a cancelled touch never acts, wherever the row is: in a bin, on the orange row, or back in the list
+      const refused = dragged && (e.originalEvent?.type == 'touchcancel' || _dnd_release_refused(e, dnd_row) || _bin_release_refused(e, bins, list))
       if (refused) widget._dndRefused = true
       else delete widget._dndRefused
       widget.classList.remove('dragging')
@@ -5959,13 +5960,13 @@ function _dnd_release_refused(e, dnd_row) {
   }
   return hit || (!!dnd_row && to == dnd_row)
 }
-// whether a bin drop should be cancelled because the touch was cancelled, the release's x is at or
-// left of the dragging list's right edge (list wins where a bin's reach overlaps it at small zoom),
-// or the release's x lies outside the holding bin's live span widened by Sortable's 5 px default
-// emptyInsertThreshold: empty bins take a row synchronously while the list lags (50 ms timer,
-// 150 ms animation), and a bottom row entering one bin shrinks every bin's bottom above the pointer
-// so moving across other bins or gaps never hands the row off. Checked in x alone from live rects
-// in onUnchoose while .dragging still holds the strip layout; missing coords defer, zero-width skipped.
+// whether a bin drop should be cancelled because the release's x is at or left of the dragging
+// list's right edge (list wins where a bin's reach overlaps it at small zoom), or lies outside the
+// holding bin's live span widened by Sortable's 5 px default emptyInsertThreshold: empty bins take
+// a row synchronously while the list lags (50 ms timer, 150 ms animation), and once a bin holds the
+// row a pointer beyond every bin's reach (below the strip, in a gap) hands it to no other bin.
+// Checked in x alone from live rects in onUnchoose while .dragging still holds the strip layout;
+// missing coords defer, zero-width skipped. A cancelled touch is refused in onUnchoose itself.
 // Within those 5 px outside the holder a release inside another bin's live span is refused too: at
 // a small zoom the gap between two bins is narrower than the reach, and the neighbour's column wins
 function _bin_release_refused(e, bins, list) {
@@ -5973,7 +5974,6 @@ function _bin_release_refused(e, bins, list) {
   const bs = Object.values(bins)
   if (!to || !bs.includes(to)) return false
   const ev = e?.originalEvent
-  if (ev?.type == 'touchcancel') return true
   const x = (ev?.changedTouches?.[0] ?? ev)?.clientX
   if (!Number.isFinite(x)) return false
   const lr = list?.getBoundingClientRect?.()

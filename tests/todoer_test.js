@@ -39653,6 +39653,10 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       doneBin.appendChild(rowR)
       drop(list, { item: rowR, to: doneBin, oldIndex: 2, originalEvent: { changedTouches: [{ clientX: 10, clientY: 100 }] } })
       const inBinTouch = [r.saves, r._global_store._todoer?.cleared ?? null, w.rows(w.mainW)]
+      dnd.appendChild(rowB)
+      drop(list, { item: rowB, to: dnd, oldIndex: 1, originalEvent: { type: 'touchcancel', changedTouches: [{ clientX: 100, clientY: 115 }] } })
+      check('touchcancel on the orange row restores without waiting',
+        [b.saves, b._global_store._todoer?.wake ?? null, w.rows(w.mainW), w.count(w.mainW)], [0, null, ['a', 'b', 'r'], '0'])
       // 3. Plain todo released inside dnd -> waits
       dnd.appendChild(rowB)
       drop(list, { item: rowB, to: dnd, oldIndex: 1, originalEvent: { clientX: 100, clientY: 115 } })
@@ -40009,6 +40013,11 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       check('40% zoom: list and adjacent columns beat the 5 px reach, gap still allowed',
         [refused(agent, 298), refused(agent, 339), refused(done, 334), refused(agent, 337)],
         [true, true, true, false])
+      mainList.appendChild(rowB)
+      release(mainList, { item: rowB, to: mainList, oldIndex: 1, originalEvent: { type: 'touchcancel', changedTouches: [{ clientX: 663, clientY: 190 }] } })
+      w.saveOrder('#todo', w.mainW)
+      check('touchcancel after list re-entry restores the displayed and stored order',
+        [w.rows(w.mainW), w.pinned._global_store._todoer['#todo']], [['a', 'b', 'r'], 's_a,s_b,s_r'])
 
       // 2. Outside holding bin's [left - 5, right + 5]: other bins, distant gaps (done-snooze, snooze-cancel, far half of agent-done), and > 5 px right of cancel
       const origBText = b.text
