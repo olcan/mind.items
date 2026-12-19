@@ -39930,13 +39930,24 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         }
       )
     }
-    // Bin drop release-x check (_bin_release_refused): a bin drop is refused when touchcancel fires or release x lies within the dragging list's [left, right]
+    // Bin drop release-x check (_bin_release_refused): refuses touchcancel, x <= list.right (list wins over bin reach), or x outside holding bin's live span +/- 5 px
     {
       const delState = { held: 'agent', reason: 'delegated', epoch: 0, rev: 1, updated: T0, acked: {} }
       const due = T0 + 3600_000
+      const zeroRect = { left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 }
       const dragListRect = { left: 10, right: 690, top: 100, bottom: 200, width: 680, height: 100 }
       const fullListRect = { left: 10, right: 980, top: 100, bottom: 200, width: 970, height: 100 }
+      const binRects = {
+        agent: { left: 695, right: 775, top: 100, bottom: 200, width: 80, height: 100 },
+        done: { left: 785, right: 845, top: 100, bottom: 200, width: 60, height: 100 },
+        snooze: { left: 855, right: 915, top: 100, bottom: 200, width: 60, height: 100 },
+        cancel: { left: 925, right: 985, top: 100, bottom: 200, width: 60, height: 100 },
+        delAgent: { left: 695, right: 835, top: 100, bottom: 200, width: 140, height: 100 },
+        owner: { left: 845, right: 985, top: 100, bottom: 200, width: 140, height: 100 },
+        snz: { left: 695, right: 985, top: 100, bottom: 200, width: 290, height: 100 },
+      }
       const listRect = w => () => (w.classList.contains('dragging') ? dragListRect : fullListRect)
+      const liveRect = (w, r) => () => (w.classList.contains('dragging') ? r : zeroRect)
       const release = (l, ev) => {
         l.sortable.options.onStart(ev)
         l.sortable.options.onUnchoose(ev)
@@ -39963,13 +39974,20 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       const doneBin = w.mainW.querySelector('.done.bin')
       const snoozeBin = w.mainW.querySelector('.snooze.bin')
       const cancelBin = w.mainW.querySelector('.cancel.bin')
+      agentBin.getBoundingClientRect = liveRect(w.mainW, binRects.agent)
+      doneBin.getBoundingClientRect = liveRect(w.mainW, binRects.done)
+      snoozeBin.getBoundingClientRect = liveRect(w.mainW, binRects.snooze)
+      cancelBin.getBoundingClientRect = liveRect(w.mainW, binRects.cancel)
       const delList = w.delW.querySelector('.list')
       delList.getBoundingClientRect = listRect(w.delW)
       const delAgentBin = w.delW.querySelector('.agent.bin')
       const ownerBin = w.delW.querySelector('.owner.bin')
+      delAgentBin.getBoundingClientRect = liveRect(w.delW, binRects.delAgent)
+      ownerBin.getBoundingClientRect = liveRect(w.delW, binRects.owner)
       const snzList = w.snzW.querySelector('.list')
       snzList.getBoundingClientRect = listRect(w.snzW)
       const snzBin = w.snzW.querySelector('.snooze.bin')
+      snzBin.getBoundingClientRect = liveRect(w.snzW, binRects.snz)
 
       const rowA = mainList.children.find(el => el.getAttribute('data-id') == 'a')
       const rowB = mainList.children.find(el => el.getAttribute('data-id') == 'b')
@@ -39977,73 +39995,92 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       const rowD1 = delList.children.find(el => el.getAttribute('data-id') == 'd1')
       const rowS1 = snzList.children.find(el => el.getAttribute('data-id') == 's1')
 
-      // 1. Agent bin refused for x anywhere in [list.left, list.right] (middle, left edge, right-1, right), regardless of y (below shrunken list)
+      // 1. List side (x <= list.right, incl. left margin and small-zoom overlap where x >= agent.left - 5); saveOrder preserves persisted order
       b.resetSaves()
-      for (const [cx, cy] of [[400, 150], [10, 150], [689, 500], [690, 500]]) {
+      for (const [cx, cy] of [[-5, 150], [5, 150], [400, 150], [689, 500], [690, 500]]) {
         agentBin.appendChild(rowB)
         release(mainList, { item: rowB, to: agentBin, oldIndex: 1, originalEvent: { type: 'mouseup', clientX: cx, clientY: cy } })
       }
-      const inListX = [w.cmds.length, b.saves, w.rows(w.mainW), agentBin.children.length]
+      w.saveOrder('#todo', w.mainW)
+      const listSide = [w.cmds.length, b.saves, w.rows(w.mainW), agentBin.children.length, w.pinned._global_store._todoer['#todo']]
 
-      // 2. Touch: changedTouches[0].clientX inside list refuses even when touches[0] is in bin; touchcancel in bin refuses
-      agentBin.appendChild(rowB)
-      release(mainList, { item: rowB, to: agentBin, oldIndex: 1, originalEvent: { type: 'touchend', touches: [{ clientX: 730, clientY: 150 }], changedTouches: [{ clientX: 400, clientY: 500 }] } })
-      const touchMultiInList = [w.cmds.length, w.rows(w.mainW), agentBin.children.length]
-      agentBin.appendChild(rowB)
-      release(mainList, { item: rowB, to: agentBin, oldIndex: 1, originalEvent: { type: 'touchcancel', changedTouches: [{ clientX: 730, clientY: 150 }] } })
-      const touchCancelInBin = [w.cmds.length, w.rows(w.mainW), agentBin.children.length]
-
-      // 3. Other main bins (done, snooze, cancel) and waiting reply row refuse when x is in list
+      // 2. Outside holding bin's [left - 5, right + 5]: other bins, distant gaps (done-snooze, snooze-cancel, far half of agent-done), and > 5 px right of cancel
       const origBText = b.text
-      doneBin.appendChild(rowB)
-      release(mainList, { item: rowB, to: doneBin, oldIndex: 1, originalEvent: { type: 'mouseup', clientX: 400, clientY: 150 } })
-      snoozeBin.appendChild(rowB)
-      release(mainList, { item: rowB, to: snoozeBin, oldIndex: 1, originalEvent: { type: 'mouseup', clientX: 400, clientY: 500 } })
-      cancelBin.appendChild(rowB)
-      release(mainList, { item: rowB, to: cancelBin, oldIndex: 1, originalEvent: { type: 'touchend', changedTouches: [{ clientX: 400, clientY: 150 }] } })
+      for (const [bin, cx] of [
+        [agentBin, 781], [agentBin, 815], [agentBin, 850], [agentBin, 885], [agentBin, 920], [agentBin, 955], [agentBin, 995],
+        [cancelBin, 885], [cancelBin, 850], [cancelBin, 735], [cancelBin, 991],
+        [snoozeBin, 735], [snoozeBin, 849], [snoozeBin, 921], [snoozeBin, 955],
+        [doneBin, 735], [doneBin, 885],
+      ]) {
+        bin.appendChild(rowB)
+        release(mainList, { item: rowB, to: bin, oldIndex: 1, originalEvent: { type: 'mouseup', clientX: cx, clientY: 500 } })
+      }
+      delAgentBin.appendChild(rowD1)
+      release(delList, { item: rowD1, to: delAgentBin, oldIndex: 0, originalEvent: { type: 'mouseup', clientX: 900, clientY: 500 } })
+      ownerBin.appendChild(rowD1)
+      release(delList, { item: rowD1, to: ownerBin, oldIndex: 0, originalEvent: { type: 'mouseup', clientX: 750, clientY: 500 } })
+      const outsideHolding = [w.cmds.length, b.text === origBText, snoozeCalls, deletes, w.rows(w.mainW), w.rows(w.delW)]
+
+      // 3. Touch: changedTouches[0] on list side or outside holding bin refuses (even while touches[0] is in holding bin); touchcancel in bin refuses
+      for (const cx of [400, 5, 850, 885, 995]) {
+        agentBin.appendChild(rowB)
+        release(mainList, { item: rowB, to: agentBin, oldIndex: 1, originalEvent: { type: 'touchend', touches: [{ clientX: 735, clientY: 150 }], changedTouches: [{ clientX: cx, clientY: 500 }] } })
+      }
+      agentBin.appendChild(rowB)
+      release(mainList, { item: rowB, to: agentBin, oldIndex: 1, originalEvent: { type: 'touchcancel', changedTouches: [{ clientX: 735, clientY: 150 }] } })
+      const touchRefused = [w.cmds.length, w.rows(w.mainW), agentBin.children.length]
+
+      // 4. Waiting reply row and delegated/snoozed widgets refuse on list side and outside holding bin
       r.resetSaves()
       doneBin.appendChild(rowR)
       release(mainList, { item: rowR, to: doneBin, oldIndex: 2, originalEvent: { type: 'mouseup', clientX: 400, clientY: 150 } })
       cancelBin.appendChild(rowR)
-      release(mainList, { item: rowR, to: cancelBin, oldIndex: 2, originalEvent: { type: 'mouseup', clientX: 400, clientY: 150 } })
-      const otherMainRefused = [b.text === origBText, snoozeCalls, deletes, r.saves, r._global_store._todoer?.cleared ?? null, w.rows(w.mainW)]
-
-      // 4. Delegated (owner & agent) and snoozed (snooze) widgets refuse when x is in list
+      release(mainList, { item: rowR, to: cancelBin, oldIndex: 2, originalEvent: { type: 'mouseup', clientX: 885, clientY: 150 } })
       ownerBin.appendChild(rowD1)
-      release(delList, { item: rowD1, to: ownerBin, oldIndex: 0, originalEvent: { type: 'mouseup', clientX: 400, clientY: 150 } })
-      delAgentBin.appendChild(rowD1)
-      release(delList, { item: rowD1, to: delAgentBin, oldIndex: 0, originalEvent: { type: 'mouseup', clientX: 400, clientY: 150 } })
+      release(delList, { item: rowD1, to: ownerBin, oldIndex: 0, originalEvent: { type: 'mouseup', clientX: 2, clientY: 150 } })
       s1.resetSaves()
       snzBin.appendChild(rowS1)
-      release(snzList, { item: rowS1, to: snzBin, oldIndex: 0, originalEvent: { type: 'mouseup', clientX: 400, clientY: 150 } })
-      const otherListsRefused = [w.cmds.length, s1.saves, s1._global_store._todoer?.snoozed, w.rows(w.delW), w.rows(w.snzW)]
+      release(snzList, { item: rowS1, to: snzBin, oldIndex: 0, originalEvent: { type: 'mouseup', clientX: 2, clientY: 150 } })
+      const otherListsRefused = [w.cmds.length, r.saves, r._global_store._todoer?.cleared ?? null, s1.saves, s1._global_store._todoer?.snoozed, w.rows(w.mainW), w.rows(w.delW), w.rows(w.snzW)]
 
-      // 5. Controls: x > list.right acts (5 px gap, y above or below bin, touch; even though list widens to 980 once .dragging clears); missing coords and zero-width list defer
+      // 5. Zero-width boxes are skipped: zero-width list still refuses outside holding bin; zero-width holding bin defers
+      const savedListRect = mainList.getBoundingClientRect
+      const savedSnoozeRect = snoozeBin.getBoundingClientRect
+      mainList.getBoundingClientRect = () => ({ left: 10, right: 10, top: 100, bottom: 200, width: 0, height: 100 })
+      agentBin.appendChild(rowB)
+      release(mainList, { item: rowB, to: agentBin, oldIndex: 1, originalEvent: { type: 'mouseup', clientX: 885, clientY: 150 } })
+      const zeroListStillChecksBin = [w.cmds.length, w.rows(w.mainW)]
+      mainList.getBoundingClientRect = savedListRect
+      snoozeBin.getBoundingClientRect = () => ({ left: 855, right: 855, top: 100, bottom: 200, width: 0, height: 100 })
+      snoozeBin.appendChild(rowA)
+      release(mainList, { item: rowA, to: snoozeBin, oldIndex: 0, originalEvent: { type: 'mouseup', clientX: 995, clientY: 150 } })
+      snoozeBin.getBoundingClientRect = savedSnoozeRect
+
+      // 6. Controls: own span (any y, before .dragging clears), exact +/- 5 px reach (incl. 5 px list-agent gap), touch in own span, and missing coords act
+      snoozeBin.appendChild(rowA)
+      release(mainList, { item: rowA, to: snoozeBin, oldIndex: 0, originalEvent: { type: 'mouseup', clientX: 885, clientY: 10 } })
+      snoozeBin.appendChild(rowA)
+      release(mainList, { item: rowA, to: snoozeBin, oldIndex: 0, originalEvent: { type: 'mouseup', clientX: 850, clientY: 10 } })
+      snoozeBin.appendChild(rowA)
+      release(mainList, { item: rowA, to: snoozeBin, oldIndex: 0, originalEvent: { type: 'mouseup', clientX: 920, clientY: 10 } })
+      snoozeBin.appendChild(rowA)
+      release(mainList, { item: rowA, to: snoozeBin, oldIndex: 0 })
       agentBin.appendChild(rowB)
       release(mainList, { item: rowB, to: agentBin, oldIndex: 1, originalEvent: { type: 'mouseup', clientX: 692, clientY: 500 } })
       snzBin.appendChild(rowS1)
       release(snzList, { item: rowS1, to: snzBin, oldIndex: 0, originalEvent: { type: 'touchend', changedTouches: [{ clientX: 730, clientY: 10 }] } })
-      snoozeBin.appendChild(rowA)
-      release(mainList, { item: rowA, to: snoozeBin, oldIndex: 0, originalEvent: { type: 'mouseup', clientX: 870, clientY: 10 } })
-      snoozeBin.appendChild(rowA)
-      release(mainList, { item: rowA, to: snoozeBin, oldIndex: 0 })
-      const savedRect = mainList.getBoundingClientRect
-      mainList.getBoundingClientRect = () => ({ left: 10, right: 10, top: 100, bottom: 200, width: 0, height: 100 })
-      snoozeBin.appendChild(rowA)
-      release(mainList, { item: rowA, to: snoozeBin, oldIndex: 0, originalEvent: { type: 'mouseup', clientX: 10, clientY: 150 } })
-      mainList.getBoundingClientRect = savedRect
       const controlsOk = [w.cmds.map(c => [c.cmd.kind, c.cmd.task]), s1._global_store._todoer?.snoozed, snoozeCalls]
 
       check(
-        'bin release-x: refuses x in dragging [list.left, list.right] (any y), multi-touch changedTouches in list, touchcancel, and all lists; allows x > list.right (gap, above/below, before .dragging clears), missing coords, and zero-width list',
-        { inListX, touchMultiInList, touchCancelInBin, otherMainRefused, otherListsRefused, controlsOk },
+        'bin release-x: refuses x <= list.right (incl. left margin and overlap), outside holding bin span +/- 5 px (other bins, distant gaps, > 5 px right of cancel), touchcancel, and changedTouches; skips zero-width boxes; allows own span +/- 5 px (incl. 5 px gap) and missing coords',
+        { listSide, outsideHolding, touchRefused, otherListsRefused, zeroListStillChecksBin, controlsOk },
         {
-          inListX: [0, 0, ['a', 'b', 'r'], 0],
-          touchMultiInList: [0, ['a', 'b', 'r'], 0],
-          touchCancelInBin: [0, ['a', 'b', 'r'], 0],
-          otherMainRefused: [true, 0, 0, 0, null, ['a', 'b', 'r']],
-          otherListsRefused: [0, 0, due, ['d1'], ['s1']],
-          controlsOk: [[['delegate', 's_b']], 0, 3],
+          listSide: [0, 0, ['a', 'b', 'r'], 0, 's_a,s_b,s_r'],
+          outsideHolding: [0, true, 0, 0, ['a', 'b', 'r'], ['d1']],
+          touchRefused: [0, ['a', 'b', 'r'], 0],
+          otherListsRefused: [0, 0, null, 0, due, ['a', 'b', 'r'], ['d1'], ['s1']],
+          zeroListStillChecksBin: [0, ['a', 'b', 'r']],
+          controlsOk: [[['delegate', 's_b']], 0, 5],
         }
       )
     }

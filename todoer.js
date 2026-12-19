@@ -5949,23 +5949,25 @@ function _dnd_release_refused(e, dnd_row) {
   }
   return hit || (!!dnd_row && to == dnd_row)
 }
-// whether a bin drop should be cancelled because the touch was cancelled or the release's x lies
-// within the dragging list's left and right edges: Sortable enters empty bins synchronously on
-// move while returning to the non-empty list waits on a 50 ms timer and a 150 ms animation lock
-// without flushing on drop. Checked in x alone so a bin's vertical shrink or slight vertical
-// drift never refuses a bin drop; called in onUnchoose while the dragging layout still holds the
-// list's width; missing coordinates or a missing/zero-width list rect defer to the target
+// whether a bin drop should be cancelled because the touch was cancelled, the release's x is at or
+// left of the dragging list's right edge (list wins where a bin's reach overlaps it at small zoom),
+// or the release's x lies outside the holding bin's live span widened by Sortable's 5 px default
+// emptyInsertThreshold: empty bins take a row synchronously while the list lags (50 ms timer,
+// 150 ms animation), and a bottom row entering one bin shrinks every bin's bottom above the pointer
+// so moving across other bins or gaps never hands the row off. Checked in x alone from live rects
+// in onUnchoose while .dragging still holds the strip layout; missing coords defer, zero-width skipped
 function _bin_release_refused(e, bins, list) {
   const to = e?.item?.parentElement ?? e?.to
   if (!to || !Object.values(bins).includes(to)) return false
   const ev = e?.originalEvent
   if (ev?.type == 'touchcancel') return true
-  const pt = ev?.changedTouches?.[0] ?? ev
-  const x = pt?.clientX
+  const x = (ev?.changedTouches?.[0] ?? ev)?.clientX
   if (!Number.isFinite(x)) return false
-  const r = list?.getBoundingClientRect?.()
-  if (!r || !Number.isFinite(r.left) || !Number.isFinite(r.right) || !(r.width > 0)) return false
-  return x >= r.left && x <= r.right
+  const lr = list?.getBoundingClientRect?.()
+  if (lr && Number.isFinite(lr.right) && lr.width > 0 && x <= lr.right) return true
+  const br = to.getBoundingClientRect?.()
+  if (!br || !Number.isFinite(br.left) || !Number.isFinite(br.right) || !(br.width > 0)) return false
+  return x < br.left - 5 || x > br.right + 5
 }
 function _dnd_watch() {
   if (typeof window == 'undefined' || window._todoer_dnd_watch || !window.addEventListener) return
