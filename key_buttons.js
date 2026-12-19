@@ -99,12 +99,24 @@ const KEY_BUTTONS = [
 ]
 
 // the row just above the on-screen keyboard, shown while the keyboard is up (the main row is
-// hidden then), left to right: the keys one wants while typing. Tab and Shift+Tab are the
-// editor's indent and outdent of the caret's line (two spaces); Shift+Enter is the editor's
-// own: an item's editor saves and closes, the box creates. The tick says "done" for both
+// hidden then), left to right: Escape on the far left (opposite done), the five hard-to-reach
+// syntax characters (slash, underscore, the hash sign, backtick, percent sign), and the three
+// released editing keys (outdent, indent, done) pinned in their fixed places at the right end.
+// `optional` ranks the added keys for narrow screens (highest drops first; released keys never
+// drop); `lead` marks a group's first button for a wider group gap where room allows; `insert`
+// marks a character key (drawn as text from data and inserted after an unprevented keydown)
 const KEY_BUTTONS_KEYBOARD_ROW = [
+  // cross: Escape cancels an item edit (asking if unsaved) or blurs the box and clears a command
+  { name: 'escape', key: 'Escape', optional: 6, title: 'Cancel edit or dismiss keyboard (Escape)', icon: 'M4.5 4.5l7 7M11.5 4.5l-7 7' },
+  // syntax characters: commands and nested paths, private commands and hidden tags, tags and
+  // headings, inline/fenced code and math, zoom and percentages
+  { name: 'slash', key: '/', code: 'Slash', insert: '/', lead: true, optional: 1, title: 'Insert slash (/)' },
+  { name: 'underscore', key: '_', code: 'Minus', shift: true, insert: '_', optional: 2, title: 'Insert underscore (_)' },
+  { name: 'hash', key: '#', code: 'Digit3', shift: true, insert: '#', optional: 3, title: 'Insert hash sign (#)' },
+  { name: 'backtick', key: '`', code: 'Backquote', insert: '`', optional: 4, title: 'Insert backtick (`)' },
+  { name: 'percent', key: '%', code: 'Digit5', shift: true, insert: '%', optional: 5, title: 'Insert percent sign (%)' },
   // an arrow left to a bar, and an arrow right to a bar: the Tab key's own sign, both ways
-  { name: 'outdent', key: 'Tab', shift: true, title: 'Outdent the line (Shift+Tab)', icon: 'M2.5 3v10M13.5 8H5.5M8.5 5l-3 3 3 3' },
+  { name: 'outdent', key: 'Tab', shift: true, lead: true, title: 'Outdent the line (Shift+Tab)', icon: 'M2.5 3v10M13.5 8H5.5M8.5 5l-3 3 3 3' },
   { name: 'indent', key: 'Tab', title: 'Indent the line (Tab)', icon: 'M13.5 3v10M2.5 8h8M7.5 5l3 3-3 3' },
   { name: 'done', key: 'Enter', shift: true, title: 'Done: save the item, or create from the box (Shift+Enter)', icon: 'M3 8.5l3.5 3.5L13 4.5' },
 ]
@@ -283,10 +295,35 @@ function key_buttons_says(keyboard, shown, changes, now) {
 // resize the window: a fixed element's `bottom` stays at the window's bottom edge, behind the
 // keyboard, and the view can also be panned down the page (`offsetTop`), so the row is placed
 // `above` the view's bottom edge and `edge` from its right, wherever the view is
-const key_buttons_place = (view, count, look) => ({
-  left: Math.round((view.offsetLeft ?? 0) + view.width - look.edge - (count * look.size + (count - 1) * look.gap)),
+const key_buttons_place = (view, count, look, extra = 0) => ({
+  left: Math.round((view.offsetLeft ?? 0) + view.width - look.edge - (count * look.size + Math.max(0, count - 1) * look.gap + extra)),
   top: Math.round((view.offsetTop ?? 0) + view.height - look.above - look.size),
 })
+
+// which buttons of the keyboard row fit in the visual viewport's width (inside symmetric `edge`
+// margins), whether the wider group gaps fit as well, and the row's fixed left/top. Optional
+// buttons drop highest rank first so the released controls stay at the right in their exact
+// places and sizes; where the group gaps would push past the margin, they collapse to `look.gap`
+// before another button is dropped
+function key_buttons_keyboard_layout(view, specs = KEY_BUTTONS_KEYBOARD_ROW, look = KEY_BUTTONS_LOOK) {
+  const avail = view.width - 2 * look.edge
+  const extra_of = list => list.slice(1).filter(s => s.lead).length * (look.group - look.gap)
+  const width_of = (list, spaced) =>
+    list.length ? list.length * look.size + (list.length - 1) * look.gap + (spaced ? extra_of(list) : 0) : 0
+  const kept = [...specs]
+  while (width_of(kept, false) > avail) {
+    let drop = -1
+    for (let i = 0; i < kept.length; i++) {
+      if (kept[i].optional > 0 && (drop < 0 || kept[i].optional > kept[drop].optional)) drop = i
+    }
+    if (drop < 0) break
+    kept.splice(drop, 1)
+  }
+  const spaced = width_of(kept, true) <= avail
+  const extra = spaced ? extra_of(kept) : 0
+  const { left, top } = key_buttons_place(view, kept.length, look, extra)
+  return { kept, spaced, left, top, width: width_of(kept, spaced) }
+}
 
 // an editor of the app: the MindBox's textarea, or the textarea of an item that is being
 // edited. The app names them (Editor.svelte: `textarea-mindbox`, and `textarea-<item id>` for
@@ -701,7 +738,8 @@ function key_buttons_css(look, guests = 0, strip = 0, split = false, floor = 0, 
   return `
 .key-buttons { position: fixed; right: ${look.right}px; bottom: ${look.bottom}px; z-index: ${look.layer}; display: flex; gap: ${look.gap}px; margin: 0; padding: 0; pointer-events: none }
 .key-buttons.keyboard { right: auto; bottom: auto }
-.key-buttons[hidden] { display: none }
+.key-buttons.keyboard.spaced > button:not([hidden]) ~ button[data-lead]:not([hidden]) { margin-left: ${look.group - look.gap}px }
+.key-buttons[hidden], .key-buttons > button[hidden] { display: none }
 .key-buttons-away :is(.key-buttons, .key-buttons-reload, .key-buttons-reset, .key-buttons-nav, .key-buttons-guests, .key-buttons-pill, .key-buttons-bg, .vault-sparkle) { display: none }
 .key-buttons-away .vault-sparkle.answering > svg { animation: none }
 .key-buttons > button { pointer-events: auto; flex: none; display: flex; align-items: center; justify-content: center; width: ${look.size}px; height: ${look.size}px; margin: 0; padding: 0; border: 0; border-radius: 50%; background: ${look.background}; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5); color: ${look.color}; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: manipulation; -webkit-tap-highlight-color: transparent }
@@ -709,6 +747,8 @@ function key_buttons_css(look, guests = 0, strip = 0, split = false, floor = 0, 
 .key-buttons > button:active { background: ${look.pressed} }
 .key-buttons > button.valid { color: ${look.valid} }
 .key-buttons > button > svg { display: block; width: ${look.icon}px; height: ${look.icon}px; fill: none; stroke: currentColor; stroke-width: ${look.line}; stroke-linecap: round; stroke-linejoin: round; pointer-events: none }
+.key-buttons > button > .key-buttons-char { display: block; font: 600 ${look.icon}px/1 'JetBrains Mono', ui-monospace, Menlo, monospace; pointer-events: none }
+.key-buttons > button[data-key="backtick"] > .key-buttons-char { font-size: ${Math.round(look.icon * 1.5)}px; transform: translateY(${Math.round(look.icon * 0.15)}px) }
 .key-buttons > button.dim > svg { opacity: ${look.dim} }
 .key-buttons-reload { position: fixed; left: ${touch.left}px; bottom: ${touch.bottom}px; z-index: ${look.layer}; display: flex; align-items: center; justify-content: center; width: ${touch.size}px; height: ${touch.size}px; margin: 0; padding: 0; border: 0; border-radius: 50%; background: ${look.background}; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5); color: ${look.color}; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: manipulation; -webkit-tap-highlight-color: transparent }
 .key-buttons-reload[hidden] { display: none }
@@ -1023,12 +1063,13 @@ function key_buttons_events(spec) {
   const held = { ctrlKey: false, altKey: false, shiftKey: false, metaKey: false }
   const event = (type, key, code) => ({ type, init: { key, code, ...held, bubbles: true, cancelable: true, composed: true } })
   const modifiers = KEY_BUTTONS_MODIFIERS.filter(([name]) => spec[name])
+  const code = spec.code ?? spec.key
   const events = []
   for (const [, flag, key] of modifiers) {
     held[flag] = true
     events.push(event('keydown', key, key + 'Left'))
   }
-  events.push(event('keydown', spec.key, spec.key), event('keyup', spec.key, spec.key))
+  events.push(event('keydown', spec.key, code), event('keyup', spec.key, code))
   for (const [, flag, key] of modifiers.slice().reverse()) {
     held[flag] = false
     events.push(event('keyup', key, key + 'Left'))
@@ -1251,14 +1292,65 @@ const key_buttons_down_taken = button => {
 // why a tap was not taken, for the console
 const key_buttons_dropped = (name, why) => console.warn(`key buttons: a tap on "${name}" was not taken: ${why}`)
 
+// insert text into a focused text field as a typed key would: `execCommand('insertText')` fires
+// `beforeinput` and `input`, replaces any selection, advances the caret, and joins the browser's
+// native undo stack. Where `execCommand` is unavailable or returns false without a `beforeinput`
+// listener having prevented it, fall back to `setRangeText` (or a value splice) plus an `input`
+// event so the editor's backdrop, draft and box handlers still run (no native undo in that case).
+// Returns 'exec', 'fallback', or null (not focused, disabled/readOnly, or prevented at beforeinput)
+function key_buttons_insert(target, text, doc) {
+  if (!text || !target || doc.activeElement !== target || target.disabled || target.readOnly) return null
+  if (typeof target.value != 'string') return null
+  let canceled = false
+  const on_beforeinput = e => {
+    if (e?.defaultPrevented) canceled = true
+  }
+  target.addEventListener?.('beforeinput', on_beforeinput)
+  doc.addEventListener?.('beforeinput', on_beforeinput)
+  let ok = false
+  try {
+    ok = typeof doc.execCommand == 'function' && doc.execCommand('insertText', false, text) === true
+  } catch (e) {
+    ok = false
+  } finally {
+    target.removeEventListener?.('beforeinput', on_beforeinput)
+    doc.removeEventListener?.('beforeinput', on_beforeinput)
+  }
+  if (ok) return 'exec'
+  if (canceled) return null
+  const start = typeof target.selectionStart == 'number' ? target.selectionStart : target.value.length
+  const end = typeof target.selectionEnd == 'number' ? target.selectionEnd : start
+  if (typeof target.setRangeText == 'function') {
+    target.setRangeText(text, start, end, 'end')
+  } else {
+    target.value = target.value.slice(0, start) + text + target.value.slice(end)
+    target.selectionStart = target.selectionEnd = start + text.length
+  }
+  const ev =
+    typeof InputEvent == 'function'
+      ? new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text })
+      : typeof Event == 'function'
+        ? new Event('input', { bubbles: true })
+        : { type: 'input', bubbles: true, inputType: 'insertText', data: text }
+  target.dispatchEvent(ev)
+  return 'fallback'
+}
+
 // one press: the key's events, on the element that has the focus when the press begins (a
 // handler of the app may move the focus, and a real key's release would follow it there; the
 // app's editors act on the keydown and on the modifiers' release alone, so this press stays
-// where it began). Returns the events sent, for the tests
+// where it began). For a character key (`spec.insert`), inserts its text right after an
+// unprevented keydown before dispatching keyup. Returns the events sent, for the tests
 function key_buttons_press(spec, doc, make = (type, init) => new KeyboardEvent(type, init), to) {
   const target = to ?? key_buttons_target(doc)
   const sent = key_buttons_events(spec)
-  for (const { type, init } of sent) target.dispatchEvent(make(type, init))
+  const insert_at = spec.insert ? sent.length / 2 - 1 : -1
+  for (let i = 0; i < sent.length; i++) {
+    const { type, init } = sent[i]
+    const ev = make(type, init)
+    const res = target.dispatchEvent(ev)
+    if (i == insert_at && res !== false && !ev?.defaultPrevented) key_buttons_insert(target, spec.insert, doc)
+  }
   return sent
 }
 
@@ -1362,9 +1454,18 @@ function key_buttons_create() {
       button.type = 'button'
       button.tabIndex = -1 // a finger's buttons: the Tab key skips them
       button.dataset.key = spec.name
+      if (spec.lead) button.dataset.lead = '1'
       button.title = spec.title
       button.setAttribute('aria-label', spec.title)
-      button.innerHTML = key_buttons_svg(spec.icon)
+      if (spec.icon) {
+        button.innerHTML = key_buttons_svg(spec.icon)
+      } else {
+        const glyph = document.createElement('span')
+        glyph.className = 'key-buttons-char'
+        glyph.setAttribute('aria-hidden', 'true')
+        glyph.textContent = spec.label ?? spec.insert ?? ''
+        button.appendChild(glyph)
+      }
       // a tap is a click: the press, and nothing else of it reaches the page under the button
       // The keyboard's row sends its keys to an editor of the app and to nothing else: who has
       // the focus is asked again at the tap itself (the row can still show for a moment after
@@ -1372,7 +1473,7 @@ function key_buttons_create() {
       button.addEventListener('click', e => {
         e.preventDefault()
         e.stopPropagation()
-        if (self.disposed || bar.hidden) return
+        if (self.disposed || bar.hidden || button.hidden) return
         if (!own_click_ok(button, e)) return key_buttons_dropped(spec.name, 'it did not start on this button')
         if (kind == 'bar' || key_buttons_editor(document.activeElement)) key_buttons_timed(spec.name, e, key_buttons_down_taken(button), () => void key_buttons_press(spec, document))
       })
@@ -1796,8 +1897,11 @@ function key_buttons_create() {
     self.keyboard_up = keyboard.up
     self.apply_nav()
     if (!keys.hidden) {
-      const { left, top } = key_buttons_place(viewport, keys.children.length, KEY_BUTTONS_LOOK)
-      Object.assign(keys.style, { left: left + 'px', top: top + 'px' })
+      const layout = key_buttons_keyboard_layout(viewport, KEY_BUTTONS_KEYBOARD_ROW, KEY_BUTTONS_LOOK)
+      const shown_keys = new Set(layout.kept.map(s => s.name))
+      for (const b of keys.children) b.hidden = !shown_keys.has(b.dataset.key)
+      keys.className = layout.spaced ? 'key-buttons keyboard spaced' : 'key-buttons keyboard'
+      Object.assign(keys.style, { left: layout.left + 'px', top: layout.top + 'px' })
     }
     // the caret's line: ONE look for each opening of the keyboard, once the view has stayed as
     // it is for a moment (every look before that puts the one look off). Whatever that look
