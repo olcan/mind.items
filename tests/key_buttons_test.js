@@ -127,9 +127,19 @@ const keys_of = table => table.map(b => [b.ctrl && 'Ctrl', b.alt && 'Alt', b.shi
 check('buttons: seven, in the row\'s order: the two scrolls, the create, the four arrows', buttons.map(b => b.name), ['top', 'back', 'create', 'left', 'up', 'down', 'right'])
 check('buttons: each sends its key: the arrows bare, Shift+Enter, Ctrl+Alt+Up and Ctrl+Alt+Down',
   keys_of(buttons), ['Ctrl+Alt+ArrowUp', 'Ctrl+Alt+ArrowDown', 'Shift+Enter', 'ArrowLeft', 'ArrowUp', 'ArrowDown', 'ArrowRight'])
-check('buttons: the row above the keyboard is three: the outdent, the indent and the done, as Shift+Tab, Tab and Shift+Enter',
-  [above.map(b => b.name), keys_of(above)], [['outdent', 'indent', 'done'], ['Shift+Tab', 'Tab', 'Shift+Enter']])
-check('buttons: each of both rows has an icon and says what its key does, naming the key', [...buttons, ...above].every(b => /^M[\d\s.,MmLlHhVvAa-]+$/.test(b.icon) && /^\S.* \((Ctrl\+Alt\+)?(Shift\+)?\w+\)$/.test(b.title)), true)
+check('buttons: the row above the keyboard is eight: the five syntax characters (/, _, #, `, %) in priority order, and the three released keys (outdent, indent, done)',
+  [above.map(b => b.name), keys_of(above), above.map(b => b.insert ?? null), above.map(b => !!b.lead)],
+  [['slash', 'underscore', 'hash', 'backtick', 'percent', 'outdent', 'indent', 'done'],
+    ['/', 'Shift+_', 'Shift+#', '`', 'Shift+%', 'Shift+Tab', 'Tab', 'Shift+Enter'],
+    ['/', '_', '#', '`', '%', null, null, null],
+    [false, false, false, false, false, true, false, false]])
+check('buttons: every button says what it does and draws either an SVG icon path or a single text character (never both)',
+  [...buttons, ...above].every(b =>
+    b.insert
+      ? !b.icon && typeof b.insert == 'string' && b.insert.length == 1 && b.title.endsWith(`(${b.insert})`)
+      : /^M[\d\s.,MmLlHhVvAa-]+$/.test(b.icon) && /^\S.* \((Ctrl\+Alt\+)?(Shift\+)?\w+\)$/.test(b.title)
+  ), true)
+check('source: no unescaped macro opener anywhere in key_buttons.js', /(?<!\\)<</.test(code), false)
 const strip = v1('KEY_BUTTONS_STRIP')
 const strip_specs = v1('KEY_BUTTONS_STRIP_SPECS')
 check('buttons: desktop strip has seven buttons in three groups (top and back, the four arrows, create), group leads on each group\'s first, and back tooltip Scroll back down (Ctrl+Alt+Down)',
@@ -560,9 +570,15 @@ const desktop_reload_keys = [again.fire('keydown', { key: 'Enter' }), again.fire
 check('reload: drawn under the body with the rows, hidden on a device with a keyboard (takes no click or key there, carries no desktop class); named for a screen reader, its icon a line drawing, and within the Tab order as the sparkle is',
   [parts('reload').length, again.parent === page.body, again.hidden, again.className, reloads, desktop_reload_click.prevented, desktop_reload_keys.map(e => e.prevented), again.title, again.attrs['aria-label'], again.innerHTML, 'tabIndex' in again],
   [1, true, true, 'key-buttons-reload', [], 1, [1, 1], 'Reload the page', 'Reload the page', `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="${reload.icon}"/></svg>`, false])
-check('controller: a button is a finger\'s: named for a screen reader by what its key does, outside the Tab order, its icon a line drawing',
-  [bar.children[2].attrs['aria-label'], bar.children[2].title, bar.children[2].tabIndex, bar.children[2].innerHTML, keys.children[1].title, keys.className],
-  [spec('create').title, spec('create').title, -1, `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="${spec('create').icon}"/></svg>`, spec('indent').title, 'key-buttons keyboard'])
+check('controller: a button is a finger\'s: named for a screen reader by what its key does, outside the Tab order; icon buttons draw SVG and character buttons build a text span from data (no innerHTML)',
+  [bar.children[2].attrs['aria-label'], bar.children[2].title, bar.children[2].tabIndex, bar.children[2].innerHTML,
+    keys.children[6].title, keys.children[0].title, keys.children[0].innerHTML ?? null,
+    keys.children[0].children.map(c => [c.tag, c.className, c.attrs['aria-hidden'], c.textContent]),
+    keys.children[0].dataset.lead ?? null, keys.children[5].dataset.lead, keys.className],
+  [spec('create').title, spec('create').title, -1, `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="${spec('create').icon}"/></svg>`,
+    spec('indent').title, spec('slash').title, null,
+    [['span', 'key-buttons-char', 'true', '/']],
+    null, '1', 'key-buttons keyboard'])
 pointer.matches = true
 clock.now += 2000
 pointer.fire('change')
@@ -602,7 +618,7 @@ const up = [bar.hidden, keys.hidden, keys.style.left, keys.style.top]
 viewport.offsetTop = 336
 viewport.fire('scroll')
 check('controller: an editor that takes the focus changes nothing by itself; the keyboard under it hides the main row and shows its own, placed from what is left in view; a view that is panned takes the row along',
-  [focused, up, keys.style.top], [[false, true], [true, false, '272px', '426px'], '762px'])
+  [focused, up, keys.className, keys.style.top], [[false, true], [true, false, '70px', '426px'], 'key-buttons keyboard spaced', '762px'])
 check('reload: hidden while the keyboard is up', again.hidden, true)
 clock.now += 4000
 check('controller: it says what it reads: the row, the two signals, and the row\'s changes since it was drawn',
@@ -1453,7 +1469,7 @@ const scene = source => { // a touch device, an editor focused with its caret lo
 }
 const whole = scene(code)
 check('parts: as the table has them, the keyboard brings its row and the caret\'s line is left where it is',
-  whole, { rows: [true, false, 3], scrolled: [], look: false, reload: [true], listening: [1, 1, 1, 1, 1] })
+  whole, { rows: [true, false, 8], scrolled: [], look: false, reload: [true], listening: [1, 1, 1, 1, 1] })
 check('parts: without the reload button none is drawn', scene(turned('reload_button', false)), { ...whole, reload: [] })
 check('parts: without the keyboard\'s row nothing shows above the keyboard (the main row hides as before)', scene(turned('keyboard_row', false)), { ...whole, rows: [true, true, 0] })
 check('parts: with the caret\'s scroll switched on, the keyboard\'s opening gets its one look and the covered line is scrolled clear', scene(turned('caret_clear', true)), { ...whole, scrolled: [[0, 308]], look: true })
@@ -5607,6 +5623,355 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
         [[false, 0, false]],
       ]
     )
+  }
+
+  // ---- keyboard row: layout across widths, character key sequences, insertion, guards, editor-change & composition
+  {
+    const layout = (width, offsetLeft = 0, offsetTop = 0, height = 508) =>
+      v1('key_buttons_keyboard_layout(__args, KEY_BUTTONS_KEYBOARD_ROW, KEY_BUTTONS_LOOK)', { width, height, offsetLeft, offsetTop })
+    const summary = width => {
+      const l = layout(width)
+      const released_right = l.left + l.width
+      return {
+        names: l.kept.map(s => s.name),
+        spaced: l.spaced,
+        left: l.left,
+        top: l.top,
+        fits: l.left >= look.edge && released_right === width - look.edge,
+        released: [released_right - 108, released_right - 70, released_right - 32],
+      }
+    }
+    const all8 = ['slash', 'underscore', 'hash', 'backtick', 'percent', 'outdent', 'indent', 'done']
+    const seven = ['slash', 'underscore', 'hash', 'backtick', 'outdent', 'indent', 'done']
+    const six = ['slash', 'underscore', 'hash', 'outdent', 'indent', 'done']
+    const five = ['slash', 'underscore', 'outdent', 'indent', 'done']
+    const four = ['slash', 'outdent', 'indent', 'done']
+    const three = ['outdent', 'indent', 'done']
+    check('keyboard layout: all 8 fit spaced at >=330 (402, 390, 334, 330), packed at 318..329 (329, 320, 318); below 318 drops character suffix % -> ` -> # -> _ -> / while pinning outdent/indent/done at exact right-aligned slots at every width',
+      [402, 390, 334, 330, 329, 320, 318, 317, 292, 291, 280, 254, 242, 216, 178, 140].map(summary),
+      [
+        { names: all8, spaced: true, left: 82, top: 470, fits: true, released: [284, 322, 360] },
+        { names: all8, spaced: true, left: 70, top: 470, fits: true, released: [272, 310, 348] },
+        { names: all8, spaced: true, left: 14, top: 470, fits: true, released: [216, 254, 292] },
+        { names: all8, spaced: true, left: 10, top: 470, fits: true, released: [212, 250, 288] },
+        { names: all8, spaced: false, left: 21, top: 470, fits: true, released: [211, 249, 287] },
+        { names: all8, spaced: false, left: 12, top: 470, fits: true, released: [202, 240, 278] },
+        { names: all8, spaced: false, left: 10, top: 470, fits: true, released: [200, 238, 276] },
+        { names: seven, spaced: true, left: 35, top: 470, fits: true, released: [199, 237, 275] },
+        { names: seven, spaced: true, left: 10, top: 470, fits: true, released: [174, 212, 250] },
+        { names: seven, spaced: false, left: 21, top: 470, fits: true, released: [173, 211, 249] },
+        { names: seven, spaced: false, left: 10, top: 470, fits: true, released: [162, 200, 238] },
+        { names: six, spaced: true, left: 10, top: 470, fits: true, released: [136, 174, 212] },
+        { names: six, spaced: false, left: 10, top: 470, fits: true, released: [124, 162, 200] },
+        { names: five, spaced: true, left: 10, top: 470, fits: true, released: [98, 136, 174] },
+        { names: four, spaced: true, left: 10, top: 470, fits: true, released: [60, 98, 136] },
+        { names: three, spaced: true, left: 22, top: 470, fits: true, released: [22, 60, 98] },
+      ])
+
+    // each new key's keyboard event sequence (key, code, modifiers, bubbles, cancelable, composed)
+    const seq = name => v1('key_buttons_events(__args)', spec(name)).map(({ type, init }) =>
+      `${type} ${init.key}/${init.code}${held(init) ? ' [' + held(init) + ']' : ''}`
+    )
+    check('keyboard row sequences: the five character keys send their exact key/code and modifier order',
+      ['slash', 'underscore', 'hash', 'backtick', 'percent'].map(seq),
+      [
+        ['keydown //Slash', 'keyup //Slash'],
+        ['keydown Shift/ShiftLeft [shift]', 'keydown _/Minus [shift]', 'keyup _/Minus [shift]', 'keyup Shift/ShiftLeft'],
+        ['keydown Shift/ShiftLeft [shift]', 'keydown #/Digit3 [shift]', 'keyup #/Digit3 [shift]', 'keyup Shift/ShiftLeft'],
+        ['keydown `/Backquote', 'keyup `/Backquote'],
+        ['keydown Shift/ShiftLeft [shift]', 'keydown %/Digit5 [shift]', 'keyup %/Digit5 [shift]', 'keyup Shift/ShiftLeft'],
+      ])
+
+    // interactive fake textarea + document to verify exact ordering of keydown -> insert -> keyup,
+    // caret/selection replacement, prevented keydown, refused execCommand (no fallback write, key
+    // releases still run), blur during keydown, and disabled/readOnly guards
+    const make_field = (value, start, end = start, { disabled = false, readOnly = false } = {}) => {
+      const trace = []
+      const node = new FakeNode('textarea')
+      node.id = 'textarea-mindbox'
+      node.value = value
+      node.selectionStart = start
+      node.selectionEnd = end
+      node.disabled = disabled
+      node.readOnly = readOnly
+      node.dispatchEvent = ev => {
+        if (ev.preventDefault == null) {
+          ev.defaultPrevented = false
+          ev.preventDefault = () => { ev.defaultPrevented = true }
+        }
+        trace.push(ev.type == 'input' ? `input:${ev.inputType}:${ev.data}` : `${ev.type}:${ev.key}/${ev.code}`)
+        for (const fn of [...(node.listeners[ev.type] ?? [])]) fn(ev)
+        return !ev.defaultPrevented
+      }
+      return { node, trace }
+    }
+    const make_doc = (field, { exec } = {}) => {
+      const doc = new FakeNode('document')
+      doc.body = new FakeNode('body')
+      doc.documentElement = new FakeNode('html')
+      doc.activeElement = field.node
+      if (exec) doc.execCommand = exec
+      return doc
+    }
+    const press_with = (name, doc) =>
+      v1('key_buttons_press(__args.spec, __args.doc, (t, i) => ({ type: t, ...i }))', { spec: spec(name), doc })
+
+    // 1. execCommand path: exact order keydown -> execCommand -> keyup, caret & selection replacement
+    const f1 = make_field('ab', 1, 1)
+    const d1 = make_doc(f1, {
+      exec: (cmd, ui, val) => {
+        f1.trace.push(`exec:${cmd}:${val}`)
+        const [s, e] = [f1.node.selectionStart, f1.node.selectionEnd]
+        f1.node.value = f1.node.value.slice(0, s) + val + f1.node.value.slice(e)
+        f1.node.selectionStart = f1.node.selectionEnd = s + val.length
+        f1.node.dispatchEvent({ type: 'input', inputType: 'insertText', data: val })
+        return true
+      },
+    })
+    press_with('slash', d1)
+    // replace a selection with shifted hash
+    f1.node.selectionStart = 1
+    f1.node.selectionEnd = 3
+    press_with('hash', d1)
+    check('insert (execCommand): inserts at caret and over selection between keydown and keyup',
+      [f1.node.value, f1.node.selectionStart, f1.node.selectionEnd, f1.trace],
+      ['a#', 2, 2, [
+        'keydown://Slash', 'exec:insertText:/', 'input:insertText:/', 'keyup://Slash',
+        'keydown:Shift/ShiftLeft', 'keydown:#/Digit3', 'exec:insertText:#', 'input:insertText:#', 'keyup:#/Digit3', 'keyup:Shift/ShiftLeft',
+      ]])
+
+    // 2. prevented keydown inserts nothing and never calls execCommand, while still dispatching keyup & Shift release
+    const f2 = make_field('hello', 2, 4)
+    let exec_calls = 0
+    const d2 = make_doc(f2, { exec: () => { exec_calls++; return true } })
+    f2.node.addEventListener('keydown', e => { if (e.code == 'Minus') e.preventDefault() })
+    press_with('underscore', d2)
+    check('insert (prevented keydown): inserts nothing, skips execCommand, still dispatches keyup and Shift up',
+      [f2.node.value, f2.node.selectionStart, f2.node.selectionEnd, exec_calls, f2.trace],
+      ['hello', 2, 4, 0, ['keydown:Shift/ShiftLeft', 'keydown:_/Minus', 'keyup:_/Minus', 'keyup:Shift/ShiftLeft']])
+
+    // 3. refused execCommand (returns false, throws, or absent): no fallback write, value & selection stay intact, key & Shift releases still run
+    const f3a = make_field('hello', 1, 4)
+    const d3a = make_doc(f3a, { exec: () => false })
+    press_with('percent', d3a)
+    const f3b = make_field('hello', 1, 4)
+    const d3b = make_doc(f3b, { exec: () => { throw new Error('blocked') } })
+    press_with('percent', d3b)
+    const f3c = make_field('hello', 1, 4)
+    const d3c = make_doc(f3c) // no execCommand at all
+    press_with('percent', d3c)
+    const shift_pct_no_input = ['keydown:Shift/ShiftLeft', 'keydown:%/Digit5', 'keyup:%/Digit5', 'keyup:Shift/ShiftLeft']
+    check('insert (refused execCommand): missing, throwing or false-returning execCommand writes nothing, leaves hello and selection [1,4] intact, and still releases key and Shift',
+      [
+        [f3a.node.value, f3a.node.selectionStart, f3a.node.selectionEnd, f3a.trace],
+        [f3b.node.value, f3b.node.selectionStart, f3b.node.selectionEnd, f3b.trace],
+        [f3c.node.value, f3c.node.selectionStart, f3c.node.selectionEnd, f3c.trace],
+      ],
+      [
+        ['hello', 1, 4, shift_pct_no_input],
+        ['hello', 1, 4, shift_pct_no_input],
+        ['hello', 1, 4, shift_pct_no_input],
+      ])
+
+    // 4. focus moved away in keydown, disabled, or readOnly: inserts nothing
+    const f4a = make_field('abc', 1, 1)
+    const d4a = make_doc(f4a, { exec: () => { f4a.trace.push('exec'); return true } })
+    f4a.node.addEventListener('keydown', () => { d4a.activeElement = d4a.body })
+    press_with('slash', d4a)
+    const f4b = make_field('abc', 1, 1, { disabled: true })
+    const d4b = make_doc(f4b, { exec: () => { f4b.trace.push('exec'); return true } })
+    press_with('slash', d4b)
+    const f4c = make_field('abc', 1, 1, { readOnly: true })
+    const d4c = make_doc(f4c, { exec: () => { f4c.trace.push('exec'); return true } })
+    press_with('slash', d4c)
+    check('insert guards: focus lost during keydown, disabled, and readOnly all insert nothing',
+      [f4a.node.value, f4a.trace, f4b.node.value, f4b.trace, f4c.node.value, f4c.trace],
+      ['abc', ['keydown://Slash', 'keyup://Slash'], 'abc', ['keydown://Slash', 'keyup://Slash'], 'abc', ['keydown://Slash', 'keyup://Slash']])
+
+    // 5. controller across widths (390 -> 334 -> 320 -> 310 -> 390): hides dropped buttons, ignores clicks on hidden button,
+    //    rejects a physical tap whose focused editor changed before click, skips character taps during active composition,
+    //    and retires cleanly (removing composition/blur listeners too)
+    calm()
+    pointer.matches = true
+    const own_k = {}
+    const rk = evaluation(42, 'keys-id', own_k)
+    rk('_on_welcome()')
+    const krow = parts('keyboard')[0]
+    const kbtn = name => krow.children.find(b => b.dataset.key == name)
+    const visible_names = () => krow.children.filter(b => !b.hidden).map(b => b.dataset.key)
+    focus(editor)
+    viewport.width = 390
+    viewport.height = 464
+    viewport.fire('resize')
+    const at390 = [visible_names(), krow.className, krow.style.left]
+    viewport.width = 334
+    viewport.fire('resize')
+    const at334 = [visible_names(), krow.className, krow.style.left]
+    viewport.width = 320
+    viewport.fire('resize')
+    const at320 = [visible_names(), krow.className, krow.style.left]
+    viewport.width = 310
+    viewport.fire('resize')
+    editor.got.length = 0
+    kbtn('percent').fire('click') // hidden at 310 -> must do nothing
+    const at310 = [visible_names(), krow.className, krow.style.left, kbtn('percent').hidden, editor.got.length]
+    viewport.width = 390
+    viewport.fire('resize')
+    const back390 = [visible_names(), krow.className, krow.style.left]
+
+    // 5a. physical tap stays in the editor it began in: two valid editors (box and editor), with a selection in the second
+    const slash_btn = kbtn('slash')
+    slash_btn.getBoundingClientRect = () => ({ left: 70, right: 102, top: 426, bottom: 458, width: 32, height: 32 })
+    let page_exec_count = 0
+    page.execCommand = (cmd, ui, val) => {
+      if (cmd != 'insertText') return false
+      const el = page.activeElement
+      if (!el || typeof el.value != 'string') return false
+      page_exec_count++
+      const s = el.selectionStart ?? el.value.length
+      const e = el.selectionEnd ?? s
+      el.value = el.value.slice(0, s) + val + el.value.slice(e)
+      el.selectionStart = el.selectionEnd = s + val.length
+      return true
+    }
+    const touch_at = (type, target, x, y, more = {}) => {
+      const touch = type == 'touchstart' || type == 'touchend' || type == 'touchcancel'
+      const coords = touch
+        ? { touches: type == 'touchend' ? [] : [{ clientX: x, clientY: y }], changedTouches: [{ clientX: x, clientY: y }] }
+        : { clientX: x, clientY: y }
+      return page.fire(type, { target, ...coords, ...more })
+    }
+    const reset_two_editors = () => {
+      box.value = 'box'
+      box.selectionStart = box.selectionEnd = 3
+      box.got.length = 0
+      editor.value = 'keep this draft'
+      editor.selectionStart = 0
+      editor.selectionEnd = 15
+      editor.got.length = 0
+      page_exec_count = 0
+    }
+    // touch (pointerdown -> touchstart -> focus switches to editor -> pointerup -> touchend -> compatibility mousedown -> click): rejected
+    reset_two_editors()
+    focus(box)
+    touch_at('pointerdown', slash_btn, 86, 442, { pointerType: 'touch', isPrimary: true })
+    touch_at('touchstart', slash_btn, 86, 442)
+    focus(editor)
+    touch_at('pointerup', slash_btn, 86, 442, { pointerType: 'touch', isPrimary: true })
+    touch_at('touchend', slash_btn, 86, 442)
+    touch_at('mousedown', slash_btn, 86, 442)
+    slash_btn.fire('click', { detail: 1, pointerType: 'touch' })
+    const moved_touch = [editor.value, editor.selectionStart, editor.selectionEnd, editor.got.length, box.value, page_exec_count]
+
+    // touch-only (touchstart -> touchend -> focus switches to editor -> compatibility mousedown -> click): rejected
+    reset_two_editors()
+    focus(box)
+    touch_at('touchstart', slash_btn, 86, 442)
+    touch_at('touchend', slash_btn, 86, 442)
+    focus(editor)
+    touch_at('mousedown', slash_btn, 86, 442)
+    slash_btn.fire('click', { detail: 1 })
+    const moved_touch_only = [editor.value, editor.selectionStart, editor.selectionEnd, editor.got.length, box.value, page_exec_count]
+
+    // mouse (pointerdown -> mousedown -> focus switches to editor -> pointerup -> click): rejected
+    reset_two_editors()
+    focus(box)
+    touch_at('pointerdown', slash_btn, 86, 442, { pointerType: 'mouse', isPrimary: true })
+    touch_at('mousedown', slash_btn, 86, 442)
+    focus(editor)
+    touch_at('pointerup', slash_btn, 86, 442, { pointerType: 'mouse', isPrimary: true })
+    slash_btn.fire('click', { detail: 1, pointerType: 'mouse' })
+    const moved_mouse = [editor.value, editor.selectionStart, editor.selectionEnd, editor.got.length, box.value, page_exec_count]
+
+    // unchanged-focus control: physical touch tap starting and ending in box inserts into box, leaving editor untouched
+    reset_two_editors()
+    focus(box)
+    touch_at('pointerdown', slash_btn, 86, 442, { pointerType: 'touch', isPrimary: true })
+    touch_at('touchstart', slash_btn, 86, 442)
+    touch_at('pointerup', slash_btn, 86, 442, { pointerType: 'touch', isPrimary: true })
+    touch_at('touchend', slash_btn, 86, 442)
+    touch_at('mousedown', slash_btn, 86, 442)
+    slash_btn.fire('click', { detail: 1, pointerType: 'touch' })
+    const stayed_box = [box.value, box.selectionStart, box.selectionEnd, editor.value, editor.selectionStart, editor.selectionEnd, page_exec_count]
+
+    check('editor-change guard: a physical tap that starts in MindBox is rejected if focus moves to an item editor before click (leaving its selection untouched), while an unchanged-focus tap still inserts',
+      [moved_touch, moved_touch_only, moved_mouse, stayed_box],
+      [
+        ['keep this draft', 0, 15, 0, 'box', 0],
+        ['keep this draft', 0, 15, 0, 'box', 0],
+        ['keep this draft', 0, 15, 0, 'box', 0],
+        ['box/', 4, 4, 'keep this draft', 0, 15, 1],
+      ])
+
+    // 5b. active composition guard: character taps skipped while composing, cleared on compositionend / blur / focusout, no replay, listeners removed on dispose
+    const comp_listeners = () => ['compositionstart', 'compositionend', 'blur'].map(t => (page.listeners[t] ?? []).length)
+    const comp_before_dispose = comp_listeners()
+    page.fire('touchcancel') // clear glass_press before synthetic clicks
+    focus(editor)
+    editor.value = 'abc'
+    editor.selectionStart = editor.selectionEnd = 3
+    editor.got.length = 0
+    page_exec_count = 0
+    page.fire('compositionstart', { target: editor })
+    kbtn('slash').fire('click', { isTrusted: false })
+    kbtn('underscore').fire('click', { isTrusted: false })
+    const during_comp = [editor.value, editor.got.length, page_exec_count]
+    page.fire('compositionend', { target: editor })
+    const right_after_end = [editor.value, page_exec_count] // no replay of skipped taps
+    kbtn('slash').fire('click', { isTrusted: false })
+    const next_after_end = [editor.value, page_exec_count] // inserts once
+    // blur clears the guard too
+    page.fire('compositionstart', { target: editor })
+    kbtn('hash').fire('click', { isTrusted: false })
+    const skipped_before_blur = [editor.value, page_exec_count]
+    page.fire('blur', { target: editor })
+    kbtn('hash').fire('click', { isTrusted: false })
+    const after_blur = [editor.value, page_exec_count]
+    // focusout clears the guard too
+    page.fire('compositionstart', { target: editor })
+    kbtn('percent').fire('click', { isTrusted: false })
+    page.fire('focusout', { target: editor })
+    kbtn('percent').fire('click', { isTrusted: false })
+    const after_focusout = [editor.value, page_exec_count]
+
+    // retire controller after code change: all keyboard row buttons & composition listeners removed and retained slash button sends nothing
+    const old_slash = kbtn('slash')
+    rk.item.deephash = 43
+    own_k.key_buttons.fn()
+    const comp_after_dispose = comp_listeners()
+    editor.got.length = 0
+    page_exec_count = 0
+    old_slash.fire('click', { isTrusted: false })
+    delete page.execCommand
+    delete slash_btn.getBoundingClientRect
+    delete box.value; delete box.selectionStart; delete box.selectionEnd
+    delete editor.value; delete editor.selectionStart; delete editor.selectionEnd
+
+    check('composition guard: character taps skip while composing (with no replay), clear on compositionend/blur/focusout so the next tap inserts once, and remove listeners on disposal',
+      [comp_before_dispose, during_comp, right_after_end, next_after_end, skipped_before_blur, after_blur, after_focusout, comp_after_dispose],
+      [
+        [1, 1, 1],
+        ['abc', 0, 0],
+        ['abc', 0],
+        ['abc/', 1],
+        ['abc/', 1],
+        ['abc/#', 2],
+        ['abc/#%', 3],
+        [0, 0, 0],
+      ])
+    check('controller keyboard row: adapts across 390/334/320/310 px, ignores clicks on hidden buttons, and retires cleanly when item code changes',
+      [at390, at334, at320, at310, back390, parts('keyboard').length, editor.got.length, page_exec_count],
+      [
+        [all8, 'key-buttons keyboard spaced', '70px'],
+        [all8, 'key-buttons keyboard spaced', '14px'],
+        [all8, 'key-buttons keyboard', '12px'],
+        [seven, 'key-buttons keyboard spaced', '28px', true, 0],
+        [all8, 'key-buttons keyboard spaced', '70px'],
+        0,
+        0,
+        0,
+      ])
+    calm()
   }
 
   if (failures) {
