@@ -32595,7 +32595,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           mountContent('nnested', remountRoot)
           b.env._light_line(nestedItem, '    - l2 sibling')
           await flushLitDom()
-          const litAfterRemount = [nBqP.getAttribute(LIT_ATTR), nestedRoot.getAttribute(DIM_ATTR), remountSp.sp.getAttribute(LIT_ATTR), remountRoot.getAttribute(DIM_ATTR)]
+          const litAfterRemount = [nBqP.getAttribute(LIT_ATTR), nestedRoot.getAttribute(DIM_ATTR), remountSp.sp.getAttribute(LIT_ATTR), remountRoot.getAttribute(DIM_ATTR), nestedRoot.getAttribute('_clickable'), typeof nestedRoot._clickable]
 
           // Direct text child of root itself never sets LIT_ATTR on root
           const bareItem = b.makeItem('nbare', { saved_id: 's_nbare', name: '#map/bare', label: '#map/bare', text: 'bare lit\n- other', tags: [], tags_visible: [] })
@@ -32634,7 +32634,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               litAfterSwap: [[null, ''], true],
               litAfterStale: [null, '', null, null],
               litOnBlockquoteP: [[null, null, null, ''], true],
-              litAfterRemount: [null, null, '', ''],
+              litAfterRemount: [null, null, '', '', null, 'undefined'],
               litBareRoot: [null, null, ''],
               litAfterClear: [null, [false, false]],
               litTap: [['', 'function', ''], true, null, 'undefined', null, null],
