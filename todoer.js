@@ -7520,7 +7520,7 @@ function _wrap_click(windows, prop, slot, handler) {
 
 const _LINE_HL = 'todoer-line', _LINE_DIM_ATTR = 'data-todoer-line-dim', _LINE_DIM_MARK_ATTR = 'data-todoer-line-dim-mark', _LINE_LIT_ATTR = 'data-todoer-line-lit', _LINE_BLK = 'ul, ol, div, p, pre, blockquote, table, hr, h1, h2, h3, h4, h5, h6, section, details, summary'
 // WebKit builds before its fix of bug 290307 skip ::highlight() on text inside an anonymous block (text beside a block child such as a nested list); dim those containers by color except the lit line's own host (the .content prefix outranks the app's rule for a bullet's wrapper and yields to a widget's own colors)
-const _LINE_HL_CSS = `::highlight(${_LINE_HL}) { color: rgba(221, 221, 221, 0.25); text-decoration-color: rgba(221, 221, 221, 0.25); } a::highlight(${_LINE_HL}), a ::highlight(${_LINE_HL}) { color: rgba(119, 153, 238, 0.25); text-decoration-color: rgba(119, 153, 238, 0.25); } :is(code.tag-link, code.command-link)::highlight(${_LINE_HL}), :is(code.tag-link, code.command-link) ::highlight(${_LINE_HL}) { color: rgba(153, 187, 255, 0.25); text-decoration-color: rgba(153, 187, 255, 0.25); } [${_LINE_DIM_ATTR}] :is(mark, span.highlight)::highlight(${_LINE_HL}), [${_LINE_DIM_ATTR}] :is(mark, span.highlight) ::highlight(${_LINE_HL}) { color: currentColor; text-decoration-color: currentColor; } [${_LINE_DIM_ATTR}] :is(mark, span.highlight)[${_LINE_DIM_MARK_ATTR}] { opacity: 0.25; } .content[${_LINE_DIM_ATTR}] :is(span.list-item, div, blockquote, section, details, td, th, li):not([${_LINE_LIT_ATTR}]):has(> :is(${_LINE_BLK})) { color: rgba(221, 221, 221, 0.25); } :where([${_LINE_DIM_ATTR}] [${_LINE_LIT_ATTR}]) { color: rgb(221, 221, 221); } [${_LINE_DIM_ATTR}] li::marker { color: rgba(221, 221, 221, 0.25); } [${_LINE_DIM_ATTR}] { text-emphasis-color: transparent; box-shadow: 0 0 0 0 transparent; }`
+const _LINE_HL_CSS = `::highlight(${_LINE_HL}) { color: rgba(221, 221, 221, 0.5); text-decoration-color: rgba(221, 221, 221, 0.5); } a::highlight(${_LINE_HL}), a ::highlight(${_LINE_HL}) { color: rgba(119, 153, 238, 0.5); text-decoration-color: rgba(119, 153, 238, 0.5); } :is(code.tag-link, code.command-link)::highlight(${_LINE_HL}), :is(code.tag-link, code.command-link) ::highlight(${_LINE_HL}) { color: rgba(153, 187, 255, 0.5); text-decoration-color: rgba(153, 187, 255, 0.5); } [${_LINE_DIM_ATTR}] :is(mark, span.highlight)::highlight(${_LINE_HL}), [${_LINE_DIM_ATTR}] :is(mark, span.highlight) ::highlight(${_LINE_HL}) { color: currentColor; text-decoration-color: currentColor; } [${_LINE_DIM_ATTR}] :is(mark, span.highlight)[${_LINE_DIM_MARK_ATTR}] { opacity: 0.5; } .content[${_LINE_DIM_ATTR}] :is(span.list-item, div, blockquote, section, details, td, th, li):not([${_LINE_LIT_ATTR}]):has(> :is(${_LINE_BLK})) { color: rgba(221, 221, 221, 0.5); } :where([${_LINE_DIM_ATTR}] [${_LINE_LIT_ATTR}]) { color: rgb(221, 221, 221); } [${_LINE_DIM_ATTR}] li::marker { color: rgba(221, 221, 221, 0.5); } [${_LINE_DIM_ATTR}] { text-emphasis-color: transparent; box-shadow: 0 0 0 0 transparent; }`
 
 function _line_range(root, want, norm, wantRes) {
   if (!root || !want) return null
@@ -7573,7 +7573,7 @@ function _clear_line_light() {
   try { if (typeof CSS != 'undefined' && CSS?.highlights) CSS.highlights.delete(_LINE_HL) } catch (e) {}
   _dim_line_marks(el, null)
   try { lit?.removeAttribute?.(_LINE_LIT_ATTR) } catch (e) {}
-  try { el?.removeAttribute?.(_LINE_DIM_ATTR) } catch (e) {}
+  try { el?.removeAttribute?.(_LINE_DIM_ATTR); el?.removeAttribute?.('_clickable'); if (el) delete el._clickable } catch (e) {}
 }
 
 function _light_line(item, raw) {
@@ -7604,7 +7604,7 @@ function _light_line(item, raw) {
     if (!hit) return _clear_line_light()
     const { range, rest, lit } = hit
     if (rest.length) {
-      if (prevEl && prevEl !== root) { _dim_line_marks(prevEl, null); try { prevEl.removeAttribute?.(_LINE_DIM_ATTR) } catch (e) {} }
+      if (prevEl && prevEl !== root) { _dim_line_marks(prevEl, null); try { prevEl.removeAttribute?.(_LINE_DIM_ATTR); prevEl.removeAttribute?.('_clickable'); delete prevEl._clickable } catch (e) {} }
       if (prevLit && prevLit !== lit) try { prevLit.removeAttribute?.(_LINE_LIT_ATTR) } catch (e) {}
       let st = document.getElementById('todoer-line-light-style')
       if (!st) { st = document.createElement('style'); st.id = 'todoer-line-light-style'; document.head.appendChild(st) }
@@ -7612,6 +7612,8 @@ function _light_line(item, raw) {
       CSS.highlights.set(_LINE_HL, new Highlight(...rest))
       root.removeAttribute?.(_LINE_DIM_ATTR); _dim_line_marks(root, [range]); try { lit?.setAttribute?.(_LINE_LIT_ATTR, '') } catch (e) {}; void root.offsetWidth; root.setAttribute?.(_LINE_DIM_ATTR, '')
       light.el = root; light.lit = lit
+      // a tap on the lit item's content takes the light away in place of opening the editor: the app asks an element's _clickable before it edits (the owner, 2026-12-19)
+      try { root.setAttribute?.('_clickable', ''); root._clickable = () => (_clear_line_light(), true) } catch (e) {}
     } else _clear_line_light()
     const r = range.getBoundingClientRect?.(), vh = typeof visualViewport != 'undefined' ? visualViewport?.height : innerHeight
     if (r?.height > 0 && vh > 0 && (r.top < 80 || r.bottom > vh - 60)) {

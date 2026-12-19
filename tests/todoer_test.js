@@ -32152,12 +32152,12 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           await Promise.resolve()
           const midState = dimState(dimRoot)
           const midMatches = dimMatches(dimRoot, tBeta)
-          const midRepaintOps = dimRoot._ops.slice(-4)
+          const midRepaintOps = dimRoot._ops.slice(-5)
           const styleText = b.env.document.getElementById('todoer-line-light-style')?.textContent ?? ''
           const cssChecks = [
-            styleText.includes('rgba(221, 221, 221, 0.25)'),
-            styleText.includes('rgba(119, 153, 238, 0.25)'),
-            styleText.includes('rgba(153, 187, 255, 0.25)'),
+            styleText.includes('rgba(221, 221, 221, 0.5)'),
+            styleText.includes('rgba(119, 153, 238, 0.5)'),
+            styleText.includes('rgba(153, 187, 255, 0.5)'),
             styleText.includes(`[${DIM_ATTR}] li::marker`),
             styleText.includes('text-emphasis-color: transparent') && styleText.includes('box-shadow: 0 0 0 0 transparent'),
             !styleText.includes('rgba(255, 214, 102'),
@@ -32211,7 +32211,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             {
               midState: { n: 2, attr: '' },
               midMatches: true,
-              midRepaintOps: [['hl', 'todoer-line'], ['rm', DIM_ATTR], ['layout', false], ['set', DIM_ATTR, '']],
+              midRepaintOps: [['hl', 'todoer-line'], ['rm', DIM_ATTR], ['layout', false], ['set', DIM_ATTR, ''], ['set', '_clickable', '']],
               cssChecks: [true, true, true, true, true, true],
               afterDirectClear: null,
               firstState: { n: 1, attr: '' },
@@ -32340,7 +32340,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           await Promise.resolve()
           const pillStyle = b.env.document.getElementById('todoer-line-light-style')?.textContent ?? ''
           const pillCssOk = [
-            pillStyle.includes(`[${DIM_ATTR}] :is(mark, span.highlight)[${DIM_MARK_ATTR}] { opacity: 0.25;`),
+            pillStyle.includes(`[${DIM_ATTR}] :is(mark, span.highlight)[${DIM_MARK_ATTR}] { opacity: 0.5;`),
             pillStyle.includes(`[${DIM_ATTR}] :is(mark, span.highlight)::highlight(todoer-line)`) &&
               pillStyle.includes(`[${DIM_ATTR}] :is(mark, span.highlight) ::highlight(todoer-line) { color: currentColor;`),
           ]
@@ -32512,7 +32512,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               sameAfterSettle: {
                 snap: [true, true],
                 hadDelete: false,
-                rootOps: [['hl', 'todoer-line'], ['rm', DIM_ATTR], ['layout', false], ['set', DIM_ATTR, '']],
+                rootOps: [['hl', 'todoer-line'], ['rm', DIM_ATTR], ['layout', false], ['set', DIM_ATTR, ''], ['set', '_clickable', '']],
                 litIsB: true,
                 marks: ['', '', null, ''],
               },
@@ -32565,7 +32565,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           await flushLitDom()
           const litCss = b.env.document.getElementById('todoer-line-light-style')?.textContent ?? ''
           const litCssOk = [
-            litCss.includes(`.content[${DIM_ATTR}] :is(span.list-item, div, blockquote, section, details, td, th, li):not([${LIT_ATTR}]):has(> :is(ul, ol, div, p, pre, blockquote, table, hr, h1, h2, h3, h4, h5, h6, section, details, summary)) { color: rgba(221, 221, 221, 0.25); }`),
+            litCss.includes(`.content[${DIM_ATTR}] :is(span.list-item, div, blockquote, section, details, td, th, li):not([${LIT_ATTR}]):has(> :is(ul, ol, div, p, pre, blockquote, table, hr, h1, h2, h3, h4, h5, h6, section, details, summary)) { color: rgba(221, 221, 221, 0.5); }`),
             litCss.includes(`:where([${DIM_ATTR}] [${LIT_ATTR}]) { color: rgb(221, 221, 221); }`),
           ]
           // Inline <strong> walks up to span.list-item; enclosing L1, child L3, sibling, and root stay unmarked
@@ -32614,11 +32614,19 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           await flushLitDom()
           const litAfterClear = [nL2Target.sp.getAttribute(LIT_ATTR), dimSnap(nestedRoot)]
 
+          // A tap on the lit content: the app's _clickable switch comes with the light, takes the light away, and goes with it
+          mountContent('nnested', nestedRoot)
+          b.env._light_line(nestedItem, '    - **l2** target parent')
+          await flushLitDom()
+          const tapSet = [nestedRoot.getAttribute('_clickable'), typeof nestedRoot._clickable, nestedRoot.getAttribute(DIM_ATTR)]
+          const tapTook = nestedRoot._clickable()
+          const litTap = [tapSet, tapTook, nestedRoot.getAttribute('_clickable'), typeof nestedRoot._clickable, nestedRoot.getAttribute(DIM_ATTR), nL2Target.sp.getAttribute(LIT_ATTR)]
+
           b.env._update_dom = origUpdDom3
 
           check(
-            'windows receiving-side line light: anonymous-block CSS and data-todoer-line-lit host targeting, swap, remount, and clear',
-            { litCssOk, litOnL2Target, litBeforeSwap, litAfterSwap, litAfterStale, litOnBlockquoteP, litAfterRemount, litBareRoot, litAfterClear },
+            'windows receiving-side line light: anonymous-block CSS and data-todoer-line-lit host targeting, swap, remount, clear, and the tap that takes the light away',
+            { litCssOk, litOnL2Target, litBeforeSwap, litAfterSwap, litAfterStale, litOnBlockquoteP, litAfterRemount, litBareRoot, litAfterClear, litTap },
             {
               litCssOk: [true, true],
               litOnL2Target: [[null, null, '', null, null, null, null], true],
@@ -32629,6 +32637,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               litAfterRemount: [null, null, '', ''],
               litBareRoot: [null, null, ''],
               litAfterClear: [null, [false, false]],
+              litTap: [['', 'function', ''], true, null, 'undefined', null, null],
             }
           )
         }
