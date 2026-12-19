@@ -1252,7 +1252,7 @@ function __render(widget, widget_item) {
       if (chosen) last_unchoose_time = Date.now()
       chosen = false
       const dragged = widget.classList.contains('dragging') // a drag started (onStart), not a mere press or click
-      const refused = dragged && _dnd_release_refused(e, dnd_row)
+      const refused = dragged && (_dnd_release_refused(e, dnd_row) || _bin_release_refused(e, bins, list))
       if (refused) widget._dndRefused = true
       else delete widget._dndRefused
       widget.classList.remove('dragging')
@@ -5948,6 +5948,24 @@ function _dnd_release_refused(e, dnd_row) {
     }
   }
   return hit || (!!dnd_row && to == dnd_row)
+}
+// whether a bin drop should be cancelled because the touch was cancelled or the release's x lies
+// within the dragging list's left and right edges: Sortable enters empty bins synchronously on
+// move while returning to the non-empty list waits on a 50 ms timer and a 150 ms animation lock
+// without flushing on drop. Checked in x alone so a bin's vertical shrink or slight vertical
+// drift never refuses a bin drop; called in onUnchoose while the dragging layout still holds the
+// list's width; missing coordinates or a missing/zero-width list rect defer to the target
+function _bin_release_refused(e, bins, list) {
+  const to = e?.item?.parentElement ?? e?.to
+  if (!to || !Object.values(bins).includes(to)) return false
+  const ev = e?.originalEvent
+  if (ev?.type == 'touchcancel') return true
+  const pt = ev?.changedTouches?.[0] ?? ev
+  const x = pt?.clientX
+  if (!Number.isFinite(x)) return false
+  const r = list?.getBoundingClientRect?.()
+  if (!r || !Number.isFinite(r.left) || !Number.isFinite(r.right) || !(r.width > 0)) return false
+  return x >= r.left && x <= r.right
 }
 function _dnd_watch() {
   if (typeof window == 'undefined' || window._todoer_dnd_watch || !window.addEventListener) return
