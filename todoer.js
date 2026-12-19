@@ -1240,6 +1240,12 @@ function __render(widget, widget_item) {
     onStart: e => {
       // debug('onStart', e.originalEvent.clientX, e.originalEvent.clientY)
       widget.classList.add('dragging')
+      // hold the list's drag-start height so moving a row into a bin keeps the bins' height
+      if (list.style) {
+        list.style.minHeight = ''
+        const h = typeof getComputedStyle == 'function' ? parseFloat(getComputedStyle(list).height) : list.offsetHeight
+        if (h > 0) list.style.minHeight = `${h}px`
+      }
       const x = event_x(e.originalEvent), type = e.originalEvent?.type
       if (typeof press_x == 'number' && typeof x == 'number' && type && Math.min(press_x, x) >= list.getBoundingClientRect().right) {
         widget.classList.add('bins-asleep')
@@ -1256,6 +1262,10 @@ function __render(widget, widget_item) {
       if (refused) widget._dndRefused = true
       else delete widget._dndRefused
       widget.classList.remove('dragging')
+      if (list.style?.minHeight) {
+        list.style.minHeight = ''
+        if (!list.getAttribute?.('style')) list.removeAttribute?.('style')
+      }
       if (dragged && widget.classList.contains('bins-asleep') && e.originalEvent?.type == 'mouseup') {
         // mouseup over a sibling bin targets the click at the widget itself, bypassing the row's stop
         const drop_click = ev => ev.target === widget && (ev.stopPropagation(), widget.removeEventListener('click', drop_click))

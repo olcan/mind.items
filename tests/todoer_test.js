@@ -40090,6 +40090,94 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         }
       )
     }
+    // Drag height hold: onStart snapshots list height (unzoomed CSS px via getComputedStyle, clearing stale minHeight first,
+    // falling back to offsetHeight) and onUnchoose clears minHeight and any empty style attr after release checks
+    {
+      const w = mkDnd({ now: T0 })
+      w.makeItem('a', '#a\n#todo first', { todo: true, time: T0 })
+      w.makeItem('b', '#b\n#todo second', { todo: true, time: T0 - 1 })
+      w.render()
+      const mainList = w.mainW.querySelector('.list')
+      const agentBin = w.mainW.querySelector('.agent.bin')
+      const rowB = mainList.children.find(el => el.getAttribute('data-id') == 'b')
+      let styleAttr = null
+      let removedStyle = 0
+      mainList.getAttribute = k => (k == 'style' ? styleAttr : mainList._a.get(k) ?? null)
+      mainList.removeAttribute = k => { if (k == 'style') { removedStyle++; styleAttr = null } }
+      let seenBeforeMeasure = null
+      let seenInUnchoose = null
+      w.env.getComputedStyle = el => {
+        if (el !== mainList) return { height: '0px' }
+        seenBeforeMeasure = mainList.style.minHeight
+        return { height: '130.667px' }
+      }
+      mainList.getBoundingClientRect = () => {
+        if (w.mainW.classList.contains('dragging')) seenInUnchoose = mainList.style.minHeight
+        return { left: 10, right: 690, width: 680, height: 130.667 }
+      }
+      agentBin.getBoundingClientRect = () => ({ left: 695, right: 775, width: 80, height: 130.667 })
+
+      // 1. Stale minHeight reset before measure; held through onUnchoose's bin check; cleared + empty style attr removed
+      mainList.style.minHeight = '999px'
+      styleAttr = ''
+      mainList.sortable.options.onStart({ originalEvent: { type: 'mousedown', clientX: 40 } })
+      const heldCss = mainList.style.minHeight
+      agentBin.appendChild(rowB)
+      mainList.sortable.options.onUnchoose({ item: rowB, to: agentBin, originalEvent: { type: 'mouseup', clientX: 400 } })
+      mainList.sortable.options.onEnd({ item: rowB, to: agentBin, oldIndex: 1 })
+      const afterRefused = [seenBeforeMeasure, heldCss, seenInUnchoose, mainList.style.minHeight, styleAttr, removedStyle]
+
+      // 2. List drop and touchcancel also clear minHeight and empty style attr
+      styleAttr = ''
+      mainList.sortable.options.onStart({ originalEvent: { type: 'mousedown', clientX: 40 } })
+      mainList.sortable.options.onUnchoose({ item: rowB, to: mainList, originalEvent: { type: 'mouseup', clientX: 40 } })
+      const afterListDrop = [mainList.style.minHeight, removedStyle]
+      styleAttr = ''
+      mainList.sortable.options.onStart({ originalEvent: { type: 'touchstart', touches: [{ clientX: 40 }] } })
+      agentBin.appendChild(rowB)
+      mainList.sortable.options.onUnchoose({ item: rowB, to: agentBin, originalEvent: { type: 'touchcancel', changedTouches: [{ clientX: 730 }] } })
+      mainList.sortable.options.onEnd({ item: rowB, to: agentBin, oldIndex: 1 })
+      const afterTouchCancel = [mainList.style.minHeight, removedStyle]
+
+      // 3. Non-empty inline style attribute is preserved; plain click (no onStart) touches nothing
+      styleAttr = 'color: red;'
+      mainList.sortable.options.onStart({ originalEvent: { type: 'mousedown', clientX: 40 } })
+      mainList.sortable.options.onUnchoose({ item: rowB, to: mainList, originalEvent: { type: 'mouseup', clientX: 40 } })
+      const keptOtherStyle = [mainList.style.minHeight, styleAttr, removedStyle]
+      styleAttr = ''
+      mainList.sortable.options.onUnchoose({ item: rowB, to: mainList, originalEvent: { type: 'mouseup', clientX: 40 } })
+      const plainClickUntouched = [mainList.style.minHeight, styleAttr, removedStyle]
+
+      // 4. Fallback to offsetHeight when getComputedStyle is absent; zero / auto height is a no-op
+      w.env.getComputedStyle = () => ({ height: 'auto' })
+      mainList.sortable.options.onStart({ originalEvent: { type: 'mousedown', clientX: 40 } })
+      const autoNoop = mainList.style.minHeight
+      mainList.sortable.options.onUnchoose({ item: rowB, to: mainList, originalEvent: { type: 'mouseup', clientX: 40 } })
+      delete w.env.getComputedStyle
+      mainList.offsetHeight = 96
+      mainList.sortable.options.onStart({ originalEvent: { type: 'mousedown', clientX: 40 } })
+      const offsetFallback = mainList.style.minHeight
+      mainList.sortable.options.onUnchoose({ item: rowB, to: mainList, originalEvent: { type: 'mouseup', clientX: 40 } })
+      mainList.offsetHeight = 0
+      mainList.sortable.options.onStart({ originalEvent: { type: 'mousedown', clientX: 40 } })
+      const zeroNoop = mainList.style.minHeight
+      mainList.sortable.options.onUnchoose({ item: rowB, to: mainList, originalEvent: { type: 'mouseup', clientX: 40 } })
+
+      check(
+        'drag height hold: snapshots unzoomed list height on start, holds through unchoose, clears minHeight and empty style on all endings, preserves other styles, falls back to offsetHeight',
+        { afterRefused, afterListDrop, afterTouchCancel, keptOtherStyle, plainClickUntouched, autoNoop, offsetFallback, zeroNoop },
+        {
+          afterRefused: ['', '130.667px', '130.667px', '', null, 1],
+          afterListDrop: ['', 2],
+          afterTouchCancel: ['', 3],
+          keptOtherStyle: ['', 'color: red;', 3],
+          plainClickUntouched: ['', '', 3],
+          autoNoop: '',
+          offsetFallback: '96px',
+          zeroNoop: '',
+        }
+      )
+    }
     // Sticky timer-wake hold in the open window while DND stays on
     {
       const w = mkDnd({ now: T0, pinnedStore: { _todoer: { '#todo': 's_k', version: 1 } } })
