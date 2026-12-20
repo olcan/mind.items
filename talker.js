@@ -2659,7 +2659,13 @@ function _talker_voice_scroll_range(range, { panelTop = null } = {}) {
     if (!range || typeof range.getBoundingClientRect != 'function') return false
     const delta = _talker_voice_scroll_delta(range.getBoundingClientRect(), typeof window != 'undefined' ? window.innerHeight : 0, panelTop)
     if (!delta || typeof document == 'undefined') return false
-    const scroller = document.body?.scrollHeight > document.body?.clientHeight + 1 ? document.body : document.scrollingElement
+    const active = typeof window != 'undefined' ? window._scroller?.() : null
+    const scroller =
+      active && active !== document.body
+        ? active
+        : document.body?.scrollHeight > document.body?.clientHeight + 1
+          ? document.body
+          : document.scrollingElement
     if (typeof scroller?.scrollBy != 'function') return false
     scroller.scrollBy({ top: delta, behavior: 'smooth' })
     return true

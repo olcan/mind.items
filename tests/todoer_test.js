@@ -36207,6 +36207,10 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
   // a re-render (_on_search or force_render destroying the widget DOM) must keep already-drawn
   // unstored rows in their drawn order rather than re-sorting them by -item.time
   {
+    const widgetHtml = fs.readFileSync(path.join(__dirname, '..', 'todoer-widget.html'), 'utf8')
+    const heldCssRule = /#widget\[data-height-held\]\s*\{([^}]*)\}/.exec(widgetHtml)?.[1] ?? ''
+    const heldCssHeight = /height\s*:\s*var\(--todoer-held-height\)\s*!important\b/.test(heldCssRule)
+    const heldCssOverflow = /overflow\s*:\s*visible\s+clip\b/.test(heldCssRule)
     class OrderElem {
       constructor(tag) {
         this.tagName = tag.toUpperCase()
@@ -36214,7 +36218,17 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         this.children = []
         this.parentElement = null
         this.parentNode = null
-        this.style = {}
+        this._styleProps = new Map()
+        this.style = {
+          width: '',
+          height: '',
+          overflow: '',
+          position: '',
+          minHeight: '',
+          setProperty: (k, v) => this._styleProps.set(k, String(v)),
+          removeProperty: k => { const prev = this._styleProps.get(k) ?? ''; this._styleProps.delete(k); return prev },
+          getPropertyValue: k => this._styleProps.get(k) ?? '',
+        }
         this._cls = new Set()
         this.classList = {
           add: (...cs) => cs.forEach(c => this._cls.add(c)),
@@ -36225,9 +36239,15 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       }
       get className() { return [...this._cls].join(' ') }
       set className(v) { this._cls = new Set(String(v).split(/\s+/).filter(Boolean)) }
+      get isConnected() { return this._isConnected ? this._isConnected(this) : false }
       setAttribute(k, v) { this.attrs.set(k, String(v)) }
       getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null }
+      hasAttribute(k) { return this.attrs.has(k) }
       removeAttribute(k) { this.attrs.delete(k) }
+      contains(node) {
+        for (let cur = node; cur; cur = cur.parentElement) if (cur === this) return true
+        return false
+      }
       appendChild(c) {
         if (c.parentElement) c.parentElement.removeChild(c)
         c.parentElement = c.parentNode = this
@@ -36236,7 +36256,11 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       }
       removeChild(c) {
         const i = this.children.indexOf(c)
-        if (i >= 0) { this.children.splice(i, 1); c.parentElement = c.parentNode = null }
+        if (i >= 0) {
+          this.children.splice(i, 1)
+          c.parentElement = c.parentNode = null
+          this._onRemoveChild?.(c)
+        }
         return c
       }
       remove() { this.parentElement?.removeChild(this) }
@@ -36248,10 +36272,15 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           this.children.unshift(n)
         }
       }
+      getBoundingClientRect() {
+        return this._rect ? this._rect(this) : { top: 0, bottom: 0, height: 0, width: 750, right: 750 }
+      }
       closest(sel) {
         for (let cur = this; cur; cur = cur.parentElement) {
           if (sel == '.todoer-widget' && cur._cls.has('todoer-widget')) return cur
           if (sel == '#cache-div' && cur.id == 'cache-div') return cur
+          if (sel == '.column:not(.hidden):not(.multi-column)' && cur._cls.has('column') && !cur._cls.has('hidden') && !cur._cls.has('multi-column')) return cur
+          if (sel == '.super-container.hidden' && cur._cls.has('super-container') && cur._cls.has('hidden')) return cur
         }
         return null
       }
@@ -36292,8 +36321,9 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       if (options.store?.get) inst.sort(options.store.get(inst) || [])
       return inst
     }
-    const orderWorld = ({ older = false, preWelcome = false, realWaits = false } = {}) => {
+    const orderWorld = ({ older = false, preWelcome = false, realWaits = false, fakeClock = false, scrollerMode = 'absent' } = {}) => {
       let clock = 1000
+      let now = 2000
       let box = ''
       let held = false
       const pending = {}
@@ -36303,6 +36333,64 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       const tasks = new Map()
       const notifierTasks = new Map()
       const timers = []
+      const intervals = new Map()
+      let nextIv = 1
+      const setInterval = (fn, ms) => {
+        const id = nextIv++
+        intervals.set(id, { fn, ms, next: now + ms })
+        return id
+      }
+      const clearInterval = id => { intervals.delete(id) }
+      const advance = ms => {
+        const target = now + ms
+        while (true) {
+          let due = null
+          for (const [id, iv] of intervals) {
+            if (iv.next <= target && (!due || iv.next < due.iv.next)) due = { id, iv }
+          }
+          if (!due) break
+          now = due.iv.next
+          due.iv.next += due.iv.ms
+          due.iv.fn()
+        }
+        now = target
+      }
+      const ROW_H = 26
+      let scrollTop = 0
+      let scrollWrites = []
+      let altScrollTop = 0
+      let altScrollWrites = []
+      let onMeasureList = null
+      const body = {
+        get scrollTop() { return scrollTop },
+        set scrollTop(v) { scrollWrites.push(v - scrollTop); scrollTop = v },
+      }
+      const alt = {
+        get scrollTop() { return altScrollTop },
+        set scrollTop(v) { altScrollWrites.push(v - altScrollTop); altScrollTop = v },
+      }
+      const computedHeight = el => {
+        if (el._cls.has('list')) return el.children.length * ROW_H
+        if (el._cls.has('todoer-widget')) {
+          if (el.hasAttribute('data-height-held') && heldCssHeight) {
+            const v = parseFloat(el.style.getPropertyValue('--todoer-held-height'))
+            if (Number.isFinite(v)) return v
+          }
+          if (/^\d+(?:\.\d+)?px$/.test(el.style.height)) return parseFloat(el.style.height)
+          const list = el.querySelector('.list')
+          return list ? list.children.length * ROW_H : 0
+        }
+        return 0
+      }
+      const computedOverflow = el => {
+        if (el.style.overflow) return el.style.overflow
+        if (el._cls.has('todoer-widget') && el.hasAttribute('data-height-held') && heldCssOverflow) return 'visible clip'
+        return 'visible'
+      }
+      const getComputedStyle = el => {
+        if (el._cls.has('list')) onMeasureList?.(el)
+        return { height: `${computedHeight(el)}px`, width: '750px', overflow: computedOverflow(el) }
+      }
       const makeItem = (id, name, text, { todo = false, waits = null, saved_id = null, tags = null, state = null, hash = null } = {}) => {
         const tagList = tags ?? (todo ? ['#todo'] : [])
         const it = {
@@ -36334,8 +36422,31 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       const pinned = makeItem('pinned', 'id:pinned', '#_pin\n#_todoer', { saved_id: 's_pinned' })
       pinned.save_global_store = () => { pinSaves++ }
       pinned.store['w1'] = { options: {} }
+      const docRoot = new OrderElem('div')
+      const column = new OrderElem('div')
+      column.className = 'column'
+      const superContainer = new OrderElem('div')
+      superContainer.className = 'super-container'
       const root = new OrderElem('div')
-      let widget = new OrderElem('div')
+      const cacheDiv = new OrderElem('div')
+      cacheDiv.id = 'cache-div'
+      docRoot.appendChild(column)
+      column.appendChild(superContainer)
+      superContainer.appendChild(root)
+      docRoot.appendChild(cacheDiv)
+      const wireWidget = (el, top = 100) => {
+        el.style.height = 'auto'
+        el._pageTop = top
+        el._isConnected = n => docRoot.contains(n)
+        el._rect = n => {
+          n._onRect?.(n)
+          const h = computedHeight(n)
+          const t = n._pageTop - (scrollerMode == 'alt' ? altScrollTop : scrollTop)
+          return { top: t, bottom: t + h, height: h, width: 750, right: 750 }
+        }
+        return el
+      }
+      let widget = wireWidget(new OrderElem('div'))
       widget.id = 'w1'; widget.className = 'todoer-widget'
       root.appendChild(widget)
       pinned.elem = root
@@ -36349,13 +36460,37 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         for (const it of items) if (it.saved_id == ref) return it
         return null
       }
-      const win = { _server_confirmed: true, _server_current: true, addEventListener: () => {}, Sortable: { dragged: null, create: makeSortable } }
+      const winListeners = new Map()
+      const docListeners = new Map()
+      const addListener = (map, type, fn) => {
+        if (!map.has(type)) map.set(type, [])
+        map.get(type).push(fn)
+      }
+      const emitTouch = (type, count) => {
+        for (const fn of winListeners.get(type) ?? []) fn({ touches: { length: count } })
+      }
+      const emitScroll = (target = body) => {
+        for (const fn of docListeners.get('scroll') ?? []) fn({ target })
+      }
+      const win = { _server_confirmed: true, _server_current: true, ...(scrollerMode == 'body' ? { _scroller: () => body } : scrollerMode == 'alt' ? { _scroller: () => alt } : {}), addEventListener: (type, fn) => addListener(winListeners, type, fn), Sortable: { dragged: null, create: makeSortable } }
       const octx = {
         window: win,
-        document: { createElement: t => new OrderElem(t), querySelectorAll: s => root.querySelectorAll(s), querySelector: s => root.querySelector(s), addEventListener: () => {}, hasFocus: () => false, activeElement: null },
+        document: {
+          body,
+          createElement: t => { const el = new OrderElem(t); el._isConnected = n => docRoot.contains(n); return el },
+          getElementById: id => (id == 'cache-div' ? cacheDiv : null),
+          querySelectorAll: s => docRoot.querySelectorAll(s),
+          querySelector: s => docRoot.querySelector(s),
+          addEventListener: (type, fn) => addListener(docListeners, type, fn),
+          hasFocus: () => false,
+          activeElement: null,
+        },
+        getComputedStyle,
+        setInterval,
+        clearInterval,
         navigator: { userAgent: 'Chrome' },
         console: { debug() {}, warn() {}, error() {}, log() {} },
-        Date: class extends RealDate { static now() { return ++clock } },
+        Date: class extends RealDate { static now() { return fakeClock ? now : ++clock } },
         Set, Map, Array, Object, String, Number, Math, RegExp, JSON, Promise,
         Sortable: win.Sortable,
         MindBox: { get: () => box, set: v => { box = v } },
@@ -36461,14 +36596,15 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             '_row_beside', '_on_row_key', '_listed', '_window_target', '_selected_item', '_sync_marks',
             '_on_search', '_render_todoer_widget', '_run_deferred_renders', '_rerender_todoer_widgets',
             '_vault_replies', '_item_writes', '_rows_start', '_start_notifier',
+            '_reader_scrolling', '_hold_height',
             ...(realWaits ? ['_item_stamp', '_key_mark', '_cleared', '_waits', '_notify_reply', '_on_item_change', '_rows_now', '_bells_now', '_items_now'] : []),
           ]).concat(dndPick()).join('\n') +
           (older ? '' : '\n' + optPick(['_order_kept'])),
         octx
       )
-      const addWidget = (id, options = {}) => {
+      const addWidget = (id, options = {}, top = 100) => {
         pinned.store[id] = { options }
-        const el = new OrderElem('div')
+        const el = wireWidget(new OrderElem('div'), top)
         el.id = id; el.className = 'todoer-widget'
         root.appendChild(el)
         return el
@@ -36504,16 +36640,54 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       // widget and rebuilds its inner .list via __render(widget, pinned)
       const remount = () => {
         widget.remove()
-        widget = new OrderElem('div')
+        widget = wireWidget(new OrderElem('div'))
         widget.id = 'w1'; widget.className = 'todoer-widget'
         root.appendChild(widget)
         octx.__render(widget, pinned)
+      }
+      // mirrors adoptCachedElem (mind.page/src/util.js) and Item.svelte cache restore
+      const park = (el = widget) => {
+        if (cacheDiv.contains(el)) return
+        el._width = el.style.width
+        el._height = el.style.height
+        el._position = el.style.position
+        const computed = el.isConnected ? getComputedStyle(el) : null
+        if (computed && parseFloat(computed.width) > 0) {
+          el.style.width = computed.width
+          el.style.height = computed.height
+          el.style.position = 'absolute'
+        } else {
+          el.style.position = 'static'
+        }
+        el.remove()
+        cacheDiv.appendChild(el)
+      }
+      const restore = (el = widget) => {
+        if (cacheDiv.contains(el)) {
+          el.remove()
+          el.style.width = el._width
+          el.style.height = el._height
+          el.style.position = el._position
+        }
+        root.appendChild(el)
       }
       octx.__render(widget, pinned)
       flush(); saveNow() // waits because saved_id == null
       smOne.saved_id = 's1'; smReply.saved_id = 's2'; smTwo.saved_id = 's3'
       const runNotifier = () => notifierTasks.get('notifier')?.()
-      return { octx, win, pinned, pending, smOne, smReply, smTwo, makeItem, removeItem, addWidget, drag, setHeld: v => { held = v }, getSaves: () => pinSaves, resetSaves: () => { pinSaves = 0 }, getWidget: () => widget, getBox: () => box, rowNames, flush, saveNow, runNotifier, remount }
+      return {
+        octx, win, pinned, pending, smOne, smReply, smTwo, makeItem, removeItem, addWidget, drag,
+        setHeld: v => { held = v }, getSaves: () => pinSaves, resetSaves: () => { pinSaves = 0 },
+        getWidget: () => widget, getBox: () => box, rowNames, flush, saveNow, runNotifier, remount,
+        column, superContainer, cacheDiv, body, alt,
+        getScroll: () => scrollTop, setScroll: v => { scrollTop = v }, scrollBy: d => { scrollTop += d },
+        getAltScroll: () => altScrollTop, setAltScroll: v => { altScrollTop = v },
+        getScrollWrites: () => [...scrollWrites], resetScrollWrites: () => { scrollWrites = [] },
+        getAltScrollWrites: () => [...altScrollWrites],
+        computedHeight, computedOverflow, emitTouch, emitScroll, advance, getNow: () => now,
+        activeTimers: () => intervals.size, winListeners, docListeners, park, restore,
+        setOnMeasureList: fn => { onMeasureList = fn },
+      }
     }
 
     // 1. Exact trace failure: force_render (rebuilding .list in place on the retained widget)
@@ -37727,6 +37901,679 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           [[1, 's1,s3', undefined], [0, 's1,s3'], [1, 's2,s3,s1', undefined]]
         )
       }
+    }
+
+    // ---- Keep place under a moving finger (review 5: three local fixes) --------------------------
+    // 1. First draw starts watch, press guard stays first, and first removal under moving finger
+    //    applies the hold BEFORE teardown (no mid-render collapse or scroll clamp, no scroll write,
+    //    inline height/overflow untouched) while real save retries persist the rebuilt list
+    {
+      const w = orderWorld({ fakeClock: true })
+      const wg = w.getWidget()
+      const watchOnFirstDraw = [
+        ['touchstart', 'touchmove', 'touchend', 'touchcancel'].every(t => (w.winListeners.get(t)?.length ?? 0) == 1),
+        (w.docListeners.get('scroll')?.length ?? 0) == 1,
+        !!w.win._todoer_reader,
+        wg._heightHeld ?? null,
+      ]
+      w.setScroll(400)
+      w.emitTouch('touchstart', 1)
+      w.emitScroll()
+      // press/drag guard stays first: defers before holding or tearing down
+      w.win.Sortable.dragged = { closest: s => (s == '.todoer-widget' ? wg : null) }
+      w.octx.__render(wg, w.pinned)
+      const pressDeferred = [!!wg._renderOwed, wg._renderPendingDragging === w.pinned, wg._heightHeld ?? null, w.getScrollWrites()]
+      w.win.Sortable.dragged = null
+      delete wg._renderPendingDragging
+
+      // model near-end clamping if a layout read runs right after .list is torn down
+      // (page has 22 px of room below scrollTop = 400 when widget is 78 px: maxScroll = 344 + h)
+      let heldAtTeardown = null
+      let attrAtTeardown = null
+      let heightAtTeardown = null
+      let clampLoss = 0
+      wg._onRemoveChild = c => {
+        if (!c._cls.has('list')) return
+        heldAtTeardown = !!wg._heightHeld
+        attrAtTeardown = wg.hasAttribute('data-height-held')
+        heightAtTeardown = w.computedHeight(wg)
+        const maxScroll = 344 + heightAtTeardown
+        if (w.getScroll() > maxScroll) {
+          clampLoss = w.getScroll() - maxScroll
+          w.setScroll(maxScroll)
+        }
+      }
+      w.smReply._waits = null
+      w.octx.__render(wg, w.pinned)
+      wg._onRemoveChild = null
+      w.flush(); w.saveNow()
+      // run the real production todoer_widget() rewrite and check the emitted id against its emitted rule
+      const tplCtx = {
+        pick: (o, ks) => Object.fromEntries(ks.filter(k => k in o).map(k => [k, o[k]])),
+        omit: (o, ks) => Object.fromEntries(Object.entries(o).filter(([k]) => !ks.includes(k))),
+        is_number: x => typeof x == 'number',
+        flat: x => (Array.isArray(x) ? x.flat() : [x]),
+        block: (_t, html) => html,
+        _this: { store: {} },
+        _todoer: { read: k => (k == 'html_widget' ? widgetHtml : '') },
+      }
+      vm.createContext(tplCtx)
+      vm.runInContext(pick(['_extract_template_options', 'todoer_widget']).join('\n'), tplCtx)
+      const emittedDefault = tplCtx.todoer_widget()
+      const emittedId = /<div[\s\S]*?\bid="([^"]+)"/.exec(emittedDefault)?.[1] ?? ''
+      const emittedRule = emittedId
+        ? new RegExp(`#${emittedId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\[data-height-held\\]\\s*\\{([^}]*)\\}`).exec(emittedDefault)?.[1] ?? ''
+        : ''
+      const cssScoped =
+        !!emittedId &&
+        /height\s*:\s*var\(--todoer-held-height\)\s*!important\b/.test(emittedRule) &&
+        /overflow\s*:\s*visible\s+clip\b/.test(emittedRule) &&
+        emittedDefault.includes('style="height:auto;"') &&
+        tplCtx.todoer_widget({ height: 240, style: 'overflow:auto' }).includes('style="height:240px;overflow:auto"')
+      check(
+        'keep place: first draw starts watch, press guard stays first, and first removal holds before teardown without scrolling',
+        {
+          watchOnFirstDraw,
+          pressDeferred,
+          cssRule: [heldCssHeight, heldCssOverflow, cssScoped],
+          teardown: [heldAtTeardown, attrAtTeardown, heightAtTeardown, clampLoss],
+          afterDraw: [
+            w.rowNames(),
+            w.computedHeight(wg),
+            w.computedOverflow(wg),
+            wg.style.height,
+            wg.style.overflow,
+            wg.getAttribute('data-height-held'),
+            wg.style.getPropertyValue('--todoer-held-height'),
+            w.getScrollWrites(),
+            w.pinned._global_store._todoer?.['#todo'],
+          ],
+        },
+        {
+          watchOnFirstDraw: [true, true, true, null],
+          pressDeferred: [true, true, null, []],
+          cssRule: [true, true, true],
+          teardown: [true, true, 78, 0],
+          afterDraw: [['#sm_two', '#sm_one'], 78, 'visible clip', 'auto', '', '', '78px', [], 's3,s1'],
+        }
+      )
+    }
+
+    // 2. First held removal and repeated redraw while held skip immediate correction even when
+    //    scroll moves +19 px mid-render, real save retries persist the current list, and release
+    //    at rest clears temporary values and writes the combined measured correction once
+    {
+      const w = orderWorld({ fakeClock: true })
+      const wg = w.getWidget()
+      w.setScroll(400)
+      w.emitTouch('touchstart', 1)
+      w.emitScroll()
+      // inject +19 px reader scroll during the FIRST held removal to pin the final !widget._heightHeld guard
+      wg._onRemoveChild = c => { if (c._cls.has('list')) w.scrollBy(19) }
+      w.smReply._waits = null
+      w.octx.__render(wg, w.pinned)
+      wg._onRemoveChild = null
+      w.flush(); w.saveNow()
+      const afterFirstHold = [w.rowNames(), w.computedHeight(wg), w.getScrollWrites(), w.getScroll()]
+
+      // second redraw while already held: inject +19 px reader scroll mid-render and count rect reads
+      let rectReads = 0
+      wg._onRect = () => { rectReads++ }
+      wg._onRemoveChild = c => { if (c._cls.has('list')) w.scrollBy(19) }
+      w.smTwo.tags = []
+      w.octx.__render(wg, w.pinned)
+      wg._onRemoveChild = null
+      wg._onRect = null
+      w.flush(); w.saveNow()
+      const duringHold = [
+        w.rowNames(),
+        w.computedHeight(wg),
+        rectReads,
+        w.getScrollWrites(),
+        w.pinned._global_store._todoer?.['#todo'],
+      ]
+
+      // tick while finger still down -> remains held
+      w.advance(100)
+      const stillFinger = [!!wg._heightHeld, w.getScrollWrites(), w.activeTimers()]
+      // lift finger, deliver momentum scroll, tick at +100 ms (< 150 ms) -> remains held
+      w.emitTouch('touchend', 0)
+      w.emitScroll()
+      w.advance(100)
+      const stillMomentum = [!!wg._heightHeld, w.getScrollWrites(), w.activeTimers()]
+      // advance past 150 ms quiet -> single release writes combined -52 px once and clears temporary values
+      w.advance(100)
+      const afterRelease = [
+        wg._heightHeld ?? null,
+        wg.hasAttribute('data-height-held'),
+        wg.style.getPropertyValue('--todoer-held-height'),
+        wg.style.height,
+        wg.style.overflow,
+        w.computedHeight(wg),
+        w.getScrollWrites(),
+        w.getScroll(),
+        w.win._todoer_reader.held.size,
+        w.activeTimers(),
+        w.pinned._global_store._todoer?.['#todo'],
+      ]
+      check(
+        'keep place: repeated redraw while held updates membership without scrolling and release writes combined correction once',
+        { afterFirstHold, duringHold, stillFinger, stillMomentum, afterRelease },
+        {
+          afterFirstHold: [['#sm_two', '#sm_one'], 78, [], 419],
+          duringHold: [['#sm_one'], 78, 0, [], 's1'],
+          stillFinger: [true, [], 1],
+          stillMomentum: [true, [], 1],
+          afterRelease: [null, false, '', 'auto', '', 26, [-52], 386, 0, 0, 's1'],
+        }
+      )
+    }
+
+    // 3. Real save retry with a delivered remote order during scroll: calling saveNow() BEFORE
+    //    flushing exercises the detached-list guard on the old list's task (returns null, zero pin
+    //    saves, keeps s1,s2,s3); flushing then runs the new list's save with zero pin saves too
+    {
+      const w = orderWorld({ fakeClock: true })
+      const wg = w.getWidget()
+      w.pinned._global_store._todoer = { '#todo': 's1,s2,s3', version: 1 }
+      w.resetSaves()
+      w.setScroll(400)
+      w.emitScroll()
+      w.octx.__render(wg, w.pinned)
+      const oldRet = w.saveNow()
+      const beforeFlush = [oldRet, w.getSaves(), w.pinned._global_store._todoer?.['#todo']]
+      w.flush(); w.saveNow()
+      const whileHeld = [w.rowNames(), w.getSaves(), w.pinned._global_store._todoer?.['#todo'], !!wg._heightHeld]
+      w.advance(200)
+      w.flush(); w.saveNow()
+      const afterQuiet = [
+        w.rowNames(),
+        w.getSaves(),
+        w.pinned._global_store._todoer?.['#todo'],
+        wg._heightHeld ?? null,
+        wg.style.height,
+        wg.style.overflow,
+        w.getScrollWrites(),
+      ]
+      check(
+        'keep place: delivered remote order under scroll retires old save retry with zero pin saves',
+        { beforeFlush, whileHeld, afterQuiet },
+        {
+          beforeFlush: [null, 0, 's1,s2,s3'],
+          whileHeld: [['#sm_one', '#sm_reply/0', '#sm_two'], 0, 's1,s2,s3', true],
+          afterQuiet: [['#sm_one', '#sm_reply/0', '#sm_two'], 0, 's1,s2,s3', null, 'auto', '', []],
+        }
+      )
+    }
+
+    // 4-5. Shared cache runner for default (height:auto) and custom (height:240px;overflow:auto)
+    //      widgets across both cache orders (released while parked, and parked+restored before
+    //      release); asserts the hold is active BEFORE parking in every variant
+    {
+      const runCache = ({ height = 'auto', overflow = '' }, order) => {
+        const w = orderWorld({ fakeClock: true })
+        const wg = w.getWidget()
+        wg.style.height = height
+        wg.style.overflow = overflow
+        w.setScroll(400)
+        w.emitScroll()
+        w.makeItem('t3', '#sm_three', '#sm_three\n#todo fourth todo', { todo: true, saved_id: 's4' })
+        w.octx.__render(wg, w.pinned)
+        w.flush(); w.saveNow()
+        const beforePark = [
+          !!wg._heightHeld,
+          wg.hasAttribute('data-height-held'),
+          wg.style.getPropertyValue('--todoer-held-height'),
+          w.win._todoer_reader.held.has(wg),
+          w.activeTimers(),
+          w.computedOverflow(wg),
+        ]
+        w.park(wg)
+        let restoredBeforeRelease = null
+        if (order == 'release_while_parked') {
+          w.advance(200)
+          w.restore(wg)
+        } else {
+          w.restore(wg)
+          restoredBeforeRelease = [!!wg._heightHeld, w.computedHeight(wg), wg.style.height, wg.style.overflow]
+          w.advance(200)
+        }
+        return {
+          beforePark,
+          restoredBeforeRelease,
+          final: [
+            wg.style.height,
+            wg.style.overflow,
+            wg._heightHeld ?? null,
+            wg.hasAttribute('data-height-held'),
+            wg.style.getPropertyValue('--todoer-held-height'),
+            w.computedHeight(wg),
+            w.getScrollWrites(),
+            w.rowNames().length,
+            w.pinned._global_store._todoer?.['#todo'],
+          ],
+        }
+      }
+      check(
+        'keep place: both cache orders keep default inline height:auto and overflow untouched',
+        [runCache({}, 'release_while_parked'), runCache({}, 'park_restore_then_release')],
+        [
+          {
+            beforePark: [true, true, '78px', true, 1, 'visible clip'],
+            restoredBeforeRelease: null,
+            final: ['auto', '', null, false, '', 104, [], 4, 's4,s3,s2,s1'],
+          },
+          {
+            beforePark: [true, true, '78px', true, 1, 'visible clip'],
+            restoredBeforeRelease: [true, 78, 'auto', ''],
+            final: ['auto', '', null, false, '', 104, [26], 4, 's4,s3,s2,s1'],
+          },
+        ]
+      )
+      check(
+        'keep place: both cache orders preserve custom inline height:240px and overflow:auto with no spurious scroll',
+        [
+          runCache({ height: '240px', overflow: 'auto' }, 'release_while_parked'),
+          runCache({ height: '240px', overflow: 'auto' }, 'park_restore_then_release'),
+        ],
+        [
+          {
+            beforePark: [true, true, '240px', true, 1, 'auto'],
+            restoredBeforeRelease: null,
+            final: ['240px', 'auto', null, false, '', 240, [], 4, 's4,s3,s2,s1'],
+          },
+          {
+            beforePark: [true, true, '240px', true, 1, 'auto'],
+            restoredBeforeRelease: [true, 240, '240px', 'auto'],
+            final: ['240px', 'auto', null, false, '', 240, [], 4, 's4,s3,s2,s1'],
+          },
+        ]
+      )
+    }
+
+    // 6. Drag start ends this widget's hold before bins are sized, without scrolling, leaving any
+    //    other held widget in the set until quiet
+    {
+      // (a) single held widget: hold cleared before getComputedStyle(list) sizes bins, timer stops
+      const w = orderWorld({ fakeClock: true })
+      const wg = w.getWidget()
+      w.setScroll(400)
+      w.emitTouch('touchstart', 1)
+      w.emitScroll()
+      w.makeItem('t3', '#sm_three', '#sm_three\n#todo fourth todo', { todo: true, saved_id: 's4' })
+      w.octx.__render(wg, w.pinned)
+      w.flush(); w.saveNow()
+      // reader pans back into view and starts dragging a row before quiet
+      w.setScroll(0)
+      let atBinSizing = null
+      w.setOnMeasureList(() => {
+        atBinSizing = [
+          wg._heightHeld ?? null,
+          wg.hasAttribute('data-height-held'),
+          wg.style.getPropertyValue('--todoer-held-height'),
+          w.computedHeight(wg),
+          w.win._todoer_reader.held.has(wg),
+        ]
+      })
+      const list = wg.querySelector('.list')
+      list.sortable.options.onStart({})
+      const afterStart = [
+        list.style.minHeight,
+        wg.style.height,
+        wg.style.overflow,
+        w.getScrollWrites(),
+        w.activeTimers(),
+      ]
+      list.sortable.sort(['t1', 't3', 't2', 'r1'])
+      list.sortable.options.onUnchoose({ to: list, item: list.children[0] })
+      list.sortable.save()
+      w.flush(); w.saveNow()
+      w.emitTouch('touchend', 0)
+      w.advance(200)
+      const afterDrag = [w.getScrollWrites(), w.pinned._global_store._todoer?.['#todo'], w.activeTimers()]
+
+      // (b) two held widgets: dragging w1 clears only w1; w2 stays held and releases at rest
+      const w2World = orderWorld({ fakeClock: true })
+      const a = w2World.getWidget()
+      const b = w2World.addWidget('w2', {}, 200)
+      w2World.octx.__render(b, w2World.pinned)
+      w2World.setScroll(500)
+      w2World.emitTouch('touchstart', 1)
+      w2World.emitScroll()
+      w2World.smReply._waits = null
+      w2World.octx.__render(a, w2World.pinned)
+      w2World.octx.__render(b, w2World.pinned)
+      const listA = a.querySelector('.list')
+      listA.sortable.options.onStart({})
+      const splitAfterStart = [
+        a._heightHeld ?? null,
+        w2World.win._todoer_reader.held.has(a),
+        !!b._heightHeld,
+        w2World.win._todoer_reader.held.has(b),
+        w2World.getScrollWrites(),
+        w2World.activeTimers(),
+      ]
+      listA.sortable.options.onUnchoose({ to: listA, item: listA.children[0] })
+      w2World.emitTouch('touchend', 0)
+      w2World.advance(200)
+      const splitAfterQuiet = [
+        b._heightHeld ?? null,
+        w2World.win._todoer_reader.held.size,
+        w2World.getScrollWrites(),
+        w2World.activeTimers(),
+      ]
+      check(
+        'keep place: drag start clears this widget hold before sizing bins without scrolling and leaves other held widgets alone',
+        { atBinSizing, afterStart, afterDrag, splitAfterStart, splitAfterQuiet },
+        {
+          atBinSizing: [null, false, '', 104, false],
+          afterStart: ['104px', 'auto', '', [], 0],
+          afterDrag: [[], 's1,s4,s3,s2', 0],
+          splitAfterStart: [null, false, true, true, [], 1],
+          splitAfterQuiet: [null, 0, [-26], 0],
+        }
+      )
+    }
+
+    // 7. Fast fake-clock cases (review 5 / review 7): nested scroll ignored vs body scroll,
+    //    continued movement extends quiet window, touch down with no body scroll holds through
+    //    200 ms and releases on the tick after touchcancel, and a lost touch expires at 10 s
+    {
+      // (a) nested scroll ignored vs body scroll
+      const wn = orderWorld({ fakeClock: true })
+      const wgn = wn.getWidget()
+      wn.setScroll(400)
+      wn.emitScroll(new OrderElem('div'))
+      wn.smReply._waits = null
+      wn.octx.__render(wgn, wn.pinned)
+      const afterNested = [wgn._heightHeld ?? null, wn.getScrollWrites()]
+      wn.emitScroll(wn.body)
+      wn.smTwo.tags = []
+      wn.octx.__render(wgn, wn.pinned)
+      const afterBody = [!!wgn._heightHeld, wn.getScrollWrites()]
+
+      // (b) continued movement extends the 150 ms quiet window
+      const wm = orderWorld({ fakeClock: true })
+      const wgm = wm.getWidget()
+      wm.setScroll(400)
+      wm.emitScroll()
+      wm.smReply._waits = null
+      wm.octx.__render(wgm, wm.pinned)
+      wm.advance(100); wm.emitScroll()
+      wm.advance(100); wm.emitScroll()
+      const at200 = [!!wgm._heightHeld, wm.getScrollWrites()]
+      wm.advance(100)
+      const at300 = [!!wgm._heightHeld, wm.getScrollWrites()]
+      wm.advance(100)
+      const at400 = [wgm._heightHeld ?? null, wm.getScrollWrites(), wm.activeTimers()]
+
+      // (c) touch down with NO body scroll holds through 200 ms, then touchcancel releases next tick
+      const wc = orderWorld({ fakeClock: true })
+      const wgc = wc.getWidget()
+      wc.setScroll(400)
+      wc.emitTouch('touchstart', 1)
+      wc.smReply._waits = null
+      wc.octx.__render(wgc, wc.pinned)
+      wc.advance(200)
+      const duringTouchOnly = [!!wgc._heightHeld, wc.getScrollWrites(), wc.activeTimers()]
+      wc.emitTouch('touchcancel', 0)
+      wc.advance(100)
+      const afterCancel = [wgc._heightHeld ?? null, wc.getScrollWrites(), wc.activeTimers()]
+
+      // (d) lost touch expires at 10 s after last touch event
+      const we = orderWorld({ fakeClock: true })
+      const wge = we.getWidget()
+      we.setScroll(400)
+      we.emitTouch('touchstart', 1)
+      we.smReply._waits = null
+      we.octx.__render(wge, we.pinned)
+      we.advance(9900)
+      const at9900 = [!!wge._heightHeld, we.getScrollWrites()]
+      we.advance(100)
+      const at10000 = [wge._heightHeld ?? null, we.getScrollWrites(), we.activeTimers()]
+
+      check(
+        'keep place: nested scroll ignored, continued movement extends hold, touch-only holds through 200 ms until cancel, and lost touch expires at 10 s',
+        { afterNested, afterBody, continued: [at200, at300, at400], cancel: [duringTouchOnly, afterCancel], expiry: [at9900, at10000] },
+        {
+          afterNested: [null, [-26]],
+          afterBody: [true, [-26]],
+          continued: [[true, []], [true, []], [null, [-26], 0]],
+          cancel: [[true, [], 1], [null, [-26], 0]],
+          expiry: [[true, []], [null, [-26], 0]],
+        }
+      )
+    }
+
+    // 8. Release edges (review 5): partial/full/subpixel native residual asks only for the rest,
+    //    folded/multi-column/hidden/returned-to-view hosts clear without scrolling, and two boxes
+    //    held above release together with fresh baselines
+    {
+      const releaseWithAbsorbed = absorbed => {
+        const w = orderWorld({ fakeClock: true })
+        const wg = w.getWidget()
+        w.setScroll(400)
+        w.emitScroll()
+        w.smReply._waits = null
+        w.octx.__render(wg, w.pinned)
+        const origRemove = wg.removeAttribute.bind(wg)
+        wg.removeAttribute = k => {
+          origRemove(k)
+          if (k == 'data-height-held') w.scrollBy(-absorbed)
+        }
+        w.advance(200)
+        return [wg._heightHeld ?? null, w.getScrollWrites()]
+      }
+      const releaseHost = mutate => {
+        const w = orderWorld({ fakeClock: true })
+        const wg = w.getWidget()
+        w.setScroll(400)
+        w.emitScroll()
+        w.smReply._waits = null
+        w.octx.__render(wg, w.pinned)
+        mutate(w)
+        w.advance(200)
+        return [wg._heightHeld ?? null, wg.hasAttribute('data-height-held'), wg.style.getPropertyValue('--todoer-held-height'), w.getScrollWrites()]
+      }
+      const w2 = orderWorld({ fakeClock: true })
+      const a = w2.getWidget()
+      const b = w2.addWidget('w2', {}, 220)
+      w2.octx.__render(b, w2.pinned)
+      w2.setScroll(500)
+      w2.emitScroll()
+      w2.smReply._waits = null
+      w2.octx.__render(a, w2.pinned)
+      w2.octx.__render(b, w2.pinned)
+      const twoHeld = [w2.win._todoer_reader.held.size, w2.activeTimers(), w2.getScrollWrites()]
+      w2.advance(200)
+      const twoReleased = [
+        a._heightHeld ?? null,
+        b._heightHeld ?? null,
+        w2.win._todoer_reader.held.size,
+        w2.activeTimers(),
+        w2.getScrollWrites(),
+        w2.getScroll(),
+      ]
+      check(
+        'keep place: release writes only unabsorbed residual, skips hidden/multi-column/in-view hosts, and releases two boxes together',
+        {
+          residuals: [releaseWithAbsorbed(19), releaseWithAbsorbed(26), releaseWithAbsorbed(25.58)],
+          hosts: [
+            releaseHost(w => w.superContainer.classList.add('hidden')),
+            releaseHost(w => w.column.classList.add('multi-column')),
+            releaseHost(w => w.column.classList.add('hidden')),
+            releaseHost(w => w.setScroll(0)),
+          ],
+          twoHeld,
+          twoReleased,
+        },
+        {
+          residuals: [[null, [-7]], [null, []], [null, []]],
+          hosts: [
+            [null, false, '', []],
+            [null, false, '', []],
+            [null, false, '', []],
+            [null, false, '', []],
+          ],
+          twoHeld: [2, 1, []],
+          twoReleased: [null, null, 0, 0, [-26, -26], 448],
+        }
+      )
+    }
+
+    // 9. At-rest correction guards (review 0): writes for shown single-column list wholly above
+    //    (shrink & grow); skips first draw into empty element, hidden/folded hosts (alone or
+    //    alongside a shown copy), multi-column layout, partial visibility, and zero residual
+    {
+      // (a) shown list wholly above at rest: shrink -26, then grow +26
+      const wa = orderWorld({ fakeClock: true })
+      const wga = wa.getWidget()
+      wa.setScroll(400)
+      wa.smReply._waits = null
+      wa.octx.__render(wga, wa.pinned)
+      wa.smReply._waits = 'reply'
+      wa.octx.__render(wga, wa.pinned)
+      const aboveRest = [wa.getScrollWrites(), wa.getScroll()]
+
+      // (b) first draw into an empty element above viewport writes nothing
+      const wf = orderWorld({ fakeClock: true })
+      wf.setScroll(400)
+      const fresh = wf.addWidget('w_fresh', {}, 100)
+      wf.octx.__render(fresh, wf.pinned)
+      const firstDraw = wf.getScrollWrites()
+
+      // (c) hidden hosts: folded alone, hidden column alone, and shown + folded copies together
+      const runRestGuard = setup => {
+        const w = orderWorld({ fakeClock: true })
+        const wg = w.getWidget()
+        w.setScroll(400)
+        setup(w, wg)
+        w.smReply._waits = null
+        w.octx.__render(wg, w.pinned)
+        return w.getScrollWrites()
+      }
+      const foldedAlone = runRestGuard(w => w.superContainer.classList.add('hidden'))
+      const hiddenCol = runRestGuard(w => w.column.classList.add('hidden'))
+      const twoCols = runRestGuard(w => w.column.classList.add('multi-column'))
+      const partialView = runRestGuard(w => w.setScroll(140)) // top -40, bottom +38 > 0
+      const zeroResidual = runRestGuard((w, wg) => {
+        wg._onRemoveChild = c => { if (c._cls.has('list')) w.scrollBy(-26) }
+      })
+
+      // shown + folded copy in the same column: only the shown one writes (-26 once)
+      const wm = orderWorld({ fakeClock: true })
+      const foldedBox = new OrderElem('div')
+      foldedBox.className = 'super-container hidden'
+      wm.column.appendChild(foldedBox)
+      const wFolded = wm.addWidget('w_folded', {}, 100)
+      foldedBox.appendChild(wFolded)
+      wm.octx.__render(wFolded, wm.pinned)
+      wm.setScroll(400)
+      wm.smReply._waits = null
+      wm.octx.__render(wm.getWidget(), wm.pinned)
+      wm.octx.__render(wFolded, wm.pinned)
+      const shownPlusFolded = wm.getScrollWrites()
+
+      check(
+        'keep place (at rest): writes for shown list wholly above and skips first draw, hidden/folded, multi-column, partial view, and zero residual',
+        { aboveRest, firstDraw, foldedAlone, hiddenCol, twoCols, partialView, zeroResidual, shownPlusFolded },
+        {
+          aboveRest: [[-26, 26], 400],
+          firstDraw: [],
+          foldedAlone: [],
+          hiddenCol: [],
+          twoCols: [],
+          partialView: [],
+          zeroResidual: [],
+          shownPlusFolded: [-26],
+        }
+      )
+    }
+
+    // 10. Stage 1a: correction and height-hold run ONLY on Body (old apps without _scroller
+    //    included); on any distinct scroller __render skips bottom_before (undefined, not false),
+    //    never starts _reader_scrolling, never holds height, and makes zero writes to body or alt
+    {
+      const runMode = scrollerMode => {
+        const w = orderWorld({ fakeClock: true, scrollerMode })
+        const wg = w.getWidget()
+        const initialWatch = [
+          !!w.win._todoer_reader,
+          ['touchstart', 'touchmove', 'touchend', 'touchcancel'].map(t => w.winListeners.get(t)?.length ?? 0),
+          w.docListeners.get('scroll')?.length ?? 0,
+        ]
+        // distinct coordinates so body and alt cannot hide a stray read or write
+        w.setScroll(400)
+        w.setAltScroll(900)
+        // at rest: remove one row above viewport (pageTop 100 - scroll 400/900 => bottom <= 0)
+        let restRectReads = 0
+        wg._onRect = () => { restRectReads++ }
+        w.smReply._waits = null
+        w.octx.__render(wg, w.pinned)
+        wg._onRect = null
+        const afterRest = [
+          w.rowNames(),
+          w.computedHeight(wg),
+          wg.hasAttribute('data-height-held'),
+          restRectReads > 0,
+          w.getScrollWrites(),
+          w.getAltScrollWrites(),
+          w.getScroll(),
+          w.getAltScroll(),
+        ]
+        w.resetScrollWrites()
+        // under a moving finger: remove a second row
+        let dragRectReads = 0
+        wg._onRect = () => { dragRectReads++ }
+        w.emitTouch('touchstart', 1)
+        w.emitScroll(scrollerMode == 'alt' ? w.alt : w.body)
+        w.smTwo.tags = []
+        w.octx.__render(wg, w.pinned)
+        wg._onRect = null
+        const duringFinger = [
+          w.rowNames(),
+          w.computedHeight(wg),
+          !!wg._heightHeld,
+          wg.hasAttribute('data-height-held'),
+          dragRectReads > 0,
+          w.getScrollWrites(),
+          w.getAltScrollWrites(),
+          w.activeTimers(),
+        ]
+        w.emitTouch('touchend', 0)
+        w.advance(200)
+        const afterQuiet = [
+          w.computedHeight(wg),
+          !!wg._heightHeld,
+          !!w.win._todoer_reader,
+          w.getScrollWrites(),
+          w.getAltScrollWrites(),
+          w.getScroll(),
+          w.getAltScroll(),
+          w.activeTimers(),
+        ]
+        return { initialWatch, afterRest, duringFinger, afterQuiet }
+      }
+      const bodyExpected = {
+        initialWatch: [true, [1, 1, 1, 1], 1],
+        afterRest: [['#sm_two', '#sm_one'], 52, false, true, [-26], [], 374, 900],
+        duringFinger: [['#sm_one'], 52, true, true, true, [], [], 1],
+        afterQuiet: [26, false, true, [-26], [], 348, 900, 0],
+      }
+      check(
+        'keep place (stage 1a): correction and hold run on absent/body scroller and are skipped completely on a distinct scroller',
+        { absent: runMode('absent'), body: runMode('body'), alt: runMode('alt') },
+        {
+          absent: bodyExpected,
+          body: bodyExpected,
+          alt: {
+            initialWatch: [false, [0, 0, 0, 0], 0],
+            afterRest: [['#sm_two', '#sm_one'], 52, false, false, [], [], 400, 900],
+            duringFinger: [['#sm_one'], 26, false, false, false, [], [], 0],
+            afterQuiet: [26, false, false, [], [], 400, 900, 0],
+          },
+        }
+      )
     }
   }
   // ---- Do-not-disturb mode (per device, localStorage only) -------------------------------------
@@ -48478,5 +49325,489 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       },
       { functionsPattern: true, visibleUnder1500: true, noVoiceVisible: true, missingRef: [] }
     )
+  }
+
+  // ---- Stage 1a: combined strict-scope parse & function-local window._scroller?.() lookup ------
+  {
+    const coreSrc = fs.readFileSync(path.join(__dirname, '..', 'util', 'core.js'), 'utf8')
+    const kbSrc = fs.readFileSync(path.join(__dirname, '..', 'key_buttons.js'), 'utf8')
+    const talkerSrc = fs.readFileSync(path.join(__dirname, '..', 'talker.js'), 'utf8')
+    let coreTodoerOk = false
+    let allFourOk = false
+    try {
+      new vm.Script('"use strict";\n(function(){\n' + coreSrc + '\n;\n' + src + '\n})', { filename: 'core+todoer.js' })
+      coreTodoerOk = true
+    } catch (e) {}
+    try {
+      new vm.Script(
+        '"use strict";\n(function(){\n' + [coreSrc, src, kbSrc, talkerSrc].join('\n;\n') + '\n})',
+        { filename: 'core+todoer+key_buttons+talker.js' }
+      )
+      allFourOk = true
+    } catch (e) {}
+    check('scroller lookup: combined item sources parse in one strict scope without top-level collisions', [coreTodoerOk, allFourOk], [true, true])
+
+    // helper creating distinct body and alt scrollers with stray-write tracking
+    const makePair = (mode, bodyInit, altInit) => {
+      let bodyTop = bodyInit
+      let altTop = altInit
+      const writes = { body: [], alt: [] }
+      const mk = (key, get, set) => ({
+        get scrollTop() { return get() },
+        set scrollTop(v) { writes[key].push(['set', v]); set(v) },
+        scrollTo(x, y) { writes[key].push(['to', x, y]); set(y) },
+      })
+      const body = mk('body', () => bodyTop, v => { bodyTop = v })
+      const alt = mk('alt', () => altTop, v => { altTop = v })
+      const win = {}
+      if (mode == 'body') win._scroller = () => body
+      if (mode == 'alt') win._scroller = () => alt
+      return {
+        body, alt, win, writes,
+        tops: () => [bodyTop, altTop],
+        setTops: (b, a) => { bodyTop = b; altTop = a },
+        resetWrites: () => { writes.body.length = 0; writes.alt.length = 0 },
+      }
+    }
+
+    // 1. _hold_scroll: Body 500 / Alt 811 -> target 200; also inactive already at target 200;
+    //    and captured document scroll drift restores active alone with zero writes to inactive
+    {
+      const out = {}
+      for (const mode of ['absent', 'body', 'alt']) {
+        const p = makePair(mode, 500, 811)
+        const docScroll = []
+        const winListeners = []
+        const timers = []
+        const ctx = {
+          window: Object.assign(p.win, {
+            _todoer_windows: {},
+            addEventListener: (t, fn) => winListeners.push([t, fn]),
+            removeEventListener: () => {},
+          }),
+          document: {
+            body: p.body,
+            addEventListener: (t, fn) => { if (t == 'scroll') docScroll.push(fn) },
+            removeEventListener: () => {},
+          },
+          visualViewport: { addEventListener: () => {}, removeEventListener: () => {} },
+          _send_account: () => 'u1',
+          _notify_account_left: () => false,
+          setTimeout: fn => { timers.push(fn); return timers.length },
+          clearTimeout: () => {},
+          Math,
+        }
+        vm.createContext(ctx)
+        vm.runInContext(optConsts(['SEND_HOLD_MS', 'SEND_HOLD_STEP_MS']) + pick(['_send_steps', '_hold_scroll']).join('\n'), ctx)
+        ctx._hold_scroll(200)
+        const afterInit = [p.tops(), p.writes.body.length, p.writes.alt.length]
+        // drift active away to 350 and fire captured scroll -> restores active to 200 without touching inactive
+        p.resetWrites()
+        if (mode == 'alt') p.setTops(500, 350)
+        else p.setTops(350, 811)
+        docScroll[0]()
+        const afterDrift = [p.tops(), p.writes.body.length, p.writes.alt.length]
+        // inactive already at target 200, active at 500 -> moves active alone, zero writes to inactive
+        p.resetWrites()
+        if (mode == 'alt') p.setTops(200, 500)
+        else p.setTops(500, 200)
+        ctx._hold_scroll(200)
+        const inactiveAtTarget = [p.tops(), p.writes.body.length, p.writes.alt.length]
+        out[mode] = { afterInit, afterDrift, inactiveAtTarget }
+      }
+      check('_hold_scroll: writes active scroller alone across absent/body/alt including inactive already at target', out, {
+        absent: { afterInit: [[200, 811], 1, 0], afterDrift: [[200, 811], 1, 0], inactiveAtTarget: [[200, 200], 1, 0] },
+        body: { afterInit: [[200, 811], 1, 0], afterDrift: [[200, 811], 1, 0], inactiveAtTarget: [[200, 200], 1, 0] },
+        alt: { afterInit: [[500, 200], 0, 1], afterDrift: [[500, 200], 0, 1], inactiveAtTarget: [[200, 200], 0, 1] },
+      })
+    }
+
+    // 2. _row_view_top & 3. _move_to_row (with _scroll_to absent to exercise scroller.scrollTo fallback)
+    {
+      const outTop = {}
+      const outMove = {}
+      for (const mode of ['absent', 'body', 'alt']) {
+        const p = makePair(mode, 500, 811)
+        const ctx = {
+          window: Object.assign(p.win, { _todoer_windows: { hold: () => {} } }),
+          document: { body: p.body, querySelector: s => (s == '.header' ? { offsetTop: 600 } : null), querySelectorAll: () => [] },
+          innerHeight: 800,
+          _bin_row: () => ({ row: { getBoundingClientRect: () => ({ top: 1200, bottom: 1230, height: 30, left: 0, right: 300 }) } }),
+          Math,
+          Infinity,
+        }
+        vm.createContext(ctx)
+        vm.runInContext(
+          optConsts(['SEND_ROW_EDGE', 'SEND_ROW_FOOT', 'SEND_ROW_DEPTH', '_ROW_STRIP_SEL']) +
+            pick(['_row_strip_top', '_row_view_foot', '_row_view_top', '_move_to_row']).join('\n'),
+          ctx
+        )
+        const expectedY = mode == 'alt' ? 811 + 1200 : 500 + 1200
+        const expectedTo = Math.max(600, Math.round(expectedY + 30 - Math.min(0.8 * 800, 800 - 64)))
+        const gotTop = ctx._row_view_top({ id: 'r1' }, mode == 'alt' ? 811 : 500)
+        outTop[mode] = [gotTop === expectedTo, p.writes.body.length, p.writes.alt.length]
+        ctx._move_to_row({ id: 'r1' })
+        outMove[mode] = [p.tops(), p.writes.body.length, p.writes.alt.length]
+      }
+      const expBodyTo = Math.max(600, Math.round(1700 + 30 - 640))
+      const expAltTo = Math.max(600, Math.round(2011 + 30 - 640))
+      check('_row_view_top & _move_to_row: read and fall back to active scroller alone across absent/body/alt', [outTop, outMove], [
+        { absent: [true, 0, 0], body: [true, 0, 0], alt: [true, 0, 0] },
+        { absent: [[expBodyTo, 811], 1, 0], body: [[expBodyTo, 811], 1, 0], alt: [[500, expAltTo], 0, 1] },
+      ])
+    }
+
+    // 4. _select_item (linked-window branch captures active scroller.scrollTop for _hold_scroll)
+    {
+      const out = {}
+      for (const mode of ['absent', 'body', 'alt']) {
+        const p = makePair(mode, 500, 811)
+        const held = []
+        const ctx = {
+          window: Object.assign(p.win, {
+            _todoer_windows: { hidden: false, acted: 1, hold: null, peers: new Map([['p2', { target: 'x' }]]), shown: null },
+          }),
+          document: { body: p.body },
+          _notify_fixed_view: () => false,
+          _notify_account_left: () => false,
+          _bin_row: () => ({ row: {} }),
+          _send_partner: () => 'p2',
+          _window_target: () => ({ id: 'cur' }),
+          _send_account: () => 'u1',
+          _hold_scroll: y => { held.push(y); return () => {} },
+          MindBox: { elem: { blur() {} }, set() {} },
+          SEND_LIST_QUERY: '#_pin',
+          _send_ask: () => {},
+          _sync_marks: () => {},
+          _bin_buttons: () => {},
+          _selected_item: () => null,
+          _update_dom: () => ({ then() {} }),
+          _row_view_top: (_it, y) => y,
+          _move_to_row: () => {},
+        }
+        vm.createContext(ctx)
+        vm.runInContext(pick(['_select_item']).join('\n'), ctx)
+        ctx._select_item({ id: 'i1', saved_id: 's1' })
+        out[mode] = [held, p.writes.body.length, p.writes.alt.length]
+      }
+      check('_select_item: linked-window branch reads active scroller.scrollTop alone across absent/body/alt', out, {
+        absent: [[500], 0, 0],
+        body: [[500], 0, 0],
+        alt: [[811], 0, 0],
+      })
+    }
+
+    // 5. _select_next (remote clear hold AND local clear scroller.scrollTo fallback)
+    // 6. _send_take_query (clearing fallback scroller.scrollTo)
+    // 7. _light_line (off-band calculation + scroller.scrollTo fallback)
+    // 8. _start_windows (peer-cleared onmessage hold check)
+    // 9. _edit_item (already-editing textarea deferred scroll check)
+    // 10. _notify_show_here (off-band calculation + scroller.scrollTo fallback)
+    async_rows.push((async () => {
+      // 5. _select_next
+      {
+        const out = {}
+        for (const mode of ['absent', 'body', 'alt']) {
+          const p = makePair(mode, 500, 811)
+          const held = []
+          const ctx = {
+            window: Object.assign(p.win, { _todoer_windows: { hold() {}, hidden: false } }),
+            document: { body: p.body, activeElement: null, querySelector: s => (s == '.header' ? { offsetTop: 600 } : null) },
+            _hold_scroll: y => held.push(y),
+            _send_ask: () => {},
+            _select_item: () => {},
+            MindBox: { elem: {}, clear() {} },
+            Promise,
+            Array,
+          }
+          vm.createContext(ctx)
+          vm.runInContext(pick(['_select_next']).join('\n'), ctx)
+          // remote clear: active > 600 (900), inactive <= 600 (100) -> holds 900
+          p.setTops(mode == 'alt' ? 100 : 900, mode == 'alt' ? 900 : 100)
+          await ctx._select_next(null, true, undefined, 'remote')
+          // remote clear: active <= 600 (100), inactive > 600 (900) -> does NOT hold
+          p.setTops(mode == 'alt' ? 900 : 100, mode == 'alt' ? 100 : 900)
+          await ctx._select_next(null, true, undefined, 'remote')
+          // local clear with _scroll_to absent: active 500/811 -> scrolls active to 600, inactive untouched (and again with inactive already at 600)
+          p.resetWrites()
+          p.setTops(500, 811)
+          await ctx._select_next(null, true, undefined, true)
+          const local1 = [p.tops(), p.writes.body.length, p.writes.alt.length]
+          p.resetWrites()
+          p.setTops(mode == 'alt' ? 600 : 500, mode == 'alt' ? 811 : 600)
+          await ctx._select_next(null, true, undefined, true)
+          const local2 = [p.tops(), p.writes.body.length, p.writes.alt.length]
+          out[mode] = { held, local1, local2 }
+        }
+        check('_select_next: remote clear hold and local clear scrollTo target active scroller alone across absent/body/alt', out, {
+          absent: { held: [900], local1: [[600, 811], 1, 0], local2: [[600, 600], 1, 0] },
+          body: { held: [900], local1: [[600, 811], 1, 0], local2: [[600, 600], 1, 0] },
+          alt: { held: [900], local1: [[500, 600], 0, 1], local2: [[600, 600], 0, 1] },
+        })
+      }
+
+      // 6. _send_take_query (clearing fallback scroller.scrollTo)
+      {
+        const out = {}
+        for (const mode of ['absent', 'body', 'alt']) {
+          const p = makePair(mode, 500, 811)
+          const now = 10000
+          const windows = {
+            me: 'w1',
+            peers: new Map([['p2', { seen: now, on: true, prov: false, to: 'w1' }]]),
+            pending: null,
+            sel: null,
+            seen_at: 0,
+            last: '',
+            reported: '',
+            shown: null,
+            ask_link: 0,
+            hold() {},
+            say() {},
+          }
+          const ctx = {
+            window: Object.assign(p.win, { _todoer_windows: windows }),
+            document: { body: p.body, activeElement: null, querySelector: s => (s == '.header' ? { offsetTop: 600 } : null) },
+            MindBox: { elem: { blur() {} }, get: () => '#x', clear() {}, set() {} },
+            _notify_fixed_view: () => false,
+            _notify_account_left: () => false,
+            Date: { now: () => now },
+            Number,
+            Math,
+            SEND_TAKE_MS: 5000,
+            SEND_STALE_MS: 10000,
+            _send_beats: () => true,
+            _send_since: () => 1,
+            _send_peer: () => true,
+            _send_partner: () => 'p2',
+            _window_target: () => ({ saved_id: 's1' }),
+            _send_cancel: () => {},
+            _send_sync_shown: () => true,
+            _sync_marks: () => {},
+            _bin_buttons: () => {},
+            _selected_item: () => null,
+            _send_target_id: () => null,
+          }
+          vm.createContext(ctx)
+          vm.runInContext(pick(['_send_take_query']).join('\n'), ctx)
+          const ok = ctx._send_take_query({ id: 'p2', to: 'w1', tag: '', item: 's1', n: 1, at: now + 1 })
+          out[mode] = [ok, p.tops(), p.writes.body.length, p.writes.alt.length]
+        }
+        check('_send_take_query: clearing branch falls back to active scroller.scrollTo alone across absent/body/alt', out, {
+          absent: [true, [600, 811], 1, 0],
+          body: [true, [600, 811], 1, 0],
+          alt: [true, [500, 600], 0, 1],
+        })
+      }
+
+      // 7. _light_line (off-band scroll read + scrollTo fallback)
+      {
+        const out = {}
+        for (const mode of ['absent', 'body', 'alt']) {
+          const p = makePair(mode, 500, 811)
+          const contentEl = { removeAttribute() {}, setAttribute() {}, offsetWidth: 100 }
+          const targetEl = { getAttribute: () => 'i1', querySelector: s => (s == '.item > .content' ? contentEl : null) }
+          const ctx = {
+            window: Object.assign(p.win, { _todoer_windows: { light: null } }),
+            document: {
+              body: p.body,
+              head: { appendChild() {} },
+              getElementById: () => ({ textContent: '' }),
+              createElement: () => ({ id: '', textContent: '' }),
+              querySelector: s => (s.includes('.container.target') ? targetEl : null),
+            },
+            CSS: { highlights: new Map() },
+            Highlight: function (...args) { this.ranges = args },
+            _clear_line_light: () => {},
+            _line_range: () => ({ range: { getBoundingClientRect: () => ({ top: 900, bottom: 924, height: 24 }) }, rest: [], lit: null }),
+            _dim_line_marks: () => {},
+            _LINE_DIM_ATTR: 'data-d',
+            _LINE_LIT_ATTR: 'data-l',
+            _LINE_HL: 'hl',
+            _LINE_HL_CSS: '',
+            _update_dom: () => Promise.resolve(),
+            visualViewport: { height: 750 },
+            innerHeight: 750,
+            Math,
+            String,
+          }
+          vm.createContext(ctx)
+          vm.runInContext(pick(['_light_line']).join('\n'), ctx)
+          ctx._light_line({ id: 'i1', text: 'only line' }, 'only line')
+          await Promise.resolve()
+          out[mode] = [p.tops(), p.writes.body.length, p.writes.alt.length]
+        }
+        // to = scrollTop + 900 - 750 / 3 = scrollTop + 650
+        check('_light_line: reads and falls back to active scroller alone across absent/body/alt', out, {
+          absent: [[1150, 811], 1, 0],
+          body: [[1150, 811], 1, 0],
+          alt: [[500, 1461], 0, 1],
+        })
+      }
+
+      // 8. _start_windows (peer-cleared onmessage hold check)
+      {
+        const out = {}
+        for (const mode of ['absent', 'body', 'alt']) {
+          const p = makePair(mode, 500, 811)
+          const held = []
+          let channel = null
+          const now = 50000
+          class FakeBC {
+            constructor() { channel = this }
+            postMessage() {}
+          }
+          const ctx = {
+            window: Object.assign(p.win, { addEventListener() {}, removeEventListener() {} }),
+            document: { body: p.body, hasFocus: () => false, addEventListener() {}, removeEventListener() {}, querySelector: s => (s == '.header' ? { offsetTop: 600 } : null) },
+            BroadcastChannel: FakeBC,
+            visualViewport: { addEventListener() {} },
+            _notify_fixed_view: () => false,
+            _notify_account_left: () => false,
+            _notifier_id: () => 'w1',
+            _send_account: () => 'u1',
+            _send_on: () => false,
+            _send_since: () => 1,
+            _send_linked: () => true,
+            _send_partner: () => 'p2',
+            _send_peer: () => null,
+            _send_beats: () => true,
+            _send_cancel: () => {},
+            _send_take: () => {},
+            _send_take_query: () => {},
+            _set_shown: () => {},
+            _send_sync_shown: () => true,
+            _send_toggle: () => {},
+            _send_retire: () => {},
+            _send_link: () => null,
+            _send_same_link: () => true,
+            _send_ask: () => {},
+            _send_press: () => {},
+            _window_target: () => null,
+            _hold_scroll: y => held.push(y),
+            _bin_buttons: () => {},
+            _selected_item: () => null,
+            _wrap_click: () => {},
+            _handle_tag_click: () => {},
+            _handle_number_click: () => {},
+            Date: { now: () => now },
+            setInterval: () => 1,
+            setTimeout: () => 1,
+            clearTimeout: () => {},
+            Map, Set, Number, Math, Object, Array,
+            SEND_CHANNEL: 'ch',
+            SEND_STALE_MS: 10000,
+            SEND_TAKE_MS: 5000,
+            SEND_HELLO_MS: 5000,
+            SEND_LOG_START_MS: 30000,
+            SEND_LOG_LIMIT_MS: 600000,
+            RESUME_GAP_MS: 90000,
+            SEND_KEY: 'k',
+          }
+          vm.createContext(ctx)
+          vm.runInContext(pick(['_start_windows']).join('\n'), ctx)
+          ctx._start_windows()
+          // active > 600 (900), inactive <= 600 (100) -> holds 900
+          ctx.window._todoer_windows.peers.set('p2', { target: 't1', seen: now, on: true, prov: false, to: 'w1', since: 1, used: 1, targetAt: now - 10 })
+          p.setTops(mode == 'alt' ? 100 : 900, mode == 'alt' ? 900 : 100)
+          channel.onmessage({ data: { type: 'selected', id: 'p2', uid: 'u1', at: now, target: null, item: null, on: true, to: 'w1', since: 1, used: 1 } })
+          // active <= 600 (100), inactive > 600 (900) -> does NOT hold
+          ctx.window._todoer_windows.peers.set('p2', { target: 't1', seen: now, on: true, prov: false, to: 'w1', since: 1, used: 1, targetAt: now - 10 })
+          p.setTops(mode == 'alt' ? 900 : 100, mode == 'alt' ? 100 : 900)
+          channel.onmessage({ data: { type: 'selected', id: 'p2', uid: 'u1', at: now + 1, target: null, item: null, on: true, to: 'w1', since: 1, used: 1 } })
+          out[mode] = [held, p.writes.body.length, p.writes.alt.length]
+        }
+        check('_start_windows: peer-cleared hold check reads active scroller alone across absent/body/alt', out, {
+          absent: [[900], 0, 0],
+          body: [[900], 0, 0],
+          alt: [[900], 0, 0],
+        })
+      }
+
+      // 9. _edit_item (already-editing textarea deferred scroll check)
+      {
+        const out = {}
+        for (const mode of ['absent', 'body', 'alt']) {
+          const p = makePair(mode, 200, 800)
+          const scrollCalls = []
+          const timers = []
+          const sup = { offsetTop: 1000 }
+          const textarea = { focus() {}, setSelectionRange() {}, value: '' }
+          const container = { getAttribute: () => 'i1', querySelector: s => (s == 'textarea' ? textarea : null), closest: () => sup }
+          const ctx = {
+            window: p.win,
+            document: { body: p.body, querySelector: s => (s == '.header' ? { offsetTop: 600 } : s == '.container.target' ? container : null) },
+            navigator: { maxTouchPoints: 0 },
+            visualViewport: { height: 800 },
+            setTimeout: fn => { timers.push(fn); return timers.length },
+            _update_dom: () => Promise.resolve(),
+            _scroll_to: y => scrollCalls.push(y),
+            _item: () => ({ id: 'i1', text: '' }),
+            _zwsp_offset: (_v, i) => i,
+            Array,
+            Math,
+          }
+          vm.createContext(ctx)
+          vm.runInContext(pick(['_edit_item']).join('\n'), ctx)
+          const item = { id: 'i1', text: '', select: () => true }
+          // active out of band (200), inactive in band (800) -> scrolls to 800
+          p.setTops(mode == 'alt' ? 800 : 200, mode == 'alt' ? 200 : 800)
+          ctx._edit_item(item, null)
+          await Promise.resolve()
+          timers.shift()()
+          // active in band (800), inactive out of band (200) -> no scroll
+          p.setTops(mode == 'alt' ? 200 : 800, mode == 'alt' ? 800 : 200)
+          ctx._edit_item(item, null)
+          await Promise.resolve()
+          timers.shift()()
+          out[mode] = [scrollCalls, p.writes.body.length, p.writes.alt.length]
+        }
+        check('_edit_item: deferred already-editing scroll check reads active scroller alone across absent/body/alt', out, {
+          absent: [[800], 0, 0],
+          body: [[800], 0, 0],
+          alt: [[800], 0, 0],
+        })
+      }
+
+      // 10. _notify_show_here (off-band check + scroller.scrollTo fallback)
+      {
+        const out = {}
+        for (const mode of ['absent', 'body', 'alt']) {
+          const p = makePair(mode, 200, 800)
+          const sup = {
+            offsetTop: 1000,
+            classList: { contains: c => c == 'target' },
+            querySelector: () => null,
+          }
+          const ctx = {
+            window: p.win,
+            document: { body: p.body, querySelector: s => (s == '.header' ? { offsetTop: 600 } : null) },
+            visualViewport: { height: 800 },
+            innerHeight: 800,
+            _update_dom: () => Promise.resolve(),
+            _item: () => ({ id: 'i1', text: '', elem: sup }),
+            Math,
+          }
+          vm.createContext(ctx)
+          vm.runInContext(pick(['_notify_show_here']).join('\n'), ctx)
+          // active in band (800), inactive out of band (200) -> zero writes
+          p.setTops(mode == 'alt' ? 200 : 800, mode == 'alt' ? 800 : 200)
+          ctx._notify_show_here({ id: 'i1' }, null)
+          await Promise.resolve()
+          const inBand = [p.tops(), p.writes.body.length, p.writes.alt.length]
+          // active out of band (200), inactive in band (800) -> writes 800 to active alone
+          p.setTops(mode == 'alt' ? 800 : 200, mode == 'alt' ? 200 : 800)
+          ctx._notify_show_here({ id: 'i1' }, null)
+          await Promise.resolve()
+          const outBand = [p.tops(), p.writes.body.length, p.writes.alt.length]
+          out[mode] = { inBand, outBand }
+        }
+        check('_notify_show_here: reads and falls back to active scroller alone across absent/body/alt', out, {
+          absent: { inBand: [[800, 200], 0, 0], outBand: [[800, 800], 1, 0] },
+          body: { inBand: [[800, 200], 0, 0], outBand: [[800, 800], 1, 0] },
+          alt: { inBand: [[200, 800], 0, 0], outBand: [[800, 800], 0, 1] },
+        })
+      }
+    })())
   }
 }

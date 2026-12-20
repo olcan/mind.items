@@ -619,13 +619,18 @@ function __render(widget, widget_item) {
   const { tags, snoozed, delegated, storage_key } = _widget_options(options)
   delete widget._renderOwed
   // THE READER'S PLACE (2026-12-19): the rebuild below can change the list's height, and WebKit
-  // does not anchor scroll in a scrolling body (the app's scroller), so what is read BELOW the
-  // widget jumps by that change. for an existing list (drawn here before, and not already held)
-  // in a shown single column, its bottom edge is measured here and again once the rows are
-  // rebuilt (see there); a hidden host (a folded item keeps its list mounted far off-screen),
-  // a multi-column layout and a first draw into an empty element are left alone: their bottoms
-  // say nothing of the reader
+  // does not anchor scroll in a scrolling body (the app's default scroller), so what is read BELOW
+  // the widget jumps by that change. this correction and hold run ONLY when the active scroller is
+  // document.body (old apps without window._scroller included); on any other scroller the list
+  // rebuilds plainly so native scroll anchoring is observed directly. for an existing list (drawn
+  // here before, and not already held) in a shown single column, its bottom edge is measured here
+  // and again once the rows are rebuilt (see there); a hidden host (a folded item keeps its list
+  // mounted far off-screen), a multi-column layout and a first draw into an empty element are left
+  // alone: their bottoms say nothing of the reader
+  const scroller = (typeof window != 'undefined' ? window._scroller?.() : null) ?? document.body
+  const on_body = scroller === document.body
   const bottom_before =
+    on_body &&
     !widget._heightHeld &&
     widget._storage_key !== undefined &&
     widget.closest?.('.column:not(.hidden):not(.multi-column)') &&
@@ -634,10 +639,10 @@ function __render(widget, widget_item) {
       : undefined
   // on the owner's phone the page still seemed to shift under a moving finger (2026-12-19:
   // "it seems to work if i'm not scrolling, if i'm scrolling it seems to still shift under my
-  // finger"). while scrolling is detected, a list wholly above the reader holds its prior outer
-  // height before teardown (so mid-render layout reads cannot temporarily shrink and clamp the
-  // scroll) and requests the correction once scrolling rests (see _hold_height)
-  const scrolling = typeof _reader_scrolling == 'function' && _reader_scrolling() // (starts the watch)
+  // finger"). while scrolling is detected on Body, a list wholly above the reader holds its prior
+  // outer height before teardown (so mid-render layout reads cannot temporarily shrink and clamp
+  // the scroll) and requests the correction once scrolling rests (see _hold_height)
+  const scrolling = on_body && typeof _reader_scrolling == 'function' && _reader_scrolling() // (starts the watch)
   if (scrolling && bottom_before <= 0) _hold_height(widget, getComputedStyle(widget).height)
   widget.querySelectorAll(':is(.list,.bin)')?.forEach(col => {
     col.sortable.destroy() // important, prevents flickering, see note below
@@ -2667,6 +2672,8 @@ function _extract_todo_snippet(item, cut = {}) {
 function _reader_scrolling() {
   let r = window._todoer_reader
   if (!r) {
+    // (outside a browser, as in the vault's reader of todo lists, there is no scrolling to watch)
+    if (typeof window.addEventListener != 'function' || typeof document.addEventListener != 'function') return false
     r = window._todoer_reader = { touches: 0, touched: 0, moved: 0, timer: null, held: new Set() }
     const opts = { capture: true, passive: true }
     const touch = e => ((r.touches = e.touches?.length ?? 0), (r.touched = Date.now()))
@@ -4450,10 +4457,11 @@ function _select_next(next, outcome, answered = outcome?._answered, clear = fals
       else _select_item(item)
       return
     }
+    const scroller = (typeof window != 'undefined' ? window._scroller?.() : null) ?? document.body
     const top = document.querySelector('.header')?.offsetTop ?? 0
     if (clear == 'remote') {
-      if (document.body.scrollTop > top && typeof _hold_scroll == 'function') {
-        _hold_scroll(document.body.scrollTop)
+      if (scroller.scrollTop > top && typeof _hold_scroll == 'function') {
+        _hold_scroll(scroller.scrollTop)
       }
       const cid = typeof clear_id == 'function' ? clear_id(answered) : clear_id
       if (cid && !window._todoer_windows?.hidden && typeof _send_ask == 'function') {
@@ -4466,7 +4474,7 @@ function _select_next(next, outcome, answered = outcome?._answered, clear = fals
     MindBox.clear()
     window._todoer_windows?.hold?.()
     if (typeof _scroll_to == 'function') _scroll_to(top)
-    else document.body.scrollTo(0, top)
+    else scroller.scrollTo(0, top)
   }
   const carried = typeof window._carry_input == 'function' ? window._carry_input(run) : run
   const waited = typeof outcome?.then == 'function'
@@ -7411,7 +7419,8 @@ function _send_take_query(message, until = null) {
     if (clearing) {
       MindBox.clear()
       const top = document.querySelector('.header')?.offsetTop ?? 0
-      typeof _scroll_to == 'function' ? _scroll_to(top) : document.body.scrollTo(0, top)
+      const scroller = (typeof window != 'undefined' ? window._scroller?.() : null) ?? document.body
+      typeof _scroll_to == 'function' ? _scroll_to(top) : scroller.scrollTo(0, top)
     } else MindBox.set(message.tag, { scroll: true })
   }
   const run = message.user === true && typeof window._carry_channel_input == 'function'
@@ -7706,8 +7715,9 @@ function _light_line(item, raw) {
     } else _clear_line_light()
     const r = range.getBoundingClientRect?.(), vh = typeof visualViewport != 'undefined' ? visualViewport?.height : innerHeight
     if (r?.height > 0 && vh > 0 && (r.top < 80 || r.bottom > vh - 60)) {
-      const to = Math.max(0, document.body.scrollTop + r.top - vh / 3)
-      typeof _scroll_to == 'function' ? _scroll_to(to) : document.body?.scrollTo?.(0, to)
+      const scroller = (typeof window != 'undefined' ? window._scroller?.() : null) ?? document.body
+      const to = Math.max(0, scroller.scrollTop + r.top - vh / 3)
+      typeof _scroll_to == 'function' ? _scroll_to(to) : scroller?.scrollTo?.(0, to)
     }
   })
 }
@@ -7916,7 +7926,8 @@ function _start_windows() {
     if (partner && !still_temp) _send_sync_shown(windows, partner)
     if (prevPeer?.target != null && nextTarget == null && !_window_target() && accepts(message.id) && ((message.type == 'selected' && !message.n && !message.item) || (message.type == 'took' && !matchedTook && !windows.shown))) {
       const top = document.querySelector('.header')?.offsetTop ?? 0
-      if (document.body.scrollTop > top) _hold_scroll(document.body.scrollTop)
+      const scroller = (typeof window != 'undefined' ? window._scroller?.() : null) ?? document.body
+      if (scroller.scrollTop > top) _hold_scroll(scroller.scrollTop)
     }
     if (lcChanged || yielded || look() != before || windows.shown !== prevShown) _bin_buttons(_selected_item())
     log_windows()
@@ -8029,9 +8040,10 @@ function _hold_scroll(top) {
   windows?.hold?.()
   const uid = _send_account()
   const vv = typeof visualViewport != 'undefined' ? visualViewport : null
+  const scroller = (typeof window != 'undefined' ? window._scroller?.() : null) ?? document.body
   const put = () => {
     if (_notify_account_left() || _send_account() !== uid) return end()
-    if (document.body.scrollTop != top) document.body.scrollTop = top
+    if (scroller.scrollTop != top) scroller.scrollTop = top
   }
   const inputs = ['wheel', 'touchstart', 'pointerdown', 'keydown', 'popstate', 'resize']
   const end = e => {
@@ -8100,7 +8112,8 @@ function _row_view_foot(box, strip = _row_strip_top(box)) {
 function _row_view_top(item, top) {
   const box = _bin_row(item)?.row?.getBoundingClientRect?.()
   if (!box || !box.height) return top
-  const y = box.top + document.body.scrollTop // the row's place in the page, whatever the position now
+  const scroller = (typeof window != 'undefined' ? window._scroller?.() : null) ?? document.body
+  const y = box.top + scroller.scrollTop // the row's place in the page, whatever the position now
   const strip = _row_strip_top(box)
   // wholly readable where the window stands: no move. The window's own upper edge, and the actual
   // top of the strip (the window's lower edge where none overlaps): the margins are for a row
@@ -8115,11 +8128,12 @@ function _row_view_top(item, top) {
 }
 
 function _move_to_row(item) {
-  const top = document.body.scrollTop
+  const scroller = (typeof window != 'undefined' ? window._scroller?.() : null) ?? document.body
+  const top = scroller.scrollTop
   const to = _row_view_top(item, top)
   if (to == top) return
   window._todoer_windows?.hold?.()
-  typeof _scroll_to == 'function' ? _scroll_to(to) : document.body.scrollTo(0, to)
+  typeof _scroll_to == 'function' ? _scroll_to(to) : scroller.scrollTo(0, to)
 }
 
 // opens `item` as this window's target and marks `selection` (or `_select_range` when `checked`)
@@ -8165,7 +8179,8 @@ function _select_item(item, selection, checked = false, force_other = false, edi
   if (to && listed && (shift || !mine || windows.peers.get(to)?.target)) {
     if (no_other) return false
     const acted = windows.acted
-    const top = document.body.scrollTop
+    const scroller = (typeof window != 'undefined' ? window._scroller?.() : null) ?? document.body
+    const top = scroller.scrollTop
     const uid = _send_account()
     const hold = mine ? _hold_scroll(top) : null
     if (mine) { MindBox.elem?.blur?.(); MindBox.set(_window_target(SEND_LIST_QUERY) ? '' : SEND_LIST_QUERY) }
@@ -8282,7 +8297,8 @@ function _edit_item(item, selection, checked = false) {
         if (!cur || cur.getAttribute('data-item-id') != item.id) return
         const sup = cur.closest?.('.super-container')
         const header = document.querySelector('.header')
-        if (sup && header && (sup.offsetTop < document.body.scrollTop || sup.offsetTop > document.body.scrollTop + visualViewport.height - 200))
+        const scroller = (typeof window != 'undefined' ? window._scroller?.() : null) ?? document.body
+        if (sup && header && (sup.offsetTop < scroller.scrollTop || sup.offsetTop > scroller.scrollTop + visualViewport.height - 200))
           _scroll_to(Math.max(header.offsetTop, sup.offsetTop - visualViewport.height / 4))
       }, 100)
     } else {
@@ -8408,9 +8424,10 @@ function _notify_show_here(item, line) {
     }
     const header = document.querySelector('.header')
     const vh = typeof visualViewport != 'undefined' && visualViewport ? visualViewport.height : typeof innerHeight == 'number' ? innerHeight : 0
-    if (vh > 0 && (sup.offsetTop < document.body.scrollTop || sup.offsetTop > document.body.scrollTop + vh - 200)) {
+    const scroller = (typeof window != 'undefined' ? window._scroller?.() : null) ?? document.body
+    if (vh > 0 && (sup.offsetTop < scroller.scrollTop || sup.offsetTop > scroller.scrollTop + vh - 200)) {
       const y = Math.max(header ? header.offsetTop : 0, sup.offsetTop - vh / 4)
-      typeof _scroll_to == 'function' ? _scroll_to(y) : document.body.scrollTo(0, y)
+      typeof _scroll_to == 'function' ? _scroll_to(y) : scroller.scrollTo(0, y)
     }
   })
 }

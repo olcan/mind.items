@@ -2106,7 +2106,8 @@ function key_buttons_create() {
     if (!line) return 0
     const reserve = keys.hidden ? 0 : KEY_BUTTONS_LOOK.size + 2 * KEY_BUTTONS_LOOK.above
     const by = key_buttons_clear(line, viewport, reserve, KEY_BUTTONS_CARET.margin)
-    if (by) document.body.scrollBy(0, by)
+    const scroller = (typeof window != 'undefined' ? window._scroller?.() : null) ?? document.body
+    if (by) scroller.scrollBy(0, by)
     return by
   }
 

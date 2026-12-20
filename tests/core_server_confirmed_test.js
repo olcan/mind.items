@@ -92,5 +92,100 @@ const fake = server_confirmed => {
       assert.equal(runs, 1, `${file} flag ${flag}: ran exactly once${callee ? ` (${callee})` : ''}`)
     }
   }
+  // MindBox scroll helpers (util/core.js, extracted by name): function-local window._scroller?.()
+  // lookup with document.body fallback. Verify absent, returning body, and returning a distinct
+  // element with different coordinates (both trigger and no-op directions, zero stray writes).
+  const mbSrc = core.match(/\nclass MindBox \{[\s\S]*\n\}\n?$/)
+  if (!mbSrc) throw new Error('class MindBox not found in util/core.js')
+  const makeMindBoxEnv = mode => {
+    const bodyWrites = []
+    const altWrites = []
+    let bodyTop = 0
+    let altTop = 0
+    const mkScroller = (get, set, writes) => ({
+      get scrollTop() { return get() },
+      set scrollTop(v) { writes.push(['scrollTop', v]); set(v) },
+      scrollTo(x, y) { writes.push(['scrollTo', x, y]); set(y) },
+      scrollBy(x, y) { writes.push(['scrollBy', x, y]) },
+    })
+    const body = mkScroller(() => bodyTop, v => { bodyTop = v }, bodyWrites)
+    const alt = mkScroller(() => altTop, v => { altTop = v }, altWrites)
+    const scrollCalls = []
+    const timers = []
+    const header = { offsetTop: 600 }
+    const superTarget = { offsetTop: 1000 }
+    const textarea = { focus() {}, setSelectionRange() {}, value: '' }
+    const containerTarget = {
+      getAttribute: () => 'it1',
+      querySelector: s => (s == 'textarea' ? textarea : null),
+      closest: s => (s == '.super-container' ? superTarget : null),
+    }
+    const document = {
+      body,
+      querySelector: s =>
+        s == '.header' ? header : s == '.super-container.target' ? superTarget : s == '.container.target' ? containerTarget : null,
+    }
+    const window = {}
+    if (mode == 'body') window._scroller = () => body
+    if (mode == 'alt') window._scroller = () => alt
+    const deps = {
+      window,
+      document,
+      navigator: { maxTouchPoints: 0 },
+      visualViewport: { height: 800 },
+      console: { warn() {}, error() {} },
+      setTimeout: fn => { timers.push(fn); return timers.length },
+      _scroll_to: y => scrollCalls.push(y),
+      _update_dom: () => Promise.resolve(),
+      _item: () => ({ text: '' }),
+      _zwsp_offset: (v, i) => i,
+    }
+    const MindBox = new Function(...Object.keys(deps), `${mbSrc[0]}\nreturn MindBox`)(...Object.values(deps))
+    return {
+      MindBox,
+      setTops: (active, inactive) => {
+        if (mode == 'alt') { altTop = active; bodyTop = inactive }
+        else { bodyTop = active; altTop = inactive }
+      },
+      flushTimers: () => { while (timers.length) timers.shift()() },
+      scrollCalls,
+      bodyWrites,
+      altWrites,
+    }
+  }
+  for (const mode of ['absent', 'body', 'alt']) {
+    // MindBox.scroll_to_header
+    const e1 = makeMindBoxEnv(mode)
+    e1.setTops(900, 100) // active > header (600), inactive <= header
+    e1.MindBox.scroll_to_header()
+    e1.setTops(100, 900) // active <= header, inactive > header -> must not scroll
+    e1.MindBox.scroll_to_header()
+    assert.deepEqual(e1.scrollCalls, [600], `scroll_to_header (${mode})`)
+    assert.deepEqual([e1.bodyWrites, e1.altWrites], [[], []], `scroll_to_header stray writes (${mode})`)
+
+    // MindBox.scroll_to_target (target=1000, header=600, vh=800 -> band [top, top+600])
+    const e2 = makeMindBoxEnv(mode)
+    e2.setTops(200, 800) // outside active band, inside inactive band -> scrolls to 800
+    e2.MindBox.scroll_to_target()
+    await Promise.resolve()
+    e2.setTops(800, 200) // inside active band, outside inactive band -> no scroll
+    e2.MindBox.scroll_to_target()
+    await Promise.resolve()
+    assert.deepEqual(e2.scrollCalls, [800], `scroll_to_target (${mode})`)
+    assert.deepEqual([e2.bodyWrites, e2.altWrites], [[], []], `scroll_to_target stray writes (${mode})`)
+
+    // MindBox.edit_target (already editing textarea -> deferred scroll check)
+    const e3 = makeMindBoxEnv(mode)
+    e3.setTops(200, 800)
+    e3.MindBox.edit_target()
+    await Promise.resolve()
+    e3.flushTimers()
+    e3.setTops(800, 200)
+    e3.MindBox.edit_target()
+    await Promise.resolve()
+    e3.flushTimers()
+    assert.deepEqual(e3.scrollCalls, [800], `edit_target (${mode})`)
+    assert.deepEqual([e3.bodyWrites, e3.altWrites], [[], []], `edit_target stray writes (${mode})`)
+  }
   console.log('core_server_confirmed_test: ok')
 })()
