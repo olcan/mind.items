@@ -24,6 +24,14 @@
     display: flex;
     flex-wrap: wrap;
   }
+  /* holds the widget's outer height across a rebuild while scrolling is detected (todoer.js,
+     _hold_height): !important overrides the template's inline height:auto without modifying inline
+     style (which the app's cache saves in _height), and visible clip clips vertically while
+     keeping the rows' -3/+4 px side overhang and flow around the number float */
+  #widget[data-height-held] {
+    height: var(--todoer-held-height) !important;
+    overflow: visible clip;
+  }
   #widget .list {
     width: 100%;
     box-sizing: border-box;

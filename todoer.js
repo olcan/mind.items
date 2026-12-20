@@ -620,16 +620,25 @@ function __render(widget, widget_item) {
   delete widget._renderOwed
   // THE READER'S PLACE (2026-12-19): the rebuild below can change the list's height, and WebKit
   // does not anchor scroll in a scrolling body (the app's scroller), so what is read BELOW the
-  // widget jumps by that change. for an existing list (drawn here before) in a shown single
-  // column, its bottom edge is measured here and again once the rows are rebuilt (see there);
-  // a hidden host (a folded item keeps its list mounted far off-screen), a multi-column layout
-  // and a first draw into an empty element are left alone: their bottoms say nothing of the reader
+  // widget jumps by that change. for an existing list (drawn here before, and not already held)
+  // in a shown single column, its bottom edge is measured here and again once the rows are
+  // rebuilt (see there); a hidden host (a folded item keeps its list mounted far off-screen),
+  // a multi-column layout and a first draw into an empty element are left alone: their bottoms
+  // say nothing of the reader
   const bottom_before =
+    !widget._heightHeld &&
     widget._storage_key !== undefined &&
     widget.closest?.('.column:not(.hidden):not(.multi-column)') &&
     !widget.closest('.super-container.hidden')
       ? widget.getBoundingClientRect?.()?.bottom
       : undefined
+  // on the owner's phone the page still seemed to shift under a moving finger (2026-12-19:
+  // "it seems to work if i'm not scrolling, if i'm scrolling it seems to still shift under my
+  // finger"). while scrolling is detected, a list wholly above the reader holds its prior outer
+  // height before teardown (so mid-render layout reads cannot temporarily shrink and clamp the
+  // scroll) and requests the correction once scrolling rests (see _hold_height)
+  const scrolling = typeof _reader_scrolling == 'function' && _reader_scrolling() // (starts the watch)
+  if (scrolling && bottom_before <= 0) _hold_height(widget, getComputedStyle(widget).height)
   widget.querySelectorAll(':is(.list,.bin)')?.forEach(col => {
     col.sortable.destroy() // important, prevents flickering, see note below
     col.remove()
@@ -1251,6 +1260,16 @@ function __render(widget, widget_item) {
     },
     onStart: e => {
       // debug('onStart', e.originalEvent.clientX, e.originalEvent.clientY)
+      // end any scroll hold on this widget before sizing the bins so a dragged row cannot reach
+      // a bin clipped below the held box; no scroll here since the reader is dragging in view
+      if (widget._heightHeld) {
+        delete widget._heightHeld
+        widget.removeAttribute('data-height-held')
+        widget.style.removeProperty('--todoer-held-height')
+        const r = typeof window != 'undefined' ? window._todoer_reader : null
+        r?.held?.delete(widget)
+        if (r?.held && !r.held.size && r.timer != null) { clearInterval(r.timer); r.timer = null }
+      }
       widget.classList.add('dragging')
       // hold the list's drag-start height so moving a row into a bin keeps the bins' height
       if (list.style) {
@@ -1427,14 +1446,15 @@ function __render(widget, widget_item) {
     if (typeof _bin_buttons == 'function') _bin_buttons(_selected_item())
   }
 
-  // the bin buttons follow the list as drawn: a row that came or went for the selected item
-  // (the reader's place, see above) for a list wholly above the reader, any movement of its
-  // bottom edge of at least 1 CSS px that remains after layout is requested of the scroll (none
-  // remains where the engine anchored). read here, before the work below can lay the page out
-  if (bottom_before <= 0) {
+  // (the reader's place, see above) for an unheld list wholly above the reader, any movement of
+  // its bottom edge of at least 1 CSS px that remains after layout is requested of the scroll
+  // (none remains where the engine anchored). read here, before the work below can lay the page
+  // out; a held box is skipped here and released once scrolling rests (see _hold_height)
+  if (!widget._heightHeld && bottom_before <= 0) {
     const moved = widget.getBoundingClientRect().bottom - bottom_before
     if (Math.abs(moved) >= 1) document.body.scrollTop += moved
   }
+  // the bin buttons follow the list as drawn: a row that came or went for the selected item
   if (typeof _bin_buttons == 'function') _bin_buttons(_selected_item())
   if (delegated && typeof _sync_item_meta == 'function') _sync_item_meta()
   if (typeof window != 'undefined' && window._todoer_after_render) window._todoer_after_render(widget, members)
@@ -2638,6 +2658,56 @@ function _extract_todo_snippet(item, cut = {}) {
   }
 
   return text
+}
+
+// whether the reader is scrolling the page: a finger is down (forgotten 10 s after its last
+// touch event, should its end never arrive), or the body moved within the last 150 ms (a finger's
+// momentum and a wheel keep it moving after the input). the first call starts the watch, so a
+// touch that began before it is not seen. the numbers are provisional
+function _reader_scrolling() {
+  let r = window._todoer_reader
+  if (!r) {
+    r = window._todoer_reader = { touches: 0, touched: 0, moved: 0, timer: null, held: new Set() }
+    const opts = { capture: true, passive: true }
+    const touch = e => ((r.touches = e.touches?.length ?? 0), (r.touched = Date.now()))
+    for (const type of ['touchstart', 'touchmove', 'touchend', 'touchcancel']) window.addEventListener(type, touch, opts)
+    document.addEventListener('scroll', e => e.target === document.body && (r.moved = Date.now()), opts)
+  }
+  const now = Date.now()
+  return (r.touches > 0 && now - r.touched < 10000) || now - r.moved < 150
+}
+
+// holds a rebuilt list's box at the height it had before the rebuild (`height`, its computed
+// value) while scrolling is detected, so that this rebuild does not change the widget's outer
+// height under a moving finger. the rows are rebuilt at once while the outer height waits
+// through a temporary attribute and CSS variable (todoer-widget.html), leaving inline height
+// and overflow untouched for the app's cache and custom styles. once scrolling has rested
+// (checked every 100 ms) every held box is released, and for a list still wholly above the
+// reader in a shown single column any remaining bottom-edge movement of at least 1 CSS px is
+// requested of the scroll (subject to scroll limits and later app scrolls)
+function _hold_height(widget, height) {
+  const r = window._todoer_reader
+  widget._heightHeld = true
+  widget.setAttribute('data-height-held', '')
+  widget.style.setProperty('--todoer-held-height', height)
+  r.held.add(widget)
+  r.timer ??= setInterval(() => {
+    if (_reader_scrolling()) return
+    clearInterval(r.timer)
+    r.timer = null
+    for (const w of r.held) {
+      const shown = w.closest('.column:not(.hidden):not(.multi-column)') && !w.closest('.super-container.hidden')
+      const bottom = shown ? w.getBoundingClientRect().bottom : undefined
+      delete w._heightHeld
+      w.removeAttribute('data-height-held')
+      w.style.removeProperty('--todoer-held-height')
+      if (bottom <= 0) {
+        const moved = w.getBoundingClientRect().bottom - bottom
+        if (Math.abs(moved) >= 1) document.body.scrollTop += moved
+      }
+    }
+    r.held.clear()
+  }, 100)
 }
 
 // runs the renders deferred by a drag or a pending press (see __render), each widget's with
