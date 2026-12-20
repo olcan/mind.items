@@ -4509,6 +4509,42 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
   }
 }
 
+// A RUNNING CHANGE ON A KEPT ROW (_busy_marks): a delegated row that is kept across a fold (its
+// widget is not among the mounted lists then) follows a change of its item's activity all the
+// same, so it is right when it shows again; a list that is not the delegated one is left alone
+{
+  const classesOf = () => new Set(['age', 'wake'])
+  const kept = classesOf(), other = classesOf()
+  const item = { id: 'bw', acting: '', running: false }
+  const markOf = classes => ({ classList: { toggle: (name, on) => void (on ? classes.add(name) : classes.delete(name)) }, closest: () => ({ getAttribute: () => 'bw' }) })
+  const widgetOf = (delegated, mark) => ({ _delegated: delegated, querySelectorAll: sel => (sel == '.list-item-container[data-id] mark.age.wake' ? [mark] : []) })
+  const widgets = [widgetOf(true, markOf(kept)), widgetOf(false, markOf(other))]
+  let published = 0
+  const busyCtx = vm.createContext({
+    document: { querySelectorAll: sel => (sel == '.todoer-widget' ? widgets : []) },
+    _mounted_lists: () => [], // folded: no list is mounted
+    _item: ref => (ref == 'bw' ? item : null),
+    _sync_item_meta: () => void published++,
+  })
+  vm.runInContext(pick(['_busy', '_busy_marks']).join('\n'), busyCtx)
+  const marks = vm.runInContext('_busy_marks', busyCtx)
+  const seen = () => [[...kept].join(' '), [...other].join(' ')]
+  item.acting = 'at work'
+  marks()
+  const acted = seen()
+  item.acting = ''
+  item.running = true
+  marks()
+  const running = seen()
+  item.running = false
+  marks()
+  check(
+    'running change: a delegated row kept across a fold follows its item (busy while acted on or running, not after), another list is left alone, and the line is published each time',
+    [acted, running, seen(), published],
+    [['age wake busy', 'age wake'], ['age wake busy', 'age wake'], ['age wake', 'age wake'], 3]
+  )
+}
+
 // THE DONE BIN (the owner, 2026-11-17: "done" never deletes, it always converts the todo to
 // #done, named or not, small or large). The drop's REAL handler runs here (the list's Sortable
 // onEnd inside __render): the widget is rendered over a stub DOM (elements that keep their

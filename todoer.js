@@ -5158,10 +5158,11 @@ function _busy(item) {
 }
 
 // the app's word that an item began or ended running or carrying a mark (`mindpage-running-change`):
-// the clock marks of mounted delegated rows and the selected todo's status line follow, without
-// drawing a list again
+// the clock marks of delegated rows and the selected todo's status line follow, without drawing a
+// list again. EVERY widget's rows, as _sync_marks does, not the mounted lists alone: a row that is
+// kept across a fold must be right when it shows again (the line is published for mounted lists)
 function _busy_marks() {
-  for (const widget of _mounted_lists()) {
+  for (const widget of document.querySelectorAll('.todoer-widget')) {
     if (!widget._delegated) continue
     for (const mark of widget.querySelectorAll('.list-item-container[data-id] mark.age.wake')) {
       const id = mark.closest('.list-item-container')?.getAttribute('data-id')
