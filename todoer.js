@@ -618,6 +618,18 @@ function __render(widget, widget_item) {
   const options = widget_item.store[widget.id]?.options ?? {}
   const { tags, snoozed, delegated, storage_key } = _widget_options(options)
   delete widget._renderOwed
+  // THE READER'S PLACE (2026-12-19): the rebuild below can change the list's height, and WebKit
+  // does not anchor scroll in a scrolling body (the app's scroller), so what is read BELOW the
+  // widget jumps by that change. for an existing list (drawn here before) in a shown single
+  // column, its bottom edge is measured here and again once the rows are rebuilt (see there);
+  // a hidden host (a folded item keeps its list mounted far off-screen), a multi-column layout
+  // and a first draw into an empty element are left alone: their bottoms say nothing of the reader
+  const bottom_before =
+    widget._storage_key !== undefined &&
+    widget.closest?.('.column:not(.hidden):not(.multi-column)') &&
+    !widget.closest('.super-container.hidden')
+      ? widget.getBoundingClientRect?.()?.bottom
+      : undefined
   widget.querySelectorAll(':is(.list,.bin)')?.forEach(col => {
     col.sortable.destroy() // important, prevents flickering, see note below
     col.remove()
@@ -1416,6 +1428,13 @@ function __render(widget, widget_item) {
   }
 
   // the bin buttons follow the list as drawn: a row that came or went for the selected item
+  // (the reader's place, see above) for a list wholly above the reader, any movement of its
+  // bottom edge of at least 1 CSS px that remains after layout is requested of the scroll (none
+  // remains where the engine anchored). read here, before the work below can lay the page out
+  if (bottom_before <= 0) {
+    const moved = widget.getBoundingClientRect().bottom - bottom_before
+    if (Math.abs(moved) >= 1) document.body.scrollTop += moved
+  }
   if (typeof _bin_buttons == 'function') _bin_buttons(_selected_item())
   if (delegated && typeof _sync_item_meta == 'function') _sync_item_meta()
   if (typeof window != 'undefined' && window._todoer_after_render) window._todoer_after_render(widget, members)
