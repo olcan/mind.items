@@ -1888,7 +1888,8 @@ class MindBox {
   // scroll to header if necessary
   static scroll_to_header() {
     const header = document.querySelector('.header')
-    if (document.body.scrollTop > header.offsetTop) _scroll_to(header.offsetTop)
+    const scroller = (typeof window != 'undefined' ? window._scroller?.() : null) ?? document.body
+    if (scroller.scrollTop > header.offsetTop) _scroll_to(header.offsetTop)
   }
   // scroll to target if necessary
   // waits for dom update in case target is changing, e.g. due to MindBox.set
@@ -1900,9 +1901,10 @@ class MindBox {
         return // no target (missing or modified during dispatch)
       }
       const header = document.querySelector('.header')
+      const scroller = (typeof window != 'undefined' ? window._scroller?.() : null) ?? document.body
       if (
-        target.offsetTop < document.body.scrollTop ||
-        target.offsetTop > document.body.scrollTop + visualViewport.height - 200
+        target.offsetTop < scroller.scrollTop ||
+        target.offsetTop > scroller.scrollTop + visualViewport.height - 200
       )
         _scroll_to(
           Math.max(
@@ -1972,11 +1974,12 @@ class MindBox {
         // already editing, just scroll, but dispatch to allow time to focus (just in case)
         setTimeout(() => {
           const header = document.querySelector('.header')
+          const scroller = (typeof window != 'undefined' ? window._scroller?.() : null) ?? document.body
           target = target.closest('.super-container') // for correct offsetTop
           if (
-            target.offsetTop < document.body.scrollTop ||
+            target.offsetTop < scroller.scrollTop ||
             target.offsetTop >
-              document.body.scrollTop + visualViewport.height - 200
+              scroller.scrollTop + visualViewport.height - 200
           )
             _scroll_to(
               Math.max(

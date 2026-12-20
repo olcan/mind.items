@@ -5974,6 +5974,48 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
     calm()
   }
 
+  // ---- scroller lookup in self.clear: absent, returning body, and returning a distinct element ---
+  {
+    calm()
+    const own_s = {}
+    const rs = evaluation(44, 'keys-id', own_s, turned('caret_clear', true))
+    rs('_on_welcome()')
+    const alt = new FakeNode('div')
+    const altScrolled = []
+    alt.scrollTop = 811
+    alt.scrollBy = (x, y) => { altScrolled.push([x, y]); alt.scrollTop += y }
+    page.body.scrollTop = 500
+    pointer.matches = true
+    focus(editor)
+    caret.line = low
+    viewport.height = 464
+    rs('window._key_buttons.show()')
+    const results = {}
+    for (const mode of ['absent', 'body', 'alt']) {
+      scrolled.length = 0
+      altScrolled.length = 0
+      page.body.scrollTop = 500
+      alt.scrollTop = 811
+      if (mode == 'absent') delete win._scroller
+      else if (mode == 'body') win._scroller = () => page.body
+      else win._scroller = () => alt
+      const moved = rs('window._key_buttons.clear()')
+      results[mode] = [moved, [...scrolled], [...altScrolled], page.body.scrollTop, alt.scrollTop]
+    }
+    delete win._scroller
+    rs('window._key_buttons.dispose()')
+    calm()
+    check(
+      'scroller lookup in self.clear: absent and body scroll body alone; distinct scroller scrolls alt alone with zero stray writes to body',
+      results,
+      {
+        absent: [308, [[0, 308]], [], 500, 811],
+        body: [308, [[0, 308]], [], 500, 811],
+        alt: [308, [], [[0, 308]], 500, 1119],
+      }
+    )
+  }
+
   if (failures) {
     console.log(`${failures} FAILED`)
     process.exit(1)

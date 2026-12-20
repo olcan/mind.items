@@ -20738,6 +20738,67 @@ async function main() {
     )
   }
 
+  // VR9: _talker_voice_scroll_range respects window._scroller?.() when distinct from document.body
+  //      (fixing retained-height Page where body.scrollHeight > body.clientHeight and Inner where
+  //      body does not overflow) while preserving the scrollingElement fallback in body mode and
+  //      when window._scroller is absent, with zero stray writes to inactive elements
+  {
+    const runCase = ({ mode, bodyOverflow, altHasScrollBy = true }) => {
+      const env = makeEnv({})
+      env.window.innerHeight = 912
+      const offRange = { getBoundingClientRect: () => ({ top: 900, bottom: 930, width: 200, height: 30 }) }
+      const calls = { body: [], html: [], alt: [] }
+      const mkBox = (key, initTop, sh, ch, hasScrollBy = true) => {
+        const el = { scrollHeight: sh, clientHeight: ch, scrollTop: initTop }
+        if (hasScrollBy) {
+          el.scrollBy = opts => {
+            const top = Number(opts?.top) || 0
+            calls[key].push(top)
+            el.scrollTop += top
+          }
+        }
+        return el
+      }
+      const bodyEl = mkBox('body', 500, bodyOverflow ? 5000 : 912, 912)
+      const htmlEl = mkBox('html', 700, 5000, 912)
+      const altEl = mkBox('alt', 811, 5000, 912, altHasScrollBy)
+      env.document.body = bodyEl
+      env.document.scrollingElement = htmlEl
+      if (mode == 'absent') delete env.window._scroller
+      else if (mode == 'body') env.window._scroller = () => bodyEl
+      else if (mode == 'alt') env.window._scroller = () => altEl
+      const ctx = env.load()
+      const ok = ctx._talker_voice_scroll_range(offRange, { panelTop: null })
+      return {
+        ok,
+        calls,
+        tops: [bodyEl.scrollTop, htmlEl.scrollTop, altEl.scrollTop],
+      }
+    }
+    const d = pure._talker_voice_scroll_delta({ top: 900, bottom: 930, width: 200, height: 30 }, 912, null)
+    check(
+      'VR9: _talker_voice_scroll_range targets distinct _scroller (even when body overflows) and keeps scrollingElement fallback for absent/body with zero stray writes',
+      {
+        absentBodyOverflows: runCase({ mode: 'absent', bodyOverflow: true }),
+        absentBodyFlat: runCase({ mode: 'absent', bodyOverflow: false }),
+        bodyOverflows: runCase({ mode: 'body', bodyOverflow: true }),
+        bodyFlatFallback: runCase({ mode: 'body', bodyOverflow: false }),
+        altBodyOverflows: runCase({ mode: 'alt', bodyOverflow: true }),
+        altBodyFlat: runCase({ mode: 'alt', bodyOverflow: false }),
+        altNoScrollBy: runCase({ mode: 'alt', bodyOverflow: true, altHasScrollBy: false }),
+      },
+      {
+        absentBodyOverflows: { ok: true, calls: { body: [d], html: [], alt: [] }, tops: [500 + d, 700, 811] },
+        absentBodyFlat: { ok: true, calls: { body: [], html: [d], alt: [] }, tops: [500, 700 + d, 811] },
+        bodyOverflows: { ok: true, calls: { body: [d], html: [], alt: [] }, tops: [500 + d, 700, 811] },
+        bodyFlatFallback: { ok: true, calls: { body: [], html: [d], alt: [] }, tops: [500, 700 + d, 811] },
+        altBodyOverflows: { ok: true, calls: { body: [], html: [], alt: [d] }, tops: [500, 700, 811 + d] },
+        altBodyFlat: { ok: true, calls: { body: [], html: [], alt: [d] }, tops: [500, 700, 811 + d] },
+        altNoScrollBy: { ok: false, calls: { body: [], html: [], alt: [] }, tops: [500, 700, 811] },
+      }
+    )
+  }
+
   console.log(`\n${failures ? `${failures} FAILED` : 'all ok'}`)
   process.exit(failures ? 1 : 0)
 }

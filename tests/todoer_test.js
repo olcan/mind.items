@@ -36321,7 +36321,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       if (options.store?.get) inst.sort(options.store.get(inst) || [])
       return inst
     }
-    const orderWorld = ({ older = false, preWelcome = false, realWaits = false, fakeClock = false } = {}) => {
+    const orderWorld = ({ older = false, preWelcome = false, realWaits = false, fakeClock = false, scrollerMode = 'absent' } = {}) => {
       let clock = 1000
       let now = 2000
       let box = ''
@@ -36358,10 +36358,16 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       const ROW_H = 26
       let scrollTop = 0
       let scrollWrites = []
+      let altScrollTop = 0
+      let altScrollWrites = []
       let onMeasureList = null
       const body = {
         get scrollTop() { return scrollTop },
         set scrollTop(v) { scrollWrites.push(v - scrollTop); scrollTop = v },
+      }
+      const alt = {
+        get scrollTop() { return altScrollTop },
+        set scrollTop(v) { altScrollWrites.push(v - altScrollTop); altScrollTop = v },
       }
       const computedHeight = el => {
         if (el._cls.has('list')) return el.children.length * ROW_H
@@ -36435,7 +36441,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         el._rect = n => {
           n._onRect?.(n)
           const h = computedHeight(n)
-          const t = n._pageTop - scrollTop
+          const t = n._pageTop - (scrollerMode == 'alt' ? altScrollTop : scrollTop)
           return { top: t, bottom: t + h, height: h, width: 750, right: 750 }
         }
         return el
@@ -36466,7 +36472,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       const emitScroll = (target = body) => {
         for (const fn of docListeners.get('scroll') ?? []) fn({ target })
       }
-      const win = { _server_confirmed: true, _server_current: true, addEventListener: (type, fn) => addListener(winListeners, type, fn), Sortable: { dragged: null, create: makeSortable } }
+      const win = { _server_confirmed: true, _server_current: true, ...(scrollerMode == 'body' ? { _scroller: () => body } : scrollerMode == 'alt' ? { _scroller: () => alt } : {}), addEventListener: (type, fn) => addListener(winListeners, type, fn), Sortable: { dragged: null, create: makeSortable } }
       const octx = {
         window: win,
         document: {
@@ -36673,9 +36679,11 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         octx, win, pinned, pending, smOne, smReply, smTwo, makeItem, removeItem, addWidget, drag,
         setHeld: v => { held = v }, getSaves: () => pinSaves, resetSaves: () => { pinSaves = 0 },
         getWidget: () => widget, getBox: () => box, rowNames, flush, saveNow, runNotifier, remount,
-        column, superContainer, cacheDiv, body,
+        column, superContainer, cacheDiv, body, alt,
         getScroll: () => scrollTop, setScroll: v => { scrollTop = v }, scrollBy: d => { scrollTop += d },
+        getAltScroll: () => altScrollTop, setAltScroll: v => { altScrollTop = v },
         getScrollWrites: () => [...scrollWrites], resetScrollWrites: () => { scrollWrites = [] },
+        getAltScrollWrites: () => [...altScrollWrites],
         computedHeight, computedOverflow, emitTouch, emitScroll, advance, getNow: () => now,
         activeTimers: () => intervals.size, winListeners, docListeners, park, restore,
         setOnMeasureList: fn => { onMeasureList = fn },
@@ -38478,6 +38486,92 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           partialView: [],
           zeroResidual: [],
           shownPlusFolded: [-26],
+        }
+      )
+    }
+
+    // 10. Stage 1a: correction and height-hold run ONLY on Body (old apps without _scroller
+    //    included); on any distinct scroller __render skips bottom_before (undefined, not false),
+    //    never starts _reader_scrolling, never holds height, and makes zero writes to body or alt
+    {
+      const runMode = scrollerMode => {
+        const w = orderWorld({ fakeClock: true, scrollerMode })
+        const wg = w.getWidget()
+        const initialWatch = [
+          !!w.win._todoer_reader,
+          ['touchstart', 'touchmove', 'touchend', 'touchcancel'].map(t => w.winListeners.get(t)?.length ?? 0),
+          w.docListeners.get('scroll')?.length ?? 0,
+        ]
+        // distinct coordinates so body and alt cannot hide a stray read or write
+        w.setScroll(400)
+        w.setAltScroll(900)
+        // at rest: remove one row above viewport (pageTop 100 - scroll 400/900 => bottom <= 0)
+        let restRectReads = 0
+        wg._onRect = () => { restRectReads++ }
+        w.smReply._waits = null
+        w.octx.__render(wg, w.pinned)
+        wg._onRect = null
+        const afterRest = [
+          w.rowNames(),
+          w.computedHeight(wg),
+          wg.hasAttribute('data-height-held'),
+          restRectReads > 0,
+          w.getScrollWrites(),
+          w.getAltScrollWrites(),
+          w.getScroll(),
+          w.getAltScroll(),
+        ]
+        w.resetScrollWrites()
+        // under a moving finger: remove a second row
+        let dragRectReads = 0
+        wg._onRect = () => { dragRectReads++ }
+        w.emitTouch('touchstart', 1)
+        w.emitScroll(scrollerMode == 'alt' ? w.alt : w.body)
+        w.smTwo.tags = []
+        w.octx.__render(wg, w.pinned)
+        wg._onRect = null
+        const duringFinger = [
+          w.rowNames(),
+          w.computedHeight(wg),
+          !!wg._heightHeld,
+          wg.hasAttribute('data-height-held'),
+          dragRectReads > 0,
+          w.getScrollWrites(),
+          w.getAltScrollWrites(),
+          w.activeTimers(),
+        ]
+        w.emitTouch('touchend', 0)
+        w.advance(200)
+        const afterQuiet = [
+          w.computedHeight(wg),
+          !!wg._heightHeld,
+          !!w.win._todoer_reader,
+          w.getScrollWrites(),
+          w.getAltScrollWrites(),
+          w.getScroll(),
+          w.getAltScroll(),
+          w.activeTimers(),
+        ]
+        return { initialWatch, afterRest, duringFinger, afterQuiet }
+      }
+      const bodyExpected = {
+        initialWatch: [true, [1, 1, 1, 1], 1],
+        afterRest: [['#sm_two', '#sm_one'], 52, false, true, [-26], [], 374, 900],
+        duringFinger: [['#sm_one'], 52, true, true, true, [], [], 1],
+        afterQuiet: [26, false, true, [-26], [], 348, 900, 0],
+      }
+      check(
+        'keep place (stage 1a): correction and hold run on absent/body scroller and are skipped completely on a distinct scroller',
+        { absent: runMode('absent'), body: runMode('body'), alt: runMode('alt') },
+        {
+          absent: bodyExpected,
+          body: bodyExpected,
+          alt: {
+            initialWatch: [false, [0, 0, 0, 0], 0],
+            afterRest: [['#sm_two', '#sm_one'], 52, false, false, [], [], 400, 900],
+            duringFinger: [['#sm_one'], 26, false, false, false, [], [], 0],
+            afterQuiet: [26, false, false, [], [], 400, 900, 0],
+          },
         }
       )
     }
@@ -49231,5 +49325,489 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       },
       { functionsPattern: true, visibleUnder1500: true, noVoiceVisible: true, missingRef: [] }
     )
+  }
+
+  // ---- Stage 1a: combined strict-scope parse & function-local window._scroller?.() lookup ------
+  {
+    const coreSrc = fs.readFileSync(path.join(__dirname, '..', 'util', 'core.js'), 'utf8')
+    const kbSrc = fs.readFileSync(path.join(__dirname, '..', 'key_buttons.js'), 'utf8')
+    const talkerSrc = fs.readFileSync(path.join(__dirname, '..', 'talker.js'), 'utf8')
+    let coreTodoerOk = false
+    let allFourOk = false
+    try {
+      new vm.Script('"use strict";\n(function(){\n' + coreSrc + '\n;\n' + src + '\n})', { filename: 'core+todoer.js' })
+      coreTodoerOk = true
+    } catch (e) {}
+    try {
+      new vm.Script(
+        '"use strict";\n(function(){\n' + [coreSrc, src, kbSrc, talkerSrc].join('\n;\n') + '\n})',
+        { filename: 'core+todoer+key_buttons+talker.js' }
+      )
+      allFourOk = true
+    } catch (e) {}
+    check('scroller lookup: combined item sources parse in one strict scope without top-level collisions', [coreTodoerOk, allFourOk], [true, true])
+
+    // helper creating distinct body and alt scrollers with stray-write tracking
+    const makePair = (mode, bodyInit, altInit) => {
+      let bodyTop = bodyInit
+      let altTop = altInit
+      const writes = { body: [], alt: [] }
+      const mk = (key, get, set) => ({
+        get scrollTop() { return get() },
+        set scrollTop(v) { writes[key].push(['set', v]); set(v) },
+        scrollTo(x, y) { writes[key].push(['to', x, y]); set(y) },
+      })
+      const body = mk('body', () => bodyTop, v => { bodyTop = v })
+      const alt = mk('alt', () => altTop, v => { altTop = v })
+      const win = {}
+      if (mode == 'body') win._scroller = () => body
+      if (mode == 'alt') win._scroller = () => alt
+      return {
+        body, alt, win, writes,
+        tops: () => [bodyTop, altTop],
+        setTops: (b, a) => { bodyTop = b; altTop = a },
+        resetWrites: () => { writes.body.length = 0; writes.alt.length = 0 },
+      }
+    }
+
+    // 1. _hold_scroll: Body 500 / Alt 811 -> target 200; also inactive already at target 200;
+    //    and captured document scroll drift restores active alone with zero writes to inactive
+    {
+      const out = {}
+      for (const mode of ['absent', 'body', 'alt']) {
+        const p = makePair(mode, 500, 811)
+        const docScroll = []
+        const winListeners = []
+        const timers = []
+        const ctx = {
+          window: Object.assign(p.win, {
+            _todoer_windows: {},
+            addEventListener: (t, fn) => winListeners.push([t, fn]),
+            removeEventListener: () => {},
+          }),
+          document: {
+            body: p.body,
+            addEventListener: (t, fn) => { if (t == 'scroll') docScroll.push(fn) },
+            removeEventListener: () => {},
+          },
+          visualViewport: { addEventListener: () => {}, removeEventListener: () => {} },
+          _send_account: () => 'u1',
+          _notify_account_left: () => false,
+          setTimeout: fn => { timers.push(fn); return timers.length },
+          clearTimeout: () => {},
+          Math,
+        }
+        vm.createContext(ctx)
+        vm.runInContext(optConsts(['SEND_HOLD_MS', 'SEND_HOLD_STEP_MS']) + pick(['_send_steps', '_hold_scroll']).join('\n'), ctx)
+        ctx._hold_scroll(200)
+        const afterInit = [p.tops(), p.writes.body.length, p.writes.alt.length]
+        // drift active away to 350 and fire captured scroll -> restores active to 200 without touching inactive
+        p.resetWrites()
+        if (mode == 'alt') p.setTops(500, 350)
+        else p.setTops(350, 811)
+        docScroll[0]()
+        const afterDrift = [p.tops(), p.writes.body.length, p.writes.alt.length]
+        // inactive already at target 200, active at 500 -> moves active alone, zero writes to inactive
+        p.resetWrites()
+        if (mode == 'alt') p.setTops(200, 500)
+        else p.setTops(500, 200)
+        ctx._hold_scroll(200)
+        const inactiveAtTarget = [p.tops(), p.writes.body.length, p.writes.alt.length]
+        out[mode] = { afterInit, afterDrift, inactiveAtTarget }
+      }
+      check('_hold_scroll: writes active scroller alone across absent/body/alt including inactive already at target', out, {
+        absent: { afterInit: [[200, 811], 1, 0], afterDrift: [[200, 811], 1, 0], inactiveAtTarget: [[200, 200], 1, 0] },
+        body: { afterInit: [[200, 811], 1, 0], afterDrift: [[200, 811], 1, 0], inactiveAtTarget: [[200, 200], 1, 0] },
+        alt: { afterInit: [[500, 200], 0, 1], afterDrift: [[500, 200], 0, 1], inactiveAtTarget: [[200, 200], 0, 1] },
+      })
+    }
+
+    // 2. _row_view_top & 3. _move_to_row (with _scroll_to absent to exercise scroller.scrollTo fallback)
+    {
+      const outTop = {}
+      const outMove = {}
+      for (const mode of ['absent', 'body', 'alt']) {
+        const p = makePair(mode, 500, 811)
+        const ctx = {
+          window: Object.assign(p.win, { _todoer_windows: { hold: () => {} } }),
+          document: { body: p.body, querySelector: s => (s == '.header' ? { offsetTop: 600 } : null), querySelectorAll: () => [] },
+          innerHeight: 800,
+          _bin_row: () => ({ row: { getBoundingClientRect: () => ({ top: 1200, bottom: 1230, height: 30, left: 0, right: 300 }) } }),
+          Math,
+          Infinity,
+        }
+        vm.createContext(ctx)
+        vm.runInContext(
+          optConsts(['SEND_ROW_EDGE', 'SEND_ROW_FOOT', 'SEND_ROW_DEPTH', '_ROW_STRIP_SEL']) +
+            pick(['_row_strip_top', '_row_view_foot', '_row_view_top', '_move_to_row']).join('\n'),
+          ctx
+        )
+        const expectedY = mode == 'alt' ? 811 + 1200 : 500 + 1200
+        const expectedTo = Math.max(600, Math.round(expectedY + 30 - Math.min(0.8 * 800, 800 - 64)))
+        const gotTop = ctx._row_view_top({ id: 'r1' }, mode == 'alt' ? 811 : 500)
+        outTop[mode] = [gotTop === expectedTo, p.writes.body.length, p.writes.alt.length]
+        ctx._move_to_row({ id: 'r1' })
+        outMove[mode] = [p.tops(), p.writes.body.length, p.writes.alt.length]
+      }
+      const expBodyTo = Math.max(600, Math.round(1700 + 30 - 640))
+      const expAltTo = Math.max(600, Math.round(2011 + 30 - 640))
+      check('_row_view_top & _move_to_row: read and fall back to active scroller alone across absent/body/alt', [outTop, outMove], [
+        { absent: [true, 0, 0], body: [true, 0, 0], alt: [true, 0, 0] },
+        { absent: [[expBodyTo, 811], 1, 0], body: [[expBodyTo, 811], 1, 0], alt: [[500, expAltTo], 0, 1] },
+      ])
+    }
+
+    // 4. _select_item (linked-window branch captures active scroller.scrollTop for _hold_scroll)
+    {
+      const out = {}
+      for (const mode of ['absent', 'body', 'alt']) {
+        const p = makePair(mode, 500, 811)
+        const held = []
+        const ctx = {
+          window: Object.assign(p.win, {
+            _todoer_windows: { hidden: false, acted: 1, hold: null, peers: new Map([['p2', { target: 'x' }]]), shown: null },
+          }),
+          document: { body: p.body },
+          _notify_fixed_view: () => false,
+          _notify_account_left: () => false,
+          _bin_row: () => ({ row: {} }),
+          _send_partner: () => 'p2',
+          _window_target: () => ({ id: 'cur' }),
+          _send_account: () => 'u1',
+          _hold_scroll: y => { held.push(y); return () => {} },
+          MindBox: { elem: { blur() {} }, set() {} },
+          SEND_LIST_QUERY: '#_pin',
+          _send_ask: () => {},
+          _sync_marks: () => {},
+          _bin_buttons: () => {},
+          _selected_item: () => null,
+          _update_dom: () => ({ then() {} }),
+          _row_view_top: (_it, y) => y,
+          _move_to_row: () => {},
+        }
+        vm.createContext(ctx)
+        vm.runInContext(pick(['_select_item']).join('\n'), ctx)
+        ctx._select_item({ id: 'i1', saved_id: 's1' })
+        out[mode] = [held, p.writes.body.length, p.writes.alt.length]
+      }
+      check('_select_item: linked-window branch reads active scroller.scrollTop alone across absent/body/alt', out, {
+        absent: [[500], 0, 0],
+        body: [[500], 0, 0],
+        alt: [[811], 0, 0],
+      })
+    }
+
+    // 5. _select_next (remote clear hold AND local clear scroller.scrollTo fallback)
+    // 6. _send_take_query (clearing fallback scroller.scrollTo)
+    // 7. _light_line (off-band calculation + scroller.scrollTo fallback)
+    // 8. _start_windows (peer-cleared onmessage hold check)
+    // 9. _edit_item (already-editing textarea deferred scroll check)
+    // 10. _notify_show_here (off-band calculation + scroller.scrollTo fallback)
+    async_rows.push((async () => {
+      // 5. _select_next
+      {
+        const out = {}
+        for (const mode of ['absent', 'body', 'alt']) {
+          const p = makePair(mode, 500, 811)
+          const held = []
+          const ctx = {
+            window: Object.assign(p.win, { _todoer_windows: { hold() {}, hidden: false } }),
+            document: { body: p.body, activeElement: null, querySelector: s => (s == '.header' ? { offsetTop: 600 } : null) },
+            _hold_scroll: y => held.push(y),
+            _send_ask: () => {},
+            _select_item: () => {},
+            MindBox: { elem: {}, clear() {} },
+            Promise,
+            Array,
+          }
+          vm.createContext(ctx)
+          vm.runInContext(pick(['_select_next']).join('\n'), ctx)
+          // remote clear: active > 600 (900), inactive <= 600 (100) -> holds 900
+          p.setTops(mode == 'alt' ? 100 : 900, mode == 'alt' ? 900 : 100)
+          await ctx._select_next(null, true, undefined, 'remote')
+          // remote clear: active <= 600 (100), inactive > 600 (900) -> does NOT hold
+          p.setTops(mode == 'alt' ? 900 : 100, mode == 'alt' ? 100 : 900)
+          await ctx._select_next(null, true, undefined, 'remote')
+          // local clear with _scroll_to absent: active 500/811 -> scrolls active to 600, inactive untouched (and again with inactive already at 600)
+          p.resetWrites()
+          p.setTops(500, 811)
+          await ctx._select_next(null, true, undefined, true)
+          const local1 = [p.tops(), p.writes.body.length, p.writes.alt.length]
+          p.resetWrites()
+          p.setTops(mode == 'alt' ? 600 : 500, mode == 'alt' ? 811 : 600)
+          await ctx._select_next(null, true, undefined, true)
+          const local2 = [p.tops(), p.writes.body.length, p.writes.alt.length]
+          out[mode] = { held, local1, local2 }
+        }
+        check('_select_next: remote clear hold and local clear scrollTo target active scroller alone across absent/body/alt', out, {
+          absent: { held: [900], local1: [[600, 811], 1, 0], local2: [[600, 600], 1, 0] },
+          body: { held: [900], local1: [[600, 811], 1, 0], local2: [[600, 600], 1, 0] },
+          alt: { held: [900], local1: [[500, 600], 0, 1], local2: [[600, 600], 0, 1] },
+        })
+      }
+
+      // 6. _send_take_query (clearing fallback scroller.scrollTo)
+      {
+        const out = {}
+        for (const mode of ['absent', 'body', 'alt']) {
+          const p = makePair(mode, 500, 811)
+          const now = 10000
+          const windows = {
+            me: 'w1',
+            peers: new Map([['p2', { seen: now, on: true, prov: false, to: 'w1' }]]),
+            pending: null,
+            sel: null,
+            seen_at: 0,
+            last: '',
+            reported: '',
+            shown: null,
+            ask_link: 0,
+            hold() {},
+            say() {},
+          }
+          const ctx = {
+            window: Object.assign(p.win, { _todoer_windows: windows }),
+            document: { body: p.body, activeElement: null, querySelector: s => (s == '.header' ? { offsetTop: 600 } : null) },
+            MindBox: { elem: { blur() {} }, get: () => '#x', clear() {}, set() {} },
+            _notify_fixed_view: () => false,
+            _notify_account_left: () => false,
+            Date: { now: () => now },
+            Number,
+            Math,
+            SEND_TAKE_MS: 5000,
+            SEND_STALE_MS: 10000,
+            _send_beats: () => true,
+            _send_since: () => 1,
+            _send_peer: () => true,
+            _send_partner: () => 'p2',
+            _window_target: () => ({ saved_id: 's1' }),
+            _send_cancel: () => {},
+            _send_sync_shown: () => true,
+            _sync_marks: () => {},
+            _bin_buttons: () => {},
+            _selected_item: () => null,
+            _send_target_id: () => null,
+          }
+          vm.createContext(ctx)
+          vm.runInContext(pick(['_send_take_query']).join('\n'), ctx)
+          const ok = ctx._send_take_query({ id: 'p2', to: 'w1', tag: '', item: 's1', n: 1, at: now + 1 })
+          out[mode] = [ok, p.tops(), p.writes.body.length, p.writes.alt.length]
+        }
+        check('_send_take_query: clearing branch falls back to active scroller.scrollTo alone across absent/body/alt', out, {
+          absent: [true, [600, 811], 1, 0],
+          body: [true, [600, 811], 1, 0],
+          alt: [true, [500, 600], 0, 1],
+        })
+      }
+
+      // 7. _light_line (off-band scroll read + scrollTo fallback)
+      {
+        const out = {}
+        for (const mode of ['absent', 'body', 'alt']) {
+          const p = makePair(mode, 500, 811)
+          const contentEl = { removeAttribute() {}, setAttribute() {}, offsetWidth: 100 }
+          const targetEl = { getAttribute: () => 'i1', querySelector: s => (s == '.item > .content' ? contentEl : null) }
+          const ctx = {
+            window: Object.assign(p.win, { _todoer_windows: { light: null } }),
+            document: {
+              body: p.body,
+              head: { appendChild() {} },
+              getElementById: () => ({ textContent: '' }),
+              createElement: () => ({ id: '', textContent: '' }),
+              querySelector: s => (s.includes('.container.target') ? targetEl : null),
+            },
+            CSS: { highlights: new Map() },
+            Highlight: function (...args) { this.ranges = args },
+            _clear_line_light: () => {},
+            _line_range: () => ({ range: { getBoundingClientRect: () => ({ top: 900, bottom: 924, height: 24 }) }, rest: [], lit: null }),
+            _dim_line_marks: () => {},
+            _LINE_DIM_ATTR: 'data-d',
+            _LINE_LIT_ATTR: 'data-l',
+            _LINE_HL: 'hl',
+            _LINE_HL_CSS: '',
+            _update_dom: () => Promise.resolve(),
+            visualViewport: { height: 750 },
+            innerHeight: 750,
+            Math,
+            String,
+          }
+          vm.createContext(ctx)
+          vm.runInContext(pick(['_light_line']).join('\n'), ctx)
+          ctx._light_line({ id: 'i1', text: 'only line' }, 'only line')
+          await Promise.resolve()
+          out[mode] = [p.tops(), p.writes.body.length, p.writes.alt.length]
+        }
+        // to = scrollTop + 900 - 750 / 3 = scrollTop + 650
+        check('_light_line: reads and falls back to active scroller alone across absent/body/alt', out, {
+          absent: [[1150, 811], 1, 0],
+          body: [[1150, 811], 1, 0],
+          alt: [[500, 1461], 0, 1],
+        })
+      }
+
+      // 8. _start_windows (peer-cleared onmessage hold check)
+      {
+        const out = {}
+        for (const mode of ['absent', 'body', 'alt']) {
+          const p = makePair(mode, 500, 811)
+          const held = []
+          let channel = null
+          const now = 50000
+          class FakeBC {
+            constructor() { channel = this }
+            postMessage() {}
+          }
+          const ctx = {
+            window: Object.assign(p.win, { addEventListener() {}, removeEventListener() {} }),
+            document: { body: p.body, hasFocus: () => false, addEventListener() {}, removeEventListener() {}, querySelector: s => (s == '.header' ? { offsetTop: 600 } : null) },
+            BroadcastChannel: FakeBC,
+            visualViewport: { addEventListener() {} },
+            _notify_fixed_view: () => false,
+            _notify_account_left: () => false,
+            _notifier_id: () => 'w1',
+            _send_account: () => 'u1',
+            _send_on: () => false,
+            _send_since: () => 1,
+            _send_linked: () => true,
+            _send_partner: () => 'p2',
+            _send_peer: () => null,
+            _send_beats: () => true,
+            _send_cancel: () => {},
+            _send_take: () => {},
+            _send_take_query: () => {},
+            _set_shown: () => {},
+            _send_sync_shown: () => true,
+            _send_toggle: () => {},
+            _send_retire: () => {},
+            _send_link: () => null,
+            _send_same_link: () => true,
+            _send_ask: () => {},
+            _send_press: () => {},
+            _window_target: () => null,
+            _hold_scroll: y => held.push(y),
+            _bin_buttons: () => {},
+            _selected_item: () => null,
+            _wrap_click: () => {},
+            _handle_tag_click: () => {},
+            _handle_number_click: () => {},
+            Date: { now: () => now },
+            setInterval: () => 1,
+            setTimeout: () => 1,
+            clearTimeout: () => {},
+            Map, Set, Number, Math, Object, Array,
+            SEND_CHANNEL: 'ch',
+            SEND_STALE_MS: 10000,
+            SEND_TAKE_MS: 5000,
+            SEND_HELLO_MS: 5000,
+            SEND_LOG_START_MS: 30000,
+            SEND_LOG_LIMIT_MS: 600000,
+            RESUME_GAP_MS: 90000,
+            SEND_KEY: 'k',
+          }
+          vm.createContext(ctx)
+          vm.runInContext(pick(['_start_windows']).join('\n'), ctx)
+          ctx._start_windows()
+          // active > 600 (900), inactive <= 600 (100) -> holds 900
+          ctx.window._todoer_windows.peers.set('p2', { target: 't1', seen: now, on: true, prov: false, to: 'w1', since: 1, used: 1, targetAt: now - 10 })
+          p.setTops(mode == 'alt' ? 100 : 900, mode == 'alt' ? 900 : 100)
+          channel.onmessage({ data: { type: 'selected', id: 'p2', uid: 'u1', at: now, target: null, item: null, on: true, to: 'w1', since: 1, used: 1 } })
+          // active <= 600 (100), inactive > 600 (900) -> does NOT hold
+          ctx.window._todoer_windows.peers.set('p2', { target: 't1', seen: now, on: true, prov: false, to: 'w1', since: 1, used: 1, targetAt: now - 10 })
+          p.setTops(mode == 'alt' ? 900 : 100, mode == 'alt' ? 100 : 900)
+          channel.onmessage({ data: { type: 'selected', id: 'p2', uid: 'u1', at: now + 1, target: null, item: null, on: true, to: 'w1', since: 1, used: 1 } })
+          out[mode] = [held, p.writes.body.length, p.writes.alt.length]
+        }
+        check('_start_windows: peer-cleared hold check reads active scroller alone across absent/body/alt', out, {
+          absent: [[900], 0, 0],
+          body: [[900], 0, 0],
+          alt: [[900], 0, 0],
+        })
+      }
+
+      // 9. _edit_item (already-editing textarea deferred scroll check)
+      {
+        const out = {}
+        for (const mode of ['absent', 'body', 'alt']) {
+          const p = makePair(mode, 200, 800)
+          const scrollCalls = []
+          const timers = []
+          const sup = { offsetTop: 1000 }
+          const textarea = { focus() {}, setSelectionRange() {}, value: '' }
+          const container = { getAttribute: () => 'i1', querySelector: s => (s == 'textarea' ? textarea : null), closest: () => sup }
+          const ctx = {
+            window: p.win,
+            document: { body: p.body, querySelector: s => (s == '.header' ? { offsetTop: 600 } : s == '.container.target' ? container : null) },
+            navigator: { maxTouchPoints: 0 },
+            visualViewport: { height: 800 },
+            setTimeout: fn => { timers.push(fn); return timers.length },
+            _update_dom: () => Promise.resolve(),
+            _scroll_to: y => scrollCalls.push(y),
+            _item: () => ({ id: 'i1', text: '' }),
+            _zwsp_offset: (_v, i) => i,
+            Array,
+            Math,
+          }
+          vm.createContext(ctx)
+          vm.runInContext(pick(['_edit_item']).join('\n'), ctx)
+          const item = { id: 'i1', text: '', select: () => true }
+          // active out of band (200), inactive in band (800) -> scrolls to 800
+          p.setTops(mode == 'alt' ? 800 : 200, mode == 'alt' ? 200 : 800)
+          ctx._edit_item(item, null)
+          await Promise.resolve()
+          timers.shift()()
+          // active in band (800), inactive out of band (200) -> no scroll
+          p.setTops(mode == 'alt' ? 200 : 800, mode == 'alt' ? 800 : 200)
+          ctx._edit_item(item, null)
+          await Promise.resolve()
+          timers.shift()()
+          out[mode] = [scrollCalls, p.writes.body.length, p.writes.alt.length]
+        }
+        check('_edit_item: deferred already-editing scroll check reads active scroller alone across absent/body/alt', out, {
+          absent: [[800], 0, 0],
+          body: [[800], 0, 0],
+          alt: [[800], 0, 0],
+        })
+      }
+
+      // 10. _notify_show_here (off-band check + scroller.scrollTo fallback)
+      {
+        const out = {}
+        for (const mode of ['absent', 'body', 'alt']) {
+          const p = makePair(mode, 200, 800)
+          const sup = {
+            offsetTop: 1000,
+            classList: { contains: c => c == 'target' },
+            querySelector: () => null,
+          }
+          const ctx = {
+            window: p.win,
+            document: { body: p.body, querySelector: s => (s == '.header' ? { offsetTop: 600 } : null) },
+            visualViewport: { height: 800 },
+            innerHeight: 800,
+            _update_dom: () => Promise.resolve(),
+            _item: () => ({ id: 'i1', text: '', elem: sup }),
+            Math,
+          }
+          vm.createContext(ctx)
+          vm.runInContext(pick(['_notify_show_here']).join('\n'), ctx)
+          // active in band (800), inactive out of band (200) -> zero writes
+          p.setTops(mode == 'alt' ? 200 : 800, mode == 'alt' ? 800 : 200)
+          ctx._notify_show_here({ id: 'i1' }, null)
+          await Promise.resolve()
+          const inBand = [p.tops(), p.writes.body.length, p.writes.alt.length]
+          // active out of band (200), inactive in band (800) -> writes 800 to active alone
+          p.setTops(mode == 'alt' ? 800 : 200, mode == 'alt' ? 200 : 800)
+          ctx._notify_show_here({ id: 'i1' }, null)
+          await Promise.resolve()
+          const outBand = [p.tops(), p.writes.body.length, p.writes.alt.length]
+          out[mode] = { inBand, outBand }
+        }
+        check('_notify_show_here: reads and falls back to active scroller alone across absent/body/alt', out, {
+          absent: { inBand: [[800, 200], 0, 0], outBand: [[800, 800], 1, 0] },
+          body: { inBand: [[800, 200], 0, 0], outBand: [[800, 800], 1, 0] },
+          alt: { inBand: [[200, 800], 0, 0], outBand: [[800, 800], 0, 1] },
+        })
+      }
+    })())
   }
 }
