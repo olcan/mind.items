@@ -2116,6 +2116,106 @@ function key_buttons_create() {
   // a tablet, a desktop browser's device emulation) are looked at when they happen, not at the
   // task's next run. A focus that leaves is looked at a moment later: a focus that moves from
   // one editor to the next, the keyboard staying up, flips no row in between
+  // A MEASURE FOR THE PAGE-MODE TRIAL (2026-12-20; numbers and fixed tokens only; for one try on
+  // the owner's phone, not for keeping). With the page itself as the scroller the bottom bar was
+  // seen travelling with the page and attaching mid-screen, and the top of the page resting low.
+  // ONLY in that mode (the app sets the attribute before the page mounts and never changes it:
+  // otherwise nothing is listened to and nothing runs): while the page moves, looked at every
+  // 400 ms at most, and once it has rested for 300 ms, a line when the main bar is not at the
+  // window's or the view's bottom (`m` and `r`, two each), a line when the header rests a little
+  // below the window's top (`t`, two), and once the viewport's units (`u`). Every line stays
+  // under the 200 characters the app's console record keeps. Its listeners and timer go once
+  // all lines are written, and with the controller
+  const page_mode = document.documentElement?.getAttribute?.('data-scroller') == 'page'
+  const page_measured = { m: 0, r: 0, t: 0, u: 0, checked: 0, moved: 0, timer: null }
+  const page_stop = () => {
+    window.removeEventListener?.('scroll', page_moved)
+    viewport?.removeEventListener('scroll', page_moved)
+    viewport?.removeEventListener('resize', page_moved)
+    if (page_measured.timer != null) clearTimeout(page_measured.timer)
+    page_measured.timer = null
+  }
+  const page_measure = kind => {
+    try {
+      if (self.disposed) return
+      const want_bar = page_measured[kind] < 2 && !self.away && !bar.hidden
+      const want_top = kind == 'r' && page_measured.t < 2
+      if (!want_bar && !want_top) return
+      const root = document.documentElement
+      const n = x => (typeof x == 'number' && Number.isFinite(x) ? Math.round(x) : 'x')
+      const flag = (name, value = '1') => (root.getAttribute(name) == value ? 1 : 0)
+      const frames = () =>
+        `in=${n(window.innerWidth)}x${n(window.innerHeight)} cl=${n(root.clientWidth)}x${n(root.clientHeight)} ` +
+        `vv=${n(viewport?.width)}x${n(viewport?.height)}+${n(viewport?.offsetTop)}/${n(viewport?.pageTop)}@${n((viewport?.scale ?? NaN) * 100)} ` +
+        `sc=${n(window.scrollY)}/${n(root.scrollTop)}/${n(root.scrollHeight)}`
+      const lines = []
+      const rect = want_bar ? bar.getBoundingClientRect() : null
+      if (rect && rect.height > 0) {
+        const off = Math.round(window.innerHeight - KEY_BUTTONS_LOOK.bottom - rect.bottom)
+        const off_v = viewport ? Math.round((viewport.offsetTop ?? 0) + viewport.height - KEY_BUTTONS_LOOK.bottom - rect.bottom) : 0
+        if (Math.abs(off) > 24 || Math.abs(off_v) > 24) {
+          page_measured[kind]++
+          const body = document.body.getBoundingClientRect()
+          const html = root.getBoundingClientRect()
+          const holds = style => ['transform', 'filter', 'backdropFilter', 'webkitBackdropFilter', 'perspective', 'contain'].some(name => !!style[name] && style[name] != 'none')
+          const cb = holds(getComputedStyle(root)) || holds(getComputedStyle(document.body)) ? 1 : 0
+          const alone = typeof navigator != 'undefined' && navigator.standalone === true ? 1 : 0
+          const flags = [flag('data-scroller-hide-edge'), flag('data-scroller-hide-backdrop'), alone, flag('data-translucent', 'active'), key_buttons_editable(document.activeElement) ? 1 : 0].join('')
+          lines.push(
+            `kb-page ${kind} off=${n(off)}/${n(off_v)} bar=${n(rect.top)}..${n(rect.bottom)} bg=${n(backdrop.getBoundingClientRect().bottom)} ${frames()} ` +
+              `bd=${n(body.top)}..${n(body.bottom)} rt=${n(html.top)}..${n(html.bottom)} an=${n(window.screen?.orientation?.angle)} cb=${cb} f=${flags}`
+          )
+        }
+      }
+      const header = want_top ? document.querySelector('.items .header') : null
+      const top = header ? header.getBoundingClientRect().top : NaN
+      if (top > 8 && top < 200) {
+        page_measured.t++
+        const items = header.closest('.items')
+        lines.push(`kb-page t hd=${n(top)}/${n(header.offsetTop)} it=${n(items?.getBoundingClientRect().top)} z=${n(parseFloat(items ? getComputedStyle(items).zoom : '') * 100)} bh=${n(document.body.offsetHeight)} ${frames()}`)
+      }
+      if (lines.length && !page_measured.u) {
+        page_measured.u = 1
+        const probe = document.createElement('div')
+        probe.style.cssText = 'position:fixed;left:0;top:0;width:0;visibility:hidden;pointer-events:none;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)'
+        try {
+          document.body.appendChild(probe)
+          const unit = height => ((probe.style.height = ''), (probe.style.height = height), n(parseFloat(getComputedStyle(probe).height)))
+          const pad = getComputedStyle(probe)
+          lines.push(`kb-page u vh=${unit('100vh')} dvh=${unit('100dvh')} svh=${unit('100svh')} lvh=${unit('100lvh')} pc=${unit('100%')} sat=${n(parseFloat(pad.paddingTop))} sab=${n(parseFloat(pad.paddingBottom))}`)
+        } catch {
+        } finally {
+          probe.remove()
+        }
+      }
+      for (const line of lines) console.warn(line)
+    } catch {}
+    if (page_measured.m >= 2 && page_measured.r >= 2 && page_measured.t >= 2) page_stop()
+  }
+  const page_rest = ms => {
+    page_measured.timer = setTimeout(() => {
+      page_measured.timer = null
+      if (self.disposed) return
+      const quiet = Date.now() - page_measured.moved
+      if (quiet >= 300) page_measure('r')
+      else page_rest(300 - quiet)
+    }, ms)
+    page_measured.timer?.unref?.()
+  }
+  function page_moved() {
+    const now = Date.now()
+    page_measured.moved = now
+    if (now - page_measured.checked >= 400) {
+      page_measured.checked = now
+      page_measure('m')
+    }
+    if (page_measured.timer == null && !self.disposed) page_rest(300)
+  }
+  if (page_mode) {
+    window.addEventListener?.('scroll', page_moved, { passive: true })
+    viewport?.addEventListener('scroll', page_moved)
+    viewport?.addEventListener('resize', page_moved)
+  }
   const look = () => self.show()
   const comp_start = e => {
     if (e?.target) composing.add(e.target)
@@ -2405,6 +2505,7 @@ function key_buttons_create() {
     window.removeEventListener?.('resize', look)
     viewport?.removeEventListener('resize', look)
     viewport?.removeEventListener('scroll', look)
+    page_stop()
     device?.removeEventListener?.('change', look)
     document.removeEventListener('focusin', look, true)
     document.removeEventListener('focusout', left, true)
