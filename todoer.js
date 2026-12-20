@@ -7,7 +7,7 @@ const _todoer = _item('$id')
 //   `/delegate text` creates `#todo text` and delegates it, a `#todo` first word kept as written);
 //   it moves to the delegated list below the main one, and comes back when the agent hands it back
 //   (design: the vault's `notes/design/mind_task_agents.md`); a delegated row's mark shows its
-//   bare age (with a drawn clock when a wake is armed) and carries the full status line first in its tooltip.
+//   bare age (with a drawn clock, in the snooze orange, when a wake is armed) and carries the full status line first in its tooltip.
 // - A pinned item created before the delegated list exists shows only the main widget: add
 //   `todoer_widget({delegated: true})` below it (new pins carry both).
 // - Snooze a todo by dropping it on the widget's snooze bin and picking a time; a snoozed list
@@ -2924,8 +2924,10 @@ function _sync_item_meta(item = _selected_item(undefined, { mounted: false })) {
   const id = item?.id ?? null
   const listed = !!id && (typeof _mounted_lists == 'function' ? _mounted_lists() : []).some(w => w._delegated && w._meta?.has(id))
   if (!listed) return void window._set_item_meta(null)
-  const state = _task_state(item), now = Date.now(), text = _age(state?.updated, now) + _stats_suffix(state?.stats) + _wake_suffix(state?.wake, now)
-  window._set_item_meta({ [id]: { text, title: text + '\n' + _age_title(state?.updated, state?.stats, state?.wake) } })
+  const state = _task_state(item), now = Date.now(), wake = _wake_suffix(state?.wake, now)
+  const text = _age(state?.updated, now) + _stats_suffix(state?.stats) + wake
+  // `wake: true` (only while a wake is armed) lets the app tint the line as the row's age mark is
+  window._set_item_meta({ [id]: { text, title: text + '\n' + _age_title(state?.updated, state?.stats, state?.wake), ...(wake ? { wake: true } : {}) } })
 }
 
 // detect query changes: update buttons, announce target (or none) to partner, and sync marks

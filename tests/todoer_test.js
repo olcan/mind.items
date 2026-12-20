@@ -4431,12 +4431,14 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     syncMeta()
     const last1 = metaCalls[metaCalls.length - 1]
     check('item meta: publishes selected delegated todo text and tooltip', [Object.keys(last1), last1.da.text, last1.da.title.split('\n')[0]], [['da'], '41m · 1w · $10.79 (sub)', '41m · 1w · $10.79 (sub)'])
+    check('item meta: no wake flag without an armed wake', 'wake' in last1.da, false)
 
     // Two delegated lists do not fight: selecting db (in wDel2 only) still publishes db even when wDel1 does not hold it
     selectedMetaItem = delB
     syncMeta()
     const last2 = metaCalls[metaCalls.length - 1]
     check('item meta: two delegated lists do not fight over the one map', [Object.keys(last2), last2.db.text], [['db'], '5m · 3c · 5w · $41.20 (sub $12.50) · wake 11/27 20:00'])
+    check('item meta: an armed wake sets the wake flag', last2.db.wake, true)
 
     // Minute beat: advancing clock updates published age text
     metaNow += 60_000
