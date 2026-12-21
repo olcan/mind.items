@@ -2194,19 +2194,6 @@ function key_buttons_create() {
         const strip = document.querySelector('.top-edge')
         const band = document.elementFromPoint?.(root.clientWidth / 2, 4)?.classList?.[0] ?? ''
         lines.push(`kb-page t hd=${n(top)}/${n(header.offsetTop)} it=${n(items?.getBoundingClientRect().top)} z=${n(parseFloat(items ? getComputedStyle(items).zoom : '') * 100)} bh=${n(document.body.offsetHeight)} ${frames()} he=${flag('data-scroller-hide-edge')} te=${n(strip ? strip.getBoundingClientRect().height : NaN)} at=${/^[a-z-]{1,24}$/.test(band) ? band : 'x'}`)
-        // A PROBE (one try, not for keeping): with the strip hidden and the header resting a little low,
-        // move the page up by that much ONCE per load and write where the header stands a moment later.
-        // If it holds, the app's own rest position gets this; if not, the line says what moved it back
-        if (page_measured.t == 1 && flag('data-scroller-hide-edge') && top <= 40 && !key_buttons_editable(document.activeElement)) {
-          const before = window.scrollY
-          window.scrollBy(0, top)
-          setTimeout(() => {
-            try {
-              if (self.disposed) return
-              console.warn(`kb-page c did=${n(top)} hd=${n(header.getBoundingClientRect().top)}/${n(header.offsetTop)} sc=${n(before)}>${n(window.scrollY)} vv=${n(viewport?.height)}+${n(viewport?.offsetTop)}`)
-            } catch {}
-          }, 400)?.unref?.()
-        }
       }
       if (lines.length && !page_measured.u) {
         page_measured.u = 1
@@ -2286,6 +2273,63 @@ function key_buttons_create() {
     page_pad_watch()
     page_rest(1500) // one look soon after the start, also when nothing has scrolled since
   }
+  // THE TOP, a second probe (the owner, after the fifth look: "top positioning reported separately has
+  // not been fixed"). The first probe looked once per load, and only if the header stood within 40 px at
+  // that first look: on the phone it never did, so nothing was tried. This one looks every time the page
+  // has come to rest (300 ms after the last movement) with the app's strip hidden and no editable
+  // focused: where the header stands is written (`q`, four lines at most), and a header that rests up
+  // to 40 px low is brought to the top, three times per load at most, with what came of it (`c`)
+  const topq = { timer: null, lines: 0, moves: 0 }
+  const topq_look = () => {
+    topq.timer = null
+    if (self.disposed) return
+    try {
+      const root = document.documentElement
+      if (root.getAttribute('data-scroller-hide-edge') != '1' || key_buttons_editable(document.activeElement)) return
+      const header = document.querySelector('.items .header')
+      const top = header ? header.getBoundingClientRect().top : NaN
+      if (!(top > -5 && top <= 60)) return
+      const n = x => (typeof x == 'number' && Number.isFinite(x) ? Math.round(x * 10) / 10 : 'x')
+      if (topq.lines < 4) {
+        topq.lines++
+        console.warn(
+          `kb-page q hd=${n(top)}/${n(header.offsetTop)} sc=${n(window.scrollY)} in=${n(window.innerHeight)} cl=${n(root.clientHeight)} bh=${n(document.body.offsetHeight)} ` +
+            `vv=${n(viewport?.height)}+${n(viewport?.offsetTop)}/${n(viewport?.pageTop)} pad=${n(document.querySelector('.column-padding')?.offsetHeight)} te=${n(document.querySelector('.top-edge')?.offsetHeight)}`
+        )
+      }
+      if (top > 0.5 && top <= 40 && topq.moves < 3) {
+        topq.moves++
+        const before = window.scrollY
+        window.scrollBy(0, top)
+        setTimeout(() => {
+          try {
+            if (self.disposed) return
+            console.warn(`kb-page c did=${n(top)} hd=${n(header.getBoundingClientRect().top)}/${n(header.offsetTop)} sc=${n(before)}>${n(window.scrollY)} vv=${n(viewport?.height)}+${n(viewport?.offsetTop)}`)
+          } catch {}
+        }, 400)?.unref?.()
+      }
+    } catch {}
+  }
+  const topq_moved = () => {
+    if (self.disposed) return
+    if (topq.timer != null) clearTimeout(topq.timer)
+    topq.timer = setTimeout(topq_look, 300)
+    topq.timer?.unref?.()
+  }
+  const topq_stop = () => {
+    window.removeEventListener?.('scroll', topq_moved)
+    viewport?.removeEventListener('scroll', topq_moved)
+    viewport?.removeEventListener('resize', topq_moved)
+    if (topq.timer != null) clearTimeout(topq.timer)
+    topq.timer = null
+  }
+  if (page_mode) {
+    window.addEventListener?.('scroll', topq_moved, { passive: true })
+    viewport?.addEventListener('scroll', topq_moved)
+    viewport?.addEventListener('resize', topq_moved)
+    topq.timer = setTimeout(topq_look, 1500) // one look soon after the start, also when nothing has scrolled since
+    topq.timer?.unref?.()
+  }
   // THE PAGE-MODE TRIAL'S UPRIGHT WINDOW (2026-12-20 and 21; a preview for the owner's phone, not for
   // keeping as it is). In a window whose reported view is much shorter than the window at the same
   // width (the upright window: 462 of 931) the browser's frame for fixed things lets go of the glass
@@ -2317,7 +2361,7 @@ function key_buttons_create() {
   // enough") The row's place follows the view's lower edge alone, so it hides only when that edge is a
   // pixel or more away from where the row last settled; a page that scrolls under a resting view, and
   // an event that reports no movement, leave the row alone
-  const aside = { timer: null, touching: false, seen: null, hidden: false, placed: null, at: null }
+  const aside = { timer: null, touching: false, seen: null, hidden: false, placed: null, at: null, late: [], lines: 0 }
   const aside_at = () => (viewport?.offsetTop ?? 0) + (viewport?.height ?? 0)
   const aside_sig = () => `${viewport?.offsetTop}|${viewport?.height}|${viewport?.pageTop}|${window.scrollY}`
   const aside_wait = ms => {
@@ -2372,12 +2416,38 @@ function key_buttons_create() {
     aside.touching = (e?.touches?.length ?? 0) > 0
     if (!aside.touching && aside.hidden && !self.disposed) aside_wait(250)
   }
+  // (the fifth look: "if screen is rotated with mindbox focused and keyboard up, key button bar can be
+  // misplaced by about half a screen after rotation") After a resize or a rotation the browser can hand
+  // out stale numbers and then send nothing more: the row is looked at again three times and placed
+  // anew, and the last look writes what it found (three lines per load at most)
   const aside_sized = () => {
     if (!aside.hidden) aside.at = aside_at()
+    for (const t of aside.late) clearTimeout(t)
+    aside.late = [250, 600, 1200].map(ms => {
+      const t = setTimeout(() => {
+        if (self.disposed || aside.hidden) return
+        try {
+          self.show()
+          aside.at = aside_at()
+          aside.placed = aside_sig()
+          if (ms == 1200 && self.shown == 'keyboard' && aside.lines++ < 3) {
+            const r = keys.getBoundingClientRect()
+            const n = x => (typeof x == 'number' && Number.isFinite(x) ? Math.round(x) : 'x')
+            console.warn(`kb-keys late in=${n(window.innerWidth)}x${n(window.innerHeight)} vv=${n(viewport?.width)}x${n(viewport?.height)}+${n(viewport?.offsetTop)}/${n(viewport?.pageTop)} row=${n(r.top)}..${n(r.bottom)} an=${n(window.screen?.orientation?.angle)}`)
+          }
+        } catch {}
+      }, ms)
+      t?.unref?.()
+      return t
+    })
   }
   const aside_stop = () => {
     viewport?.removeEventListener('scroll', aside_slide)
     viewport?.removeEventListener('resize', aside_sized)
+    window.removeEventListener?.('resize', aside_sized)
+    window.removeEventListener?.('orientationchange', aside_sized)
+    for (const t of aside.late) clearTimeout(t)
+    aside.late = []
     for (const type of ['touchstart', 'touchend', 'touchcancel']) document.removeEventListener?.(type, aside_touch, true)
     if (aside.timer != null) clearTimeout(aside.timer)
     aside.timer = null
@@ -2394,7 +2464,7 @@ function key_buttons_create() {
   // stands where it would with the frame down. One state on the root, one property; no transform, no
   // fade yet. Only in THE window this was measured in (669 by 931), with the main row showing
   const LIFT_PIECES = 'body > [data-key-buttons]:not([data-key-buttons="keyboard"])'
-  const lift = { timer: null, state: '', touching: false, seen: null, at: null, lines: 0, taps: 0, style: null }
+  const lift = { timer: null, state: '', touching: false, seen: null, at: null, lines: 0, taps: 0, style: null, miss: null, misses: 0 }
   const lift_sig = () => `${viewport?.offsetTop}|${viewport?.height}|${viewport?.pageTop}|${window.scrollY}`
   // the frame's offset in that window, or null where this does not apply
   const lift_pan = () => {
@@ -2464,6 +2534,23 @@ function key_buttons_create() {
       if (lift.timer != null) clearTimeout(lift.timer)
       lift.timer = null
       lift.seen = null
+      // (the fifth look: "once i saw the toolbar stuck in middle of screen in the split view") outside the
+      // one window nothing is done; a displaced frame at rest there is written (three lines at most)
+      if (p == null && lift.misses < 3) {
+        if (lift.miss != null) clearTimeout(lift.miss)
+        lift.miss = setTimeout(() => {
+          lift.miss = null
+          try {
+            const q = self.disposed || self.shown != 'main' ? null : pan_state()
+            if (q == null || q <= 0.5) return
+            lift.misses++
+            const r = bar.getBoundingClientRect()
+            const n = x => (typeof x == 'number' && Number.isFinite(x) ? Math.round(x) : 'x')
+            console.warn(`kb-bar miss p=${n(q)} in=${n(window.innerWidth)}x${n(window.innerHeight)} vv=${n(viewport?.width)}x${n(viewport?.height)}/${n(viewport?.pageTop)} sc=${n(window.scrollY)} bar=${n(r.top)}..${n(r.bottom)}`)
+          } catch {}
+        }, 600)
+        lift.miss?.unref?.()
+      }
       return lift_set('')
     }
     // placed in the page: an event that reports no movement (the browser sends late ones after a stop)
@@ -2505,6 +2592,8 @@ function key_buttons_create() {
     for (const type of ['pointerdown', 'click']) document.removeEventListener?.(type, lift_tap, true)
     if (lift.timer != null) clearTimeout(lift.timer)
     lift.timer = null
+    if (lift.miss != null) clearTimeout(lift.miss)
+    lift.miss = null
     try {
       lift_set('')
       document.documentElement.style.removeProperty('--key-buttons-lift')
@@ -2534,6 +2623,8 @@ function key_buttons_create() {
     aside.at = aside_at()
     viewport?.addEventListener('scroll', aside_slide)
     viewport?.addEventListener('resize', aside_sized)
+    window.addEventListener?.('resize', aside_sized)
+    window.addEventListener?.('orientationchange', aside_sized)
     for (const type of ['touchstart', 'touchend', 'touchcancel']) document.addEventListener?.(type, aside_touch, { capture: true, passive: true })
   }
   const look = () => self.show()
@@ -2827,6 +2918,7 @@ function key_buttons_create() {
     viewport?.removeEventListener('scroll', look)
     page_stop()
     page_pad.seen?.disconnect()
+    topq_stop()
     aside_stop()
     lift_stop()
     device?.removeEventListener?.('change', look)
