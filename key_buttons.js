@@ -849,6 +849,8 @@ function key_buttons_css(look, guests = 0, strip = 0, split = false, floor = 0, 
 .key-buttons-bg.desktop.split .key-buttons-bg-svg.split { display: block; left: auto; right: 0; width: ${g.w_piece + g.pad}px }
 .key-buttons-bg.floor .key-buttons-bg-svg.floor { display: block; right: 0; width: 100%; height: ${g.h_floor + g.pad}px }
 .key-buttons-bg > .key-buttons-bg-right { display: none; position: absolute; right: 0; bottom: 0; width: ${g.w_col}px; height: ${g.h_row}px; box-sizing: border-box; border-top-left-radius: ${g.r}px; border-top: 1px solid ${look.backdrop.border}; border-left: 1px solid ${look.backdrop.border}; background: ${look.backdrop.fill}; -webkit-backdrop-filter: blur(${look.backdrop.blur}); backdrop-filter: blur(${look.backdrop.blur}); box-shadow: 0 0 ${look.backdrop.shadow_blur}px ${look.backdrop.shadow}; pointer-events: none }
+html[data-key-buttons-lift="placed"] body > [data-key-buttons]:not([data-key-buttons="keyboard"]) { position: absolute; margin-bottom: calc(-1 * var(--key-buttons-lift, 0px)) }
+html[data-key-buttons-lift="away"] body > [data-key-buttons]:not([data-key-buttons="keyboard"]) { display: none }
 `
 }
 
@@ -1424,7 +1426,8 @@ function key_buttons_create() {
   // event passes and neither reads nor changes the record of the physical press
   const made_by_code = e => e.isTrusted === false
   const physical_click = e => !!glass_press && !made_by_code(e) && !(e.detail === 0 && !e.pointerType)
-  const own_click_ok = (button, e) => !physical_click(e) || (!glass_press.rejected && glass_press.button === button)
+  const own_click_ok = (button, e) =>
+    !physical_click(e) || (!(page_mode && lift_overlay()) && !glass_press.rejected && glass_press.button === button)
   // a row of buttons, hidden until the first look: `kind` names it in the page (`bar`, the
   // main row; `keyboard`, the row above the keyboard)
   const row = (kind, specs, label) => {
@@ -1654,6 +1657,9 @@ function key_buttons_create() {
   // the look at the device, the keyboard and the focus: which row shows, and where the
   // keyboard's is. A row that changes is noted with what the two signals read (self.says)
   self.show = () => {
+    const prev_shown = self.shown
+    const prev_sheet = self.pill_sheet
+    const prev_kb = self.keyboard_up
     const keyboard = key_buttons_keyboard(window, document, self.tallest)
     const shown = key_buttons_row(window, keyboard)
     if (shown !== self.shown) {
@@ -1898,6 +1904,12 @@ function key_buttons_create() {
     // does, nothing more is done until the keyboard has closed and opened again
     if (!keyboard.up) self.cleared = false
     else if (!self.cleared && KEY_BUTTONS_PARTS.caret_clear && key_buttons_device(window)) later('key_buttons_caret', self.settled, KEY_BUTTONS_CARET.settle)
+    if (page_mode) {
+      if (keys.hidden && aside.hidden) aside_clear()
+      else if (!keys.hidden && !aside.hidden) aside.at = aside_at()
+      if ((prev_kb || prev_shown == 'keyboard') && !lift_typing()) lift.kb = Date.now()
+      if (self.pill_sheet !== prev_sheet || self.shown !== prev_shown || self.keyboard_up !== prev_kb) lift_moved()
+    }
   }
   self.settled = () => {
     if (self.cleared || !key_buttons_keyboard(window, document, self.tallest).up) return
@@ -2134,237 +2146,73 @@ function key_buttons_create() {
   // a tablet, a desktop browser's device emulation) are looked at when they happen, not at the
   // task's next run. A focus that leaves is looked at a moment later: a focus that moves from
   // one editor to the next, the keyboard staying up, flips no row in between
-  // A MEASURE FOR THE PAGE-MODE TRIAL (2026-12-20; numbers and fixed tokens only; for one try on
-  // the owner's phone, not for keeping). With the page itself as the scroller the bottom bar was
-  // seen travelling with the page and attaching mid-screen, and the top of the page resting low.
-  // ONLY in that mode (the app sets the attribute before the page mounts and never changes it:
-  // otherwise nothing is listened to and nothing runs): while the page moves, looked at every
-  // 400 ms at most, and once it has rested for 300 ms, a line when the main bar is not at the
-  // window's or the view's bottom (`m` and `r`, two each), a line when the header rests a little
-  // below the window's top (`t`, two), and once the viewport's units (`u`). Every line stays
-  // under the 200 characters the app's console record keeps. Its listeners and timer go once
-  // all lines are written, and with the controller
+  // PAGE MODE (`html[data-scroller="page"]`, the trial where the page itself scrolls).
+  // Nothing below runs in Body mode.
+  const device = window.matchMedia?.(KEY_BUTTONS_DEVICE)
   const page_mode = document.documentElement?.getAttribute?.('data-scroller') == 'page'
-  const page_measured = { m: 0, r: 0, t: 0, u: 0, checked: 0, moved: 0, timer: null }
-  const page_stop = () => {
-    window.removeEventListener?.('scroll', page_moved)
-    viewport?.removeEventListener('scroll', page_moved)
-    viewport?.removeEventListener('resize', page_moved)
-    if (page_measured.timer != null) clearTimeout(page_measured.timer)
-    page_measured.timer = null
+  const page_sig = () =>
+    `${viewport?.offsetTop}|${viewport?.height}|${viewport?.pageTop}|${window.scrollY}|${window.innerHeight}|${document.documentElement.clientHeight}`
+  const page_arm = (box, ms, fn) => {
+    clearTimeout(box.timer)
+    box.timer = fn ? setTimeout(fn, ms) : null
+    box.timer?.unref?.()
   }
-  const page_measure = kind => {
-    try {
-      if (self.disposed) return
-      const want_bar = page_measured[kind] < 2 && !self.away && !bar.hidden
-      const want_top = kind == 'r' && page_measured.t < 2
-      if (!want_bar && !want_top) return
-      const root = document.documentElement
-      const n = x => (typeof x == 'number' && Number.isFinite(x) ? Math.round(x) : 'x')
-      const flag = (name, value = '1') => (root.getAttribute(name) == value ? 1 : 0)
-      const frames = () =>
-        `in=${n(window.innerWidth)}x${n(window.innerHeight)} cl=${n(root.clientWidth)}x${n(root.clientHeight)} ` +
-        `vv=${n(viewport?.width)}x${n(viewport?.height)}+${n(viewport?.offsetTop)}/${n(viewport?.pageTop)}@${n((viewport?.scale ?? NaN) * 100)} ` +
-        `sc=${n(window.scrollY)}/${n(root.scrollTop)}/${n(root.scrollHeight)}`
-      const lines = []
-      const rect = want_bar ? bar.getBoundingClientRect() : null
-      if (rect && rect.height > 0) {
-        const off = Math.round(window.innerHeight - KEY_BUTTONS_LOOK.bottom - rect.bottom)
-        const off_v = viewport ? Math.round((viewport.offsetTop ?? 0) + viewport.height - KEY_BUTTONS_LOOK.bottom - rect.bottom) : 0
-        if (Math.abs(off) > 24 || Math.abs(off_v) > 24) {
-          page_measured[kind]++
-          const body = document.body.getBoundingClientRect()
-          const html = root.getBoundingClientRect()
-          const holds = style => ['transform', 'filter', 'backdropFilter', 'webkitBackdropFilter', 'perspective', 'contain'].some(name => !!style[name] && style[name] != 'none')
-          const cb = holds(getComputedStyle(root)) || holds(getComputedStyle(document.body)) ? 1 : 0
-          const alone = typeof navigator != 'undefined' && navigator.standalone === true ? 1 : 0
-          const flags = [flag('data-scroller-hide-edge'), flag('data-scroller-hide-backdrop'), alone, flag('data-translucent', 'active'), key_buttons_editable(document.activeElement) ? 1 : 0].join('')
-          lines.push(
-            `kb-page ${kind} off=${n(off)}/${n(off_v)} bar=${n(rect.top)}..${n(rect.bottom)} bg=${n(backdrop.getBoundingClientRect().bottom)} ${frames()} ` +
-              `bd=${n(body.top)}..${n(body.bottom)} rt=${n(html.top)}..${n(html.bottom)} an=${n(window.screen?.orientation?.angle)} cb=${cb} f=${flags}`
-          )
-        }
-      }
-      const header = want_top ? document.querySelector('.items .header') : null
-      const top = header ? header.getBoundingClientRect().top : NaN
-      if (top > 8 && top < 200) {
-        page_measured.t++
-        const items = header.closest('.items')
-        // (for the third try) which option is on, the app's strip, and what lies in the band above the header
-        const strip = document.querySelector('.top-edge')
-        const band = document.elementFromPoint?.(root.clientWidth / 2, 4)?.classList?.[0] ?? ''
-        lines.push(`kb-page t hd=${n(top)}/${n(header.offsetTop)} it=${n(items?.getBoundingClientRect().top)} z=${n(parseFloat(items ? getComputedStyle(items).zoom : '') * 100)} bh=${n(document.body.offsetHeight)} ${frames()} he=${flag('data-scroller-hide-edge')} te=${n(strip ? strip.getBoundingClientRect().height : NaN)} at=${/^[a-z-]{1,24}$/.test(band) ? band : 'x'}`)
-      }
-      if (lines.length && !page_measured.u) {
-        page_measured.u = 1
-        const probe = document.createElement('div')
-        probe.style.cssText = 'position:fixed;left:0;top:0;width:0;visibility:hidden;pointer-events:none;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)'
+  const page_later = (box, times, run) => {
+    for (const t of box.late) clearTimeout(t)
+    box.late = times.map(ms => {
+      const t = setTimeout(() => {
+        if (self.disposed) return
         try {
-          document.body.appendChild(probe)
-          const unit = height => ((probe.style.height = ''), (probe.style.height = height), n(parseFloat(getComputedStyle(probe).height)))
-          const pad = getComputedStyle(probe)
-          lines.push(`kb-page u vh=${unit('100vh')} dvh=${unit('100dvh')} svh=${unit('100svh')} lvh=${unit('100lvh')} pc=${unit('100%')} sat=${n(parseFloat(pad.paddingTop))} sab=${n(parseFloat(pad.paddingBottom))}`)
-        } catch {
-        } finally {
-          probe.remove()
-        }
-      }
-      for (const line of lines) console.warn(line)
-    } catch {}
-    if (page_measured.m >= 2 && page_measured.r >= 2 && page_measured.t >= 2) page_stop()
-  }
-  const page_rest = ms => {
-    page_measured.timer = setTimeout(() => {
-      page_measured.timer = null
-      if (self.disposed) return
-      const quiet = Date.now() - page_measured.moved
-      if (quiet >= 300) page_measure('r')
-      else page_rest(300 - quiet)
-    }, ms)
-    page_measured.timer?.unref?.()
-  }
-  // (for the second try) the padding above the header: its height at the first look (`s`) and at
-  // each later change (`p`, four at most), with the time since the page's start and where the
-  // header then stands. One observer of one element, gone with the controller
-  const page_pad = { node: null, height: 0, lines: 0, seen: null }
-  const page_pad_line = (kind, was) => {
-    const n = x => (typeof x == 'number' && Number.isFinite(x) ? Math.round(x) : 'x')
-    const top = document.querySelector('.items .header')?.getBoundingClientRect().top
-    console.warn(
-      `kb-page ${kind} t=${n(globalThis.performance?.now?.())} pad=${was == null ? '' : was + '>'}${page_pad.height} hd=${n(top)} ` +
-        `sc=${n(window.scrollY)} in=${n(window.innerHeight)} vv=${n(viewport?.height)}+${n(viewport?.offsetTop)}`
-    )
-  }
-  const page_pad_watch = () => {
-    try {
-      if (page_pad.node || self.disposed || typeof ResizeObserver != 'function') return
-      const node = document.querySelector('.items .column-padding')
-      if (!node) return
-      page_pad.node = node
-      page_pad.height = node.offsetHeight
-      page_pad_line('s')
-      page_pad.seen = new ResizeObserver(() => {
-        try {
-          const height = node.offsetHeight
-          if (height == page_pad.height || self.disposed || page_pad.lines >= 4) return
-          const was = page_pad.height
-          page_pad.height = height
-          page_pad_line('p', was)
-          if (++page_pad.lines >= 4) page_pad.seen?.disconnect()
+          run()
         } catch {}
-      })
-      page_pad.seen.observe(node)
-    } catch {}
+      }, ms)
+      t?.unref?.()
+      return t
+    })
   }
-  function page_moved() {
-    if (!page_pad.node) page_pad_watch()
-    const now = Date.now()
-    page_measured.moved = now
-    if (now - page_measured.checked >= 400) {
-      page_measured.checked = now
-      page_measure('m')
-    }
-    if (page_measured.timer == null && !self.disposed) page_rest(300)
+  let page_touching = false
+
+  // THE KEYBOARD ROW IN PAGE MODE.
+  // While the page scrolls with the on-screen keyboard up, the visual viewport slides inside
+  // the window and the row can only follow by script, which trails and flickers. The row hides
+  // as soon as the view's lower edge moves a pixel or more from where it settled (sub-pixel
+  // jitter and pure page scrolls leave it alone), and fades back only once no finger is on the
+  // display and two fresh geometry readings 150 ms apart agree, with one recheck 400 ms later.
+  // After a resize or rotation the browser can deliver stale readings and send nothing more,
+  // so the row is checked and placed anew at 250, 600 and 1200 ms (also catching a keyboard
+  // whose first resize still reported full height while an editable has focus).
+  const aside = {
+    timer: null,
+    seen: null,
+    hidden: false,
+    placed: null,
+    at: null,
+    late: [],
   }
-  if (page_mode) {
-    window.addEventListener?.('scroll', page_moved, { passive: true })
-    viewport?.addEventListener('scroll', page_moved)
-    viewport?.addEventListener('resize', page_moved)
-    page_pad_watch()
-    page_rest(1500) // one look soon after the start, also when nothing has scrolled since
-  }
-  // THE TOP, a reading only (2026-12-21: the app's own top position takes the system's top band in, so
-  // the trial correction that moved the page from here is gone). At a rest near the top with the app's
-  // strip hidden and no editable focused, four times per load at most: where the header stands, the
-  // band the browser reports (the difference of its `vh` and `lvh` heights) and the app's own top
-  const topq = { timer: null, lines: 0 }
-  const topq_band = () => {
-    try {
-      const probe = document.createElement('div')
-      probe.style.cssText = 'position:fixed;left:0;top:0;width:0;visibility:hidden;pointer-events:none'
-      document.body.appendChild(probe)
-      const tall = height => ((probe.style.height = height), parseFloat(getComputedStyle(probe).height))
-      const band = tall('100vh') - tall('100lvh')
-      probe.remove()
-      return band
-    } catch {
-      return NaN
-    }
-  }
-  const topq_look = () => {
-    topq.timer = null
-    if (self.disposed || topq.lines >= 4) return
-    try {
-      const root = document.documentElement
-      if (root.getAttribute('data-scroller-hide-edge') != '1' || key_buttons_editable(document.activeElement)) return
-      const header = document.querySelector('.items .header')
-      const top = header ? header.getBoundingClientRect().top : NaN
-      if (!(top > -70 && top <= 60)) return
-      const n = x => (typeof x == 'number' && Number.isFinite(x) ? Math.round(x * 10) / 10 : 'x')
-      topq.lines++
-      console.warn(
-        `kb-page q hd=${n(top)}/${n(header.offsetTop)} sc=${n(window.scrollY)} pt=${n(window._page_top?.())} in=${n(window.innerHeight)} cl=${n(root.clientHeight)} ` +
-          `vv=${n(viewport?.height)}+${n(viewport?.offsetTop)}/${n(viewport?.pageTop)} pad=${n(document.querySelector('.column-padding')?.offsetHeight)} band=${n(topq_band())}`
-      )
-    } catch {}
-  }
-  const topq_moved = () => {
-    if (self.disposed || topq.lines >= 4) return
-    if (topq.timer != null) clearTimeout(topq.timer)
-    topq.timer = setTimeout(topq_look, 300)
-    topq.timer?.unref?.()
-  }
-  const topq_stop = () => {
-    window.removeEventListener?.('scroll', topq_moved)
-    viewport?.removeEventListener('scroll', topq_moved)
-    viewport?.removeEventListener('resize', topq_moved)
-    if (topq.timer != null) clearTimeout(topq.timer)
-    topq.timer = null
-  }
-  if (page_mode) {
-    window.addEventListener?.('scroll', topq_moved, { passive: true })
-    viewport?.addEventListener('scroll', topq_moved)
-    viewport?.addEventListener('resize', topq_moved)
-    topq.timer = setTimeout(topq_look, 1500) // one look soon after the start, also when nothing has scrolled since
-    topq.timer?.unref?.()
-  }
-  // THE PAGE-MODE TRIAL'S UPRIGHT WINDOW (2026-12-20 and 21; a preview for the owner's phone, not for
-  // keeping as it is). Where the browser reports a view much shorter than the window at the same
-  // width (first seen in the upright window: 462 of 931) its frame for fixed things lets go of the glass
-  // when the page scrolls down and rides up with the page by the view's offset, up to the two heights'
-  // difference; it comes back down when the page scrolls up. The marks of the first looks showed:
-  // nothing fixed or moved by a transform is drawn below that frame's lower edge (orange, blue), and a
-  // plain element of the page is drawn there and stands right whenever the page rests (green)
-  // (third probe, for the owner's eye; not for keeping) In page mode the view slides inside the
-  // window when the page scrolls with the keyboard up, and the keyboard's row can only follow by
-  // script, which trails ("they sort of lag the scroll and shift around quite a bit"). Here the row
-  // steps aside while the view slides and returns once the view has rested; it takes no taps meanwhile
-  // (the third look: "it can be quite off ... after a hard flick and stop", "it can flicker in and out a
-  // few times while stopping or even after visibly stopped, maybe with finger on the display", "can we
-  // maybe delay the fade-in until page has truly settled and place it correctly") The row hides at
-  // once when the view starts to slide. It comes back only when no finger is on the display AND two
-  // readings of the view and of the page's position, 150 ms apart, are the same; it is placed from
-  // that settled reading before it fades in, and once more if a later reading differs
-  // (the fourth look: "occasional double or triple fade in/out, and when it happens it doesn't seem to
-  // move at all, so perhaps the hiding should be gated on some minimal movement? even a pixel might be
-  // enough") The row's place follows the view's lower edge alone, so it hides only when that edge is a
-  // pixel or more away from where the row last settled; a page that scrolls under a resting view, and
-  // an event that reports no movement, leave the row alone
-  const aside = { timer: null, touching: false, seen: null, hidden: false, placed: null, at: null, late: [], lines: 0 }
   const aside_at = () => (viewport?.offsetTop ?? 0) + (viewport?.height ?? 0)
-  const aside_sig = () => `${viewport?.offsetTop}|${viewport?.height}|${viewport?.pageTop}|${window.scrollY}`
-  const aside_wait = ms => {
-    if (aside.timer != null) clearTimeout(aside.timer)
-    aside.timer = setTimeout(aside_check, ms)
-    aside.timer?.unref?.()
+  const aside_clear = () => {
+    page_arm(aside)
+    aside.hidden = false
+    keys.style.transition = ''
+    keys.style.visibility = ''
+    keys.style.opacity = ''
+  }
+  const aside_probe = () => {
+    if (!key_buttons_editable(document.activeElement)) return false
+    if (key_buttons_row(window, key_buttons_keyboard(window, document, self.tallest)) === self.shown) return false
+    self.show()
+    if (!keys.hidden) {
+      aside.at = aside_at()
+      aside.placed = page_sig()
+    }
+    return true
   }
   const aside_check = () => {
     aside.timer = null
-    if (self.disposed) return
-    const sig = aside_sig()
+    if (self.disposed || keys.hidden || page_touching) return
+    const sig = page_sig()
     if (!aside.hidden) {
-      // shown already: one later look, and a new place if the reading moved meanwhile
-      if (aside.placed != null && sig !== aside.placed && !aside.touching) {
+      if (aside.placed != null && sig !== aside.placed) {
         aside.placed = sig
         aside.at = aside_at()
         try {
@@ -2373,10 +2221,10 @@ function key_buttons_create() {
       }
       return
     }
-    if (aside.touching) return // the finger's lift asks again
     if (sig !== aside.seen) {
       aside.seen = sig
-      return aside_wait(150)
+      page_arm(aside, 150, aside_check)
+      return
     }
     try {
       self.show()
@@ -2387,10 +2235,10 @@ function key_buttons_create() {
     keys.style.transition = 'opacity 150ms ease-out'
     keys.style.visibility = ''
     keys.style.opacity = ''
-    aside_wait(400)
+    page_arm(aside, 400, aside_check)
   }
   const aside_slide = () => {
-    if (self.disposed) return
+    if (self.disposed || keys.hidden) return
     if (!aside.hidden) {
       if (aside.at != null && Math.abs(aside_at() - aside.at) < 1) return
       aside.hidden = true
@@ -2399,293 +2247,511 @@ function key_buttons_create() {
       keys.style.visibility = 'hidden'
     }
     aside.seen = null
-    aside_wait(250)
+    page_arm(aside, 250, aside_check)
   }
-  const aside_touch = e => {
-    aside.touching = (e?.touches?.length ?? 0) > 0
-    if (!aside.touching && aside.hidden && !self.disposed) aside_wait(250)
-  }
-  // (the fifth look: "if screen is rotated with mindbox focused and keyboard up, key button bar can be
-  // misplaced by about half a screen after rotation") After a resize or a rotation the browser can hand
-  // out stale numbers and then send nothing more: the row is looked at again three times and placed
-  // anew, and the last look writes what it found (three lines per load at most)
   const aside_sized = () => {
-    if (!aside.hidden) aside.at = aside_at()
-    for (const t of aside.late) clearTimeout(t)
-    aside.late = [250, 600, 1200].map(ms => {
-      const t = setTimeout(() => {
-        if (self.disposed || aside.hidden) return
-        try {
-          self.show()
-          aside.at = aside_at()
-          aside.placed = aside_sig()
-          if (ms == 1200 && self.shown == 'keyboard' && aside.lines++ < 3) {
-            const r = keys.getBoundingClientRect()
-            const n = x => (typeof x == 'number' && Number.isFinite(x) ? Math.round(x) : 'x')
-            console.warn(`kb-keys late in=${n(window.innerWidth)}x${n(window.innerHeight)} vv=${n(viewport?.width)}x${n(viewport?.height)}+${n(viewport?.offsetTop)}/${n(viewport?.pageTop)} row=${n(r.top)}..${n(r.bottom)} an=${n(window.screen?.orientation?.angle)}`)
-          }
-        } catch {}
-      }, ms)
-      t?.unref?.()
-      return t
+    if (self.disposed) return
+    if (!keys.hidden && !aside.hidden) aside.at = aside_at()
+    page_later(aside, [250, 600, 1200], () => {
+      if (aside.hidden) return
+      if (keys.hidden) {
+        aside_probe()
+        return
+      }
+      self.show()
+      if (!keys.hidden) {
+        aside.at = aside_at()
+        aside.placed = page_sig()
+      }
     })
   }
-  const aside_stop = () => {
-    viewport?.removeEventListener('scroll', aside_slide)
-    viewport?.removeEventListener('resize', aside_sized)
-    window.removeEventListener?.('resize', aside_sized)
-    window.removeEventListener?.('orientationchange', aside_sized)
-    for (const t of aside.late) clearTimeout(t)
-    aside.late = []
-    for (const type of ['touchstart', 'touchend', 'touchcancel']) document.removeEventListener?.(type, aside_touch, true)
-    if (aside.timer != null) clearTimeout(aside.timer)
-    aside.timer = null
-    keys.style.transition = ''
-    keys.style.visibility = ''
-    keys.style.opacity = ''
+
+  // THE BOTTOM TOOLBAR IN PAGE MODE.
+  // On the foldable phone, the browser's frame for fixed elements can detach from the visible
+  // glass (displaced upward by visualViewport.offsetTop, and carried across upright and split
+  // windows); nothing fixed is painted below that frame, whereas plain position:absolute
+  // elements of the page are drawn at the screen's bottom whenever the page rests.
+  //
+  // While the fixed frame is down the seven toolbar pieces stay fixed as usual. While the page
+  // or frame moves with it up they hide with display:none (`away`), leaving no hits and no
+  // layout boxes for the todo list's strip check. At rest (no finger down, two fresh matching
+  // readings 150 ms apart) the fixed bar's own bottom is measured synchronously before paint;
+  // if it is displaced, the pieces switch to position:absolute shifted by `--key-buttons-lift`,
+  // corrected immediately and again at 400 and 1200 ms (each capped at 64 px, with identical
+  // outliers left fixed until geometry moves). Eventless browser shifts are caught at 600 and
+  // 1500 ms. Placement is skipped past the page's natural end and rechecked when corrections,
+  // resizes or `.items` changes alter geometry so the toolbar never extends scrolling. After
+  // the on-screen keyboard closes, the toolbar stays away for up to 2 s until measured at rest.
+  // A modal, the blocking loader or the sparkle menu hides the seven pieces while the frame is
+  // up (taking precedence over the Talker sheet) and leaves them fixed while the frame is down;
+  // the docked Talker sheet stays fixed together with the toolbar.
+  const lift = {
+    timer: null,
+    state: '',
+    seen: null,
+    at: null,
+    by: 0,
+    late: [],
+    kb: -Infinity,
+    back: null,
+    obs: null,
+    block: 0,
+    blind: false,
+    bad: null,
   }
-  // THE TOOLBAR ITSELF (after the owner's looks: "green is at the bottom consistently", the fixed marks
-  // "may be more stable" at the bottom; then, with the toolbar itself: "seems to work for the most part",
-  // "button tapping was fine", but "the drifting middle-botton toolbar behavior (just like on portrait)
-  // happened again on split screen", "if rotation is done with keyboard, then when the keyboard is
-  // removed, the toolbar appears in thr wrong place, roughly where top of keyboard was", and "it can
-  // settle a few pixels off"; the form is the reviewer's design look, page_frames 4).
-  // With the browser's frame for fixed things down, the toolbar is fixed as ever. With the frame up it
-  // is away while the page or the frame moves; when both rest (no finger on the display, two equal
-  // readings 150 ms apart) its seven pieces become elements of the page, each keeping its own `bottom`
-  // and shifted by one margin so that it stands at the screen's bottom. In ANY window now: the browser
-  // carries that state from one window shape into the next (a split window was seen with the upright
-  // window's view height). "Up" is the frame's offset while things move, and at rest also what the bar
-  // itself measures against the screen's bottom. Since the browser can change its numbers without an
-  // event, the rest is looked at again 600 and 1500 ms after the last event, and a placed toolbar 400
-  // and 1200 ms after its placing, where it is corrected by what the bar measures, without hiding.
-  // One state on the root, one property; no transform, no fade yet
-  const LIFT_PIECES = 'body > [data-key-buttons]:not([data-key-buttons="keyboard"])'
-  const lift = { timer: null, state: '', touching: false, seen: null, at: null, by: 0, lines: 0, taps: 0, style: null, late: [], fixes: 0, lates: 0, kb: 0 }
-  const lift_sig = () => `${viewport?.offsetTop}|${viewport?.height}|${viewport?.pageTop}|${window.scrollY}`
-  const lift_n = x => (typeof x == 'number' && Number.isFinite(x) ? Math.round(x) : 'x')
-  // where this applies: the foreground of a touch device, the view as wide as the window and not
-  // zoomed (lift_base); and there the main row with nothing editable focused (lift_on)
+  const lift_overlay = () =>
+    !!window._modal_visible?.() ||
+    !!document.querySelector?.('.loading.visible, .vault-sparkle-menu, .vault-sparkle-backdrop')
+  const lift_block = () => (lift_overlay() ? 2 : self.pill_sheet ? 1 : 0)
   const lift_base = () => {
     if (document.visibilityState == 'hidden') return false
     if (!viewport || !Number.isFinite(viewport.width) || !Number.isFinite(viewport.offsetTop)) return false
+    if (!Number.isFinite(window.innerHeight)) return false
     if (Math.abs(document.documentElement.clientWidth - viewport.width) >= 1) return false
     if (Math.abs((viewport.scale ?? 1) - 1) > 0.01) return false
-    if (window.matchMedia && !window.matchMedia('(pointer: coarse)').matches) return false
+    if (device && !device.matches) return false
     return true
   }
-  const lift_typing = () => self.shown == 'keyboard' || !!key_buttons_editable(document.activeElement)
-  const lift_on = () => lift_base() && self.shown == 'main' && !key_buttons_editable(document.activeElement)
-  // (the seventh look: the "toolbar still appears near top of keyboard but moves down about a second
-  // later (maybe should just be hidden post-keyboard until it can be moved down to its correct place)")
-  // For two seconds from the last moment the keyboard's row showed or an editable had the focus, the
-  // toolbar is away until it has been measured at rest: then fixed if it is in place, placed if not
+  const lift_typing = () => self.keyboard_up || self.shown == 'keyboard'
+  const lift_eligible = () => self.shown == 'main' && !key_buttons_editable(document.activeElement)
+  const lift_on = () => lift_base() && lift_block() == 0 && lift_eligible()
   const lift_held = () => Date.now() - lift.kb < 2000
-  // the frame's offset (cheap, read while things move), or null where this does not apply
-  const lift_pan = () => (lift_on() ? Math.max(0, viewport.offsetTop) : null)
-  // how far the bar stands above its place at the screen's bottom, measured on the bar itself; null
-  // while the bar has no box: a window beside the focused one shows no bar (the stylesheet), and a bar
-  // that is not drawn can be neither off nor placed. (The preview of 05:06 missed this and took the
-  // missing bar for one that stood a whole window too high)
-  const lift_off = () => {
-    const r = bar.getBoundingClientRect()
-    return r.height > 0 ? window.innerHeight - KEY_BUTTONS_LOOK.bottom - r.bottom : null
+  const lift_pressed = () =>
+    lift.back != null ||
+    (glass_press?.lift_away != null &&
+      !glass_press.up &&
+      key_buttons_now() - glass_press.lift_away < KEY_BUTTONS_AWAY_PRESS)
+  const lift_prop = px =>
+    document.documentElement.style?.setProperty?.('--key-buttons-lift', `${px}px`)
+  // When hidden (`away`), the pieces have display:none; with `probe`, remove the attribute for
+  // this synchronous measure alone so the fixed bar's real rectangle is read without painting.
+  // An unrendered bar (hidden or in an unfocused window) still measures zero and returns null.
+  const lift_off = (probe = false) => {
+    const root = document.documentElement
+    const away = probe && lift.state == 'away'
+    if (away) delete root.dataset.keyButtonsLift
+    try {
+      const r = bar.getBoundingClientRect?.()
+      return r && r.height > 0 ? window.innerHeight - KEY_BUTTONS_LOOK.bottom - r.bottom : null
+    } finally {
+      if (away) root.dataset.keyButtonsLift = 'away'
+    }
+  }
+  const lift_frame_up = () =>
+    Math.max(0, viewport.offsetTop) > 0.5 ||
+    lift.blind ||
+    lift.state == 'placed' ||
+    (lift.state == '' && Math.abs(lift_off() ?? 0) > 1.5)
+  // Measure whether placing at `pt` fits within the page's natural extent. While placed,
+  // temporarily hide the seven pieces so the absolute boxes cannot hold scrollHeight open.
+  const lift_fits = pt => {
+    const root = document.documentElement
+    const placed = lift.state == 'placed'
+    if (placed) root.dataset.keyButtonsLift = 'away'
+    try {
+      const sh = root.scrollHeight
+      return Number.isFinite(sh) && pt + window.innerHeight <= sh + 0.5
+    } finally {
+      if (placed) root.dataset.keyButtonsLift = 'placed'
+    }
+  }
+  const lift_watch = on => {
+    lift.obs?.disconnect?.()
+    lift.obs = null
+    if (!on || self.disposed || typeof ResizeObserver != 'function') return
+    const el = document.querySelector?.('.items')
+    if (!el) return
+    let prev = el.getBoundingClientRect?.().height ?? null
+    const obs = new ResizeObserver(entries => {
+      const h = el.getBoundingClientRect?.().height ?? entries[entries.length - 1]?.contentRect?.height
+      if (self.disposed || lift.state != 'placed' || !Number.isFinite(h)) return
+      const shrunk = prev != null && h < prev - 0.5
+      const resized =
+        !!lift.at &&
+        (Math.abs(window.innerHeight - lift.at[2]) >= 1 ||
+          Math.abs(document.documentElement.clientHeight - lift.at[3]) >= 1)
+      if (shrunk || resized) {
+        const pt = viewport.pageTop ?? window.scrollY
+        if (!lift_fits(Math.max(pt, lift.at?.[0] ?? pt))) {
+          lift_set('away')
+          lift.at = null
+          lift_moved()
+          return
+        }
+      }
+      prev = h
+    })
+    obs.observe(el)
+    lift.obs = obs
   }
   const lift_set = state => {
     if (state === lift.state) return
+    const was = lift.state
     const root = document.documentElement
     if (state) root.dataset.keyButtonsLift = state
     else delete root.dataset.keyButtonsLift
+    if (was == 'placed') {
+      root.style?.removeProperty?.('--key-buttons-lift')
+      lift_watch(false)
+    }
     lift.state = state
+    if (state == 'placed') lift_watch(true)
   }
-  const lift_wait = ms => {
-    if (lift.timer != null) clearTimeout(lift.timer)
-    lift.timer = setTimeout(lift_check, ms)
-    lift.timer?.unref?.()
+  const lift_away_hold = () => {
+    page_arm(lift)
+    page_later(lift, [])
+    lift.seen = null
+    lift_set('away')
   }
-  const lift_later = (times, run) => {
-    for (const t of lift.late) clearTimeout(t)
-    lift.late = times.map(ms => {
-      const t = setTimeout(() => {
-        if (self.disposed) return
-        try {
-          run(ms)
-        } catch {}
-      }, ms)
-      t?.unref?.()
-      return t
-    })
+  const lift_fixed = (late = false) => {
+    page_arm(lift)
+    page_later(lift, [])
+    lift.seen = null
+    lift_set('')
+    if (late) page_later(lift, [600, 1500], lift_late)
   }
-  // a placed toolbar, a moment later: corrected by what the bar measures, without hiding
-  const lift_fix = () => {
-    if (lift.state != 'placed' || lift.touching) return
+  const lift_block_apply = (base, block) => {
+    lift.block = block
+    if (block == 2 && glass_press?.button) {
+      glass_press.button = null
+      glass_press.dragged = true
+    }
+    if (!base) {
+      lift.blind = false
+      lift.bad = null
+      lift_fixed()
+      return true
+    }
+    if (block == 2) {
+      if (lift_frame_up()) {
+        lift_away_hold()
+      } else {
+        lift.blind = false
+        lift_fixed()
+      }
+      return true
+    }
+    if (block == 1) {
+      lift.blind = false
+      lift_fixed()
+      return true
+    }
+    return false
+  }
+  const lift_adjust = first => {
+    const pt = viewport.pageTop ?? window.scrollY
+    const p = Math.max(0, viewport.offsetTop)
+    const ih = window.innerHeight
+    const ch = document.documentElement.clientHeight
+    const geom_moved =
+      !first &&
+      (!lift.at ||
+        Math.abs(pt - lift.at[0]) >= 1 ||
+        Math.abs(p - lift.at[1]) >= 1 ||
+        Math.abs(ih - lift.at[2]) >= 1 ||
+        Math.abs(ch - lift.at[3]) >= 1)
     const measured = lift_off()
-    // no bar to correct, or a measure beyond any creep: back to fixed, the next rest decides anew
-    if (measured == null || Math.abs(measured) > 64) return lift_set('')
+    if (measured == null) {
+      lift_fixed(false)
+      return false
+    }
+    if (Math.abs(measured) > 64) {
+      lift.bad = page_sig()
+      lift_fixed(false)
+      return false
+    }
+    lift.bad = null
     const off = Math.round(measured)
-    if (Math.abs(off) < 1) return
-    lift.by += off
-    document.documentElement.style.setProperty('--key-buttons-lift', `${lift.by}px`)
-    lift.at = [viewport.pageTop ?? window.scrollY, Math.max(0, viewport.offsetTop)]
-    if (lift.fixes++ < 4) console.warn(`kb-bar fix off=${off} by=${lift.by} pt=${lift_n(lift.at[0])} p=${lift_n(lift.at[1])}`)
+    const min = first ? 2 : 1
+    if (!geom_moved && Math.abs(off) < min) return true
+    if (!first && !lift_fits(pt)) {
+      lift_set('away')
+      lift.at = null
+      lift_moved()
+      return false
+    }
+    if (Math.abs(off) >= min) {
+      lift.by += off
+      lift_prop(lift.by)
+    }
+    lift.at = [pt, p, ih, ch]
+    return true
   }
-  // the fixed toolbar at rest, a moment after the last event: up without an event to say so?
+  const lift_fix = () => {
+    if (lift.state != 'placed' || page_touching) return
+    lift_adjust(false)
+  }
   const lift_late = () => {
-    if (lift.state != '' || lift.touching || !lift_on()) return
+    if (lift.state != '' || page_touching || lift_pressed() || !lift_on()) return
+    if (lift.bad != null && lift.bad === page_sig()) return
     const p = Math.max(0, viewport.offsetTop)
     const off = lift_off()
     if (off == null || (p <= 0.5 && Math.abs(off) <= 1.5)) return
-    if (lift.lates++ < 4) console.warn(`kb-bar late p=${lift_n(p)} off=${lift_n(off)} in=${lift_n(window.innerWidth)}x${lift_n(window.innerHeight)} vv=${lift_n(viewport.width)}x${lift_n(viewport.height)}/${lift_n(viewport.pageTop)}`)
+    if (p <= 0.5) lift.blind = true
     lift_set('away')
     lift.seen = null
-    lift_wait(0)
+    page_arm(lift, 0, lift_check)
   }
   const lift_check = () => {
     lift.timer = null
-    if (self.disposed || lift.state == 'placed') return
+    if (self.disposed || lift.state != 'away') return
     try {
-      if (lift_base() && lift_typing()) {
-        // the keyboard is up: nothing to measure. Its going sends events; a slow look besides, so that
-        // the toolbar cannot stay away by a missed one
-        lift.kb = Date.now()
-        if (lift.state == 'away') lift_wait(300)
+      const block = lift_block()
+      const base = lift_base()
+      if (lift_block_apply(base, block)) return
+      if (lift_typing()) return
+      if (!lift_eligible()) {
+        if (lift_held()) page_arm(lift, 200, lift_check)
+        else lift_fixed()
         return
       }
-      const p = lift_pan()
-      if (p == null) return lift_set('')
-      if (lift.touching) return // the finger's lift asks again
-      const sig = lift_sig()
+      if (page_touching || lift_pressed()) return
+      const sig = page_sig()
+      if (lift.bad != null) {
+        if (sig === lift.bad) {
+          lift_fixed(false)
+          return
+        }
+        lift.bad = null
+      }
       if (sig !== lift.seen) {
         lift.seen = sig
-        return lift_wait(150)
-      }
-      // at rest: measured while still fixed (also when away, which only hides)
-      const was = lift_off()
-      // no bar is drawn here; just after the keyboard it may not be drawn YET
-      if (was == null) return lift_held() ? lift_wait(200) : lift_set('')
-      if (p <= 0.5 && Math.abs(was) <= 1.5) return lift_set('') // the frame is down: fixed and in place
-      const root = document.documentElement
-      const page_top = viewport.pageTop ?? window.scrollY
-      // a place past the page's end would add room to scroll: none then, the toolbar stays away
-      if (page_top + window.innerHeight > root.scrollHeight + 0.5) {
-        if (lift.lines++ < 8) console.warn(`kb-bar skip p=${lift_n(p)} pt=${lift_n(page_top)} in=${lift_n(window.innerHeight)} sh=${lift_n(root.scrollHeight)}`)
+        page_arm(lift, 150, lift_check)
         return
       }
-      lift.by = Math.round(page_top + window.innerHeight - root.clientHeight)
-      root.style.setProperty('--key-buttons-lift', `${lift.by}px`)
-      lift.at = [page_top, p]
+      const was = lift_off(true)
+      if (was == null) {
+        if (lift_held()) page_arm(lift, 200, lift_check)
+        else lift_fixed()
+        return
+      }
+      lift.kb = -Infinity
+      const p = Math.max(0, viewport.offsetTop)
+      const root = document.documentElement
+      const pt = viewport.pageTop ?? window.scrollY
+      if (p <= 0.5 && Math.abs(was) <= 1.5) {
+        lift.blind = false
+        lift_fixed(true)
+        return
+      }
+      if (!Number.isFinite(pt) || !Number.isFinite(root.clientHeight) || !Number.isFinite(root.scrollHeight)) {
+        lift_fixed()
+        return
+      }
+      if (!lift_fits(pt)) return
+      lift.blind = p <= 0.5
+      lift.at = [pt, p, window.innerHeight, root.clientHeight]
+      lift.by = Math.round(pt + window.innerHeight - root.clientHeight)
+      lift_prop(lift.by)
       lift_set('placed')
-      // the pieces' containing box is taken to end one window down the page: checked on the bar itself,
-      // and corrected at once by what is off
-      const measured = lift_off()
-      if (measured == null) return lift_set('')
-      const off = Math.round(measured)
-      if (Math.abs(off) > 1) {
-        lift.by += off
-        root.style.setProperty('--key-buttons-lift', `${lift.by}px`)
-      }
-      if (lift.lines++ < 8) {
-        const r = bar.getBoundingClientRect()
-        console.warn(`kb-bar rest p=${lift_n(p)} was=${lift_n(was)} pt=${lift_n(page_top)} by=${lift.by} off=${off} bar=${lift_n(r.top)}..${lift_n(r.bottom)} in=${lift_n(window.innerWidth)}x${lift_n(window.innerHeight)} vv=${lift_n(viewport.height)} sh=${lift_n(root.scrollHeight)}`)
-      }
-      lift_later([400, 1200], lift_fix)
+      if (!lift_adjust(true)) return
+      page_later(lift, [400, 1200], lift_fix)
     } catch {}
   }
   const lift_moved = () => {
     if (self.disposed) return
-    let p = null
-    let held = false
     try {
-      if (lift_base()) {
-        if (lift_typing()) lift.kb = Date.now()
-        held = lift_held()
+      const block = lift_block()
+      const base = lift_base()
+      if (lift_block_apply(base, block)) return
+      if (lift_typing()) {
+        lift_away_hold()
+        return
       }
-      p = lift_pan()
-    } catch {}
-    if (!held && (p == null || (p <= 0.5 && lift.state != 'placed'))) {
-      // the frame is down by its offset (or this does not apply): fixed, also while the page moves;
-      // looked at again once things rest, since the offset is not the whole story
-      if (lift.timer != null) clearTimeout(lift.timer)
-      lift.timer = null
+      const sig = page_sig()
+      if (lift.bad != null) {
+        if (sig === lift.bad) {
+          if (lift.state != '') lift_fixed(false)
+          return
+        }
+        lift.bad = null
+      }
+      const held = lift_held()
+      const on = lift_eligible()
+      const p = on ? Math.max(0, viewport.offsetTop) : null
+      const pt = viewport.pageTop ?? window.scrollY
+      const ih = window.innerHeight
+      const ch = document.documentElement.clientHeight
+      if (p != null && lift.state == 'placed' && lift.at) {
+        if (
+          Math.abs(pt - lift.at[0]) < 1 &&
+          Math.abs(p - lift.at[1]) < 1 &&
+          Math.abs(ih - lift.at[2]) < 1 &&
+          Math.abs(ch - lift.at[3]) < 1
+        ) {
+          return
+        }
+      }
+      if (glass_press?.button && !glass_press.up && (lift.state == 'placed' || (p != null && p > 0.5))) {
+        glass_press.button = null
+        glass_press.dragged = true
+      }
+      if (!held && !lift.blind && (p == null || p <= 0.5)) {
+        if (lift.state == 'away' && lift_pressed()) return
+        lift.bad = null
+        lift_fixed(p != null)
+        return
+      }
+      if (lift.state == 'away' && lift.seen != null && lift.seen === sig && lift.timer != null) return
+      page_later(lift, [])
+      lift_set('away')
       lift.seen = null
-      lift_set('')
-      return lift_later([600, 1500], lift_late)
+      page_arm(lift, 250, lift_check)
+    } catch {}
+  }
+  const lift_released = immediate => {
+    if (!page_mode || self.disposed) return
+    clearTimeout(lift.back)
+    lift.back = null
+    if (immediate) {
+      lift_moved()
+      return
     }
-    // placed in the page: an event that reports no movement (the browser sends late ones after a stop)
-    // leaves it alone; a pixel of the page or of the frame takes it away
-    if (p != null && lift.state == 'placed' && lift.at && Math.abs((viewport.pageTop ?? window.scrollY) - lift.at[0]) < 1 && Math.abs(p - lift.at[1]) < 1) return
-    // away already and nothing moved since the last reading: the pending look stands
-    if (lift.state == 'away' && lift.seen != null && lift.seen === lift_sig() && lift.timer != null) return
-    for (const t of lift.late) clearTimeout(t)
-    lift.late = []
-    lift_set('away')
-    lift.seen = null
-    lift_wait(250)
+    lift.back = setTimeout(() => {
+      lift.back = null
+      if (lift.state != 'away') return
+      if (lift.timer == null || Math.max(0, viewport.offsetTop) <= 0.5 || !lift_on()) lift_moved()
+    }, KEY_BUTTONS_AWAY_BACK)
+    lift.back?.unref?.()
   }
-  const lift_touch = e => {
-    lift.touching = (e?.touches?.length ?? 0) > 0
-    if (!lift.touching && lift.state == 'away' && !self.disposed) lift_wait(250)
+  const page_touch = e => {
+    page_touching = (e?.touches?.length ?? 0) > 0
+    if (page_touching) {
+      aside.seen = null
+      lift.seen = null
+      return
+    }
+    if (self.disposed) return
+    if (aside.hidden) page_arm(aside, 250, aside_check)
+    if (lift.state == 'away' && lift.block != 2 && !lift_typing()) page_arm(lift, 250, lift_check)
   }
-  // (for the first look only) what a press on the placed toolbar meets: where it lands, on which piece,
-  // on a button or not, and what stands at that point
-  const lift_tap = e => {
-    if (lift.state != 'placed' || self.disposed || lift.taps >= 8) return
-    try {
-      const piece = el => el?.closest?.('[data-key-buttons]')?.dataset?.keyButtons ?? 'page'
-      const at = document.elementFromPoint(e.clientX, e.clientY)
-      const r = bar.getBoundingClientRect()
-      const n = x => Math.round(x)
-      lift.taps++
-      console.warn(`kb-bar ${e.type == 'click' ? 'click' : 'press'} y=${n(e.clientY)} x=${n(e.clientX)} on=${piece(e.target)} b=${e.target?.closest?.('button') ? 1 : 0} at=${piece(at)} bar=${n(r.top)}..${n(r.bottom)}`)
-    } catch {}
-  }
-  const lift_stop = () => {
-    viewport?.removeEventListener('scroll', lift_moved)
-    viewport?.removeEventListener('resize', lift_moved)
-    window.removeEventListener?.('scroll', lift_moved)
-    window.removeEventListener?.('resize', lift_moved)
-    window.removeEventListener?.('pageshow', lift_moved)
-    document.removeEventListener?.('visibilitychange', lift_moved)
-    document.removeEventListener?.('focusin', lift_moved, true)
-    document.removeEventListener?.('focusout', lift_moved, true)
-    for (const type of ['touchstart', 'touchend', 'touchcancel']) document.removeEventListener?.(type, lift_touch, true)
-    for (const type of ['pointerdown', 'click']) document.removeEventListener?.(type, lift_tap, true)
-    if (lift.timer != null) clearTimeout(lift.timer)
-    lift.timer = null
-    for (const t of lift.late) clearTimeout(t)
-    lift.late = []
-    try {
-      lift_set('')
-      document.documentElement.style.removeProperty('--key-buttons-lift')
-    } catch {}
-    lift.style?.remove()
-    lift.style = null
-  }
-  if (page_mode) {
-    const style = (lift.style = document.createElement('style'))
-    style.textContent =
-      `html[data-key-buttons-lift="placed"] ${LIFT_PIECES} { position: absolute; margin-bottom: calc(-1 * var(--key-buttons-lift, 0px)) }\n` +
-      `html[data-key-buttons-lift="away"] ${LIFT_PIECES} { visibility: hidden }`
-    document.head.appendChild(style)
-    viewport?.addEventListener('scroll', lift_moved)
-    viewport?.addEventListener('resize', lift_moved)
-    window.addEventListener?.('scroll', lift_moved, { passive: true })
-    window.addEventListener?.('resize', lift_moved)
-    window.addEventListener?.('pageshow', lift_moved)
-    document.addEventListener?.('visibilitychange', lift_moved)
-    document.addEventListener?.('focusin', lift_moved, true)
-    document.addEventListener?.('focusout', lift_moved, true)
-    for (const type of ['touchstart', 'touchend', 'touchcancel']) document.addEventListener?.(type, lift_touch, { capture: true, passive: true })
-    for (const type of ['pointerdown', 'click']) document.addEventListener?.(type, lift_tap, { capture: true, passive: true })
+  const page_vscroll = () => {
+    if (self.disposed) return
+    if (keys.hidden && aside_probe()) return
     lift_moved()
+    aside_slide()
+  }
+  const page_resized = () => {
+    lift_moved()
+    aside_sized()
+  }
+  const page_cap = { capture: true, passive: true }
+  const page_listeners = [
+    [viewport, 'scroll', page_vscroll],
+    [viewport, 'resize', page_resized],
+    [window, 'scroll', lift_moved, { passive: true }],
+    [window, 'resize', page_resized],
+    [window, 'orientationchange', page_resized],
+    [window, 'pageshow', lift_moved],
+    [document, 'visibilitychange', lift_moved],
+    [document, 'focusin', lift_moved, true],
+    [document, 'focusout', lift_moved, true],
+    [document, 'touchstart', page_touch, page_cap],
+    [document, 'touchend', page_touch, page_cap],
+    [document, 'touchcancel', page_touch, page_cap],
+  ]
+  const page_stop = () => {
+    if (!page_mode) return
+    record_stop() // preview only
+    for (const [el, type, fn, opt] of page_listeners) el?.removeEventListener?.(type, fn, opt)
+    aside_clear()
+    page_later(aside, [])
+    clearTimeout(lift.back)
+    lift.back = null
+    lift.bad = null
+    lift_watch(false)
+    try {
+      lift_fixed()
+      document.documentElement.style?.removeProperty?.('--key-buttons-lift')
+    } catch {}
+  }
+  // PREVIEW ONLY, NOT FOR LANDING: what the toolbar, the keys' row and the page's top did on this
+  // device, written for reading the owner's phone (at most 16, 3 and 4 lines per load). It looks
+  // from outside (the root's attribute, the pieces' rectangles) and changes nothing of the
+  // mechanisms above; its listeners ride in their table and `page_stop` ends it with them.
+  const record = { bar: 0, last: null, by: '', keys: 0, top: 0, rest: null, sized: null, timers: new Set(), seen: null }
+  const record_n = x => (typeof x == 'number' && Number.isFinite(x) ? Math.round(x * 10) / 10 : 'x')
+  const record_drop = t => {
+    if (t == null) return
+    clearTimeout(t)
+    record.timers.delete(t)
+  }
+  const record_later = (ms, run) => {
+    const t = setTimeout(() => {
+      record.timers.delete(t)
+      if (self.disposed) return
+      try {
+        run()
+      } catch {}
+    }, ms)
+    t?.unref?.()
+    record.timers.add(t)
+    return t
+  }
+  const record_stop = () => {
+    for (const t of record.timers) clearTimeout(t)
+    record.timers.clear()
+    record.seen?.disconnect()
+    record.seen = null
+  }
+  // one line at each change of the toolbar's state, and one at each correction of a placed one
+  // (read off the root's attribute and property as they change: no timer of its own)
+  const record_bar = () => {
+    if (self.disposed || record.bar >= 16) return
+    const root = document.documentElement
+    const state = root.dataset.keyButtonsLift ?? 'fixed'
+    const by = root.style.getPropertyValue('--key-buttons-lift') || '-'
+    const fix = state === record.last && state == 'placed' && by !== record.by
+    if (state === record.last && !fix) return
+    record.last = state
+    record.by = by
+    record.bar++
+    const r = bar.getBoundingClientRect()
+    console.warn(
+      `kb-bar ${fix ? 'fix' : state} p=${record_n(viewport?.offsetTop)} pt=${record_n(viewport?.pageTop)} by=${by} ` +
+        `bar=${record_n(r.top)}..${record_n(r.bottom)} in=${record_n(window.innerWidth)}x${record_n(window.innerHeight)} vv=${record_n(viewport?.height)} sh=${record_n(root.scrollHeight)} row=${self.shown}`
+    )
+  }
+  // the keys' row a moment after a resize or a rotation (the fault that is still open)
+  const record_keys = () => {
+    // one line per burst of resize events
+    record_drop(record.sized)
+    record.sized = record_later(1400, () => {
+      record.sized = null
+      if (record.keys >= 3 || self.shown != 'keyboard') return
+      record.keys++
+      const r = keys.getBoundingClientRect()
+      console.warn(
+        `kb-keys late in=${record_n(window.innerWidth)}x${record_n(window.innerHeight)} vv=${record_n(viewport?.width)}x${record_n(viewport?.height)}+${record_n(viewport?.offsetTop)}/${record_n(viewport?.pageTop)} ` +
+          `row=${record_n(r.top)}..${record_n(r.bottom)} an=${record_n(window.screen?.orientation?.angle)}`
+      )
+    })
+  }
+  // where the page's top stands at a rest near it, with the app's strip hidden and nothing editable focused
+  const record_top = () => {
+    record.rest = null
+    if (record.top >= 4) return
+    const root = document.documentElement
+    if (root.getAttribute('data-scroller-hide-edge') != '1' || key_buttons_editable(document.activeElement)) return
+    const header = document.querySelector('.items .header')
+    const top = header ? header.getBoundingClientRect().top : NaN
+    if (!(top > -70 && top <= 60)) return
+    record.top++
+    console.warn(
+      `kb-page q hd=${record_n(top)}/${record_n(header.offsetTop)} sc=${record_n(window.scrollY)} pt=${record_n(window._page_top?.())} in=${record_n(window.innerHeight)} vv=${record_n(viewport?.height)}+${record_n(viewport?.offsetTop)}`
+    )
+  }
+  const record_moved = () => {
+    if (self.disposed || record.top >= 4) return
+    record_drop(record.rest)
+    record.rest = record_later(300, record_top)
   }
   if (page_mode) {
-    aside.at = aside_at()
-    viewport?.addEventListener('scroll', aside_slide)
-    viewport?.addEventListener('resize', aside_sized)
-    window.addEventListener?.('resize', aside_sized)
-    window.addEventListener?.('orientationchange', aside_sized)
-    for (const type of ['touchstart', 'touchend', 'touchcancel']) document.addEventListener?.(type, aside_touch, { capture: true, passive: true })
+    page_listeners.push([window, 'resize', record_keys], [window, 'orientationchange', record_keys], [window, 'scroll', record_moved, { passive: true }])
+    if (typeof MutationObserver == 'function') {
+      record.seen = new MutationObserver(() => record_bar())
+      record.seen.observe(document.documentElement, { attributes: true, attributeFilter: ['data-key-buttons-lift', 'style'] })
+    }
   }
   const look = () => self.show()
   const comp_start = e => {
@@ -2699,10 +2765,14 @@ function key_buttons_create() {
     comp_end(e)
     later('key_buttons_focus', look, KEY_BUTTONS_FOCUS_MS)
   }
-  const device = window.matchMedia?.(KEY_BUTTONS_DEVICE)
   window.addEventListener?.('resize', look)
   viewport?.addEventListener('resize', look)
-  viewport?.addEventListener('scroll', look)
+  if (page_mode) {
+    aside.at = aside_at()
+    for (const [el, type, fn, opt] of page_listeners) el?.addEventListener?.(type, fn, opt)
+  } else {
+    viewport?.addEventListener('scroll', look)
+  }
   device?.addEventListener?.('change', look)
   document.addEventListener('focusin', look, true)
   document.addEventListener('focusout', left, true)
@@ -2737,11 +2807,28 @@ function key_buttons_create() {
     return null
   }
   const glass_start = (e, source, touch) => {
-    if (self.disposed || window._modal_visible?.()) return { source, touch, rejected: false, button: null, editor: null, mouse_seen: source == 'mouse', up: false }
-    // the bar is away (`stand`, below): nothing of it is on the page, so the press has neither its
-    // glass nor a button of its under it, and is the page's. Decided here, at the press's start,
-    // and kept to its release: the press is marked, and the bar stays away until it is over
-    if (self.away) return { source, touch, rejected: false, button: null, editor: null, mouse_seen: source == 'mouse', up: false, away: key_buttons_now() }
+    if (self.disposed || window._modal_visible?.() || (page_mode && lift_overlay())) {
+      if (!self.disposed && page_mode) lift_moved()
+      return { source, touch, rejected: false, button: null, editor: null, mouse_seen: source == 'mouse', up: false }
+    }
+    // the bar is away (`stand`, below) or hidden by page lift: nothing of it is on the page, so
+    // the press has neither its glass nor a button under it, and is the page's (kept independent).
+    // The keyboard row stays interactive while the main toolbar is away during typing.
+    const lift_away = page_mode && lift.state == 'away' && !keys.contains(e.target)
+    if (self.away || lift_away) {
+      const now = key_buttons_now()
+      return {
+        source,
+        touch,
+        rejected: false,
+        button: null,
+        editor: null,
+        mouse_seen: source == 'mouse',
+        up: false,
+        away: self.away ? now : null,
+        lift_away: lift_away ? now : null,
+      }
+    }
     const pt = glass_point(e)
     const hit = pt ? own_button_at(pt[0], pt[1]) : null
     const button = hit && (e.target === hit || hit.contains?.(e.target)) ? hit : null
@@ -2752,10 +2839,12 @@ function key_buttons_create() {
       const sparkle = el?.closest?.('.vault-sparkle')
       if (!KEY_BUTTONS_OWN_OVERLAY.some(sel => el?.closest?.(sel)) && !(sparkle && inside(sparkle, pt[0], pt[1]))) {
         const right_shown = self.bg_mode == 'desktop-split' && !!document.querySelector?.('body > .vault-sparkle:not([hidden])')
-        rejected = key_buttons_in_glass(pt[0], pt[1], window.innerWidth, window.innerHeight, self.bg_mode, right_shown, KEY_BUTTONS_LOOK, self.guest_count, self.guest_floor, self.guest_split, self.pill_on)
+        const pr = page_mode ? backdrop_pane.getBoundingClientRect?.() : null
+        const vh = pr ? (pr.height > 0 ? pr.bottom : null) : window.innerHeight
+        if (vh != null) rejected = key_buttons_in_glass(pt[0], pt[1], window.innerWidth, vh, self.bg_mode, right_shown, KEY_BUTTONS_LOOK, self.guest_count, self.guest_floor, self.guest_split, self.pill_on)
       }
     }
-    return { source, touch, rejected, button, editor, mouse_seen: source == 'mouse', up: false }
+    return { source, touch, rejected, button, editor, mouse_seen: source == 'mouse', up: false, dragged: false }
   }
   const glass_pointerdown = e => {
     if (self.disposed || made_by_code(e)) return
@@ -2775,7 +2864,9 @@ function key_buttons_create() {
       if (glass_press?.rejected) e.stopPropagation()
     } else {
       if (glass_press?.rejected) e.stopPropagation()
+      const was_away = !!glass_press?.lift_away
       if (glass_press && (!e.touches || e.touches.length == 0)) glass_press.up = true
+      if (was_away && glass_press?.up) lift_released(false)
     }
   }
   const glass_block = e => {
@@ -2803,11 +2894,16 @@ function key_buttons_create() {
   }
   const glass_reset = e => {
     if (self.disposed || made_by_code(e)) return
+    const was_away = !!glass_press?.lift_away
     if (e.type == 'pointerup') {
       if (e.isPrimary !== false && glass_press?.source == 'pointer') glass_press.up = true
     } else if (e.type == 'touchcancel' || e.isPrimary !== false) {
-      glass_press = null
+      glass_press =
+        page_mode && (glass_press?.button || glass_press?.dragged)
+          ? { ...glass_press, rejected: false, button: null, lift_away: null, up: true }
+          : null
     }
+    if (was_away && (!glass_press || glass_press.up)) lift_released(e.type != 'pointerup')
   }
   for (const type of KEY_BUTTONS_GLASS_BLOCK) document.addEventListener(type, glass_block, true)
   for (const type of KEY_BUTTONS_GLASS_STOP) document.addEventListener(type, glass_pointerdown, true)
@@ -2878,6 +2974,7 @@ function key_buttons_create() {
     const list = document.documentElement?.classList
     if (want) list?.add?.('key-buttons-away')
     else list?.remove?.('key-buttons-away')
+    if (!want && page_mode && !self.disposed) lift_moved()
   }
   const stand = (at_once = false) => {
     const out = !self.disposed && away() // (this window is without the focus)
@@ -2962,6 +3059,7 @@ function key_buttons_create() {
     tick_at = now
     tick_front = in_front()
     if (!self.disposed && !nav_strip.hidden && key_buttons_any_editing(window) !== self.editing) self.apply_nav()
+    if (page_mode && !self.disposed && lift_block() !== lift.block) lift_moved()
     stand()
   }, KEY_BUTTONS_SLOW.tick)
   ticker?.unref?.() // (a test's process must not wait for it)
@@ -2975,12 +3073,8 @@ function key_buttons_create() {
     window.removeEventListener?.('pageshow', tick_reset)
     window.removeEventListener?.('resize', look)
     viewport?.removeEventListener('resize', look)
-    viewport?.removeEventListener('scroll', look)
+    if (!page_mode) viewport?.removeEventListener('scroll', look)
     page_stop()
-    page_pad.seen?.disconnect()
-    topq_stop()
-    aside_stop()
-    lift_stop()
     device?.removeEventListener?.('change', look)
     document.removeEventListener('focusin', look, true)
     document.removeEventListener('focusout', left, true)
