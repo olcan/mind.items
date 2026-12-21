@@ -851,6 +851,8 @@ function key_buttons_css(look, guests = 0, strip = 0, split = false, floor = 0, 
 .key-buttons-bg > .key-buttons-bg-right { display: none; position: absolute; right: 0; bottom: 0; width: ${g.w_col}px; height: ${g.h_row}px; box-sizing: border-box; border-top-left-radius: ${g.r}px; border-top: 1px solid ${look.backdrop.border}; border-left: 1px solid ${look.backdrop.border}; background: ${look.backdrop.fill}; -webkit-backdrop-filter: blur(${look.backdrop.blur}); backdrop-filter: blur(${look.backdrop.blur}); box-shadow: 0 0 ${look.backdrop.shadow_blur}px ${look.backdrop.shadow}; pointer-events: none }
 html[data-key-buttons-lift="placed"] body > [data-key-buttons]:not([data-key-buttons="keyboard"]) { position: absolute; margin-bottom: calc(-1 * var(--key-buttons-lift, 0px)) }
 html[data-key-buttons-lift="away"] body > [data-key-buttons]:not([data-key-buttons="keyboard"]) { display: none }
+html[data-key-buttons-lift="placed"] body > .vault-sparkle { position: absolute; margin-bottom: calc(-1 * var(--key-buttons-lift, 0px)) }
+html[data-key-buttons-lift="away"] body:not(:has(.vault-sparkle-menu)) > .vault-sparkle { display: none }
 `
 }
 
@@ -2298,6 +2300,8 @@ function key_buttons_create() {
     block: 0,
     blind: false,
     bad: null,
+    prone: false,
+    from: null,
   }
   const lift_overlay = () =>
     !!window._modal_visible?.() ||
@@ -2407,7 +2411,10 @@ function key_buttons_create() {
       lift_watch(false)
     }
     lift.state = state
-    if (state == 'placed') lift_watch(true)
+    if (state == 'placed') {
+      lift.prone = true
+      lift_watch(true)
+    }
   }
   const lift_away_hold = () => {
     page_arm(lift)
@@ -2581,6 +2588,7 @@ function key_buttons_create() {
       const held = lift_held()
       const on = lift_eligible()
       const p = on ? Math.max(0, viewport.offsetTop) : null
+      if (p != null && p > 0.5) lift.prone = true
       const pt = viewport.pageTop ?? window.scrollY
       const ih = window.innerHeight
       const ch = document.documentElement.clientHeight
@@ -2601,6 +2609,16 @@ function key_buttons_create() {
       if (!held && !lift.blind && (p == null || p <= 0.5)) {
         if (lift.state == 'away' && lift_pressed()) return
         lift.bad = null
+        // a hidden or placed toolbar becomes fixed again at rest, by the measure, not in the
+        // middle of a scroll at the first reading that says the frame is down
+        if (lift.state != '' && p != null) {
+          if (lift.state == 'away' && lift.seen != null && lift.seen === sig && lift.timer != null) return
+          page_later(lift, [])
+          lift_set('away')
+          lift.seen = null
+          page_arm(lift, 250, lift_check)
+          return
+        }
         lift_fixed(p != null)
         return
       }
@@ -2629,13 +2647,33 @@ function key_buttons_create() {
   const page_touch = e => {
     page_touching = (e?.touches?.length ?? 0) > 0
     if (page_touching) {
+      if (e.type == 'touchstart' && e.touches.length == 1) lift.from = [e.touches[0].clientX, e.touches[0].clientY]
       aside.seen = null
       lift.seen = null
       return
     }
+    lift.from = null
     if (self.disposed) return
     if (aside.hidden) page_arm(aside, 250, aside_check)
     if (lift.state == 'away' && lift.block != 2 && !lift_typing()) page_arm(lift, 250, lift_check)
+  }
+  // A finger that drags the page: a placed toolbar would travel with the page until the first
+  // scroll event, and a fixed one with the frame in a window that has shown the frame off the
+  // glass. Hidden at once after 8 px of the finger's travel; the rest decides what comes back.
+  const lift_drag = e => {
+    if (self.disposed || !lift.from) return
+    if (lift.state != 'placed' && !(lift.state == '' && lift.prone)) return
+    const t = e?.touches?.[0]
+    if (!t || Math.hypot(t.clientX - lift.from[0], t.clientY - lift.from[1]) < 8) return
+    if (lift.state == '' && !lift_on()) return
+    if (glass_press?.button && !glass_press.up) {
+      glass_press.button = null
+      glass_press.dragged = true
+    }
+    page_later(lift, [])
+    lift_set('away')
+    lift.seen = null
+    page_arm(lift, 250, lift_check)
   }
   const page_vscroll = () => {
     if (self.disposed) return
@@ -2661,6 +2699,7 @@ function key_buttons_create() {
     [document, 'touchstart', page_touch, page_cap],
     [document, 'touchend', page_touch, page_cap],
     [document, 'touchcancel', page_touch, page_cap],
+    [document, 'touchmove', lift_drag, page_cap],
   ]
   const page_stop = () => {
     if (!page_mode) return
