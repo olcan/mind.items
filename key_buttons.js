@@ -2296,8 +2296,21 @@ function key_buttons_create() {
           `kb-page q hd=${n(top)}/${n(header.offsetTop)} sc=${n(window.scrollY)} in=${n(window.innerHeight)} cl=${n(root.clientHeight)} bh=${n(document.body.offsetHeight)} ` +
             `vv=${n(viewport?.height)}+${n(viewport?.offsetTop)}/${n(viewport?.pageTop)} pad=${n(document.querySelector('.column-padding')?.offsetHeight)} te=${n(document.querySelector('.top-edge')?.offsetHeight)}`
         )
+        // (the seventh look: "top offset is not fixed anywhere", though the header rests within a pixel
+        // of the top by these numbers) what stands at six points down the middle of the top, where the
+        // MindBox begins, and the header's own box with its padding and margin
+        const at = y => {
+          const el = document.elementFromPoint(root.clientWidth / 2, y)
+          return el ? (el.classList?.[0] ?? el.tagName.toLowerCase()) : '-'
+        }
+        const box = document.querySelector('.header-container')
+        const look = box ? getComputedStyle(box) : null
+        console.warn(
+          `kb-page q2 at=${[1, 8, 16, 24, 32, 44].map(at).join(',')} mb=${n(document.getElementById('textarea-mindbox')?.getBoundingClientRect().top)} ` +
+            `hc=${n(box?.getBoundingClientRect().top)}+${n(parseFloat(look?.paddingTop))}/${n(parseFloat(look?.marginTop))} sy=${n(root.scrollTop)} vh=${n(window.innerHeight)}`
+        )
       }
-      if (top > 0.5 && top <= 40 && topq.moves < 3) {
+      if (top > 4 && top <= 40 && topq.moves < 3) {
         topq.moves++
         const before = window.scrollY
         window.scrollBy(0, top)
@@ -2463,20 +2476,26 @@ function key_buttons_create() {
   // and 1200 ms after its placing, where it is corrected by what the bar measures, without hiding.
   // One state on the root, one property; no transform, no fade yet
   const LIFT_PIECES = 'body > [data-key-buttons]:not([data-key-buttons="keyboard"])'
-  const lift = { timer: null, state: '', touching: false, seen: null, at: null, by: 0, lines: 0, taps: 0, style: null, late: [], fixes: 0, lates: 0 }
+  const lift = { timer: null, state: '', touching: false, seen: null, at: null, by: 0, lines: 0, taps: 0, style: null, late: [], fixes: 0, lates: 0, kb: 0 }
   const lift_sig = () => `${viewport?.offsetTop}|${viewport?.height}|${viewport?.pageTop}|${window.scrollY}`
   const lift_n = x => (typeof x == 'number' && Number.isFinite(x) ? Math.round(x) : 'x')
-  // where this applies: the main row in the foreground of a touch device, nothing editable focused,
-  // the view as wide as the window and not zoomed
-  const lift_on = () => {
-    if (self.shown != 'main' || document.visibilityState == 'hidden') return false
+  // where this applies: the foreground of a touch device, the view as wide as the window and not
+  // zoomed (lift_base); and there the main row with nothing editable focused (lift_on)
+  const lift_base = () => {
+    if (document.visibilityState == 'hidden') return false
     if (!viewport || !Number.isFinite(viewport.width) || !Number.isFinite(viewport.offsetTop)) return false
     if (Math.abs(document.documentElement.clientWidth - viewport.width) >= 1) return false
     if (Math.abs((viewport.scale ?? 1) - 1) > 0.01) return false
-    if (key_buttons_editable(document.activeElement)) return false
     if (window.matchMedia && !window.matchMedia('(pointer: coarse)').matches) return false
     return true
   }
+  const lift_typing = () => self.shown == 'keyboard' || !!key_buttons_editable(document.activeElement)
+  const lift_on = () => lift_base() && self.shown == 'main' && !key_buttons_editable(document.activeElement)
+  // (the seventh look: the "toolbar still appears near top of keyboard but moves down about a second
+  // later (maybe should just be hidden post-keyboard until it can be moved down to its correct place)")
+  // For two seconds from the last moment the keyboard's row showed or an editable had the focus, the
+  // toolbar is away until it has been measured at rest: then fixed if it is in place, placed if not
+  const lift_held = () => Date.now() - lift.kb < 2000
   // the frame's offset (cheap, read while things move), or null where this does not apply
   const lift_pan = () => (lift_on() ? Math.max(0, viewport.offsetTop) : null)
   // how far the bar stands above its place at the screen's bottom, measured on the bar itself; null
@@ -2540,6 +2559,13 @@ function key_buttons_create() {
     lift.timer = null
     if (self.disposed || lift.state == 'placed') return
     try {
+      if (lift_base() && lift_typing()) {
+        // the keyboard is up: nothing to measure. Its going sends events; a slow look besides, so that
+        // the toolbar cannot stay away by a missed one
+        lift.kb = Date.now()
+        if (lift.state == 'away') lift_wait(300)
+        return
+      }
       const p = lift_pan()
       if (p == null) return lift_set('')
       if (lift.touching) return // the finger's lift asks again
@@ -2550,7 +2576,8 @@ function key_buttons_create() {
       }
       // at rest: measured while still fixed (also when away, which only hides)
       const was = lift_off()
-      if (was == null) return lift_set('') // no bar is drawn here
+      // no bar is drawn here; just after the keyboard it may not be drawn YET
+      if (was == null) return lift_held() ? lift_wait(200) : lift_set('')
       if (p <= 0.5 && Math.abs(was) <= 1.5) return lift_set('') // the frame is down: fixed and in place
       const root = document.documentElement
       const page_top = viewport.pageTop ?? window.scrollY
@@ -2582,10 +2609,15 @@ function key_buttons_create() {
   const lift_moved = () => {
     if (self.disposed) return
     let p = null
+    let held = false
     try {
+      if (lift_base()) {
+        if (lift_typing()) lift.kb = Date.now()
+        held = lift_held()
+      }
       p = lift_pan()
     } catch {}
-    if (p == null || (p <= 0.5 && lift.state != 'placed')) {
+    if (!held && (p == null || (p <= 0.5 && lift.state != 'placed'))) {
       // the frame is down by its offset (or this does not apply): fixed, also while the page moves;
       // looked at again once things rest, since the offset is not the whole story
       if (lift.timer != null) clearTimeout(lift.timer)
@@ -2596,7 +2628,7 @@ function key_buttons_create() {
     }
     // placed in the page: an event that reports no movement (the browser sends late ones after a stop)
     // leaves it alone; a pixel of the page or of the frame takes it away
-    if (lift.state == 'placed' && lift.at && Math.abs((viewport.pageTop ?? window.scrollY) - lift.at[0]) < 1 && Math.abs(p - lift.at[1]) < 1) return
+    if (p != null && lift.state == 'placed' && lift.at && Math.abs((viewport.pageTop ?? window.scrollY) - lift.at[0]) < 1 && Math.abs(p - lift.at[1]) < 1) return
     // away already and nothing moved since the last reading: the pending look stands
     if (lift.state == 'away' && lift.seen != null && lift.seen === lift_sig() && lift.timer != null) return
     for (const t of lift.late) clearTimeout(t)
