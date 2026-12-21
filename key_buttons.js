@@ -1657,6 +1657,7 @@ function key_buttons_create() {
   // the look at the device, the keyboard and the focus: which row shows, and where the
   // keyboard's is. A row that changes is noted with what the two signals read (self.says)
   self.show = () => {
+    if (page_mode && page_scroll_visual && !keys.hidden && !aside.hidden) page_scroll_flush()
     const prev_shown = self.shown
     const prev_sheet = self.pill_sheet
     const prev_kb = self.keyboard_up
@@ -2214,7 +2215,6 @@ function key_buttons_create() {
     if (!aside.hidden) {
       if (aside.placed != null && sig !== aside.placed) {
         aside.placed = sig
-        aside.at = aside_at()
         try {
           self.show()
         } catch {}
@@ -2251,7 +2251,7 @@ function key_buttons_create() {
   }
   const aside_sized = () => {
     if (self.disposed) return
-    if (!keys.hidden && !aside.hidden) aside.at = aside_at()
+    if (!keys.hidden && !aside.hidden && !page_scroll_visual) aside.at = aside_at()
     page_later(aside, [250, 600, 1200], () => {
       if (aside.hidden) return
       if (keys.hidden) {
@@ -2259,7 +2259,7 @@ function key_buttons_create() {
         return
       }
       self.show()
-      if (!keys.hidden) {
+      if (!keys.hidden && !aside.hidden) {
         aside.at = aside_at()
         aside.placed = page_sig()
       }
@@ -2490,7 +2490,8 @@ function key_buttons_create() {
     return true
   }
   const lift_fix = () => {
-    if (lift.state != 'placed' || page_touching) return
+    if (page_scroll_timer != null) page_scroll_flush()
+    if (self.disposed || lift.state != 'placed' || page_touching) return
     lift_adjust(false)
   }
   const lift_late = () => {
@@ -2637,12 +2638,38 @@ function key_buttons_create() {
     if (aside.hidden) page_arm(aside, 250, aside_check)
     if (lift.state == 'away' && lift.block != 2 && !lift_typing()) page_arm(lift, 250, lift_check)
   }
-  const page_vscroll = () => {
-    if (self.disposed) return
-    if (keys.hidden && aside_probe()) return
-    lift_moved()
-    aside_slide()
+  // Defer both page-mode scroll listeners out of scroll dispatch (one coalesced macrotask):
+  // the app's onScroll() writes header button padding in the same window scroll dispatch, and
+  // WebKit permanently loses native scroll anchoring if a later listener reads layout-forcing
+  // viewport or root geometry (scrollY, visualViewport.*, clientWidth/clientHeight) there.
+  let page_scroll_timer = null
+  let page_scroll_visual = false
+  const page_scroll_cancel = () => {
+    clearTimeout(page_scroll_timer)
+    page_scroll_timer = null
+    page_scroll_visual = false
   }
+  const page_scroll_flush = () => {
+    const visual = page_scroll_visual
+    page_scroll_cancel()
+    if (self.disposed) return
+    if (visual) {
+      if (keys.hidden && aside_probe()) return
+      lift_moved()
+      aside_slide()
+    } else {
+      lift_moved()
+    }
+  }
+  const page_scroll_defer = visual => {
+    if (self.disposed) return
+    if (visual) page_scroll_visual = true
+    if (page_scroll_timer != null) return
+    page_scroll_timer = setTimeout(page_scroll_flush, 0)
+    page_scroll_timer?.unref?.()
+  }
+  const page_vscroll = () => page_scroll_defer(true)
+  const page_wscroll = () => page_scroll_defer(false)
   const page_resized = () => {
     lift_moved()
     aside_sized()
@@ -2651,7 +2678,7 @@ function key_buttons_create() {
   const page_listeners = [
     [viewport, 'scroll', page_vscroll],
     [viewport, 'resize', page_resized],
-    [window, 'scroll', lift_moved, { passive: true }],
+    [window, 'scroll', page_wscroll, { passive: true }],
     [window, 'resize', page_resized],
     [window, 'orientationchange', page_resized],
     [window, 'pageshow', lift_moved],
@@ -2665,6 +2692,7 @@ function key_buttons_create() {
   const page_stop = () => {
     if (!page_mode) return
     for (const [el, type, fn, opt] of page_listeners) el?.removeEventListener?.(type, fn, opt)
+    page_scroll_cancel()
     aside_clear()
     page_later(aside, [])
     clearTimeout(lift.back)
@@ -2730,6 +2758,9 @@ function key_buttons_create() {
     return null
   }
   const glass_start = (e, source, touch) => {
+    if (!self.disposed && page_mode && page_scroll_timer != null && !(lift.state == 'away' && !keys.contains(e.target))) {
+      page_scroll_flush()
+    }
     if (self.disposed || window._modal_visible?.() || (page_mode && lift_overlay())) {
       if (!self.disposed && page_mode) lift_moved()
       return { source, touch, rejected: false, button: null, editor: null, mouse_seen: source == 'mouse', up: false }
@@ -2786,6 +2817,7 @@ function key_buttons_create() {
       if (!same_pointer && !extra_finger) glass_press = glass_start(e, 'touch', true)
       if (glass_press?.rejected) e.stopPropagation()
     } else {
+      if (page_mode && page_scroll_timer != null) page_scroll_flush()
       if (glass_press?.rejected) e.stopPropagation()
       const was_away = !!glass_press?.lift_away
       if (glass_press && (!e.touches || e.touches.length == 0)) glass_press.up = true
@@ -2817,6 +2849,7 @@ function key_buttons_create() {
   }
   const glass_reset = e => {
     if (self.disposed || made_by_code(e)) return
+    if (page_mode && page_scroll_timer != null) page_scroll_flush()
     const was_away = !!glass_press?.lift_away
     if (e.type == 'pointerup') {
       if (e.isPrimary !== false && glass_press?.source == 'pointer') glass_press.up = true
