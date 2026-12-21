@@ -2343,14 +2343,18 @@ function key_buttons_create() {
     lift.state == 'placed' ||
     (lift.state == '' && Math.abs(lift_off() ?? 0) > 1.5)
   // Measure whether placing at `pt` fits within the page's natural extent. While placed,
-  // temporarily hide the seven pieces so the absolute boxes cannot hold scrollHeight open.
+  // compare both the nominal target and the live placed scrollHeight against the natural
+  // scrollHeight read with the seven pieces temporarily hidden.
   const lift_fits = pt => {
     const root = document.documentElement
     const placed = lift.state == 'placed'
+    const live = placed ? root.scrollHeight : null
     if (placed) root.dataset.keyButtonsLift = 'away'
     try {
-      const sh = root.scrollHeight
-      return Number.isFinite(sh) && pt + window.innerHeight <= sh + 0.5
+      const nat = root.scrollHeight
+      if (!Number.isFinite(nat) || pt + window.innerHeight > nat + 0.5) return false
+      if (placed && (!Number.isFinite(live) || live > nat + 0.5)) return false
+      return true
     } finally {
       if (placed) root.dataset.keyButtonsLift = 'placed'
     }
@@ -2365,17 +2369,25 @@ function key_buttons_create() {
     const obs = new ResizeObserver(entries => {
       const h = el.getBoundingClientRect?.().height ?? entries[entries.length - 1]?.contentRect?.height
       if (self.disposed || lift.state != 'placed' || !Number.isFinite(h)) return
-      const shrunk = prev != null && h < prev - 0.5
       const resized =
         !!lift.at &&
         (Math.abs(window.innerHeight - lift.at[2]) >= 1 ||
           Math.abs(document.documentElement.clientHeight - lift.at[3]) >= 1)
-      if (shrunk || resized) {
+      if (resized) {
+        lift_moved()
+        return
+      }
+      if (prev != null && h < prev - 0.5) {
         const pt = viewport.pageTop ?? window.scrollY
         if (!lift_fits(Math.max(pt, lift.at?.[0] ?? pt))) {
-          lift_set('away')
+          const moved = !!lift.at && Math.abs(pt - lift.at[0]) >= 1
           lift.at = null
-          lift_moved()
+          if (moved) {
+            lift_set('away')
+            lift_moved()
+          } else {
+            lift_away_hold()
+          }
           return
         }
       }
@@ -2424,6 +2436,7 @@ function key_buttons_create() {
     }
     if (block == 2) {
       if (lift_frame_up()) {
+        if (Math.max(0, viewport.offsetTop) <= 0.5) lift.blind = true
         lift_away_hold()
       } else {
         lift.blind = false
@@ -2463,16 +2476,15 @@ function key_buttons_create() {
     lift.bad = null
     const off = Math.round(measured)
     const min = first ? 2 : 1
-    if (!geom_moved && Math.abs(off) < min) return true
-    if (!first && !lift_fits(pt)) {
-      lift_set('away')
-      lift.at = null
-      lift_moved()
-      return false
-    }
+    if (!first && !geom_moved && Math.abs(off) < min) return true
     if (Math.abs(off) >= min) {
       lift.by += off
       lift_prop(lift.by)
+    }
+    if (!lift_fits(pt)) {
+      lift.at = null
+      lift_away_hold()
+      return false
     }
     lift.at = [pt, p, ih, ch]
     return true
