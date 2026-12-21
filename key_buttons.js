@@ -2284,6 +2284,7 @@ function key_buttons_create() {
     viewport?.addEventListener('scroll', page_moved)
     viewport?.addEventListener('resize', page_moved)
     page_pad_watch()
+    page_rest(1500) // one look soon after the start, also when nothing has scrolled since
   }
   // A PROBE FOR THE PAGE-MODE TRIAL (2026-12-20; for one try on the owner's phone, not for keeping).
   // In a window whose reported view is much shorter than the window at the same width (the upright
