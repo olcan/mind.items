@@ -2286,19 +2286,13 @@ function key_buttons_create() {
     page_pad_watch()
     page_rest(1500) // one look soon after the start, also when nothing has scrolled since
   }
-  // A PROBE FOR THE PAGE-MODE TRIAL (2026-12-20; for one try on the owner's phone, not for keeping).
-  // In a window whose reported view is much shorter than the window at the same width (the upright
-  // window: 462 of 931), the browser slides that view inside the window and the fixed bars ride
-  // along. ONE inert mark beside the main bar is moved down by the view's offset, so that it should
-  // stay at the screen's bottom while the bar travels: the bar itself is the control. Only in page
-  // mode, only in that state, never with an editable focused; one pending frame, no transition,
-  // nothing else is styled; gone with the controller
-  // (second probe, after the first look: the orange mark was cut off below the lower edge of the
-  // half that the browser takes for the window.) A BLUE mark in the page's own flow: a sticky box
-  // inside a wrapper as tall as the page, stuck one gap below the window's lower edge, where the
-  // screen's bottom is at the slide's far end, and moved up by script by what is left of the slide.
-  // The browser holds it while the page scrolls; script moves it only during the slide
-  const pan = { tick: null, frame: 0, shown: null, at: null, lines: 0, flow: null, stick: null, mark: null, key: null }
+  // THE PAGE-MODE TRIAL'S UPRIGHT WINDOW (2026-12-20 and 21; a preview for the owner's phone, not for
+  // keeping as it is). In a window whose reported view is much shorter than the window at the same
+  // width (the upright window: 462 of 931) the browser's frame for fixed things lets go of the glass
+  // when the page scrolls down and rides up with the page by the view's offset, up to the two heights'
+  // difference; it comes back down when the page scrolls up. The marks of the first looks showed:
+  // nothing fixed or moved by a transform is drawn below that frame's lower edge (orange, blue), and a
+  // plain element of the page is drawn there and stands right whenever the page rests (green)
   const pan_state = () => {
     const root = document.documentElement
     if (!viewport || !Number.isFinite(viewport.width) || !Number.isFinite(viewport.height)) return null
@@ -2307,101 +2301,6 @@ function key_buttons_create() {
     if (!(window.innerHeight - viewport.height > 24)) return null
     if (key_buttons_editable(document.activeElement)) return null
     return Number.isFinite(viewport.offsetTop) ? viewport.offsetTop : null
-  }
-  const pan_apply = () => {
-    pan.frame = 0
-    if (self.disposed) return
-    try {
-      const p = pan_state()
-      if (p == null) {
-        if (pan.shown === true) {
-          pan.tick.hidden = true
-          if (pan.flow) pan.flow.hidden = true
-          if (pan.lines++ < 6) console.warn('kb-pan off')
-        }
-        pan.shown = false
-        pan.at = null
-        return
-      }
-      if (!pan.tick) {
-        const tick = document.createElement('div')
-        tick.className = 'key-buttons-pan-tick'
-        tick.setAttribute('aria-hidden', 'true')
-        tick.style.cssText = `position:fixed;left:50%;bottom:${KEY_BUTTONS_LOOK.bottom}px;width:6px;height:${KEY_BUTTONS_LOOK.size}px;margin-left:-3px;border-radius:3px;background:#fa4;pointer-events:none;z-index:${KEY_BUTTONS_LOOK.layer}`
-        document.body.appendChild(tick)
-        pan.tick = tick
-      }
-      const root = document.documentElement
-      const gap = window.innerHeight - viewport.height
-      if (!pan.flow) {
-        const flow = document.createElement('div')
-        flow.className = 'key-buttons-pan-flow'
-        flow.setAttribute('aria-hidden', 'true')
-        flow.style.cssText = `position:absolute;left:0;top:0;width:0;pointer-events:none;z-index:${KEY_BUTTONS_LOOK.layer}`
-        const stick = document.createElement('div')
-        stick.style.cssText = 'position:sticky;height:0'
-        const mark = document.createElement('div')
-        mark.style.cssText = `position:absolute;top:0;width:6px;height:${KEY_BUTTONS_LOOK.size}px;border-radius:3px;background:#6af`
-        stick.appendChild(mark)
-        flow.appendChild(stick)
-        document.body.appendChild(flow)
-        pan.flow = flow
-        pan.stick = stick
-        pan.mark = mark
-      }
-      const items = document.querySelector('.items')
-      const tall = Math.round(items ? items.getBoundingClientRect().bottom + (viewport.pageTop ?? window.scrollY) : root.scrollHeight)
-      const stuck = Math.round(window.innerHeight + gap - KEY_BUTTONS_LOOK.bottom - KEY_BUTTONS_LOOK.size)
-      const key = `${tall}:${stuck}:${root.clientWidth}`
-      if (pan.key !== key) {
-        pan.flow.style.height = `${tall}px`
-        pan.stick.style.top = `${stuck}px`
-        pan.mark.style.left = `${Math.round(root.clientWidth / 2 - 14)}px`
-        pan.key = key
-      }
-      if (pan.shown !== true) {
-        pan.tick.hidden = false
-        pan.flow.hidden = false
-        const n = x => Math.round(x)
-        if (pan.lines++ < 6) console.warn(`kb-pan on in=${n(window.innerWidth)}x${n(window.innerHeight)} vv=${n(viewport.width)}x${n(viewport.height)}+${n(p)} fl=${stuck}/${tall}`)
-      }
-      pan.shown = true
-      const at = `${p}:${gap}`
-      if (pan.at !== at) {
-        pan.tick.style.transform = `translateY(${p}px)`
-        pan.mark.style.transform = `translateY(${p - gap}px)`
-        pan.at = at
-      }
-    } catch {}
-  }
-  const pan_ask = () => {
-    if (pan.frame || self.disposed) return
-    pan.frame = typeof requestAnimationFrame == 'function' ? requestAnimationFrame(pan_apply) : setTimeout(pan_apply, 16)
-  }
-  const pan_stop = () => {
-    viewport?.removeEventListener('scroll', pan_ask)
-    viewport?.removeEventListener('resize', pan_ask)
-    window.removeEventListener?.('scroll', pan_ask)
-    window.removeEventListener?.('resize', pan_ask)
-    window.removeEventListener?.('pageshow', pan_ask)
-    document.removeEventListener?.('focusin', pan_ask, true)
-    document.removeEventListener?.('focusout', pan_ask, true)
-    if (pan.frame) (typeof cancelAnimationFrame == 'function' ? cancelAnimationFrame : clearTimeout)(pan.frame)
-    pan.frame = 0
-    pan.tick?.remove()
-    pan.tick = null
-    pan.flow?.remove()
-    pan.flow = pan.stick = pan.mark = null
-  }
-  if (page_mode) {
-    viewport?.addEventListener('scroll', pan_ask)
-    viewport?.addEventListener('resize', pan_ask)
-    window.addEventListener?.('scroll', pan_ask, { passive: true })
-    window.addEventListener?.('resize', pan_ask)
-    window.addEventListener?.('pageshow', pan_ask)
-    document.addEventListener?.('focusin', pan_ask, true)
-    document.addEventListener?.('focusout', pan_ask, true)
-    pan_ask()
   }
   // (third probe, for the owner's eye; not for keeping) In page mode the view slides inside the
   // window when the page scrolls with the keyboard up, and the keyboard's row can only follow by
@@ -2486,62 +2385,150 @@ function key_buttons_create() {
     keys.style.visibility = ''
     keys.style.opacity = ''
   }
-  // (third mark, GREEN, after the second look: the blue mark was cut off like the orange one, so
-  // nothing that the browser attaches to the window, and nothing moved by a transform, is drawn below
-  // that edge.) A plain piece of the page: position absolute in the page's own coordinates, no
-  // transform and no sticking, put where the screen's bottom is each time the page has come to rest
-  // and hidden while it moves. Never past the page's end, so that it adds no room to scroll
-  const rest = { mark: null, timer: null, lines: 0 }
-  const rest_place = () => {
-    rest.timer = null
+  // THE TOOLBAR ITSELF (after the owner's look at the marks: "green is at the bottom consistently, with
+  // some drift just before it disappears", and the fixed marks "may be more stable" at the bottom; in
+  // the form of the reviewer's design look, page_frames 4). With the frame down (offset at most half a
+  // pixel) the toolbar is fixed as ever. With the frame up it is away while the page or the frame
+  // moves; when both rest (no finger on the display, two equal readings 150 ms apart) its seven pieces
+  // become elements of the page, each keeping its own `bottom` and shifted by one margin so that it
+  // stands where it would with the frame down. One state on the root, one property; no transform, no
+  // fade yet. Only in THE window this was measured in (669 by 931), with the main row showing
+  const LIFT_PIECES = 'body > [data-key-buttons]:not([data-key-buttons="keyboard"])'
+  const lift = { timer: null, state: '', touching: false, seen: null, at: null, lines: 0, taps: 0, style: null }
+  const lift_sig = () => `${viewport?.offsetTop}|${viewport?.height}|${viewport?.pageTop}|${window.scrollY}`
+  // the frame's offset in that window, or null where this does not apply
+  const lift_pan = () => {
+    const p = pan_state()
+    if (p == null) return null
+    if (self.shown != 'main' || document.visibilityState == 'hidden') return null
+    if (Math.abs(window.innerWidth - 669) > 2 || Math.abs(window.innerHeight - 931) > 2) return null
+    if (window.matchMedia && !window.matchMedia('(pointer: coarse)').matches) return null
+    return p
+  }
+  const lift_set = state => {
+    if (state === lift.state) return
+    const root = document.documentElement
+    if (state) root.dataset.keyButtonsLift = state
+    else delete root.dataset.keyButtonsLift
+    lift.state = state
+  }
+  const lift_wait = ms => {
+    if (lift.timer != null) clearTimeout(lift.timer)
+    lift.timer = setTimeout(lift_check, ms)
+    lift.timer?.unref?.()
+  }
+  const lift_check = () => {
+    lift.timer = null
     if (self.disposed) return
     try {
-      const p = pan_state()
-      if (p == null) {
-        if (rest.mark) rest.mark.style.visibility = 'hidden'
-        return
+      const p = lift_pan()
+      if (p == null || p <= 0.5) return lift_set('') // the frame is down: fixed and in place
+      if (lift.touching) return // the finger's lift asks again
+      const sig = lift_sig()
+      if (sig !== lift.seen) {
+        lift.seen = sig
+        return lift_wait(150)
       }
       const root = document.documentElement
-      if (!rest.mark) {
-        const mark = document.createElement('div')
-        mark.className = 'key-buttons-rest-mark'
-        mark.setAttribute('aria-hidden', 'true')
-        mark.style.cssText = `position:absolute;width:6px;height:${KEY_BUTTONS_LOOK.size}px;border-radius:3px;background:#6f6;pointer-events:none;visibility:hidden;z-index:${KEY_BUTTONS_LOOK.layer}`
-        document.body.appendChild(mark)
-        rest.mark = mark
-      }
       const page_top = viewport.pageTop ?? window.scrollY
-      const want = Math.round(page_top + window.innerHeight - KEY_BUTTONS_LOOK.bottom - KEY_BUTTONS_LOOK.size)
-      const top = Math.min(want, root.scrollHeight - KEY_BUTTONS_LOOK.size)
-      rest.mark.style.top = `${top}px`
-      rest.mark.style.left = `${Math.round(root.clientWidth / 2 + 8)}px`
-      rest.mark.style.visibility = ''
-      if (rest.lines++ < 6) console.warn(`kb-rest top=${top}/${want} pt=${Math.round(page_top)} p=${Math.round(p)} sc=${Math.round(window.scrollY)} sh=${Math.round(root.scrollHeight)}`)
+      const n = x => Math.round(x)
+      // a place past the page's end would add room to scroll: none then, the toolbar stays away
+      if (page_top + window.innerHeight > root.scrollHeight + 0.5) {
+        if (lift.lines++ < 8) console.warn(`kb-bar skip p=${n(p)} pt=${n(page_top)} in=${n(window.innerHeight)} sh=${n(root.scrollHeight)}`)
+        return
+      }
+      let by = n(page_top + window.innerHeight - root.clientHeight)
+      root.style.setProperty('--key-buttons-lift', `${by}px`)
+      lift.at = [page_top, p]
+      lift_set('placed')
+      // the pieces' containing box is taken to end one window down the page: checked on the bar itself,
+      // and corrected once by what is off
+      let r = bar.getBoundingClientRect()
+      const off = n(window.innerHeight - KEY_BUTTONS_LOOK.bottom - r.bottom)
+      if (Math.abs(off) > 1) {
+        by += off
+        root.style.setProperty('--key-buttons-lift', `${by}px`)
+        r = bar.getBoundingClientRect()
+      }
+      if (lift.lines++ < 8) console.warn(`kb-bar rest p=${n(p)} pt=${n(page_top)} by=${by} off=${off} bar=${n(r.top)}..${n(r.bottom)} in=${n(window.innerHeight)} cl=${n(root.clientHeight)} sh=${n(root.scrollHeight)}`)
     } catch {}
   }
-  const rest_moved = () => {
+  const lift_moved = () => {
     if (self.disposed) return
-    if (rest.mark) rest.mark.style.visibility = 'hidden'
-    if (rest.timer != null) clearTimeout(rest.timer)
-    rest.timer = setTimeout(rest_place, 160)
-    rest.timer?.unref?.()
+    let p = null
+    try {
+      p = lift_pan()
+    } catch {}
+    if (p == null || p <= 0.5) {
+      // the frame is down (or this is not that window): fixed and in place, also while the page moves
+      if (lift.timer != null) clearTimeout(lift.timer)
+      lift.timer = null
+      lift.seen = null
+      return lift_set('')
+    }
+    // placed in the page: an event that reports no movement (the browser sends late ones after a stop)
+    // leaves it alone; a pixel of the page or of the frame takes it away
+    if (lift.state == 'placed' && lift.at && Math.abs((viewport.pageTop ?? window.scrollY) - lift.at[0]) < 1 && Math.abs(p - lift.at[1]) < 1) return
+    // away already and nothing moved since the last reading: the pending look stands
+    if (lift.state == 'away' && lift.seen != null && lift.seen === lift_sig() && lift.timer != null) return
+    lift_set('away')
+    lift.seen = null
+    lift_wait(250)
   }
-  const rest_stop = () => {
-    viewport?.removeEventListener('scroll', rest_moved)
-    viewport?.removeEventListener('resize', rest_moved)
-    window.removeEventListener?.('scroll', rest_moved)
-    window.removeEventListener?.('resize', rest_moved)
-    if (rest.timer != null) clearTimeout(rest.timer)
-    rest.timer = null
-    rest.mark?.remove()
-    rest.mark = null
+  const lift_touch = e => {
+    lift.touching = (e?.touches?.length ?? 0) > 0
+    if (!lift.touching && lift.state == 'away' && !self.disposed) lift_wait(250)
+  }
+  // (for the first look only) what a press on the placed toolbar meets: where it lands, on which piece,
+  // on a button or not, and what stands at that point
+  const lift_tap = e => {
+    if (lift.state != 'placed' || self.disposed || lift.taps >= 8) return
+    try {
+      const piece = el => el?.closest?.('[data-key-buttons]')?.dataset?.keyButtons ?? 'page'
+      const at = document.elementFromPoint(e.clientX, e.clientY)
+      const r = bar.getBoundingClientRect()
+      const n = x => Math.round(x)
+      lift.taps++
+      console.warn(`kb-bar ${e.type == 'click' ? 'click' : 'press'} y=${n(e.clientY)} x=${n(e.clientX)} on=${piece(e.target)} b=${e.target?.closest?.('button') ? 1 : 0} at=${piece(at)} bar=${n(r.top)}..${n(r.bottom)}`)
+    } catch {}
+  }
+  const lift_stop = () => {
+    viewport?.removeEventListener('scroll', lift_moved)
+    viewport?.removeEventListener('resize', lift_moved)
+    window.removeEventListener?.('scroll', lift_moved)
+    window.removeEventListener?.('resize', lift_moved)
+    window.removeEventListener?.('pageshow', lift_moved)
+    document.removeEventListener?.('visibilitychange', lift_moved)
+    document.removeEventListener?.('focusin', lift_moved, true)
+    document.removeEventListener?.('focusout', lift_moved, true)
+    for (const type of ['touchstart', 'touchend', 'touchcancel']) document.removeEventListener?.(type, lift_touch, true)
+    for (const type of ['pointerdown', 'click']) document.removeEventListener?.(type, lift_tap, true)
+    if (lift.timer != null) clearTimeout(lift.timer)
+    lift.timer = null
+    try {
+      lift_set('')
+      document.documentElement.style.removeProperty('--key-buttons-lift')
+    } catch {}
+    lift.style?.remove()
+    lift.style = null
   }
   if (page_mode) {
-    viewport?.addEventListener('scroll', rest_moved)
-    viewport?.addEventListener('resize', rest_moved)
-    window.addEventListener?.('scroll', rest_moved, { passive: true })
-    window.addEventListener?.('resize', rest_moved)
-    rest_moved()
+    const style = (lift.style = document.createElement('style'))
+    style.textContent =
+      `html[data-key-buttons-lift="placed"] ${LIFT_PIECES} { position: absolute; margin-bottom: calc(-1 * var(--key-buttons-lift, 0px)) }\n` +
+      `html[data-key-buttons-lift="away"] ${LIFT_PIECES} { visibility: hidden }`
+    document.head.appendChild(style)
+    viewport?.addEventListener('scroll', lift_moved)
+    viewport?.addEventListener('resize', lift_moved)
+    window.addEventListener?.('scroll', lift_moved, { passive: true })
+    window.addEventListener?.('resize', lift_moved)
+    window.addEventListener?.('pageshow', lift_moved)
+    document.addEventListener?.('visibilitychange', lift_moved)
+    document.addEventListener?.('focusin', lift_moved, true)
+    document.addEventListener?.('focusout', lift_moved, true)
+    for (const type of ['touchstart', 'touchend', 'touchcancel']) document.addEventListener?.(type, lift_touch, { capture: true, passive: true })
+    for (const type of ['pointerdown', 'click']) document.addEventListener?.(type, lift_tap, { capture: true, passive: true })
+    lift_moved()
   }
   if (page_mode) {
     aside.at = aside_at()
@@ -2840,9 +2827,8 @@ function key_buttons_create() {
     viewport?.removeEventListener('scroll', look)
     page_stop()
     page_pad.seen?.disconnect()
-    pan_stop()
     aside_stop()
-    rest_stop()
+    lift_stop()
     device?.removeEventListener?.('change', look)
     document.removeEventListener('focusin', look, true)
     document.removeEventListener('focusout', left, true)
