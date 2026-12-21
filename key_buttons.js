@@ -2293,7 +2293,12 @@ function key_buttons_create() {
   // stay at the screen's bottom while the bar travels: the bar itself is the control. Only in page
   // mode, only in that state, never with an editable focused; one pending frame, no transition,
   // nothing else is styled; gone with the controller
-  const pan = { tick: null, frame: 0, shown: null, at: null, lines: 0 }
+  // (second probe, after the first look: the orange mark was cut off below the lower edge of the
+  // half that the browser takes for the window.) A BLUE mark in the page's own flow: a sticky box
+  // inside a wrapper as tall as the page, stuck one gap below the window's lower edge, where the
+  // screen's bottom is at the slide's far end, and moved up by script by what is left of the slide.
+  // The browser holds it while the page scrolls; script moves it only during the slide
+  const pan = { tick: null, frame: 0, shown: null, at: null, lines: 0, flow: null, stick: null, mark: null, key: null }
   const pan_state = () => {
     const root = document.documentElement
     if (!viewport || !Number.isFinite(viewport.width) || !Number.isFinite(viewport.height)) return null
@@ -2311,6 +2316,7 @@ function key_buttons_create() {
       if (p == null) {
         if (pan.shown === true) {
           pan.tick.hidden = true
+          if (pan.flow) pan.flow.hidden = true
           if (pan.lines++ < 6) console.warn('kb-pan off')
         }
         pan.shown = false
@@ -2325,15 +2331,46 @@ function key_buttons_create() {
         document.body.appendChild(tick)
         pan.tick = tick
       }
+      const root = document.documentElement
+      const gap = window.innerHeight - viewport.height
+      if (!pan.flow) {
+        const flow = document.createElement('div')
+        flow.className = 'key-buttons-pan-flow'
+        flow.setAttribute('aria-hidden', 'true')
+        flow.style.cssText = `position:absolute;left:0;top:0;width:0;pointer-events:none;z-index:${KEY_BUTTONS_LOOK.layer}`
+        const stick = document.createElement('div')
+        stick.style.cssText = 'position:sticky;height:0'
+        const mark = document.createElement('div')
+        mark.style.cssText = `position:absolute;top:0;width:6px;height:${KEY_BUTTONS_LOOK.size}px;border-radius:3px;background:#6af`
+        stick.appendChild(mark)
+        flow.appendChild(stick)
+        document.body.appendChild(flow)
+        pan.flow = flow
+        pan.stick = stick
+        pan.mark = mark
+      }
+      const items = document.querySelector('.items')
+      const tall = Math.round(items ? items.getBoundingClientRect().bottom + (viewport.pageTop ?? window.scrollY) : root.scrollHeight)
+      const stuck = Math.round(window.innerHeight + gap - KEY_BUTTONS_LOOK.bottom - KEY_BUTTONS_LOOK.size)
+      const key = `${tall}:${stuck}:${root.clientWidth}`
+      if (pan.key !== key) {
+        pan.flow.style.height = `${tall}px`
+        pan.stick.style.top = `${stuck}px`
+        pan.mark.style.left = `${Math.round(root.clientWidth / 2 - 14)}px`
+        pan.key = key
+      }
       if (pan.shown !== true) {
         pan.tick.hidden = false
+        pan.flow.hidden = false
         const n = x => Math.round(x)
-        if (pan.lines++ < 6) console.warn(`kb-pan on in=${n(window.innerWidth)}x${n(window.innerHeight)} vv=${n(viewport.width)}x${n(viewport.height)}+${n(p)}`)
+        if (pan.lines++ < 6) console.warn(`kb-pan on in=${n(window.innerWidth)}x${n(window.innerHeight)} vv=${n(viewport.width)}x${n(viewport.height)}+${n(p)} fl=${stuck}/${tall}`)
       }
       pan.shown = true
-      if (pan.at !== p) {
+      const at = `${p}:${gap}`
+      if (pan.at !== at) {
         pan.tick.style.transform = `translateY(${p}px)`
-        pan.at = p
+        pan.mark.style.transform = `translateY(${p - gap}px)`
+        pan.at = at
       }
     } catch {}
   }
@@ -2353,6 +2390,8 @@ function key_buttons_create() {
     pan.frame = 0
     pan.tick?.remove()
     pan.tick = null
+    pan.flow?.remove()
+    pan.flow = pan.stick = pan.mark = null
   }
   if (page_mode) {
     viewport?.addEventListener('scroll', pan_ask)
