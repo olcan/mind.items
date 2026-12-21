@@ -97,7 +97,7 @@ const fake = server_confirmed => {
   // element with different coordinates (both trigger and no-op directions, zero stray writes).
   const mbSrc = core.match(/\nclass MindBox \{[\s\S]*\n\}\n?$/)
   if (!mbSrc) throw new Error('class MindBox not found in util/core.js')
-  const makeMindBoxEnv = mode => {
+  const makeMindBoxEnv = (mode, opts = {}) => {
     const bodyWrites = []
     const altWrites = []
     let bodyTop = 0
@@ -113,7 +113,7 @@ const fake = server_confirmed => {
     const scrollCalls = []
     const timers = []
     const header = { offsetTop: 600 }
-    const superTarget = { offsetTop: 1000 }
+    const superTarget = { offsetTop: opts.targetOffsetTop ?? 1000 }
     const textarea = { focus() {}, setSelectionRange() {}, value: '' }
     const containerTarget = {
       getAttribute: () => 'it1',
@@ -128,6 +128,7 @@ const fake = server_confirmed => {
     const window = {}
     if (mode == 'body') window._scroller = () => body
     if (mode == 'alt') window._scroller = () => alt
+    if ('pageTop' in opts) window._page_top = () => opts.pageTop
     const deps = {
       window,
       document,
@@ -187,5 +188,46 @@ const fake = server_confirmed => {
     assert.deepEqual(e3.scrollCalls, [800], `edit_target (${mode})`)
     assert.deepEqual([e3.bodyWrites, e3.altWrites], [[], []], `edit_target stray writes (${mode})`)
   }
+
+  // MindBox scroll helpers with window._page_top (present vs absent fallback to header.offsetTop):
+  // when resting at _page_top (620 > header.offsetTop 600), scroll_to_header must not pull back to 600;
+  // when scrolled past 620 it lands on 620; high targets (700 - 800/4 = 500) clamp to 620 in both
+  // scroll_to_target and edit_target; when _page_top is absent all three fall back to header.offsetTop (600);
+  // and a numeric 0 from _page_top is honored rather than falling back.
+  for (const [label, opts, expectedTop] of [
+    ['present (620)', { pageTop: 620, targetOffsetTop: 700 }, 620],
+    ['absent (fallback 600)', { targetOffsetTop: 700 }, 600],
+  ]) {
+    const h = makeMindBoxEnv('alt', opts)
+    h.setTops(620, 0) // at band top: no-op when _page_top=620, scrolls to 600 when absent
+    h.MindBox.scroll_to_header()
+    h.setTops(900, 0) // scrolled past top: lands on expectedTop
+    h.MindBox.scroll_to_header()
+    assert.deepEqual(
+      h.scrollCalls,
+      'pageTop' in opts ? [expectedTop] : [expectedTop, expectedTop],
+      `scroll_to_header _page_top ${label}`,
+    )
+
+    const t = makeMindBoxEnv('alt', opts)
+    t.setTops(900, 0) // target 700 < scrollTop 900 -> target - vh/4 = 500, clamps to expectedTop
+    t.MindBox.scroll_to_target()
+    await Promise.resolve()
+    assert.deepEqual(t.scrollCalls, [expectedTop], `scroll_to_target _page_top ${label}`)
+
+    const ed = makeMindBoxEnv('alt', opts)
+    ed.setTops(900, 0)
+    ed.MindBox.edit_target()
+    await Promise.resolve()
+    ed.flushTimers()
+    assert.deepEqual(ed.scrollCalls, [expectedTop], `edit_target _page_top ${label}`)
+  }
+
+  // _page_top returning 0 (falsy) is used directly, not replaced by header.offsetTop (600)
+  const z = makeMindBoxEnv('alt', { pageTop: 0, targetOffsetTop: 100 })
+  z.setTops(10, 0)
+  z.MindBox.scroll_to_header()
+  assert.deepEqual(z.scrollCalls, [0], 'scroll_to_header honors _page_top() === 0')
+
   console.log('core_server_confirmed_test: ok')
 })()

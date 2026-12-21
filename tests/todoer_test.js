@@ -49949,6 +49949,265 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           alt: { inBand: [[200, 800], 0, 0], outBand: [[800, 800], 0, 1] },
         })
       }
+
+      // 11. Effective page top (window._page_top?.() with fallback to header.offsetTop) across all
+      //     six todoer top-destination/hold sites with active scroller distinct from body (alt),
+      //     header 600, page top 620, high target (700), no hold at 620, absent fallback (600), and 0.
+      {
+        const runTopCases = async (pageTopVal, includeHelper) => {
+          const withHelper = win => (includeHelper ? Object.assign(win, { _page_top: () => pageTopVal }) : win)
+
+          // 11a. _select_next: remote hold at 620 vs 900, and local clear with _scroll_to and scroller fallback
+          const pSel = makePair('alt', 500, 620)
+          const selHeld = []
+          const selScrollTo = []
+          const ctxSel = {
+            window: Object.assign(withHelper(pSel.win), { _todoer_windows: { hold() {}, hidden: false } }),
+            document: { body: pSel.body, activeElement: null, querySelector: s => (s == '.header' ? { offsetTop: 600 } : null) },
+            _hold_scroll: y => selHeld.push(y),
+            _send_ask: () => {},
+            _select_item: () => {},
+            _scroll_to: y => selScrollTo.push(y),
+            MindBox: { elem: {}, clear() {} },
+            Promise,
+            Array,
+          }
+          vm.createContext(ctxSel)
+          vm.runInContext(pick(['_select_next']).join('\n'), ctxSel)
+          // at 620: no hold when _page_top === 620; holds 620 when absent (620 > 600)
+          pSel.setTops(900, 620)
+          await ctxSel._select_next(null, true, undefined, 'remote')
+          // at 900: holds 900 in both cases
+          pSel.setTops(100, 900)
+          await ctxSel._select_next(null, true, undefined, 'remote')
+          // local clear with _scroll_to present
+          pSel.setTops(500, 900)
+          await ctxSel._select_next(null, true, undefined, true)
+          // local clear with _scroll_to absent (scroller.scrollTo fallback)
+          ctxSel._scroll_to = undefined
+          pSel.resetWrites()
+          pSel.setTops(500, 900)
+          await ctxSel._select_next(null, true, undefined, true)
+          const selRes = { held: selHeld, scrollTo: selScrollTo, fallbackTops: pSel.tops(), bodyWrites: pSel.writes.body.length, altWrites: pSel.writes.alt.length }
+
+          // 11b. _send_take_query: clearing branch lands on effective top
+          const pTake = makePair('alt', 500, 900)
+          const takeScrollTo = []
+          const nowTake = 10000
+          const ctxTake = {
+            window: Object.assign(withHelper(pTake.win), {
+              _todoer_windows: {
+                me: 'w1',
+                peers: new Map([['p2', { seen: nowTake, on: true, prov: false, to: 'w1' }]]),
+                pending: null,
+                sel: null,
+                seen_at: 0,
+                last: '',
+                reported: '',
+                shown: null,
+                ask_link: 0,
+                hold() {},
+                say() {},
+              },
+            }),
+            document: { body: pTake.body, activeElement: null, querySelector: s => (s == '.header' ? { offsetTop: 600 } : null) },
+            MindBox: { elem: { blur() {} }, get: () => '#x', clear() {}, set() {} },
+            _notify_fixed_view: () => false,
+            _notify_account_left: () => false,
+            _scroll_to: y => takeScrollTo.push(y),
+            Date: { now: () => nowTake },
+            Number,
+            Math,
+            SEND_TAKE_MS: 5000,
+            SEND_STALE_MS: 10000,
+            _send_beats: () => true,
+            _send_since: () => 1,
+            _send_peer: () => true,
+            _send_partner: () => 'p2',
+            _window_target: () => ({ saved_id: 's1' }),
+            _send_cancel: () => {},
+            _send_sync_shown: () => true,
+            _sync_marks: () => {},
+            _bin_buttons: () => {},
+            _selected_item: () => null,
+            _send_target_id: () => null,
+          }
+          vm.createContext(ctxTake)
+          vm.runInContext(pick(['_send_take_query']).join('\n'), ctxTake)
+          ctxTake._send_take_query({ id: 'p2', to: 'w1', tag: '', item: 's1', n: 1, at: nowTake + 1 })
+          const takeRes = [takeScrollTo, pTake.writes.body.length]
+
+          // 11c. _start_windows: peer-cleared hold check at 620 (no hold when _page_top=620) vs 900
+          const pWin = makePair('alt', 500, 620)
+          const winHeld = []
+          let ch = null
+          const nowWin = 50000
+          class FakeBC2 {
+            constructor() { ch = this }
+            postMessage() {}
+          }
+          const ctxWin = {
+            window: Object.assign(withHelper(pWin.win), { addEventListener() {}, removeEventListener() {} }),
+            document: { body: pWin.body, hasFocus: () => false, addEventListener() {}, removeEventListener() {}, querySelector: s => (s == '.header' ? { offsetTop: 600 } : null) },
+            BroadcastChannel: FakeBC2,
+            visualViewport: { addEventListener() {} },
+            _notify_fixed_view: () => false,
+            _notify_account_left: () => false,
+            _notifier_id: () => 'w1',
+            _send_account: () => 'u1',
+            _send_on: () => false,
+            _send_since: () => 1,
+            _send_linked: () => true,
+            _send_partner: () => 'p2',
+            _send_peer: () => null,
+            _send_beats: () => true,
+            _send_cancel: () => {},
+            _send_take: () => {},
+            _send_take_query: () => {},
+            _set_shown: () => {},
+            _send_sync_shown: () => true,
+            _send_toggle: () => {},
+            _send_retire: () => {},
+            _send_link: () => null,
+            _send_same_link: () => true,
+            _send_ask: () => {},
+            _send_press: () => {},
+            _window_target: () => null,
+            _hold_scroll: y => winHeld.push(y),
+            _bin_buttons: () => {},
+            _selected_item: () => null,
+            _wrap_click: () => {},
+            _handle_tag_click: () => {},
+            _handle_number_click: () => {},
+            Date: { now: () => nowWin },
+            setInterval: () => 1,
+            setTimeout: () => 1,
+            clearTimeout: () => {},
+            Map, Set, Number, Math, Object, Array,
+            SEND_CHANNEL: 'ch',
+            SEND_STALE_MS: 10000,
+            SEND_TAKE_MS: 5000,
+            SEND_HELLO_MS: 5000,
+            SEND_LOG_START_MS: 30000,
+            SEND_LOG_LIMIT_MS: 600000,
+            RESUME_GAP_MS: 90000,
+            SEND_KEY: 'k',
+          }
+          vm.createContext(ctxWin)
+          vm.runInContext(pick(['_start_windows']).join('\n'), ctxWin)
+          ctxWin._start_windows()
+          ctxWin.window._todoer_windows.peers.set('p2', { target: 't1', seen: nowWin, on: true, prov: false, to: 'w1', since: 1, used: 1, targetAt: nowWin - 10 })
+          pWin.setTops(900, 620)
+          ch.onmessage({ data: { type: 'selected', id: 'p2', uid: 'u1', at: nowWin, target: null, item: null, on: true, to: 'w1', since: 1, used: 1 } })
+          ctxWin.window._todoer_windows.peers.set('p2', { target: 't1', seen: nowWin, on: true, prov: false, to: 'w1', since: 1, used: 1, targetAt: nowWin - 10 })
+          pWin.setTops(100, 900)
+          ch.onmessage({ data: { type: 'selected', id: 'p2', uid: 'u1', at: nowWin + 1, target: null, item: null, on: true, to: 'w1', since: 1, used: 1 } })
+          const winRes = [winHeld, pWin.writes.body.length]
+
+          // 11d. _row_view_top & _move_to_row: clipped high row (y = 900 + (-150) = 750) returns home
+          const pRow = makePair('alt', 500, 900)
+          const ctxRow = {
+            window: Object.assign(withHelper(pRow.win), { _todoer_windows: { hold: () => {} } }),
+            document: { body: pRow.body, querySelector: s => (s == '.header' ? { offsetTop: 600 } : null), querySelectorAll: () => [] },
+            innerHeight: 800,
+            _bin_row: () => ({ row: { getBoundingClientRect: () => ({ top: -150, bottom: -120, height: 30, left: 0, right: 300 }) } }),
+            Math,
+            Infinity,
+          }
+          vm.createContext(ctxRow)
+          vm.runInContext(
+            optConsts(['SEND_ROW_EDGE', 'SEND_ROW_FOOT', 'SEND_ROW_DEPTH', '_ROW_STRIP_SEL']) +
+              pick(['_row_strip_top', '_row_view_foot', '_row_view_top', '_move_to_row']).join('\n'),
+            ctxRow
+          )
+          const rowTop = ctxRow._row_view_top({ id: 'r1' }, 900)
+          ctxRow._move_to_row({ id: 'r1' })
+          const rowRes = [rowTop, pRow.tops(), pRow.writes.body.length, pRow.writes.alt.length]
+
+          // 11e. _edit_item: high target (700, 700 - 800/4 = 500) clamps to effective top
+          const pEdit = makePair('alt', 500, 900)
+          const editScroll = []
+          const editTimers = []
+          const editSup = { offsetTop: 700 }
+          const editTa = { focus() {}, setSelectionRange() {}, value: '' }
+          const editCont = { getAttribute: () => 'i1', querySelector: s => (s == 'textarea' ? editTa : null), closest: () => editSup }
+          const ctxEdit = {
+            window: withHelper(pEdit.win),
+            document: { body: pEdit.body, querySelector: s => (s == '.header' ? { offsetTop: 600 } : s == '.container.target' ? editCont : null) },
+            navigator: { maxTouchPoints: 0 },
+            visualViewport: { height: 800 },
+            setTimeout: fn => { editTimers.push(fn); return editTimers.length },
+            _update_dom: () => Promise.resolve(),
+            _scroll_to: y => editScroll.push(y),
+            _item: () => ({ id: 'i1', text: '' }),
+            _zwsp_offset: (_v, i) => i,
+            Array,
+            Math,
+          }
+          vm.createContext(ctxEdit)
+          vm.runInContext(pick(['_edit_item']).join('\n'), ctxEdit)
+          ctxEdit._edit_item({ id: 'i1', text: '', select: () => true }, null)
+          await Promise.resolve()
+          editTimers.shift()()
+          const editRes = [editScroll, pEdit.writes.body.length]
+
+          // 11f. _notify_show_here: high target (700, 700 - 800/4 = 500) clamps to effective top
+          const pNotif = makePair('alt', 500, 900)
+          const notifSup = { offsetTop: 700, classList: { contains: c => c == 'target' }, querySelector: () => null }
+          const ctxNotif = {
+            window: withHelper(pNotif.win),
+            document: { body: pNotif.body, querySelector: s => (s == '.header' ? { offsetTop: 600 } : null) },
+            visualViewport: { height: 800 },
+            innerHeight: 800,
+            _update_dom: () => Promise.resolve(),
+            _item: () => ({ id: 'i1', text: '', elem: notifSup }),
+            Math,
+          }
+          vm.createContext(ctxNotif)
+          vm.runInContext(pick(['_notify_show_here']).join('\n'), ctxNotif)
+          ctxNotif._notify_show_here({ id: 'i1' }, null)
+          await Promise.resolve()
+          const notifRes = [pNotif.tops(), pNotif.writes.body.length, pNotif.writes.alt.length]
+
+          return { selRes, takeRes, winRes, rowRes, editRes, notifRes }
+        }
+
+        const with620 = await runTopCases(620, true)
+        const absent = await runTopCases(null, false)
+        const withZero = await runTopCases(0, true)
+
+        check('todoer effective page top (window._page_top=620 vs absent=600, active alt scroller): all six sites honor _page_top, no hold at 620, high targets clamp to 620, zero body writes', [with620, absent], [
+          {
+            selRes: { held: [900], scrollTo: [620], fallbackTops: [500, 620], bodyWrites: 0, altWrites: 1 },
+            takeRes: [[620], 0],
+            winRes: [[900], 0],
+            rowRes: [620, [500, 620], 0, 1],
+            editRes: [[620], 0],
+            notifRes: [[500, 620], 0, 1],
+          },
+          {
+            selRes: { held: [620, 900], scrollTo: [600], fallbackTops: [500, 600], bodyWrites: 0, altWrites: 1 },
+            takeRes: [[600], 0],
+            winRes: [[620, 900], 0],
+            rowRes: [600, [500, 600], 0, 1],
+            editRes: [[600], 0],
+            notifRes: [[500, 600], 0, 1],
+          },
+        ])
+        check('todoer effective page top honors falsy 0 from window._page_top across clear/take/hold/clamps', [
+          withZero.selRes.scrollTo,
+          withZero.selRes.held,
+          withZero.takeRes[0],
+          withZero.winRes[0],
+          withZero.editRes[0],
+        ], [
+          [0],
+          [620, 900],
+          [0],
+          [620, 900],
+          [500],
+        ])
+      }
     })())
   }
 }
