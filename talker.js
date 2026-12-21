@@ -5354,6 +5354,7 @@ function _talker_create() {
     stopAudio()
     const playId = audioGen
     read.playId = playId
+    read.playOp = 0
     read.cues = entry.timedCues
     read.stopPoints = entry.stopPoints
     read.duration = entry.duration
@@ -5369,6 +5370,7 @@ function _talker_create() {
     audio.onplaying = () => {
       if (activeRead !== read || audioGen !== playId || self.disposed || !_talker_live()) return
       if (self.state.phase !== 'reading') return
+      if (audio.paused === true || audio.ended === true) return
       if (self.state.readStage === 'paused') {
         dispatch({ type: 'READ_STAGE', readStage: 'playing', status: 'Playing...' })
         if (activeRead !== read) return
@@ -5434,6 +5436,7 @@ function _talker_create() {
     audio.onpause = () => {
       if (activeRead !== read || audioGen !== playId || self.disposed || !_talker_live()) return
       if (self.state.phase !== 'reading' || self.state.readStage !== 'playing') return
+      if (audio.paused === false) return
       if (audio.ended === true) return
       const curPos = readClockPos(read)
       const reported = Number.isFinite(audio.currentTime) ? audio.currentTime : curPos
@@ -5477,11 +5480,13 @@ function _talker_create() {
       read.clock.maxCueIdx = -1
       clearReadHighlight()
     }
+    const playOp = ++read.playOp
     try {
       const p = audio.play()
       if (p && typeof p.catch == 'function') {
-        p.catch(() => {
-          if (activeRead !== read || audioGen !== playId || self.disposed || !_talker_live()) return
+        p.catch(err => {
+          if (activeRead !== read || audioGen !== playId || read.playOp !== playOp || self.disposed || !_talker_live()) return
+          if (err?.name === 'AbortError' && (audio.paused === true || self.state.readStage !== 'playing')) return
           endReading({ outcome: 'reject', status: _TALKER_VOICE_PLAY_BLOCKED_MSG })
         })
       }
@@ -8121,6 +8126,7 @@ function _talker_create() {
       if (self.state.phase !== 'reading' || !activeRead) return
       resumeToneAudio()
       if (self.state.readStage === 'playing') {
+        activeRead.playOp = (activeRead.playOp || 0) + 1
         const curPos = readClockPos(activeRead)
         stopReadTicker(activeRead)
         const reported = Number.isFinite(audio.currentTime) ? audio.currentTime : curPos
@@ -8135,6 +8141,7 @@ function _talker_create() {
       } else if (self.state.readStage === 'paused') {
         const read = activeRead
         const playId = read.playId
+        const playOp = (read.playOp = (read.playOp || 0) + 1)
         const curPos = readClockPos(read)
         const reported = Number.isFinite(audio.currentTime) ? audio.currentTime : curPos
         const resumePos =
@@ -8144,8 +8151,9 @@ function _talker_create() {
         try {
           const p = audio.play()
           if (p && typeof p.catch == 'function') {
-            p.catch(() => {
-              if (activeRead !== read || audioGen !== playId || self.disposed || !_talker_live()) return
+            p.catch(err => {
+              if (activeRead !== read || audioGen !== playId || read.playOp !== playOp || self.disposed || !_talker_live()) return
+              if (err?.name === 'AbortError' && (audio.paused === true || self.state.readStage !== 'playing')) return
               stopReadTicker(read)
               anchorReadClock(read, readClockPos(read), false)
               dispatch({ type: 'READ_STAGE', readStage: 'paused', status: 'Tap Resume to continue.' })
