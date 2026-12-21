@@ -2184,6 +2184,7 @@ function key_buttons_create() {
   // so the row is checked and placed anew at 250, 600 and 1200 ms (also catching a keyboard
   // whose first resize still reported full height while an editable has focus).
   const aside = {
+    from: null,
     timer: null,
     seen: null,
     hidden: false,
@@ -2317,7 +2318,7 @@ function key_buttons_create() {
     return true
   }
   const lift_typing = () => self.keyboard_up || self.shown == 'keyboard'
-  const lift_eligible = () => self.shown == 'main' && !key_buttons_editable(document.activeElement)
+  const lift_eligible = () => self.shown == 'main'
   const lift_on = () => lift_base() && lift_block() == 0 && lift_eligible()
   const lift_held = () => Date.now() - lift.kb < 2000
   const lift_pressed = () =>
@@ -2647,12 +2648,16 @@ function key_buttons_create() {
   const page_touch = e => {
     page_touching = (e?.touches?.length ?? 0) > 0
     if (page_touching) {
-      if (e.type == 'touchstart' && e.touches.length == 1) lift.from = [e.touches[0].clientX, e.touches[0].clientY]
+      if (e.type == 'touchstart' && e.touches.length == 1) {
+        lift.from = [e.touches[0].clientX, e.touches[0].clientY]
+        aside.from = keys.contains?.(e.target) ? null : lift.from
+      }
       aside.seen = null
       lift.seen = null
       return
     }
     lift.from = null
+    aside.from = null
     if (self.disposed) return
     if (aside.hidden) page_arm(aside, 250, aside_check)
     if (lift.state == 'away' && lift.block != 2 && !lift_typing()) page_arm(lift, 250, lift_check)
@@ -2674,6 +2679,23 @@ function key_buttons_create() {
     lift_set('away')
     lift.seen = null
     page_arm(lift, 250, lift_check)
+  }
+  // The keys' row under a dragging finger: hidden once per drag after 8 px of travel that began
+  // off the row, and back at rest as after a slide of the view.
+  const aside_drag = e => {
+    if (self.disposed || !aside.from || keys.hidden || aside.hidden) return
+    const t = e?.touches?.[0]
+    if (!t || Math.hypot(t.clientX - aside.from[0], t.clientY - aside.from[1]) < 8) return
+    aside.hidden = true
+    keys.style.transition = 'none'
+    keys.style.opacity = '0'
+    keys.style.visibility = 'hidden'
+    aside.seen = null
+    page_arm(aside, 250, aside_check)
+  }
+  const page_drag = e => {
+    lift_drag(e)
+    aside_drag(e)
   }
   const page_vscroll = () => {
     if (self.disposed) return
@@ -2699,7 +2721,7 @@ function key_buttons_create() {
     [document, 'touchstart', page_touch, page_cap],
     [document, 'touchend', page_touch, page_cap],
     [document, 'touchcancel', page_touch, page_cap],
-    [document, 'touchmove', lift_drag, page_cap],
+    [document, 'touchmove', page_drag, page_cap],
   ]
   const page_stop = () => {
     if (!page_mode) return
