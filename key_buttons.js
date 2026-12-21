@@ -2269,6 +2269,84 @@ function key_buttons_create() {
     viewport?.addEventListener('resize', page_moved)
     page_pad_watch()
   }
+  // A PROBE FOR THE PAGE-MODE TRIAL (2026-12-20; for one try on the owner's phone, not for keeping).
+  // In a window whose reported view is much shorter than the window at the same width (the upright
+  // window: 462 of 931), the browser slides that view inside the window and the fixed bars ride
+  // along. ONE inert mark beside the main bar is moved down by the view's offset, so that it should
+  // stay at the screen's bottom while the bar travels: the bar itself is the control. Only in page
+  // mode, only in that state, never with an editable focused; one pending frame, no transition,
+  // nothing else is styled; gone with the controller
+  const pan = { tick: null, frame: 0, shown: null, at: null, lines: 0 }
+  const pan_state = () => {
+    const root = document.documentElement
+    if (!viewport || !Number.isFinite(viewport.width) || !Number.isFinite(viewport.height)) return null
+    if (Math.abs(root.clientWidth - viewport.width) >= 1) return null
+    if (Math.abs((viewport.scale ?? 1) - 1) > 0.01) return null
+    if (!(window.innerHeight - viewport.height > 24)) return null
+    if (key_buttons_editable(document.activeElement)) return null
+    return Number.isFinite(viewport.offsetTop) ? viewport.offsetTop : null
+  }
+  const pan_apply = () => {
+    pan.frame = 0
+    if (self.disposed) return
+    try {
+      const p = pan_state()
+      if (p == null) {
+        if (pan.shown === true) {
+          pan.tick.hidden = true
+          if (pan.lines++ < 6) console.warn('kb-pan off')
+        }
+        pan.shown = false
+        pan.at = null
+        return
+      }
+      if (!pan.tick) {
+        const tick = document.createElement('div')
+        tick.className = 'key-buttons-pan-tick'
+        tick.setAttribute('aria-hidden', 'true')
+        tick.style.cssText = `position:fixed;left:50%;bottom:${KEY_BUTTONS_LOOK.bottom}px;width:6px;height:${KEY_BUTTONS_LOOK.size}px;margin-left:-3px;border-radius:3px;background:#fa4;pointer-events:none;z-index:${KEY_BUTTONS_LOOK.layer}`
+        document.body.appendChild(tick)
+        pan.tick = tick
+      }
+      if (pan.shown !== true) {
+        pan.tick.hidden = false
+        const n = x => Math.round(x)
+        if (pan.lines++ < 6) console.warn(`kb-pan on in=${n(window.innerWidth)}x${n(window.innerHeight)} vv=${n(viewport.width)}x${n(viewport.height)}+${n(p)}`)
+      }
+      pan.shown = true
+      if (pan.at !== p) {
+        pan.tick.style.transform = `translateY(${p}px)`
+        pan.at = p
+      }
+    } catch {}
+  }
+  const pan_ask = () => {
+    if (pan.frame || self.disposed) return
+    pan.frame = typeof requestAnimationFrame == 'function' ? requestAnimationFrame(pan_apply) : setTimeout(pan_apply, 16)
+  }
+  const pan_stop = () => {
+    viewport?.removeEventListener('scroll', pan_ask)
+    viewport?.removeEventListener('resize', pan_ask)
+    window.removeEventListener?.('scroll', pan_ask)
+    window.removeEventListener?.('resize', pan_ask)
+    window.removeEventListener?.('pageshow', pan_ask)
+    document.removeEventListener?.('focusin', pan_ask, true)
+    document.removeEventListener?.('focusout', pan_ask, true)
+    if (pan.frame) (typeof cancelAnimationFrame == 'function' ? cancelAnimationFrame : clearTimeout)(pan.frame)
+    pan.frame = 0
+    pan.tick?.remove()
+    pan.tick = null
+  }
+  if (page_mode) {
+    viewport?.addEventListener('scroll', pan_ask)
+    viewport?.addEventListener('resize', pan_ask)
+    window.addEventListener?.('scroll', pan_ask, { passive: true })
+    window.addEventListener?.('resize', pan_ask)
+    window.addEventListener?.('pageshow', pan_ask)
+    document.addEventListener?.('focusin', pan_ask, true)
+    document.addEventListener?.('focusout', pan_ask, true)
+    pan_ask()
+  }
   const look = () => self.show()
   const comp_start = e => {
     if (e?.target) composing.add(e.target)
@@ -2560,6 +2638,7 @@ function key_buttons_create() {
     viewport?.removeEventListener('scroll', look)
     page_stop()
     page_pad.seen?.disconnect()
+    pan_stop()
     device?.removeEventListener?.('change', look)
     document.removeEventListener('focusin', look, true)
     document.removeEventListener('focusout', left, true)
