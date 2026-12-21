@@ -5600,7 +5600,7 @@ async function _on_command_notify(args) {
         if (!live || _notify_account_left()) return
         void Promise.resolve(_notify_test(live)).then(step => void (step == 'notify' || alert('notification refused by the browser')))
       }, NOTIFY_TEST_DELAY_MS)
-    } else if (!(await _notify_show({ reason: 'question', shown: '#todo [question] a test of the desktop notifications', label: null, parent: null, id: 'test', item: null }, () => window.focus()))) alert('notification refused by the browser')
+    } else if (!(await _notify_show({ reason: 'question', shown: '#todo [question] a test of the desktop notifications', label: null, parent: null, id: 'test', item: null }, () => { window.focus(); try { if (typeof window._focus == 'function') window._focus() } catch (e) {} }))) alert('notification refused by the browser')
     return
   }
   // this device's permission is asked from the command's own gesture (the browser prompts only
@@ -8356,7 +8356,11 @@ function _notify_click(id) {
   const item = _item(id, { silent: true })
   if (!item || _notify_snooze_blocks(item)) return false
   const text = item.tags_visible?.includes('#todo') ? _extract_todo_snippet(item) : null
-  return _select_item(item, text ? _todo_line(text) : null)
+  if (!_select_item(item, text ? _todo_line(text) : null)) return false
+  try {
+    if (typeof window != 'undefined' && typeof window._focus == 'function') window._focus()
+  } catch (e) {}
+  return true
 }
 
 // whether this window is a fixed shared view (fallback check when an item lacks `item.select`; on
@@ -8490,6 +8494,12 @@ function _on_notify_message(event) {
   const id = typeof msg.id == 'string' && msg.id ? msg.id : null
   const handled = (_todoer.store.notify_handled ??= new Set())
   const remember = () => { if (id && (handled.add(id), handled.size > 50)) handled.delete(handled.values().next().value) }
+  const focus_window = () => {
+    window.focus()
+    try {
+      if (typeof window != 'undefined' && typeof window._focus == 'function') window._focus()
+    } catch (e) {}
+  }
   const select_item = item => {
     const text = item.tags_visible?.includes(_NOTIFY_TODO_TAG) ? _extract_todo_snippet(item) : null
     const line = text ? _todo_line(text) : null
@@ -8537,7 +8547,7 @@ function _on_notify_message(event) {
     if (kind == 'snooze') {
       if (!select_item(item)) return false
       _notify_ack(id, source)
-      window.focus()
+      focus_window()
       if (!_notify_snooze_busy() && _notify_snooze_match(item, snooze)) _notify_open_snooze(item, snooze)
       return true
     }
@@ -8571,14 +8581,14 @@ function _on_notify_message(event) {
   if (!data.item) {
     remember()
     _notify_ack(id, source)
-    window.focus()
+    focus_window()
     return true
   }
   if (typeof data.item != 'string') return false
   const item = _item(data.item, { silent: true })
   if (!item || _notify_snooze_blocks(item) || !select_item(item)) return false
   _notify_ack(id, source)
-  window.focus()
+  focus_window()
   return true
 }
 
