@@ -175,20 +175,21 @@ const KEY_BUTTONS_LOOK = {
   pressed: '#555', // a button's background while a finger is on it
   layer: 88, // under the sparkle's menu and that menu's layer (90 and 89), over the app's own layers (10 at most)
   above: 0, // the keyboard row's bottom edge above the keyboard: at the bottom of what the keyboard leaves in view (6 until 2026-12-20: the owner, "bring them a bit closer to the keyboard")
-  edge: 10, // the keyboard row's right edge from the right edge of what is in view (the sparkle is not shown then)
+  edge: 20, // the keyboard row's right edge from the right edge of what is in view (the sparkle is not shown then): the system's own bar under it ends 20 from that edge in the owner's picture, and the two right edges line up (10 until 2026-12-20)
   // the keyboard row's own buttons: black signs on a white translucent frosted glass (the owner,
   // 2026-12-20: "black on white translucent frosted glass look"); the main row keeps the dark look
   // ONE bar of glass holds the row's signs, as the keyboard's own bar under it does (a trial of
   // 2026-12-20: "let me see the single bar idea too"): the row is the glass, a capsule around
   // its round buttons, and a button shows only its sign, with a faint shade under a finger.
   // a rim as the system's glass has it (the owner: "a border that makes them look similar to the
-  // ios liquid look"): a hairline around, a bright edge along the top, a faint shade along the bottom
+  // ios liquid look", then "a bit more translucent, which should also make the edge shine effect
+  // more notable"): a light line around, a bright edge along the top, a fainter one along the bottom
   keyboard: {
-    background: 'rgba(255, 255, 255, 0.66)',
+    background: 'rgba(255, 255, 255, 0.5)',
     pressed: 'rgba(0, 0, 0, 0.14)',
     color: '#000',
     filter: 'blur(12px) saturate(1.8)',
-    shadow: '0 2px 6px rgba(0, 0, 0, 0.3), inset 0 0 0 0.5px rgba(0, 0, 0, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.95), inset 0 -1px 1px rgba(0, 0, 0, 0.08)',
+    shadow: '0 2px 8px rgba(0, 0, 0, 0.35), inset 0 0 0 1px rgba(255, 255, 255, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.95), inset 0 -1px 0 rgba(255, 255, 255, 0.3)',
   },
   // the reload button, the sparkle's mirror (.vault-sparkle in vault.md: 24 px round at right 14 and
   // bottom 10, its drawing 16 px, dim at 0.45 while idle and 0.9 under a mouse): the same at the left,
