@@ -185,11 +185,11 @@ const KEY_BUTTONS_LOOK = {
   // ios liquid look", then "a bit more translucent, which should also make the edge shine effect
   // more notable"): a light line around, a bright edge along the top, a fainter one along the bottom
   keyboard: {
-    background: 'rgba(255, 255, 255, 0.5)',
+    background: 'rgba(255, 255, 255, 0.35)',
     pressed: 'rgba(0, 0, 0, 0.14)',
     color: '#000',
-    filter: 'blur(12px) saturate(1.8)',
-    shadow: '0 2px 8px rgba(0, 0, 0, 0.35), inset 0 0 0 1px rgba(255, 255, 255, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.95), inset 0 -1px 0 rgba(255, 255, 255, 0.3)',
+    filter: 'blur(6px) saturate(1.6)',
+    shadow: '0 2px 8px rgba(0, 0, 0, 0.35), inset 0 0 0 1px rgba(255, 255, 255, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.6), inset 0 -1px 0 rgba(255, 255, 255, 0.15)',
   },
   // the reload button, the sparkle's mirror (.vault-sparkle in vault.md: 24 px round at right 14 and
   // bottom 10, its drawing 16 px, dim at 0.45 while idle and 0.9 under a mouse): the same at the left,
