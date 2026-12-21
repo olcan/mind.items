@@ -2413,7 +2413,13 @@ function key_buttons_create() {
   // once when the view starts to slide. It comes back only when no finger is on the display AND two
   // readings of the view and of the page's position, 150 ms apart, are the same; it is placed from
   // that settled reading before it fades in, and once more if a later reading differs
-  const aside = { timer: null, touching: false, seen: null, hidden: false, placed: null }
+  // (the fourth look: "occasional double or triple fade in/out, and when it happens it doesn't seem to
+  // move at all, so perhaps the hiding should be gated on some minimal movement? even a pixel might be
+  // enough") The row's place follows the view's lower edge alone, so it hides only when that edge is a
+  // pixel or more away from where the row last settled; a page that scrolls under a resting view, and
+  // an event that reports no movement, leave the row alone
+  const aside = { timer: null, touching: false, seen: null, hidden: false, placed: null, at: null }
+  const aside_at = () => (viewport?.offsetTop ?? 0) + (viewport?.height ?? 0)
   const aside_sig = () => `${viewport?.offsetTop}|${viewport?.height}|${viewport?.pageTop}|${window.scrollY}`
   const aside_wait = ms => {
     if (aside.timer != null) clearTimeout(aside.timer)
@@ -2428,6 +2434,7 @@ function key_buttons_create() {
       // shown already: one later look, and a new place if the reading moved meanwhile
       if (aside.placed != null && sig !== aside.placed && !aside.touching) {
         aside.placed = sig
+        aside.at = aside_at()
         try {
           self.show()
         } catch {}
@@ -2444,6 +2451,7 @@ function key_buttons_create() {
     } catch {}
     aside.hidden = false
     aside.placed = sig
+    aside.at = aside_at()
     keys.style.transition = 'opacity 150ms ease-out'
     keys.style.visibility = ''
     keys.style.opacity = ''
@@ -2452,6 +2460,7 @@ function key_buttons_create() {
   const aside_slide = () => {
     if (self.disposed) return
     if (!aside.hidden) {
+      if (aside.at != null && Math.abs(aside_at() - aside.at) < 1) return
       aside.hidden = true
       keys.style.transition = 'none'
       keys.style.opacity = '0'
@@ -2464,8 +2473,12 @@ function key_buttons_create() {
     aside.touching = (e?.touches?.length ?? 0) > 0
     if (!aside.touching && aside.hidden && !self.disposed) aside_wait(250)
   }
+  const aside_sized = () => {
+    if (!aside.hidden) aside.at = aside_at()
+  }
   const aside_stop = () => {
     viewport?.removeEventListener('scroll', aside_slide)
+    viewport?.removeEventListener('resize', aside_sized)
     for (const type of ['touchstart', 'touchend', 'touchcancel']) document.removeEventListener?.(type, aside_touch, true)
     if (aside.timer != null) clearTimeout(aside.timer)
     aside.timer = null
@@ -2531,7 +2544,9 @@ function key_buttons_create() {
     rest_moved()
   }
   if (page_mode) {
+    aside.at = aside_at()
     viewport?.addEventListener('scroll', aside_slide)
+    viewport?.addEventListener('resize', aside_sized)
     for (const type of ['touchstart', 'touchend', 'touchcancel']) document.addEventListener?.(type, aside_touch, { capture: true, passive: true })
   }
   const look = () => self.show()
