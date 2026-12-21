@@ -2273,26 +2273,11 @@ function key_buttons_create() {
     page_pad_watch()
     page_rest(1500) // one look soon after the start, also when nothing has scrolled since
   }
-  // THE TOP, a second probe (the owner, after the fifth look: "top positioning reported separately has
-  // not been fixed"). The first probe looked once per load, and only if the header stood within 40 px at
-  // that first look: on the phone it never did, so nothing was tried. This one looks every time the page
-  // has come to rest (300 ms after the last movement) with the app's strip hidden and no editable
-  // focused: where the header stands is written (`q`, four lines at most), and a header that rests up
-  // to 40 px low is brought to the top, three times per load at most, with what came of it (`c`)
-  // (after the owner's two screenshots: "with strip off, the effective top of page should move down by
-  // height of strip, but it seems completely unchanged") The header already rests AT the top by its box;
-  // what they ask is that the hidden strip's 12 px are given back: the page rests that much further
-  // down, so the header's top band, which the strip used to cover, leaves the screen. Here that is tried
-  // by moving the page by what is missing at each rest near the top (twelve times per load at most);
-  // the real mend belongs to the app's own rest position
-  // (after their next picture: "it is not enough, it should look same as having the strip (second image
-  // above), just shifted up to actual edge of screen, which is what always happened on its own on the
-  // cover screen") In the picture with the strip the band that cuts the buttons is 20 high, not the
-  // strip's own 12: it is the system's top band, and in these windows the browser reports that same 20
-  // as the difference between its `vh` and `lvh` heights (669 and 649; 951 and 931). So the page is
-  // moved by that measured difference, and not at all where none is reported (the cover display, by
-  // the owner's word, is right by itself)
-  const topq = { timer: null, lines: 0, moves: 0 }
+  // THE TOP, a reading only (2026-12-21: the app's own top position takes the system's top band in, so
+  // the trial correction that moved the page from here is gone). At a rest near the top with the app's
+  // strip hidden and no editable focused, four times per load at most: where the header stands, the
+  // band the browser reports (the difference of its `vh` and `lvh` heights) and the app's own top
+  const topq = { timer: null, lines: 0 }
   const topq_band = () => {
     try {
       const probe = document.createElement('div')
@@ -2301,14 +2286,14 @@ function key_buttons_create() {
       const tall = height => ((probe.style.height = height), parseFloat(getComputedStyle(probe).height))
       const band = tall('100vh') - tall('100lvh')
       probe.remove()
-      return band >= 4 && band <= 60 ? band : 0
+      return band
     } catch {
-      return 0
+      return NaN
     }
   }
   const topq_look = () => {
     topq.timer = null
-    if (self.disposed) return
+    if (self.disposed || topq.lines >= 4) return
     try {
       const root = document.documentElement
       if (root.getAttribute('data-scroller-hide-edge') != '1' || key_buttons_editable(document.activeElement)) return
@@ -2316,42 +2301,15 @@ function key_buttons_create() {
       const top = header ? header.getBoundingClientRect().top : NaN
       if (!(top > -70 && top <= 60)) return
       const n = x => (typeof x == 'number' && Number.isFinite(x) ? Math.round(x * 10) / 10 : 'x')
-      const band = topq_band()
-      if (topq.lines < 4) {
-        topq.lines++
-        console.warn(
-          `kb-page q hd=${n(top)}/${n(header.offsetTop)} sc=${n(window.scrollY)} in=${n(window.innerHeight)} cl=${n(root.clientHeight)} bh=${n(document.body.offsetHeight)} ` +
-            `vv=${n(viewport?.height)}+${n(viewport?.offsetTop)}/${n(viewport?.pageTop)} pad=${n(document.querySelector('.column-padding')?.offsetHeight)} te=${n(document.querySelector('.top-edge')?.offsetHeight)} band=${n(band)}`
-        )
-        // (the seventh look: "top offset is not fixed anywhere", though the header rests within a pixel
-        // of the top by these numbers) what stands at six points down the middle of the top, where the
-        // MindBox begins, and the header's own box with its padding and margin
-        const at = y => {
-          const el = document.elementFromPoint(root.clientWidth / 2, y)
-          return el ? (el.classList?.[0] ?? el.tagName.toLowerCase()) : '-'
-        }
-        const box = document.querySelector('.header-container')
-        const look = box ? getComputedStyle(box) : null
-        console.warn(
-          `kb-page q2 at=${[1, 8, 16, 24, 32, 44].map(at).join(',')} mb=${n(document.getElementById('textarea-mindbox')?.getBoundingClientRect().top)} ` +
-            `hc=${n(box?.getBoundingClientRect().top)}+${n(parseFloat(look?.paddingTop))}/${n(parseFloat(look?.marginTop))} sy=${n(root.scrollTop)} vh=${n(window.innerHeight)}`
-        )
-      }
-      if (band > 0 && top > 4 - band && top <= 40 && topq.moves < 12) {
-        topq.moves++
-        const before = window.scrollY
-        window.scrollBy(0, top + band)
-        setTimeout(() => {
-          try {
-            if (self.disposed) return
-            console.warn(`kb-page c did=${n(top)} hd=${n(header.getBoundingClientRect().top)}/${n(header.offsetTop)} sc=${n(before)}>${n(window.scrollY)} vv=${n(viewport?.height)}+${n(viewport?.offsetTop)}`)
-          } catch {}
-        }, 400)?.unref?.()
-      }
+      topq.lines++
+      console.warn(
+        `kb-page q hd=${n(top)}/${n(header.offsetTop)} sc=${n(window.scrollY)} pt=${n(window._page_top?.())} in=${n(window.innerHeight)} cl=${n(root.clientHeight)} ` +
+          `vv=${n(viewport?.height)}+${n(viewport?.offsetTop)}/${n(viewport?.pageTop)} pad=${n(document.querySelector('.column-padding')?.offsetHeight)} band=${n(topq_band())}`
+      )
     } catch {}
   }
   const topq_moved = () => {
-    if (self.disposed) return
+    if (self.disposed || topq.lines >= 4) return
     if (topq.timer != null) clearTimeout(topq.timer)
     topq.timer = setTimeout(topq_look, 300)
     topq.timer?.unref?.()

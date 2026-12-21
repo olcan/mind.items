@@ -1889,7 +1889,8 @@ class MindBox {
   static scroll_to_header() {
     const header = document.querySelector('.header')
     const scroller = (typeof window != 'undefined' ? window._scroller?.() : null) ?? document.body
-    if (scroller.scrollTop > header.offsetTop) _scroll_to(header.offsetTop)
+    const top = (typeof window != 'undefined' ? window._page_top?.() : null) ?? header.offsetTop
+    if (scroller.scrollTop > top) _scroll_to(top)
   }
   // scroll to target if necessary
   // waits for dom update in case target is changing, e.g. due to MindBox.set
@@ -1902,13 +1903,14 @@ class MindBox {
       }
       const header = document.querySelector('.header')
       const scroller = (typeof window != 'undefined' ? window._scroller?.() : null) ?? document.body
+      const top = (typeof window != 'undefined' ? window._page_top?.() : null) ?? header.offsetTop
       if (
         target.offsetTop < scroller.scrollTop ||
         target.offsetTop > scroller.scrollTop + visualViewport.height - 200
       )
         _scroll_to(
           Math.max(
-            header.offsetTop,
+            top,
             target.offsetTop - visualViewport.height / 4
           )
         )
@@ -1975,6 +1977,7 @@ class MindBox {
         setTimeout(() => {
           const header = document.querySelector('.header')
           const scroller = (typeof window != 'undefined' ? window._scroller?.() : null) ?? document.body
+          const top = (typeof window != 'undefined' ? window._page_top?.() : null) ?? header.offsetTop
           target = target.closest('.super-container') // for correct offsetTop
           if (
             target.offsetTop < scroller.scrollTop ||
@@ -1983,7 +1986,7 @@ class MindBox {
           )
             _scroll_to(
               Math.max(
-                header.offsetTop,
+                top,
                 target.offsetTop - visualViewport.height / 4
               )
             )

@@ -4460,7 +4460,7 @@ function _select_next(next, outcome, answered = outcome?._answered, clear = fals
       return
     }
     const scroller = (typeof window != 'undefined' ? window._scroller?.() : null) ?? document.body
-    const top = document.querySelector('.header')?.offsetTop ?? 0
+    const top = (typeof window != 'undefined' ? window._page_top?.() : null) ?? document.querySelector('.header')?.offsetTop ?? 0
     if (clear == 'remote') {
       if (scroller.scrollTop > top && typeof _hold_scroll == 'function') {
         _hold_scroll(scroller.scrollTop)
@@ -7455,7 +7455,7 @@ function _send_take_query(message, until = null) {
     MindBox.elem?.blur?.()
     if (clearing) {
       MindBox.clear()
-      const top = document.querySelector('.header')?.offsetTop ?? 0
+      const top = (typeof window != 'undefined' ? window._page_top?.() : null) ?? document.querySelector('.header')?.offsetTop ?? 0
       const scroller = (typeof window != 'undefined' ? window._scroller?.() : null) ?? document.body
       typeof _scroll_to == 'function' ? _scroll_to(top) : scroller.scrollTo(0, top)
     } else MindBox.set(message.tag, { scroll: true })
@@ -7962,7 +7962,7 @@ function _start_windows() {
     if (partner && (!prevPartner || (_send_on() && partner !== prevPartner)) && replies === saidBefore && !still_temp) windows.say('hello')
     if (partner && !still_temp) _send_sync_shown(windows, partner)
     if (prevPeer?.target != null && nextTarget == null && !_window_target() && accepts(message.id) && ((message.type == 'selected' && !message.n && !message.item) || (message.type == 'took' && !matchedTook && !windows.shown))) {
-      const top = document.querySelector('.header')?.offsetTop ?? 0
+      const top = (typeof window != 'undefined' ? window._page_top?.() : null) ?? document.querySelector('.header')?.offsetTop ?? 0
       const scroller = (typeof window != 'undefined' ? window._scroller?.() : null) ?? document.body
       if (scroller.scrollTop > top) _hold_scroll(scroller.scrollTop)
     }
@@ -8157,7 +8157,7 @@ function _row_view_top(item, top) {
   // that has to be placed, not for deciding whether to move
   if (y >= top && y + box.height <= top + (strip ?? innerHeight)) return top
   const foot = _row_view_foot(box, strip)
-  const home = document.querySelector('.header')?.offsetTop ?? 0 // the app's top position
+  const home = (typeof window != 'undefined' ? window._page_top?.() : null) ?? document.querySelector('.header')?.offsetTop ?? 0 // the app's top position
   if (y < home + SEND_ROW_EDGE) return Math.max(0, y - SEND_ROW_EDGE) // (a row above the box: no list stands there)
   if (y + box.height <= home + innerHeight - foot) return home
   const low = Math.min(SEND_ROW_DEPTH * innerHeight, innerHeight - foot)
@@ -8334,9 +8334,10 @@ function _edit_item(item, selection, checked = false) {
         if (!cur || cur.getAttribute('data-item-id') != item.id) return
         const sup = cur.closest?.('.super-container')
         const header = document.querySelector('.header')
+        const top = (typeof window != 'undefined' ? window._page_top?.() : null) ?? header?.offsetTop
         const scroller = (typeof window != 'undefined' ? window._scroller?.() : null) ?? document.body
-        if (sup && header && (sup.offsetTop < scroller.scrollTop || sup.offsetTop > scroller.scrollTop + visualViewport.height - 200))
-          _scroll_to(Math.max(header.offsetTop, sup.offsetTop - visualViewport.height / 4))
+        if (sup && top != null && (sup.offsetTop < scroller.scrollTop || sup.offsetTop > scroller.scrollTop + visualViewport.height - 200))
+          _scroll_to(Math.max(top, sup.offsetTop - visualViewport.height / 4))
       }, 100)
     } else {
       target.dispatchEvent(new Event('mousedown'))
@@ -8464,10 +8465,11 @@ function _notify_show_here(item, line) {
       } catch (e) {}
     }
     const header = document.querySelector('.header')
+    const top = (typeof window != 'undefined' ? window._page_top?.() : null) ?? (header ? header.offsetTop : 0)
     const vh = typeof visualViewport != 'undefined' && visualViewport ? visualViewport.height : typeof innerHeight == 'number' ? innerHeight : 0
     const scroller = (typeof window != 'undefined' ? window._scroller?.() : null) ?? document.body
     if (vh > 0 && (sup.offsetTop < scroller.scrollTop || sup.offsetTop > scroller.scrollTop + vh - 200)) {
-      const y = Math.max(header ? header.offsetTop : 0, sup.offsetTop - vh / 4)
+      const y = Math.max(top, sup.offsetTop - vh / 4)
       typeof _scroll_to == 'function' ? _scroll_to(y) : scroller.scrollTo(0, y)
     }
   })
