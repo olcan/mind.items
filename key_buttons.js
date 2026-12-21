@@ -178,11 +178,14 @@ const KEY_BUTTONS_LOOK = {
   edge: 10, // the keyboard row's right edge from the right edge of what is in view (the sparkle is not shown then)
   // the keyboard row's own buttons: black signs on a white translucent frosted glass (the owner,
   // 2026-12-20: "black on white translucent frosted glass look"); the main row keeps the dark look
+  // ONE bar of glass holds the row's signs, as the keyboard's own bar under it does (a trial of
+  // 2026-12-20: "let me see the single bar idea too"): the row is the glass, a capsule around
+  // its round buttons, and a button shows only its sign, with a faint shade under a finger.
   // a rim as the system's glass has it (the owner: "a border that makes them look similar to the
   // ios liquid look"): a hairline around, a bright edge along the top, a faint shade along the bottom
   keyboard: {
     background: 'rgba(255, 255, 255, 0.66)',
-    pressed: 'rgba(255, 255, 255, 0.95)',
+    pressed: 'rgba(0, 0, 0, 0.14)',
     color: '#000',
     filter: 'blur(12px) saturate(1.8)',
     shadow: '0 2px 6px rgba(0, 0, 0, 0.3), inset 0 0 0 0.5px rgba(0, 0, 0, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.95), inset 0 -1px 1px rgba(0, 0, 0, 0.08)',
@@ -744,7 +747,8 @@ function key_buttons_css(look, guests = 0, strip = 0, split = false, floor = 0, 
   return `
 .key-buttons { position: fixed; right: ${look.right}px; bottom: ${look.bottom}px; z-index: ${look.layer}; display: flex; gap: ${look.gap}px; margin: 0; padding: 0; pointer-events: none }
 .key-buttons.keyboard { right: auto; bottom: auto }
-.key-buttons.keyboard > button { background: ${look.keyboard.background}; color: ${look.keyboard.color}; -webkit-backdrop-filter: ${look.keyboard.filter}; backdrop-filter: ${look.keyboard.filter}; box-shadow: ${look.keyboard.shadow} }
+.key-buttons.keyboard { border-radius: ${look.size / 2}px; background: ${look.keyboard.background}; -webkit-backdrop-filter: ${look.keyboard.filter}; backdrop-filter: ${look.keyboard.filter}; box-shadow: ${look.keyboard.shadow} }
+.key-buttons.keyboard > button { background: none; color: ${look.keyboard.color}; box-shadow: none }
 .key-buttons.keyboard > button:active { background: ${look.keyboard.pressed} }
 .key-buttons.keyboard.spaced > button:not([hidden]) ~ button[data-lead]:not([hidden]) { margin-left: ${look.group - look.gap}px }
 .key-buttons[hidden], .key-buttons > button[hidden] { display: none }
