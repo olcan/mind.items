@@ -7,7 +7,7 @@ const _todoer = _item('$id')
 //   `/delegate text` creates `#todo text` and delegates it, a `#todo` first word kept as written);
 //   it moves to the delegated list below the main one, and comes back when the agent hands it back
 //   (design: the vault's `notes/design/mind_task_agents.md`); a delegated row's mark shows its
-//   bare age (with a drawn clock when a wake is armed) and carries the full status line first in its tooltip.
+//   bare age (with a drawn clock, in the snooze orange, when a wake is armed) and carries the full status line first in its tooltip.
 // - A pinned item created before the delegated list exists shows only the main widget: add
 //   `todoer_widget({delegated: true})` below it (new pins carry both).
 // - Snooze a todo by dropping it on the widget's snooze bin and picking a time; a snoozed list
@@ -969,9 +969,9 @@ function __render(widget, widget_item) {
       const wake_suffix = _wake_suffix(state?.wake, age_now)
       const age_label = bare_age + _stats_suffix(state?.stats) + wake_suffix
       const age = document.createElement('mark')
-      age.className = wake_suffix ? 'age wake' : 'age'
-      // bare age in the row (with a drawn clock via .wake::after when a wake is armed); full status
-      // line first in the tooltip
+      // bare age in the row (with a drawn clock via .wake::after when a wake is armed, and `busy`
+      // beside it while an agent is at work on the item: _busy); full status line first in the tooltip
+      age.className = wake_suffix ? (_busy(item) ? 'age wake busy' : 'age wake') : 'age'
       age.innerText = bare_age
       age.title = age_label + '\n' + _age_title(updated, state?.stats, state?.wake)
       div.prepend(age, ' ')
@@ -2924,8 +2924,10 @@ function _sync_item_meta(item = _selected_item(undefined, { mounted: false })) {
   const id = item?.id ?? null
   const listed = !!id && (typeof _mounted_lists == 'function' ? _mounted_lists() : []).some(w => w._delegated && w._meta?.has(id))
   if (!listed) return void window._set_item_meta(null)
-  const state = _task_state(item), now = Date.now(), text = _age(state?.updated, now) + _stats_suffix(state?.stats) + _wake_suffix(state?.wake, now)
-  window._set_item_meta({ [id]: { text, title: text + '\n' + _age_title(state?.updated, state?.stats, state?.wake) } })
+  const state = _task_state(item), now = Date.now(), wake = _wake_suffix(state?.wake, now)
+  const text = _age(state?.updated, now) + _stats_suffix(state?.stats) + wake
+  // `wake: true` (a wake armed and no agent at work on the item) lets the app tint the line as the row's age mark is
+  window._set_item_meta({ [id]: { text, title: text + '\n' + _age_title(state?.updated, state?.stats, state?.wake), ...(wake && !_busy(item) ? { wake: true } : {}) } })
 }
 
 // detect query changes: update buttons, announce target (or none) to partner, and sync marks
@@ -4871,6 +4873,19 @@ function _on_welcome() {
     window._todoer_bin_buttons = true
     window.addEventListener('resize', () => void _bin_buttons_room())
   }
+  // once for a turn's burst of running changes, at its end (as the #vault item's sparkle does)
+  if (!window._todoer_running) {
+    window._todoer_running = true
+    let queued = false
+    window.addEventListener('mindpage-running-change', () => {
+      if (queued) return
+      queued = true
+      Promise.resolve().then(() => {
+        queued = false
+        _busy_marks()
+      })
+    })
+  }
   if (!window._todoer_sweeper) {
     window._todoer_sweeper = true
     document.addEventListener('visibilitychange', () => void _start_sweep())
@@ -5133,6 +5148,28 @@ function _wake_suffix(wake, now) {
   const hhmm = String(at.getHours()).padStart(2, '0') + ':' + String(at.getMinutes()).padStart(2, '0')
   const same_day = at.getFullYear() == today.getFullYear() && at.getMonth() == today.getMonth() && at.getDate() == today.getDate()
   return ' · wake ' + (same_day ? hhmm : `${at.getMonth() + 1}/${at.getDate()} ${hhmm}`)
+}
+
+// whether an agent is at work on the item now: it runs or carries an agent's mark, which is what
+// the #vault item's sparkle lists (vault_status_rows). An armed wake can stand beside that (a todo
+// delegated again before its clock), and the waiting tint then gives way to the blue
+function _busy(item) {
+  return !!item && (!!item.running || !!item.acting)
+}
+
+// the app's word that an item began or ended running or carrying a mark (`mindpage-running-change`):
+// the clock marks of delegated rows and the selected todo's status line follow, without drawing a
+// list again. EVERY widget's rows, as _sync_marks does, not the mounted lists alone: a row that is
+// kept across a fold must be right when it shows again (the line is published for mounted lists)
+function _busy_marks() {
+  for (const widget of document.querySelectorAll('.todoer-widget')) {
+    if (!widget._delegated) continue
+    for (const mark of widget.querySelectorAll('.list-item-container[data-id] mark.age.wake')) {
+      const id = mark.closest('.list-item-container')?.getAttribute('data-id')
+      mark.classList.toggle('busy', _busy(id ? _item(id, { silent: true }) : null))
+    }
+  }
+  if (typeof _sync_item_meta == 'function') _sync_item_meta()
 }
 
 // a fresh command id (the wrapper name suffix; the bridge disposes of every id it observes once)

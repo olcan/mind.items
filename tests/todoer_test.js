@@ -268,6 +268,7 @@ const picked =
     '_window_target',
     '_selected_item',
     '_sync_marks',
+    '_busy',
     '_sync_item_meta',
     '_set_shown',
     '_send_sync_shown',
@@ -4274,6 +4275,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     makeTodo('ld_due_wake', '#todo due wake delegated', {
       _agent: { state: { held: 'agent', reason: 'delegated', epoch: 1, updated: FIXED_NOW - 5 * 60_000, wake: FIXED_NOW - 1000 } },
     }),
+    Object.assign(makeTodo('ld_wake_running', '#todo running wake delegated', { _agent: { state: { held: 'agent', reason: 'delegated', epoch: 1, updated: FIXED_NOW - 5 * 60_000, wake: wakeAt } } }), { running: true }),
+    Object.assign(makeTodo('ld_wake_acting', '#todo acting wake delegated', { _agent: { state: { held: 'agent', reason: 'delegated', epoch: 1, updated: FIXED_NOW - 5 * 60_000, wake: wakeAt } } }), { acting: 'at work' }),
     makeTodo('ld_short_bell', '#todo short age delegated', {
       _agent: { state: { held: 'agent', reason: 'delegated', epoch: 1, surfaced: 1, updated: FIXED_NOW - 5 * 60_000 } },
     }),
@@ -4328,6 +4331,11 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       '5m',
       '5m · wake due',
     ]
+  )
+  check(
+    'delegated wake rows of an item an agent is at work on (running, or carrying a mark) add the busy class; a waiting one does not',
+    [ltrDelegated.ld_wake_running.marks[0].className, ltrDelegated.ld_wake_acting.marks[0].className, ltrDelegated.ld_due_wake.marks[0].className],
+    ['age wake busy', 'age wake busy', 'age wake']
   )
   check(
     'delegated named, child, and chat rows split into .ltr-lead and .ltr-text with bare age, wake class, and full status line in tooltip',
@@ -4395,7 +4403,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
   }
   vm.createContext(metaCtx)
   vm.runInContext(
-    pick(['_task_state', '_age', '_cost_text', '_stats_suffix', '_age_title', '_wake_suffix', '_sync_item_meta']).join('\n'),
+    pick(['_task_state', '_age', '_cost_text', '_stats_suffix', '_age_title', '_wake_suffix', '_busy', '_sync_item_meta']).join('\n'),
     metaCtx
   )
   const syncMeta = vm.runInContext('_sync_item_meta', metaCtx)
@@ -4416,10 +4424,12 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     stats: { children: 3, workers: 5, cost: 41.2, sub: 12.5 },
   })
   const mainC = mkItem('mc', null)
+  // an ordinary todo (no project, no children) that waits on its clock
+  const delW = mkItem('dw', { held: 'agent', reason: 'delegated', updated: metaNow - 60_000, wake: metaNow + 3_600_000 })
 
   // Two delegated lists with disjoint subsets + one main list
   const wMain = { _delegated: false, _meta: new Set(['mc']) }
-  const wDel1 = { _delegated: true, _meta: new Set(['da']) }
+  const wDel1 = { _delegated: true, _meta: new Set(['da', 'dw']) }
   const wDel2 = { _delegated: true, _meta: new Set(['db']) }
   metaWidgets.push(wMain, wDel1, wDel2)
 
@@ -4431,12 +4441,36 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     syncMeta()
     const last1 = metaCalls[metaCalls.length - 1]
     check('item meta: publishes selected delegated todo text and tooltip', [Object.keys(last1), last1.da.text, last1.da.title.split('\n')[0]], [['da'], '41m · 1w · $10.79 (sub)', '41m · 1w · $10.79 (sub)'])
+    check('item meta: no wake flag without an armed wake', 'wake' in last1.da, false)
 
     // Two delegated lists do not fight: selecting db (in wDel2 only) still publishes db even when wDel1 does not hold it
     selectedMetaItem = delB
     syncMeta()
     const last2 = metaCalls[metaCalls.length - 1]
     check('item meta: two delegated lists do not fight over the one map', [Object.keys(last2), last2.db.text], [['db'], '5m · 3c · 5w · $41.20 (sub $12.50) · wake 11/27 20:00'])
+    check('item meta: an armed wake sets the wake flag', last2.db.wake, true)
+
+    // An ordinary todo's flag follows its clock and gives way while an agent is at work on it
+    const flagOf = () => (syncMeta(), [metaCalls[metaCalls.length - 1].dw.text, metaCalls[metaCalls.length - 1].dw.wake === true])
+    selectedMetaItem = delW
+    const waiting = flagOf()
+    delW.running = true
+    const running = flagOf()
+    delW.running = false
+    delW.acting = 'at work'
+    const acting = flagOf()
+    delW.acting = ''
+    const waitingAgain = flagOf()
+    metaNow += 2 * 3_600_000
+    const due = flagOf()
+    delete delW._global_store._agent.state.wake
+    const cleared = flagOf()
+    metaNow -= 2 * 3_600_000
+    check(
+      'item meta: an ordinary todo carries the wake flag while it waits (also when due), not while it runs or is acted on, and not without a wake',
+      [waiting, running, acting, waitingAgain, due, cleared],
+      [['1m · wake 21:00', true], ['1m · wake 21:00', false], ['1m · wake 21:00', false], ['1m · wake 21:00', true], ['2h · wake due', true], ['2h', false]]
+    )
 
     // Minute beat: advancing clock updates published age text
     metaNow += 60_000
@@ -4473,6 +4507,42 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     if (prevTz === undefined) delete process.env.TZ
     else process.env.TZ = prevTz
   }
+}
+
+// A RUNNING CHANGE ON A KEPT ROW (_busy_marks): a delegated row that is kept across a fold (its
+// widget is not among the mounted lists then) follows a change of its item's activity all the
+// same, so it is right when it shows again; a list that is not the delegated one is left alone
+{
+  const classesOf = () => new Set(['age', 'wake'])
+  const kept = classesOf(), other = classesOf()
+  const item = { id: 'bw', acting: '', running: false }
+  const markOf = classes => ({ classList: { toggle: (name, on) => void (on ? classes.add(name) : classes.delete(name)) }, closest: () => ({ getAttribute: () => 'bw' }) })
+  const widgetOf = (delegated, mark) => ({ _delegated: delegated, querySelectorAll: sel => (sel == '.list-item-container[data-id] mark.age.wake' ? [mark] : []) })
+  const widgets = [widgetOf(true, markOf(kept)), widgetOf(false, markOf(other))]
+  let published = 0
+  const busyCtx = vm.createContext({
+    document: { querySelectorAll: sel => (sel == '.todoer-widget' ? widgets : []) },
+    _mounted_lists: () => [], // folded: no list is mounted
+    _item: ref => (ref == 'bw' ? item : null),
+    _sync_item_meta: () => void published++,
+  })
+  vm.runInContext(pick(['_busy', '_busy_marks']).join('\n'), busyCtx)
+  const marks = vm.runInContext('_busy_marks', busyCtx)
+  const seen = () => [[...kept].join(' '), [...other].join(' ')]
+  item.acting = 'at work'
+  marks()
+  const acted = seen()
+  item.acting = ''
+  item.running = true
+  marks()
+  const running = seen()
+  item.running = false
+  marks()
+  check(
+    'running change: a delegated row kept across a fold follows its item (busy while acted on or running, not after), another list is left alone, and the line is published each time',
+    [acted, running, seen(), published],
+    [['age wake busy', 'age wake'], ['age wake busy', 'age wake'], ['age wake', 'age wake'], 3]
+  )
 }
 
 // THE DONE BIN (the owner, 2026-11-17: "done" never deletes, it always converts the todo to
