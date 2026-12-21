@@ -2479,8 +2479,14 @@ function key_buttons_create() {
   }
   // the frame's offset (cheap, read while things move), or null where this does not apply
   const lift_pan = () => (lift_on() ? Math.max(0, viewport.offsetTop) : null)
-  // how far the bar stands above its place at the screen's bottom, measured on the bar itself
-  const lift_off = () => window.innerHeight - KEY_BUTTONS_LOOK.bottom - bar.getBoundingClientRect().bottom
+  // how far the bar stands above its place at the screen's bottom, measured on the bar itself; null
+  // while the bar has no box: a window beside the focused one shows no bar (the stylesheet), and a bar
+  // that is not drawn can be neither off nor placed. (The preview of 05:06 missed this and took the
+  // missing bar for one that stood a whole window too high)
+  const lift_off = () => {
+    const r = bar.getBoundingClientRect()
+    return r.height > 0 ? window.innerHeight - KEY_BUTTONS_LOOK.bottom - r.bottom : null
+  }
   const lift_set = state => {
     if (state === lift.state) return
     const root = document.documentElement
@@ -2509,7 +2515,10 @@ function key_buttons_create() {
   // a placed toolbar, a moment later: corrected by what the bar measures, without hiding
   const lift_fix = () => {
     if (lift.state != 'placed' || lift.touching) return
-    const off = Math.round(lift_off())
+    const measured = lift_off()
+    // no bar to correct, or a measure beyond any creep: back to fixed, the next rest decides anew
+    if (measured == null || Math.abs(measured) > 64) return lift_set('')
+    const off = Math.round(measured)
     if (Math.abs(off) < 1) return
     lift.by += off
     document.documentElement.style.setProperty('--key-buttons-lift', `${lift.by}px`)
@@ -2521,7 +2530,7 @@ function key_buttons_create() {
     if (lift.state != '' || lift.touching || !lift_on()) return
     const p = Math.max(0, viewport.offsetTop)
     const off = lift_off()
-    if (p <= 0.5 && Math.abs(off) <= 1.5) return
+    if (off == null || (p <= 0.5 && Math.abs(off) <= 1.5)) return
     if (lift.lates++ < 4) console.warn(`kb-bar late p=${lift_n(p)} off=${lift_n(off)} in=${lift_n(window.innerWidth)}x${lift_n(window.innerHeight)} vv=${lift_n(viewport.width)}x${lift_n(viewport.height)}/${lift_n(viewport.pageTop)}`)
     lift_set('away')
     lift.seen = null
@@ -2541,6 +2550,7 @@ function key_buttons_create() {
       }
       // at rest: measured while still fixed (also when away, which only hides)
       const was = lift_off()
+      if (was == null) return lift_set('') // no bar is drawn here
       if (p <= 0.5 && Math.abs(was) <= 1.5) return lift_set('') // the frame is down: fixed and in place
       const root = document.documentElement
       const page_top = viewport.pageTop ?? window.scrollY
@@ -2555,7 +2565,9 @@ function key_buttons_create() {
       lift_set('placed')
       // the pieces' containing box is taken to end one window down the page: checked on the bar itself,
       // and corrected at once by what is off
-      const off = Math.round(lift_off())
+      const measured = lift_off()
+      if (measured == null) return lift_set('')
+      const off = Math.round(measured)
       if (Math.abs(off) > 1) {
         lift.by += off
         root.style.setProperty('--key-buttons-lift', `${lift.by}px`)
