@@ -2408,13 +2408,22 @@ function key_buttons_create() {
   // script, which trails ("they sort of lag the scroll and shift around quite a bit"). Here the row
   // steps aside while the view slides and returns once the view has rested; it takes no taps meanwhile
   const aside = { timer: null }
+  // (the owner's look: "hiding them works pretty well, one thing i would add is keep the previous best
+  // effort tracking and just fade it in and out with a 150ms ease-out animation") The row keeps
+  // following the view as before; it fades out when the view starts to slide and in once it has
+  // rested, and takes no taps once the fade-out is over
   const aside_slide = () => {
     if (self.disposed) return
+    keys.style.transition = 'opacity 150ms ease-out, visibility 0s linear 150ms'
+    keys.style.opacity = '0'
     keys.style.visibility = 'hidden'
     if (aside.timer != null) clearTimeout(aside.timer)
     aside.timer = setTimeout(() => {
       aside.timer = null
-      if (!self.disposed) keys.style.visibility = ''
+      if (self.disposed) return
+      keys.style.transition = 'opacity 150ms ease-out'
+      keys.style.visibility = ''
+      keys.style.opacity = ''
     }, 160)
     aside.timer?.unref?.()
   }
@@ -2422,7 +2431,66 @@ function key_buttons_create() {
     viewport?.removeEventListener('scroll', aside_slide)
     if (aside.timer != null) clearTimeout(aside.timer)
     aside.timer = null
+    keys.style.transition = ''
     keys.style.visibility = ''
+    keys.style.opacity = ''
+  }
+  // (third mark, GREEN, after the second look: the blue mark was cut off like the orange one, so
+  // nothing that the browser attaches to the window, and nothing moved by a transform, is drawn below
+  // that edge.) A plain piece of the page: position absolute in the page's own coordinates, no
+  // transform and no sticking, put where the screen's bottom is each time the page has come to rest
+  // and hidden while it moves. Never past the page's end, so that it adds no room to scroll
+  const rest = { mark: null, timer: null, lines: 0 }
+  const rest_place = () => {
+    rest.timer = null
+    if (self.disposed) return
+    try {
+      const p = pan_state()
+      if (p == null) {
+        if (rest.mark) rest.mark.style.visibility = 'hidden'
+        return
+      }
+      const root = document.documentElement
+      if (!rest.mark) {
+        const mark = document.createElement('div')
+        mark.className = 'key-buttons-rest-mark'
+        mark.setAttribute('aria-hidden', 'true')
+        mark.style.cssText = `position:absolute;width:6px;height:${KEY_BUTTONS_LOOK.size}px;border-radius:3px;background:#6f6;pointer-events:none;visibility:hidden;z-index:${KEY_BUTTONS_LOOK.layer}`
+        document.body.appendChild(mark)
+        rest.mark = mark
+      }
+      const page_top = viewport.pageTop ?? window.scrollY
+      const want = Math.round(page_top + window.innerHeight - KEY_BUTTONS_LOOK.bottom - KEY_BUTTONS_LOOK.size)
+      const top = Math.min(want, root.scrollHeight - KEY_BUTTONS_LOOK.size)
+      rest.mark.style.top = `${top}px`
+      rest.mark.style.left = `${Math.round(root.clientWidth / 2 + 8)}px`
+      rest.mark.style.visibility = ''
+      if (rest.lines++ < 6) console.warn(`kb-rest top=${top}/${want} pt=${Math.round(page_top)} p=${Math.round(p)} sc=${Math.round(window.scrollY)} sh=${Math.round(root.scrollHeight)}`)
+    } catch {}
+  }
+  const rest_moved = () => {
+    if (self.disposed) return
+    if (rest.mark) rest.mark.style.visibility = 'hidden'
+    if (rest.timer != null) clearTimeout(rest.timer)
+    rest.timer = setTimeout(rest_place, 160)
+    rest.timer?.unref?.()
+  }
+  const rest_stop = () => {
+    viewport?.removeEventListener('scroll', rest_moved)
+    viewport?.removeEventListener('resize', rest_moved)
+    window.removeEventListener?.('scroll', rest_moved)
+    window.removeEventListener?.('resize', rest_moved)
+    if (rest.timer != null) clearTimeout(rest.timer)
+    rest.timer = null
+    rest.mark?.remove()
+    rest.mark = null
+  }
+  if (page_mode) {
+    viewport?.addEventListener('scroll', rest_moved)
+    viewport?.addEventListener('resize', rest_moved)
+    window.addEventListener?.('scroll', rest_moved, { passive: true })
+    window.addEventListener?.('resize', rest_moved)
+    rest_moved()
   }
   if (page_mode) viewport?.addEventListener('scroll', aside_slide)
   const look = () => self.show()
@@ -2718,6 +2786,7 @@ function key_buttons_create() {
     page_pad.seen?.disconnect()
     pan_stop()
     aside_stop()
+    rest_stop()
     device?.removeEventListener?.('change', look)
     document.removeEventListener('focusin', look, true)
     document.removeEventListener('focusout', left, true)
