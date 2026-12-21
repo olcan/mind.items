@@ -2403,6 +2403,28 @@ function key_buttons_create() {
     document.addEventListener?.('focusout', pan_ask, true)
     pan_ask()
   }
+  // (third probe, for the owner's eye; not for keeping) In page mode the view slides inside the
+  // window when the page scrolls with the keyboard up, and the keyboard's row can only follow by
+  // script, which trails ("they sort of lag the scroll and shift around quite a bit"). Here the row
+  // steps aside while the view slides and returns once the view has rested; it takes no taps meanwhile
+  const aside = { timer: null }
+  const aside_slide = () => {
+    if (self.disposed) return
+    keys.style.visibility = 'hidden'
+    if (aside.timer != null) clearTimeout(aside.timer)
+    aside.timer = setTimeout(() => {
+      aside.timer = null
+      if (!self.disposed) keys.style.visibility = ''
+    }, 160)
+    aside.timer?.unref?.()
+  }
+  const aside_stop = () => {
+    viewport?.removeEventListener('scroll', aside_slide)
+    if (aside.timer != null) clearTimeout(aside.timer)
+    aside.timer = null
+    keys.style.visibility = ''
+  }
+  if (page_mode) viewport?.addEventListener('scroll', aside_slide)
   const look = () => self.show()
   const comp_start = e => {
     if (e?.target) composing.add(e.target)
@@ -2695,6 +2717,7 @@ function key_buttons_create() {
     page_stop()
     page_pad.seen?.disconnect()
     pan_stop()
+    aside_stop()
     device?.removeEventListener?.('change', look)
     document.removeEventListener('focusin', look, true)
     document.removeEventListener('focusout', left, true)
