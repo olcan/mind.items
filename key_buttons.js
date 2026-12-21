@@ -2331,21 +2331,12 @@ function key_buttons_create() {
     topq.timer?.unref?.()
   }
   // THE PAGE-MODE TRIAL'S UPRIGHT WINDOW (2026-12-20 and 21; a preview for the owner's phone, not for
-  // keeping as it is). In a window whose reported view is much shorter than the window at the same
-  // width (the upright window: 462 of 931) the browser's frame for fixed things lets go of the glass
+  // keeping as it is). Where the browser reports a view much shorter than the window at the same
+  // width (first seen in the upright window: 462 of 931) its frame for fixed things lets go of the glass
   // when the page scrolls down and rides up with the page by the view's offset, up to the two heights'
   // difference; it comes back down when the page scrolls up. The marks of the first looks showed:
   // nothing fixed or moved by a transform is drawn below that frame's lower edge (orange, blue), and a
   // plain element of the page is drawn there and stands right whenever the page rests (green)
-  const pan_state = () => {
-    const root = document.documentElement
-    if (!viewport || !Number.isFinite(viewport.width) || !Number.isFinite(viewport.height)) return null
-    if (Math.abs(root.clientWidth - viewport.width) >= 1) return null
-    if (Math.abs((viewport.scale ?? 1) - 1) > 0.01) return null
-    if (!(window.innerHeight - viewport.height > 24)) return null
-    if (key_buttons_editable(document.activeElement)) return null
-    return Number.isFinite(viewport.offsetTop) ? viewport.offsetTop : null
-  }
   // (third probe, for the owner's eye; not for keeping) In page mode the view slides inside the
   // window when the page scrolls with the keyboard up, and the keyboard's row can only follow by
   // script, which trails ("they sort of lag the scroll and shift around quite a bit"). Here the row
@@ -2455,26 +2446,41 @@ function key_buttons_create() {
     keys.style.visibility = ''
     keys.style.opacity = ''
   }
-  // THE TOOLBAR ITSELF (after the owner's look at the marks: "green is at the bottom consistently, with
-  // some drift just before it disappears", and the fixed marks "may be more stable" at the bottom; in
-  // the form of the reviewer's design look, page_frames 4). With the frame down (offset at most half a
-  // pixel) the toolbar is fixed as ever. With the frame up it is away while the page or the frame
-  // moves; when both rest (no finger on the display, two equal readings 150 ms apart) its seven pieces
-  // become elements of the page, each keeping its own `bottom` and shifted by one margin so that it
-  // stands where it would with the frame down. One state on the root, one property; no transform, no
-  // fade yet. Only in THE window this was measured in (669 by 931), with the main row showing
+  // THE TOOLBAR ITSELF (after the owner's looks: "green is at the bottom consistently", the fixed marks
+  // "may be more stable" at the bottom; then, with the toolbar itself: "seems to work for the most part",
+  // "button tapping was fine", but "the drifting middle-botton toolbar behavior (just like on portrait)
+  // happened again on split screen", "if rotation is done with keyboard, then when the keyboard is
+  // removed, the toolbar appears in thr wrong place, roughly where top of keyboard was", and "it can
+  // settle a few pixels off"; the form is the reviewer's design look, page_frames 4).
+  // With the browser's frame for fixed things down, the toolbar is fixed as ever. With the frame up it
+  // is away while the page or the frame moves; when both rest (no finger on the display, two equal
+  // readings 150 ms apart) its seven pieces become elements of the page, each keeping its own `bottom`
+  // and shifted by one margin so that it stands at the screen's bottom. In ANY window now: the browser
+  // carries that state from one window shape into the next (a split window was seen with the upright
+  // window's view height). "Up" is the frame's offset while things move, and at rest also what the bar
+  // itself measures against the screen's bottom. Since the browser can change its numbers without an
+  // event, the rest is looked at again 600 and 1500 ms after the last event, and a placed toolbar 400
+  // and 1200 ms after its placing, where it is corrected by what the bar measures, without hiding.
+  // One state on the root, one property; no transform, no fade yet
   const LIFT_PIECES = 'body > [data-key-buttons]:not([data-key-buttons="keyboard"])'
-  const lift = { timer: null, state: '', touching: false, seen: null, at: null, lines: 0, taps: 0, style: null, miss: null, misses: 0 }
+  const lift = { timer: null, state: '', touching: false, seen: null, at: null, by: 0, lines: 0, taps: 0, style: null, late: [], fixes: 0, lates: 0 }
   const lift_sig = () => `${viewport?.offsetTop}|${viewport?.height}|${viewport?.pageTop}|${window.scrollY}`
-  // the frame's offset in that window, or null where this does not apply
-  const lift_pan = () => {
-    const p = pan_state()
-    if (p == null) return null
-    if (self.shown != 'main' || document.visibilityState == 'hidden') return null
-    if (Math.abs(window.innerWidth - 669) > 2 || Math.abs(window.innerHeight - 931) > 2) return null
-    if (window.matchMedia && !window.matchMedia('(pointer: coarse)').matches) return null
-    return p
+  const lift_n = x => (typeof x == 'number' && Number.isFinite(x) ? Math.round(x) : 'x')
+  // where this applies: the main row in the foreground of a touch device, nothing editable focused,
+  // the view as wide as the window and not zoomed
+  const lift_on = () => {
+    if (self.shown != 'main' || document.visibilityState == 'hidden') return false
+    if (!viewport || !Number.isFinite(viewport.width) || !Number.isFinite(viewport.offsetTop)) return false
+    if (Math.abs(document.documentElement.clientWidth - viewport.width) >= 1) return false
+    if (Math.abs((viewport.scale ?? 1) - 1) > 0.01) return false
+    if (key_buttons_editable(document.activeElement)) return false
+    if (window.matchMedia && !window.matchMedia('(pointer: coarse)').matches) return false
+    return true
   }
+  // the frame's offset (cheap, read while things move), or null where this does not apply
+  const lift_pan = () => (lift_on() ? Math.max(0, viewport.offsetTop) : null)
+  // how far the bar stands above its place at the screen's bottom, measured on the bar itself
+  const lift_off = () => window.innerHeight - KEY_BUTTONS_LOOK.bottom - bar.getBoundingClientRect().bottom
   const lift_set = state => {
     if (state === lift.state) return
     const root = document.documentElement
@@ -2487,40 +2493,78 @@ function key_buttons_create() {
     lift.timer = setTimeout(lift_check, ms)
     lift.timer?.unref?.()
   }
+  const lift_later = (times, run) => {
+    for (const t of lift.late) clearTimeout(t)
+    lift.late = times.map(ms => {
+      const t = setTimeout(() => {
+        if (self.disposed) return
+        try {
+          run(ms)
+        } catch {}
+      }, ms)
+      t?.unref?.()
+      return t
+    })
+  }
+  // a placed toolbar, a moment later: corrected by what the bar measures, without hiding
+  const lift_fix = () => {
+    if (lift.state != 'placed' || lift.touching) return
+    const off = Math.round(lift_off())
+    if (Math.abs(off) < 1) return
+    lift.by += off
+    document.documentElement.style.setProperty('--key-buttons-lift', `${lift.by}px`)
+    lift.at = [viewport.pageTop ?? window.scrollY, Math.max(0, viewport.offsetTop)]
+    if (lift.fixes++ < 4) console.warn(`kb-bar fix off=${off} by=${lift.by} pt=${lift_n(lift.at[0])} p=${lift_n(lift.at[1])}`)
+  }
+  // the fixed toolbar at rest, a moment after the last event: up without an event to say so?
+  const lift_late = () => {
+    if (lift.state != '' || lift.touching || !lift_on()) return
+    const p = Math.max(0, viewport.offsetTop)
+    const off = lift_off()
+    if (p <= 0.5 && Math.abs(off) <= 1.5) return
+    if (lift.lates++ < 4) console.warn(`kb-bar late p=${lift_n(p)} off=${lift_n(off)} in=${lift_n(window.innerWidth)}x${lift_n(window.innerHeight)} vv=${lift_n(viewport.width)}x${lift_n(viewport.height)}/${lift_n(viewport.pageTop)}`)
+    lift_set('away')
+    lift.seen = null
+    lift_wait(0)
+  }
   const lift_check = () => {
     lift.timer = null
-    if (self.disposed) return
+    if (self.disposed || lift.state == 'placed') return
     try {
       const p = lift_pan()
-      if (p == null || p <= 0.5) return lift_set('') // the frame is down: fixed and in place
+      if (p == null) return lift_set('')
       if (lift.touching) return // the finger's lift asks again
       const sig = lift_sig()
       if (sig !== lift.seen) {
         lift.seen = sig
         return lift_wait(150)
       }
+      // at rest: measured while still fixed (also when away, which only hides)
+      const was = lift_off()
+      if (p <= 0.5 && Math.abs(was) <= 1.5) return lift_set('') // the frame is down: fixed and in place
       const root = document.documentElement
       const page_top = viewport.pageTop ?? window.scrollY
-      const n = x => Math.round(x)
       // a place past the page's end would add room to scroll: none then, the toolbar stays away
       if (page_top + window.innerHeight > root.scrollHeight + 0.5) {
-        if (lift.lines++ < 8) console.warn(`kb-bar skip p=${n(p)} pt=${n(page_top)} in=${n(window.innerHeight)} sh=${n(root.scrollHeight)}`)
+        if (lift.lines++ < 8) console.warn(`kb-bar skip p=${lift_n(p)} pt=${lift_n(page_top)} in=${lift_n(window.innerHeight)} sh=${lift_n(root.scrollHeight)}`)
         return
       }
-      let by = n(page_top + window.innerHeight - root.clientHeight)
-      root.style.setProperty('--key-buttons-lift', `${by}px`)
+      lift.by = Math.round(page_top + window.innerHeight - root.clientHeight)
+      root.style.setProperty('--key-buttons-lift', `${lift.by}px`)
       lift.at = [page_top, p]
       lift_set('placed')
       // the pieces' containing box is taken to end one window down the page: checked on the bar itself,
-      // and corrected once by what is off
-      let r = bar.getBoundingClientRect()
-      const off = n(window.innerHeight - KEY_BUTTONS_LOOK.bottom - r.bottom)
+      // and corrected at once by what is off
+      const off = Math.round(lift_off())
       if (Math.abs(off) > 1) {
-        by += off
-        root.style.setProperty('--key-buttons-lift', `${by}px`)
-        r = bar.getBoundingClientRect()
+        lift.by += off
+        root.style.setProperty('--key-buttons-lift', `${lift.by}px`)
       }
-      if (lift.lines++ < 8) console.warn(`kb-bar rest p=${n(p)} pt=${n(page_top)} by=${by} off=${off} bar=${n(r.top)}..${n(r.bottom)} in=${n(window.innerHeight)} cl=${n(root.clientHeight)} sh=${n(root.scrollHeight)}`)
+      if (lift.lines++ < 8) {
+        const r = bar.getBoundingClientRect()
+        console.warn(`kb-bar rest p=${lift_n(p)} was=${lift_n(was)} pt=${lift_n(page_top)} by=${lift.by} off=${off} bar=${lift_n(r.top)}..${lift_n(r.bottom)} in=${lift_n(window.innerWidth)}x${lift_n(window.innerHeight)} vv=${lift_n(viewport.height)} sh=${lift_n(root.scrollHeight)}`)
+      }
+      lift_later([400, 1200], lift_fix)
     } catch {}
   }
   const lift_moved = () => {
@@ -2529,35 +2573,22 @@ function key_buttons_create() {
     try {
       p = lift_pan()
     } catch {}
-    if (p == null || p <= 0.5) {
-      // the frame is down (or this is not that window): fixed and in place, also while the page moves
+    if (p == null || (p <= 0.5 && lift.state != 'placed')) {
+      // the frame is down by its offset (or this does not apply): fixed, also while the page moves;
+      // looked at again once things rest, since the offset is not the whole story
       if (lift.timer != null) clearTimeout(lift.timer)
       lift.timer = null
       lift.seen = null
-      // (the fifth look: "once i saw the toolbar stuck in middle of screen in the split view") outside the
-      // one window nothing is done; a displaced frame at rest there is written (three lines at most)
-      if (p == null && lift.misses < 3) {
-        if (lift.miss != null) clearTimeout(lift.miss)
-        lift.miss = setTimeout(() => {
-          lift.miss = null
-          try {
-            const q = self.disposed || self.shown != 'main' ? null : pan_state()
-            if (q == null || q <= 0.5) return
-            lift.misses++
-            const r = bar.getBoundingClientRect()
-            const n = x => (typeof x == 'number' && Number.isFinite(x) ? Math.round(x) : 'x')
-            console.warn(`kb-bar miss p=${n(q)} in=${n(window.innerWidth)}x${n(window.innerHeight)} vv=${n(viewport?.width)}x${n(viewport?.height)}/${n(viewport?.pageTop)} sc=${n(window.scrollY)} bar=${n(r.top)}..${n(r.bottom)}`)
-          } catch {}
-        }, 600)
-        lift.miss?.unref?.()
-      }
-      return lift_set('')
+      lift_set('')
+      return lift_later([600, 1500], lift_late)
     }
     // placed in the page: an event that reports no movement (the browser sends late ones after a stop)
     // leaves it alone; a pixel of the page or of the frame takes it away
     if (lift.state == 'placed' && lift.at && Math.abs((viewport.pageTop ?? window.scrollY) - lift.at[0]) < 1 && Math.abs(p - lift.at[1]) < 1) return
     // away already and nothing moved since the last reading: the pending look stands
     if (lift.state == 'away' && lift.seen != null && lift.seen === lift_sig() && lift.timer != null) return
+    for (const t of lift.late) clearTimeout(t)
+    lift.late = []
     lift_set('away')
     lift.seen = null
     lift_wait(250)
@@ -2592,8 +2623,8 @@ function key_buttons_create() {
     for (const type of ['pointerdown', 'click']) document.removeEventListener?.(type, lift_tap, true)
     if (lift.timer != null) clearTimeout(lift.timer)
     lift.timer = null
-    if (lift.miss != null) clearTimeout(lift.miss)
-    lift.miss = null
+    for (const t of lift.late) clearTimeout(t)
+    lift.late = []
     try {
       lift_set('')
       document.documentElement.style.removeProperty('--key-buttons-lift')
