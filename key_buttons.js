@@ -2190,7 +2190,23 @@ function key_buttons_create() {
       if (top > 8 && top < 200) {
         page_measured.t++
         const items = header.closest('.items')
-        lines.push(`kb-page t hd=${n(top)}/${n(header.offsetTop)} it=${n(items?.getBoundingClientRect().top)} z=${n(parseFloat(items ? getComputedStyle(items).zoom : '') * 100)} bh=${n(document.body.offsetHeight)} ${frames()}`)
+        // (for the third try) which option is on, the app's strip, and what lies in the band above the header
+        const strip = document.querySelector('.top-edge')
+        const band = document.elementFromPoint?.(root.clientWidth / 2, 4)?.classList?.[0] ?? ''
+        lines.push(`kb-page t hd=${n(top)}/${n(header.offsetTop)} it=${n(items?.getBoundingClientRect().top)} z=${n(parseFloat(items ? getComputedStyle(items).zoom : '') * 100)} bh=${n(document.body.offsetHeight)} ${frames()} he=${flag('data-scroller-hide-edge')} te=${n(strip ? strip.getBoundingClientRect().height : NaN)} at=${/^[a-z-]{1,24}$/.test(band) ? band : 'x'}`)
+        // A PROBE (one try, not for keeping): with the strip hidden and the header resting a little low,
+        // move the page up by that much ONCE per load and write where the header stands a moment later.
+        // If it holds, the app's own rest position gets this; if not, the line says what moved it back
+        if (page_measured.t == 1 && flag('data-scroller-hide-edge') && top <= 40 && !key_buttons_editable(document.activeElement)) {
+          const before = window.scrollY
+          window.scrollBy(0, top)
+          setTimeout(() => {
+            try {
+              if (self.disposed) return
+              console.warn(`kb-page c did=${n(top)} hd=${n(header.getBoundingClientRect().top)}/${n(header.offsetTop)} sc=${n(before)}>${n(window.scrollY)} vv=${n(viewport?.height)}+${n(viewport?.offsetTop)}`)
+            } catch {}
+          }, 400)?.unref?.()
+        }
       }
       if (lines.length && !page_measured.u) {
         page_measured.u = 1
