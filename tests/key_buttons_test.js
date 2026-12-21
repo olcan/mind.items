@@ -6041,6 +6041,1309 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
     )
   }
 
+  // ---- Page mode: toolbar lift (B2/B3/B4, P1, L1-L4, 64px cap, simplifications, mutant pins) and keyboard row ---
+  {
+    const css = v1('key_buttons_css(KEY_BUTTONS_LOOK)')
+    const pcs = 'body > [data-key-buttons]:not([data-key-buttons="keyboard"])'
+    check(
+      'page mode css: placed uses absolute + negative margin-bottom and away uses display none in key_buttons_css',
+      [
+        css.includes(
+          `html[data-key-buttons-lift="placed"] ${pcs} { position: absolute; margin-bottom: calc(-1 * var(--key-buttons-lift, 0px)) }`
+        ),
+        css.includes(`html[data-key-buttons-lift="away"] ${pcs} { display: none }`),
+      ],
+      [true, true]
+    )
+
+    const mkPage = (opts = {}) => {
+      let now = 100000
+      let tid = 0
+      let stateWrites = 0
+      let propWrites = 0
+      let overlayCalls = 0
+      let matchMediaCalls = 0
+      let fixedShift = null
+      let placeDrift = 0
+      let boxless = false
+      let modalOpen = false
+      let loaderOn = false
+      let sparkleMenu = null
+      let hasFocus = true
+      let itemsH = opts.itemsH ?? 2725
+      let natSh = opts.sh ?? 2725
+      const timers = new Map()
+      const intervals = []
+      const obsList = []
+      const rootProps = {}
+      const raw = {}
+      const pTasks = {}
+      const warns = []
+
+      const root = Object.assign(new FakeNode('html'), {
+        attrs: { 'data-scroller': 'page' },
+        clientWidth: opts.w ?? 669,
+        clientHeight: opts.ch ?? 931,
+        getAttribute(k) {
+          return this.attrs[k] ?? null
+        },
+        dataset: new Proxy(raw, {
+          set(t, k, v) {
+            if (k == 'keyButtonsLift') stateWrites++
+            t[k] = v
+            return true
+          },
+          deleteProperty(t, k) {
+            if (k == 'keyButtonsLift') stateWrites++
+            delete t[k]
+            return true
+          },
+        }),
+        style: {
+          setProperty(k, v) {
+            rootProps[k] = v
+            propWrites++
+          },
+          removeProperty(k) {
+            delete rootProps[k]
+            propWrites++
+          },
+        },
+      })
+      Object.defineProperty(root, 'scrollHeight', {
+        configurable: true,
+        get() {
+          if (raw.keyButtonsLift == 'placed') {
+            const liftPx = parseFloat(rootProps['--key-buttons-lift'] || '0')
+            return Math.max(natSh, root.clientHeight + liftPx)
+          }
+          return natSh
+        },
+        set(v) {
+          natSh = v
+        },
+      })
+
+      const itemsEl = Object.assign(new FakeNode('div'), {
+        className: 'items',
+        getBoundingClientRect: () => ({ height: itemsH }),
+      })
+      const pDoc = Object.assign(new FakeNode('document'), {
+        documentElement: root,
+        head: new FakeNode('head'),
+        body: new FakeNode('body'),
+        activeElement: null,
+        visibilityState: 'visible',
+        hasFocus: () => hasFocus,
+        createElement: tag => new FakeNode(tag),
+        createElementNS: (ns, tag) => new FakeNode(tag),
+        execCommand(cmd, _ui, textArg) {
+          const el = pDoc.activeElement
+          if (cmd != 'insertText' || !el || typeof el.value != 'string') return false
+          el.value += textArg
+          return true
+        },
+        querySelector: sel => {
+          if (sel == '.items') return itemsEl
+          if (sel.includes('.loading.visible')) {
+            overlayCalls++
+            return loaderOn ? { className: 'loading visible' } : sparkleMenu
+          }
+          return null
+        },
+      })
+      const pView = Object.assign(new FakeNode('viewport'), {
+        width: opts.w ?? 669,
+        height: opts.vh ?? 931,
+        scale: 1,
+        offsetLeft: 0,
+        offsetTop: opts.p ?? 0,
+        pageTop: opts.pt ?? 0,
+      })
+      const pPtr = Object.assign(new FakeNode('media'), { matches: opts.coarse ?? true })
+      const pWin = Object.assign(new FakeNode('window'), {
+        innerWidth: opts.w ?? 669,
+        innerHeight: opts.ih ?? 931,
+        scrollY: opts.sy ?? 0,
+        visualViewport: pView,
+        _focused: true,
+        location: { origin: 'https://olcan.com', reload: () => {} },
+        matchMedia: q => {
+          matchMediaCalls++
+          return q == '(pointer: coarse)' ? pPtr : { matches: false }
+        },
+        _modal_visible: () => modalOpen,
+        setTimeout: (fn, ms) => {
+          const h = { id: ++tid, fn, at: now + (ms || 0), unref() {} }
+          timers.set(h.id, h)
+          return h
+        },
+        clearTimeout: h => {
+          if (h) timers.delete(h.id ?? h)
+        },
+      })
+      const pCtx = vm.createContext({
+        _this: {
+          id: 'keys-id',
+          deephash: 71,
+          dispatch_task(name, fn, delay, repeat) {
+            pTasks[name]?._on_cancel?.()
+            return (pTasks[name] = { fn, delay, repeat })
+          },
+        },
+        _item: l => (l == '#key_buttons' ? { id: 'keys-id' } : l == 'item-1' ? edited : null),
+        document: pDoc,
+        window: pWin,
+        KeyboardEvent: FakeKey,
+        URL,
+        Date: { now: () => now },
+        performance: { now: () => now },
+        setTimeout: pWin.setTimeout,
+        clearTimeout: pWin.clearTimeout,
+        setInterval: (fn, ms) => {
+          const h = { fn, ms, unref() {} }
+          intervals.push(h)
+          return h
+        },
+        clearInterval: h => {
+          const idx = intervals.indexOf(h)
+          if (idx >= 0) intervals.splice(idx, 1)
+        },
+        ResizeObserver: class {
+          constructor(cb) {
+            this.cb = cb
+            this.el = null
+            this.gone = false
+            obsList.push(this)
+          }
+          observe(el) {
+            this.el = el
+          }
+          disconnect() {
+            this.el = null
+            this.gone = true
+          }
+        },
+        console: {
+          warn: (...args) => warns.push(args.join(' ')),
+          error: () => {},
+        },
+      })
+      vm.runInContext(code, pCtx)
+      vm.runInContext('_on_welcome()', pCtx)
+
+      const ctrl = pWin._key_buttons
+      const bar = ctrl.bar
+      const pane = ctrl.backdrop.children[0]
+      const rectOf = (h, pad, extra) => {
+        if (root.classList.contains('key-buttons-away') || raw.keyButtonsLift == 'away' || extra) {
+          return { left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 }
+        }
+        const bot =
+          raw.keyButtonsLift == 'placed'
+            ? root.clientHeight - pad + parseFloat(rootProps['--key-buttons-lift'] || '0') - (pView.pageTop ?? pWin.scrollY) + placeDrift
+            : pWin.innerHeight - pad - (fixedShift == null ? pView.offsetTop : fixedShift)
+        return { left: 0, right: pWin.innerWidth, top: bot - h, bottom: bot, width: pWin.innerWidth, height: h }
+      }
+      bar.getBoundingClientRect = () => rectOf(32, 6, bar.hidden || boxless)
+      pane.getBoundingClientRect = () => rectOf(44, 0, ctrl.backdrop.hidden)
+
+      const advance = ms => {
+        const end = now + ms
+        for (;;) {
+          let next = null
+          for (const h of timers.values()) {
+            if (h.at <= end && (!next || h.at < next.at)) next = h
+          }
+          if (!next) break
+          timers.delete(next.id)
+          now = next.at
+          next.fn()
+        }
+        now = end
+      }
+
+      return {
+        root,
+        pDoc,
+        pWin,
+        pView,
+        pPtr,
+        ctrl,
+        bar,
+        pane,
+        pTasks,
+        obsList,
+        timers,
+        warns,
+        advance,
+        scroll: (p, pt = p, sy = pt) => {
+          pView.offsetTop = p
+          pView.pageTop = pt
+          pWin.scrollY = sy
+          pView.fire('scroll')
+          pWin.fire('scroll')
+        },
+        state: () => raw.keyButtonsLift ?? '',
+        prop: () => rootProps['--key-buttons-lift'] ?? null,
+        writes: () => [stateWrites, propWrites],
+        resetWrites: () => {
+          stateWrites = 0
+          propWrites = 0
+        },
+        counts: () => [overlayCalls, matchMediaCalls],
+        resetCounts: () => {
+          overlayCalls = 0
+          matchMediaCalls = 0
+        },
+        tick: () => intervals[0]?.fn(),
+        set: s => {
+          if ('fixedShift' in s) fixedShift = s.fixedShift
+          if ('placeDrift' in s) placeDrift = s.placeDrift
+          if ('boxless' in s) boxless = s.boxless
+          if ('modalOpen' in s) modalOpen = s.modalOpen
+          if ('loaderOn' in s) loaderOn = s.loaderOn
+          if ('sparkleMenu' in s) sparkleMenu = s.sparkleMenu
+          if ('hasFocus' in s) hasFocus = s.hasFocus
+        },
+        shrink: (newH, newSh = newH) => {
+          itemsH = newH
+          natSh = newSh
+          for (const o of obsList) {
+            if (o.el) o.cb([{ contentRect: { height: newH } }])
+          }
+        },
+      }
+    }
+
+    // 1. Nonzero startup, 0->235->469->0, constant-p T move, duplicates, interrupted rest, two fingers,
+    //    cancel, immediate & late fix (<=64px / >64px), no stray writes
+    {
+      const s1 = mkPage({ p: 235, pt: 235, sy: 235, vh: 462 })
+      const s1r = [s1.state()]
+      s1.advance(400)
+      s1r.push([s1.state(), s1.prop()])
+      s1.scroll(0, 0, 0)
+      s1r.push([s1.state(), s1.prop()])
+      s1.resetWrites()
+      s1.scroll(0, 100, 100)
+      s1r.push(s1.writes())
+      s1.scroll(235, 235, 235)
+      s1r.push(s1.state())
+      s1.resetWrites()
+      s1.scroll(469, 600, 600)
+      s1r.push(s1.writes())
+      s1.advance(250)
+      s1.scroll(469, 600, 600)
+      s1.advance(100)
+      s1r.push(s1.state())
+      s1.scroll(469, 640, 640)
+      s1.advance(200)
+      s1r.push(s1.state())
+      s1.pDoc.fire('touchstart', { touches: [{ clientX: 50, clientY: 200 }] })
+      s1.pDoc.fire('touchstart', {
+        touches: [
+          { clientX: 50, clientY: 200 },
+          { clientX: 80, clientY: 200 },
+        ],
+      })
+      s1.advance(500)
+      s1r.push(s1.state())
+      s1.pDoc.fire('touchend', { touches: [{ clientX: 80, clientY: 200 }] })
+      s1.advance(500)
+      s1r.push(s1.state())
+      s1.set({ placeDrift: -5 })
+      s1.pDoc.fire('touchend', { touches: [] })
+      s1.advance(400)
+      s1r.push([s1.state(), s1.prop()])
+      s1.resetWrites()
+      s1.scroll(469, 640, 640)
+      s1r.push(s1.writes())
+      s1.set({ placeDrift: -11 })
+      s1.advance(400)
+      s1r.push([s1.state(), s1.prop()])
+      s1.set({ placeDrift: -90 })
+      s1.advance(800)
+      s1r.push(s1.state())
+      s1.set({ placeDrift: 0 })
+      s1.scroll(469, 900, 900)
+      s1.pDoc.fire('touchstart', { touches: [{ clientX: 20, clientY: 200 }] })
+      s1.pDoc.fire('touchcancel', { touches: [] })
+      s1.advance(400)
+      s1r.push([s1.state(), s1.prop()])
+      s1.scroll(469, 1050, 581)
+      s1r.push(s1.state())
+      s1.advance(400)
+      s1r.push([s1.state(), s1.prop()])
+      s1.scroll(0, 0, 0)
+      s1r.push([s1.state(), s1.prop()])
+      s1.ctrl.dispose()
+      check(
+        'page lift startup & transitions: nonzero startup, 0->235->469->0, constant-p T move, duplicates, interrupted rest, two fingers, cancel, immediate & late fix (<=64px / >64px), no stray writes',
+        s1r,
+        [
+          'away',
+          ['placed', '235px'],
+          ['', null],
+          [0, 0],
+          'away',
+          [0, 0],
+          'away',
+          'away',
+          'away',
+          'away',
+          ['placed', '645px'],
+          [0, 0],
+          ['placed', '651px'],
+          '',
+          ['placed', '900px'],
+          'away',
+          ['placed', '1050px'],
+          ['', null],
+        ]
+      )
+    }
+
+    // 2. B2: hidden glass & Todoer boxes, self.away independent, hidden-page press through zero
+    //    (release & cancel), dragged button (scroll/cancel) + delayed click
+    {
+      const s2 = mkPage({ vh: 462 })
+      const under = new FakeNode('div')
+      s2.scroll(469, 600, 600)
+      const awayRects = [s2.bar.getBoundingClientRect().height, s2.pane.getBoundingClientRect().height, s2.ctrl.away]
+      const pd = s2.pDoc.fire('pointerdown', {
+        target: under,
+        clientX: 200,
+        clientY: 910,
+        pointerType: 'touch',
+        isPrimary: true,
+      })
+      const ts = s2.pDoc.fire('touchstart', {
+        target: under,
+        touches: [{ clientX: 200, clientY: 910 }],
+      })
+      s2.scroll(0, 0, 0)
+      const deferredAt0 = s2.state()
+      s2.pDoc.fire('pointerup', {
+        target: under,
+        clientX: 200,
+        clientY: 910,
+        pointerType: 'touch',
+        isPrimary: true,
+      })
+      s2.pDoc.fire('touchend', { target: under, touches: [] })
+      const md = s2.pDoc.fire('mousedown', { target: under, clientX: 200, clientY: 910 })
+      const ck = s2.pDoc.fire('click', { target: under, clientX: 200, clientY: 910, detail: 1 })
+      const stillAwayClick = s2.state()
+      s2.advance(50)
+      const restoredRelease = s2.state()
+
+      s2.scroll(469, 600, 600)
+      s2.pDoc.fire('pointerdown', {
+        target: under,
+        clientX: 200,
+        clientY: 910,
+        pointerType: 'touch',
+        isPrimary: true,
+      })
+      s2.scroll(0, 0, 0)
+      const deferredCancel = s2.state()
+      s2.pDoc.fire('pointercancel', { target: under, pointerType: 'touch', isPrimary: true })
+      const restoredCancel = s2.state()
+
+      s2.scroll(469, 600, 600)
+      s2.advance(400)
+      const leftBtn = s2.bar.children.find(b => b.dataset.key == 'left')
+      leftBtn.getBoundingClientRect = () => ({ left: 150, right: 182, top: 893, bottom: 925, width: 32, height: 32 })
+      s2.pDoc.body.got.length = 0
+      s2.pDoc.fire('pointerdown', {
+        target: leftBtn,
+        clientX: 166,
+        clientY: 909,
+        pointerType: 'touch',
+        isPrimary: true,
+      })
+      s2.scroll(469, 650, 650)
+      s2.pDoc.fire('pointerup', {
+        target: leftBtn,
+        clientX: 166,
+        clientY: 909,
+        pointerType: 'touch',
+        isPrimary: true,
+      })
+      leftBtn.fire('click', { detail: 1, pointerType: 'touch' })
+      const dragKeys = s2.pDoc.body.got.length
+
+      s2.advance(400)
+      s2.pDoc.fire('pointerdown', {
+        target: leftBtn,
+        clientX: 166,
+        clientY: 909,
+        pointerType: 'touch',
+        isPrimary: true,
+      })
+      s2.pDoc.fire('pointercancel', { target: leftBtn, pointerType: 'touch', isPrimary: true })
+      leftBtn.fire('click', { detail: 1, pointerType: 'touch' })
+      const cancelKeys = s2.pDoc.body.got.length
+      s2.ctrl.dispose()
+      check(
+        'page lift B2: away hides boxes & glass (self.away independent), hidden-page press defers return to fixed through zero until release/cancel, dragged button (scroll/cancel) blocks delayed click',
+        [
+          awayRects,
+          [pd.stopped, ts.stopped, md.prevented, ck.prevented],
+          deferredAt0,
+          stillAwayClick,
+          restoredRelease,
+          deferredCancel,
+          restoredCancel,
+          dragKeys,
+          cancelKeys,
+        ],
+        [[0, 0, false], [0, 0, 0, 0], 'away', 'away', '', 'away', '', 0, 0]
+      )
+    }
+
+    // 3. B3: page's end skipped; .items shrink drops placement past natural height, keeps fit shrink
+    {
+      const s3 = mkPage({ vh: 462, sh: 2725, itemsH: 2725 })
+      s3.scroll(469, 1900, 1900)
+      s3.advance(400)
+      const pastEnd = [s3.state(), s3.prop()]
+      s3.scroll(469, 1200, 1200)
+      s3.advance(400)
+      const fitPlaced = [s3.state(), s3.prop()]
+      s3.shrink(2300, 2300)
+      const fitShrink = s3.state()
+      s3.shrink(1600, 1600)
+      const overShrink = [s3.state(), s3.prop()]
+      s3.ctrl.dispose()
+      check(
+        'page lift B3: skips placement past page end and drops placement when .items shrinks while placed (keeping fit shrinks)',
+        [pastEnd, fitPlaced, fitShrink, overShrink],
+        [['away', null], ['placed', '1200px'], 'placed', ['away', null]]
+      )
+    }
+
+    // 4. B4 & overlay decision: Talker sheet fixed together + true backdrop bottom 493 at p=438 + re-place;
+    //    modal/loader/sparkle hide with away when frame up (cancelling timers & taking precedence over sheet),
+    //    stay fixed when frame down, and sparkle pointerdown blocks close+action
+    {
+      const s4 = mkPage({ p: 438, pt: 800, sy: 800, vh: 493 })
+      const b4Under = new FakeNode('div')
+      s4.advance(400)
+      const beforeSheet = s4.state()
+      const pillSpec = {
+        name: 'voice',
+        icon: 'M8 2v12',
+        on: true,
+        sheet: true,
+        label: 'Talk',
+        title: 'Talk',
+        press: () => {},
+        change: () => {},
+      }
+      s4.pWin._key_buttons_pill = pillSpec
+      s4.ctrl.pill()
+      const withSheet = s4.state()
+      const glassAt471 = s4.pDoc.fire('mousedown', { target: b4Under, clientX: 200, clientY: 471 }).prevented
+      const pageAt909 = s4.pDoc.fire('mousedown', { target: b4Under, clientX: 200, clientY: 909 }).prevented
+
+      // Input overlay takes precedence over open Talker sheet while frame is up, then restores fixed sheet
+      s4.set({ modalOpen: true })
+      s4.tick()
+      const modalOverSheet = [s4.state(), s4.timers.size]
+      s4.set({ modalOpen: false })
+      s4.tick()
+      const sheetBackAfterModal = s4.state()
+
+      pillSpec.sheet = false
+      s4.ctrl.pill()
+      s4.advance(400)
+      const afterSheet = s4.state()
+
+      s4.set({ modalOpen: true })
+      s4.tick()
+      const withModal = [s4.state(), s4.timers.size]
+      s4.set({ modalOpen: false })
+      s4.tick()
+      s4.advance(400)
+      const afterModal = s4.state()
+
+      s4.set({ loaderOn: true })
+      s4.tick()
+      const withLoader = [s4.state(), s4.timers.size]
+      s4.set({ loaderOn: false })
+      s4.tick()
+      s4.advance(400)
+      const afterLoader = s4.state()
+
+      s4.set({ sparkleMenu: Object.assign(new FakeNode('div'), { className: 'vault-sparkle-menu' }) })
+      let menuClosed = 0
+      s4.pDoc.addEventListener('pointerdown', () => {
+        menuClosed++
+        s4.set({ sparkleMenu: null })
+      })
+      const b4Btn = s4.bar.children.find(b => b.dataset.key == 'left')
+      b4Btn.getBoundingClientRect = () => ({ left: 150, right: 182, top: 893, bottom: 925, width: 32, height: 32 })
+      s4.pDoc.body.got.length = 0
+      s4.pDoc.fire('pointerdown', {
+        target: b4Btn,
+        clientX: 166,
+        clientY: 909,
+        pointerType: 'touch',
+        isPrimary: true,
+      })
+      s4.pDoc.fire('pointerup', {
+        target: b4Btn,
+        clientX: 166,
+        clientY: 909,
+        pointerType: 'touch',
+        isPrimary: true,
+      })
+      b4Btn.fire('click', { detail: 1, pointerType: 'touch' })
+      const afterSparkle = [menuClosed, s4.pDoc.body.got.length, s4.state()]
+      s4.tick()
+      s4.advance(400)
+      const afterSparkleClose = s4.state()
+
+      // With frame down (p = 0), modal stays fixed as today
+      s4.scroll(0, 0, 0)
+      s4.set({ modalOpen: true })
+      s4.tick()
+      const modalFrameDown = s4.state()
+      s4.ctrl.dispose()
+
+      check(
+        'page lift B4: Talker sheet (immediate fixed + true backdrop bottom 493 at p=438 + re-place on close), modal, blocking loader, and sparkle menu (pointerdown blocks close+action)',
+        [
+          beforeSheet,
+          withSheet,
+          [glassAt471, pageAt909],
+          modalOverSheet,
+          sheetBackAfterModal,
+          afterSheet,
+          withModal,
+          afterModal,
+          withLoader,
+          afterLoader,
+          afterSparkle,
+          afterSparkleClose,
+          modalFrameDown,
+        ],
+        [
+          'placed',
+          '',
+          [1, 0],
+          ['away', 0],
+          '',
+          'placed',
+          ['away', 0],
+          'placed',
+          ['away', 0],
+          'placed',
+          [1, 0, 'away'],
+          'placed',
+          '',
+        ]
+      )
+    }
+
+    // 5. Late looks without event (600/1500ms), split p=0 scroll, bar without box, 2s post-keyboard hold
+    {
+      const s5 = mkPage({ p: 0, pt: 500, sy: 500, vh: 931 })
+      s5.set({ fixedShift: 469 })
+      s5.advance(550)
+      const beforeLate = s5.state()
+      s5.advance(50)
+      const atLate = s5.state()
+      s5.advance(200)
+      const afterLate = [s5.state(), s5.prop()]
+
+      s5.scroll(0, 500, 500)
+      const splitDup = s5.state()
+      s5.scroll(0, 700, 700)
+      const splitMove = s5.state()
+      s5.advance(400)
+      const splitRe = [s5.state(), s5.prop()]
+
+      s5.set({ boxless: true })
+      s5.scroll(469, 800, 800)
+      s5.advance(400)
+      const boxlessState = s5.state()
+
+      s5.set({ boxless: false, fixedShift: null })
+      s5.pDoc.activeElement = boxed('textarea', 'textarea-item-1')
+      s5.pView.height = 460
+      s5.pView.offsetTop = 0
+      s5.pView.fire('resize')
+      s5.pDoc.fire('focusin')
+      s5.pDoc.activeElement = null
+      s5.pView.height = 931
+      s5.pDoc.fire('focusout')
+      const duringHold = s5.state()
+      s5.pTasks.key_buttons_focus.fn()
+      s5.advance(450)
+      const afterHoldRest = s5.state()
+      s5.ctrl.dispose()
+      check(
+        'page lift late, boxless & post-kb: 600/1500 ms late look without event, split p=0 scroll, boxless bar never placed, 2 s post-keyboard hold until measured at rest',
+        [beforeLate, atLate, afterLate, splitDup, splitMove, splitRe, boxlessState, duringHold, afterHoldRest],
+        ['', 'away', ['placed', '500px'], 'placed', 'away', ['placed', '700px'], '', 'away', '']
+      )
+    }
+
+    // 6. Exclusions, rotation & disposal mid-wait (no late writes, timers, observers or listeners)
+    {
+      const excl = [
+        s => {
+          s.pPtr.matches = false
+          s.pPtr.fire('change')
+        },
+        s => {
+          s.pDoc.visibilityState = 'hidden'
+          s.pDoc.fire('visibilitychange')
+        },
+        s => {
+          s.pView.scale = 1.5
+          s.pView.fire('resize')
+        },
+        s => {
+          s.pView.width = 500
+          s.pView.fire('resize')
+        },
+        s => {
+          s.pView.offsetTop = NaN
+          s.pView.fire('scroll')
+        },
+        s => {
+          s.pView.height = 931
+          s.pDoc.activeElement = boxed('textarea', 'textarea-mindbox')
+          s.pDoc.fire('focusin')
+        },
+      ].map(bad => {
+        const sx = mkPage({ p: 469, pt: 600, sy: 600, vh: 462 })
+        sx.advance(400)
+        bad(sx)
+        const st = sx.state()
+        sx.ctrl.dispose()
+        return st
+      })
+      const sd = mkPage({ p: 469, pt: 600, sy: 600, vh: 462 })
+      sd.advance(400)
+      sd.pWin.fire('orientationchange')
+      const rotPlaced = sd.state()
+      sd.scroll(469, 800, 800)
+      const midAway = sd.state()
+      sd.ctrl.dispose()
+      sd.resetWrites()
+      sd.advance(5000)
+      check(
+        'page lift exclusions, rotation & dispose: non-coarse/hidden/zoom/width/non-finite stay fixed, orientationchange rechecks, dispose mid-wait clears state/observer/timers/listeners',
+        [
+          excl,
+          rotPlaced,
+          midAway,
+          [
+            sd.state(),
+            sd.prop(),
+            sd.timers.size,
+            sd.obsList.every(o => o.gone),
+            sd.writes(),
+            (sd.pWin.listeners.scroll ?? []).length,
+            (sd.pWin.listeners.orientationchange ?? []).length,
+            (sd.pDoc.listeners.touchstart ?? []).length,
+          ],
+        ],
+        [['', '', '', '', '', ''], 'placed', 'away', ['', null, 0, true, [0, 0], 0, 0, 0]]
+      )
+    }
+
+    // 7. Keyboard row (aside): <1px ignored, >=1px hides until finger lifts & 250+150ms settle +
+    //    400ms recheck, 250/600/1200ms late resize looks, clean dispose
+    {
+      const sk = mkPage({ vh: 460 })
+      const keys = sk.ctrl.keys
+      sk.pDoc.activeElement = boxed('textarea', 'textarea-item-1')
+      sk.pView.fire('resize')
+      sk.pDoc.fire('focusin')
+      sk.pView.offsetTop = 0.4
+      sk.pView.fire('scroll')
+      const subPx = keys.style.visibility ?? ''
+      sk.pView.offsetTop = 40
+      sk.pView.fire('scroll')
+      const hidOnPx = [keys.style.visibility, keys.style.opacity, keys.style.transition]
+      sk.pDoc.fire('touchstart', { touches: [{ clientX: 50, clientY: 200 }] })
+      sk.advance(500)
+      const stillHidFinger = keys.style.visibility
+      sk.pDoc.fire('touchend', { touches: [] })
+      sk.advance(399)
+      const beforeSettle = keys.style.visibility
+      sk.advance(1)
+      const afterSettle = [keys.style.visibility, keys.style.opacity, keys.style.transition, keys.style.top]
+      sk.pView.offsetTop = 60
+      sk.advance(400)
+      const afterRecheck = keys.style.top
+      const tops = []
+      sk.pWin.fire('orientationchange')
+      for (const [h, dt] of [
+        [420, 250],
+        [400, 350],
+        [380, 600],
+      ]) {
+        sk.pView.height = h
+        sk.advance(dt)
+        tops.push(keys.style.top)
+      }
+      sk.pView.offsetTop = 90
+      sk.pView.fire('scroll')
+      sk.ctrl.dispose()
+      check(
+        'page keyboard row (aside): <1px ignored, >=1px hides until finger lifts & 250+150ms settle + 400ms recheck, 250/600/1200ms late resize looks, clean dispose',
+        [
+          subPx,
+          hidOnPx,
+          stillHidFinger,
+          beforeSettle,
+          afterSettle,
+          afterRecheck,
+          tops,
+          [keys.style.visibility, keys.style.opacity, keys.style.transition, sk.timers.size],
+        ],
+        [
+          '',
+          ['hidden', '0', 'none'],
+          'hidden',
+          'hidden',
+          ['', '', 'opacity 150ms ease-out', '468px'],
+          '488px',
+          ['448px', '428px', '408px'],
+          ['', '', '', 0],
+        ]
+      )
+    }
+
+    // 8. P1: physical tap on keyboard row works while main toolbar is away, keeping self.away,
+    //    rect/editor checks, and exposed-page press hold
+    {
+      const sp = mkPage({ w: 669, ih: 931, ch: 931, vh: 931 })
+      const mb = Object.assign(boxed('textarea', 'textarea-mindbox'), { value: 'x' })
+      sp.pDoc.activeElement = mb
+      sp.pView.height = 460
+      sp.pView.offsetTop = 40
+      sp.pView.fire('resize')
+      sp.pDoc.fire('focusin')
+      sp.pView.fire('scroll')
+      sp.advance(400)
+      const slash = sp.ctrl.keys.children.find(b => b.dataset.key == 'slash')
+      const indent = sp.ctrl.keys.children.find(b => b.dataset.key == 'indent')
+      slash.getBoundingClientRect = () => ({ left: 300, right: 332, top: 460, bottom: 492, width: 32, height: 32 })
+      indent.getBoundingClientRect = () => ({ left: 500, right: 532, top: 460, bottom: 492, width: 32, height: 32 })
+
+      const tapPhysical = (btn, target, x, y) => {
+        sp.pDoc.fire('pointerdown', { target, clientX: x, clientY: y, pointerType: 'touch', isPrimary: true })
+        sp.pDoc.fire('touchstart', { target, touches: [{ clientX: x, clientY: y }] })
+        sp.pDoc.fire('pointerup', { target, clientX: x, clientY: y, pointerType: 'touch', isPrimary: true })
+        sp.pDoc.fire('touchend', { target, touches: [] })
+        sp.pDoc.fire('mousedown', { target, clientX: x, clientY: y })
+        sp.pDoc.fire('click', { target, clientX: x, clientY: y, detail: 1, pointerType: 'touch' })
+        btn.fire('click', { target, detail: 1, pointerType: 'touch' })
+      }
+
+      const liftWhileTyping = sp.state()
+      mb.got.length = 0
+      sp.warns.length = 0
+      tapPhysical(slash, slash.children[0], 316, 476)
+      const slashRes = [mb.got.map(e => e.type), mb.value, sp.warns.length]
+
+      // Indent at zero pan
+      sp.pView.offsetTop = 0
+      sp.pView.fire('scroll')
+      sp.advance(400)
+      mb.got.length = 0
+      tapPhysical(indent, indent, 516, 476)
+      const indentRes = mb.got.map(e => `${e.type}:${e.key}`)
+
+      // Original-editor guard still drops if editor switches mid-tap
+      const ed2 = Object.assign(boxed('textarea', 'textarea-item-1'), { value: 'y' })
+      sp.pDoc.fire('pointerdown', { target: slash, clientX: 316, clientY: 476, pointerType: 'touch', isPrimary: true })
+      sp.pDoc.activeElement = ed2
+      sp.pDoc.fire('pointerup', { target: slash, clientX: 316, clientY: 476, pointerType: 'touch', isPrimary: true })
+      slash.fire('click', { detail: 1, pointerType: 'touch' })
+      const switchedVal = ed2.value
+
+      // self.away guard still drops physical tap on a key when window is unfocused
+      sp.pDoc.activeElement = mb
+      sp.pWin._focused = false
+      sp.tick()
+      mb.got.length = 0
+      tapPhysical(slash, slash, 316, 476)
+      const whileWindowAway = [sp.ctrl.away, mb.got.length, mb.value]
+      sp.ctrl.dispose()
+
+      check(
+        'page lift P1: physical tap on keyboard row sends key and updates text while main toolbar is away, preserving editor and self.away guards',
+        [liftWhileTyping, slashRes, indentRes, switchedVal, whileWindowAway],
+        ['away', [['keydown', 'keyup'], 'x/', 0], ['keydown:Tab', 'keyup:Tab'], 'y', [true, 0, 'x/']]
+      )
+    }
+
+    // 9. L1: stale initial resize still detects keyboard via late resize looks and via visual scroll
+    {
+      const sa = mkPage({ w: 669, ih: 931, ch: 931, vh: 931 })
+      sa.pDoc.activeElement = boxed('textarea', 'textarea-mindbox')
+      sa.pDoc.fire('focusin')
+      sa.pView.fire('resize')
+      const beforeSilent = [sa.ctrl.shown, sa.ctrl.keys.hidden]
+      sa.pView.height = 460
+      sa.advance(250)
+      const afterLateResize = [sa.ctrl.shown, sa.ctrl.keys.hidden, sa.state()]
+      sa.ctrl.dispose()
+
+      const sb = mkPage({ w: 669, ih: 931, ch: 931, vh: 931 })
+      sb.pDoc.activeElement = boxed('textarea', 'textarea-mindbox')
+      sb.pDoc.fire('focusin')
+      let showCalls = 0
+      const origShow = sb.ctrl.show
+      sb.ctrl.show = () => {
+        showCalls++
+        return origShow()
+      }
+      sb.pView.offsetTop = 0
+      sb.pView.fire('scroll')
+      const noChangeCalls = showCalls
+      sb.pView.height = 460
+      sb.pView.offsetTop = 40
+      sb.pView.fire('scroll')
+      const afterScroll = [showCalls, sb.ctrl.shown, sb.ctrl.keys.hidden, sb.state()]
+      sb.ctrl.dispose()
+
+      check(
+        'page lift L1: stale initial resize detects keyboard on late resize looks and on visual scroll with editable focused (calling show only on change)',
+        [beforeSilent, afterLateResize, noChangeCalls, afterScroll],
+        [['main', true], ['keyboard', false, 'away'], 0, [1, 'keyboard', false, 'away']]
+      )
+    }
+
+    // 10. L2: corrected placement bounded by natural page end (initial fix, late fix, shrink, window resize)
+    //     and separate observer-only root clientHeight resize
+    {
+      // Silent jump past natural end before 1200 ms late fix
+      const sl2a = mkPage({ ih: 931, ch: 931, sh: 2725, itemsH: 2725, vh: 462 })
+      sl2a.scroll(438, 1794, 1794)
+      sl2a.advance(400)
+      const atEnd = [sl2a.state(), sl2a.prop(), sl2a.root.scrollHeight]
+      sl2a.advance(450)
+      sl2a.pView.pageTop = 1825
+      sl2a.pWin.scrollY = 1825
+      sl2a.pView.offsetTop = 469
+      sl2a.advance(750)
+      const afterSilentJump = [sl2a.state(), sl2a.prop(), sl2a.root.scrollHeight]
+      sl2a.scroll(469, 1825, 1825)
+      sl2a.advance(400)
+      const afterMatchScroll = [sl2a.state(), sl2a.prop(), sl2a.root.scrollHeight]
+      sl2a.ctrl.dispose()
+
+      // Small drift with 5 px of room (1789 -> 1794) fits natural 2725; exact end (1794) with -5 drift
+      // drops without extra scroll room or retry loop on both initial and late corrections
+      const sl2b = mkPage({ ih: 931, ch: 931, sh: 2725, itemsH: 2725, vh: 462 })
+      sl2b.set({ placeDrift: -5 })
+      sl2b.scroll(438, 1789, 1789)
+      sl2b.advance(400)
+      const driftWithRoom = [sl2b.state(), sl2b.prop(), sl2b.root.scrollHeight]
+      sl2b.scroll(438, 1794, 1794)
+      sl2b.advance(400)
+      const initOverflow = [sl2b.state(), sl2b.prop(), sl2b.root.scrollHeight, sl2b.timers.size]
+      sl2b.advance(2000)
+      const initNoRetry = [sl2b.state(), sl2b.root.scrollHeight, sl2b.timers.size]
+
+      sl2b.set({ placeDrift: 0 })
+      sl2b.scroll(438, 1794, 1794)
+      sl2b.advance(400)
+      const exactEndZero = [sl2b.state(), sl2b.prop(), sl2b.root.scrollHeight]
+      sl2b.set({ placeDrift: -5 })
+      sl2b.advance(400)
+      const lateOverflow = [sl2b.state(), sl2b.prop(), sl2b.root.scrollHeight, sl2b.timers.size]
+      sl2b.advance(2000)
+      const lateNoRetry = [sl2b.state(), sl2b.root.scrollHeight, sl2b.timers.size]
+
+      // Shrink to nominal boundary (2631) after 1700 -> 1705px correction drops instead of holding 2636 open
+      sl2b.set({ placeDrift: -5 })
+      sl2b.scroll(438, 1700, 1700)
+      sl2b.advance(400)
+      const placed1705 = [sl2b.state(), sl2b.prop()]
+      sl2b.shrink(2631, 2631)
+      const shrinkAfterDrift = [sl2b.state(), sl2b.prop(), sl2b.root.scrollHeight, sl2b.timers.size]
+      sl2b.advance(2000)
+      const shrinkNoRetry = [sl2b.state(), sl2b.root.scrollHeight, sl2b.timers.size]
+      sl2b.ctrl.dispose()
+
+      // Window resize growing innerHeight & clientHeight by 100 and content by 85 without scrolling
+      const sl2w = mkPage({ ih: 931, ch: 931, sh: 2725, itemsH: 2725, vh: 462 })
+      sl2w.scroll(438, 1794, 1794)
+      sl2w.advance(2000)
+      sl2w.pWin.innerHeight = 1031
+      sl2w.root.clientHeight = 1031
+      sl2w.root.scrollHeight = 2810
+      sl2w.pWin.fire('resize')
+      sl2w.advance(400)
+      const afterWinResize = [sl2w.state(), sl2w.prop(), sl2w.root.scrollHeight]
+      sl2w.ctrl.dispose()
+
+      check(
+        'page lift L2: bounds corrected placement by natural end on initial/late fix, shrink after drift, and window resize while keeping drift with room',
+        [
+          atEnd,
+          afterSilentJump,
+          afterMatchScroll,
+          driftWithRoom,
+          initOverflow,
+          initNoRetry,
+          exactEndZero,
+          lateOverflow,
+          lateNoRetry,
+          placed1705,
+          shrinkAfterDrift,
+          shrinkNoRetry,
+          afterWinResize,
+        ],
+        [
+          ['placed', '1794px', 2725],
+          ['away', null, 2725],
+          ['away', null, 2725],
+          ['placed', '1794px', 2725],
+          ['away', null, 2725, 0],
+          ['away', 2725, 0],
+          ['placed', '1794px', 2725],
+          ['away', null, 2725, 0],
+          ['away', 2725, 0],
+          ['placed', '1705px'],
+          ['away', null, 2631, 0],
+          ['away', 2631, 0],
+          ['away', null, 2810],
+        ]
+      )
+
+      // Observer-only resize (no window event): after 2 s at exact end with zero drift, only root.clientHeight
+      // becomes 1031 and content becomes 2810 -> bar re-places to bottom 925 and extent 2810
+      const sl2o = mkPage({ ih: 931, ch: 931, sh: 2725, itemsH: 2725, vh: 462 })
+      sl2o.scroll(438, 1794, 1794)
+      sl2o.advance(400)
+      sl2o.advance(2000)
+      sl2o.root.clientHeight = 1031
+      sl2o.shrink(2810, 2810)
+      sl2o.advance(400)
+      const afterObsResize = [
+        sl2o.state(),
+        sl2o.prop(),
+        sl2o.bar.getBoundingClientRect().bottom,
+        sl2o.root.scrollHeight,
+      ]
+      sl2o.ctrl.dispose()
+      check(
+        'page lift L2 observer resize: root clientHeight change without window event re-places bar to bottom 925 and natural extent 2810',
+        afterObsResize,
+        ['placed', '1694px', 925, 2810]
+      )
+
+      // Zero-offset displaced overlay: retains observed displacement in lift.blind so a press in the loader
+      // and subsequent scroll stay away instead of alternating back to displaced fixed bottom 487
+      const sl0 = mkPage({ p: 0, pt: 500, sy: 500, vh: 931 })
+      const loaderTarget = new FakeNode('div')
+      sl0.set({ fixedShift: 438, loaderOn: true })
+      sl0.tick()
+      const atTick = [sl0.state(), sl0.bar.getBoundingClientRect().bottom]
+      sl0.pDoc.fire('pointerdown', {
+        target: loaderTarget,
+        clientX: 200,
+        clientY: 400,
+        pointerType: 'touch',
+        isPrimary: true,
+      })
+      const afterLoaderPress = [sl0.state(), sl0.bar.getBoundingClientRect().bottom]
+      sl0.scroll(0, 500, 500)
+      const afterLoaderScroll = [sl0.state(), sl0.bar.getBoundingClientRect().bottom]
+      sl0.set({ loaderOn: false })
+      sl0.tick()
+      sl0.advance(400)
+      const afterLoaderClose = [sl0.state(), sl0.prop(), sl0.bar.getBoundingClientRect().bottom]
+      sl0.ctrl.dispose()
+      check(
+        'page lift zero-offset overlay: displaced frame at p=0 stays away across loader press and scroll until close',
+        [atTick, afterLoaderPress, afterLoaderScroll, afterLoaderClose],
+        [['away', 0], ['away', 0], ['away', 0], ['placed', '500px', 925]]
+      )
+    }
+
+    // 11. L3: split-window return via put(false) reconsiders lift after existing press delay
+    {
+      const sl3 = mkPage({ p: 438, pt: 800, sy: 800, ih: 931, ch: 931, vh: 493 })
+      const tapTarget = new FakeNode('div')
+      sl3.advance(400)
+      const beforeSwitch = [sl3.state(), sl3.bar.getBoundingClientRect().bottom]
+      sl3.pWin._focused = false
+      sl3.tick()
+      sl3.advance(400)
+      const whileOtherWindow = [sl3.ctrl.away, sl3.state(), sl3.timers.size]
+      sl3.pDoc.fire('pointerdown', {
+        target: tapTarget,
+        clientX: 200,
+        clientY: 200,
+        pointerType: 'touch',
+        isPrimary: true,
+      })
+      sl3.pWin._focused = true
+      sl3.tick()
+      const duringReturnPress = [sl3.ctrl.away, sl3.bar.getBoundingClientRect().bottom]
+      sl3.pDoc.fire('pointerup', {
+        target: tapTarget,
+        clientX: 200,
+        clientY: 200,
+        pointerType: 'touch',
+        isPrimary: true,
+      })
+      sl3.tick()
+      const afterPutFalse = [sl3.ctrl.away, sl3.state()]
+      sl3.advance(400)
+      const afterReturnSettle = [sl3.state(), sl3.prop(), sl3.bar.getBoundingClientRect().bottom]
+      sl3.ctrl.dispose()
+
+      check(
+        'page lift L3: split-window return via put(false) reconsiders lift after existing press delay',
+        [beforeSwitch, whileOtherWindow, duringReturnPress, afterPutFalse, afterReturnSettle],
+        [['placed', 925], [true, '', 0], [true, 0], [false, 'away'], ['placed', '800px', 925]]
+      )
+    }
+
+    // 12. L4: release restarts placement when no timer is left (preserving touch settle), and
+    //     mid-press input overlay blocks activation (with or without ticker)
+    {
+      const sl4 = mkPage({ vh: 462 })
+      const pageEl = new FakeNode('div')
+      sl4.scroll(469, 600, 600)
+      sl4.pDoc.fire('pointerdown', {
+        target: pageEl,
+        clientX: 200,
+        clientY: 910,
+        pointerType: 'mouse',
+        isPrimary: true,
+      })
+      sl4.advance(300)
+      const heldNoTimer = [sl4.state(), sl4.timers.size]
+      sl4.pDoc.fire('pointerup', {
+        target: pageEl,
+        clientX: 200,
+        clientY: 910,
+        pointerType: 'mouse',
+        isPrimary: true,
+      })
+      sl4.advance(50)
+      sl4.advance(400)
+      const afterMouseRelease = [sl4.state(), sl4.prop()]
+
+      // Touch settle at positive offset is not shifted by lift.back
+      sl4.scroll(469, 700, 700)
+      sl4.pDoc.fire('pointerdown', {
+        target: pageEl,
+        clientX: 200,
+        clientY: 910,
+        pointerType: 'touch',
+        isPrimary: true,
+      })
+      sl4.pDoc.fire('touchstart', { target: pageEl, touches: [{ clientX: 200, clientY: 910 }] })
+      sl4.pDoc.fire('pointerup', {
+        target: pageEl,
+        clientX: 200,
+        clientY: 910,
+        pointerType: 'touch',
+        isPrimary: true,
+      })
+      sl4.pDoc.fire('touchend', { target: pageEl, touches: [] })
+      sl4.advance(399)
+      const touchAt399 = sl4.state()
+      sl4.advance(1)
+      const touchAt400 = [sl4.state(), sl4.prop()]
+
+      // Loader opening during a held button press blocks activation (closed after tick before release, AND open before tick)
+      const btn = sl4.bar.children.find(b => b.dataset.key == 'left')
+      btn.getBoundingClientRect = () => ({ left: 150, right: 182, top: 893, bottom: 925, width: 32, height: 32 })
+      sl4.pDoc.body.got.length = 0
+      sl4.pDoc.fire('pointerdown', { target: btn, clientX: 166, clientY: 909, pointerType: 'touch', isPrimary: true })
+      sl4.set({ loaderOn: true })
+      sl4.tick()
+      const stateAtTick = sl4.state()
+      sl4.set({ loaderOn: false })
+      sl4.pDoc.fire('pointerup', { target: btn, clientX: 166, clientY: 909, pointerType: 'touch', isPrimary: true })
+      btn.fire('click', { detail: 1, pointerType: 'touch' })
+      const afterTickOverlay = [stateAtTick, sl4.pDoc.body.got.length]
+
+      sl4.tick()
+      sl4.advance(400)
+      sl4.pDoc.body.got.length = 0
+      sl4.pDoc.fire('pointerdown', { target: btn, clientX: 166, clientY: 909, pointerType: 'touch', isPrimary: true })
+      sl4.set({ loaderOn: true })
+      sl4.pDoc.fire('pointerup', { target: btn, clientX: 166, clientY: 909, pointerType: 'touch', isPrimary: true })
+      btn.fire('click', { detail: 1, pointerType: 'touch' })
+      const beforeTickOverlay = sl4.pDoc.body.got.length
+      sl4.ctrl.dispose()
+
+      check(
+        'page lift L4: mouse release restarts placement when timer consumed, touch settle stays 400 ms, and mid-press input overlay blocks activation',
+        [heldNoTimer, afterMouseRelease, touchAt399, touchAt400, afterTickOverlay, beforeTickOverlay],
+        [['away', 0], ['placed', '600px'], 'away', ['placed', '700px'], ['away', 0], 0]
+      )
+    }
+
+    // 13. 64 px cap on first + later measures with no repeated retry on identical outlier
+    {
+      const s64 = mkPage({ vh: 462 })
+      s64.set({ placeDrift: -91 })
+      s64.scroll(469, 800, 800)
+      s64.advance(400)
+      const afterFirstOutlier = [s64.state(), s64.prop()]
+      s64.resetWrites()
+      s64.advance(3000)
+      s64.scroll(469, 800, 800)
+      s64.advance(1000)
+      const noRetryLoop = [s64.state(), s64.prop(), s64.writes(), s64.timers.size]
+      s64.set({ placeDrift: 0 })
+      s64.scroll(469, 900, 900)
+      s64.advance(400)
+      const recovered = [s64.state(), s64.prop()]
+      s64.set({ placeDrift: -90 })
+      s64.advance(400)
+      s64.resetWrites()
+      s64.advance(3000)
+      const lateNoRetry = [s64.state(), s64.writes(), s64.timers.size]
+      s64.ctrl.dispose()
+
+      check(
+        'page lift 64px cap: guards initial and later measures and never retries identical outlier',
+        [afterFirstOutlier, noRetryLoop, recovered, lateNoRetry],
+        [['', null], ['', null, [0, 0], 0], ['placed', '900px'], ['', [0, 0], 0]]
+      )
+    }
+
+    // 14. Simplifications: 120 fixed scrolls do 120 overlay queries and 0 matchMedia; no 300 ms typing loop;
+    //     renewed touch clears both seen samples so both rows require a fresh 400 ms settle after release
+    {
+      const ss = mkPage({ p: 0, pt: 0, sy: 0, vh: 931 })
+      ss.resetCounts()
+      for (let i = 1; i <= 120; i++) {
+        ss.pWin.scrollY = i
+        ss.pView.pageTop = i
+        ss.pWin.fire('scroll')
+      }
+      const scrollCounts = ss.counts()
+
+      // Renewed touch between 250 ms and 400 ms readings clears lift.seen
+      ss.scroll(469, 600, 600)
+      ss.advance(250)
+      ss.pDoc.fire('touchstart', { touches: [{ clientX: 50, clientY: 200 }] })
+      ss.advance(200)
+      ss.pDoc.fire('touchend', { touches: [] })
+      ss.advance(250)
+      const liftAt250 = ss.state()
+      ss.advance(149)
+      const liftAt399 = ss.state()
+      ss.advance(1)
+      const liftAt400 = ss.state()
+
+      // Keyboard open: zero 300 ms typing loop; renewed touch clears aside.seen
+      ss.pDoc.activeElement = boxed('textarea', 'textarea-item-1')
+      ss.pView.height = 460
+      ss.pView.offsetTop = 0
+      ss.pView.fire('resize')
+      ss.pDoc.fire('focusin')
+      ss.advance(1200)
+      const typingTimers = ss.timers.size
+
+      ss.pView.offsetTop = 40
+      ss.pView.fire('scroll')
+      ss.advance(250)
+      ss.pDoc.fire('touchstart', { touches: [{ clientX: 50, clientY: 200 }] })
+      ss.advance(200)
+      ss.pDoc.fire('touchend', { touches: [] })
+      ss.advance(250)
+      const asideAt250 = ss.ctrl.keys.style.visibility
+      ss.advance(149)
+      const asideAt399 = ss.ctrl.keys.style.visibility
+      ss.advance(1)
+      const asideAt400 = ss.ctrl.keys.style.visibility
+      ss.ctrl.dispose()
+
+      check(
+        'page lift simplifications: 120 fixed scrolls use 120 overlay queries and 0 matchMedia, zero 300 ms typing loop, renewed touch clears both seen samples',
+        [scrollCounts, [liftAt250, liftAt399, liftAt400], typingTimers, [asideAt250, asideAt399, asideAt400]],
+        [[120, 0], ['away', 'away', 'placed'], 0, ['hidden', 'hidden', '']]
+      )
+    }
+
+    // 15. Mutant pins: 1500 ms late look after quiet 600 ms, 2000 ms boxless post-kb hold across
+    //     intermediate checks and expiry, exact 1 px keyboard-row movement threshold
+    {
+      // 1500 ms late look when frame detaches silently after the 600 ms look
+      const sm1 = mkPage({ p: 0, pt: 500, sy: 500, vh: 931 })
+      sm1.set({ fixedShift: 0 })
+      sm1.advance(700)
+      const quietAt700 = sm1.state()
+      sm1.set({ fixedShift: 469 })
+      sm1.advance(750)
+      const before1500 = sm1.state()
+      sm1.advance(50)
+      const at1500 = sm1.state()
+      sm1.advance(200)
+      const placedAfter1500 = [sm1.state(), sm1.prop()]
+      sm1.ctrl.dispose()
+
+      // 2000 ms post-keyboard hold kept while boxless across intermediate checks and cleared on expiry
+      const sm2 = mkPage({ p: 0, pt: 0, sy: 0, vh: 931 })
+      sm2.pDoc.activeElement = boxed('textarea', 'textarea-item-1')
+      sm2.pView.height = 460
+      sm2.pView.fire('resize')
+      sm2.pDoc.fire('focusin')
+      sm2.set({ boxless: true })
+      sm2.pDoc.activeElement = null
+      sm2.pView.height = 931
+      sm2.pDoc.fire('focusout')
+      sm2.pTasks.key_buttons_focus.fn()
+      sm2.advance(500)
+      const holdAt500 = sm2.state()
+      sm2.advance(1499)
+      const holdAt1999 = sm2.state()
+      sm2.advance(1)
+      const holdAt2000 = sm2.state()
+      sm2.ctrl.dispose()
+
+      // Exact 1 px threshold on keyboard row lower edge
+      const sm3 = mkPage({ vh: 460 })
+      sm3.pDoc.activeElement = boxed('textarea', 'textarea-item-1')
+      sm3.pView.fire('resize')
+      sm3.pDoc.fire('focusin')
+      sm3.pView.offsetTop = 0.9
+      sm3.pView.fire('scroll')
+      const at09 = sm3.ctrl.keys.style.visibility ?? ''
+      sm3.pView.offsetTop = 1
+      sm3.pView.fire('scroll')
+      const at10 = sm3.ctrl.keys.style.visibility
+      sm3.ctrl.dispose()
+
+      check(
+        'page lift 1500 ms late look: frame detached silently after quiet 600 ms look still places at 1500 ms',
+        [quietAt700, before1500, at1500, placedAfter1500],
+        ['', '', 'away', ['placed', '500px']]
+      )
+      check(
+        'page lift 2000 ms post-kb hold: boxless bar stays away through 1999 ms and restores fixed at 2000 ms expiry',
+        [holdAt500, holdAt1999, holdAt2000],
+        ['away', 'away', '']
+      )
+      check(
+        'page keyboard row 1 px threshold: 0.9 px keeps row visible and exact 1 px hides it',
+        [at09, at10],
+        ['', 'hidden']
+      )
+    }
+  }
   if (failures) {
     console.log(`${failures} FAILED`)
     process.exit(1)
