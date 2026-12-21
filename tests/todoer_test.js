@@ -10940,6 +10940,77 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           await ctx.s.env._notify_todo(t, 'question')
           check('notify todo: _extract_todo_snippet called once per notification', reads, 1)
         }
+
+        // App focus seam (window._focus): accepted opens (body click, test click, snooze, _notify_click)
+        // invoke window._focus(); queries, quiet actions (talk/done/bell), duplicates, and refused clicks
+        // never do; absent or throwing window._focus degrades silently.
+        {
+          let appFocusCalls = 0
+          let talkCalls = 0
+          const ctx = setup()
+          ctx.s.win._focus = () => { appFocusCalls++ }
+          ctx.s.win._voice_talk = Object.assign(() => { talkCalls++ }, { supportsText: true, supportsBackgroundText: true })
+          const { env } = ctx.s
+          const t = ctx.wireTodo('af-t', { held: 'owner', reason: 'question', epoch: 1, surfaced: 1 }, '#todo check app focus')
+          const chat = ctx.s.makeChat('af-c', '#chat\n<<user>> hi')
+          const sn = ctx.wireTodo('af-sn', null, '#todo snooze app focus', { todoer: { snoozed: 120_000, notify: true, snooze_count: 1 } })
+          env._start_notifier()
+          await tick()
+          await env._notify_todo(t, 'question')
+          chat.text = makeReply(1, F_UNI)
+          await env._notify_reply(chat, true)
+          const rCard = (await ctx.sw.reg.getNotifications({ tag: 'todoer:s-af-c' }))[0].options
+          sn._global_store._todoer = { snoozed: 0, unsnoozed: 120_001, notify: true, snooze_count: 1, wake: { by: 'timer', at: 120_001 } }
+          ctx.s.setNow(120_001)
+          await env._notify_unsnooze(sn)
+          const snCard = (await ctx.sw.reg.getNotifications({ tag: 'todoer:s-af-sn' }))[0].options
+
+          // Discovery queries (ordinary + quiet) never call window._focus
+          env._on_notify_message({ source: ctx.sw.worker, data: { type: NOTIFY_CLICK_QUERY, id: 'af-q1', tag: 'todoer:s-af-c', data: rCard.data } })
+          env._on_notify_message({ source: ctx.sw.worker, data: { type: NOTIFY_CLICK_TALK_QUERY, id: 'af-q2', tag: 'todoer:s-af-t', data: { source: 'todoer', item: 's-af-t', reason: 'question' }, action: 'talk' } })
+          env._on_notify_message({ source: ctx.sw.worker, data: { type: DONE_QUERY, id: 'af-q3', tag: 'todoer:s-af-t', data: { source: 'todoer', item: 's-af-t' }, action: 'done' } })
+          env._on_notify_message({ source: ctx.sw.worker, data: { type: BELL_QUERY, id: 'af-q4', tag: 'todoer:s-af-c', data: rCard.data, action: 'bell' } })
+          env._on_notify_message({ source: ctx.sw.worker, data: { type: SNOOZE_QUERY, id: 'af-q5', tag: 'todoer:s-af-sn', data: snCard.data, action: 'snooze' } })
+          const afterQueries = appFocusCalls
+
+          // Quiet actions (talk, bell, done) never call window._focus
+          env._on_notify_message({ source: ctx.sw.worker, data: { type: NOTIFY_CLICK_TALK_TYPE, id: 'af-talk', tag: 'todoer:s-af-t', data: { source: 'todoer', item: 's-af-t', reason: 'question' }, action: 'talk' } })
+          env._on_notify_message({ source: ctx.sw.worker, data: { type: BELL_TYPE, id: 'af-bell', tag: 'todoer:s-af-c', data: rCard.data, action: 'bell' } })
+          const doneOk = env._on_notify_message({ source: ctx.sw.worker, data: { type: DONE_TYPE, id: 'af-done', tag: 'todoer:s-af-t', data: { source: 'todoer', item: 's-af-t' }, action: 'done' } })
+          const afterQuiet = appFocusCalls
+
+          // Ordinary body click calls window._focus once; duplicate id does not call it again
+          const bodyOk = env._on_notify_message({ source: ctx.sw.worker, data: { type: NOTIFY_CLICK_TYPE, id: 'af-body', tag: 'todoer:s-af-c', data: rCard.data } })
+          const afterBody = appFocusCalls
+          const bodyDup = env._on_notify_message({ source: ctx.sw.worker, data: { type: NOTIFY_CLICK_TYPE, id: 'af-body', tag: 'todoer:s-af-c', data: rCard.data } })
+          const afterDup = appFocusCalls
+
+          // Test click (no item) calls window._focus once
+          const testOk = env._on_notify_message({ source: ctx.sw.worker, data: { type: NOTIFY_CLICK_TYPE, id: 'af-test', tag: 'todoer:test', data: { source: 'todoer', item: null } } })
+          const afterTest = appFocusCalls
+
+          // Snooze click calls window._focus once (opens picker)
+          const snoozeOk = env._on_notify_message({ source: ctx.sw.worker, data: { type: SNOOZE_TYPE, id: 'af-sn-click', tag: 'todoer:s-af-sn', data: snCard.data, action: 'snooze' } })
+          const afterSnooze = appFocusCalls
+
+          // Page-owned _notify_click calls window._focus on accepted item, not on missing item
+          const pageMissing = env._notify_click('no-such-item')
+          const afterMissing = appFocusCalls
+          const pageOk = env._notify_click(chat.id)
+          const afterPageOk = appFocusCalls
+
+          // Throwing or absent window._focus degrades silently without breaking acceptance
+          ctx.s.win._focus = () => { throw new Error('focus failed') }
+          const throwBody = env._on_notify_message({ source: ctx.sw.worker, data: { type: NOTIFY_CLICK_TYPE, id: 'af-throw', tag: 'todoer:s-af-c', data: rCard.data } })
+          const throwPage = env._notify_click(chat.id)
+          delete ctx.s.win._focus
+          const absentBody = env._on_notify_message({ source: ctx.sw.worker, data: { type: NOTIFY_CLICK_TYPE, id: 'af-absent', tag: 'todoer:s-af-c', data: rCard.data } })
+          const absentPage = env._notify_click(chat.id)
+
+          check('notify app focus seam: accepted opens and snooze call window._focus; queries, quiet actions, duplicates, and missing items do not; throwing/absent tolerated',
+            [talkCalls, doneOk, afterQueries, afterQuiet, bodyOk, afterBody, bodyDup, afterDup, testOk, afterTest, snoozeOk, afterSnooze, pageMissing, afterMissing, pageOk, afterPageOk, throwBody, throwPage, absentBody, absentPage],
+            [1, true, 0, 0, true, 1, true, 1, true, 2, true, 3, false, 3, true, 4, true, true, true, true])
+        }
       }
     }
   })())
