@@ -188,8 +188,8 @@ const KEY_BUTTONS_LOOK = {
     background: 'rgba(255, 255, 255, 0.25)',
     pressed: 'rgba(255, 255, 255, 0.22)',
     color: '#fff',
-    filter: 'blur(6px) saturate(1.6)',
-    shadow: '0 2px 8px rgba(0, 0, 0, 0.35), inset 0 0 0 1px rgba(255, 255, 255, 0.13), inset 0 1px 0 rgba(255, 255, 255, 0.29), inset 0 -1px 0 rgba(255, 255, 255, 0.07)',
+    filter: 'blur(4px) saturate(1.5)',
+    shadow: '0 2px 8px rgba(0, 0, 0, 0.35), inset 0 0 0 1px rgba(255, 255, 255, 0.09), inset 0 1px 0 rgba(255, 255, 255, 0.18), inset 0 -1px 0 rgba(255, 255, 255, 0.05)',
   },
   // the reload button, the sparkle's mirror (.vault-sparkle in vault.md: 24 px round at right 14 and
   // bottom 10, its drawing 16 px, dim at 0.45 while idle and 0.9 under a mouse): the same at the left,
