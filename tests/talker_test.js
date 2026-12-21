@@ -12664,12 +12664,13 @@ async function main() {
       audio.currentTime = 5.5
       audio.onplaying?.()
       stageLog.length = 0
+      audio.paused = true
       audio.currentTime = 6.0
       audio.ended = false
       audio.onpause?.()
       const afterDurPauseStage = r.env.window._talker.state.readStage
       audio.ended = true
-      audio.currentTime = 5.95
+      audio.currentTime = 5.90
       audio.onpause?.()
       audio.onended?.()
       await p
@@ -12748,16 +12749,35 @@ async function main() {
     }
 
     // V16c. Queued media events & interrupted play() promises across rapid Pause/Resume:
-    //       (a) stale playing while audio.paused===true keeps Paused. and the exact Resume button DOM node (no flip/rebuild);
-    //       (b) stale pause while audio.paused===false right after Resume keeps Playing... and the exact Pause button DOM node;
-    //       (c) initial play() rejecting with AbortError after Pause (or Pause->Resume) does not end the reading;
-    //       (d) Resume play() rejecting with AbortError after quick Pause keeps Paused., while genuine NotAllowedError prompts Tap Resume;
-    //       (e) external OS pause interrupting initial play() with AbortError stays paused in reading instead of ending.
+    //       (a) stale playing while audio.paused===true keeps Paused., exact Resume DOM node, and 0 tickers;
+    //       (b) stale pause while audio.paused===false right after Resume keeps Playing... and exact Pause DOM node;
+    //       (c) initial and Resume play() rejecting with AbortError after Pause, Pause->Resume, or external pause;
+    //       (d) blocked Resume (NotAllowedError, audio.paused still true) prompts Tap Resume to continue.
     {
       const mkAbortErr = () => Object.assign(new Error('The play() request was interrupted by a call to pause.'), { name: 'AbortError' })
       const mkBlockedErr = () => Object.assign(new Error('play() failed because the user did not interact.'), { name: 'NotAllowedError' })
       const activeTickers = env => env.intervals.filter(iv => !iv.cleared && iv.ms === 50)
-      const setupDirectRead = () => {
+      const snap = (env, ...extra) => [
+        env.window._talker.state.phase,
+        env.window._talker.state.readStage,
+        env.window._talker.state.status,
+        ...extra,
+      ]
+      const deferNextPlay = audio => {
+        let rejectPlay = null
+        const origPlay = audio.play
+        audio.play = () => {
+          if (audio.muted) return origPlay()
+          audio.play = origPlay
+          audio.paused = false
+          audio.ended = false
+          return new Promise((_res, rej) => {
+            rejectPlay = rej
+          })
+        }
+        return err => rejectPlay(err)
+      }
+      const startRead = async (deferInitial = false) => {
         const r = makeReadEnv({ geminiKey: '' })
         const uMark = '<' + '<user>' + '>'
         const aMark = '<' + "<agent('vault/default · run ab12cd34 · 1s')>" + '>'
@@ -12768,182 +12788,105 @@ async function main() {
         r.env.setItem({ id: 'vc_race', label: '#vc_race', text: fullText }, { id: 'vc_race', text: fullText, vaultScan: { candidates: [cand] } })
         const md = r.dom.makeDomEl('div', [r.dom.makeDomEl('p', [body])], { classes: ['inert-markdown'] })
         const section = r.dom.makeDomEl('div', [md], { attrs: { 'data-vault-marker': 'mr1' }, rootConnected: true })
-        const ts = mkTimings(body, 4.2)
+        const ts = mkTimings(body, 4.2 / Array.from(body).length)
         r.env.onFetch = async () =>
           jsonResp({ audio: FAKE_MP3_B64, duration: 4.2, audio_timestamps: { graph_chars: ts.graph_chars, graph_times: ts.graph_times } })
-        return { r, section }
+        const audio = r.env.audios[0]
+        const rejectPlay = deferInitial ? deferNextPlay(audio) : null
+        let rejected = false
+        const done = r.env.window._voice({ item: { id: 'vc_race', label: '#vc_race' }, prompt: 'unused', section }).catch(() => {
+          rejected = true
+        })
+        await flush()
+        audio.duration = 4.2
+        const finish = async () => {
+          if (actionBtnLabels(r.env).includes('Stop')) r.env.clickButton('Stop')
+          await done
+        }
+        return { env: r.env, audio, rejectPlay, isRejected: () => rejected, done, finish }
+      }
+      const runAbort = async (isResume, interrupt) => {
+        const s = await startRead(!isResume)
+        let rejectPlay = s.rejectPlay
+        if (isResume) {
+          s.env.clickButton('Pause')
+          rejectPlay = deferNextPlay(s.audio)
+          s.env.clickButton('Resume')
+        }
+        interrupt(s)
+        rejectPlay(mkAbortErr())
+        await flush()
+        const out = snap(s.env, s.isRejected())
+        await s.finish()
+        return out
       }
 
       // (a) & (b): stale onplaying while paused and stale onpause while playing
-      const ab = setupDirectRead()
-      const pAB = ab.r.env.window._voice({ item: { id: 'vc_race', label: '#vc_race' }, prompt: 'unused', section: ab.section })
-      await flush()
-      const aAB = ab.r.env.audios[0]
-      aAB.duration = 4.2
-      ab.r.env.clickButton('Next')
-      ab.r.env.clickButton('Next')
-      ab.r.env.clickButton('Pause')
-      const resumeNodeBefore = ab.r.env.panel().children[3].children[0]
-      // Queued seeked + playing arrive while audio.paused is already true
-      aAB.onseeked?.()
-      aAB.onplaying?.()
-      const afterStalePlaying = [
-        ab.r.env.window._talker.state.phase,
-        ab.r.env.window._talker.state.readStage,
-        ab.r.env.window._talker.state.status,
-        ab.r.env.panel().children[3].children[0] === resumeNodeBefore,
-        activeTickers(ab.r.env).length,
-      ]
-      if (actionBtnLabels(ab.r.env).includes('Resume')) ab.r.env.clickButton('Resume')
-      const pauseNodeBefore = ab.r.env.panel().children[3].children[0]
-      // Queued pause from the earlier Pause tap arrives after Resume already set audio.paused=false
-      aAB.onpause?.()
-      const afterStalePause = [
-        ab.r.env.window._talker.state.phase,
-        ab.r.env.window._talker.state.readStage,
-        ab.r.env.window._talker.state.status,
-        ab.r.env.panel().children[3].children[0] === pauseNodeBefore,
-      ]
-      aAB.onended?.()
-      await pAB
+      const ab = await startRead()
+      ab.env.clickButton('Next')
+      const seek1 = ab.audio.currentTime
+      ab.env.clickButton('Next')
+      const seek2 = ab.audio.currentTime
+      ab.env.clickButton('Pause')
+      const resumeNodeBefore = ab.env.panel().children[3].children[0]
+      ab.audio.onseeked?.()
+      ab.audio.onplaying?.()
+      const afterStalePlaying = snap(
+        ab.env,
+        ab.env.panel().children[3].children[0] === resumeNodeBefore,
+        activeTickers(ab.env).length
+      )
+      if (actionBtnLabels(ab.env).includes('Resume')) ab.env.clickButton('Resume')
+      const pauseNodeBefore = ab.env.panel().children[3].children[0]
+      ab.audio.onpause?.()
+      const afterStalePause = snap(ab.env, ab.env.panel().children[3].children[0] === pauseNodeBefore)
+      ab.audio.onended?.()
+      await ab.done
 
-      // (c): initial play() promise rejected with AbortError after Pause, and after Pause -> Resume
-      const c1 = setupDirectRead()
-      let rejC1 = null
-      const origPlayC1 = c1.r.env.audios[0].play
-      c1.r.env.audios[0].play = () => {
-        if (c1.r.env.audios[0].muted) return origPlayC1()
-        c1.r.env.audios[0].paused = false
-        c1.r.env.audios[0].ended = false
-        return new Promise((_res, rej) => {
-          rejC1 = rej
-        })
-      }
-      let c1Rejected = false
-      const pC1 = c1.r.env.window._voice({ item: { id: 'vc_race', label: '#vc_race' }, prompt: 'unused', section: c1.section }).catch(() => {
-        c1Rejected = true
-      })
-      await flush()
-      c1.r.env.clickButton('Pause')
-      rejC1(mkAbortErr())
-      await flush()
-      const afterInitialAbortOnPause = [
-        c1.r.env.window._talker.state.phase,
-        c1.r.env.window._talker.state.readStage,
-        c1.r.env.window._talker.state.status,
-        c1Rejected,
-      ]
-      // Also: Pause -> Resume before initial AbortError settles (second call resolves)
-      const c2 = setupDirectRead()
-      let rejC2 = null
-      let playCallsC2 = 0
-      const origPlayC2 = c2.r.env.audios[0].play
-      c2.r.env.audios[0].play = () => {
-        if (c2.r.env.audios[0].muted) return origPlayC2()
-        playCallsC2++
-        c2.r.env.audios[0].paused = false
-        c2.r.env.audios[0].ended = false
-        if (playCallsC2 === 1) return new Promise((_res, rej) => { rejC2 = rej })
-        return Promise.resolve()
-      }
-      let c2Rejected = false
-      const pC2 = c2.r.env.window._voice({ item: { id: 'vc_race', label: '#vc_race' }, prompt: 'unused', section: c2.section }).catch(() => {
-        c2Rejected = true
-      })
-      await flush()
-      c2.r.env.clickButton('Pause')
-      c2.r.env.clickButton('Resume')
-      rejC2(mkAbortErr())
-      await flush()
-      const afterInitialAbortOnResume = [
-        c2.r.env.window._talker.state.phase,
-        c2.r.env.window._talker.state.readStage,
-        c2.r.env.window._talker.state.status,
-        c2Rejected,
-      ]
-      if (actionBtnLabels(c1.r.env).includes('Stop')) c1.r.env.clickButton('Stop')
-      await pC1
-      if (actionBtnLabels(c2.r.env).includes('Stop')) c2.r.env.clickButton('Stop')
-      await pC2
+      // (c): initial and Resume play() AbortError after panel Pause, Pause->Resume, and external pause
+      const onPause = s => s.env.clickButton('Pause')
+      const onPauseResume = s => { s.env.clickButton('Pause'); s.env.clickButton('Resume') }
+      const onExtPause = s => { s.audio.paused = true; s.audio.onpause?.() }
+      const afterInitialAbortOnPause = await runAbort(false, onPause)
+      const afterInitialAbortOnResume = await runAbort(false, onPauseResume)
+      const afterInitialAbortOnExtPause = await runAbort(false, onExtPause)
+      const afterResumeAbortOnPause = await runAbort(true, onPause)
+      const afterResumeAbortOnResume = await runAbort(true, onPauseResume)
+      const afterResumeAbortOnExtPause = await runAbort(true, onExtPause)
 
-      // (d): Resume play() interrupted by quick Pause keeps Paused.; genuine NotAllowedError sets Tap Resume to continue.
-      const d = setupDirectRead()
-      const pD = d.r.env.window._voice({ item: { id: 'vc_race', label: '#vc_race' }, prompt: 'unused', section: d.section })
+      // (d): blocked Resume (NotAllowedError) leaves audio.paused=true and prompts Tap Resume to continue.
+      const blk = await startRead()
+      blk.env.clickButton('Pause')
+      blk.audio.play = () => Promise.reject(mkBlockedErr())
+      blk.env.clickButton('Resume')
       await flush()
-      const aD = d.r.env.audios[0]
-      d.r.env.clickButton('Pause')
-      let rejResumeAbort = null
-      aD.play = () => {
-        aD.paused = false
-        return new Promise((_res, rej) => { rejResumeAbort = rej })
-      }
-      d.r.env.clickButton('Resume')
-      d.r.env.clickButton('Pause')
-      rejResumeAbort(mkAbortErr())
-      await flush()
-      const afterResumeAbort = [
-        d.r.env.window._talker.state.phase,
-        d.r.env.window._talker.state.readStage,
-        d.r.env.window._talker.state.status,
-      ]
-      aD.play = () => {
-        aD.paused = false
-        return Promise.reject(mkBlockedErr())
-      }
-      d.r.env.clickButton('Resume')
-      await flush()
-      const afterResumeBlocked = [
-        d.r.env.window._talker.state.phase,
-        d.r.env.window._talker.state.readStage,
-        d.r.env.window._talker.state.status,
-      ]
-      d.r.env.clickButton('Stop')
-      await pD
-
-      // (e): external OS pause interrupting initial play() with AbortError stays paused in reading
-      const eEnv = setupDirectRead()
-      let rejExt = null
-      const origPlayExt = eEnv.r.env.audios[0].play
-      eEnv.r.env.audios[0].play = () => {
-        if (eEnv.r.env.audios[0].muted) return origPlayExt()
-        eEnv.r.env.audios[0].paused = false
-        eEnv.r.env.audios[0].ended = false
-        return new Promise((_res, rej) => { rejExt = rej })
-      }
-      let extRejected = false
-      const pE = eEnv.r.env.window._voice({ item: { id: 'vc_race', label: '#vc_race' }, prompt: 'unused', section: eEnv.section }).catch(() => {
-        extRejected = true
-      })
-      await flush()
-      eEnv.r.env.audios[0].paused = true
-      eEnv.r.env.audios[0].onpause?.()
-      rejExt(mkAbortErr())
-      await flush()
-      const afterExtPauseAbort = [
-        eEnv.r.env.window._talker.state.phase,
-        eEnv.r.env.window._talker.state.readStage,
-        eEnv.r.env.window._talker.state.status,
-        extRejected,
-      ]
-      if (actionBtnLabels(eEnv.r.env).includes('Stop')) eEnv.r.env.clickButton('Stop')
-      await pE
+      const afterResumeBlocked = snap(blk.env, blk.audio.paused)
+      await blk.finish()
 
       check('V16c: stale playing/pause events and AbortError from interrupted play() do not flip state, rebuild buttons, or abort reading', {
+        seeks: [seek1, seek2],
+        rejected: [ab.isRejected(), blk.isRejected()],
         afterStalePlaying,
         afterStalePause,
         afterInitialAbortOnPause,
         afterInitialAbortOnResume,
-        afterResumeAbort,
+        afterInitialAbortOnExtPause,
+        afterResumeAbortOnPause,
+        afterResumeAbortOnResume,
+        afterResumeAbortOnExtPause,
         afterResumeBlocked,
-        afterExtPauseAbort,
       }, {
+        seeks: [1.419, 2.838],
+        rejected: [false, false],
         afterStalePlaying: ['reading', 'paused', 'Paused.', true, 0],
         afterStalePause: ['reading', 'playing', 'Playing...', true],
         afterInitialAbortOnPause: ['reading', 'paused', 'Paused.', false],
         afterInitialAbortOnResume: ['reading', 'playing', 'Playing...', false],
-        afterResumeAbort: ['reading', 'paused', 'Paused.'],
-        afterResumeBlocked: ['reading', 'paused', 'Tap Resume to continue.'],
-        afterExtPauseAbort: ['reading', 'paused', 'Paused.', false],
+        afterInitialAbortOnExtPause: ['reading', 'paused', 'Paused.', false],
+        afterResumeAbortOnPause: ['reading', 'paused', 'Paused.', false],
+        afterResumeAbortOnResume: ['reading', 'playing', 'Playing...', false],
+        afterResumeAbortOnExtPause: ['reading', 'paused', 'Paused.', false],
+        afterResumeBlocked: ['reading', 'paused', 'Tap Resume to continue.', true],
       })
     }
 
