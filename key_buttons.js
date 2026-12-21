@@ -2412,15 +2412,21 @@ function key_buttons_create() {
   // effort tracking and just fade it in and out with a 150ms ease-out animation") The row keeps
   // following the view as before; it fades out when the view starts to slide and in once it has
   // rested, and takes no taps once the fade-out is over
+  // (the second look at it: "a bit glitchy, its settled distance from keyboard can be larger sometimes",
+  // and "we can drop the fade-out animation") The row hides at once; when the view has rested it is
+  // placed again from the settled view (a slide's last bit can end without an event) and fades in
   const aside_slide = () => {
     if (self.disposed) return
-    keys.style.transition = 'opacity 150ms ease-out, visibility 0s linear 150ms'
+    keys.style.transition = 'none'
     keys.style.opacity = '0'
     keys.style.visibility = 'hidden'
     if (aside.timer != null) clearTimeout(aside.timer)
     aside.timer = setTimeout(() => {
       aside.timer = null
       if (self.disposed) return
+      try {
+        self.show()
+      } catch {}
       keys.style.transition = 'opacity 150ms ease-out'
       keys.style.visibility = ''
       keys.style.opacity = ''
