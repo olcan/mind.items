@@ -216,6 +216,7 @@ const KEY_BUTTONS_DEVICE = '(pointer: coarse)'
 // the sparkle's own number and test (VAULT_KEYBOARD_PX and vault_keyboard_open in vault.md;
 // tests/key_buttons_test.js holds the two tests to the same answers)
 const KEY_BUTTONS_KEYBOARD_PX = 150
+const KEY_BUTTONS_TURN_REST = 1200 // ms without a look at the keyboard after a turn before the one small scroll (preview look 15)
 const KEY_BUTTONS_TICK_MS = 15000 // the task's look: the item's deletion is noticed at its next run
 const KEY_BUTTONS_FOCUS_MS = 150 // a focus that left is looked at this much later: a focus that moves from one editor to another flips no row
 const KEY_BUTTONS_NAV_MS = 150 // each item change restarts this wait, so a burst is looked at once it goes quiet
@@ -1663,6 +1664,7 @@ function key_buttons_create() {
     const prev_sheet = self.pill_sheet
     const prev_kb = self.keyboard_up
     const keyboard = key_buttons_keyboard(window, document, self.tallest)
+    if (page_mode) turn_note(keyboard)
     const shown = key_buttons_row(window, keyboard)
     if (shown !== self.shown) {
       self.changes.unshift({ at: Date.now(), shown, window: keyboard.by_window, view: keyboard.by_view, focus: keyboard.focus })
@@ -2269,6 +2271,45 @@ function key_buttons_create() {
     })
   }
 
+  // THE VIEW AFTER A TURN WITH THE KEYBOARD UP (PREVIEW LOOK 15, a trial).
+  // Turned into the upright window with the keyboard up, the owner's phone reports the view
+  // 200 px shorter than it is (262 for 462, 2026-12-21) and ends its frame for fixed things that
+  // much above the keyboard, so the row stands too high and no `top` can bring it down. The
+  // owner: it "goes away on any scrolling". So once after such a turn, when the looks at the
+  // keyboard have stopped for a moment, the page is scrolled by one pixel and back: a trial of
+  // whether a scroll made by script clears the reading as a finger's does. A turn is a change of
+  // the window's width while the same field keeps the focus with the keyboard up; a finger on
+  // the display at that moment drops the nudge (its own scroll does the same). Page mode only:
+  // in Body mode the page itself does not scroll
+  const turn = { field: null, width: null, pending: false, timer: null, nudged: 0, was: null, after: null }
+  const turn_nudge = () => {
+    turn.timer = null
+    turn.pending = false
+    if (self.disposed || page_touching || self.shown != 'keyboard') return
+    turn.nudged++
+    const step = window.scrollY > 0 ? -1 : 1
+    turn.was = [Math.round(window.scrollY)] // where the page stood before each step, for the recorder
+    window.scrollBy?.(0, step)
+    page_arm(turn, 80, () => {
+      turn.timer = null
+      if (self.disposed) return
+      turn.was.push(Math.round(window.scrollY))
+      window.scrollBy?.(0, -step)
+      turn.after?.()
+    })
+  }
+  const turn_note = keyboard => {
+    const field = keyboard.focus ? document.activeElement : null
+    if (field !== turn.field) {
+      page_arm(turn)
+      Object.assign(turn, { field, width: null, pending: false })
+    }
+    if (!field || !keyboard.up) return
+    if (turn.width != null && turn.width != window.innerWidth) turn.pending = true
+    turn.width = window.innerWidth
+    if (turn.pending) page_arm(turn, KEY_BUTTONS_TURN_REST, turn_nudge)
+  }
+
   // THE BOTTOM TOOLBAR IN PAGE MODE.
   // On the foldable phone, the browser's frame for fixed elements can detach from the visible
   // glass (displaced upward by visualViewport.offsetTop, and carried across upright and split
@@ -2302,6 +2343,7 @@ function key_buttons_create() {
     blind: false,
     bad: null,
     prone: false,
+    peak: 0,
     from: null,
   }
   const lift_overlay = () =>
@@ -2550,6 +2592,10 @@ function key_buttons_create() {
       const root = document.documentElement
       const pt = viewport.pageTop ?? window.scrollY
       if (p <= 0.5 && Math.abs(was) <= 1.5) {
+        // in its place after a movement during which the frame never went up: this window is
+        // sound as it is now, and the toolbar stays through the next drag
+        if (lift.peak <= 0.5) lift.prone = false
+        lift.peak = 0
         lift.blind = false
         lift_fixed(true)
         return
@@ -2590,6 +2636,7 @@ function key_buttons_create() {
       const on = lift_eligible()
       const p = on ? Math.max(0, viewport.offsetTop) : null
       if (p != null && p > 0.5) lift.prone = true
+      if (p != null) lift.peak = Math.max(lift.peak, p)
       const pt = viewport.pageTop ?? window.scrollY
       const ih = window.innerHeight
       const ch = document.documentElement.clientHeight
@@ -2697,13 +2744,42 @@ function key_buttons_create() {
     lift_drag(e)
     aside_drag(e)
   }
-  const page_vscroll = () => {
-    if (self.disposed) return
-    if (keys.hidden && aside_probe()) return
-    lift_moved()
-    aside_slide()
+  // Defer both page-mode scroll listeners out of scroll dispatch (one coalesced macrotask):
+  // the app's onScroll() writes header button padding in the same window scroll dispatch, and
+  // WebKit permanently loses native scroll anchoring if a later listener reads layout-forcing
+  // viewport or root geometry (scrollY, visualViewport.*, clientWidth/clientHeight) there.
+  let page_scroll_timer = null
+  let page_scroll_visual = false
+  const page_scroll_cancel = () => {
+    clearTimeout(page_scroll_timer)
+    page_scroll_timer = null
+    page_scroll_visual = false
   }
+  const page_scroll_flush = () => {
+    const visual = page_scroll_visual
+    page_scroll_timer = null
+    page_scroll_visual = false
+    if (self.disposed) return
+    record_scrolled(visual) // preview only
+    if (visual) {
+      if (keys.hidden && aside_probe()) return
+      lift_moved()
+      aside_slide()
+    } else {
+      lift_moved()
+    }
+  }
+  const page_scroll_defer = visual => {
+    if (self.disposed) return
+    if (visual) page_scroll_visual = true
+    if (page_scroll_timer != null) return
+    page_scroll_timer = setTimeout(page_scroll_flush, 0)
+    page_scroll_timer?.unref?.()
+  }
+  const page_vscroll = () => page_scroll_defer(true)
+  const page_wscroll = () => page_scroll_defer(false)
   const page_resized = () => {
+    lift.peak = 0
     lift_moved()
     aside_sized()
   }
@@ -2711,7 +2787,7 @@ function key_buttons_create() {
   const page_listeners = [
     [viewport, 'scroll', page_vscroll],
     [viewport, 'resize', page_resized],
-    [window, 'scroll', lift_moved, { passive: true }],
+    [window, 'scroll', page_wscroll, { passive: true }],
     [window, 'resize', page_resized],
     [window, 'orientationchange', page_resized],
     [window, 'pageshow', lift_moved],
@@ -2727,8 +2803,10 @@ function key_buttons_create() {
     if (!page_mode) return
     record_stop() // preview only
     for (const [el, type, fn, opt] of page_listeners) el?.removeEventListener?.(type, fn, opt)
+    page_scroll_cancel()
     aside_clear()
     page_later(aside, [])
+    page_arm(turn)
     clearTimeout(lift.back)
     lift.back = null
     lift.bad = null
@@ -2738,11 +2816,12 @@ function key_buttons_create() {
       document.documentElement.style?.removeProperty?.('--key-buttons-lift')
     } catch {}
   }
-  // PREVIEW ONLY, NOT FOR LANDING: what the toolbar, the keys' row and the page's top did on this
-  // device, written for reading the owner's phone (at most 16, 6 and 4 lines per load). It looks
-  // from outside (the root's attribute, the pieces' rectangles) and changes nothing of the
-  // mechanisms above; its listeners ride in their table and `page_stop` ends it with them.
-  const record = { bar: 0, last: null, by: '', keys: 0, top: 0, rest: null, sized: null, timers: new Set(), seen: null, view: 0, by_resize: {}, by_scroll: {} }
+  // PREVIEW ONLY, NOT FOR LANDING: what the toolbar and the keys' row did on this device, written
+  // for reading the owner's phone (at most 16 and 6 lines per load). It looks from outside (the
+  // root's attribute and style, the pieces' rectangles) and changes nothing of the mechanisms
+  // above. It reads nothing inside a scroll dispatch: what it notes of a scroll is noted from
+  // the mechanisms' own deferred pass (`record_scrolled`), and `page_stop` ends it.
+  const record = { bar: 0, last: null, by: '', keys: 0, sized: null, timers: new Set(), seen: null, view: 0, by_resize: {}, by_scroll: {} }
   const record_n = x => (typeof x == 'number' && Number.isFinite(x) ? Math.round(x * 10) / 10 : 'x')
   const record_drop = t => {
     if (t == null) return
@@ -2762,6 +2841,7 @@ function key_buttons_create() {
     return t
   }
   const record_stop = () => {
+    turn.after = null
     for (const t of record.timers) clearTimeout(t)
     record.timers.clear()
     record.seen?.disconnect()
@@ -2786,17 +2866,26 @@ function key_buttons_create() {
     )
   }
   // the view's own events: when the last one came, and the view's height with the keys' row
-  // shown, by width, as a resize and as a scroll event last gave it
-  const record_view = e => {
+  // shown, by width, as a resize and as a scroll last gave it. A resize is read at once (as the
+  // mechanisms do); a scroll is noted after its dispatch, from their deferred pass
+  const record_view = scrolled => {
     if (self.disposed || !viewport) return
     record.view = Date.now()
     if (self.shown != 'keyboard') return
-    const by = e?.type == 'scroll' ? record.by_scroll : record.by_resize
+    const by = scrolled ? record.by_scroll : record.by_resize
     by[Math.round(viewport.width)] = Math.round(viewport.height)
   }
+  const record_resized = () => record_view(false)
+  const record_scrolled = visual => {
+    if (visual) record_view(true)
+  }
   // the keys' row a moment after a resize or a rotation (the fault that is still open): where it
-  // stands, the place written for it, what the view says, how long ago the view last said anything,
-  // and what it said with the row shown at this width before
+  // stands and whether it is hidden just then, the place written for it, what the view says, how
+  // long ago the view last said anything, what it said with the row shown at this width before,
+  // how many times look 15 has nudged the page and where the page stood before each of its two
+  // steps (it asks for one more line after each nudge),
+  // the items' zoom, and the focused textarea's scroll, visibility and place (for the caret and
+  // for a field that a rotation takes out of view): numbers only, nothing of any text
   const record_keys = () => {
     // one line per burst of resize events
     record_drop(record.sized)
@@ -2806,40 +2895,22 @@ function key_buttons_create() {
       record.keys++
       const r = keys.getBoundingClientRect()
       const w = Math.round(viewport?.width ?? 0)
+      const field = document.activeElement?.tagName == 'TEXTAREA' ? document.activeElement : null
+      const place = field?.getBoundingClientRect()
+      const told = field
+        ? `${record_n(field.scrollTop)}:${getComputedStyle(field).visibility == 'visible' ? 'v' : 'h'}:${record_n(place.top)}..${record_n(place.bottom)}`
+        : '-'
       console.warn(
         `kb-keys late in=${record_n(window.innerWidth)}x${record_n(window.innerHeight)} vv=${record_n(viewport?.width)}x${record_n(viewport?.height)}+${record_n(viewport?.offsetTop)}/${record_n(viewport?.pageTop)} ` +
           `row=${record_n(r.top)}..${record_n(r.bottom)} an=${record_n(window.screen?.orientation?.angle)} top=${record_n(parseFloat(keys.style.top))} sy=${record_n(window.scrollY)} ` +
-          `ev=${record.view ? Date.now() - record.view : 'x'} mem=${record_n(record.by_resize[w])}/${record_n(record.by_scroll[w])} tall=${record_n(self.tallest?.[w])}`
+          `ev=${record.view ? Date.now() - record.view : 'x'} mem=${record_n(record.by_resize[w])}/${record_n(record.by_scroll[w])} tall=${record_n(self.tallest?.[w])} ` +
+          `hid=${aside.hidden ? 1 : 0} ng=${turn.nudged}${turn.was ? ':' + turn.was.join('>') : ''} zm=${record_n(parseFloat(document.querySelector('.items')?.style.zoom || '1'))} ta=${told}`
       )
     })
   }
-  // where the page's top stands at a rest near it, with the app's strip hidden and nothing editable focused
-  const record_top = () => {
-    record.rest = null
-    if (record.top >= 4) return
-    const root = document.documentElement
-    if (root.getAttribute('data-scroller-hide-edge') != '1' || key_buttons_editable(document.activeElement)) return
-    const header = document.querySelector('.items .header')
-    const top = header ? header.getBoundingClientRect().top : NaN
-    if (!(top > -70 && top <= 60)) return
-    record.top++
-    console.warn(
-      `kb-page q hd=${record_n(top)}/${record_n(header.offsetTop)} sc=${record_n(window.scrollY)} pt=${record_n(window._page_top?.())} in=${record_n(window.innerHeight)} vv=${record_n(viewport?.height)}+${record_n(viewport?.offsetTop)}`
-    )
-  }
-  const record_moved = () => {
-    if (self.disposed || record.top >= 4) return
-    record_drop(record.rest)
-    record.rest = record_later(300, record_top)
-  }
   if (page_mode) {
-    page_listeners.push(
-      [window, 'resize', record_keys],
-      [window, 'orientationchange', record_keys],
-      [window, 'scroll', record_moved, { passive: true }],
-      [viewport, 'resize', record_view],
-      [viewport, 'scroll', record_view]
-    )
+    page_listeners.push([window, 'resize', record_keys], [window, 'orientationchange', record_keys], [viewport, 'resize', record_resized])
+    turn.after = record_keys
     if (typeof MutationObserver == 'function') {
       record.seen = new MutationObserver(() => record_bar())
       record.seen.observe(document.documentElement, { attributes: true, attributeFilter: ['data-key-buttons-lift', 'style'] })
@@ -2899,6 +2970,7 @@ function key_buttons_create() {
     return null
   }
   const glass_start = (e, source, touch) => {
+    if (!self.disposed && page_mode && page_scroll_timer != null) page_scroll_flush()
     if (self.disposed || window._modal_visible?.() || (page_mode && lift_overlay())) {
       if (!self.disposed && page_mode) lift_moved()
       return { source, touch, rejected: false, button: null, editor: null, mouse_seen: source == 'mouse', up: false }
@@ -2955,6 +3027,7 @@ function key_buttons_create() {
       if (!same_pointer && !extra_finger) glass_press = glass_start(e, 'touch', true)
       if (glass_press?.rejected) e.stopPropagation()
     } else {
+      if (page_mode && page_scroll_timer != null) page_scroll_flush()
       if (glass_press?.rejected) e.stopPropagation()
       const was_away = !!glass_press?.lift_away
       if (glass_press && (!e.touches || e.touches.length == 0)) glass_press.up = true
@@ -2986,6 +3059,7 @@ function key_buttons_create() {
   }
   const glass_reset = e => {
     if (self.disposed || made_by_code(e)) return
+    if (page_mode && page_scroll_timer != null) page_scroll_flush()
     const was_away = !!glass_press?.lift_away
     if (e.type == 'pointerup') {
       if (e.isPrimary !== false && glass_press?.source == 'pointer') glass_press.up = true
