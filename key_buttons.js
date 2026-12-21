@@ -2219,7 +2219,41 @@ function key_buttons_create() {
     }, ms)
     page_measured.timer?.unref?.()
   }
+  // (for the second try) the padding above the header: its height at the first look (`s`) and at
+  // each later change (`p`, four at most), with the time since the page's start and where the
+  // header then stands. One observer of one element, gone with the controller
+  const page_pad = { node: null, height: 0, lines: 0, seen: null }
+  const page_pad_line = (kind, was) => {
+    const n = x => (typeof x == 'number' && Number.isFinite(x) ? Math.round(x) : 'x')
+    const top = document.querySelector('.items .header')?.getBoundingClientRect().top
+    console.warn(
+      `kb-page ${kind} t=${n(globalThis.performance?.now?.())} pad=${was == null ? '' : was + '>'}${page_pad.height} hd=${n(top)} ` +
+        `sc=${n(window.scrollY)} in=${n(window.innerHeight)} vv=${n(viewport?.height)}+${n(viewport?.offsetTop)}`
+    )
+  }
+  const page_pad_watch = () => {
+    try {
+      if (page_pad.node || self.disposed || typeof ResizeObserver != 'function') return
+      const node = document.querySelector('.items .column-padding')
+      if (!node) return
+      page_pad.node = node
+      page_pad.height = node.offsetHeight
+      page_pad_line('s')
+      page_pad.seen = new ResizeObserver(() => {
+        try {
+          const height = node.offsetHeight
+          if (height == page_pad.height || self.disposed || page_pad.lines >= 4) return
+          const was = page_pad.height
+          page_pad.height = height
+          page_pad_line('p', was)
+          if (++page_pad.lines >= 4) page_pad.seen?.disconnect()
+        } catch {}
+      })
+      page_pad.seen.observe(node)
+    } catch {}
+  }
   function page_moved() {
+    if (!page_pad.node) page_pad_watch()
     const now = Date.now()
     page_measured.moved = now
     if (now - page_measured.checked >= 400) {
@@ -2232,6 +2266,7 @@ function key_buttons_create() {
     window.addEventListener?.('scroll', page_moved, { passive: true })
     viewport?.addEventListener('scroll', page_moved)
     viewport?.addEventListener('resize', page_moved)
+    page_pad_watch()
   }
   const look = () => self.show()
   const comp_start = e => {
@@ -2523,6 +2558,7 @@ function key_buttons_create() {
     viewport?.removeEventListener('resize', look)
     viewport?.removeEventListener('scroll', look)
     page_stop()
+    page_pad.seen?.disconnect()
     device?.removeEventListener?.('change', look)
     document.removeEventListener('focusin', look, true)
     document.removeEventListener('focusout', left, true)
