@@ -2279,6 +2279,13 @@ function key_buttons_create() {
   // has come to rest (300 ms after the last movement) with the app's strip hidden and no editable
   // focused: where the header stands is written (`q`, four lines at most), and a header that rests up
   // to 40 px low is brought to the top, three times per load at most, with what came of it (`c`)
+  // (after the owner's two screenshots: "with strip off, the effective top of page should move down by
+  // height of strip, but it seems completely unchanged") The header already rests AT the top by its box;
+  // what they ask is that the hidden strip's 12 px are given back: the page rests that much further
+  // down, so the header's top band, which the strip used to cover, leaves the screen. Here that is tried
+  // by moving the page by what is missing at each rest near the top (twelve times per load at most);
+  // the real mend belongs to the app's own rest position
+  const TOPQ_STRIP = 12 // the app's .top-edge height
   const topq = { timer: null, lines: 0, moves: 0 }
   const topq_look = () => {
     topq.timer = null
@@ -2310,10 +2317,10 @@ function key_buttons_create() {
             `hc=${n(box?.getBoundingClientRect().top)}+${n(parseFloat(look?.paddingTop))}/${n(parseFloat(look?.marginTop))} sy=${n(root.scrollTop)} vh=${n(window.innerHeight)}`
         )
       }
-      if (top > 4 && top <= 40 && topq.moves < 3) {
+      if (top > 4 - TOPQ_STRIP && top <= 40 && topq.moves < 12) {
         topq.moves++
         const before = window.scrollY
-        window.scrollBy(0, top)
+        window.scrollBy(0, top + TOPQ_STRIP)
         setTimeout(() => {
           try {
             if (self.disposed) return
