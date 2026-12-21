@@ -2717,10 +2717,10 @@ function key_buttons_create() {
     } catch {}
   }
   // PREVIEW ONLY, NOT FOR LANDING: what the toolbar, the keys' row and the page's top did on this
-  // device, written for reading the owner's phone (at most 16, 3 and 4 lines per load). It looks
+  // device, written for reading the owner's phone (at most 16, 6 and 4 lines per load). It looks
   // from outside (the root's attribute, the pieces' rectangles) and changes nothing of the
   // mechanisms above; its listeners ride in their table and `page_stop` ends it with them.
-  const record = { bar: 0, last: null, by: '', keys: 0, top: 0, rest: null, sized: null, timers: new Set(), seen: null }
+  const record = { bar: 0, last: null, by: '', keys: 0, top: 0, rest: null, sized: null, timers: new Set(), seen: null, view: 0, by_resize: {}, by_scroll: {} }
   const record_n = x => (typeof x == 'number' && Number.isFinite(x) ? Math.round(x * 10) / 10 : 'x')
   const record_drop = t => {
     if (t == null) return
@@ -2763,18 +2763,31 @@ function key_buttons_create() {
         `bar=${record_n(r.top)}..${record_n(r.bottom)} in=${record_n(window.innerWidth)}x${record_n(window.innerHeight)} vv=${record_n(viewport?.height)} sh=${record_n(root.scrollHeight)} row=${self.shown}`
     )
   }
-  // the keys' row a moment after a resize or a rotation (the fault that is still open)
+  // the view's own events: when the last one came, and the view's height with the keys' row
+  // shown, by width, as a resize and as a scroll event last gave it
+  const record_view = e => {
+    if (self.disposed || !viewport) return
+    record.view = Date.now()
+    if (self.shown != 'keyboard') return
+    const by = e?.type == 'scroll' ? record.by_scroll : record.by_resize
+    by[Math.round(viewport.width)] = Math.round(viewport.height)
+  }
+  // the keys' row a moment after a resize or a rotation (the fault that is still open): where it
+  // stands, the place written for it, what the view says, how long ago the view last said anything,
+  // and what it said with the row shown at this width before
   const record_keys = () => {
     // one line per burst of resize events
     record_drop(record.sized)
     record.sized = record_later(1400, () => {
       record.sized = null
-      if (record.keys >= 3 || self.shown != 'keyboard') return
+      if (record.keys >= 6 || self.shown != 'keyboard') return
       record.keys++
       const r = keys.getBoundingClientRect()
+      const w = Math.round(viewport?.width ?? 0)
       console.warn(
         `kb-keys late in=${record_n(window.innerWidth)}x${record_n(window.innerHeight)} vv=${record_n(viewport?.width)}x${record_n(viewport?.height)}+${record_n(viewport?.offsetTop)}/${record_n(viewport?.pageTop)} ` +
-          `row=${record_n(r.top)}..${record_n(r.bottom)} an=${record_n(window.screen?.orientation?.angle)}`
+          `row=${record_n(r.top)}..${record_n(r.bottom)} an=${record_n(window.screen?.orientation?.angle)} top=${record_n(parseFloat(keys.style.top))} sy=${record_n(window.scrollY)} ` +
+          `ev=${record.view ? Date.now() - record.view : 'x'} mem=${record_n(record.by_resize[w])}/${record_n(record.by_scroll[w])} tall=${record_n(self.tallest?.[w])}`
       )
     })
   }
@@ -2798,7 +2811,13 @@ function key_buttons_create() {
     record.rest = record_later(300, record_top)
   }
   if (page_mode) {
-    page_listeners.push([window, 'resize', record_keys], [window, 'orientationchange', record_keys], [window, 'scroll', record_moved, { passive: true }])
+    page_listeners.push(
+      [window, 'resize', record_keys],
+      [window, 'orientationchange', record_keys],
+      [window, 'scroll', record_moved, { passive: true }],
+      [viewport, 'resize', record_view],
+      [viewport, 'scroll', record_view]
+    )
     if (typeof MutationObserver == 'function') {
       record.seen = new MutationObserver(() => record_bar())
       record.seen.observe(document.documentElement, { attributes: true, attributeFilter: ['data-key-buttons-lift', 'style'] })
