@@ -163,6 +163,31 @@ check('look: the sparkle\'s circle and shadow, white where the sparkle is blue, 
 const css = v1('key_buttons_css({ ...KEY_BUTTONS_LOOK, size: 40, gap: 9, right: 50, bottom: 3, icon: 20, color: "#eee" })')
 check('look: the stylesheet is the table\'s numbers: a changed size, gap, place, icon or colour is the rule\'s; the keyboard\'s row takes its place from the code',
   ['right: 50px; bottom: 3px;', 'gap: 9px;', 'width: 40px; height: 40px;', 'color: #eee;', 'width: 20px; height: 20px;', '.key-buttons.keyboard { right: auto; bottom: auto }'].map(rule => css.includes(rule)), [true, true, true, true, true, true])
+const default_lines = v1('key_buttons_css(KEY_BUTTONS_LOOK)').split('\n')
+const custom_kb_lines = v1('key_buttons_css({ ...KEY_BUTTONS_LOOK, size: 40, keyboard: { background: "rgba(255, 255, 255, 0.3)", pressed: "rgba(255, 255, 255, 0.4)", color: "#111", filter: "blur(6px)", shadow: "0 1px 2px black" } })').split('\n')
+check('look: keyboard row is one translucent glass capsule with webkit and standard backdrop-filter, borderless white-sign buttons and faint pressed shade, while the main row keeps its dark rules untouched',
+  [
+    look.keyboard,
+    default_lines.includes('.key-buttons.keyboard { border-radius: 16px; background: rgba(255, 255, 255, 0.25); -webkit-backdrop-filter: blur(4px) saturate(1.5); backdrop-filter: blur(4px) saturate(1.5); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35), inset 0 0 0 1px rgba(255, 255, 255, 0.09), inset 0 1px 0 rgba(255, 255, 255, 0.18), inset 0 -1px 0 rgba(255, 255, 255, 0.05) }'),
+    default_lines.includes('.key-buttons.keyboard > button { background: none; color: #fff; box-shadow: none }'),
+    default_lines.includes('.key-buttons.keyboard > button:active { background: rgba(255, 255, 255, 0.22) }'),
+    default_lines.includes('.key-buttons { position: fixed; right: 46px; bottom: 6px; z-index: 88; display: flex; gap: 6px; margin: 0; padding: 0; pointer-events: none }'),
+    default_lines.includes('.key-buttons > button { pointer-events: auto; flex: none; display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; margin: 0; padding: 0; border: 0; border-radius: 50%; background: #222; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5); color: #fff; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: manipulation; -webkit-tap-highlight-color: transparent }'),
+    default_lines.includes('.key-buttons > button:active { background: #555 }'),
+    custom_kb_lines.includes('.key-buttons.keyboard { border-radius: 20px; background: rgba(255, 255, 255, 0.3); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); box-shadow: 0 1px 2px black }'),
+    custom_kb_lines.includes('.key-buttons.keyboard > button { background: none; color: #111; box-shadow: none }'),
+    custom_kb_lines.includes('.key-buttons.keyboard > button:active { background: rgba(255, 255, 255, 0.4) }'),
+  ],
+  [
+    {
+      background: 'rgba(255, 255, 255, 0.25)',
+      pressed: 'rgba(255, 255, 255, 0.22)',
+      color: '#fff',
+      filter: 'blur(4px) saturate(1.5)',
+      shadow: '0 2px 8px rgba(0, 0, 0, 0.35), inset 0 0 0 1px rgba(255, 255, 255, 0.09), inset 0 1px 0 rgba(255, 255, 255, 0.18), inset 0 -1px 0 rgba(255, 255, 255, 0.05)',
+    },
+    true, true, true, true, true, true, true, true, true,
+  ])
 
 // ---- the reload button: the sparkle's mirror, by the sparkle's own rules in vault.md --------------
 const reload = v1('KEY_BUTTONS_RELOAD')
@@ -284,10 +309,10 @@ check('backdrop geom & frame: one right piece (w_piece 298, h_col 0, h_tot 44, t
 // ---- the keyboard's row: its place from a visual viewport -------------------------------------
 const place = view => v1('key_buttons_place(__args, 3, KEY_BUTTONS_LOOK)', view)
 check('place: above the bottom of what the keyboard leaves in view and in from its right edge: three buttons are 108 px wide',
-  [place({ offsetLeft: 0, offsetTop: 0, width: 390, height: 508 }), 3 * look.size + 2 * look.gap, look.edge, look.above], [{ left: 272, top: 470 }, 108, 10, 6])
+  [place({ offsetLeft: 0, offsetTop: 0, width: 390, height: 508 }), 3 * look.size + 2 * look.gap, look.edge, look.above], [{ left: 262, top: 476 }, 108, 20, 0])
 check('place: a view panned down or across the window takes the row with it, and a view that names no offset is at the window\'s corner',
   [place({ offsetLeft: 20, offsetTop: 336, width: 390, height: 508 }), place({ width: 390, height: 508 }), place({ offsetLeft: 0.4, offsetTop: 0.4, width: 390.3, height: 508.2 })],
-  [{ left: 292, top: 806 }, { left: 272, top: 470 }, { left: 273, top: 471 }])
+  [{ left: 282, top: 812 }, { left: 262, top: 476 }, { left: 263, top: 477 }])
 
 // ---- one press's events ------------------------------------------------------------------------
 const spec = name => [...buttons, ...above].find(b => b.name == name)
@@ -618,7 +643,7 @@ const up = [bar.hidden, keys.hidden, keys.style.left, keys.style.top]
 viewport.offsetTop = 336
 viewport.fire('scroll')
 check('controller: an editor that takes the focus changes nothing by itself; the keyboard under it hides the main row and shows its own, placed from what is left in view; a view that is panned takes the row along',
-  [focused, up, keys.className, keys.style.top], [[false, true], [true, false, '70px', '426px'], 'key-buttons keyboard spaced', '762px'])
+  [focused, up, keys.className, keys.style.top], [[false, true], [true, false, '60px', '432px'], 'key-buttons keyboard spaced', '768px'])
 check('reload: hidden while the keyboard is up', again.hidden, true)
 clock.now += 4000
 check('controller: it says what it reads: the row, the two signals, and the row\'s changes since it was drawn',
@@ -1410,7 +1435,7 @@ check('controller: the item\'s deletion removes the rows, their style and the li
   page.fire('focusin')
   own.key_buttons_caret.fn() // even the same look run again
   check('once: a keyboard that opens under a focused editor asks for ONE look, put off while the view still changes; the look scrolls the covered line clear, and no later event of that opening looks or scrolls again, the line still covered or not',
-    [asked, put_off, first, looks(), scrolled], [[1, 150, undefined, []], [3, []], [[0, 308]], 3, [[0, 308]]])
+    [asked, put_off, first, looks(), scrolled], [[1, 150, undefined, []], [3, []], [[0, 296]], 3, [[0, 296]]])
   resize(800)
   resize(464)
   own.key_buttons_caret.fn()
@@ -1431,7 +1456,7 @@ check('controller: the item\'s deletion removes the rows, their style and the li
   resize(464)
   own.key_buttons_caret.fn()
   check('once: the keyboard closed and opened again gets one more look; an opening whose look found the line clear is used all the same; a look that comes after the keyboard closed does nothing',
-    [again, used, closed, looks(), scrolled], [[4, [[0, 308], [0, 308]]], [5, 2], [6, 2], 7, [[0, 308], [0, 308], [0, 308]]])
+    [again, used, closed, looks(), scrolled], [[4, [[0, 296], [0, 296]]], [5, 2], [6, 2], 7, [[0, 296], [0, 296], [0, 296]]])
   blur(own)
   pointer.matches = false
   resize(800)
@@ -1472,7 +1497,7 @@ check('parts: as the table has them, the keyboard brings its row and the caret\'
   whole, { rows: [true, false, 8], scrolled: [], look: false, reload: [true], listening: [1, 1, 1, 1, 1] })
 check('parts: without the reload button none is drawn', scene(turned('reload_button', false)), { ...whole, reload: [] })
 check('parts: without the keyboard\'s row nothing shows above the keyboard (the main row hides as before)', scene(turned('keyboard_row', false)), { ...whole, rows: [true, true, 0] })
-check('parts: with the caret\'s scroll switched on, the keyboard\'s opening gets its one look and the covered line is scrolled clear', scene(turned('caret_clear', true)), { ...whole, scrolled: [[0, 308]], look: true })
+check('parts: with the caret\'s scroll switched on, the keyboard\'s opening gets its one look and the covered line is scrolled clear', scene(turned('caret_clear', true)), { ...whole, scrolled: [[0, 296]], look: true })
 check('parts: with the caret\'s scroll on and no row above the keyboard, the line is cleared of the keyboard alone',
   scene(turned('caret_clear', true).replace('  keyboard_row: true,', '  keyboard_row: false,')), { ...whole, rows: [true, true, 0], scrolled: [[0, 264]], look: true })
 calm()
@@ -5647,25 +5672,25 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
     const five = ['slash', 'underscore', 'outdent', 'indent', 'done']
     const four = ['slash', 'outdent', 'indent', 'done']
     const three = ['outdent', 'indent', 'done']
-    check('keyboard layout: all 8 fit spaced at >=330 (402, 390, 334, 330), packed at 318..329 (329, 320, 318); below 318 drops character suffix % -> ` -> # -> _ -> / while pinning outdent/indent/done at exact right-aligned slots at every width',
-      [402, 390, 334, 330, 329, 320, 318, 317, 292, 291, 280, 254, 242, 216, 178, 140].map(summary),
+    check('keyboard layout: all 8 fit spaced at >=350 (402, 390, 350), packed at 338..349 (349, 340, 338); below 338 drops character suffix % -> ` -> # -> _ -> / while pinning outdent/indent/done at exact right-aligned slots at every width',
+      [402, 390, 350, 349, 340, 338, 337, 334, 312, 311, 300, 274, 262, 236, 198, 160].map(summary),
       [
-        { names: all8, spaced: true, left: 82, top: 470, fits: true, released: [284, 322, 360] },
-        { names: all8, spaced: true, left: 70, top: 470, fits: true, released: [272, 310, 348] },
-        { names: all8, spaced: true, left: 14, top: 470, fits: true, released: [216, 254, 292] },
-        { names: all8, spaced: true, left: 10, top: 470, fits: true, released: [212, 250, 288] },
-        { names: all8, spaced: false, left: 21, top: 470, fits: true, released: [211, 249, 287] },
-        { names: all8, spaced: false, left: 12, top: 470, fits: true, released: [202, 240, 278] },
-        { names: all8, spaced: false, left: 10, top: 470, fits: true, released: [200, 238, 276] },
-        { names: seven, spaced: true, left: 35, top: 470, fits: true, released: [199, 237, 275] },
-        { names: seven, spaced: true, left: 10, top: 470, fits: true, released: [174, 212, 250] },
-        { names: seven, spaced: false, left: 21, top: 470, fits: true, released: [173, 211, 249] },
-        { names: seven, spaced: false, left: 10, top: 470, fits: true, released: [162, 200, 238] },
-        { names: six, spaced: true, left: 10, top: 470, fits: true, released: [136, 174, 212] },
-        { names: six, spaced: false, left: 10, top: 470, fits: true, released: [124, 162, 200] },
-        { names: five, spaced: true, left: 10, top: 470, fits: true, released: [98, 136, 174] },
-        { names: four, spaced: true, left: 10, top: 470, fits: true, released: [60, 98, 136] },
-        { names: three, spaced: true, left: 22, top: 470, fits: true, released: [22, 60, 98] },
+        { names: all8, spaced: true, left: 72, top: 476, fits: true, released: [274, 312, 350] },
+        { names: all8, spaced: true, left: 60, top: 476, fits: true, released: [262, 300, 338] },
+        { names: all8, spaced: true, left: 20, top: 476, fits: true, released: [222, 260, 298] },
+        { names: all8, spaced: false, left: 31, top: 476, fits: true, released: [221, 259, 297] },
+        { names: all8, spaced: false, left: 22, top: 476, fits: true, released: [212, 250, 288] },
+        { names: all8, spaced: false, left: 20, top: 476, fits: true, released: [210, 248, 286] },
+        { names: seven, spaced: true, left: 45, top: 476, fits: true, released: [209, 247, 285] },
+        { names: seven, spaced: true, left: 42, top: 476, fits: true, released: [206, 244, 282] },
+        { names: seven, spaced: true, left: 20, top: 476, fits: true, released: [184, 222, 260] },
+        { names: seven, spaced: false, left: 31, top: 476, fits: true, released: [183, 221, 259] },
+        { names: seven, spaced: false, left: 20, top: 476, fits: true, released: [172, 210, 248] },
+        { names: six, spaced: true, left: 20, top: 476, fits: true, released: [146, 184, 222] },
+        { names: six, spaced: false, left: 20, top: 476, fits: true, released: [134, 172, 210] },
+        { names: five, spaced: true, left: 20, top: 476, fits: true, released: [108, 146, 184] },
+        { names: four, spaced: true, left: 20, top: 476, fits: true, released: [70, 108, 146] },
+        { names: three, spaced: true, left: 32, top: 476, fits: true, released: [32, 70, 108] },
       ])
 
     // each new key's keyboard event sequence (key, code, modifiers, bubbles, cancelable, composed)
@@ -5962,11 +5987,11 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
     check('controller keyboard row: adapts across 390/334/320/310 px, ignores clicks on hidden buttons, and retires cleanly when item code changes',
       [at390, at334, at320, at310, back390, parts('keyboard').length, editor.got.length, page_exec_count],
       [
-        [all8, 'key-buttons keyboard spaced', '70px'],
-        [all8, 'key-buttons keyboard spaced', '14px'],
-        [all8, 'key-buttons keyboard', '12px'],
-        [seven, 'key-buttons keyboard spaced', '28px', true, 0],
-        [all8, 'key-buttons keyboard spaced', '70px'],
+        [all8, 'key-buttons keyboard spaced', '60px'],
+        [seven, 'key-buttons keyboard spaced', '42px'],
+        [seven, 'key-buttons keyboard spaced', '28px'],
+        [seven, 'key-buttons keyboard', '30px', true, 0],
+        [all8, 'key-buttons keyboard spaced', '60px'],
         0,
         0,
         0,
@@ -6009,9 +6034,9 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
       'scroller lookup in self.clear: absent and body scroll body alone; distinct scroller scrolls alt alone with zero stray writes to body',
       results,
       {
-        absent: [308, [[0, 308]], [], 500, 811],
-        body: [308, [[0, 308]], [], 500, 811],
-        alt: [308, [], [[0, 308]], 500, 1119],
+        absent: [296, [[0, 296]], [], 500, 811],
+        body: [296, [[0, 296]], [], 500, 811],
+        alt: [296, [], [[0, 296]], 500, 1107],
       }
     )
   }

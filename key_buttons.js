@@ -174,8 +174,23 @@ const KEY_BUTTONS_LOOK = {
   background: '#222', // the sparkle's
   pressed: '#555', // a button's background while a finger is on it
   layer: 88, // under the sparkle's menu and that menu's layer (90 and 89), over the app's own layers (10 at most)
-  above: 6, // the keyboard row's bottom edge above the keyboard: above the bottom of what the keyboard leaves in view
-  edge: 10, // the keyboard row's right edge from the right edge of what is in view (the sparkle is not shown then)
+  above: 0, // the keyboard row's bottom edge above the keyboard: at the bottom of what the keyboard leaves in view (6 until 2026-12-20: the owner, "bring them a bit closer to the keyboard")
+  edge: 20, // the keyboard row's right edge from the right edge of what is in view (the sparkle is not shown then): the system's own bar under it ends 20 from that edge in the owner's picture, and the two right edges line up (10 until 2026-12-20)
+  // the keyboard row's own buttons: black signs on a white translucent frosted glass (the owner,
+  // 2026-12-20: "black on white translucent frosted glass look"); the main row keeps the dark look
+  // ONE bar of glass holds the row's signs, as the keyboard's own bar under it does (a trial of
+  // 2026-12-20: "let me see the single bar idea too"): the row is the glass, a capsule around
+  // its round buttons, and a button shows only its sign, with a faint shade under a finger.
+  // a rim as the system's glass has it (the owner: "a border that makes them look similar to the
+  // ios liquid look", then "a bit more translucent, which should also make the edge shine effect
+  // more notable"): a light line around, a bright edge along the top, a fainter one along the bottom
+  keyboard: {
+    background: 'rgba(255, 255, 255, 0.25)',
+    pressed: 'rgba(255, 255, 255, 0.22)',
+    color: '#fff',
+    filter: 'blur(4px) saturate(1.5)',
+    shadow: '0 2px 8px rgba(0, 0, 0, 0.35), inset 0 0 0 1px rgba(255, 255, 255, 0.09), inset 0 1px 0 rgba(255, 255, 255, 0.18), inset 0 -1px 0 rgba(255, 255, 255, 0.05)',
+  },
   // the reload button, the sparkle's mirror (.vault-sparkle in vault.md: 24 px round at right 14 and
   // bottom 10, its drawing 16 px, dim at 0.45 while idle and 0.9 under a mouse): the same at the left,
   // in the icons' white, and at this item's layer (under the sparkle's menu layer, as the rows are)
@@ -733,6 +748,9 @@ function key_buttons_css(look, guests = 0, strip = 0, split = false, floor = 0, 
   return `
 .key-buttons { position: fixed; right: ${look.right}px; bottom: ${look.bottom}px; z-index: ${look.layer}; display: flex; gap: ${look.gap}px; margin: 0; padding: 0; pointer-events: none }
 .key-buttons.keyboard { right: auto; bottom: auto }
+.key-buttons.keyboard { border-radius: ${look.size / 2}px; background: ${look.keyboard.background}; -webkit-backdrop-filter: ${look.keyboard.filter}; backdrop-filter: ${look.keyboard.filter}; box-shadow: ${look.keyboard.shadow} }
+.key-buttons.keyboard > button { background: none; color: ${look.keyboard.color}; box-shadow: none }
+.key-buttons.keyboard > button:active { background: ${look.keyboard.pressed} }
 .key-buttons.keyboard.spaced > button:not([hidden]) ~ button[data-lead]:not([hidden]) { margin-left: ${look.group - look.gap}px }
 .key-buttons[hidden], .key-buttons > button[hidden] { display: none }
 .key-buttons-away :is(.key-buttons, .key-buttons-reload, .key-buttons-reset, .key-buttons-nav, .key-buttons-guests, .key-buttons-pill, .key-buttons-bg, .vault-sparkle) { display: none }
