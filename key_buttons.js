@@ -865,6 +865,8 @@ html[data-key-buttons-lift="placed"] body > [data-key-buttons]:not([data-key-but
 html[data-key-buttons-lift="away"] body > [data-key-buttons]:not([data-key-buttons="keyboard"]) { display: none }
 html[data-key-buttons-lift="placed"] body > .vault-sparkle { position: absolute; margin-bottom: calc(-1 * var(--key-buttons-lift, 0px)) }
 html[data-key-buttons-lift="away"] body:not(:has(.vault-sparkle-menu)) > .vault-sparkle { display: none }
+html[data-key-buttons-lift="placed"][data-key-buttons-moving] body > [data-key-buttons]:not([data-key-buttons="keyboard"]) { visibility: hidden }
+html[data-key-buttons-lift="placed"][data-key-buttons-moving] body:not(:has(.vault-sparkle-menu)) > .vault-sparkle { visibility: hidden }
 `
 }
 
@@ -2813,11 +2815,19 @@ function key_buttons_create() {
         glass_press.dragged = true
       }
     }
-    if (!base) {
+    // ... and for 800 ms after the view last read zoomed (the owner, same day: it "flickers in wrong
+    // position momentarily ... after pinch zoom out back to actual size, then jumps to correct position"):
+    // at the end of a pinch back out the browser overshoots at a scale of 1 (their window read 736 and
+    // 823 wide for its 669, with every base condition met), and the toolbar was shown fixed in that state
+    const zoomed = lift_zoomed()
+    if (zoomed) lift.zoomed = Date.now()
+    const settling = !zoomed && lift.zoomed != null && Date.now() - lift.zoomed < 800
+    if (!base || settling) {
       lift.blind = false
       lift.bad = null
-      if (lift_zoomed()) lift_away_hold()
+      if (zoomed || settling) lift_away_hold()
       else lift_fixed()
+      if (settling) page_arm(lift, 820 - (Date.now() - lift.zoomed), lift_check)
       return true
     }
     if (block == 2) {
@@ -3095,8 +3105,10 @@ function key_buttons_create() {
   const page_scroll_flush = () => {
     const visual = page_scroll_visual
     page_scroll_cancel()
+    delete document.documentElement.dataset.keyButtonsMoving // preview look 18
     if (self.disposed) return
     record_scrolled(visual) // preview only
+    place_rec_later() // preview only
     if (visual) {
       if (keys.hidden && aside_probe()) return
       lift_moved()
@@ -3113,7 +3125,16 @@ function key_buttons_create() {
     page_scroll_timer?.unref?.()
   }
   const page_vscroll = () => page_scroll_defer(true)
-  const page_wscroll = () => page_scroll_defer(false)
+  // PREVIEW LOOK 18: a placed toolbar is a piece of the page, so a scroll that the app makes itself (a
+  // tag, an arrow) carries it along until the deferred pass hides it. The owner (2026-12-21): "flickers
+  // in wrong position momentarily ... then jumps to correct position", and "this actually seems to happen
+  // in other programmatic scrolls like navigating to children via tags or arrows". It is hidden within
+  // the scroll's own dispatch by ONE attribute write; nothing is read here (a read in this dispatch costs
+  // WebKit its place-keeping), and the deferred pass, which decides as before, takes the mark off
+  const page_wscroll = () => {
+    if (!self.disposed && lift.state == 'placed') document.documentElement.dataset.keyButtonsMoving = ''
+    page_scroll_defer(false)
+  }
   const page_resized = () => {
     lift.peak = 0
     lift_moved()
@@ -3138,8 +3159,10 @@ function key_buttons_create() {
   const page_stop = () => {
     if (!page_mode) return
     record_stop() // preview only
+    place_rec_stop() // preview only
     for (const [el, type, fn, opt] of page_listeners) el?.removeEventListener?.(type, fn, opt)
     page_scroll_cancel()
+    delete document.documentElement.dataset.keyButtonsMoving // preview look 18
     aside_clear()
     page_later(aside, [])
     clearTimeout(lift.back)
@@ -3247,6 +3270,122 @@ function key_buttons_create() {
       record.seen.observe(document.documentElement, { attributes: true, attributeFilter: ['data-key-buttons-lift', 'style'] })
     }
   }
+  // PREVIEW ONLY, NOT FOR LANDING: the owner's note of 2026-12-21 on the split view. A window that
+  // loses the app's focus to the other window takes the focus off its text input (the app's own
+  // step), "but sometimes fails to remove the keyboard". What this window reads at such a defocus
+  // and shortly after, as numbers: two lines for each, at most six defocuses per load. A defocus
+  // within 700 ms of a touch in this window is the owner's own and is left out. It reads the two
+  // heights only, outside any scroll dispatch, and changes nothing. It is called from the item's own
+  // focusout handler (`left`), so the page gets no second listener for that event.
+  const blur_rec = { n: 0, touch: 0, store: 0, timers: new Set() }
+  const blur_rec_heights = () => `${Math.round(window.innerHeight)}/${viewport ? Math.round(viewport.height) : 'x'}`
+  const blur_rec_focus = () => (document.hasFocus?.() ? 1 : 0)
+  const blur_rec_touch = e => {
+    if (e?.isTrusted !== false) blur_rec.touch = Date.now()
+  }
+  const blur_rec_store = () => {
+    blur_rec.store = Date.now()
+  }
+  const blur_rec_out = e => {
+    try {
+      if (self.disposed || blur_rec.n >= 6 || e?.isTrusted === false || e?.relatedTarget) return
+      const field = e?.target
+      if (field?.tagName != 'TEXTAREA' || typeof field.id != 'string' || !field.id.startsWith('textarea-')) return
+      const now = Date.now()
+      const touched = blur_rec.touch ? now - blur_rec.touch : -1
+      if (touched >= 0 && touched < 700) return
+      const n = ++blur_rec.n
+      const stored = blur_rec.store ? now - blur_rec.store : -1
+      const seen = document.visibilityState == 'visible' ? 1 : 0
+      console.warn(`kb-blur ${n} t=${touched} st=${stored} hf=${blur_rec_focus()} vis=${seen} h=${blur_rec_heights()} row=${self.shown ?? 'none'}`)
+      const later = []
+      for (const ms of [400, 1500, 4000]) {
+        const timer = setTimeout(() => {
+          blur_rec.timers.delete(timer)
+          if (self.disposed) return
+          const active = document.activeElement
+          const kind = !active || active == document.body ? 'b' : active.tagName == 'TEXTAREA' ? 't' : 'o'
+          later.push(`${ms}:${kind}${blur_rec_focus()}:${blur_rec_heights()}`)
+          if (ms == 4000) console.warn(`kb-blur+ ${n} ${later.join(' ')}`)
+        }, ms)
+        timer?.unref?.()
+        blur_rec.timers.add(timer)
+      }
+    } catch {} // (a recorder must never stop the handler that calls it)
+  }
+  const blur_rec_stop = () => {
+    for (const timer of blur_rec.timers) clearTimeout(timer)
+    blur_rec.timers.clear()
+    document.removeEventListener?.('touchstart', blur_rec_touch, true)
+    window.removeEventListener?.('storage', blur_rec_store)
+  }
+  if (key_buttons_device(window)) {
+    document.addEventListener?.('touchstart', blur_rec_touch, { capture: true, passive: true })
+    window.addEventListener?.('storage', blur_rec_store)
+  }
+  // PREVIEW ONLY, NOT FOR LANDING: does the browser hold the reader's place when the page changes
+  // above them? The owner (2026-12-21, Page mode): "page shift down as a new todo/notification came
+  // in", with the list "fully out of view", "very reproducible both ways (remove or add row)". One
+  // line at the start says whether the browser knows the property at all and what the root says;
+  // then at most eight lines, one for each change of the page's height by 8 px or more while no
+  // finger is down: how far the page's position moved (`dy`) and how far an element that stood near
+  // the view's top moved in the view (`dt`). Held: dy follows dh and dt stays 0. Not held: dy 0
+  // and dt follows dh. A change below the reader: both 0. `p` is how far the view stands below the
+  // top of the browser's own window at that moment. It reads at rest and in its observer's
+  // callback only, never in a scroll's dispatch, and changes nothing.
+  const place_rec = { n: 0, ref: null, top: 0, sy: 0, h: 0, timer: null, seen: null }
+  const place_rec_n = x => (typeof x == 'number' && Number.isFinite(x) ? Math.round(x) : 'x')
+  const place_rec_note = () => {
+    place_rec.timer = null
+    if (self.disposed) return
+    try {
+      const x = Math.round(window.innerWidth / 2)
+      const y = Math.round(Math.max(0, viewport?.offsetTop ?? 0) + 80)
+      const found = document.elementFromPoint?.(x, y)
+      place_rec.ref = found && found !== document.documentElement && found !== document.body ? found : null
+      place_rec.top = place_rec.ref ? place_rec.ref.getBoundingClientRect().top : 0
+      place_rec.sy = window.scrollY
+      place_rec.h = document.documentElement.scrollHeight
+    } catch {}
+  }
+  // (a scroll's deferred pass calls this: the note is taken once the scroll rests)
+  const place_rec_later = () => {
+    if (self.disposed) return
+    clearTimeout(place_rec.timer)
+    place_rec.timer = setTimeout(place_rec_note, 300)
+    place_rec.timer?.unref?.()
+  }
+  const place_rec_sized = () => {
+    if (self.disposed || place_rec.n >= 8) return
+    try {
+      if (page_touching || place_rec.timer != null || !place_rec.ref?.isConnected) return place_rec_later()
+      const dh = document.documentElement.scrollHeight - place_rec.h
+      if (Math.abs(dh) < 8) return
+      const dy = window.scrollY - place_rec.sy
+      const dt = place_rec.ref.getBoundingClientRect().top - place_rec.top
+      console.warn(`kb-place ${++place_rec.n} dh=${place_rec_n(dh)} dy=${place_rec_n(dy)} dt=${place_rec_n(dt)} sy=${place_rec_n(place_rec.sy)} at=${place_rec_n(place_rec.top)} p=${place_rec_n(viewport?.offsetTop)} in=${place_rec_n(window.innerWidth)}x${place_rec_n(window.innerHeight)}`)
+      place_rec_note()
+    } catch {}
+  }
+  const place_rec_stop = () => {
+    clearTimeout(place_rec.timer)
+    place_rec.timer = null
+    place_rec.seen?.disconnect?.()
+    place_rec.seen = null
+    place_rec.ref = null
+  }
+  if (page_mode && key_buttons_device(window)) {
+    try {
+      const anchor = el => (el ? (getComputedStyle(el).overflowAnchor ?? 'x') : 'x')
+      const known = window.CSS?.supports?.('overflow-anchor', 'auto') ? 1 : 0
+      console.warn(`kb-place0 known=${known} root=${anchor(document.documentElement)} body=${anchor(document.body)}`)
+      if (typeof ResizeObserver == 'function' && document.body) {
+        place_rec.seen = new ResizeObserver(place_rec_sized)
+        place_rec.seen.observe(document.body)
+      }
+      place_rec_later()
+    } catch {}
+  }
   const look = () => self.show()
   const comp_start = e => {
     turn_stop(e)
@@ -3257,6 +3396,7 @@ function key_buttons_create() {
     else composing.clear()
   }
   const left = e => {
+    blur_rec_out(e) // preview only
     key_drop_editor(e?.target)
     comp_end(e)
     if (!turn.busy) turn_stop(e) // a focus that leaves by anything but the round trip itself
@@ -3602,6 +3742,7 @@ function key_buttons_create() {
     viewport?.removeEventListener('resize', look)
     if (!page_mode) viewport?.removeEventListener('scroll', look)
     page_stop()
+    blur_rec_stop() // preview only
     device?.removeEventListener?.('change', look)
     document.removeEventListener('focusin', look, true)
     document.removeEventListener('focusout', left, true)
