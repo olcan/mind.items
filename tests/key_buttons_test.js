@@ -25,14 +25,14 @@ const check = (name, actual, expected) => {
 // ---- a fake page: nodes with listeners, the window's viewport and pointer, the app's task seam
 const log = []
 class FakeNode {
-  constructor(tag) { Object.assign(this, { tag, children: [], parent: null, listeners: {}, dataset: {}, attrs: {}, style: {}, hidden: false, got: [] }) }
+  constructor(tag) { Object.assign(this, { tag, children: [], parent: null, listeners: {}, listenerOpts: {}, dataset: {}, attrs: {}, style: {}, hidden: false, got: [] }) }
   get tagName() { return this.tag.toUpperCase() }
   appendChild(child) { child.parent = this; this.children.push(child); if (child.dataset.keyButtons) log.push('+' + child.dataset.keyButtons + (child.hidden ? ' hidden' : '')); return child }
   remove() { if (!this.parent) return; this.parent.children = this.parent.children.filter(c => c !== this); this.parent = null; log.push('-' + this.dataset.keyButtons) }
   get childElementCount() { return this.children.length }
   replaceChildren(...nodes) { for (const child of this.children) child.parent = null; this.children = []; for (const node of nodes) this.appendChild(node) }
-  addEventListener(type, fn) { (this.listeners[type] ??= []).push(fn) }
-  removeEventListener(type, fn) { this.listeners[type] = (this.listeners[type] ?? []).filter(f => f !== fn) }
+  addEventListener(type, fn, opt) { (this.listeners[type] ??= []).push(fn); (this.listenerOpts[type] ??= []).push([fn, opt]) }
+  removeEventListener(type, fn) { this.listeners[type] = (this.listeners[type] ?? []).filter(f => f !== fn); this.listenerOpts[type] = (this.listenerOpts[type] ?? []).filter(([f]) => f !== fn) }
   setAttribute(name, value) { this.attrs[name] = value }
   contains(node) { for (let n = node; n; n = n.parent) if (n === this) return true; return false }
   get classList() {
@@ -169,14 +169,14 @@ check('look: keyboard row is one translucent glass capsule with webkit and stand
   [
     look.keyboard,
     default_lines.includes('.key-buttons.keyboard { border-radius: 16px; background: rgba(255, 255, 255, 0.25); -webkit-backdrop-filter: blur(4px) saturate(1.5); backdrop-filter: blur(4px) saturate(1.5); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35), inset 0 0 0 1px rgba(255, 255, 255, 0.09), inset 0 1px 0 rgba(255, 255, 255, 0.18), inset 0 -1px 0 rgba(255, 255, 255, 0.05) }'),
-    default_lines.includes('.key-buttons.keyboard > button { background: none; color: #fff; box-shadow: none }'),
-    default_lines.includes('.key-buttons.keyboard > button:active { background: rgba(255, 255, 255, 0.22) }'),
+    default_lines.includes('.key-buttons.keyboard > button { position: relative; isolation: isolate; box-sizing: content-box; border-radius: 0; padding: 0 3px; background: none; color: #fff; box-shadow: none; touch-action: none }'),
+    default_lines.includes(".key-buttons.keyboard > button:active::before { content: ''; position: absolute; z-index: -1; top: 0; left: 3px; width: 32px; height: 32px; border-radius: 50%; background: rgba(255, 255, 255, 0.22); pointer-events: none }"),
     default_lines.includes('.key-buttons { position: fixed; right: 46px; bottom: 6px; z-index: 88; display: flex; gap: 6px; margin: 0; padding: 0; pointer-events: none }'),
     default_lines.includes('.key-buttons > button { pointer-events: auto; flex: none; display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; margin: 0; padding: 0; border: 0; border-radius: 50%; background: #222; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5); color: #fff; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: manipulation; -webkit-tap-highlight-color: transparent }'),
     default_lines.includes('.key-buttons > button:active { background: #555 }'),
     custom_kb_lines.includes('.key-buttons.keyboard { border-radius: 20px; background: rgba(255, 255, 255, 0.3); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); box-shadow: 0 1px 2px black }'),
-    custom_kb_lines.includes('.key-buttons.keyboard > button { background: none; color: #111; box-shadow: none }'),
-    custom_kb_lines.includes('.key-buttons.keyboard > button:active { background: rgba(255, 255, 255, 0.4) }'),
+    custom_kb_lines.includes('.key-buttons.keyboard > button { position: relative; isolation: isolate; box-sizing: content-box; border-radius: 0; padding: 0 3px; background: none; color: #111; box-shadow: none; touch-action: none }'),
+    custom_kb_lines.includes(".key-buttons.keyboard > button:active::before { content: ''; position: absolute; z-index: -1; top: 0; left: 3px; width: 40px; height: 40px; border-radius: 50%; background: rgba(255, 255, 255, 0.4); pointer-events: none }"),
   ],
   [
     {
@@ -6415,13 +6415,15 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
       s1.scroll(0, 0, 0)
       s1r.push([s1.state(), s1.prop()])
       s1.ctrl.dispose()
+      // Re-pinned for Look 12: returning from placed to p=0 stays away until rest instead of
+      // restoring fixed mid-scroll (indices 2 and 17 changed from ['', null] to ['away', null]).
       check(
         'page lift startup & transitions: nonzero startup, 0->235->469->0, constant-p T move, duplicates, interrupted rest, two fingers, cancel, immediate & late fix (<=64px / >64px), no stray writes',
         s1r,
         [
           'away',
           ['placed', '235px'],
-          ['', null],
+          ['away', null],
           [0, 0],
           'away',
           [0, 0],
@@ -6436,7 +6438,7 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
           ['placed', '900px'],
           'away',
           ['placed', '1050px'],
-          ['', null],
+          ['away', null],
         ]
       )
     }
@@ -6523,6 +6525,8 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
       leftBtn.fire('click', { detail: 1, pointerType: 'touch' })
       const cancelKeys = s2.pDoc.body.got.length
       s2.ctrl.dispose()
+      // Re-pinned for Look 12: restoredRelease (50 ms after release) and restoredCancel (right
+      // after pointercancel) remain away until measured at rest (450 ms / 400 ms).
       check(
         'page lift B2: away hides boxes & glass (self.away independent), hidden-page press defers return to fixed through zero until release/cancel, dragged button (scroll/cancel) blocks delayed click',
         [
@@ -6536,7 +6540,7 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
           dragKeys,
           cancelKeys,
         ],
-        [[0, 0, false], [0, 0, 0, 0], 'away', 'away', '', 'away', '', 0, 0]
+        [[0, 0, false], [0, 0, 0, 0], 'away', 'away', 'away', 'away', 'away', 0, 0]
       )
     }
 
@@ -6775,6 +6779,8 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
       sd.ctrl.dispose()
       sd.resetWrites()
       sd.advance(5000)
+      // Re-pinned for Look 13: focusing an editable with the keyboard down keeps self.shown ==
+      // 'main', so excl[5] stays 'placed' instead of falling back to fixed ''.
       check(
         'page lift exclusions, rotation & dispose: non-coarse/hidden/zoom/width/non-finite stay fixed, orientationchange rechecks, dispose mid-wait clears state/observer/timers/listeners',
         [
@@ -6792,7 +6798,7 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
             (sd.pDoc.listeners.touchstart ?? []).length,
           ],
         ],
-        [['', '', '', '', '', ''], 'placed', 'away', ['', null, 0, true, [0, 0], 0, 0, 0]]
+        [['', '', '', '', '', 'placed'], 'placed', 'away', ['', null, 0, true, [0, 0], 0, 0, 0]]
       )
     }
 
@@ -7583,6 +7589,8 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
       const ckVis = m1.pDoc.fire('click', { target: under, clientX: 166, clientY: 909, detail: 1 })
       m1.ctrl.dispose()
 
+      // Re-pinned for Look 12: stateAfter50 stays 'away' because returning to fixed at p=0 waits
+      // for rest rather than firing immediately when lift.back runs at 50 ms.
       check(
         'page lift M1: exposed-page press while away records lift_away before pending zero scroll restores glass, while visible toolbar still flushes to hide',
         [
@@ -7594,7 +7602,7 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
         [
           ['placed', 'away', 0],
           [0, 0, 0, 0],
-          ['away', 'away', 'away', ''],
+          ['away', 'away', 'away', 'away'],
           ['away', 0, 0],
         ]
       )
@@ -7774,6 +7782,1738 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
         'page lift M3: manual flush cancels its timeout handle so timers clear immediately, next burst runs once, and dispose leaves zero timers',
         [m3TimersAfterPress, m3NextWinBurst, m3TimersAfterRelease, m3NextVisBurst, m3TimersAtDispose],
         [0, [1, 0], 0, [1, 0], 0]
+      )
+    }
+
+    // 18. Look 12 CSS: sparkle follows placed and away via :not([aria-expanded="true"]) (no :has)
+    {
+      const css = v1('key_buttons_css(KEY_BUTTONS_LOOK)')
+      check(
+        'page lift Look 12 css: sparkle follows placed and away via aria-expanded (no body :has)',
+        [
+          css.includes('html[data-key-buttons-lift="placed"] body > .vault-sparkle { position: absolute; margin-bottom: calc(-1 * var(--key-buttons-lift, 0px)) }'),
+          css.includes('html[data-key-buttons-lift="away"] body > .vault-sparkle:not([aria-expanded="true"]) { display: none }'),
+          css.includes(':has(.vault-sparkle-menu)'),
+        ],
+        [true, true, false]
+      )
+    }
+
+    // 19. Look 12 toolbar drag: 8 px boundary (placed & fixed-in-prone), held button & delayed click,
+    //     uncancelled move, drag through zero, release vs cancel, rest timing (450/400 ms), fresh
+    //     rest on later scroll, unaffected keys/overlays, cheap eligibility (0 overlay queries),
+    //     no wasted timer while touching, and touchmove listener disposal
+    {
+      // Placed bar: 7.9 px keeps placed and allows Left tap; exact 8 px hides immediately, leaves
+      // touchmove uncancelled, drops delayed click, holds no settle timer while touching, and
+      // returns placed at 400 ms after release (and restarts settling on a later scroll).
+      const d1 = mkPage({ p: 469, pt: 600, sy: 600, vh: 462 })
+      d1.advance(400)
+      const leftBtn = d1.bar.children.find(b => b.dataset.key == 'left')
+      leftBtn.getBoundingClientRect = () => ({ left: 150, right: 182, top: 893, bottom: 925, width: 32, height: 32 })
+      d1.pDoc.body.got.length = 0
+      d1.pDoc.fire('pointerdown', { target: leftBtn, clientX: 166, clientY: 909, pointerType: 'touch', isPrimary: true })
+      d1.pDoc.fire('touchstart', { target: leftBtn, touches: [{ clientX: 166, clientY: 909 }] })
+      d1.pDoc.fire('touchmove', { target: leftBtn, touches: [{ clientX: 173.9, clientY: 909 }] })
+      const at79 = d1.state()
+      d1.pDoc.fire('pointerup', { target: leftBtn, clientX: 173.9, clientY: 909, pointerType: 'touch', isPrimary: true })
+      d1.pDoc.fire('touchend', { target: leftBtn, touches: [] })
+      leftBtn.fire('click', { detail: 1, pointerType: 'touch' })
+      const keysAt79 = d1.pDoc.body.got.length
+
+      d1.pDoc.body.got.length = 0
+      d1.pDoc.fire('pointerdown', { target: leftBtn, clientX: 166, clientY: 909, pointerType: 'touch', isPrimary: true })
+      d1.pDoc.fire('touchstart', { target: leftBtn, touches: [{ clientX: 166, clientY: 909 }] })
+      const mv8 = d1.pDoc.fire('touchmove', { target: leftBtn, touches: [{ clientX: 166, clientY: 901 }] })
+      const at8 = d1.state()
+      const mvPassive = [mv8.prevented, mv8.stopped]
+      const timersWhileDown = d1.timers.size
+      d1.advance(1000)
+      const stillAwayDown = d1.state()
+      d1.pDoc.fire('pointerup', { target: leftBtn, clientX: 166, clientY: 901, pointerType: 'touch', isPrimary: true })
+      d1.pDoc.fire('touchend', { target: leftBtn, touches: [] })
+      leftBtn.fire('click', { detail: 1, pointerType: 'touch' })
+      const keysAt8 = d1.pDoc.body.got.length
+      d1.advance(399)
+      const before400 = d1.state()
+      d1.advance(1)
+      const at400 = d1.state()
+
+      // Drag through zero + release vs cancel + fresh rest on later scroll
+      d1.pDoc.fire('touchstart', { target: d1.pDoc.body, touches: [{ clientX: 50, clientY: 300 }] })
+      d1.pDoc.fire('touchmove', { target: d1.pDoc.body, touches: [{ clientX: 50, clientY: 292 }] })
+      d1.scroll(0, 0, 0)
+      const midZero = d1.state()
+      d1.pDoc.fire('touchend', { target: d1.pDoc.body, touches: [] })
+      d1.advance(200)
+      d1.scroll(0, 10, 10)
+      d1.advance(399)
+      const freshBefore = d1.state()
+      d1.advance(1)
+      const freshAfter = d1.state()
+
+      // Cancel variant: placed -> 8 px drag -> pointercancel + touchcancel -> delayed click dropped,
+      // returns placed at 400 ms after touchcancel
+      d1.scroll(469, 600, 600)
+      d1.advance(400)
+      d1.pDoc.body.got.length = 0
+      d1.pDoc.fire('pointerdown', { target: leftBtn, clientX: 166, clientY: 909, pointerType: 'touch', isPrimary: true })
+      d1.pDoc.fire('touchstart', { target: leftBtn, touches: [{ clientX: 166, clientY: 909 }] })
+      d1.pDoc.fire('touchmove', { target: leftBtn, touches: [{ clientX: 166, clientY: 901 }] })
+      d1.pDoc.fire('pointercancel', { target: leftBtn, pointerType: 'touch', isPrimary: true })
+      d1.pDoc.fire('touchcancel', { target: leftBtn, touches: [] })
+      leftBtn.fire('click', { detail: 1, pointerType: 'touch' })
+      const cancelKeys = d1.pDoc.body.got.length
+      d1.advance(399)
+      const cancelBefore = d1.state()
+      d1.advance(1)
+      const cancelAfter = d1.state()
+
+      // Exposed-page press through zero (B2 rest timing: 450 ms after release, 400 ms after cancel)
+      const under = new FakeNode('div')
+      d1.scroll(469, 650, 650)
+      d1.pDoc.fire('pointerdown', { target: under, clientX: 200, clientY: 910, pointerType: 'touch', isPrimary: true })
+      d1.pDoc.fire('touchstart', { target: under, touches: [{ clientX: 200, clientY: 910 }] })
+      d1.scroll(0, 0, 0)
+      d1.pDoc.fire('pointerup', { target: under, clientX: 200, clientY: 910, pointerType: 'touch', isPrimary: true })
+      d1.pDoc.fire('touchend', { target: under, touches: [] })
+      d1.advance(449)
+      const b2At449 = d1.state()
+      d1.advance(1)
+      const b2At450 = d1.state()
+
+      d1.scroll(469, 650, 650)
+      d1.pDoc.fire('pointerdown', { target: under, clientX: 200, clientY: 910, pointerType: 'touch', isPrimary: true })
+      d1.scroll(0, 0, 0)
+      d1.pDoc.fire('pointercancel', { target: under, pointerType: 'touch', isPrimary: true })
+      d1.advance(399)
+      const b2Cancel399 = d1.state()
+      d1.advance(1)
+      const b2Cancel400 = d1.state()
+
+      // Fixed bar in a prone window: 7.9 px stays fixed, 8 px hides; fresh non-prone window stays fixed
+      const freshWin = mkPage({ p: 0, pt: 0, sy: 0, vh: 931 })
+      freshWin.pDoc.fire('touchstart', { target: freshWin.pDoc.body, touches: [{ clientX: 50, clientY: 300 }] })
+      freshWin.pDoc.fire('touchmove', { target: freshWin.pDoc.body, touches: [{ clientX: 50, clientY: 280 }] })
+      const freshFixedDrag = freshWin.state()
+      freshWin.pDoc.fire('touchend', { target: freshWin.pDoc.body, touches: [] })
+      freshWin.ctrl.dispose()
+
+      // d1 is now fixed at p=0 AND still prone (came from p=469): 7.9 px stays '', 8 px hides
+      d1.pDoc.fire('touchstart', { target: d1.pDoc.body, touches: [{ clientX: 50, clientY: 300 }] })
+      d1.pDoc.fire('touchmove', { target: d1.pDoc.body, touches: [{ clientX: 50, clientY: 292.1 }] })
+      const proneFixed79 = d1.state()
+      d1.pDoc.fire('touchmove', { target: d1.pDoc.body, touches: [{ clientX: 50, clientY: 292 }] })
+      const proneFixed8 = d1.state()
+      d1.pDoc.fire('touchend', { target: d1.pDoc.body, touches: [] })
+      d1.advance(400)
+
+      // Cheap eligibility before overlay query on fixed drag: with Talker sheet or non-main shown
+      // in a prone fixed window, 100 over-threshold touchmoves make 0 overlay queries and leave bar fixed
+      d1.scroll(469, 600, 600)
+      d1.advance(400)
+      d1.scroll(0, 0, 0)
+      d1.advance(400)
+      d1.pWin._key_buttons_pill = { name: 'voice', icon: 'M8 2v12', on: true, sheet: true, label: 'Talk', press: () => {} }
+      d1.ctrl.pill()
+      d1.pDoc.fire('touchstart', { target: d1.pDoc.body, touches: [{ clientX: 50, clientY: 300 }] })
+      d1.resetCounts()
+      for (let i = 0; i < 100; i++) {
+        d1.pDoc.fire('touchmove', { target: d1.pDoc.body, touches: [{ clientX: 50, clientY: 280 - i }] })
+      }
+      const sheetDragOverlays = d1.counts()[0]
+      const sheetDragState = d1.state()
+      d1.pDoc.fire('touchend', { target: d1.pDoc.body, touches: [] })
+      d1.pWin._key_buttons_pill = null
+      d1.ctrl.pill()
+
+      // Also non-main shown (non-coarse / hidden): 100 over-threshold moves = 0 overlay queries
+      d1.pPtr.matches = false
+      d1.pPtr.fire('change')
+      d1.pDoc.fire('touchstart', { target: d1.pDoc.body, touches: [{ clientX: 50, clientY: 300 }] })
+      d1.resetCounts()
+      for (let i = 0; i < 100; i++) {
+        d1.pDoc.fire('touchmove', { target: d1.pDoc.body, touches: [{ clientX: 50, clientY: 280 - i }] })
+      }
+      const nonMainOverlays = d1.counts()[0]
+      d1.pDoc.fire('touchend', { target: d1.pDoc.body, touches: [] })
+
+      // Disposal removes touchmove listener and leaves 0 timers on later move
+      d1.ctrl.dispose()
+      const moveListenersAfterDispose = (d1.pDoc.listeners.touchmove ?? []).length
+      d1.pDoc.fire('touchmove', { target: d1.pDoc.body, touches: [{ clientX: 50, clientY: 200 }] })
+      const timersAfterDispose = d1.timers.size
+
+      check(
+        'page lift Look 12 drag: 8 px boundary, delayed click, passive move, no mid-touch timer, drag through zero, release vs cancel, fresh rest, fixed prone vs fresh, cheap eligibility (0 overlay queries), dispose',
+        [
+          [at79, keysAt79, at8, mvPassive, timersWhileDown, stillAwayDown, keysAt8, before400, at400],
+          [midZero, freshBefore, freshAfter],
+          [cancelKeys, cancelBefore, cancelAfter],
+          [b2At449, b2At450, b2Cancel399, b2Cancel400],
+          [freshFixedDrag, proneFixed79, proneFixed8],
+          [sheetDragOverlays, sheetDragState, nonMainOverlays],
+          [moveListenersAfterDispose, timersAfterDispose],
+        ],
+        [
+          ['placed', 2, 'away', [0, 0], 0, 'away', 0, 'away', 'placed'],
+          ['away', 'away', ''],
+          [0, 'away', 'placed'],
+          ['away', '', 'away', ''],
+          ['', '', 'away'],
+          [0, '', 0],
+          [0, 0],
+        ]
+      )
+    }
+
+    // 20. Multi-touch / departed finger & untrusted touch samples (toolbar and keys row)
+    {
+      // Toolbar: second touch clears origin until all fingers lift; remaining finger moving 1 px
+      // (101 px from departed finger) does not hide placed bar; fresh single finger after lift hides.
+      const mt = mkPage({ p: 469, pt: 600, sy: 600, vh: 462 })
+      mt.advance(400)
+      mt.pDoc.fire('touchstart', { target: mt.pDoc.body, touches: [{ clientX: 50, clientY: 200 }] })
+      mt.pDoc.fire('touchstart', {
+        target: mt.pDoc.body,
+        touches: [
+          { clientX: 50, clientY: 200 },
+          { clientX: 150, clientY: 200 },
+        ],
+      })
+      mt.pDoc.fire('touchend', { target: mt.pDoc.body, touches: [{ clientX: 150, clientY: 200 }] })
+      mt.pDoc.fire('touchmove', { target: mt.pDoc.body, touches: [{ clientX: 151, clientY: 200 }] })
+      const barAfterDeparted1px = mt.state()
+      mt.pDoc.fire('touchmove', { target: mt.pDoc.body, touches: [{ clientX: 170, clientY: 200 }] })
+      const barAfterDeparted20px = mt.state()
+      mt.pDoc.fire('touchend', { target: mt.pDoc.body, touches: [] })
+      mt.pDoc.fire('touchstart', { target: mt.pDoc.body, touches: [{ clientX: 170, clientY: 200 }] })
+      mt.pDoc.fire('touchmove', { target: mt.pDoc.body, touches: [{ clientX: 170, clientY: 192 }] })
+      const barAfterFreshDrag = mt.state()
+      mt.pDoc.fire('touchend', { target: mt.pDoc.body, touches: [] })
+      mt.advance(400)
+
+      // Untrusted touchmove must not hide placed bar or invalidate a real held button press;
+      // untrusted touchend must not arm settle while a real finger is still down.
+      const leftBtn = mt.bar.children.find(b => b.dataset.key == 'left')
+      leftBtn.getBoundingClientRect = () => ({ left: 150, right: 182, top: 893, bottom: 925, width: 32, height: 32 })
+      mt.pDoc.body.got.length = 0
+      mt.pDoc.fire('pointerdown', { target: leftBtn, clientX: 166, clientY: 909, pointerType: 'touch', isPrimary: true })
+      mt.pDoc.fire('touchstart', { target: leftBtn, touches: [{ clientX: 166, clientY: 909 }] })
+      mt.pDoc.fire('touchmove', { target: leftBtn, touches: [{ clientX: 166, clientY: 850 }], isTrusted: false })
+      const barAfterFakeMove = mt.state()
+      mt.pDoc.fire('pointerup', { target: leftBtn, clientX: 166, clientY: 909, pointerType: 'touch', isPrimary: true })
+      mt.pDoc.fire('touchend', { target: leftBtn, touches: [] })
+      leftBtn.fire('click', { detail: 1, pointerType: 'touch' })
+      const keysAfterFakeMove = mt.pDoc.body.got.length
+
+      // Synthetic touchstart ignored, synthetic touchend while real finger down ignored
+      mt.pDoc.fire('touchstart', { target: mt.pDoc.body, touches: [{ clientX: 10, clientY: 10 }], isTrusted: false })
+      mt.pDoc.fire('touchmove', { target: mt.pDoc.body, touches: [{ clientX: 10, clientY: 50 }] })
+      const barAfterFakeStart = mt.state()
+      mt.pDoc.fire('touchstart', { target: mt.pDoc.body, touches: [{ clientX: 50, clientY: 200 }] })
+      mt.pDoc.fire('touchmove', { target: mt.pDoc.body, touches: [{ clientX: 50, clientY: 192 }] })
+      mt.pDoc.fire('touchend', { target: mt.pDoc.body, touches: [], isTrusted: false })
+      mt.advance(500)
+      const stillAwayAfterFakeEnd = mt.state()
+      mt.pDoc.fire('touchend', { target: mt.pDoc.body, touches: [] })
+      mt.advance(400)
+      const backAfterRealEnd = mt.state()
+      mt.ctrl.dispose()
+
+      check(
+        'page lift multi-touch & untrusted: second touch clears origin until all lift, departed finger never compared, untrusted move/start/end ignored and preserves held press',
+        [
+          [barAfterDeparted1px, barAfterDeparted20px, barAfterFreshDrag],
+          [barAfterFakeMove, keysAfterFakeMove, barAfterFakeStart, stillAwayAfterFakeEnd, backAfterRealEnd],
+        ],
+        [
+          ['placed', 'placed', 'away'],
+          ['placed', 2, 'placed', 'away', 'placed'],
+        ]
+      )
+    }
+
+    // 21. Look 13 keys row drag hide, key vs page start, departed finger, held key under another
+    //     contact (both finger-first and pen-first orders), untrusted move, cancel, fresh rest,
+    //     and focused editable with keyboard down (dismissal, early & late reopening)
+    {
+      const mkKeys = () => {
+        const sk = mkPage({ w: 669, ih: 931, ch: 931, vh: 460 })
+        const mb = Object.assign(boxed('textarea', 'textarea-mindbox'), { value: 'a' })
+        sk.pDoc.activeElement = mb
+        sk.pView.fire('resize')
+        sk.pDoc.fire('focusin')
+        const slash = sk.ctrl.keys.children.find(b => b.dataset.key == 'slash')
+        slash.getBoundingClientRect = () => ({ left: 300, right: 332, top: 428, bottom: 460, width: 32, height: 32 })
+        return { sk, mb, slash }
+      }
+
+      // Off-row threshold (7.9 px stays, 8 px hides with zero scroll), no mid-touch timer,
+      // cancel & release return at 400 ms, fresh rest on visual scroll
+      const { sk: k1, mb: mb1, slash: slash1 } = mkKeys()
+      k1.advance(1200)
+      k1.pDoc.fire('touchstart', { target: k1.pDoc.body, touches: [{ clientX: 50, clientY: 200 }] })
+      k1.pDoc.fire('touchmove', { target: k1.pDoc.body, touches: [{ clientX: 57.9, clientY: 200 }] })
+      const kAt79 = k1.ctrl.keys.style.visibility ?? ''
+      k1.pDoc.fire('touchmove', { target: k1.pDoc.body, touches: [{ clientX: 58, clientY: 200 }] })
+      const kAt8 = [k1.ctrl.keys.style.visibility, k1.ctrl.keys.style.opacity, k1.ctrl.keys.style.transition]
+      const kTimersDown = k1.timers.size
+      k1.pDoc.fire('touchend', { target: k1.pDoc.body, touches: [] })
+      k1.advance(399)
+      const kBefore400 = k1.ctrl.keys.style.visibility
+      k1.advance(1)
+      const kAt400 = [k1.ctrl.keys.style.visibility, k1.ctrl.keys.style.opacity, k1.ctrl.keys.style.transition]
+
+      // Cancel + fresh rest on later visual scroll
+      k1.pDoc.fire('touchstart', { target: k1.pDoc.body, touches: [{ clientX: 50, clientY: 200 }] })
+      k1.pDoc.fire('touchmove', { target: k1.pDoc.body, touches: [{ clientX: 50, clientY: 192 }] })
+      k1.pDoc.fire('touchcancel', { target: k1.pDoc.body, touches: [] })
+      k1.advance(200)
+      k1.pView.offsetTop = 20
+      k1.pView.fire('scroll')
+      k1.advance(0)
+      k1.advance(399)
+      const kFreshBefore = k1.ctrl.keys.style.visibility
+      k1.advance(1)
+      const kFreshAfter = k1.ctrl.keys.style.visibility
+
+      // Starting on Slash (or its glyph child): an in-bounds 8 px move (with pointermove) keeps
+      // row visible and inserts once on release; leaving the original rectangle and returning
+      // keeps the row visible (row-start guard) but cancels the insertion.
+      k1.pDoc.fire('pointerdown', { target: slash1.children[0], clientX: 316, clientY: 444, pointerType: 'touch', pointerId: 10, isPrimary: true })
+      k1.pDoc.fire('touchstart', { target: slash1.children[0], touches: [{ clientX: 316, clientY: 444, identifier: 10 }] })
+      k1.pDoc.fire('pointermove', { target: slash1.children[0], clientX: 324, clientY: 444, pointerType: 'touch', pointerId: 10, isPrimary: true })
+      k1.pDoc.fire('touchmove', { target: slash1.children[0], touches: [{ clientX: 324, clientY: 444, identifier: 10 }] })
+      const onKeyMoveVis = k1.ctrl.keys.style.visibility
+      k1.pDoc.fire('pointerup', { target: slash1.children[0], clientX: 324, clientY: 444, pointerType: 'touch', pointerId: 10, isPrimary: true })
+      k1.pDoc.fire('touchend', { target: slash1.children[0], touches: [] })
+      slash1.fire('click', { target: slash1.children[0], detail: 1, pointerType: 'touch', pointerId: 10 })
+      const onKeyVal = mb1.value
+
+      k1.pDoc.fire('pointerdown', { target: slash1.children[0], clientX: 316, clientY: 444, pointerType: 'touch', pointerId: 11, isPrimary: true })
+      k1.pDoc.fire('touchstart', { target: slash1.children[0], touches: [{ clientX: 316, clientY: 444, identifier: 11 }] })
+      k1.pDoc.fire('pointermove', { target: slash1.children[0], clientX: 316, clientY: 424, pointerType: 'touch', pointerId: 11, isPrimary: true })
+      k1.pDoc.fire('touchmove', { target: slash1.children[0], touches: [{ clientX: 316, clientY: 424, identifier: 11 }] })
+      const offRectMoveVis = k1.ctrl.keys.style.visibility
+      k1.pDoc.fire('pointermove', { target: slash1.children[0], clientX: 316, clientY: 444, pointerType: 'touch', pointerId: 11, isPrimary: true })
+      k1.pDoc.fire('touchmove', { target: slash1.children[0], touches: [{ clientX: 316, clientY: 444, identifier: 11 }] })
+      k1.pDoc.fire('pointerup', { target: slash1.children[0], clientX: 316, clientY: 444, pointerType: 'touch', pointerId: 11, isPrimary: true })
+      k1.pDoc.fire('touchend', { target: slash1.children[0], touches: [] })
+      slash1.fire('click', { target: slash1.children[0], detail: 1, pointerType: 'touch', pointerId: 11 })
+      const offRectVal = mb1.value
+
+      // Starting on the keys container itself (no held button -> isolates start-target check):
+      // 20 px move keeps row visible because keys.contains(e.target) leaves aside.from null
+      k1.pDoc.fire('touchstart', { target: k1.ctrl.keys, touches: [{ clientX: 280, clientY: 444 }] })
+      k1.pDoc.fire('touchmove', { target: k1.ctrl.keys, touches: [{ clientX: 280, clientY: 424 }] })
+      const onRowContainerVis = k1.ctrl.keys.style.visibility
+      k1.pDoc.fire('touchend', { target: k1.ctrl.keys, touches: [] })
+
+      // Untrusted touchmove off-row must not hide keys
+      k1.pDoc.fire('touchstart', { target: k1.pDoc.body, touches: [{ clientX: 50, clientY: 200 }] })
+      k1.pDoc.fire('touchmove', { target: k1.pDoc.body, touches: [{ clientX: 50, clientY: 150 }], isTrusted: false })
+      const kFakeMoveVis = k1.ctrl.keys.style.visibility
+      k1.pDoc.fire('touchend', { target: k1.pDoc.body, touches: [] })
+
+      // Departed finger order 1: start on page, add finger on Slash, lift first, move second 1 px
+      k1.pDoc.fire('touchstart', { target: k1.pDoc.body, touches: [{ clientX: 50, clientY: 200 }] })
+      k1.pDoc.fire('touchstart', {
+        target: slash1,
+        touches: [
+          { clientX: 50, clientY: 200 },
+          { clientX: 316, clientY: 444 },
+        ],
+      })
+      k1.pDoc.fire('touchend', { target: k1.pDoc.body, touches: [{ clientX: 316, clientY: 444 }] })
+      k1.pDoc.fire('touchmove', { target: slash1, touches: [{ clientX: 317, clientY: 444 }] })
+      const kDeparted1px = k1.ctrl.keys.style.visibility
+      k1.pDoc.fire('touchend', { target: slash1, touches: [] })
+
+      // Held key with another contact order 2a: finger on page -> pen holds Slash -> finger moves 8 px
+      // (distinct pointerIds; finger lifts before pen -> pen release inserts once, click absorbed)
+      mb1.value = 'b'
+      k1.pDoc.fire('pointerdown', { target: k1.pDoc.body, clientX: 50, clientY: 200, pointerType: 'touch', pointerId: 21, isPrimary: true })
+      k1.pDoc.fire('touchstart', { target: k1.pDoc.body, touches: [{ clientX: 50, clientY: 200, identifier: 21 }] })
+      k1.pDoc.fire('pointerdown', { target: slash1, clientX: 316, clientY: 444, pointerType: 'pen', pointerId: 22, isPrimary: true })
+      k1.pDoc.fire('pointermove', { target: k1.pDoc.body, clientX: 50, clientY: 192, pointerType: 'touch', pointerId: 21, isPrimary: true })
+      k1.pDoc.fire('touchmove', { target: k1.pDoc.body, touches: [{ clientX: 50, clientY: 192, identifier: 21 }] })
+      const kPenOrderAVis = k1.ctrl.keys.style.visibility
+      k1.pDoc.fire('pointerup', { target: k1.pDoc.body, clientX: 50, clientY: 192, pointerType: 'touch', pointerId: 21, isPrimary: true })
+      k1.pDoc.fire('touchend', { target: k1.pDoc.body, touches: [] })
+      // A second finger starting and dragging while pen STILL holds Slash also must not hide keys
+      k1.pDoc.fire('pointerdown', { target: k1.pDoc.body, clientX: 60, clientY: 200, pointerType: 'touch', pointerId: 23, isPrimary: true })
+      k1.pDoc.fire('touchstart', { target: k1.pDoc.body, touches: [{ clientX: 60, clientY: 200, identifier: 23 }] })
+      k1.pDoc.fire('pointermove', { target: k1.pDoc.body, clientX: 60, clientY: 180, pointerType: 'touch', pointerId: 23, isPrimary: true })
+      k1.pDoc.fire('touchmove', { target: k1.pDoc.body, touches: [{ clientX: 60, clientY: 180, identifier: 23 }] })
+      const kPenOrderAStillVis = k1.ctrl.keys.style.visibility
+      k1.pDoc.fire('pointerup', { target: k1.pDoc.body, clientX: 60, clientY: 180, pointerType: 'touch', pointerId: 23, isPrimary: true })
+      k1.pDoc.fire('touchend', { target: k1.pDoc.body, touches: [] })
+      k1.pDoc.fire('pointerup', { target: slash1, clientX: 316, clientY: 444, pointerType: 'pen', pointerId: 22, isPrimary: true })
+      slash1.fire('click', { target: slash1, detail: 1, pointerType: 'pen', pointerId: 22 })
+      const kPenOrderAVal = mb1.value
+
+      // Held key with another contact order 2b: pen holds Slash FIRST -> finger starts on page
+      // (distinct pointerIds: pen 31, touch 32) -> finger moves 8 px -> keys stay visible & pen inserts once
+      mb1.value = 'c'
+      k1.pDoc.fire('pointerdown', { target: slash1, clientX: 316, clientY: 444, pointerType: 'pen', pointerId: 31, isPrimary: true })
+      k1.pDoc.fire('pointerdown', { target: k1.pDoc.body, clientX: 50, clientY: 200, pointerType: 'touch', pointerId: 32, isPrimary: true })
+      k1.pDoc.fire('touchstart', { target: k1.pDoc.body, touches: [{ clientX: 50, clientY: 200, identifier: 32 }] })
+      k1.pDoc.fire('pointermove', { target: k1.pDoc.body, clientX: 50, clientY: 180, pointerType: 'touch', pointerId: 32, isPrimary: true })
+      k1.pDoc.fire('touchmove', { target: k1.pDoc.body, touches: [{ clientX: 50, clientY: 180, identifier: 32 }] })
+      const kPenOrderBVis = k1.ctrl.keys.style.visibility
+      k1.pDoc.fire('pointerup', { target: k1.pDoc.body, clientX: 50, clientY: 180, pointerType: 'touch', pointerId: 32, isPrimary: true })
+      k1.pDoc.fire('touchend', { target: k1.pDoc.body, touches: [] })
+      k1.pDoc.fire('pointerup', { target: slash1, clientX: 316, clientY: 444, pointerType: 'pen', pointerId: 31, isPrimary: true })
+      slash1.fire('click', { target: slash1, detail: 1, pointerType: 'pen', pointerId: 31 })
+      const kPenOrderBVal = mb1.value
+      k1.ctrl.dispose()
+
+      // Focused editable with keyboard down: dismissal settles placed at bottom 925 (MindBox &
+      // item editor), early reopening at 275 ms restores keys, late reopening after placed hides
+      // bar and restores keys; Slash inserts once in each.
+      const fd = mkPage({ w: 669, ih: 931, ch: 931, vh: 460 })
+      const mbFd = Object.assign(boxed('textarea', 'textarea-mindbox'), { value: 'm' })
+      fd.pDoc.activeElement = mbFd
+      fd.pView.fire('resize')
+      fd.pDoc.fire('focusin')
+      // Dismiss keyboard while retaining focus, with displaced frame (vh=863, p=68)
+      fd.pView.height = 863
+      fd.pView.offsetTop = 68
+      fd.pView.pageTop = 68
+      fd.pWin.scrollY = 68
+      fd.pView.fire('resize')
+      const dismissShown = fd.ctrl.shown
+      fd.advance(399)
+      const dismiss399 = fd.state()
+      fd.advance(1)
+      const dismiss400 = [fd.state(), Math.round(fd.bar.getBoundingClientRect().bottom)]
+
+      // Late reopening after settled placed: main bar goes away, keys show, Slash inserts once
+      fd.pView.height = 460
+      fd.pView.offsetTop = 0
+      fd.pView.pageTop = 0
+      fd.pWin.scrollY = 0
+      fd.pView.fire('resize')
+      const lateReopen = [fd.state(), fd.ctrl.shown, fd.ctrl.keys.hidden]
+      const fdSlash = fd.ctrl.keys.children.find(b => b.dataset.key == 'slash')
+      fdSlash.getBoundingClientRect = () => ({ left: 300, right: 332, top: 428, bottom: 460, width: 32, height: 32 })
+      fd.pDoc.fire('pointerdown', { target: fdSlash, clientX: 316, clientY: 444, pointerType: 'touch', pointerId: 41, isPrimary: true })
+      fd.pDoc.fire('touchstart', { target: fdSlash, touches: [{ clientX: 316, clientY: 444, identifier: 41 }] })
+      fd.pDoc.fire('pointerup', { target: fdSlash, clientX: 316, clientY: 444, pointerType: 'touch', pointerId: 41, isPrimary: true })
+      fd.pDoc.fire('touchend', { target: fdSlash, touches: [] })
+      fdSlash.fire('click', { target: fdSlash, detail: 1, pointerType: 'touch', pointerId: 41 })
+      const lateSlashVal = mbFd.value
+
+      // Early reopening at 275 ms during dismissal settle on item editor
+      const itemEd = Object.assign(boxed('textarea', 'textarea-item-1'), { value: 'e' })
+      fd.pDoc.activeElement = itemEd
+      fd.pView.height = 863
+      fd.pView.offsetTop = 68
+      fd.pView.pageTop = 68
+      fd.pWin.scrollY = 68
+      fd.pView.fire('resize')
+      fd.advance(275)
+      const earlyBeforeReopen = fd.state()
+      fd.pView.height = 460
+      fd.pView.offsetTop = 0
+      fd.pView.pageTop = 0
+      fd.pWin.scrollY = 0
+      fd.pView.fire('resize')
+      const earlyReopen = [fd.state(), fd.ctrl.shown, fd.ctrl.keys.hidden]
+      fd.pDoc.fire('pointerdown', { target: fdSlash, clientX: 316, clientY: 444, pointerType: 'touch', pointerId: 42, isPrimary: true })
+      fd.pDoc.fire('touchstart', { target: fdSlash, touches: [{ clientX: 316, clientY: 444, identifier: 42 }] })
+      fd.pDoc.fire('pointerup', { target: fdSlash, clientX: 316, clientY: 444, pointerType: 'touch', pointerId: 42, isPrimary: true })
+      fd.pDoc.fire('touchend', { target: fdSlash, touches: [] })
+      fdSlash.fire('click', { target: fdSlash, detail: 1, pointerType: 'touch', pointerId: 42 })
+      const earlySlashVal = itemEd.value
+      fd.ctrl.dispose()
+
+      check(
+        'page lift Look 13: keys row 8 px drag hide, key vs page start, departed finger, held key under pen (both orders), untrusted move, cancel, fresh rest, and focused dismissal/early/late reopen',
+        [
+          [kAt79, kAt8, kTimersDown, kBefore400, kAt400],
+          [kFreshBefore, kFreshAfter, onKeyMoveVis, onKeyVal, offRectMoveVis, offRectVal, onRowContainerVis, kFakeMoveVis, kDeparted1px],
+          [kPenOrderAVis, kPenOrderAStillVis, kPenOrderAVal, kPenOrderBVis, kPenOrderBVal],
+          [dismissShown, dismiss399, dismiss400, lateReopen, lateSlashVal, earlyBeforeReopen, earlyReopen, earlySlashVal],
+        ],
+        [
+          ['', ['hidden', '0', 'none'], 0, 'hidden', ['', '', 'opacity 150ms ease-out']],
+          ['hidden', '', '', 'a/', '', 'a/', '', '', ''],
+          ['', '', 'b/', '', 'c/'],
+          ['main', 'away', ['placed', 925], ['away', 'keyboard', false], 'm/', 'away', ['away', 'keyboard', false], 'e/'],
+        ]
+      )
+    }
+
+    // 22. Look 14: per-window prone boolean, cleared on resize from BOTH placed and already-fixed
+    //     paths, preserved while resting in the same prone window without resize, preserved when
+    //     a displaced frame or transient p>0.5 occurs, and cleared after a clean fixed drag
+    {
+      const drag20 = s => {
+        s.pDoc.fire('touchstart', { target: s.pDoc.body, touches: [{ clientX: 50, clientY: 300 }] })
+        s.pDoc.fire('touchmove', { target: s.pDoc.body, touches: [{ clientX: 50, clientY: 280 }] })
+        const st = s.state()
+        s.pDoc.fire('touchend', { target: s.pDoc.body, touches: [] })
+        return st
+      }
+
+      // Path A: directly from placed -> resize to aligned window -> settles fixed -> first drag stays fixed
+      const pA = mkPage({ p: 469, pt: 600, sy: 600, vh: 462 })
+      pA.advance(400)
+      const aPlaced = pA.state()
+      pA.pWin.innerWidth = 931
+      pA.root.clientWidth = 931
+      pA.pView.width = 931
+      pA.pView.height = 669
+      pA.pWin.innerHeight = 669
+      pA.root.clientHeight = 669
+      pA.pView.offsetTop = 0
+      pA.pView.pageTop = 0
+      pA.pWin.scrollY = 0
+      pA.pWin.fire('resize')
+      pA.pView.fire('resize')
+      pA.advance(400)
+      const aFixed = pA.state()
+      const aFirstDrag = drag20(pA)
+      pA.ctrl.dispose()
+
+      // Path B: placed -> scroll through zero -> settle fixed -> STILL in portrait wait 2.2 s ->
+      // drag STILL hides (late checks without resize do NOT clear prone); then settle fixed again,
+      // resize to aligned window, wait 2.2 s -> first drag STAYS fixed!
+      const pB = mkPage({ p: 469, pt: 600, sy: 600, vh: 462 })
+      pB.advance(400)
+      pB.scroll(0, 0, 0)
+      pB.advance(400)
+      const bSettledFixed = pB.state()
+      pB.advance(2200)
+      const bPortraitDragAfter2200 = drag20(pB)
+      // Clean fixed drag (no p>0.5, aligned at rest) clears prone on settle: next drag stays fixed
+      pB.advance(400)
+      const bAfterCleanDrag = drag20(pB)
+
+      // Now make prone again, return through zero, settle fixed, THEN resize to aligned window and wait 2.2 s
+      pB.scroll(469, 600, 600)
+      pB.advance(400)
+      pB.scroll(0, 0, 0)
+      pB.advance(400)
+      pB.pWin.innerWidth = 931
+      pB.root.clientWidth = 931
+      pB.pView.width = 931
+      pB.pView.height = 669
+      pB.pWin.innerHeight = 669
+      pB.root.clientHeight = 669
+      pB.pWin.fire('resize')
+      pB.pView.fire('resize')
+      pB.advance(2200)
+      const bResizedFirstDrag = drag20(pB)
+
+      // Negative check on Path B: resize to a STILL-displaced p=0 window (fixedShift=68) ->
+      // late check catches silent displacement, places bar, and keeps prone
+      pB.scroll(469, 600, 600)
+      pB.advance(400)
+      pB.scroll(0, 0, 0)
+      pB.advance(400)
+      pB.set({ fixedShift: 68 })
+      pB.pWin.innerWidth = 669
+      pB.root.clientWidth = 669
+      pB.pView.width = 669
+      pB.pView.height = 931
+      pB.pWin.innerHeight = 931
+      pB.root.clientHeight = 931
+      pB.pWin.fire('resize')
+      pB.pView.fire('resize')
+      pB.advance(1000)
+      const bStillDisplaced = pB.state()
+      pB.ctrl.dispose()
+
+      // Transient p > 0.5 blip during settle after resize keeps prone true
+      const pC = mkPage({ p: 469, pt: 600, sy: 600, vh: 462 })
+      pC.advance(400)
+      pC.pView.offsetTop = 0
+      pC.pView.pageTop = 0
+      pC.pWin.scrollY = 0
+      pC.pWin.fire('resize')
+      pC.advance(100)
+      pC.scroll(68, 68, 68)
+      pC.advance(20)
+      pC.scroll(0, 0, 0)
+      pC.advance(400)
+      const cFixed = pC.state()
+      const cDragAfterBlip = drag20(pC)
+      pC.ctrl.dispose()
+
+      check(
+        'page lift Look 14: prone boolean cleared on resize from placed and already-fixed paths, kept across portrait pause & transient blip & blind displacement, cleared after clean fixed drag',
+        [
+          [aPlaced, aFixed, aFirstDrag],
+          [bSettledFixed, bPortraitDragAfter2200, bAfterCleanDrag, bResizedFirstDrag, bStillDisplaced],
+          [cFixed, cDragAfterBlip],
+        ],
+        [
+          ['placed', '', ''],
+          ['', 'away', '', '', 'placed'],
+          ['', 'away'],
+        ]
+      )
+    }
+  }
+  // ---- keyboard row release activation, contiguous hits & bar surface (one Node event driver) ----
+  {
+    // Fixed 402 px spaced-row rectangles (geometry and CSS padding stay in the browser suite)
+    const fixedBoxes = {
+      slash: { left: 72, right: 107, top: 506, bottom: 538, width: 35, height: 32, cx: 88, cy: 522 },
+      underscore: { left: 107, right: 145, top: 506, bottom: 538, width: 38, height: 32, cx: 126, cy: 522 },
+      hash: { left: 145, right: 183, top: 506, bottom: 538, width: 38, height: 32, cx: 164, cy: 522 },
+      backtick: { left: 183, right: 221, top: 506, bottom: 538, width: 38, height: 32, cx: 202, cy: 522 },
+      percent: { left: 221, right: 265, top: 506, bottom: 538, width: 44, height: 32, cx: 240, cy: 522 },
+      outdent: { left: 265, right: 309, top: 506, bottom: 538, width: 44, height: 32, cx: 290, cy: 522 },
+      indent: { left: 309, right: 347, top: 506, bottom: 538, width: 38, height: 32, cx: 328, cy: 522 },
+      done: { left: 347, right: 382, top: 506, bottom: 538, width: 35, height: 32, cx: 366, cy: 522 },
+    }
+    const barBox = { left: 72, right: 382, top: 506, bottom: 538, width: 310, height: 32 }
+
+    const mkFastEnv = (opts = {}) => {
+      let now = 10000
+      let rectReads = 0
+      let modalOn = false
+      let overlayOn = false
+      let hitOverride = null
+      const boxes = Object.fromEntries(Object.entries(fixedBoxes).map(([k, r]) => [k, { ...r }]))
+      const warns = []
+      const timers = new Map()
+      let nextTid = 1
+      const overlayEl = new FakeNode('div')
+      const htmlEl = Object.assign(new FakeNode('html'), {
+        clientWidth: 402,
+        clientHeight: 874,
+        getAttribute: k => (k == 'data-scroller' && opts.pageMode ? 'page' : null),
+      })
+      const doc = Object.assign(new FakeNode('document'), {
+        head: new FakeNode('head'),
+        body: new FakeNode('body'),
+        documentElement: htmlEl,
+        activeElement: null,
+        visibilityState: 'visible',
+        createElement: tag => new FakeNode(tag),
+        createElementNS: (_ns, tag) => new FakeNode(tag),
+        querySelector: () => null,
+        hasFocus: () => true,
+      })
+      const view = Object.assign(new FakeNode('viewport'), {
+        width: 402,
+        height: 538,
+        scale: 1,
+        offsetLeft: 0,
+        offsetTop: 0,
+      })
+      const coarse = Object.assign(new FakeNode('media'), { matches: true })
+      const w = Object.assign(new FakeNode('window'), {
+        innerWidth: 402,
+        innerHeight: 874,
+        visualViewport: view,
+        location: { origin: 'https://olcan.com', reload: () => {} },
+        matchMedia: q => (q == '(pointer: coarse)' ? coarse : { matches: false }),
+        _focused: true,
+        _items: () => [],
+        _modal_visible: () => modalOn,
+      })
+      const boxEd = Object.assign(new FakeNode('textarea'), {
+        id: 'textarea-mindbox',
+        value: '',
+        selectionStart: 0,
+        selectionEnd: 0,
+        parent: Object.assign(new FakeNode('div'), { className: 'editor' }),
+      })
+      const itemEd = Object.assign(new FakeNode('textarea'), {
+        id: 'textarea-item-1',
+        value: '',
+        selectionStart: 0,
+        selectionEnd: 0,
+        parent: Object.assign(new FakeNode('div'), { className: 'editor' }),
+      })
+      doc.getElementById = id => (id == 'textarea-mindbox' ? boxEd : id == 'textarea-item-1' ? itemEd : null)
+      doc.activeElement = boxEd
+      doc.execCommand = (cmd, _ui, val) => {
+        if (cmd != 'insertText') return false
+        const el = doc.activeElement
+        if (!el || typeof el.value != 'string') return false
+        const s = el.selectionStart
+        const e = el.selectionEnd
+        el.value = el.value.slice(0, s) + val + el.value.slice(e)
+        el.selectionStart = el.selectionEnd = s + val.length
+        return true
+      }
+      const envItems = { '#key_buttons': { id: 'keys-id' }, 'item-1': { id: 'item-1', editing: true } }
+      const sb = {
+        window: w,
+        document: doc,
+        KeyboardEvent: FakeKey,
+        MouseEvent: FakeKey,
+        _this: { id: 'keys-id', deephash: 1, dispatch_task: () => ({}) },
+        _item: k => envItems[k] ?? null,
+        _items: () => [],
+        _labels: () => [],
+        console: {
+          warn: m => warns.push(String(m)),
+          error: m => warns.push('ERR:' + String(m)),
+          log: () => {},
+        },
+        performance: { now: () => now },
+        Date: Object.assign(function (...a) { return new Date(...a) }, { now: () => now }),
+        setTimeout: (fn, ms = 0) => {
+          const id = nextTid++
+          timers.set(id, { fn, at: now + ms })
+          return { id, unref() {} }
+        },
+        clearTimeout: handle => {
+          if (handle?.id != null) timers.delete(handle.id)
+          else timers.delete(handle)
+        },
+        setInterval: () => ({ unref() {} }),
+        clearInterval: () => {},
+      }
+      w.setTimeout = sb.setTimeout
+      w.clearTimeout = sb.clearTimeout
+      vm.runInNewContext(code + '\nkey_buttons_reconcile()\n', sb)
+      const ctrl = w._key_buttons
+      const kbCss = vm.runInNewContext('key_buttons_css(KEY_BUTTONS_LOOK)', sb)
+      for (const b of ctrl.keys.children) {
+        const box = boxes[b.dataset.key]
+        if (!box) continue
+        b.getBoundingClientRect = () => {
+          rectReads++
+          return box
+        }
+      }
+      ctrl.keys.getBoundingClientRect = () => barBox
+      doc.elementFromPoint = (x, y) => {
+        if (hitOverride) {
+          const hit = hitOverride(x, y)
+          if (hit !== undefined) return hit
+        }
+        if (overlayOn) return overlayEl
+        if (!ctrl.keys.hidden && ctrl.keys.style.visibility != 'hidden') {
+          for (const b of ctrl.keys.children) {
+            if (b.hidden) continue
+            const r = boxes[b.dataset.key]
+            if (r && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return b
+          }
+        }
+        return doc.body
+      }
+      const dispatch = (type, target, extra = {}) => {
+        const ev = {
+          type,
+          target,
+          isTrusted: true,
+          cancelable: true,
+          timeStamp: now,
+          prevented: 0,
+          stopped: 0,
+          preventDefault() { this.prevented++ },
+          stopPropagation() { this.stopped++ },
+          ...extra,
+        }
+        for (const fn of [...(doc.listeners[type] ?? [])]) fn(ev)
+        if (!ev.stopped && target) {
+          const ancestors = []
+          for (let p = target.parent; p && p !== doc; p = p.parent) ancestors.unshift(p)
+          for (const anc of ancestors) {
+            if (ev.stopped) break
+            for (const [fn, opt] of [...(anc.listenerOpts[type] ?? [])]) {
+              if (opt === true || opt?.capture === true) fn(ev)
+            }
+          }
+        }
+        if (!ev.stopped && target) {
+          for (const fn of [...(target.listeners[type] ?? [])]) fn(ev)
+        }
+        return ev
+      }
+      const flushTimers = () => {
+        for (const [id, t] of [...timers]) {
+          timers.delete(id)
+          t.fn()
+        }
+      }
+      const btn = name => ctrl.keys.children.find(b => b.dataset.key == name)
+      return {
+        ctrl,
+        w,
+        doc,
+        view,
+        boxEd,
+        itemEd,
+        boxes,
+        warns,
+        kbCss,
+        dispatch,
+        flushTimers,
+        btn,
+        setNow: t => { now = t },
+        setModal: on => { modalOn = on },
+        setOverlay: on => { overlayOn = on },
+        setHitOverride: fn => { hitOverride = fn },
+        shiftRow: dx => {
+          for (const r of Object.values(boxes)) {
+            r.left += dx
+            r.right += dx
+            r.cx += dx
+          }
+        },
+        resetReads: () => { rectReads = 0 },
+        reads: () => rectReads,
+      }
+    }
+
+    // One unified Node event driver for pointer, legacy touch, mouse, click and inline assertions
+    const drive = (env, steps, baseTime = 10000) => {
+      const sorted = steps.map((s, idx) => ({ ...s, idx })).sort((a, b) => (a.t ?? 0) - (b.t ?? 0) || (a.ord ?? 0) - (b.ord ?? 0) || a.idx - b.idx)
+      const activeTouches = new Map()
+      for (const s of sorted) {
+        if (s.t != null) env.setNow(baseTime + s.t)
+        if (s.fn) {
+          s.fn(env)
+          continue
+        }
+        const target = typeof s.target == 'string' ? env.btn(s.target) : (s.target ?? env.doc.body)
+        const box = typeof s.key == 'string' ? env.boxes[s.key] : (typeof s.target == 'string' ? env.boxes[s.target] : null)
+        const x = s.x ?? box?.cx ?? 0
+        const y = s.y ?? box?.cy ?? 0
+        const common = {
+          ...(s.ts !== undefined ? { timeStamp: s.ts } : {}),
+          ...(s.cancelable !== undefined ? { cancelable: s.cancelable } : {}),
+        }
+        let ev
+        if (s.type == 'touchstart' || s.type == 'touchmove' || s.type == 'touchend' || s.type == 'touchcancel') {
+          const item = { clientX: x, clientY: y, target }
+          if (s.identifier !== null) item.identifier = s.identifier ?? 1
+          const key = s.identifier ?? 1
+          if (s.type == 'touchstart' || s.type == 'touchmove') activeTouches.set(key, item)
+          else activeTouches.delete(key)
+          ev = env.dispatch(s.type, target, {
+            ...common,
+            touches: [...activeTouches.values()],
+            changedTouches: s.changedTouches ?? [item],
+          })
+        } else if (s.type.startsWith('pointer')) {
+          ev = env.dispatch(s.type, target, {
+            ...common,
+            clientX: x,
+            clientY: y,
+            pointerType: s.pointerType ?? 'touch',
+            isPrimary: s.isPrimary ?? true,
+            pointerId: s.pointerId ?? 1,
+            button: s.button ?? 0,
+          })
+        } else if (s.type == 'mousedown' || s.type == 'mousemove' || s.type == 'mouseup') {
+          ev = env.dispatch(s.type, target, { ...common, clientX: x, clientY: y, detail: 1, button: s.button ?? 0 })
+        } else if (s.type == 'click') {
+          const extra = { ...common, clientX: x, clientY: y, detail: s.detail ?? 1, ...(s.extra ?? {}) }
+          if (s.mode == 'webkit') {
+            extra.pointerType = 'mouse'
+            extra.pointerId = 1
+          } else if (s.mode == 'touch') {
+            extra.pointerType = 'touch'
+            extra.pointerId = s.pointerId ?? 1
+          } else if (s.mode == 'keyboard') {
+            extra.detail = 0
+            extra.pointerType = ''
+          } else if (s.mode == 'assistive') {
+            extra.detail = 1
+            extra.pointerType = ''
+            extra.pointerId = -1
+          } else if (s.mode == 'code') {
+            extra.isTrusted = false
+            extra.detail = 1
+            extra.pointerType = 'touch'
+          }
+          ev = env.dispatch('click', target, extra)
+        } else {
+          ev = env.dispatch(s.type, target, { ...common, clientX: x, clientY: y, ...(s.extra ?? {}) })
+        }
+        if (s.out) s.out(ev)
+      }
+    }
+
+    // 1. One action per valid release, in release order (zero before release, one without click,
+    //    unchanged after late physical clicks), plus keyboard, assistive and code clicks
+    {
+      // Two thumbs + reverse releases on different keys + late physical clicks (same & other key)
+      const twoThumbsDiff = (() => {
+        const e = mkFastEnv()
+        const snap = []
+        drive(e, [
+          { t: 0, type: 'pointerdown', target: 'slash', pointerId: 1, isPrimary: true },
+          { t: 10, type: 'touchstart', target: 'slash', identifier: 0 },
+          { t: 20, type: 'pointerdown', target: 'hash', pointerId: 2, isPrimary: false },
+          { t: 25, type: 'touchstart', target: 'hash', identifier: 1 },
+          { t: 30, fn: () => snap.push(e.boxEd.value) },
+          { t: 40, type: 'pointerup', target: 'hash', pointerId: 2, isPrimary: false },
+          { t: 45, type: 'touchend', target: 'hash', identifier: 1 },
+          { t: 50, fn: () => snap.push(e.boxEd.value) },
+          { t: 60, type: 'pointerup', target: 'slash', pointerId: 1, isPrimary: true },
+          { t: 65, type: 'touchend', target: 'slash', identifier: 0 },
+          { t: 70, fn: () => snap.push(e.boxEd.value) },
+          // late physical clicks (touch ID, WebKit mouse-typed, bare detail:1, and another key)
+          { t: 120, type: 'mousedown', target: 'hash' },
+          { t: 125, type: 'click', target: 'hash', mode: 'touch', pointerId: 2 },
+          { t: 130, type: 'click', target: 'slash', mode: 'webkit' },
+          { t: 135, type: 'click', target: 'underscore', detail: 1 },
+          { t: 140, fn: () => snap.push([e.boxEd.value, e.warns.length]) },
+        ])
+        e.ctrl.dispose()
+        return snap
+      })()
+
+      // Reverse releases on the SAME key + paired touchstart delayed 51 ms
+      const reverseSameKey = (() => {
+        const e = mkFastEnv()
+        const snap = []
+        drive(e, [
+          { t: 0, type: 'pointerdown', target: 'slash', pointerId: 7, isPrimary: true },
+          { t: 51, type: 'touchstart', target: 'slash', identifier: 0 },
+          { t: 60, type: 'pointerdown', target: 'slash', pointerId: 8, isPrimary: false },
+          { t: 65, fn: () => snap.push(e.boxEd.value) },
+          { t: 80, type: 'pointerup', target: 'slash', pointerId: 8, isPrimary: false },
+          { t: 85, fn: () => snap.push(e.boxEd.value) },
+          { t: 100, type: 'pointerup', target: 'slash', pointerId: 7, isPrimary: true },
+          { t: 105, type: 'touchend', target: 'slash', identifier: 0 },
+          { t: 110, fn: () => snap.push(e.boxEd.value) },
+          { t: 160, type: 'click', target: 'slash', mode: 'webkit' },
+          { t: 165, type: 'click', target: 'slash', mode: 'touch', pointerId: 7 },
+          { t: 170, fn: () => snap.push([e.boxEd.value, e.warns.length]) },
+        ])
+        e.ctrl.dispose()
+        return snap
+      })()
+
+      // Reused ID across two taps + one finger cancelled while other completes
+      const reuseAndCancel = (() => {
+        const e = mkFastEnv()
+        drive(e, [
+          { t: 0, type: 'pointerdown', target: 'slash', pointerId: 1 },
+          { t: 25, type: 'pointerup', target: 'slash', pointerId: 1 },
+          { t: 40, type: 'pointerdown', target: 'hash', pointerId: 1 },
+          { t: 65, type: 'pointerup', target: 'hash', pointerId: 1 },
+          // two fingers down, second cancelled
+          { t: 100, type: 'pointerdown', target: 'backtick', pointerId: 3, isPrimary: true },
+          { t: 110, type: 'pointerdown', target: 'percent', pointerId: 4, isPrimary: false },
+          { t: 120, type: 'pointercancel', target: 'percent', pointerId: 4, isPrimary: false },
+          { t: 130, type: 'pointerup', target: 'percent', pointerId: 4, isPrimary: false },
+          { t: 140, type: 'pointerup', target: 'backtick', pointerId: 3, isPrimary: true },
+          { t: 180, type: 'click', target: 'percent', mode: 'touch', pointerId: 4 },
+        ])
+        const out = [e.boxEd.value, e.warns.length]
+        e.ctrl.dispose()
+        return out
+      })()
+
+      // Legacy changedTouches by identifier only (no PointerEvent / no pointerdown)
+      const legacyTouch = (() => {
+        const e = mkFastEnv()
+        const snap = []
+        drive(e, [
+          // touch without numeric identifier is ignored
+          { t: 0, type: 'touchstart', target: 'underscore', identifier: null },
+          { t: 20, type: 'touchend', target: 'underscore', identifier: null },
+          // two valid touches released in reverse order
+          { t: 40, type: 'touchstart', target: 'slash', identifier: 10 },
+          { t: 50, type: 'touchstart', target: 'hash', identifier: 20 },
+          { t: 55, fn: () => snap.push(e.boxEd.value) },
+          { t: 70, type: 'touchend', target: 'hash', identifier: 20 },
+          { t: 75, fn: () => snap.push(e.boxEd.value) },
+          { t: 90, type: 'touchend', target: 'slash', identifier: 10 },
+          { t: 95, fn: () => snap.push(e.boxEd.value) },
+          // compatibility mouse events must not fire a second action
+          { t: 130, type: 'mousedown', target: 'hash' },
+          { t: 135, type: 'mouseup', target: 'hash' },
+          { t: 140, type: 'click', target: 'hash', detail: 1 },
+          { t: 145, fn: () => snap.push([e.boxEd.value, e.warns.length]) },
+        ])
+        e.ctrl.dispose()
+        return snap
+      })()
+
+      // Primary mouse & pen via Pointer Events (secondary button ignored)
+      const mouseAndPen = (() => {
+        const e = mkFastEnv()
+        drive(e, [
+          { t: 0, type: 'pointerdown', target: 'slash', pointerType: 'mouse', pointerId: 1, button: 2 },
+          { t: 20, type: 'pointerup', target: 'slash', pointerType: 'mouse', pointerId: 1, button: 2 },
+          { t: 40, type: 'pointerdown', target: 'slash', pointerType: 'mouse', pointerId: 1, button: 0 },
+          { t: 60, type: 'pointerup', target: 'slash', pointerType: 'mouse', pointerId: 1, button: 0 },
+          { t: 65, type: 'mouseup', target: 'slash', button: 0 },
+          { t: 70, type: 'click', target: 'slash', mode: 'webkit' },
+          { t: 100, type: 'pointerdown', target: 'hash', pointerType: 'pen', pointerId: 5, button: 0 },
+          { t: 120, type: 'pointerup', target: 'hash', pointerType: 'pen', pointerId: 5, button: 0 },
+          { t: 125, type: 'click', target: 'hash', extra: { pointerType: 'pen', pointerId: 5, detail: 1 } },
+        ])
+        const out = [e.boxEd.value, e.warns.length]
+        e.ctrl.dispose()
+        return out
+      })()
+
+      // Guarded mouse-only fallback (no PointerEvent, no touch) + keyboard, assistive & code clicks
+      const mouseFallbackAndNonPointer = (() => {
+        const e = mkFastEnv()
+        const snap = []
+        drive(e, [
+          { t: 0, type: 'mousedown', target: 'slash', button: 2 },
+          { t: 10, type: 'mouseup', target: 'slash', button: 2 },
+          { t: 20, type: 'mousedown', target: 'slash', button: 0 },
+          { t: 25, fn: () => snap.push(e.boxEd.value) },
+          { t: 40, type: 'mouseup', target: 'slash', button: 0 },
+          { t: 45, fn: () => snap.push(e.boxEd.value) },
+          { t: 50, type: 'click', target: 'slash', detail: 1 },
+          { t: 55, fn: () => snap.push(e.boxEd.value) },
+          // non-pointer clicks still send once each
+          { t: 80, type: 'click', target: 'underscore', mode: 'keyboard' },
+          { t: 90, type: 'click', target: 'hash', mode: 'assistive' },
+          { t: 100, type: 'click', target: 'percent', mode: 'code' },
+          { t: 105, fn: () => snap.push([e.boxEd.value, e.warns.length]) },
+        ])
+        e.ctrl.dispose()
+        return snap
+      })()
+
+      check(
+        'keyboard row release activation (valid releases): two thumbs, reverse same/different keys, reused ID, single cancel, legacy touch by ID, mouse/pen, mouse fallback, and non-pointer clicks',
+        [twoThumbsDiff, reverseSameKey, reuseAndCancel, legacyTouch, mouseAndPen, mouseFallbackAndNonPointer],
+        [
+          ['', '#', '#/', ['#/', 0]],
+          ['', '/', '//', ['//', 0]],
+          ['/#`', 0],
+          ['', '#', '#/', ['#/', 0]],
+          ['/#', 0],
+          ['', '/', '/', ['/_#%', 0]],
+        ]
+      )
+    }
+
+    // 2. Zero on every invalid release: Done drag + adjusted clicks, outside-to-inside, adjacent key,
+    //    out-and-back, hold, contextmenu, lost editor/focus, composition, hide & re-show, overlay &
+    //    occlusion, disposal, and Page scroll before queued 0 ms task (plus post-release scroll stays)
+    {
+      // Round 2 Done drag (with move, and jumping straight to up under touch capture) + adjusted clicks
+      const doneDrag = (() => {
+        const e = mkFastEnv()
+        drive(e, [
+          { t: 0, type: 'pointerdown', target: 'done', pointerId: 1 },
+          { t: 20, type: 'pointermove', target: 'done', pointerId: 1, x: 392, y: 522 },
+          { t: 40, type: 'pointerup', target: 'done', pointerId: 1, x: 392, y: 522 },
+          { t: 60, type: 'mousedown', target: 'done' },
+          { t: 65, type: 'click', target: 'done', mode: 'webkit' },
+          // no pointermove, touch capture keeps target on done at release outside box
+          { t: 100, type: 'pointerdown', target: 'done', pointerId: 2 },
+          { t: 120, type: 'pointerup', target: 'done', pointerId: 2, x: 392, y: 522 },
+          { t: 140, type: 'click', target: 'done', mode: 'webkit' },
+        ])
+        const out = [e.boxEd.got.length, e.warns.length]
+        e.ctrl.dispose()
+        return out
+      })()
+
+      // Outside-to-inside, adjacent key, and out-and-back excursion
+      const motionRejects = (() => {
+        const e = mkFastEnv()
+        drive(e, [
+          // outside to inside (body target and button target)
+          { t: 0, type: 'pointerdown', target: e.doc.body, pointerId: 1, x: 62, y: 522 },
+          { t: 20, type: 'pointermove', target: e.doc.body, pointerId: 1, x: 88, y: 522 },
+          { t: 30, type: 'pointerup', target: 'slash', pointerId: 1, x: 88, y: 522 },
+          { t: 40, type: 'click', target: 'slash', mode: 'webkit' },
+          { t: 60, type: 'pointerdown', target: 'slash', pointerId: 2, x: 62, y: 522 },
+          { t: 80, type: 'pointerup', target: 'slash', pointerId: 2, x: 88, y: 522 },
+          // adjacent key (slash -> underscore)
+          { t: 100, type: 'pointerdown', target: 'slash', pointerId: 3 },
+          { t: 120, type: 'pointerup', target: 'slash', pointerId: 3, x: 126, y: 522 },
+          // out and back (slash -> outside -> slash)
+          { t: 160, type: 'pointerdown', target: 'slash', pointerId: 4 },
+          { t: 180, type: 'pointermove', target: 'slash', pointerId: 4, x: 126, y: 522 },
+          { t: 200, type: 'pointermove', target: 'slash', pointerId: 4, x: 88, y: 522 },
+          { t: 220, type: 'pointerup', target: 'slash', pointerId: 4, x: 88, y: 522 },
+          { t: 240, type: 'click', target: 'slash', mode: 'webkit' },
+        ])
+        const out = [e.boxEd.value, e.warns.length]
+        e.ctrl.dispose()
+        return out
+      })()
+
+      // Long hold (>= 500 ms) rejected, 499 ms allowed, contextmenu aborts live press
+      const holdAndContext = (() => {
+        const e = mkFastEnv()
+        drive(e, [
+          { t: 0, type: 'pointerdown', target: 'slash', pointerId: 1 },
+          { t: 500, type: 'pointerup', target: 'slash', pointerId: 1 },
+          { t: 600, type: 'pointerdown', target: 'hash', pointerId: 2 },
+          { t: 700, type: 'contextmenu', target: 'hash' },
+          { t: 750, type: 'pointerup', target: 'hash', pointerId: 2 },
+          { t: 900, type: 'pointerdown', target: 'percent', pointerId: 3 },
+          { t: 1399, type: 'pointerup', target: 'percent', pointerId: 3 },
+        ])
+        const out = [e.boxEd.value, e.warns.filter(m => m.includes('was not taken')).length]
+        e.ctrl.dispose()
+        return out
+      })()
+
+      // Lost editor / focus change + composition guard for character keys
+      const editorAndComp = (() => {
+        const e = mkFastEnv()
+        e.itemEd.value = 'keep'
+        e.itemEd.selectionStart = 0
+        e.itemEd.selectionEnd = 4
+        drive(e, [
+          // editor switch during tap -> declined, 'keep' untouched
+          { t: 0, type: 'pointerdown', target: 'slash', pointerId: 1 },
+          { t: 20, fn: () => { e.doc.activeElement = e.itemEd } },
+          { t: 40, type: 'pointerup', target: 'slash', pointerId: 1 },
+          // lost focus -> sends nothing
+          { t: 80, type: 'pointerdown', target: 'slash', pointerId: 2 },
+          { t: 100, fn: () => { e.doc.activeElement = null } },
+          { t: 120, type: 'pointerup', target: 'slash', pointerId: 2 },
+          // composition blocks character key but not Done
+          { t: 160, fn: () => { e.doc.activeElement = e.boxEd; e.dispatch('compositionstart', e.boxEd) } },
+          { t: 170, type: 'pointerdown', target: 'slash', pointerId: 3 },
+          { t: 190, type: 'pointerup', target: 'slash', pointerId: 3 },
+          { t: 200, type: 'pointerdown', target: 'done', pointerId: 4 },
+          { t: 220, type: 'pointerup', target: 'done', pointerId: 4 },
+          { t: 230, fn: () => { e.dispatch('compositionend', e.boxEd) } },
+        ])
+        const out = [e.boxEd.value, e.itemEd.value, e.boxEd.got.length, e.warns.length]
+        e.ctrl.dispose()
+        return out
+      })()
+
+      // Hide & show again (keys.hidden and put(true)), modal overlay, occlusion, and disposal
+      const stateInvalidations = (() => {
+        const e = mkFastEnv()
+        drive(e, [
+          // hide row via self.show then re-show before up
+          { t: 0, type: 'pointerdown', target: 'slash', pointerId: 1 },
+          { t: 20, fn: () => { e.view.height = 874; e.view.fire('resize') } },
+          { t: 30, fn: () => { e.view.height = 538; e.view.fire('resize') } },
+          { t: 40, type: 'pointerup', target: 'slash', pointerId: 1 },
+          // hide via put(true) (.key-buttons-away) then restore before up
+          { t: 80, type: 'pointerdown', target: 'slash', pointerId: 2 },
+          { t: 90, fn: () => { e.w._focused = false; e.w.fire('blur') } },
+          { t: 100, fn: () => { e.w._focused = true; e.w.fire('focus'); e.flushTimers() } },
+          { t: 110, type: 'pointerup', target: 'slash', pointerId: 2 },
+          // modal overlay while down
+          { t: 150, type: 'pointerdown', target: 'slash', pointerId: 3 },
+          { t: 160, fn: () => e.setModal(true) },
+          { t: 170, type: 'pointerup', target: 'slash', pointerId: 3 },
+          { t: 180, fn: () => e.setModal(false) },
+          // visual occlusion over the key at release (elementFromPoint returns overlay)
+          { t: 220, type: 'pointerdown', target: 'slash', pointerId: 4 },
+          { t: 230, fn: () => e.setOverlay(true) },
+          { t: 240, type: 'pointerup', target: 'slash', pointerId: 4 },
+          { t: 250, fn: () => e.setOverlay(false) },
+          // disposal while down drops live contact and removes move/mouseup listeners
+          { t: 300, type: 'pointerdown', target: 'slash', pointerId: 5 },
+          { t: 310, fn: () => e.ctrl.dispose() },
+          { t: 320, type: 'pointerup', target: 'slash', pointerId: 5 },
+        ])
+        const leftoverWatch = ['pointermove', 'touchmove', 'mousemove', 'mouseup'].map(t => (e.doc.listeners[t] ?? []).length)
+        return [e.boxEd.value, leftoverWatch]
+      })()
+
+      // Page mode: scroll between down & up BEFORE queued 0 ms task runs drops start;
+      // fresh tap after unhide sends once; scroll after successful up cannot undo it
+      const pageScrollRelease = (() => {
+        const e = mkFastEnv({ pageMode: true })
+        const snap = []
+        drive(e, [
+          { t: 0, type: 'pointerdown', target: 'slash', pointerId: 1 },
+          // queue 0 ms scroll task WITHOUT flushing timers before pointerup
+          { t: 15, fn: () => { e.view.offsetTop = 40; e.view.fire('scroll') } },
+          { t: 25, type: 'pointerup', target: 'slash', pointerId: 1 },
+          { t: 30, fn: () => snap.push([e.ctrl.keys.style.visibility, e.boxEd.value]) },
+          // settle & unhide row, then fresh tap sends once
+          { t: 300, fn: () => e.flushTimers() },
+          { t: 460, fn: () => e.flushTimers() },
+          { t: 470, type: 'pointerdown', target: 'slash', pointerId: 2 },
+          { t: 495, type: 'pointerup', target: 'slash', pointerId: 2 },
+          { t: 500, fn: () => snap.push([e.ctrl.keys.style.visibility ?? '', e.boxEd.value]) },
+          // scroll AFTER successful release cannot undo the already-sent key
+          { t: 510, fn: () => { e.view.offsetTop = 80; e.view.fire('scroll'); e.flushTimers() } },
+          { t: 520, fn: () => snap.push([e.ctrl.keys.style.visibility, e.boxEd.value]) },
+        ])
+        e.ctrl.dispose()
+        return snap
+      })()
+
+      check(
+        'keyboard row release activation (invalid releases): Done drag, outside-to-inside, adjacent, out-and-back, hold, contextmenu, editor/focus/comp, hide/overlay/occlusion/dispose, and pending Page scroll',
+        [doneDrag, motionRejects, holdAndContext, editorAndComp, stateInvalidations, pageScrollRelease],
+        [
+          [0, 0],
+          ['', 0],
+          ['%', 0],
+          ['', 'keep', 4, 2],
+          ['', [0, 0, 0, 0]],
+          [['hidden', ''], ['', '/'], ['hidden', '/']],
+        ]
+      )
+    }
+
+    // 3. One hostile delayed-click sequence, contiguous former gap/corner hits (M4),
+    //    bar surface (passive touchstart stops only), target-first rect reads, and zero idle move listeners
+    {
+      const e = mkFastEnv()
+      const hostile = []
+      const keys10 = Array.from({ length: 10 }, (_, i) => (i % 2 == 0 ? 'slash' : 'hash'))
+      for (let i = 0; i < 10; i++) {
+        const start = i * 30
+        const k = keys10[i]
+        const pid = i + 1
+        hostile.push(
+          { t: start, ord: 1, type: 'pointerdown', target: k, pointerId: pid, isPrimary: i % 2 == 0 },
+          { t: start + 45, ord: 2, type: 'pointerup', target: k, pointerId: pid, isPrimary: i % 2 == 0 },
+          { t: start + 140, ord: 3, type: 'mousedown', target: k },
+          { t: start + 150, ord: 4, type: 'click', target: k, mode: i % 2 == 0 ? 'webkit' : 'touch', pointerId: pid }
+        )
+      }
+      // stray physical Done click when no contact remains is absorbed quietly
+      hostile.push({ t: 500, ord: 5, type: 'click', target: 'done', mode: 'webkit' })
+      drive(e, hostile)
+      const hostileRes = [e.boxEd.value, e.boxEd.got.filter(ev => ev.key == 'Enter').length, e.warns.length]
+
+      // M4: former 6 px gap, former 18 px group gap, and former circular corner
+      e.boxEd.value = ''
+      e.boxEd.selectionStart = 0
+      e.boxEd.selectionEnd = 0
+      drive(e, [
+        { t: 600, type: 'pointerdown', target: 'slash', pointerId: 21, x: 106, y: 522 },
+        { t: 620, type: 'pointerup', target: 'slash', pointerId: 21, x: 106, y: 522 },
+        { t: 640, type: 'pointerdown', target: 'underscore', pointerId: 22, x: 108, y: 522 },
+        { t: 660, type: 'pointerup', target: 'underscore', pointerId: 22, x: 108, y: 522 },
+        { t: 680, type: 'pointerdown', target: 'percent', pointerId: 23, x: 264, y: 522 },
+        { t: 700, type: 'pointerup', target: 'percent', pointerId: 23, x: 264, y: 522 },
+        { t: 720, type: 'pointerdown', target: 'hash', pointerId: 24, x: 150, y: 508 },
+        { t: 740, type: 'pointerup', target: 'hash', pointerId: 24, x: 150, y: 508 },
+      ])
+      const m4Res = [e.boxEd.value, e.warns.length]
+
+      // Bar surface handlers, CSS touch-action: none, target-first rect reads, and zero idle move listeners
+      const barCssOk =
+        e.kbCss.includes('.key-buttons.keyboard { gap: 0; pointer-events: auto; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: none; -webkit-tap-highlight-color: transparent }')
+      const barMd = e.dispatch('mousedown', e.ctrl.keys, { clientX: 73, clientY: 522, detail: 1, button: 0 })
+      const barTs = e.dispatch('touchstart', e.ctrl.keys, { touches: [{ clientX: 73, clientY: 522 }], changedTouches: [{ clientX: 73, clientY: 522 }] })
+      const barCl = e.dispatch('click', e.ctrl.keys, { clientX: 73, clientY: 522, detail: 1, pointerType: 'touch' })
+      const barCm = e.dispatch('contextmenu', e.ctrl.keys, { clientX: 73, clientY: 522 })
+      e.resetReads()
+      e.dispatch('pointerdown', e.boxEd, { clientX: 100, clientY: 200, pointerType: 'touch', isPrimary: true, pointerId: 30, button: 0 })
+      e.dispatch('touchstart', e.boxEd, { touches: [{ clientX: 100, clientY: 200 }], changedTouches: [{ clientX: 100, clientY: 200 }] })
+      const readsTextarea = e.reads()
+      e.resetReads()
+      const d = e.btn('done')
+      e.dispatch('pointerdown', d, { clientX: fixedBoxes.done.cx, clientY: fixedBoxes.done.cy, pointerType: 'touch', isPrimary: true, pointerId: 31, button: 0 })
+      e.dispatch('touchstart', d, { touches: [{ clientX: fixedBoxes.done.cx, clientY: fixedBoxes.done.cy }], changedTouches: [{ clientX: fixedBoxes.done.cx, clientY: fixedBoxes.done.cy }] })
+      const readsDone = e.reads()
+      e.dispatch('pointercancel', d, { pointerType: 'touch', isPrimary: true, pointerId: 31 })
+      const idleWatch = ['pointermove', 'touchmove', 'mousemove', 'mouseup'].map(t => (e.doc.listeners[t] ?? []).length)
+      e.ctrl.dispose()
+
+      check(
+        'keyboard row hostile delayed clicks, contiguous hits (M4), bar surface, target-first rect reads, and zero idle move listeners',
+        [
+          hostileRes,
+          m4Res,
+          barCssOk,
+          [barMd.prevented, barMd.stopped],
+          [barTs.prevented, barTs.stopped],
+          [barCl.prevented, barCl.stopped],
+          [barCm.prevented, barCm.stopped],
+          readsTextarea,
+          readsDone >= 1 && readsDone <= 2,
+          idleWatch,
+        ],
+        [
+          ['/#/#/#/#/#', 0, 0],
+          ['/_%#', 0],
+          true,
+          [1, 1],
+          [0, 1],
+          [1, 1],
+          [1, 1],
+          0,
+          true,
+          [0, 0, 0, 0],
+        ]
+      )
+    }
+
+    // 4. Row capture touchend cancellation (including bar surface, rejected gestures, hidden row,
+    //    and overlapping touches over rejected frosted glass), leaving non-cancelable and off-row untouched
+    {
+      const e = mkFastEnv()
+      const teOpts = e.ctrl.keys.listenerOpts.touchend ?? []
+      const optOk = teOpts.length == 1 && teOpts[0][1]?.capture === true && teOpts[0][1]?.passive === false
+      const got = []
+      const rec = ev => got.push([ev.prevented, ev.stopped])
+      drive(e, [
+        // normal tap on Done: touchend cancelled even after pointerup consumed contact and hid row
+        { t: 0, type: 'pointerdown', target: 'done', pointerId: 1 },
+        { t: 5, type: 'touchstart', target: 'done', identifier: 0 },
+        { t: 20, type: 'pointerup', target: 'done', pointerId: 1 },
+        { t: 21, fn: () => { e.view.height = 874; e.view.fire('resize') } },
+        { t: 22, type: 'touchend', target: 'done', identifier: 0, out: rec },
+        { t: 30, fn: () => { e.view.height = 538; e.view.fire('resize') } },
+        // bar surface touchend cancelled
+        { t: 40, type: 'touchend', target: e.ctrl.keys, x: 73, y: 522, identifier: 1, out: rec },
+        // rejected drag off key: touchend still cancelled
+        { t: 60, type: 'pointerdown', target: 'slash', pointerId: 2 },
+        { t: 70, type: 'pointermove', target: 'slash', pointerId: 2, x: 126, y: 522 },
+        { t: 80, type: 'pointerup', target: 'slash', pointerId: 2, x: 126, y: 522 },
+        { t: 82, type: 'touchend', target: 'slash', identifier: 2, out: rec },
+        // non-cancelable touchend left unprevented
+        { t: 100, type: 'touchend', target: 'done', identifier: 3, cancelable: false, out: rec },
+        // off-row touchend on editor and body left untouched
+        { t: 110, type: 'touchend', target: e.boxEd, x: 100, y: 200, identifier: 4, out: rec },
+        { t: 120, type: 'touchend', target: e.doc.body, x: 10, y: 10, identifier: 5, out: rec },
+      ])
+
+      // Overlapping touches: finger 1 starts on visible frosted glass (glass_press.rejected = true),
+      // keyboard rises while finger 1 stays down, finger 2 lifts on Done -> touchend still reaches keys
+      const ov = []
+      const recOv = ev => ov.push([ev.prevented, ev.stopped])
+      drive(e, [
+        { t: 200, fn: () => { e.view.height = 874; e.view.fire('resize') } },
+        { t: 210, type: 'pointerdown', target: e.doc.body, x: 200, y: 860, pointerId: 10, isPrimary: true },
+        { t: 212, type: 'touchstart', target: e.doc.body, x: 200, y: 860, identifier: 10 },
+        { t: 220, fn: () => { e.view.height = 538; e.view.fire('resize') } },
+        { t: 230, type: 'pointerdown', target: 'slash', pointerId: 11, isPrimary: false },
+        { t: 232, type: 'touchstart', target: 'slash', identifier: 11 },
+        { t: 250, type: 'pointerup', target: 'slash', pointerId: 11, isPrimary: false },
+        { t: 252, type: 'touchend', target: 'slash', identifier: 11, out: recOv },
+        { t: 270, type: 'touchend', target: e.doc.body, x: 200, y: 860, identifier: 10, out: recOv },
+      ])
+      const ovVal = e.boxEd.value
+      e.ctrl.dispose()
+
+      check(
+        'keyboard row touchend capture: cancels row/bar/rejected/hidden/overlapping-glass touchends while leaving non-cancelable and off-row untouched',
+        [optOk, got, ov, ovVal],
+        [
+          true,
+          [[1, 0], [1, 0], [1, 0], [0, 0], [0, 0], [0, 0]],
+          [[1, 0], [0, 1]],
+          '/',
+        ]
+      )
+    }
+
+    // 5. Hold timing via event.timeStamp (compatible & monotonic), handler-clock fallback, and 499/500 boundary
+    {
+      const e = mkFastEnv()
+      drive(e, [
+        // 600 ms hold by timeStamp with handlers 1 ms apart -> rejected
+        { t: 0, ts: 100, type: 'pointerdown', target: 'done', pointerId: 1 },
+        { t: 1, ts: 700, type: 'pointerup', target: 'done', pointerId: 1 },
+        // 50 ms tap by timeStamp with handlers 601 ms apart -> sends
+        { t: 10, ts: 100, type: 'pointerdown', target: 'slash', pointerId: 2 },
+        { t: 611, ts: 150, type: 'pointerup', target: 'slash', pointerId: 2 },
+        // 499 ms sends, 500 ms rejects (by timeStamp regardless of handler arrival gap)
+        { t: 700, ts: 100, type: 'pointerdown', target: 'hash', pointerId: 3 },
+        { t: 1400, ts: 599, type: 'pointerup', target: 'hash', pointerId: 3 },
+        { t: 1500, ts: 100, type: 'pointerdown', target: 'backtick', pointerId: 4 },
+        { t: 1510, ts: 600, type: 'pointerup', target: 'backtick', pointerId: 4 },
+        // non-monotonic timeStamp falls back to handler clock
+        { t: 2000, ts: 500, type: 'pointerdown', target: 'backtick', pointerId: 5 },
+        { t: 2600, ts: 400, type: 'pointerup', target: 'backtick', pointerId: 5 },
+        { t: 2700, ts: 500, type: 'pointerdown', target: 'percent', pointerId: 6 },
+        { t: 2750, ts: 400, type: 'pointerup', target: 'percent', pointerId: 6 },
+        // incompatible clock domain (DOMHighRes vs epoch ms) falls back to handler clock
+        { t: 3000, ts: 100, type: 'pointerdown', target: 'backtick', pointerId: 7 },
+        { t: 3600, ts: 1e12, type: 'pointerup', target: 'backtick', pointerId: 7 },
+        { t: 3700, ts: 100, type: 'pointerdown', target: 'underscore', pointerId: 8 },
+        { t: 3750, ts: 1e12, type: 'pointerup', target: 'underscore', pointerId: 8 },
+        // zero timeStamp placeholder falls back to handler clock
+        { t: 4000, ts: 0, type: 'pointerdown', target: 'backtick', pointerId: 9 },
+        { t: 4600, ts: 0, type: 'pointerup', target: 'backtick', pointerId: 9 },
+      ])
+      const out = [e.boxEd.value, e.boxEd.got.filter(ev => ev.key == 'Enter').length]
+      e.ctrl.dispose()
+
+      check(
+        'keyboard row hold timing: uses compatible monotonic event.timeStamp (499/500 boundary) and falls back to handler clock otherwise',
+        out,
+        ['/#%_', 0]
+      )
+    }
+
+    // 6. Hit and relayout: release requires both original bounds and fresh hit; down checks actual hit (rounded corner)
+    {
+      const e = mkFastEnv()
+      drive(e, [
+        // Done starts at x=380 (347..382), row shifts +10 px (357..392), up at x=384 (outside start rect) -> rejected
+        { t: 0, type: 'pointerdown', target: 'done', pointerId: 1, x: 380, y: 522 },
+        { t: 20, fn: () => e.shiftRow(10) },
+        { t: 40, type: 'pointerup', target: 'done', pointerId: 1, x: 384, y: 522 },
+      ])
+      const afterShiftOut = e.boxEd.got.length
+
+      // Reset row, start at x=380, shift +10 px, release at x=380 (valid in both positions) -> sends once
+      e.shiftRow(-10)
+      drive(e, [
+        { t: 100, type: 'pointerdown', target: 'done', pointerId: 2, x: 380, y: 522 },
+        { t: 120, fn: () => e.shiftRow(10) },
+        { t: 140, type: 'pointerup', target: 'done', pointerId: 2, x: 380, y: 522 },
+      ])
+      const afterShiftValid = e.boxEd.got.length
+
+      // Rounded-off corner at down: rect contains (380, 508) and target is Done, but elementFromPoint is body -> rejected
+      e.shiftRow(-10)
+      e.boxEd.got.length = 0
+      e.setHitOverride((x, y) => (x == 380 && y == 508 ? e.doc.body : undefined))
+      drive(e, [
+        { t: 200, type: 'pointerdown', target: 'done', pointerId: 3, x: 380, y: 508 },
+        { t: 230, type: 'pointerup', target: 'done', pointerId: 3, x: 366, y: 522 },
+      ])
+      const afterRoundedCorner = e.boxEd.got.length
+      e.ctrl.dispose()
+
+      check(
+        'keyboard row hit & relayout: requires start bounds + fresh hit at up and actual hit at down (rounded corner)',
+        [afterShiftOut, afterShiftValid, afterRoundedCorner],
+        [0, 4, 0]
+      )
+    }
+
+    // 7. Contact lifetime: terminal secondary up, stale ID discard before down filter, editor focusout, and _down_at backfill
+    {
+      const watchCounts = env => ['pointermove', 'touchmove', 'mousemove', 'mouseup'].map(t => (env.doc.listeners[t] ?? []).length)
+
+      // Chorded mouse buttons: left-down -> middle-down (pointermove) -> left-up (pointermove) -> terminal middle-up
+      // retires ID & all 4 listeners, and reusing ID off-row -> up on Done within 500 ms sends nothing
+      const chord = (() => {
+        const e = mkFastEnv()
+        drive(e, [
+          { t: 0, type: 'pointerdown', target: 'done', pointerType: 'mouse', pointerId: 1, button: 0 },
+          { t: 20, type: 'pointermove', target: 'done', pointerType: 'mouse', pointerId: 1, button: 1 },
+          { t: 40, type: 'pointermove', target: 'done', pointerType: 'mouse', pointerId: 1, button: 0 },
+          { t: 60, type: 'pointerup', target: 'done', pointerType: 'mouse', pointerId: 1, button: 1 },
+        ])
+        const midWatch = watchCounts(e)
+        drive(e, [
+          { t: 100, type: 'pointerdown', target: e.doc.body, x: 10, y: 10, pointerType: 'mouse', pointerId: 1, button: 0 },
+          { t: 140, type: 'pointerup', target: 'done', pointerType: 'mouse', pointerId: 1, button: 0 },
+        ])
+        const out = [midWatch, watchCounts(e), e.boxEd.got.length]
+        e.ctrl.dispose()
+        return out
+      })()
+
+      // Stale ID discarded before filtering next down (secondary pointerdown and off-row pointerdown)
+      const staleId = (() => {
+        const e = mkFastEnv()
+        drive(e, [
+          { t: 0, type: 'pointerdown', target: 'done', pointerType: 'mouse', pointerId: 2, button: 0 },
+          { t: 20, type: 'pointerdown', target: 'done', pointerType: 'mouse', pointerId: 2, button: 2 },
+        ])
+        const afterSecDown = watchCounts(e)
+        drive(e, [
+          { t: 40, type: 'pointerup', target: 'done', pointerType: 'mouse', pointerId: 2, button: 0 },
+          { t: 100, type: 'pointerdown', target: 'done', pointerType: 'mouse', pointerId: 3, button: 0 },
+          { t: 120, type: 'pointerdown', target: e.doc.body, x: 10, y: 10, pointerType: 'mouse', pointerId: 3, button: 0 },
+        ])
+        const afterOffDown = watchCounts(e)
+        drive(e, [
+          { t: 140, type: 'pointerup', target: 'done', pointerType: 'mouse', pointerId: 3, button: 0 },
+        ])
+        const out = [afterSecDown, afterOffDown, e.boxEd.got.length]
+        e.ctrl.dispose()
+        return out
+      })()
+
+      // Legacy mouse-only fallback secondary mouseup retires 'm' & listeners
+      const legacyMouseChord = (() => {
+        const e = mkFastEnv()
+        drive(e, [
+          { t: 0, type: 'mousedown', target: 'done', button: 0 },
+          { t: 30, type: 'mouseup', target: 'done', button: 1 },
+        ])
+        const afterSecUp = watchCounts(e)
+        drive(e, [
+          { t: 60, type: 'mouseup', target: 'done', button: 0 },
+        ])
+        const out = [afterSecUp, e.boxEd.got.length]
+        e.ctrl.dispose()
+        return out
+      })()
+
+      // Editor focusout drops that editor's contacts even if focus switches away and returns before up
+      const focusBounce = (() => {
+        const e = mkFastEnv()
+        let afterFocusOut
+        drive(e, [
+          { t: 0, type: 'pointerdown', target: 'done', pointerId: 4 },
+          { t: 20, type: 'focusout', target: e.boxEd },
+          { t: 22, fn: () => { afterFocusOut = watchCounts(e) } },
+          { t: 25, fn: () => { e.doc.activeElement = e.itemEd } },
+          { t: 35, fn: () => { e.doc.activeElement = e.boxEd; e.dispatch('focusin', e.boxEd) } },
+          { t: 50, type: 'pointerup', target: 'done', pointerId: 4 },
+        ])
+        const out = [afterFocusOut, watchCounts(e), e.boxEd.got.length]
+        e.ctrl.dispose()
+        return out
+      })()
+
+      // Backfill: keyboard-row touchstart does not stamp _down_at, so a later keyboard click inherits no old latency
+      const noDownAt = (() => {
+        const e = mkFastEnv()
+        drive(e, [
+          { t: 0, type: 'pointerdown', target: 'slash', pointerId: 5 },
+          { t: 2, type: 'touchstart', target: 'slash', identifier: 5 },
+          { t: 20, type: 'pointerup', target: 'slash', pointerId: 5 },
+          { t: 22, type: 'touchend', target: 'slash', identifier: 5 },
+        ])
+        const stamped = e.btn('slash')._down_at !== undefined
+        drive(e, [
+          { t: 600, type: 'click', target: 'slash', mode: 'keyboard' },
+        ])
+        const out = [stamped, e.boxEd.value, e.warns.length]
+        e.ctrl.dispose()
+        return out
+      })()
+
+      check(
+        'keyboard row contact lifetime & _down_at backfill: terminal secondary up, stale ID discard, focusout drop, and clean keyboard click',
+        [chord, staleId, legacyMouseChord, focusBounce, noDownAt],
+        [
+          [[0, 0, 0, 0], [0, 0, 0, 0], 0],
+          [[0, 0, 0, 0], [0, 0, 0, 0], 0],
+          [[0, 0, 0, 0], 0],
+          [[0, 0, 0, 0], [0, 0, 0, 0], 0],
+          [false, '//', 0],
+        ]
+      )
+    }
+
+    // 8. Legacy mouse fallback: filtered mousedown after a recent touch still retires stale 'm'
+    {
+      const watchCounts = env => ['pointermove', 'touchmove', 'mousemove', 'mouseup'].map(t => (env.doc.listeners[t] ?? []).length)
+      const e = mkFastEnv()
+      let afterFilteredDown
+      let afterFilteredSeq
+      drive(e, [
+        { t: 0, type: 'mousedown', target: 'done', x: 380, y: 522, button: 0 },
+        { t: 30, type: 'touchstart', target: e.doc.body, x: 383, y: 522, identifier: 1 },
+        { t: 50, type: 'touchend', target: e.doc.body, x: 383, y: 522, identifier: 1 },
+        { t: 55, type: 'mousemove', target: 'done', x: 380, y: 522 },
+        { t: 60, type: 'mousedown', target: 'done', x: 380, y: 522, button: 0 },
+        { t: 61, fn: () => { afterFilteredDown = watchCounts(e) } },
+        { t: 70, type: 'mouseup', target: 'done', x: 380, y: 522, button: 0 },
+        { t: 72, type: 'click', target: 'done', x: 380, y: 522, detail: 1 },
+        { t: 73, fn: () => { afterFilteredSeq = e.boxEd.got.length } },
+        { t: 2100, type: 'mousedown', target: 'done', x: 380, y: 522, button: 0 },
+        { t: 2130, type: 'mouseup', target: 'done', x: 380, y: 522, button: 0 },
+      ])
+      const cleanDone = e.boxEd.got.length - afterFilteredSeq
+      e.ctrl.dispose()
+
+      check(
+        'keyboard row legacy mouse fallback: filtered mousedown after recent touch retires stale contact and leaves later clean press working',
+        [afterFilteredDown, afterFilteredSeq, cleanDone],
+        [[0, 0, 0, 0], 0, 4]
+      )
+    }
+
+    // 9. Stacked Looks 12-14 + key_live (reviews 12 & 13): all three concurrent-contact sequences
+    //    in Page AND Body (checked before release, at release, and after compatibility events),
+    //    unheld off-row drag hiding only in Page, 500 ms hold protecting row until release while
+    //    sending nothing, and real lower-edge slide clearing live contacts in Page.
+    {
+      const watchCounts = env =>
+        ['pointermove', 'touchmove', 'mousemove', 'mouseup'].map(t => (env.doc.listeners[t] ?? []).length)
+
+      const runMode = pageMode => {
+        // Seq 1 (feedback 12 #1): pen holds Slash in MindBox -> primary touch on Hash -> switch
+        // focus to itemEd -> touch release + compat mousedown/mouseup/click -> pen release + compat.
+        // Both texts remain intact before release, at release, and after compatibility events.
+        const seq1 = (() => {
+          const e = mkFastEnv({ pageMode })
+          e.boxEd.value = 'box'
+          e.boxEd.selectionStart = e.boxEd.selectionEnd = 3
+          e.itemEd.value = 'draft'
+          e.itemEd.selectionStart = e.itemEd.selectionEnd = 5
+          let beforeRel, atTouchRel, afterTouchCompat, atPenRel, afterPenCompat
+          drive(e, [
+            { t: 0, type: 'pointerdown', target: 'slash', pointerType: 'pen', pointerId: 1 },
+            { t: 2, type: 'mousedown', target: 'slash' },
+            { t: 10, type: 'pointerdown', target: 'hash', pointerType: 'touch', pointerId: 2 },
+            { t: 12, type: 'touchstart', target: 'hash', identifier: 2 },
+            { t: 20, fn: () => { e.doc.activeElement = e.itemEd } },
+            { t: 25, fn: () => { beforeRel = [e.boxEd.value, e.itemEd.value] } },
+            { t: 30, type: 'pointerup', target: 'hash', pointerType: 'touch', pointerId: 2 },
+            { t: 32, type: 'touchend', target: 'hash', identifier: 2 },
+            { t: 35, fn: () => { atTouchRel = [e.boxEd.value, e.itemEd.value] } },
+            { t: 40, type: 'mousedown', target: 'hash' },
+            { t: 42, type: 'mouseup', target: 'hash' },
+            { t: 44, type: 'click', target: 'hash', mode: 'touch', pointerId: 2 },
+            { t: 46, fn: () => { afterTouchCompat = [e.boxEd.value, e.itemEd.value] } },
+            { t: 60, type: 'pointerup', target: 'slash', pointerType: 'pen', pointerId: 1 },
+            { t: 62, fn: () => { atPenRel = [e.boxEd.value, e.itemEd.value] } },
+            { t: 64, type: 'mouseup', target: 'slash' },
+            { t: 66, type: 'click', target: 'slash', extra: { pointerType: 'pen', pointerId: 1 } },
+            { t: 68, fn: () => { afterPenCompat = [e.boxEd.value, e.itemEd.value] } },
+          ])
+          e.ctrl.dispose()
+          return [beforeRel, atTouchRel, afterTouchCompat, atPenRel, afterPenCompat]
+        })()
+
+        // Seq 2 (feedback 12 #2): pen holds Slash inside padded rect (88, 522); touch targeted at
+        // Slash from x=71 (1 px outside padded left=72) with NO compat mouse press sends nothing
+        // before/at release or after click; only the valid pen release inserts once.
+        const seq2 = (() => {
+          const e = mkFastEnv({ pageMode })
+          e.boxEd.value = 'a'
+          e.boxEd.selectionStart = e.boxEd.selectionEnd = 1
+          let beforeTouchUp, atTouchUp, afterTouchClick, beforePenUp, atPenUp, afterPenCompat
+          drive(e, [
+            { t: 0, type: 'pointerdown', target: 'slash', x: 88, y: 522, pointerType: 'pen', pointerId: 1 },
+            { t: 10, type: 'pointerdown', target: 'slash', x: 71, y: 522, pointerType: 'touch', pointerId: 2 },
+            { t: 12, type: 'touchstart', target: 'slash', x: 71, y: 522, identifier: 2 },
+            { t: 15, fn: () => { beforeTouchUp = e.boxEd.value } },
+            { t: 20, type: 'pointerup', target: 'slash', x: 71, y: 522, pointerType: 'touch', pointerId: 2 },
+            { t: 22, type: 'touchend', target: 'slash', x: 71, y: 522, identifier: 2 },
+            { t: 24, fn: () => { atTouchUp = e.boxEd.value } },
+            { t: 26, type: 'click', target: 'slash', x: 71, y: 522, mode: 'touch', pointerId: 2 },
+            { t: 28, fn: () => { afterTouchClick = e.boxEd.value } },
+            { t: 35, fn: () => { beforePenUp = e.boxEd.value } },
+            { t: 40, type: 'pointerup', target: 'slash', x: 88, y: 522, pointerType: 'pen', pointerId: 1 },
+            { t: 42, fn: () => { atPenUp = e.boxEd.value } },
+            { t: 44, type: 'mouseup', target: 'slash', x: 88, y: 522 },
+            { t: 46, type: 'click', target: 'slash', x: 88, y: 522, extra: { pointerType: 'pen', pointerId: 1 } },
+            { t: 48, fn: () => { afterPenCompat = e.boxEd.value } },
+          ])
+          e.ctrl.dispose()
+          return [beforeTouchUp, atTouchUp, afterTouchClick, beforePenUp, atPenUp, afterPenCompat]
+        })()
+
+        // Seq 3 (feedback 12 #3 & feedback 13): pen holds Slash -> intervening page tap with
+        // compatibility mousedown/mouseup/click -> fresh 20 px off-row page drag -> row stays
+        // visible and nothing inserted before release; pen release at 170 ms inserts once and
+        // compatibility click adds nothing.
+        const seq3 = (() => {
+          const e = mkFastEnv({ pageMode })
+          e.boxEd.value = 'p'
+          e.boxEd.selectionStart = e.boxEd.selectionEnd = 1
+          let duringDrag, atPenUp, afterPenCompat
+          drive(e, [
+            { t: 0, type: 'pointerdown', target: 'slash', pointerType: 'pen', pointerId: 1 },
+            { t: 2, type: 'mousedown', target: 'slash' },
+            { t: 20, type: 'pointerdown', target: e.doc.body, x: 200, y: 200, pointerType: 'touch', pointerId: 2 },
+            { t: 22, type: 'touchstart', target: e.doc.body, x: 200, y: 200, identifier: 2 },
+            { t: 30, type: 'pointerup', target: e.doc.body, x: 200, y: 200, pointerType: 'touch', pointerId: 2 },
+            { t: 32, type: 'touchend', target: e.doc.body, x: 200, y: 200, identifier: 2 },
+            { t: 35, type: 'mousedown', target: e.doc.body, x: 200, y: 200 },
+            { t: 37, type: 'mouseup', target: e.doc.body, x: 200, y: 200 },
+            { t: 39, type: 'click', target: e.doc.body, x: 200, y: 200, mode: 'touch', pointerId: 2 },
+            { t: 60, type: 'pointerdown', target: e.doc.body, x: 200, y: 200, pointerType: 'touch', pointerId: 3 },
+            { t: 62, type: 'touchstart', target: e.doc.body, x: 200, y: 200, identifier: 3 },
+            { t: 80, type: 'pointermove', target: e.doc.body, x: 200, y: 180, pointerType: 'touch', pointerId: 3 },
+            { t: 82, type: 'touchmove', target: e.doc.body, x: 200, y: 180, identifier: 3 },
+            { t: 85, fn: () => { duringDrag = [e.ctrl.keys.style.visibility ?? '', e.boxEd.value] } },
+            { t: 100, type: 'pointerup', target: e.doc.body, x: 200, y: 180, pointerType: 'touch', pointerId: 3 },
+            { t: 102, type: 'touchend', target: e.doc.body, x: 200, y: 180, identifier: 3 },
+            { t: 170, type: 'pointerup', target: 'slash', pointerType: 'pen', pointerId: 1 },
+            { t: 172, fn: () => { atPenUp = [e.ctrl.keys.style.visibility ?? '', e.boxEd.value] } },
+            { t: 174, type: 'mouseup', target: 'slash' },
+            { t: 176, type: 'click', target: 'slash', extra: { pointerType: 'pen', pointerId: 1 } },
+            { t: 178, fn: () => { afterPenCompat = e.boxEd.value } },
+          ])
+          e.ctrl.dispose()
+          return [duringDrag, atPenUp, afterPenCompat]
+        })()
+
+        // Unheld off-row 20 px drag hides row ONLY in Page, leaving Body visible
+        const unheldDrag = (() => {
+          const e = mkFastEnv({ pageMode })
+          let vis
+          drive(e, [
+            { t: 0, type: 'pointerdown', target: e.doc.body, x: 200, y: 200, pointerType: 'touch', pointerId: 4 },
+            { t: 2, type: 'touchstart', target: e.doc.body, x: 200, y: 200, identifier: 4 },
+            { t: 20, type: 'pointermove', target: e.doc.body, x: 200, y: 180, pointerType: 'touch', pointerId: 4 },
+            { t: 22, type: 'touchmove', target: e.doc.body, x: 200, y: 180, identifier: 4 },
+            { t: 25, fn: () => { vis = e.ctrl.keys.style.visibility ?? '' } },
+            { t: 40, type: 'pointerup', target: e.doc.body, x: 200, y: 180, pointerType: 'touch', pointerId: 4 },
+            { t: 42, type: 'touchend', target: e.doc.body, x: 200, y: 180, identifier: 4 },
+          ])
+          e.ctrl.dispose()
+          return vis
+        })()
+
+        // 500 ms hold still protects row until release, sends nothing at release/compat, and
+        // unheld drag after release hides only in Page
+        const hold500 = (() => {
+          const e = mkFastEnv({ pageMode })
+          e.boxEd.value = 'h'
+          e.boxEd.selectionStart = e.boxEd.selectionEnd = 1
+          let duringHoldDrag, atRelease, afterCompat, afterReleaseDragVis
+          drive(e, [
+            { t: 0, type: 'pointerdown', target: 'slash', pointerType: 'pen', pointerId: 5 },
+            { t: 495, type: 'pointerdown', target: e.doc.body, x: 200, y: 200, pointerType: 'touch', pointerId: 6 },
+            { t: 497, type: 'touchstart', target: e.doc.body, x: 200, y: 200, identifier: 6 },
+            { t: 505, type: 'pointermove', target: e.doc.body, x: 200, y: 180, pointerType: 'touch', pointerId: 6 },
+            { t: 507, type: 'touchmove', target: e.doc.body, x: 200, y: 180, identifier: 6 },
+            { t: 508, fn: () => { duringHoldDrag = [e.ctrl.keys.style.visibility ?? '', e.boxEd.value] } },
+            { t: 510, type: 'pointerup', target: e.doc.body, x: 200, y: 180, pointerType: 'touch', pointerId: 6 },
+            { t: 512, type: 'touchend', target: e.doc.body, x: 200, y: 180, identifier: 6 },
+            { t: 520, type: 'pointerup', target: 'slash', pointerType: 'pen', pointerId: 5 },
+            { t: 522, fn: () => { atRelease = e.boxEd.value } },
+            { t: 524, type: 'mouseup', target: 'slash' },
+            { t: 526, type: 'click', target: 'slash', extra: { pointerType: 'pen', pointerId: 5 } },
+            { t: 528, fn: () => { afterCompat = e.boxEd.value } },
+            { t: 540, type: 'pointerdown', target: e.doc.body, x: 200, y: 200, pointerType: 'touch', pointerId: 7 },
+            { t: 542, type: 'touchstart', target: e.doc.body, x: 200, y: 200, identifier: 7 },
+            { t: 560, type: 'pointermove', target: e.doc.body, x: 200, y: 180, pointerType: 'touch', pointerId: 7 },
+            { t: 562, type: 'touchmove', target: e.doc.body, x: 200, y: 180, identifier: 7 },
+            { t: 565, fn: () => { afterReleaseDragVis = e.ctrl.keys.style.visibility ?? '' } },
+            { t: 570, type: 'pointerup', target: e.doc.body, x: 200, y: 180, pointerType: 'touch', pointerId: 7 },
+            { t: 572, type: 'touchend', target: e.doc.body, x: 200, y: 180, identifier: 7 },
+          ])
+          e.ctrl.dispose()
+          return [duringHoldDrag, atRelease, afterCompat, afterReleaseDragVis]
+        })()
+
+        return [seq1, seq2, seq3, unheldDrag, hold500]
+      }
+
+      // Page-only real lower-edge slide hides keys AND immediately clears key_live (watch listeners
+      // drop to zero, and releasing the formerly held pen afterwards sends nothing)
+      const slideClearsLive = (() => {
+        const e = mkFastEnv({ pageMode: true })
+        e.boxEd.value = 's'
+        e.boxEd.selectionStart = e.boxEd.selectionEnd = 1
+        const watchesIdle = watchCounts(e)
+        let watchesBefore, visAfterSlide, watchesAfterSlide, valAfterPenUp
+        drive(e, [
+          { t: 0, type: 'pointerdown', target: 'slash', pointerType: 'pen', pointerId: 8 },
+          { t: 5, fn: () => { watchesBefore = watchCounts(e) } },
+          { t: 20, fn: () => { e.view.offsetTop = 40; e.view.fire('scroll'); e.flushTimers() } },
+          { t: 22, fn: () => { visAfterSlide = e.ctrl.keys.style.visibility ?? ''; watchesAfterSlide = watchCounts(e) } },
+          { t: 40, type: 'pointerup', target: 'slash', pointerType: 'pen', pointerId: 8 },
+          { t: 42, fn: () => { valAfterPenUp = e.boxEd.value } },
+        ])
+        e.ctrl.dispose()
+        return [watchesIdle, watchesBefore, visAfterSlide, watchesAfterSlide, valAfterPenUp]
+      })()
+
+      const expMode = pageMode => [
+        [['box', 'draft'], ['box', 'draft'], ['box', 'draft'], ['box', 'draft'], ['box', 'draft']],
+        ['a', 'a', 'a', 'a', 'a/', 'a/'],
+        [['', 'p'], ['', 'p/'], 'p/'],
+        pageMode ? 'hidden' : '',
+        [['', 'h'], 'h', 'h', pageMode ? 'hidden' : ''],
+      ]
+
+      check(
+        'stacked Looks 12-14 & key_live (Page + Body): editor switch during Hash, outside-padded Slash touch, intervening page tap + compat mousedown + 20 px drag, unheld Page-only drag, 500 ms hold protection, and lower-edge slide key_clear',
+        [runMode(true), runMode(false), slideClearsLive],
+        [expMode(true), expMode(false), [[0, 1, 0, 0], [1, 2, 1, 1], 'hidden', [0, 1, 0, 0], 's']]
       )
     }
   }
