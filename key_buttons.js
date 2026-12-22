@@ -216,6 +216,9 @@ const KEY_BUTTONS_DEVICE = '(pointer: coarse)'
 // the sparkle's own number and test (VAULT_KEYBOARD_PX and vault_keyboard_open in vault.md;
 // tests/key_buttons_test.js holds the two tests to the same answers)
 const KEY_BUTTONS_KEYBOARD_PX = 150
+// preview look 16: the owner's upright window and what its view reads with the keyboard up, right and
+// wrong (2026-12-21); the trial acts nowhere else. `rest` and `settle` are its two waits, in ms
+const KEY_BUTTONS_TURN_TRIAL = { width: 669, height: 931, sound: 462, wrong: 262, near: 20, rest: 1200, settle: 1000 }
 const KEY_BUTTONS_TICK_MS = 15000 // the task's look: the item's deletion is noticed at its next run
 const KEY_BUTTONS_FOCUS_MS = 150 // a focus that left is looked at this much later: a focus that moves from one editor to another flips no row
 const KEY_BUTTONS_NAV_MS = 150 // each item change restarts this wait, so a burst is looked at once it goes quiet
@@ -1656,14 +1659,92 @@ function key_buttons_create() {
     } catch (e) {}
   }
 
+  // THE KEYBOARD AFTER A TURN (PREVIEW LOOK 16: a trial for the owner's phone; both scroll modes).
+  // Turned back into the upright window with the keyboard up, that phone keeps a wrong picture
+  // of the keyboard until it is closed and opened again: the view reads 262 for 462, the
+  // browser's area for fixed things ends that much above the keyboard, the row stands there, and
+  // the caret is drawn thin or not at all. No scroll clears it. The owner: "hiding the keyboard
+  // (defocus) on rotation may be acceptable if only clean way, though ideally only when bar
+  // would be misplaced".
+  // The trial asks the phone two things, in that one window and nowhere else: the same editor
+  // kept the focus with the keyboard up, the view read about 462 at the last look before the
+  // window's width changed, and reads about 262 after the return. Then, once the looks have
+  // rested: the focus goes off the field and straight back (does the browser read the keyboard
+  // anew?); a line says what the view read a moment later; and if it is still wrong, the field
+  // is left without the focus (the keyboard closes), with a second line a moment after that.
+  // Once for an editor's stay in the focus. Input, a composition, a press, another field or a
+  // hidden page drops whatever is pending, and each blur looks at all of it again first
+  const turn = { id: 0, field: null, stage: 0, armed: null, busy: false, touching: false, lines: 0 }
+  const turn_here = () => window.innerWidth == KEY_BUTTONS_TURN_TRIAL.width && window.innerHeight == KEY_BUTTONS_TURN_TRIAL.height
+  const turn_reads = about =>
+    !!viewport && Math.abs((viewport.scale ?? 1) - 1) < 0.01 && Math.abs(viewport.height - about) <= KEY_BUTTONS_TURN_TRIAL.near
+  const turn_ok = (field, id) =>
+    !self.disposed &&
+    turn.id === id &&
+    document.activeElement === field &&
+    self.shown == 'keyboard' &&
+    !composing.has(field) &&
+    !turn.touching &&
+    document.visibilityState != 'hidden' &&
+    turn_here() &&
+    turn_reads(KEY_BUTTONS_TURN_TRIAL.wrong)
+  const turn_line = text => {
+    if (turn.lines++ < 8) console.warn('kb-turn ' + text)
+  }
+  const turn_stop = e => {
+    if (e?.type == 'touchstart' || e?.type == 'touchend' || e?.type == 'touchcancel') turn.touching = (e.touches?.length ?? 0) > 0
+    turn.id++
+  }
+  const turn_check = (field, id, was) => {
+    const up = document.activeElement === field && key_buttons_keyboard(window, document, self.tallest).up
+    turn_line(`step=1 h=${was}>${Math.round(viewport.height)} up=${up ? 1 : 0}`)
+    if (!turn_ok(field, id)) return void self.show()
+    field.blur()
+    const said = () => turn_line(`step=2 h=${Math.round(viewport.height)} focus=${document.activeElement === field ? 1 : 0}`)
+    later('key_buttons_turn', said, KEY_BUTTONS_TURN_TRIAL.settle)
+  }
+  const turn_act = (field, id) => {
+    turn.armed = null
+    if (!turn_ok(field, id)) return
+    const was = Math.round(viewport.height)
+    turn.busy = true // the show pass is skipped for the round trip's own two focus events
+    try {
+      field.blur()
+      if (!document.activeElement || document.activeElement === document.body) field.focus({ preventScroll: true })
+    } catch (e) {}
+    turn.busy = false
+    later('key_buttons_turn', () => turn_check(field, id, was), KEY_BUTTONS_TURN_TRIAL.settle)
+  }
+  const turn_note = keyboard => {
+    const field = keyboard.focus ? document.activeElement : null
+    if (field !== turn.field) {
+      turn.id++
+      Object.assign(turn, { field, stage: 0, armed: null })
+    }
+    if (!field || !keyboard.up || !keyboard.editor) return
+    const [sound, wrong] = [turn_reads(KEY_BUTTONS_TURN_TRIAL.sound), turn_reads(KEY_BUTTONS_TURN_TRIAL.wrong)]
+    if (turn.stage < 2 && turn_here()) turn.stage = sound ? 1 : 0
+    else if (turn.stage == 1 && window.innerWidth != KEY_BUTTONS_TURN_TRIAL.width) turn.stage = 2
+    else if (turn.stage == 2 && turn_here() && sound) turn.stage = 1
+    else if (turn.stage == 2 && turn_here() && wrong) {
+      turn.stage = 3
+      turn.armed = ++turn.id
+    }
+    if (turn.armed == null || turn.armed !== turn.id) return
+    const id = turn.armed
+    later('key_buttons_turn', () => turn_act(field, id), KEY_BUTTONS_TURN_TRIAL.rest)
+  }
+
   // the look at the device, the keyboard and the focus: which row shows, and where the
   // keyboard's is. A row that changes is noted with what the two signals read (self.says)
   self.show = () => {
+    if (turn.busy) return
     if (page_mode && page_scroll_visual && !keys.hidden && !aside.hidden) page_scroll_flush()
     const prev_shown = self.shown
     const prev_sheet = self.pill_sheet
     const prev_kb = self.keyboard_up
     const keyboard = key_buttons_keyboard(window, document, self.tallest)
+    turn_note(keyboard)
     const shown = key_buttons_row(window, keyboard)
     if (shown !== self.shown) {
       self.changes.unshift({ at: Date.now(), shown, window: keyboard.by_window, view: keyboard.by_view, focus: keyboard.focus })
@@ -2872,6 +2953,7 @@ function key_buttons_create() {
   }
   const look = () => self.show()
   const comp_start = e => {
+    turn_stop(e)
     if (e?.target) composing.add(e.target)
   }
   const comp_end = e => {
@@ -2880,6 +2962,7 @@ function key_buttons_create() {
   }
   const left = e => {
     comp_end(e)
+    if (!turn.busy) turn_stop(e) // a focus that leaves by anything but the round trip itself
     later('key_buttons_focus', look, KEY_BUTTONS_FOCUS_MS)
   }
   window.addEventListener?.('resize', look)
@@ -2895,6 +2978,7 @@ function key_buttons_create() {
   document.addEventListener('focusout', left, true)
   document.addEventListener('compositionstart', comp_start, true)
   document.addEventListener('compositionend', comp_end, true)
+  document.addEventListener('input', turn_stop, true)
   document.addEventListener('blur', comp_end, true)
 
   // reject presses/clicks on visible frosted glass by where each press STARTS (the first of
@@ -2968,6 +3052,7 @@ function key_buttons_create() {
   }
   const glass_pointerdown = e => {
     if (self.disposed || made_by_code(e)) return
+    turn_stop(e)
     if (e.isPrimary === false) {
       if (glass_press?.rejected) e.stopPropagation()
       return
@@ -2977,6 +3062,7 @@ function key_buttons_create() {
   }
   const glass_touch = e => {
     if (self.disposed || made_by_code(e)) return
+    turn_stop(e)
     if (e.type == 'touchstart') {
       const same_pointer = glass_press && glass_press.source == 'pointer' && glass_press.touch && !glass_press.up
       const extra_finger = e.touches && e.touches.length > 1 && glass_press && !glass_press.up
@@ -3203,6 +3289,7 @@ function key_buttons_create() {
     composing.clear()
     document.removeEventListener('compositionstart', comp_start, true)
     document.removeEventListener('compositionend', comp_end, true)
+    document.removeEventListener('input', turn_stop, true)
     document.removeEventListener('blur', comp_end, true)
     glass_press = null
     for (const type of KEY_BUTTONS_GLASS_BLOCK) document.removeEventListener(type, glass_block, true)
