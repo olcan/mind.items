@@ -62,8 +62,8 @@ const _todoer = _item('$id')
 //   without changing the chat's text; answering in the chat clears it too, and a later reply brings
 //   it back. On such a row, the cancel bin deletes the chat after asking; the snooze and agent bins
 //   are for todos and put the row back (add `#todo` after the chat's name to make it one). A chat
-//   that became a todo shows the start of its first user turn after its name, and a second click on
-//   its row opens the editor with that stretch selected.
+//   that became a todo shows the start of its first user turn after its name, and selecting its row
+//   marks that stretch on the item for editing.
 // - A non-todo item an agent wrote with the item tool (past this kind's baseline in the account,
 //   within the stamp map's latest hundred items) shows in the main list with an `item` bell, its
 //   name and its first line until cleared (`b`, the bell, or the done bin), edited, or evicted by
@@ -1030,13 +1030,9 @@ function __render(widget, widget_item) {
       )
         return
       // an item deleted while its row was pressed (the row stays until the pointer is up): its
-      // fields throw, and there is nothing to select or edit
+      // fields throw, and there is nothing to select
       if (!_item(item.id, { silent: true })) return
 
-      // if clicked item is already target, then edit, otherwise we just target & scroll
-      // if we skip edit, then we still select text in case item is clicked directly to edit
-      const target = document.querySelector('.container.target')
-      const edit = target?.getAttribute('data-item-id') == item.id
       // the selection is the todo LINE (raw bytes in the item), not the row's snippet: the
       // snippet is a display slice, up to 200 characters across lines with the bridge's _log
       // block dropped, which a task's tree and log make non-contiguous in the item's text (the
@@ -1044,22 +1040,18 @@ function __render(widget, widget_item) {
       // (a chat that became a todo: the stretch of its question that the row shows)
       // by its PLACE in the item's text: the words of a question can stand in the item's name
       // too, and a selection by text takes the first occurrence. Where the place is not found,
-      // nothing is selected (the item is still selected, or opened, by the same checked path)
+      // nothing is selected (the item is still selected by the same checked path)
       const selection = question ? _question_range(item, question.raw) : _todo_line(text)
-      // the item is targeted by its NAME (the app's: the unique label when it has one, else the
-      // id reference): under its label the app lists the item's children below it and its
-      // keyboard navigation and child creation work, which an id reference never gives.
-      // the target's row EDITS it where it is (_edit_item); any other row SELECTS its item
-      // (_select_item)
-      // (linked with another window or not: the row of the item THIS window shows edits it here.
-      // the owner, 2026-11-26, of a link under which that click only selected: "is that
-      // intentional"; one rule for a window in either role, since the list's window shows no item.
-      // Shift+click with another window open instead links if needed, switches this window to the
-      // list, and opens the item in the other window)
+      // every press on a row SELECTS its item (_select_item), whether already shown or not, and
+      // never opens an editor in this window or another (2026-12-21; the owner: "disable todoer
+      // tap-to-edit for more consistent behavior (of scrolling to item) with notifications"):
+      // item.select() targets the item by its NAME (the unique label when it has one, else the id
+      // reference), scrolls it into view when out of view (matching notifications, while skipping
+      // the query/history write when already selected), and marks `selection` for if the item
+      // itself is later tapped to edit. Shift+click with another window open links if needed,
+      // switches this window to the list, and opens the item in the other window
       const shift = !!item.saved_id && typeof _is_shift_click == 'function' && _is_shift_click(e)
-      if (edit && !(shift && typeof _send_can_open_other == 'function' && _send_can_open_other()))
-        _edit_item(item, selection, !!question)
-      else _select_item(item, selection, !!question, shift, edit)
+      _select_item(item, selection, !!question, shift)
     }
   }
 
@@ -4455,7 +4447,7 @@ function _select_next(next, outcome, answered = outcome?._answered, clear = fals
   const run = (item, no_other) => {
     if (!same_mark()) return
     if (item) {
-      if (no_other) _select_item(item, undefined, false, false, false, true)
+      if (no_other) _select_item(item, undefined, false, false, true)
       else _select_item(item)
       return
     }
@@ -5786,8 +5778,8 @@ function _notify_reply(item, remote = true) {
 // the question of a chat that became a todo. Where a todo's row would show nothing but the item's
 // name and the tag (a prefix snippet that is the label, a state marker and the tag: the tag was
 // written after the name, and the chat's turns follow on their own lines), the row adds the start
-// of the item's first user turn: `raw` is that stretch as the item's text holds it (the row's
-// second click selects it: the app finds a selection in the text), capped as a snippet is (200
+// of the item's first user turn: `raw` is that stretch as the item's text holds it (selecting the
+// row marks it on the item for editing: the app finds a selection in the text), capped as a snippet is (200
 // characters, cut at the next whitespace), and `more` says the turn goes on past it. The turns
 // are read from the GRAMMAR VIEW (a delimiter quoted inside a reply is no turn), up to the next
 // turn or the first inert region. null for a row that shows more than a name, an unnamed item, an
@@ -7155,11 +7147,11 @@ function _send_toggle(on = !_send_on(), provisional = false) {
 // and the other window may still have shown or cleared it). A
 // plain `show` (no `fallback`) that times out changes nothing else; with `fallback: true` (a row's
 // selection in this window), a timeout forgets the peer (dropping an unconfirmed ask-opened link
-// `windows.ask_link`), asks `who` so a live partner is back at once, and opens or edits
-// (`edit: true`) `item` locally if nothing else intervened; with a `fallback` function (a tag's
+// `windows.ask_link`), asks `who` so a live partner is back at once, and opens
+// `item` locally if nothing else intervened; with a `fallback` function (a tag's
 // Shift+click), a timeout forgets the peer, drops any unconfirmed ask-opened link, asks `who`, and
 // runs the regular click callback once if nothing intervened
-function _send_ask(item, { fallback = false, acted_at = null, selection = null, checked = false, acted = null, open = null, user = null, edit = false, shift = false, query = null, clear = false } = {}) {
+function _send_ask(item, { fallback = false, acted_at = null, selection = null, checked = false, acted = null, open = null, user = null, shift = false, query = null, clear = false } = {}) {
   const windows = window._todoer_windows
   const clear_id = clear && query === '' && typeof item == 'string' && item ? item : null
   const ask_query = typeof query == 'string' && ((query.startsWith('#') && query.length > 1) || clear_id) ? query : null
@@ -7183,7 +7175,7 @@ function _send_ask(item, { fallback = false, acted_at = null, selection = null, 
   const base_acted = acted ?? windows.acted
   const was_on = _send_on()
   const ask_user = typeof user == 'boolean' ? user : _send_user_input()
-  const open_raw = tag_fallback ? fallback : live => (edit ? _edit_item(live, selection, checked) : _open_here(live, selection, checked))
+  const open_raw = tag_fallback ? fallback : live => _open_here(live, selection, checked)
   const opener = row_fallback || tag_fallback ? (open ?? (typeof window._carry_input == 'function' ? window._carry_input(open_raw) : open_raw)) : null
   if (is_query) windows.say('query', { tag: ask_query, ...(clear_id ? { item: clear_id } : {}), target: _send_target_id(), to, n, at, until: Date.now() + SEND_TAKE_MS, user: ask_user })
   else windows.say('selected', { item: id, target: _send_target_id(), to, n, at, until: Date.now() + SEND_TAKE_MS, user: ask_user, ...(!fallback && typeof selection == 'string' && selection ? { selection } : {}) })
@@ -8198,7 +8190,7 @@ function _open_here(item, selection, checked = false) {
 // to SEND_LIST_QUERY or '' if it names a target with a short hold against no-target scroll-up,
 // and asks the partner to show it; otherwise opens locally (and tells a no-target partner
 // unasked, or asks `who` when alone & on)
-function _select_item(item, selection, checked = false, force_other = false, edit_fallback = false, no_other = false) {
+function _select_item(item, selection, checked = false, force_other = false, no_other = false) {
   if (typeof window != 'undefined') window._todoer_after_render = null
   const windows = typeof window != 'undefined' ? window._todoer_windows : null
   const can_link = !!windows && !windows.hidden && !_notify_fixed_view() && !_notify_account_left()
@@ -8221,7 +8213,7 @@ function _select_item(item, selection, checked = false, force_other = false, edi
     const uid = _send_account()
     const hold = mine ? _hold_scroll(top) : null
     if (mine) { MindBox.elem?.blur?.(); MindBox.set(_window_target(SEND_LIST_QUERY) ? '' : SEND_LIST_QUERY) }
-    if (item.saved_id) _send_ask(item, { fallback: true, selection, checked, edit: shift && edit_fallback, shift })
+    if (item.saved_id) _send_ask(item, { fallback: true, selection, checked, shift })
     else _send_selected(item, false, null, true, selection, checked)
     _sync_marks(item, true)
     _bin_buttons(_selected_item())
@@ -8241,26 +8233,21 @@ function _select_item(item, selection, checked = false, force_other = false, edi
   }
   windows?.hold?.()
   if (windows) windows.shown = null
-  if (edit_fallback) {
-    if (!_edit_item(item, selection, checked)) return false
-  } else if (!_open_here(item, selection, checked)) return false
+  if (!_open_here(item, selection, checked)) return false
   if (to && typeof _send_selected == 'function') _send_selected(item)
   return true
 }
 
 // selects a stretch of `item` by its offsets in the item's raw text (`range`: [start, end], or
-// null for none), as the core's select_in_target does for a text it has found: in the open
-// editor, else as the selection the editor takes when it opens (the container's data-selection,
-// which the editor consumes on its mount); `edit` then opens the editor as the core's
-// edit_target does (the box's focus within the gesture on a touch device, then the target's own
-// click). All of it only once the page's update has been applied AND its target is this item.
-// The stretch must still stand there (in an open editor: in what the editor holds, which can be
-// a draft typed since). Without a stretch that stands, a selection that an earlier click left
-// on the closed item is taken back, so that the editor does not open on old offsets; the editor
-// is then opened only where no stretch was asked for
-function _select_range(item, range, edit = false) {
+// null for none), as the core's select_in_target does for a text it has found: in an already
+// open editor, else as the selection the editor takes when it later opens (the container's
+// data-selection, which the editor consumes on its mount), never opening an editor itself. All
+// of it only once the page's update has been applied AND its target is this item. The stretch
+// must still stand there (in an open editor: in what the editor holds, which can be a draft
+// typed since). Without a stretch that stands, a selection that an earlier click left on the
+// closed item is taken back, so that a later edit does not open on old offsets
+function _select_range(item, range) {
   const stretch = range ? item.text.slice(...range) : null
-  if (edit && navigator.maxTouchPoints) MindBox.elem.focus()
   _update_dom().then(() => {
     const target = document.querySelector('.container.target')
     if (!target || target.getAttribute('data-item-id') != item.id) return
@@ -8276,75 +8263,7 @@ function _select_range(item, range, edit = false) {
     }
     if (stands) target.setAttribute('data-selection', range.join(','))
     else target.removeAttribute('data-selection')
-    if (!edit || (range && !stands)) return
-    target.dispatchEvent(new Event('mousedown'))
-    target.dispatchEvent(new Event('click'))
   })
-}
-
-// edits the item of a row clicked while the page shows that item as its target, `selection` (the
-// todo's line) selected in its editor. The app's select comes first, then the edit of the page's
-// target. What the select does there:
-// - with the item the target under an equivalent query that is settled, and nothing typed into
-//   the box since, it skips the query and the history write, so the box keeps its spelling (set
-//   to the item's name, the box held the tab's own id again for an unnamed item the app had
-//   selected by its saved id). It still takes the focus out of the box and asks for a scroll to
-//   the item, which can move the page when the item is out of view;
-// - with the item the target under another query (more terms beside its name, or the explicit
-//   id of an item that has a unique label), it gives the item's own name, and can add a history
-//   entry;
-// - with a name typed into the box and not yet applied (the box's debounce), it supersedes that
-//   name for the clicked item, at once. The target the page SHOWS need not be the one it will
-//   have when the edit is made, two frames on: left pending, the typed name became the target
-//   meanwhile, and the editor opened was that other item's, or the box went over to it afterwards.
-// No edit after a refused select (the item is gone). On an app without the select the box is set
-// to the item's name and its target edited, as before
-// `checked` (a chat-todo's question: a stretch by its offsets, or none where its place was not
-// found) opens the editor by _select_range, on this item alone; the plain path binds its deferred
-// write to this item's identity as well so a target switch before the two-frame wait ends never
-// opens another item's editor
-function _edit_item(item, selection, checked = false) {
-  const ranged = Array.isArray(selection)
-  const text = ranged ? item.text.slice(...selection) : selection
-  if (typeof item.select != 'function') return MindBox.set(item.name, { edit: text }), true
-  if (!item.select()) return false
-  if (checked) return _select_range(item, ranged ? selection : null, true), true
-  if (typeof document == 'undefined' || typeof _update_dom != 'function' || !item.id) return MindBox.edit_target(text), true
-  if (typeof navigator != 'undefined' && navigator.maxTouchPoints) MindBox.elem?.focus?.()
-  _update_dom().then(() => {
-    const target = document.querySelector('.container.target')
-    if (!target || target.getAttribute('data-item-id') != item.id) return
-    const textarea = target.querySelector('textarea') // already editing?
-    if (text) {
-      const live = _item(item.id, { silent: true }) ?? item
-      const pos = typeof live.text == 'string' ? live.text.indexOf(text) : -1
-      if (pos >= 0) {
-        if (textarea) {
-          textarea.focus()
-          textarea.setSelectionRange(_zwsp_offset(textarea.value, pos), _zwsp_offset(textarea.value, pos + text.length))
-        } else target.setAttribute('data-selection', `${pos},${pos + text.length}`)
-      } else {
-        if (!textarea) target.removeAttribute('data-selection')
-        console.error('could not find text: ' + text)
-      }
-    } else if (!textarea) target.removeAttribute('data-selection')
-    if (textarea) {
-      setTimeout(() => {
-        const cur = document.querySelector('.container.target')
-        if (!cur || cur.getAttribute('data-item-id') != item.id) return
-        const sup = cur.closest?.('.super-container')
-        const header = document.querySelector('.header')
-        const top = (typeof window != 'undefined' ? window._page_top?.() : null) ?? header?.offsetTop
-        const scroller = (typeof window != 'undefined' ? window._scroller?.() : null) ?? document.body
-        if (sup && top != null && (sup.offsetTop < scroller.scrollTop || sup.offsetTop > scroller.scrollTop + visualViewport.height - 200))
-          _scroll_to(Math.max(top, sup.offsetTop - visualViewport.height / 4))
-      }, 100)
-    } else {
-      target.dispatchEvent(new Event('mousedown'))
-      target.dispatchEvent(new Event('click'))
-    }
-  })
-  return true
 }
 
 // a notification's click: this window forward (the browser grants the click's activation to the

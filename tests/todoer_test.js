@@ -218,7 +218,6 @@ const picked =
     '_on_notify_message',
     '_notify_ready',
     '_select_item',
-    '_edit_item',
     '_notifier_parse',
     '_notifier_step',
     '_notifier_stored',
@@ -296,7 +295,7 @@ const picked =
   consts +
   src.match(/\nasync function _enqueue_command\([^\n]*\) \{[\s\S]*?\n\}\n/)[0]
 vm.runInContext(picked, context)
-const { _run_deferred_renders, _order_save_step, _sweep_step, _corpus_current, _resume_hold, _held, _sweep_delay, _on_welcome, _unsnooze_for_bell, _task_list, _age, _snooze_left, _cost_text, _stats_suffix, _age_title, _wake_suffix, _set_marker, _marker_of, _link_marker, _decorate_row, _row_label, _review_anchor_builder, _extract_todo_snippet, _todo_line, _delegated_view, _enqueue_command, _merged_order, _order_blocked, _suppress_touch_context_menu, _sideways, _grab_on_sideways_touch, _on_command_delegate, _on_command_takeback, _delegate_created, _wait_for_save, _link_urls, _on_command_notify, _parse_notify, _notify_setting, _notify_gate, _vault_replies, _reply_line, _notify_reply, _item_writes, _item_visible, _item_preview, _item_notify_step, _notify_item, _notify_items, _on_item_change, _state_key, _notify_step, _notify_change, _unsnooze_step, _notify_unsnooze, _notify_test, _unsnooze, _snooze_close, _snooze, _on_snooze_notify, _snooze_hint, _notification_of, _select_item, _edit_item, _notifier_parse, _notifier_step, _claim_notifier, _notifier_elected, _release_notifier, _start_notifier, _notify_children, _scan_notify, _on_global_store_change } = context
+const { _run_deferred_renders, _order_save_step, _sweep_step, _corpus_current, _resume_hold, _held, _sweep_delay, _on_welcome, _unsnooze_for_bell, _task_list, _age, _snooze_left, _cost_text, _stats_suffix, _age_title, _wake_suffix, _set_marker, _marker_of, _link_marker, _decorate_row, _row_label, _review_anchor_builder, _extract_todo_snippet, _todo_line, _delegated_view, _enqueue_command, _merged_order, _order_blocked, _suppress_touch_context_menu, _sideways, _grab_on_sideways_touch, _on_command_delegate, _on_command_takeback, _delegate_created, _wait_for_save, _link_urls, _on_command_notify, _parse_notify, _notify_setting, _notify_gate, _vault_replies, _reply_line, _notify_reply, _item_writes, _item_visible, _item_preview, _item_notify_step, _notify_item, _notify_items, _on_item_change, _state_key, _notify_step, _notify_change, _unsnooze_step, _notify_unsnooze, _notify_test, _unsnooze, _snooze_close, _snooze, _on_snooze_notify, _snooze_hint, _notification_of, _select_item, _notifier_parse, _notifier_step, _claim_notifier, _notifier_elected, _release_notifier, _start_notifier, _notify_children, _scan_notify, _on_global_store_change } = context
 const TODOER_VERSION = vm.runInContext('TODOER_VERSION', context) // a const is not a context property
 const HGRAB_RADIUS = vm.runInContext('HGRAB_RADIUS', context)
 const HGRAB_RATIO = vm.runInContext('HGRAB_RATIO', context)
@@ -1216,15 +1215,6 @@ check('click: a deleted item focuses the window alone', [context.__focused, cont
   _select_item(item(false), '#todo fix the cache')
   _select_item(item(false), null)
   check('select: on an app without the method the box is set as before', calls.splice(0), [['set', 'id:x', { scroll: true, select: '#todo fix the cache' }], ['set', 'id:x', { scroll: true }]])
-  // EDITING the target's item: the app's select first (for a selection shown and settled it skips the
-  // query and the history write, and it supersedes a name typed into the box and not yet applied), then
-  // the edit of the page's target
-  _edit_item(item(true), '#todo fix the cache')
-  check('edit: the app\'s select, then the target edited with the todo\'s line; the box is not set', calls.splice(0), [['select'], ['edit', '#todo fix the cache']])
-  _edit_item(item(true, false), '#todo fix the cache')
-  check('edit: no edit after a refused select', calls.splice(0), [['select']])
-  _edit_item(item(false), '#todo fix the cache')
-  check('edit: on an app without the select the box is set and its target edited, as before', calls.splice(0), [['set', 'id:x', { edit: '#todo fix the cache' }]])
   // a notification's click goes the same way: its item selected, a todo's line marked
   context.__todos.s = { ...todo('s', { held: 'owner', reason: 'question', epoch: 1 }), select: () => (calls.push(['select']), true) }
   check('click: a notification selects its todo as its row\'s click does', [context._notify_click('s'), calls.splice(0)], [true, [['select'], ['mark', '#todo fix the cache']]])
@@ -4773,14 +4763,14 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     check('question: the row reads from the left: the name, the tag, then the question on one line; the tooltip has it in its lines',
       [row.children[0].innerHTML, row.children[0].style.direction ?? null, row.title],
       ['<mark>#chat/vault/33</mark> <mark>#todo</mark> testing the new bell and a second line', null, '#chat/vault/33 #todo\ntesting the new bell\nand a second line'])
-    check('question: a click selects the item and marks the question BY ITS PLACE in the text; on the item already selected it opens the editor on it',
+    check('question: a click selects the item and marks the question BY ITS PLACE in the text, opening no editor even when already selected',
       [chat().click('chat'), chat({ target: 'chat' }).click('chat')],
-      [[['select', 'chat'], ['range', '44,82']], [['select', 'chat'], ['range', '44,82'], ['event', 'mousedown'], ['event', 'click']]])
+      [[['select', 'chat'], ['range', '44,82']], [['select', 'chat'], ['range', '44,82']]])
     // (a text that holds the mark the place is found by has no place)
     const unfound = options => world({ extra: { chat: { text: CHAT + '@@todoer question@@\n', label: '#chat/vault/33' } }, ...options })
-    check('question: where its place is not found, a click selects the item alone, and on the item already selected opens its editor with nothing selected',
+    check('question: where its place is not found, a click selects the item alone, opening no editor even when already selected',
       [unfound().click('chat'), unfound({ target: 'chat' }).click('chat')],
-      [[['select', 'chat']], [['select', 'chat'], ['event', 'mousedown'], ['event', 'click']]])
+      [[['select', 'chat']], [['select', 'chat']]])
     // a first click leaves the question's offsets on the closed item; the text then changes so that the place is not found
     const lapsed = chat()
     lapsed.click('chat')
@@ -4788,11 +4778,11 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     lapsed.item('chat').text += '@@todoer question@@\n'
     lapsed.render()
     lapsed.click('chat')
-    check('question: a selection that a first click left on the closed item is taken back by a click that finds no place: the editor opens with none', [left, lapsed.marks, lapsed.opened], [{ chat: '44,82' }, {}, [null]])
+    check('question: a selection that a first click left on the closed item is taken back by a click that finds no place, opening no editor', [left, lapsed.marks, lapsed.opened], [{ chat: '44,82' }, {}, []])
     const kept = chat()
     kept.click('chat')
     kept.click('chat')
-    check('question: the selection of a first click is the one the editor opens with at the second', kept.opened, ['44,82'])
+    check('question: a second click on a chat-todo row keeps its marked question and opens no editor', [kept.marks, kept.opened], [{ chat: '44,82' }, []])
     // the question's PLACE in the item's raw text, found at the click: the words of a question can
     // stand in the item's name too, and a chat the bridge created opens with an inert region
     const place = (text, raw, label = '#chat/vault/33', grammar = null) => {
@@ -4813,22 +4803,22 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     moved.ctx._select_range(moved.item('chat'), [44, 82])
     const edited = world({ extra: { chat: { text: CHAT, label: '#chat/vault/33' } }, target: 'chat' })
     edited.ctx._update_dom = () => ({ then: f => ((edited.item('chat').text = 'x' + CHAT), void f()) })
-    edited.ctx._select_range(edited.item('chat'), [44, 82], true)
+    edited.ctx._select_range(edited.item('chat'), [44, 82])
     const settled = world({ extra: { chat: { text: CHAT, label: '#chat/vault/33' } }, target: 'chat' })
-    settled.ctx._select_range(settled.item('chat'), [44, 82], true)
-    check('place: the stretch is set on its own item and its editor opened by the item\'s own click; nothing is set or opened on another item that became the target meanwhile, or once the text has changed under the stretch', [settled.calls, moved.calls, edited.calls], [[['range', '44,82'], ['event', 'mousedown'], ['event', 'click']], [], []])
-    // a question whose place is not found: the row's second click still opens ITS item, with nothing selected, and no other
+    settled.ctx._select_range(settled.item('chat'), [44, 82])
+    check('place: the stretch is set on its own item without opening an editor; nothing is set on another item that became the target meanwhile, or once the text has changed under the stretch', [settled.calls, moved.calls, edited.calls], [[['range', '44,82']], [], []])
+    // a question whose place is not found: selecting still selects ITS item, clears any stale range, and opens no editor
     const unplaced = target => {
       const w = world({ extra: { chat: { text: CHAT, label: '#chat/vault/33' } }, target })
-      w.ctx._edit_item(w.item('chat'), null, true)
+      w.ctx._select_item(w.item('chat'), null, true)
       return w.calls
     }
-    check('place: without a place the editor is opened on the item itself, nothing selected; on another target nothing is opened', [unplaced('chat'), unplaced('short')], [[['select', 'chat'], ['event', 'mousedown'], ['event', 'click']], [['select', 'chat']]])
+    check('place: without a place selecting opens no editor and marks nothing on this item or another target', [unplaced('chat'), unplaced('short')], [[['select', 'chat']], [['select', 'chat']]])
     // an item already open in its editor: the stretch is selected in what the editor holds
     const open_editor = draft => {
       const w = world({ extra: { chat: { text: CHAT, label: '#chat/vault/33' } }, target: 'chat' })
       Object.assign(w.item('chat'), { editing: true, draft })
-      w.ctx._select_range(w.item('chat'), [44, 82], true)
+      w.ctx._select_range(w.item('chat'), [44, 82])
       return w.calls
     }
     // (the editor's text holds zero-width spaces in long runs: the core's mapping moves both ends past the one before the stretch)
@@ -4968,12 +4958,11 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
   const elsewhere = world({ snooze: snoozed })
   elsewhere.item('short').text = '#done fix the cache'
   check('done: a todo completed elsewhere during the drag is not written or logged a second time: the row just goes', elsewhere.drop('short'), { text: '#done fix the cache', calls: [], rows: ['task', 'long', 'named'], left: 0, store: snoozed })
-  // A ROW'S CLICK: the app's select for any row but the target's (the box is not set:
-  // setting it wrote a typed query's entry, which the next row's click replaced), by its id reference
-  // or its label as the app names the item; the target's row edits the item where it is, and
-  // does not set the box either (the item's name there is the tab's own id for an unnamed item)
+  // A ROW'S CLICK: the app's select for every row, whether already the target or not (the box is
+  // not set: setting it wrote a typed query's entry, which the next row's click replaced), by its
+  // id reference or its label as the app names the item, marking the todo's line without opening an editor
   check('click: a row selects its item by the app\'s select and marks the todo\'s line; the box is not set', [world().click('short'), world({ target: 'task' }).click('named')], [[['select', 'short'], ['mark', '#todo fix the cache']], [['select', 'named'], ['mark', NAMED.split('\n')[0].replace('#todo-list ', '')]]]) // the line from its todo tag on, as the snippet starts
-  check('click: the target\'s row edits it, the todo\'s line selected, after the app\'s select of it; the box is not set', [world({ target: 'short' }).click('short'), world({ target: 'short', app: false }).click('short')], [[['select', 'short'], ['range', '0,19'], ['event', 'mousedown'], ['event', 'click']], [['set', 'id:short', { edit: '#todo fix the cache' }]]])
+  check('click: the target\'s row also selects it and marks the todo\'s line without opening an editor; the box is not set', [world({ target: 'short' }).click('short'), world({ target: 'short', app: false }).click('short')], [[['select', 'short'], ['mark', '#todo fix the cache']], [['set', 'id:short', { scroll: true, select: '#todo fix the cache' }]]])
   check('click: on an app without the select the box is set as before', world({ app: false }).click('short'), [['set', 'id:short', { scroll: true, select: '#todo fix the cache' }]])
   check('cancel: the cancel bin still deletes (its meaning) and writes nothing', world().drop('short', 'cancel'), { text: '#todo fix the cache', calls: [['delete', 'short']], rows: ['task', 'long', 'named'], left: 0 })
   // A BIN BUTTON'S PRESS (the owner, 2026-11-24: "drag/drop is becoming a bottleneck"): what a drop
@@ -16979,7 +16968,6 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         '_row_view_top',
         '_open_here',
         '_select_item',
-        '_edit_item',
         '_on_search',
         '_shown_bell',
         '_bin_buttons',
@@ -18549,7 +18537,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       )
     }
 
-    // 17. second click on the row of the item this window shows (__render): opens its editor, linked or not, and asks nothing of the other window (both windows)
+    // 17. second click on the row of the item this window shows (__render): selects (scrolling to the item when out of view) and opens no editor, linked or not
     {
       const bus = makeBus()
       const a = makeWindow(bus, { id: 'A', scrollTop: 500 })
@@ -18571,116 +18559,112 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       const rowDivA = widgetA.querySelector('.list-item')
       const rowDivB = widgetB.querySelector('.list-item')
       const clickEv = { stopPropagation: () => {}, preventDefault: () => {} }
-      // (a) unlinked: second click opens editor on sc1 itself
+      // (a) unlinked, already-shown item scrolled out of view (500 vs 1700): scrolls to item, marks line, opens no editor
       rowDivA.onclick(clickEv)
       bus.flush()
       await Promise.resolve()
-      const offClick = [a.edits.map(e => e.id), a.selects.length, b.selects.length]
-      // (b) linked, both on #sc1: a click on its own row in A opens the editor there (the box stays, B is asked
-      //     nothing); the same in B (the owner, 2026-11-26: one rule, linked or not)
+      const offClick = [a.edits.map(e => e.id), a.selects.length, a.getScrollTop(), a.marks.slice(-1), b.selects.length]
+      // (b) linked, A targeted (#sc1, out of view at 500) and B targetless (#todo): stays in A, scrolls to 1700, opens no editor
       a.edits.length = 0
       a.selects.length = 0
       a.setScrollTop(500)
+      b.setBox('#todo')
+      b.env._on_search('#todo')
       a.env._send_toggle(true)
       bus.flush()
       b.selects.length = 0
       rowDivA.onclick(clickEv)
       bus.flush()
       await Promise.resolve()
-      const aLinkedClick = [a.edits.map(e => e.id), a.getBox(), b.selects.map(s => s.id), a.getScrollTop()]
-      // A's query applied once more, then the same click in B
-      a.setBox('#sc1')
-      a.env._on_search('#sc1')
+      const aOnlyTargetClick = [a.edits.map(e => e.id), a.getBox(), a.getScrollTop(), b.getBox(), b.selects.length]
+      // (c) linked, both on #sc1: selecting a row follows the same linked rule (A becomes #todo list, B shows #sc1 and scrolls to 1700, no editor in either, no edit field on wire)
+      b.setBox('#sc1')
+      b.setTargetItem('sc1')
+      b.env._on_search('#sc1')
+      b.setScrollTop(500)
       bus.flush()
+      a.edits.length = 0
       b.edits.length = 0
       b.selects.length = 0
-      a.selects.length = 0
-      b.fireWin('wheel')
-      b.setScrollTop(500)
-      rowDivB.onclick(clickEv)
+      const sentBeforeBoth = bus.sent.length
+      rowDivA.onclick(clickEv)
       bus.flush()
       await Promise.resolve()
-      const bLinkedClick = [b.edits.map(e => e.id), b.getBox(), a.selects.map(s => s.id), b.getScrollTop()]
-      // (c) peer gone: second click in A (which holds #sc1 target) opens editor on sc1 as before
+      const askMsgBoth = bus.sent.slice(sentBeforeBoth).find(m => m.from == 'A' && m.data.type == 'selected' && m.data.n)?.data ?? null
+      const aBothLinkedClick = [a.edits.length, b.edits.length, a.getBox(), b.getBox(), b.selects.map(s => s.id), b.getScrollTop(), !!askMsgBoth && !('edit' in askMsgBoth)]
+      // (d) an incoming ask from an older window carrying the legacy `edit: true` field is treated as a plain open (scrolls, answers took, opens no editor)
+      b.edits.length = 0
+      b.selects.length = 0
+      b.setScrollTop(500)
+      const sentBeforeLegacy = bus.sent.length
+      const legacyAt = Math.max(b.clock.now, (b.win._todoer_windows.seen_at ?? 0) + 10)
+      bus.inject(b.win._todoer_windows.channel, {
+        type: 'selected',
+        id: 'A',
+        uid: 'u1',
+        used: b.clock.now,
+        on: true,
+        since: a.env._send_since(),
+        to: 'B',
+        target: null,
+        item: 's_sc1',
+        n: 'A:999',
+        at: legacyAt,
+        until: b.clock.now + 2000,
+        user: true,
+        edit: true,
+      })
+      bus.flush()
+      await Promise.resolve()
+      const legacyTook = bus.sent.slice(sentBeforeLegacy).some(m => m.from == 'B' && m.data.type == 'took' && m.data.n == 'A:999')
+      const legacyAskOpen = [b.edits.length, b.getBox(), b.getScrollTop(), legacyTook]
+      // (e) peer gone: clicking already-shown row in A (out of view at 500) selects & scrolls to 1700, opens no editor
       b.fireWin('pagehide')
       bus.flush()
+      a.setBox('#sc1')
+      a.setTargetItem('sc1')
+      a.setScrollTop(500)
       a.edits.length = 0
       a.selects.length = 0
       rowDivA.onclick(clickEv)
       bus.flush()
       await Promise.resolve()
-      const onAloneClick = [a.edits.map(e => e.id), a.selects.length, item.id]
+      const onAloneClick = [a.edits.map(e => e.id), a.selects.length, a.getScrollTop(), item.id]
       check(
-        'windows second click (__render): clicking the row of the item this window shows opens its editor, linked or not, and asks nothing of the other window',
-        [offClick, aLinkedClick, bLinkedClick, onAloneClick],
+        'windows second click (__render): clicking the row of the item this window shows selects and scrolls without opening an editor, linked or not, and legacy asks carrying edit open plainly',
+        [offClick, aOnlyTargetClick, aBothLinkedClick, legacyAskOpen, onAloneClick],
         [
-          [['sc1'], 1, 0],
-          [['sc1'], '#sc1', [], 1700],
-          [['sc1'], '#sc1', [], 1700],
-          [['sc1'], 1, 'sc1'],
+          [[], 1, 1700, ['#todo click twice'], 0],
+          [[], '#sc1', 1700, '#todo', 0],
+          [0, 0, '#todo', '#sc1', ['sc1'], 1700, true],
+          [0, '#sc1', 1700, true],
+          [[], 1, 1700, 'sc1'],
         ]
       )
-      // (d) deferred edit is bound to the clicked item: A asks B for newly saved scY not yet in B; B still
-      //     shows scX and its owner clicks scX's row to edit (selecting already-displayed scX skips _on_search,
-      //     leaving scY's pending take alive); scY arrives 15ms later before B's two-frame _update_dom() ends ->
-      //     editor click MUST NOT be dispatched on scY (none, or scX when target stayed scX)
-      const busD = makeBus()
-      const aD = makeWindow(busD, { id: 'A', now: 1_700_000_000_000, scrollTop: 500 })
-      const bD = makeWindow(busD, { id: 'B', now: 1_700_000_000_000, scrollTop: 500, deferDom: true })
-      aD.env._start_windows()
-      bD.env._start_windows()
-      busD.flush()
-      aD.makeItem('scX', { saved_id: 's_scX', name: '#scX', text: '#todo edit X', scrollY: 1600 })
-      const yA = aD.makeItem('scY', { saved_id: 's_scY', name: '#scY', text: '#todo brand new Y', scrollY: 1700 })
-      aD.makeWidget({ rows: [{ id: 'scX', pageY: 540 }, { id: 'scY', pageY: 580 }] })
-      const xB = bD.makeItem('scX', { saved_id: 's_scX', name: '#scX', text: '#todo edit X', scrollY: 1600 })
-      // mirror index.svelte:selectItem skipping onEditorChange/_on_search when scX is already displayed
-      const origSelectX = xB.select
-      xB.select = () => {
-        if (bD.getBox() == '#scX' && bD.targetContainer.getAttribute('data-item-id') == 'scX') {
-          bD.selects.push({ id: 'scX', scrollBefore: bD.getScrollTop() })
-          return true
-        }
-        return origSelectX()
-      }
-      const wBD = bD.body.appendChild(new WinDomNode('div', { id: 'w_scD', className: 'todoer-widget' }))
-      const wItemD = { store: { w_scD: { options: {} } }, _global_store: {} }
-      aD.setBox('#todo')
-      bD.setBox('#scX')
-      bD.setTargetItem('scX')
-      bD.env.__render(wBD, wItemD)
-      const rowX = wBD.querySelector('.list-item')
-      aD.env._send_toggle(true)
-      busD.flush()
-      // positive control with deferDom: when target stays scX across _update_dom(), scX receives the editor click
-      bD.edits.length = 0
-      rowX.onclick(clickEv)
-      while (bD.domQueue.length) bD.domQueue.shift()()
+      // (f) _send_ask called with a legacy `{ fallback: true, edit: true }` option on a silent peer
+      //     ignores `edit` and falls back to plain local open with zero editor clicks
+      const busL = makeBus()
+      const aL = makeWindow(busL, { id: 'AL', now: 1_700_000_000_000, scrollTop: 500 })
+      const bL = makeWindow(busL, { id: 'BL', now: 1_700_000_000_000, scrollTop: 500 })
+      aL.env._start_windows()
+      bL.env._start_windows()
+      busL.flush()
+      const itL = aL.makeItem('scL', { saved_id: 's_scL', name: '#scL', text: '#todo legacy opt', scrollY: 1650 })
+      bL.makeItem('scL', { saved_id: 's_scL', name: '#scL', text: '#todo legacy opt', scrollY: 1650 })
+      aL.setBox('#todo')
+      bL.setBox('#todo')
+      aL.env._send_toggle(true)
+      busL.flush()
+      bL.win._todoer_windows.channel.muted = true
+      aL.env._send_ask(itL, { fallback: true, selection: '#todo legacy opt', edit: true })
+      busL.flush()
+      aL.advance(3000)
       await Promise.resolve()
-      const stayedOnX = bD.edits.map(e => [e.id, e.selection])
-      // now A asks B to show newly saved scY (not yet in B) -> B polls every 250ms while still showing scX
-      bD.edits.length = 0
-      bD.targetContainer.removeAttribute('data-selection')
-      aD.env._select_item(yA)
-      busD.flush()
-      advanceAll(busD, [aD, bD], 235)
-      // owner clicks scX's row to edit; deferred edit waits in bD.domQueue
-      rowX.onclick(clickEv)
-      // 15ms later, before the two-frame _update_dom() ends, scY arrives in B and becomes the target!
-      bD.makeItem('scY', { saved_id: 's_scY', name: '#scY', text: '#todo brand new Y', scrollY: 1700 })
-      advanceAll(busD, [aD, bD], 15)
-      const targetBeforeFlush = [bD.getBox(), bD.targetContainer.getAttribute('data-item-id')]
-      while (bD.domQueue.length) bD.domQueue.shift()()
       await Promise.resolve()
-      const afterYArrived = [bD.edits.map(e => e.id), bD.targetContainer.getAttribute('data-selection')]
       check(
-        'windows second click deferred edit bound to clicked item: editor event opens scX when target stays scX and never opens scY if scY arrives before _update_dom finishes',
-        [stayedOnX, targetBeforeFlush, afterYArrived],
-        [
-          [['scX', '0,12']],
-          ['#scY', 'scY'],
-          [[], null],
-        ]
+        'windows _send_ask ignores legacy edit option on silence fallback and opens plainly',
+        [aL.edits.length, aL.getBox(), aL.getScrollTop(), aL.marks.slice(-1)],
+        [0, '#scL', 1650, ['#todo legacy opt']]
       )
     }
 
@@ -27407,9 +27391,9 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         )
       }
 
-      // 7. Todoer row Shift+click & Point 4 (silent own-row Shift+click restores _edit_item + selection):
-      //    links & forces list window regardless of peer state, overrides own-target edit on ack,
-      //    restores own-row editor + todo-line selection on silence, handles waits & row inline tags
+      // 7. Todoer row Shift+click: links & forces list window regardless of peer state,
+      //    carries no edit field on the wire, falls back to plain local select + todo-line mark on silence,
+      //    and handles waits & row inline tags
       {
         const busR2 = makeBus()
         const aR = makeWindow(busR2, { id: 'R2A', now: 1_700_000_090_000, scrollTop: 595, headerTop: 595 })
@@ -27444,24 +27428,26 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         busR2.flush()
         const afterUnlinkedRow = [aR.env._send_on(), bR.env._send_partner(), aR.getBox(), bR.getBox()]
 
-        // (b) Linked: A targeted #t1, B targetless #todo -> plain click stays targeted; Shift+click own target #t2 switches A -> #todo, B -> #t2 without local edit
+        // (b) Linked: A targeted #t1, B targetless #todo -> plain click stays targeted; Shift+click own target #t2 switches A -> #todo, B -> #t2 without local edit or edit field on wire
         aR.setBox('#t1'); aR.setTargetItem('t1')
         bR.setBox('#todo'); bR.env._on_search('#todo'); busR2.flush()
         rowClick(rowDiv('t2'), { shiftKey: false })
         busR2.flush()
         const afterPlainTargeted = [aR.getBox(), bR.getBox()]
         const editsBefore = aR.edits.length
+        const sentBeforeShiftOwn = busR2.sent.length
         rowClick(rowDiv('t2'), { shiftKey: true })
         busR2.flush()
-        const afterShiftOwnTarget = [aR.edits.length === editsBefore, aR.getBox(), bR.getBox()]
+        const shiftAskMsg = busR2.sent.slice(sentBeforeShiftOwn).find(m => m.from == 'R2A' && m.data.type == 'selected' && m.data.n)?.data ?? null
+        const afterShiftOwnTarget = [aR.edits.length === editsBefore, aR.getBox(), bR.getBox(), !!shiftAskMsg && !('edit' in shiftAskMsg)]
 
-        // (c) Shift+Alt on own target -> regular click (edits locally)
+        // (c) Shift+Alt on own target -> regular select locally (no editor)
         aR.setBox('#t2'); aR.setTargetItem('t2')
         bR.setBox('#todo'); bR.env._on_search('#todo'); busR2.flush()
         rowClick(rowDiv('t2'), { shiftKey: true, altKey: true })
         await Promise.resolve()
         busR2.flush()
-        const afterShiftAltOwn = [aR.edits.length > editsBefore, aR.getBox(), bR.getBox()]
+        const afterShiftAltOwn = [aR.edits.length === editsBefore, aR.getBox(), bR.getBox()]
 
         // (d) Waiting row Shift+click while A targeted & B targetless -> A -> #todo, B -> #wr
         aR.setBox('#t1'); aR.setTargetItem('t1')
@@ -27470,31 +27456,28 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         busR2.flush()
         const afterShiftWaits = [aR.getBox(), bR.getBox()]
 
-        // (e) Point 4: silent peer on OWN-ROW Shift+click (#t2 shown in A, B silent) ->
+        // (e) Silent peer on OWN-ROW Shift+click (#t2 shown in A, B silent) ->
         //     A switches to #todo during wait, then at timeout returns to #t2, drops temp link,
-        //     and opens #t2's editor with the exact todo-line selection!
+        //     marks the todo line, and opens NO editor
         aR.env._send_toggle(false); busR2.flush()
         bR.win._todoer_windows.say('hello'); busR2.flush()
         bR.win._todoer_windows.channel.muted = true
         aR.setBox('#t2'); aR.setTargetItem('t2')
         const editsBeforeSilentOwn = aR.edits.length
+        const marksBeforeSilentOwn = aR.marks.length
         rowClick(rowDiv('t2'), { shiftKey: true })
         busR2.flush()
         const silentOwnDuring = [aR.env._send_on(), aR.getBox(), aR.edits.length === editsBeforeSilentOwn]
         aR.advance(3000)
         await Promise.resolve()
         await Promise.resolve()
-        const ownEdit = aR.edits[editsBeforeSilentOwn] ?? null
-        const t2Text = aR.items.get('t2').text
         const wantLine = '#todo second task #t1'
-        const wantPos = t2Text.indexOf(wantLine)
-        const wantSel = `${wantPos},${wantPos + wantLine.length}`
         const silentOwnAfter = [
           aR.env._send_on(),
           aR.win._todoer_windows.peers.has('R2B'),
           aR.getBox(),
-          ownEdit?.id ?? null,
-          ownEdit?.selection ?? null,
+          aR.edits.length === editsBeforeSilentOwn,
+          aR.marks.slice(marksBeforeSilentOwn),
         ]
 
         // (f) Silent peer on DIFFERENT-ROW Shift+click (#t1 shown in A, Shift+click #t2, B silent) ->
@@ -27511,14 +27494,14 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         await Promise.resolve()
         const silentOtherAfter = [aR.env._send_on(), aR.getBox(), aR.edits.length === editsBeforeSilentOther]
 
-        // (g) Alone (no peer): regular click (own target edits, other selects)
+        // (g) Alone (no peer): regular click selects locally with no editor (own target or other)
         bR.win._todoer_windows.channel.muted = false
         bR.fireWin('pagehide', {}); busR2.flush()
         aR.setBox('#t1'); aR.setTargetItem('t1')
         const editsBeforeAlone = aR.edits.length
         rowClick(rowDiv('t1'), { shiftKey: true })
         await Promise.resolve()
-        const aloneOwnEdit = [aR.edits.length > editsBeforeAlone, aR.getBox()]
+        const aloneOwnEdit = [aR.edits.length === editsBeforeAlone, aR.getBox()]
         rowClick(rowDiv('t2'), { shiftKey: true })
         const aloneOtherSelect = aR.getBox()
 
@@ -27588,7 +27571,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         const afterRowTodoTagShift = [aT.getBox(), bT.getBox()]
 
         check(
-          'shift+click todoer row & 4: forces list window, restores own-row edit+selection on silence, handles waits & row inline tags',
+          'shift+click todoer row: forces list window with no edit field on wire, falls back to plain local select on silence, handles waits & row inline tags',
           {
             afterUnlinkedRow,
             afterPlainTargeted,
@@ -27607,11 +27590,11 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           {
             afterUnlinkedRow: [true, 'R2A', '#todo', '#t2'],
             afterPlainTargeted: ['#t2', '#todo'],
-            afterShiftOwnTarget: [true, '#todo', '#t2'],
+            afterShiftOwnTarget: [true, '#todo', '#t2', true],
             afterShiftAltOwn: [true, '#t2', '#todo'],
             afterShiftWaits: ['#todo', '#wr'],
             silentOwnDuring: [true, '#todo', true],
-            silentOwnAfter: [false, false, '#t2', 't2', wantSel],
+            silentOwnAfter: [false, false, '#t2', true, [wantLine]],
             silentOtherAfter: [false, '#t2', true],
             aloneOwnEdit: [true, '#t1'],
             aloneOtherSelect: '#t2',
@@ -27835,24 +27818,21 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         a.env.__render(widgetEl, widgetItem)
         const rowDiv = id => widgetEl.querySelectorAll('.list-item-container').find(r => r.getAttribute('data-id') == id)?.querySelector('.list-item')
 
-        // (a) A shows its own unsaved row #u1, B available -> Shift+click edits #u1 with todo line selected, sends nothing, makes no link
+        // (a) A shows its own unsaved row #u1, B available -> Shift+click selects #u1 locally with todo line marked, opens no editor, sends nothing, makes no link
         a.setBox('#u1'); a.setTargetItem('u1')
         b.setBox('#startB')
         const sent0 = bus3.sent.length
         const edits0 = a.edits.length
+        const marks0 = a.marks.length
         rowDiv('u1').onclick(mkEv(rowDiv('u1'), { type: 'click', shiftKey: true }))
         await Promise.resolve()
         await Promise.resolve()
         bus3.flush()
-        const u1Text = a.items.get('u1').text
         const u1Line = '#todo unsaved own task'
-        const u1Pos = u1Text.indexOf(u1Line)
-        const u1Sel = `${u1Pos},${u1Pos + u1Line.length}`
-        const ownEdit = a.edits[edits0] ?? null
         const unsavedOwnRow = [
           a.getBox(),
-          ownEdit?.id ?? null,
-          ownEdit?.selection ?? null,
+          a.edits.length === edits0,
+          a.marks.slice(marks0),
           bus3.sent.length - sent0,
           a.env._send_on(),
           a.win._todoer_windows.ask_link,
@@ -27887,10 +27867,10 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         ]
 
         check(
-          'shift+click review 1 fix 3: Shift+click on unsaved row acts as a plain click (edits own row with selection, sends no handoff, makes no link)',
+          'shift+click review 1 fix 3: Shift+click on unsaved row acts as a plain click (selects own row without editor, sends no handoff, makes no link)',
           { unsavedOwnRow, unsavedOtherRow, unsavedWaitRow },
           {
-            unsavedOwnRow: ['#u1', 'u1', u1Sel, 0, false, 0, true, '#startB'],
+            unsavedOwnRow: ['#u1', true, [u1Line], 0, false, 0, true, '#startB'],
             unsavedOtherRow: ['#u2', 0, false, true, '#startB'],
             unsavedWaitRow: ['#wu', 0, false, true, '#startB'],
           }
@@ -38976,7 +38956,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         _link_waiting_wiki: x => x, _mark_tags: x => x, _wire_row_links() {}, _row_html: s => s, _decorate_row: h => h,
         _row_label: () => '', _row_title: s => s, _parent_of: () => null, _age: () => '1m', _snooze_left: () => '5m',
         _stats_suffix: () => '', _wake_suffix: () => '', _age_title: () => '', _suppress_touch_context_menu() {}, _grab_on_sideways_touch() {},
-        _select_item: it => it.select(), _edit_item() {}, _claim_notifier: () => true, _notifier_elected: () => true,
+        _select_item: it => it.select(), _claim_notifier: () => true, _notifier_elected: () => true,
         _start_windows() {}, _ensure_notify_listener: () => true, _notify_ready() {}, _notify_click() {}, _bin_press() {},
         _send_on: () => false, _send_linked: () => false, _send_peer: () => null, _send_partner: () => null, _send_press() {},
         _notify_show: f => (cards.push(f), true),
@@ -49642,8 +49622,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     // 6. _send_take_query (clearing fallback scroller.scrollTo)
     // 7. _light_line (off-band calculation + scroller.scrollTo fallback)
     // 8. _start_windows (peer-cleared onmessage hold check)
-    // 9. _edit_item (already-editing textarea deferred scroll check)
-    // 10. _notify_show_here (off-band calculation + scroller.scrollTo fallback)
+    // 9. _notify_show_here (off-band calculation + scroller.scrollTo fallback)
     async_rows.push((async () => {
       // 5. _select_next
       {
@@ -49865,52 +49844,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         })
       }
 
-      // 9. _edit_item (already-editing textarea deferred scroll check)
-      {
-        const out = {}
-        for (const mode of ['absent', 'body', 'alt']) {
-          const p = makePair(mode, 200, 800)
-          const scrollCalls = []
-          const timers = []
-          const sup = { offsetTop: 1000 }
-          const textarea = { focus() {}, setSelectionRange() {}, value: '' }
-          const container = { getAttribute: () => 'i1', querySelector: s => (s == 'textarea' ? textarea : null), closest: () => sup }
-          const ctx = {
-            window: p.win,
-            document: { body: p.body, querySelector: s => (s == '.header' ? { offsetTop: 600 } : s == '.container.target' ? container : null) },
-            navigator: { maxTouchPoints: 0 },
-            visualViewport: { height: 800 },
-            setTimeout: fn => { timers.push(fn); return timers.length },
-            _update_dom: () => Promise.resolve(),
-            _scroll_to: y => scrollCalls.push(y),
-            _item: () => ({ id: 'i1', text: '' }),
-            _zwsp_offset: (_v, i) => i,
-            Array,
-            Math,
-          }
-          vm.createContext(ctx)
-          vm.runInContext(pick(['_edit_item']).join('\n'), ctx)
-          const item = { id: 'i1', text: '', select: () => true }
-          // active out of band (200), inactive in band (800) -> scrolls to 800
-          p.setTops(mode == 'alt' ? 800 : 200, mode == 'alt' ? 200 : 800)
-          ctx._edit_item(item, null)
-          await Promise.resolve()
-          timers.shift()()
-          // active in band (800), inactive out of band (200) -> no scroll
-          p.setTops(mode == 'alt' ? 200 : 800, mode == 'alt' ? 800 : 200)
-          ctx._edit_item(item, null)
-          await Promise.resolve()
-          timers.shift()()
-          out[mode] = [scrollCalls, p.writes.body.length, p.writes.alt.length]
-        }
-        check('_edit_item: deferred already-editing scroll check reads active scroller alone across absent/body/alt', out, {
-          absent: [[800], 0, 0],
-          body: [[800], 0, 0],
-          alt: [[800], 0, 0],
-        })
-      }
-
-      // 10. _notify_show_here (off-band check + scroller.scrollTo fallback)
+      // 9. _notify_show_here (off-band check + scroller.scrollTo fallback)
       {
         const out = {}
         for (const mode of ['absent', 'body', 'alt']) {
@@ -49950,8 +49884,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         })
       }
 
-      // 11. Effective page top (window._page_top?.() with fallback to header.offsetTop) across all
-      //     six todoer top-destination/hold sites with active scroller distinct from body (alt),
+      // 10. Effective page top (window._page_top?.() with fallback to header.offsetTop) across all
+      //     five todoer top-destination/hold sites with active scroller distinct from body (alt),
       //     header 600, page top 620, high target (700), no hold at 620, absent fallback (600), and 0.
       {
         const runTopCases = async (pageTopVal, includeHelper) => {
@@ -50124,34 +50058,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           ctxRow._move_to_row({ id: 'r1' })
           const rowRes = [rowTop, pRow.tops(), pRow.writes.body.length, pRow.writes.alt.length]
 
-          // 11e. _edit_item: high target (700, 700 - 800/4 = 500) clamps to effective top
-          const pEdit = makePair('alt', 500, 900)
-          const editScroll = []
-          const editTimers = []
-          const editSup = { offsetTop: 700 }
-          const editTa = { focus() {}, setSelectionRange() {}, value: '' }
-          const editCont = { getAttribute: () => 'i1', querySelector: s => (s == 'textarea' ? editTa : null), closest: () => editSup }
-          const ctxEdit = {
-            window: withHelper(pEdit.win),
-            document: { body: pEdit.body, querySelector: s => (s == '.header' ? { offsetTop: 600 } : s == '.container.target' ? editCont : null) },
-            navigator: { maxTouchPoints: 0 },
-            visualViewport: { height: 800 },
-            setTimeout: fn => { editTimers.push(fn); return editTimers.length },
-            _update_dom: () => Promise.resolve(),
-            _scroll_to: y => editScroll.push(y),
-            _item: () => ({ id: 'i1', text: '' }),
-            _zwsp_offset: (_v, i) => i,
-            Array,
-            Math,
-          }
-          vm.createContext(ctxEdit)
-          vm.runInContext(pick(['_edit_item']).join('\n'), ctxEdit)
-          ctxEdit._edit_item({ id: 'i1', text: '', select: () => true }, null)
-          await Promise.resolve()
-          editTimers.shift()()
-          const editRes = [editScroll, pEdit.writes.body.length]
-
-          // 11f. _notify_show_here: high target (700, 700 - 800/4 = 500) clamps to effective top
+          // 10e. _notify_show_here: high target (700, 700 - 800/4 = 500) clamps to effective top
           const pNotif = makePair('alt', 500, 900)
           const notifSup = { offsetTop: 700, classList: { contains: c => c == 'target' }, querySelector: () => null }
           const ctxNotif = {
@@ -50169,20 +50076,19 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           await Promise.resolve()
           const notifRes = [pNotif.tops(), pNotif.writes.body.length, pNotif.writes.alt.length]
 
-          return { selRes, takeRes, winRes, rowRes, editRes, notifRes }
+          return { selRes, takeRes, winRes, rowRes, notifRes }
         }
 
         const with620 = await runTopCases(620, true)
         const absent = await runTopCases(null, false)
         const withZero = await runTopCases(0, true)
 
-        check('todoer effective page top (window._page_top=620 vs absent=600, active alt scroller): all six sites honor _page_top, no hold at 620, high targets clamp to 620, zero body writes', [with620, absent], [
+        check('todoer effective page top (window._page_top=620 vs absent=600, active alt scroller): all five sites honor _page_top, no hold at 620, high targets clamp to 620, zero body writes', [with620, absent], [
           {
             selRes: { held: [900], scrollTo: [620], fallbackTops: [500, 620], bodyWrites: 0, altWrites: 1 },
             takeRes: [[620], 0],
             winRes: [[900], 0],
             rowRes: [620, [500, 620], 0, 1],
-            editRes: [[620], 0],
             notifRes: [[500, 620], 0, 1],
           },
           {
@@ -50190,7 +50096,6 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             takeRes: [[600], 0],
             winRes: [[620, 900], 0],
             rowRes: [600, [500, 600], 0, 1],
-            editRes: [[600], 0],
             notifRes: [[500, 600], 0, 1],
           },
         ])
@@ -50199,13 +50104,11 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           withZero.selRes.held,
           withZero.takeRes[0],
           withZero.winRes[0],
-          withZero.editRes[0],
         ], [
           [0],
           [620, 900],
           [0],
           [620, 900],
-          [500],
         ])
       }
     })())
