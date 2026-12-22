@@ -3311,11 +3311,23 @@ function key_buttons_create() {
   // within 700 ms of a touch in this window is the owner's own and is left out. It reads the two
   // heights only, outside any scroll dispatch, and changes nothing. It is called from the item's own
   // focusout handler (`left`), so the page gets no second listener for that event.
-  const blur_rec = { n: 0, touch: 0, store: 0, timers: new Set() }
+  const blur_rec = { n: 0, m: 0, touch: 0, store: 0, timers: new Set() }
   const blur_rec_heights = () => `${Math.round(window.innerHeight)}/${viewport ? Math.round(viewport.height) : 'x'}`
   const blur_rec_focus = () => (document.hasFocus?.() ? 1 : 0)
+  // (a touch that begins more than three seconds after the last one in this window also writes one line, at
+  // most six per load: whether the window has the system's focus at that moment, and what has the
+  // focus in it. The owner, same day: the input is not defocused "if i switch window focus by scrolling")
   const blur_rec_touch = e => {
-    if (e?.isTrusted !== false) blur_rec.touch = Date.now()
+    if (e?.isTrusted === false) return
+    const now = Date.now()
+    try {
+      if (!self.disposed && blur_rec.m < 6 && blur_rec.touch && now - blur_rec.touch > 3000) {
+        const active = document.activeElement
+        const kind = !active || active == document.body ? 'b' : active.tagName == 'TEXTAREA' ? 't' : 'o'
+        console.warn(`kb-touch ${++blur_rec.m} gap=${now - blur_rec.touch} hf=${blur_rec_focus()} ae=${kind} h=${blur_rec_heights()}`)
+      }
+    } catch {}
+    blur_rec.touch = now
   }
   const blur_rec_store = () => {
     blur_rec.store = Date.now()
@@ -3351,11 +3363,11 @@ function key_buttons_create() {
     for (const timer of blur_rec.timers) clearTimeout(timer)
     blur_rec.timers.clear()
     document.removeEventListener?.('touchstart', blur_rec_touch, true)
-    window.removeEventListener?.('storage', blur_rec_store)
+    window.removeEventListener?.('storage', blur_rec_store, true)
   }
   if (key_buttons_device(window)) {
     document.addEventListener?.('touchstart', blur_rec_touch, { capture: true, passive: true })
-    window.addEventListener?.('storage', blur_rec_store)
+    window.addEventListener?.('storage', blur_rec_store, true) // (capturing: ahead of the app's own handler, which may defocus within it)
   }
   // PREVIEW ONLY, NOT FOR LANDING: does the browser hold the reader's place when the page changes
   // above them? The owner (2026-12-21, Page mode): "page shift down as a new todo/notification came
