@@ -2399,6 +2399,11 @@ function key_buttons_create() {
     if (device && !device.matches) return false
     return true
   }
+  // PREVIEW LOOK 17: the page pinch-zoomed on a touch device. The owner (2026-12-21): "zooming via
+  // pinch etc causes toolbar related artifacts, would be good to hide/show it as needed". A fixed
+  // toolbar is drawn against the unzoomed window then, so it is hidden for as long as the zoom
+  // lasts; the view's own events at the zoom's end bring it back through the usual rest check
+  const lift_zoomed = () => !!viewport && (!device || device.matches) && Math.abs((viewport.scale ?? 1) - 1) > 0.01
   const lift_typing = () => self.keyboard_up || self.shown == 'keyboard'
   const lift_eligible = () => self.shown == 'main'
   const lift_on = () => lift_base() && lift_block() == 0 && lift_eligible()
@@ -2521,7 +2526,8 @@ function key_buttons_create() {
     if (!base) {
       lift.blind = false
       lift.bad = null
-      lift_fixed()
+      if (lift_zoomed()) lift_away_hold()
+      else lift_fixed()
       return true
     }
     if (block == 2) {
@@ -2900,7 +2906,7 @@ function key_buttons_create() {
     const r = bar.getBoundingClientRect()
     console.warn(
       `kb-bar ${fix ? 'fix' : state} p=${record_n(viewport?.offsetTop)} pt=${record_n(viewport?.pageTop)} by=${by} ` +
-        `bar=${record_n(r.top)}..${record_n(r.bottom)} in=${record_n(window.innerWidth)}x${record_n(window.innerHeight)} vv=${record_n(viewport?.height)} sh=${record_n(root.scrollHeight)} row=${self.shown}`
+        `bar=${record_n(r.top)}..${record_n(r.bottom)} in=${record_n(window.innerWidth)}x${record_n(window.innerHeight)} vv=${record_n(viewport?.height)} sh=${record_n(root.scrollHeight)} row=${self.shown} sc=${record_n((viewport?.scale ?? 1) * 100)} vw=${record_n(viewport?.width)}`
     )
   }
   // the view's own events: when the last one came, and the view's height with the keys' row
