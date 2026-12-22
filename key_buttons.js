@@ -864,9 +864,9 @@ function key_buttons_css(look, guests = 0, strip = 0, split = false, floor = 0, 
 html[data-key-buttons-lift="placed"] body > [data-key-buttons]:not([data-key-buttons="keyboard"]) { position: absolute; margin-bottom: calc(-1 * var(--key-buttons-lift, 0px)) }
 html[data-key-buttons-lift="away"] body > [data-key-buttons]:not([data-key-buttons="keyboard"]) { display: none }
 html[data-key-buttons-lift="placed"] body > .vault-sparkle { position: absolute; margin-bottom: calc(-1 * var(--key-buttons-lift, 0px)) }
-html[data-key-buttons-lift="away"] body:not(:has(.vault-sparkle-menu)) > .vault-sparkle { display: none }
+html[data-key-buttons-lift="away"] body > .vault-sparkle:not([aria-expanded="true"]) { display: none }
 html[data-key-buttons-lift="placed"][data-key-buttons-moving] body > [data-key-buttons]:not([data-key-buttons="keyboard"]) { visibility: hidden }
-html[data-key-buttons-lift="placed"][data-key-buttons-moving] body:not(:has(.vault-sparkle-menu)) > .vault-sparkle { visibility: hidden }
+html[data-key-buttons-lift="placed"][data-key-buttons-moving] body > .vault-sparkle:not([aria-expanded="true"]) { visibility: hidden }
 `
 }
 
@@ -2548,11 +2548,13 @@ function key_buttons_create() {
   // While the page scrolls with the on-screen keyboard up, the visual viewport slides inside
   // the window and the row can only follow by script, which trails and flickers. The row hides
   // as soon as the view's lower edge moves a pixel or more from where it settled (sub-pixel
-  // jitter and pure page scrolls leave it alone), and fades back only once no finger is on the
-  // display and two fresh geometry readings 150 ms apart agree, with one recheck 400 ms later.
-  // After a resize or rotation the browser can deliver stale readings and send nothing more,
-  // so the row is checked and placed anew at 250, 600 and 1200 ms (also catching a keyboard
-  // whose first resize still reported full height while an editable has focus).
+  // jitter and pure page scrolls leave it alone), or once per drag after 8 px of finger travel
+  // that began off the row (unless another contact holds a key), and fades back only once no
+  // finger is on the display and two fresh geometry readings 150 ms apart agree, with one
+  // recheck 400 ms later. After a resize or rotation the browser can deliver stale readings
+  // and send nothing more, so the row is checked and placed anew at 250, 600 and 1200 ms
+  // (also catching a keyboard whose first resize still reported full height while an editable
+  // has focus).
   const aside = {
     from: null,
     timer: null,
@@ -2609,10 +2611,13 @@ function key_buttons_create() {
     keys.style.opacity = ''
     page_arm(aside, 400, aside_check)
   }
-  const aside_slide = () => {
+  // Hide the keyboard row on a lower-edge slide (`force` false) or an off-row drag (`force`
+  // true, skipping the lower-edge read). While a finger is still down, final lift arms the
+  // rest check in `page_touch` so no wasted timer runs mid-touch.
+  const aside_slide = (force = false) => {
     if (self.disposed || keys.hidden) return
     if (!aside.hidden) {
-      if (aside.at != null && Math.abs(aside_at() - aside.at) < 1) return
+      if (!force && aside.at != null && Math.abs(aside_at() - aside.at) < 1) return
       aside.hidden = true
       key_clear(7)
       keys.style.transition = 'none'
@@ -2620,7 +2625,8 @@ function key_buttons_create() {
       keys.style.visibility = 'hidden'
     }
     aside.seen = null
-    page_arm(aside, 250, aside_check)
+    if (page_touching) page_arm(aside)
+    else page_arm(aside, 250, aside_check)
   }
   const aside_sized = () => {
     if (self.disposed) return
@@ -2645,16 +2651,22 @@ function key_buttons_create() {
   // windows); nothing fixed is painted below that frame, whereas plain position:absolute
   // elements of the page are drawn at the screen's bottom whenever the page rests.
   //
-  // While the fixed frame is down the seven toolbar pieces stay fixed as usual. While the page
-  // or frame moves with it up they hide with display:none (`away`), leaving no hits and no
-  // layout boxes for the todo list's strip check. At rest (no finger down, two fresh matching
-  // readings 150 ms apart) the fixed bar's own bottom is measured synchronously before paint;
-  // if it is displaced, the pieces switch to position:absolute shifted by `--key-buttons-lift`,
-  // corrected immediately and again at 400 and 1200 ms (each capped at 64 px, with identical
-  // outliers left fixed until geometry moves). Eventless browser shifts are caught at 600 and
-  // 1500 ms. Placement is skipped past the page's natural end and rechecked when corrections,
-  // resizes or `.items` changes alter geometry so the toolbar never extends scrolling. After
-  // the on-screen keyboard closes, the toolbar stays away for up to 2 s until measured at rest.
+  // While the fixed frame is down the seven toolbar pieces and the #vault sparkle stay fixed
+  // as usual. While the page or frame moves with it up they hide with display:none (`away`),
+  // leaving no hits and no layout boxes for the todo list's strip check (the sparkle stays
+  // visible and fixed while its own menu is open, `aria-expanded="true"`). An 8 px touch drag
+  // hides a placed toolbar immediately (or a fixed one in a window that has shown the displaced
+  // frame, tracked per window by `prone`/`up`) and invalidates a held button. A hidden or
+  // placed toolbar returns to fixed only at rest, never mid-scroll on a transient zero offset.
+  // At rest (no finger down, two fresh matching readings 150 ms apart) the fixed bar's own
+  // bottom is measured synchronously before paint; if it is displaced, the pieces and sparkle
+  // switch to position:absolute shifted by `--key-buttons-lift`, corrected immediately and
+  // again at 400 and 1200 ms (each capped at 64 px, with identical outliers left fixed until
+  // geometry moves). Eventless browser shifts are caught at 600 and 1500 ms. Placement applies
+  // whenever the main row is shown (including with a focused editable while the keyboard is
+  // down), is skipped past the page's natural end, and is rechecked when corrections, resizes
+  // or `.items` changes alter geometry so the toolbar never extends scrolling. After the
+  // on-screen keyboard closes, the toolbar stays away for up to 2 s until measured at rest.
   // A modal, the blocking loader or the sparkle menu hides the seven pieces while the frame is
   // up (taking precedence over the Talker sheet) and leaves them fixed while the frame is down;
   // the docked Talker sheet stays fixed together with the toolbar.
@@ -2672,7 +2684,7 @@ function key_buttons_create() {
     blind: false,
     bad: null,
     prone: false,
-    peak: 0,
+    up: false,
     from: null,
   }
   const lift_overlay = () =>
@@ -2694,8 +2706,10 @@ function key_buttons_create() {
   // lasts; the view's own events at the zoom's end bring it back through the usual rest check
   const lift_zoomed = () => !!viewport && (!device || device.matches) && Math.abs((viewport.scale ?? 1) - 1) > 0.01
   const lift_typing = () => self.keyboard_up || self.shown == 'keyboard'
+  // Lift follows the visible main row, including while an editable keeps focus with the keyboard down.
   const lift_eligible = () => self.shown == 'main'
-  const lift_on = () => lift_base() && lift_block() == 0 && lift_eligible()
+  // Check cheap eligibility and sheet state before viewport checks or overlay DOM queries.
+  const lift_on = () => lift_eligible() && !self.pill_sheet && lift_base() && !lift_overlay()
   const lift_held = () => Date.now() - lift.kb < 2000
   const lift_pressed = () =>
     lift.back != null ||
@@ -2790,6 +2804,7 @@ function key_buttons_create() {
     lift.state = state
     if (state == 'placed') {
       lift.prone = true
+      lift.up = true
       lift_watch(true)
     }
   }
@@ -2895,7 +2910,15 @@ function key_buttons_create() {
     if (lift.bad != null && lift.bad === page_sig()) return
     const p = Math.max(0, viewport.offsetTop)
     const off = lift_off()
-    if (off == null || (p <= 0.5 && Math.abs(off) <= 1.5)) return
+    if (off == null) return
+    if (p <= 0.5 && Math.abs(off) <= 1.5) {
+      // Aligned at a fixed late check after a resize during which the frame never rose:
+      // this window is sound and the next drag keeps the toolbar fixed.
+      if (!lift.up) lift.prone = false
+      return
+    }
+    lift.prone = true
+    lift.up = true
     if (p <= 0.5) lift.blind = true
     lift_set('away')
     lift.seen = null
@@ -2939,10 +2962,9 @@ function key_buttons_create() {
       const root = document.documentElement
       const pt = viewport.pageTop ?? window.scrollY
       if (p <= 0.5 && Math.abs(was) <= 1.5) {
-        // in its place after a movement during which the frame never went up: this window is
-        // sound as it is now, and the toolbar stays through the next drag
-        if (lift.peak <= 0.5) lift.prone = false
-        lift.peak = 0
+        // In its place after a resize or fixed drag during which the frame never went up:
+        // this window is sound as it is now, and the toolbar stays through the next drag.
+        if (!lift.up) lift.prone = false
         lift.blind = false
         lift_fixed(true)
         return
@@ -2982,8 +3004,10 @@ function key_buttons_create() {
       const held = lift_held()
       const on = lift_eligible()
       const p = on ? Math.max(0, viewport.offsetTop) : null
-      if (p != null && p > 0.5) lift.prone = true
-      if (p != null) lift.peak = Math.max(lift.peak, p)
+      if (p != null && p > 0.5) {
+        lift.prone = true
+        lift.up = true
+      }
       const pt = viewport.pageTop ?? window.scrollY
       const ih = window.innerHeight
       const ch = document.documentElement.clientHeight
@@ -3004,18 +3028,12 @@ function key_buttons_create() {
       if (!held && !lift.blind && (p == null || p <= 0.5)) {
         if (lift.state == 'away' && lift_pressed()) return
         lift.bad = null
-        // a hidden or placed toolbar becomes fixed again at rest, by the measure, not in the
-        // middle of a scroll at the first reading that says the frame is down
-        if (lift.state != '' && p != null) {
-          if (lift.state == 'away' && lift.seen != null && lift.seen === sig && lift.timer != null) return
-          page_later(lift, [])
-          lift_set('away')
-          lift.seen = null
-          page_arm(lift, 250, lift_check)
+        // A hidden or placed toolbar becomes fixed again at rest, by the measure, not mid-scroll
+        // at the first reading that says the frame is down; fall through to the settle path.
+        if (lift.state == '' || p == null) {
+          lift_fixed(p != null)
           return
         }
-        lift_fixed(p != null)
-        return
       }
       if (lift.state == 'away' && lift.seen != null && lift.seen === sig && lift.timer != null) return
       page_later(lift, [])
@@ -3040,11 +3058,21 @@ function key_buttons_create() {
     lift.back?.unref?.()
   }
   const page_touch = e => {
-    page_touching = (e?.touches?.length ?? 0) > 0
+    if (self.disposed || made_by_code(e)) return
+    const was = page_touching
+    const n = e?.touches?.length ?? 0
+    page_touching = n > 0
     if (page_touching) {
-      if (e.type == 'touchstart' && e.touches.length == 1) {
-        lift.from = [e.touches[0].clientX, e.touches[0].clientY]
+      // Only a fresh single-finger touch sets drag origins; any second touch or partial lift
+      // clears both until all fingers leave so a remaining finger is never compared with a
+      // departed one.
+      if (e.type == 'touchstart' && n == 1 && !was) {
+        const t = e.touches[0]
+        lift.from = [t.clientX, t.clientY]
         aside.from = keys.contains?.(e.target) ? null : lift.from
+      } else {
+        lift.from = null
+        aside.from = null
       }
       aside.seen = null
       lift.seen = null
@@ -3052,49 +3080,51 @@ function key_buttons_create() {
     }
     lift.from = null
     aside.from = null
-    if (self.disposed) return
     if (aside.hidden) page_arm(aside, 250, aside_check)
     if (lift.state == 'away' && lift.block != 2 && !lift_typing()) page_arm(lift, 250, lift_check)
   }
   // A finger that drags the page: a placed toolbar would travel with the page until the first
   // scroll event, and a fixed one with the frame in a window that has shown the frame off the
-  // glass. Hidden at once after 8 px of the finger's travel; the rest decides what comes back.
+  // glass. Hidden at once after 8 px of the finger's travel; final lift arms the rest check.
   const lift_drag = e => {
-    if (self.disposed || !lift.from) return
+    if (!lift.from) return
     if (lift.state != 'placed' && !(lift.state == '' && lift.prone)) return
-    const t = e?.touches?.[0]
-    if (!t || Math.hypot(t.clientX - lift.from[0], t.clientY - lift.from[1]) < 8) return
+    const t = e.touches[0]
+    if (!(Math.hypot(t.clientX - lift.from[0], t.clientY - lift.from[1]) >= 8)) return
     if (lift.state == '' && !lift_on()) return
+    if (lift.state == '') lift.up = false
     if (glass_press?.button && !glass_press.up) {
       glass_press.button = null
       glass_press.dragged = true
     }
-    page_later(lift, [])
-    lift_set('away')
-    lift.seen = null
-    page_arm(lift, 250, lift_check)
+    lift_away_hold()
   }
   // The keys' row under a dragging finger: hidden once per drag after 8 px of travel that began
-  // off the row, and back at rest as after a slide of the view.
+  // off the row, unless another contact holds a key; final lift arms the rest check.
   const aside_drag = e => {
-    if (self.disposed || !aside.from || keys.hidden || aside.hidden) return
-    const t = e?.touches?.[0]
-    if (!t || Math.hypot(t.clientX - aside.from[0], t.clientY - aside.from[1]) < 8) return
-    aside.hidden = true
-    keys.style.transition = 'none'
-    keys.style.opacity = '0'
-    keys.style.visibility = 'hidden'
-    aside.seen = null
-    page_arm(aside, 250, aside_check)
+    if (!aside.from || keys.hidden || aside.hidden) return
+    if (key_live.size) return
+    const t = e.touches[0]
+    if (!(Math.hypot(t.clientX - aside.from[0], t.clientY - aside.from[1]) >= 8)) return
+    aside_slide(true)
   }
   const page_drag = e => {
+    if (self.disposed || made_by_code(e)) return
+    const n = e?.touches?.length ?? 0
+    if (n !== 1) {
+      if (n > 1) {
+        lift.from = null
+        aside.from = null
+      }
+      return
+    }
     lift_drag(e)
     aside_drag(e)
   }
   // Defer both page-mode scroll listeners out of scroll dispatch (one coalesced macrotask):
   // the app's onScroll() writes header button padding in the same window scroll dispatch, and
-  // WebKit permanently loses native scroll anchoring if a later listener reads layout-forcing
-  // viewport or root geometry (scrollY, visualViewport.*, clientWidth/clientHeight) there.
+  // WebKit loses native scroll anchoring if a later listener reads layout-forcing viewport or
+  // root geometry (scrollY, visualViewport.*, clientWidth/clientHeight) there.
   let page_scroll_timer = null
   let page_scroll_visual = false
   const page_scroll_cancel = () => {
@@ -3136,7 +3166,7 @@ function key_buttons_create() {
     page_scroll_defer(false)
   }
   const page_resized = () => {
-    lift.peak = 0
+    lift.up = false
     lift_moved()
     aside_sized()
   }
@@ -3168,6 +3198,10 @@ function key_buttons_create() {
     clearTimeout(lift.back)
     lift.back = null
     lift.bad = null
+    lift.from = null
+    aside.from = null
+    lift.prone = false
+    lift.up = false
     lift_watch(false)
     try {
       lift_fixed()
