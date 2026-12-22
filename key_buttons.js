@@ -223,6 +223,8 @@ const KEY_BUTTONS_TICK_MS = 15000 // the task's look: the item's deletion is not
 const KEY_BUTTONS_FOCUS_MS = 150 // a focus that left is looked at this much later: a focus that moves from one editor to another flips no row
 const KEY_BUTTONS_NAV_MS = 150 // each item change restarts this wait, so a burst is looked at once it goes quiet
 const KEY_BUTTONS_CHANGES = 5 // how many of the row's last changes are kept, for the lines that say what the signals read
+const KEY_BUTTONS_HOLD_MS = 500 // a keyboard-row press held this long or more does not send at release
+const KEY_BUTTONS_TOUCH_MOUSE_MS = 2000 // compatibility mousedown after a touch cannot start a keyboard-row press
 
 // ---- the code -----------------------------------------------------------------------------
 
@@ -752,9 +754,16 @@ function key_buttons_css(look, guests = 0, strip = 0, split = false, floor = 0, 
 .key-buttons { position: fixed; right: ${look.right}px; bottom: ${look.bottom}px; z-index: ${look.layer}; display: flex; gap: ${look.gap}px; margin: 0; padding: 0; pointer-events: none }
 .key-buttons.keyboard { right: auto; bottom: auto }
 .key-buttons.keyboard { border-radius: ${look.size / 2}px; background: ${look.keyboard.background}; -webkit-backdrop-filter: ${look.keyboard.filter}; backdrop-filter: ${look.keyboard.filter}; box-shadow: ${look.keyboard.shadow} }
-.key-buttons.keyboard > button { background: none; color: ${look.keyboard.color}; box-shadow: none }
-.key-buttons.keyboard > button:active { background: ${look.keyboard.pressed} }
-.key-buttons.keyboard.spaced > button:not([hidden]) ~ button[data-lead]:not([hidden]) { margin-left: ${look.group - look.gap}px }
+.key-buttons.keyboard { gap: 0; pointer-events: auto; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: none; -webkit-tap-highlight-color: transparent }
+.key-buttons.keyboard > button { position: relative; isolation: isolate; box-sizing: content-box; border-radius: 0; padding: 0 ${look.gap / 2}px; background: none; color: ${look.keyboard.color}; box-shadow: none; touch-action: none }
+.key-buttons.keyboard > button[data-kb-first] { padding-left: 0; border-top-left-radius: ${look.size / 2}px; border-bottom-left-radius: ${look.size / 2}px }
+.key-buttons.keyboard > button[data-kb-last] { padding-right: 0; border-top-right-radius: ${look.size / 2}px; border-bottom-right-radius: ${look.size / 2}px }
+.key-buttons.keyboard.spaced > button[data-kb-before-lead] { padding-right: ${look.group / 2}px }
+.key-buttons.keyboard.spaced > button[data-kb-after-lead] { padding-left: ${look.group / 2}px }
+.key-buttons.keyboard > button:active { background: none }
+.key-buttons.keyboard > button:active::before { content: ''; position: absolute; z-index: -1; top: 0; left: ${look.gap / 2}px; width: ${look.size}px; height: ${look.size}px; border-radius: 50%; background: ${look.keyboard.pressed}; pointer-events: none }
+.key-buttons.keyboard > button[data-kb-first]:active::before { left: 0 }
+.key-buttons.keyboard.spaced > button[data-kb-after-lead]:active::before { left: ${look.group / 2}px }
 .key-buttons[hidden], .key-buttons > button[hidden] { display: none }
 .key-buttons-away :is(.key-buttons, .key-buttons-reload, .key-buttons-reset, .key-buttons-nav, .key-buttons-guests, .key-buttons-pill, .key-buttons-bg, .vault-sparkle) { display: none }
 .key-buttons-away .vault-sparkle.answering > svg { animation: none }
@@ -1335,13 +1344,15 @@ function key_buttons_insert(target, text, doc) {
 function key_buttons_press(spec, doc, make = (type, init) => new KeyboardEvent(type, init), to) {
   const target = to ?? key_buttons_target(doc)
   const sent = key_buttons_events(spec)
+  let inserted = null
   const insert_at = spec.insert ? sent.length / 2 - 1 : -1
   for (let i = 0; i < sent.length; i++) {
     const { type, init } = sent[i]
     const ev = make(type, init)
     const res = target.dispatchEvent(ev)
-    if (i == insert_at && res !== false && !ev?.defaultPrevented) key_buttons_insert(target, spec.insert, doc)
+    if (i == insert_at && res !== false && !ev?.defaultPrevented) inserted = key_buttons_insert(target, spec.insert, doc)
   }
+  sent.inserted = inserted
   return sent
 }
 
@@ -1425,14 +1436,244 @@ function key_buttons_create() {
   // here so the button click handlers below can check that a click belongs to a press started in
   // that button's rectangle and targeted at it)
   let glass_press = null
+  // Keyboard-row release activation:
+  // 1. Keep state only for live contacts started inside a visible key (bounds, editor, timeStamp/now),
+  //    via Pointer Events where supported/observed, else legacy Touch by id, else guarded mouse.
+  // 2. Discard a stale id before filtering its next down; drop on secondary button, motion off start
+  //    bounds, cancel, contextmenu, editor focusout, window blur, hide, overlay, or dispose.
+  // 3. On release, flush pending Page scroll, retire the id on every terminal up, and send once if
+  //    primary, visible, <500 ms (by monotonic event.timeStamp else clock), still inside initial
+  //    bounds and freshly hit-tested (including occlusion), same focused editor, and not composing.
+  // 4. Cancel every cancelable touchend on the row (`passive: false`) so touch taps make no click;
+  //    absorb physical row clicks quietly; keep click for code, keyboard, and assistive (id -1).
+  const key_live = new Map()
+  const key_specs = new Map()
+  let key_seen_pointer = false
+  let key_last_touch_at = -Infinity
+  let key_watching = false
+  // Placement: right after `let key_watching = false` in key_buttons_create()
+  const kb_rec = (() => {
+    const MAX_LINES = 10
+    const FLUSH_MS = 5000
+    const c = new Int32Array(11)
+    const t0 = key_buttons_now()
+    let lines = 0
+    let timer = null
+    const flush = () => {
+      if (timer != null && typeof clearTimeout == 'function') clearTimeout(timer)
+      timer = null
+      if (lines >= MAX_LINES || !c.some(v => v > 0)) return
+      lines++
+      console.warn?.(`kb-press ${Math.round((key_buttons_now() - t0) / 1000)} ${c.join(' ')}`)
+      c.fill(0)
+    }
+    const bump = (idx, val = 1) => {
+      if (lines >= MAX_LINES || val <= 0) return
+      c[idx] = idx == 10 ? Math.max(c[10], Math.round(val)) : c[idx] + val
+      if (!timer && typeof setTimeout == 'function') {
+        timer = setTimeout(flush, FLUSH_MS)
+        timer?.unref?.()
+      }
+    }
+    return {
+      sent(ins_ok, ms) {
+        bump(0)
+        if (ins_ok === false) bump(1)
+        if (ms != null && ms >= 0) bump(10, ms)
+      },
+      rej(slot, count = 1) {
+        bump(slot, count)
+      },
+      te() {
+        bump(9)
+      },
+      stop() {
+        flush()
+      },
+    }
+  })()
+  const key_has_pointer = () => typeof window.PointerEvent == 'function' || key_seen_pointer
+  const key_pid = e => (typeof e.pointerId == 'number' && e.pointerId >= 0 ? e.pointerId : 0)
+  const key_ts = e => (typeof e?.timeStamp == 'number' && Number.isFinite(e.timeStamp) && e.timeStamp > 0 ? e.timeStamp : null)
+  const key_in_rect = (r, x, y) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom
+  const key_held_ms = (c, e, now) => {
+    const up_ts = key_ts(e)
+    if (c.ts != null && up_ts != null && up_ts >= c.ts && (c.ts > 1e11) == (up_ts > 1e11)) return up_ts - c.ts
+    return now - c.at
+  }
+  const key_target_button = target => {
+    if (keys.hidden) return null
+    for (const b of keys.children) if (!b.hidden && (target === b || b.contains?.(target))) return b
+    return null
+  }
+  const key_hit_at = (button, x, y) => {
+    if (typeof document.elementFromPoint == 'function') {
+      const top = document.elementFromPoint(x, y)
+      return !!top && (top === button || button.contains?.(top))
+    }
+    return inside(button, x, y)
+  }
+  const key_watch = on => {
+    if (on == key_watching) return
+    key_watching = on
+    const op = on ? 'addEventListener' : 'removeEventListener'
+    for (const type of ['pointermove', 'touchmove', 'mousemove', 'mouseup']) {
+      document[op](type, key_track, { capture: true, passive: true })
+    }
+  }
+  const key_clear = (reason = null) => {
+    if (reason != null && key_live.size) kb_rec.rej(reason, key_live.size)
+    key_live.clear()
+    key_watch(false)
+  }
+  const key_drop_id = (live_key, reason = null) => {
+    if (!key_live.delete(live_key)) return
+    if (reason != null) kb_rec.rej(reason)
+    if (!key_live.size) key_watch(false)
+  }
+  const key_drop_button = button => {
+    let dropped = 0
+    for (const [k, c] of key_live) if (c.button === button) { key_live.delete(k); dropped++ }
+    if (dropped) kb_rec.rej(7, dropped)
+    if (!key_live.size) key_watch(false)
+  }
+  const key_drop_editor = editor => {
+    if (!editor) return
+    let dropped = 0
+    for (const [k, c] of key_live) if (c.editor === editor) { key_live.delete(k); dropped++ }
+    if (dropped) kb_rec.rej(5, dropped)
+    if (!key_live.size) key_watch(false)
+  }
+  const key_begin = (live_key, target, x, y, now, ts) => {
+    const button = key_target_button(target)
+    if (!button) return
+    if (page_mode && page_scroll_timer != null) page_scroll_flush()
+    if (self.disposed || keys.hidden || button.hidden || self.away || window._modal_visible?.()) return
+    if (page_mode && (lift_overlay() || aside.hidden)) return
+    const r = button.getBoundingClientRect?.()
+    if (!r || r.width <= 0 || r.height <= 0 || !key_in_rect(r, x, y) || !key_hit_at(button, x, y)) return
+    const editor = key_buttons_editor(document.activeElement) ? document.activeElement : null
+    if (!editor) return
+    key_live.set(live_key, {
+      button,
+      spec: key_specs.get(button),
+      rect: { left: r.left, right: r.right, top: r.top, bottom: r.bottom },
+      editor,
+      at: now,
+      ts,
+    })
+    key_watch(true)
+  }
+  const key_down = (e, source, touch) => {
+    const now = key_buttons_now()
+    const ts = key_ts(e)
+    if (source == 'pointer') key_seen_pointer = true
+    if (touch) key_last_touch_at = now
+    if (source == 'pointer') {
+      const k = 'p:' + key_pid(e)
+      key_drop_id(k)
+      if (typeof e.button == 'number' && e.button !== 0) return
+      const pt = glass_point(e)
+      if (pt) key_begin(k, e.target, pt[0], pt[1], now, ts)
+      return
+    }
+    if (source == 'touch') {
+      if (key_has_pointer()) return
+      for (const t of e.changedTouches ?? []) {
+        if (typeof t?.identifier != 'number') continue
+        const k = 't:' + t.identifier
+        key_drop_id(k)
+        if (typeof t.clientX == 'number' && typeof t.clientY == 'number') {
+          key_begin(k, t.target ?? e.target, t.clientX, t.clientY, now, ts)
+        }
+      }
+      return
+    }
+    key_drop_id('m')
+    if (key_has_pointer() || now - key_last_touch_at <= KEY_BUTTONS_TOUCH_MOUSE_MS) return
+    if (typeof e.button == 'number' && e.button !== 0) return
+    const pt = glass_point(e)
+    if (pt) key_begin('m', e.target, pt[0], pt[1], now, ts)
+  }
+  const key_release = (live_key, x, y, e) => {
+    if (!key_live.has(live_key)) return
+    if (page_mode && page_scroll_timer != null) page_scroll_flush()
+    const c = key_live.get(live_key)
+    if (!c) return
+    key_drop_id(live_key)
+    if (self.disposed || keys.hidden || c.button.hidden || self.away || window._modal_visible?.()) return kb_rec.rej(7)
+    if (page_mode && (lift_overlay() || aside.hidden)) return kb_rec.rej(7)
+    const held = key_held_ms(c, e, key_buttons_now())
+    if (held >= KEY_BUTTONS_HOLD_MS) return kb_rec.rej(3)
+    if (typeof x != 'number' || typeof y != 'number' || !key_in_rect(c.rect, x, y) || !key_hit_at(c.button, x, y)) return kb_rec.rej(8)
+    const active = document.activeElement
+    if (!key_buttons_editor(active)) return kb_rec.rej(5)
+    if (c.editor !== active) { kb_rec.rej(5); return key_buttons_dropped(c.spec.name, 'the focused editor changed during the tap') }
+    if (c.spec.insert && composing.has(active)) { kb_rec.rej(6); return key_buttons_dropped(c.spec.name, 'composition is in progress') }
+    key_buttons_timed(c.spec.name, e, c.at, () => {
+      const res = key_buttons_press(c.spec, document)
+      kb_rec.sent(res.inserted === false ? false : null, held)
+    })
+  }
+  const key_up = e => {
+    if (e.type == 'pointerup') {
+      const k = 'p:' + key_pid(e)
+      if (typeof e.button == 'number' && e.button !== 0) return key_drop_id(k)
+      key_release(k, e.clientX, e.clientY, e)
+      return
+    }
+    if (key_has_pointer()) return
+    for (const t of e.changedTouches ?? []) {
+      if (typeof t?.identifier == 'number') key_release('t:' + t.identifier, t.clientX, t.clientY, e)
+    }
+  }
+  const key_move_check = (live_key, x, y) => {
+    const c = key_live.get(live_key)
+    if (!c) return
+    if (typeof x != 'number' || typeof y != 'number' || !key_in_rect(c.rect, x, y)) key_drop_id(live_key, 2)
+  }
+  const key_track = e => {
+    if (self.disposed || made_by_code(e) || !key_live.size) return
+    if (e.type == 'pointermove') {
+      if (key_has_pointer()) key_move_check('p:' + key_pid(e), e.clientX, e.clientY)
+    } else if (e.type == 'touchmove') {
+      if (key_has_pointer()) return
+      for (const t of e.changedTouches ?? []) {
+        if (typeof t?.identifier == 'number') key_move_check('t:' + t.identifier, t.clientX, t.clientY)
+      }
+    } else if (e.type == 'mousemove') {
+      if (!key_has_pointer()) key_move_check('m', e.clientX, e.clientY)
+    } else if (e.type == 'mouseup') {
+      if (key_has_pointer()) return
+      if (typeof e.button == 'number' && e.button !== 0) return key_drop_id('m')
+      key_release('m', e.clientX, e.clientY, e)
+    }
+  }
+  const key_cancel = e => {
+    if (e.type == 'pointercancel') return key_drop_id('p:' + key_pid(e), 4)
+    const ids = [...(e.changedTouches ?? [])].map(t => t?.identifier).filter(n => typeof n == 'number')
+    if (ids.length) {
+      for (const id of ids) key_drop_id('t:' + id, 4)
+    } else {
+      key_clear(4)
+    }
+  }
   const composing = new Set()
   // an event made by code (`isTrusted` false) is never the user's press: the app's own keyboard
   // shortcuts toggle and navigate through clicks and mousedowns that it dispatches, so such an
   // event passes and neither reads nor changes the record of the physical press
   const made_by_code = e => e.isTrusted === false
   const physical_click = e => !!glass_press && !made_by_code(e) && !(e.detail === 0 && !e.pointerType)
+  // keyboard-row clicks act only for code, keyboard (detail 0 with no pointerType), or standard
+  // non-pointer assistive clicks (empty pointerType and pointerId -1); physical clicks are absorbed
+  const non_pointer_key_click = e =>
+    made_by_code(e) || (!e.pointerType && (e.pointerId === -1 || !(typeof e.detail == 'number' && e.detail > 0)))
   const own_click_ok = (button, e) =>
     !physical_click(e) || (!(page_mode && lift_overlay()) && !glass_press.rejected && glass_press.button === button)
+  const taken = e => {
+    e.preventDefault()
+    e.stopPropagation()
+  }
   // a row of buttons, hidden until the first look: `kind` names it in the page (`bar`, the
   // main row; `keyboard`, the row above the keyboard)
   const row = (kind, specs, label) => {
@@ -1442,11 +1683,33 @@ function key_buttons_create() {
     bar.setAttribute('role', 'toolbar')
     bar.setAttribute('aria-label', label)
     bar.hidden = true
+    if (kind == 'keyboard') {
+      // the bar itself takes any press that does not land on a button, keeping focus in the
+      // active editor and stopping the press from reaching the page behind the bar; the passive
+      // touchstart listener only stops propagation, and one capturing non-passive touchend
+      // listener cancels every cancelable touchend originating on the row so touch releases
+      // generate no compatibility mouse/click events on newly shown or exposed page content
+      bar.addEventListener('mousedown', taken)
+      bar.addEventListener('touchstart', e => e.stopPropagation(), { passive: true })
+      bar.addEventListener(
+        'touchend',
+        e => {
+          if (e.cancelable) {
+            e.preventDefault()
+            kb_rec.te()
+          }
+        },
+        { capture: true, passive: false }
+      )
+      bar.addEventListener('click', taken)
+      bar.addEventListener('contextmenu', taken)
+    }
     for (const spec of specs) {
       const button = document.createElement('button')
       button.type = 'button'
       button.tabIndex = -1 // a finger's buttons: the Tab key skips them
       button.dataset.key = spec.name
+      if (kind == 'keyboard') key_specs.set(button, spec)
       if (spec.lead) button.dataset.lead = '1'
       button.title = spec.title
       button.setAttribute('aria-label', spec.title)
@@ -1459,36 +1722,40 @@ function key_buttons_create() {
         glyph.textContent = spec.label ?? spec.insert ?? ''
         button.appendChild(glyph)
       }
-      // a tap is a click: the press, and nothing else of it reaches the page under the button
-      // The keyboard's row sends its keys to an editor of the app and to nothing else: who has
-      // the focus is asked again at the tap itself (the row can still show for a moment after
-      // the focus has left its editor)
+      // main-bar buttons act on click; keyboard-row buttons act on live contact release and keep
+      // click only for code, keyboard and non-pointer assistive activation (physical clicks are
+      // absorbed quietly without inheriting any earlier touch timestamp)
       button.addEventListener('click', e => {
-        e.preventDefault()
-        e.stopPropagation()
+        taken(e)
         if (self.disposed || bar.hidden || button.hidden) return
-        if (!own_click_ok(button, e)) return key_buttons_dropped(spec.name, 'it did not start on this button')
-        if (kind == 'bar') return key_buttons_timed(spec.name, e, key_buttons_down_taken(button), () => void key_buttons_press(spec, document))
+        if (kind == 'bar') {
+          if (!own_click_ok(button, e)) return key_buttons_dropped(spec.name, 'it did not start on this button')
+          return key_buttons_timed(spec.name, e, key_buttons_down_taken(button), () => void key_buttons_press(spec, document))
+        }
+        if (!non_pointer_key_click(e)) return
+        if (page_mode && page_scroll_timer != null) page_scroll_flush()
+        if (self.disposed || bar.hidden || button.hidden || self.away || window._modal_visible?.()) return
+        if (page_mode && (lift_overlay() || aside.hidden)) return
         const active = document.activeElement
         if (!key_buttons_editor(active)) return
-        if (physical_click(e) && glass_press.editor !== active) return key_buttons_dropped(spec.name, 'the focused editor changed during the tap')
         if (spec.insert && composing.has(active)) return key_buttons_dropped(spec.name, 'composition is in progress')
-        key_buttons_timed(spec.name, e, key_buttons_down_taken(button), () => void key_buttons_press(spec, document))
+        key_buttons_timed(spec.name, e, null, () => {
+          const res = key_buttons_press(spec, document)
+          kb_rec.sent(res.inserted === false ? false : null, null)
+        })
       })
       // a press on a button is not the app's and takes no focus (the sparkle's rule, and the
       // way the app's own create button keeps the box's focus on a phone): the key goes to
       // whatever had the focus before the finger came down, and an editor that had it keeps
-      // it, with its keyboard. A touch is only kept from the app (its tap is the click), and
-      // a long press opens no menu of the browser's
-      button.addEventListener('mousedown', e => {
-        e.preventDefault()
-        e.stopPropagation()
-      })
-      button.addEventListener('touchstart', e => (e.stopPropagation(), key_buttons_down(button, e)), { passive: true })
-      button.addEventListener('contextmenu', e => {
-        e.preventDefault()
-        e.stopPropagation()
-      })
+      // it, with its keyboard. Main-bar buttons stamp _down_at for click timing; keyboard-row
+      // buttons only stop touchstart propagation (release timing comes from key_live)
+      button.addEventListener('mousedown', taken)
+      if (kind == 'bar') {
+        button.addEventListener('touchstart', e => (e.stopPropagation(), key_buttons_down(button, e)), { passive: true })
+      } else {
+        button.addEventListener('touchstart', e => e.stopPropagation(), { passive: true })
+      }
+      button.addEventListener('contextmenu', taken)
       bar.appendChild(button)
     }
     return document.body.appendChild(bar)
@@ -1533,10 +1800,6 @@ function key_buttons_create() {
   reloader.setAttribute('aria-label', KEY_BUTTONS_RELOAD.title)
   reloader.innerHTML = key_buttons_svg(KEY_BUTTONS_RELOAD.icon)
   reloader.hidden = true
-  const taken = e => {
-    e.preventDefault()
-    e.stopPropagation()
-  }
   const own_key = e => (e.key == 'Enter' || e.key == ' ') && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && !window._modal_visible?.()
   reloader.addEventListener('click', e => {
     taken(e)
@@ -1976,10 +2239,33 @@ function key_buttons_create() {
     }
     self.keyboard_up = keyboard.up
     self.apply_nav()
-    if (!keys.hidden) {
+    if (keys.hidden) {
+      key_clear(7)
+    } else {
       const layout = key_buttons_keyboard_layout(viewport, KEY_BUTTONS_KEYBOARD_ROW, KEY_BUTTONS_LOOK)
       const shown_keys = new Set(layout.kept.map(s => s.name))
-      for (const b of keys.children) b.hidden = !shown_keys.has(b.dataset.key)
+      const first_key = layout.kept[0]?.name ?? null
+      const last_key = layout.kept[layout.kept.length - 1]?.name ?? null
+      const lead_before = new Set()
+      const lead_after = new Set()
+      for (let i = 1; i < layout.kept.length; i++) {
+        if (!layout.kept[i].lead) continue
+        lead_before.add(layout.kept[i - 1].name)
+        lead_after.add(layout.kept[i].name)
+      }
+      for (const b of keys.children) {
+        const name = b.dataset.key
+        b.hidden = !shown_keys.has(name)
+        if (b.hidden) key_drop_button(b)
+        if (name == first_key) b.dataset.kbFirst = '1'
+        else delete b.dataset.kbFirst
+        if (name == last_key) b.dataset.kbLast = '1'
+        else delete b.dataset.kbLast
+        if (lead_before.has(name)) b.dataset.kbBeforeLead = '1'
+        else delete b.dataset.kbBeforeLead
+        if (lead_after.has(name)) b.dataset.kbAfterLead = '1'
+        else delete b.dataset.kbAfterLead
+      }
       keys.className = layout.spaced ? 'key-buttons keyboard spaced' : 'key-buttons keyboard'
       Object.assign(keys.style, { left: layout.left + 'px', top: layout.top + 'px' })
     }
@@ -2326,6 +2612,7 @@ function key_buttons_create() {
     if (!aside.hidden) {
       if (aside.at != null && Math.abs(aside_at() - aside.at) < 1) return
       aside.hidden = true
+      key_clear(7)
       keys.style.transition = 'none'
       keys.style.opacity = '0'
       keys.style.visibility = 'hidden'
@@ -2519,9 +2806,12 @@ function key_buttons_create() {
   }
   const lift_block_apply = (base, block) => {
     lift.block = block
-    if (block == 2 && glass_press?.button) {
-      glass_press.button = null
-      glass_press.dragged = true
+    if (block == 2) {
+      key_clear(7)
+      if (glass_press?.button) {
+        glass_press.button = null
+        glass_press.dragged = true
+      }
     }
     if (!base) {
       lift.blind = false
@@ -2967,6 +3257,7 @@ function key_buttons_create() {
     else composing.clear()
   }
   const left = e => {
+    key_drop_editor(e?.target)
     comp_end(e)
     if (!turn.busy) turn_stop(e) // a focus that leaves by anything but the round trip itself
     later('key_buttons_focus', look, KEY_BUTTONS_FOCUS_MS)
@@ -2994,7 +3285,9 @@ function key_buttons_create() {
   // an open menu does not claim the menu's press), the sparkle's backdrop and menu (by target),
   // modals and all native scrolling work as before
   const glass_point = e => {
-    const t = e.touches?.[0] ?? e.changedTouches?.[0] ?? e
+    // read changedTouches before touches so a second finger's touchstart uses that finger's
+    // coordinates rather than the earlier finger that is still held down
+    const t = e.changedTouches?.[0] ?? e.touches?.[0] ?? e
     return typeof t?.clientX == 'number' && typeof t?.clientY == 'number' ? [t.clientX, t.clientY] : null
   }
   const inside = (b, x, y) => {
@@ -3009,9 +3302,14 @@ function key_buttons_create() {
     for (const g of [bar, keys, nav_strip, guests]) if (!g.hidden) for (const b of g.children) if (!b.hidden) buttons.push(b)
     return buttons
   }
-  const own_button_at = (x, y) => {
-    for (const b of own_buttons()) if (inside(b, x, y)) return b
+  // check event target before measuring rectangles so unrelated presses read zero boxes
+  const own_target_button = target => {
+    for (const b of own_buttons()) if (target === b || b.contains?.(target)) return b
     return null
+  }
+  const own_button_hit = (target, pt) => {
+    const b = own_target_button(target)
+    return b && pt && inside(b, pt[0], pt[1]) ? b : null
   }
   const glass_start = (e, source, touch) => {
     if (!self.disposed && page_mode && page_scroll_timer != null && !(lift.state == 'away' && !keys.contains(e.target))) {
@@ -3019,7 +3317,7 @@ function key_buttons_create() {
     }
     if (self.disposed || window._modal_visible?.() || (page_mode && lift_overlay())) {
       if (!self.disposed && page_mode) lift_moved()
-      return { source, touch, rejected: false, button: null, editor: null, mouse_seen: source == 'mouse', up: false }
+      return { source, touch, rejected: false, button: null, mouse_seen: source == 'mouse', up: false }
     }
     // the bar is away (`stand`, below) or hidden by page lift: nothing of it is on the page, so
     // the press has neither its glass nor a button under it, and is the page's (kept independent).
@@ -3032,7 +3330,6 @@ function key_buttons_create() {
         touch,
         rejected: false,
         button: null,
-        editor: null,
         mouse_seen: source == 'mouse',
         up: false,
         away: self.away ? now : null,
@@ -3040,9 +3337,7 @@ function key_buttons_create() {
       }
     }
     const pt = glass_point(e)
-    const hit = pt ? own_button_at(pt[0], pt[1]) : null
-    const button = hit && (e.target === hit || hit.contains?.(e.target)) ? hit : null
-    const editor = key_buttons_editor(document.activeElement) ? document.activeElement : null
+    const button = own_button_hit(e.target, pt)
     let rejected = false
     if (pt && !button && !backdrop.hidden && self.bg_mode) {
       const el = e.target?.closest ? e.target : e.target?.parentElement
@@ -3054,11 +3349,12 @@ function key_buttons_create() {
         if (vh != null) rejected = key_buttons_in_glass(pt[0], pt[1], window.innerWidth, vh, self.bg_mode, right_shown, KEY_BUTTONS_LOOK, self.guest_count, self.guest_floor, self.guest_split, self.pill_on)
       }
     }
-    return { source, touch, rejected, button, editor, mouse_seen: source == 'mouse', up: false, dragged: false }
+    return { source, touch, rejected, button, mouse_seen: source == 'mouse', up: false, dragged: false }
   }
   const glass_pointerdown = e => {
     if (self.disposed || made_by_code(e)) return
     turn_stop(e)
+    key_down(e, 'pointer', e.pointerType == 'touch')
     if (e.isPrimary === false) {
       if (glass_press?.rejected) e.stopPropagation()
       return
@@ -3070,13 +3366,16 @@ function key_buttons_create() {
     if (self.disposed || made_by_code(e)) return
     turn_stop(e)
     if (e.type == 'touchstart') {
+      key_down(e, 'touch', true)
       const same_pointer = glass_press && glass_press.source == 'pointer' && glass_press.touch && !glass_press.up
       const extra_finger = e.touches && e.touches.length > 1 && glass_press && !glass_press.up
       if (!same_pointer && !extra_finger) glass_press = glass_start(e, 'touch', true)
       if (glass_press?.rejected) e.stopPropagation()
     } else {
       if (page_mode && page_scroll_timer != null) page_scroll_flush()
-      if (glass_press?.rejected) e.stopPropagation()
+      key_last_touch_at = key_buttons_now()
+      key_up(e)
+      if (glass_press?.rejected && !(e.target === keys || keys.contains?.(e.target))) e.stopPropagation()
       const was_away = !!glass_press?.lift_away
       if (glass_press && (!e.touches || e.touches.length == 0)) glass_press.up = true
       if (was_away && glass_press?.up) lift_released(false)
@@ -3085,12 +3384,18 @@ function key_buttons_create() {
   const glass_block = e => {
     if (self.disposed || made_by_code(e)) return
     if (e.type == 'mousedown') {
+      key_down(e, 'mouse', false)
       const same_gesture =
         glass_press &&
         !glass_press.mouse_seen &&
         (glass_press.touch || (glass_press.source == 'pointer' && !glass_press.up))
-      if (same_gesture) glass_press.mouse_seen = true
-      else glass_press = glass_start(e, 'mouse', false)
+      if (same_gesture) {
+        glass_press.mouse_seen = true
+      } else {
+        glass_press = glass_start(e, 'mouse', false)
+      }
+    } else if (e.type == 'contextmenu') {
+      key_clear(3)
     } else if (e.type == 'click' && e.detail === 0 && !e.pointerType) {
       return
     }
@@ -3110,12 +3415,16 @@ function key_buttons_create() {
     if (page_mode && page_scroll_timer != null) page_scroll_flush()
     const was_away = !!glass_press?.lift_away
     if (e.type == 'pointerup') {
+      key_up(e)
       if (e.isPrimary !== false && glass_press?.source == 'pointer') glass_press.up = true
-    } else if (e.type == 'touchcancel' || e.isPrimary !== false) {
-      glass_press =
-        page_mode && (glass_press?.button || glass_press?.dragged)
-          ? { ...glass_press, rejected: false, button: null, lift_away: null, up: true }
-          : null
+    } else {
+      key_cancel(e)
+      if (e.type == 'touchcancel' || e.isPrimary !== false) {
+        glass_press =
+          page_mode && (glass_press?.button || glass_press?.dragged)
+            ? { ...glass_press, rejected: false, button: null, lift_away: null, up: true }
+            : null
+      }
     }
     if (was_away && (!glass_press || glass_press.up)) lift_released(e.type != 'pointerup')
   }
@@ -3185,6 +3494,7 @@ function key_buttons_create() {
   let back = null // the timer that brings the bar back after the window's focus
   const put = want => {
     self.away = want
+    if (want) key_clear(7)
     const list = document.documentElement?.classList
     if (want) list?.add?.('key-buttons-away')
     else list?.remove?.('key-buttons-away')
@@ -3197,7 +3507,10 @@ function key_buttons_create() {
       if (self.disposed || at_once === true || (back == null && !pressed)) put(false)
     } else if (!self.away && out && (at_once === true || key_buttons_now() - told < KEY_BUTTONS_AWAY_TOLD || document.hasFocus?.() === true)) put(true)
   }
-  const lost = () => stand()
+  const lost = () => {
+    key_clear()
+    stand()
+  }
   window.addEventListener?.('blur', lost)
   let channel = null
   try {
@@ -3298,6 +3611,8 @@ function key_buttons_create() {
     document.removeEventListener('input', turn_stop, true)
     document.removeEventListener('blur', comp_end, true)
     glass_press = null
+    key_clear()
+    kb_rec.stop()
     for (const type of KEY_BUTTONS_GLASS_BLOCK) document.removeEventListener(type, glass_block, true)
     for (const type of KEY_BUTTONS_GLASS_STOP) document.removeEventListener(type, glass_pointerdown, true)
     for (const type of KEY_BUTTONS_GLASS_PASSIVE) document.removeEventListener(type, glass_touch, { capture: true, passive: true })
