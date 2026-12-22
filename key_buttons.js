@@ -3315,16 +3315,30 @@ function key_buttons_create() {
   const blur_rec_heights = () => `${Math.round(window.innerHeight)}/${viewport ? Math.round(viewport.height) : 'x'}`
   const blur_rec_focus = () => (document.hasFocus?.() ? 1 : 0)
   // (a touch that begins more than three seconds after the last one in this window also writes one line, at
-  // most six per load: whether the window has the system's focus at that moment, and what has the
-  // focus in it. The owner, same day: the input is not defocused "if i switch window focus by scrolling")
+  // most six per load: whether the window has the system's focus at that moment, what has the focus in
+  // it then and 0.4 seconds later, and whether the touch began on a text field. A text field that has the
+  // focus afterwards without a touch on one was brought back by the app. The owner, same day: "in all
+  // cases the focus is back on the text box as soon as i scroll in its window")
+  const blur_rec_kind = () => {
+    const active = document.activeElement
+    return !active || active == document.body ? 'b' : active.tagName == 'TEXTAREA' ? 't' : 'o'
+  }
   const blur_rec_touch = e => {
     if (e?.isTrusted === false) return
     const now = Date.now()
     try {
       if (!self.disposed && blur_rec.m < 6 && blur_rec.touch && now - blur_rec.touch > 3000) {
-        const active = document.activeElement
-        const kind = !active || active == document.body ? 'b' : active.tagName == 'TEXTAREA' ? 't' : 'o'
-        console.warn(`kb-touch ${++blur_rec.m} gap=${now - blur_rec.touch} hf=${blur_rec_focus()} ae=${kind} h=${blur_rec_heights()}`)
+        const on = e?.target?.tagName == 'TEXTAREA' || e?.target?.tagName == 'INPUT' ? 1 : 0
+        const head = `kb-touch ${++blur_rec.m} gap=${now - blur_rec.touch} on=${on} hf=${blur_rec_focus()} ae=${blur_rec_kind()} h=${blur_rec_heights()}`
+        const timer = setTimeout(() => {
+          blur_rec.timers.delete(timer)
+          if (self.disposed) return
+          try {
+            console.warn(`${head} then=${blur_rec_kind()}:${blur_rec_heights()}`)
+          } catch {}
+        }, 400)
+        timer?.unref?.()
+        blur_rec.timers.add(timer)
       }
     } catch {}
     blur_rec.touch = now
