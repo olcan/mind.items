@@ -216,7 +216,6 @@ const KEY_BUTTONS_DEVICE = '(pointer: coarse)'
 // the sparkle's own number and test (VAULT_KEYBOARD_PX and vault_keyboard_open in vault.md;
 // tests/key_buttons_test.js holds the two tests to the same answers)
 const KEY_BUTTONS_KEYBOARD_PX = 150
-const KEY_BUTTONS_TURN_REST = 1200 // ms without a look at the keyboard after a turn before the one small scroll (preview look 15)
 const KEY_BUTTONS_TICK_MS = 15000 // the task's look: the item's deletion is noticed at its next run
 const KEY_BUTTONS_FOCUS_MS = 150 // a focus that left is looked at this much later: a focus that moves from one editor to another flips no row
 const KEY_BUTTONS_NAV_MS = 150 // each item change restarts this wait, so a burst is looked at once it goes quiet
@@ -1660,11 +1659,11 @@ function key_buttons_create() {
   // the look at the device, the keyboard and the focus: which row shows, and where the
   // keyboard's is. A row that changes is noted with what the two signals read (self.says)
   self.show = () => {
+    if (page_mode && page_scroll_visual && !keys.hidden && !aside.hidden) page_scroll_flush()
     const prev_shown = self.shown
     const prev_sheet = self.pill_sheet
     const prev_kb = self.keyboard_up
     const keyboard = key_buttons_keyboard(window, document, self.tallest)
-    if (page_mode) turn_note(keyboard)
     const shown = key_buttons_row(window, keyboard)
     if (shown !== self.shown) {
       self.changes.unshift({ at: Date.now(), shown, window: keyboard.by_window, view: keyboard.by_view, focus: keyboard.focus })
@@ -2219,7 +2218,6 @@ function key_buttons_create() {
     if (!aside.hidden) {
       if (aside.placed != null && sig !== aside.placed) {
         aside.placed = sig
-        aside.at = aside_at()
         try {
           self.show()
         } catch {}
@@ -2256,7 +2254,7 @@ function key_buttons_create() {
   }
   const aside_sized = () => {
     if (self.disposed) return
-    if (!keys.hidden && !aside.hidden) aside.at = aside_at()
+    if (!keys.hidden && !aside.hidden && !page_scroll_visual) aside.at = aside_at()
     page_later(aside, [250, 600, 1200], () => {
       if (aside.hidden) return
       if (keys.hidden) {
@@ -2264,50 +2262,11 @@ function key_buttons_create() {
         return
       }
       self.show()
-      if (!keys.hidden) {
+      if (!keys.hidden && !aside.hidden) {
         aside.at = aside_at()
         aside.placed = page_sig()
       }
     })
-  }
-
-  // THE VIEW AFTER A TURN WITH THE KEYBOARD UP (PREVIEW LOOK 15, a trial).
-  // Turned into the upright window with the keyboard up, the owner's phone reports the view
-  // 200 px shorter than it is (262 for 462, 2026-12-21) and ends its frame for fixed things that
-  // much above the keyboard, so the row stands too high and no `top` can bring it down. The
-  // owner: it "goes away on any scrolling". So once after such a turn, when the looks at the
-  // keyboard have stopped for a moment, the page is scrolled by one pixel and back: a trial of
-  // whether a scroll made by script clears the reading as a finger's does. A turn is a change of
-  // the window's width while the same field keeps the focus with the keyboard up; a finger on
-  // the display at that moment drops the nudge (its own scroll does the same). Page mode only:
-  // in Body mode the page itself does not scroll
-  const turn = { field: null, width: null, pending: false, timer: null, nudged: 0, was: null, after: null }
-  const turn_nudge = () => {
-    turn.timer = null
-    turn.pending = false
-    if (self.disposed || page_touching || self.shown != 'keyboard') return
-    turn.nudged++
-    const step = window.scrollY > 0 ? -1 : 1
-    turn.was = [Math.round(window.scrollY)] // where the page stood before each step, for the recorder
-    window.scrollBy?.(0, step)
-    page_arm(turn, 80, () => {
-      turn.timer = null
-      if (self.disposed) return
-      turn.was.push(Math.round(window.scrollY))
-      window.scrollBy?.(0, -step)
-      turn.after?.()
-    })
-  }
-  const turn_note = keyboard => {
-    const field = keyboard.focus ? document.activeElement : null
-    if (field !== turn.field) {
-      page_arm(turn)
-      Object.assign(turn, { field, width: null, pending: false })
-    }
-    if (!field || !keyboard.up) return
-    if (turn.width != null && turn.width != window.innerWidth) turn.pending = true
-    turn.width = window.innerWidth
-    if (turn.pending) page_arm(turn, KEY_BUTTONS_TURN_REST, turn_nudge)
   }
 
   // THE BOTTOM TOOLBAR IN PAGE MODE.
@@ -2540,7 +2499,8 @@ function key_buttons_create() {
     return true
   }
   const lift_fix = () => {
-    if (lift.state != 'placed' || page_touching) return
+    if (page_scroll_timer != null) page_scroll_flush()
+    if (self.disposed || lift.state != 'placed' || page_touching) return
     lift_adjust(false)
   }
   const lift_late = () => {
@@ -2757,8 +2717,7 @@ function key_buttons_create() {
   }
   const page_scroll_flush = () => {
     const visual = page_scroll_visual
-    page_scroll_timer = null
-    page_scroll_visual = false
+    page_scroll_cancel()
     if (self.disposed) return
     record_scrolled(visual) // preview only
     if (visual) {
@@ -2806,7 +2765,6 @@ function key_buttons_create() {
     page_scroll_cancel()
     aside_clear()
     page_later(aside, [])
-    page_arm(turn)
     clearTimeout(lift.back)
     lift.back = null
     lift.bad = null
@@ -2841,7 +2799,6 @@ function key_buttons_create() {
     return t
   }
   const record_stop = () => {
-    turn.after = null
     for (const t of record.timers) clearTimeout(t)
     record.timers.clear()
     record.seen?.disconnect()
@@ -2882,8 +2839,6 @@ function key_buttons_create() {
   // the keys' row a moment after a resize or a rotation (the fault that is still open): where it
   // stands and whether it is hidden just then, the place written for it, what the view says, how
   // long ago the view last said anything, what it said with the row shown at this width before,
-  // how many times look 15 has nudged the page and where the page stood before each of its two
-  // steps (it asks for one more line after each nudge),
   // the items' zoom, and the focused textarea's scroll, visibility and place (for the caret and
   // for a field that a rotation takes out of view): numbers only, nothing of any text
   const record_keys = () => {
@@ -2904,13 +2859,12 @@ function key_buttons_create() {
         `kb-keys late in=${record_n(window.innerWidth)}x${record_n(window.innerHeight)} vv=${record_n(viewport?.width)}x${record_n(viewport?.height)}+${record_n(viewport?.offsetTop)}/${record_n(viewport?.pageTop)} ` +
           `row=${record_n(r.top)}..${record_n(r.bottom)} an=${record_n(window.screen?.orientation?.angle)} top=${record_n(parseFloat(keys.style.top))} sy=${record_n(window.scrollY)} ` +
           `ev=${record.view ? Date.now() - record.view : 'x'} mem=${record_n(record.by_resize[w])}/${record_n(record.by_scroll[w])} tall=${record_n(self.tallest?.[w])} ` +
-          `hid=${aside.hidden ? 1 : 0} ng=${turn.nudged}${turn.was ? ':' + turn.was.join('>') : ''} zm=${record_n(parseFloat(document.querySelector('.items')?.style.zoom || '1'))} ta=${told}`
+          `hid=${aside.hidden ? 1 : 0} zm=${record_n(parseFloat(document.querySelector('.items')?.style.zoom || '1'))} ta=${told}`
       )
     })
   }
   if (page_mode) {
     page_listeners.push([window, 'resize', record_keys], [window, 'orientationchange', record_keys], [viewport, 'resize', record_resized])
-    turn.after = record_keys
     if (typeof MutationObserver == 'function') {
       record.seen = new MutationObserver(() => record_bar())
       record.seen.observe(document.documentElement, { attributes: true, attributeFilter: ['data-key-buttons-lift', 'style'] })
@@ -2970,7 +2924,9 @@ function key_buttons_create() {
     return null
   }
   const glass_start = (e, source, touch) => {
-    if (!self.disposed && page_mode && page_scroll_timer != null) page_scroll_flush()
+    if (!self.disposed && page_mode && page_scroll_timer != null && !(lift.state == 'away' && !keys.contains(e.target))) {
+      page_scroll_flush()
+    }
     if (self.disposed || window._modal_visible?.() || (page_mode && lift_overlay())) {
       if (!self.disposed && page_mode) lift_moved()
       return { source, touch, rejected: false, button: null, editor: null, mouse_seen: source == 'mouse', up: false }

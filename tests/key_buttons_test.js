@@ -6063,6 +6063,34 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
       let propWrites = 0
       let overlayCalls = 0
       let matchMediaCalls = 0
+      let inScrollDispatch = 0
+      let scrollReads = 0
+      const trackProp = (obj, prop, init) => {
+        let val = init
+        Object.defineProperty(obj, prop, {
+          configurable: true,
+          enumerable: true,
+          get() {
+            if (inScrollDispatch > 0) scrollReads++
+            return val
+          },
+          set(v) {
+            val = v
+          },
+        })
+      }
+      const wrapScrollFire = node => {
+        const origFire = node.fire.bind(node)
+        node.fire = (type, more) => {
+          if (type != 'scroll') return origFire(type, more)
+          inScrollDispatch++
+          try {
+            return origFire(type, more)
+          } finally {
+            inScrollDispatch--
+          }
+        }
+      }
       let fixedShift = null
       let placeDrift = 0
       let boxless = false
@@ -6082,8 +6110,6 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
 
       const root = Object.assign(new FakeNode('html'), {
         attrs: { 'data-scroller': 'page' },
-        clientWidth: opts.w ?? 669,
-        clientHeight: opts.ch ?? 931,
         getAttribute(k) {
           return this.attrs[k] ?? null
         },
@@ -6110,9 +6136,12 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
           },
         },
       })
+      trackProp(root, 'clientWidth', opts.w ?? 669)
+      trackProp(root, 'clientHeight', opts.ch ?? 931)
       Object.defineProperty(root, 'scrollHeight', {
         configurable: true,
         get() {
+          if (inScrollDispatch > 0) scrollReads++
           if (raw.keyButtonsLift == 'placed') {
             const liftPx = parseFloat(rootProps['--key-buttons-lift'] || '0')
             return Math.max(natSh, root.clientHeight + liftPx)
@@ -6153,18 +6182,18 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
         },
       })
       const pView = Object.assign(new FakeNode('viewport'), {
-        width: opts.w ?? 669,
-        height: opts.vh ?? 931,
-        scale: 1,
         offsetLeft: 0,
-        offsetTop: opts.p ?? 0,
-        pageTop: opts.pt ?? 0,
       })
+      trackProp(pView, 'width', opts.w ?? 669)
+      trackProp(pView, 'height', opts.vh ?? 931)
+      trackProp(pView, 'scale', 1)
+      trackProp(pView, 'offsetTop', opts.p ?? 0)
+      trackProp(pView, 'pageTop', opts.pt ?? 0)
+      wrapScrollFire(pView)
       const pPtr = Object.assign(new FakeNode('media'), { matches: opts.coarse ?? true })
       const pWin = Object.assign(new FakeNode('window'), {
         innerWidth: opts.w ?? 669,
         innerHeight: opts.ih ?? 931,
-        scrollY: opts.sy ?? 0,
         visualViewport: pView,
         _focused: true,
         location: { origin: 'https://olcan.com', reload: () => {} },
@@ -6182,6 +6211,8 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
           if (h) timers.delete(h.id ?? h)
         },
       })
+      trackProp(pWin, 'scrollY', opts.sy ?? 0)
+      wrapScrollFire(pWin)
       const pCtx = vm.createContext({
         _this: {
           id: 'keys-id',
@@ -6236,6 +6267,7 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
       const bar = ctrl.bar
       const pane = ctrl.backdrop.children[0]
       const rectOf = (h, pad, extra) => {
+        if (inScrollDispatch > 0) scrollReads++
         if (root.classList.contains('key-buttons-away') || raw.keyButtonsLift == 'away' || extra) {
           return { left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 }
         }
@@ -6283,6 +6315,11 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
           pWin.scrollY = sy
           pView.fire('scroll')
           pWin.fire('scroll')
+          advance(0)
+        },
+        scrollReads: () => scrollReads,
+        resetScrollReads: () => {
+          scrollReads = 0
         },
         state: () => raw.keyButtonsLift ?? '',
         prop: () => rootProps['--key-buttons-lift'] ?? null,
@@ -6714,6 +6751,7 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
         s => {
           s.pView.offsetTop = NaN
           s.pView.fire('scroll')
+          s.advance(0)
         },
         s => {
           s.pView.height = 931
@@ -6768,9 +6806,11 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
       sk.pDoc.fire('focusin')
       sk.pView.offsetTop = 0.4
       sk.pView.fire('scroll')
+      sk.advance(0)
       const subPx = keys.style.visibility ?? ''
       sk.pView.offsetTop = 40
       sk.pView.fire('scroll')
+      sk.advance(0)
       const hidOnPx = [keys.style.visibility, keys.style.opacity, keys.style.transition]
       sk.pDoc.fire('touchstart', { touches: [{ clientX: 50, clientY: 200 }] })
       sk.advance(500)
@@ -6910,10 +6950,12 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
       }
       sb.pView.offsetTop = 0
       sb.pView.fire('scroll')
+      sb.advance(0)
       const noChangeCalls = showCalls
       sb.pView.height = 460
       sb.pView.offsetTop = 40
       sb.pView.fire('scroll')
+      sb.advance(0)
       const afterScroll = [showCalls, sb.ctrl.shown, sb.ctrl.keys.hidden, sb.state()]
       sb.ctrl.dispose()
 
@@ -7232,6 +7274,7 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
         ss.pWin.scrollY = i
         ss.pView.pageTop = i
         ss.pWin.fire('scroll')
+        ss.advance(0)
       }
       const scrollCounts = ss.counts()
 
@@ -7321,9 +7364,11 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
       sm3.pDoc.fire('focusin')
       sm3.pView.offsetTop = 0.9
       sm3.pView.fire('scroll')
+      sm3.advance(0)
       const at09 = sm3.ctrl.keys.style.visibility ?? ''
       sm3.pView.offsetTop = 1
       sm3.pView.fire('scroll')
+      sm3.advance(0)
       const at10 = sm3.ctrl.keys.style.visibility
       sm3.ctrl.dispose()
 
@@ -7341,6 +7386,394 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
         'page keyboard row 1 px threshold: 0.9 px keeps row visible and exact 1 px hides it',
         [at09, at10],
         ['', 'hidden']
+      )
+    }
+
+    // 16. Zero layout reads inside both scroll dispatches (window & visualViewport), coalescing,
+    //     dispose cancel of pending scroll macrotask, and pre-release flush on dragged button
+    {
+      // Window scroll (fixed and placed -> away) and coalesced burst
+      const sd1 = mkPage({ p: 0, pt: 0, sy: 0, vh: 931 })
+      sd1.resetCounts()
+      sd1.resetScrollReads()
+      const baseTimers1 = sd1.timers.size
+      for (let i = 1; i <= 10; i++) {
+        sd1.pWin.scrollY = i
+        sd1.pView.pageTop = i
+        sd1.pWin.fire('scroll')
+      }
+      const fixedBurst = [sd1.scrollReads(), sd1.counts(), sd1.timers.size - baseTimers1]
+      sd1.advance(0)
+      const fixedFlushed = [sd1.scrollReads(), sd1.counts()]
+
+      sd1.scroll(469, 600, 600)
+      sd1.advance(400)
+      sd1.resetScrollReads()
+      sd1.pView.offsetTop = 469
+      sd1.pView.pageTop = 650
+      sd1.pWin.scrollY = 650
+      sd1.pWin.fire('scroll')
+      const placedDuringScroll = [sd1.scrollReads(), sd1.state()]
+      sd1.advance(0)
+      const placedAfterFlush = [sd1.scrollReads(), sd1.state()]
+      sd1.ctrl.dispose()
+
+      // visualViewport scroll (keyboard row aside_slide + aside_probe) makes zero reads in dispatch
+      const sd2 = mkPage({ w: 669, ih: 931, ch: 931, vh: 931 })
+      sd2.pDoc.activeElement = boxed('textarea', 'textarea-mindbox')
+      sd2.pDoc.fire('focusin')
+      sd2.resetScrollReads()
+      sd2.pView.height = 460
+      sd2.pView.offsetTop = 40
+      sd2.pView.fire('scroll')
+      const probeDuringScroll = [sd2.scrollReads(), sd2.ctrl.shown]
+      sd2.advance(0)
+      const probeAfterFlush = [sd2.scrollReads(), sd2.ctrl.shown, sd2.state()]
+      sd2.pView.offsetTop = 90
+      sd2.pView.fire('scroll')
+      sd2.pWin.fire('scroll')
+      const slideDuringScroll = [sd2.scrollReads(), sd2.ctrl.keys.style.visibility ?? '', sd2.timers.size]
+      sd2.advance(0)
+      const slideAfterFlush = [sd2.scrollReads(), sd2.ctrl.keys.style.visibility]
+      sd2.ctrl.dispose()
+
+      // Dispose before the 0 ms scroll macrotask runs cancels it cleanly with zero late writes/reads
+      const sd3 = mkPage({ p: 469, pt: 600, sy: 600, vh: 462 })
+      sd3.advance(400)
+      sd3.resetWrites()
+      sd3.resetScrollReads()
+      const baseTimers3 = sd3.timers.size
+      sd3.pView.pageTop = 650
+      sd3.pWin.scrollY = 650
+      sd3.pWin.fire('scroll')
+      const beforeDispose = [sd3.scrollReads(), sd3.timers.size - baseTimers3]
+      sd3.ctrl.dispose()
+      const timersAtDispose3 = sd3.timers.size
+      sd3.resetWrites()
+      sd3.advance(500)
+      const afterDispose = [timersAtDispose3, sd3.timers.size, sd3.writes(), sd3.scrollReads()]
+
+      // Dragged placed button whose pointerup arrives before the 0 ms scroll timer still drops click
+      const sd4 = mkPage({ p: 469, pt: 600, sy: 600, vh: 462 })
+      sd4.advance(400)
+      const leftBtn = sd4.bar.children.find(b => b.dataset.key == 'left')
+      leftBtn.getBoundingClientRect = () => ({ left: 150, right: 182, top: 893, bottom: 925, width: 32, height: 32 })
+      sd4.pDoc.body.got.length = 0
+      sd4.pDoc.fire('pointerdown', {
+        target: leftBtn,
+        clientX: 166,
+        clientY: 909,
+        pointerType: 'touch',
+        isPrimary: true,
+      })
+      sd4.resetScrollReads()
+      sd4.pView.pageTop = 650
+      sd4.pWin.scrollY = 650
+      sd4.pWin.fire('scroll')
+      const dragReadsInScroll = sd4.scrollReads()
+      sd4.pDoc.fire('pointerup', {
+        target: leftBtn,
+        clientX: 166,
+        clientY: 909,
+        pointerType: 'touch',
+        isPrimary: true,
+      })
+      leftBtn.fire('click', { detail: 1, pointerType: 'touch' })
+      const dragState4 = sd4.state()
+      sd4.ctrl.dispose()
+      const dragNoAdvance = [dragReadsInScroll, dragState4, sd4.pDoc.body.got.length, sd4.timers.size]
+
+      check(
+        'page lift scroll deferral: zero layout reads inside window & visualViewport scroll dispatches, coalesced burst, clean dispose cancel, and pre-release flush',
+        [
+          fixedBurst,
+          fixedFlushed,
+          placedDuringScroll,
+          placedAfterFlush,
+          probeDuringScroll,
+          probeAfterFlush,
+          slideDuringScroll,
+          slideAfterFlush,
+          beforeDispose,
+          afterDispose,
+          dragNoAdvance,
+        ],
+        [
+          [0, [0, 0], 1],
+          [0, [1, 0]],
+          [0, 'placed'],
+          [0, 'away'],
+          [0, 'main'],
+          [0, 'keyboard', 'away'],
+          [0, '', 1],
+          [0, 'hidden'],
+          [0, 1],
+          [0, 0, [0, 0], 0],
+          [0, 'away', 0, 0],
+        ]
+      )
+    }
+
+    // 17. Ordering regressions under deferred scroll (raw fire calls):
+    //     M1 exposed-page press while already away, M2a 400 ms lift_fix erasing movement,
+    //     M2b resize / 250 ms resize check / 400 ms recheck / orientationchange jumping keys row,
+    //     M3 manual flush cancelling its timeout handle before dispose and before the next burst
+    {
+      // M1: placed at offset 10 -> scroll away -> raw visual scroll to 0 -> press exposed page
+      const m1 = mkPage({ p: 10, pt: 10, sy: 10, vh: 931 })
+      m1.advance(400)
+      const placed1 = m1.state()
+      m1.scroll(10, 60, 60)
+      const away1 = m1.state()
+      m1.pView.offsetTop = 0
+      m1.pView.pageTop = 0
+      m1.pWin.scrollY = 0
+      m1.pView.fire('scroll')
+      const glassBefore = m1.pane.getBoundingClientRect().height
+      const under = new FakeNode('div')
+      const pd = m1.pDoc.fire('pointerdown', {
+        target: under,
+        clientX: 166,
+        clientY: 909,
+        pointerType: 'touch',
+        isPrimary: true,
+      })
+      const ts = m1.pDoc.fire('touchstart', {
+        target: under,
+        touches: [{ clientX: 166, clientY: 909 }],
+      })
+      const stateAtPress = m1.state()
+      m1.advance(0)
+      const stateAtFlush = m1.state()
+      m1.pDoc.fire('pointerup', {
+        target: under,
+        clientX: 166,
+        clientY: 909,
+        pointerType: 'touch',
+        isPrimary: true,
+      })
+      m1.pDoc.fire('touchend', { target: under, touches: [] })
+      const md = m1.pDoc.fire('mousedown', { target: under, clientX: 166, clientY: 909 })
+      const ck = m1.pDoc.fire('click', { target: under, clientX: 166, clientY: 909, detail: 1 })
+      const stateAtClick = m1.state()
+      m1.advance(50)
+      const stateAfter50 = m1.state()
+
+      // Companion: a visible placed toolbar with a pending hiding scroll still flushes on press
+      m1.scroll(469, 600, 600)
+      m1.advance(400)
+      m1.pView.pageTop = 650
+      m1.pWin.scrollY = 650
+      m1.pWin.fire('scroll')
+      const pdVis = m1.pDoc.fire('pointerdown', {
+        target: under,
+        clientX: 166,
+        clientY: 909,
+        pointerType: 'touch',
+        isPrimary: true,
+      })
+      const visStateAtPress = m1.state()
+      m1.pDoc.fire('pointerup', {
+        target: under,
+        clientX: 166,
+        clientY: 909,
+        pointerType: 'touch',
+        isPrimary: true,
+      })
+      const ckVis = m1.pDoc.fire('click', { target: under, clientX: 166, clientY: 909, detail: 1 })
+      m1.ctrl.dispose()
+
+      check(
+        'page lift M1: exposed-page press while away records lift_away before pending zero scroll restores glass, while visible toolbar still flushes to hide',
+        [
+          [placed1, away1, glassBefore],
+          [pd.stopped, ts.stopped, md.prevented, ck.prevented],
+          [stateAtPress, stateAtFlush, stateAtClick, stateAfter50],
+          [visStateAtPress, pdVis.stopped, ckVis.prevented],
+        ],
+        [
+          ['placed', 'away', 0],
+          [0, 0, 0, 0],
+          ['away', 'away', 'away', ''],
+          ['away', 0, 0],
+        ]
+      )
+
+      // M2a: mouse hold on placed Left button + 28 px window scroll queued just before 400 ms lift_fix
+      const m2a = mkPage({ p: 469, pt: 600, sy: 600, vh: 462, coarse: true })
+      m2a.advance(250)
+      m2a.pWin.setTimeout(() => {
+        m2a.pWin.scrollY = 628
+        m2a.pView.pageTop = 628
+        m2a.pWin.fire('scroll')
+      }, 550)
+      m2a.advance(150)
+      const m2aPlaced = m2a.state()
+      const m2aLeft = m2a.bar.children.find(b => b.dataset.key == 'left')
+      m2aLeft.getBoundingClientRect = () => ({ left: 150, right: 182, top: 893, bottom: 925, width: 32, height: 32 })
+      m2a.pDoc.body.got.length = 0
+      m2a.pDoc.fire('pointerdown', {
+        target: m2aLeft,
+        clientX: 166,
+        clientY: 909,
+        pointerType: 'mouse',
+        isPrimary: true,
+      })
+      m2a.advance(400)
+      const m2aAfterFix = m2a.state()
+      m2a.pDoc.fire('pointerup', {
+        target: m2aLeft,
+        clientX: 166,
+        clientY: 909,
+        pointerType: 'mouse',
+        isPrimary: true,
+      })
+      m2aLeft.fire('click', { detail: 1, pointerType: 'mouse' })
+      const m2aSent = m2a.pDoc.body.got.length
+      m2a.ctrl.dispose()
+
+      check(
+        'page lift M2a: 400 ms lift_fix drains pending 28 px window scroll before rewriting lift.at so held mouse Left hides and drops click',
+        [m2aPlaced, m2aAfterFix, m2aSent],
+        ['placed', 'away', 0]
+      )
+
+      // M2b (i): MindBox focused, vh 460, raw visual scroll 0 -> 30, then resize before advance(0)
+      const r1 = mkPage({ vh: 460 })
+      r1.pDoc.activeElement = boxed('textarea', 'textarea-mindbox')
+      r1.pView.fire('resize')
+      r1.pDoc.fire('focusin')
+      const r1Before = [r1.ctrl.keys.style.visibility ?? '', r1.ctrl.keys.style.top]
+      r1.pView.offsetTop = 30
+      r1.pView.fire('scroll')
+      r1.pView.fire('resize')
+      const r1OnResize = [r1.ctrl.keys.style.visibility, r1.ctrl.keys.style.opacity]
+      r1.advance(0)
+      const r1After0 = r1.ctrl.keys.style.visibility
+      r1.advance(400)
+      const r1Settled = [r1.ctrl.keys.style.visibility, r1.ctrl.keys.style.top]
+      r1.ctrl.dispose()
+
+      // M2b (ii): 250 ms resize check (aside_sized) fires while visual scroll 0 -> 30 is pending
+      const r2 = mkPage({ vh: 460 })
+      r2.pDoc.activeElement = boxed('textarea', 'textarea-mindbox')
+      r2.pDoc.fire('focusin')
+      r2.pWin.setTimeout(() => {
+        r2.pView.offsetTop = 30
+        r2.pView.fire('scroll')
+      }, 250)
+      r2.pView.fire('resize')
+      r2.advance(250)
+      const r2On250 = [r2.ctrl.keys.style.visibility, r2.ctrl.keys.style.opacity]
+      r2.advance(400)
+      const r2Settled = [r2.ctrl.keys.style.visibility, r2.ctrl.keys.style.top]
+      r2.ctrl.dispose()
+
+      // M2b (iii): 400 ms recheck (aside_check) fires while visual scroll 10 -> 40 is pending
+      const r3 = mkPage({ vh: 460 })
+      r3.pDoc.activeElement = boxed('textarea', 'textarea-mindbox')
+      r3.pView.fire('resize')
+      r3.pDoc.fire('focusin')
+      r3.pView.offsetTop = 10
+      r3.pView.fire('scroll')
+      r3.advance(250)
+      r3.pWin.setTimeout(() => {
+        r3.pView.offsetTop = 40
+        r3.pView.fire('scroll')
+      }, 550)
+      r3.advance(150)
+      const r3BeforeRecheck = [r3.ctrl.keys.style.visibility, r3.ctrl.keys.style.top]
+      r3.advance(400)
+      const r3On400 = [r3.ctrl.keys.style.visibility, r3.ctrl.keys.style.opacity]
+      r3.advance(400)
+      const r3Settled = [r3.ctrl.keys.style.visibility, r3.ctrl.keys.style.top]
+      r3.ctrl.dispose()
+
+      // M2b (iv): orientationchange before advance(0) must not overwrite aside.at while visual pass is pending
+      const r4 = mkPage({ vh: 460 })
+      r4.pDoc.activeElement = boxed('textarea', 'textarea-mindbox')
+      r4.pView.fire('resize')
+      r4.pDoc.fire('focusin')
+      r4.pView.offsetTop = 30
+      r4.pView.fire('scroll')
+      r4.pWin.fire('orientationchange')
+      r4.advance(0)
+      const r4OnOrient = [r4.ctrl.keys.style.visibility, r4.ctrl.keys.style.opacity]
+      r4.ctrl.dispose()
+
+      check(
+        'page lift M2b: pending visual scroll hides visible keys row before resize, 250 ms resize check, 400 ms recheck, and orientationchange',
+        [r1Before, r1OnResize, r1After0, r1Settled, r2On250, r2Settled, r3BeforeRecheck, r3On400, r3Settled, r4OnOrient],
+        [
+          ['', '428px'],
+          ['hidden', '0'],
+          'hidden',
+          ['', '458px'],
+          ['hidden', '0'],
+          ['', '458px'],
+          ['', '438px'],
+          ['hidden', '0'],
+          ['', '468px'],
+          ['hidden', '0'],
+        ]
+      )
+
+      // M3: manual flush cancels its timeout handle (immediate timer count on press/release flush,
+      //     no double overlay check on subsequent burst, and zero timers right after dispose)
+      const m3 = mkPage({ p: 0, pt: 0, sy: 0, vh: 931 })
+      const baseTimersM3 = m3.timers.size
+      const under3 = new FakeNode('div')
+      m3.pWin.scrollY = 1
+      m3.pView.pageTop = 1
+      m3.pWin.fire('scroll')
+      m3.pDoc.fire('pointerdown', {
+        target: under3,
+        clientX: 50,
+        clientY: 50,
+        pointerType: 'mouse',
+        isPrimary: true,
+      })
+      const m3TimersAfterPress = m3.timers.size - baseTimersM3
+      m3.resetCounts()
+      m3.pWin.scrollY = 2
+      m3.pView.pageTop = 2
+      m3.pWin.fire('scroll')
+      m3.advance(0)
+      const m3NextWinBurst = m3.counts()
+
+      m3.pWin.scrollY = 3
+      m3.pView.pageTop = 3
+      m3.pWin.fire('scroll')
+      m3.pDoc.fire('pointerup', {
+        target: under3,
+        clientX: 50,
+        clientY: 50,
+        pointerType: 'mouse',
+        isPrimary: true,
+      })
+      const m3TimersAfterRelease = m3.timers.size - baseTimersM3
+      m3.resetCounts()
+      m3.pView.fire('scroll')
+      m3.advance(0)
+      const m3NextVisBurst = m3.counts()
+
+      m3.pWin.scrollY = 4
+      m3.pView.pageTop = 4
+      m3.pWin.fire('scroll')
+      m3.pDoc.fire('pointerdown', {
+        target: under3,
+        clientX: 50,
+        clientY: 50,
+        pointerType: 'mouse',
+        isPrimary: true,
+      })
+      m3.ctrl.dispose()
+      const m3TimersAtDispose = m3.timers.size
+
+      check(
+        'page lift M3: manual flush cancels its timeout handle so timers clear immediately, next burst runs once, and dispose leaves zero timers',
+        [m3TimersAfterPress, m3NextWinBurst, m3TimersAfterRelease, m3NextVisBurst, m3TimersAtDispose],
+        [0, [1, 0], 0, [1, 0], 0]
       )
     }
   }
