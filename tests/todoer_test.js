@@ -2626,21 +2626,26 @@ const { scanInert, encodeInert } = (() => {
   {
     const _wire_row_links = vm.runInContext('_wire_row_links', context)
     const anchor = (attrs, text) => ({
-      attrs, innerText: text, href: attrs.href ?? '', title: attrs.title ?? '', target: undefined, onclick: null,
+      attrs, textContent: text, href: attrs.href ?? '', title: attrs.title ?? '', target: undefined, onclick: null,
+      get innerText() { throw new Error('unexpected innerText read on row anchor') },
       hasAttribute(name) { return name in this.attrs },
       getAttribute(name) { return this.attrs[name] ?? null },
     })
     const wikiAnchor = anchor({ href: 'x://h/f?path=docs', title: 'docs', 'data-wiki-link': '' }, 'docs')
     const webAnchor = anchor({}, 'https://h/p/q')
+    const labelled = anchor({ href: 'https://h/p/q' }, 'see docs')
     const authored = anchor({ href: 'vscode-insiders://x/review', onclick: 'event.stopPropagation()' }, 'r')
-    _wire_row_links({ querySelectorAll: sel => (sel === 'a' ? [wikiAnchor, webAnchor, authored] : []) })
+    _wire_row_links({ querySelectorAll: sel => (sel === 'a' ? [wikiAnchor, webAnchor, labelled, authored] : []) })
     const click = () => ({ stopped: 0, prevented: 0, stopPropagation() { this.stopped++ }, preventDefault() { this.prevented++ } })
     const wikiClick = click()
     wikiAnchor.onclick(wikiClick)
     check('anchors: the wiki anchor has no target, its click stops and keeps its default', [wikiAnchor.target, wikiAnchor.href, wikiClick.stopped, wikiClick.prevented], [undefined, 'x://h/f?path=docs', 1, 0])
     const webClick = click()
     webAnchor.onclick(webClick)
-    check('anchors: the plain web link gets its target, the shortened text and the click stop', [webAnchor.target, webAnchor.href, webAnchor.innerText, webAnchor.title, webClick.stopped], ['_blank', 'https://h/p/q', 'h/…', 'https://h/p/q', 1])
+    check('anchors: the plain web link gets its target, the shortened text and the click stop', [webAnchor.target, webAnchor.href, webAnchor.textContent, webAnchor.title, webClick.stopped], ['_blank', 'https://h/p/q', 'h/…', 'https://h/p/q', 1])
+    const labelledClick = click()
+    labelled.onclick(labelledClick)
+    check('anchors: a labelled web link keeps its text and gets its target, title and click stop', [labelled.target, labelled.href, labelled.textContent, labelled.title, labelledClick.stopped], ['_blank', 'https://h/p/q', 'see docs', 'https://h/p/q', 1])
     check('anchors: an authored anchor is left alone', [authored.target, authored.onclick], [undefined, null])
   }
 
@@ -7607,7 +7612,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               attrs,
               href: attrs.href ?? '',
               title: attrs.title ?? '',
-              innerText: m[2],
+              textContent: m[2],
+              get innerText() { throw new Error('unexpected innerText read on parsed row anchor') },
               target: undefined,
               onclick: null,
               hasAttribute(name) { return name in this.attrs },
@@ -7686,7 +7692,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
                 targetPath = new URL(href).searchParams.get('path')
               } catch {}
             }
-            return { path: targetPath, view, title: decodeHtml(a.title), text: decodeHtml(a.innerText) }
+            return { path: targetPath, view, title: decodeHtml(a.title), text: decodeHtml(a.textContent) }
           })
 
         // reply row: wiki link + markdown script link + url + tag + raw html in one line (under 120 chars)
@@ -27550,7 +27556,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
                 rawHtml = String(v)
                 for (const m of rawHtml.matchAll(/<mark>([^<]+)<\/mark>/g)) {
                   const mk = new WinDomNode('mark')
-                  mk.innerText = m[1]
+                  mk.textContent = m[1]
+                  Object.defineProperty(mk, 'innerText', { get() { throw new Error('unexpected innerText read on row mark') } })
                   n.appendChild(mk)
                 }
               },
@@ -27558,15 +27565,21 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           }
           return n
         }
+        const listSizesAtInsert = []
+        const origAppend = wTagEl.appendChild.bind(wTagEl)
+        wTagEl.appendChild = child => {
+          if (child.classList?.contains('list')) listSizesAtInsert.push(child.children.length)
+          return origAppend(child)
+        }
         aT.env._row_html = s => s.replace(/(#[^\s]+)/g, '<mark>$1</mark>')
         aT.env._wire_row_links = () => {}
         aT.env.__render(wTagEl, wTagItem)
         const t2Row = wTagEl.querySelectorAll('.list-item-container').find(r => r.getAttribute('data-id') == 't2')
         const rowMarks = t2Row.querySelectorAll('mark')
-        rowMarks.find(m => m.innerText == '#t1').onclick(mkEv(t2Row, { type: 'click', shiftKey: true }))
+        rowMarks.find(m => m.textContent == '#t1').onclick(mkEv(t2Row, { type: 'click', shiftKey: true }))
         busTag.flush()
         const afterRowTagShift = [aT.env._send_on(), aT.getBox(), bT.getBox()]
-        rowMarks.find(m => m.innerText == '#todo').onclick(mkEv(t2Row, { type: 'click', shiftKey: true }))
+        rowMarks.find(m => m.textContent == '#todo').onclick(mkEv(t2Row, { type: 'click', shiftKey: true }))
         busTag.flush()
         const afterRowTodoTagShift = [aT.getBox(), bT.getBox()]
 
@@ -27584,6 +27597,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             aloneOwnEdit,
             aloneOtherSelect,
             emptyRelease,
+            listSizesAtInsert,
             afterRowTagShift,
             afterRowTodoTagShift,
           },
@@ -27599,6 +27613,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             aloneOwnEdit: [true, '#t1'],
             aloneOtherSelect: '#t2',
             emptyRelease: ['', '#t2'],
+            listSizesAtInsert: [2],
             afterRowTagShift: [true, '#t2', '#t1'],
             afterRowTodoTagShift: ['#t2', '#todo'],
           }

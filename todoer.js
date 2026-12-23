@@ -532,11 +532,12 @@ function _wire_row_links(div) {
       return
     }
     if (elem.getAttribute('onclick')) return
-    const url = elem.href || elem.innerText
+    const text = elem.textContent
+    const url = elem.href || text
     elem.title ||= url // default title is url
     // simplify naked url links by trimming out protocol & path/query/fragment
-    if (elem.innerText == url)
-      elem.innerText = url
+    if (text == url)
+      elem.textContent = url
         .replace(/(:\/\/.+?)\/(.+)/, '$1/…')
         .replace(/^.*:\/\//, '')
     // note setting href/target on <a> ausually works better than window.open
@@ -654,7 +655,6 @@ function __render(widget, widget_item) {
 
   const list = document.createElement('div')
   list.className = 'list'
-  widget.appendChild(list)
 
   widget._snoozed = snoozed // read by a bin button's press (its snooze button brings a snoozed todo back)
   widget._delegated = delegated // read by a bin button's press (re-delegating from the delegated list leaves the row in it)
@@ -670,7 +670,6 @@ function __render(widget, widget_item) {
   for (const name of _LIST_BINS[delegated ? 'delegated' : snoozed ? 'snoozed' : 'main']) {
     const elem = document.createElement('div')
     elem.className = `${name} bin`
-    widget.appendChild(elem)
     bins[name] = elem
   }
   const { agent: agent_bin = null, done: done_bin = null, snooze: snooze_bin = null, cancel: cancel_bin = null, owner: owner_bin = null } = bins
@@ -995,7 +994,7 @@ function __render(widget, widget_item) {
     // handle clicks and modify styling for non-todo tags (the age mark is not a tag; a named
     // item's label mark is one, and its click targets the label as the row's own click does)
     div.querySelectorAll('mark:not(.age):not(.waits)').forEach(elem => {
-      let tag = elem.innerText.replace(/#_/, '#')
+      let tag = elem.textContent.replace(/#_/, '#')
       if (item.label) tag = _resolve_tag(item.label, tag) ?? tag
       elem.title = tag
       // if (elem.innerText.toLowerCase() == '#todo') return
@@ -1060,7 +1059,6 @@ function __render(widget, widget_item) {
   let dnd_row = null
   if (is_main && dnd_on) {
     dnd_row = widget._dnd_row = _dnd_row(held_ids.size)
-    widget.insertBefore(dnd_row, list)
   }
 
   const item_for_elem = e => _item(e.getAttribute('data-id'))
@@ -1079,6 +1077,11 @@ function __render(widget, widget_item) {
     // trigger a save to remove unsnooze times and switch to custom ordering
     // setTimeout(() => list.sortable.save())
   }
+
+  // mount optional DND row, populated list, and bins once after detached build & sort
+  if (dnd_row) widget.appendChild(dnd_row)
+  widget.appendChild(list)
+  Object.values(bins).forEach(bin => widget.appendChild(bin))
 
   // trigger save in each render in case new items/ordering have changed
   // also removes unsnooze times & switches snoozed items to custom ordering
