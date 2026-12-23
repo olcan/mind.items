@@ -117,6 +117,34 @@ const KEY_BUTTONS_KEYBOARD_ROW = [
   { name: 'indent', key: 'Tab', title: 'Indent the line (Tab)', icon: 'M13.5 3v10M2.5 8h8M7.5 5l3 3-3 3' },
   { name: 'done', key: 'Enter', shift: true, title: 'Done: save the item, or create from the box (Shift+Enter)', icon: 'M3 8.5l3.5 3.5L13 4.5' },
 ]
+// MindBox keyboard action pair: shown at the right end of the keyboard row ONLY when MindBox
+// (`textarea-mindbox`) has focus, `window._mindbox_clear` is present, and the viewport fits the
+// full action separation. `done` stays the rightmost key and sends the same Shift+Enter, dressed
+// with a plus and Create label; `clear` sits left of it, separated by a bar-swallowed 12 px margin
+const KEY_BUTTONS_KEYBOARD_DONE = KEY_BUTTONS_KEYBOARD_ROW[KEY_BUTTONS_KEYBOARD_ROW.length - 1]
+const KEY_BUTTONS_KEYBOARD_CLEAR = {
+  name: 'clear',
+  action: 'clear',
+  apart: true,
+  title: 'Clear the box',
+  icon: 'M4.5 4.5l7 7M11.5 4.5l-7 7',
+}
+const KEY_BUTTONS_KEYBOARD_CREATE = {
+  title: 'Create from the box (Shift+Enter)',
+  icon: 'M8 3.5v9M3.5 8h9',
+}
+const KEY_BUTTONS_KEYBOARD_MINDBOX_ROW = [
+  ...KEY_BUTTONS_KEYBOARD_ROW.slice(0, -1),
+  KEY_BUTTONS_KEYBOARD_CLEAR,
+  KEY_BUTTONS_KEYBOARD_DONE,
+]
+// item editor keyboard row: Done stays rightmost with its tick, reusing the same action green and
+// bar-swallowed separation gap before it when width fits (the gap drops before Done ever could)
+const KEY_BUTTONS_KEYBOARD_EDITOR_ROW = [
+  ...KEY_BUTTONS_KEYBOARD_ROW.slice(0, -1),
+  { ...KEY_BUTTONS_KEYBOARD_DONE, apart: true },
+]
+const KEY_BUTTONS_KEYBOARD_TINT = { clear: '#fbb', create: '#9f9' }
 
 // the four navigation arrows of the main row: lit green when they would move in the named item's
 // tree and dimmed when not
@@ -321,18 +349,28 @@ const key_buttons_place = (view, count, look, extra = 0) => ({
 // would push past the margin, it collapses to `look.gap` before dropping a character key
 function key_buttons_keyboard_layout(view, specs = KEY_BUTTONS_KEYBOARD_ROW, look = KEY_BUTTONS_LOOK) {
   const avail = view.width - 2 * look.edge
-  const extra_of = list => list.slice(1).filter(s => s.lead).length * (look.group - look.gap)
+  const apart_extra = list => list.slice(1).filter(s => s.apart).length * (look.group - look.gap)
+  const lead_extra = list => list.slice(1).filter(s => s.lead).length * (look.group - look.gap)
   const width_of = (list, spaced) =>
-    list.length ? list.length * look.size + (list.length - 1) * look.gap + (spaced ? extra_of(list) : 0) : 0
+    list.length
+      ? list.length * look.size + (list.length - 1) * look.gap + apart_extra(list) + (spaced ? lead_extra(list) : 0)
+      : 0
   const chars = specs.filter(s => s.insert)
   const fixed = specs.filter(s => !s.insert)
+  if (fixed.some(s => s.apart) && width_of(fixed, false) > avail) {
+    return key_buttons_keyboard_layout(
+      view,
+      specs.filter(s => s.action != 'clear').map(s => (s.apart ? { ...s, apart: false } : s)),
+      look
+    )
+  }
   let kept = [...chars, ...fixed]
   for (let n = chars.length; n >= 0; n--) {
     kept = [...chars.slice(0, n), ...fixed]
     if (width_of(kept, false) <= avail) break
   }
   const spaced = width_of(kept, true) <= avail
-  const extra = spaced ? extra_of(kept) : 0
+  const extra = apart_extra(kept) + (spaced ? lead_extra(kept) : 0)
   const { left, top } = key_buttons_place(view, kept.length, look, extra)
   return { kept, spaced, left, top, width: width_of(kept, spaced) }
 }
@@ -761,6 +799,9 @@ function key_buttons_css(look, guests = 0, strip = 0, split = false, floor = 0, 
 .key-buttons.keyboard > button:active::before { content: ''; position: absolute; z-index: -1; top: 0; left: ${look.gap / 2}px; width: ${look.size}px; height: ${look.size}px; border-radius: 50%; background: ${look.keyboard.pressed}; pointer-events: none }
 .key-buttons.keyboard > button[data-kb-first]:active::before { left: 0 }
 .key-buttons.keyboard.spaced > button[data-kb-after-lead]:active::before { left: ${look.group / 2}px }
+.key-buttons.keyboard > button[data-kb-apart] { margin-left: ${look.group - look.gap}px }
+.key-buttons.keyboard > button[data-kb-action="clear"] { color: ${KEY_BUTTONS_KEYBOARD_TINT.clear} }
+.key-buttons.keyboard > button[data-kb-action="create"] { color: ${KEY_BUTTONS_KEYBOARD_TINT.create} }
 .key-buttons[hidden], .key-buttons > button[hidden] { display: none }
 .key-buttons-away :is(.key-buttons, .key-buttons-reload, .key-buttons-reset, .key-buttons-nav, .key-buttons-guests, .key-buttons-pill, .key-buttons-bg, .vault-sparkle) { display: none }
 .key-buttons-away .vault-sparkle.answering > svg { animation: none }
@@ -862,6 +903,8 @@ html[data-key-buttons-lift="placed"] body > [data-key-buttons]:not([data-key-but
 html[data-key-buttons-lift="away"] body > [data-key-buttons]:not([data-key-buttons="keyboard"]) { display: none }
 html[data-key-buttons-lift="placed"] body > .vault-sparkle { position: absolute; margin-bottom: calc(-1 * var(--key-buttons-lift, 0px)) }
 html[data-key-buttons-lift="away"] body > .vault-sparkle:not([aria-expanded="true"]) { display: none }
+html[data-key-buttons-lift="placed"][data-key-buttons-moving] body > [data-key-buttons]:not([data-key-buttons="keyboard"]) { visibility: hidden }
+html[data-key-buttons-lift="placed"][data-key-buttons-moving] body > .vault-sparkle:not([aria-expanded="true"]) { visibility: hidden }
 `
 }
 
@@ -1126,6 +1169,8 @@ const KEY_BUTTONS_AWAY_TOLD = 300
 const KEY_BUTTONS_AWAY_BACK = 50
 // the channel on which a window of the app that gets the focus says so to the others
 const KEY_BUTTONS_AWAY_CHANNEL = 'mindpage_key_buttons_focus'
+// Window event dispatched by item (and later app) jump scrolls BEFORE writing scroll position.
+const KEY_BUTTONS_JUMP_EVENT = 'mindpage-jump'
 const key_buttons_now = () => (typeof performance != 'undefined' ? performance.now() : Date.now())
 const key_buttons_waited = (e, now = key_buttons_now()) => {
   const stamp = e?.timeStamp
@@ -1351,21 +1396,33 @@ function key_buttons_press(spec, doc, make = (type, init) => new KeyboardEvent(t
   return sent
 }
 
-// clear the header MindBox via its own Clear control (mousedown on `.header .editor .buttons >
-// .button.clear`, as Editor.svelte listens for), then send the top button's shortcut (Ctrl+Alt+Up):
-// scoped to `.header` so an item editor's control (if one ever existed) is never matched and any
-// open item edit stays untouched. When the header clear control is absent, step 1 is skipped and
-// the Top key still runs
+// clear the header MindBox and scroll to the top via the app's one-step reset (`_mindbox_reset`)
+// so the reset creates one history entry. Fall back to the legacy clear+Top pair ONLY when
+// `_mindbox_reset` is absent (an older app): clear via `_mindbox_clear` or the header's
+// `.button.clear` mousedown (scoped to `.header` so any open item edit stays untouched), then
+// send Ctrl+Alt+Up. A throw from `_mindbox_reset` surfaces without retry so a failure mid-reset
+// cannot push a second history entry
 function key_buttons_reset(
   doc,
   make_mouse = (type, init) => new MouseEvent(type, init),
-  make_key = (type, init) => new KeyboardEvent(type, init)
+  make_key = (type, init) => new KeyboardEvent(type, init),
+  win = typeof window != 'undefined' ? window : null
 ) {
-  const clear = doc.querySelector?.(KEY_BUTTONS_RESET.clear)
+  if (typeof win?._mindbox_reset == 'function') {
+    win._mindbox_reset()
+    return
+  }
   let cleared = false
-  if (clear) {
-    clear.dispatchEvent(make_mouse('mousedown', { bubbles: true, cancelable: true, composed: true, button: 0, buttons: 1 }))
-    cleared = true
+  if (typeof win?._mindbox_clear == 'function') {
+    try {
+      cleared = win._mindbox_clear() === true
+    } catch (e) {}
+  } else {
+    const clear = doc.querySelector?.(KEY_BUTTONS_RESET.clear)
+    if (clear) {
+      clear.dispatchEvent(make_mouse('mousedown', { bubbles: true, cancelable: true, composed: true, button: 0, buttons: 1 }))
+      cleared = true
+    }
   }
   const top = KEY_BUTTONS.find(b => b.name == 'top')
   const sent = key_buttons_press(top, doc, make_key)
@@ -1543,21 +1600,50 @@ function key_buttons_create() {
     const pt = glass_point(e)
     if (pt) key_begin('m', e.target, pt[0], pt[1], now, ts)
   }
+  const key_box_mode = active => active?.id == 'textarea-mindbox' && typeof window._mindbox_clear == 'function'
+  const key_can_act = button =>
+    !self.disposed &&
+    !keys.hidden &&
+    !button.hidden &&
+    !self.away &&
+    !window._modal_visible?.() &&
+    !(page_mode && (lift_overlay() || aside.hidden))
+  const key_fire = (button, spec, e, started_at, start_editor) => {
+    if (!key_can_act(button)) return
+    const active = document.activeElement
+    if (!key_buttons_editor(active)) return
+    if (start_editor && start_editor !== active) {
+      return key_buttons_dropped(spec.name, 'the focused editor changed during the tap')
+    }
+    const box_pair = key_box_mode(active)
+    const is_box_action = spec.action == 'clear' || (spec.name == 'done' && box_pair)
+    if (spec.action == 'clear' && !box_pair) {
+      return key_buttons_dropped(spec.name, 'clear acts only in the top box')
+    }
+    if ((spec.insert || is_box_action) && composing.has(active)) {
+      return key_buttons_dropped(spec.name, 'composition is in progress')
+    }
+    if (is_box_action) key_clear()
+    key_buttons_timed(spec.name, e, started_at, () => {
+      if (spec.action == 'clear') {
+        try {
+          window._mindbox_clear()
+        } catch (err) {}
+        return
+      }
+      key_buttons_press(spec, document)
+    })
+  }
   const key_release = (live_key, x, y, e) => {
     if (!key_live.has(live_key)) return
     if (page_mode && page_scroll_timer != null) page_scroll_flush()
     const c = key_live.get(live_key)
     if (!c) return
     key_drop_id(live_key)
-    if (self.disposed || keys.hidden || c.button.hidden || self.away || window._modal_visible?.()) return
-    if (page_mode && (lift_overlay() || aside.hidden)) return
+    if (!key_can_act(c.button)) return
     if (key_held_ms(c, e, key_buttons_now()) >= KEY_BUTTONS_HOLD_MS) return
     if (typeof x != 'number' || typeof y != 'number' || !key_in_rect(c.rect, x, y) || !key_hit_at(c.button, x, y)) return
-    const active = document.activeElement
-    if (!key_buttons_editor(active)) return
-    if (c.editor !== active) return key_buttons_dropped(c.spec.name, 'the focused editor changed during the tap')
-    if (c.spec.insert && composing.has(active)) return key_buttons_dropped(c.spec.name, 'composition is in progress')
-    key_buttons_timed(c.spec.name, e, c.at, () => void key_buttons_press(c.spec, document))
+    key_fire(c.button, c.spec, e, c.at, c.editor)
   }
   const key_up = e => {
     if (e.type == 'pointerup') {
@@ -1675,12 +1761,7 @@ function key_buttons_create() {
         }
         if (!non_pointer_key_click(e)) return
         if (page_mode && page_scroll_timer != null) page_scroll_flush()
-        if (self.disposed || bar.hidden || button.hidden || self.away || window._modal_visible?.()) return
-        if (page_mode && (lift_overlay() || aside.hidden)) return
-        const active = document.activeElement
-        if (!key_buttons_editor(active)) return
-        if (spec.insert && composing.has(active)) return key_buttons_dropped(spec.name, 'composition is in progress')
-        key_buttons_timed(spec.name, e, null, () => void key_buttons_press(spec, document))
+        key_fire(button, spec, e, null, null)
       })
       // a press on a button is not the app's and takes no focus (the sparkle's rule, and the
       // way the app's own create button keeps the box's focus on a phone): the key goes to
@@ -1699,7 +1780,16 @@ function key_buttons_create() {
     return document.body.appendChild(bar)
   }
   const bar = (self.bar = row('bar', KEY_BUTTONS, 'Keys'))
-  const keys = (self.keys = row('keyboard', KEY_BUTTONS_PARTS.keyboard_row ? KEY_BUTTONS_KEYBOARD_ROW : [], 'Keys above the keyboard'))
+  const keys = (self.keys = row(
+    'keyboard',
+    KEY_BUTTONS_PARTS.keyboard_row
+      ? typeof window._mindbox_clear == 'function'
+        ? KEY_BUTTONS_KEYBOARD_MINDBOX_ROW
+        : KEY_BUTTONS_KEYBOARD_ROW
+      : [],
+    'Keys above the keyboard'
+  ))
+  let done_create = false
   // the reload button: a press reloads the page, through self.reload. It can take the focus, as
   // the sparkle can, so Enter and Space are its own while it has it (the app's window handlers
   // take them otherwise, and its keyup handler cancels a button's own activation): the press
@@ -1756,8 +1846,8 @@ function key_buttons_create() {
   reloader.addEventListener('contextmenu', taken)
   if (KEY_BUTTONS_PARTS.reload_button) document.body.appendChild(reloader)
   // the phone's clear-and-top button: on the second row's far left on a touch device (never on
-  // a device with a keyboard, which has Escape). Triggers the header MindBox's Clear control
-  // (mousedown) and then sends Ctrl+Alt+Up, taking no focus.
+  // a device with a keyboard, which has Escape). Calls the app's one-step `_mindbox_reset()` when
+  // present, falling back to Clear then Ctrl+Alt+Up only when absent, taking no focus.
   // When the second row is too wide, it gives up its spacer first, then optional guests, and
   // steps aside last so no required guest is ever hidden or pushed out of the window
   const resetter = (self.resetter = document.createElement('button'))
@@ -2102,16 +2192,28 @@ function key_buttons_create() {
     if (keys.hidden) {
       key_clear()
     } else {
-      const layout = key_buttons_keyboard_layout(viewport, KEY_BUTTONS_KEYBOARD_ROW, KEY_BUTTONS_LOOK)
+      const active = document.activeElement
+      const box_pair = key_box_mode(active)
+      const editor_done = keyboard.editor && active?.id != 'textarea-mindbox'
+      const row_specs = box_pair
+        ? KEY_BUTTONS_KEYBOARD_MINDBOX_ROW
+        : editor_done
+          ? KEY_BUTTONS_KEYBOARD_EDITOR_ROW
+          : KEY_BUTTONS_KEYBOARD_ROW
+      const layout = key_buttons_keyboard_layout(viewport, row_specs, KEY_BUTTONS_LOOK)
       const shown_keys = new Set(layout.kept.map(s => s.name))
+      const pair = shown_keys.has(KEY_BUTTONS_KEYBOARD_CLEAR.name)
       const first_key = layout.kept[0]?.name ?? null
       const last_key = layout.kept[layout.kept.length - 1]?.name ?? null
       const lead_before = new Set()
       const lead_after = new Set()
+      const apart_keys = new Set()
       for (let i = 1; i < layout.kept.length; i++) {
-        if (!layout.kept[i].lead) continue
-        lead_before.add(layout.kept[i - 1].name)
-        lead_after.add(layout.kept[i].name)
+        if (layout.kept[i].lead) {
+          lead_before.add(layout.kept[i - 1].name)
+          lead_after.add(layout.kept[i].name)
+        }
+        if (layout.kept[i].apart) apart_keys.add(layout.kept[i].name)
       }
       for (const b of keys.children) {
         const name = b.dataset.key
@@ -2125,6 +2227,22 @@ function key_buttons_create() {
         else delete b.dataset.kbBeforeLead
         if (lead_after.has(name)) b.dataset.kbAfterLead = '1'
         else delete b.dataset.kbAfterLead
+        if (apart_keys.has(name)) b.dataset.kbApart = '1'
+        else delete b.dataset.kbApart
+        if (name == KEY_BUTTONS_KEYBOARD_CLEAR.name) {
+          if (pair) b.dataset.kbAction = 'clear'
+          else delete b.dataset.kbAction
+        } else if (name == 'done') {
+          if (pair !== done_create) {
+            done_create = pair
+            const view_spec = pair ? KEY_BUTTONS_KEYBOARD_CREATE : KEY_BUTTONS_KEYBOARD_DONE
+            b.title = view_spec.title
+            b.setAttribute('aria-label', view_spec.title)
+            b.innerHTML = key_buttons_svg(view_spec.icon)
+          }
+          if (pair || editor_done) b.dataset.kbAction = 'create'
+          else delete b.dataset.kbAction
+        }
       }
       keys.className = layout.spaced ? 'key-buttons keyboard spaced' : 'key-buttons keyboard'
       Object.assign(keys.style, { left: layout.left + 'px', top: layout.top + 'px' })
@@ -2542,6 +2660,7 @@ function key_buttons_create() {
     blind: false,
     bad: null,
     prone: false,
+    fixedEligible: false,
     up: false,
     from: null,
   }
@@ -2558,6 +2677,11 @@ function key_buttons_create() {
     if (device && !device.matches) return false
     return true
   }
+  // PREVIEW LOOK 17: the page pinch-zoomed on a touch device. The owner (2026-12-21): "zooming via
+  // pinch etc causes toolbar related artifacts, would be good to hide/show it as needed". A fixed
+  // toolbar is drawn against the unzoomed window then, so it is hidden for as long as the zoom
+  // lasts; the view's own events at the zoom's end bring it back through the usual rest check
+  const lift_zoomed = () => !!viewport && (!device || device.matches) && Math.abs((viewport.scale ?? 1) - 1) > 0.01
   const lift_typing = () => self.keyboard_up || self.shown == 'keyboard'
   // Lift follows the visible main row, including while an editable keeps focus with the keyboard down.
   const lift_eligible = () => self.shown == 'main'
@@ -2667,12 +2791,13 @@ function key_buttons_create() {
     lift.seen = null
     lift_set('away')
   }
-  const lift_fixed = (late = false) => {
+  const lift_fixed = (eligible = false) => {
+    lift.fixedEligible = eligible
     page_arm(lift)
     page_later(lift, [])
     lift.seen = null
     lift_set('')
-    if (late) page_later(lift, [600, 1500], lift_late)
+    if (eligible) page_later(lift, [600, 1500], lift_late)
   }
   const lift_block_apply = (base, block) => {
     lift.block = block
@@ -2683,10 +2808,19 @@ function key_buttons_create() {
         glass_press.dragged = true
       }
     }
-    if (!base) {
+    // ... and for 800 ms after the view last read zoomed (the owner, same day: it "flickers in wrong
+    // position momentarily ... after pinch zoom out back to actual size, then jumps to correct position"):
+    // at the end of a pinch back out the browser overshoots at a scale of 1 (their window read 736 and
+    // 823 wide for its 669, with every base condition met), and the toolbar was shown fixed in that state
+    const zoomed = lift_zoomed()
+    if (zoomed) lift.zoomed = Date.now()
+    const settling = !zoomed && lift.zoomed != null && Date.now() - lift.zoomed < 800
+    if (!base || settling) {
       lift.blind = false
       lift.bad = null
-      lift_fixed()
+      if (zoomed || settling) lift_away_hold()
+      else lift_fixed()
+      if (settling) page_arm(lift, 820 - (Date.now() - lift.zoomed), lift_check)
       return true
     }
     if (block == 2) {
@@ -2979,6 +3113,7 @@ function key_buttons_create() {
   const page_scroll_flush = () => {
     const visual = page_scroll_visual
     page_scroll_cancel()
+    delete document.documentElement.dataset.keyButtonsMoving // preview look 18
     if (self.disposed) return
     if (visual) {
       if (keys.hidden && aside_probe()) return
@@ -2996,7 +3131,29 @@ function key_buttons_create() {
     page_scroll_timer?.unref?.()
   }
   const page_vscroll = () => page_scroll_defer(true)
-  const page_wscroll = () => page_scroll_defer(false)
+  // PREVIEW LOOK 18: a placed toolbar is a piece of the page, so a scroll that the app makes itself (a
+  // tag, an arrow) carries it along until the deferred pass hides it. The owner (2026-12-21): "flickers
+  // in wrong position momentarily ... then jumps to correct position", and "this actually seems to happen
+  // in other programmatic scrolls like navigating to children via tags or arrows". It is hidden within
+  // the scroll's own dispatch by ONE attribute write; nothing is read here (a read in this dispatch costs
+  // WebKit its place-keeping), and the deferred pass, which decides as before, takes the mark off
+  const page_wscroll = () => {
+    if (!self.disposed && lift.state == 'placed') document.documentElement.dataset.keyButtonsMoving = ''
+    page_scroll_defer(false)
+  }
+  // Hide a placed or eligible prone-fixed toolbar synchronously BEFORE a Page jump
+  // (`mindpage-jump` or history/hash navigation) applies, without disturbing an active
+  // touch or toolbar button press (actual scroll movement still cancels via `lift_moved` /
+  // `lift_drag`). Zero geometry reads; arms the 250 ms rest check unconditionally on hiding
+  // so a no-op jump always returns cleanly.
+  const lift_jump = () => {
+    if (self.disposed || page_touching || (glass_press?.button && !glass_press.up)) return
+    if (lift.state != 'placed' && !(lift.state == '' && lift.prone && lift.fixedEligible && !lift_block())) return
+    page_later(lift, [])
+    lift_set('away')
+    lift.seen = null
+    page_arm(lift, 250, lift_check)
+  }
   const page_resized = () => {
     lift.up = false
     lift_moved()
@@ -3010,6 +3167,9 @@ function key_buttons_create() {
     [window, 'resize', page_resized],
     [window, 'orientationchange', page_resized],
     [window, 'pageshow', lift_moved],
+    [window, 'popstate', lift_jump],
+    [window, 'hashchange', lift_jump],
+    [window, KEY_BUTTONS_JUMP_EVENT, lift_jump],
     [document, 'visibilitychange', lift_moved],
     [document, 'focusin', lift_moved, true],
     [document, 'focusout', lift_moved, true],
@@ -3022,6 +3182,7 @@ function key_buttons_create() {
     if (!page_mode) return
     for (const [el, type, fn, opt] of page_listeners) el?.removeEventListener?.(type, fn, opt)
     page_scroll_cancel()
+    delete document.documentElement.dataset.keyButtonsMoving // preview look 18
     aside_clear()
     page_later(aside, [])
     clearTimeout(lift.back)
@@ -3324,7 +3485,12 @@ function key_buttons_create() {
   if (window._focused === true && document.hasFocus?.() === true) say()
   let tick_at = key_buttons_now()
   let tick_front = in_front()
-  const tick_reset = () => void ((tick_at = key_buttons_now()), (tick_front = false)) // the page hidden or shown: no measure across it
+  const tick_reset = () => {
+    tick_at = key_buttons_now()
+    tick_front = false
+    // on hide clear held keyboard contacts so stale releases cannot fire after return
+    if (document.visibilityState == 'hidden') key_clear()
+  } // the page hidden or shown: no measure across it
   document.addEventListener?.('visibilitychange', tick_reset)
   window.addEventListener?.('pageshow', tick_reset)
   // what the page was busy with, where the browser says: long animation frames (Chromium 123 and later)
@@ -3486,3 +3652,4 @@ function _on_item_change(id, label, prev_label, deleted, remote, dependency) {
   const held = window._key_buttons
   if (held?.item === _this.id) held.items_changed?.()
 }
+

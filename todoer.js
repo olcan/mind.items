@@ -771,7 +771,7 @@ function __render(widget, widget_item) {
         // an item deleted while its row was pressed (the row stays until the pointer is up): its
         // fields throw, and there is nothing to select
         if (!_item(item.id, { silent: true })) return
-        _select_item(item, null, false, !!item.saved_id && typeof _is_shift_click == 'function' && _is_shift_click(e))
+        _select_item(item, null, false, !!item.saved_id && typeof _is_shift_click == 'function' && _is_shift_click(e), false, true)
       }
       container.appendChild(div)
       list.appendChild(container)
@@ -1045,7 +1045,7 @@ function __render(widget, widget_item) {
       // itself is later tapped to edit. Shift+click with another window open links if needed,
       // switches this window to the list, and opens the item in the other window
       const shift = !!item.saved_id && typeof _is_shift_click == 'function' && _is_shift_click(e)
-      _select_item(item, selection, !!question, shift)
+      _select_item(item, selection, !!question, shift, false, true)
     }
   }
 
@@ -4479,6 +4479,7 @@ function _select_next(next, outcome, answered = outcome?._answered, clear = fals
     if (active && active !== MindBox.elem && (active.isContentEditable || ['TEXTAREA', 'INPUT', 'SELECT'].includes(active.tagName))) return
     MindBox.clear()
     window._todoer_windows?.hold?.()
+    if (typeof _announce_jump == 'function') _announce_jump()
     if (typeof _scroll_to == 'function') _scroll_to(top)
     else scroller.scrollTo(0, top)
   }
@@ -7482,6 +7483,7 @@ function _send_take_query(message, until = null) {
       MindBox.clear()
       const top = (typeof window != 'undefined' ? window._page_top?.() : null) ?? document.querySelector('.header')?.offsetTop ?? 0
       const scroller = (typeof window != 'undefined' ? window._scroller?.() : null) ?? document.body
+      if (typeof _announce_jump == 'function') _announce_jump()
       typeof _scroll_to == 'function' ? _scroll_to(top) : scroller.scrollTo(0, top)
     } else MindBox.set(message.tag, { scroll: true })
   }
@@ -7779,6 +7781,7 @@ function _light_line(item, raw) {
     if (r?.height > 0 && vh > 0 && (r.top < 80 || r.bottom > vh - 60)) {
       const scroller = (typeof window != 'undefined' ? window._scroller?.() : null) ?? document.body
       const to = Math.max(0, scroller.scrollTop + r.top - vh / 3)
+      if (typeof _announce_jump == 'function') _announce_jump()
       typeof _scroll_to == 'function' ? _scroll_to(to) : scroller?.scrollTo?.(0, to)
     }
   })
@@ -8094,6 +8097,19 @@ function _send_steps(uid, done) {
   return () => clearTimeout(timer)
 }
 
+// announces an intentional jump scroll BEFORE the scroll position is written so Page-mode
+// overlays (e.g. #key_buttons' placed toolbar) can hide before the jumped frame paints.
+// Dispatched only on jumps — never on place-keeping corrections (height compensation or
+// scroll-position holds at the current position).
+const JUMP_EVENT = 'mindpage-jump'
+function _announce_jump() {
+  if (typeof window == 'undefined' || typeof window.dispatchEvent != 'function') return
+  try {
+    const Ev = typeof Event == 'function' ? Event : window.Event
+    window.dispatchEvent(typeof Ev == 'function' ? new Ev(JUMP_EVENT) : { type: JUMP_EVENT })
+  } catch (e) {}
+}
+
 // holds this window's scroll position against the app's no-target scroll-up when giving up a
 // target (both-targets row click -> SEND_LIST_QUERY or ''); ends immediately on any owner input,
 // history step, resize, or after the 15 timer steps
@@ -8195,6 +8211,7 @@ function _move_to_row(item) {
   const to = _row_view_top(item, top)
   if (to == top) return
   window._todoer_windows?.hold?.()
+  if (typeof _announce_jump == 'function') _announce_jump()
   typeof _scroll_to == 'function' ? _scroll_to(to) : scroller.scrollTo(0, to)
 }
 
@@ -8223,7 +8240,7 @@ function _open_here(item, selection, checked = false) {
 // to SEND_LIST_QUERY or '' if it names a target with a short hold against no-target scroll-up,
 // and asks the partner to show it; otherwise opens locally (and tells a no-target partner
 // unasked, or asks `who` when alone & on)
-function _select_item(item, selection, checked = false, force_other = false, no_other = false) {
+function _select_item(item, selection, checked = false, force_other = false, no_other = false, row_click = false) {
   if (typeof window != 'undefined') window._todoer_after_render = null
   const windows = typeof window != 'undefined' ? window._todoer_windows : null
   const can_link = !!windows && !windows.hidden && !_notify_fixed_view() && !_notify_account_left()
@@ -8237,7 +8254,8 @@ function _select_item(item, selection, checked = false, force_other = false, no_
     to = _send_partner()
     if (to) windows.ask_link = _send_since()
   }
-  const mine = typeof _window_target == 'function' && !!_window_target()
+  const own = typeof _window_target == 'function' ? _window_target() : null
+  const mine = !!own
   if (to && listed && (shift || !mine || windows.peers.get(to)?.target)) {
     if (no_other) return false
     const acted = windows.acted
@@ -8254,7 +8272,10 @@ function _select_item(item, selection, checked = false, force_other = false, no_
       _update_dom().then(() => {
         if (windows.hold !== hold || (windows.shown !== item.saved_id && windows.shown !== item.id) || windows.acted !== acted || _notify_account_left() || _send_account() !== uid) return
         const to_y = _row_view_top(item, top)
-        if (to_y != top) _hold_scroll(to_y)
+        if (to_y != top) {
+          if (typeof _announce_jump == 'function') _announce_jump()
+          _hold_scroll(to_y)
+        }
       })
     else _move_to_row(item)
     return true
@@ -8266,6 +8287,15 @@ function _select_item(item, selection, checked = false, force_other = false, no_
   }
   windows?.hold?.()
   if (windows) windows.shown = null
+  if (
+    row_click &&
+    !to &&
+    own?.id !== item?.id &&
+    typeof item?.select == 'function' &&
+    (typeof _notify_fixed_view != 'function' || !_notify_fixed_view()) &&
+    typeof _announce_jump == 'function'
+  )
+    _announce_jump()
   if (!_open_here(item, selection, checked)) return false
   if (to && typeof _send_selected == 'function') _send_selected(item)
   return true
@@ -8422,6 +8452,7 @@ function _notify_show_here(item, line) {
     const scroller = (typeof window != 'undefined' ? window._scroller?.() : null) ?? document.body
     if (vh > 0 && (sup.offsetTop < scroller.scrollTop || sup.offsetTop > scroller.scrollTop + vh - 200)) {
       const y = Math.max(top, sup.offsetTop - vh / 4)
+      if (typeof _announce_jump == 'function') _announce_jump()
       typeof _scroll_to == 'function' ? _scroll_to(y) : scroller.scrollTo(0, y)
     }
   })

@@ -5195,6 +5195,92 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
   check('click: a row selects its item by the app\'s select and marks the todo\'s line; the box is not set', [world().click('short'), world({ target: 'task' }).click('named')], [[['select', 'short'], ['mark', '#todo fix the cache']], [['select', 'named'], ['mark', NAMED.split('\n')[0].replace('#todo-list ', '')]]]) // the line from its todo tag on, as the snippet starts
   check('click: the target\'s row also selects it and marks the todo\'s line without opening an editor; the box is not set', [world({ target: 'short' }).click('short'), world({ target: 'short', app: false }).click('short')], [[['select', 'short'], ['mark', '#todo fix the cache']], [['set', 'id:short', { scroll: true, select: '#todo fix the cache' }]]])
   check('click: on an app without the select the box is set as before', world({ app: false }).click('short'), [['set', 'id:short', { scroll: true, select: '#todo fix the cache' }]])
+  // Sitting eight (Part F): mounted row clicks announce `mindpage-jump` BEFORE `select` in one
+  // window when changing target (even with no scroll), never on same-target repeat, ignored clicks
+  // (drag release or deleted item), tag/label clicks, legacy fallback, or fixed shared views
+  {
+    const jumpWorld = ({ target = null, app = true, shared = false, withTagMark = false } = {}) => {
+      const w = world({ target, app })
+      const tagMarks = []
+      const origCreate = w.ctx.document.createElement
+      if (withTagMark) {
+        w.ctx.document.createElement = tag => {
+          const el = origCreate(tag)
+          const origQsa = el.querySelectorAll.bind(el)
+          el.querySelectorAll = sel => {
+            if (sel == 'mark:not(.age):not(.waits)') {
+              const m = { textContent: '#todo-list', title: '', onclick: null }
+              tagMarks.push(m)
+              return [m]
+            }
+            return origQsa(sel)
+          }
+          return el
+        }
+      }
+      w.ctx.window.dispatchEvent = ev => w.calls.push(['jump', ev?.type])
+      w.ctx._window_target = () => (target ? { id: target } : null)
+      w.ctx._resolve_tag = (_label, tag) => tag
+      w.ctx.location = { search: shared ? '?shared=1' : '' }
+      w.ctx.URLSearchParams = URLSearchParams
+      vm.runInContext(optConsts(['JUMP_EVENT']) + pick(['_announce_jump']).join('\n'), w.ctx)
+      w.render()
+      return Object.assign(w, { tagMarks })
+    }
+
+    const ordChanged = jumpWorld({ target: 'task' }).click('named')
+    const ordNoTarget = jumpWorld().click('short')
+    const ordRepeat = jumpWorld({ target: 'short' }).click('short')
+    const ordLegacy = jumpWorld({ app: false }).click('short')
+    const ordShared = jumpWorld({ shared: true }).click('short')
+
+    // Ignored click: deleted item before click -> zero jump, zero select
+    const wDel = jumpWorld()
+    const origItem = wDel.ctx._item
+    wDel.ctx._item = ref => (ref == 'short' ? null : origItem(ref))
+    const ordDeleted = wDel.click('short')
+
+    // Ignored click: drag-release within 250 ms after >500 ms hold -> zero jump, zero select
+    const wDrag = jumpWorld()
+    wDrag.ctx.document.querySelectorAll = () => []
+    const listSortable = wDrag.widget.children.find(c => c.className == 'list').sortable
+    let fakeNow = 10_000
+    wDrag.ctx.Date = { now: () => fakeNow }
+    listSortable.options.onChoose({})
+    fakeNow = 10_700
+    listSortable.options.onUnchoose({})
+    fakeNow = 10_800
+    const ordDragIgnored = wDrag.click('short')
+
+    // Tag / named-label mark click inside a row: calls MindBox.set with ZERO mindpage-jump
+    const wTag = jumpWorld({ withTagMark: true })
+    wTag.tagMarks[0].onclick({ stopPropagation() {}, preventDefault() {} })
+    const tagClickCalls = wTag.calls
+
+    check(
+      'click jump (Part F, ordinary row): emits jump then select on changed target, select alone on repeat, and no jump on ignored/deleted/tag/legacy/shared clicks',
+      [
+        ordChanged,
+        ordNoTarget,
+        ordRepeat,
+        ordLegacy,
+        ordShared,
+        ordDeleted,
+        ordDragIgnored,
+        tagClickCalls,
+      ],
+      [
+        [['jump', 'mindpage-jump'], ['select', 'named'], ['mark', NAMED.split('\n')[0].replace('#todo-list ', '')]],
+        [['jump', 'mindpage-jump'], ['select', 'short'], ['mark', '#todo fix the cache']],
+        [['select', 'short'], ['mark', '#todo fix the cache']],
+        [['set', 'id:short', { scroll: true, select: '#todo fix the cache' }]],
+        [['select', 'short'], ['mark', '#todo fix the cache']],
+        [],
+        [],
+        [['set', '#todo-list', { scroll: true }]],
+      ]
+    )
+  }
   check('cancel: the cancel bin still deletes (its meaning) and writes nothing', world().drop('short', 'cancel'), { text: '#todo fix the cache', calls: [['delete', 'short']], rows: ['task', 'long', 'named'], left: 0 })
   // A BIN BUTTON'S PRESS (the owner, 2026-11-24: "drag/drop is becoming a bottleneck"): what a drop
   // of the item's row on that bin does, by the same code (_bin_act; the done bin's work in
@@ -5843,6 +5929,51 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     const clicked = chatting()
     clicked.click('chat')
     check('waits: a click on the row selects the chat', clicked.called, ['select'])
+    // Sitting eight (Part F): waiting row clicks also announce `mindpage-jump` BEFORE `select`
+    // on changed target, skip jump on repeat same target, and stay silent on drag-ignored / deleted clicks
+    {
+      const waitJump = target => {
+        const w = chatting()
+        const seq = []
+        w.ctx.window.dispatchEvent = ev => seq.push(['jump', ev?.type])
+        w.ctx._window_target = () => (target ? { id: target } : null)
+        w.chat.select = () => (seq.push(['select', 'chat']), true)
+        vm.runInContext(optConsts(['JUMP_EVENT']) + pick(['_announce_jump']).join('\n'), w.ctx)
+        w.render()
+        return Object.assign(w, { seq })
+      }
+      const wNew = waitJump(null)
+      wNew.click('chat')
+      const wOther = waitJump('short')
+      wOther.click('chat')
+      const wSame = waitJump('chat')
+      wSame.click('chat')
+      const wDel = waitJump(null)
+      const origIt = wDel.ctx._item
+      wDel.ctx._item = ref => (ref == 'chat' ? null : origIt(ref))
+      wDel.click('chat')
+      const wDrag = waitJump(null)
+      wDrag.ctx.document.querySelectorAll = () => []
+      const waitSortable = wDrag.widget.children.find(c => c.className == 'list').sortable
+      let fakeNow = 20_000
+      wDrag.ctx.Date = { now: () => fakeNow }
+      waitSortable.options.onChoose({})
+      fakeNow = 20_700
+      waitSortable.options.onUnchoose({})
+      fakeNow = 20_800
+      wDrag.click('chat')
+      check(
+        'waits click jump (Part F): waiting row click emits jump then select on changed target, select alone on repeat, and nothing on deleted/drag-ignored clicks',
+        [wNew.seq, wOther.seq, wSame.seq, wDel.seq, wDrag.seq],
+        [
+          [['jump', 'mindpage-jump'], ['select', 'chat']],
+          [['jump', 'mindpage-jump'], ['select', 'chat']],
+          [['select', 'chat']],
+          [],
+          [],
+        ]
+      )
+    }
     check('waits: a todo\'s drop on done is the todo\'s as before, beside such a row', kinds(chatting().drop('short')), { text: '#done fix the cache', rows: ['task', 'long', 'named', 'chat'], left: 0, store: undefined, draft: undefined, calls: ['write', 'log'] })
     // the hooks (the production call sites) over a mounted widget: a reply that arrives shows the
     // row, the owner's answer takes it away, and a clear made on another device (the chat's store)
@@ -50352,6 +50483,512 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           [0],
           [620, 900],
         ])
+      }
+
+      // 12. Sitting three + Sitting eight (Part F): `mindpage-jump` event announced BEFORE every
+      //     explicit jump scroll write (linked `_select_item` -> `_hold_scroll(to_y)` direct
+      //     `scroller.scrollTop` write, `_move_to_row`, `_select_next` clear, `_send_take_query`
+      //     clear, `_light_line`, `_notify_show_here`) and NEVER on place-keeping corrections
+      //     (`_hold_scroll` at current scrollTop, scroll-restore `put`, `_select_next` remote hold,
+      //     `_start_windows` peer-cleared hold, `_hold_height` body compensation, or no-op
+      //     scroll-write targets where `to_y == top`). In addition (Sitting eight, Part F), a
+      //     validated single-window local row click (`row_click === true`, `!to`, `own?.id !== item.id`,
+      //     `item.select` available, non-shared view) announces `mindpage-jump` immediately before
+      //     `_open_here`, including when the target note is already in view.
+      {
+        const jumpCode = optConsts(['JUMP_EVENT']) + pick(['_announce_jump']).join('\n') + '\n'
+        const mkObs = (initialTop = 900) => {
+          const ops = []
+          let top = initialTop
+          const scroller = {
+            get scrollTop() { return top },
+            set scrollTop(v) { top = v; ops.push(['scrollTop', v]) },
+            scrollTo(_x, y) { top = y; ops.push(['scroller.scrollTo', y]) },
+          }
+          const docListeners = new Map()
+          const win = {
+            _scroller: () => scroller,
+            _page_top: () => 620,
+            Event: class FakeEvent { constructor(type) { this.type = type } },
+            dispatchEvent(ev) { ops.push(['event', ev?.type]) },
+            addEventListener() {},
+            removeEventListener() {},
+          }
+          const doc = {
+            body: { scrollTop: 0, scrollTo(_x, y) { ops.push(['body.scrollTo', y]) } },
+            activeElement: null,
+            querySelector: s => (s == '.header' ? { offsetTop: 600 } : null),
+            querySelectorAll: () => [],
+            addEventListener(type, fn) {
+              if (!docListeners.has(type)) docListeners.set(type, new Set())
+              docListeners.get(type).add(fn)
+            },
+            removeEventListener(type, fn) { docListeners.get(type)?.delete(fn) },
+            fire(type) { for (const fn of [...(docListeners.get(type) ?? [])]) fn({ type }) },
+          }
+          const setTopSilent = v => { top = v }
+          return { ops, scroller, win, doc, setTopSilent, getTop: () => top }
+        }
+
+        // 12a. _select_item (linked + mine, to_y != top): initial place-keeping _hold_scroll(top)
+        //      and its scroll-restore emit NO event; the jump _hold_scroll(to_y) emits `mindpage-jump`
+        //      synchronously BEFORE `scroller.scrollTop = to_y`!
+        const oSel = mkObs(900)
+        let selRowTop = -150 // clipped above top -> _row_view_top returns home (620) != 900
+        let resolveDom = null
+        const selWin = Object.assign(oSel.win, {
+          _todoer_windows: {
+            me: 'w1',
+            hidden: false,
+            acted: 1,
+            shown: 's1',
+            hold: null,
+            peers: new Map([['p2', { target: 't2' }]]),
+            ask_link: 0,
+            say() {},
+          },
+        })
+        const ctxSel = {
+          window: selWin,
+          document: oSel.doc,
+          innerHeight: 800,
+          visualViewport: { addEventListener() {}, removeEventListener() {} },
+          MindBox: { elem: { blur() {} }, set() {} },
+          SEND_LIST_QUERY: '#todo',
+          _notify_fixed_view: () => false,
+          _notify_account_left: () => false,
+          _send_account: () => 'u1',
+          _send_steps: () => () => {},
+          _send_partner: () => 'p2',
+          _window_target: q => (q === undefined ? { id: 'mine' } : null),
+          _bin_row: () => ({ row: { getBoundingClientRect: () => ({ top: selRowTop, bottom: selRowTop + 30, height: 30, left: 0, right: 300 }) } }),
+          _send_ask: () => {},
+          _send_selected: () => {},
+          _sync_marks: () => {},
+          _bin_buttons: () => {},
+          _selected_item: () => null,
+          _update_dom: () => new Promise(r => (resolveDom = r)),
+          Math,
+          Infinity,
+        }
+        vm.createContext(ctxSel)
+        vm.runInContext(
+          jumpCode +
+            optConsts(['SEND_ROW_EDGE', 'SEND_ROW_FOOT', 'SEND_ROW_DEPTH', '_ROW_STRIP_SEL']) +
+            pick(['_hold_scroll', '_row_strip_top', '_row_view_foot', '_row_view_top', '_move_to_row', '_select_item']).join('\n'),
+          ctxSel
+        )
+        ctxSel._select_item({ id: 'r1', saved_id: 's1' })
+        // Simulate an app scroll-up during the place-keeping hold: put() restores 900 with ZERO jump events
+        oSel.setTopSilent(620)
+        oSel.doc.fire('scroll')
+        const opsBeforeJump = oSel.ops.slice()
+        oSel.ops.length = 0
+        // Now _update_dom resolves -> to_y = 620 != 900 -> emits `mindpage-jump` BEFORE `scroller.scrollTop = 620`
+        resolveDom()
+        await Promise.resolve()
+        const opsOnLinkedJump = oSel.ops.slice()
+        // Subsequent scroll-restore while holding 620 emits ZERO jump events
+        oSel.ops.length = 0
+        oSel.setTopSilent(700)
+        oSel.doc.fire('scroll')
+        const opsAfterJumpHold = oSel.ops.slice()
+
+        // 12a-noop: _select_item when row is already in view (to_y == top): ZERO jump events
+        const oSelNoop = mkObs(900)
+        let resolveDomNoop = null
+        const ctxSelNoop = {
+          ...ctxSel,
+          window: Object.assign(oSelNoop.win, {
+            _todoer_windows: {
+              me: 'w1',
+              hidden: false,
+              acted: 1,
+              shown: 's1',
+              hold: null,
+              peers: new Map([['p2', { target: 't2' }]]),
+              ask_link: 0,
+              say() {},
+            },
+          }),
+          document: oSelNoop.doc,
+          _bin_row: () => ({ row: { getBoundingClientRect: () => ({ top: 100, bottom: 130, height: 30, left: 0, right: 300 }) } }),
+          _update_dom: () => new Promise(r => (resolveDomNoop = r)),
+        }
+        vm.createContext(ctxSelNoop)
+        vm.runInContext(
+          jumpCode +
+            optConsts(['SEND_ROW_EDGE', 'SEND_ROW_FOOT', 'SEND_ROW_DEPTH', '_ROW_STRIP_SEL']) +
+            pick(['_hold_scroll', '_row_strip_top', '_row_view_foot', '_row_view_top', '_move_to_row', '_select_item']).join('\n'),
+          ctxSelNoop
+        )
+        ctxSelNoop._select_item({ id: 'r1', saved_id: 's1' })
+        resolveDomNoop()
+        await Promise.resolve()
+        const opsOnLinkedNoop = oSelNoop.ops.slice()
+
+        // 12b. _move_to_row: emits `mindpage-jump` BEFORE _scroll_to / scroller.scrollTo; silent when in view
+        const oMove = mkObs(900)
+        const ctxMove = {
+          window: Object.assign(oMove.win, { _todoer_windows: { hold() {} } }),
+          document: oMove.doc,
+          innerHeight: 800,
+          _scroll_to: y => oMove.ops.push(['_scroll_to', y]),
+          _bin_row: () => ({ row: { getBoundingClientRect: () => ({ top: -150, bottom: -120, height: 30, left: 0, right: 300 }) } }),
+          Math,
+          Infinity,
+        }
+        vm.createContext(ctxMove)
+        vm.runInContext(
+          jumpCode +
+            optConsts(['SEND_ROW_EDGE', 'SEND_ROW_FOOT', 'SEND_ROW_DEPTH', '_ROW_STRIP_SEL']) +
+            pick(['_row_strip_top', '_row_view_foot', '_row_view_top', '_move_to_row']).join('\n'),
+          ctxMove
+        )
+        ctxMove._move_to_row({ id: 'r1' })
+        const opsMoveHelper = oMove.ops.slice()
+        oMove.ops.length = 0
+        delete ctxMove._scroll_to
+        ctxMove._move_to_row({ id: 'r1' })
+        const opsMoveFallback = oMove.ops.slice()
+        oMove.ops.length = 0
+        oMove.setTopSilent(620)
+        ctxMove._bin_row = () => ({ row: { getBoundingClientRect: () => ({ top: 100, bottom: 130, height: 30, left: 0, right: 300 }) } })
+        ctxMove._move_to_row({ id: 'r1' })
+        const opsMoveInView = oMove.ops.slice()
+
+        // 12c. _select_next: local clear emits BEFORE _scroll_to; remote hold emits ZERO events
+        const oNext = mkObs(900)
+        const ctxNext = {
+          window: Object.assign(oNext.win, { _todoer_windows: { hold() {}, hidden: false } }),
+          document: oNext.doc,
+          MindBox: { elem: null, clear() {} },
+          _scroll_to: y => oNext.ops.push(['_scroll_to', y]),
+          _hold_scroll: y => oNext.ops.push(['_hold_scroll', y]),
+          _send_ask: () => {},
+          _selection_now: () => ({ said: 0, sel: null }),
+          _item: () => null,
+          Promise,
+          Array,
+        }
+        vm.createContext(ctxNext)
+        vm.runInContext(jumpCode + pick(['_select_next']).join('\n'), ctxNext)
+        await ctxNext._select_next(null, true, undefined, 'remote', null, 'cid1')
+        const opsNextRemoteHold = oNext.ops.slice()
+        oNext.ops.length = 0
+        await ctxNext._select_next(null, true, undefined, true)
+        const opsNextLocalClear = oNext.ops.slice()
+
+        // 12d. _send_take_query clearing: emits `mindpage-jump` BEFORE _scroll_to
+        const oTake = mkObs(900)
+        const nowTake = 10000
+        const ctxTake = {
+          window: Object.assign(oTake.win, {
+            _todoer_windows: {
+              me: 'w1',
+              peers: new Map([['p2', { seen: nowTake, on: true, prov: false, to: 'w1' }]]),
+              pending: null,
+              sel: null,
+              seen_at: 0,
+              last: '',
+              reported: '',
+              shown: null,
+              ask_link: 0,
+              hold() {},
+              say() {},
+            },
+          }),
+          document: oTake.doc,
+          MindBox: { elem: { blur() {} }, get: () => '#x', clear() {}, set() {} },
+          _notify_fixed_view: () => false,
+          _notify_account_left: () => false,
+          _scroll_to: y => oTake.ops.push(['_scroll_to', y]),
+          Date: { now: () => nowTake },
+          Number,
+          Math,
+          SEND_TAKE_MS: 5000,
+          SEND_STALE_MS: 10000,
+          _send_beats: () => true,
+          _send_since: () => 1,
+          _send_peer: () => true,
+          _send_partner: () => 'p2',
+          _window_target: () => ({ saved_id: 's1' }),
+          _send_cancel: () => {},
+          _send_sync_shown: () => true,
+          _sync_marks: () => {},
+          _bin_buttons: () => {},
+          _selected_item: () => null,
+          _send_target_id: () => null,
+        }
+        vm.createContext(ctxTake)
+        vm.runInContext(jumpCode + pick(['_send_take_query']).join('\n'), ctxTake)
+        ctxTake._send_take_query({ id: 'p2', to: 'w1', tag: '', item: 's1', n: 1, at: nowTake + 1 })
+        const opsTakeClear = oTake.ops.slice()
+
+        // 12e. _light_line: emits `mindpage-jump` BEFORE _scroll_to when lit line is out of view
+        const oLight = mkObs(900)
+        const lightRoot = { removeAttribute() {}, setAttribute() {}, offsetWidth: 100 }
+        const lightTarget = { getAttribute: () => 'i1', querySelector: () => lightRoot }
+        const ctxLight = {
+          window: Object.assign(oLight.win, { _todoer_windows: { light: null } }),
+          document: {
+            body: oLight.doc.body,
+            head: { appendChild() {} },
+            getElementById: () => ({ textContent: '' }),
+            querySelector: () => lightTarget,
+          },
+          visualViewport: { height: 600 },
+          innerHeight: 600,
+          CSS: { highlights: { set() {}, delete() {} } },
+          Highlight: class FakeHighlight {},
+          _LINE_HL: 'hl',
+          _LINE_HL_CSS: '',
+          _LINE_DIM_ATTR: 'data-dim',
+          _LINE_LIT_ATTR: 'data-lit',
+          _clear_line_light: () => {},
+          _dim_line_marks: () => {},
+          _line_range: () => ({ range: { getBoundingClientRect: () => ({ top: 700, bottom: 720, height: 20 }) }, rest: [], lit: null }),
+          _update_dom: () => Promise.resolve(),
+          _scroll_to: y => oLight.ops.push(['_scroll_to', y]),
+          Math,
+          String,
+        }
+        vm.createContext(ctxLight)
+        vm.runInContext(jumpCode + pick(['_light_line']).join('\n'), ctxLight)
+        ctxLight._light_line({ id: 'i1', text: 'first line\nsecond line' }, 'second line')
+        await Promise.resolve()
+        const opsLightLine = oLight.ops.slice()
+
+        // 12f. _notify_show_here: emits `mindpage-jump` BEFORE _scroll_to when off-band
+        const oNotif = mkObs(900)
+        const notifSup = { offsetTop: 700, classList: { contains: c => c == 'target' }, querySelector: () => null }
+        const ctxNotif = {
+          window: oNotif.win,
+          document: oNotif.doc,
+          visualViewport: { height: 800 },
+          innerHeight: 800,
+          _update_dom: () => Promise.resolve(),
+          _item: () => ({ id: 'i1', text: '', elem: notifSup }),
+          _scroll_to: y => oNotif.ops.push(['_scroll_to', y]),
+          Math,
+        }
+        vm.createContext(ctxNotif)
+        vm.runInContext(jumpCode + pick(['_notify_show_here']).join('\n'), ctxNotif)
+        ctxNotif._notify_show_here({ id: 'i1' }, null)
+        await Promise.resolve()
+        const opsNotif = oNotif.ops.slice()
+
+        // 12g. Place-keeping _hold_height body compensation emits ZERO `mindpage-jump` events
+        const oComp = mkObs(0)
+        let compCalls = 0
+        let compTick = null
+        const compWidget = {
+          _heightHeld: false,
+          closest: sel => (sel == '.column:not(.hidden):not(.multi-column)' ? {} : null),
+          getBoundingClientRect: () => ({ bottom: compCalls++ == 0 ? -100 : -60 }),
+          setAttribute() {},
+          removeAttribute() {},
+          style: { setProperty() {}, removeProperty() {} },
+        }
+        const ctxComp = {
+          window: Object.assign(oComp.win, { _todoer_reader: { held: new Set(), timer: null } }),
+          document: oComp.doc,
+          _reader_scrolling: () => false,
+          setInterval: fn => ((compTick = fn), 1),
+          clearInterval: () => {},
+          Math,
+          Set,
+        }
+        vm.createContext(ctxComp)
+        vm.runInContext(jumpCode + pick(['_hold_height']).join('\n'), ctxComp)
+        ctxComp._hold_height(compWidget, '200px')
+        compTick()
+        const opsBodyPlaceKeep = [oComp.doc.body.scrollTop, oComp.ops.slice()]
+
+        check(
+          'todoer mindpage-jump event: emitted synchronously BEFORE every explicit jump write (including linked _select_item _hold_scroll(to_y) direct scrollTop write) and never on place-keeping holds/compensations or no-op scroll-write targets',
+          [
+            opsBeforeJump,
+            opsOnLinkedJump,
+            opsAfterJumpHold,
+            opsOnLinkedNoop,
+            opsMoveHelper,
+            opsMoveFallback,
+            opsMoveInView,
+            opsNextRemoteHold,
+            opsNextLocalClear,
+            opsTakeClear,
+            opsLightLine,
+            opsNotif,
+            opsBodyPlaceKeep,
+          ],
+          [
+            [['scrollTop', 900]],
+            [['event', 'mindpage-jump'], ['scrollTop', 620]],
+            [['scrollTop', 620]],
+            [],
+            [['event', 'mindpage-jump'], ['_scroll_to', 620]],
+            [['event', 'mindpage-jump'], ['scroller.scrollTo', 620]],
+            [],
+            [['_hold_scroll', 900]],
+            [['event', 'mindpage-jump'], ['_scroll_to', 620]],
+            [['event', 'mindpage-jump'], ['_scroll_to', 620]],
+            [['event', 'mindpage-jump'], ['_scroll_to', 1400]],
+            [['event', 'mindpage-jump'], ['_scroll_to', 620]],
+            [40, []],
+          ]
+        )
+
+        // 12h. Sitting eight (Part F): `_select_item` early `mindpage-jump` for single-window local
+        //      row clicks — exact `jump -> select` order (including no-movement and refused `select()`),
+        //      `select` alone on repeat same-target click, zero early jump with live partner (`to`,
+        //      both local no-target partner and linked both-targets ordering preserved), zero jump on
+        //      non-click callers (commands/direct `_select_item`, `_notify_click`, `_talk_select`,
+        //      peer `_open_here`), legacy fallback without `item.select`, and fixed shared views.
+        const runPartF = ({
+          rowClick = true,
+          ownId = null,
+          partner = null,
+          partnerTarget = null,
+          selectRes = true,
+          hasSelect = true,
+          shared = false,
+          rowTop = -150,
+          caller = 'select_item',
+        } = {}) => {
+          const obs = mkObs(900)
+          const item = {
+            id: 'r2',
+            saved_id: 's2',
+            name: '#r2',
+            text: '#todo test line',
+          }
+          if (hasSelect) {
+            item.select = () => {
+              obs.ops.push(['select', item.id])
+              return selectRes
+            }
+          }
+          let domResolve = null
+          const winObj = Object.assign(obs.win, {
+            focus() {},
+            _todoer_windows: partner
+              ? {
+                  me: 'w1',
+                  hidden: false,
+                  acted: 1,
+                  shown: 's2',
+                  hold: null,
+                  peers: new Map([[partner, { target: partnerTarget }]]),
+                  ask_link: 0,
+                  say() {},
+                }
+              : null,
+          })
+          const ctxF = {
+            window: winObj,
+            document: obs.doc,
+            innerHeight: 800,
+            visualViewport: { addEventListener() {}, removeEventListener() {} },
+            MindBox: {
+              elem: { blur() {} },
+              set: name => obs.ops.push(['mindbox_set', name]),
+              select_in_target: t => obs.ops.push(['mark', t]),
+            },
+            SEND_LIST_QUERY: '#todo',
+            _notify_fixed_view: () => shared,
+            _notify_account_left: () => false,
+            _send_account: () => 'u1',
+            _send_steps: () => () => {},
+            _send_partner: () => partner,
+            _window_target: q => (q === undefined && ownId ? { id: ownId } : null),
+            _bin_row: () => ({ row: { getBoundingClientRect: () => ({ top: rowTop, bottom: rowTop + 30, height: 30, left: 0, right: 300 }) } }),
+            _send_ask: () => obs.ops.push(['_send_ask', item.id]),
+            _send_selected: it => obs.ops.push(['_send_selected', it.id]),
+            _sync_marks: () => {},
+            _bin_buttons: () => {},
+            _selected_item: () => null,
+            _update_dom: () => new Promise(r => (domResolve = r)),
+            _item: id => (id == item.id || id == item.saved_id ? item : null),
+            _todo_line: t => t,
+            _notify_snooze_blocks: () => false,
+            _notify_is_target: () => false,
+            _notify_show_here: () => {},
+            Math,
+            Infinity,
+            Array,
+          }
+          vm.createContext(ctxF)
+          vm.runInContext(
+            jumpCode +
+              optConsts(['SEND_ROW_EDGE', 'SEND_ROW_FOOT', 'SEND_ROW_DEPTH', '_ROW_STRIP_SEL']) +
+              pick(['_hold_scroll', '_row_strip_top', '_row_view_foot', '_row_view_top', '_move_to_row', '_open_here', '_select_item', '_notify_click', '_talk_goto']).join('\n'),
+            ctxF
+          )
+          let ret
+          if (caller == 'select_item') ret = ctxF._select_item(item, null, false, false, false, rowClick)
+          else if (caller == 'notify_click') ret = ctxF._notify_click(item.id, null)
+          else if (caller == 'talk_select') ret = ctxF._talk_goto(item.id)
+          else if (caller == 'talk_select_local') ret = ctxF._talk_goto(item.id, { local: true })
+          else if (caller == 'open_here') ret = ctxF._open_here(item, null, false)
+          return { ret, ops: obs.ops, domResolve }
+        }
+
+        const pfEligibleNoTarget = runPartF({ rowClick: true, ownId: null })
+        const pfEligibleOther = runPartF({ rowClick: true, ownId: 'r1' })
+        const pfRefused = runPartF({ rowClick: true, ownId: 'r1', selectRes: false })
+        const pfRepeat = runPartF({ rowClick: true, ownId: 'r2' })
+        const pfPartnerLocal = runPartF({ rowClick: true, ownId: 'r1', partner: 'p2', partnerTarget: null })
+        // Linked both-targets row click: NO early jump before measurement; linked jump emits before scrollTop
+        const pfLinked = runPartF({ rowClick: true, ownId: 'r1', partner: 'p2', partnerTarget: 't2', rowTop: -150 })
+        const pfLinkedBeforeDom = pfLinked.ops.slice()
+        pfLinked.ops.length = 0
+        pfLinked.domResolve()
+        await Promise.resolve()
+        const pfLinkedAfterDom = pfLinked.ops.slice()
+        // Non-click callers: direct _select_item (commands), _notify_click, _talk_select (both modes), _open_here (peer)
+        const pfDirectNoFlag = runPartF({ rowClick: false, ownId: 'r1' })
+        const pfNotify = runPartF({ caller: 'notify_click', ownId: 'r1' })
+        const pfVoice = runPartF({ caller: 'talk_select', ownId: 'r1' })
+        const pfVoiceLocal = runPartF({ caller: 'talk_select_local', ownId: 'r1' })
+        const pfPeerOpen = runPartF({ caller: 'open_here', ownId: 'r1' })
+        // Legacy fallback (no item.select) & fixed shared view
+        const pfLegacy = runPartF({ rowClick: true, ownId: 'r1', hasSelect: false })
+        const pfShared = runPartF({ rowClick: true, ownId: 'r1', shared: true })
+
+        check(
+          'Part F single-window row-click early mindpage-jump: jump then select on eligible row clicks (incl. refusal), select alone on repeat, none with live partner (linked ordering preserved), none on non-click callers/legacy/shared',
+          [
+            [pfEligibleNoTarget.ret, pfEligibleNoTarget.ops],
+            [pfEligibleOther.ret, pfEligibleOther.ops],
+            [pfRefused.ret, pfRefused.ops],
+            [pfRepeat.ret, pfRepeat.ops],
+            [pfPartnerLocal.ret, pfPartnerLocal.ops],
+            [pfLinked.ret, pfLinkedBeforeDom, pfLinkedAfterDom],
+            [pfDirectNoFlag.ret, pfDirectNoFlag.ops],
+            [pfNotify.ret, pfNotify.ops],
+            [pfVoice.ret, pfVoice.ops],
+            [pfVoiceLocal.ret, pfVoiceLocal.ops],
+            [pfPeerOpen.ret, pfPeerOpen.ops],
+            [pfLegacy.ret, pfLegacy.ops],
+            [pfShared.ret, pfShared.ops],
+          ],
+          [
+            [true, [['event', 'mindpage-jump'], ['select', 'r2']]],
+            [true, [['event', 'mindpage-jump'], ['select', 'r2']]],
+            [false, [['event', 'mindpage-jump'], ['select', 'r2']]],
+            [true, [['select', 'r2']]],
+            [true, [['select', 'r2'], ['_send_selected', 'r2']]],
+            [true, [['mindbox_set', '#todo'], ['_send_ask', 'r2']], [['event', 'mindpage-jump'], ['scrollTop', 620]]],
+            [true, [['select', 'r2']]],
+            [true, [['select', 'r2']]],
+            [true, [['select', 'r2']]],
+            [true, [['select', 'r2']]],
+            [true, [['select', 'r2']]],
+            [true, [['mindbox_set', '#r2']]],
+            [true, [['select', 'r2']]],
+          ]
+        )
       }
     })())
   }

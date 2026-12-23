@@ -643,7 +643,7 @@ const up = [bar.hidden, keys.hidden, keys.style.left, keys.style.top]
 viewport.offsetTop = 336
 viewport.fire('scroll')
 check('controller: an editor that takes the focus changes nothing by itself; the keyboard under it hides the main row and shows its own, placed from what is left in view; a view that is panned takes the row along',
-  [focused, up, keys.className, keys.style.top], [[false, true], [true, false, '60px', '432px'], 'key-buttons keyboard spaced', '768px'])
+  [focused, up, keys.className, keys.style.top], [[false, true], [true, false, '48px', '432px'], 'key-buttons keyboard spaced', '768px'])
 check('reload: hidden while the keyboard is up', again.hidden, true)
 clock.now += 4000
 check('controller: it says what it reads: the row, the two signals, and the row\'s changes since it was drawn',
@@ -5987,11 +5987,11 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
     check('controller keyboard row: adapts across 390/334/320/310 px, ignores clicks on hidden buttons, and retires cleanly when item code changes',
       [at390, at334, at320, at310, back390, parts('keyboard').length, editor.got.length, page_exec_count],
       [
-        [all8, 'key-buttons keyboard spaced', '60px'],
-        [seven, 'key-buttons keyboard spaced', '42px'],
-        [seven, 'key-buttons keyboard spaced', '28px'],
-        [seven, 'key-buttons keyboard', '30px', true, 0],
-        [all8, 'key-buttons keyboard spaced', '60px'],
+        [all8, 'key-buttons keyboard spaced', '48px'],
+        [seven, 'key-buttons keyboard spaced', '30px'],
+        [seven, 'key-buttons keyboard', '28px'],
+        [six, 'key-buttons keyboard spaced', '44px', true, 0],
+        [all8, 'key-buttons keyboard spaced', '48px'],
         0,
         0,
         0,
@@ -6779,12 +6779,29 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
       sd.ctrl.dispose()
       sd.resetWrites()
       sd.advance(5000)
-      // Re-pinned for Look 13: focusing an editable with the keyboard down keeps self.shown ==
-      // 'main', so excl[5] stays 'placed' instead of falling back to fixed ''.
+      // Look 17 zoom-out settle: pinch zoom hides to 'away', returning to scale 1 stays 'away'
+      // through the 800 ms overshoot guard, then rechecks at 820 ms and settles back to 'placed'.
+      const sz = mkPage({ p: 469, pt: 600, sy: 600, vh: 462 })
+      sz.advance(400)
+      sz.pView.scale = 1.5
+      sz.pView.fire('resize')
+      const zoomAway = sz.state()
+      sz.pView.scale = 1
+      sz.pView.fire('resize')
+      sz.advance(799)
+      sz.pView.fire('resize') // live challenge 1 ms before 800 ms guard ends
+      const zoomSettling = sz.state()
+      sz.advance(400)
+      const zoomReturned = [sz.state(), sz.prop()]
+      sz.ctrl.dispose()
+
+      // Re-pinned for Look 13 (editable focus with keyboard down keeps 'placed') and Look 17
+      // (touch pinch-zoom hides to 'away' and holds through 800 ms settle after returning to scale 1).
       check(
-        'page lift exclusions, rotation & dispose: non-coarse/hidden/zoom/width/non-finite stay fixed, orientationchange rechecks, dispose mid-wait clears state/observer/timers/listeners',
+        'page lift exclusions, rotation & dispose: zoom hides and settles (Look 17), non-coarse/hidden/width/non-finite stay fixed, orientationchange rechecks, dispose mid-wait clears state/observer/timers/listeners',
         [
           excl,
+          [zoomAway, zoomSettling, zoomReturned],
           rotPlaced,
           midAway,
           [
@@ -6798,7 +6815,13 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
             (sd.pDoc.listeners.touchstart ?? []).length,
           ],
         ],
-        [['', '', '', '', '', 'placed'], 'placed', 'away', ['', null, 0, true, [0, 0], 0, 0, 0]]
+        [
+          ['', '', 'away', '', '', 'placed'],
+          ['away', 'away', ['placed', '600px']],
+          'placed',
+          'away',
+          ['', null, 0, true, [0, 0], 0, 0, 0],
+        ]
       )
     }
 
@@ -8372,14 +8395,31 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
       done: { left: 347, right: 382, top: 506, bottom: 538, width: 35, height: 32, cx: 366, cy: 522 },
     }
     const barBox = { left: 72, right: 382, top: 506, bottom: 538, width: 310, height: 32 }
+    // Fixed 402 px spaced MindBox 9-button rectangles: Clear gets its own rect 309..347 with the
+    // 12 px bar-swallowed margin gap at 297..309 between indent and clear
+    const mindboxBoxes = {
+      slash: { left: 22, right: 57, top: 506, bottom: 538, width: 35, height: 32, cx: 38, cy: 522 },
+      underscore: { left: 57, right: 95, top: 506, bottom: 538, width: 38, height: 32, cx: 76, cy: 522 },
+      hash: { left: 95, right: 133, top: 506, bottom: 538, width: 38, height: 32, cx: 114, cy: 522 },
+      backtick: { left: 133, right: 171, top: 506, bottom: 538, width: 38, height: 32, cx: 152, cy: 522 },
+      percent: { left: 171, right: 215, top: 506, bottom: 538, width: 44, height: 32, cx: 190, cy: 522 },
+      outdent: { left: 215, right: 259, top: 506, bottom: 538, width: 44, height: 32, cx: 240, cy: 522 },
+      indent: { left: 259, right: 297, top: 506, bottom: 538, width: 38, height: 32, cx: 278, cy: 522 },
+      clear: { left: 309, right: 347, top: 506, bottom: 538, width: 38, height: 32, cx: 328, cy: 522 },
+      done: { left: 347, right: 382, top: 506, bottom: 538, width: 35, height: 32, cx: 366, cy: 522 },
+    }
+    const mindboxBarBox = { left: 22, right: 382, top: 506, bottom: 538, width: 360, height: 32 }
 
     const mkFastEnv = (opts = {}) => {
       let now = 10000
       let rectReads = 0
+      let clearCalls = 0
       let modalOn = false
       let overlayOn = false
       let hitOverride = null
-      const boxes = Object.fromEntries(Object.entries(fixedBoxes).map(([k, r]) => [k, { ...r }]))
+      const baseBoxes = opts.hasClear ? mindboxBoxes : fixedBoxes
+      const activeBarBox = opts.hasClear ? mindboxBarBox : barBox
+      const boxes = Object.fromEntries(Object.entries(baseBoxes).map(([k, r]) => [k, { ...r }]))
       const warns = []
       const timers = new Map()
       let nextTid = 1
@@ -8434,6 +8474,15 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
       })
       doc.getElementById = id => (id == 'textarea-mindbox' ? boxEd : id == 'textarea-item-1' ? itemEd : null)
       doc.activeElement = boxEd
+      if (opts.hasClear) {
+        w._mindbox_clear = () => {
+          clearCalls++
+          if (!boxEd.value) return false
+          boxEd.value = ''
+          boxEd.selectionStart = boxEd.selectionEnd = 0
+          return true
+        }
+      }
       doc.execCommand = (cmd, _ui, val) => {
         if (cmd != 'insertText') return false
         const el = doc.activeElement
@@ -8486,7 +8535,7 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
           return box
         }
       }
-      ctrl.keys.getBoundingClientRect = () => barBox
+      ctrl.keys.getBoundingClientRect = () => activeBarBox
       doc.elementFromPoint = (x, y) => {
         if (hitOverride) {
           const hit = hitOverride(x, y)
@@ -8498,6 +8547,9 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
             if (b.hidden) continue
             const r = boxes[b.dataset.key]
             if (r && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return b
+          }
+          if (x >= activeBarBox.left && x <= activeBarBox.right && y >= activeBarBox.top && y <= activeBarBox.bottom) {
+            return ctrl.keys
           }
         }
         return doc.body
@@ -8564,6 +8616,7 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
         },
         resetReads: () => { rectReads = 0 },
         reads: () => rectReads,
+        clearCalls: () => clearCalls,
       }
     }
 
@@ -8858,9 +8911,10 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
         return out
       })()
 
-      // Lost editor / focus change + composition guard for character keys
+      // Lost editor / focus change + composition guard (new MindBox pair blocks both Clear and box Done)
       const editorAndComp = (() => {
-        const e = mkFastEnv()
+        const e = mkFastEnv({ hasClear: true })
+        e.boxEd.value = 'draft'
         e.itemEd.value = 'keep'
         e.itemEd.selectionStart = 0
         e.itemEd.selectionEnd = 4
@@ -8873,15 +8927,17 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
           { t: 80, type: 'pointerdown', target: 'slash', pointerId: 2 },
           { t: 100, fn: () => { e.doc.activeElement = null } },
           { t: 120, type: 'pointerup', target: 'slash', pointerId: 2 },
-          // composition blocks character key but not Done
+          // composition blocks character key AND the new MindBox Clear/Create pair
           { t: 160, fn: () => { e.doc.activeElement = e.boxEd; e.dispatch('compositionstart', e.boxEd) } },
           { t: 170, type: 'pointerdown', target: 'slash', pointerId: 3 },
           { t: 190, type: 'pointerup', target: 'slash', pointerId: 3 },
-          { t: 200, type: 'pointerdown', target: 'done', pointerId: 4 },
-          { t: 220, type: 'pointerup', target: 'done', pointerId: 4 },
-          { t: 230, fn: () => { e.dispatch('compositionend', e.boxEd) } },
+          { t: 200, type: 'pointerdown', target: 'clear', pointerId: 4 },
+          { t: 220, type: 'pointerup', target: 'clear', pointerId: 4 },
+          { t: 230, type: 'pointerdown', target: 'done', pointerId: 5 },
+          { t: 250, type: 'pointerup', target: 'done', pointerId: 5 },
+          { t: 260, fn: () => { e.dispatch('compositionend', e.boxEd) } },
         ])
-        const out = [e.boxEd.value, e.itemEd.value, e.boxEd.got.length, e.warns.length]
+        const out = [e.boxEd.value, e.itemEd.value, e.boxEd.got.length, e.clearCalls(), e.warns.length]
         e.ctrl.dispose()
         return out
       })()
@@ -8951,7 +9007,7 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
           [0, 0],
           ['', 0],
           ['%', 0],
-          ['', 'keep', 4, 2],
+          ['draft', 'keep', 0, 0, 4],
           ['', [0, 0, 0, 0]],
           [['hidden', ''], ['', '/'], ['hidden', '/']],
         ]
@@ -9516,6 +9572,1630 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
         [expMode(true), expMode(false), [[0, 1, 0, 0], [1, 2, 1, 1], 'hidden', [0, 1, 0, 0], 's']]
       )
     }
+
+    // 7. Part B (Sitting four): MindBox Create & Clear layout width table (360@402/430, 348@390/393,
+    //    322@375, 272@320, 158@210/198, old row <198 including 160), CSS separation & tints, seam
+    //    present/absent, focus swap box<->item, Body & Page layouts
+    {
+      const mbLayout = width => {
+        const l = v1('key_buttons_keyboard_layout(__args, KEY_BUTTONS_KEYBOARD_MINDBOX_ROW, KEY_BUTTONS_LOOK)', {
+          width,
+          height: 508,
+          offsetLeft: 0,
+          offsetTop: 0,
+        })
+        return {
+          names: l.kept.map(k => k.name),
+          spaced: l.spaced,
+          width: l.width,
+          left: l.left,
+          fits: l.left >= look.edge && l.left + l.width === width - look.edge,
+        }
+      }
+      const mb9 = ['slash', 'underscore', 'hash', 'backtick', 'percent', 'outdent', 'indent', 'clear', 'done']
+      const mb8 = ['slash', 'underscore', 'hash', 'backtick', 'outdent', 'indent', 'clear', 'done']
+      const mb7 = ['slash', 'underscore', 'hash', 'outdent', 'indent', 'clear', 'done']
+      const mb4 = ['outdent', 'indent', 'clear', 'done']
+      const old4 = ['slash', 'outdent', 'indent', 'done']
+      const old3 = ['outdent', 'indent', 'done']
+      const mbCss = v1('key_buttons_css(KEY_BUTTONS_LOOK)')
+      const sepCssOk = [
+        mbCss.includes('.key-buttons.keyboard > button[data-kb-apart] { margin-left: 12px }'),
+        mbCss.includes('.key-buttons.keyboard > button[data-kb-action="clear"] { color: #fbb }'),
+        mbCss.includes('.key-buttons.keyboard > button[data-kb-action="create"] { color: #9f9 }'),
+      ]
+
+      // Seam present vs absent, Body & Page layouts, focus swap MindBox <-> item, and 160 px fallback
+      const inspectModes = (pageMode, hasClear) => {
+        const e = mkFastEnv({ pageMode, hasClear })
+        const snap = () => {
+          const vis = e.ctrl.keys.children.filter(b => !b.hidden).map(b => b.dataset.key)
+          const clr = e.btn('clear')
+          const dn = e.btn('done')
+          return {
+            vis,
+            left: e.ctrl.keys.style.left,
+            hasClearEl: !!clr,
+            clearApart: clr?.dataset.kbApart ?? null,
+            clearAction: clr?.dataset.kbAction ?? null,
+            doneApart: dn.dataset.kbApart ?? null,
+            doneAction: dn.dataset.kbAction ?? null,
+            doneTitle: dn.title,
+            donePlus: dn.innerHTML.includes('M8 3.5v9M3.5 8h9'),
+            doneTick: dn.innerHTML.includes('M3 8.5l3.5 3.5L13 4.5'),
+          }
+        }
+        const atBox = snap()
+        // Focus swap to item editor -> old 8-button row, Clear hidden, Done tick/label restored
+        e.doc.activeElement = e.itemEd
+        e.ctrl.show()
+        const atItem = snap()
+        // Focus swap back to MindBox -> pair returns (when seam present)
+        e.doc.activeElement = e.boxEd
+        e.ctrl.show()
+        const backBox = snap()
+        // Narrow 160 px viewport in MindBox -> falls back to old 3-button row (no Clear, Done tick)
+        e.view.width = 160
+        e.ctrl.show()
+        const at160 = snap()
+        e.ctrl.dispose()
+        return { atBox, atItem, backBox, at160 }
+      }
+      const bodyWith = inspectModes(false, true)
+      const pageWith = inspectModes(true, true)
+      const bodyWithout = inspectModes(false, false)
+      const pageWithout = inspectModes(true, false)
+      const createTitle = 'Create from the box (Shift+Enter)'
+      const doneTitle = 'Done: save the item, or create from the box (Shift+Enter)'
+      const expBoxWith = { vis: mb9, left: '22px', hasClearEl: true, clearApart: '1', clearAction: 'clear', doneApart: null, doneAction: 'create', doneTitle: createTitle, donePlus: true, doneTick: false }
+      const expItemWith = { vis: ['slash', 'underscore', 'hash', 'backtick', 'percent', 'outdent', 'indent', 'done'], left: '60px', hasClearEl: true, clearApart: null, clearAction: null, doneApart: '1', doneAction: 'create', doneTitle, donePlus: false, doneTick: true }
+      const exp160With = { vis: old3, left: '32px', hasClearEl: true, clearApart: null, clearAction: null, doneApart: null, doneAction: null, doneTitle, donePlus: false, doneTick: true }
+      const expOldNoSeam = { vis: ['slash', 'underscore', 'hash', 'backtick', 'percent', 'outdent', 'indent', 'done'], left: '72px', hasClearEl: false, clearApart: null, clearAction: null, doneApart: null, doneAction: null, doneTitle, donePlus: false, doneTick: true }
+      const expItemNoSeam = { vis: ['slash', 'underscore', 'hash', 'backtick', 'percent', 'outdent', 'indent', 'done'], left: '60px', hasClearEl: false, clearApart: null, clearAction: null, doneApart: '1', doneAction: 'create', doneTitle, donePlus: false, doneTick: true }
+      const exp160NoSeam = { vis: old3, left: '32px', hasClearEl: false, clearApart: null, clearAction: null, doneApart: null, doneAction: null, doneTitle, donePlus: false, doneTick: true }
+
+      check(
+        'MindBox Create & Clear layout & visibility (Body & Page): width table (360@430/402, 348@393/390, 322@375, 284@334, 272@320, 158@210/198, old row at 197/160), 12 px margin & tints, seam present/absent, and box<->item focus swap',
+        [
+          [430, 402, 393, 390, 375, 334, 320, 210, 198, 197, 160].map(mbLayout),
+          sepCssOk,
+          bodyWith,
+          pageWith,
+          bodyWithout,
+          pageWithout,
+        ],
+        [
+          [
+            { names: mb9, spaced: true, width: 360, left: 50, fits: true },
+            { names: mb9, spaced: true, width: 360, left: 22, fits: true },
+            { names: mb9, spaced: false, width: 348, left: 25, fits: true },
+            { names: mb9, spaced: false, width: 348, left: 22, fits: true },
+            { names: mb8, spaced: true, width: 322, left: 33, fits: true },
+            { names: mb7, spaced: true, width: 284, left: 30, fits: true },
+            { names: mb7, spaced: false, width: 272, left: 28, fits: true },
+            { names: mb4, spaced: true, width: 158, left: 32, fits: true },
+            { names: mb4, spaced: true, width: 158, left: 20, fits: true },
+            { names: old4, spaced: false, width: 146, left: 31, fits: true },
+            { names: old3, spaced: true, width: 108, left: 32, fits: true },
+          ],
+          [true, true, true],
+          { atBox: expBoxWith, atItem: expItemWith, backBox: expBoxWith, at160: exp160With },
+          { atBox: expBoxWith, atItem: expItemWith, backBox: expBoxWith, at160: exp160With },
+          { atBox: expOldNoSeam, atItem: expItemNoSeam, backBox: expOldNoSeam, at160: exp160NoSeam },
+          { atBox: expOldNoSeam, atItem: expItemNoSeam, backBox: expOldNoSeam, at160: exp160NoSeam },
+        ]
+      )
+    }
+
+    // 8. Part B (Sitting four): MindBox Create & Clear activation, duplicate end (`key_clear()` before
+    //    box Done/Clear), mixed releases, gap tap no-op, focus swap & stale visible Clear guard,
+    //    out-and-back, hold, occlusion, Page hiding, composition (box blocked / item allowed),
+    //    assistive click, and Reset (`_mindbox_clear` present & empty vs absent)
+    {
+      const runPairSuite = pageMode => {
+        // 8a. Clear tap (non-empty & empty no-op), Create tap, and 12 px gap hit (bar surface, no action)
+        const e1 = mkFastEnv({ pageMode, hasClear: true })
+        e1.boxEd.value = 'hello'
+        const gapHitIsBar = e1.doc.elementFromPoint(303, 522) === e1.ctrl.keys
+        const clearHitIsBtn = e1.doc.elementFromPoint(328, 522) === e1.btn('clear')
+        drive(e1, [
+          // tap on 12 px gap (x=303) -> hits bar, does nothing
+          { t: 0, type: 'pointerdown', target: e1.ctrl.keys, x: 303, y: 522, pointerId: 1 },
+          { t: 20, type: 'pointerup', target: e1.ctrl.keys, x: 303, y: 522, pointerId: 1 },
+        ])
+        const afterGap = [e1.boxEd.value, e1.clearCalls(), e1.boxEd.got.length]
+        drive(e1, [
+          // tap Clear -> empties box
+          { t: 40, type: 'pointerdown', target: 'clear', pointerId: 2 },
+          { t: 60, type: 'pointerup', target: 'clear', pointerId: 2 },
+          // delayed physical click absorbed quietly
+          { t: 70, type: 'click', target: 'clear', mode: 'webkit' },
+          // tap Clear on empty box -> still calls method once (no-op returning false)
+          { t: 100, type: 'pointerdown', target: 'clear', pointerId: 3 },
+          { t: 120, type: 'pointerup', target: 'clear', pointerId: 3 },
+          // tap Create (done) -> sends one Shift+Enter (4 events: Shift down, Enter down, Enter up, Shift up)
+          { t: 150, type: 'pointerdown', target: 'done', pointerId: 4 },
+          { t: 170, type: 'pointerup', target: 'done', pointerId: 4 },
+          { t: 180, type: 'click', target: 'done', mode: 'webkit' },
+        ])
+        const basic = [
+          gapHitIsBar,
+          clearHitIsBtn,
+          afterGap,
+          e1.boxEd.value,
+          e1.clearCalls(),
+          e1.boxEd.got.filter(ev => ev.type == 'keydown' && ev.key == 'Enter' && ev.shiftKey).length,
+          e1.boxEd.got.length,
+        ]
+        e1.ctrl.dispose()
+
+        // 8b. Duplicate end: TWO contacts on Done lifted in ONE touchend -> EXACTLY ONE Enter (`key_clear()` before dispatch);
+        //     TWO contacts on Clear lifted in ONE touchend -> EXACTLY ONE clear call
+        const eDup = mkFastEnv({ pageMode, hasClear: true })
+        eDup.boxEd.value = 'dup'
+        const dBtn = eDup.btn('done')
+        const cBtn = eDup.btn('clear')
+        const td1 = { identifier: 1, clientX: eDup.boxes.done.cx, clientY: eDup.boxes.done.cy, target: dBtn }
+        const td2 = { identifier: 2, clientX: eDup.boxes.done.cx, clientY: eDup.boxes.done.cy, target: dBtn }
+        const tc1 = { identifier: 3, clientX: eDup.boxes.clear.cx, clientY: eDup.boxes.clear.cy, target: cBtn }
+        const tc2 = { identifier: 4, clientX: eDup.boxes.clear.cx, clientY: eDup.boxes.clear.cy, target: cBtn }
+        drive(eDup, [
+          { t: 0, type: 'touchstart', target: 'done', identifier: 1 },
+          { t: 10, type: 'touchstart', target: 'done', identifier: 2 },
+          { t: 30, type: 'touchend', target: 'done', changedTouches: [td1, td2] },
+          { t: 80, type: 'touchstart', target: 'clear', identifier: 3 },
+          { t: 90, type: 'touchstart', target: 'clear', identifier: 4 },
+          { t: 110, type: 'touchend', target: 'clear', changedTouches: [tc1, tc2] },
+        ])
+        const dupRes = [
+          eDup.boxEd.got.filter(ev => ev.type == 'keydown' && ev.key == 'Enter').length,
+          eDup.clearCalls(),
+        ]
+        eDup.ctrl.dispose()
+
+        // 8c. Mixed releases: Slash released BEFORE Done types '/' then submits; Slash released AFTER Done is dropped;
+        //     same for Clear
+        const eMix = mkFastEnv({ pageMode, hasClear: true })
+        drive(eMix, [
+          // Slash first, then Done -> '/' typed, 1 Enter
+          { t: 0, type: 'pointerdown', target: 'slash', pointerId: 1, isPrimary: true },
+          { t: 10, type: 'pointerdown', target: 'done', pointerId: 2, isPrimary: false },
+          { t: 25, type: 'pointerup', target: 'slash', pointerId: 1, isPrimary: true },
+          { t: 40, type: 'pointerup', target: 'done', pointerId: 2, isPrimary: false },
+        ])
+        const mix1 = [eMix.boxEd.value, eMix.boxEd.got.filter(ev => ev.type == 'keydown' && ev.key == 'Enter').length]
+        eMix.boxEd.value = ''
+        eMix.boxEd.selectionStart = eMix.boxEd.selectionEnd = 0
+        eMix.boxEd.got.length = 0
+        drive(eMix, [
+          // Done first, then Slash -> 1 Enter, held Slash dropped (value stays '')
+          { t: 100, type: 'pointerdown', target: 'slash', pointerId: 3, isPrimary: true },
+          { t: 110, type: 'pointerdown', target: 'done', pointerId: 4, isPrimary: false },
+          { t: 125, type: 'pointerup', target: 'done', pointerId: 4, isPrimary: false },
+          { t: 140, type: 'pointerup', target: 'slash', pointerId: 3, isPrimary: true },
+        ])
+        const mix2 = [eMix.boxEd.value, eMix.boxEd.got.filter(ev => ev.type == 'keydown' && ev.key == 'Enter').length]
+        eMix.boxEd.value = 'abc'
+        eMix.boxEd.selectionStart = eMix.boxEd.selectionEnd = 3
+        drive(eMix, [
+          // Clear first, then Slash -> cleared to '', held Slash dropped (stays '')
+          { t: 200, type: 'pointerdown', target: 'slash', pointerId: 5, isPrimary: true },
+          { t: 210, type: 'pointerdown', target: 'clear', pointerId: 6, isPrimary: false },
+          { t: 225, type: 'pointerup', target: 'clear', pointerId: 6, isPrimary: false },
+          { t: 240, type: 'pointerup', target: 'slash', pointerId: 5, isPrimary: true },
+        ])
+        const mix3 = [eMix.boxEd.value, eMix.clearCalls()]
+        eMix.ctrl.dispose()
+
+        // 8d. Out-and-back excursion, hold (>=500ms), focus swap mid-tap, stale visible Clear in item focus,
+        //     occlusion, modal, Page hiding, assistive click, and item-editor composition
+        const eG = mkFastEnv({ pageMode, hasClear: true })
+        eG.boxEd.value = 'stay'
+        drive(eG, [
+          // out-and-back on Clear -> dropped
+          { t: 0, type: 'pointerdown', target: 'clear', pointerId: 1 },
+          { t: 15, type: 'pointermove', target: 'clear', pointerId: 1, x: 328, y: 460 },
+          { t: 25, type: 'pointermove', target: 'clear', pointerId: 1, x: 328, y: 522 },
+          { t: 35, type: 'pointerup', target: 'clear', pointerId: 1 },
+          // out-and-back on Done -> dropped
+          { t: 50, type: 'pointerdown', target: 'done', pointerId: 2 },
+          { t: 65, type: 'pointermove', target: 'done', pointerId: 2, x: 366, y: 460 },
+          { t: 75, type: 'pointermove', target: 'done', pointerId: 2, x: 366, y: 522 },
+          { t: 85, type: 'pointerup', target: 'done', pointerId: 2 },
+          // hold >= 500 ms on Clear -> dropped
+          { t: 100, type: 'pointerdown', target: 'clear', pointerId: 3 },
+          { t: 600, type: 'pointerup', target: 'clear', pointerId: 3 },
+          // focus swap mid-tap on Clear -> dropped
+          { t: 650, type: 'pointerdown', target: 'clear', pointerId: 4 },
+          { t: 660, fn: () => { eG.doc.activeElement = eG.itemEd } },
+          { t: 670, type: 'pointerup', target: 'clear', pointerId: 4 },
+          // STALE visible Clear button while itemEd has focus (NO self.show() to hide it!):
+          // BOTH physical tap AND assistive click must be blocked by release guard!
+          { t: 700, type: 'pointerdown', target: 'clear', pointerId: 5 },
+          { t: 720, type: 'pointerup', target: 'clear', pointerId: 5 },
+          { t: 740, type: 'click', target: 'clear', mode: 'assistive' },
+          // Item editor Done during composition is STILL allowed
+          { t: 760, fn: () => { eG.ctrl.show(); eG.dispatch('compositionstart', eG.itemEd) } },
+          { t: 770, type: 'pointerdown', target: 'done', pointerId: 6 },
+          { t: 790, type: 'pointerup', target: 'done', pointerId: 6 },
+          { t: 800, fn: () => { eG.dispatch('compositionend', eG.itemEd); eG.doc.activeElement = eG.boxEd; eG.ctrl.show() } },
+          // Assistive click shares composition, modal & Page-hiding guards, then works when clean
+          { t: 820, fn: () => eG.dispatch('compositionstart', eG.boxEd) },
+          { t: 830, type: 'click', target: 'clear', mode: 'assistive' },
+          { t: 840, type: 'click', target: 'done', mode: 'assistive' },
+          { t: 850, fn: () => eG.dispatch('compositionend', eG.boxEd) },
+          { t: 860, fn: () => eG.setModal(true) },
+          { t: 870, type: 'click', target: 'clear', mode: 'assistive' },
+          { t: 880, fn: () => eG.setModal(false) },
+          { t: 890, fn: () => eG.setOverlay(true) },
+          { t: 900, type: 'pointerdown', target: 'clear', pointerId: 7 },
+          { t: 920, type: 'pointerup', target: 'clear', pointerId: 7 },
+          { t: 930, fn: () => eG.setOverlay(false) },
+          // pointercancel on Clear -> dropped
+          { t: 935, type: 'pointerdown', target: 'clear', pointerId: 8 },
+          { t: 938, type: 'pointercancel', target: 'clear', pointerId: 8 },
+          { t: 940, type: 'pointerup', target: 'clear', pointerId: 8 },
+          // Page hiding (pending visual scroll hides row before release & blocks assistive click)
+          ...(pageMode
+            ? [
+                { t: 942, type: 'pointerdown', target: 'clear', pointerId: 9 },
+                { t: 944, fn: () => { eG.view.offsetTop = 40; eG.view.fire('scroll') } },
+                { t: 946, type: 'pointerup', target: 'clear', pointerId: 9 },
+                { t: 948, type: 'click', target: 'clear', mode: 'assistive' },
+                { t: 1200, fn: () => eG.flushTimers() },
+                { t: 1400, fn: () => eG.flushTimers() },
+              ]
+            : []),
+        ])
+        const beforeAssistive = [eG.boxEd.value, eG.clearCalls(), eG.boxEd.got.length, eG.itemEd.got.length]
+        drive(eG, [
+          { t: 1450, type: 'click', target: 'clear', mode: 'assistive' },
+          { t: 1460, type: 'click', target: 'done', mode: 'assistive' },
+        ])
+        const afterAssistive = [eG.boxEd.value, eG.clearCalls(), eG.boxEd.got.filter(ev => ev.type == 'keydown' && ev.key == 'Enter').length]
+        eG.ctrl.dispose()
+
+        return { basic, dupRes, mix: [mix1, mix2, mix3], guards: [beforeAssistive, afterAssistive] }
+      }
+
+      // 8e. Reset (`key_buttons_reset`): when `window._mindbox_reset` is present (returns true, returns false,
+      //     or throws), call it synchronously ONCE with zero `_mindbox_clear` calls, zero `.button.clear`
+      //     DOM queries, zero key events, and surface throws without retry; fall back to `_mindbox_clear` + Top
+      //     or legacy `.button.clear` + Top ONLY when `_mindbox_reset` is absent.
+      const runResetSeam = (mode) => {
+        const order = []
+        const selectors = []
+        let resetCalls = 0
+        let clearCalls = 0
+        const bodyNode = new FakeNode('body')
+        bodyNode.dispatchEvent = ev => order.push(`body ${ev.type} ${ev.code}`)
+        const headerClear = new FakeNode('div')
+        headerClear.dispatchEvent = ev => order.push(`dom-clear ${ev.type}`)
+        const actionDoc = {
+          body: bodyNode,
+          documentElement: new FakeNode('html'),
+          activeElement: null,
+          querySelector: sel => {
+            selectors.push(sel)
+            return headerClear
+          },
+        }
+        const fakeWin =
+          mode == 'absent'
+            ? {}
+            : mode.startsWith('reset-')
+              ? {
+                  _mindbox_reset: () => {
+                    resetCalls++
+                    order.push(mode)
+                    if (mode == 'reset-throw') throw new Error('reset-boom')
+                    return mode == 'reset-true'
+                  },
+                  _mindbox_clear: () => {
+                    clearCalls++
+                    order.push('unexpected-clear')
+                    return true
+                  },
+                }
+              : {
+                  _mindbox_clear: () => {
+                    clearCalls++
+                    order.push(`seam:${mode}`)
+                    if (mode == 'throw') throw new Error('boom')
+                    return mode == 'nonempty'
+                  },
+                }
+        let res
+        let threw = null
+        try {
+          res = v1(
+            'key_buttons_reset(__args.doc, (type, init) => ({ type, ...init }), (type, init) => ({ type, ...init }), __args.win)',
+            { doc: actionDoc, win: fakeWin }
+          )
+        } catch (err) {
+          threw = err?.message ?? String(err)
+        }
+        if (mode.startsWith('reset-')) {
+          return {
+            resUndef: res === undefined,
+            threw,
+            resetCalls,
+            clearCalls,
+            selectors,
+            order,
+          }
+        }
+        return { cleared: res.cleared, sentLen: res.sent.length, selectors, first: order[0] }
+      }
+
+      // Also verify the resetter click path calls `_mindbox_reset` synchronously inside click and surfaces a throw
+      // without retrying or falling back to Clear or Top keys.
+      const runResetClickThrow = () => {
+        const e = mkFastEnv({ pageMode: false, hasClear: true })
+        let resetCalls = 0
+        let threw = null
+        e.w._mindbox_reset = () => {
+          resetCalls++
+          throw new Error('click-reset-boom')
+        }
+        e.ctrl.resetter.hidden = false
+        try {
+          e.ctrl.resetter.fire('click', {
+            type: 'click',
+            isTrusted: true,
+            detail: 0,
+            timeStamp: 100,
+            stopPropagation() {},
+            preventDefault() {},
+          })
+        } catch (err) {
+          threw = err?.message ?? String(err)
+        }
+        const out = [resetCalls, threw, e.clearCalls(), e.boxEd.got.length]
+        e.ctrl.dispose()
+        return out
+      }
+
+      const expSuite = {
+        basic: [true, true, ['hello', 0, 0], '', 2, 1, 4],
+        dupRes: [1, 1],
+        mix: [['/', 1], ['', 1], ['', 1]],
+        guards: [['stay', 0, 0, 4], ['', 1, 1]],
+      }
+      check(
+        'MindBox Create & Clear activation & Reset (Body & Page): Clear/Create/gap taps, duplicate-end single Enter via key_clear(), mixed releases, out-and-back, hold, focus swap, stale visible Clear guard, assistive click, composition, and Reset via _mindbox_reset (true/false/throw) with absence fallbacks',
+        [
+          runPairSuite(false),
+          runPairSuite(true),
+          [
+            runResetSeam('reset-true'),
+            runResetSeam('reset-false'),
+            runResetSeam('reset-throw'),
+            runResetSeam('nonempty'),
+            runResetSeam('empty'),
+            runResetSeam('throw'),
+            runResetSeam('absent'),
+            runResetClickThrow(),
+          ],
+        ],
+        [
+          expSuite,
+          expSuite,
+          [
+            { resUndef: true, threw: null, resetCalls: 1, clearCalls: 0, selectors: [], order: ['reset-true'] },
+            { resUndef: true, threw: null, resetCalls: 1, clearCalls: 0, selectors: [], order: ['reset-false'] },
+            { resUndef: true, threw: 'reset-boom', resetCalls: 1, clearCalls: 0, selectors: [], order: ['reset-throw'] },
+            { cleared: true, sentLen: 6, selectors: [], first: 'seam:nonempty' },
+            { cleared: false, sentLen: 6, selectors: [], first: 'seam:empty' },
+            { cleared: false, sentLen: 6, selectors: [], first: 'seam:throw' },
+            { cleared: true, sentLen: 6, selectors: ['.header .editor .buttons > .button.clear'], first: 'dom-clear mousedown' },
+            [1, 'click-reset-boom', 0, 0],
+          ],
+        ]
+      )
+
+      // 8f. Sitting five (Edit 3): hiding the page clears held keyboard contacts (down -> hide -> show -> up
+      //     within 110 ms clears nothing and sends no Create in Body & Page), while a fresh tap after return works
+      const hideClearsHeld = pageMode => {
+        const e = mkFastEnv({ pageMode, hasClear: true })
+        e.boxEd.value = 'keep'
+        drive(e, [
+          { t: 0, type: 'pointerdown', target: 'clear', pointerId: 1 },
+          { t: 30, fn: () => { e.doc.visibilityState = 'hidden'; e.doc.fire('visibilitychange') } },
+          { t: 60, fn: () => { e.doc.visibilityState = 'visible'; e.doc.fire('visibilitychange') } },
+          { t: 100, type: 'pointerup', target: 'clear', pointerId: 1 },
+          { t: 200, type: 'pointerdown', target: 'done', pointerId: 2 },
+          { t: 230, fn: () => { e.doc.visibilityState = 'hidden'; e.doc.fire('visibilitychange') } },
+          { t: 260, fn: () => { e.doc.visibilityState = 'visible'; e.doc.fire('visibilitychange') } },
+          { t: 300, type: 'pointerup', target: 'done', pointerId: 2 },
+        ])
+        const afterHideUp = [e.boxEd.value, e.clearCalls(), e.boxEd.got.length]
+        drive(e, [
+          { t: 400, type: 'pointerdown', target: 'clear', pointerId: 3 },
+          { t: 420, type: 'pointerup', target: 'clear', pointerId: 3 },
+        ])
+        const afterFresh = [e.boxEd.value, e.clearCalls()]
+        e.ctrl.dispose()
+        return [afterHideUp, afterFresh]
+      }
+      check(
+        'page hide clears held keyboard contacts (Edit 3): down, hide, show, up within 110 ms sends nothing for Clear or Create (Body & Page), and a fresh tap afterward works',
+        [hideClearsHeld(false), hideClearsHeld(true)],
+        [
+          [['keep', 0, 0], ['', 1]],
+          [['keep', 0, 0], ['', 1]],
+        ]
+      )
+    }
+
+    // 9. Sitting six Part A: editor Done green (reusing shared create tint) and 12 px bar-swallowed
+    //    separation gap across width classes; short widths (<160 px) drop ONLY the gap, never Done.
+    {
+      const edLayout = width => {
+        const l = v1('key_buttons_keyboard_layout(__args, KEY_BUTTONS_KEYBOARD_EDITOR_ROW, KEY_BUTTONS_LOOK)', {
+          width,
+          height: 508,
+          offsetLeft: 0,
+          offsetTop: 0,
+        })
+        const last = l.kept[l.kept.length - 1]
+        return {
+          names: l.kept.map(k => k.name),
+          spaced: l.spaced,
+          doneApart: !!last?.apart,
+          width: l.width,
+          left: l.left,
+          right: l.left + l.width,
+        }
+      }
+      const ed8 = ['slash', 'underscore', 'hash', 'backtick', 'percent', 'outdent', 'indent', 'done']
+      const ed7 = ['slash', 'underscore', 'hash', 'backtick', 'outdent', 'indent', 'done']
+      const ed6 = ['slash', 'underscore', 'hash', 'outdent', 'indent', 'done']
+      const ed5 = ['slash', 'underscore', 'outdent', 'indent', 'done']
+      const ed4 = ['slash', 'outdent', 'indent', 'done']
+      const ed3 = ['outdent', 'indent', 'done']
+
+      // 1. Tint check: Done gets shared create green in item editors (Body & Page, seam on & off),
+      //    no typing/indent key ever gets kbAction, MindBox without seam stays untinted, and
+      //    MindBox with seam keeps red Clear + green Create plus unchanged.
+      const inspectTint = (pageMode, hasClear) => {
+        const e = mkFastEnv({ pageMode, hasClear })
+        const readActions = () =>
+          e.ctrl.keys.children
+            .filter(b => !b.hidden)
+            .map(b => [b.dataset.key, b.dataset.kbAction ?? null, b.dataset.kbApart ?? null])
+        const boxActions = readActions()
+        e.doc.activeElement = e.itemEd
+        e.ctrl.show()
+        const itemActions = readActions()
+        const doneEl = e.btn('done')
+        const itemDoneMeta = [doneEl.title, doneEl.innerHTML.includes('M3 8.5l3.5 3.5L13 4.5')]
+        e.doc.activeElement = e.boxEd
+        e.ctrl.show()
+        const backBoxActions = readActions()
+        e.ctrl.dispose()
+        return { boxActions, itemActions, itemDoneMeta, backBoxActions }
+      }
+      const sharedCss = v1('key_buttons_css(KEY_BUTTONS_LOOK)')
+      const singleTintLit = (sharedCss.match(/\.key-buttons\.keyboard[^\n]*#9f9/g) ?? []).length === 1
+      const singleApartRule = (sharedCss.match(/\[data-kb-apart\]/g) ?? []).length === 1
+      const expItemActs = [
+        ['slash', null, null],
+        ['underscore', null, null],
+        ['hash', null, null],
+        ['backtick', null, null],
+        ['percent', null, null],
+        ['outdent', null, null],
+        ['indent', null, null],
+        ['done', 'create', '1'],
+      ]
+      const expBoxWithActs = [
+        ['slash', null, null],
+        ['underscore', null, null],
+        ['hash', null, null],
+        ['backtick', null, null],
+        ['percent', null, null],
+        ['outdent', null, null],
+        ['indent', null, null],
+        ['clear', 'clear', '1'],
+        ['done', 'create', null],
+      ]
+      const expBoxNoSeamActs = [
+        ['slash', null, null],
+        ['underscore', null, null],
+        ['hash', null, null],
+        ['backtick', null, null],
+        ['percent', null, null],
+        ['outdent', null, null],
+        ['indent', null, null],
+        ['done', null, null],
+      ]
+      const doneTitle = 'Done: save the item, or create from the box (Shift+Enter)'
+      check(
+        'editor Done tint (Sitting six, Part A): Done reuses shared create green in item editors (Body & Page, seam on & off), no other editor key tinted, MindBox with/without seam unchanged',
+        [
+          singleTintLit,
+          singleApartRule,
+          inspectTint(false, true),
+          inspectTint(true, true),
+          inspectTint(false, false),
+          inspectTint(true, false),
+        ],
+        [
+          true,
+          true,
+          { boxActions: expBoxWithActs, itemActions: expItemActs, itemDoneMeta: [doneTitle, true], backBoxActions: expBoxWithActs },
+          { boxActions: expBoxWithActs, itemActions: expItemActs, itemDoneMeta: [doneTitle, true], backBoxActions: expBoxWithActs },
+          { boxActions: expBoxNoSeamActs, itemActions: expItemActs, itemDoneMeta: [doneTitle, true], backBoxActions: expBoxNoSeamActs },
+          { boxActions: expBoxNoSeamActs, itemActions: expItemActs, itemDoneMeta: [doneTitle, true], backBoxActions: expBoxNoSeamActs },
+        ]
+      )
+
+      // 2. Gap & full width classes for item editor (430 down to 160), plus gap tap no-op on bar surface
+      const runEditorGapTap = pageMode => {
+        const e = mkFastEnv({ pageMode, hasClear: true })
+        e.doc.activeElement = e.itemEd
+        e.ctrl.show()
+        // At 402 px with editor row: left=60, width=322 (right=382).
+        // Align indent/done rects to the editor row: indent 297..335, 12 px gap 335..347, done 347..382.
+        Object.assign(e.boxes.indent, { left: 297, right: 335, cx: 316 })
+        Object.assign(e.boxes.done, { left: 347, right: 382, cx: 366 })
+        const gapX = 341
+        const gapHitIsBar = e.doc.elementFromPoint(gapX, 522) === e.ctrl.keys
+        const doneHitIsBtn = e.doc.elementFromPoint(366, 522) === e.btn('done')
+        drive(e, [
+          { t: 0, type: 'pointerdown', target: e.ctrl.keys, x: gapX, y: 522, pointerId: 1 },
+          { t: 20, type: 'pointerup', target: e.ctrl.keys, x: gapX, y: 522, pointerId: 1 },
+        ])
+        const eventsAfterGap = e.itemEd.got.length
+        drive(e, [
+          { t: 40, type: 'pointerdown', target: 'done', pointerId: 2 },
+          { t: 60, type: 'pointerup', target: 'done', pointerId: 2 },
+        ])
+        const enterCount = e.itemEd.got.filter(ev => ev.type == 'keydown' && ev.key == 'Enter' && ev.shiftKey).length
+        e.ctrl.dispose()
+        return [gapHitIsBar, doneHitIsBtn, eventsAfterGap, enterCount]
+      }
+      check(
+        'editor Done gap & width classes (Sitting six, Part A): 12 px bar-swallowed gap before Done at every fitting width (430..160) and gap tap does nothing while Done sends Shift+Enter (Body & Page)',
+        [
+          [430, 402, 390, 362, 361, 350, 349, 324, 323, 320, 312, 286, 274, 248, 236, 210, 198, 197, 160].map(edLayout),
+          runEditorGapTap(false),
+          runEditorGapTap(true),
+        ],
+        [
+          [
+            { names: ed8, spaced: true, doneApart: true, width: 322, left: 88, right: 410 },
+            { names: ed8, spaced: true, doneApart: true, width: 322, left: 60, right: 382 },
+            { names: ed8, spaced: true, doneApart: true, width: 322, left: 48, right: 370 },
+            { names: ed8, spaced: true, doneApart: true, width: 322, left: 20, right: 342 },
+            { names: ed8, spaced: false, doneApart: true, width: 310, left: 31, right: 341 },
+            { names: ed8, spaced: false, doneApart: true, width: 310, left: 20, right: 330 },
+            { names: ed7, spaced: true, doneApart: true, width: 284, left: 45, right: 329 },
+            { names: ed7, spaced: true, doneApart: true, width: 284, left: 20, right: 304 },
+            { names: ed7, spaced: false, doneApart: true, width: 272, left: 31, right: 303 },
+            { names: ed7, spaced: false, doneApart: true, width: 272, left: 28, right: 300 },
+            { names: ed7, spaced: false, doneApart: true, width: 272, left: 20, right: 292 },
+            { names: ed6, spaced: true, doneApart: true, width: 246, left: 20, right: 266 },
+            { names: ed6, spaced: false, doneApart: true, width: 234, left: 20, right: 254 },
+            { names: ed5, spaced: true, doneApart: true, width: 208, left: 20, right: 228 },
+            { names: ed5, spaced: false, doneApart: true, width: 196, left: 20, right: 216 },
+            { names: ed4, spaced: true, doneApart: true, width: 170, left: 20, right: 190 },
+            { names: ed4, spaced: false, doneApart: true, width: 158, left: 20, right: 178 },
+            { names: ed3, spaced: true, doneApart: true, width: 120, left: 57, right: 177 },
+            { names: ed3, spaced: true, doneApart: true, width: 120, left: 20, right: 140 },
+          ],
+          [true, true, 0, 1],
+          [true, true, 0, 1],
+        ]
+      )
+
+      // 3. Short widths (<160 px): Done must NEVER be dropped — ONLY the 12 px gap drops, while
+      //    Done stays visible, green, tick, and right-aligned at W - edge; widening back to 160 restores gap.
+      const runShortEditor = pageMode => {
+        const e = mkFastEnv({ pageMode, hasClear: true })
+        e.doc.activeElement = e.itemEd
+        const at = w => {
+          e.view.width = w
+          e.ctrl.show()
+          const vis = e.ctrl.keys.children.filter(b => !b.hidden).map(b => b.dataset.key)
+          const dn = e.btn('done')
+          return {
+            vis,
+            left: e.ctrl.keys.style.left,
+            doneHidden: dn.hidden,
+            doneApart: dn.dataset.kbApart ?? null,
+            doneAction: dn.dataset.kbAction ?? null,
+            doneTick: dn.innerHTML.includes('M3 8.5l3.5 3.5L13 4.5'),
+          }
+        }
+        const res = [at(160), at(159), at(148), at(120), at(160)]
+        e.ctrl.dispose()
+        return res
+      }
+      check(
+        'editor Done never dropped at short widths (Sitting six, Part A): below 160 px (159, 148, 120) drops only the 12 px gap while keeping Done visible, green, tick, and rightmost (Body & Page)',
+        [
+          [159, 148, 120].map(edLayout),
+          runShortEditor(false),
+          runShortEditor(true),
+        ],
+        [
+          [
+            { names: ed3, spaced: true, doneApart: false, width: 108, left: 31, right: 139 },
+            { names: ed3, spaced: true, doneApart: false, width: 108, left: 20, right: 128 },
+            { names: ed3, spaced: false, doneApart: false, width: 108, left: -8, right: 100 },
+          ],
+          [
+            { vis: ed3, left: '20px', doneHidden: false, doneApart: '1', doneAction: 'create', doneTick: true },
+            { vis: ed3, left: '31px', doneHidden: false, doneApart: null, doneAction: 'create', doneTick: true },
+            { vis: ed3, left: '20px', doneHidden: false, doneApart: null, doneAction: 'create', doneTick: true },
+            { vis: ed3, left: '-8px', doneHidden: false, doneApart: null, doneAction: 'create', doneTick: true },
+            { vis: ed3, left: '20px', doneHidden: false, doneApart: '1', doneAction: 'create', doneTick: true },
+          ],
+          [
+            { vis: ed3, left: '20px', doneHidden: false, doneApart: '1', doneAction: 'create', doneTick: true },
+            { vis: ed3, left: '31px', doneHidden: false, doneApart: null, doneAction: 'create', doneTick: true },
+            { vis: ed3, left: '20px', doneHidden: false, doneApart: null, doneAction: 'create', doneTick: true },
+            { vis: ed3, left: '-8px', doneHidden: false, doneApart: null, doneAction: 'create', doneTick: true },
+            { vis: ed3, left: '20px', doneHidden: false, doneApart: '1', doneAction: 'create', doneTick: true },
+          ],
+        ]
+      )
+    }
+  }
+  // ---- keys_next preview checks (Parts 1, 2, and 3; Sitting two) ----------------------------
+  {
+    const mkNextEnv = (opts = {}) => {
+      let now = 200000
+      let tid = 0
+      let rafId = 0
+      let inScrollDispatch = 0
+      let scrollReads = 0
+      const timers = new Map()
+      const rafs = new Map()
+      const microtasks = []
+      const tasks = {}
+      const warns = []
+      const alerts = []
+      const storageOps = []
+      const rootProps = {}
+      const raw = {}
+      let natSh = opts.sh ?? 2725
+      let hasFocus = true
+      let modalOpen = !!opts.modalOpen
+      let loadingOpen = false
+
+      const trackProp = (obj, prop, init) => {
+        let val = init
+        Object.defineProperty(obj, prop, {
+          configurable: true,
+          enumerable: true,
+          get() {
+            if (inScrollDispatch > 0) scrollReads++
+            return val
+          },
+          set(v) {
+            val = v
+          },
+        })
+      }
+      const wrapScrollFire = node => {
+        const origFire = node.fire.bind(node)
+        node.fire = (type, more) => {
+          if (type != 'scroll' && type != 'mindpage-jump' && type != 'popstate' && type != 'hashchange') return origFire(type, more)
+          inScrollDispatch++
+          try {
+            return origFire(type, more)
+          } finally {
+            inScrollDispatch--
+          }
+        }
+      }
+
+      const root = Object.assign(new FakeNode('html'), {
+        attrs: opts.pageMode ? { 'data-scroller': 'page' } : {},
+        getAttribute(k) {
+          return this.attrs[k] ?? null
+        },
+        dataset: raw,
+        style: {
+          setProperty(k, v) {
+            rootProps[k] = v
+          },
+          removeProperty(k) {
+            delete rootProps[k]
+          },
+          getPropertyValue(k) {
+            return rootProps[k] ?? ''
+          },
+        },
+      })
+      trackProp(root, 'clientWidth', opts.w ?? 669)
+      trackProp(root, 'clientHeight', opts.ch ?? (opts.ih ?? 931))
+      Object.defineProperty(root, 'scrollHeight', {
+        configurable: true,
+        get() {
+          if (inScrollDispatch > 0) scrollReads++
+          if (raw.keyButtonsLift == 'placed') {
+            const liftPx = parseFloat(rootProps['--key-buttons-lift'] || '0')
+            return Math.max(natSh, root.clientHeight + liftPx)
+          }
+          return natSh
+        },
+        set(v) {
+          natSh = v
+        },
+      })
+
+      const scrollToSeen = []
+      const origRootScrollTo = function (x, y) {
+        scrollToSeen.push({ who: 'root', x, y, state: raw.keyButtonsLift ?? '', prop: rootProps['--key-buttons-lift'] ?? null })
+      }
+      const origRootScroll = function (x, y) {
+        scrollToSeen.push({ who: 'rootScroll', x, y, state: raw.keyButtonsLift ?? '', prop: rootProps['--key-buttons-lift'] ?? null })
+      }
+      const origWinScrollTo = function (x, y) {
+        scrollToSeen.push({ who: 'win', x, y, state: raw.keyButtonsLift ?? '', prop: rootProps['--key-buttons-lift'] ?? null })
+      }
+      const origWinScroll = function (x, y) {
+        scrollToSeen.push({ who: 'winScroll', x, y, state: raw.keyButtonsLift ?? '', prop: rootProps['--key-buttons-lift'] ?? null })
+      }
+      class FakeElement {
+        constructor(ownerDocument) {
+          this.ownerDocument = ownerDocument
+        }
+        scrollIntoView(arg) {
+          scrollToSeen.push({ who: 'siv', arg, state: raw.keyButtonsLift ?? '', prop: rootProps['--key-buttons-lift'] ?? null })
+        }
+      }
+      const origSiv = FakeElement.prototype.scrollIntoView
+      root.scrollTo = origRootScrollTo
+      root.scroll = origRootScroll
+
+      const itemsEl = Object.assign(new FakeNode('div'), {
+        className: 'items',
+        getBoundingClientRect: () => {
+          if (inScrollDispatch > 0) scrollReads++
+          return { height: natSh }
+        },
+      })
+      const pDoc = Object.assign(new FakeNode('document'), {
+        documentElement: root,
+        scrollingElement: root,
+        head: new FakeNode('head'),
+        body: new FakeNode('body'),
+        activeElement: null,
+        visibilityState: 'visible',
+        hasFocus: () => hasFocus,
+        createElement: tag => new FakeNode(tag),
+        createElementNS: (_ns, tag) => new FakeNode(tag),
+        querySelector: sel => (sel == '.items' ? itemsEl : loadingOpen && sel.includes('.loading.visible') ? new FakeNode('div') : null),
+      })
+      const pView = Object.assign(new FakeNode('viewport'), { offsetLeft: 0 })
+      trackProp(pView, 'width', opts.w ?? 669)
+      trackProp(pView, 'height', opts.vh ?? (opts.ih ?? 931))
+      trackProp(pView, 'scale', 1)
+      trackProp(pView, 'offsetTop', opts.p ?? 0)
+      trackProp(pView, 'pageTop', opts.pt ?? 0)
+      wrapScrollFire(pView)
+      const pPtr = Object.assign(new FakeNode('media'), { matches: opts.coarse ?? true })
+      const pWin = Object.assign(new FakeNode('window'), {
+        visualViewport: pView,
+        _focused: true,
+        _scroller: () => root,
+        location: { origin: 'https://olcan.com', reload: () => {} },
+        matchMedia: q => (q == '(pointer: coarse)' ? pPtr : { matches: false }),
+        _modal_visible: () => modalOpen,
+        scrollTo: origWinScrollTo,
+        scroll: origWinScroll,
+        requestAnimationFrame: fn => {
+          const id = ++rafId
+          rafs.set(id, fn)
+          return id
+        },
+        cancelAnimationFrame: id => {
+          rafs.delete(id)
+        },
+        setTimeout: (fn, ms) => {
+          const h = { id: ++tid, fn, at: now + (ms || 0), unref() {} }
+          timers.set(h.id, h)
+          return h
+        },
+        clearTimeout: h => {
+          if (h) timers.delete(h.id)
+        },
+        setInterval: () => ({ unref() {} }),
+        clearInterval: () => {},
+      })
+      trackProp(pWin, 'innerWidth', opts.w ?? 669)
+      trackProp(pWin, 'innerHeight', opts.ih ?? 931)
+      trackProp(pWin, 'scrollY', opts.sy ?? 0)
+      wrapScrollFire(pWin)
+
+      const mkField = (id, value = 'hello world') => {
+        let selStart = 2
+        let selEnd = 7
+        const selWrites = []
+        const f = Object.assign(boxed('textarea', id), {
+          value,
+          selectionDirection: 'forward',
+          readOnly: false,
+          disabled: false,
+          offsetHeight: 24,
+          scrollTop: 0,
+          getBoundingClientRect: () => ({ top: 164.3, bottom: 208.3, height: 44, width: 300, left: 0, right: 300 }),
+          blurCount: 0,
+          focusCount: 0,
+          selWrites,
+          setSelectionRange(s, e, d) {
+            selWrites.push(['setSelectionRange', s, e])
+            selStart = s
+            selEnd = e
+            if (d !== undefined) this.selectionDirection = d
+          },
+          moveCaret(s, e) {
+            selStart = s
+            selEnd = e
+          },
+          blur() {
+            this.blurCount++
+            if (pDoc.activeElement === this) {
+              pDoc.activeElement = pDoc.body
+              pDoc.fire('focusout', { target: this, relatedTarget: null })
+            }
+          },
+          focus() {
+            this.focusCount++
+            pDoc.activeElement = this
+            pDoc.fire('focusin', { target: this })
+          },
+        })
+        Object.defineProperty(f, 'selectionStart', {
+          configurable: true,
+          get: () => selStart,
+          set: v => {
+            selWrites.push(['selectionStart', v])
+            selStart = v
+          },
+        })
+        Object.defineProperty(f, 'selectionEnd', {
+          configurable: true,
+          get: () => selEnd,
+          set: v => {
+            selWrites.push(['selectionEnd', v])
+            selEnd = v
+          },
+        })
+        return f
+      }
+
+      const itemRec = { id: 'item-1', editing: true }
+      const itemMap = { '#key_buttons': { id: 'keys-next' }, 'item-1': itemRec }
+      const _this = {
+        id: 'keys-next',
+        deephash: 'next-1',
+        _global_store: {},
+        _local_store: {},
+        save_global_store: () => storageOps.push('global'),
+        save_local_store: () => storageOps.push('local'),
+        dispatch_task(name, fn, delay, repeat) {
+          tasks[name]?._on_cancel?.()
+          if (tasks[name]?.timer) timers.delete(tasks[name].timer.id)
+          const h = {
+            id: ++tid,
+            fn: () => {
+              delete tasks[name]
+              fn()
+            },
+            at: now + (delay || 0),
+            unref() {},
+          }
+          timers.set(h.id, h)
+          return (tasks[name] = { fn, delay, repeat, timer: h })
+        },
+      }
+      const fakeStorage = name => ({
+        getItem: k => { storageOps.push(`${name}:get:${k}`); return null },
+        setItem: (k, v) => storageOps.push(`${name}:set:${k}=${v}`),
+        removeItem: k => storageOps.push(`${name}:rm:${k}`),
+      })
+      const ctx = vm.createContext({
+        _this,
+        _item: ref => itemMap[ref] ?? null,
+        document: pDoc,
+        window: pWin,
+        Element: FakeElement,
+        KeyboardEvent: FakeKey,
+        URL,
+        Date: { now: () => now },
+        performance: { now: () => now },
+        setTimeout: pWin.setTimeout,
+        clearTimeout: pWin.clearTimeout,
+        setInterval: pWin.setInterval,
+        clearInterval: pWin.clearInterval,
+        queueMicrotask: fn => microtasks.push(fn),
+        getComputedStyle: () => ({ visibility: 'visible' }),
+        localStorage: fakeStorage('localStorage'),
+        sessionStorage: fakeStorage('sessionStorage'),
+        alert: msg => {
+          if (opts.throwAlert) throw new Error('alert boom')
+          alerts.push(msg)
+        },
+        console: { warn: m => warns.push(String(m)), error: m => warns.push('ERR:' + m), log() {} },
+        ResizeObserver: class {
+          observe() {}
+          disconnect() {}
+        },
+      })
+      vm.runInContext(code, ctx)
+      const ctrl = vm.runInContext('key_buttons_create()', ctx)
+      const bar = ctrl.bar
+      bar.getBoundingClientRect = () => {
+        if (inScrollDispatch > 0) scrollReads++
+        if (raw.keyButtonsLift == 'away') return { top: 0, bottom: 0, height: 0, width: 0, left: 0, right: 0 }
+        if (raw.keyButtonsLift == 'placed') {
+          const liftPx = parseFloat(rootProps['--key-buttons-lift'] || '0')
+          const pt = pView.pageTop ?? pWin.scrollY
+          const bottom = root.clientHeight - 6 + liftPx - pt
+          return { top: bottom - 32, bottom, height: 32, width: 300, left: 300, right: 600 }
+        }
+        const bottom = pWin.innerHeight - 6 - Math.max(0, pView.offsetTop)
+        return { top: bottom - 32, bottom, height: 32, width: 300, left: 300, right: 600 }
+      }
+      ctrl.keys.getBoundingClientRect = () => {
+        if (inScrollDispatch > 0) scrollReads++
+        return { top: 0, bottom: 32, height: 32, width: 300, left: 0, right: 300 }
+      }
+      if (opts.pageMode) ctrl.show()
+
+      const advance = ms => {
+        const end = now + ms
+        while (true) {
+          let next = null
+          for (const h of timers.values()) {
+            if (h.at <= end && (!next || h.at < next.at || (h.at == next.at && h.id < next.id))) next = h
+          }
+          if (!next) break
+          timers.delete(next.id)
+          now = next.at
+          next.fn()
+        }
+        now = end
+      }
+      const flushRaf = () => {
+        const batch = [...rafs.entries()]
+        rafs.clear()
+        for (const [, fn] of batch) fn(now)
+      }
+      const flushMicrotasks = () => {
+        while (microtasks.length) microtasks.shift()()
+      }
+      const callScrollTo = (x, y) => {
+        inScrollDispatch++
+        try {
+          return root.scrollTo(x, y)
+        } finally {
+          inScrollDispatch--
+        }
+      }
+      return {
+        ctx, ctrl, root, pDoc, pWin, pView, pPtr, raw, rootProps, timers, rafs, microtasks, warns, alerts, storageOps,
+        scrollToSeen, FakeElement, origRootScrollTo, origRootScroll, origWinScrollTo, origWinScroll, origSiv,
+        state: () => raw.keyButtonsLift ?? '',
+        prop: () => rootProps['--key-buttons-lift'] ?? null,
+        scrollReads: () => scrollReads,
+        resetScrollReads: () => { scrollReads = 0 },
+        setModal: v => { modalOpen = !!v },
+        setLoading: v => { loadingOpen = !!v },
+        callScrollTo, flushMicrotasks,
+        mkField, advance, flushRaf,
+      }
+    }
+
+    // Part 1a: Wrapper-free early hiding — item never wraps scroller/window/Element.prototype;
+    //          app-emitted `mindpage-jump` and history/hash events hide synchronously with zero geometry reads
+    {
+      const e = mkNextEnv({ pageMode: true, p: 469, pt: 600, sy: 600, vh: 462 })
+      e.pWin.fire('scroll')
+      e.advance(0)
+      e.advance(400)
+      const placedBefore = [e.state(), e.prop()]
+
+      // Nothing is wrapped: scroller.scrollTo/scroll, window.scrollTo/scroll, Element.prototype.scrollIntoView stay untouched
+      const untouchedDuringActive = [
+        e.root.scrollTo === e.origRootScrollTo,
+        e.root.scroll === e.origRootScroll,
+        e.pWin.scrollTo === e.origWinScrollTo,
+        e.pWin.scroll === e.origWinScroll,
+        e.FakeElement.prototype.scrollIntoView === e.origSiv,
+      ]
+
+      // 1. Direct silent scroller.scrollTo (e.g. padding/header compensation) does NOT hide the placed toolbar
+      e.scrollToSeen.length = 0
+      e.resetScrollReads()
+      e.callScrollTo(0, 600)
+      const silentCall = [e.scrollToSeen[0].state, e.state(), e.scrollReads()]
+
+      // 2. App-emitted `mindpage-jump` before native scrollTo hides synchronously BEFORE native write with zero reads
+      e.scrollToSeen.length = 0
+      e.resetScrollReads()
+      e.pWin.fire('mindpage-jump')
+      e.callScrollTo(0, 200)
+      const seenRoot = e.scrollToSeen[0]
+      const stateAfterRootCall = e.state()
+      e.pView.pageTop = 200
+      e.pWin.scrollY = 200
+      e.pWin.fire('scroll')
+      const readsInScroll = e.scrollReads()
+      e.advance(0)
+      e.advance(400)
+      const placedAfterRoot = [e.state(), e.prop()]
+
+      // 3. Unrelated Element.scrollIntoView does NOT hide the placed toolbar
+      const ownEl = new e.FakeElement(e.pDoc)
+      ownEl.scrollIntoView({ block: 'start' })
+      const stateAfterSiv = e.state()
+
+      // 4. popstate and hashchange hide placed toolbar synchronously with zero geometry reads and return cleanly
+      e.resetScrollReads()
+      e.pWin.fire('popstate')
+      const popReads = e.scrollReads()
+      const stateOnPop = e.state()
+      e.advance(400)
+      const placedAfterPop = e.state()
+      e.resetScrollReads()
+      e.pWin.fire('hashchange')
+      const hashReads = e.scrollReads()
+      const stateOnHash = e.state()
+      e.advance(400)
+      const placedAfterHash = e.state()
+
+      // 5. Eligible prone fixed toolbar (came from placed without resize) IS hidden by `mindpage-jump` with zero reads and recovers at 400 ms
+      e.pView.offsetTop = 0
+      e.pView.pageTop = 0
+      e.pWin.scrollY = 0
+      e.pWin.fire('scroll')
+      e.advance(0)
+      e.advance(400)
+      const fixedBefore = e.state()
+      e.resetScrollReads()
+      e.pWin.fire('mindpage-jump')
+      const fixedAfterEvent = e.state()
+      const fixedReads = e.scrollReads()
+      e.advance(400)
+      const fixedRecovered = e.state()
+
+      // 6. Dispose removes mindpage-jump/popstate/hashchange listeners and keeps scroller.scrollTo untouched
+      e.ctrl.dispose()
+      const restored = [
+        e.root.scrollTo === e.origRootScrollTo,
+        (e.pWin.listeners['mindpage-jump'] ?? []).length,
+        (e.pWin.listeners.popstate ?? []).length,
+        (e.pWin.listeners.hashchange ?? []).length,
+      ]
+
+      check(
+        'page lift early jump hiding: leaves scroller/window/Element.prototype unwrapped, keeps silent scrollTo untouched, hides placed and eligible prone-fixed toolbar synchronously on mindpage-jump/popstate/hashchange with zero geometry reads, and cleans up on dispose',
+        [
+          placedBefore,
+          untouchedDuringActive,
+          silentCall,
+          [seenRoot.state, seenRoot.prop, stateAfterRootCall, readsInScroll],
+          placedAfterRoot,
+          stateAfterSiv,
+          [stateOnPop, popReads, placedAfterPop, stateOnHash, hashReads, placedAfterHash],
+          [fixedBefore, fixedAfterEvent, fixedReads, fixedRecovered],
+          restored,
+        ],
+        [
+          ['placed', '600px'],
+          [true, true, true, true, true],
+          ['placed', 'placed', 0],
+          ['away', null, 'away', 0],
+          ['placed', '200px'],
+          'placed',
+          ['away', 0, 'placed', 'away', 0, 'placed'],
+          ['', 'away', 0, ''],
+          [true, 0, 0, 0],
+        ]
+      )
+    }
+
+    // Part 1b: Already-visible target / no-op jump with ZERO scroll events never stays hidden
+    {
+      const e = mkNextEnv({ pageMode: true, p: 469, pt: 600, sy: 600, vh: 462 })
+      e.pWin.fire('scroll')
+      e.advance(0)
+      e.advance(400)
+      const skippedScroll = [e.state(), e.prop()]
+
+      // No-op mindpage-jump with ZERO scroll events: hides immediately, returns to placed at 400 ms
+      e.pWin.fire('mindpage-jump')
+      const noopEventImmediate = e.state()
+      e.advance(249)
+      const noopEventAt249 = e.state()
+      e.advance(151)
+      const noopEventReturned = [e.state(), e.prop()]
+
+      // No-op popstate with ZERO scroll events: hides immediately, returns to placed at 400 ms
+      e.pWin.fire('popstate')
+      const noopPopImmediate = e.state()
+      e.advance(400)
+      const noopPopReturned = [e.state(), e.prop()]
+
+      e.ctrl.dispose()
+      check(
+        'page lift jump with no scroll (already-visible target): placed toolbar hidden by no-op mindpage-jump / popstate returns to placed at rest with zero scroll events, and untouched when silent',
+        [
+          skippedScroll,
+          [noopEventImmediate, noopEventAt249, noopEventReturned],
+          [noopPopImmediate, noopPopReturned],
+        ],
+        [
+          ['placed', '600px'],
+          ['away', 'away', ['placed', '600px']],
+          ['away', ['placed', '600px']],
+        ]
+      )
+    }
+
+    // Part 1c: Reviewer Hold 1 replay — active toolbar press preserved across no-op mindpage-jump, popstate & hashchange,
+    //          active touch preserves placed state, while actual scroll movement still cancels press
+    {
+      const runPressReplay = trigger => {
+        const e = mkNextEnv({ pageMode: true, p: 469, pt: 600, sy: 600, vh: 462 })
+        e.pWin.fire('scroll')
+        e.advance(0)
+        e.advance(400)
+        const topBtn = e.ctrl.bar.children.find(b => b.dataset.key == 'top')
+        topBtn.getBoundingClientRect = () => ({ left: 100, right: 132, top: 893, bottom: 925, width: 32, height: 32 })
+        e.pDoc.body.got.length = 0
+        e.pDoc.fire('pointerdown', {
+          target: topBtn,
+          clientX: 116,
+          clientY: 909,
+          pointerType: 'touch',
+          isPrimary: true,
+        })
+        e.advance(30)
+        if (trigger == 'event') e.pWin.fire('mindpage-jump')
+        else if (trigger == 'popstate') e.pWin.fire('popstate')
+        else if (trigger == 'hashchange') e.pWin.fire('hashchange')
+        else if (trigger == 'real_scroll') {
+          e.pView.pageTop = 650
+          e.pWin.scrollY = 650
+          e.pWin.fire('scroll')
+        }
+        e.advance(15)
+        const midState = e.state()
+        e.pDoc.fire('pointerup', {
+          target: topBtn,
+          clientX: 116,
+          clientY: 909,
+          pointerType: 'touch',
+          isPrimary: true,
+        })
+        topBtn.fire('click', { detail: 1, pointerType: 'touch' })
+        const sent = e.pDoc.body.got.length
+        e.ctrl.dispose()
+        return [midState, sent]
+      }
+      // Active touch on page also blocks lift_jump hiding
+      const eTouch = mkNextEnv({ pageMode: true, p: 469, pt: 600, sy: 600, vh: 462 })
+      eTouch.pWin.fire('scroll')
+      eTouch.advance(0)
+      eTouch.advance(400)
+      eTouch.pDoc.fire('touchstart', { target: eTouch.pDoc.body, touches: [{ clientX: 50, clientY: 50 }] })
+      eTouch.pWin.fire('mindpage-jump')
+      const stateDuringTouch = eTouch.state()
+      eTouch.pDoc.fire('touchend', { target: eTouch.pDoc.body, touches: [] })
+      eTouch.ctrl.dispose()
+
+      check(
+        'page lift jump preserves active toolbar press: no-op mindpage-jump, popstate & hashchange during pressed Top keep placed & deliver all 6 shortcut events, page touch blocks jump hide, and real scroll still cancels press',
+        [runPressReplay('event'), runPressReplay('popstate'), runPressReplay('hashchange'), runPressReplay('real_scroll'), stateDuringTouch],
+        [['placed', 6], ['placed', 6], ['placed', 6], ['away', 0], 'placed']
+      )
+    }
+
+    // Part 1d (Sitting three): `mindpage-jump` window event shares `lift_jump` handler with the
+    // scroller wrapper — hides a placed toolbar synchronously with zero geometry reads, recovers
+    // cleanly after a no-op jump with zero scroll events, preserves active toolbar press & touch,
+    // ignores fixed / Body mode, and removes its listener on dispose.
+    {
+      const e = mkNextEnv({ pageMode: true, p: 469, pt: 600, sy: 600, vh: 462 })
+      e.pWin.fire('scroll')
+      e.advance(0)
+      e.advance(400)
+      const placedBefore = [e.state(), e.prop()]
+
+      // 1. Dispatched `mindpage-jump` hides placed toolbar synchronously with zero scroll reads,
+      //    and returns placed at new position after scroll + rest
+      e.resetScrollReads()
+      e.pWin.fire('mindpage-jump')
+      const afterJumpEvent = [e.state(), e.prop(), e.scrollReads()]
+      e.pView.pageTop = 180
+      e.pWin.scrollY = 180
+      e.pWin.fire('scroll')
+      const readsInScroll = e.scrollReads()
+      e.advance(0)
+      e.advance(400)
+      const placedAfterJump = [e.state(), e.prop()]
+
+      // 2. No-op `mindpage-jump` (e.g. local row click on an already-in-view note) hides with
+      //    zero synchronous geometry reads and returns cleanly to placed at 400 ms with zero scroll events
+      e.resetScrollReads()
+      e.pWin.fire('mindpage-jump')
+      const noopImmediate = [e.state(), e.scrollReads()]
+      e.advance(249)
+      const noopAt249 = e.state()
+      e.advance(151)
+      const noopReturned = [e.state(), e.prop()]
+
+      // 3. Active toolbar press & active touch block `mindpage-jump` (no cancelled press)
+      const topBtn = e.ctrl.bar.children.find(b => b.dataset.key == 'top')
+      topBtn.getBoundingClientRect = () => ({ left: 100, right: 132, top: 893, bottom: 925, width: 32, height: 32 })
+      e.pDoc.body.got.length = 0
+      e.pDoc.fire('pointerdown', {
+        target: topBtn,
+        clientX: 116,
+        clientY: 909,
+        pointerType: 'touch',
+        isPrimary: true,
+      })
+      e.advance(30)
+      e.pWin.fire('mindpage-jump')
+      const duringPress = e.state()
+      e.pDoc.fire('pointerup', {
+        target: topBtn,
+        clientX: 116,
+        clientY: 909,
+        pointerType: 'touch',
+        isPrimary: true,
+      })
+      topBtn.fire('click', { detail: 1, pointerType: 'touch' })
+      const pressSent = e.pDoc.body.got.length
+
+      e.pDoc.fire('touchstart', { target: e.pDoc.body, touches: [{ clientX: 50, clientY: 50 }] })
+      e.pWin.fire('mindpage-jump')
+      const duringTouch = e.state()
+      e.pDoc.fire('touchend', { target: e.pDoc.body, touches: [] })
+
+      // 4. Eligible prone fixed toolbar (came from placed without resize) IS hidden by `mindpage-jump` and recovers at 400 ms
+      e.pView.offsetTop = 0
+      e.pView.pageTop = 0
+      e.pWin.scrollY = 0
+      e.pWin.fire('scroll')
+      e.advance(0)
+      e.advance(400)
+      const fixedBefore = e.state()
+      e.resetScrollReads()
+      e.pWin.fire('mindpage-jump')
+      const fixedAfter = e.state()
+      const fixedReads = e.scrollReads()
+      e.advance(400)
+      const fixedRecovered = e.state()
+
+      // 5. Dispose removes `mindpage-jump` listener cleanly
+      e.ctrl.dispose()
+      const listenersAfterDispose = (e.pWin.listeners['mindpage-jump'] ?? []).length
+
+      // 6. Body mode (old layout) never attaches a `mindpage-jump` listener and dispatching
+      //    `mindpage-jump` does nothing (zero geometry reads, bar stays visible, no lift state)
+      const eBody = mkNextEnv({ pageMode: false, p: 469, pt: 600, sy: 600, vh: 462 })
+      const bodyListeners = (eBody.pWin.listeners['mindpage-jump'] ?? []).length
+      eBody.resetScrollReads()
+      eBody.pWin.fire('mindpage-jump')
+      const bodyAfterJump = [bodyListeners, eBody.scrollReads(), eBody.state(), eBody.ctrl.bar.hidden]
+      eBody.ctrl.dispose()
+
+      check(
+        'page lift mindpage-jump event: hides placed and eligible prone-fixed toolbar synchronously with zero reads, recovers cleanly on no-op jump, preserves active press & touch, ignores Body mode (dispatch is a no-op), and cleans up on dispose',
+        [
+          placedBefore,
+          afterJumpEvent,
+          [readsInScroll, placedAfterJump],
+          [noopImmediate, noopAt249, noopReturned],
+          [duringPress, pressSent, duringTouch],
+          [fixedBefore, fixedAfter, fixedReads, fixedRecovered],
+          [listenersAfterDispose, bodyAfterJump],
+        ],
+        [
+          ['placed', '600px'],
+          ['away', null, 0],
+          [0, ['placed', '180px']],
+          [['away', 0], 'away', ['placed', '180px']],
+          ['placed', 6, 'placed'],
+          ['', 'away', 0, ''],
+          [0, [0, 0, '', false]],
+        ]
+      )
+    }
+
+    // Part G1 (Sitting ten, Feedback 26): guarded hiding from eligible prone fixed on jump event
+    // and wrapped scroller.scrollTo, exact 399/400 ms no-op recovery, 300 ms movement restarting
+    // settlement, wrapper geometry count, and all negative/guard controls.
+    {
+      const mkProneFixed = () => {
+        const e = mkNextEnv({ pageMode: true, p: 469, pt: 600, sy: 600, vh: 462 })
+        e.pWin.fire('scroll')
+        e.advance(0)
+        e.advance(400)
+        e.pView.offsetTop = 0
+        e.pView.pageTop = 0
+        e.pWin.scrollY = 0
+        e.pWin.fire('scroll')
+        e.advance(0)
+        e.advance(400)
+        return e
+      }
+
+      // 1. Immediate hiding at mindpage-jump and popstate with zero geometry reads, exact
+      //    399/400 ms no-op recovery, and silent direct scrollTo leaves eligible prone fixed untouched
+      const eNoop = mkProneFixed()
+      const startState = eNoop.state()
+      eNoop.scrollToSeen.length = 0
+      eNoop.resetScrollReads()
+      eNoop.callScrollTo(0, 120)
+      const silentFixed = [eNoop.scrollToSeen[0]?.state ?? null, eNoop.state(), eNoop.scrollReads()]
+
+      eNoop.resetScrollReads()
+      eNoop.pWin.fire('mindpage-jump')
+      const evImm = [eNoop.state(), eNoop.scrollReads()]
+      eNoop.advance(399)
+      const evAt399 = eNoop.state()
+      eNoop.advance(1)
+      const evAt400 = eNoop.state()
+
+      eNoop.resetScrollReads()
+      eNoop.pWin.fire('popstate')
+      const popImm = [eNoop.state(), eNoop.scrollReads()]
+      eNoop.advance(399)
+      const popAt399 = eNoop.state()
+      eNoop.advance(1)
+      const popAt400 = eNoop.state()
+      eNoop.ctrl.dispose()
+
+      // 2. Movement at 300 ms restarts settlement (both to placed and back to fixed)
+      const eMove = mkProneFixed()
+      eMove.pWin.fire('mindpage-jump')
+      eMove.advance(300)
+      eMove.pView.offsetTop = 469
+      eMove.pView.pageTop = 1541
+      eMove.pWin.scrollY = 1541
+      eMove.pWin.fire('scroll')
+      eMove.advance(0)
+      eMove.advance(100) // t=400: old no-op deadline must not settle yet
+      const moveAt400 = eMove.state()
+      eMove.advance(299) // t=699: 399 ms after 300 ms movement
+      const moveAt699 = eMove.state()
+      eMove.advance(1) // t=700: 400 ms after 300 ms movement -> placed
+      const moveAt700 = [eMove.state(), eMove.prop()]
+      eMove.ctrl.dispose()
+
+      check(
+        'page lift G1 prone-fixed jump hiding & settlement: silent direct scrollTo untouched, immediate hide at mindpage-jump and popstate with zero geometry reads, 399/400 ms no-op recovery, and 300 ms movement restarting settlement',
+        [
+          startState,
+          silentFixed,
+          [evImm, evAt399, evAt400],
+          [popImm, popAt399, popAt400],
+          [moveAt400, moveAt699, moveAt700],
+        ],
+        [
+          '',
+          ['', '', 0],
+          [['away', 0], 'away', ''],
+          [['away', 0], 'away', ''],
+          ['away', 'away', ['placed', '1541px']],
+        ]
+      )
+
+      // 3. Negative and guard controls: fresh fixed, resize-cleared fixed, placed->fixed ineligible,
+      //    fixed->fixed ineligible (invalid viewport & Talker sheet), live modal/sheet/loader before
+      //    polling, held Top delivering 6 events, active touch, zoom, typing, and Body mode
+      // 3a. Fresh fixed (never lifted) — both initial and after p=0 scroll (fixedEligible=true, prone=false)
+      const eFresh = mkNextEnv({ pageMode: true, p: 0, pt: 0, sy: 0, vh: 931 })
+      eFresh.pWin.fire('mindpage-jump')
+      const freshInitEv = eFresh.state()
+      eFresh.callScrollTo(0, 50)
+      const freshInitWrap = eFresh.state()
+      eFresh.pView.pageTop = 50
+      eFresh.pWin.scrollY = 50
+      eFresh.pWin.fire('scroll')
+      eFresh.advance(0)
+      eFresh.pWin.fire('mindpage-jump')
+      const freshScrollEv = eFresh.state()
+      eFresh.callScrollTo(0, 80)
+      const freshScrollWrap = eFresh.state()
+      eFresh.ctrl.dispose()
+
+      // 3b. Resize-cleared fixed (prone cleared after resize + rest at p=0, fixedEligible=true)
+      const eResized = mkNextEnv({ pageMode: true, p: 469, pt: 600, sy: 600, vh: 462 })
+      eResized.pWin.fire('scroll')
+      eResized.advance(0)
+      eResized.advance(400)
+      eResized.pView.offsetTop = 0
+      eResized.pView.pageTop = 0
+      eResized.pWin.scrollY = 0
+      eResized.pWin.fire('resize')
+      eResized.advance(400)
+      const resizedBefore = eResized.state()
+      eResized.pWin.fire('mindpage-jump')
+      const resizedEv = eResized.state()
+      eResized.callScrollTo(0, 50)
+      const resizedWrap = eResized.state()
+      eResized.ctrl.dispose()
+
+      // 3c. Ineligible fixed from placed->fixed transition (!base invalid viewport while placed, then restored)
+      const eInelig = mkNextEnv({ pageMode: true, p: 469, pt: 600, sy: 600, vh: 462 })
+      eInelig.pWin.fire('scroll')
+      eInelig.advance(0)
+      eInelig.advance(400)
+      eInelig.root.clientWidth = 700
+      eInelig.pWin.fire('scroll')
+      eInelig.advance(0)
+      eInelig.root.clientWidth = 669
+      const ineligBefore = eInelig.state()
+      eInelig.pWin.fire('mindpage-jump')
+      const ineligEv = eInelig.state()
+      eInelig.callScrollTo(0, 100)
+      const ineligWrap = eInelig.state()
+      eInelig.ctrl.dispose()
+
+      // 3d. Fixed-to-fixed clearing of fixedEligible (invalid viewport and Talker sheet while already fixed)
+      const eF2fBase = mkProneFixed()
+      eF2fBase.root.clientWidth = 700
+      eF2fBase.pWin.fire('scroll')
+      eF2fBase.advance(0)
+      eF2fBase.root.clientWidth = 669
+      eF2fBase.pWin.fire('mindpage-jump')
+      const f2fBaseEv = eF2fBase.state()
+      eF2fBase.callScrollTo(0, 100)
+      const f2fBaseWrap = eF2fBase.state()
+      eF2fBase.ctrl.dispose()
+
+      const eF2fSheet = mkProneFixed()
+      eF2fSheet.ctrl.pill_sheet = true
+      eF2fSheet.pDoc.fire('visibilitychange')
+      eF2fSheet.ctrl.pill_sheet = false
+      eF2fSheet.pWin.fire('mindpage-jump')
+      const f2fSheetEv = eF2fSheet.state()
+      eF2fSheet.callScrollTo(0, 100)
+      const f2fSheetWrap = eF2fSheet.state()
+      eF2fSheet.ctrl.dispose()
+
+      // 3e. Live block checks BEFORE polling: modal, Talker sheet, and blocking loader
+      const eBlk = mkProneFixed()
+      eBlk.setModal(true)
+      eBlk.pWin.fire('mindpage-jump')
+      const blkModalEv = eBlk.state()
+      eBlk.callScrollTo(0, 100)
+      const blkModalWrap = eBlk.state()
+      eBlk.setModal(false)
+      eBlk.ctrl.pill_sheet = true
+      eBlk.pWin.fire('mindpage-jump')
+      const blkSheetEv = eBlk.state()
+      eBlk.callScrollTo(0, 100)
+      const blkSheetWrap = eBlk.state()
+      eBlk.ctrl.pill_sheet = false
+      eBlk.setLoading(true)
+      eBlk.pWin.fire('mindpage-jump')
+      const blkLoadEv = eBlk.state()
+      eBlk.ctrl.dispose()
+
+      // 3f. Held Top button from eligible prone fixed delivers all 6 shortcut events across event & scrollTo
+      const runFixedTop = trig => {
+        const e = mkProneFixed()
+        const topBtn = e.ctrl.bar.children.find(b => b.dataset.key == 'top')
+        topBtn.getBoundingClientRect = () => ({ left: 100, right: 132, top: 893, bottom: 925, width: 32, height: 32 })
+        e.pDoc.body.got.length = 0
+        e.pDoc.fire('pointerdown', {
+          target: topBtn,
+          clientX: 116,
+          clientY: 909,
+          pointerType: 'touch',
+          isPrimary: true,
+        })
+        e.advance(30)
+        if (trig == 'ev') e.pWin.fire('mindpage-jump')
+        else e.pWin.fire('popstate')
+        const mid = e.state()
+        e.pDoc.fire('pointerup', {
+          target: topBtn,
+          clientX: 116,
+          clientY: 909,
+          pointerType: 'touch',
+          isPrimary: true,
+        })
+        topBtn.fire('click', { detail: 1, pointerType: 'touch' })
+        const sent = e.pDoc.body.got.length
+        e.ctrl.dispose()
+        return [mid, sent]
+      }
+
+      // 3g. Active touch from eligible prone fixed blocks hide
+      const eTouchFixed = mkProneFixed()
+      eTouchFixed.pDoc.fire('touchstart', { target: eTouchFixed.pDoc.body, touches: [{ clientX: 50, clientY: 50 }] })
+      eTouchFixed.pWin.fire('mindpage-jump')
+      const touchFixedEv = eTouchFixed.state()
+      eTouchFixed.callScrollTo(0, 100)
+      const touchFixedWrap = eTouchFixed.state()
+      eTouchFixed.pDoc.fire('touchend', { target: eTouchFixed.pDoc.body, touches: [] })
+      eTouchFixed.ctrl.dispose()
+
+      // 3h. Zoom and typing holds already away stay untouched
+      const eZoom = mkProneFixed()
+      eZoom.pView.scale = 1.5
+      eZoom.pView.fire('resize')
+      const zoomBefore = eZoom.state()
+      eZoom.pWin.fire('mindpage-jump')
+      eZoom.callScrollTo(0, 100)
+      eZoom.advance(400)
+      const zoomAfter = eZoom.state()
+      eZoom.ctrl.dispose()
+
+      const eType = mkProneFixed()
+      const edType = eType.mkField('textarea-item-1')
+      eType.pView.height = 462
+      edType.focus()
+      const typeBefore = [eType.ctrl.shown, eType.state()]
+      eType.pWin.fire('mindpage-jump')
+      eType.callScrollTo(0, 100)
+      eType.advance(400)
+      const typeAfter = [eType.ctrl.shown, eType.state()]
+      eType.ctrl.dispose()
+
+      // 3i. Body mode (old layout): installs neither listener nor wrapper; emitting F is a no-op
+      const eBody2 = mkNextEnv({ pageMode: false, p: 469, pt: 600, sy: 600, vh: 462 })
+      const bodySetup = [
+        eBody2.root.scrollTo === eBody2.origRootScrollTo,
+        (eBody2.pWin.listeners['mindpage-jump'] ?? []).length,
+        (eBody2.pWin.listeners.popstate ?? []).length,
+        (eBody2.pWin.listeners.hashchange ?? []).length,
+      ]
+      eBody2.resetScrollReads()
+      eBody2.pWin.fire('mindpage-jump')
+      eBody2.callScrollTo(0, 200)
+      eBody2.flushMicrotasks()
+      const bodyAct = [
+        eBody2.scrollReads(),
+        eBody2.state(),
+        eBody2.ctrl.bar.hidden,
+        eBody2.warns.length,
+      ]
+      eBody2.ctrl.dispose()
+
+      check(
+        'page lift G1 prone-fixed guards & Body control: refuses fresh, resize-cleared, ineligible (placed->fixed and fixed->fixed), live modal/sheet/loader, held Top (6 events), active touch, zoom, typing, and Body installs neither listener nor wrapper',
+        [
+          [freshInitEv, freshInitWrap, freshScrollEv, freshScrollWrap],
+          [resizedBefore, resizedEv, resizedWrap],
+          [ineligBefore, ineligEv, ineligWrap],
+          [f2fBaseEv, f2fBaseWrap, f2fSheetEv, f2fSheetWrap],
+          [blkModalEv, blkModalWrap, blkSheetEv, blkSheetWrap, blkLoadEv],
+          [runFixedTop('ev'), runFixedTop('pop')],
+          [touchFixedEv, touchFixedWrap],
+          [zoomBefore, zoomAfter],
+          [typeBefore, typeAfter],
+          [bodySetup, bodyAct],
+        ],
+        [
+          ['', '', '', ''],
+          ['', '', ''],
+          ['', '', ''],
+          ['', '', '', ''],
+          ['', '', '', '', ''],
+          [['', 6], ['', 6]],
+          ['', ''],
+          ['away', 'away'],
+          [['keyboard', 'away'], ['keyboard', 'away']],
+          [[true, 0, 0, 0], [0, '', false, 0]],
+        ]
+      )
+    }
+
   }
   if (failures) {
     console.log(`${failures} FAILED`)
