@@ -2066,13 +2066,20 @@ function key_buttons_create() {
     // check the DOM row's hidden state directly: turn_pointers or window._key_buttons_turn
     // may already have flipped turn_hiding() false before turn_stop runs, stranding keys hidden
     const was_hiding = self.shown == 'keyboard' && keys.hidden
+    const [s0, w0, h0, back0, had_armed] = [turn.stage, turn.w, turn.h, turn.back_at, turn.armed != null] // preview only
     if (e?.type == 'touchstart' || e?.type == 'touchend' || e?.type == 'touchcancel') {
       turn.touching = e.touches ? e.touches.length > 0 : e.type == 'touchstart'
     }
     turn.armed = null
     turn.armed_h = null
-    if (turn.stage >= 2) Object.assign(turn, { stage: 0, w: null, h: null, back_at: null })
+    if (turn.stage >= 2) {
+      Object.assign(turn, { stage: 0, w: null, h: null, back_at: null })
+      rot_rec_clear_turn() // preview only
+    }
     turn.id++
+    if (rot_rec_on() && (s0 >= 2 || had_armed || back0 != null || was_hiding)) {
+      rot_rec_log(`reset_${rot_rec_ev(e)}`, s0, turn.stage, { ref_w: w0, ref_h: h0, back_at: back0 }) // preview only
+    }
     if (was_hiding && !self.disposed && !turn.busy && e?.type != 'focusout' && document.visibilityState != 'hidden') {
       self.show()
     }
@@ -2083,14 +2090,22 @@ function key_buttons_create() {
   }
   const turn_act = (field, id) => {
     // ignore a stale timer from a cancelled turn so it cannot erase a fresh excursion still away
-    if (turn.id !== id || turn.armed !== id) return
+    if (turn.id !== id || turn.armed !== id) {
+      if (rot_rec_on()) rot_rec_log('stale', turn.stage, turn.stage) // preview only
+      return
+    }
     const was_hiding = turn_hiding()
     const ok = turn_ok(field, id)
     const [w0, h0] = [turn.w, turn.h]
+    const [s0, back0, done0] = [turn.stage, turn.back_at, turn.done] // preview only
     turn.armed = null
     turn.armed_h = null
-    if (turn.stage >= 2) Object.assign(turn, { stage: 0, w: null, h: null, back_at: null })
+    if (turn.stage >= 2) {
+      Object.assign(turn, { stage: 0, w: null, h: null, back_at: null })
+      rot_rec_clear_turn() // preview only
+    }
     if (!ok) {
+      if (rot_rec_on()) rot_rec_log('guard', s0, turn.stage, { field, ref_w: w0, ref_h: h0, back_at: back0, done: done0, fm: document.activeElement === field }) // preview only
       if (was_hiding && !self.disposed) self.show()
       return
     }
@@ -2101,6 +2116,7 @@ function key_buttons_create() {
       if (was_hiding && !self.disposed) self.show()
       return
     }
+    if (rot_rec_on()) rot_rec_log('close', s0, turn.stage, { field, ref_w: w0, ref_h: h0, back_at: back0, vh: was, scale_ok: true, short_ok: true, done: done0 }) // preview only
     turn_line(`close w=${Math.round(w0)} ref=${Math.round(h0)} h=${was}`)
     turn.busy = true // do not count our intentional close in blur_rec_out
     try {
@@ -2111,88 +2127,188 @@ function key_buttons_create() {
   }
   const turn_note = (keyboard, shown) => {
     const field = keyboard.focus ? document.activeElement : null
+    const up = !!keyboard.up, row = shown == 'keyboard' // preview only
+    const elig = !!(field && row && up && keyboard.editor) // preview only
+    const was_elig = rot_rec.elig // preview only
+    let rot_logged = false // preview only
+    let field_ev = null // preview only
     if (field !== turn.field) {
+      if (rot_rec_on()) field_ev = { s0: turn.stage, ref_w: turn.w, ref_h: turn.h, back_at: turn.back_at, done: turn.done } // preview only
       turn.id++
       Object.assign(turn, { field, stage: 0, w: null, h: null, back_at: null, armed: null, armed_h: null, done: false })
+      rot_rec_touch_field(field) // preview only
+      rot_rec_clear_turn() // preview only
+      rot_rec.elig = elig // preview only
+      rot_logged = true // preview only
     }
     const w = turn_width()
+    const k_vh = keyboard.view != null && keyboard.scale ? keyboard.view / keyboard.scale : null // preview only
+    const k_sc = keyboard.view != null && keyboard.view > 0 && keyboard.scale != null && Math.abs(keyboard.scale - 1) < 0.01 // preview only
+    if (field_ev) rot_rec_log('field', field_ev.s0, turn.stage, { field, ref_w: field_ev.ref_w, ref_h: field_ev.ref_h, back_at: field_ev.back_at, w, vh: k_vh, scale_ok: k_sc, up, row, done: field_ev.done }) // preview only
     if (field && keyboard.editor && !turn.done && turn.stage == 1 && w != null && !turn_same_w(w)) {
       turn.stage = 2 // width changed while the same editor kept focus (even if keyboard.up blipped mid-turn)
       turn.back_at = null
+      rot_rec_depart(w) // preview only
+      if (rot_rec_on()) rot_rec_log('depart', 1, 2, { field, w, vh: k_vh, scale_ok: k_sc, up, row }) // preview only
+      rot_logged = true // preview only
     }
     if (!field || shown != 'keyboard' || !keyboard.up || !keyboard.editor) {
+      const [s0, w0, h0, back0, had] = [turn.stage, turn.w, turn.h, turn.back_at, turn.armed != null || turn.back_at != null] // preview only
       if (turn.armed != null || turn.back_at != null) {
         turn.armed = null
         turn.armed_h = null
         turn.id++
-        if (turn.stage >= 2) Object.assign(turn, { stage: 0, w: null, h: null, back_at: null })
+        if (turn.stage >= 2) {
+          Object.assign(turn, { stage: 0, w: null, h: null, back_at: null })
+          rot_rec_clear_turn() // preview only
+        }
       }
+      if (rot_rec_on() && (had || (was_elig === true && !rot_logged))) {
+        rot_rec_log('inelig', s0, turn.stage, { field, ref_w: w0, ref_h: h0, back_at: back0, w, vh: k_vh, scale_ok: k_sc, up, row }) // preview only
+      }
+      rot_rec.elig = false // preview only
       return
     }
-    if (turn.done || w == null) return
+    rot_rec.elig = true // preview only
+    if (turn.done || w == null) {
+      if (rot_rec_on() && was_elig === false && !rot_logged) rot_rec_log('elig', turn.stage, turn.stage, { field, w, vh: k_vh, scale_ok: k_sc, up, row }) // preview only
+      return
+    }
     if (turn.stage == 0) {
-      if (turn_scale_ok()) Object.assign(turn, { stage: 1, w, h: viewport.height, back_at: null })
+      if (turn_scale_ok()) {
+        Object.assign(turn, { stage: 1, w, h: viewport.height, back_at: null })
+        rot_rec_clear_turn() // preview only
+        if (rot_rec_on()) rot_rec_log('seed', 0, 1, { field, w, vh: turn.h, scale_ok: true, short_ok: false, up, row }) // preview only
+        rot_logged = true // preview only
+      } else if (rot_rec_on()) {
+        rot_rec_log('lost_s', 0, 0, { field, w, vh: k_vh, scale_ok: false, short_ok: false, up, row }) // preview only
+        rot_logged = true // preview only
+      }
     } else if (turn.stage == 1) {
       if (turn_same_w(w)) {
         if (turn_scale_ok()) {
+          const [w0, h0] = [turn.w, turn.h] // preview only
           turn.w = w
           turn.h = viewport.height
+          if (rot_rec_on() && !rot_rec.ref_seen && (w0 == null || h0 == null || Math.round(turn.w) !== Math.round(w0) || Math.round(turn.h) !== Math.round(h0))) {
+            rot_rec.ref_seen = true // preview only
+            rot_rec_log('ref', 1, 1, { field, ref_w: w0, ref_h: h0, w, vh: turn.h, scale_ok: true, up, row }) // preview only
+            rot_logged = true // preview only
+          }
+        } else if (rot_rec_on()) {
+          rot_rec_log('lost_s', 1, 1, { field, w, vh: k_vh, scale_ok: false, short_ok: false, up, row }) // preview only
+          rot_logged = true // preview only
         }
       } else {
         turn.stage = 2
         turn.back_at = null
+        rot_rec_depart(w) // preview only
+        if (rot_rec_on()) rot_rec_log('depart', 1, 2, { field, w, vh: k_vh, scale_ok: k_sc, up, row }) // preview only
+        rot_logged = true // preview only
       }
     } else if (turn.stage == 2) {
-      if (!turn_same_w(w) || !turn_scale_ok()) {
+      const same_w = turn_same_w(w)
+      if (!same_w || !turn_scale_ok()) {
+        const back0 = turn.back_at // preview only
         if (turn.back_at != null) turn.id++
         turn.back_at = null
+        if (rot_rec_on()) {
+          if (back0 != null) {
+            rot_rec_log(!same_w ? 'lost_w' : 'lost_s', 2, 2, { field, back_at: back0, w, vh: k_vh, scale_ok: same_w ? false : k_sc, short_ok: same_w ? false : null, up, row }) // preview only
+            rot_logged = true // preview only
+          } else if (!same_w && !rot_rec.rej_w && rot_rec.dep_w != null && Math.round(w) !== rot_rec.dep_w) {
+            rot_rec.rej_w = true // preview only
+            rot_rec_log('lost_w', 2, 2, { field, back_at: null, w, vh: k_vh, scale_ok: k_sc, up, row }) // preview only
+            rot_logged = true // preview only
+          } else if (same_w && !rot_rec.rej_s) {
+            rot_rec.rej_s = true // preview only
+            rot_rec_log('lost_s', 2, 2, { field, back_at: null, w, vh: k_vh, scale_ok: false, short_ok: false, up, row }) // preview only
+            rot_logged = true // preview only
+          }
+        }
       } else {
+        const [was_null, w0, h0] = [turn.back_at == null, turn.w, turn.h] // preview only
         if (turn.back_at == null) turn.back_at = key_buttons_now()
         const left = KEY_BUTTONS_TURN_TRIAL.rest - (key_buttons_now() - turn.back_at)
         if (left <= 0) {
+          const exp_back = turn.back_at // preview only
           Object.assign(turn, { stage: 1, w, h: viewport.height, back_at: null })
+          rot_rec_clear_turn() // preview only
+          if (rot_rec_on()) rot_rec_log('expire', 2, 1, { field, ref_w: w0, ref_h: h0, back_at: exp_back, w, vh: turn.h, scale_ok: true, up, row }) // preview only
+          rot_logged = true // preview only
         } else if (turn_short()) {
           turn.stage = 3
           turn.armed = ++turn.id
           turn.armed_h = viewport.height
           const id = turn.armed
           later('key_buttons_turn', () => turn_act(field, id), KEY_BUTTONS_TURN_TRIAL.rest)
+          rot_rec.rearm_seen = false // preview only
+          if (rot_rec_on()) rot_rec_log('arm', 2, 3, { field, w, vh: turn.armed_h, scale_ok: true, short_ok: true, up, row }) // preview only
+          rot_logged = true // preview only
         } else {
           const id = ++turn.id
           later('key_buttons_turn', () => turn_settle(field, id), left)
+          if (was_null && rot_rec_on()) {
+            rot_rec_log('return', 2, 2, { field, w, vh: k_vh, scale_ok: true, short_ok: false, up, row }) // preview only
+            rot_logged = true // preview only
+          }
         }
       }
     } else if (turn.stage == 3 && turn.armed != null && turn.armed === turn.id) {
-      if (!turn_same_w(w) || !turn_scale_ok()) {
+      const same_w = turn_same_w(w)
+      if (!same_w || !turn_scale_ok()) {
+        const back0 = turn.back_at // preview only
         turn.armed = null
         turn.armed_h = null
         turn.id++
         turn.stage = 2
         turn.back_at = null
+        rot_rec.rearm_seen = false // preview only
+        if (!same_w) rot_rec_depart(w) // preview only
+        if (rot_rec_on()) rot_rec_log(!same_w ? 'lost_w' : 'lost_s', 3, 2, { field, back_at: back0, w, vh: k_vh, scale_ok: same_w ? false : k_sc, short_ok: same_w ? false : null, up, row }) // preview only
+        rot_logged = true // preview only
       } else if (!turn_short()) {
+        const [w0, h0] = [turn.w, turn.h] // preview only
         turn.armed = null
         turn.armed_h = null
         turn.id++
         turn.stage = 2
+        rot_rec.rearm_seen = false // preview only
         if (turn.back_at == null) turn.back_at = key_buttons_now()
         const left = KEY_BUTTONS_TURN_TRIAL.rest - (key_buttons_now() - turn.back_at)
         if (left <= 0) {
+          const exp_back = turn.back_at // preview only
           Object.assign(turn, { stage: 1, w, h: viewport.height, back_at: null })
+          rot_rec_clear_turn() // preview only
+          if (rot_rec_on()) rot_rec_log('expire', 3, 1, { field, ref_w: w0, ref_h: h0, back_at: exp_back, w, vh: turn.h, scale_ok: true, short_ok: false, up, row }) // preview only
+          rot_logged = true // preview only
         } else {
           const id = ++turn.id
           later('key_buttons_turn', () => turn_settle(field, id), left)
+          if (rot_rec_on()) rot_rec_log('recover', 3, 2, { field, w, vh: k_vh, scale_ok: true, short_ok: false, up, row }) // preview only
+          rot_logged = true // preview only
         }
       } else if (turn.armed_h == null || Math.abs(viewport.height - turn.armed_h) >= 1) {
         turn.armed_h = viewport.height
         const id = turn.armed
         later('key_buttons_turn', () => turn_act(field, id), KEY_BUTTONS_TURN_TRIAL.rest)
+        if (rot_rec_on() && !rot_rec.rearm_seen) {
+          rot_rec.rearm_seen = true // preview only
+          rot_rec_log('rearm', 3, 3, { field, w, vh: turn.armed_h, scale_ok: true, short_ok: true, up, row }) // preview only
+          rot_logged = true // preview only
+        }
       }
     }
+    if (rot_rec_on() && was_elig === false && !rot_logged) rot_rec_log('elig', turn.stage, turn.stage, { field, w, vh: k_vh, scale_ok: k_sc, up, row }) // preview only
   }
   self.set_turn = on => {
     const was_hiding = turn_hiding()
     if (typeof window != 'undefined') window._key_buttons_turn = on !== false
-    if (!on) turn_stop()
+    if (on !== false) rot_rec_enable() // preview only
+    if (!on) {
+      rot_rec_stop() // preview only
+      turn_stop()
+    }
     if (was_hiding && !turn_hiding() && !self.disposed) self.show()
   }
   // separate style element for the stationary MindBox caret sample (regular `style` is rewritten in
@@ -2232,7 +2348,9 @@ function key_buttons_create() {
       self.shown = shown
     }
     bar.hidden = shown != 'main'
+    const prev_keys_hidden = keys.hidden // preview only
     keys.hidden = shown != 'keyboard' || turn_hiding()
+    if (keys.hidden !== prev_keys_hidden) rot_rec_row() // preview only
     reloader.hidden = !key_buttons_reload_shown(window, keyboard, shown, KEY_BUTTONS_LOOK)
     // the guest group stands in the strip's own piece where the window has room for the wider
     // piece. Where it has not (a narrower window, a phone's row), the group stands on a second
@@ -2927,6 +3045,7 @@ function key_buttons_create() {
     blind: false,
     bad: null,
     prone: false,
+    fixedEligible: false,
     up: false,
     from: null,
   }
@@ -3057,12 +3176,13 @@ function key_buttons_create() {
     lift.seen = null
     lift_set('away')
   }
-  const lift_fixed = (late = false) => {
+  const lift_fixed = (eligible = false) => {
+    lift.fixedEligible = eligible
     page_arm(lift)
     page_later(lift, [])
     lift.seen = null
     lift_set('')
-    if (late) page_later(lift, [600, 1500], lift_late)
+    if (eligible) page_later(lift, [600, 1500], lift_late)
   }
   const lift_block_apply = (base, block) => {
     lift.block = block
@@ -3361,7 +3481,7 @@ function key_buttons_create() {
       }
       return
     }
-    lift_drag(e)
+    jump_rec_drag(e) // preview only
     aside_drag(e)
   }
   // Defer both page-mode scroll listeners out of scroll dispatch (one coalesced macrotask):
@@ -3381,7 +3501,6 @@ function key_buttons_create() {
     delete document.documentElement.dataset.keyButtonsMoving // preview look 18
     if (self.disposed) return
     record_scrolled(visual) // preview only
-    place_rec_later() // preview only
     if (visual) {
       if (keys.hidden && aside_probe()) return
       lift_moved()
@@ -3408,13 +3527,14 @@ function key_buttons_create() {
     if (!self.disposed && lift.state == 'placed') document.documentElement.dataset.keyButtonsMoving = ''
     page_scroll_defer(false)
   }
-  // Hide a placed toolbar synchronously BEFORE a Page jump (`mindpage-jump`, scroller `scrollTo`,
-  // or history/hash navigation) applies, without disturbing an active touch or toolbar button
-  // press (actual scroll movement still cancels via `lift_moved` / `lift_drag`). Zero geometry
-  // reads; arms the 250 ms rest check unconditionally on hiding so a no-op jump always returns cleanly.
+  // Hide a placed or eligible prone-fixed toolbar synchronously BEFORE a Page jump
+  // (`mindpage-jump`, scroller `scrollTo`, or history/hash navigation) applies, without
+  // disturbing an active touch or toolbar button press (actual scroll movement still cancels
+  // via `lift_moved` / `lift_drag`). Zero geometry reads; arms the 250 ms rest check
+  // unconditionally on hiding so a no-op jump always returns cleanly.
   const lift_jump = () => {
-    if (self.disposed || lift.state != 'placed') return
-    if (page_touching || (glass_press?.button && !glass_press.up)) return
+    if (self.disposed || page_touching || (glass_press?.button && !glass_press.up)) return
+    if (lift.state != 'placed' && !(lift.state == '' && lift.prone && lift.fixedEligible && !lift_block())) return
     page_later(lift, [])
     lift_set('away')
     lift.seen = null
@@ -3427,7 +3547,7 @@ function key_buttons_create() {
     const had = Object.prototype.hasOwnProperty.call(scroller, 'scrollTo')
     const prev = scroller.scrollTo
     const wrapped = function (...args) {
-      if (!self.disposed) lift_jump()
+      if (!self.disposed) jump_rec_jump('wrap') // preview only
       return prev.apply(this, args)
     }
     try {
@@ -3459,9 +3579,9 @@ function key_buttons_create() {
     [window, 'resize', page_resized],
     [window, 'orientationchange', page_resized],
     [window, 'pageshow', lift_moved],
-    [window, 'popstate', lift_jump],
-    [window, 'hashchange', lift_jump],
-    [window, KEY_BUTTONS_JUMP_EVENT, lift_jump],
+    [window, 'popstate', () => jump_rec_jump('pop')], // preview only
+    [window, 'hashchange', () => jump_rec_jump('hash')], // preview only
+    [window, KEY_BUTTONS_JUMP_EVENT, () => jump_rec_jump('ev')], // preview only
     [document, 'visibilitychange', lift_moved],
     [document, 'focusin', lift_moved, true],
     [document, 'focusout', lift_moved, true],
@@ -3473,7 +3593,7 @@ function key_buttons_create() {
   const page_stop = () => {
     if (!page_mode) return
     record_stop() // preview only
-    place_rec_stop() // preview only
+    jump_rec_stop() // preview only
     jump_stop()
     for (const [el, type, fn, opt] of page_listeners) el?.removeEventListener?.(type, fn, opt)
     page_scroll_cancel()
@@ -3498,7 +3618,7 @@ function key_buttons_create() {
   // root's attribute and style, the pieces' rectangles) and changes nothing of the mechanisms
   // above. It reads nothing inside a scroll dispatch: what it notes of a scroll is noted from
   // the mechanisms' own deferred pass (`record_scrolled`), and `page_stop` ends it.
-  const record = { bar: 0, last: null, by: '', keys: 0, sized: null, timers: new Set(), seen: null, view: 0, by_resize: {}, by_scroll: {} }
+  const record = { bar: 0, last: null, by: '', keys: 0, sized: null, timers: new Set(), seen: null, view: 0, by_resize: {}, by_scroll: {}, by_resize_at: {}, by_scroll_at: {} }
   const record_n = x => (typeof x == 'number' && Number.isFinite(x) ? Math.round(x * 10) / 10 : 'x')
   const record_drop = t => {
     if (t == null) return
@@ -3546,10 +3666,14 @@ function key_buttons_create() {
   // mechanisms do); a scroll is noted after its dispatch, from their deferred pass
   const record_view = scrolled => {
     if (self.disposed || !viewport) return
-    record.view = Date.now()
+    const now = Date.now()
+    record.view = now
     if (self.shown != 'keyboard') return
+    const w = Math.round(viewport.width)
     const by = scrolled ? record.by_scroll : record.by_resize
-    by[Math.round(viewport.width)] = Math.round(viewport.height)
+    const at = scrolled ? record.by_scroll_at : record.by_resize_at
+    by[w] = Math.round(viewport.height)
+    at[w] = now
   }
   const record_resized = () => record_view(false)
   const record_scrolled = visual => {
@@ -3567,8 +3691,11 @@ function key_buttons_create() {
       record.sized = null
       if (record.keys >= 6 || self.shown != 'keyboard') return
       record.keys++
+      const now = Date.now()
       const r = keys.getBoundingClientRect()
       const w = Math.round(viewport?.width ?? 0)
+      const ra = record.by_resize_at[w] != null ? Math.max(0, now - record.by_resize_at[w]) : '-'
+      const sa = record.by_scroll_at[w] != null ? Math.max(0, now - record.by_scroll_at[w]) : '-'
       const field = document.activeElement?.tagName == 'TEXTAREA' ? document.activeElement : null
       const place = field?.getBoundingClientRect()
       const told = field
@@ -3577,7 +3704,7 @@ function key_buttons_create() {
       console.warn(
         `kb-keys late in=${record_n(window.innerWidth)}x${record_n(window.innerHeight)} vv=${record_n(viewport?.width)}x${record_n(viewport?.height)}+${record_n(viewport?.offsetTop)}/${record_n(viewport?.pageTop)} ` +
           `row=${record_n(r.top)}..${record_n(r.bottom)} an=${record_n(window.screen?.orientation?.angle)} top=${record_n(parseFloat(keys.style.top))} sy=${record_n(window.scrollY)} ` +
-          `ev=${record.view ? Date.now() - record.view : 'x'} mem=${record_n(record.by_resize[w])}/${record_n(record.by_scroll[w])} tall=${record_n(self.tallest?.[w])} ` +
+          `ev=${record.view ? now - record.view : 'x'} mem=${record_n(record.by_resize[w])}/${record_n(record.by_scroll[w])} mema=${ra}/${sa} tall=${record_n(self.tallest?.[w])} ` +
           `hid=${aside.hidden ? 1 : 0} zm=${record_n(parseFloat(document.querySelector('.items')?.style.zoom || '1'))} ta=${told}`
       )
     })
@@ -3668,68 +3795,227 @@ function key_buttons_create() {
     document.addEventListener?.('touchstart', blur_rec_touch, { capture: true, passive: true })
     window.addEventListener?.('storage', blur_rec_store, true) // (capturing: ahead of the app's own handler, which may defocus within it)
   }
-  // PREVIEW ONLY, NOT FOR LANDING: does the browser hold the reader's place when the page changes
-  // above them? The owner (2026-12-21, Page mode): "page shift down as a new todo/notification came
-  // in", with the list "fully out of view", "very reproducible both ways (remove or add row)". One
-  // line at the start says whether the browser knows the property at all and what the root says;
-  // then at most eight lines, one for each change of the page's height by 8 px or more while no
-  // finger is down: how far the page's position moved (`dy`) and how far an element that stood near
-  // the view's top moved in the view (`dt`). Held: dy follows dh and dt stays 0. Not held: dy 0
-  // and dt follows dh. A change below the reader: both 0. `p` is how far the view stands below the
-  // top of the browser's own window at that moment. It reads at rest and in its observer's
-  // callback only, never in a scroll's dispatch, and changes nothing.
-  const place_rec = { n: 0, ref: null, top: 0, sy: 0, h: 0, timer: null, seen: null }
-  const place_rec_n = x => (typeof x == 'number' && Number.isFinite(x) ? Math.round(x) : 'x')
-  const place_rec_note = () => {
-    place_rec.timer = null
+  // PREVIEW ONLY, NOT FOR LANDING: timed jump and drag decision recorder for the next phone
+  // trial (at most 16 lines per load, lower-case fixed words and numbers only). Wraps jump
+  // and drag entry without altering lift logic or reading geometry during dispatch, and
+  // flushes queued lines asynchronously outside dispatch via a microtask (never a timer).
+  const JUMP_REC_MAX = 16
+  const jump_rec = { n: 0, q: [], pending: false, drag: null, t0: key_buttons_now() }
+  const jump_rec_flush = () => {
+    jump_rec.pending = false
+    if (self.disposed || !jump_rec.q.length) {
+      jump_rec.q.length = 0
+      return
+    }
+    const batch = jump_rec.q.splice(0)
+    for (const line of batch) {
+      try {
+        console.warn?.(line)
+      } catch {}
+    }
+  }
+  const jump_rec_push = line => {
+    if (self.disposed || jump_rec.n >= JUMP_REC_MAX) return
+    jump_rec.n++
+    jump_rec.q.push(line)
+    if (jump_rec.pending) return
+    jump_rec.pending = true
+    try {
+      if (typeof queueMicrotask == 'function') queueMicrotask(jump_rec_flush)
+      else Promise.resolve().then(jump_rec_flush)
+    } catch {
+      jump_rec.pending = false
+    }
+  }
+  const jump_rec_stop = () => {
+    jump_rec.pending = false
+    jump_rec.q.length = 0
+    jump_rec.drag = null
+  }
+  const jump_rec_ms = () => Math.max(0, Math.round(key_buttons_now() - jump_rec.t0))
+  const jump_rec_row = () => (self.shown == 'main' ? 'main' : self.shown == 'keyboard' ? 'keyboard' : 'none')
+  const jump_rec_jump = src => {
     if (self.disposed) return
-    try {
-      const x = Math.round(window.innerWidth / 2)
-      const y = Math.round(Math.max(0, viewport?.offsetTop ?? 0) + 80)
-      const found = document.elementFromPoint?.(x, y)
-      place_rec.ref = found && found !== document.documentElement && found !== document.body ? found : null
-      place_rec.top = place_rec.ref ? place_rec.ref.getBoundingClientRect().top : 0
-      place_rec.sy = window.scrollY
-      place_rec.h = document.documentElement.scrollHeight
-    } catch {}
+    const prev = lift.state
+    const st = prev || 'fixed'
+    const pr = lift.prone ? 1 : 0
+    const el = lift.fixedEligible ? 1 : 0
+    const tc = page_touching ? 1 : 0
+    const gp = glass_press?.button && !glass_press.up ? 1 : 0
+    const ps = self.pill_sheet ? 1 : 0
+    const row = jump_rec_row()
+    const t = jump_rec_ms()
+    lift_jump()
+    const hid = prev != 'away' && lift.state == 'away'
+    let why = ''
+    if (!hid) {
+      if (tc) why = 'touch'
+      else if (gp) why = 'press'
+      else if (prev == 'away') why = 'away'
+      else if (prev == '' && !pr) why = 'noprone'
+      else if (prev == '' && !el) why = 'noelig'
+      else why = 'block'
+    }
+    jump_rec_push(
+      `kb-jump t=${t} src=${src} act=${hid ? 'hide' : 'skip'}${why ? ` why=${why}` : ''} st=${st} pr=${pr} el=${el} tc=${tc} gp=${gp} ps=${ps} row=${row}`
+    )
   }
-  // (a scroll's deferred pass calls this: the note is taken once the scroll rests)
-  const place_rec_later = () => {
+  const jump_rec_drag = e => {
     if (self.disposed) return
-    clearTimeout(place_rec.timer)
-    place_rec.timer = setTimeout(place_rec_note, 300)
-    place_rec.timer?.unref?.()
+    const from = lift.from
+    const t0 = e?.touches?.[0]
+    const moved = !!from && !!t0 && Math.hypot(t0.clientX - from[0], t0.clientY - from[1]) >= 8
+    const fresh = moved && jump_rec.drag !== from
+    const prev = lift.state
+    const st = prev || 'fixed'
+    const pr = lift.prone ? 1 : 0
+    const el = lift.fixedEligible ? 1 : 0
+    const tc = page_touching ? 1 : 0
+    const gp = glass_press?.button && !glass_press.up ? 1 : 0
+    const ps = self.pill_sheet ? 1 : 0
+    const row = jump_rec_row()
+    const t = jump_rec_ms()
+    lift_drag(e)
+    if (!fresh) return
+    jump_rec.drag = from
+    const hid = prev != 'away' && lift.state == 'away'
+    let why = ''
+    if (!hid) {
+      if (prev == 'away') why = 'away'
+      else if (prev == '' && !pr) why = 'noprone'
+      else why = 'off'
+    }
+    jump_rec_push(
+      `kb-jump t=${t} src=drag act=${hid ? 'hide' : 'skip'}${why ? ` why=${why}` : ''} st=${st} pr=${pr} el=${el} tc=${tc} gp=${gp} ps=${ps} row=${row}`
+    )
   }
-  const place_rec_sized = () => {
-    if (self.disposed || place_rec.n >= 8) return
-    try {
-      if (page_touching || place_rec.timer != null || !place_rec.ref?.isConnected) return place_rec_later()
-      const dh = document.documentElement.scrollHeight - place_rec.h
-      if (Math.abs(dh) < 8) return
-      const dy = window.scrollY - place_rec.sy
-      const dt = place_rec.ref.getBoundingClientRect().top - place_rec.top
-      console.warn(`kb-place ${++place_rec.n} dh=${place_rec_n(dh)} dy=${place_rec_n(dy)} dt=${place_rec_n(dt)} sy=${place_rec_n(place_rec.sy)} at=${place_rec_n(place_rec.top)} p=${place_rec_n(viewport?.offsetTop)} in=${place_rec_n(window.innerWidth)}x${place_rec_n(window.innerHeight)}`)
-      place_rec_note()
-    } catch {}
+  // PREVIEW ONLY, NOT FOR LANDING: turn-rule state recorder for the next phone trial
+  // (active only while opted in via `/_keys turn on`; deduplicated, capped separately at
+  // 24 lines per enable with a truncation marker, independent of the 8 kb-turn verdicts,
+  // flushed outside dispatch via one pending timer, cancelled on dispose in both layouts).
+  const ROT_REC_MAX = 24
+  const rot_rec = { n: 0, q: [], timer: null, last: '', truncated: false, field: null, stay: 0, elig: null, ref_seen: false, rearm_seen: false, dep_w: null, rej_w: false, rej_s: false }
+  const rot_rec_on = () => !self.disposed && key_buttons_turn_on() && !rot_rec.truncated
+  const rot_rec_num = x => (typeof x == 'number' && Number.isFinite(x) ? String(Math.round(x)) : '-')
+  const rot_rec_bit = v => (v == null ? '-' : v ? '1' : '0')
+  const rot_rec_ms = () => Math.max(0, Math.round(key_buttons_now()))
+  const rot_rec_clear_turn = () => {
+    rot_rec.ref_seen = false
+    rot_rec.rearm_seen = false
+    rot_rec.dep_w = null
+    rot_rec.rej_w = false
+    rot_rec.rej_s = false
   }
-  const place_rec_stop = () => {
-    clearTimeout(place_rec.timer)
-    place_rec.timer = null
-    place_rec.seen?.disconnect?.()
-    place_rec.seen = null
-    place_rec.ref = null
+  const rot_rec_depart = w => {
+    rot_rec.ref_seen = false
+    rot_rec.rearm_seen = false
+    rot_rec.dep_w = typeof w == 'number' && Number.isFinite(w) ? Math.round(w) : null
+    rot_rec.rej_w = false
+    rot_rec.rej_s = false
   }
-  if (page_mode && key_buttons_device(window)) {
-    try {
-      const anchor = el => (el ? (getComputedStyle(el).overflowAnchor ?? 'x') : 'x')
-      const known = window.CSS?.supports?.('overflow-anchor', 'auto') ? 1 : 0
-      console.warn(`kb-place0 known=${known} root=${anchor(document.documentElement)} body=${anchor(document.body)}`)
-      if (typeof ResizeObserver == 'function' && document.body) {
-        place_rec.seen = new ResizeObserver(place_rec_sized)
-        place_rec.seen.observe(document.body)
+  const rot_rec_kind = f =>
+    !f
+      ? 0
+      : f.tagName == 'TEXTAREA' && typeof f.id == 'string' && f.id == 'textarea-mindbox'
+        ? 1
+        : f.tagName == 'TEXTAREA' && typeof f.id == 'string' && f.id.startsWith('textarea-')
+          ? 2
+          : 3
+  const rot_rec_touch_field = f => {
+    if (f !== rot_rec.field) {
+      rot_rec.field = f
+      rot_rec.stay++
+    }
+  }
+  const rot_rec_ev = e => {
+    if (e?.type) {
+      const clean = String(e.type).toLowerCase().replace(/[^a-z0-9_-]/g, '')
+      return clean || 'ev'
+    }
+    return self.disposed ? 'dispose' : document.visibilityState == 'hidden' ? 'hide' : 'manual'
+  }
+  const rot_rec_flush = () => {
+    rot_rec.timer = null
+    if (self.disposed || !rot_rec.q.length) {
+      rot_rec.q.length = 0
+      return
+    }
+    const batch = rot_rec.q.splice(0)
+    for (const line of batch) {
+      try {
+        console.warn?.(line)
+      } catch {}
+    }
+  }
+  const rot_rec_push = (head, rest, t) => {
+    if (self.disposed || !key_buttons_turn_on() || rot_rec.truncated) return
+    const key = `${head} ${rest}`
+    if (key === rot_rec.last) return
+    rot_rec.last = key
+    if (rot_rec.n >= ROT_REC_MAX - 1) {
+      rot_rec.truncated = true
+      rot_rec.n++
+      rot_rec.q.push(`kb-rot trunc t=${t} cap=${ROT_REC_MAX}`)
+    } else {
+      rot_rec.n++
+      rot_rec.q.push(`${head} t=${t} ${rest}`)
+    }
+    if (rot_rec.timer == null) {
+      try {
+        rot_rec.timer = setTimeout(rot_rec_flush, 0)
+        rot_rec.timer?.unref?.()
+      } catch {
+        rot_rec.timer = null
       }
-      place_rec_later()
-    } catch {}
+    }
+  }
+  const rot_rec_stop = () => {
+    if (rot_rec.timer != null) {
+      clearTimeout(rot_rec.timer)
+      rot_rec.timer = null
+    }
+    rot_rec.q.length = 0
+  }
+  const rot_rec_log = (reason, s0, s1, info = {}) => {
+    if (!rot_rec_on()) return
+    const now_t = key_buttons_now()
+    const t = Math.max(0, Math.round(now_t))
+    const f = 'field' in info ? info.field : turn.field
+    rot_rec_touch_field(f)
+    const ref_w = 'ref_w' in info ? info.ref_w : turn.w
+    const ref_h = 'ref_h' in info ? info.ref_h : turn.h
+    const back_at = 'back_at' in info ? info.back_at : turn.back_at
+    const w = 'w' in info ? info.w : null
+    const vh = 'vh' in info ? info.vh : null
+    const scale_ok = 'scale_ok' in info ? info.scale_ok : null
+    const short_ok = 'short_ok' in info ? info.short_ok : null
+    const up = 'up' in info ? info.up : self.keyboard_up
+    const row = 'row' in info ? info.row : self.shown == 'keyboard'
+    const done = 'done' in info ? info.done : turn.done
+    const press = 'press' in info ? info.press : turn_pressing()
+    const comp = !!(f && composing.has(f))
+    const hidden = document.visibilityState == 'hidden'
+    const age = back_at != null ? String(Math.max(0, Math.round(now_t - back_at))) : '-'
+    const ok = `${rot_rec_bit(scale_ok)}/${rot_rec_bit(short_ok)}/${rot_rec_bit(up)}/${rot_rec_bit(row)}`
+    const veto = `${done ? 1 : 0}/${press ? 1 : 0}/${comp ? 1 : 0}/${hidden ? 1 : 0}`
+    const extra = 'fm' in info ? ` fm=${info.fm ? 1 : 0}` : ''
+    rot_rec_push(
+      `kb-rot ${reason}`,
+      `s=${s0}/${s1} g=${turn.id} f=${rot_rec.stay}/${rot_rec_kind(f)} ref=${rot_rec_num(ref_w)}/${rot_rec_num(ref_h)} now=${rot_rec_num(w)}/${rot_rec_num(vh)} age=${age} ok=${ok} veto=${veto}${extra}`,
+      t
+    )
+  }
+  const rot_rec_row = () => {
+    if (!rot_rec_on()) return
+    rot_rec_push('kb-rot row', `keys=${keys.hidden ? 1 : 0} aside=${aside.hidden ? 1 : 0}`, rot_rec_ms())
+  }
+  const rot_rec_enable = () => {
+    rot_rec_stop()
+    rot_rec.n = 0
+    rot_rec.truncated = false
+    rot_rec.last = ''
+    rot_rec_clear_turn()
+    rot_rec_log('enable', turn.stage, turn.stage)
   }
   const look = () => self.show()
   const comp_start = e => {
@@ -4104,6 +4390,7 @@ function key_buttons_create() {
     if (!page_mode) viewport?.removeEventListener('scroll', look)
     page_stop()
     blur_rec_stop() // preview only
+    rot_rec_stop() // preview only
     device?.removeEventListener?.('change', look)
     document.removeEventListener('focusin', look, true)
     document.removeEventListener('focusout', left, true)

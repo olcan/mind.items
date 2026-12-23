@@ -2,7 +2,7 @@
 // must return list of aliases to use for dependencies & navigation
 // must return array of tags for matching tags, falsy for non-matching tags
 // containing file can not perform item lookup or other ops in global scope
-const _share_tag_regex = /^#share\/[\w-]+(?:\/\d+)?$/
+const _share_tag_regex = /^#share\/([\w-]+)(?:\/(\d+))?$/
 const _special_tag_aliases = tag =>
   tag?.match(_share_tag_regex) ? ['#features/_share'] : null
 
@@ -20,13 +20,13 @@ function _on_welcome() {
 // updates item's 'shared' attribs to sync w/ its #share/... tags
 // always removes any sharing keys added to dependencies (w/o tags)
 // returns array of share tags (if any) on item
-function _update_shared(item, { skip_unshares = false, silent = false } = {}) {
+function _update_shared(item, { skip_unshares = false, silent = false, cleanup_unshared = false } = {}) {
   const share_tags = item.tags.filter(t => _share_tag_regex.test(t))
   // return immediately if item is not shared by attributes or tags
-  if (!item.shared && empty(share_tags)) return // nothing to do
+  if (!item.shared && empty(share_tags) && !cleanup_unshared) return // nothing to do
 
   each(share_tags, tag => {
-    const [m, key, index] = tag.match(/^#share\/([\w-]+)(?:\/(\d+))?$/)
+    const [m, key, index] = tag.match(_share_tag_regex)
     // debug(tag, item.name)
     if (
       !item.shared?.keys.includes(key) ||
@@ -190,7 +190,7 @@ function _on_item_change(id, label, prev_label, deleted, remote, dependency) {
   // (i.e. since resulting changes to attr are also synced separately)
   // note we still need to invalidate dependents on remote changes
   if (!remote) {
-    if (item) _update_shared(item)
+    if (item) _update_shared(item, { cleanup_unshared: !!item._share_lost })
     _update_shared_deps() // can be affected by deletions
   }
   // invalidate dependents w/ force-render and small delay as debounce
