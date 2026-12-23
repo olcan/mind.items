@@ -201,20 +201,20 @@
      own background it is the grey they had, 1a1a1a here and 222 below, and on a selected row's
      tint it follows the tint: the owner, 2026-11-24, "so they adapt better to the background") */
   #widget .list-item mark.age {
-    color: #777;
-    background: rgba(255, 255, 255, 0.04);
     font-size: 90%;
   }
-  /* delegated rows' age mark carries the sparkle count's blue; snoozed rows keep the grey above */
+  /* delegated rows' age mark carries the sparkle count's blue */
   #widget:has(> .bin.owner) .list-item mark.age {
     color: #6af;
     background: rgba(102, 170, 255, 0.15);
   }
-  /* a delegated row that only waits on its clock (an armed wake, and no agent at work on it now:
-     todoer.js sets `busy` while one is, and the sparkle lists the item then) is tinted as the
-     snooze button and bin are (the owner, 2026-12-20). Every other delegated row keeps the blue,
-     with or without work under way. The clock face below follows through currentColor (:where
-     keeps this rule's weight that of the class alone, so later rules for a dragged row still win) */
+  /* snoozed rows' time-left mark, and a delegated row that only waits on its clock (an armed wake,
+     and no agent at work on it now: todoer.js sets `busy` while one is, and the sparkle lists the
+     item then), are tinted as the snooze button and bin are (the owner, 2026-12-20 and 2026-12-22).
+     Every other delegated row keeps the blue above, with or without work under way. The clock face
+     below follows through currentColor (:where keeps the second selector's weight that of the
+     class alone, so later rules for a dragged row still win) */
+  #widget .list-item mark.age,
   #widget:has(> .bin.owner) .list-item mark.age.wake:where(:not(.busy)) {
     color: #fa4;
     background: rgba(255, 170, 68, 0.15);
