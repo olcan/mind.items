@@ -12,7 +12,8 @@ const _todoer = _item('$id')
 //   `todoer_widget({delegated: true})` below it (new pins carry both).
 // - Snooze a todo by dropping it on the widget's snooze bin and picking a time; a snoozed list
 //   (`todoer_widget({snoozed: true})`) shows them until their time, each row starting with a
-//   coarse mark of the time left (rounded up, tooltip giving the end time), and a drop on its
+//   coarse mark of the time left in the snooze orange (rounded up, tooltip giving the end time; a
+//   targeted snoozed todo shows the same mark above its item), and a drop on its
 //   snooze bin brings one back now. A snoozed todo comes back at its time: within about a second while the
 //   account's most recently used tab (the one that brings todos back) is visible, within about a
 //   minute while that tab is hidden (Chrome wakes a hidden tab about once a minute; Safari wakes it
@@ -975,18 +976,12 @@ function __render(widget, widget_item) {
       age.title = age_label + '\n' + _age_title(updated, state?.stats, state?.wake)
       div.prepend(age, ' ')
     } else if (snoozed) {
-      const left = _snooze_left(snoozed_until, Date.now())
-      if (left) {
-        const count = _snooze_count(snooze_store)
-        const first = snooze_store?.snooze_first
+      const mark = _snooze_mark(snooze_store, Date.now())
+      if (mark) {
         const age = document.createElement('mark')
         age.className = 'age'
-        age.innerText = count >= 2 ? `${left} ×${count}` : left
-        age.title =
-          count >= 2
-            ? `${snoozed_at}\nsnoozed ${count} times` +
-              (typeof first == 'number' && Number.isFinite(first) && first > 0 ? ` since ${new Date(first).toLocaleString()}` : '')
-            : snoozed_at
+        age.innerText = mark.text
+        age.title = mark.title
         div.prepend(age, ' ')
       }
     }
@@ -1456,7 +1451,7 @@ function __render(widget, widget_item) {
   }
   // the bin buttons follow the list as drawn: a row that came or went for the selected item
   if (typeof _bin_buttons == 'function') _bin_buttons(_selected_item())
-  if (delegated && typeof _sync_item_meta == 'function') _sync_item_meta()
+  if ((delegated || snoozed) && typeof _sync_item_meta == 'function') _sync_item_meta()
   if (typeof window != 'undefined' && window._todoer_after_render) window._todoer_after_render(widget, members)
 
   // NOTE: this is no longer needed w/ 'dragging' class moved to onStart instead of onChoose, preventing the list item div from being shrunk under the cursor prematurely, sending clicks to the widget instead
@@ -2073,6 +2068,7 @@ function _snooze(item, { time, notify }) {
   delete store.wake
   const count = _task_state(item)?.surfaced
   if (count > 0 && !(store.bell >= count)) store.bell = count
+  if (typeof _sync_item_meta == 'function') _sync_item_meta()
 }
 
 // => snooze_group(name)
@@ -2177,6 +2173,7 @@ function _unsnooze(item, manual = false, { wake = null } = {}) {
   each(values(_todoer.store.on_unsnooze ?? {}), f =>
     f(item, _extract_todo_snippet(item))
   )
+  if (typeof _sync_item_meta == 'function') _sync_item_meta()
 }
 
 // whether the snippet runs forward from the #todo tag at `todo_offset` (suffix mode) or backward
@@ -2794,6 +2791,7 @@ function _on_item_change(id, label, prev_label, deleted, remote, dependency) {
   // another item taking the selected label and making it ambiguous, or an off-list todo's edit):
   // __bin_buttons compares `drawn` and writes nothing when the displayed buttons did not change
   if (typeof _bin_buttons == 'function') _bin_buttons(_selected_item())
+  if (typeof _sync_item_meta == 'function') _sync_item_meta()
 }
 
 // whether any widget of a pinned item lists the todo (membership is tracked per widget)
@@ -2909,20 +2907,31 @@ function _sync_marks(item = _selected_item(undefined, { mounted: false }), other
       set(r, 'other', hit && is_other)
     })
   })
-  if (typeof _sync_item_meta == 'function') _sync_item_meta(item)
+  if (typeof _sync_item_meta == 'function') _sync_item_meta(item, is_other)
 }
 
-// publish the selected delegated todo's status line above its item (or clear it); scans all
-// mounted delegated widgets so two delegated lists on a page never fight over the one map
-function _sync_item_meta(item = _selected_item(undefined, { mounted: false })) {
+// publish the selected delegated todo's status line, or the targeted snoozed todo's time-left
+// mark, above its item (or clear it); scans all mounted delegated widgets so two delegated lists
+// on a page never fight over the one map, while a snoozed target publishes from its own store
+// even when no snoozed list is mounted on the page
+function _sync_item_meta(item = _selected_item(undefined, { mounted: false }), other = null) {
   if (typeof window == 'undefined' || typeof window._set_item_meta != 'function') return
   const id = item?.id ?? null
   const listed = !!id && (typeof _mounted_lists == 'function' ? _mounted_lists() : []).some(w => w._delegated && w._meta?.has(id))
-  if (!listed) return void window._set_item_meta(null)
-  const state = _task_state(item), now = Date.now(), wake = _wake_suffix(state?.wake, now)
-  const text = _age(state?.updated, now) + _stats_suffix(state?.stats) + wake
-  // `wake: true` (a wake armed and no agent at work on the item) lets the app tint the line as the row's age mark is
-  window._set_item_meta({ [id]: { text, title: text + '\n' + _age_title(state?.updated, state?.stats, state?.wake), ...(wake && !_busy(item) ? { wake: true } : {}) } })
+  if (listed) {
+    const state = _task_state(item), now = Date.now(), wake = _wake_suffix(state?.wake, now)
+    const text = _age(state?.updated, now) + _stats_suffix(state?.stats) + wake
+    // `wake: true` (a wake armed and no agent at work on the item) lets the app tint the line as the row's age mark is
+    return void window._set_item_meta({ [id]: { text, title: text + '\n' + _age_title(state?.updated, state?.stats, state?.wake), ...(wake && !_busy(item) ? { wake: true } : {}) } })
+  }
+  const is_other = !!(id && (other ?? (typeof _window_target == 'function' && _window_target()?.id != id)))
+  const mark =
+    id && !is_other && item._global_store?._todoer?.snoozed && typeof _todo_list == 'function' && typeof _snooze_mark == 'function' && _todo_list(item) == 'snoozed'
+      ? _snooze_mark(item._global_store?._todoer, Date.now())
+      : null
+  if (!mark) return void window._set_item_meta(null)
+  // `wake: true` reuses the app's snooze-orange tint on `.item-meta`
+  window._set_item_meta({ [id]: { text: mark.text, title: mark.title, wake: true } })
 }
 
 // detect query changes: update buttons, announce target (or none) to partner, and sync marks
@@ -4890,6 +4899,7 @@ function _on_welcome() {
   _start_notifier()
   if (typeof _watch_list_visibility == 'function') document.querySelectorAll('.todoer-widget').forEach(_watch_list_visibility)
   if (typeof _bin_buttons == 'function') _bin_buttons(_selected_item())
+  if (typeof _sync_item_meta == 'function') _sync_item_meta()
 }
 
 // the sweep's task, dispatched now: the app's dispatch_task replaces a pending tick of the same
@@ -5056,6 +5066,25 @@ function _snooze_left(until, now) {
   if (ms <= 3_600_000) return Math.ceil(ms / 60_000) + 'm'
   if (ms <= 86_400_000) return Math.ceil(ms / 3_600_000) + 'h'
   return Math.ceil(ms / 86_400_000) + 'd'
+}
+
+// time-left text (with repeat count from the 2nd snooze on) and end-time tooltip for a snoozed
+// todo, shared by the snoozed list's row mark and the targeted item's upper-right status line;
+// null when not snoozed
+function _snooze_mark(store, now = Date.now()) {
+  const until = store?.snoozed
+  const left = _snooze_left(until, now)
+  if (!left) return null
+  const at = _is_someday(until) ? 'someday' : new Date(until).toLocaleString()
+  const count = _snooze_count(store)
+  const first = store?.snooze_first
+  const text = count >= 2 ? `${left} ×${count}` : left
+  const title =
+    count >= 2
+      ? `${at}\nsnoozed ${count} times` +
+        (typeof first == 'number' && Number.isFinite(first) && first > 0 ? ` since ${new Date(first).toLocaleString()}` : '')
+      : at
+  return { text, title }
 }
 
 // the rendered cost (the twin of the vault's format_money, design 9.6): the known sum, `+?`
@@ -5266,6 +5295,7 @@ function _rerender_todoer_widgets(only = null) {
     })
   })
   if (typeof _bin_buttons == 'function') _bin_buttons(_selected_item())
+  if (typeof _sync_item_meta == 'function') _sync_item_meta()
   if (threw) throw first_error
 }
 

@@ -88,6 +88,7 @@ const picked =
     '_task_list',
     '_age',
     '_snooze_left',
+    '_snooze_mark',
     '_cost_text',
     '_stats_suffix',
     '_age_title',
@@ -4502,6 +4503,231 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     if (prevTz === undefined) delete process.env.TZ
     else process.env.TZ = prevTz
   }
+}
+
+// SNOOZED TARGET ITEM META (snooze_mark): a targeted snoozed todo publishes its time-left mark
+// (`wake: true` orange tint) with or without a mounted snoozed widget, advances on the notifier's
+// minute beat, clears on unsnooze/return/tag-removal/non-snoozed states, preserves delegated
+// precedence, never marks a targetless linked window, and skips _todo_list reads when unsnoozed
+{
+  const metaCalls = []
+  const metaWidgets = []
+  const itemsById = new Map()
+  const dispatched = {}
+  let ownTarget = null
+  let selectedItem = null
+  let nowMs = RealDate.UTC(2026, 10, 26, 20, 0, 0)
+  class FixedUtcDate extends RealDate {
+    constructor(...a) { super(...(a.length ? a : [nowMs])) }
+    static now() { return nowMs }
+    toLocaleString(locale, opts) { return super.toLocaleString(locale ?? 'en-US', opts ?? { timeZone: 'UTC' }) }
+  }
+  const pendingMap = {}
+  const snzCtx = {
+    Date: FixedUtcDate,
+    console,
+    each: (xs, f) => xs.forEach(f),
+    values: o => Object.values(o ?? {}),
+    merge: (a, b) => Object.assign(a, b),
+    _replace_tags: (s, pat, fn) => {
+      const re = new RegExp(pat + `(?=${delimiter}|$)`, 'gu')
+      let m
+      while ((m = re.exec(s))) fn(m[0], m.index)
+      return s
+    },
+    window: {
+      _set_item_meta: map => metaCalls.push(map),
+      addEventListener: () => {},
+    },
+    document: {
+      addEventListener: () => {},
+      querySelectorAll: () => [],
+      hasFocus: () => false,
+    },
+    NOTIFIER_REFRESH_MS: 60_000,
+    _todoer: {
+      id: 'todoer',
+      store: { pending: pendingMap },
+      dependents: [],
+      dispatch_task: (name, fn) => { dispatched[name] = fn },
+    },
+    _this: { dependents: [] },
+    _pending_commands: () => pendingMap,
+    _mounted_lists: () => metaWidgets.filter(w => !w._hidden),
+    _window_target: () => ownTarget,
+    _selected_item: () => selectedItem,
+    _item: ref => itemsById.get(ref) ?? null,
+    _items: () => [...itemsById.values()],
+    _notify_reply: () => {},
+    _item_writes: () => null,
+    _notify_item: () => {},
+    _waits: () => null,
+    _listed: () => false,
+    _held_listed: () => false,
+    _listing_changed: () => false,
+    _unsnooze_for_bell: () => false,
+    _notify_change: () => {},
+    _notify_children: () => {},
+    _bin_buttons: () => {},
+    _start_sweep: () => {},
+    _dnd_on: () => false,
+    _vault_replies: () => ({ replies: 0, last: null, footer: '' }),
+    _seen_record: () => null,
+    _snooze_record: () => null,
+    _claim_notifier: () => {},
+    _release_notifier: () => {},
+    _notify_unmarked: () => {},
+    _start_windows: () => {},
+    _ensure_notify_listener: () => {},
+    _dnd_sync: () => {},
+    _rows_start: () => false,
+    _notify_ready: () => {},
+    _scan_notify: () => {},
+  }
+  vm.createContext(snzCtx)
+  vm.runInContext(
+    snoozePairConsts +
+      pick([
+        '_task_state', '_task_list', '_list_of', '_without_log', '_todo_offset', '_snippet_uses_suffix',
+        '_extract_todo_snippet', '_todo_list', '_age', '_cost_text', '_stats_suffix', '_age_title',
+        '_wake_suffix', '_busy', '_snooze_left', '_snooze_mark', '_sync_item_meta', '_snooze', '_unsnooze',
+        '_on_item_change', '_on_global_store_change', '_on_welcome', '_start_notifier', '_rerender_todoer_widgets',
+      ]).join('\n'),
+    snzCtx
+  )
+
+  const mkTodo = (id, text, store = {}, { tags = ['#todo'], visible = ['#todo'] } = {}) => {
+    const it = {
+      id,
+      saved_id: 's-' + id,
+      text,
+      tags: [...tags],
+      tags_visible: [...visible],
+      _global_store: store,
+      reads: 0,
+      read() { this.reads++; return this.text },
+    }
+    Object.defineProperty(it, 'global_store', { get() { return it._global_store } })
+    itemsById.set(id, it)
+    return it
+  }
+
+  const sFive = mkTodo('s5', '#todo snoozed five minutes', { _todoer: { snoozed: nowMs + 5 * 60_000, snooze_count: 1, snooze_first: nowMs - 60_000 } })
+  const sBad = mkTodo('sb', '#todo bad snooze', { _todoer: { snoozed: 'not-a-date' } })
+  const mPlain = mkTodo('mp', '#todo ordinary main todo', {})
+  const mQuestion = mkTodo('mq', '#todo [question] waiting on answer', { _agent: { state: { held: 'owner', reason: 'question' } } })
+  const mProposal = mkTodo('mpr', '#todo [proposal] waiting on review', { _agent: { state: { held: 'owner', reason: 'proposal' } } })
+  const mWait = mkTodo('mw', '#todo held by dnd wait', { _todoer: { snoozed: 0, unsnoozed: nowMs, wake: { by: 'wait', at: nowMs } } })
+  const mBack = mkTodo('mb', '#todo returned from snooze', { _todoer: { snoozed: 0, unsnoozed: nowMs } })
+  const dStale = mkTodo('ds', '#todo [delegated] delegated with stale snooze', {
+    _todoer: { snoozed: nowMs + 3 * 3_600_000 },
+    _agent: { state: { held: 'agent', reason: 'delegated', updated: nowMs - 5 * 60_000 } },
+  })
+  const dListed = mkTodo('dl', '#todo [delegated] listed delegated todo', {
+    _todoer: { snoozed: nowMs + 3 * 3_600_000 },
+    _agent: { state: { held: 'agent', reason: 'delegated', updated: nowMs - 10 * 60_000 } },
+  })
+  const nonTodo = mkTodo('nt', 'plain note with stale snooze', { _todoer: { snoozed: nowMs + 3 * 3_600_000 } }, { tags: [], visible: [] })
+  const hiddenTodo = mkTodo('ht', '#_todo completed with hidden dep', { _todoer: { snoozed: nowMs + 3 * 3_600_000 } }, { tags: ['#todo'], visible: [] })
+  const menuTodo = mkTodo('mt', '#todo #menu menu item', { _todoer: { snoozed: nowMs + 3 * 3_600_000 } }, { tags: ['#todo', '#menu'], visible: ['#todo', '#menu'] })
+  const unrelated = mkTodo('un', 'unrelated plain note', {}, { tags: [], visible: [] })
+
+  const last = () => metaCalls[metaCalls.length - 1]
+
+  // 1) Targeted snoozed todo WITH and WITHOUT a mounted snoozed widget, plus _on_welcome & captured notifier beat
+  const wSnoozed = { _snoozed: true, _delegated: false }
+  const wDel = { _delegated: true, _meta: new Set(['dl']) }
+  metaWidgets.push(wSnoozed, wDel)
+  ownTarget = selectedItem = sFive
+  snzCtx._sync_item_meta()
+  check(
+    'snooze target meta: publishes time-left mark with wake orange flag when snoozed list is mounted',
+    last(),
+    { s5: { text: '5m', title: '11/26/2026, 8:05:00 PM', wake: true } }
+  )
+  wSnoozed._hidden = true
+  metaCalls.length = 0
+  snzCtx._on_welcome()
+  check(
+    'snooze target meta: _on_welcome publishes mark without a mounted snoozed list and schedules notifier',
+    [last(), typeof dispatched.notifier],
+    [{ s5: { text: '5m', title: '11/26/2026, 8:05:00 PM', wake: true } }, 'function']
+  )
+  nowMs += 60_001
+  dispatched.notifier()
+  check('snooze target meta: captured notifier beat advances target mark', last(), {
+    s5: { text: '4m', title: '11/26/2026, 8:05:00 PM', wake: true },
+  })
+  nowMs -= 60_001
+
+  // Linked two-window mode: targetless list window (_window_target() == null) does not publish onto feed
+  ownTarget = null
+  selectedItem = sFive
+  snzCtx._sync_item_meta()
+  check('snooze target meta: linked targetless list window does not mark partner target', last(), null)
+
+  // 2) Non-snoozed states publish null; listed delegated todo keeps delegated precedence even with stale snooze
+  const notSnoozedCases = [mPlain, mQuestion, mProposal, mWait, mBack, sBad, dStale, nonTodo, hiddenTodo, menuTodo, null]
+  check(
+    'snooze target meta: non-snoozed states publish null',
+    notSnoozedCases.map(it => {
+      ownTarget = selectedItem = it
+      snzCtx._sync_item_meta()
+      return last()
+    }),
+    notSnoozedCases.map(() => null)
+  )
+  ownTarget = selectedItem = dListed
+  snzCtx._sync_item_meta()
+  check(
+    'snooze target meta: listed delegated todo keeps its existing delegated status line over stale snooze',
+    [Object.keys(last()), last().dl.text, 'wake' in last().dl],
+    [['dl'], '10m', false]
+  )
+
+  // 3) Live transitions without a widget: local _snooze/_unsnooze, remote store delivery, and #todo tag removal
+  metaWidgets.length = 0
+  ownTarget = selectedItem = mPlain
+  snzCtx._sync_item_meta()
+  check('snooze target meta: unsnoozed target starts with null meta', last(), null)
+  snzCtx._snooze(mPlain, { time: nowMs + 3 * 3_600_000, notify: false })
+  check('snooze target meta: appears synchronously on _snooze without a widget', last(), {
+    mp: { text: '3h', title: '11/26/2026, 11:00:00 PM', wake: true },
+  })
+  snzCtx._unsnooze(mPlain, true, { wake: 'owner' })
+  check('snooze target meta: clears synchronously on manual _unsnooze return', last(), null)
+  snzCtx._snooze(mPlain, { time: nowMs + 3 * 3_600_000, notify: true })
+  check('snooze target meta: re-snoozed target carries repeat count', last().mp.text, '3h ×2')
+  snzCtx._unsnooze(mPlain, false, { wake: 'timer' })
+  check('snooze target meta: clears synchronously on timer sweep _unsnooze return', last(), null)
+
+  mPlain._global_store._todoer = { snoozed: nowMs + 2 * 3_600_000, snooze_count: 1 }
+  snzCtx._on_global_store_change('mp', true)
+  check('snooze target meta: remote snooze store delivery publishes with no widgets mounted', last(), {
+    mp: { text: '2h', title: '11/26/2026, 10:00:00 PM', wake: true },
+  })
+  mPlain._global_store._todoer = { snoozed: 0, unsnoozed: nowMs }
+  snzCtx._on_global_store_change('mp', true)
+  check('snooze target meta: remote unsnooze store delivery clears with no widgets mounted', last(), null)
+
+  // Early guard for the common unsnoozed case: 100 unrelated _on_item_change callbacks perform zero reads of the unsnoozed target
+  mPlain.reads = 0
+  for (let i = 0; i < 100; i++) snzCtx._on_item_change(unrelated.id)
+  check(
+    'snooze target meta: early snoozed-stamp guard skips _todo_list reads on unsnoozed target across 100 unrelated item changes',
+    [mPlain.reads, last()],
+    [0, null]
+  )
+
+  // Removing #todo tag (marking done) clears snooze mark on _on_item_change
+  mPlain._global_store._todoer = { snoozed: nowMs + 2 * 3_600_000, snooze_count: 1 }
+  snzCtx._on_global_store_change('mp', true)
+  check('snooze target meta: armed before done', last().mp.text, '2h')
+  mPlain.text = '#done ordinary main todo'
+  mPlain.tags = ['#done']
+  mPlain.tags_visible = ['#done']
+  snzCtx._on_item_change('mp')
+  check('snooze target meta: removing #todo tag clears snooze mark', last(), null)
 }
 
 // A RUNNING CHANGE ON A KEPT ROW (_busy_marks): a delegated row that is kept across a fold (its
@@ -17017,6 +17243,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         '_without_log',
         '_extract_todo_snippet',
         '_todo_line',
+        '_snooze_mark',
         '__render',
       ]).concat(dndPick(), optPickTop(['_line_range', '_dim_line_marks', '_clear_line_light', '_light_line', '_on_item_change'])).join('\n') + optConsts(['_LINE_HL', '_LINE_HL_CSS'])
 
@@ -36728,7 +36955,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         'const _BIN_KEYS = { a: "agent", d: "done", s: "snooze", x: "cancel", u: "owner", b: "bell" }\n' +
           replyConsts +
           pick([
-            '_merged_order', '_order_blocked', '_order_save_step', '__render', '_bin_row', '_row_sequence',
+            '_merged_order', '_order_blocked', '_order_save_step', '_snooze_mark', '__render', '_bin_row', '_row_sequence',
             '_row_beside', '_on_row_key', '_listed', '_window_target', '_selected_item', '_sync_marks',
             '_on_search', '_render_todoer_widget', '_run_deferred_renders', '_rerender_todoer_widgets',
             '_vault_replies', '_item_writes', '_rows_start', '_start_notifier',
@@ -38770,7 +38997,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       src.match(/\nconst _BIN_BUTTONS_CSS = `[\s\S]*?\n`\n/)[0] + src.match(/\nconst _ROW_SAVED = [^\n]*\n/)[0] + src.match(/\nconst _row_has = [^\n]*\n/)[0] + src.match(/\nconst _BIN_KEYS = [^\n]*\n/)[0] +
       src.match(/\nconst _ROW_SHORTCUTS = \[[\s\S]*?\n\]\n/)[0] +
       pick([
-        '__render', '_render_todoer_widget', '_rerender_todoer_widgets', '_run_deferred_renders', '_extract_todo_snippet', '_snippet_uses_suffix', '_todo_offset', '_todo_line', '_row_question', '_visible',
+        '_snooze_mark', '__render', '_render_todoer_widget', '_rerender_todoer_widgets', '_run_deferred_renders', '_extract_todo_snippet', '_snippet_uses_suffix', '_todo_offset', '_todo_line', '_row_question', '_visible',
         '_task_state', '_task_list', '_list_of', '_delegated_view', '_snooze', '_unsnooze', '_unsnooze_for_bell', '_start_sweep', '_sweep_step', '_sweep_delay', '_sweep', '_row_can', '_complete_refusal', '_delegate_refusal', '_delete_refusal', '_takeback_refusal', '_task_refusal', '_draft', '_corpus_current', '_resume_hold', '_held',
         '_on_item_change', '_listed', '_on_global_store_change', '_listing_changed', '_window_target', '_selected_item', '_mounted_lists', '_row_sequence', '_bin_row', '_todo_list', '_todo_buttons',
         '_history_can', '_history_url', '_last_change_can', '_draft_word', '_clear_waiting', '_row_beside', '_row_buttons', '_row_goes', '_row_keys', '_row_now', '_row_step', '_selection_now', '_shown_bell', '_sync_marks', '_todo_log_text', '_without_log', '_window_button', '_bin_buttons', '__bin_buttons', '_bin_buttons_room', '_bin_act', '_on_row_key', '_next_listed', '_next_rows', '_select_next', '_delete_listed', '_after_delete', '_merged_order', '_order_kept', '_order_blocked',
