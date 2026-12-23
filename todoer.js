@@ -630,28 +630,14 @@ function __render(widget, widget_item) {
   // alone: their bottoms say nothing of the reader
   const scroller = (typeof window != 'undefined' ? window._scroller?.() : null) ?? document.body
   const on_body = scroller === document.body
-  const on_page =
-    !on_body &&
-    typeof window != 'undefined' &&
-    (window._scroller_mode === 'page' || document.documentElement?.getAttribute?.('data-scroller') === 'page')
-  const want_rec = on_page && !snoozed && !delegated && typeof _place_rec_stage == 'function'
-  const shown_host =
-    (want_rec || (on_body && !widget._heightHeld && widget._storage_key !== undefined)) &&
-    !!widget.closest?.('.column:not(.hidden):not(.multi-column)') &&
-    !widget.closest('.super-container.hidden')
   const bottom_before =
-    on_body && shown_host
+    on_body &&
+    !widget._heightHeld &&
+    widget._storage_key !== undefined &&
+    widget.closest?.('.column:not(.hidden):not(.multi-column)') &&
+    !widget.closest('.super-container.hidden')
       ? widget.getBoundingClientRect?.()?.bottom
       : undefined
-  const place_rec_batch =
-    want_rec && shown_host
-      ? _place_rec_stage(
-          widget,
-          scroller,
-          widget._storage_key !== undefined,
-          widget_item.store._todoer?.items?.[widget.id]?.size ?? 0
-        )
-      : null
   // on the owner's phone the page still seemed to shift under a moving finger (2026-12-19:
   // "it seems to work if i'm not scrolling, if i'm scrolling it seems to still shift under my
   // finger"). while scrolling is detected on Body, a list wholly above the reader holds its prior
@@ -1467,9 +1453,6 @@ function __render(widget, widget_item) {
   if (!widget._heightHeld && bottom_before <= 0) {
     const moved = widget.getBoundingClientRect().bottom - bottom_before
     if (Math.abs(moved) >= 1) document.body.scrollTop += moved
-  }
-  if (place_rec_batch && typeof _place_rec_finish == 'function') {
-    _place_rec_finish(widget, members.size)
   }
   // the bin buttons follow the list as drawn: a row that came or went for the selected item
   if (typeof _bin_buttons == 'function') _bin_buttons(_selected_item())
@@ -2727,161 +2710,6 @@ function _hold_height(widget, height) {
     }
     r.held.clear()
   }, 100)
-}
-
-// Page-mode place recorder (preview diagnostic, revision p4): emits one readiness line on
-// the first shown main draw and one fixed-format numbers-only line per frame when the main
-// list's net row count or height (or its enclosing pin's height) changed, via _todoer.warn so
-// diagnostics stay out of unrelated running items' logs. Keeps the last 32 lines in
-// window._todoer_place_rec, does zero work when Body scrolls or the trial is off, and installs
-// no scroll listeners.
-function _place_rec_format({ n, rev, r0, r1, h0, h1, b0, pb0, dph, y0, y1, dt, dvt, vh, vt, lh }) {
-  const num = v => (typeof v == 'number' && Number.isFinite(v) ? Math.round(v * 10) / 10 : 0)
-  const dtStr = typeof dt == 'number' && Number.isFinite(dt) ? num(dt) : 'x'
-  return (
-    `todoer-place ${n} v=${rev} r=${r0}->${r1} h=${num(h0)}->${num(h1)}` +
-    ` b=${num(b0)} pb=${num(pb0)} dph=${num(dph)} y=${num(y0)}->${num(y1)}` +
-    ` dt=${dtStr} dvt=${num(dvt)} vh=${num(vh)} vt=${num(vt)} lh=${num(lh)}`
-  )
-}
-
-function _place_rec_emit(rec, line) {
-  rec.lines.push(line)
-  if (rec.lines.length > 32) rec.lines.shift()
-  if (typeof _todoer?.warn == 'function') _todoer.warn(line)
-}
-
-function _place_rec_stage(widget, scroller, existing, r0) {
-  if (widget.isConnected === false || widget.closest?.('#cache-div')) return null
-  const rev = 'p4'
-  const num = v => (typeof v == 'number' && Number.isFinite(v) ? Math.round(v * 10) / 10 : 0)
-  const lh = typeof window.innerHeight == 'number' && window.innerHeight > 0 ? window.innerHeight : 0
-  const vv = window.visualViewport
-  const vh = typeof vv?.height == 'number' && vv.height > 0 ? vv.height : lh
-  const vt = typeof vv?.offsetTop == 'number' && Number.isFinite(vv.offsetTop) ? vv.offsetTop : 0
-  const rec = (window._todoer_place_rec ??= { n: 0, ready: null, lines: [], batch: null })
-  if (rec.ready !== rev) {
-    rec.ready = rev
-    _place_rec_emit(rec, `todoer-place0 v=${rev} vh=${num(vh)} vt=${num(vt)} lh=${num(lh)}`)
-  }
-  if (!existing) return null
-  const batch = (rec.batch ??= { rev, entries: new Map(), refSampled: false, ref: null, scheduled: false })
-  if (!batch.entries.has(widget)) {
-    const rect = widget.getBoundingClientRect?.()
-    if (!rect) return null
-    const pin = widget.closest?.('.super-container') ?? null
-    const pinRect = pin?.getBoundingClientRect?.() ?? rect
-    if (!batch.refSampled) {
-      batch.refSampled = true
-      const inW = typeof window.innerWidth == 'number' && window.innerWidth > 0 ? window.innerWidth : 0
-      const x = Math.round(inW / 2)
-      let found = null
-      if (x > 0 && vh > 8 && typeof document.elementFromPoint == 'function') {
-        const maxY = lh > 8 ? Math.min(vt + vh - 4, lh - 4) : vt + vh - 4
-        const ys = [vt + Math.min(80, Math.round(vh * 0.25)), vt + Math.round(vh * 0.45), vt + Math.round(vh * 0.7)]
-        for (const rawY of ys) {
-          const y = Math.max(vt + 4, Math.min(maxY, Math.round(rawY)))
-          const el = document.elementFromPoint(x, y)
-          if (!el || el === document.documentElement || el === document.body) continue
-          if (pin && (el === pin || pin.contains?.(el))) continue
-          if (
-            el.closest?.(
-              '.todoer-widget, .header, .key-buttons, .todoer-bin-buttons, .item-menu, .edit-menu, .modal, .background, .top-veil, #cache-div, .super-container.hidden, .column.hidden'
-            )
-          )
-            continue
-          const sc = el.closest?.('.super-container:not(.hidden)')
-          if (!sc || sc === pin || sc.classList?.contains?.('editing') || !el.closest?.('.content, .item')) continue
-          const r = el.getBoundingClientRect?.()
-          if (!r || !(r.height > 0 && r.width > 0) || r.bottom <= vt || r.top >= vt + vh) continue
-          found = { el, top0: r.top - vt }
-          break
-        }
-      }
-      batch.ref = found
-    }
-    batch.entries.set(widget, {
-      scroller,
-      pin,
-      r0,
-      r1: r0,
-      h0: rect.height,
-      b0: rect.bottom,
-      ph0: pinRect.height,
-      pb0: pinRect.bottom,
-      y0: scroller.scrollTop ?? 0,
-      vh0: vh,
-      vt0: vt,
-      lh0: lh,
-    })
-  }
-  return batch
-}
-
-function _place_rec_finish(widget, r1) {
-  const rec = typeof window != 'undefined' ? window._todoer_place_rec : null
-  const batch = rec?.batch
-  const entry = batch?.entries.get(widget)
-  if (!entry) return
-  entry.r1 = r1
-  if (batch.scheduled) return
-  batch.scheduled = true
-  const flush = () => {
-    try {
-      if (rec.batch === batch) rec.batch = null
-      const vv1 = window.visualViewport
-      const vt1 = typeof vv1?.offsetTop == 'number' && Number.isFinite(vv1.offsetTop) ? vv1.offsetTop : 0
-      let dt = null
-      const ref = batch.ref
-      if (
-        ref &&
-        ref.el.isConnected !== false &&
-        !ref.el.closest?.('#cache-div, .super-container.hidden, .super-container.editing, .column.hidden')
-      ) {
-        const rr = ref.el.getBoundingClientRect?.()
-        if (rr && rr.height > 0 && rr.width > 0) dt = rr.top - vt1 - ref.top0
-      }
-      const pending = []
-      for (const [w, e] of batch.entries) {
-        const shown =
-          w.isConnected !== false &&
-          !w.closest?.('#cache-div') &&
-          !!w.closest?.('.column:not(.hidden):not(.multi-column)') &&
-          !w.closest?.('.super-container.hidden')
-        if (!shown) continue
-        const rect1 = w.getBoundingClientRect?.()
-        if (!rect1) continue
-        const pin1 = w.closest?.('.super-container') ?? null
-        const pinRect1 = (pin1 && pin1 === e.pin ? pin1.getBoundingClientRect?.() : null) ?? rect1
-        const h1 = rect1.height
-        const dh = h1 - e.h0
-        const dph = pinRect1.height - e.ph0
-        if (e.r1 === e.r0 && Math.abs(dh) < 0.5 && Math.abs(dph) < 0.5) continue
-        pending.push({
-          rev: batch.rev,
-          r0: e.r0,
-          r1: e.r1,
-          h0: e.h0,
-          h1,
-          b0: e.b0,
-          pb0: e.pb0,
-          dph,
-          y0: e.y0,
-          y1: e.scroller.scrollTop ?? 0,
-          dt,
-          dvt: vt1 - e.vt0,
-          vh: e.vh0,
-          vt: e.vt0,
-          lh: e.lh0,
-        })
-      }
-      for (const row of pending) {
-        _place_rec_emit(rec, _place_rec_format({ n: ++rec.n, ...row }))
-      }
-    } catch {}
-  }
-  if (typeof requestAnimationFrame == 'function') requestAnimationFrame(flush)
-  else setTimeout(flush, 0)
 }
 
 // runs the renders deferred by a drag or a pending press (see __render), each widget's with
@@ -4642,6 +4470,7 @@ function _select_next(next, outcome, answered = outcome?._answered, clear = fals
     if (active && active !== MindBox.elem && (active.isContentEditable || ['TEXTAREA', 'INPUT', 'SELECT'].includes(active.tagName))) return
     MindBox.clear()
     window._todoer_windows?.hold?.()
+    if (typeof _announce_jump == 'function') _announce_jump()
     if (typeof _scroll_to == 'function') _scroll_to(top)
     else scroller.scrollTo(0, top)
   }
@@ -7624,6 +7453,7 @@ function _send_take_query(message, until = null) {
       MindBox.clear()
       const top = (typeof window != 'undefined' ? window._page_top?.() : null) ?? document.querySelector('.header')?.offsetTop ?? 0
       const scroller = (typeof window != 'undefined' ? window._scroller?.() : null) ?? document.body
+      if (typeof _announce_jump == 'function') _announce_jump()
       typeof _scroll_to == 'function' ? _scroll_to(top) : scroller.scrollTo(0, top)
     } else MindBox.set(message.tag, { scroll: true })
   }
@@ -7921,6 +7751,7 @@ function _light_line(item, raw) {
     if (r?.height > 0 && vh > 0 && (r.top < 80 || r.bottom > vh - 60)) {
       const scroller = (typeof window != 'undefined' ? window._scroller?.() : null) ?? document.body
       const to = Math.max(0, scroller.scrollTop + r.top - vh / 3)
+      if (typeof _announce_jump == 'function') _announce_jump()
       typeof _scroll_to == 'function' ? _scroll_to(to) : scroller?.scrollTo?.(0, to)
     }
   })
@@ -8236,6 +8067,19 @@ function _send_steps(uid, done) {
   return () => clearTimeout(timer)
 }
 
+// announces an intentional jump scroll BEFORE the scroll position is written so Page-mode
+// overlays (e.g. #key_buttons' placed toolbar) can hide before the jumped frame paints.
+// Dispatched only on jumps — never on place-keeping corrections (height compensation or
+// scroll-position holds at the current position).
+const JUMP_EVENT = 'mindpage-jump'
+function _announce_jump() {
+  if (typeof window == 'undefined' || typeof window.dispatchEvent != 'function') return
+  try {
+    const Ev = typeof Event == 'function' ? Event : window.Event
+    window.dispatchEvent(typeof Ev == 'function' ? new Ev(JUMP_EVENT) : { type: JUMP_EVENT })
+  } catch (e) {}
+}
+
 // holds this window's scroll position against the app's no-target scroll-up when giving up a
 // target (both-targets row click -> SEND_LIST_QUERY or ''); ends immediately on any owner input,
 // history step, resize, or after the 15 timer steps
@@ -8337,6 +8181,7 @@ function _move_to_row(item) {
   const to = _row_view_top(item, top)
   if (to == top) return
   window._todoer_windows?.hold?.()
+  if (typeof _announce_jump == 'function') _announce_jump()
   typeof _scroll_to == 'function' ? _scroll_to(to) : scroller.scrollTo(0, to)
 }
 
@@ -8396,7 +8241,10 @@ function _select_item(item, selection, checked = false, force_other = false, no_
       _update_dom().then(() => {
         if (windows.hold !== hold || (windows.shown !== item.saved_id && windows.shown !== item.id) || windows.acted !== acted || _notify_account_left() || _send_account() !== uid) return
         const to_y = _row_view_top(item, top)
-        if (to_y != top) _hold_scroll(to_y)
+        if (to_y != top) {
+          if (typeof _announce_jump == 'function') _announce_jump()
+          _hold_scroll(to_y)
+        }
       })
     else _move_to_row(item)
     return true
@@ -8564,6 +8412,7 @@ function _notify_show_here(item, line) {
     const scroller = (typeof window != 'undefined' ? window._scroller?.() : null) ?? document.body
     if (vh > 0 && (sup.offsetTop < scroller.scrollTop || sup.offsetTop > scroller.scrollTop + vh - 200)) {
       const y = Math.max(top, sup.offsetTop - vh / 4)
+      if (typeof _announce_jump == 'function') _announce_jump()
       typeof _scroll_to == 'function' ? _scroll_to(y) : scroller.scrollTo(0, y)
     }
   })

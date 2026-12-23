@@ -117,6 +117,28 @@ const KEY_BUTTONS_KEYBOARD_ROW = [
   { name: 'indent', key: 'Tab', title: 'Indent the line (Tab)', icon: 'M13.5 3v10M2.5 8h8M7.5 5l3 3-3 3' },
   { name: 'done', key: 'Enter', shift: true, title: 'Done: save the item, or create from the box (Shift+Enter)', icon: 'M3 8.5l3.5 3.5L13 4.5' },
 ]
+// MindBox keyboard action pair: shown at the right end of the keyboard row ONLY when MindBox
+// (`textarea-mindbox`) has focus, `window._mindbox_clear` is present, and the viewport fits the
+// full action separation. `done` stays the rightmost key and sends the same Shift+Enter, dressed
+// with a plus and Create label; `clear` sits left of it, separated by a bar-swallowed 12 px margin
+const KEY_BUTTONS_KEYBOARD_DONE = KEY_BUTTONS_KEYBOARD_ROW[KEY_BUTTONS_KEYBOARD_ROW.length - 1]
+const KEY_BUTTONS_KEYBOARD_CLEAR = {
+  name: 'clear',
+  action: 'clear',
+  apart: true,
+  title: 'Clear the box',
+  icon: 'M4.5 4.5l7 7M11.5 4.5l-7 7',
+}
+const KEY_BUTTONS_KEYBOARD_CREATE = {
+  title: 'Create from the box (Shift+Enter)',
+  icon: 'M8 3.5v9M3.5 8h9',
+}
+const KEY_BUTTONS_KEYBOARD_MINDBOX_ROW = [
+  ...KEY_BUTTONS_KEYBOARD_ROW.slice(0, -1),
+  KEY_BUTTONS_KEYBOARD_CLEAR,
+  KEY_BUTTONS_KEYBOARD_DONE,
+]
+const KEY_BUTTONS_KEYBOARD_TINT = { clear: '#fbb', create: '#9f9' }
 
 // the four navigation arrows of the main row: lit green when they would move in the named item's
 // tree and dimmed when not
@@ -219,7 +241,7 @@ const KEY_BUTTONS_KEYBOARD_PX = 150
 // preview look 16 (comparison): in any window, after a width change and return while the same
 // editor keeps focus with the keyboard row shown, recover when the settled scale-1 view height
 // rests below the last pre-turn scale-1 height H by at least `drop_px` and `drop_frac * H`
-const KEY_BUTTONS_TURN_TRIAL = { drop_px: 80, drop_frac: 0.1, width_near: 2, rest: 1200, settle: 1000 }
+const KEY_BUTTONS_TURN_TRIAL = { drop_px: 80, drop_frac: 0.1, width_near: 2, rest: 1200 }
 const KEY_BUTTONS_TICK_MS = 15000 // the task's look: the item's deletion is noticed at its next run
 const KEY_BUTTONS_FOCUS_MS = 150 // a focus that left is looked at this much later: a focus that moves from one editor to another flips no row
 const KEY_BUTTONS_NAV_MS = 150 // each item change restarts this wait, so a burst is looked at once it goes quiet
@@ -325,18 +347,24 @@ const key_buttons_place = (view, count, look, extra = 0) => ({
 // would push past the margin, it collapses to `look.gap` before dropping a character key
 function key_buttons_keyboard_layout(view, specs = KEY_BUTTONS_KEYBOARD_ROW, look = KEY_BUTTONS_LOOK) {
   const avail = view.width - 2 * look.edge
-  const extra_of = list => list.slice(1).filter(s => s.lead).length * (look.group - look.gap)
+  const apart_extra = list => list.slice(1).filter(s => s.apart).length * (look.group - look.gap)
+  const lead_extra = list => list.slice(1).filter(s => s.lead).length * (look.group - look.gap)
   const width_of = (list, spaced) =>
-    list.length ? list.length * look.size + (list.length - 1) * look.gap + (spaced ? extra_of(list) : 0) : 0
+    list.length
+      ? list.length * look.size + (list.length - 1) * look.gap + apart_extra(list) + (spaced ? lead_extra(list) : 0)
+      : 0
   const chars = specs.filter(s => s.insert)
   const fixed = specs.filter(s => !s.insert)
+  if (fixed.some(s => s.apart) && width_of(fixed, false) > avail) {
+    return key_buttons_keyboard_layout(view, specs.filter(s => !s.apart), look)
+  }
   let kept = [...chars, ...fixed]
   for (let n = chars.length; n >= 0; n--) {
     kept = [...chars.slice(0, n), ...fixed]
     if (width_of(kept, false) <= avail) break
   }
   const spaced = width_of(kept, true) <= avail
-  const extra = spaced ? extra_of(kept) : 0
+  const extra = apart_extra(kept) + (spaced ? lead_extra(kept) : 0)
   const { left, top } = key_buttons_place(view, kept.length, look, extra)
   return { kept, spaced, left, top, width: width_of(kept, spaced) }
 }
@@ -765,6 +793,9 @@ function key_buttons_css(look, guests = 0, strip = 0, split = false, floor = 0, 
 .key-buttons.keyboard > button:active::before { content: ''; position: absolute; z-index: -1; top: 0; left: ${look.gap / 2}px; width: ${look.size}px; height: ${look.size}px; border-radius: 50%; background: ${look.keyboard.pressed}; pointer-events: none }
 .key-buttons.keyboard > button[data-kb-first]:active::before { left: 0 }
 .key-buttons.keyboard.spaced > button[data-kb-after-lead]:active::before { left: ${look.group / 2}px }
+.key-buttons.keyboard > button[data-kb-apart] { margin-left: ${look.group - look.gap}px }
+.key-buttons.keyboard > button[data-kb-action="clear"] { color: ${KEY_BUTTONS_KEYBOARD_TINT.clear} }
+.key-buttons.keyboard > button[data-kb-action="create"] { color: ${KEY_BUTTONS_KEYBOARD_TINT.create} }
 .key-buttons[hidden], .key-buttons > button[hidden] { display: none }
 .key-buttons-away :is(.key-buttons, .key-buttons-reload, .key-buttons-reset, .key-buttons-nav, .key-buttons-guests, .key-buttons-pill, .key-buttons-bg, .vault-sparkle) { display: none }
 .key-buttons-away .vault-sparkle.answering > svg { animation: none }
@@ -1132,6 +1163,8 @@ const KEY_BUTTONS_AWAY_TOLD = 300
 const KEY_BUTTONS_AWAY_BACK = 50
 // the channel on which a window of the app that gets the focus says so to the others
 const KEY_BUTTONS_AWAY_CHANNEL = 'mindpage_key_buttons_focus'
+// Window event dispatched by item (and later app) jump scrolls BEFORE writing scroll position.
+const KEY_BUTTONS_JUMP_EVENT = 'mindpage-jump'
 const key_buttons_now = () => (typeof performance != 'undefined' ? performance.now() : Date.now())
 const key_buttons_waited = (e, now = key_buttons_now()) => {
   const stamp = e?.timeStamp
@@ -1367,13 +1400,20 @@ function key_buttons_press(spec, doc, make = (type, init) => new KeyboardEvent(t
 function key_buttons_reset(
   doc,
   make_mouse = (type, init) => new MouseEvent(type, init),
-  make_key = (type, init) => new KeyboardEvent(type, init)
+  make_key = (type, init) => new KeyboardEvent(type, init),
+  win = typeof window != 'undefined' ? window : null
 ) {
-  const clear = doc.querySelector?.(KEY_BUTTONS_RESET.clear)
   let cleared = false
-  if (clear) {
-    clear.dispatchEvent(make_mouse('mousedown', { bubbles: true, cancelable: true, composed: true, button: 0, buttons: 1 }))
-    cleared = true
+  if (typeof win?._mindbox_clear == 'function') {
+    try {
+      cleared = win._mindbox_clear() === true
+    } catch (e) {}
+  } else {
+    const clear = doc.querySelector?.(KEY_BUTTONS_RESET.clear)
+    if (clear) {
+      clear.dispatchEvent(make_mouse('mousedown', { bubbles: true, cancelable: true, composed: true, button: 0, buttons: 1 }))
+      cleared = true
+    }
   }
   const top = KEY_BUTTONS.find(b => b.name == 'top')
   const sent = key_buttons_press(top, doc, make_key)
@@ -1598,25 +1638,62 @@ function key_buttons_create() {
     const pt = glass_point(e)
     if (pt) key_begin('m', e.target, pt[0], pt[1], now, ts)
   }
+  const key_box_mode = active => active?.id == 'textarea-mindbox' && typeof window._mindbox_clear == 'function'
+  const key_can_act = button =>
+    !self.disposed &&
+    !keys.hidden &&
+    !button.hidden &&
+    !self.away &&
+    !window._modal_visible?.() &&
+    !(page_mode && (lift_overlay() || aside.hidden))
+  const key_fire = (button, spec, e, started_at, held, start_editor) => {
+    if (!key_can_act(button)) {
+      if (start_editor) kb_rec.rej(7)
+      return
+    }
+    const active = document.activeElement
+    if (!key_buttons_editor(active)) {
+      if (start_editor) kb_rec.rej(5)
+      return
+    }
+    if (start_editor && start_editor !== active) {
+      kb_rec.rej(5)
+      return key_buttons_dropped(spec.name, 'the focused editor changed during the tap')
+    }
+    const box_pair = key_box_mode(active)
+    const is_box_action = spec.action == 'clear' || (spec.name == 'done' && box_pair)
+    if (spec.action == 'clear' && !box_pair) {
+      if (start_editor) kb_rec.rej(5)
+      return key_buttons_dropped(spec.name, 'clear acts only in the top box')
+    }
+    if ((spec.insert || is_box_action) && composing.has(active)) {
+      if (start_editor) kb_rec.rej(6)
+      return key_buttons_dropped(spec.name, 'composition is in progress')
+    }
+    if (is_box_action) key_clear()
+    key_buttons_timed(spec.name, e, started_at, () => {
+      if (spec.action == 'clear') {
+        try {
+          window._mindbox_clear()
+        } catch (err) {}
+        kb_rec.sent(null, held)
+        return
+      }
+      const res = key_buttons_press(spec, document)
+      kb_rec.sent(res.inserted === false ? false : null, held)
+    })
+  }
   const key_release = (live_key, x, y, e) => {
     if (!key_live.has(live_key)) return
     if (page_mode && page_scroll_timer != null) page_scroll_flush()
     const c = key_live.get(live_key)
     if (!c) return
     key_drop_id(live_key)
-    if (self.disposed || keys.hidden || c.button.hidden || self.away || window._modal_visible?.()) return kb_rec.rej(7)
-    if (page_mode && (lift_overlay() || aside.hidden)) return kb_rec.rej(7)
+    if (!key_can_act(c.button)) return kb_rec.rej(7)
     const held = key_held_ms(c, e, key_buttons_now())
     if (held >= KEY_BUTTONS_HOLD_MS) return kb_rec.rej(3)
     if (typeof x != 'number' || typeof y != 'number' || !key_in_rect(c.rect, x, y) || !key_hit_at(c.button, x, y)) return kb_rec.rej(8)
-    const active = document.activeElement
-    if (!key_buttons_editor(active)) return kb_rec.rej(5)
-    if (c.editor !== active) { kb_rec.rej(5); return key_buttons_dropped(c.spec.name, 'the focused editor changed during the tap') }
-    if (c.spec.insert && composing.has(active)) { kb_rec.rej(6); return key_buttons_dropped(c.spec.name, 'composition is in progress') }
-    key_buttons_timed(c.spec.name, e, c.at, () => {
-      const res = key_buttons_press(c.spec, document)
-      kb_rec.sent(res.inserted === false ? false : null, held)
-    })
+    key_fire(c.button, c.spec, e, c.at, held, c.editor)
   }
   const key_up = e => {
     if (e.type == 'pointerup') {
@@ -1737,15 +1814,7 @@ function key_buttons_create() {
         }
         if (!non_pointer_key_click(e)) return
         if (page_mode && page_scroll_timer != null) page_scroll_flush()
-        if (self.disposed || bar.hidden || button.hidden || self.away || window._modal_visible?.()) return
-        if (page_mode && (lift_overlay() || aside.hidden)) return
-        const active = document.activeElement
-        if (!key_buttons_editor(active)) return
-        if (spec.insert && composing.has(active)) return key_buttons_dropped(spec.name, 'composition is in progress')
-        key_buttons_timed(spec.name, e, null, () => {
-          const res = key_buttons_press(spec, document)
-          kb_rec.sent(res.inserted === false ? false : null, null)
-        })
+        key_fire(button, spec, e, null, null, null)
       })
       // a press on a button is not the app's and takes no focus (the sparkle's rule, and the
       // way the app's own create button keeps the box's focus on a phone): the key goes to
@@ -1764,7 +1833,16 @@ function key_buttons_create() {
     return document.body.appendChild(bar)
   }
   const bar = (self.bar = row('bar', KEY_BUTTONS, 'Keys'))
-  const keys = (self.keys = row('keyboard', KEY_BUTTONS_PARTS.keyboard_row ? KEY_BUTTONS_KEYBOARD_ROW : [], 'Keys above the keyboard'))
+  const keys = (self.keys = row(
+    'keyboard',
+    KEY_BUTTONS_PARTS.keyboard_row
+      ? typeof window._mindbox_clear == 'function'
+        ? KEY_BUTTONS_KEYBOARD_MINDBOX_ROW
+        : KEY_BUTTONS_KEYBOARD_ROW
+      : [],
+    'Keys above the keyboard'
+  ))
+  let done_create = false
   // the reload button: a press reloads the page, through self.reload. It can take the focus, as
   // the sparkle can, so Enter and Space are its own while it has it (the app's window handlers
   // take them otherwise, and its keyup handler cancels a button's own activation): the press
@@ -1926,13 +2004,17 @@ function key_buttons_create() {
   }
 
   // THE KEYBOARD AFTER A TURN (PREVIEW LOOK 16, comparison): works in any window, both scroll
-  // modes. By default MEASURES ONLY: where it would act it logs one fixed-format `kb-turn seen`
-  // line and does nothing else. Acts only after the owner arms one attempt via `/_keys turn`
-  // (page-lifetime in-memory switch, consumed by the attempt; `/_keys turn off` disarms).
-  // Once per stay of an editor in the focus; input, composition, press, held pointer, another
-  // field or a hidden page cancels and resets stages 2/3 so no stale excursion can trigger later.
+  // modes. Measures by default (`kb-turn seen w= ref= h=`, zero blurs, row not hidden); closing
+  // runs only after explicit opt-in via `/_keys turn on` (page-lifetime in-memory switch, never
+  // stored; `/_keys turn off` disables it again). When opted in, from the moment a width excursion
+  // returns to the prior width until the rest verdict (`KEY_BUTTONS_TURN_TRIAL.rest`), the
+  // keyboard row stays hidden so it is never shown in the wrong place first. At the verdict: if
+  // the view still rests clearly short, close the keyboard ONCE (`field.blur()`, no refocus, no
+  // second step) and log `kb-turn close w= ref= h=`; if healthy, show the row. Once per stay of an
+  // editor in the focus; input, composition, press, held pointer, another field, zoom,
+  // non-returning width, or a hidden page cancels and resets stages 2/3 cleanly.
   const turn_pointers = new Set()
-  const turn = { id: 0, field: null, stage: 0, w: null, h: null, back_at: null, armed: null, done: false, busy: false, touching: false, lines: 0 }
+  const turn = { id: 0, field: null, stage: 0, w: null, h: null, back_at: null, armed: null, armed_h: null, done: false, busy: false, touching: false, lines: 0 }
   const turn_width = () => (Number.isFinite(window.innerWidth) && window.innerWidth > 0 ? window.innerWidth : null)
   const turn_scale_ok = () =>
     !!viewport &&
@@ -1950,6 +2032,8 @@ function key_buttons_create() {
     turn_pointers.size > 0 ||
     (!!glass_press && !glass_press.up && glass_press.source != 'mouse') ||
     key_live.size > 0
+  const turn_hiding = () =>
+    !turn.done && key_buttons_turn_on() && !turn_pressing() && ((turn.stage == 2 && turn.back_at != null) || turn.stage == 3)
   const turn_ok = (field, id) =>
     !self.disposed &&
     turn.id === id &&
@@ -1964,54 +2048,57 @@ function key_buttons_create() {
     if (turn.lines++ < 8) console.warn?.('kb-turn ' + text)
   }
   const turn_stop = e => {
+    // check the DOM row's hidden state directly: turn_pointers or window._key_buttons_turn
+    // may already have flipped turn_hiding() false before turn_stop runs, stranding keys hidden
+    const was_hiding = self.shown == 'keyboard' && keys.hidden
     if (e?.type == 'touchstart' || e?.type == 'touchend' || e?.type == 'touchcancel') {
       turn.touching = e.touches ? e.touches.length > 0 : e.type == 'touchstart'
     }
     turn.armed = null
+    turn.armed_h = null
     if (turn.stage >= 2) Object.assign(turn, { stage: 0, w: null, h: null, back_at: null })
     turn.id++
-  }
-  const turn_check = (field, id, was, w0, h0) => {
-    if (self.disposed) return
-    const up = document.activeElement === field && key_buttons_keyboard(window, document, self.tallest).up
-    const hNow = viewport && Number.isFinite(viewport.height) ? Math.round(viewport.height) : 'x'
-    turn_line(`step=1 w=${Math.round(w0)} ref=${Math.round(h0)} h=${was}>${hNow} up=${up ? 1 : 0}`)
-    if (!turn_ok(field, id)) return void self.show()
-    try {
-      field.blur()
-    } catch (e) {}
-    const said = () => {
-      if (self.disposed) return
-      const hEnd = viewport && Number.isFinite(viewport.height) ? Math.round(viewport.height) : 'x'
-      turn_line(`step=2 w=${Math.round(w0)} ref=${Math.round(h0)} h=${hEnd} focus=${document.activeElement === field ? 1 : 0}`)
+    if (was_hiding && !self.disposed && !turn.busy && e?.type != 'focusout' && document.visibilityState != 'hidden') {
+      self.show()
     }
-    later('key_buttons_turn', said, KEY_BUTTONS_TURN_TRIAL.settle)
+  }
+  const turn_settle = (field, id) => {
+    if (self.disposed || turn.id !== id || turn.field !== field || turn.stage != 2 || turn.back_at == null) return
+    self.show()
   }
   const turn_act = (field, id) => {
-    turn.armed = null
-    if (!turn_ok(field, id)) return
-    const was = Math.round(viewport.height)
+    // ignore a stale timer from a cancelled turn so it cannot erase a fresh excursion still away
+    if (turn.id !== id || turn.armed !== id) return
+    const was_hiding = turn_hiding()
+    const ok = turn_ok(field, id)
     const [w0, h0] = [turn.w, turn.h]
-    turn.done = true
-    if (!key_buttons_turn_armed()) {
-      turn_line(`seen w=${Math.round(w0)} ref=${Math.round(h0)} h=${was}`)
+    turn.armed = null
+    turn.armed_h = null
+    if (turn.stage >= 2) Object.assign(turn, { stage: 0, w: null, h: null, back_at: null })
+    if (!ok) {
+      if (was_hiding && !self.disposed) self.show()
       return
     }
-    if (typeof window != 'undefined') window._key_buttons_turn_armed = false
-    caret_cancel()
-    turn.busy = true // the show pass is skipped for the round trip's own two focus events
+    const was = Math.round(viewport.height)
+    turn.done = true
+    if (!key_buttons_turn_on()) {
+      turn_line(`seen w=${Math.round(w0)} ref=${Math.round(h0)} h=${was}`)
+      if (was_hiding && !self.disposed) self.show()
+      return
+    }
+    turn_line(`close w=${Math.round(w0)} ref=${Math.round(h0)} h=${was}`)
+    turn.busy = true // do not count our intentional close in blur_rec_out
     try {
       field.blur()
-      if (!document.activeElement || document.activeElement === document.body) field.focus({ preventScroll: true })
     } catch (e) {}
     turn.busy = false
-    later('key_buttons_turn', () => turn_check(field, id, was, w0, h0), KEY_BUTTONS_TURN_TRIAL.settle)
+    if (!self.disposed && document.activeElement === field) self.show()
   }
   const turn_note = (keyboard, shown) => {
     const field = keyboard.focus ? document.activeElement : null
     if (field !== turn.field) {
       turn.id++
-      Object.assign(turn, { field, stage: 0, w: null, h: null, back_at: null, armed: null, done: false })
+      Object.assign(turn, { field, stage: 0, w: null, h: null, back_at: null, armed: null, armed_h: null, done: false })
     }
     const w = turn_width()
     if (field && keyboard.editor && !turn.done && turn.stage == 1 && w != null && !turn_same_w(w)) {
@@ -2019,8 +2106,9 @@ function key_buttons_create() {
       turn.back_at = null
     }
     if (!field || shown != 'keyboard' || !keyboard.up || !keyboard.editor) {
-      if (turn.armed != null) {
+      if (turn.armed != null || turn.back_at != null) {
         turn.armed = null
+        turn.armed_h = null
         turn.id++
         if (turn.stage >= 2) Object.assign(turn, { stage: 0, w: null, h: null, back_at: null })
       }
@@ -2040,146 +2128,57 @@ function key_buttons_create() {
         turn.back_at = null
       }
     } else if (turn.stage == 2) {
-      if (!turn_same_w(w)) {
+      if (!turn_same_w(w) || !turn_scale_ok()) {
+        if (turn.back_at != null) turn.id++
         turn.back_at = null
-      } else if (turn_scale_ok()) {
+      } else {
         if (turn.back_at == null) turn.back_at = key_buttons_now()
-        if (key_buttons_now() - turn.back_at >= KEY_BUTTONS_TURN_TRIAL.rest) {
+        const left = KEY_BUTTONS_TURN_TRIAL.rest - (key_buttons_now() - turn.back_at)
+        if (left <= 0) {
           Object.assign(turn, { stage: 1, w, h: viewport.height, back_at: null })
         } else if (turn_short()) {
           turn.stage = 3
           turn.armed = ++turn.id
+          turn.armed_h = viewport.height
+          const id = turn.armed
+          later('key_buttons_turn', () => turn_act(field, id), KEY_BUTTONS_TURN_TRIAL.rest)
+        } else {
+          const id = ++turn.id
+          later('key_buttons_turn', () => turn_settle(field, id), left)
         }
       }
     } else if (turn.stage == 3 && turn.armed != null && turn.armed === turn.id) {
-      if (!turn_same_w(w)) {
+      if (!turn_same_w(w) || !turn_scale_ok()) {
         turn.armed = null
+        turn.armed_h = null
         turn.id++
         turn.stage = 2
         turn.back_at = null
-      } else if (turn_scale_ok() && !turn_short()) {
+      } else if (!turn_short()) {
         turn.armed = null
+        turn.armed_h = null
         turn.id++
         turn.stage = 2
         if (turn.back_at == null) turn.back_at = key_buttons_now()
-        if (key_buttons_now() - turn.back_at >= KEY_BUTTONS_TURN_TRIAL.rest) {
+        const left = KEY_BUTTONS_TURN_TRIAL.rest - (key_buttons_now() - turn.back_at)
+        if (left <= 0) {
           Object.assign(turn, { stage: 1, w, h: viewport.height, back_at: null })
+        } else {
+          const id = ++turn.id
+          later('key_buttons_turn', () => turn_settle(field, id), left)
         }
+      } else if (turn.armed_h == null || Math.abs(viewport.height - turn.armed_h) >= 1) {
+        turn.armed_h = viewport.height
+        const id = turn.armed
+        later('key_buttons_turn', () => turn_act(field, id), KEY_BUTTONS_TURN_TRIAL.rest)
       }
     }
-    if (turn.armed == null || turn.armed !== turn.id) return
-    const id = turn.armed
-    later('key_buttons_turn', () => turn_act(field, id), KEY_BUTTONS_TURN_TRIAL.rest)
   }
-
-  // CARET NUDGE TRIAL (in-memory switch via `/_keys caret on|off`; OFF by default).
-  // On a coarse-pointer device, when an app editor gains focus, toggle `style.transform`
-  // (`translateZ(0)` + layout flush) for one animation frame and restore only `style.transform`.
-  // Never reads or writes selection, never runs during composition or press; temporary input
-  // guards are installed before scheduling frame 1 and cleaned up on any failure or completion.
-  const caret_trial = { cancel: null, restore: null, guard_on: false, lines: 0 }
-  const caret_n = x => (typeof x == 'number' && Number.isFinite(x) ? Math.round(x) : 'x')
-  const caret_pressing = () => turn_pressing()
-  const caret_sched = fn => {
-    if (typeof window.requestAnimationFrame == 'function') {
-      const h = window.requestAnimationFrame(fn)
-      return () => window.cancelAnimationFrame?.(h)
-    }
-    const h = setTimeout(fn, 16)
-    h?.unref?.()
-    return () => clearTimeout(h)
-  }
-  const caret_guards = on => {
-    if (caret_trial.guard_on === on) return
-    caret_trial.guard_on = on
-    const op = on ? 'addEventListener' : 'removeEventListener'
-    for (const type of ['keydown', 'beforeinput', 'input']) {
-      document[op](type, caret_cancel, true)
-    }
-  }
-  const caret_cancel = () => {
-    if (caret_trial.cancel) {
-      const stop = caret_trial.cancel
-      caret_trial.cancel = null
-      try {
-        stop()
-      } catch {}
-    }
-    if (caret_trial.restore) {
-      const put_back = caret_trial.restore
-      caret_trial.restore = null
-      try {
-        put_back()
-      } catch {}
-    }
-    caret_guards(false)
-  }
-  const caret_ok = field =>
-    !self.disposed &&
-    key_buttons_caret_on() &&
-    key_buttons_device(window) &&
-    !!field &&
-    document.activeElement === field &&
-    key_buttons_editor(field) &&
-    !field.disabled &&
-    !field.readOnly &&
-    !composing.has(field) &&
-    !caret_pressing() &&
-    document.visibilityState != 'hidden' &&
-    !turn.busy
-  const caret_focus = e => {
-    try {
-      caret_cancel()
-      if (!key_buttons_caret_on() || self.disposed || turn.busy || !key_buttons_device(window)) return
-      const field = e?.target && e.target !== document ? e.target : document.activeElement
-      if (!field || !key_buttons_editor(field) || field.disabled || field.readOnly) return
-      if (composing.has(field) || page_touching || turn.touching || key_live.size > 0) return
-      if (document.visibilityState == 'hidden') return
-      caret_guards(true)
-      caret_trial.cancel = caret_sched(() => {
-        caret_trial.cancel = null
-        try {
-          if (!caret_ok(field)) {
-            caret_cancel()
-            return
-          }
-          const prevTf = field.style?.transform ?? ''
-          if (field.style) field.style.transform = prevTf == 'translateZ(0)' ? 'translate3d(0, 0, 0)' : 'translateZ(0)'
-          void field.offsetHeight
-          caret_trial.restore = () => {
-            if (field.style) field.style.transform = prevTf
-          }
-          caret_trial.cancel = caret_sched(() => {
-            caret_trial.cancel = null
-            try {
-              const put_back = caret_trial.restore
-              caret_trial.restore = null
-              caret_guards(false)
-              if (put_back) put_back()
-              if (!self.disposed && caret_trial.lines++ < 16) {
-                console.warn?.(
-                  `kb-caret in=${caret_n(window.innerWidth)}x${caret_n(window.innerHeight)} vv=${caret_n(viewport?.width)}x${caret_n(viewport?.height)}+${caret_n(viewport?.offsetTop)} sc=${caret_n((viewport?.scale ?? 1) * 100)} ae=${document.activeElement === field ? 1 : 0}`
-                )
-              }
-            } catch {
-              caret_cancel()
-            }
-          })
-        } catch {
-          caret_cancel()
-        }
-      })
-    } catch {
-      caret_cancel()
-    }
-  }
-  self.set_caret = on => {
-    caret_cancel()
-    if (typeof window != 'undefined') window._key_buttons_caret = on === true
-  }
-  self.set_turn = armed => {
-    if (!armed) turn_stop()
-    if (typeof window != 'undefined') window._key_buttons_turn_armed = armed === true
+  self.set_turn = on => {
+    const was_hiding = turn_hiding()
+    if (typeof window != 'undefined') window._key_buttons_turn = on !== false
+    if (!on) turn_stop()
+    if (was_hiding && !turn_hiding() && !self.disposed) self.show()
   }
 
   // the look at the device, the keyboard and the focus: which row shows, and where the
@@ -2199,7 +2198,7 @@ function key_buttons_create() {
       self.shown = shown
     }
     bar.hidden = shown != 'main'
-    keys.hidden = shown != 'keyboard'
+    keys.hidden = shown != 'keyboard' || turn_hiding()
     reloader.hidden = !key_buttons_reload_shown(window, keyboard, shown, KEY_BUTTONS_LOOK)
     // the guest group stands in the strip's own piece where the window has room for the wider
     // piece. Where it has not (a narrower window, a phone's row), the group stands on a second
@@ -2426,16 +2425,21 @@ function key_buttons_create() {
     if (keys.hidden) {
       key_clear(7)
     } else {
-      const layout = key_buttons_keyboard_layout(viewport, KEY_BUTTONS_KEYBOARD_ROW, KEY_BUTTONS_LOOK)
+      const row_specs = key_box_mode(document.activeElement) ? KEY_BUTTONS_KEYBOARD_MINDBOX_ROW : KEY_BUTTONS_KEYBOARD_ROW
+      const layout = key_buttons_keyboard_layout(viewport, row_specs, KEY_BUTTONS_LOOK)
       const shown_keys = new Set(layout.kept.map(s => s.name))
+      const pair = shown_keys.has(KEY_BUTTONS_KEYBOARD_CLEAR.name)
       const first_key = layout.kept[0]?.name ?? null
       const last_key = layout.kept[layout.kept.length - 1]?.name ?? null
       const lead_before = new Set()
       const lead_after = new Set()
+      const apart_keys = new Set()
       for (let i = 1; i < layout.kept.length; i++) {
-        if (!layout.kept[i].lead) continue
-        lead_before.add(layout.kept[i - 1].name)
-        lead_after.add(layout.kept[i].name)
+        if (layout.kept[i].lead) {
+          lead_before.add(layout.kept[i - 1].name)
+          lead_after.add(layout.kept[i].name)
+        }
+        if (layout.kept[i].apart) apart_keys.add(layout.kept[i].name)
       }
       for (const b of keys.children) {
         const name = b.dataset.key
@@ -2449,6 +2453,20 @@ function key_buttons_create() {
         else delete b.dataset.kbBeforeLead
         if (lead_after.has(name)) b.dataset.kbAfterLead = '1'
         else delete b.dataset.kbAfterLead
+        if (apart_keys.has(name)) b.dataset.kbApart = '1'
+        else delete b.dataset.kbApart
+        if (name == KEY_BUTTONS_KEYBOARD_CLEAR.name) {
+          if (pair) b.dataset.kbAction = 'clear'
+          else delete b.dataset.kbAction
+        } else if (name == 'done' && pair !== done_create) {
+          done_create = pair
+          const view_spec = pair ? KEY_BUTTONS_KEYBOARD_CREATE : KEY_BUTTONS_KEYBOARD_DONE
+          b.title = view_spec.title
+          b.setAttribute('aria-label', view_spec.title)
+          b.innerHTML = key_buttons_svg(view_spec.icon)
+          if (pair) b.dataset.kbAction = 'create'
+          else delete b.dataset.kbAction
+        }
       }
       keys.className = layout.spaced ? 'key-buttons keyboard spaced' : 'key-buttons keyboard'
       Object.assign(keys.style, { left: layout.left + 'px', top: layout.top + 'px' })
@@ -3347,10 +3365,10 @@ function key_buttons_create() {
     if (!self.disposed && lift.state == 'placed') document.documentElement.dataset.keyButtonsMoving = ''
     page_scroll_defer(false)
   }
-  // Hide a placed toolbar synchronously BEFORE a Page scroller `scrollTo` jump or history/hash
-  // navigation applies, without disturbing an active touch or toolbar button press (actual
-  // scroll movement still cancels via `lift_moved` / `lift_drag`). Zero geometry reads; arms the
-  // 250 ms rest check unconditionally on hiding so a no-op jump always returns cleanly.
+  // Hide a placed toolbar synchronously BEFORE a Page jump (`mindpage-jump`, scroller `scrollTo`,
+  // or history/hash navigation) applies, without disturbing an active touch or toolbar button
+  // press (actual scroll movement still cancels via `lift_moved` / `lift_drag`). Zero geometry
+  // reads; arms the 250 ms rest check unconditionally on hiding so a no-op jump always returns cleanly.
   const lift_jump = () => {
     if (self.disposed || lift.state != 'placed') return
     if (page_touching || (glass_press?.button && !glass_press.up)) return
@@ -3400,6 +3418,7 @@ function key_buttons_create() {
     [window, 'pageshow', lift_moved],
     [window, 'popstate', lift_jump],
     [window, 'hashchange', lift_jump],
+    [window, KEY_BUTTONS_JUMP_EVENT, lift_jump],
     [document, 'visibilitychange', lift_moved],
     [document, 'focusin', lift_moved, true],
     [document, 'focusout', lift_moved, true],
@@ -3670,13 +3689,8 @@ function key_buttons_create() {
     } catch {}
   }
   const look = () => self.show()
-  const entered = e => {
-    look()
-    caret_focus(e)
-  }
   const comp_start = e => {
     turn_stop(e)
-    caret_cancel()
     if (e?.target) composing.add(e.target)
   }
   const comp_end = e => {
@@ -3687,7 +3701,6 @@ function key_buttons_create() {
     if (!turn.busy) blur_rec_out(e) // preview only
     key_drop_editor(e?.target)
     comp_end(e)
-    caret_cancel()
     if (!turn.busy) turn_stop(e) // a focus that leaves by anything but the round trip itself
     later('key_buttons_focus', look, KEY_BUTTONS_FOCUS_MS)
   }
@@ -3701,7 +3714,7 @@ function key_buttons_create() {
     viewport?.addEventListener('scroll', look)
   }
   device?.addEventListener?.('change', look)
-  document.addEventListener('focusin', entered, true)
+  document.addEventListener('focusin', look, true)
   document.addEventListener('focusout', left, true)
   document.addEventListener('compositionstart', comp_start, true)
   document.addEventListener('compositionend', comp_end, true)
@@ -3785,7 +3798,6 @@ function key_buttons_create() {
     if (self.disposed || made_by_code(e)) return
     turn_pointers.add(key_pid(e))
     turn_stop(e)
-    caret_cancel()
     key_down(e, 'pointer', e.pointerType == 'touch')
     if (e.isPrimary === false) {
       if (glass_press?.rejected) e.stopPropagation()
@@ -3798,7 +3810,6 @@ function key_buttons_create() {
     if (self.disposed || made_by_code(e)) return
     turn_stop(e)
     if (e.type == 'touchstart') {
-      caret_cancel()
       key_down(e, 'touch', true)
       const same_pointer = glass_press && glass_press.source == 'pointer' && glass_press.touch && !glass_press.up
       const extra_finger = e.touches && e.touches.length > 1 && glass_press && !glass_press.up
@@ -3818,7 +3829,6 @@ function key_buttons_create() {
     if (self.disposed || made_by_code(e)) return
     if (e.type == 'mousedown') {
       turn_stop(e)
-      caret_cancel()
       key_down(e, 'mouse', false)
       const same_gesture =
         glass_press &&
@@ -3979,9 +3989,13 @@ function key_buttons_create() {
   const tick_reset = () => {
     tick_at = key_buttons_now()
     tick_front = false
+    // on hide clear held keyboard contacts (preventing stale releases after return) alongside
+    // turn_stop(); on return restore the keyboard row if a hide during the wait left it hidden
     if (document.visibilityState == 'hidden') {
+      key_clear(7)
       turn_stop()
-      caret_cancel()
+    } else if (!self.disposed && self.shown == 'keyboard' && keys.hidden) {
+      self.show()
     }
   } // the page hidden or shown: no measure across it
   document.addEventListener?.('visibilitychange', tick_reset)
@@ -4048,7 +4062,7 @@ function key_buttons_create() {
     page_stop()
     blur_rec_stop() // preview only
     device?.removeEventListener?.('change', look)
-    document.removeEventListener('focusin', entered, true)
+    document.removeEventListener('focusin', look, true)
     document.removeEventListener('focusout', left, true)
     composing.clear()
     document.removeEventListener('compositionstart', comp_start, true)
@@ -4057,7 +4071,6 @@ function key_buttons_create() {
     document.removeEventListener('blur', comp_end, true)
     turn_pointers.clear()
     turn_stop()
-    caret_cancel()
     glass_press = null
     key_clear()
     kb_rec.stop()
@@ -4152,16 +4165,14 @@ function _on_item_change(id, label, prev_label, deleted, remote, dependency) {
   if (held?.item === _this.id) held.items_changed?.()
 }
 
-function key_buttons_caret_on() {
-  return typeof window != 'undefined' && window._key_buttons_caret === true
+// measure by default so an ordinary resize or late drop cannot dismiss a healthy keyboard;
+// closing runs only after explicit opt-in via `/_keys turn on` (page-lifetime, never stored)
+function key_buttons_turn_on() {
+  return typeof window != 'undefined' && window._key_buttons_turn === true
 }
 
-function key_buttons_turn_armed() {
-  return typeof window != 'undefined' && window._key_buttons_turn_armed === true
-}
-
-// => /_keys [caret on|off | turn [on|off]]
-// Page-lifetime-only in-memory trial switches (both off by default, never persisted).
+// => /_keys [turn [on|off]]
+// Page-lifetime-only in-memory switch (off / measure-only by default, never persisted).
 function _on_command__keys(args) {
   try {
     const line = String(args ?? '').trim()
@@ -4172,42 +4183,29 @@ function _on_command__keys(args) {
       } catch {}
     }
     if (!parts.length) {
-      say(
-        `keys: caret ${key_buttons_caret_on() ? 'on' : 'off'}, turn ${key_buttons_turn_armed() ? 'armed' : 'measure'} (use /_keys caret on|off, /_keys turn [off])`
-      )
+      say(`keys: turn ${key_buttons_turn_on() ? 'on' : 'off (measure only)'} (use /_keys turn on|off)`)
       return
     }
-    if (parts[0] == 'caret') {
+    if (parts[0] == 'turn') {
       if (parts.length == 1) {
-        say(`keys caret: ${key_buttons_caret_on() ? 'on' : 'off'} (use /_keys caret on|off)`)
+        say(`keys turn: ${key_buttons_turn_on() ? 'on' : 'off (measure only)'} (use /_keys turn on|off)`)
         return
       }
       if (parts.length == 2 && (parts[1] == 'on' || parts[1] == 'off')) {
         const on = parts[1] == 'on'
-        if (typeof window != 'undefined') window._key_buttons_caret = on
+        if (typeof window != 'undefined') window._key_buttons_turn = on
         const held = typeof window != 'undefined' ? window._key_buttons : null
-        if (held?.item === _this.id) held.set_caret?.(on)
-        console.warn?.(`kb-caret mode=${on ? 1 : 0}`)
-        say(`keys caret: ${on ? 'on' : 'off'}`)
+        if (held?.item === _this.id) held.set_turn?.(on)
+        console.warn?.(`kb-turn on=${on ? 1 : 0}`)
+        say(`keys turn: ${on ? 'on' : 'off (measure only)'}`)
         return
       }
     }
-    if (parts[0] == 'turn') {
-      if (parts.length == 1 || (parts.length == 2 && (parts[1] == 'on' || parts[1] == 'off'))) {
-        const armed = parts.length == 1 || parts[1] == 'on'
-        if (typeof window != 'undefined') window._key_buttons_turn_armed = armed
-        const held = typeof window != 'undefined' ? window._key_buttons : null
-        if (held?.item === _this.id) held.set_turn?.(armed)
-        console.warn?.(`kb-turn armed=${armed ? 1 : 0}`)
-        say(`keys turn: ${armed ? 'armed for one attempt' : 'off (measure only)'}`)
-        return
-      }
-    }
-    say('/_keys: usage: /_keys caret on|off | /_keys turn [off]')
+    say('/_keys: usage: /_keys turn on|off')
     return line ? `/_keys ${line}` : '/_keys'
   } catch (e) {
     try {
-      console.warn?.('kb-caret cmd-err')
+      console.warn?.('kb-turn cmd-err')
     } catch {}
   }
 }
