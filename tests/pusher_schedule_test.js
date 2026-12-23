@@ -59,6 +59,10 @@ function makeWorld({ holdTree = false, items = ['session1'], holdReload = true, 
     branches: {}, // other refs updated (update_branch after a prune)
     fetchCalls: [], // calls reaching sandbox.fetch
     declineWrite: false, // item.write returns false without changing text when true
+    writes: 0, // item.write calls
+    writeTypes: [], // second argument (type) passed to each item.write call
+    modals: [], // _modal calls
+    modalCloses: 0, // _modal_close calls
   }
   const scheduleAt = (fn, delayMs) => {
     scheduled.push({ at: world.now + Math.max(0, delayMs || 0), seq: ++seq, fn })
@@ -254,11 +258,16 @@ function makeWorld({ holdTree = false, items = ['session1'], holdReload = true, 
     setTimeout: fn => world.timers.push(fn),
     _hash_160_sha1: bytes => 'h' + Buffer.from(bytes).toString('hex'),
     _exists: id => !world.deleted.has(id),
-    _modal: async () => 'msg', // truthy: a /prune is confirmed
-    _modal_close: async () => {},
+    _modal: async opts => (world.modals.push(opts), 'msg'), // truthy: a /prune is confirmed
+    _modal_close: async () => {
+      world.modalCloses++
+    },
     _modal_update: () => {},
     alert: msg => world.logs.push(['alert', msg]),
-    _items: () => Object.values(world.items).filter(it => !world.deleted.has(it.id)),
+    _items: label =>
+      Object.values(world.items).filter(
+        it => !world.deleted.has(it.id) && (!label || it.name === label || it.id === label || it.saved_id === label)
+      ),
     Octokit: function () {
       return github
     },
@@ -307,11 +316,13 @@ function makeWorld({ holdTree = false, items = ['session1'], holdReload = true, 
       saving: false,
       store: { _pusher: { auto_push_disabled: false } },
       read: () => '',
-      write: text => {
-        if (world.declineWrite) return false
+      write: (text, type) => {
+        world.writes++
+        world.writeTypes.push(type)
+        if (world.items[id].read_only || world.declineWrite) return false
         if (id === items[0]) world.text = text
         else world.items[id].text = text
-        world.change(false, false, id)
+        setImmediate(() => world.change(false, false, id))
         return true
       },
       eval: () => {},
@@ -1667,20 +1678,235 @@ async function run() {
     check('O5c pull_item retired pending task (0 reads at 30s)', [w.sandbox._this.pending_task('pushable:doc1'), w.reads - readsAfterPull, w.text, w.item.pushable], [false, 0, 'from-repo', false])
   }
   {
-    // O5d (review 1 settlement): pull_item whose write is declined (returns false) does NOT
-    // cancel the pending decision, which still evaluates and marks at 30s
-    const w = makeWorld()
-    w.item.saved_id = 'doc1'
-    w.externalCommit('items/doc1.md', 'from-repo')
-    w.sandbox._this.store.items['doc1'] = { sha: 'old', remote_sha: undefined }
-    w.text = 'local-diff'
-    w.change(false) // P8 arms 30s
-    await flush()
-    w.declineWrite = true
-    await w.sandbox.pull_item(w.item)
-    check('O5d declined pull write keeps pending task and local text', [w.sandbox._this.pending_task('pushable:doc1'), w.text, w.item.pushable], [true, 'local-diff', false])
-    await w.advance(30_000)
-    check('O5d 30s decision still marks after declined pull', [w.item.pushable, w.sandbox._this.pending_task('pushable:doc1')], [true, true])
+    // O5d (review 1 settlement + update_decline follow-up): declined pull write keeps the
+    // armed 30s decision and preserves the mismatch, skips success bookkeeping and last_pull,
+    // passes empty whole-item type '' to item.write, repeats getContent and write on retry,
+    // keeps subsequent edits from pushing over remote (with or without retry), and lets an
+    // accepted retry or small pull succeed as before
+    const catchRejection = async fn => {
+      try {
+        await fn()
+        return null
+      } catch (e) {
+        return e
+      }
+    }
+    const makePullWorld = (localText, remoteText, name = '#doc') => {
+      const w = makeWorld()
+      w.item.saved_id = 'doc1'
+      w.item.name = name
+      const head = w.externalCommit('items/doc1.md', remoteText)
+      w.sandbox._this.global_store.commit_sha = head
+      w.sandbox._this.global_store.tree_sha = w.repo.commits[head].tree
+      w.sandbox._this.store.external_base = false
+      const shaLocal = w.sandbox.github_sha(localText)
+      const shaRemote = w.sandbox.github_sha(remoteText)
+      w.text = localText
+      w.sandbox._this.store.items['doc1'] = { id: 'session1', sha: shaLocal, remote_sha: shaRemote, name }
+      w.item.pushable = true
+      return { w, head, shaLocal, shaRemote }
+    }
+    const checkEditMakesNoPush = async (label, w, nextText, expectedRemote) => {
+      w.text = nextText
+      w.change(false)
+      await flush()
+      await w.sandbox._this.store._push
+      await flush()
+      check(
+        label,
+        [w.commits.length, w.pushed.length, w.fileAtHead('items/doc1.md') === expectedRemote],
+        [0, 0, true]
+      )
+    }
+
+    // armed 30s mark decision survives declined pull_item and still marks at 30s
+    {
+      const w = makeWorld()
+      w.item.saved_id = 'doc1'
+      w.externalCommit('items/doc1.md', 'from-repo')
+      w.sandbox._this.store.items['doc1'] = { sha: 'old', remote_sha: undefined }
+      w.text = 'local-diff'
+      w.change(false) // P8 arms 30s
+      await flush()
+      w.declineWrite = true
+      const pullErr = await catchRejection(() => w.sandbox.pull_item(w.item))
+      const st = w.sandbox._this.store.items['doc1']
+      check('O5d declined pull write keeps pending task and local text', [w.sandbox._this.pending_task('pushable:doc1'), w.text, w.item.pushable], [true, 'local-diff', false])
+      check(
+        'O5d declined pull_item preserves mismatch, skips success log, passes empty write type, and rejects with refusal',
+        [
+          st.sha,
+          st.remote_sha,
+          st.sha !== st.remote_sha,
+          w.writeTypes,
+          w.logs.some(([k, m]) => k === 'log' && m.includes('pulled ')),
+          pullErr?.message ?? null,
+        ],
+        ['old', undefined, true, [''], false, 'the large write to chat was declined. The item was not replaced.']
+      )
+      await w.advance(30_000)
+      check('O5d 30s decision still marks after declined pull', [w.item.pushable, w.sandbox._this.pending_task('pushable:doc1')], [true, true])
+    }
+
+    const LARGE = 524_288
+    const A = '#doc\nlocal version A'
+    const B = '#doc\n' + 'b'.repeat(LARGE - 5)
+    const smallB = '#doc\nremote version B'
+    check('O5d fixture remote B has 524,288 UTF-16 code units', B.length, LARGE)
+
+    // baseline without declined pull: editing A makes zero pushes and leaves remote intact
+    {
+      const { w } = makePullWorld(A, smallB)
+      await checkEditMakesNoPush(
+        'O5d baseline without declined pull: editing A makes zero pushes and keeps remote',
+        w,
+        A + '\nedit-without-pull',
+        smallB
+      )
+    }
+
+    // declined /pull -> immediate edit (without retry) makes zero pushes over remote
+    {
+      const { w } = makePullWorld(A, smallB)
+      w.declineWrite = true
+      await catchRejection(() => w.sandbox._on_command_pull('#doc'))
+      await flush()
+      await checkEditMakesNoPush(
+        'O5d next edit without retry after declined /pull makes zero pushes and keeps remote',
+        w,
+        A + '\nedit-without-retry',
+        smallB
+      )
+    }
+
+    // one boundary-sized (524,288-unit) fixture: marked refusal -> same-tab retry (calls
+    // getContent and write again) -> next edit -> accepted retry
+    {
+      const { w, head, shaLocal: shaA, shaRemote: shaB } = makePullWorld(A, B)
+      const expectedMsg = 'the large write to #doc was declined. The item was not replaced.'
+      w.declineWrite = true
+      const cmdErr = await catchRejection(() => w.sandbox._on_command_pull('#doc'))
+      await flush()
+      const st = w.sandbox._this.store.items['doc1']
+      check('O5d /pull declined large write leaves local text A unchanged', w.text === A, true)
+      check("O5d /pull passes whole-item empty type '' to item.write", w.writeTypes, [''])
+      check(
+        'O5d /pull declined large write preserves hash mismatch (no equal hashes booked)',
+        [st.sha === shaA, st.remote_sha === shaB, st.sha !== st.remote_sha, st.sha === shaB],
+        [true, true, true, false]
+      )
+      check('O5d /pull declined large write keeps pushable mark', w.item.pushable, true)
+      check('O5d /pull declined large write does not note last_pull', 'heads/last_pull' in w.branches, false)
+      check(
+        'O5d /pull declined large write skips success log, closes modal, adds no alert, and reports refusal',
+        [
+          w.logs.some(([k, m]) => k === 'log' && m.includes('pulled ')),
+          w.logs.some(([k, m]) => k === 'error' && m.includes('pull failed for #doc') && m.includes(expectedMsg)),
+          w.logs.some(([k]) => k === 'alert'),
+          cmdErr?.message ?? null,
+          w.modals.length,
+          w.modalCloses,
+        ],
+        [false, true, false, expectedMsg, 1, 1]
+      )
+
+      // same-tab retry while still declined: counts another getContent read and another write call
+      const readsBeforeRetry = w.reads
+      const writesBeforeRetry = w.writes
+      const retryErr = await catchRejection(() => w.sandbox._on_command_pull('#doc'))
+      await flush()
+      check(
+        'O5d same-tab retry after declined /pull calls getContent and item.write again',
+        [
+          w.reads - readsBeforeRetry,
+          w.writes - writesBeforeRetry,
+          w.writeTypes.at(-1) === '',
+          retryErr?.message ?? null,
+          w.text === A,
+          st.sha === shaA && st.remote_sha === shaB,
+          w.item.pushable,
+          'heads/last_pull' in w.branches,
+        ],
+        [1, 1, true, expectedMsg, true, true, true, false]
+      )
+
+      // next edit of A after declined /pull and retry: makes zero pushes over remote B
+      await checkEditMakesNoPush(
+        'O5d next edit after declined /pull and retry makes zero pushes and keeps remote B',
+        w,
+        A + '\nedit-after-retry',
+        B
+      )
+
+      // same-tab retry when write accepts: calls getContent and write again, replaces text with B,
+      // reconciles hashes, clears mark, notes last_pull, logs success, retires pending mark check
+      const readsBeforeAccept = w.reads
+      const writesBeforeAccept = w.writes
+      w.logs.length = 0
+      w.declineWrite = false
+      await w.sandbox._on_command_pull('#doc')
+      await flush()
+      const readsAfterAccept = w.reads
+      await w.advance(30_000)
+      check(
+        'O5d accepted retry after declined /pull succeeds like a first pull',
+        [
+          readsAfterAccept - readsBeforeAccept,
+          w.writes - writesBeforeAccept,
+          w.writeTypes.at(-1) === '',
+          w.text === B,
+          st.sha === shaB && st.remote_sha === shaB,
+          w.item.pushable,
+          w.branches['heads/last_pull'] ?? null,
+          w.logs.some(([k, m]) => k === 'log' && m.includes('pulled #doc')),
+          w.logs.some(([k]) => k === 'warn' || k === 'error'),
+          w.sandbox._this.pending_task('pushable:doc1'),
+          w.reads - readsAfterAccept,
+        ],
+        [1, 1, true, true, true, false, head, true, false, false, 0]
+      )
+    }
+
+    // read-only refusal preserves mismatch and does not misreport a large write
+    {
+      const { w, shaLocal: shaA, shaRemote: shaSmallB } = makePullWorld(A, smallB)
+      w.item.read_only = true
+      const roErr = await catchRejection(() => w.sandbox.pull_item(w.item))
+      const st = w.sandbox._this.store.items['doc1']
+      check(
+        'O5d read-only refusal keeps mismatch and reports read-only',
+        [
+          w.text === A,
+          st.sha === shaA && st.remote_sha === shaSmallB,
+          w.writeTypes,
+          w.logs.some(([k, m]) => k === 'log' && m.includes('pulled ')),
+          roErr?.message ?? null,
+        ],
+        [true, true, [''], false, 'write to #doc was refused (read-only). The item was not replaced.']
+      )
+    }
+
+    // accepted /pull of a smaller item stays unchanged (no warnings, hashes equal, mark cleared, last_pull noted)
+    {
+      const smallRemote = '#small\nremote small'
+      const { w, head, shaRemote: shaSmall } = makePullWorld('#small\nlocal small', smallRemote, '#small')
+      await w.sandbox._on_command_pull('#small')
+      await flush()
+      const st = w.sandbox._this.store.items['doc1']
+      check(
+        'O5d accepted /pull of smaller item writes text with empty type, reconciles hashes, clears mark, notes last_pull, no warnings',
+        [
+          w.text,
+          w.writeTypes,
+          st.sha === shaSmall && st.remote_sha === shaSmall,
+          w.item.pushable,
+          w.branches['heads/last_pull'] ?? null,
+          w.logs.some(([k, m]) => k === 'log' && m.includes('pulled #small')),
+          w.logs.some(([k]) => k === 'warn' || k === 'error'),
+        ],
+        [smallRemote, [''], true, false, head, true, false]
+      )
+    }
   }
 
   // H1..H14: reload holds (window._hold_reload) for every owed push and deletion
