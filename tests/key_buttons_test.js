@@ -10372,7 +10372,8 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
         createElementNS: (_ns, tag) => new FakeNode(tag),
         querySelector: sel => (sel == '.items' ? itemsEl : loadingOpen && sel.includes('.loading.visible') ? new FakeNode('div') : null),
       })
-      const pView = Object.assign(new FakeNode('viewport'), { offsetLeft: 0 })
+      const pView = new FakeNode('viewport')
+      trackProp(pView, 'offsetLeft', 0)
       trackProp(pView, 'width', opts.w ?? 669)
       trackProp(pView, 'height', opts.vh ?? (opts.ih ?? 931))
       trackProp(pView, 'scale', 1)
@@ -10588,6 +10589,8 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
         resetScrollReads: () => { scrollReads = 0 },
         setModal: v => { modalOpen = !!v },
         setLoading: v => { loadingOpen = !!v },
+        setHasFocus: v => { hasFocus = !!v },
+        itemRec,
         callScrollTo, flushMicrotasks,
         mkField, advance, flushRaf,
       }
@@ -10762,7 +10765,25 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
         if (trigger == 'event') e.pWin.fire('mindpage-jump')
         else if (trigger == 'popstate') e.pWin.fire('popstate')
         else if (trigger == 'hashchange') e.pWin.fire('hashchange')
-        else if (trigger == 'real_scroll') {
+        else if (trigger == 'real_scroll' || trigger == 'real_scroll_blur' || trigger == 'real_scroll_hide' || trigger == 'real_scroll_put') {
+          if (trigger == 'real_scroll_blur') {
+            e.setHasFocus(false)
+            e.pWin.fire('blur')
+            e.setHasFocus(true)
+            e.pWin.fire('focus')
+          } else if (trigger == 'real_scroll_hide') {
+            e.pDoc.visibilityState = 'hidden'
+            e.pDoc.fire('visibilitychange')
+            e.pDoc.visibilityState = 'visible'
+            e.pDoc.fire('visibilitychange')
+          } else if (trigger == 'real_scroll_put') {
+            e.pWin._focused = false
+            e.pWin.fire('focus')
+            e.advance(60)
+            e.pWin._focused = true
+            e.pWin.fire('focus')
+            e.advance(60)
+          }
           e.pView.pageTop = 650
           e.pWin.scrollY = 650
           e.pWin.fire('scroll')
@@ -10793,9 +10814,18 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
       eTouch.ctrl.dispose()
 
       check(
-        'page lift jump preserves active toolbar press: no-op mindpage-jump, popstate & hashchange during pressed Top keep placed & deliver all 6 shortcut events, page touch blocks jump hide, and real scroll still cancels press',
-        [runPressReplay('event'), runPressReplay('popstate'), runPressReplay('hashchange'), runPressReplay('real_scroll'), stateDuringTouch],
-        [['placed', 6], ['placed', 6], ['placed', 6], ['away', 0], 'placed']
+        'page lift jump preserves active toolbar press: no-op mindpage-jump, popstate & hashchange during pressed Top keep placed & deliver all 6 shortcut events, page touch blocks jump hide, and real scroll (uninterrupted or after blur/hide/put-away) cancels press with 0 events',
+        [
+          runPressReplay('event'),
+          runPressReplay('popstate'),
+          runPressReplay('hashchange'),
+          runPressReplay('real_scroll'),
+          runPressReplay('real_scroll_blur')[1],
+          runPressReplay('real_scroll_hide')[1],
+          runPressReplay('real_scroll_put')[1],
+          stateDuringTouch,
+        ],
+        [['placed', 6], ['placed', 6], ['placed', 6], ['away', 0], 0, 0, 0, 'placed']
       )
     }
 
@@ -11196,6 +11226,1071 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
       )
     }
 
+
+    // Plain width-change turn rule (always on, fake clock, Body & Page)
+    {
+      const setSize = (e, w, ih, vh, scale = 1, fireWin = true, fireView = true) => {
+        e.pWin.innerWidth = w
+        e.pWin.innerHeight = ih
+        e.root.clientWidth = w
+        e.root.clientHeight = ih
+        e.pView.width = w
+        e.pView.height = vh
+        e.pView.scale = scale
+        if (fireWin) e.pWin.fire('resize')
+        if (fireView) e.pView.fire('resize')
+      }
+      const mkTurn = (pageMode, fieldId = 'textarea-mindbox') => {
+        const e = mkNextEnv({ pageMode, w: 669, ih: 931, vh: 536 })
+        const f = e.mkField(fieldId)
+        f.focus()
+        return { e, f }
+      }
+
+      // 14a. Always on after load and after item replacement with no command at all, no switch/command/warnings/storage (Body & Page)
+      {
+        const out = []
+        for (const pageMode of [false, true]) {
+          const e0 = mkNextEnv({ pageMode, w: 669, ih: 931, vh: 536 })
+          const noSwitch = [
+            vm.runInContext('typeof _on_command__keys', e0.ctx),
+            typeof e0.ctrl.turn_on,
+            typeof e0.ctrl.set_turn,
+          ]
+          const f0 = e0.mkField('textarea-mindbox')
+          f0.focus()
+          setSize(e0, 469, 649, 408)
+          const afterLoad = [
+            f0.blurCount,
+            e0.pDoc.activeElement === f0,
+            e0.ctrl.shown,
+            e0.ctrl.bar.hidden,
+            e0.ctrl.keys.hidden,
+            e0.warns.length,
+            e0.storageOps.length,
+          ]
+
+          // Item replacement: held contact and pending turn on old controller do not survive; new controller is active with no command
+          f0.focus()
+          e0.pDoc.fire('pointerdown', { target: e0.pDoc.body, pointerId: 9, pointerType: 'touch', isPrimary: true, clientX: 50, clientY: 50 })
+          e0.pDoc.fire('touchstart', { target: e0.pDoc.body, touches: [{ clientX: 50, clientY: 50 }] })
+          setSize(e0, 669, 931, 931) // pending & held contact on old controller
+          e0.ctrl.dispose()
+          const ctrl2 = vm.runInContext('key_buttons_create()', e0.ctx)
+          const noSwitch2 = [typeof ctrl2.turn_on, typeof ctrl2.set_turn]
+          setSize(e0, 669, 931, 536) // keyboard up under new controller -> anchors at 669, 0 blurs from old pending
+          const afterReplaceAnchor = [f0.blurCount, e0.pDoc.activeElement === f0, ctrl2.shown, e0.warns.length]
+          setSize(e0, 469, 649, 408) // turn under new controller -> blurs once with no command
+          const afterReplaceTurn = [
+            f0.blurCount,
+            e0.pDoc.activeElement === f0,
+            ctrl2.shown,
+            ctrl2.bar.hidden,
+            ctrl2.keys.hidden,
+            e0.warns.length,
+            e0.storageOps.length,
+          ]
+          ctrl2.dispose()
+
+          out.push([noSwitch, afterLoad, noSwitch2, afterReplaceAnchor, afterReplaceTurn])
+        }
+        const expRow = [
+          ['undefined', 'undefined', 'undefined'],
+          [1, false, 'main', false, true, 0, 0],
+          ['undefined', 'undefined'],
+          [1, true, 'keyboard', 0],
+          [2, false, 'main', false, true, 0, 0],
+        ]
+        check(
+          'plain turn rule always on after load & item replacement (Body & Page): no /_keys command or switch methods exist, active immediately with zero warnings or storage, and pending state never crosses replacement',
+          out,
+          [expRow, expRow]
+        )
+      }
+
+      // 14b. Replay 1: owner 05:51 trace (held passive touch on split leg + 587 ms transient down on return leg), Body & Page
+      {
+        const out = []
+        for (const pageMode of [false, true]) {
+          const { e, f } = mkTurn(pageMode, 'textarea-mindbox')
+          // Leg 1: upright 669/536 -> passive touch down -> split 469/408 at +351 ms -> release at +15 ms
+          e.pDoc.fire('pointerdown', { target: e.pDoc.body, pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 50, clientY: 50 })
+          e.pDoc.fire('touchstart', { target: e.pDoc.body, touches: [{ clientX: 50, clientY: 50 }] })
+          e.advance(351)
+          setSize(e, 469, 649, 408)
+          const whileHeld = [f.blurCount, e.ctrl.shown, e.ctrl.keys.hidden, e.warns.length]
+          e.advance(15)
+          e.pDoc.fire('pointerup', { target: e.pDoc.body, pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 50, clientY: 50 })
+          const afterPtrUpOnly = f.blurCount
+          e.pDoc.fire('touchend', { target: e.pDoc.body, touches: [] })
+          const afterRelease = [f.blurCount, e.pDoc.activeElement === f, e.ctrl.shown, e.ctrl.bar.hidden, e.ctrl.keys.hidden, e.warns.length]
+
+          // Deliberate refocus in split view at 469/408 reseeds anchor at 469
+          e.advance(400)
+          f.focus()
+          const reseeded = [f.blurCount, e.ctrl.shown, e.ctrl.keys.hidden]
+
+          // Leg 2: +10000 ms return to 669/863 (keyboard & row transiently DOWN for 587 ms), then 669/200 (UP), then 669/262
+          e.advance(10000)
+          setSize(e, 669, 931, 863)
+          const whileDown = [f.blurCount, e.ctrl.shown, e.warns.length]
+          e.advance(587)
+          setSize(e, 669, 931, 200)
+          const afterReturn = [f.blurCount, e.pDoc.activeElement === f, e.ctrl.shown, e.ctrl.bar.hidden, e.ctrl.keys.hidden, e.warns.length]
+          e.advance(655)
+          setSize(e, 669, 931, 262)
+          const afterSettle = [f.blurCount, e.warns.length]
+          e.ctrl.dispose()
+          out.push([whileHeld, afterPtrUpOnly, afterRelease, reseeded, whileDown, afterReturn, afterSettle])
+        }
+        const exp = [
+          [0, 'keyboard', false, 0],
+          0,
+          [1, false, 'main', false, true, 0],
+          [1, 'keyboard', false],
+          [1, 'main', 0],
+          [2, false, 'main', false, true, 0],
+          [2, 0],
+        ]
+        check(
+          'plain turn rule 05:51 trace replay (Body & Page): holds across passive touch and releases into one blur on split leg, reseeds at 469 on deliberate refocus, holds across 587 ms transient down and blurs immediately on return leg',
+          out,
+          [exp, exp]
+        )
+      }
+
+      // 14c. Replay 2: last night's transientReturn sequence (item editor, split -> refocus 469 -> return -> +300 scroll / +776 resize), Body & Page
+      {
+        const out = []
+        for (const pageMode of [false, true]) {
+          const { e, f } = mkTurn(pageMode, 'textarea-item-1')
+          setSize(e, 469, 649, 340)
+          const afterSplit = [f.blurCount, e.pDoc.activeElement === f, e.ctrl.shown, e.warns.length]
+          f.focus()
+          const reseeded = [f.blurCount, e.ctrl.shown]
+          setSize(e, 669, 931, 462)
+          const afterReturn = [f.blurCount, e.pDoc.activeElement === f, e.ctrl.shown, e.warns.length]
+          e.advance(300)
+          e.pView.height = 200
+          e.pView.fire('scroll')
+          e.advance(476)
+          setSize(e, 669, 931, 262)
+          const afterLater = [f.blurCount, e.warns.length]
+          e.ctrl.dispose()
+          out.push([afterSplit, reseeded, afterReturn, afterLater])
+        }
+        const exp = [
+          [1, false, 'main', 0],
+          [1, 'keyboard'],
+          [2, false, 'main', 0],
+          [2, 0],
+        ]
+        check(
+          'plain turn rule last-night transientReturn replay (Body & Page): editing item closes immediately on split 669->469, reseeds at 469 on deliberate refocus, closes immediately on return 469->669 with zero further blurs at +300/+776 ms',
+          out,
+          [exp, exp]
+        )
+      }
+
+      // 14d. Tolerance (2 vs 3 px), non-ratcheting (1 px steps), height-only, prior eligibility required (Body & Page)
+      {
+        const out = []
+        for (const pageMode of [false, true]) {
+          // Height-only + +-2 px ignored + +3 px blurs
+          const { e, f } = mkTurn(pageMode, 'textarea-mindbox')
+          setSize(e, 669, 931, 310)
+          setSize(e, 669, 931, 460)
+          const heightOnly = f.blurCount
+          setSize(e, 671, 931, 460)
+          setSize(e, 667, 931, 460)
+          const within2 = f.blurCount
+          setSize(e, 672, 931, 460)
+          const plus3 = [f.blurCount, e.pDoc.activeElement === f, e.warns.length]
+          // -3 px from fresh anchor 672 -> 669
+          f.focus()
+          setSize(e, 669, 931, 460)
+          const minus3 = [f.blurCount, e.pDoc.activeElement === f, e.warns.length]
+          e.ctrl.dispose()
+
+          // Non-ratcheting: 669 -> 670 -> 671 -> 672 must blur at 672 (3 px from 669)
+          const r = mkTurn(pageMode, 'textarea-mindbox')
+          setSize(r.e, 670, 931, 536)
+          const r1 = r.f.blurCount
+          setSize(r.e, 671, 931, 536)
+          const r2 = r.f.blurCount
+          setSize(r.e, 672, 931, 536)
+          const r3 = [r.f.blurCount, r.e.pDoc.activeElement === r.f, r.e.warns.length]
+          r.e.ctrl.dispose()
+
+          // Prior eligibility required: keyboard goes down at 669, rotates to 469 while down, then keyboard opens at 469 -> 0 blurs
+          const p = mkTurn(pageMode, 'textarea-mindbox')
+          setSize(p.e, 669, 931, 931)
+          setSize(p.e, 469, 649, 649)
+          setSize(p.e, 469, 649, 408)
+          const priorNeeded = [p.f.blurCount, p.e.warns.length]
+          // Now anchored at 469 -> rotating to 669 blurs
+          setSize(p.e, 669, 931, 536)
+          const afterRebase = [p.f.blurCount, p.e.pDoc.activeElement === p.f, p.e.warns.length]
+          p.e.ctrl.dispose()
+
+          out.push([heightOnly, within2, plus3, minus3, [r1, r2, r3], priorNeeded, afterRebase])
+        }
+        const exp = [
+          0,
+          0,
+          [1, false, 0],
+          [2, false, 0],
+          [0, 0, [1, false, 0]],
+          [0, 0],
+          [1, false, 0],
+        ]
+        check(
+          'plain turn rule tolerance & non-ratcheting (Body & Page): ignores height-only and +-2 px, blurs at +-3 px, never ratchets anchor on 1 px steps, and requires prior eligibility',
+          out,
+          [exp, exp]
+        )
+      }
+
+      // 14e. Once per focus (ignored blur), synchronous reentry & throw guard, stale callbacks, zero warnings,
+      //      scroll listeners, and exact look/scroll read costs when idle vs active (Body & Page)
+      {
+        const out = []
+        for (const pageMode of [false, true]) {
+          // Ignored blur: stays focused, no retry on further width changes, row stays visible
+          const { e, f } = mkTurn(pageMode, 'textarea-mindbox')
+          f.blur = function () { this.blurCount++ }
+          setSize(e, 469, 649, 408)
+          const ig1 = [f.blurCount, e.pDoc.activeElement === f, e.ctrl.shown, e.ctrl.keys.hidden, e.warns.length]
+          setSize(e, 360, 649, 408)
+          setSize(e, 669, 931, 536)
+          const ig2 = [f.blurCount, e.warns.length]
+          e.ctrl.dispose()
+
+          // Synchronous reentry + throw inside blur(): guarded once, busy clears in finally so next focus still works
+          const re = mkTurn(pageMode, 'textarea-mindbox')
+          let reentered = 0
+          const origBlur = re.f.blur.bind(re.f)
+          re.f.blur = function () {
+            this.blurCount++
+            reentered++
+            re.e.ctrl.show()
+            throw new Error('blur boom')
+          }
+          setSize(re.e, 469, 649, 408)
+          setSize(re.e, 360, 649, 408)
+          // Restore normal blur, leave focus and refocus at 360 -> rotating to 669 blurs (busy was not stuck)
+          re.f.blur = origBlur
+          re.e.pDoc.activeElement = re.e.pDoc.body
+          re.e.pDoc.fire('focusout', { target: re.f, relatedTarget: null })
+          re.f.focus()
+          setSize(re.e, 669, 931, 536)
+          const reRes = [re.f.blurCount, reentered, re.e.pDoc.activeElement === re.f, re.e.warns.length]
+          re.e.ctrl.dispose()
+
+          // Stale focusout timer callback after dispose causes zero blurs
+          const st = mkTurn(pageMode, 'textarea-mindbox')
+          st.f.blur()
+          st.e.ctrl.dispose()
+          st.e.advance(200)
+          const staleRes = [st.f.blurCount, st.e.warns.length]
+
+          // Zero warnings across 10 consecutive turn blurs
+          const quiet = mkTurn(pageMode, 'textarea-mindbox')
+          const widths = [469, 669, 469, 669, 469, 669, 469, 669, 469, 669]
+          for (const w of widths) {
+            setSize(quiet.e, w, w < 500 ? 649 : 931, w < 500 ? 408 : 536)
+            quiet.f.focus()
+          }
+          const quietRes = [quiet.f.blurCount, quiet.e.warns.length]
+          const winScrollCount = (quiet.e.pWin.listeners.scroll ?? []).length
+          const viewScrollCount = (quiet.e.pView.listeners.scroll ?? []).length
+          quiet.e.ctrl.dispose()
+
+          // Instrument all viewport/window reads and layout-forcing reads in both layouts (idle vs active)
+          const probeReads = setup => {
+            const env = mkNextEnv({ pageMode, w: 669, ih: 931, vh: setup.vh })
+            const counts = { win: 0, view: 0, innerWidth: 0, scale: 0, layout: 0 }
+            const spy = (obj, prop, bucket, extra) => {
+              const d = Object.getOwnPropertyDescriptor(obj, prop)
+              Object.defineProperty(obj, prop, {
+                configurable: true,
+                enumerable: true,
+                get() {
+                  counts[bucket]++
+                  if (extra) counts[extra]++
+                  return d.get.call(this)
+                },
+                set(v) { d.set.call(this, v) },
+              })
+            }
+            if (setup.focus) {
+              const fld = env.mkField('textarea-mindbox')
+              fld.focus()
+              if (setup.dropAfterUp) {
+                env.pView.height = 931
+                env.pView.fire('resize')
+              }
+            } else {
+              env.ctrl.show()
+            }
+            spy(env.pWin, 'innerWidth', 'win', 'innerWidth')
+            spy(env.pWin, 'innerHeight', 'win')
+            spy(env.pWin, 'scrollY', 'win')
+            spy(env.pView, 'width', 'view')
+            spy(env.pView, 'height', 'view')
+            spy(env.pView, 'scale', 'view', 'scale')
+            spy(env.pView, 'offsetLeft', 'view')
+            spy(env.pView, 'offsetTop', 'view')
+            spy(env.pView, 'pageTop', 'view')
+            for (const prop of ['clientWidth', 'clientHeight', 'scrollHeight']) spy(env.root, prop, 'layout')
+            for (const el of [env.ctrl.bar, env.ctrl.keys]) {
+              const orig = el.getBoundingClientRect
+              el.getBoundingClientRect = () => { counts.layout++; return orig() }
+            }
+            const reset = () => {
+              counts.win = 0; counts.view = 0; counts.innerWidth = 0; counts.scale = 0; counts.layout = 0
+              env.resetScrollReads()
+            }
+            reset()
+            env.ctrl.show()
+            const showSnap = [counts.win + counts.view, counts.innerWidth, counts.scale, counts.layout]
+            reset()
+            env.pWin.fire('scroll')
+            env.pView.fire('scroll')
+            const scrollSnap = [env.scrollReads(), counts.layout]
+            env.ctrl.dispose()
+            return [showSnap, scrollSnap]
+          }
+
+          const idleNoFocus = probeReads({ vh: 931, focus: false })
+          const idleKbDown = probeReads({ vh: 931, focus: true })
+          const idleAfterDown = probeReads({ vh: 536, focus: true, dropAfterUp: true })
+          const activeKbUp = probeReads({ vh: 536, focus: true })
+
+          out.push([
+            ig1, ig2, reRes, staleRes, quietRes,
+            [winScrollCount, viewScrollCount],
+            idleNoFocus, idleKbDown, idleAfterDown, activeKbUp,
+          ])
+        }
+        check(
+          'plain turn rule once per focus, reentry/throw, stale callbacks, zero warnings & look/scroll read costs (Body & Page): idle adds 0 reads (11 show / 11 Body scroll / 0 Page scroll), active adds 2 non-layout reads (17 Body / 19 Page show, 17 Body / 0 Page scroll), 0 tracked layout reads, 0 added scroll listeners',
+          out,
+          [
+            // Body (pageMode: false)
+            [
+              [1, true, 'keyboard', false, 0],
+              [1, 0],
+              [2, 1, false, 0],
+              [1, 0],
+              [10, 0],
+              [0, 1],
+              [[11, 4, 2, 0], [11, 0]],
+              [[11, 4, 2, 0], [11, 0]],
+              [[11, 4, 2, 0], [11, 0]],
+              [[17, 4, 3, 0], [17, 0]],
+            ],
+            // Page (pageMode: true)
+            [
+              [1, true, 'keyboard', false, 0],
+              [1, 0],
+              [2, 1, false, 0],
+              [1, 0],
+              [10, 0],
+              [1, 1],
+              [[11, 4, 2, 0], [0, 0]],
+              [[11, 4, 2, 0], [0, 0]],
+              [[11, 4, 2, 0], [0, 0]],
+              [[19, 4, 3, 0], [0, 0]],
+            ],
+          ]
+        )
+      }
+
+      // 14f. Pending bound expiry (<= 1000 ms acts, > 1000 ms expires & rebases, intermediate resize never extends bound), Body & Page
+      {
+        const out = []
+        for (const pageMode of [false, true]) {
+          // Exact 1000 ms boundary still blurs
+          const a = mkTurn(pageMode, 'textarea-mindbox')
+          setSize(a.e, 469, 649, 649) // down -> pending at t=0
+          a.e.advance(1000)
+          setSize(a.e, 469, 649, 408) // up at t=1000 -> blurs
+          const at1000 = [a.f.blurCount, a.e.pDoc.activeElement === a.f, a.e.warns.length]
+          a.e.ctrl.dispose()
+
+          // 1001 ms with intermediate resize at 400 ms MUST expire (never extend) and rebase to 480
+          const b = mkTurn(pageMode, 'textarea-mindbox')
+          setSize(b.e, 469, 649, 649) // down -> pending at t=0
+          b.e.advance(400)
+          setSize(b.e, 480, 649, 649) // second resize must NOT extend pend_at
+          b.e.advance(601) // total 1001 ms from first change
+          setSize(b.e, 480, 649, 408) // up -> expired, rebases to 480
+          const at1001 = [b.f.blurCount, b.e.warns.length]
+          // Confirm rebased to 480: 480 -> 483 blurs
+          setSize(b.e, 483, 649, 408)
+          const afterRebase = [b.f.blurCount, b.e.pDoc.activeElement === b.f, b.e.warns.length]
+          b.e.ctrl.dispose()
+
+          // Held touch released at 1001 ms also expires
+          const c = mkTurn(pageMode, 'textarea-mindbox')
+          c.e.pDoc.fire('touchstart', { target: c.e.pDoc.body, touches: [{ clientX: 50, clientY: 50 }] })
+          setSize(c.e, 469, 649, 408)
+          c.e.advance(1001)
+          c.e.pDoc.fire('touchend', { target: c.e.pDoc.body, touches: [] })
+          const heldExpired = [c.f.blurCount, c.e.warns.length]
+          c.e.ctrl.dispose()
+
+          out.push([at1000, at1001, afterRebase, heldExpired])
+        }
+        const exp = [
+          [1, false, 0],
+          [0, 0],
+          [1, false, 0],
+          [0, 0],
+        ]
+        check(
+          'plain turn rule pending bound expiry (Body & Page): acts at 1000 ms, expires lazily at 1001 ms without extending on intermediate resizes, rebases cleanly, and expires held touches',
+          out,
+          [exp, exp]
+        )
+      }
+
+      // 14g. All discard & veto conditions (Body & Page)
+      {
+        const out = []
+        for (const pageMode of [false, true]) {
+          // Helper: enter pending via transient down (669 -> 469 down), run veto(e, f), then bring keyboard up at 469 -> expect 0 blurs
+          const testPendingVeto = veto => {
+            const { e, f } = mkTurn(pageMode, 'textarea-mindbox')
+            setSize(e, 469, 649, 649) // pending
+            veto(e, f)
+            setSize(e, 469, 649, 408) // keyboard up at 469
+            const res = [f.blurCount, e.warns.length]
+            e.ctrl.dispose()
+            return res
+          }
+
+          const vReturnTol = testPendingVeto(e => { setSize(e, 668, 931, 931) }) // back within 2 px (still down)
+          const vPtrDown = testPendingVeto(e => {
+            e.pDoc.fire('pointerdown', { target: e.pDoc.body, pointerId: 2, pointerType: 'touch', isPrimary: true, clientX: 40, clientY: 40 })
+            e.pDoc.fire('pointerup', { target: e.pDoc.body, pointerId: 2, pointerType: 'touch', isPrimary: true, clientX: 40, clientY: 40 })
+          })
+          const vTouchStart = testPendingVeto(e => {
+            e.pDoc.fire('touchstart', { target: e.pDoc.body, touches: [{ clientX: 40, clientY: 40 }] })
+            e.pDoc.fire('touchend', { target: e.pDoc.body, touches: [] })
+          })
+          const vMouseDown = testPendingVeto(e => {
+            e.pDoc.fire('mousedown', { target: e.pDoc.body, clientX: 40, clientY: 40 })
+          })
+          const vContextMenu = testPendingVeto(e => {
+            e.pDoc.fire('contextmenu', { target: e.pDoc.body })
+          })
+          const vInput = testPendingVeto((e, f) => { e.pDoc.fire('input', { target: f }) })
+          const vKeydown = testPendingVeto((e, f) => { e.pDoc.fire('keydown', { target: f, key: 'a' }) })
+          const vComp = testPendingVeto((e, f) => {
+            e.pDoc.fire('compositionstart', { target: f })
+            e.pDoc.fire('compositionend', { target: f })
+          })
+          const vCompImmediate = (() => {
+            const { e, f } = mkTurn(pageMode, 'textarea-mindbox')
+            e.pDoc.fire('compositionstart', { target: f })
+            setSize(e, 469, 649, 408)
+            e.pDoc.fire('compositionend', { target: f })
+            const res = [f.blurCount, e.warns.length]
+            e.ctrl.dispose()
+            return res
+          })()
+          const vKeyRowTap = (() => {
+            const { e, f } = mkTurn(pageMode, 'textarea-mindbox')
+            e.pDoc.fire('touchstart', { target: e.pDoc.body, touches: [{ clientX: 50, clientY: 50 }] })
+            setSize(e, 469, 649, 408) // pending while held, keys row visible
+            const slash = e.ctrl.keys.children.find(b => b.dataset.key == 'slash')
+            slash.fire('click', { detail: 0, pointerType: '' })
+            e.pDoc.fire('touchend', { target: e.pDoc.body, touches: [] })
+            const res = [f.blurCount, e.warns.length]
+            e.ctrl.dispose()
+            return res
+          })()
+          const vMainBarTap = testPendingVeto(e => {
+            const topBtn = e.ctrl.bar.children.find(b => b.dataset.key == 'top')
+            topBtn.fire('click', { detail: 0, pointerType: '' })
+          })
+          const vCancel = (() => {
+            const { e, f } = mkTurn(pageMode, 'textarea-mindbox')
+            e.pDoc.fire('pointerdown', { target: e.pDoc.body, pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 50, clientY: 50 })
+            e.pDoc.fire('touchstart', { target: e.pDoc.body, touches: [{ clientX: 50, clientY: 50 }] })
+            setSize(e, 469, 649, 408)
+            e.pDoc.fire('pointercancel', { target: e.pDoc.body, pointerId: 1, pointerType: 'touch', isPrimary: true })
+            e.pDoc.fire('touchcancel', { target: e.pDoc.body, touches: [] })
+            e.pDoc.fire('touchend', { target: e.pDoc.body, touches: [] })
+            const res = [f.blurCount, e.warns.length]
+            e.ctrl.dispose()
+            return res
+          })()
+          const vMultitouch = (() => {
+            const { e, f } = mkTurn(pageMode, 'textarea-mindbox')
+            e.pDoc.fire('touchstart', { target: e.pDoc.body, touches: [{ clientX: 10, clientY: 10 }, { clientX: 90, clientY: 90 }] })
+            setSize(e, 469, 649, 408)
+            e.pDoc.fire('touchend', { target: e.pDoc.body, touches: [] })
+            const res = [f.blurCount, e.warns.length]
+            e.ctrl.dispose()
+            return res
+          })()
+          const vMousePenHeld = (() => {
+            const { e, f } = mkTurn(pageMode, 'textarea-mindbox')
+            e.pDoc.fire('pointerdown', { target: e.pDoc.body, pointerId: 7, pointerType: 'pen', isPrimary: true, clientX: 50, clientY: 50 })
+            setSize(e, 469, 649, 408)
+            e.pDoc.fire('pointerup', { target: e.pDoc.body, pointerId: 7, pointerType: 'pen', isPrimary: true, clientX: 50, clientY: 50 })
+            const res = [f.blurCount, e.warns.length]
+            e.ctrl.dispose()
+            return res
+          })()
+          const vActiveBtn = (() => {
+            const { e, f } = mkTurn(pageMode, 'textarea-mindbox')
+            const slash = e.ctrl.keys.children.find(b => b.dataset.key == 'slash')
+            slash.getBoundingClientRect = () => ({ left: 10, right: 42, top: 490, bottom: 522, width: 32, height: 32 })
+            e.pDoc.fire('pointerdown', { target: slash, pointerId: 3, pointerType: 'touch', isPrimary: true, clientX: 20, clientY: 500 })
+            setSize(e, 469, 649, 408)
+            e.pDoc.fire('pointerup', { target: slash, pointerId: 3, pointerType: 'touch', isPrimary: true, clientX: 20, clientY: 500 })
+            const res = [f.blurCount, e.warns.length]
+            e.ctrl.dispose()
+            return res
+          })()
+          const vPinch = (() => {
+            const { e, f } = mkTurn(pageMode, 'textarea-mindbox')
+            setSize(e, 469, 649, 408, 1.5) // pinched: must discard & NOT rebase
+            setSize(e, 469, 649, 408, 1) // back to normal scale: seeds 469 fresh (0 blurs)
+            const mid = f.blurCount
+            setSize(e, 669, 931, 536, 1) // now from rebased 469 -> 669 blurs once
+            const res = [mid, f.blurCount, e.pDoc.activeElement === f, e.warns.length]
+            e.ctrl.dispose()
+            return res
+          })()
+          const vInvalidVp = (() => {
+            const { e, f } = mkTurn(pageMode, 'textarea-mindbox')
+            setSize(e, 469, 649, 0) // invalid viewport height -> discard
+            setSize(e, 469, 649, 408) // valid -> seeds 469, 0 blurs
+            const res = [f.blurCount, e.warns.length]
+            e.ctrl.dispose()
+            return res
+          })()
+          const vHidden = testPendingVeto(e => {
+            e.pDoc.visibilityState = 'hidden'
+            e.pDoc.fire('visibilitychange')
+            e.pDoc.visibilityState = 'visible'
+            e.pDoc.fire('visibilitychange')
+          })
+          const vUnfocused = testPendingVeto(e => {
+            e.pWin._focused = false
+            e.pWin.fire('blur')
+            e.pWin._focused = true
+            e.pWin.fire('focus')
+            e.advance(60)
+          })
+          const vHasFocusFalse = testPendingVeto(e => {
+            e.setHasFocus(false)
+            e.ctrl.show()
+            e.setHasFocus(true)
+          })
+          const vModal = testPendingVeto(e => {
+            e.setModal(true)
+            e.ctrl.show()
+            e.setModal(false)
+          })
+          const vPageOverlay = pageMode
+            ? testPendingVeto(e => {
+                e.setLoading(true)
+                e.ctrl.show()
+                e.setLoading(false)
+              })
+            : [0, 0]
+          const vOtherField = (() => {
+            const { e } = mkTurn(pageMode, 'textarea-mindbox')
+            const other = e.mkField('plain-input')
+            other.focus()
+            setSize(e, 469, 649, 408)
+            const res = [other.blurCount, e.warns.length]
+            e.ctrl.dispose()
+            return res
+          })()
+          const vDesktop = (() => {
+            const e = mkNextEnv({ pageMode, coarse: false, w: 669, ih: 931, vh: 536 })
+            const f = e.mkField('textarea-mindbox')
+            f.focus()
+            setSize(e, 469, 649, 408)
+            const res = [f.blurCount, e.warns.length]
+            e.ctrl.dispose()
+            return res
+          })()
+          const vSameNodeRefocus = testPendingVeto((e, f) => {
+            // Focus loss followed immediately by refocus on the SAME textarea node
+            e.pDoc.activeElement = e.pDoc.body
+            e.pDoc.fire('focusout', { target: f, relatedTarget: null })
+            e.pDoc.activeElement = f
+            e.pDoc.fire('focusin', { target: f })
+          })
+          const vEditorReplace = (() => {
+            const { e, f } = mkTurn(pageMode, 'textarea-item-1')
+            setSize(e, 469, 649, 649) // pending on item-1
+            const f2 = e.mkField('textarea-item-1') // replaced DOM node
+            e.pDoc.activeElement = f2
+            setSize(e, 469, 649, 408) // must NOT carry close into replacement
+            const res = [f.blurCount, f2.blurCount, e.warns.length]
+            e.ctrl.dispose()
+            return res
+          })()
+          const vNotEditing = (() => {
+            const { e, f } = mkTurn(pageMode, 'textarea-item-1')
+            e.itemRec.editing = false
+            setSize(e, 469, 649, 408) // no longer verified editing item -> 0 blurs
+            const res = [f.blurCount, e.warns.length]
+            e.ctrl.dispose()
+            return res
+          })()
+          const vDispose = (() => {
+            const { e, f } = mkTurn(pageMode, 'textarea-mindbox')
+            setSize(e, 469, 649, 649)
+            e.ctrl.dispose()
+            setSize(e, 469, 649, 408)
+            return [f.blurCount, e.warns.length]
+          })()
+          // Positive control: tapping a typing key BEFORE a width change keeps anchor intact
+          const vPreKeyKeepsAnchor = (() => {
+            const { e, f } = mkTurn(pageMode, 'textarea-mindbox')
+            const slash = e.ctrl.keys.children.find(b => b.dataset.key == 'slash')
+            slash.fire('click', { detail: 0, pointerType: '' })
+            setSize(e, 469, 649, 408)
+            const res = [f.blurCount, e.pDoc.activeElement === f, e.warns.length]
+            e.ctrl.dispose()
+            return res
+          })()
+
+          out.push([
+            vReturnTol, vPtrDown, vTouchStart, vMouseDown, vContextMenu,
+            vInput, vKeydown, vComp, vCompImmediate, vKeyRowTap, vMainBarTap, vCancel,
+            vMultitouch, vMousePenHeld, vActiveBtn, vPinch, vInvalidVp,
+            vHidden, vUnfocused, vHasFocusFalse, vModal, vPageOverlay, vOtherField, vDesktop, vSameNodeRefocus,
+            vEditorReplace, vNotEditing, vDispose, vPreKeyKeepsAnchor,
+          ])
+        }
+        const z = [0, 0]
+        const expRow = [
+          z, z, z, z, z,
+          z, z, z, z, z, z, z,
+          z, z, z, [0, 1, false, 0], z,
+          z, z, z, z, z, z, z, z,
+          [0, 0, 0], z, z, [1, false, 0],
+        ]
+        check(
+          'plain turn rule vetoes & discards (Body & Page): discards pending on tolerance return, interaction, input, keydown, composition, key/button use, cancel, multitouch, pen, pinch, invalid viewport, hidden/unfocused, modal, same-node refocus, editor replacement, non-editing & dispose',
+          out,
+          [expRow, expRow]
+        )
+      }
+
+      // 14g (follow-up): cancelled key press with surviving touch stays vetoed until release, then blurs cleanly on return after a fresh eligible reading (Body & Page)
+      {
+        const out = []
+        for (const pageMode of [false, true]) {
+          const { e, f } = mkTurn(pageMode, 'textarea-mindbox')
+          const slash = e.ctrl.keys.children.find(b => b.dataset.key == 'slash')
+          slash.getBoundingClientRect = () => ({ left: 10, right: 42, top: 490, bottom: 522, width: 32, height: 32 })
+          e.pDoc.fire('pointerdown', { target: slash, pointerId: 3, pointerType: 'touch', isPrimary: true, clientX: 20, clientY: 500 })
+          e.pDoc.fire('touchstart', { target: slash, touches: [{ clientX: 20, clientY: 500 }] })
+          e.pDoc.fire('pointercancel', { target: slash, pointerId: 3, pointerType: 'touch', isPrimary: true })
+          setSize(e, 469, 649, 408)
+          e.pDoc.fire('touchend', { target: slash, touches: [] })
+          const afterRelease = [e.pDoc.activeElement === f, f.blurCount, e.warns.length]
+          e.ctrl.show() // fresh eligible reading at 469/408 reseeds anchor
+          const afterFresh = [e.pDoc.activeElement === f, f.blurCount]
+          setSize(e, 669, 931, 536) // clean return blurs once
+          const afterReturn = [e.pDoc.activeElement === f, f.blurCount, e.warns.length]
+          e.ctrl.dispose()
+          out.push([afterRelease, afterFresh, afterReturn])
+        }
+        const exp = [
+          [true, 0, 0],
+          [true, 0],
+          [false, 1, 0],
+        ]
+        check(
+          'plain turn rule cancelled key press with surviving touch (14g, Body & Page): pointercancel before resize keeps touch vetoed through touchend, then blurs once on clean return after fresh eligible reading',
+          out,
+          [exp, exp]
+        )
+      }
+
+      // 14g (follow-up): cancelled page drag with surviving touch stays vetoed until release, then blurs cleanly on return after a fresh eligible reading (Body & Page)
+      {
+        const out = []
+        for (const pageMode of [false, true]) {
+          const { e, f } = mkTurn(pageMode, 'textarea-mindbox')
+          e.pDoc.fire('pointerdown', { target: e.pDoc.body, pointerId: 4, pointerType: 'touch', isPrimary: true, clientX: 50, clientY: 200 })
+          e.pDoc.fire('touchstart', { target: e.pDoc.body, touches: [{ clientX: 50, clientY: 200 }] })
+          e.pDoc.fire('touchmove', { target: e.pDoc.body, touches: [{ clientX: 50, clientY: 160 }] })
+          e.pDoc.fire('pointercancel', { target: e.pDoc.body, pointerId: 4, pointerType: 'touch', isPrimary: true })
+          setSize(e, 469, 649, 408)
+          e.pDoc.fire('touchend', { target: e.pDoc.body, touches: [] })
+          const afterRelease = [e.pDoc.activeElement === f, f.blurCount, e.warns.length]
+          e.ctrl.show() // fresh eligible reading at 469/408 reseeds anchor
+          const afterFresh = [e.pDoc.activeElement === f, f.blurCount]
+          setSize(e, 669, 931, 536) // clean return blurs once
+          const afterReturn = [e.pDoc.activeElement === f, f.blurCount, e.warns.length]
+          e.ctrl.dispose()
+          out.push([afterRelease, afterFresh, afterReturn])
+        }
+        const exp = [
+          [true, 0, 0],
+          [true, 0],
+          [false, 1, 0],
+        ]
+        check(
+          'plain turn rule cancelled page drag with surviving touch (14g, Body & Page): pointercancel during drag before resize keeps touch vetoed through touchend, then blurs once on clean return after fresh eligible reading',
+          out,
+          [exp, exp]
+        )
+      }
+
+      // 14h. Stale pointer ID reconciliation across isolated blur, hide, app-only put-away, dropped body/key pointerup,
+      //      and the inverse away-touch-across-hide/blur replay (Body & Page), while real simultaneous contacts & legacy mouse key hold still veto
+      {
+        const out = []
+        for (const pageMode of [false, true]) {
+          // 1. Lost release across window blur -> return + fresh touch with another ID -> later turn blurs once
+          const blurFresh = (() => {
+            const { e, f } = mkTurn(pageMode, 'textarea-mindbox')
+            e.pDoc.fire('pointerdown', { target: e.pDoc.body, pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 50, clientY: 50 })
+            e.pDoc.fire('touchstart', { target: e.pDoc.body, touches: [{ clientX: 50, clientY: 50 }] })
+            e.setHasFocus(false)
+            e.pWin._focused = false
+            e.pWin.fire('blur')
+            e.setHasFocus(true)
+            e.pWin._focused = true
+            e.pWin.fire('focus')
+            e.advance(60)
+            e.pDoc.fire('pointerdown', { target: e.pDoc.body, pointerId: 2, pointerType: 'touch', isPrimary: true, clientX: 60, clientY: 60 })
+            e.pDoc.fire('touchstart', { target: e.pDoc.body, touches: [{ clientX: 60, clientY: 60 }] })
+            e.pDoc.fire('pointerup', { target: e.pDoc.body, pointerId: 2, pointerType: 'touch', isPrimary: true, clientX: 60, clientY: 60 })
+            e.pDoc.fire('touchend', { target: e.pDoc.body, touches: [] })
+            e.ctrl.show()
+            setSize(e, 469, 649, 408)
+            const res = [e.pDoc.activeElement === f, f.blurCount, e.warns.length]
+            e.ctrl.dispose()
+            return res
+          })()
+
+          // 2. Lost release across page hide -> return + fresh touch with another ID -> later turn blurs once
+          const hideFresh = (() => {
+            const { e, f } = mkTurn(pageMode, 'textarea-mindbox')
+            e.pDoc.fire('pointerdown', { target: e.pDoc.body, pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 50, clientY: 50 })
+            e.pDoc.fire('touchstart', { target: e.pDoc.body, touches: [{ clientX: 50, clientY: 50 }] })
+            e.pDoc.visibilityState = 'hidden'
+            e.pDoc.fire('visibilitychange')
+            e.pDoc.visibilityState = 'visible'
+            e.pDoc.fire('visibilitychange')
+            e.pDoc.fire('pointerdown', { target: e.pDoc.body, pointerId: 2, pointerType: 'touch', isPrimary: true, clientX: 60, clientY: 60 })
+            e.pDoc.fire('touchstart', { target: e.pDoc.body, touches: [{ clientX: 60, clientY: 60 }] })
+            e.pDoc.fire('pointerup', { target: e.pDoc.body, pointerId: 2, pointerType: 'touch', isPrimary: true, clientX: 60, clientY: 60 })
+            e.pDoc.fire('touchend', { target: e.pDoc.body, touches: [] })
+            e.ctrl.show()
+            setSize(e, 469, 649, 408)
+            const res = [e.pDoc.activeElement === f, f.blurCount, e.warns.length]
+            e.ctrl.dispose()
+            return res
+          })()
+
+          // 3. Isolated call sites without fresh touch:
+          //    (a) lost() alone: setHasFocus(false) during blur so put(true) does NOT run
+          const blurNoTouch = (() => {
+            const { e, f } = mkTurn(pageMode, 'textarea-mindbox')
+            e.pDoc.fire('pointerdown', { target: e.pDoc.body, pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 50, clientY: 50 })
+            e.pDoc.fire('touchstart', { target: e.pDoc.body, touches: [{ clientX: 50, clientY: 50 }] })
+            e.setHasFocus(false)
+            e.pWin._focused = false
+            e.pWin.fire('blur')
+            const awayDuringBlur = e.ctrl.away
+            e.setHasFocus(true)
+            e.pWin._focused = true
+            e.pWin.fire('focus')
+            e.advance(60)
+            e.ctrl.show()
+            setSize(e, 469, 649, 408)
+            const res = [awayDuringBlur, e.pDoc.activeElement === f, f.blurCount, e.warns.length]
+            e.ctrl.dispose()
+            return res
+          })()
+          //    (b) tick_reset() hidden alone: visibilitychange hidden/visible without blur or put(true)
+          const hideNoTouch = (() => {
+            const { e, f } = mkTurn(pageMode, 'textarea-mindbox')
+            e.pDoc.fire('pointerdown', { target: e.pDoc.body, pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 50, clientY: 50 })
+            e.pDoc.fire('touchstart', { target: e.pDoc.body, touches: [{ clientX: 50, clientY: 50 }] })
+            e.pDoc.visibilityState = 'hidden'
+            e.pDoc.fire('visibilitychange')
+            const awayDuringHide = e.ctrl.away
+            e.pDoc.visibilityState = 'visible'
+            e.pDoc.fire('visibilitychange')
+            e.ctrl.show()
+            setSize(e, 469, 649, 408)
+            const res = [awayDuringHide, e.pDoc.activeElement === f, f.blurCount, e.warns.length]
+            e.ctrl.dispose()
+            return res
+          })()
+          //    (c) put(true) alone: focus timer runs with _focused=false and system focus true (no blur/hide)
+          const putAwayNoTouch = (() => {
+            const { e, f } = mkTurn(pageMode, 'textarea-mindbox')
+            e.pDoc.fire('pointerdown', { target: e.pDoc.body, pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 50, clientY: 50 })
+            e.pDoc.fire('touchstart', { target: e.pDoc.body, touches: [{ clientX: 50, clientY: 50 }] })
+            e.pWin._focused = false
+            e.pWin.fire('focus')
+            e.advance(60)
+            const awayDuringPut = e.ctrl.away
+            e.pWin._focused = true
+            e.pWin.fire('focus')
+            e.advance(60)
+            const awayAfterReturn = e.ctrl.away
+            e.ctrl.show()
+            setSize(e, 469, 649, 408)
+            const res = [awayDuringPut, awayAfterReturn, e.pDoc.activeElement === f, f.blurCount, e.warns.length]
+            e.ctrl.dispose()
+            return res
+          })()
+
+          // 4. Inverse replay: put away -> focus -> body touch during 50 ms return delay -> hide & blur (no release) ->
+          //    return after 4 s -> focus -> advance 60 ms -> fresh eligible look -> resize 669->469 blurs once
+          const awayDelayInverse = (() => {
+            const { e, f } = mkTurn(pageMode, 'textarea-mindbox')
+            e.pWin._focused = false
+            e.pWin.fire('blur')
+            const putAway = e.ctrl.away
+            e.pWin._focused = true
+            e.pWin.fire('focus')
+            e.advance(10)
+            e.pDoc.fire('pointerdown', { target: e.pDoc.body, pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 50, clientY: 50 })
+            e.pDoc.fire('touchstart', { target: e.pDoc.body, touches: [{ clientX: 50, clientY: 50 }] })
+            e.pDoc.visibilityState = 'hidden'
+            e.pDoc.fire('visibilitychange')
+            e.pWin._focused = false
+            e.pWin.fire('blur')
+            e.advance(4000)
+            e.pDoc.visibilityState = 'visible'
+            e.pDoc.fire('visibilitychange')
+            e.pWin._focused = true
+            e.pWin.fire('focus')
+            e.advance(60)
+            const returned = !e.ctrl.away
+            e.ctrl.show()
+            setSize(e, 469, 649, 408)
+            const res = [putAway, returned, e.pDoc.activeElement === f, f.blurCount, e.warns.length]
+            e.ctrl.dispose()
+            return res
+          })()
+
+          // 5. Dropped pointerup WITHOUT blur or hide -> fresh primary touch with another ID reconciles stale ID -> later turn blurs once
+          const droppedPtrUp = (() => {
+            const { e, f } = mkTurn(pageMode, 'textarea-mindbox')
+            e.pDoc.fire('pointerdown', { target: e.pDoc.body, pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 50, clientY: 50 })
+            e.pDoc.fire('touchstart', { target: e.pDoc.body, touches: [{ clientX: 50, clientY: 50 }] })
+            // pointerup(1) lost; touchend arrives
+            e.pDoc.fire('touchend', { target: e.pDoc.body, touches: [] })
+            // Fresh single touch with pointerId 2 reconciles stale pointerId 1
+            e.pDoc.fire('pointerdown', { target: e.pDoc.body, pointerId: 2, pointerType: 'touch', isPrimary: true, clientX: 60, clientY: 60 })
+            e.pDoc.fire('touchstart', { target: e.pDoc.body, touches: [{ clientX: 60, clientY: 60 }] })
+            e.pDoc.fire('pointerup', { target: e.pDoc.body, pointerId: 2, pointerType: 'touch', isPrimary: true, clientX: 60, clientY: 60 })
+            e.pDoc.fire('touchend', { target: e.pDoc.body, touches: [] })
+            e.ctrl.show()
+            setSize(e, 469, 649, 408)
+            const res = [e.pDoc.activeElement === f, f.blurCount, e.warns.length]
+            e.ctrl.dispose()
+            return res
+          })()
+
+          // 6. Dropped pointerup on a key (Slash): orphan in key_live must not disable later turns after touchend + fresh body tap
+          const droppedKeyPtrUp = (() => {
+            const { e, f } = mkTurn(pageMode, 'textarea-mindbox')
+            const slash = e.ctrl.keys.children.find(b => b.dataset.key == 'slash')
+            slash.getBoundingClientRect = () => ({ left: 10, right: 42, top: 490, bottom: 522, width: 32, height: 32 })
+            e.pDoc.fire('pointerdown', { target: slash, pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 20, clientY: 500 })
+            e.pDoc.fire('touchstart', { target: slash, touches: [{ clientX: 20, clientY: 500 }] })
+            // pointerup(1) lost; touchend arrives (key_live keeps orphan 'p:1' on pointer device)
+            e.pDoc.fire('touchend', { target: slash, touches: [] })
+            // Complete primary body tap with another ID reconciles turn_ptrs
+            e.pDoc.fire('pointerdown', { target: e.pDoc.body, pointerId: 2, pointerType: 'touch', isPrimary: true, clientX: 60, clientY: 60 })
+            e.pDoc.fire('touchstart', { target: e.pDoc.body, touches: [{ clientX: 60, clientY: 60 }] })
+            e.pDoc.fire('pointerup', { target: e.pDoc.body, pointerId: 2, pointerType: 'touch', isPrimary: true, clientX: 60, clientY: 60 })
+            e.pDoc.fire('touchend', { target: e.pDoc.body, touches: [] })
+            e.ctrl.show()
+            setSize(e, 469, 649, 408)
+            const res = [e.pDoc.activeElement === f, f.blurCount, e.warns.length]
+            e.ctrl.dispose()
+            return res
+          })()
+
+          // 7. Negative controls: real simultaneous 2-finger pointers (primary + non-primary), touch+pen (distinct pointerTypes),
+          //    and legacy mouse-only key press (key_live.has('m')) still veto
+          const liveTwoFingers = (() => {
+            const { e, f } = mkTurn(pageMode, 'textarea-mindbox')
+            e.pDoc.fire('pointerdown', { target: e.pDoc.body, pointerId: 10, pointerType: 'touch', isPrimary: true, clientX: 20, clientY: 20 })
+            e.pDoc.fire('touchstart', { target: e.pDoc.body, touches: [{ clientX: 20, clientY: 20 }] })
+            e.pDoc.fire('pointerdown', { target: e.pDoc.body, pointerId: 11, pointerType: 'touch', isPrimary: false, clientX: 80, clientY: 80 })
+            setSize(e, 469, 649, 408)
+            e.pDoc.fire('pointerup', { target: e.pDoc.body, pointerId: 11, pointerType: 'touch', isPrimary: false, clientX: 80, clientY: 80 })
+            e.pDoc.fire('pointerup', { target: e.pDoc.body, pointerId: 10, pointerType: 'touch', isPrimary: true, clientX: 20, clientY: 20 })
+            e.pDoc.fire('touchend', { target: e.pDoc.body, touches: [] })
+            const res = [e.pDoc.activeElement === f, f.blurCount, e.warns.length]
+            e.ctrl.dispose()
+            return res
+          })()
+          const liveTouchPen = (() => {
+            const { e, f } = mkTurn(pageMode, 'textarea-mindbox')
+            e.pDoc.fire('pointerdown', { target: e.pDoc.body, pointerId: 21, pointerType: 'touch', isPrimary: true, clientX: 20, clientY: 20 })
+            e.pDoc.fire('touchstart', { target: e.pDoc.body, touches: [{ clientX: 20, clientY: 20 }] })
+            e.pDoc.fire('pointerdown', { target: e.pDoc.body, pointerId: 22, pointerType: 'pen', isPrimary: true, clientX: 80, clientY: 80 })
+            setSize(e, 469, 649, 408)
+            e.pDoc.fire('pointerup', { target: e.pDoc.body, pointerId: 22, pointerType: 'pen', isPrimary: true, clientX: 80, clientY: 80 })
+            e.pDoc.fire('pointerup', { target: e.pDoc.body, pointerId: 21, pointerType: 'touch', isPrimary: true, clientX: 20, clientY: 20 })
+            e.pDoc.fire('touchend', { target: e.pDoc.body, touches: [] })
+            const res = [e.pDoc.activeElement === f, f.blurCount, e.warns.length]
+            e.ctrl.dispose()
+            return res
+          })()
+          const legacyMouseKeyHold = (() => {
+            const { e, f } = mkTurn(pageMode, 'textarea-mindbox')
+            const slash = e.ctrl.keys.children.find(b => b.dataset.key == 'slash')
+            slash.getBoundingClientRect = () => ({ left: 10, right: 42, top: 490, bottom: 522, width: 32, height: 32 })
+            e.pDoc.fire('mousedown', { target: slash, button: 0, clientX: 20, clientY: 500 })
+            setSize(e, 469, 649, 408)
+            const whileHeld = [e.pDoc.activeElement === f, f.blurCount]
+            e.pDoc.fire('mouseup', { target: slash, button: 0, clientX: 20, clientY: 500 })
+            e.ctrl.show()
+            setSize(e, 669, 931, 536)
+            const afterRelease = [e.pDoc.activeElement === f, f.blurCount]
+            e.ctrl.dispose()
+            return [whileHeld, afterRelease]
+          })()
+
+          out.push([
+            blurFresh, hideFresh, blurNoTouch, hideNoTouch, putAwayNoTouch,
+            awayDelayInverse, droppedPtrUp, droppedKeyPtrUp,
+            liveTwoFingers, liveTouchPen, legacyMouseKeyHold,
+          ])
+        }
+        const exp = [
+          [false, 1, 0],
+          [false, 1, 0],
+          [false, false, 1, 0],
+          [false, false, 1, 0],
+          [true, false, false, 1, 0],
+          [true, true, false, 1, 0],
+          [false, 1, 0],
+          [false, 1, 0],
+          [true, 0, 0],
+          [true, 0, 0],
+          [[true, 0], [false, 1]],
+        ]
+        check(
+          'plain turn rule stale pointer ID reconciliation & isolated resets (14h, Body & Page): isolated blur, hide, put-away, away-delay inverse, dropped body/key pointerup all recover cleanly, while simultaneous contacts and legacy mouse key hold still veto',
+          out,
+          [exp, exp]
+        )
+      }
+
+      // 14i. Page lift & drag preservation across interruptions (feedback 32):
+      //      (a) lifted bar stays away under a held finger across blur/hide/put-away (at 660 ms and past 3000 ms);
+      //      (b) off-row drag continuing across a blur still hides placed bar (lift.from) and keys (aside.from) until release
+      {
+        const liftHeldOut = []
+        for (const kind of ['blur', 'hide', 'put']) {
+          const e = mkNextEnv({ pageMode: true, p: 102, pt: 112, sy: 112 })
+          e.advance(30)
+          const beforeTouch = e.state()
+          e.pDoc.fire('pointerdown', { target: e.pDoc.body, pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 50, clientY: 200 })
+          e.pDoc.fire('touchstart', { target: e.pDoc.body, touches: [{ clientX: 50, clientY: 200 }] })
+          if (kind == 'blur') {
+            e.setHasFocus(false)
+            e.pWin.fire('blur')
+            e.setHasFocus(true)
+            e.pWin.fire('focus')
+          } else if (kind == 'hide') {
+            e.pDoc.visibilityState = 'hidden'
+            e.pDoc.fire('visibilitychange')
+            e.pDoc.visibilityState = 'visible'
+            e.pDoc.fire('visibilitychange')
+          } else {
+            e.pWin._focused = false
+            e.pWin.fire('focus')
+            e.advance(60)
+            e.pWin._focused = true
+            e.pWin.fire('focus')
+            e.advance(60)
+          }
+          e.advance(660)
+          const at660 = e.state()
+          // Continue holding past KEY_BUTTONS_AWAY_PRESS (3000 ms) so page_touching alone keeps the bar away
+          e.advance(2500)
+          e.pWin.fire('scroll')
+          e.advance(450)
+          const after3s = e.state()
+          e.ctrl.dispose()
+          liftHeldOut.push([beforeTouch, at660, after3s])
+        }
+
+        // Off-row drag continuing across blur: placed bar (lift.from)
+        const dragPlaced = (() => {
+          const e = mkNextEnv({ pageMode: true, p: 469, pt: 600, sy: 600, vh: 462 })
+          e.pWin.fire('scroll')
+          e.advance(0)
+          e.advance(400)
+          const before = e.state()
+          e.pDoc.fire('touchstart', { target: e.pDoc.body, touches: [{ clientX: 50, clientY: 200 }] })
+          e.setHasFocus(false)
+          e.pWin.fire('blur')
+          e.setHasFocus(true)
+          e.pWin.fire('focus')
+          e.pDoc.fire('touchmove', { target: e.pDoc.body, touches: [{ clientX: 50, clientY: 160 }] })
+          const afterMove = e.state()
+          e.advance(500)
+          const whileHeld = e.state()
+          e.pDoc.fire('touchend', { target: e.pDoc.body, touches: [] })
+          e.advance(450)
+          const afterRelease = e.state()
+          e.ctrl.dispose()
+          return [before, afterMove, whileHeld, afterRelease]
+        })()
+
+        // Off-row drag continuing across blur: keyboard row (aside.from)
+        const dragKeys = (() => {
+          const e = mkNextEnv({ pageMode: true, w: 669, ih: 931, vh: 536 })
+          const f = e.mkField('textarea-mindbox')
+          f.focus()
+          const before = e.ctrl.keys.style.visibility ?? ''
+          e.pDoc.fire('touchstart', { target: e.pDoc.body, touches: [{ clientX: 50, clientY: 200 }] })
+          e.setHasFocus(false)
+          e.pWin.fire('blur')
+          e.setHasFocus(true)
+          e.pWin.fire('focus')
+          e.pDoc.fire('touchmove', { target: e.pDoc.body, touches: [{ clientX: 50, clientY: 160 }] })
+          const afterMove = e.ctrl.keys.style.visibility ?? ''
+          e.advance(500)
+          const whileHeld = e.ctrl.keys.style.visibility ?? ''
+          e.pDoc.fire('touchend', { target: e.pDoc.body, touches: [] })
+          e.advance(450)
+          const afterRelease = e.ctrl.keys.style.visibility ?? ''
+          e.ctrl.dispose()
+          return [before, afterMove, whileHeld, afterRelease]
+        })()
+
+        check(
+          'plain turn rule preserves Page lift & off-row drags across interruptions (14i): lifted bar stays away under held finger across blur/hide/put-away (at 660 ms & past 3 s), and off-row 40 px drag across blur still hides placed bar and keys until release',
+          [liftHeldOut, dragPlaced, dragKeys],
+          [
+            [['away', 'away', 'away'], ['away', 'away', 'away'], ['away', 'away', 'away']],
+            ['placed', 'away', 'away', 'placed'],
+            ['', 'hidden', 'hidden', ''],
+          ]
+        )
+      }
+    }
   }
   if (failures) {
     console.log(`${failures} FAILED`)

@@ -244,6 +244,11 @@ const KEY_BUTTONS_DEVICE = '(pointer: coarse)'
 // the sparkle's own number and test (VAULT_KEYBOARD_PX and vault_keyboard_open in vault.md;
 // tests/key_buttons_test.js holds the two tests to the same answers)
 const KEY_BUTTONS_KEYBOARD_PX = 150
+// Plain width-change keyboard close (always on): closes once on > 2 px innerWidth change while
+// the keyboard row is eligible for a focused editor, with no settling wait and a 1 s lazy bound
+// for a transient down signal or already-held single passive touch.
+const KEY_BUTTONS_TURN_NEAR = 2
+const KEY_BUTTONS_TURN_BOUND = 1000
 const KEY_BUTTONS_TICK_MS = 15000 // the task's look: the item's deletion is noticed at its next run
 const KEY_BUTTONS_FOCUS_MS = 150 // a focus that left is looked at this much later: a focus that moves from one editor to another flips no row
 const KEY_BUTTONS_NAV_MS = 150 // each item change restarts this wait, so a burst is looked at once it goes quiet
@@ -1623,6 +1628,7 @@ function key_buttons_create() {
     if ((spec.insert || is_box_action) && composing.has(active)) {
       return key_buttons_dropped(spec.name, 'composition is in progress')
     }
+    turn_on_activity()
     if (is_box_action) key_clear()
     key_buttons_timed(spec.name, e, started_at, () => {
       if (spec.action == 'clear') {
@@ -1757,6 +1763,7 @@ function key_buttons_create() {
         if (self.disposed || bar.hidden || button.hidden) return
         if (kind == 'bar') {
           if (!own_click_ok(button, e)) return key_buttons_dropped(spec.name, 'it did not start on this button')
+          turn_on_activity()
           return key_buttons_timed(spec.name, e, key_buttons_down_taken(button), () => void key_buttons_press(spec, document))
         }
         if (!non_pointer_key_click(e)) return
@@ -1831,7 +1838,10 @@ function key_buttons_create() {
   const own_key = e => (e.key == 'Enter' || e.key == ' ') && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && !window._modal_visible?.()
   reloader.addEventListener('click', e => {
     taken(e)
-    if (!self.disposed && !reloader.hidden && own_click_ok(reloader, e)) self.reload()
+    if (!self.disposed && !reloader.hidden && own_click_ok(reloader, e)) {
+      turn_on_activity()
+      self.reload()
+    }
   })
   reloader.addEventListener('keydown', e => {
     if (!own_key(e)) return
@@ -1864,6 +1874,7 @@ function key_buttons_create() {
     taken(e)
     if (self.disposed || resetter.hidden || window._modal_visible?.()) return
     if (!own_click_ok(resetter, e)) return key_buttons_dropped(KEY_BUTTONS_RESET.name, 'it did not start on this button')
+    turn_on_activity()
     key_buttons_timed(KEY_BUTTONS_RESET.name, e, key_buttons_down_taken(resetter), () => void key_buttons_reset(document))
   })
   resetter.addEventListener('mousedown', taken)
@@ -1950,15 +1961,130 @@ function key_buttons_create() {
     } catch (e) {}
   }
 
+  // Plain width-change keyboard close (always on; per-controller state, reset on replacement).
+  const turn_ptrs = new Map()
+  const turn = { field: null, anchor: null, elig: false, pend_at: null, done: false, busy: false, touch: false, multi: false }
+  const turn_pressed = () => turn.touch || turn_ptrs.size > 0 || key_live.has('m')
+  const turn_active_control = () =>
+    turn_pressed() && (key_live.size > 0 || (!!glass_press?.button && !glass_press.up))
+  const turn_discard = () => {
+    turn.pend_at = null
+    turn.anchor = null
+    turn.elig = false
+  }
+  const turn_clear_contacts = () => {
+    turn_ptrs.clear()
+    turn.touch = false
+    turn.multi = false
+  }
+  const turn_on_activity = () => {
+    if (turn.pend_at != null) turn_discard()
+  }
+  const turn_reset_focus = () => {
+    turn.field = null
+    turn.anchor = null
+    turn.elig = false
+    turn.pend_at = null
+    turn.done = false
+  }
+  const turn_recheck = () => {
+    if (!self.disposed && !turn.busy && turn.pend_at != null && !turn_pressed()) self.show()
+  }
+  const turn_blur = field => {
+    turn.done = true
+    turn.pend_at = null
+    turn.elig = false
+    turn.busy = true
+    try {
+      field.blur()
+    } catch {} finally {
+      turn.busy = false
+    }
+    if (document.activeElement !== field) turn_reset_focus()
+    return true
+  }
+  const turn_note = (keyboard, shown) => {
+    const field = keyboard.focus && keyboard.editor ? document.activeElement : null
+    if (field !== turn.field) {
+      turn_reset_focus()
+      turn.field = field
+    }
+    if (!field || turn.done) return false
+    const cur_elig = shown == 'keyboard' && keyboard.up
+    if (!cur_elig && !turn.elig) return false
+    const raw_w = window.innerWidth
+    const w = Number.isFinite(raw_w) && raw_w > 0 ? raw_w : null
+    const raw_sc = viewport?.scale
+    const vp_ok =
+      !!viewport &&
+      Number.isFinite(keyboard.width) &&
+      keyboard.width > 0 &&
+      Number.isFinite(keyboard.view) &&
+      keyboard.view > 0 &&
+      Number.isFinite(keyboard.window) &&
+      keyboard.window > 0 &&
+      (raw_sc == null || (Number.isFinite(raw_sc) && Math.abs(raw_sc - 1) < 0.01))
+    const safe =
+      !self.disposed &&
+      vp_ok &&
+      document.visibilityState != 'hidden' &&
+      !self.away &&
+      window._focused !== false &&
+      document.hasFocus?.() !== false &&
+      !window._modal_visible?.() &&
+      !(page_mode && lift_overlay()) &&
+      !composing.has(field)
+    if (!safe || w == null) {
+      turn_discard()
+      return false
+    }
+    if (turn.anchor == null) {
+      if (cur_elig) {
+        turn.anchor = w
+        turn.elig = true
+      }
+      return false
+    }
+    if (Math.abs(w - turn.anchor) <= KEY_BUTTONS_TURN_NEAR) {
+      turn.pend_at = null
+      if (!cur_elig) turn.anchor = null
+      turn.elig = cur_elig
+      return false
+    }
+    if (turn.pend_at != null && key_buttons_now() - turn.pend_at > KEY_BUTTONS_TURN_BOUND) {
+      turn.pend_at = null
+      turn.anchor = cur_elig ? w : null
+      turn.elig = cur_elig
+      return false
+    }
+    if (turn.multi || turn_ptrs.size > 1 || turn_active_control()) {
+      turn_discard()
+      return false
+    }
+    if (cur_elig && !turn_pressed()) return turn_blur(field)
+    if (turn_pressed() && !((turn.touch || turn_ptrs.size > 0) && [...turn_ptrs.values()].every(t => t == 'touch'))) {
+      turn_discard()
+      return false
+    }
+    if (turn.pend_at == null) turn.pend_at = key_buttons_now()
+    return false
+  }
+
   // the look at the device, the keyboard and the focus: which row shows, and where the
   // keyboard's is. A row that changes is noted with what the two signals read (self.says)
   self.show = () => {
+    if (turn.busy) return
     if (page_mode && page_scroll_visual && !keys.hidden && !aside.hidden) page_scroll_flush()
     const prev_shown = self.shown
     const prev_sheet = self.pill_sheet
     const prev_kb = self.keyboard_up
-    const keyboard = key_buttons_keyboard(window, document, self.tallest)
-    const shown = key_buttons_row(window, keyboard)
+    let keyboard = key_buttons_keyboard(window, document, self.tallest)
+    let shown = key_buttons_row(window, keyboard)
+    if (turn_note(keyboard, shown)) {
+      if (self.disposed) return
+      keyboard = key_buttons_keyboard(window, document, self.tallest)
+      shown = key_buttons_row(window, keyboard)
+    }
     if (shown !== self.shown) {
       self.changes.unshift({ at: Date.now(), shown, window: keyboard.by_window, view: keyboard.by_view, focus: keyboard.focus })
       self.changes.length = Math.min(self.changes.length, KEY_BUTTONS_CHANGES)
@@ -3200,6 +3326,7 @@ function key_buttons_create() {
   }
   const look = () => self.show()
   const comp_start = e => {
+    turn_on_activity()
     if (e?.target) composing.add(e.target)
   }
   const comp_end = e => {
@@ -3209,6 +3336,7 @@ function key_buttons_create() {
   const left = e => {
     key_drop_editor(e?.target)
     comp_end(e)
+    if (!turn.busy) turn_reset_focus()
     later('key_buttons_focus', look, KEY_BUTTONS_FOCUS_MS)
   }
   window.addEventListener?.('resize', look)
@@ -3224,6 +3352,8 @@ function key_buttons_create() {
   document.addEventListener('focusout', left, true)
   document.addEventListener('compositionstart', comp_start, true)
   document.addEventListener('compositionend', comp_end, true)
+  document.addEventListener('input', turn_on_activity, true)
+  document.addEventListener('keydown', turn_on_activity, true)
   document.addEventListener('blur', comp_end, true)
 
   // reject presses/clicks on visible frosted glass by where each press STARTS (the first of
@@ -3301,6 +3431,15 @@ function key_buttons_create() {
   }
   const glass_pointerdown = e => {
     if (self.disposed || made_by_code(e)) return
+    const pid = key_pid(e)
+    const ptype = e.pointerType || ''
+    if (e.isPrimary !== false) {
+      for (const [id, t] of turn_ptrs) if (t == ptype) turn_ptrs.delete(id)
+      if (!turn.touch && turn_ptrs.size == 0) turn.multi = false
+    }
+    turn_ptrs.set(pid, ptype)
+    if (turn_ptrs.size > 1) turn.multi = true
+    if (turn.pend_at != null) turn_discard()
     key_down(e, 'pointer', e.pointerType == 'touch')
     if (e.isPrimary === false) {
       if (glass_press?.rejected) e.stopPropagation()
@@ -3312,6 +3451,9 @@ function key_buttons_create() {
   const glass_touch = e => {
     if (self.disposed || made_by_code(e)) return
     if (e.type == 'touchstart') {
+      turn.touch = (e.touches?.length ?? 1) > 0
+      if ((e.touches?.length ?? 0) > 1) turn.multi = true
+      if (turn.pend_at != null) turn_discard()
       key_down(e, 'touch', true)
       const same_pointer = glass_press && glass_press.source == 'pointer' && glass_press.touch && !glass_press.up
       const extra_finger = e.touches && e.touches.length > 1 && glass_press && !glass_press.up
@@ -3324,7 +3466,10 @@ function key_buttons_create() {
       if (glass_press?.rejected && !(e.target === keys || keys.contains?.(e.target))) e.stopPropagation()
       const was_away = !!glass_press?.lift_away
       if (glass_press && (!e.touches || e.touches.length == 0)) glass_press.up = true
+      turn.touch = (e.touches?.length ?? 0) > 0
+      if (!turn.touch && turn_ptrs.size == 0) turn.multi = false
       if (was_away && glass_press?.up) lift_released(false)
+      turn_recheck()
     }
   }
   const glass_block = e => {
@@ -3335,12 +3480,14 @@ function key_buttons_create() {
         glass_press &&
         !glass_press.mouse_seen &&
         (glass_press.touch || (glass_press.source == 'pointer' && !glass_press.up))
+      if (turn.pend_at != null && !same_gesture) turn_discard()
       if (same_gesture) {
         glass_press.mouse_seen = true
       } else {
         glass_press = glass_start(e, 'mouse', false)
       }
     } else if (e.type == 'contextmenu') {
+      turn_on_activity()
       key_clear()
     } else if (e.type == 'click' && e.detail === 0 && !e.pointerType) {
       return
@@ -3363,6 +3510,8 @@ function key_buttons_create() {
     if (e.type == 'pointerup') {
       key_up(e)
       if (e.isPrimary !== false && glass_press?.source == 'pointer') glass_press.up = true
+      turn_ptrs.delete(key_pid(e))
+      if (!turn.touch && turn_ptrs.size == 0) turn.multi = false
     } else {
       key_cancel(e)
       if (e.type == 'touchcancel' || e.isPrimary !== false) {
@@ -3371,8 +3520,13 @@ function key_buttons_create() {
             ? { ...glass_press, rejected: false, button: null, lift_away: null, up: true }
             : null
       }
+      if (e.type == 'pointercancel') turn_ptrs.delete(key_pid(e))
+      else if (e.type == 'touchcancel') turn.touch = (e.touches?.length ?? 0) > 0
+      turn.multi = turn.touch || turn_ptrs.size > 0
+      if (turn.pend_at != null) turn_discard()
     }
     if (was_away && (!glass_press || glass_press.up)) lift_released(e.type != 'pointerup')
+    if (e.type == 'pointerup') turn_recheck()
   }
   for (const type of KEY_BUTTONS_GLASS_BLOCK) document.addEventListener(type, glass_block, true)
   for (const type of KEY_BUTTONS_GLASS_STOP) document.addEventListener(type, glass_pointerdown, true)
@@ -3440,7 +3594,11 @@ function key_buttons_create() {
   let back = null // the timer that brings the bar back after the window's focus
   const put = want => {
     self.away = want
-    if (want) key_clear()
+    if (want) {
+      key_clear()
+      turn_discard()
+      turn_clear_contacts()
+    }
     const list = document.documentElement?.classList
     if (want) list?.add?.('key-buttons-away')
     else list?.remove?.('key-buttons-away')
@@ -3455,6 +3613,8 @@ function key_buttons_create() {
   }
   const lost = () => {
     key_clear()
+    turn_discard()
+    turn_clear_contacts()
     stand()
   }
   window.addEventListener?.('blur', lost)
@@ -3489,7 +3649,11 @@ function key_buttons_create() {
     tick_at = key_buttons_now()
     tick_front = false
     // on hide clear held keyboard contacts so stale releases cannot fire after return
-    if (document.visibilityState == 'hidden') key_clear()
+    if (document.visibilityState == 'hidden') {
+      key_clear()
+      turn_discard()
+      turn_clear_contacts()
+    }
   } // the page hidden or shown: no measure across it
   document.addEventListener?.('visibilitychange', tick_reset)
   window.addEventListener?.('pageshow', tick_reset)
@@ -3559,7 +3723,11 @@ function key_buttons_create() {
     composing.clear()
     document.removeEventListener('compositionstart', comp_start, true)
     document.removeEventListener('compositionend', comp_end, true)
+    document.removeEventListener('input', turn_on_activity, true)
+    document.removeEventListener('keydown', turn_on_activity, true)
     document.removeEventListener('blur', comp_end, true)
+    turn_reset_focus()
+    turn_clear_contacts()
     glass_press = null
     key_clear()
     for (const type of KEY_BUTTONS_GLASS_BLOCK) document.removeEventListener(type, glass_block, true)
