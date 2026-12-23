@@ -138,6 +138,12 @@ const KEY_BUTTONS_KEYBOARD_MINDBOX_ROW = [
   KEY_BUTTONS_KEYBOARD_CLEAR,
   KEY_BUTTONS_KEYBOARD_DONE,
 ]
+// item editor keyboard row: Done stays rightmost with its tick, reusing the same action green and
+// bar-swallowed separation gap before it when width fits (the gap drops before Done ever could)
+const KEY_BUTTONS_KEYBOARD_EDITOR_ROW = [
+  ...KEY_BUTTONS_KEYBOARD_ROW.slice(0, -1),
+  { ...KEY_BUTTONS_KEYBOARD_DONE, apart: true },
+]
 const KEY_BUTTONS_KEYBOARD_TINT = { clear: '#fbb', create: '#9f9' }
 
 // the four navigation arrows of the main row: lit green when they would move in the named item's
@@ -241,7 +247,7 @@ const KEY_BUTTONS_KEYBOARD_PX = 150
 // preview look 16 (comparison): in any window, after a width change and return while the same
 // editor keeps focus with the keyboard row shown, recover when the settled scale-1 view height
 // rests below the last pre-turn scale-1 height H by at least `drop_px` and `drop_frac * H`
-const KEY_BUTTONS_TURN_TRIAL = { drop_px: 80, drop_frac: 0.1, width_near: 2, rest: 1200 }
+const KEY_BUTTONS_TURN_TRIAL = { drop_px: 80, drop_frac: 0.1, width_near: 2, rest: 600 }
 const KEY_BUTTONS_TICK_MS = 15000 // the task's look: the item's deletion is noticed at its next run
 const KEY_BUTTONS_FOCUS_MS = 150 // a focus that left is looked at this much later: a focus that moves from one editor to another flips no row
 const KEY_BUTTONS_NAV_MS = 150 // each item change restarts this wait, so a burst is looked at once it goes quiet
@@ -356,7 +362,11 @@ function key_buttons_keyboard_layout(view, specs = KEY_BUTTONS_KEYBOARD_ROW, loo
   const chars = specs.filter(s => s.insert)
   const fixed = specs.filter(s => !s.insert)
   if (fixed.some(s => s.apart) && width_of(fixed, false) > avail) {
-    return key_buttons_keyboard_layout(view, specs.filter(s => !s.apart), look)
+    return key_buttons_keyboard_layout(
+      view,
+      specs.filter(s => s.action != 'clear').map(s => (s.apart ? { ...s, apart: false } : s)),
+      look
+    )
   }
   let kept = [...chars, ...fixed]
   for (let n = chars.length; n >= 0; n--) {
@@ -2425,7 +2435,14 @@ function key_buttons_create() {
     if (keys.hidden) {
       key_clear(7)
     } else {
-      const row_specs = key_box_mode(document.activeElement) ? KEY_BUTTONS_KEYBOARD_MINDBOX_ROW : KEY_BUTTONS_KEYBOARD_ROW
+      const active = document.activeElement
+      const box_pair = key_box_mode(active)
+      const editor_done = keyboard.editor && active?.id != 'textarea-mindbox'
+      const row_specs = box_pair
+        ? KEY_BUTTONS_KEYBOARD_MINDBOX_ROW
+        : editor_done
+          ? KEY_BUTTONS_KEYBOARD_EDITOR_ROW
+          : KEY_BUTTONS_KEYBOARD_ROW
       const layout = key_buttons_keyboard_layout(viewport, row_specs, KEY_BUTTONS_LOOK)
       const shown_keys = new Set(layout.kept.map(s => s.name))
       const pair = shown_keys.has(KEY_BUTTONS_KEYBOARD_CLEAR.name)
@@ -2458,13 +2475,15 @@ function key_buttons_create() {
         if (name == KEY_BUTTONS_KEYBOARD_CLEAR.name) {
           if (pair) b.dataset.kbAction = 'clear'
           else delete b.dataset.kbAction
-        } else if (name == 'done' && pair !== done_create) {
-          done_create = pair
-          const view_spec = pair ? KEY_BUTTONS_KEYBOARD_CREATE : KEY_BUTTONS_KEYBOARD_DONE
-          b.title = view_spec.title
-          b.setAttribute('aria-label', view_spec.title)
-          b.innerHTML = key_buttons_svg(view_spec.icon)
-          if (pair) b.dataset.kbAction = 'create'
+        } else if (name == 'done') {
+          if (pair !== done_create) {
+            done_create = pair
+            const view_spec = pair ? KEY_BUTTONS_KEYBOARD_CREATE : KEY_BUTTONS_KEYBOARD_DONE
+            b.title = view_spec.title
+            b.setAttribute('aria-label', view_spec.title)
+            b.innerHTML = key_buttons_svg(view_spec.icon)
+          }
+          if (pair || editor_done) b.dataset.kbAction = 'create'
           else delete b.dataset.kbAction
         }
       }

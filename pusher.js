@@ -1278,8 +1278,15 @@ async function pull_item(item) {
     let { data } = await github.repos.getContent({ owner, repo, path })
     const text = decodeBase64(data.content)
     const sha = github_sha(text)
+    if (item.write(text, '') !== true) {
+      throw new Error(
+        item.read_only
+          ? `write to ${item.name} was refused (read-only). The item was not replaced.`
+          : `the large write to ${item.name} was declined. The item was not replaced.`
+      )
+    }
     state.sha = state.remote_sha = sha
-    if (item.write(text, '')) clear_mark_check(item.saved_id)
+    clear_mark_check(item.saved_id)
     _this.log(`pulled ${item.name} from ${dest} in ${Date.now() - start}ms`)
   } catch (e) {
     _this.error(`pull failed for ${item.name}: ${e}`)

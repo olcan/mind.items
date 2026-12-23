@@ -249,6 +249,22 @@
     -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 22c1.1 0 2-.9 2-2h-4c0 1.1.89 2 2 2zm6-6v-5c0-3.07-1.64-5.64-4.5-6.32V4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v.68C7.63 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2z'/%3E%3C/svg%3E") center / contain no-repeat;
     mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 22c1.1 0 2-.9 2-2h-4c0 1.1.89 2 2 2zm6-6v-5c0-3.07-1.64-5.64-4.5-6.32V4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v.68C7.63 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2z'/%3E%3C/svg%3E") center / contain no-repeat;
   }
+  /* score pill on a scored todo row (todoer.js, _parse_score): pastel green for positive, pastel
+     red for negative, untinted neutral (inheriting :is(a, mark)) for zero; one RGB definition per
+     colour so foreground and pill background stay locked together */
+  #widget .list-item mark.score {
+    --score-pos: 136, 221, 153;
+    --score-neg: 242, 139, 130;
+    font-size: 90%;
+  }
+  #widget .list-item mark.score.pos {
+    color: rgb(var(--score-pos));
+    background: rgba(var(--score-pos), 0.15);
+  }
+  #widget .list-item mark.score.neg {
+    color: rgb(var(--score-neg));
+    background: rgba(var(--score-neg), 0.15);
+  }
   /* the overlay of a command the bridge has not acknowledged: on the row's .list-item, never on the
      row's own box, which reaches under an item's number where its .list-item gives way (an opacity
      makes a stacking context of the whole box, above the number's button, and its invisible part
@@ -293,7 +309,7 @@
     align-items: baseline;
     gap: 1ch;
   }
-  #widget .list-item:is(.rtl, .ltr) > :is(mark.age, mark.waits) {
+  #widget .list-item:is(.rtl, .ltr) > :is(mark.age, mark.waits, mark.score) {
     flex: none;
     line-height: normal;
   }

@@ -10,10 +10,14 @@ const _todoer = _item('$id')
 //   bare age (with a drawn clock, in the snooze orange, when a wake is armed) and carries the full status line first in its tooltip.
 // - A pinned item created before the delegated list exists shows only the main widget: add
 //   `todoer_widget({delegated: true})` below it (new pins carry both).
+// - A todo whose first line holds a standalone point token (`3p`, `+3p`, `-2p`, `0.5p`, `0p`;
+//   first token on line 1 alone) shows a small score mark (`+3`, `-2`, `0`; pastel green for
+//   positive, pastel red for negative, untinted for zero) on its row and at the upper right of
+//   its targeted item (beside the snooze time when snoozed, or alone when not).
 // - Snooze a todo by dropping it on the widget's snooze bin and picking a time; a snoozed list
 //   (`todoer_widget({snoozed: true})`) shows them until their time, each row starting with a
-//   coarse mark of the time left in the snooze orange (rounded up, tooltip giving the end time; a
-//   targeted snoozed todo shows the same mark above its item), and a drop on its
+//   coarse mark of the time left in the snooze orange (rounded up, with `y` for years, tooltip
+//   giving the end time; a targeted snoozed todo shows the same mark above its item), and a drop on its
 //   snooze bin brings one back now. A snoozed todo comes back at its time: within about a second while the
 //   account's most recently used tab (the one that brings todos back) is visible, within about a
 //   minute while that tab is hidden (Chrome wakes a hidden tab about once a minute; Safari wakes it
@@ -962,6 +966,18 @@ function __render(widget, widget_item) {
       div.prepend(bell, ' ')
     }
 
+    const score =
+      typeof _parse_score == 'function'
+        ? _parse_score(typeof item.read == 'function' ? item.read() : item.text)
+        : null
+    if (score) {
+      const pill = document.createElement('mark')
+      pill.className = score.value > 0 ? 'score pos' : score.value < 0 ? 'score neg' : 'score'
+      pill.textContent = score.text
+      pill.title = `score: ${score.text}`
+      div.prepend(pill, ' ')
+    }
+
     if (delegated) {
       const updated = state?.updated
       const age_now = Date.now()
@@ -986,9 +1002,9 @@ function __render(widget, widget_item) {
       }
     }
 
-    // handle clicks and modify styling for non-todo tags (the age mark is not a tag; a named
-    // item's label mark is one, and its click targets the label as the row's own click does)
-    div.querySelectorAll('mark:not(.age):not(.waits)').forEach(elem => {
+    // handle clicks and modify styling for non-todo tags (age, score, and bell marks are not
+    // tags; a named item's label mark is one, and its click targets the label as the row's own click does)
+    div.querySelectorAll('mark:not(.age):not(.waits):not(.score)').forEach(elem => {
       let tag = elem.textContent.replace(/#_/, '#')
       if (item.label) tag = _resolve_tag(item.label, tag) ?? tag
       elem.title = tag
@@ -1451,7 +1467,7 @@ function __render(widget, widget_item) {
   }
   // the bin buttons follow the list as drawn: a row that came or went for the selected item
   if (typeof _bin_buttons == 'function') _bin_buttons(_selected_item())
-  if ((delegated || snoozed) && typeof _sync_item_meta == 'function') _sync_item_meta()
+  if (typeof _sync_item_meta == 'function') _sync_item_meta()
   if (typeof window != 'undefined' && window._todoer_after_render) window._todoer_after_render(widget, members)
 
   // NOTE: this is no longer needed w/ 'dragging' class moved to onStart instead of onChoose, preventing the list item div from being shrunk under the cursor prematurely, sending clicks to the widget instead
@@ -2910,28 +2926,40 @@ function _sync_marks(item = _selected_item(undefined, { mounted: false }), other
   if (typeof _sync_item_meta == 'function') _sync_item_meta(item, is_other)
 }
 
-// publish the selected delegated todo's status line, or the targeted snoozed todo's time-left
-// mark, above its item (or clear it); scans all mounted delegated widgets so two delegated lists
-// on a page never fight over the one map, while a snoozed target publishes from its own store
-// even when no snoozed list is mounted on the page
+// publish the selected delegated todo's status line, the targeted snoozed todo's time-left mark,
+// and/or the targeted todo's score above its item (or clear it); scans all mounted delegated
+// widgets so two delegated lists on a page never fight over the one map, while snoozed state and
+// parsed score publish from the targeted todo itself even when no list is mounted on the page
 function _sync_item_meta(item = _selected_item(undefined, { mounted: false }), other = null) {
   if (typeof window == 'undefined' || typeof window._set_item_meta != 'function') return
   const id = item?.id ?? null
+  const score =
+    id && typeof _parse_score == 'function'
+      ? _parse_score(typeof item.read == 'function' ? item.read() : item.text)
+      : null
   const listed = !!id && (typeof _mounted_lists == 'function' ? _mounted_lists() : []).some(w => w._delegated && w._meta?.has(id))
   if (listed) {
     const state = _task_state(item), now = Date.now(), wake = _wake_suffix(state?.wake, now)
-    const text = _age(state?.updated, now) + _stats_suffix(state?.stats) + wake
+    const base = _age(state?.updated, now) + _stats_suffix(state?.stats) + wake
+    const text = score ? `${base} · ${score.text}` : base
     // `wake: true` (a wake armed and no agent at work on the item) lets the app tint the line as the row's age mark is
     return void window._set_item_meta({ [id]: { text, title: text + '\n' + _age_title(state?.updated, state?.stats, state?.wake), ...(wake && !_busy(item) ? { wake: true } : {}) } })
   }
   const is_other = !!(id && (other ?? (typeof _window_target == 'function' && _window_target()?.id != id)))
+  const list = id && !is_other && typeof _todo_list == 'function' ? _todo_list(item) : null
+  if (!list) return void window._set_item_meta(null)
   const mark =
-    id && !is_other && typeof _todo_list == 'function' && typeof _snooze_mark == 'function' && _todo_list(item) == 'snoozed'
+    list == 'snoozed' && typeof _snooze_mark == 'function'
       ? _snooze_mark(item._global_store?._todoer, Date.now())
       : null
-  if (!mark) return void window._set_item_meta(null)
-  // `wake: true` reuses the app's snooze-orange tint on `.item-meta`
-  window._set_item_meta({ [id]: { text: mark.text, title: mark.title, wake: true } })
+  if (!mark && !score) return void window._set_item_meta(null)
+  if (mark) {
+    const text = score ? `${mark.text} · ${score.text}` : mark.text
+    const title = score ? `${mark.title}\nscore: ${score.text}` : mark.title
+    // `wake: true` reuses the app's snooze-orange tint on `.item-meta`
+    return void window._set_item_meta({ [id]: { text, title, wake: true } })
+  }
+  window._set_item_meta({ [id]: { text: score.text, title: `score: ${score.text}` } })
 }
 
 // detect query changes: update buttons, announce target (or none) to partner, and sync marks
@@ -5047,18 +5075,19 @@ function _parent_of(id) {
   return snippet ? snippet.replace(/\s+/g, ' ').trim() : id
 }
 
-// a coarse age as of now (`<1m`, `5m`, `2h`, `3d`), or `?` without a projection
+// a coarse age as of now (`<1m`, `5m`, `2h`, `3d`, `1y`), or `?` without a projection
 function _age(updated, now) {
   if (!updated) return '?'
   const s = Math.max(0, Math.floor((now - updated) / 1000))
   if (s < 60) return '<1m'
   if (s < 3600) return Math.floor(s / 60) + 'm'
   if (s < 86400) return Math.floor(s / 3600) + 'h'
-  return Math.floor(s / 86400) + 'd'
+  if (s < 365 * 86400) return Math.floor(s / 86400) + 'd'
+  return Math.floor(s / (365 * 86400)) + 'y'
 }
 
-// coarse time left until a snooze ends, rounded up (`<1m`, `1m`..`60m`, `2h`..`24h`, `2d`..),
-// `<1m` once passed, `someday` for the no-date sentinel, or '' without a snooze time
+// coarse time left until a snooze ends, rounded up (`<1m`, `1m`..`60m`, `2h`..`24h`, `2d`..`365d`,
+// `2y`..), `<1m` once passed, `someday` for the no-date sentinel, or '' without a snooze time
 function _snooze_left(until, now) {
   if (!(typeof until == 'number' && Number.isFinite(until) && until > 0)) return ''
   if (_is_someday(until)) return 'someday'
@@ -5066,7 +5095,8 @@ function _snooze_left(until, now) {
   if (ms < 60_000) return '<1m'
   if (ms <= 3_600_000) return Math.ceil(ms / 60_000) + 'm'
   if (ms <= 86_400_000) return Math.ceil(ms / 3_600_000) + 'h'
-  return Math.ceil(ms / 86_400_000) + 'd'
+  if (ms <= 365 * 86_400_000) return Math.ceil(ms / 86_400_000) + 'd'
+  return Math.ceil(ms / (365 * 86_400_000)) + 'y'
 }
 
 // time-left text (with repeat count from the 2nd snooze on) and end-time tooltip for a snoozed
@@ -5086,6 +5116,57 @@ function _snooze_mark(store, now = Date.now()) {
         (typeof first == 'number' && Number.isFinite(first) && first > 0 ? ` since ${new Date(first).toLocaleString()}` : '')
       : at
   return { text, title }
+}
+
+// parse a todo's point score from its first line alone (first valid token there): optional sign,
+// number, and lowercase unit `p` standing as its own token (`3p`, `+3p`, `-2p`, `0.5p`, `.5p`,
+// `0p`), ignoring tokens inside inline code, links (markdown, wiki, urls, html anchors), tags,
+// words, or later lines. Cannot share a runtime definition with logger.js (an optional separate
+// item whose parse_numbers accepts names, comparisons, spaces before units, extra units, and
+// aggregation); number+unit token form mirrors logger.js lines 130-136 (highlight rule) and
+// 548-565 (parse_numbers), restricted to lowercase unit `p` alone. Returns `{ value, text }` where
+// `text` is formatted purely from the parsed number (`+3`, `-2`, `0`), never a slice of `text`,
+// or null when no valid token stands on line 1.
+function _parse_score(text) {
+  if (typeof text != 'string' || !text) return null
+  const nl = text.search(/[\r\n\u2028\u2029]/)
+  let line = nl < 0 ? text : text.slice(0, nl)
+  // strip inert-region placeholders from item.read()
+  line = line.replace(/⟦[^⟧]*⟧/g, '\x01')
+  // strip inline code spans (matching backtick runs; an unclosed run stays literal)
+  if (line.includes('`')) {
+    let out = ''
+    for (let i = 0; i < line.length; ) {
+      if (line[i] != '`') { out += line[i++]; continue }
+      let n = 0
+      while (line[i + n] == '`') n++
+      let close = -1
+      for (let j = i + n; j < line.length; ) {
+        if (line[j] != '`') { j++; continue }
+        let m = 0
+        while (line[j + m] == '`') m++
+        if (m == n) { close = j; break }
+        j += m
+      }
+      if (close >= 0) { out += '\x01'; i = close + n }
+      else { out += line.slice(i, i + n); i += n }
+    }
+    line = out
+  }
+  // mask markdown links, wiki links, bare urls, html anchors, and tags with a non-boundary
+  // sentinel so adjacent text stays attached and cannot form a false standalone token
+  line = line
+    .replace(/\[(?:\\.|[^\[\]\\]|\[(?:\\.|[^\[\]\\])*\])*\]\((?:\\.|[^()\\]|\([^()]*\))*\)/g, '\x01')
+    .replace(/!?\[\[[^\]\r\n]+\]\]/g, '\x01')
+    .replace(/(^|[\s(])[a-z][-a-z0-9+.]*:\/\/[^\s)"]+/gi, '$1\x01')
+    .replace(/<a\b[^>]*>.*?<\/a>/gi, '\x01')
+    .replace(/(^|[\s(])#[^#\s<>&?!,.;:"'`(){}\[\]]+/g, '$1\x01')
+  const match = /(?:^|[\s;])([+-]?(?:\d+(?:\.\d+)?|\.\d+))p(?=[\s,;:]|\.(?=[\s]|$)|$)/.exec(line)
+  if (!match) return null
+  const raw = Number(match[1])
+  if (!Number.isFinite(raw)) return null
+  const value = raw === 0 ? 0 : raw
+  return { value, text: value > 0 ? '+' + value : String(value) }
 }
 
 // the rendered cost (the twin of the vault's format_money, design 9.6): the known sum, `+?`
