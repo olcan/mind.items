@@ -775,7 +775,7 @@ function __render(widget, widget_item) {
         // an item deleted while its row was pressed (the row stays until the pointer is up): its
         // fields throw, and there is nothing to select
         if (!_item(item.id, { silent: true })) return
-        _select_item(item, null, false, !!item.saved_id && typeof _is_shift_click == 'function' && _is_shift_click(e))
+        _select_item(item, null, false, !!item.saved_id && typeof _is_shift_click == 'function' && _is_shift_click(e), false, true)
       }
       container.appendChild(div)
       list.appendChild(container)
@@ -1061,7 +1061,7 @@ function __render(widget, widget_item) {
       // itself is later tapped to edit. Shift+click with another window open links if needed,
       // switches this window to the list, and opens the item in the other window
       const shift = !!item.saved_id && typeof _is_shift_click == 'function' && _is_shift_click(e)
-      _select_item(item, selection, !!question, shift)
+      _select_item(item, selection, !!question, shift, false, true)
     }
   }
 
@@ -8321,7 +8321,7 @@ function _open_here(item, selection, checked = false) {
 // to SEND_LIST_QUERY or '' if it names a target with a short hold against no-target scroll-up,
 // and asks the partner to show it; otherwise opens locally (and tells a no-target partner
 // unasked, or asks `who` when alone & on)
-function _select_item(item, selection, checked = false, force_other = false, no_other = false) {
+function _select_item(item, selection, checked = false, force_other = false, no_other = false, row_click = false) {
   if (typeof window != 'undefined') window._todoer_after_render = null
   const windows = typeof window != 'undefined' ? window._todoer_windows : null
   const can_link = !!windows && !windows.hidden && !_notify_fixed_view() && !_notify_account_left()
@@ -8335,7 +8335,8 @@ function _select_item(item, selection, checked = false, force_other = false, no_
     to = _send_partner()
     if (to) windows.ask_link = _send_since()
   }
-  const mine = typeof _window_target == 'function' && !!_window_target()
+  const own = typeof _window_target == 'function' ? _window_target() : null
+  const mine = !!own
   if (to && listed && (shift || !mine || windows.peers.get(to)?.target)) {
     if (no_other) return false
     const acted = windows.acted
@@ -8367,6 +8368,15 @@ function _select_item(item, selection, checked = false, force_other = false, no_
   }
   windows?.hold?.()
   if (windows) windows.shown = null
+  if (
+    row_click &&
+    !to &&
+    own?.id !== item?.id &&
+    typeof item?.select == 'function' &&
+    (typeof _notify_fixed_view != 'function' || !_notify_fixed_view()) &&
+    typeof _announce_jump == 'function'
+  )
+    _announce_jump()
   if (!_open_here(item, selection, checked)) return false
   if (to && typeof _send_selected == 'function') _send_selected(item)
   return true

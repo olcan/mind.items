@@ -1402,17 +1402,22 @@ function key_buttons_press(spec, doc, make = (type, init) => new KeyboardEvent(t
   return sent
 }
 
-// clear the header MindBox via its own Clear control (mousedown on `.header .editor .buttons >
-// .button.clear`, as Editor.svelte listens for), then send the top button's shortcut (Ctrl+Alt+Up):
-// scoped to `.header` so an item editor's control (if one ever existed) is never matched and any
-// open item edit stays untouched. When the header clear control is absent, step 1 is skipped and
-// the Top key still runs
+// clear the header MindBox and scroll to the top via the app's one-step reset (`_mindbox_reset`)
+// so the reset creates one history entry. Fall back to the legacy clear+Top pair ONLY when
+// `_mindbox_reset` is absent (an older app): clear via `_mindbox_clear` or the header's
+// `.button.clear` mousedown (scoped to `.header` so any open item edit stays untouched), then
+// send Ctrl+Alt+Up. A throw from `_mindbox_reset` surfaces without retry so a failure mid-reset
+// cannot push a second history entry
 function key_buttons_reset(
   doc,
   make_mouse = (type, init) => new MouseEvent(type, init),
   make_key = (type, init) => new KeyboardEvent(type, init),
   win = typeof window != 'undefined' ? window : null
 ) {
+  if (typeof win?._mindbox_reset == 'function') {
+    win._mindbox_reset()
+    return
+  }
   let cleared = false
   if (typeof win?._mindbox_clear == 'function') {
     try {
@@ -1909,8 +1914,8 @@ function key_buttons_create() {
   reloader.addEventListener('contextmenu', taken)
   if (KEY_BUTTONS_PARTS.reload_button) document.body.appendChild(reloader)
   // the phone's clear-and-top button: on the second row's far left on a touch device (never on
-  // a device with a keyboard, which has Escape). Triggers the header MindBox's Clear control
-  // (mousedown) and then sends Ctrl+Alt+Up, taking no focus.
+  // a device with a keyboard, which has Escape). Calls the app's one-step `_mindbox_reset()` when
+  // present, falling back to Clear then Ctrl+Alt+Up only when absent, taking no focus.
   // When the second row is too wide, it gives up its spacer first, then optional guests, and
   // steps aside last so no required guest is ever hidden or pushed out of the window
   const resetter = (self.resetter = document.createElement('button'))
@@ -2189,6 +2194,25 @@ function key_buttons_create() {
     if (typeof window != 'undefined') window._key_buttons_turn = on !== false
     if (!on) turn_stop()
     if (was_hiding && !turn_hiding() && !self.disposed) self.show()
+  }
+  // separate style element for the stationary MindBox caret sample (regular `style` is rewritten in
+  // `self.show`); created on demand when enabled, never touched while off, removed on off or dispose
+  let sample_style = null
+  self.set_sample = on => {
+    if (self.disposed) return
+    const want = on === true
+    if (typeof window != 'undefined') window._key_buttons_sample = want
+    if (want) {
+      if (!sample_style) {
+        sample_style = document.createElement('style')
+        sample_style.dataset.keyButtons = 'sample'
+        sample_style.textContent = KEY_BUTTONS_SAMPLE_CSS
+        document.head.appendChild(sample_style)
+      }
+    } else if (sample_style) {
+      sample_style.remove()
+      sample_style = null
+    }
   }
 
   // the look at the device, the keyboard and the focus: which row shows, and where the
@@ -4124,8 +4148,13 @@ function key_buttons_create() {
     self.pill_on = false
     self.pill_sheet = false
     self.bg_pill_sheet = false
+    sample_style?.remove()
+    sample_style = null
     style.remove()
-    if (window._key_buttons === self) delete window._key_buttons
+    if (window._key_buttons === self) {
+      delete window._key_buttons_sample
+      delete window._key_buttons
+    }
     if ((prev_pill?.drawn || prev_pill?.keyboard) && typeof prev_pill.change == 'function') {
       try {
         prev_pill.change({ drawn: false, height: 0, glass: key_buttons_glass(KEY_BUTTONS_LOOK), layer: KEY_BUTTONS_LOOK.layer - 1, keyboard: false })
@@ -4190,19 +4219,33 @@ function key_buttons_turn_on() {
   return typeof window != 'undefined' && window._key_buttons_turn === true
 }
 
-// => /_keys [turn [on|off]]
-// Page-lifetime-only in-memory switch (off / measure-only by default, never persisted).
+// stationary reference mark in the first line's left padding of the focused top box editor
+// (opt-in via `/_keys sample on`, page-lifetime only, never stored, zero geometry reads,
+// never touches caret-color or editor state)
+const KEY_BUTTONS_SAMPLE_CSS =
+  ".header .editor.focused::after { content: ''; position: absolute; left: 4px; top: 14px; width: 2px; height: 14px; background: red; pointer-events: none }"
+
+function key_buttons_sample_on() {
+  return typeof window != 'undefined' && window._key_buttons_sample === true
+}
+
+// => /_keys [turn [on|off] | sample [on|off]]
+// Page-lifetime-only in-memory switches (off by default, never persisted).
 function _on_command__keys(args) {
+  let sub = ''
   try {
     const line = String(args ?? '').trim()
     const parts = line ? line.toLowerCase().split(/\s+/) : []
+    sub = parts[0] ?? ''
     const say = msg => {
       try {
         if (typeof alert == 'function') alert(msg)
       } catch {}
     }
     if (!parts.length) {
-      say(`keys: turn ${key_buttons_turn_on() ? 'on' : 'off (measure only)'} (use /_keys turn on|off)`)
+      say(
+        `keys: turn ${key_buttons_turn_on() ? 'on' : 'off (measure only)'}, sample ${key_buttons_sample_on() ? 'on' : 'off'} (use /_keys turn|sample on|off)`
+      )
       return
     }
     if (parts[0] == 'turn') {
@@ -4220,11 +4263,27 @@ function _on_command__keys(args) {
         return
       }
     }
-    say('/_keys: usage: /_keys turn on|off')
+    if (parts[0] == 'sample') {
+      if (parts.length == 1) {
+        say(`keys sample: ${key_buttons_sample_on() ? 'on' : 'off'} (use /_keys sample on|off)`)
+        return
+      }
+      if (parts.length == 2 && (parts[1] == 'on' || parts[1] == 'off')) {
+        const on = parts[1] == 'on'
+        if (typeof window != 'undefined') window._key_buttons_sample = on
+        const held = typeof window != 'undefined' ? window._key_buttons : null
+        if (held?.item === _this.id) held.set_sample?.(on)
+        say(`keys sample: ${on ? 'on' : 'off'}`)
+        return
+      }
+    }
+    say('/_keys: usage: /_keys turn|sample on|off')
     return line ? `/_keys ${line}` : '/_keys'
   } catch (e) {
-    try {
-      console.warn?.('kb-turn cmd-err')
-    } catch {}
+    if (sub != 'sample') {
+      try {
+        console.warn?.('kb-turn cmd-err')
+      } catch {}
+    }
   }
 }
