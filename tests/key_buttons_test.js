@@ -13178,7 +13178,9 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
           const pillAt669Before = [c.pill_box?.left, c.pill_box?.width]
           advance(290)
           cur = { left: 59, right: 21, bottom: 34 }
+          const liftFixReadsBefore = probeReads
           advance(20)
+          const liftFixReads = probeReads - liftFixReadsBefore
           obsCbs.forEach(o => o.cb())
           const pillAt669After = [c.pill_box?.left, c.pill_box?.width]
           cur = { left: 0, right: 0, bottom: 34 }
@@ -13189,7 +13191,7 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
           vp.fire('scroll')
           advance(500)
           const recovered = [root.dataset.keyButtonsLift ?? '', Math.round(barRect().bottom)]
-          pageLift = [steadyState, lifted, [pillAt669Before, pillAt669After], recovered]
+          pageLift = [steadyState, lifted, [pillAt669Before, liftFixReads, pillAt669After], recovered]
         }
 
         const probeHasTag = d.body.children.find(n => n.className == 'key-buttons-safe')?.dataset?.keyButtons ?? null
@@ -13285,7 +13287,7 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
           tap(490, 909),
           tap(490, 940),
         ]
-        // Left-only inset change (59/0/21 -> 21/0/21) invalidates and updates clip & outline
+        // Left-only inset change (59/0/21 -> 45/0/21) invalidates and updates clip & outline
         cur = { left: 59, right: 0, bottom: 21 }
         obsCbs.forEach(o => o.cb())
         const left59 = [c.guest_strip, c.style.textContent.includes("clip-path: path('M 0 0 H 539 V 44 H 0 Z')"), frame.innerHTML.includes('d="M 0 36.5 H 539"')]
@@ -13298,7 +13300,8 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
         cur = { left: 0, right: 0, bottom: 0 }
         w.fire('resize')
         const zero440 = [c.bg_mode, c.guest_strip, c.style.textContent.includes("clip-path: path('M 0 0 H 480 V 44 H 0 Z')")]
-        // Cut 2: repeated show() with unchanged nav compact state does not rewrite nav_strip.className
+        // Cut 2: repeated show() with unchanged nav compact state does not rewrite nav_strip.className,
+        // while compact transitions write once each
         let navWrites = 0
         let navCls = c.nav_strip.className
         Object.defineProperty(c.nav_strip, 'className', {
@@ -13308,8 +13311,17 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
         })
         c.show()
         c.show()
+        const navUnchanged = navWrites
+        cur = { left: 60, right: 60, bottom: 21 }
+        obsCbs.forEach(o => o.cb())
+        const navToCompact = [navWrites, navCls]
+        c.show()
+        const navCompactUnchanged = navWrites
+        cur = { left: 0, right: 0, bottom: 0 }
+        obsCbs.forEach(o => o.cb())
+        const navFromCompact = [navWrites, navCls]
         c.dispose()
-        return { at520, left59, left45, zero440, navWrites }
+        return { at520, left59, left45, zero440, navWrites: [navUnchanged, navToCompact, navCompactUnchanged, navFromCompact] }
       }
       const deskBody = runDeskStrip(false)
       const deskPage = runDeskStrip(true)
@@ -13318,11 +13330,11 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
       const deskWin = { get innerWidth() { deskIwReads++; return 520 }, matchMedia: () => ({ matches: false }) }
       const deskMode = v1('key_buttons_backdrop(__args.w, { up: false }, null, KEY_BUTTONS_LOOK)', { w: deskWin })
       check(
-        'shell edges desktop strip (Body & Page): 520x951 with 59/21/21 emits 560 clip/outline matching (490, 909) hit, left-only invalidates, zero-inset stays 480, single backdrop innerWidth read, zero unchanged nav class writes',
+        'shell edges desktop strip (Body & Page): 520x951 with 59/21/21 emits 560 clip/outline matching (490, 909) hit, left-only invalidates, zero-inset stays 480, single backdrop innerWidth read, zero unchanged and single-write compact nav transitions',
         [deskBody, deskPage, [deskMode, deskIwReads]],
         [
-          { at520: ['desktop-strip', 560, true, true, [1, 1], [0, 0]], left59: [539, true, true], left45: [525, true, true], zero440: ['desktop-strip', 0, true], navWrites: 0 },
-          { at520: ['desktop-strip', 560, true, true, [1, 1], [0, 0]], left59: [539, true, true], left45: [525, true, true], zero440: ['desktop-strip', 0, true], navWrites: 0 },
+          { at520: ['desktop-strip', 560, true, true, [1, 1], [0, 0]], left59: [539, true, true], left45: [525, true, true], zero440: ['desktop-strip', 0, true], navWrites: [0, [1, 'key-buttons-nav compact'], 1, [2, 'key-buttons-nav']] },
+          { at520: ['desktop-strip', 560, true, true, [1, 1], [0, 0]], left59: [539, true, true], left45: [525, true, true], zero440: ['desktop-strip', 0, true], navWrites: [0, [1, 'key-buttons-nav compact'], 1, [2, 'key-buttons-nav']] },
           ['desktop-split', 1],
         ]
       )
@@ -13338,6 +13350,16 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
       const ed201Rev = kbAt(201, 0, s59_21, 'KEY_BUTTONS_KEYBOARD_EDITOR_ROW')
       const mb201Pan = kbAt(201, 40, s21_59, 'KEY_BUTTONS_KEYBOARD_MINDBOX_ROW')
       const ed201PanRev = kbAt(201, 40, s59_21, 'KEY_BUTTONS_KEYBOARD_EDITOR_ROW')
+      const sFrac = { left: 21.3, right: 58.7, bottom: 21 }
+      const mb188Frac = kbAt(188, 0, sFrac, 'KEY_BUTTONS_KEYBOARD_MINDBOX_ROW')
+      const ed188Frac = kbAt(188, 0, sFrac, 'KEY_BUTTONS_KEYBOARD_EDITOR_ROW')
+      const mb187_99 = kbAt(187.99, 0, s21_59, 'KEY_BUTTONS_KEYBOARD_MINDBOX_ROW')
+      const ed187_99 = kbAt(187.99, 0, s21_59, 'KEY_BUTTONS_KEYBOARD_EDITOR_ROW')
+      const mb201FracPan = kbAt(201, 0.25, s21_59, 'KEY_BUTTONS_KEYBOARD_MINDBOX_ROW')
+      const ed201FracPan = kbAt(201, 0.25, s21_59, 'KEY_BUTTONS_KEYBOARD_EDITOR_ROW')
+      const mb160Part = kbAt(160, 0, s21_59, 'KEY_BUTTONS_KEYBOARD_MINDBOX_ROW')
+      const ed160Part = kbAt(160, 0, s21_59, 'KEY_BUTTONS_KEYBOARD_EDITOR_ROW')
+      const round6 = n => Math.round(n * 1e6) / 1e6
       const sweepFailed = []
       for (const w of [188, 195, 201, 207, 220, 260, 402]) {
         for (const ox of [0, 40]) {
@@ -13351,23 +13373,38 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
         }
       }
       check(
-        'shell edges pinched keyboard row clamp: 201 px 21/59/21 sits at 21..129, reversed 59/21/21 at 59..167, panned offsetLeft=40 clamped, and all 56 bounds checks pass',
+        'shell edges pinched keyboard row clamp: 201 px 21/59/21 sits at 21..129, reversed 59/21/21 at 59..167, panned offsetLeft=40 clamped, fractional 188/187.99/pan 0.25 and partial-fit 160 keep Done inside right edge, and all 56 bounds checks pass',
         [
           [mb201.left, mb201.left + mb201.width, mb201.top, ed201.left, ed201.left + ed201.width, ed201.top],
           [mb201Rev.left, mb201Rev.left + mb201Rev.width, ed201Rev.left, ed201Rev.left + ed201Rev.width],
           [mb201Pan.left, mb201Pan.left + mb201Pan.width, ed201PanRev.left, ed201PanRev.left + ed201PanRev.width],
+          [mb188Frac.left, mb188Frac.left + mb188Frac.width, ed188Frac.left, ed188Frac.left + ed188Frac.width],
+          [round6(mb187_99.left), mb187_99.left + mb187_99.width, round6(ed187_99.left), ed187_99.left + ed187_99.width],
+          [mb201FracPan.left, mb201FracPan.left + mb201FracPan.width, ed201FracPan.left, ed201FracPan.left + ed201FracPan.width],
+          [
+            mb160Part.left,
+            mb160Part.left + mb160Part.width,
+            mb160Part.kept[mb160Part.kept.length - 1]?.name,
+            ed160Part.left,
+            ed160Part.left + ed160Part.width,
+            ed160Part.kept[ed160Part.kept.length - 1]?.name,
+          ],
           sweepFailed,
         ],
         [
           [21, 129, 480, 21, 129, 480],
           [59, 167, 59, 167],
           [61, 169, 99, 207],
+          [21.3, 129.3, 21.3, 129.3],
+          [20.99, 128.99, 20.99, 128.99],
+          [21.25, 129.25, 21.25, 129.25],
+          [-7, 101, 'done', -7, 101, 'done'],
           [],
         ]
       )
 
       check(
-        'shell edges controller (Body & Page): single-attr controls inert, glass 891/930, 0 scroll probe reads, ResizeObserver inset swap without resize, Page lift baseline/recovery, and dispose',
+        'shell edges controller (Body & Page): single-attr controls inert, glass 891/930, 0 scroll probe reads, ResizeObserver inset swap without resize, Page lift baseline/20 ms probeReads/recovery, and dispose',
         [
           [bodyRes.singleAttr, pageRes.singleAttr],
           [bodyRes.glass669, pageRes.glass669],
@@ -13383,7 +13420,7 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
           [0, 0],
           [true, false, 199, false, 38, null, [48, 40, 122]],
           [true, false, 199, false, 38, null, [48, 40, 122]],
-          ['', ['placed', '500px', 911], [[60, 147], [119, 67]], ['', 911]],
+          ['', ['placed', '500px', 911], [[60, 147], 2, [119, 67]], ['', 911]],
           [null, null, [false, true], [false, true]],
         ]
       )

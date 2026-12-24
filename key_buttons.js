@@ -362,7 +362,7 @@ const key_buttons_place = (view, count, look, extra = 0, safe = KEY_BUTTONS_NO_I
   const ox = view.offsetLeft ?? 0
   const [sl, sr] = [safe?.left ?? 0, safe?.right ?? 0]
   let left = Math.round(ox + view.width - sr - look.edge - width)
-  if ((sl > 0 || sr > 0) && width <= view.width - sl - sr) left = Math.max(left, Math.round(ox + sl))
+  if (sl > 0 || sr > 0) left = Math.max(left, Math.min(ox + sl, ox + view.width - sr - width))
   return { left, top: Math.round((view.offsetTop ?? 0) + view.height - look.above - look.size) }
 }
 
