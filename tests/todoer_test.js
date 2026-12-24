@@ -89,6 +89,9 @@ const picked =
     '_age',
     '_snooze_left',
     '_snooze_mark',
+    '_parse_score',
+    '_strip_score_span',
+    '_display_snippet',
     '_cost_text',
     '_stats_suffix',
     '_age_title',
@@ -296,7 +299,7 @@ const picked =
   consts +
   src.match(/\nasync function _enqueue_command\([^\n]*\) \{[\s\S]*?\n\}\n/)[0]
 vm.runInContext(picked, context)
-const { _run_deferred_renders, _order_save_step, _sweep_step, _corpus_current, _resume_hold, _held, _sweep_delay, _on_welcome, _unsnooze_for_bell, _task_list, _age, _snooze_left, _cost_text, _stats_suffix, _age_title, _wake_suffix, _set_marker, _marker_of, _link_marker, _decorate_row, _row_label, _review_anchor_builder, _extract_todo_snippet, _todo_line, _delegated_view, _enqueue_command, _merged_order, _order_blocked, _suppress_touch_context_menu, _sideways, _grab_on_sideways_touch, _on_command_delegate, _on_command_takeback, _delegate_created, _wait_for_save, _link_urls, _on_command_notify, _parse_notify, _notify_setting, _notify_gate, _vault_replies, _reply_line, _notify_reply, _item_writes, _item_visible, _item_preview, _item_notify_step, _notify_item, _notify_items, _on_item_change, _state_key, _notify_step, _notify_change, _unsnooze_step, _notify_unsnooze, _notify_test, _unsnooze, _snooze_close, _snooze, _on_snooze_notify, _snooze_hint, _notification_of, _select_item, _notifier_parse, _notifier_step, _claim_notifier, _notifier_elected, _release_notifier, _start_notifier, _notify_children, _scan_notify, _on_global_store_change } = context
+const { _run_deferred_renders, _order_save_step, _sweep_step, _corpus_current, _resume_hold, _held, _sweep_delay, _on_welcome, _unsnooze_for_bell, _task_list, _age, _snooze_left, _parse_score, _strip_score_span, _display_snippet, _cost_text, _stats_suffix, _age_title, _wake_suffix, _set_marker, _marker_of, _link_marker, _decorate_row, _row_label, _review_anchor_builder, _extract_todo_snippet, _todo_line, _delegated_view, _enqueue_command, _merged_order, _order_blocked, _suppress_touch_context_menu, _sideways, _grab_on_sideways_touch, _on_command_delegate, _on_command_takeback, _delegate_created, _wait_for_save, _link_urls, _on_command_notify, _parse_notify, _notify_setting, _notify_gate, _vault_replies, _reply_line, _notify_reply, _item_writes, _item_visible, _item_preview, _item_notify_step, _notify_item, _notify_items, _on_item_change, _state_key, _notify_step, _notify_change, _unsnooze_step, _notify_unsnooze, _notify_test, _unsnooze, _snooze_close, _snooze, _on_snooze_notify, _snooze_hint, _notification_of, _select_item, _notifier_parse, _notifier_step, _claim_notifier, _notifier_elected, _release_notifier, _start_notifier, _notify_children, _scan_notify, _on_global_store_change } = context
 const TODOER_VERSION = vm.runInContext('TODOER_VERSION', context) // a const is not a context property
 const HGRAB_RADIUS = vm.runInContext('HGRAB_RADIUS', context)
 const HGRAB_RATIO = vm.runInContext('HGRAB_RATIO', context)
@@ -347,6 +350,7 @@ check('age: seconds', _age(now - 30_000, now), '<1m')
 check('age: minutes', _age(now - 5 * 60_000, now), '5m')
 check('age: hours', _age(now - 2 * 3_600_000, now), '2h')
 check('age: days', _age(now - 3 * 86_400_000, now), '3d')
+check('age: year edges', [now - 364 * 86_400_000, now - (365 * 86_400_000 - 1000), now - 365 * 86_400_000, now - 366 * 86_400_000, now - (730 * 86_400_000 - 1000), now - 730 * 86_400_000, now - 731 * 86_400_000, now - 1095 * 86_400_000, now - (3 * 365 + 9) * 86_400_000].map(t => _age(t, now)), ['364d', '364d', '1y', '1y1d', '1y364d', '2y', '2y1d', '3y', '3y9d'])
 // the snooze time left, rounded up (`<1m`, `1m`..`60m`, `2h`..`24h`, `2d`..), `<1m` once passed
 check('snooze left: absent or invalid', [undefined, null, 0, -1000, NaN, Infinity, '3h', true].map(t => _snooze_left(t, now)), ['', '', '', '', '', '', '', ''])
 check('snooze left: passed', [now - 3_600_000, now - 1, now].map(t => _snooze_left(t, now)), ['<1m', '<1m', '<1m'])
@@ -354,6 +358,7 @@ check('snooze left: under a minute', [now + 1, now + 30_000, now + 59_999].map(t
 check('snooze left: minute edges', [now + 60_000, now + 60_001, now + 5 * 60_000, now + 59 * 60_000, now + 59 * 60_000 + 1, now + 60 * 60_000].map(t => _snooze_left(t, now)), ['1m', '2m', '5m', '59m', '60m', '60m'])
 check('snooze left: hour edges', [now + 60 * 60_000 + 1, now + 61 * 60_000, now + 2 * 3_600_000, now + 3 * 3_600_000 - 1, now + 23 * 3_600_000 + 1, now + 24 * 3_600_000].map(t => _snooze_left(t, now)), ['2h', '2h', '2h', '3h', '24h', '24h'])
 check('snooze left: day edges', [now + 24 * 3_600_000 + 1, now + 25 * 3_600_000, now + 2 * 86_400_000, now + 2 * 86_400_000 + 1, now + 3 * 86_400_000, now + 28 * 86_400_000].map(t => _snooze_left(t, now)), ['2d', '2d', '2d', '3d', '3d', '28d'])
+check('snooze left: year edges', [now + 364 * 86_400_000, now + 364 * 86_400_000 + 1, now + 365 * 86_400_000, now + 365 * 86_400_000 + 1, now + 729 * 86_400_000, now + 730 * 86_400_000, now + 730 * 86_400_000 + 1, now + 1095 * 86_400_000, now + (3 * 365 + 9) * 86_400_000, now + (3 * 365 + 9) * 86_400_000 + 1, RealDate.UTC(2029, 11, 31, 23, 59)].map((t, i) => _snooze_left(t, i == 10 ? RealDate.UTC(2026, 11, 22, 20, 0) : now)), ['364d', '1y', '1y', '1y1d', '1y364d', '2y', '2y1d', '3y', '3y9d', '3y10d', '3y11d'])
 check('snooze left: bare someday sentinel', _snooze_left(Number.MAX_SAFE_INTEGER, now), 'someday')
 // the stats suffix (design 9.6): workers started and the summed cost, when the projection carries them
 check('stats: none', _stats_suffix(undefined), '')
@@ -3994,8 +3999,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     }
     querySelectorAll(selector) {
       if (selector == ':is(.list,.bin)') return this.children.filter(c => /\b(list|bin)$/.test(c.className))
-      if (selector == 'mark:not(.age):not(.waits)') {
-        return this.children.filter(c => c.tag == 'mark' && !c.classList.contains('age') && !c.classList.contains('waits'))
+      if (selector == 'mark:not(.age):not(.waits)' || selector == 'mark:not(.age):not(.waits):not(.score)') {
+        return this.children.filter(c => c.tag == 'mark' && !c.classList.contains('age') && !c.classList.contains('waits') && !c.classList.contains('score'))
       }
       return []
     }
@@ -4008,7 +4013,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         .map(([k, v]) => `${k.replace(/[A-Z]/g, m => '-' + m.toLowerCase())}: ${v}`)
         .join('; ')
       const style = css ? ` style="${escAttr(css)}"` : ''
-      const body = this.serializedHTML() || escText(this.innerText)
+      const body = this.serializedHTML() || escText(this.textContent || this.innerText)
       return `<${this.tag}${cls}${title}${style}>${body}</${this.tag}>`
     }
     serializedHTML() {
@@ -4149,7 +4154,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         [
           ['p_3h1', 'list-item', '3h', '11/26/2026, 11:00:00 PM'],
           ['p_2d2', 'list-item', '2d ×2', '11/27/2026, 8:00:00 PM\nsnoozed 2 times since 11/20/2026, 8:00:00 PM'],
-          ['p_y9999', 'list-item', '2912112d', '12/30/9999, 12:00:00 AM'],
+          ['p_y9999', 'list-item', '7978y142d', '12/30/9999, 12:00:00 AM'],
           ['p_bare', 'list-item', 'someday', 'someday'],
           ['p_prev', 'list-item', 'someday', 'someday'],
           ['p_rtl3', 'list-item rtl', 'someday ×3', 'someday\nsnoozed 3 times since 11/20/2026, 8:00:00 PM'],
@@ -4590,7 +4595,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       pick([
         '_task_state', '_task_list', '_list_of', '_without_log', '_todo_offset', '_snippet_uses_suffix',
         '_extract_todo_snippet', '_todo_list', '_age', '_cost_text', '_stats_suffix', '_age_title',
-        '_wake_suffix', '_busy', '_snooze_left', '_snooze_mark', '_sync_item_meta', '_snooze', '_unsnooze',
+        '_wake_suffix', '_busy', '_snooze_left', '_snooze_mark', '_parse_score', '_sync_item_meta', '_snooze', '_unsnooze',
         '_on_item_change', '_on_global_store_change', '_on_welcome', '_start_notifier', '_rerender_todoer_widgets',
       ]).join('\n'),
     snzCtx
@@ -4728,6 +4733,509 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
   mPlain.tags_visible = ['#done']
   snzCtx._on_item_change('mp')
   check('snooze target meta: removing #todo tag clears snooze mark', last(), null)
+
+  // 4) Scored targets (reusing snzCtx): snoozed+score, unsnoozed+score, delegated target vs
+  //    target-local linked peer, 100-unrelated-change reread guard, and live text edits
+  const opener = '<' + '<'
+  const scSnz = mkTodo('sc_sp', '#todo +3p 2029 state', { _todoer: { snoozed: RealDate.UTC(2029, 11, 31, 23, 59), snooze_count: 1 } })
+  const scSnzNeg = mkTodo('sc_sn', '#todo -2p short snooze', { _todoer: { snoozed: nowMs + 3 * 3_600_000, snooze_count: 2, snooze_first: nowMs - 86_400_000 } })
+  const scSnzZero = mkTodo('sc_sz', '#todo 0p someday state', { _todoer: { snoozed: Number.MAX_SAFE_INTEGER, snooze_count: 1 } })
+  const scMain = mkTodo('sc_mp', '#todo 3p unsnoozed positive', {})
+  const scHostile = mkTodo('sc_mh', `#todo <img src=x onerror=alert(1)> ${opener}bad()>> 03.0p <b>x</b>`, {})
+  const scQuoted = mkTodo('sc_mq', '#todo unscored plain\n> "quoted 3p +2p -1p"', {})
+  const scDel = mkTodo('sc_dp', '#todo +2p delegated scored', { _agent: { state: { held: 'agent', reason: 'delegated', updated: nowMs - 400 * 86_400_000 } } })
+  const scNon = mkTodo('sc_nt', 'plain note +3p', {}, { tags: [], visible: [] })
+  const scHidden = mkTodo('sc_ht', '#_todo +3p hidden dep', {}, { tags: ['#todo'], visible: [] })
+  const scMenu = mkTodo('sc_mt', '#todo #menu +3p menu', {}, { tags: ['#todo', '#menu'], visible: ['#todo', '#menu'] })
+  metaWidgets.push({ _delegated: true, _meta: new Set(['sc_dp']) })
+  const syncOf = (it, peer = false) => { ownTarget = peer ? null : it; selectedItem = it; snzCtx._sync_item_meta(); return last() }
+  const delPeer = syncOf(scDel, true)
+  check(
+    'scored item meta: snoozed years+days + score, unsnoozed score, hostile sink, delegated target vs target-local linked peer',
+    [
+      syncOf(scSnz),
+      syncOf(scSnzNeg),
+      syncOf(scSnzZero),
+      syncOf(scMain),
+      syncOf(scHostile),
+      syncOf(scQuoted),
+      syncOf(scDel).sc_dp.text,
+      [delPeer.sc_dp.text, delPeer.sc_dp.title.includes('+2')],
+      syncOf(scNon),
+      syncOf(scHidden),
+      syncOf(scMenu),
+      syncOf(scMain, true),
+    ],
+    [
+      { sc_sp: { text: '3y37d · +3', title: '12/31/2029, 11:59:00 PM\nscore: +3', wake: true } },
+      { sc_sn: { text: '3h ×2 · -2', title: '11/26/2026, 11:00:00 PM\nsnoozed 2 times since 11/25/2026, 8:00:00 PM\nscore: -2', wake: true } },
+      { sc_sz: { text: 'someday · 0', title: 'someday\nscore: 0', wake: true } },
+      { sc_mp: { text: '+3', title: 'score: +3' } },
+      { sc_mh: { text: '+3', title: 'score: +3' } },
+      null,
+      '1y35d · +2',
+      ['1y35d', false],
+      null,
+      null,
+      null,
+      null,
+    ]
+  )
+  // Unchanged-target reread guard: 100 unrelated _on_item_change calls perform 0 reads while scores stay visible
+  const unrelatedReads = target => {
+    snzCtx.window._todoer_meta_cache = null
+    ownTarget = selectedItem = target
+    snzCtx._sync_item_meta()
+    target.reads = 0
+    for (let i = 0; i < 100; i++) snzCtx._on_item_change(unrelated.id)
+    return [target.reads, last()]
+  }
+  const [rMain, mMain] = unrelatedReads(scMain)
+  const [rSnz, mSnz] = unrelatedReads(scSnz)
+  const [rDel, mDel] = unrelatedReads(scDel)
+  const [rQuot, mQuot] = unrelatedReads(scQuoted)
+  const [rNon, mNon] = unrelatedReads(scNon)
+  check(
+    'scored item meta: unchanged-target cache skips rereads across 100 unrelated item changes while keeping scores visible',
+    [[rMain, mMain.sc_mp.text], [rSnz, mSnz.sc_sp.text], [rDel, mDel.sc_dp.text], [rQuot, mQuot], [rNon, mNon]],
+    [[0, '+3'], [0, '3y37d · +3'], [0, '1y35d · +2'], [0, null], [0, null]]
+  )
+  // Live edits update/clear score with 1 read on text change
+  ownTarget = selectedItem = scQuoted
+  scQuoted.reads = 0
+  scQuoted.text = '#todo +2p added live'
+  snzCtx._on_item_change('sc_mq')
+  const liveAdd = [last(), scQuoted.reads]
+  scQuoted.text = '#todo -4p edited live'
+  snzCtx._on_item_change('sc_mq')
+  const liveEdit = [last(), scQuoted.reads]
+  scQuoted.text = '#todo cleared live'
+  snzCtx._on_item_change('sc_mq')
+  const liveClear = last()
+  scQuoted.text = '#todo +5p before untag'
+  snzCtx._on_item_change('sc_mq')
+  scQuoted.text = 'plain note +5p'
+  scQuoted.tags = []; scQuoted.tags_visible = []
+  snzCtx._on_item_change('sc_mq')
+  check(
+    'scored item meta: live text edits update and clear without reload',
+    [liveAdd, liveEdit, liveClear, last()],
+    [[{ sc_mq: { text: '+2', title: 'score: +2' } }, 1], [{ sc_mq: { text: '-4', title: 'score: -4' } }, 2], null, null]
+  )
+}
+
+// SCORED TODOS (_parse_score table, row word removal + #world #todo -2p forecast mend, snoozed
+// scored:true/false filter, row mark.score + tag-selector exclusion, and zero layout reads on
+// fresh renders in Body and Page layouts)
+{
+  const opener = '<' + '<'
+  const parseCases = [
+    ['bare positive', '#todo 3p ship by 2029', { value: 3, text: '+3' }, '3p'],
+    ['explicit plus', '#todo +3p ship by 2029', { value: 3, text: '+3' }, '+3p'],
+    ['negative', '#todo -2p downside case', { value: -2, text: '-2' }, '-2p'],
+    ['positive decimal', '#todo 0.5p minor upside', { value: 0.5, text: '+0.5' }, '0.5p'],
+    ['leading-dot decimal', '#todo .5p minor upside', { value: 0.5, text: '+0.5' }, '.5p'],
+    ['negative decimal', '#todo -0.5p minor downside', { value: -0.5, text: '-0.5' }, '-0.5p'],
+    ['zero bare/plus/minus/dec', '#todo 0p', { value: 0, text: '0' }, '0p'],
+    ['zero plus', '#todo +0p', { value: 0, text: '0' }, '+0p'],
+    ['zero minus normalized', '#todo -0p', { value: 0, text: '0' }, '-0p'],
+    ['zero decimal normalized', '#todo 0.0p', { value: 0, text: '0' }, '0.0p'],
+    ['formatted number (leading/trailing zero)', '#todo 03p', { value: 3, text: '+3' }, '03p'],
+    ['formatted number (decimal zero)', '#todo 3.0p', { value: 3, text: '+3' }, '3.0p'],
+    ['formatted number (trailing dec zero)', '#todo 3.50p', { value: 3.5, text: '+3.5' }, '3.50p'],
+    ['line start', '3p #todo prefix order', { value: 3, text: '+3' }, '3p'],
+    ['after semicolon', '#todo;3p semicolon', { value: 3, text: '+3' }, '3p'],
+    ['trailing comma', '#todo 3p, reason', { value: 3, text: '+3' }, '3p'],
+    ['trailing period at end', '#todo done 3p.', { value: 3, text: '+3' }, '3p'],
+    ['trailing period before space', '#todo 3p. next', { value: 3, text: '+3' }, '3p'],
+    ['trailing semicolon', '#todo 3p; next', { value: 3, text: '+3' }, '3p'],
+    ['trailing colon', '#todo 3p: detail', { value: 3, text: '+3' }, '3p'],
+    ['first token wins on line 1', '#todo +3p -2p 1p', { value: 3, text: '+3' }, '+3p'],
+    ['skips masked tokens', '#todo `1p` #2p [4p](https://x.com) [[5p]] -2p +9p', { value: -2, text: '-2' }, '-2p'],
+    ['marker before score + link', '#todo [question] +3p [see](https://x.com)', { value: 3, text: '+3' }, '+3p'],
+    ['unclosed backtick literal', "#todo don`t forget +3p", { value: 3, text: '+3' }, '+3p'],
+    ['hostile markup + macro opener', `#todo <img src=x onerror=alert(1)> ${opener}bad()>> +3p <b>hi</b>`, { value: 3, text: '+3' }, '+3p'],
+    ['hostile tags around invalid then valid', `#todo <b>${opener}1p>></b> -2.5p <script>alert(1)</script>`, { value: -2.5, text: '-2.5' }, '-2.5p'],
+  ]
+  for (const [label, input, expected, tok] of parseCases) {
+    const got = _parse_score(input)
+    check(`score parse: ${label}`, got ? [{ value: got.value, text: got.text }, input.slice(got.start, got.end)] : null, [expected, tok])
+  }
+  const refusals = [
+    '#todo 3pm meeting', '#todo p3 priority', '#todo foo3p', '#todo 3pbar', '#todo v2-3p',
+    '#todo 3p-bar', '#todo check 3p.com', '#todo chapter 3 p', '#todo 3pts 2pt 1point 4points',
+    '#todo review 3P vendor', '#todo 3h 2d 5m 4', '#todo +-3p --2p 3.p .p', '#todo world state (+3p)',
+    '#todo ' + '9'.repeat(400) + 'p', '#todo #3p', '#todo #world/3p', '#todo #world+3p', '#todo #_3p',
+    '#todo `3p`', '#todo `a +3p b`', '#todo ``-2p``', '#todo `foo`3p', '#todo [3p](https://x.com)',
+    '#todo [see +3p](https://x.com)', '#todo [see](https://x.com/3p)', '#todo [see](https://x.com/a;3p)',
+    '#todo [see](https://x.com)3p', '#todo [[3p]]', '#todo [[foo|3p]]', '#todo [[foo 3p]]',
+    '#todo https://x.com/3p', '#todo https://x.com/a;3p', '#todo <a href="https://x.com"> 3p </a>',
+    '#todo ⟦+3p⟧', `#todo <img src=x onerror="1p"> ${opener}alert("2p")>>`,
+    '#todo first line\n+3p second line', '#todo first line\r\n-2p second line',
+    '#todo first line\u2028+3p', '#world/2029\n#todo +3p state',
+    '#todo revisit scoring rubric\nnotes\n> "each state could be 3p, +2p, or -1p depending on outcome"',
+    '',
+  ]
+  check('score parse: all refusals and later-line / quoted-body tokens return null', refusals.filter(s => _parse_score(s) !== null), [])
+  check('score parse: -0p normalizes zero & non-strings return null', [Object.is(_parse_score('#todo -0p')?.value, -0), ...[null, undefined, 3, {}].map(_parse_score)], [false, null, null, null, null])
+
+  check('score strip: _snippet_uses_suffix and _set_marker keep prefix-marker contract unchanged', [
+    context._snippet_uses_suffix('#world [working] #todo -2p forecast', 17),
+    _set_marker('#world [working] #todo -2p forecast', 'done'),
+    _set_marker('#todo [working] -2p forecast', 'done'),
+  ], [false, '#world [done] #todo -2p forecast', '#todo [done] -2p forecast'])
+
+  // Row rendering: pills, display-only score omission (preserving completion log, valid rows/titles,
+  // hidden tags, wiki links, original marker positions, and single tag scan), snoozed scored:true/false
+  // split, real _resolve_tag spy for mark:not(.score), single item.read(), and zero layout/scroll reads
+  const FIXED_NOW = RealDate.UTC(2026, 11, 22, 20, 0, 0)
+  class ScoreDate extends RealDate {
+    constructor(...a) { super(...(a.length ? a : [FIXED_NOW])) }
+    static now() { return FIXED_NOW }
+    toLocaleString(locale, opts) { return super.toLocaleString(locale ?? 'en-US', opts ?? { timeZone: 'UTC' }) }
+  }
+  const scWiki = require(path.join(app, 'src', 'wiki_links.ts'))
+  let layoutReads = 0, scrollReads = 0, scrollWrites = 0, todoTagScans = 0
+  const mkScroller = () => { let t = 120; return { get scrollTop() { scrollReads++; return t }, set scrollTop(v) { scrollWrites++; t = v }, addEventListener() {}, querySelector: () => null, querySelectorAll: () => [] } }
+  const bodyBox = mkScroller(), pageBox = mkScroller()
+  let activeScroller = bodyBox
+  const itemsById = new Map(), selectCalls = [], resolvedTags = [], warnCalls = []
+  let activeItems = null
+  const mkEl = tag => {
+    let ih = '', it = '', tc = '', ihW = 0, itW = 0, tcW = 0
+    const el = {
+      tag, className: '', title: '', onclick: null, attributes: {}, children: [], style: {}, parentElement: null,
+      get _writes() { return { innerHTML: ihW, innerText: itW, textContent: tcW } },
+      get innerHTML() { return ih }, set innerHTML(v) { ihW++; ih = String(v) },
+      get innerText() { return it }, set innerText(v) { itW++; it = String(v) },
+      get textContent() { return tc }, set textContent(v) { tcW++; tc = String(v) },
+      classList: {
+        contains: n => el.className.split(' ').includes(n),
+        add: n => void (el.classList.contains(n) || (el.className = (el.className + ' ' + n).trim())),
+        remove: n => void (el.className = el.className.split(' ').filter(c => c && c != n).join(' ')),
+      },
+      setAttribute(k, v) { this.attributes[k] = String(v) },
+      getAttribute(k) { return this.attributes[k] ?? null },
+      appendChild(c) { c.remove(); c.parentElement = this; this.children.push(c); return c },
+      prepend(...ns) { for (let i = ns.length - 1; i >= 0; i--) if (typeof ns[i] != 'string') { ns[i].remove(); ns[i].parentElement = this; this.children.unshift(ns[i]) } },
+      remove() { const s = this.parentElement?.children; if (s) s.splice(s.indexOf(this), 1); this.parentElement = null },
+      querySelectorAll(sel) {
+        if (sel == ':is(.list,.bin)') return this.children.filter(c => /\b(list|bin)$/.test(c.className))
+        if (sel.startsWith('mark')) {
+          const skip = [...sel.matchAll(/:not\(\.([^)]+)\)/g)].map(m => m[1])
+          return this.children.filter(c => c.tag == 'mark' && skip.every(cls => !c.classList.contains(cls)))
+        }
+        return []
+      },
+      addEventListener() {}, closest() { return null },
+      getBoundingClientRect() { layoutReads++; return { top: 0, bottom: 50, width: 200, height: 50 } },
+      get offsetHeight() { layoutReads++; return 50 }, get clientHeight() { layoutReads++; return 50 }, get scrollHeight() { layoutReads++; return 50 },
+    }
+    return el
+  }
+  const mkTodo = (id, text, store = {}, { tags = ['#todo'], visible = ['#todo'], label = null } = {}) => {
+    const it = { id, saved_id: 's-' + id, name: label ?? 'id:' + id, label, text, tags: [...tags], tags_visible: [...visible], _global_store: store, reads: 0, read() { it.reads++; return it.text } }
+    Object.defineProperty(it, 'global_store', { get() { return it._global_store } })
+    itemsById.set(id, it); return it
+  }
+  const end2029 = RealDate.UTC(2029, 11, 31, 23, 59, 0)
+  const tPosSnz = mkTodo('sp', '#todo +3p positive 2029 state', { _todoer: { snoozed: end2029, snooze_count: 1 } })
+  const tNegSnz = mkTodo('sn', '#todo -2p negative snoozed state', { _todoer: { snoozed: FIXED_NOW + 3 * 3_600_000, snooze_count: 2, snooze_first: FIXED_NOW - 86_400_000 } })
+  const tZeroSnz = mkTodo('sz', '#todo 0p neutral someday state', { _todoer: { snoozed: Number.MAX_SAFE_INTEGER, snooze_count: 1 } })
+  const tUnscSnz = mkTodo('su', '#todo unscored snoozed task', { _todoer: { snoozed: FIXED_NOW + 5 * 3_600_000, snooze_count: 1 } })
+  const tMainPos = mkTodo('mp', '#todo 3p unsnoozed positive')
+  const tMainNeg = mkTodo('mn', '#world #todo -2p forecast', {}, { tags: ['#world', '#todo'], visible: ['#world', '#todo'], label: '#world' })
+  const tMainPlain = mkTodo('m0', '#todo unscored plain\n> "quoted 3p +2p -1p"')
+  const tMainHostile = mkTodo('mh', `#todo <img src=x onerror=alert(1)> ${opener}bad()>> 03.0p <b>x</b>`)
+  const tRtlPos = mkTodo('mr', '+4p prefix scored #todo')
+  const tLog = mkTodo('lg', '#todo 3p buy milk')
+  const tChat = mkTodo('ch', `#chatsc 3p #todo\n${opener}user()>>\nfirst user turn`, {}, { tags: ['#chatsc', '#todo'], visible: ['#chatsc', '#todo'], label: '#chatsc' })
+  const tChatRepTitle = mkTodo('cf', `#worldcf #todo -2p forecast\n${opener}user()>>\nfirst\n${opener}user()>>\nsecond`, {}, { tags: ['#worldcf', '#todo'], visible: ['#worldcf', '#todo'], label: '#worldcf' })
+  const tChatRepBare = mkTodo('cb', `#worldcb #todo -2p\n${opener}user()>>\nfirst\n${opener}user()>>\nsecond`, {}, { tags: ['#worldcb', '#todo'], visible: ['#worldcb', '#todo'], label: '#worldcb' })
+  const tSemi = mkTodo('sm', 'forecast;3p; #todo')
+  const tSemiHid = mkTodo('sh', 'forecast;3p; #_hidden #todo', {}, { tags: ['#todo', '#hidden'], visible: ['#todo'] })
+  const tNews = mkTodo('nw', '#worldnw #todo 3p #news forecast', {}, { tags: ['#worldnw', '#todo', '#news'], visible: ['#worldnw', '#todo', '#news'], label: '#worldnw' })
+  const tBold = mkTodo('bd', '#worldbd #todo 3p **Launch**', {}, { tags: ['#worldbd', '#todo'], visible: ['#worldbd', '#todo'], label: '#worldbd' })
+  const tWiki = mkTodo('wk', '#worldwk #todo 3p [[notes/plan]]', {}, { tags: ['#worldwk', '#todo'], visible: ['#worldwk', '#todo'], label: '#worldwk' })
+  const tBuyMilk = mkTodo('bm', 'buy milk #todo -2p tomorrow')
+  const tMultiTag = mkTodo('mu', '#todo +3p first\n#todo second')
+  const delState = (wt = undefined) => ({ _agent: { state: { held: 'agent', reason: 'delegated', updated: FIXED_NOW - 3_600_000, ...(wt ? { worktree: wt } : {}) } } })
+  const tWorkPref = mkTodo('wp', '#proj [working] #todo -2p tail', delState('wt1'), { tags: ['#proj', '#todo'], visible: ['#proj', '#todo'], label: '#proj' })
+  const tWorkPreSc = mkTodo('ws', 'forecast -2p [working] #todo', delState('wt1'))
+  const tFakeSuf = mkTodo('fs', '#todo +3p [forecast] due', delState('wt1'))
+  const tFakePre = mkTodo('fp', 'forecast [notes] 3p #todo', delState('wt1'))
+  const tDelPos = mkTodo('dp', '#todo +2p delegated scored', { _agent: { state: { held: 'agent', reason: 'delegated', updated: FIXED_NOW - 400 * 86_400_000 } } })
+
+  const scCtx = {
+    console, Date: ScoreDate, debug() {}, warn: m => warnCalls.push(m), error() {}, fatal: msg => { throw new Error(msg) },
+    _replace_tags: (s, pat, fn) => {
+      if (String(pat).includes('#todo')) todoTagScans++
+      return replaceTags(s, pat, fn)
+    },
+    _: context._, is_string: x => typeof x == 'string', uniq: xs => [...new Set(xs)],
+    setTimeout: () => 0, each: (xs, f) => xs.forEach(f), sort_by: (xs, f) => xs.sort((a, b) => f(a) - f(b)),
+    _todoer: { id: 'todoer', store: {}, dependents: [], _global_store: {} }, _this: { dependents: [] },
+    _items: () => activeItems ?? [...itemsById.values()], _item: ref => itemsById.get(ref) ?? null,
+    _window_target: () => null, _selected_item: () => null,
+    _bell: () => null, _waits: () => null, _notify_change() {}, _bin_buttons() {},
+    _dnd_sync: () => null, _dnd_on: () => false, _dnd_waited: () => false, _dnd_placed: () => null,
+    _dnd_has: () => false, _dnd_attention: () => false, _suppress_touch_context_menu() {}, _grab_on_sideways_touch() {},
+    _watch_list_visibility() {}, _wire_row_links() {}, _parent_of: () => null,
+    _review_anchor_builder: () => (wt, word) => `<a data-wt="${wt}">${word}</a>`,
+    _resolve_tag: (label, tag) => { resolvedTags.push([label, tag]); return tag },
+    _select_item: (it, sel) => selectCalls.push([it.id, sel]),
+    last_unchoose_time: 0, last_choose_time: 0,
+    window: {
+      _scroller: () => activeScroller,
+      _wiki_link_regexp: scWiki.wikiLinkRegExp,
+      _wiki_link_html: (target, alias, options) => scWiki.wikiLinkHtml({ url: 'obsidian://open' }, target, alias, options),
+    },
+    document: { body: bodyBox, createElement: mkEl, querySelector: () => null, querySelectorAll: () => [] },
+    getComputedStyle: () => { layoutReads++; return { height: '50px' } },
+    Sortable: { dragged: null, create: (el, opts) => ({ options: opts, save() {}, sort() {}, destroy() {} }) },
+    MindBox: { get: () => '', set() {} }, navigator: { userAgent: '' },
+  }
+  vm.createContext(scCtx)
+  vm.runInContext(
+    optConsts(['_LIST_BINS', '_pending_commands', '_url_char', 'CHAT_DELIMITER']) + snoozePairConsts +
+      pick(['_widget_options', '_task_state', '_task_list', '_list_of', '_without_log', '_todo_offset',
+        '_snippet_uses_suffix', '_extract_todo_snippet', '_todo_line', '_visible', '_row_title', '_row_question',
+        '_todo_log_text', '_age', '_cost_text', '_stats_suffix', '_age_title', '_wake_suffix', '_busy',
+        '_snooze_left', '_snooze_mark', '_parse_score', '_strip_score_span', '_display_snippet',
+        '_marker_of', '_link_marker', '_link_urls', '_mark_tags', '_link_markdown_links',
+        '_inline_code_test', '_link_wiki', '_row_html', '_decorate_row', '_row_label', '__render']).join('\n'),
+    scCtx
+  )
+
+  let badScoredThrew = false
+  try { scCtx._widget_options({ snoozed: true, scored: 'yes' }, true) } catch { badScoredThrew = true }
+  check('scored widget option: normalized for snoozed non-delegated widgets only', [
+    scCtx._widget_options({ snoozed: true, scored: true }).scored,
+    scCtx._widget_options({ snoozed: true, scored: false }).scored,
+    scCtx._widget_options({ snoozed: true }).scored,
+    scCtx._widget_options({ snoozed: true, scored: null }).scored,
+    scCtx._widget_options({ scored: true }).scored,
+    scCtx._widget_options({ delegated: true, snoozed: true, scored: true }).scored,
+    scCtx._widget_options({ snoozed: true, scored: 'yes' }, false),
+    badScoredThrew,
+  ], [true, false, null, null, null, null, null, true])
+
+  const renderRows = (opts, scroller = bodyBox, only = null) => {
+    activeScroller = scroller; activeItems = only
+    layoutReads = 0; scrollReads = 0; scrollWrites = 0; todoTagScans = 0
+    resolvedTags.length = 0; warnCalls.length = 0
+    for (const it of itemsById.values()) it.reads = 0
+    const widget = Object.assign(mkEl('div'), { id: 'w_' + JSON.stringify(opts) })
+    scCtx.__render(widget, { store: { [widget.id]: { options: opts } }, _global_store: {} })
+    activeItems = null
+    const listEl = widget.children.find(c => c.className == 'list')
+    const bins = widget.children.filter(c => /\bbin$/.test(c.className)).map(c => c.className.split(' ')[0])
+    const rows = {}, order = []
+    for (const row of listEl.children) {
+      const id = row.getAttribute('data-id'); order.push(id)
+      const div = row.children[0]
+      const marks = div.children.filter(c => c.tag == 'mark')
+      const bodyHtml = div.innerHTML || div.children.filter(c => c.tag == 'span').map(s => s.innerHTML).join('')
+      rows[id] = {
+        div, divClass: div.className, title: row.title, logText: row._log_text, bodyHtml,
+        marks: marks.map(m => ({ cls: m.className, text: m.textContent || m.innerText, title: m.title, onclick: !!m.onclick, writes: m._writes })),
+      }
+    }
+    return { widget, bins, order, rows, layoutReads, scrollReads, scrollWrites, todoTagScans, resolvedTags: [...resolvedTags], warnCalls: [...warnCalls] }
+  }
+
+  const snzAll = renderRows({ snoozed: true }, bodyBox)
+  const snzScored = renderRows({ snoozed: true, scored: true }, bodyBox)
+  const snzUnscored = renderRows({ snoozed: true, scored: false }, bodyBox)
+  const mainBody = renderRows({}, bodyBox)
+  const delBody = renderRows({ delegated: true }, bodyBox)
+  const snzPage = renderRows({ snoozed: true }, pageBox)
+  const mainPage = renderRows({}, pageBox)
+
+  check('scored row labels: snoozed years+days time-left + score pill (+pos/-neg/0), textContent sink, not clickable tags', [
+    snzAll.rows.sp.marks.map(m => [m.cls, m.text, m.title, m.onclick]),
+    snzAll.rows.sn.marks.map(m => [m.cls, m.text, m.title, m.onclick]),
+    snzAll.rows.sz.marks.map(m => [m.cls, m.text, m.title, m.onclick]),
+    snzAll.rows.sp.marks[1].writes,
+  ], [
+    [['age', '3y11d', '12/31/2029, 11:59:00 PM', false], ['score pos', '+3', 'score: +3', false]],
+    [['age', '3h ×2', '12/22/2026, 11:00:00 PM\nsnoozed 2 times since 12/21/2026, 8:00:00 PM', false], ['score neg', '-2', 'score: -2', false]],
+    [['age', 'someday', 'someday', false], ['score', '0', 'score: 0', false]],
+    { innerHTML: 0, innerText: 0, textContent: 1 },
+  ])
+
+  selectCalls.length = 0
+  mainBody.rows.mn.div.onclick({ stopPropagation() {}, preventDefault() {} })
+  mainBody.rows.mr.div.onclick({ stopPropagation() {}, preventDefault() {} })
+  check('scored row words: score removed, #world #todo -2p forecast mended, item.text untouched, click selection raw, single read, pill never enters tag handling', [
+    snzAll.rows.sp.bodyHtml.includes('+3p'),
+    mainBody.rows.mn.divClass,
+    mainBody.rows.mn.marks.map(m => [m.cls, m.text, m.title, m.onclick]),
+    mainBody.rows.mn.bodyHtml,
+    tMainNeg.text,
+    mainBody.rows.mr.divClass,
+    mainBody.rows.mr.bodyHtml.includes('+4p'),
+    mainBody.rows.mh.marks.map(m => [m.cls, m.text, m.writes]),
+    mainBody.rows.mh.bodyHtml.includes('03.0p'),
+    delBody.rows.dp.marks.map(m => [m.cls, m.text]),
+    selectCalls.every(([id, sel]) => itemsById.get(id).text.includes(sel)),
+    [tMainPos.reads, tMainNeg.reads, tMainPlain.reads],
+    mainBody.resolvedTags,
+  ], [
+    false, 'list-item', [['score neg', '-2', 'score: -2', false]], '<mark>#world</mark> <mark>#todo</mark> forecast',
+    '#world #todo -2p forecast', 'list-item rtl', false,
+    [['score pos', '+3', { innerHTML: 0, innerText: 0, textContent: 1 }]], false,
+    [['age', '1y35d'], ['score pos', '+2']], true, [1, 1, 1], [],
+  ])
+
+  // Completion log preserved (mounted _log_text matches BOTH literal original and _todo_log_text,
+  // including main, snoozed, and chat-shaped scored todos)
+  check('scored log: mounted _log_text preserves points and matches literal original and _todo_log_text (main + snoozed)', [
+    mainBody.rows.lg.bodyHtml,
+    mainBody.rows.lg.logText,
+    scCtx._todo_log_text(tLog, false),
+    snzAll.rows.sp.logText,
+    scCtx._todo_log_text(tPosSnz, true),
+  ], [
+    '<mark>#todo</mark> buy milk',
+    '#todo 3p buy milk',
+    '#todo 3p buy milk',
+    '12/31/2029, 11:59:00 PM #todo +3p positive 2029 state',
+    '12/31/2029, 11:59:00 PM #todo +3p positive 2029 state',
+  ])
+  check('scored log: chat-shaped scored todo keeps original log and never gains first user turn', [
+    mainBody.rows.ch.bodyHtml,
+    mainBody.rows.ch.logText,
+    scCtx._todo_log_text(tChat, false),
+  ], [
+    '&lrm;<mark>#chatsc</mark> <mark>#todo</mark>',
+    '#chatsc 3p #todo',
+    '#chatsc 3p #todo',
+  ])
+  const countWord = (s, w) => (s.match(new RegExp(`\\b${w}\\b`, 'g')) ?? []).length
+  check('scored chat repair (with forecast): row and tooltip show first once, keep forecast, omit delimiters and second, logs match master literal', [
+    mainBody.rows.cf.bodyHtml,
+    mainBody.rows.cf.title,
+    countWord(mainBody.rows.cf.bodyHtml, 'first'),
+    countWord(mainBody.rows.cf.title, 'first'),
+    /user\(\)|second/.test(mainBody.rows.cf.bodyHtml) || /user\(\)|second/.test(mainBody.rows.cf.title),
+    mainBody.rows.cf.logText,
+    scCtx._todo_log_text(tChatRepTitle, false),
+  ], [
+    '<mark>#worldcf</mark> <mark>#todo</mark> forecast first',
+    '#todo forecast\nfirst',
+    1,
+    1,
+    false,
+    '#worldcf #todo first',
+    '#worldcf #todo first',
+  ])
+  check('scored chat repair (without forecast): row and tooltip show first once, omit delimiters and second, logs match master literal', [
+    mainBody.rows.cb.bodyHtml,
+    mainBody.rows.cb.title,
+    countWord(mainBody.rows.cb.bodyHtml, 'first'),
+    countWord(mainBody.rows.cb.title, 'first'),
+    /user\(\)|second/.test(mainBody.rows.cb.bodyHtml) || /user\(\)|second/.test(mainBody.rows.cb.title),
+    mainBody.rows.cb.logText,
+    scCtx._todo_log_text(tChatRepBare, false),
+  ], [
+    '<mark>#worldcb</mark> <mark>#todo</mark> first',
+    '#worldcb #todo\nfirst',
+    1,
+    1,
+    false,
+    '#worldcb #todo first',
+    '#worldcb #todo first',
+  ])
+
+  // Valid rows, tag boundaries, hidden tags, and titles preserved across semicolon, tag/bold/wiki suffix, and prefix orders
+  check('scored rows: semicolon-bounded score stays a row and keeps hidden tag hidden', [
+    'sm' in mainBody.rows,
+    mainBody.rows.sm?.bodyHtml,
+    mainBody.rows.sm?.logText,
+    scCtx._todo_log_text(tSemi, false),
+    'sh' in mainBody.rows,
+    mainBody.rows.sh?.bodyHtml,
+    mainBody.rows.sh?.title.includes('#_hidden'),
+    mainBody.rows.sh?.logText,
+    scCtx._todo_log_text(tSemiHid, false),
+  ], [
+    true, '&lrm;forecast; <mark>#todo</mark>', 'forecast;3p; #todo', 'forecast;3p; #todo',
+    true, '&lrm;forecast; <mark>#todo</mark>', false, 'forecast;3p; #todo', 'forecast;3p; #todo',
+  ])
+  check('scored rows: suffix keeps tags/bold/wiki after score; prefix keeps buy milk; bare name repair keeps log original', [
+    mainBody.rows.nw.bodyHtml,
+    mainBody.rows.nw.logText,
+    scCtx._todo_log_text(tNews, false),
+    mainBody.rows.bd.bodyHtml,
+    mainBody.rows.wk.bodyHtml.includes('data-wiki-link') && mainBody.rows.wk.bodyHtml.includes('notes&#47;plan') && !mainBody.rows.wk.bodyHtml.includes('3p'),
+    mainBody.rows.bm.divClass,
+    mainBody.rows.bm.bodyHtml,
+    mainBody.rows.bm.logText,
+    scCtx._todo_log_text(tBuyMilk, false),
+    mainBody.rows.mn.logText,
+    scCtx._todo_log_text(tMainNeg, false),
+  ], [
+    '<mark>#worldnw</mark> <mark>#todo</mark> <mark>#news</mark> forecast',
+    '#todo 3p #news forecast',
+    '#todo 3p #news forecast',
+    '<mark>#worldbd</mark> <mark>#todo</mark> **Launch**',
+    true,
+    'list-item rtl',
+    '&lrm;buy milk <mark>#todo</mark>',
+    'buy milk #todo',
+    'buy milk #todo',
+    '#world #todo',
+    '#world #todo',
+  ])
+
+  // Original marker position: bracketed words adjacent only after score removal are NOT linked;
+  // real [working] #todo links stay (and trailing `-2p tail` on `#proj [working] #todo -2p tail` stays hidden by design)
+  check('scored markers: fake bracketed words after/before score stay plain text; real [working] #todo links stay', [
+    delBody.rows.fs.bodyHtml,
+    delBody.rows.fs.logText,
+    scCtx._todo_log_text(tFakeSuf, false),
+    delBody.rows.fp.bodyHtml,
+    delBody.rows.fp.logText,
+    scCtx._todo_log_text(tFakePre, false),
+    delBody.rows.wp.bodyHtml.includes('data-wt="wt1"') && !delBody.rows.wp.bodyHtml.includes('-2p'),
+    delBody.rows.wp.logText,
+    scCtx._todo_log_text(tWorkPref, false),
+    delBody.rows.ws.bodyHtml.includes('data-wt="wt1"') && !delBody.rows.ws.bodyHtml.includes('-2p'),
+    delBody.rows.ws.logText,
+    scCtx._todo_log_text(tWorkPreSc, false),
+  ], [
+    '<mark>#todo</mark> [forecast] due', '#todo +3p [forecast] due', '#todo +3p [forecast] due',
+    '&lrm;forecast [notes] <mark>#todo</mark>', 'forecast [notes] 3p #todo', 'forecast [notes] 3p #todo',
+    true, '#proj [working] #todo', '#proj [working] #todo',
+    true, 'forecast -2p [working] #todo', 'forecast -2p [working] #todo',
+  ])
+
+  // Single #todo tag scan and single multi-tag warning per scored row (down from 3 scans and 2 warnings)
+  const singleScan = renderRows({}, bodyBox, [tMultiTag])
+  check('scored row scans: one #todo tag scan and one multi-tag warning per scored row', [
+    singleScan.todoTagScans,
+    singleScan.warnCalls.length,
+    singleScan.rows.mu.bodyHtml,
+  ], [1, 1, '<mark>#todo</mark> first <mark>#todo</mark> second'])
+
+  const beforeSplit = [snzAll.order, snzScored.order, snzUnscored.order, snzScored.bins, snzScored.widget._storage_key]
+  tUnscSnz.text = '#todo +1p promoted'
+  tZeroSnz._global_store._todoer = { snoozed: 0, unsnoozed: FIXED_NOW }
+  const afterScored = renderRows({ snoozed: true, scored: true }, bodyBox)
+  const afterUnscored = renderRows({ snoozed: true, scored: false }, bodyBox)
+  const afterMain = renderRows({}, bodyBox)
+  check('scored snoozed split: scored:true/false partitions (0p scored), keeps bins/date order/no saved order, moves on edit, returning 0p goes to main', [
+    beforeSplit, afterScored.order, afterUnscored.order, 'sz' in afterMain.rows,
+  ], [
+    [['sn', 'su', 'sp', 'sz'], ['sn', 'sp', 'sz'], ['su'], ['agent', 'done', 'snooze', 'cancel'], null],
+    ['sn', 'su', 'sp'], [], true,
+  ])
+
+  check('scored row render: zero layout/scroll reads on fresh renders in Body and Page layouts',
+    [snzAll, snzScored, mainBody, delBody, snzPage, mainPage].map(r => [r.layoutReads, r.scrollReads, r.scrollWrites]),
+    [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]]
+  )
 }
 
 // A RUNNING CHANGE ON A KEPT ROW (_busy_marks): a delegated row that is kept across a fold (its
@@ -5208,7 +5716,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           const el = origCreate(tag)
           const origQsa = el.querySelectorAll.bind(el)
           el.querySelectorAll = sel => {
-            if (sel == 'mark:not(.age):not(.waits)') {
+            if (sel == 'mark:not(.age):not(.waits)' || sel == 'mark:not(.age):not(.waits):not(.score)') {
               const m = { textContent: '#todo-list', title: '', onclick: null }
               tagMarks.push(m)
               return [m]

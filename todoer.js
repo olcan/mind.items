@@ -10,9 +10,15 @@ const _todoer = _item('$id')
 //   bare age (with a drawn clock, in the snooze orange, when a wake is armed) and carries the full status line first in its tooltip.
 // - A pinned item created before the delegated list exists shows only the main widget: add
 //   `todoer_widget({delegated: true})` below it (new pins carry both).
+// - A todo whose first line holds a standalone point token (`3p`, `+3p`, `-2p`, `0.5p`, `0p`;
+//   first token on line 1 alone) shows a small score mark (`+3`, `-2`, `0`; pastel green for
+//   positive, pastel red for negative, untinted for zero) on its row (with the score token omitted
+//   from the row's words while the item text stays untouched) and at the upper right of its
+//   targeted item (beside the snooze time when snoozed, or alone when not).
 // - Snooze a todo by dropping it on the widget's snooze bin and picking a time; a snoozed list
-//   (`todoer_widget({snoozed: true})`) shows them until their time, each row starting with a
-//   coarse mark of the time left in the snooze orange (rounded up, tooltip giving the end time; a
+//   (`todoer_widget({snoozed: true})`, optionally filtered with `scored: true` or `scored: false`)
+//   shows them until their time, each row starting with a coarse mark of the time left in the
+//   snooze orange (rounded up, `3y9d` or `3y` beyond a year, tooltip giving the end time; a
 //   targeted snoozed todo shows the same mark above its item), and a drop on its
 //   snooze bin brings one back now. A snoozed todo comes back at its time: within about a second while the
 //   account's most recently used tab (the one that brings todos back) is visible, within about a
@@ -402,7 +408,7 @@ function _extract_template_options(options = {}) {
 // drag-and-drop widget macro
 // | `todoer_widget()` | the main list
 // | `todoer_widget({delegated: true})` | the todos the vault agent holds
-// | `todoer_widget({snoozed: true})` | the snoozed todos, until their time
+// | `todoer_widget({snoozed: true})` | the snoozed todos, until their time (add `scored: true` or `false` to split scored and unscored)
 // | `height`, `style`, `styles`, `classes` | the widget's size and look
 // | `tags`, `storage_key` | only the todos that carry these tags too; the name a list's order is saved under
 function todoer_widget(options = {}) {
@@ -557,7 +563,7 @@ function _widget_options(options = {}, strict = true) {
       if (strict) fatal(`invalid options ${options}`)
       return null
     }
-    let { tags = [], snoozed, delegated, storage_key } = options ?? {}
+    let { tags = [], snoozed, delegated, storage_key, scored } = options ?? {}
     if (is_string(tags)) tags = tags.split(/[,;\s]+/).filter(t => t)
     if (!Array.isArray(tags) || !tags.every(is_string)) {
       if (strict) fatal(`invalid tags ${tags}`)
@@ -578,7 +584,17 @@ function _widget_options(options = {}, strict = true) {
       if (strict) fatal(`storage_key 'version' is reserved (the todoer's build stamp)`)
       return null
     }
-    return { tags, snoozed: !!snoozed, delegated: !!delegated, storage_key }
+    const is_snoozed = !!snoozed
+    const is_delegated = !!delegated
+    let scored_filter = null
+    if (is_snoozed && !is_delegated && scored != null) {
+      if (typeof scored != 'boolean') {
+        if (strict) fatal(`invalid scored ${scored}`)
+        return null
+      }
+      scored_filter = scored
+    }
+    return { tags, snoozed: is_snoozed, delegated: is_delegated, storage_key, scored: scored_filter }
   } catch (e) {
     if (strict) throw e
     return null
@@ -618,7 +634,7 @@ function __render(widget, widget_item) {
   // parse widget options before removing the previous list and bins so faulty options throw
   // without leaving half-built columns lacking `sortable`
   const options = widget_item.store[widget.id]?.options ?? {}
-  const { tags, snoozed, delegated, storage_key } = _widget_options(options)
+  const { tags, snoozed, delegated, storage_key, scored } = _widget_options(options)
   delete widget._renderOwed
   // THE READER'S PLACE (2026-12-19): the rebuild below can change the list's height, and WebKit
   // does not anchor scroll in a scrolling body (the app's default scroller), so what is read BELOW
@@ -828,16 +844,28 @@ function __render(widget, widget_item) {
         continue
       }
     }
+    // read grammar view once for score parsing, optional snoozed scored-filter, and row snippet
+    const raw = typeof item.read == 'function' ? item.read() : item.text
+    const score = typeof _parse_score == 'function' ? _parse_score(raw) : null
+    if (snoozed && !delegated && scored !== null && (score != null) !== scored) continue
     // record if we have unsnoozed items to trigger a sort & save below
     if (item._global_store._todoer?.unsnoozed) have_unsnoozed = true
 
-    // read text and determine todo tag positions
-    const cut = {} // what the snippet's truncation left out, read by the tooltip (_row_title)
-    let text = _extract_todo_snippet(item, cut)
-    if (!text) continue // no #todo tag found (should have logged error)
-    // a chat that became a todo: its row would show its name alone, so the start of its first
-    // user turn follows the name (see _row_question)
-    const question = _row_question(item, text)
+    // extract the original snippet once (finding the todo tag and choosing its original side);
+    // reuse `orig_text` for logging, marker checks, question detection, and click selection, and
+    // omit the parsed line-1 score span only in `text` for row display
+    const orig_cut = {}
+    const pos = {}
+    const orig_text = _extract_todo_snippet(item, orig_cut, raw, pos)
+    if (!orig_text) continue // no todo tag found (should have logged error)
+    const cut = {} // what the display snippet's truncation left out, read by the tooltip (_row_title)
+    const text =
+      typeof _display_snippet == 'function'
+        ? _display_snippet(raw, score, orig_text, orig_cut, pos, cut)
+        : (Object.assign(cut, orig_cut), orig_text)
+    // a chat that became a todo: decided on the original snippet so score removal never changes
+    // question detection or completion log text (see _row_question)
+    const question = _row_question(item, orig_text, raw)
     // a project's bound child (its projection carries `parent`): the row is marked ↳ and its
     // tooltip names the parent (vault project design 2.7); presentation only
     const parent = state?.parent ? _parent_of(state.parent) : null
@@ -879,12 +907,14 @@ function __render(widget, widget_item) {
     const first_lines =
       (snoozed ? snoozed_at + '\n' : '') +
       (parent ? `child of ${parent}\n` : '')
+    const orig_shown = _visible(orig_text).replace(/\s+/g, ' ')
     const snippet_shown = _visible(text).replace(/\s+/g, ' ')
     const asked = question ? _visible(question.raw) + (question.more ? ' …' : '') : ''
     const asked_shown = asked.replace(/\s+/g, ' ').trimStart()
     container.title = first_lines + _row_title(text, cut) + (asked ? '\n' + asked : '')
     const shown = asked_shown ? snippet_shown.trimEnd() + ' ' + asked_shown : snippet_shown
-    container._log_text = (first_lines + shown).replace(/\s+/g, ' ')
+    const log_shown = asked_shown ? orig_shown.trimEnd() + ' ' + asked_shown : orig_shown
+    container._log_text = (first_lines + log_shown).replace(/\s+/g, ' ')
     // a projection change this tab has not notified yet (the hook notifies first; a render
     // catches a delivery the hook did not see, see _notify_change)
     _notify_change(item, { state, list: task_list, parent, dnd: dnd_on })
@@ -898,7 +928,7 @@ function __render(widget, widget_item) {
       ? _row_html(snippet_shown.trimEnd(), cut) + ' ' + _row_html(asked_shown, { more: question.more })
       : _row_html(snippet_shown, cut)
     if (state?.worktree && review_anchor === undefined) review_anchor = _review_anchor_builder()
-    html = _decorate_row(html, text, state, review_anchor, parent, _row_label(item, shown))
+    html = _decorate_row(html, orig_text, state, review_anchor, parent, _row_label(item, shown))
 
     // determine suffix vs prefix snippet based on #todo suffix match
     // (a row that ends in its question reads from the left, as a suffix snippet does)
@@ -962,6 +992,14 @@ function __render(widget, widget_item) {
       div.prepend(bell, ' ')
     }
 
+    if (score) {
+      const pill = document.createElement('mark')
+      pill.className = score.value > 0 ? 'score pos' : score.value < 0 ? 'score neg' : 'score'
+      pill.textContent = score.text
+      pill.title = `score: ${score.text}`
+      div.prepend(pill, ' ')
+    }
+
     if (delegated) {
       const updated = state?.updated
       const age_now = Date.now()
@@ -986,9 +1024,9 @@ function __render(widget, widget_item) {
       }
     }
 
-    // handle clicks and modify styling for non-todo tags (the age mark is not a tag; a named
-    // item's label mark is one, and its click targets the label as the row's own click does)
-    div.querySelectorAll('mark:not(.age):not(.waits)').forEach(elem => {
+    // handle clicks and modify styling for non-todo tags (age, score, and bell marks are not
+    // tags; a named item's label mark is one, and its click targets the label as the row's own click does)
+    div.querySelectorAll('mark:not(.age):not(.waits):not(.score)').forEach(elem => {
       let tag = elem.textContent.replace(/#_/, '#')
       if (item.label) tag = _resolve_tag(item.label, tag) ?? tag
       elem.title = tag
@@ -1035,7 +1073,7 @@ function __render(widget, widget_item) {
       // by its PLACE in the item's text: the words of a question can stand in the item's name
       // too, and a selection by text takes the first occurrence. Where the place is not found,
       // nothing is selected (the item is still selected by the same checked path)
-      const selection = question ? _question_range(item, question.raw) : _todo_line(text)
+      const selection = question ? _question_range(item, question.raw) : _todo_line(orig_text)
       // every press on a row SELECTS its item (_select_item), whether already shown or not, and
       // never opens an editor in this window or another (2026-12-21; the owner: "disable todoer
       // tap-to-edit for more consistent behavior (of scrolling to item) with notifications"):
@@ -2602,10 +2640,10 @@ function _todo_line(snippet) {
 
 // extract todo snippet from item; `cut`, when given, receives the text that a truncation
 // left out (`tail` behind a suffix snippet, `head` before a prefix one), for the row's tooltip
-function _extract_todo_snippet(item, cut = {}) {
+function _extract_todo_snippet(item, cut = {}, raw = undefined, pos = null) {
   // read text and determine todo tag positions (the mode is decided on the text as read, as
   // the marker writer decides it; the bridge's _log block is dropped from the chosen slice)
-  let text = item.read()
+  let text = raw !== undefined ? raw : item.read()
   let todo_offsets = []
 
   // note trailing delimiter is added automatically by _replace_tags
@@ -2627,6 +2665,10 @@ function _extract_todo_snippet(item, cut = {}) {
 
   // determine if we should use suffix or prefix (the rule shared with the marker writer)
   const use_suffix = _snippet_uses_suffix(text, todo_offset)
+  if (pos) {
+    pos.todo_offset = todo_offset
+    pos.use_suffix = use_suffix
+  }
 
   if (use_suffix) {
     // use suffix (without the log), truncate on right
@@ -2910,28 +2952,71 @@ function _sync_marks(item = _selected_item(undefined, { mounted: false }), other
   if (typeof _sync_item_meta == 'function') _sync_item_meta(item, is_other)
 }
 
-// publish the selected delegated todo's status line, or the targeted snoozed todo's time-left
-// mark, above its item (or clear it); scans all mounted delegated widgets so two delegated lists
-// on a page never fight over the one map, while a snoozed target publishes from its own store
-// even when no snoozed list is mounted on the page
+// publish the selected delegated todo's status line, the targeted snoozed todo's time-left mark,
+// and/or the targeted todo's score above its item (or clear it); scans all mounted delegated
+// widgets so two delegated lists on a page never fight over the one map, keeps scores local to
+// this window's own target, and caches the last target scan so unrelated updates do not reread
+// an unchanged item
 function _sync_item_meta(item = _selected_item(undefined, { mounted: false }), other = null) {
   if (typeof window == 'undefined' || typeof window._set_item_meta != 'function') return
   const id = item?.id ?? null
-  const listed = !!id && (typeof _mounted_lists == 'function' ? _mounted_lists() : []).some(w => w._delegated && w._meta?.has(id))
+  if (!id) return void window._set_item_meta(null)
+  const is_other = !!(other ?? (typeof _window_target == 'function' && _window_target()?.id != id))
+  const listed = (typeof _mounted_lists == 'function' ? _mounted_lists() : []).some(w => w._delegated && w._meta?.has(id))
+  const eligible = !!item.tags_visible?.includes('#todo') && !item.tags?.includes('#menu')
+  const cached = window._todoer_meta_cache
+  const can_cache = typeof item.text == 'string'
+  const read_once = need_snippet => {
+    if (
+      can_cache &&
+      cached &&
+      cached.id === id &&
+      cached.text === item.text &&
+      cached.hash === item.hash &&
+      (!need_snippet || cached.snippet !== undefined)
+    ) {
+      return cached
+    }
+    const raw = typeof item.read == 'function' ? item.read() : item.text
+    const score = typeof _parse_score == 'function' ? _parse_score(raw) : null
+    const snippet =
+      need_snippet && typeof _extract_todo_snippet == 'function'
+        ? (_extract_todo_snippet(item, {}, raw) || '')
+        : undefined
+    const entry = { id, text: item.text, hash: item.hash, score, snippet }
+    if (can_cache) window._todoer_meta_cache = entry
+    return entry
+  }
   if (listed) {
     const state = _task_state(item), now = Date.now(), wake = _wake_suffix(state?.wake, now)
-    const text = _age(state?.updated, now) + _stats_suffix(state?.stats) + wake
+    const base = _age(state?.updated, now) + _stats_suffix(state?.stats) + wake
+    const score = !is_other && eligible && typeof _parse_score == 'function' ? read_once(false).score : null
+    const text = score ? `${base} · ${score.text}` : base
     // `wake: true` (a wake armed and no agent at work on the item) lets the app tint the line as the row's age mark is
     return void window._set_item_meta({ [id]: { text, title: text + '\n' + _age_title(state?.updated, state?.stats, state?.wake), ...(wake && !_busy(item) ? { wake: true } : {}) } })
   }
-  const is_other = !!(id && (other ?? (typeof _window_target == 'function' && _window_target()?.id != id)))
+  if (is_other || !eligible) return void window._set_item_meta(null)
+  const has_snooze = !!item._global_store?._todoer?.snoozed
+  if (!has_snooze && can_cache && !item.text.includes('\u200b')) {
+    const nl = item.text.search(/[\r\n\u2028\u2029]/)
+    const first = nl < 0 ? item.text : item.text.slice(0, nl)
+    if (!/<!--|^\s*```/.test(first) && !/\dp/.test(first)) return void window._set_item_meta(null)
+  }
+  const info = read_once(true)
+  const list = typeof _todo_list == 'function' ? _todo_list(item, info.snippet) : null
+  if (!list) return void window._set_item_meta(null)
   const mark =
-    id && !is_other && item._global_store?._todoer?.snoozed && typeof _todo_list == 'function' && typeof _snooze_mark == 'function' && _todo_list(item) == 'snoozed'
+    list == 'snoozed' && typeof _snooze_mark == 'function'
       ? _snooze_mark(item._global_store?._todoer, Date.now())
       : null
-  if (!mark) return void window._set_item_meta(null)
-  // `wake: true` reuses the app's snooze-orange tint on `.item-meta`
-  window._set_item_meta({ [id]: { text: mark.text, title: mark.title, wake: true } })
+  if (!mark && !info.score) return void window._set_item_meta(null)
+  if (mark) {
+    const text = info.score ? `${mark.text} · ${info.score.text}` : mark.text
+    const title = info.score ? `${mark.title}\nscore: ${info.score.text}` : mark.title
+    // `wake: true` reuses the app's snooze-orange tint on `.item-meta`
+    return void window._set_item_meta({ [id]: { text, title, wake: true } })
+  }
+  window._set_item_meta({ [id]: { text: info.score.text, title: `score: ${info.score.text}` } })
 }
 
 // detect query changes: update buttons, announce target (or none) to partner, and sync marks
@@ -5047,18 +5132,22 @@ function _parent_of(id) {
   return snippet ? snippet.replace(/\s+/g, ' ').trim() : id
 }
 
-// a coarse age as of now (`<1m`, `5m`, `2h`, `3d`), or `?` without a projection
+// a coarse age as of now (`<1m`, `5m`, `2h`, `3d`, `1y`, `3y9d`), or `?` without a projection
 function _age(updated, now) {
   if (!updated) return '?'
   const s = Math.max(0, Math.floor((now - updated) / 1000))
   if (s < 60) return '<1m'
   if (s < 3600) return Math.floor(s / 60) + 'm'
   if (s < 86400) return Math.floor(s / 3600) + 'h'
-  return Math.floor(s / 86400) + 'd'
+  const d = Math.floor(s / 86400)
+  if (d < 365) return d + 'd'
+  const y = Math.floor(d / 365), r = d % 365
+  return r ? `${y}y${r}d` : `${y}y`
 }
 
-// coarse time left until a snooze ends, rounded up (`<1m`, `1m`..`60m`, `2h`..`24h`, `2d`..),
-// `<1m` once passed, `someday` for the no-date sentinel, or '' without a snooze time
+// coarse time left until a snooze ends, rounded up to days (`<1m`, `1m`..`60m`, `2h`..`24h`,
+// `2d`..`364d`, `1y`, `3y9d`..), `<1m` once passed, `someday` for the no-date sentinel, or ''
+// without a snooze time
 function _snooze_left(until, now) {
   if (!(typeof until == 'number' && Number.isFinite(until) && until > 0)) return ''
   if (_is_someday(until)) return 'someday'
@@ -5066,7 +5155,10 @@ function _snooze_left(until, now) {
   if (ms < 60_000) return '<1m'
   if (ms <= 3_600_000) return Math.ceil(ms / 60_000) + 'm'
   if (ms <= 86_400_000) return Math.ceil(ms / 3_600_000) + 'h'
-  return Math.ceil(ms / 86_400_000) + 'd'
+  const d = Math.ceil(ms / 86_400_000)
+  if (d < 365) return d + 'd'
+  const y = Math.floor(d / 365), r = d % 365
+  return r ? `${y}y${r}d` : `${y}y`
 }
 
 // time-left text (with repeat count from the 2nd snooze on) and end-time tooltip for a snoozed
@@ -5086,6 +5178,144 @@ function _snooze_mark(store, now = Date.now()) {
         (typeof first == 'number' && Number.isFinite(first) && first > 0 ? ` since ${new Date(first).toLocaleString()}` : '')
       : at
   return { text, title }
+}
+
+// parse a todo's point score from its first line alone (first valid token there): optional sign,
+// number, and lowercase unit `p` standing as its own token (`3p`, `+3p`, `-2p`, `0.5p`, `.5p`,
+// `0p`), ignoring tokens inside inline code, links (markdown, wiki, urls, html anchors), tags,
+// words, or later lines. Cannot share a runtime definition with logger.js (an optional separate
+// item whose parse_numbers accepts names, comparisons, spaces before units, extra units, and
+// aggregation); number+unit token form mirrors logger.js lines 130-136 (highlight rule) and
+// 548-565 (parse_numbers), restricted to lowercase unit `p` alone. Returns `{ value, text, start,
+// end }` where `text` is formatted purely from the parsed number (`+3`, `-2`, `0`), never a slice
+// of `text`, and `start`/`end` locate the token on line 1 for row-display removal, or null when
+// no valid token stands on line 1.
+function _parse_score(text) {
+  if (typeof text != 'string' || !text) return null
+  const nl = text.search(/[\r\n\u2028\u2029]/)
+  let line = nl < 0 ? text : text.slice(0, nl)
+  if (!/\dp/.test(line)) return null
+  const mask = s => '\x01'.repeat(s.length)
+  // strip inert-region placeholders from item.read() with equal-length sentinels
+  line = line.replace(/⟦[^⟧]*⟧/g, mask)
+  // strip inline code spans (matching backtick runs; an unclosed run stays literal)
+  if (line.includes('`')) {
+    let out = ''
+    for (let i = 0; i < line.length; ) {
+      if (line[i] != '`') { out += line[i++]; continue }
+      let n = 0
+      while (line[i + n] == '`') n++
+      let close = -1
+      for (let j = i + n; j < line.length; ) {
+        if (line[j] != '`') { j++; continue }
+        let m = 0
+        while (line[j + m] == '`') m++
+        if (m == n) { close = j; break }
+        j += m
+      }
+      if (close >= 0) { out += '\x01'.repeat(close + n - i); i = close + n }
+      else { out += line.slice(i, i + n); i += n }
+    }
+    line = out
+  }
+  // mask markdown links, wiki links, bare urls, html anchors, and tags with same-length
+  // non-boundary sentinels so adjacent text stays attached and match indices align with `text`
+  line = line
+    .replace(/\[(?:\\.|[^\[\]\\]|\[(?:\\.|[^\[\]\\])*\])*\]\((?:\\.|[^()\\]|\([^()]*\))*\)/g, mask)
+    .replace(/!?\[\[[^\]\r\n]+\]\]/g, mask)
+    .replace(/(^|[\s(])([a-z][-a-z0-9+.]*:\/\/[^\s)"]+)/gi, (_, pre, body) => pre + mask(body))
+    .replace(/<a\b[^>]*>.*?<\/a>/gi, mask)
+    .replace(/(^|[\s(])(#[^#\s<>&?!,.;:"'`(){}\[\]]+)/g, (_, pre, body) => pre + mask(body))
+  const match = /(?:^|([\s;]))(([+-]?(?:\d+(?:\.\d+)?|\.\d+))p)(?=[\s,;:]|\.(?=[\s]|$)|$)/.exec(line)
+  if (!match) return null
+  const raw = Number(match[3])
+  if (!Number.isFinite(raw)) return null
+  const value = raw === 0 ? 0 : raw
+  const start = match.index + (match[1] ? match[1].length : 0)
+  const end = start + match[2].length
+  return { value, text: value > 0 ? '+' + value : String(value), start, end }
+}
+
+// strip the parsed score span `[start, end)` from a display snippet while preserving a separating
+// space so tag boundaries (todo and hidden tags) and adjacent tokens are never merged
+function _strip_score_span(text, start, end) {
+  const head = text.slice(0, start)
+  let tail = text.slice(end)
+  if (/^[ \t]*[,;:]/.test(tail)) {
+    const m = tail.match(/^[ \t]*[,;:]([ \t]*)/)
+    if (m) {
+      const after_sep = tail.slice(m[0].length)
+      const had_ws = /[ \t]/.test(m[1])
+      if (head.endsWith(';') && tail.trimStart()[0] == ';') {
+        tail = (had_ws ? ' ' : '') + after_sep
+      } else if (/[ \t]$/.test(head) || /^[ \t]*$/.test(head)) {
+        tail = after_sep
+      }
+    }
+  }
+  if (/^[ \t]*$/.test(head)) return tail.replace(/^[ \t]+/, '')
+  if (!tail || /^[\r\n\u2028\u2029]/.test(tail)) return head.replace(/[ \t]+$/, '') + tail
+  const lead_ws = /[ \t]+$/.test(head)
+  const trail_ws = /^[ \t]+/.test(tail)
+  if (lead_ws && trail_ws) return head.replace(/[ \t]+$/, ' ') + tail.replace(/^[ \t]+/, '')
+  if (lead_ws && /^[.,;:!?]/.test(tail)) return head.replace(/[ \t]+$/, '') + tail
+  return head + tail
+}
+
+// build a row's display snippet from the already-extracted original snippet (`orig_text`, `pos`),
+// omitting the parsed line-1 score span for display only with zero extra tag scans. Preserves the
+// original side unless a bare tag alone precedes the todo tag with the score right after the todo
+// tag followed by title text (repairing bare-name `-2p forecast` rows without altering markers or logs)
+function _display_snippet(raw, score, orig_text, orig_cut, pos, disp_cut) {
+  if (!score || !pos || typeof raw != 'string') {
+    Object.assign(disp_cut, orig_cut)
+    return orig_text
+  }
+  const token = raw.slice(score.start, score.end)
+  const off = pos.todo_offset
+  if (
+    !pos.use_suffix &&
+    score.start > off + 5 &&
+    /^[ \t]+$/.test(raw.slice(off + 5, score.start)) &&
+    /^[ \t]*#[^#\s<>&?!,.;:"'`(){}\[\]]+[ \t]+$/.test(raw.slice(0, off)) &&
+    /\S/.test(raw.slice(score.end))
+  ) {
+    let text = _without_log(raw.substring(off)).split(CHAT_DELIMITER, 1)[0].trimEnd()
+    const rel_start = score.start - off
+    const rel_end = score.end - off
+    if (rel_start >= 0 && rel_end <= text.length && text.slice(rel_start, rel_end) === token) {
+      text = _strip_score_span(text, rel_start, rel_end)
+    }
+    if (_visible(text).replace(/\s+/g, ' ').trim() != '#todo') {
+      if (text.length > 200) {
+        const cutoff = text.substr(200).search(/\s/)
+        if (cutoff >= 0) {
+          disp_cut.tail = text.substr(200 + cutoff)
+          text = text.substr(0, 200 + cutoff) + ' …'
+        }
+      }
+      return text
+    }
+  }
+  Object.assign(disp_cut, orig_cut)
+  if (pos.use_suffix) {
+    const rel_start = score.start - off
+    const rel_end = score.end - off
+    const limit = orig_cut.tail ? orig_text.length - 2 : orig_text.length
+    if (rel_start >= 0 && rel_end <= limit && orig_text.slice(rel_start, rel_end) === token) {
+      return _strip_score_span(orig_text, rel_start, rel_end)
+    }
+    return orig_text
+  }
+  if (score.end > off) return orig_text
+  const shift = orig_cut.head ? 2 - orig_cut.head.length : 0
+  const rel_start = score.start + shift
+  const rel_end = score.end + shift
+  const min_start = orig_cut.head ? 2 : 0
+  if (rel_start >= min_start && rel_end <= orig_text.length && orig_text.slice(rel_start, rel_end) === token) {
+    return _strip_score_span(orig_text, rel_start, rel_end)
+  }
+  return orig_text
 }
 
 // the rendered cost (the twin of the vault's format_money, design 9.6): the known sum, `+?`
@@ -5818,12 +6048,12 @@ function _notify_reply(item, remote = true) {
 // are read from the GRAMMAR VIEW (a delimiter quoted inside a reply is no turn), up to the next
 // turn or the first inert region. null for a row that shows more than a name, an unnamed item, an
 // item without a user turn or with an empty one
-function _row_question(item, snippet) {
+function _row_question(item, snippet, read_view = undefined) {
   const label = String(item.label ?? '').toLowerCase()
   const bare = _visible(snippet).replace(/\s+/g, ' ').trim().toLowerCase()
   if (!label || !bare.startsWith(label + ' ')) return null
   if (!/^(?:\[[a-z]+\] )?#todo$/.test(bare.slice(label.length + 1))) return null
-  const view = String(item.read() ?? '')
+  const view = String((read_view !== undefined ? read_view : item.read()) ?? '')
   let start = -1
   let end = view.length
   for (const m of view.matchAll(CHAT_DELIMITER)) {
