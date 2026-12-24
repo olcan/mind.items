@@ -1176,6 +1176,9 @@ const KEY_BUTTONS_AWAY_BACK = 50
 const KEY_BUTTONS_AWAY_CHANNEL = 'mindpage_key_buttons_focus'
 // Window event dispatched by item (and later app) jump scrolls BEFORE writing scroll position.
 const KEY_BUTTONS_JUMP_EVENT = 'mindpage-jump'
+// Temporary preview-only pinch-zoom trace (never lands): set true in the preview build to emit
+// bounded numeric lines through window._warn_diagnostic alone.
+const KEY_BUTTONS_PINCH_TRACE = true
 const key_buttons_now = () => (typeof performance != 'undefined' ? performance.now() : Date.now())
 const key_buttons_waited = (e, now = key_buttons_now()) => {
   const stamp = e?.timeStamp
@@ -2090,7 +2093,16 @@ function key_buttons_create() {
       self.changes.length = Math.min(self.changes.length, KEY_BUTTONS_CHANGES)
       self.shown = shown
     }
+    const prev_bar_hidden = bar.hidden
     bar.hidden = shown != 'main'
+    if (pinch_rec_on && !pinch_rec_st.done) {
+      const sc = keyboard.scale ?? 1
+      Object.assign(pinch_rec_st, {
+        sc, row: shown ?? 'none', kb: keyboard.up ? 1 : 0,
+        ...(keyboard.width != null ? { vw: keyboard.width / sc, vh: keyboard.view / sc } : {}),
+        ...(!page_mode ? { z: Math.abs(sc - 1) > 0.01 ? 1 : 0 } : {}),
+      })
+    }
     keys.hidden = shown != 'keyboard'
     reloader.hidden = !key_buttons_reload_shown(window, keyboard, shown, KEY_BUTTONS_LOOK)
     // the guest group stands in the strip's own piece where the window has room for the wider
@@ -2384,6 +2396,9 @@ function key_buttons_create() {
       if ((prev_kb || prev_shown == 'keyboard') && !lift_typing()) lift.kb = Date.now()
       if (self.pill_sheet !== prev_sheet || self.shown !== prev_shown || self.keyboard_up !== prev_kb) lift_moved()
     }
+    if (pinch_rec_on && !pinch_rec_st.in_scroll && !pinch_rec_st.done && prev_shown !== undefined && (shown !== prev_shown || bar.hidden !== prev_bar_hidden)) {
+      pinch_rec(bar.hidden ? 'show_hide' : 'show_vis', lift.state, lift.state, !bar.hidden)
+    }
   }
   self.settled = () => {
     if (self.cleared || !key_buttons_keyboard(window, document, self.tallest).up) return
@@ -2624,8 +2639,11 @@ function key_buttons_create() {
   // Nothing below runs in Body mode.
   const device = window.matchMedia?.(KEY_BUTTONS_DEVICE)
   const page_mode = document.documentElement?.getAttribute?.('data-scroller') == 'page'
-  const page_sig = () =>
-    `${viewport?.offsetTop}|${viewport?.height}|${viewport?.pageTop}|${window.scrollY}|${window.innerHeight}|${document.documentElement.clientHeight}`
+  const page_sig = () => {
+    const [oy, vh] = [viewport?.offsetTop, viewport?.height]
+    if (pinch_rec_on && !pinch_rec_st.done) Object.assign(pinch_rec_st, { oy, vh })
+    return `${oy}|${vh}|${viewport?.pageTop}|${window.scrollY}|${window.innerHeight}|${document.documentElement.clientHeight}`
+  }
   const page_arm = (box, ms, fn) => {
     clearTimeout(box.timer)
     box.timer = fn ? setTimeout(fn, ms) : null
@@ -2796,19 +2814,28 @@ function key_buttons_create() {
     !!document.querySelector?.('.loading.visible, .vault-sparkle-menu, .vault-sparkle-backdrop')
   const lift_block = () => (lift_overlay() ? 2 : self.pill_sheet ? 1 : 0)
   const lift_base = () => {
-    if (document.visibilityState == 'hidden') return false
-    if (!viewport || !Number.isFinite(viewport.width) || !Number.isFinite(viewport.offsetTop)) return false
-    if (!Number.isFinite(window.innerHeight)) return false
-    if (Math.abs(document.documentElement.clientWidth - viewport.width) >= 1) return false
-    if (Math.abs((viewport.scale ?? 1) - 1) > 0.01) return false
-    if (device && !device.matches) return false
-    return true
+    if (document.visibilityState == 'hidden' || !viewport) return false
+    const [vw, oy] = [viewport.width, viewport.offsetTop]
+    if (!Number.isFinite(vw) || !Number.isFinite(oy) || !Number.isFinite(window.innerHeight)) return false
+    const cw = document.documentElement.clientWidth
+    const wm = Math.abs(cw - vw) >= 1
+    if (pinch_rec_on && !pinch_rec_st.done) Object.assign(pinch_rec_st, { vw, oy, cw, wm: wm ? 1 : 0 })
+    if (wm) return false
+    const sc = viewport.scale ?? 1
+    if (pinch_rec_on && !pinch_rec_st.done) pinch_rec_st.sc = sc
+    return !(Math.abs(sc - 1) > 0.01) && (!device || device.matches)
   }
   // PREVIEW LOOK 17: the page pinch-zoomed on a touch device. The owner (2026-12-21): "zooming via
   // pinch etc causes toolbar related artifacts, would be good to hide/show it as needed". A fixed
   // toolbar is drawn against the unzoomed window then, so it is hidden for as long as the zoom
   // lasts; the view's own events at the zoom's end bring it back through the usual rest check
-  const lift_zoomed = () => !!viewport && (!device || device.matches) && Math.abs((viewport.scale ?? 1) - 1) > 0.01
+  const lift_zoomed = () => {
+    if (!viewport || (device && !device.matches)) return false
+    const sc = viewport.scale ?? 1
+    const z = Math.abs(sc - 1) > 0.01
+    if (pinch_rec_on && !pinch_rec_st.done) Object.assign(pinch_rec_st, { sc, z: z ? 1 : 0 })
+    return z
+  }
   const lift_typing = () => self.keyboard_up || self.shown == 'keyboard'
   // Lift follows the visible main row, including while an editable keeps focus with the keyboard down.
   const lift_eligible = () => self.shown == 'main'
@@ -2882,10 +2909,10 @@ function key_buttons_create() {
           const moved = !!lift.at && Math.abs(pt - lift.at[0]) >= 1
           lift.at = null
           if (moved) {
-            lift_set('away')
+            lift_set('away', 'watch_away')
             lift_moved()
           } else {
-            lift_away_hold()
+            lift_away_hold('watch_away')
           }
           return
         }
@@ -2895,7 +2922,7 @@ function key_buttons_create() {
     obs.observe(el)
     lift.obs = obs
   }
-  const lift_set = state => {
+  const lift_set = (state, why = 'lift') => {
     if (state === lift.state) return
     const was = lift.state
     const root = document.documentElement
@@ -2906,24 +2933,25 @@ function key_buttons_create() {
       lift_watch(false)
     }
     lift.state = state
+    if (pinch_rec_on) pinch_rec(why, was, state, was == 'away' && state != 'away')
     if (state == 'placed') {
       lift.prone = true
       lift.up = true
       lift_watch(true)
     }
   }
-  const lift_away_hold = () => {
+  const lift_away_hold = (why = 'away') => {
     page_arm(lift)
     page_later(lift, [])
     lift.seen = null
-    lift_set('away')
+    lift_set('away', why)
   }
-  const lift_fixed = (eligible = false) => {
+  const lift_fixed = (eligible = false, why = 'fixed') => {
     lift.fixedEligible = eligible
     page_arm(lift)
     page_later(lift, [])
     lift.seen = null
-    lift_set('')
+    lift_set('', why)
     if (eligible) page_later(lift, [600, 1500], lift_late)
   }
   const lift_block_apply = (base, block) => {
@@ -2943,29 +2971,30 @@ function key_buttons_create() {
     lift.retry = zoomed
     if (zoomed) lift.zoomed = Date.now()
     const settling = !zoomed && lift.zoomed != null && Date.now() - lift.zoomed < 800
+    if (pinch_rec_on && !pinch_rec_st.done) Object.assign(pinch_rec_st, { z: zoomed ? 1 : 0, s: settling ? 1 : 0 })
     // Defer returning an away bar to fixed while a touch is tracked; final release rechecks.
     const hold = lift.state == 'away' && page_touching
     if (!base || settling) {
       lift.blind = false
       lift.bad = null
-      if (zoomed || settling) lift_away_hold()
-      else if (!hold) lift_fixed()
+      if (zoomed || settling) lift_away_hold('zoom_away')
+      else if (!hold) lift_fixed(false, 'base_fixed')
       if (settling) page_arm(lift, 820 - (Date.now() - lift.zoomed), lift_check)
       return true
     }
     if (block == 2) {
       if (lift_frame_up()) {
         if (Math.max(0, viewport.offsetTop) <= 0.5) lift.blind = true
-        lift_away_hold()
+        lift_away_hold('block_away')
       } else {
         lift.blind = false
-        if (!hold) lift_fixed()
+        if (!hold) lift_fixed(false, 'overlay_fixed')
       }
       return true
     }
     if (block == 1) {
       lift.blind = false
-      if (!hold) lift_fixed()
+      if (!hold) lift_fixed(false, 'sheet_fixed')
       return true
     }
     return false
@@ -2984,12 +3013,12 @@ function key_buttons_create() {
         Math.abs(ch - lift.at[3]) >= 1)
     const measured = lift_off()
     if (measured == null) {
-      lift_fixed(false)
+      lift_fixed(false, 'adjust_fixed')
       return false
     }
     if (Math.abs(measured) > 64) {
       lift.bad = page_sig()
-      lift_fixed(false)
+      lift_fixed(false, 'adjust_fixed')
       return false
     }
     lift.bad = null
@@ -2999,10 +3028,11 @@ function key_buttons_create() {
     if (Math.abs(off) >= min) {
       lift.by += off
       lift_prop(lift.by)
+      if (pinch_rec_on && !first) pinch_rec('adjust_place', lift.state, lift.state, true)
     }
     if (!lift_fits(pt)) {
       lift.at = null
-      lift_away_hold()
+      lift_away_hold('adjust_away')
       return false
     }
     lift.at = [pt, p, ih, ch]
@@ -3028,7 +3058,7 @@ function key_buttons_create() {
     lift.prone = true
     lift.up = true
     if (p <= 0.5) lift.blind = true
-    lift_set('away')
+    lift_set('away', 'late_away')
     lift.seen = null
     page_arm(lift, 0, lift_check)
   }
@@ -3042,7 +3072,7 @@ function key_buttons_create() {
       if (lift_typing()) return
       if (!lift_eligible()) {
         if (lift_held()) page_arm(lift, 200, lift_check)
-        else lift_fixed()
+        else lift_fixed(false, 'check_fixed')
         return
       }
       if (page_touching) return
@@ -3053,7 +3083,7 @@ function key_buttons_create() {
       const sig = page_sig()
       if (lift.bad != null) {
         if (sig === lift.bad) {
-          lift_fixed(false)
+          lift_fixed(false, 'check_fixed')
           return
         }
         lift.bad = null
@@ -3066,7 +3096,7 @@ function key_buttons_create() {
       const was = lift_off(true)
       if (was == null) {
         if (lift_held()) page_arm(lift, 200, lift_check)
-        else lift_fixed()
+        else lift_fixed(false, 'check_fixed')
         return
       }
       lift.kb = -Infinity
@@ -3078,11 +3108,11 @@ function key_buttons_create() {
         // this window is sound as it is now, and the toolbar stays through the next drag.
         if (!lift.up) lift.prone = false
         lift.blind = false
-        lift_fixed(true)
+        lift_fixed(true, 'check_fixed')
         return
       }
       if (!Number.isFinite(pt) || !Number.isFinite(root.clientHeight) || !Number.isFinite(root.scrollHeight)) {
-        lift_fixed()
+        lift_fixed(false, 'check_fixed')
         return
       }
       if (!lift_fits(pt)) return
@@ -3090,7 +3120,7 @@ function key_buttons_create() {
       lift.at = [pt, p, window.innerHeight, root.clientHeight]
       lift.by = Math.round(pt + window.innerHeight - root.clientHeight)
       lift_prop(lift.by)
-      lift_set('placed')
+      lift_set('placed', 'check_place')
       if (!lift_adjust(true)) return
       page_later(lift, [400, 1200], lift_fix)
     } catch {}
@@ -3102,13 +3132,13 @@ function key_buttons_create() {
       const base = lift_base()
       if (lift_block_apply(base, block)) return
       if (lift_typing()) {
-        lift_away_hold()
+        lift_away_hold('typing_away')
         return
       }
       const sig = page_sig()
       if (lift.bad != null) {
         if (sig === lift.bad) {
-          if (lift.state != '') lift_fixed(false)
+          if (lift.state != '') lift_fixed(false, 'moved_fixed')
           return
         }
         lift.bad = null
@@ -3146,13 +3176,13 @@ function key_buttons_create() {
         // A hidden or placed toolbar becomes fixed again at rest, by the measure, not mid-scroll
         // at the first reading that says the frame is down; fall through to the settle path.
         if (lift.state == '' || p == null) {
-          lift_fixed(p != null)
+          lift_fixed(p != null, 'moved_fixed')
           return
         }
       }
       if (lift.state == 'away' && lift.seen != null && lift.seen === sig && lift.timer != null) return
       page_later(lift, [])
-      lift_set('away')
+      lift_set('away', 'moved_away')
       lift.seen = null
       page_arm(lift, 250, lift_check)
     } catch {}
@@ -3212,7 +3242,7 @@ function key_buttons_create() {
       glass_press.button = null
       glass_press.dragged = true
     }
-    lift_away_hold()
+    lift_away_hold('drag_away')
   }
   // The keys' row under a dragging finger: hidden once per drag after 8 px of travel that began
   // off the row, unless another contact holds a key; final lift arms the rest check.
@@ -3250,7 +3280,9 @@ function key_buttons_create() {
   const page_scroll_flush = () => {
     const visual = page_scroll_visual
     page_scroll_cancel()
+    const was_moving = 'keyButtonsMoving' in document.documentElement.dataset
     delete document.documentElement.dataset.keyButtonsMoving // preview look 18
+    if (pinch_rec_on && was_moving) pinch_rec('wscroll_move', lift.state, lift.state)
     if (self.disposed) return
     if (visual) {
       if (keys.hidden && aside_probe()) return
@@ -3287,7 +3319,7 @@ function key_buttons_create() {
     if (self.disposed || page_touching || (glass_press?.button && !glass_press.up)) return
     if (lift.state != 'placed' && !(lift.state == '' && lift.prone && lift.fixedEligible && !lift_block())) return
     page_later(lift, [])
-    lift_set('away')
+    lift_set('away', 'jump_away')
     lift.seen = null
     page_arm(lift, 250, lift_check)
   }
@@ -3332,11 +3364,90 @@ function key_buttons_create() {
     lift.retry = false
     lift_watch(false)
     try {
-      lift_fixed()
+      lift_fixed(false, 'stop_fixed')
       document.documentElement.style?.removeProperty?.('--key-buttons-lift')
     } catch {}
   }
+  // Preview-only pinch recorder (KEY_BUTTONS_PINCH_TRACE): 1 attempt/page load, 10+4 lines max,
+  // zero geometry reads inside writer/scroll dispatch, passive listeners only while on.
+  const pinch_rec_on = KEY_BUTTONS_PINCH_TRACE && typeof window._warn_diagnostic == 'function'
+  const pinch_rec_st = {
+    active: false, done: pinch_rec_on && !!window._key_buttons_pinch_trace, in_scroll: 0,
+    start: 0, expires: Infinity, lines: 0, touches: 0, gest: false, sn: 0, mv: 0, gc: 0, dr: 0,
+    prev_sc: null, emit_z: null, sc: null, vw: null, vh: null, oy: null, cw: null, z: null, s: null, wm: null, row: null, kb: null,
+  }
+  const pinch_rec_fmt = (v, d = 0) => (Number.isFinite(v) ? (d ? v.toFixed(d) : String(Math.round(v))) : 'na')
+  const pinch_rec_expire = now => {
+    const r = pinch_rec_st
+    if (!r.active || now < r.expires) return false
+    r.active = false
+    return (r.done = true)
+  }
+  const pinch_rec = (ev, before = lift.state, after = lift.state, tail = false) => {
+    const r = pinch_rec_st
+    const warn = pinch_rec_on && !self.disposed && !r.done && !r.in_scroll ? window._warn_diagnostic : null
+    if (typeof warn != 'function') return
+    const now = key_buttons_now()
+    if (pinch_rec_expire(now)) return
+    if (!r.active) {
+      if (window._key_buttons_pinch_trace) return void (r.done = true)
+      if (!(ev == 'gesturestart' || r.touches >= 2 || r.z === 1)) return
+      window._key_buttons_pinch_trace = 1
+      Object.assign(r, { active: true, start: now, expires: Infinity, lines: 0, sn: 0, mv: 0, gc: 0, dr: 0 })
+    }
+    if (r.lines >= 14 || (r.lines >= 10 && !tail)) return void r.dr++
+    const st = x => (x == 'away' || x == 'placed' ? x : 'fixed')
+    const bit = x => (x === 0 || x === 1 ? String(x) : 'na')
+    const line = `pinch t${Math.max(0, Math.round(now - r.start))} ${page_mode ? 'page' : 'body'} ${ev} n=${r.touches} pt=${page_touching ? 1 : 0} sc=${pinch_rec_fmt(r.sc, 2)} vw=${pinch_rec_fmt(r.vw)} vh=${pinch_rec_fmt(r.vh)} oy=${pinch_rec_fmt(r.oy)} cw=${pinch_rec_fmt(r.cw)} z=${bit(r.z)} s=${bit(r.s)} wm=${bit(r.wm)} row=${r.row ?? 'na'} kb=${bit(r.kb)} bh=${bar.hidden ? 1 : 0} c=${r.sn}/${r.mv}/${r.gc}/${r.dr} st=${st(before)}->${st(after)}`.slice(0, 180)
+    const lines = r.lines + 1
+    const expires = r.touches || r.gest || r.z === 1 ? Infinity : now + (after === 'away' ? 5000 : 2000)
+    Object.assign(r, { lines, expires, prev_sc: r.sc, emit_z: r.z, sn: 0, mv: 0, gc: 0, dr: 0 })
+    if (lines >= 14) { r.active = false; r.done = true }
+    try { warn(line) } catch {}
+  }
+  const pinch_rec_touch = e => {
+    const r = pinch_rec_st
+    if (r.done || made_by_code(e) || (r.active && pinch_rec_expire(key_buttons_now()))) return
+    const n = e?.touches?.length ?? 0
+    const prev_n = r.touches
+    r.touches = n
+    if (!r.active) { if (n >= 2) pinch_rec(e.type, lift.state, lift.state); return }
+    if (e.type == 'touchmove') { if (n !== prev_n) pinch_rec('touchmove', lift.state, lift.state); else r.mv++; return }
+    if (e.type == 'touchcancel' || n !== prev_n) pinch_rec(e.type, lift.state, lift.state, e.type == 'touchcancel' || n == 0)
+  }
+  const pinch_rec_gest = e => {
+    const r = pinch_rec_st
+    if (r.done || made_by_code(e) || (r.active && pinch_rec_expire(key_buttons_now()))) return
+    if (e.type == 'gesturestart') r.gest = true
+    else if (e.type == 'gestureend') r.gest = false
+    if (!r.active) { if (e.type == 'gesturestart') pinch_rec('gesturestart', lift.state, lift.state); return }
+    if (e.type == 'gesturechange') r.gc++
+    else pinch_rec(e.type, lift.state, lift.state, e.type == 'gestureend')
+  }
+  const pinch_rec_scale = () => {
+    const r = pinch_rec_st
+    if (r.done || (r.active && pinch_rec_expire(key_buttons_now()))) return
+    const sc = viewport?.scale
+    if (!Number.isFinite(sc)) return
+    const prev = r.prev_sc
+    const z = Math.abs(sc - 1) > 0.01 ? 1 : 0
+    r.sc = sc
+    if (!page_mode || r.z == null) r.z = z
+    if (!r.active) { r.prev_sc = sc; if (z) pinch_rec('scale', lift.state, lift.state); return }
+    if (sc === prev) return
+    r.prev_sc = sc
+    r.sn++
+    if (r.z !== r.emit_z) pinch_rec('scale', lift.state, lift.state, r.z === 0)
+  }
+  const pinch_rec_listeners = pinch_rec_on
+    ? [
+        [viewport, 'resize', pinch_rec_scale, { passive: true }],
+        ...['touchstart', 'touchmove', 'touchend', 'touchcancel'].map(t => [document, t, pinch_rec_touch, page_cap]),
+        ...['gesturestart', 'gesturechange', 'gestureend'].map(t => [document, t, pinch_rec_gest, page_cap]),
+      ]
+    : []
   const look = () => self.show()
+  const body_scroll = pinch_rec_on ? () => { pinch_rec_st.in_scroll++; try { self.show() } finally { pinch_rec_st.in_scroll-- } } : look
   const comp_start = e => {
     turn_on_activity()
     if (e?.target) composing.add(e.target)
@@ -3357,8 +3468,9 @@ function key_buttons_create() {
     aside.at = aside_at()
     for (const [el, type, fn, opt] of page_listeners) el?.addEventListener?.(type, fn, opt)
   } else {
-    viewport?.addEventListener('scroll', look)
+    viewport?.addEventListener('scroll', body_scroll)
   }
+  for (const [el, type, fn, opt] of pinch_rec_listeners) el?.addEventListener?.(type, fn, opt)
   device?.addEventListener?.('change', look)
   document.addEventListener('focusin', look, true)
   document.addEventListener('focusout', left, true)
@@ -3605,6 +3717,7 @@ function key_buttons_create() {
   let told = -Infinity // when another window of the app last said that it got the focus
   let back = null // the timer that brings the bar back after the window's focus
   const put = want => {
+    const prev_away = self.away
     self.away = want
     if (want) {
       key_clear()
@@ -3614,6 +3727,7 @@ function key_buttons_create() {
     const list = document.documentElement?.classList
     if (want) list?.add?.('key-buttons-away')
     else list?.remove?.('key-buttons-away')
+    if (pinch_rec_on && want !== prev_away) pinch_rec(want ? 'focus_hide' : 'focus_vis', lift.state, lift.state, !want)
     if (!want && page_mode && !self.disposed) lift_moved()
   }
   const stand = (at_once = false) => {
@@ -3737,8 +3851,9 @@ function key_buttons_create() {
     window.removeEventListener?.('pageshow', tick_reset)
     window.removeEventListener?.('resize', look)
     viewport?.removeEventListener('resize', look)
-    if (!page_mode) viewport?.removeEventListener('scroll', look)
+    if (!page_mode) viewport?.removeEventListener('scroll', body_scroll)
     page_stop()
+    for (const [el, type, fn, opt] of pinch_rec_listeners) el?.removeEventListener?.(type, fn, opt)
     device?.removeEventListener?.('change', look)
     document.removeEventListener('focusin', look, true)
     document.removeEventListener('focusout', left, true)

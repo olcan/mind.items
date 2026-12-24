@@ -6067,6 +6067,7 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
       let scrollReads = 0
       let scaleReads = 0
       let pageTopReads = 0
+      let geomReads = 0
       let lastChangeAt = null
       const trackProp = (obj, prop, init, onGet) => {
         let val = init
@@ -6074,6 +6075,7 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
           configurable: true,
           enumerable: true,
           get() {
+            geomReads++
             if (inScrollDispatch > 0) scrollReads++
             if (onGet) onGet()
             return val
@@ -6212,6 +6214,7 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
           return q == '(pointer: coarse)' ? pPtr : { matches: false }
         },
         _modal_visible: () => modalOpen,
+        ...(opts.warnDiagnostic ? { _warn_diagnostic: opts.warnDiagnostic } : {}),
         setTimeout: (fn, ms) => {
           const h = { id: ++tid, fn, at: now + (ms || 0), unref() {} }
           timers.set(h.id, h)
@@ -6270,7 +6273,11 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
           error: () => {},
         },
       })
-      vm.runInContext(code, pCtx)
+      const srcCode =
+        opts.trace == null
+          ? code
+          : code.replace(/const KEY_BUTTONS_PINCH_TRACE = (false|true)/, `const KEY_BUTTONS_PINCH_TRACE = ${!!opts.trace}`)
+      vm.runInContext(srcCode, pCtx)
       vm.runInContext('_on_welcome()', pCtx)
 
       const ctrl = pWin._key_buttons
@@ -6344,9 +6351,16 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
           matchMediaCalls = 0
         },
         reads: () => [scaleReads, pageTopReads],
+        geomReads: () => geomReads,
         resetReads: () => {
           scaleReads = 0
           pageTopReads = 0
+          geomReads = 0
+        },
+        recreate: () => {
+          ctrl.dispose()
+          vm.runInContext('_on_welcome()', pCtx)
+          return pWin._key_buttons
         },
         liftTimers: () => [...timers.values()].filter(h => h.fn?.name == 'lift_check').length,
         now: () => now,
@@ -9153,6 +9167,277 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
         'page pinch controls: ordinary fixed touch stays visible across mismatch/modal/sheet, and Body layout is untouched across 1A/2A/2D sequences',
         [fixedMismatch, fixedModal, fixedSheet, bAtZoom, bAtDead, bAfterSilent],
         [['', false], ['', false], ['', false], [false, ''], [false, ''], [false, '', [0, 0], [0, 0]]]
+      )
+    }
+
+    // 24. Preview-only pinch-zoom recorder (KEY_BUTTONS_PINCH_TRACE): strict line grammar with
+    //     decision readings, 14-line (10+4 reserved tail) budget in a 20-line ring, stationary hold,
+    //     zero 1-finger/scroll-dispatch geometry reads, 1 attempt/page load, silence, and parity.
+    {
+      const pinchLineRe =
+        /^pinch t\d+ (page|body) (touchstart|touchmove|touchend|touchcancel|gesturestart|gesturechange|gestureend|scale|zoom_away|block_away|base_fixed|overlay_fixed|sheet_fixed|watch_away|adjust_away|adjust_fixed|adjust_place|typing_away|drag_away|late_away|check_fixed|check_place|moved_fixed|moved_away|jump_away|wscroll_move|stop_fixed|show_hide|show_vis|focus_hide|focus_vis) n=\d+ pt=[01] sc=(\d+\.\d{2}|na) vw=(-?\d+|na) vh=(-?\d+|na) oy=(-?\d+|na) cw=(-?\d+|na) z=(0|1|na) s=(0|1|na) wm=(0|1|na) row=(main|keyboard|none|na) kb=(0|1|na) bh=[01] c=\d+\/\d+\/\d+\/\d+ st=(fixed|away|placed)->(fixed|away|placed)$/
+      const base = { w: 390, ih: 844, ch: 844, vh: 844, p: 0, pt: 200, sy: 200, sh: 2500, itemsH: 2500 }
+
+      // 24a. Grammar, decision readings (z/s/wm & show row/local kb), coalescing, gesturestart onset,
+      //      Body scroll-dispatch silence, passive listeners, zero console warns, clean dispose
+      const lines = []
+      const r = mkPage({ ...base, trace: true, warnDiagnostic: l => lines.push(l) })
+      const passiveOk = [
+        r.pView.listenerOpts.resize.some(([, o]) => o?.passive === true),
+        r.pDoc.listenerOpts.gesturestart.every(([, o]) => o?.capture === true && o?.passive === true),
+        r.pDoc.listenerOpts.touchmove.every(([, o]) => o?.capture === true && o?.passive === true),
+      ]
+      r.pDoc.fire('touchstart', { touches: twoTouches })
+      for (let i = 0; i < 3; i++) { r.advance(10); r.pDoc.fire('touchmove', { touches: twoTouches }) }
+      r.pDoc.fire('gesturestart', { scale: 1 })
+      for (let i = 0; i < 3; i++) { r.advance(10); r.pDoc.fire('gesturechange', { scale: 1.2 }) }
+      r.pDoc.fire('gestureend', { scale: 1.4 })
+      // 1.011 -> z=1 (zoom_away), then 1.009 -> z=0 s=1 (scale, settling) -> z=0 s=0 wm=1 (base_fixed), all sc=1.01
+      Object.assign(r.pView, { scale: 1.011, width: 390 / 1.011, offsetTop: 40 }); r.pView.fire('resize')
+      r.advance(50); r.pDoc.fire('touchcancel', { touches: [] })
+      r.advance(850); Object.assign(r.pView, { scale: 1.009, width: 390 / 1.009, offsetTop: 0 }); r.pView.fire('resize')
+      r.advance(250)
+      const events = lines.map(l => l.split(' ')[3])
+      const allMatch = lines.length > 0 && lines.every(l => pinchLineRe.test(l) && l.length <= 180)
+      const foldedOk = [lines[1].includes(' c=0/3/0/0 '), lines[2].includes(' c=0/0/3/0 ')]
+      const decisionOk = [
+        lines[3].includes(' sc=1.01 ') && lines[3].includes(' z=1 s=0 wm=1 row=main kb=0 '),
+        lines[5].includes(' sc=1.01 ') && lines[5].includes(' z=0 s=1 wm=1 row=main kb=0 '),
+        lines[6].includes(' sc=1.01 ') && lines[6].includes(' z=0 s=0 wm=1 row=main kb=0 ') && lines[6].endsWith(' st=away->fixed'),
+      ]
+      const warnsPage = r.warns.length
+      r.ctrl.dispose()
+      const afterDisp = [(r.pDoc.listeners.gesturestart ?? []).length, (r.pDoc.listeners.touchstart ?? []).length, (r.pView.listeners.resize ?? []).length]
+
+      // Body: onset on resize while zoomed, show_hide/show_vis carry chosen row & local kb;
+      //       scroll to keyboard row logs nothing inside scroll dispatch yet caches row=keyboard kb=1 for next touch
+      const bodyLines = []
+      const rb = mkPage({ ...base, pageMode: false, trace: true, warnDiagnostic: l => bodyLines.push(l) })
+      rb.pDoc.fire('touchstart', { touches: twoTouches })
+      Object.assign(rb.pView, { scale: 1.4, width: 279 }); rb.pView.fire('resize')
+      rb.pDoc.activeElement = boxed('textarea', 'textarea-mindbox')
+      Object.assign(rb.pView, { scale: 1, width: 390, height: 460 }); rb.pView.fire('resize')
+      rb.pView.height = 844; rb.pView.fire('resize')
+      rb.pView.height = 460
+      const beforeBodyScroll = bodyLines.length
+      rb.pView.fire('scroll') // flips to keyboard row inside scroll dispatch: 0 lines written, cache updated
+      const duringBodyScroll = bodyLines.length - beforeBodyScroll
+      rb.pDoc.fire('touchend', { touches: [] })
+      const bodyTouchLine = bodyLines[bodyLines.length - 1]
+      const bodyMatch = bodyLines.every(l => pinchLineRe.test(l) && l.includes(' body ') && l.length <= 180)
+      const bodyRowKb = [
+        bodyLines.some(l => l.includes(' show_hide ') && l.includes(' row=keyboard kb=1 bh=1 ')),
+        bodyLines.some(l => l.includes(' show_vis ') && l.includes(' row=main kb=0 bh=0 ')),
+        bodyTouchLine.includes(' touchend ') && bodyTouchLine.includes(' row=keyboard kb=1 bh=1 '),
+      ]
+      rb.ctrl.dispose()
+
+      // Focused editor zoom probe (Page): height 450 -> scale 1.5, width 260, height 844/1.5 emits post-lift show_vis with cw=390 z=1 wm=1
+      const edLines = []
+      const re = mkPage({ ...base, trace: true, warnDiagnostic: l => edLines.push(l) })
+      re.pDoc.activeElement = boxed('textarea', 'textarea-mindbox')
+      re.pView.height = 450; re.pView.fire('resize'); re.pDoc.fire('focusin')
+      Object.assign(re.pView, { scale: 1.5, width: 260, height: 844 / 1.5 }); re.pView.fire('resize')
+      const edVis = edLines.find(l => l.includes(' show_vis '))
+      const edProbeOk = [
+        edLines.every(l => pinchLineRe.test(l) && l.length <= 180),
+        !!edVis && edVis.includes(' cw=390 z=1 s=0 wm=1 row=main kb=0 bh=0 ') && edVis.endsWith(' st=away->away'),
+      ]
+      re.ctrl.dispose()
+
+      // Trusted gesturestart starts an attempt without two contacts; delayed gestureend (2.5 s) is kept, then 2 s quiet expires
+      const gLines = []
+      const rg = mkPage({ ...base, trace: true, warnDiagnostic: l => gLines.push(l) })
+      rg.pDoc.fire('gesturestart', { scale: 1 })
+      rg.advance(2500)
+      rg.pDoc.fire('gestureend', { scale: 1 })
+      rg.advance(2000)
+      rg.pDoc.fire('gesturestart', { scale: 1 })
+      const gestOnset = gLines.map(l => l.split(' ')[3])
+      rg.ctrl.dispose()
+      check(
+        'pinch recorder grammar & decisions: strict lines <=180 chars, z/s/wm (1.011 vs 1.009), focused-editor zoom & Body scroll row probes, coalesced counts, delayed gestureend, clean dispose',
+        [passiveOk, allMatch, events, foldedOk, decisionOk, warnsPage, afterDisp, bodyMatch, duringBodyScroll, bodyRowKb, edProbeOk, gestOnset],
+        [
+          [true, true, true], true,
+          ['touchstart', 'gesturestart', 'gestureend', 'zoom_away', 'touchcancel', 'scale', 'base_fixed'],
+          [true, true], [true, true, true], 0, [0, 0, 0], true, 0, [true, true, true], [true, true], ['gesturestart', 'gestureend'],
+        ]
+      )
+
+      // 24b. Paired 60-frame burst in a 20-line ring buffer with unrelated warnings, reserved tail,
+      //      2.2 s stationary hold, 120 one-finger zero-read cost, 1 attempt/page load across recreate, silence
+      const runBurst = cancelAt55 => {
+        const ring = []
+        const push = l => { ring.push(l); if (ring.length > 20) ring.shift() }
+        const s = mkPage({ ...base, trace: true, warnDiagnostic: push })
+        s.pDoc.fire('touchstart', { touches: twoTouches })
+        for (let i = 1; i <= 60; i++) {
+          s.advance(16)
+          const sc = 1.05 + (i % 10) * 0.05
+          Object.assign(s.pView, { scale: sc, width: 390 / sc })
+          s.pView.fire('resize')
+          if (i == 10 || i == 30 || i == 50) push(`other warn ${i}`)
+          if (cancelAt55 && i == 55) s.pDoc.fire('touchcancel', { touches: [] })
+        }
+        s.step(12)
+        push('other warn pause')
+        Object.assign(s.pView, { scale: 1.005, width: 390 / 1.005 })
+        s.pView.fire('resize')
+        const finalState = s.state()
+        s.ctrl.dispose()
+        return { kept: ring.filter(l => l.startsWith('pinch ')), finalState }
+      }
+      const bCancel = runBurst(true)
+      const bHeld = runBurst(false)
+      const burstOk = [
+        bCancel.finalState,
+        bHeld.finalState,
+        bCancel.kept.join('\n') !== bHeld.kept.join('\n'),
+        bCancel.kept[0]?.includes(' t0 page touchstart n=2 pt=1 '),
+        bHeld.kept[0]?.includes(' t0 page touchstart n=2 pt=1 '),
+        bCancel.kept.some(l => l.includes(' page touchcancel n=0 pt=0 ')),
+        bCancel.kept[bCancel.kept.length - 1]?.includes(' t3360 page base_fixed ') && bCancel.kept[bCancel.kept.length - 1]?.endsWith(' st=away->fixed'),
+        bHeld.kept[bHeld.kept.length - 1]?.includes(' t3360 page scale ') && bHeld.kept[bHeld.kept.length - 1]?.includes(' z=0 ') && bHeld.kept[bHeld.kept.length - 1]?.endsWith(' st=away->away'),
+        bCancel.kept.length <= 14 && bHeld.kept.length <= 14,
+      ]
+
+      // Reserved tail survives even after flooding >10 mid-pinch transitions
+      const floodLines = []
+      const rf = mkPage({ ...base, trace: true, warnDiagnostic: l => floodLines.push(l) })
+      rf.pDoc.fire('touchstart', { touches: twoTouches })
+      Object.assign(rf.pView, { scale: 1.4, width: 390 / 1.4 }); rf.pView.fire('resize')
+      for (let i = 0; i < 15; i++) {
+        rf.advance(20)
+        rf.pDoc.fire('touchend', { touches: oneTouch })
+        rf.pDoc.fire('touchstart', { touches: twoTouches })
+      }
+      const beforeTail = floodLines.length
+      rf.advance(850)
+      rf.pDoc.fire('touchcancel', { touches: [] })
+      Object.assign(rf.pView, { scale: 1.005, width: 390 / 1.005 }); rf.pView.fire('resize')
+      const tailSeen = [floodLines.some(l => l.includes(' touchcancel ')), floodLines[floodLines.length - 1].includes(' base_fixed ')]
+      // Reach line 14 (marks done = true), then verify further tail events emit nothing
+      rf.pDoc.fire('touchcancel', { touches: [] })
+      rf.pDoc.fire('touchcancel', { touches: [] })
+      rf.pDoc.fire('touchcancel', { touches: [] })
+      const tailRes = [beforeTail, floodLines.length, ...tailSeen]
+      rf.ctrl.dispose()
+
+      // 2.2 s stationary hold keeps the return
+      const holdLines = []
+      const rh = mkPage({ ...base, trace: true, warnDiagnostic: l => holdLines.push(l) })
+      rh.pDoc.fire('touchstart', { touches: twoTouches })
+      Object.assign(rh.pView, { scale: 1.5, width: 390 / 1.5 }); rh.pView.fire('resize')
+      rh.advance(2200)
+      Object.assign(rh.pView, { scale: 1, width: 390 }); rh.pView.fire('resize')
+      rh.pDoc.fire('touchend', { touches: [] })
+      rh.step(3, 200)
+      const holdEvs = holdLines.map(l => l.split(' ')[3])
+      // Scale-only second attempt after 6 quiet seconds is silent (not merged into attempt 1); recreate also silent
+      rh.advance(6000)
+      const countAfterFirst = holdLines.length
+      Object.assign(rh.pView, { scale: 1.5, width: 390 / 1.5 }); rh.pView.fire('resize')
+      const scaleOnlySecond = holdLines.length - countAfterFirst
+      rh.pDoc.fire('touchstart', { touches: twoTouches }); rh.pDoc.fire('touchend', { touches: [] })
+      const secondSameCtrl = holdLines.length - countAfterFirst
+      const ctrl2 = rh.recreate()
+      rh.pDoc.fire('touchstart', { touches: twoTouches })
+      Object.assign(rh.pView, { scale: 1.5, width: 390 / 1.5 }); rh.pView.fire('resize')
+      const afterRecreate = holdLines.length - countAfterFirst
+      ctrl2.dispose()
+
+      // 2D-style 3600 ms recovery while away is kept (expires = now + 5000 while after === 'away')
+      const dLines = []
+      const rd = mkPage({ ...base, trace: true, warnDiagnostic: l => dLines.push(l) })
+      rd.pDoc.fire('touchstart', { touches: twoTouches })
+      Object.assign(rd.pView, { scale: 1.5, width: 390 / 1.5 }); rd.pView.fire('resize')
+      rd.advance(100); Object.assign(rd.pView, { scale: 1, width: 390 }); rd.pView.fire('resize')
+      rd.pDoc.fire('touchend', { touches: [] })
+      rd.advance(100); rd.tick()
+      rd.pDoc.fire('pointerdown', { pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 100, clientY: 300 })
+      rd.pDoc.fire('pointerup', { pointerId: 2, pointerType: 'touch', isPrimary: false, clientX: 200, clientY: 300 })
+      rd.step(18, 200)
+      const dReturnKept = dLines[dLines.length - 1]?.includes(' t3600 page check_fixed ') && dLines[dLines.length - 1]?.endsWith(' st=away->fixed')
+      rd.ctrl.dispose()
+
+      // One-finger cost: 120 moves + start + end => 0 extra geometry reads & 0 lines
+      const runOneFinger = trace => {
+        const dl = []
+        const s = mkPage({ ...base, trace, ...(trace ? { warnDiagnostic: l => dl.push(l) } : {}) })
+        s.resetReads()
+        s.pDoc.fire('touchstart', { touches: oneTouch })
+        for (let i = 0; i < 120; i++) s.pDoc.fire('touchmove', { touches: [{ clientX: 250 + (i % 4), clientY: 300 }] })
+        s.pDoc.fire('touchend', { touches: [] })
+        const res = [s.geomReads(), s.reads()[0], dl.length]
+        s.ctrl.dispose()
+        return res
+      }
+      const oneOff = runOneFinger(false)
+      const oneOn = runOneFinger(true)
+
+      // Silence without entry point (init & mid-session delete) and with flag off
+      const noEntry = mkPage({ ...base, trace: true })
+      noEntry.pDoc.fire('touchstart', { touches: twoTouches }); noEntry.pView.scale = 1.5; noEntry.pView.fire('resize')
+      const noEntryRes = [(noEntry.pDoc.listeners.gesturestart ?? []).length, noEntry.warns.length]
+      noEntry.ctrl.dispose()
+      const dropLines = []
+      const dropEntry = mkPage({ ...base, trace: true, warnDiagnostic: l => dropLines.push(l) })
+      delete dropEntry.pWin._warn_diagnostic
+      dropEntry.pDoc.fire('touchstart', { touches: twoTouches }); dropEntry.pView.scale = 1.5; dropEntry.pView.fire('resize')
+      const dropRes = [dropLines.length, dropEntry.warns.length]
+      dropEntry.ctrl.dispose()
+      const offLines = []
+      const flagOff = mkPage({ ...base, pageMode: false, trace: false, warnDiagnostic: l => offLines.push(l) })
+      flagOff.pDoc.fire('touchstart', { touches: twoTouches }); flagOff.pView.scale = 1.5; flagOff.pView.fire('resize')
+      const offRes = [offLines.length, (flagOff.pDoc.listeners.gesturestart ?? []).length, (flagOff.pDoc.listeners.touchmove ?? []).length]
+      flagOff.ctrl.dispose()
+      check(
+        'pinch recorder survival, hold, 1-finger cost, page-load cap & silence: 3360 ms burst & 3600 ms 2D return kept, reserved tail keeps end, 2.2 s hold keeps return, scale-only 2nd attempt & recreate silent, 0 extra 1-finger reads',
+        [burstOk, tailRes, holdEvs, dReturnKept, [scaleOnlySecond, secondSameCtrl, afterRecreate], [oneOn[0] - oneOff[0], oneOn[1] - oneOff[1], oneOn[2]], noEntryRes, dropRes, offRes],
+        [
+          ['', 'away', true, true, true, true, true, true, true],
+          [10, 14, true, true],
+          ['touchstart', 'zoom_away', 'scale', 'touchend', 'check_fixed'],
+          true,
+          [0, 0, 0],
+          [0, 0, 0],
+          [0, 0], [0, 0], [0, 0, 0],
+        ]
+      )
+
+      // 24c. Behaviour parity: Page (1A, 2A, 2B) & Body produce identical outcomes with flag off vs on + _warn_diagnostic
+      const runParity = trace => {
+        const out = []
+        const diag = []
+        const opt = trace ? { trace: true, warnDiagnostic: l => diag.push(l) } : { trace: false }
+        const a = mkPage({ ...base, ...opt })
+        a.pDoc.fire('touchstart', { touches: twoTouches })
+        Object.assign(a.pView, { scale: 1.5, width: 390 / 1.5 }); a.pView.fire('resize')
+        a.step(4, 200); a.advance(50)
+        Object.assign(a.pView, { scale: 1.005, width: 390 / 1.005 }); a.pView.fire('resize')
+        const aDead = a.state()
+        Object.assign(a.pView, { scale: 1.03, width: 390 / 1.03 }); a.pView.fire('resize')
+        a.pDoc.fire('touchend', { touches: [] }); a.advance(300)
+        Object.assign(a.pView, { scale: 1, width: 390 }); a.step(7, 200)
+        out.push([aDead, a.state(), a.writes(), a.timers.size]); a.ctrl.dispose()
+        const b = mkPage({ ...base, pt: 1650, sy: 1650, ...opt })
+        b.pDoc.fire('touchstart', { touches: twoTouches })
+        Object.assign(b.pView, { scale: 1.5, width: 390 / 1.5, offsetTop: 40, pageTop: 1657 }); b.pWin.scrollY = 1657; b.pView.fire('resize')
+        b.advance(100); Object.assign(b.pView, { scale: 1, width: 390 }); b.pView.fire('resize'); b.pDoc.fire('touchend', { touches: [] })
+        b.step(5, 200); b.resetWrites(); b.resetReads(); b.step(10, 200)
+        out.push([b.state(), b.writes(), b.reads(), b.root.scrollHeight]); b.ctrl.dispose()
+        const c = mkPage({ ...base, pageMode: false, ...opt })
+        c.pDoc.fire('touchstart', { touches: twoTouches }); Object.assign(c.pView, { scale: 1.5, width: 390 / 1.5 }); c.pView.fire('resize')
+        out.push([c.bar.hidden, c.state(), c.writes()]); c.ctrl.dispose()
+        return { out, diag }
+      }
+      const pOff = runParity(false)
+      const pOn = runParity(true)
+      check(
+        'pinch recorder parity: Page & Body bar behaviour is identical with flag off vs on + _warn_diagnostic (which emits valid trace lines)',
+        [pOn.out, pOff.diag.length, pOn.diag.length > 0 && pOn.diag.every(l => pinchLineRe.test(l))],
+        [pOff.out, 0, true]
       )
     }
   }
