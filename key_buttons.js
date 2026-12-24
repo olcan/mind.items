@@ -3643,10 +3643,20 @@ function key_buttons_create() {
   self.away = false
   stand(true)
   if (window._focused === true && document.hasFocus?.() === true) say()
+  const tick_box_read = () => {
+    try {
+      const v = window._dialog_ms
+      return typeof v == 'number' && Number.isFinite(v) && v >= 0 ? v : null
+    } catch {
+      return null
+    }
+  }
   let tick_at = key_buttons_now()
+  let tick_box = tick_box_read()
   let tick_front = in_front()
   const tick_reset = () => {
     tick_at = key_buttons_now()
+    tick_box = tick_box_read()
     tick_front = false
     // on hide clear held keyboard contacts so stale releases cannot fire after return
     if (document.visibilityState == 'hidden') {
@@ -3686,19 +3696,31 @@ function key_buttons_create() {
   }
   const ticker = typeof setInterval != 'function' ? null : setInterval(() => {
     const now = key_buttons_now()
+    const box_now = tick_box_read()
     const late = now - tick_at - KEY_BUTTONS_SLOW.tick
     if (tick_front && in_front() && late >= KEY_BUTTONS_SLOW.stuck) {
-      const line = `key buttons: the page did not respond for ${Math.round(late)} ms, until ${new Date().toLocaleTimeString()}`
+      let diag = null
+      try { if (typeof window._warn_diagnostic == 'function') diag = window._warn_diagnostic } catch {}
+      const box_delta = diag && box_now !== null && tick_box !== null ? box_now - tick_box : -1
+      const box_note = box_delta >= 0 && Number.isFinite(box_delta) ? `; box ${Math.round(box_delta)} ms since tick` : ''
+      const base = `key buttons: the page did not respond for ${Math.round(late)} ms, until ${new Date().toLocaleTimeString()}`
+      const send = detail => {
+        if (diag && box_note) {
+          try { diag(base + box_note + detail); return } catch {}
+        }
+        console.warn(base + detail)
+      }
       const from = tick_at + KEY_BUTTONS_SLOW.tick
       if (busy_watch) {
         const explain = busy_kind == 'event' ? key_buttons_busy_events : key_buttons_busy
-        const timer = setTimeout(() => { if (!self.disposed) console.warn(line + explain(busy, from, now)) }, 300)
+        const timer = setTimeout(() => { if (!self.disposed) send(explain(busy, from, now)) }, 300)
         timer?.unref?.()
       } else {
-        console.warn(line)
+        send('')
       }
     }
     tick_at = now
+    tick_box = box_now
     tick_front = in_front()
     if (!self.disposed && !nav_strip.hidden && key_buttons_any_editing(window) !== self.editing) self.apply_nav()
     if (page_mode && !self.disposed && lift_block() !== lift.block) lift_moved()

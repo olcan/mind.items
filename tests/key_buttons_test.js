@@ -2719,8 +2719,9 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
       ])
 
     // ---- ticker with stand-in PerformanceObserver (long-animation-frame, event, both, none, throwing) ----
-    const runClock = ({ supportedEntryTypes, ctorThrows = false, observeThrows = false } = {}) => {
+    const runClock = ({ supportedEntryTypes, ctorThrows = false, observeThrows = false, dialogMs, warnDiag = false } = {}) => {
       const cWarns = []
+      const cDiags = []
       const cIntervals = []
       const cTimers = []
       const cInstances = []
@@ -2741,6 +2742,16 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
         matchMedia: () => ({ matches: false }),
         _items: () => [],
       })
+      if (dialogMs !== undefined) {
+        if (typeof dialogMs == 'function') Object.defineProperty(cWin, '_dialog_ms', { get: dialogMs, configurable: true })
+        else cWin._dialog_ms = dialogMs
+      }
+      if (warnDiag) {
+        Object.defineProperty(cWin, '_warn_diagnostic', {
+          value: typeof warnDiag == 'function' ? warnDiag : m => cDiags.push(m),
+          configurable: true,
+        })
+      }
       class StandInObserver {
         constructor(cb) {
           if (ctorThrows) throw new Error('ctor boom')
@@ -2784,7 +2795,10 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
       vm.runInContext(code, cCtx)
       vm.runInContext('_on_welcome()', cCtx)
       return {
+        doc: cDoc,
+        win: cWin,
         warns: cWarns,
+        diags: cDiags,
         timers: cTimers,
         instances: cInstances,
         now: () => cNow,
@@ -2949,6 +2963,121 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
         1,
         [{ type: 'long-animation-frame', buffered: false }],
         ['key buttons: the page did not respond for 1300 ms, until 12:00:00; the browser names 1 long frame: 1200 ms event-listener BUTTON.onclick'],
+      ])
+
+    // 8. native dialog duration annotation (_dialog_ms + _warn_diagnostic): nonzero initial baseline,
+    // 200 ms discrepancy, silent tick, resets, missing destination fallback (immediate & delayed), bad
+    // counters, long detail survival in 200-unit slice, and tick-time capture across 300 ms delay
+    let boxMs = 275
+    const dlg = runClock({ supportedEntryTypes: [], dialogMs: () => boxMs, warnDiag: true })
+    boxMs += 1250
+    dlg.tick(1250) // late = 1050 ms; box delta covers whole 1250 ms gap since tick
+    boxMs += 900
+    dlg.tick(1100) // silent tick (late = 900 ms < 1000) still advances baseline
+    dlg.tick(1500) // late = 1300 ms with 0 ms dialog -> explicit box 0 ms
+    dlg.doc.visibilityState = 'hidden'
+    dlg.doc.fire('visibilitychange')
+    boxMs += 2000 // dialog while hidden must not leak after wake
+    dlg.doc.visibilityState = 'visible'
+    dlg.doc.fire('visibilitychange')
+    dlg.tick(200) // first tick after visibilitychange re-arms tick_front
+    dlg.tick(1500) // late = 1300 ms, box = 0 ms
+    boxMs += 800
+    dlg.win.fire('pageshow') // pageshow resets baseline too
+    dlg.tick(200)
+    dlg.tick(1500)
+    dlg.dispose()
+    check('diagnostics clock box timing: nonzero baseline, 200 ms discrepancy, silent tick, explicit box 0 ms, resets, routed via _warn_diagnostic only',
+      [dlg.warns, dlg.diags],
+      [
+        [],
+        [
+          'key buttons: the page did not respond for 1050 ms, until 12:00:00; box 1250 ms since tick',
+          'key buttons: the page did not respond for 1300 ms, until 12:00:00; box 0 ms since tick',
+          'key buttons: the page did not respond for 1300 ms, until 12:00:00; box 0 ms since tick',
+          'key buttons: the page did not respond for 1300 ms, until 12:00:00; box 0 ms since tick',
+        ],
+      ])
+
+    // Valid counter with NO _warn_diagnostic (immediate & delayed), throwing _warn_diagnostic,
+    // old app without _dialog_ms, throwing getter, non-finite, negative->500 late recovery, decreasing + recovery
+    let noDiagBox = 275
+    const noDiag = runClock({ supportedEntryTypes: [], dialogMs: () => noDiagBox })
+    noDiagBox += 1250; noDiag.tick(1250); noDiag.dispose()
+    let noDiagEvBox = 275
+    const noDiagEv = runClock({ supportedEntryTypes: ['event'], dialogMs: () => noDiagEvBox })
+    noDiagEvBox += 1250; noDiagEv.tick(1250)
+    noDiagEv.instances[0].emit([{ name: 'click', startTime: 10_150, duration: 200, processingStart: 10_155, processingEnd: 10_340, target: { tagName: 'BUTTON' } }])
+    noDiagEv.flushTimers(); noDiagEv.dispose()
+    const throwingDiag = runClock({ supportedEntryTypes: [], dialogMs: () => 500, warnDiag: () => { throw new Error('diag boom') } })
+    throwingDiag.tick(1500); throwingDiag.dispose()
+    const oldApp = runClock({ supportedEntryTypes: [] })
+    oldApp.tick(1500); oldApp.dispose()
+    const throwingBox = runClock({ supportedEntryTypes: [], dialogMs: () => { throw new Error('accessor boom') }, warnDiag: true })
+    throwingBox.tick(1500); throwingBox.dispose()
+    let weirdBox = 500
+    const weird = runClock({ supportedEntryTypes: [], dialogMs: () => weirdBox, warnDiag: true })
+    weirdBox = NaN; weird.tick(1500)       // NaN -> legacy plain warn
+    weirdBox = Infinity; weird.tick(1500)  // Infinity -> legacy plain warn
+    weirdBox = -5; weird.tick(1500)        // negative -> legacy plain warn, baseline becomes null
+    weirdBox = 500; weird.tick(1500)       // late recovery from -5 -> legacy plain warn, sets baseline = 500
+    weirdBox = 400; weird.tick(1500)       // decreasing (400 < 500) -> legacy plain warn, baseline = 400
+    weirdBox = 650; weird.tick(1500)       // recovers: 650 - 400 = 250 ms -> annotated via _warn_diagnostic
+    weird.dispose()
+    check('diagnostics clock fallback & bad box counters: missing/throwing destination or bad counter sends legacy plain warning and recovers',
+      [
+        [noDiag.warns, noDiag.diags],
+        [noDiagEv.warns, noDiagEv.diags],
+        throwingDiag.warns,
+        oldApp.warns,
+        [throwingBox.warns, throwingBox.diags],
+        [weird.warns, weird.diags],
+      ],
+      [
+        [['key buttons: the page did not respond for 1050 ms, until 12:00:00'], []],
+        [['key buttons: the page did not respond for 1050 ms, until 12:00:00; the browser names 1 slow event: 200 ms click on BUTTON (waited 5 ms, handled for 185 ms)'], []],
+        PLAIN_1300,
+        PLAIN_1300,
+        [PLAIN_1300, []],
+        [Array(5).fill(PLAIN_1300[0]), ['key buttons: the page did not respond for 1300 ms, until 12:00:00; box 250 ms since tick']],
+      ])
+
+    // Delayed tick with long browser detail + second dialog before flushTimers() + dispose check:
+    // routed strictly through _warn_diagnostic, survives 200-unit cutoff with first handler, captures at tick
+    let evBoxMs = 275
+    const evDlg = runClock({ supportedEntryTypes: ['event'], dialogMs: () => evBoxMs, warnDiag: true })
+    evBoxMs += 1250
+    evDlg.tick(1250) // from 10000 to 11250, deadline 10200, late = 1050 ms
+    evDlg.instances[0].emit([
+      { name: 'pointerover', startTime: 9_740, duration: 1512, processingStart: 9_740, processingEnd: 9_740, interactionId: 0, target: { tagName: 'BUTTON', id: 'go' } },
+      { name: 'pointerenter', startTime: 9_740, duration: 1504, processingStart: 9_740, processingEnd: 9_740, interactionId: 0, target: null },
+      { name: 'pointerdown', startTime: 9_744, duration: 1504, processingStart: 9_744, processingEnd: 9_744, interactionId: 7, target: { tagName: 'BUTTON', id: 'go' } },
+      { name: 'click', startTime: 9_744, duration: 1504, processingStart: 9_744, processingEnd: 11_244, interactionId: 7, target: { tagName: 'BUTTON', id: 'go' } },
+    ])
+    evBoxMs += 2000 // second dialog during the 300 ms observer delay must NOT alter the captured line
+    evDlg.flushTimers()
+    const firstEvCut = evDlg.diags[0].slice(0, 200)
+    evDlg.tick(2200) // next late tick picks up the 2000 ms second dialog
+    evDlg.flushTimers()
+    evDlg.tick(1500) // disposed before flushTimers() must stay silent on both warns and diags
+    evDlg.dispose()
+    evDlg.flushTimers()
+    check('diagnostics clock box placement & capture: delayed annotated line uses _warn_diagnostic only, survives 200-unit cutoff with first handler, ignores later dialog before flushTimers(), and respects dispose',
+      [
+        evDlg.warns,
+        evDlg.diags[0],
+        firstEvCut.includes('; box 1250 ms since tick'),
+        firstEvCut.includes('handled for 1500 ms'),
+        evDlg.diags[1],
+        evDlg.diags.length,
+      ],
+      [
+        [],
+        'key buttons: the page did not respond for 1050 ms, until 12:00:00; box 1250 ms since tick; the browser names 4 slow events: 1504 ms click on BUTTON (waited 0 ms, handled for 1500 ms); 1512 ms pointerover on BUTTON (waited 0 ms, handled for 0 ms); 1504 ms pointerdown on BUTTON (waited 0 ms, handled for 0 ms)',
+        true,
+        true,
+        'key buttons: the page did not respond for 2000 ms, until 12:00:00; box 2000 ms since tick',
+        2,
       ])
   }
 
