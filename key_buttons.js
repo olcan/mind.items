@@ -265,6 +265,10 @@ const key_buttons_code = _this.deephash
 // whether this item is the page's one #key_buttons: a renamed copy that keeps this code is
 // not, and neither is any of two items under the label
 const key_buttons_is_current = () => _item('#key_buttons', { silent: true })?.id == _this.id
+const KEY_BUTTONS_NO_INSETS = Object.freeze({ left: 0, right: 0, bottom: 0 })
+const KEY_BUTTONS_SHELL_SEL = "html[data-mindpage-edges][data-translucent='active']"
+const key_buttons_shell_edges = doc =>
+  !!(doc?.documentElement?.hasAttribute?.('data-mindpage-edges') && doc?.documentElement?.dataset?.translucent === 'active')
 
 const key_buttons_keyboard_open = win => {
   const view = win.visualViewport
@@ -353,18 +357,22 @@ function key_buttons_says(keyboard, shown, changes, now) {
 // resize the window: a fixed element's `bottom` stays at the window's bottom edge, behind the
 // keyboard, and the view can also be panned down the page (`offsetTop`), so the row is placed
 // `above` the view's bottom edge and `edge` from its right, wherever the view is
-const key_buttons_place = (view, count, look, extra = 0) => ({
-  left: Math.round((view.offsetLeft ?? 0) + view.width - look.edge - (count * look.size + Math.max(0, count - 1) * look.gap + extra)),
-  top: Math.round((view.offsetTop ?? 0) + view.height - look.above - look.size),
-})
+const key_buttons_place = (view, count, look, extra = 0, safe = KEY_BUTTONS_NO_INSETS) => {
+  const width = count * look.size + Math.max(0, count - 1) * look.gap + extra
+  const ox = view.offsetLeft ?? 0
+  const [sl, sr] = [safe?.left ?? 0, safe?.right ?? 0]
+  let left = Math.round(ox + view.width - sr - look.edge - width)
+  if ((sl > 0 || sr > 0) && width <= view.width - sl - sr) left = Math.max(left, Math.round(ox + sl))
+  return { left, top: Math.round((view.offsetTop ?? 0) + view.height - look.above - look.size) }
+}
 
 // which buttons of the keyboard row fit in the visual viewport's width (inside symmetric `edge`
 // margins), whether the wider group gap fits as well, and the row's fixed left/top. Character
 // keys are ordered highest priority first, so the longest prefix that fits stays beside the
 // fixed controls (pinned at the right in their exact places and sizes); where the group gap
 // would push past the margin, it collapses to `look.gap` before dropping a character key
-function key_buttons_keyboard_layout(view, specs = KEY_BUTTONS_KEYBOARD_ROW, look = KEY_BUTTONS_LOOK) {
-  const avail = view.width - 2 * look.edge
+function key_buttons_keyboard_layout(view, specs = KEY_BUTTONS_KEYBOARD_ROW, look = KEY_BUTTONS_LOOK, safe = KEY_BUTTONS_NO_INSETS) {
+  const avail = Math.max(0, view.width - (safe?.left ?? 0) - (safe?.right ?? 0) - 2 * look.edge)
   const apart_extra = list => list.slice(1).filter(s => s.apart).length * (look.group - look.gap)
   const lead_extra = list => list.slice(1).filter(s => s.lead).length * (look.group - look.gap)
   const width_of = (list, spaced) =>
@@ -377,7 +385,8 @@ function key_buttons_keyboard_layout(view, specs = KEY_BUTTONS_KEYBOARD_ROW, loo
     return key_buttons_keyboard_layout(
       view,
       specs.filter(s => s.action != 'clear').map(s => (s.apart ? { ...s, apart: false } : s)),
-      look
+      look,
+      safe
     )
   }
   let kept = [...chars, ...fixed]
@@ -387,7 +396,7 @@ function key_buttons_keyboard_layout(view, specs = KEY_BUTTONS_KEYBOARD_ROW, loo
   }
   const spaced = width_of(kept, true) <= avail
   const extra = apart_extra(kept) + (spaced ? lead_extra(kept) : 0)
-  const { left, top } = key_buttons_place(view, kept.length, look, extra)
+  const { left, top } = key_buttons_place(view, kept.length, look, extra, safe)
   return { kept, spaced, left, top, width: width_of(kept, spaced) }
 }
 
@@ -462,7 +471,7 @@ function key_buttons_caret_line(textarea, doc) {
 // edge), and 1 px free-edge border paths (inset 0.5 px so the stroke sits inside the glass edge
 // and never draws on page edges). `w_col` is the sparkle's slot (its circle in its margins);
 // `h_col` stays for the readers of the earlier shape, which had a column above the row
-function key_buttons_backdrop_geom(look, guests = 0, strip = 0, split = false, floor = 0, floor_span = 0, floor_row = 0) {
+function key_buttons_backdrop_geom(look, guests = 0, strip = 0, split = false, floor = 0, floor_span = 0, floor_row = 0, safe = KEY_BUTTONS_NO_INSETS) {
   const w_col = look.reload.size + 2 * look.reload.left
   const h_col = 0
   const h_row = look.reload.size + 2 * look.reload.bottom
@@ -476,18 +485,19 @@ function key_buttons_backdrop_geom(look, guests = 0, strip = 0, split = false, f
   const extra = guests > 1 && split ? look.group - look.gap : 0
   const w_guests = guests ? guests * look.reload.size + (guests - 1) * look.gap + extra + look.group : 0
   const w_piece = 2 * look.reload.left + (1 + count) * look.reload.size + (count - groups) * look.gap + groups * look.group + w_guests
+  const w_split = w_piece + (safe?.right > 0 ? safe.right : 0)
   const r = look.reload.size / 2
   const pad = Math.max(24, look.backdrop.shadow_blur * 3)
   // the merged strip is drawn as wide as the widest window it shows in: `merge` px, or `strip` px
   // where it also shows in a wider one (under a guest group's second floor: self.show)
   const narrow = Math.max(look.backdrop.merge, strip)
-  const clip_split = `M ${r} 0 H ${w_piece} V ${h_tot} H 0 V ${r} A ${r} ${r} 0 0 1 ${r} 0 Z`
+  const clip_split = `M ${r} 0 H ${w_split} V ${h_tot} H 0 V ${r} A ${r} ${r} 0 0 1 ${r} 0 Z`
   const clip_strip = `M 0 0 H ${narrow} V ${h_tot} H 0 Z`
   const [y0, y2] = [pad, pad + h_tot]
-  const shape_split = `M ${pad + r} ${y0} H ${w_piece + 2 * pad} V ${y2 + pad} H ${pad} V ${y0 + r} A ${r} ${r} 0 0 1 ${pad + r} ${y0} Z`
+  const shape_split = `M ${pad + r} ${y0} H ${w_split + 2 * pad} V ${y2 + pad} H ${pad} V ${y0 + r} A ${r} ${r} 0 0 1 ${pad + r} ${y0} Z`
   const shape_strip = `M ${-pad} ${y0} H ${narrow + pad} V ${y2 + pad} H ${-pad} Z`
   const [o, ri] = [0.5, r - 0.5]
-  const border_split = `M ${pad + o} ${y2} V ${y0 + r} A ${ri} ${ri} 0 0 1 ${pad + r} ${y0 + o} H ${w_piece + pad}`
+  const border_split = `M ${pad + o} ${y2} V ${y0 + r} A ${ri} ${ri} 0 0 1 ${pad + r} ${y0 + o} H ${w_split + pad}`
   const border_strip = `M 0 ${y0 + o} H ${narrow}`
   // unified two-floor stepped shape (`floor`: second-floor piece width, 0 without one; `floor_span`:
   // total width of the lower strip; `floor_row`: height of one floor): one continuous glass surface
@@ -523,6 +533,7 @@ function key_buttons_backdrop_geom(look, guests = 0, strip = 0, split = false, f
     h_row,
     h_tot,
     w_piece,
+    w_split,
     w_guests,
     r,
     pad,
@@ -582,8 +593,13 @@ function key_buttons_touch_inline(look = KEY_BUTTONS_LOOK, guests = 0, split = f
 // geometry of the single pill button in a full-width strip ('mobile' or 'desktop-strip'), or
 // null where no pill fits or no full-width strip shows ('desktop-split', keyboard up, none).
 // Never narrower than a button of the row; round when the free space fits only a button's width
-function key_buttons_pill_box(vw, bg_mode, reload_shown, look = KEY_BUTTONS_LOOK, parts = KEY_BUTTONS_PARTS, guests = 0, split = false) {
+function key_buttons_pill_box(vw, bg_mode, reload_shown, look = KEY_BUTTONS_LOOK, parts = KEY_BUTTONS_PARTS, guests = 0, split = false, safe = KEY_BUTTONS_NO_INSETS) {
   if (typeof vw != 'number' || !Number.isFinite(vw) || vw <= 0) return null
+  const [sl, sr, sb] = [safe?.left ?? 0, safe?.right ?? 0, safe?.bottom ?? 0]
+  if (sl || sr || sb) {
+    const inner = key_buttons_pill_box(vw - sl - sr, bg_mode, reload_shown, look, parts, guests, split)
+    return inner ? { ...inner, left: inner.left + sl, bottom: inner.bottom + sb } : null
+  }
   if (bg_mode == 'mobile') {
     if (parts.reload_button && !reload_shown) return null
     const inline = key_buttons_touch_inline(look, guests, split, reload_shown, true)
@@ -670,9 +686,10 @@ function key_buttons_pill_box(vw, bg_mode, reload_shown, look = KEY_BUTTONS_LOOK
 // stylesheet (key_buttons_backdrop_geom and key_buttons_backdrop). Excludes the outer shadow and
 // the clipped-away 12 px outer corner triangles so hits match the painted glass shape exactly;
 // returns false whenever no glass shows (mode == null)
-function key_buttons_in_glass(x, y, vw, vh, mode, right_shown = false, look = KEY_BUTTONS_LOOK, guests = 0, floor = 0, split = false, pill_on = false) {
-  if (!mode || x < 0 || y < 0 || x > vw || y > vh) return false
-  const dy = vh - y // distance up from the viewport's bottom edge
+function key_buttons_in_glass(x, y, vw, vh, mode, right_shown = false, look = KEY_BUTTONS_LOOK, guests = 0, floor = 0, split = false, pill_on = false, safe = KEY_BUTTONS_NO_INSETS) {
+  const bottom_edge = vh - (safe?.bottom ?? 0)
+  if (!mode || x < 0 || y < 0 || x > vw || y > bottom_edge) return false
+  const dy = bottom_edge - y // distance up from the safe bottom edge (the glass's bottom)
   // the guests' second floor (`floor`: its width, 0 without one): a piece as high as the row,
   // right above it at the window's left edge; while the pill is on (docked panel open) it spans
   // the full width, and otherwise turns onto the first floor with an inward concave curve
@@ -690,16 +707,16 @@ function key_buttons_in_glass(x, y, vw, vh, mode, right_shown = false, look = KE
     return false
   }
   if (mode == 'mobile') return dy <= look.size + 2 * look.bottom
-  const g = key_buttons_backdrop_geom(look, guests, 0, split)
+  const g = key_buttons_backdrop_geom(look, guests, 0, split, 0, 0, 0, safe)
   const in_arc = (px, py, cx, cy) => (px - cx) ** 2 + (py - cy) ** 2 <= g.r ** 2
-  // desktop row (full width in desktop-strip; in split the one piece at the right, 0..w_piece in
+  // desktop row (full width in desktop-strip; in split the one piece at the right, 0..w_split in
   // from the viewport's right edge, its top-left corner rounded by r). `right_shown` is no longer
   // read: the sparkle stands on that piece whether it shows or not
   if (dy <= g.h_row) {
     if (mode == 'desktop-strip') return true
     const rx = vw - x // distance in from the viewport's right edge
-    if (rx <= g.w_piece) {
-      if (rx > g.w_piece - g.r && dy > g.h_row - g.r) return in_arc(rx, dy, g.w_piece - g.r, g.h_row - g.r)
+    if (rx <= g.w_split) {
+      if (rx > g.w_split - g.r && dy > g.h_row - g.r) return in_arc(rx, dy, g.w_split - g.r, g.h_row - g.r)
       return true
     }
   }
@@ -722,8 +739,8 @@ const KEY_BUTTONS_OWN_OVERLAY = ['.vault-sparkle-backdrop', '.vault-sparkle-menu
 // outer shadow (Gaussian blur of the glass's own shape, masked strictly outside the glass) and 1 px
 // free-edge border for the desktop split and narrow merged shapes, drawn in sibling SVGs so no
 // filter or mask ever sits on an ancestor of the backdrop-filter pane
-function key_buttons_backdrop_frame(look, guests = 0, strip = 0, split = false, floor = 0, floor_span = 0, floor_row = 0) {
-  const g = key_buttons_backdrop_geom(look, guests, strip, split, floor, floor_span, floor_row)
+function key_buttons_backdrop_frame(look, guests = 0, strip = 0, split = false, floor = 0, floor_span = 0, floor_row = 0, safe = KEY_BUTTONS_NO_INSETS) {
+  const g = key_buttons_backdrop_geom(look, guests, strip, split, floor, floor_span, floor_row, safe)
   const sigma = look.backdrop.shadow_blur / 2
   const svg = (cls, w, h, shape, border) =>
     `<svg class="key-buttons-bg-svg ${cls}" aria-hidden="true">` +
@@ -740,7 +757,7 @@ function key_buttons_backdrop_frame(look, guests = 0, strip = 0, split = false, 
     `<path d="${border}" fill="none" stroke="${look.backdrop.border}" stroke-width="1" stroke-linejoin="miter"/>` +
     `</svg>`
   return (
-    svg('split', g.w_piece + g.pad, g.h_tot, g.shape_split, g.border_split) +
+    svg('split', g.w_split + g.pad, g.h_tot, g.shape_split, g.border_split) +
     svg('strip', g.narrow, g.h_tot, g.shape_strip, g.border_strip) +
     (g.floor_w ? svg('floor', g.floor_span, g.h_floor, g.shape_floor, g.border_floor) : '')
   )
@@ -807,8 +824,8 @@ function key_buttons_floor_width(count, fixed, floor_left, floor_size, look = KE
   return width
 }
 
-function key_buttons_css(look, guests = 0, strip = 0, split = false, floor = 0, floor_span = 0, floor_row = 0, sheet = false, floor_fit = null) {
-  const g = key_buttons_backdrop_geom(look, guests, strip, split, floor, floor_span, floor_row)
+function key_buttons_css(look, guests = 0, strip = 0, split = false, floor = 0, floor_span = 0, floor_row = 0, sheet = false, floor_fit = null, safe = null) {
+  const g = key_buttons_backdrop_geom(look, guests, strip, split, floor, floor_span, floor_row, safe ?? KEY_BUTTONS_NO_INSETS)
   const own = key_buttons_backdrop_geom(look).w_piece // the piece without a guest group: the strip's own room
   const touch = key_buttons_reload_touch(look)
   const ti = key_buttons_touch_inline(look)
@@ -914,7 +931,7 @@ function key_buttons_css(look, guests = 0, strip = 0, split = false, floor = 0, 
 .key-buttons-bg[hidden] { display: none }
 .key-buttons-bg > .key-buttons-bg-pane { position: absolute; left: 0; right: 0; bottom: 0; height: ${look.size + 2 * look.bottom}px; box-sizing: border-box; background: ${look.backdrop.fill}; -webkit-backdrop-filter: blur(${look.backdrop.blur}); backdrop-filter: blur(${look.backdrop.blur}); border-top: 1px solid ${look.backdrop.border}; box-shadow: 0 0 ${look.backdrop.shadow_blur}px ${look.backdrop.shadow}; pointer-events: none }
 .key-buttons-bg.desktop > .key-buttons-bg-pane { height: ${g.h_tot}px; border-top: 0; box-shadow: none; -webkit-clip-path: path('${g.clip_strip}'); clip-path: path('${g.clip_strip}') }
-.key-buttons-bg.desktop.split > .key-buttons-bg-pane { left: auto; right: 0; width: ${g.w_piece}px; -webkit-clip-path: path('${g.clip_split}'); clip-path: path('${g.clip_split}') }
+.key-buttons-bg.desktop.split > .key-buttons-bg-pane { left: auto; right: 0; width: ${g.w_split}px; -webkit-clip-path: path('${g.clip_split}'); clip-path: path('${g.clip_split}') }
 .key-buttons-bg.floor > .key-buttons-bg-pane { height: ${g.h_floor}px; border-top-width: 0; box-shadow: none${g.clip_floor ? `; -webkit-clip-path: path('${g.clip_floor}'); clip-path: path('${g.clip_floor}')` : ''} }
 .key-buttons-bg.pill-on > .key-buttons-bg-pane { border-top-width: 0; box-shadow: none; -webkit-clip-path: none; clip-path: none }
 .key-buttons-bg > .key-buttons-bg-frame { display: none; pointer-events: none }
@@ -926,7 +943,7 @@ function key_buttons_css(look, guests = 0, strip = 0, split = false, floor = 0, 
 .key-buttons-bg.pill-on.pill-sheet > .key-buttons-bg-frame { display: none }` : ''}
 .key-buttons-bg-svg { display: none; position: absolute; left: 0; bottom: 0; height: ${g.h_tot + g.pad}px; pointer-events: none }
 .key-buttons-bg.desktop:not(.split):not(.floor) .key-buttons-bg-svg.strip { display: block; right: 0; width: 100% }
-.key-buttons-bg.desktop.split .key-buttons-bg-svg.split { display: block; left: auto; right: 0; width: ${g.w_piece + g.pad}px }
+.key-buttons-bg.desktop.split .key-buttons-bg-svg.split { display: block; left: auto; right: 0; width: ${g.w_split + g.pad}px }
 .key-buttons-bg.floor .key-buttons-bg-svg.floor { display: block; right: 0; width: 100%; height: ${g.h_floor + g.pad}px }
 .key-buttons-bg > .key-buttons-bg-right { display: none; position: absolute; right: 0; bottom: 0; width: ${g.w_col}px; height: ${g.h_row}px; box-sizing: border-box; border-top-left-radius: ${g.r}px; border-top: 1px solid ${look.backdrop.border}; border-left: 1px solid ${look.backdrop.border}; background: ${look.backdrop.fill}; -webkit-backdrop-filter: blur(${look.backdrop.blur}); backdrop-filter: blur(${look.backdrop.blur}); box-shadow: 0 0 ${look.backdrop.shadow_blur}px ${look.backdrop.shadow}; pointer-events: none }
 html[data-key-buttons-lift="placed"] body > [data-key-buttons]:not([data-key-buttons="keyboard"]) { position: absolute; margin-bottom: calc(-1 * var(--key-buttons-lift, 0px)) }
@@ -934,7 +951,23 @@ html[data-key-buttons-lift="away"] body > [data-key-buttons]:not([data-key-butto
 html[data-key-buttons-lift="placed"] body > .vault-sparkle { position: absolute; margin-bottom: calc(-1 * var(--key-buttons-lift, 0px)) }
 html[data-key-buttons-lift="away"] body > .vault-sparkle:not([aria-expanded="true"]) { display: none }
 html[data-key-buttons-lift="placed"][data-key-buttons-moving] body > [data-key-buttons]:not([data-key-buttons="keyboard"]) { visibility: hidden }
-html[data-key-buttons-lift="placed"][data-key-buttons-moving] body > .vault-sparkle:not([aria-expanded="true"]) { visibility: hidden }
+html[data-key-buttons-lift="placed"][data-key-buttons-moving] body > .vault-sparkle:not([aria-expanded="true"]) { visibility: hidden }${safe ? `
+${KEY_BUTTONS_SHELL_SEL} .key-buttons-safe { position: fixed; top: 0; left: 0; width: env(safe-area-inset-left, 0px); height: env(safe-area-inset-bottom, 0px); overflow: hidden; visibility: hidden; pointer-events: none }
+${KEY_BUTTONS_SHELL_SEL} .key-buttons-safe > i { display: block; width: env(safe-area-inset-right, 0px); height: 0 }
+${KEY_BUTTONS_SHELL_SEL} .key-buttons:not(.keyboard) { right: calc(${look.right}px + env(safe-area-inset-right, 0px)); bottom: calc(${look.bottom}px + env(safe-area-inset-bottom, 0px)) }
+${KEY_BUTTONS_SHELL_SEL} .key-buttons-reload { left: calc(${touch.left}px + env(safe-area-inset-left, 0px)); bottom: calc(${touch.bottom}px + env(safe-area-inset-bottom, 0px)) }
+${KEY_BUTTONS_SHELL_SEL} .key-buttons-reset { left: calc(${touch.left}px + env(safe-area-inset-left, 0px)); bottom: calc(${look.size + 3 * look.bottom}px + env(safe-area-inset-bottom, 0px)) }
+${KEY_BUTTONS_SHELL_SEL} .key-buttons-reset.inline { left: auto; right: calc(${ti.reset_right}px + env(safe-area-inset-right, 0px)); bottom: calc(${look.bottom}px + env(safe-area-inset-bottom, 0px)) }
+${KEY_BUTTONS_SHELL_SEL} .key-buttons-nav { right: calc(${look.reload.left + look.reload.size + look.group}px + env(safe-area-inset-right, 0px)); bottom: calc(${look.reload.bottom}px + env(safe-area-inset-bottom, 0px)) }
+${KEY_BUTTONS_SHELL_SEL} .key-buttons-nav.compact { right: calc(${look.reload.left + look.reload.size + look.gap}px + env(safe-area-inset-right, 0px)) }
+${KEY_BUTTONS_SHELL_SEL} .key-buttons-nav.compact > button[data-lead]:not(:first-child) { margin-left: 0 }
+${KEY_BUTTONS_SHELL_SEL} .key-buttons-guests { right: calc(${own - look.reload.left + look.group}px + env(safe-area-inset-right, 0px)); bottom: calc(${look.reload.bottom}px + env(safe-area-inset-bottom, 0px)) }
+${KEY_BUTTONS_SHELL_SEL} .key-buttons-guests.touch { right: calc(${ti.guests_right}px + env(safe-area-inset-right, 0px)); bottom: calc(${look.bottom}px + env(safe-area-inset-bottom, 0px)) }
+${KEY_BUTTONS_SHELL_SEL} .key-buttons-guests.floor { right: auto; left: calc(${look.reload.left}px + env(safe-area-inset-left, 0px)); bottom: calc(${g.h_row + look.reload.bottom}px + env(safe-area-inset-bottom, 0px)) }
+${KEY_BUTTONS_SHELL_SEL} .key-buttons-guests.floor.touch { left: calc(${touch.left}px + env(safe-area-inset-left, 0px)); bottom: calc(${look.size + 3 * look.bottom}px + env(safe-area-inset-bottom, 0px)) }
+${KEY_BUTTONS_SHELL_SEL} .key-buttons-guests.floor.touch.beside { left: calc(${touch.left + look.size + look.gap}px + env(safe-area-inset-left, 0px)) }
+${KEY_BUTTONS_SHELL_SEL} .key-buttons-guests.floor.touch.spaced { left: calc(${touch.left + look.size + look.group}px + env(safe-area-inset-left, 0px)) }
+${KEY_BUTTONS_SHELL_SEL} .key-buttons-bg { bottom: env(safe-area-inset-bottom, 0px) }` : ''}
 `
 }
 
@@ -1119,13 +1152,13 @@ const key_buttons_desktop_shown = (win, keyboard) => !key_buttons_device(win) &&
 // phone's main row shows ('mobile'); on a keyboard device with no soft keyboard up, one rounded
 // piece at the lower right ('desktop-split') or one merged bottom strip below `merge` px
 // ('desktop-strip'); or none while a keyboard is on screen
-const key_buttons_backdrop = (win, keyboard, shown, look = KEY_BUTTONS_LOOK) =>
+const key_buttons_backdrop = (win, keyboard, shown, look = KEY_BUTTONS_LOOK, safe = KEY_BUTTONS_NO_INSETS) =>
   keyboard.up
     ? null
     : shown == 'main'
       ? 'mobile'
       : !key_buttons_device(win)
-        ? (win.innerWidth ?? Infinity) < look.backdrop.merge
+        ? Math.max(0, (win.innerWidth ?? Infinity) - (safe?.left ?? 0) - (safe?.right ?? 0)) < look.backdrop.merge
           ? 'desktop-strip'
           : 'desktop-split'
         : null
@@ -1133,13 +1166,15 @@ const key_buttons_backdrop = (win, keyboard, shown, look = KEY_BUTTONS_LOOK) =>
 // owner 2026-12-16); not while a keyboard is on the screen (the rows' own reading), and not where
 // the main row, while it shows, would reach it (a window so narrow that the row's left end comes
 // within a gap of the button)
-const key_buttons_reload_shown = (win, keyboard, shown, look, parts = KEY_BUTTONS_PARTS) =>
+const key_buttons_reload_shown = (win, keyboard, shown, look, parts = KEY_BUTTONS_PARTS, safe = KEY_BUTTONS_NO_INSETS) =>
   !!parts.reload_button &&
   key_buttons_device(win) &&
   !keyboard.up &&
   !(
     shown == 'main' &&
-    win.innerWidth - look.right - (KEY_BUTTONS.length * look.size + (KEY_BUTTONS.length - 1) * look.gap) <
+    Math.max(0, win.innerWidth - (safe?.left ?? 0) - (safe?.right ?? 0)) -
+      look.right -
+      (KEY_BUTTONS.length * look.size + (KEY_BUTTONS.length - 1) * look.gap) <
       key_buttons_reload_touch(look).left + key_buttons_reload_touch(look).size + look.gap
   )
 
@@ -1485,9 +1520,10 @@ function key_buttons_reconcile() {
 
 function key_buttons_create() {
   const self = { code: key_buttons_code, item: _this.id, disposed: false }
+  const shell_edges = key_buttons_shell_edges(document)
   const style = (self.style = document.createElement('style'))
   style.dataset.keyButtons = 'style'
-  style.textContent = key_buttons_css(KEY_BUTTONS_LOOK)
+  style.textContent = key_buttons_css(KEY_BUTTONS_LOOK, 0, 0, false, 0, 0, 0, false, null, shell_edges ? KEY_BUTTONS_NO_INSETS : null)
   document.head.appendChild(style)
   // dark frosted-glass background behind the buttons: one non-backdrop-root container whose
   // siblings (.key-buttons-bg-pane for the desktop's frosted piece or the phone's strip,
@@ -1994,7 +2030,34 @@ function key_buttons_create() {
   pill.addEventListener('contextmenu', taken)
   document.body.appendChild(pill)
   const viewport = window.visualViewport
-  Object.assign(self, { tallest: {}, shown: undefined, changes: [], cleared: false, nav: { ...KEY_BUTTONS_NONE }, query: undefined, keyboard_up: false, nav_pending: false, editing: false, bg_mode: null, touch_inline: false, guest_count: 0, guest_split: false, guest_floor: 0, guest_strip: 0, reset_shown: false, reset_spaced: false, bg_floor_w: 0, bg_floor_span: 0, bg_floor_row: 0, bg_pill_sheet: false, pill_box: null, pill_drawn: false, pill_height: 0, pill_on: false, pill_sheet: false, pill_spec: null, pill_notified: null })
+  const nav_compact_w = shell_edges ? key_buttons_backdrop_geom(KEY_BUTTONS_LOOK).w_piece + KEY_BUTTONS_LOOK.reload.size + 2 : 0
+  let safe_probe = null
+  let safe_right = null
+  let safe_obs = null
+  if (shell_edges) {
+    safe_probe = document.createElement('div')
+    safe_probe.className = 'key-buttons-safe'
+    safe_probe.setAttribute('aria-hidden', 'true')
+    safe_right = document.createElement('i')
+    safe_probe.appendChild(safe_right)
+    document.body.appendChild(safe_probe)
+  }
+  const read_safe = () => {
+    if (!shell_edges || !safe_probe || !safe_right) return KEY_BUTTONS_NO_INSETS
+    const a = safe_probe.getBoundingClientRect?.()
+    const b = safe_right.getBoundingClientRect?.()
+    const px = n => (typeof n == 'number' && Number.isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : 0)
+    return { left: px(a?.width), right: px(b?.width), bottom: px(a?.height) }
+  }
+  const sync_safe = () => {
+    if (!shell_edges) return false
+    const next = read_safe()
+    const cur = self.safe
+    if (next.left === cur.left && next.right === cur.right && next.bottom === cur.bottom) return false
+    self.safe = next
+    return true
+  }
+  Object.assign(self, { tallest: {}, shown: undefined, changes: [], cleared: false, nav: { ...KEY_BUTTONS_NONE }, query: undefined, keyboard_up: false, nav_pending: false, editing: false, bg_mode: null, touch_inline: false, guest_count: 0, guest_split: false, guest_floor: 0, guest_strip: 0, reset_shown: false, reset_spaced: false, bg_floor_w: 0, bg_floor_span: 0, bg_floor_row: 0, bg_safe_right: 0, bg_pill_sheet: false, pill_box: null, pill_drawn: false, pill_height: 0, pill_on: false, pill_sheet: false, pill_spec: null, pill_notified: null, safe: read_safe() })
   // a task of the item a moment from now (a later one of the same name replaces it); nothing
   // once the item is gone (its own task's cancel disposes this controller)
   const later = (name, run, ms) => {
@@ -2132,18 +2195,24 @@ function key_buttons_create() {
       self.changes.length = Math.min(self.changes.length, KEY_BUTTONS_CHANGES)
       self.shown = shown
     }
+    const safe = self.safe
+    const sl = safe.left
+    const sr = safe.right
+    const sb = safe.bottom
     bar.hidden = shown != 'main'
     keys.hidden = shown != 'keyboard'
-    reloader.hidden = !key_buttons_reload_shown(window, keyboard, shown, KEY_BUTTONS_LOOK)
+    reloader.hidden = !key_buttons_reload_shown(window, keyboard, shown, KEY_BUTTONS_LOOK, KEY_BUTTONS_PARTS, safe)
     // the guest group stands in the strip's own piece where the window has room for the wider
     // piece. Where it has not (a narrower window, a phone's row), the group stands on a second
     // floor: a piece of its own right above the row, at the window's left edge (the owner,
     // 2026-11-24: "if not enough room then they go on a second floor left-aligned"), over a
     // strip that spans the window. The piece, its frame and what counts as glass are drawn for
     // the buttons that show; none show while a keyboard is on the screen
-    let bg_mode = key_buttons_backdrop(window, keyboard, shown, KEY_BUTTONS_LOOK)
+    let bg_mode = key_buttons_backdrop(window, keyboard, shown, KEY_BUTTONS_LOOK, safe)
     const raw_w = window.innerWidth
     const vw = Number.isFinite(raw_w) && raw_w > 0 ? raw_w : 0
+    const uw = vw > 0 ? Math.max(0, vw - sl - sr) : 0
+    const limit_w = vw > 0 ? uw : raw_w == null ? Infinity : 0
     const all_guests = [...guests.children]
     for (const b of all_guests) b.hidden = false
     const handed = all_guests.length
@@ -2151,9 +2220,13 @@ function key_buttons_create() {
     const split = fixed > 0 && fixed < handed
     // decide the row from the buttons currently handed (with the wider gap when split; owner 2026-12-16)
     const fit_w = handed ? key_buttons_backdrop_geom(KEY_BUTTONS_LOOK, handed, 0, split).w_piece : 0
-    const room = !!handed && bg_mode == 'desktop-split' && (raw_w ?? Infinity) >= fit_w
+    const room = !!handed && bg_mode == 'desktop-split' && limit_w >= fit_w
     if (handed && bg_mode == 'desktop-split' && !room) bg_mode = 'desktop-strip'
     self.bg_mode = bg_mode
+    if (shell_edges) {
+      const nav_cls = bg_mode == 'desktop-strip' && vw > 0 && uw < nav_compact_w ? 'key-buttons-nav compact' : 'key-buttons-nav'
+      if (nav_strip.className !== nav_cls) nav_strip.className = nav_cls
+    }
     const spec = self.pill_spec
     const touch_fit =
       bg_mode == 'mobile'
@@ -2162,13 +2235,13 @@ function key_buttons_create() {
     const touch_inline = !!(
       touch_fit &&
       (!KEY_BUTTONS_PARTS.reload_button || !reloader.hidden) &&
-      vw >= touch_fit.fit_w
+      uw >= touch_fit.fit_w
     )
     self.touch_inline = touch_inline
     let reset_shown = bg_mode == 'mobile'
     const floor = (bg_mode == 'mobile' && !touch_inline) || (!!handed && !room && bg_mode == 'desktop-strip')
     const box = spec
-      ? key_buttons_pill_box(vw, bg_mode, !reloader.hidden, KEY_BUTTONS_LOOK, KEY_BUTTONS_PARTS, handed, split)
+      ? key_buttons_pill_box(vw, bg_mode, !reloader.hidden, KEY_BUTTONS_LOOK, KEY_BUTTONS_PARTS, handed, split, safe)
       : null
     const pill_on = !!(box && spec?.on)
     const pill_sheet = !!(pill_on && spec?.sheet)
@@ -2195,7 +2268,7 @@ function key_buttons_create() {
       // alone still exceed the window — compact them in key_buttons_floor_width
       const floor_width = (list, own, spaced = false, max = Infinity, fit = null) =>
         key_buttons_floor_width(list.length, list.filter(b => b.dataset.fixed).length, floor_left, floor_size, KEY_BUTTONS_LOOK, own, spaced, max, fit)
-      const limit = raw_w ?? Infinity
+      const limit = limit_w
       const drop_optional = (own, min_vis) => {
         const vis = [...all_guests]
         while (vis.length > min_vis && floor_width(vis, own, false) > limit) {
@@ -2237,23 +2310,31 @@ function key_buttons_create() {
             ? 'key-buttons-guests floor touch beside'
             : 'key-buttons-guests floor touch'
         : 'key-buttons-guests floor'
-    self.guest_floor = floor_w
+    const drawn_floor = floor && floor_w > 0 ? (sl + sr > 0 && vw > 0 && floor_w >= uw ? vw : sl + floor_w) : 0
+    self.guest_floor = drawn_floor
     Object.assign(
       backdrop_floor.style,
-      floor ? { width: pill_on ? '100%' : floor_w + 'px', bottom: floor_row + 'px', height: floor_row + 'px' } : { width: '', bottom: '', height: '' }
+      floor ? { width: pill_on ? '100%' : drawn_floor + 'px', bottom: floor_row + 'px', height: floor_row + 'px' } : { width: '', bottom: '', height: '' }
     )
     const guest_count = room ? handed : 0
     const guest_split = room && split
     // a strip under a second floor also shows in a window of `merge` px and more, up to the width
     // that has room for the wider piece (`fit_w`): its glass, border and shadow are drawn to that width
-    const guest_strip = floor && bg_mode == 'desktop-strip' ? fit_w : 0
+    const guest_strip =
+      bg_mode == 'desktop-strip'
+        ? sl + sr > 0
+          ? Math.max(KEY_BUTTONS_LOOK.backdrop.merge, floor ? fit_w : 0) + sl + sr
+          : floor
+            ? fit_w
+            : 0
+        : 0
     // use the actual window width when the turn would run past the right edge of the window so the
     // drawn clip/border and key_buttons_in_glass agree at every width; keep the extended span elsewhere
     const floor_span = !floor
       ? 0
       : bg_mode == 'mobile'
         ? vw || KEY_BUTTONS_LOOK.backdrop.merge
-        : vw && vw < floor_w + KEY_BUTTONS_LOOK.reload.size / 2
+        : vw && vw < drawn_floor + KEY_BUTTONS_LOOK.reload.size / 2
           ? vw
           : Math.max(KEY_BUTTONS_LOOK.backdrop.merge, guest_strip, vw)
     const floor_row_used = floor ? floor_row : 0
@@ -2262,21 +2343,23 @@ function key_buttons_create() {
       guest_count !== self.guest_count ||
       guest_split !== self.guest_split ||
       guest_strip !== self.guest_strip ||
-      floor_w !== self.bg_floor_w ||
+      drawn_floor !== self.bg_floor_w ||
       floor_span !== self.bg_floor_span ||
-      floor_row_used !== self.bg_floor_row
+      floor_row_used !== self.bg_floor_row ||
+      sr !== self.bg_safe_right
     if (geom_changed || pill_sheet !== self.bg_pill_sheet || floor_fit_key !== self.bg_floor_fit) {
       self.guest_count = guest_count
       self.guest_split = guest_split
       self.guest_strip = guest_strip
-      self.bg_floor_w = floor_w
+      self.bg_floor_w = drawn_floor
       self.bg_floor_span = floor_span
       self.bg_floor_row = floor_row_used
+      self.bg_safe_right = sr
       self.bg_pill_sheet = pill_sheet
       self.bg_floor_fit = floor_fit_key
-      style.textContent = key_buttons_css(KEY_BUTTONS_LOOK, guest_count, guest_strip, guest_split, floor_w, floor_span, floor_row_used, pill_sheet, floor_fit)
+      style.textContent = key_buttons_css(KEY_BUTTONS_LOOK, guest_count, guest_strip, guest_split, drawn_floor, floor_span, floor_row_used, pill_sheet, floor_fit, shell_edges ? safe : null)
       if (geom_changed) {
-        backdrop_frame.innerHTML = key_buttons_backdrop_frame(KEY_BUTTONS_LOOK, guest_count, guest_strip, guest_split, floor_w, floor_span, floor_row_used)
+        backdrop_frame.innerHTML = key_buttons_backdrop_frame(KEY_BUTTONS_LOOK, guest_count, guest_strip, guest_split, drawn_floor, floor_span, floor_row_used, safe)
       }
     }
     const pill_owns = node => !self.disposed && !pill.hidden && !!node && (node === pill || !!pill.contains?.(node))
@@ -2318,7 +2401,7 @@ function key_buttons_create() {
         self.pill_height = 0
         notify_pill(spec.change, false, 0, keyboard.up && key_buttons_device(window))
       } else {
-        const bar_height = floor ? 2 * floor_row : floor_row
+        const bar_height = (floor ? 2 * floor_row : floor_row) + sb
         const desktop_pill = bg_mode == 'desktop-strip'
         self.pill_box = box
         self.pill_drawn = true
@@ -2369,7 +2452,7 @@ function key_buttons_create() {
         : editor_done
           ? KEY_BUTTONS_KEYBOARD_EDITOR_ROW
           : KEY_BUTTONS_KEYBOARD_ROW
-      const layout = key_buttons_keyboard_layout(viewport, row_specs, KEY_BUTTONS_LOOK)
+      const layout = key_buttons_keyboard_layout(viewport, row_specs, KEY_BUTTONS_LOOK, safe)
       const shown_keys = new Set(layout.kept.map(s => s.name))
       const pair = shown_keys.has(KEY_BUTTONS_KEYBOARD_CLEAR.name)
       const first_key = layout.kept[0]?.name ?? null
@@ -2669,7 +2752,7 @@ function key_buttons_create() {
   const device = window.matchMedia?.(KEY_BUTTONS_DEVICE)
   const page_mode = document.documentElement?.getAttribute?.('data-scroller') == 'page'
   const page_sig = () =>
-    `${viewport?.offsetTop}|${viewport?.height}|${viewport?.pageTop}|${window.scrollY}|${window.innerHeight}|${document.documentElement.clientHeight}`
+    `${viewport?.offsetTop}|${viewport?.height}|${viewport?.pageTop}|${window.scrollY}|${window.innerHeight}|${document.documentElement.clientHeight}|${self.safe.bottom}`
   const page_arm = (box, ms, fn) => {
     clearTimeout(box.timer)
     box.timer = fn ? setTimeout(fn, ms) : null
@@ -2869,12 +2952,13 @@ function key_buttons_create() {
   // this synchronous measure alone so the fixed bar's real rectangle is read without painting.
   // An unrendered bar (hidden or in an unfocused window) still measures zero and returns null.
   const lift_off = (probe = false) => {
+    const sb = shell_edges ? read_safe().bottom : 0
     const root = document.documentElement
     const away = probe && lift.state == 'away'
     if (away) delete root.dataset.keyButtonsLift
     try {
       const r = bar.getBoundingClientRect?.()
-      return r && r.height > 0 ? window.innerHeight - KEY_BUTTONS_LOOK.bottom - r.bottom : null
+      return r && r.height > 0 ? window.innerHeight - KEY_BUTTONS_LOOK.bottom - sb - r.bottom : null
     } finally {
       if (away) root.dataset.keyButtonsLift = 'away'
     }
@@ -3021,7 +3105,8 @@ function key_buttons_create() {
         Math.abs(pt - lift.at[0]) >= 1 ||
         Math.abs(p - lift.at[1]) >= 1 ||
         Math.abs(ih - lift.at[2]) >= 1 ||
-        Math.abs(ch - lift.at[3]) >= 1)
+        Math.abs(ch - lift.at[3]) >= 1 ||
+        Math.abs(self.safe.bottom - (lift.at[4] ?? 0)) >= 1)
     const measured = lift_off()
     if (measured == null) {
       lift_fixed(false)
@@ -3045,7 +3130,7 @@ function key_buttons_create() {
       lift_away_hold()
       return false
     }
-    lift.at = [pt, p, ih, ch]
+    lift.at = [pt, p, ih, ch, self.safe.bottom]
     return true
   }
   const lift_fix = () => {
@@ -3123,7 +3208,7 @@ function key_buttons_create() {
       }
       if (!lift_fits(pt)) return
       lift.blind = p <= 0.5
-      lift.at = [pt, p, window.innerHeight, root.clientHeight]
+      lift.at = [pt, p, window.innerHeight, root.clientHeight, self.safe.bottom]
       lift.by = Math.round(pt + window.innerHeight - root.clientHeight)
       lift_prop(lift.by)
       lift_set('placed')
@@ -3164,7 +3249,8 @@ function key_buttons_create() {
           Math.abs(pt - lift.at[0]) < 1 &&
           Math.abs(p - lift.at[1]) < 1 &&
           Math.abs(ih - lift.at[2]) < 1 &&
-          Math.abs(ch - lift.at[3]) < 1
+          Math.abs(ch - lift.at[3]) < 1 &&
+          Math.abs(self.safe.bottom - (lift.at[4] ?? 0)) < 1
         ) {
           return
         }
@@ -3369,6 +3455,19 @@ function key_buttons_create() {
     } catch {}
   }
   const look = () => self.show()
+  const on_resize = () => {
+    sync_safe()
+    self.show()
+  }
+  if (shell_edges && typeof ResizeObserver == 'function') {
+    safe_obs = new ResizeObserver(() => {
+      if (self.disposed || !sync_safe()) return
+      self.show()
+      if (page_mode) lift_moved()
+    })
+    safe_obs.observe(safe_probe)
+    safe_obs.observe(safe_right)
+  }
   const on_input = e => {
     turn_on_activity()
     if (!self.disposed && !keys.hidden && e?.target && e.target === document.activeElement) refresh_done(e.target)
@@ -3387,8 +3486,8 @@ function key_buttons_create() {
     if (!turn.busy) turn_reset_focus()
     later('key_buttons_focus', look, KEY_BUTTONS_FOCUS_MS)
   }
-  window.addEventListener?.('resize', look)
-  viewport?.addEventListener('resize', look)
+  window.addEventListener?.('resize', on_resize)
+  viewport?.addEventListener('resize', on_resize)
   if (page_mode) {
     aside.at = aside_at()
     for (const [el, type, fn, opt] of page_listeners) el?.addEventListener?.(type, fn, opt)
@@ -3471,8 +3570,8 @@ function key_buttons_create() {
       if (!KEY_BUTTONS_OWN_OVERLAY.some(sel => el?.closest?.(sel)) && !(sparkle && inside(sparkle, pt[0], pt[1]))) {
         const right_shown = self.bg_mode == 'desktop-split' && !!document.querySelector?.('body > .vault-sparkle:not([hidden])')
         const pr = page_mode ? backdrop_pane.getBoundingClientRect?.() : null
-        const vh = pr ? (pr.height > 0 ? pr.bottom : null) : window.innerHeight
-        if (vh != null) rejected = key_buttons_in_glass(pt[0], pt[1], window.innerWidth, vh, self.bg_mode, right_shown, KEY_BUTTONS_LOOK, self.guest_count, self.guest_floor, self.guest_split, self.pill_on)
+        const vh = pr ? (pr.height > 0 ? pr.bottom + self.safe.bottom : null) : window.innerHeight
+        if (vh != null) rejected = key_buttons_in_glass(pt[0], pt[1], window.innerWidth, vh, self.bg_mode, right_shown, KEY_BUTTONS_LOOK, self.guest_count, self.guest_floor, self.guest_split, self.pill_on, self.safe)
       }
     }
     return { source, touch, rejected, button, mouse_seen: source == 'mouse', up: false, dragged: false }
@@ -3784,8 +3883,10 @@ function key_buttons_create() {
     busy_watch?.disconnect?.()
     document.removeEventListener?.('visibilitychange', tick_reset)
     window.removeEventListener?.('pageshow', tick_reset)
-    window.removeEventListener?.('resize', look)
-    viewport?.removeEventListener('resize', look)
+    window.removeEventListener?.('resize', on_resize)
+    viewport?.removeEventListener('resize', on_resize)
+    safe_obs?.disconnect?.()
+    safe_probe?.remove?.()
     if (!page_mode) viewport?.removeEventListener('scroll', look)
     page_stop()
     device?.removeEventListener?.('change', look)
