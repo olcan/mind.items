@@ -244,9 +244,9 @@ const KEY_BUTTONS_DEVICE = '(pointer: coarse)'
 // the sparkle's own number and test (VAULT_KEYBOARD_PX and vault_keyboard_open in vault.md;
 // tests/key_buttons_test.js holds the two tests to the same answers)
 const KEY_BUTTONS_KEYBOARD_PX = 150
-// PREVIEW TRIAL: plain width-change keyboard close (opt-in per controller via `/_keys turn on`,
-// default off on load and replacement). Closes once on > 2 px innerWidth change while eligible,
-// with no settling wait and a 1 s lazy bound for a transient down signal or held passive touch.
+// Plain width-change keyboard close (always on): closes once on > 2 px innerWidth change while
+// the keyboard row is eligible for a focused editor, with no settling wait and a 1 s lazy bound
+// for a transient down signal or already-held single passive touch.
 const KEY_BUTTONS_TURN_NEAR = 2
 const KEY_BUTTONS_TURN_BOUND = 1000
 const KEY_BUTTONS_TICK_MS = 15000 // the task's look: the item's deletion is noticed at its next run
@@ -1961,24 +1961,24 @@ function key_buttons_create() {
     } catch (e) {}
   }
 
-  // PREVIEW TRIAL: plain width-change keyboard close (opt-in per controller via `/_keys turn on`).
-  const turn_ptrs = new Set()
-  const turn = { on: false, field: null, anchor: null, elig: false, pend_at: null, done: false, busy: false, touch: false, multi: false, lines: 0 }
-  const turn_pressed = () =>
-    turn.touch ||
-    page_touching ||
-    turn_ptrs.size > 0 ||
-    (!!glass_press && glass_press.source != 'mouse' && !glass_press.up) ||
-    key_live.size > 0
-  const turn_active_control = () => key_live.size > 0 || (!!glass_press?.button && !glass_press.up)
+  // Plain width-change keyboard close (always on; per-controller state, reset on replacement).
+  const turn_ptrs = new Map()
+  const turn = { field: null, anchor: null, elig: false, pend_at: null, done: false, busy: false, touch: false, multi: false }
+  const turn_pressed = () => turn.touch || turn_ptrs.size > 0 || key_live.has('m')
+  const turn_active_control = () =>
+    turn_pressed() && (key_live.size > 0 || (!!glass_press?.button && !glass_press.up))
   const turn_discard = () => {
-    if (!turn.on) return
     turn.pend_at = null
     turn.anchor = null
     turn.elig = false
   }
+  const turn_clear_contacts = () => {
+    turn_ptrs.clear()
+    turn.touch = false
+    turn.multi = false
+  }
   const turn_on_activity = () => {
-    if (turn.on && turn.pend_at != null) turn_discard()
+    if (turn.pend_at != null) turn_discard()
   }
   const turn_reset_focus = () => {
     turn.field = null
@@ -1988,9 +1988,9 @@ function key_buttons_create() {
     turn.done = false
   }
   const turn_recheck = () => {
-    if (turn.on && !self.disposed && !turn.busy && turn.pend_at != null && !turn_pressed()) self.show()
+    if (!self.disposed && !turn.busy && turn.pend_at != null && !turn_pressed()) self.show()
   }
-  const turn_blur = (field, from_w, to_w) => {
+  const turn_blur = field => {
     turn.done = true
     turn.pend_at = null
     turn.elig = false
@@ -2000,19 +2000,18 @@ function key_buttons_create() {
     } catch {} finally {
       turn.busy = false
     }
-    const lost = document.activeElement !== field
-    if (turn.lines++ < 8) console.warn?.(`kb-turn blur from=${Math.round(from_w)} to=${Math.round(to_w)} left=${lost ? 1 : 0}`)
-    if (lost) turn_reset_focus()
+    if (document.activeElement !== field) turn_reset_focus()
     return true
   }
   const turn_note = (keyboard, shown) => {
-    if (!turn.on) return false
     const field = keyboard.focus && keyboard.editor ? document.activeElement : null
     if (field !== turn.field) {
       turn_reset_focus()
       turn.field = field
     }
     if (!field || turn.done) return false
+    const cur_elig = shown == 'keyboard' && keyboard.up
+    if (!cur_elig && !turn.elig) return false
     const raw_w = window.innerWidth
     const w = Number.isFinite(raw_w) && raw_w > 0 ? raw_w : null
     const raw_sc = viewport?.scale
@@ -2039,7 +2038,6 @@ function key_buttons_create() {
       turn_discard()
       return false
     }
-    const cur_elig = shown == 'keyboard' && keyboard.up
     if (turn.anchor == null) {
       if (cur_elig) {
         turn.anchor = w
@@ -2049,6 +2047,7 @@ function key_buttons_create() {
     }
     if (Math.abs(w - turn.anchor) <= KEY_BUTTONS_TURN_NEAR) {
       turn.pend_at = null
+      if (!cur_elig) turn.anchor = null
       turn.elig = cur_elig
       return false
     }
@@ -2058,33 +2057,17 @@ function key_buttons_create() {
       turn.elig = cur_elig
       return false
     }
-    if (!turn.elig) {
-      turn.pend_at = null
-      turn.anchor = cur_elig ? w : null
-      turn.elig = cur_elig
-      return false
-    }
     if (turn.multi || turn_ptrs.size > 1 || turn_active_control()) {
       turn_discard()
       return false
     }
-    if (cur_elig && !turn_pressed()) return turn_blur(field, turn.anchor, w)
-    if (turn_pressed() && !(turn.touch || page_touching || glass_press?.touch)) {
+    if (cur_elig && !turn_pressed()) return turn_blur(field)
+    if (turn_pressed() && !((turn.touch || turn_ptrs.size > 0) && [...turn_ptrs.values()].every(t => t == 'touch'))) {
       turn_discard()
       return false
     }
     if (turn.pend_at == null) turn.pend_at = key_buttons_now()
     return false
-  }
-  self.turn_on = () => turn.on
-  self.set_turn = on => {
-    const want = on === true
-    turn.on = want
-    turn_reset_focus()
-    turn_ptrs.clear()
-    turn.touch = false
-    turn.multi = false
-    if (want && !self.disposed) self.show()
   }
 
   // the look at the device, the keyboard and the focus: which row shows, and where the
@@ -2806,6 +2789,7 @@ function key_buttons_create() {
     fixedEligible: false,
     up: false,
     from: null,
+    retry: false,
   }
   const lift_overlay = () =>
     !!window._modal_visible?.() ||
@@ -2956,13 +2940,16 @@ function key_buttons_create() {
     // at the end of a pinch back out the browser overshoots at a scale of 1 (their window read 736 and
     // 823 wide for its 669, with every base condition met), and the toolbar was shown fixed in that state
     const zoomed = lift_zoomed()
+    lift.retry = zoomed
     if (zoomed) lift.zoomed = Date.now()
     const settling = !zoomed && lift.zoomed != null && Date.now() - lift.zoomed < 800
+    // Defer returning an away bar to fixed while a touch is tracked; final release rechecks.
+    const hold = lift.state == 'away' && page_touching
     if (!base || settling) {
       lift.blind = false
       lift.bad = null
       if (zoomed || settling) lift_away_hold()
-      else lift_fixed()
+      else if (!hold) lift_fixed()
       if (settling) page_arm(lift, 820 - (Date.now() - lift.zoomed), lift_check)
       return true
     }
@@ -2972,13 +2959,13 @@ function key_buttons_create() {
         lift_away_hold()
       } else {
         lift.blind = false
-        lift_fixed()
+        if (!hold) lift_fixed()
       }
       return true
     }
     if (block == 1) {
       lift.blind = false
-      lift_fixed()
+      if (!hold) lift_fixed()
       return true
     }
     return false
@@ -3058,7 +3045,11 @@ function key_buttons_create() {
         else lift_fixed()
         return
       }
-      if (page_touching || lift_pressed()) return
+      if (page_touching) return
+      if (lift_pressed()) {
+        lift.retry = true
+        return
+      }
       const sig = page_sig()
       if (lift.bad != null) {
         if (sig === lift.bad) {
@@ -3147,7 +3138,10 @@ function key_buttons_create() {
         glass_press.dragged = true
       }
       if (!held && !lift.blind && (p == null || p <= 0.5)) {
-        if (lift.state == 'away' && lift_pressed()) return
+        if (lift.state == 'away' && lift_pressed()) {
+          if (!page_touching) lift.retry = true
+          return
+        }
         lift.bad = null
         // A hidden or placed toolbar becomes fixed again at rest, by the measure, not mid-scroll
         // at the first reading that says the frame is down; fall through to the settle path.
@@ -3202,7 +3196,7 @@ function key_buttons_create() {
     lift.from = null
     aside.from = null
     if (aside.hidden) page_arm(aside, 250, aside_check)
-    if (lift.state == 'away' && lift.block != 2 && !lift_typing()) page_arm(lift, 250, lift_check)
+    if (lift.state == 'away' && !lift_typing()) page_arm(lift, 250, lift_check)
   }
   // A finger that drags the page: a placed toolbar would travel with the page until the first
   // scroll event, and a fixed one with the frame in a window that has shown the frame off the
@@ -3285,10 +3279,10 @@ function key_buttons_create() {
     page_scroll_defer(false)
   }
   // Hide a placed or eligible prone-fixed toolbar synchronously BEFORE a Page jump
-  // (`mindpage-jump`, scroller `scrollTo`, or history/hash navigation) applies, without
-  // disturbing an active touch or toolbar button press (actual scroll movement still cancels
-  // via `lift_moved` / `lift_drag`). Zero geometry reads; arms the 250 ms rest check
-  // unconditionally on hiding so a no-op jump always returns cleanly.
+  // (`mindpage-jump` or history/hash navigation) applies, without disturbing an active
+  // touch or toolbar button press (actual scroll movement still cancels via `lift_moved` /
+  // `lift_drag`). Zero geometry reads; arms the 250 ms rest check unconditionally on hiding
+  // so a no-op jump always returns cleanly.
   const lift_jump = () => {
     if (self.disposed || page_touching || (glass_press?.button && !glass_press.up)) return
     if (lift.state != 'placed' && !(lift.state == '' && lift.prone && lift.fixedEligible && !lift_block())) return
@@ -3296,32 +3290,6 @@ function key_buttons_create() {
     lift_set('away')
     lift.seen = null
     page_arm(lift, 250, lift_check)
-  }
-  let jump_wrap = null
-  const jump_start = () => {
-    const scroller = window._scroller?.() ?? document.scrollingElement ?? document.documentElement
-    if (!scroller || typeof scroller.scrollTo != 'function') return
-    const had = Object.prototype.hasOwnProperty.call(scroller, 'scrollTo')
-    const prev = scroller.scrollTo
-    const wrapped = function (...args) {
-      if (!self.disposed) lift_jump()
-      return prev.apply(this, args)
-    }
-    try {
-      scroller.scrollTo = wrapped
-      jump_wrap = { obj: scroller, had, prev, wrapped }
-    } catch {}
-  }
-  const jump_stop = () => {
-    const w = jump_wrap
-    jump_wrap = null
-    if (!w) return
-    try {
-      if (w.obj.scrollTo === w.wrapped) {
-        if (w.had) w.obj.scrollTo = w.prev
-        else delete w.obj.scrollTo
-      }
-    } catch {}
   }
   const page_resized = () => {
     lift.up = false
@@ -3349,7 +3317,6 @@ function key_buttons_create() {
   ]
   const page_stop = () => {
     if (!page_mode) return
-    jump_stop()
     for (const [el, type, fn, opt] of page_listeners) el?.removeEventListener?.(type, fn, opt)
     page_scroll_cancel()
     delete document.documentElement.dataset.keyButtonsMoving // preview look 18
@@ -3362,6 +3329,7 @@ function key_buttons_create() {
     aside.from = null
     lift.prone = false
     lift.up = false
+    lift.retry = false
     lift_watch(false)
     try {
       lift_fixed()
@@ -3380,7 +3348,7 @@ function key_buttons_create() {
   const left = e => {
     key_drop_editor(e?.target)
     comp_end(e)
-    if (turn.on && !turn.busy) turn_reset_focus()
+    if (!turn.busy) turn_reset_focus()
     later('key_buttons_focus', look, KEY_BUTTONS_FOCUS_MS)
   }
   window.addEventListener?.('resize', look)
@@ -3388,7 +3356,6 @@ function key_buttons_create() {
   if (page_mode) {
     aside.at = aside_at()
     for (const [el, type, fn, opt] of page_listeners) el?.addEventListener?.(type, fn, opt)
-    jump_start()
   } else {
     viewport?.addEventListener('scroll', look)
   }
@@ -3476,11 +3443,15 @@ function key_buttons_create() {
   }
   const glass_pointerdown = e => {
     if (self.disposed || made_by_code(e)) return
-    if (turn.on) {
-      turn_ptrs.add(key_pid(e))
-      if (turn_ptrs.size > 1) turn.multi = true
-      if (turn.pend_at != null) turn_discard()
+    const pid = key_pid(e)
+    const ptype = e.pointerType || ''
+    if (e.isPrimary !== false) {
+      for (const [id, t] of turn_ptrs) if (t == ptype) turn_ptrs.delete(id)
+      if (!turn.touch && turn_ptrs.size == 0) turn.multi = false
     }
+    turn_ptrs.set(pid, ptype)
+    if (turn_ptrs.size > 1) turn.multi = true
+    if (turn.pend_at != null) turn_discard()
     key_down(e, 'pointer', e.pointerType == 'touch')
     if (e.isPrimary === false) {
       if (glass_press?.rejected) e.stopPropagation()
@@ -3492,11 +3463,9 @@ function key_buttons_create() {
   const glass_touch = e => {
     if (self.disposed || made_by_code(e)) return
     if (e.type == 'touchstart') {
-      if (turn.on) {
-        turn.touch = (e.touches?.length ?? 1) > 0
-        if ((e.touches?.length ?? 0) > 1) turn.multi = true
-        if (turn.pend_at != null) turn_discard()
-      }
+      turn.touch = (e.touches?.length ?? 1) > 0
+      if ((e.touches?.length ?? 0) > 1) turn.multi = true
+      if (turn.pend_at != null) turn_discard()
       key_down(e, 'touch', true)
       const same_pointer = glass_press && glass_press.source == 'pointer' && glass_press.touch && !glass_press.up
       const extra_finger = e.touches && e.touches.length > 1 && glass_press && !glass_press.up
@@ -3509,10 +3478,8 @@ function key_buttons_create() {
       if (glass_press?.rejected && !(e.target === keys || keys.contains?.(e.target))) e.stopPropagation()
       const was_away = !!glass_press?.lift_away
       if (glass_press && (!e.touches || e.touches.length == 0)) glass_press.up = true
-      if (turn.on) {
-        turn.touch = (e.touches?.length ?? 0) > 0
-        if (!turn.touch && turn_ptrs.size == 0) turn.multi = false
-      }
+      turn.touch = (e.touches?.length ?? 0) > 0
+      if (!turn.touch && turn_ptrs.size == 0) turn.multi = false
       if (was_away && glass_press?.up) lift_released(false)
       turn_recheck()
     }
@@ -3525,7 +3492,7 @@ function key_buttons_create() {
         glass_press &&
         !glass_press.mouse_seen &&
         (glass_press.touch || (glass_press.source == 'pointer' && !glass_press.up))
-      if (turn.on && turn.pend_at != null && !same_gesture) turn_discard()
+      if (turn.pend_at != null && !same_gesture) turn_discard()
       if (same_gesture) {
         glass_press.mouse_seen = true
       } else {
@@ -3555,10 +3522,8 @@ function key_buttons_create() {
     if (e.type == 'pointerup') {
       key_up(e)
       if (e.isPrimary !== false && glass_press?.source == 'pointer') glass_press.up = true
-      if (turn.on) {
-        turn_ptrs.delete(key_pid(e))
-        if (!turn.touch && turn_ptrs.size == 0) turn.multi = false
-      }
+      turn_ptrs.delete(key_pid(e))
+      if (!turn.touch && turn_ptrs.size == 0) turn.multi = false
     } else {
       key_cancel(e)
       if (e.type == 'touchcancel' || e.isPrimary !== false) {
@@ -3567,12 +3532,10 @@ function key_buttons_create() {
             ? { ...glass_press, rejected: false, button: null, lift_away: null, up: true }
             : null
       }
-      if (turn.on) {
-        if (e.type == 'pointercancel') turn_ptrs.delete(key_pid(e))
-        else if (e.type == 'touchcancel') turn.touch = (e.touches?.length ?? 0) > 0
-        turn.multi = turn.touch || turn_ptrs.size > 0
-        if (turn.pend_at != null) turn_discard()
-      }
+      if (e.type == 'pointercancel') turn_ptrs.delete(key_pid(e))
+      else if (e.type == 'touchcancel') turn.touch = (e.touches?.length ?? 0) > 0
+      turn.multi = turn.touch || turn_ptrs.size > 0
+      if (turn.pend_at != null) turn_discard()
     }
     if (was_away && (!glass_press || glass_press.up)) lift_released(e.type != 'pointerup')
     if (e.type == 'pointerup') turn_recheck()
@@ -3646,6 +3609,7 @@ function key_buttons_create() {
     if (want) {
       key_clear()
       turn_discard()
+      turn_clear_contacts()
     }
     const list = document.documentElement?.classList
     if (want) list?.add?.('key-buttons-away')
@@ -3662,6 +3626,7 @@ function key_buttons_create() {
   const lost = () => {
     key_clear()
     turn_discard()
+    turn_clear_contacts()
     stand()
   }
   window.addEventListener?.('blur', lost)
@@ -3699,6 +3664,7 @@ function key_buttons_create() {
     if (document.visibilityState == 'hidden') {
       key_clear()
       turn_discard()
+      turn_clear_contacts()
     }
   } // the page hidden or shown: no measure across it
   document.addEventListener?.('visibilitychange', tick_reset)
@@ -3747,8 +3713,18 @@ function key_buttons_create() {
     tick_at = now
     tick_front = in_front()
     if (!self.disposed && !nav_strip.hidden && key_buttons_any_editing(window) !== self.editing) self.apply_nav()
-    if (page_mode && !self.disposed && lift_block() !== lift.block) lift_moved()
+    let block = 0
+    if (page_mode && !self.disposed) {
+      block = lift_block()
+      if (block !== lift.block) lift_moved()
+    }
     stand()
+    // Retry a flagged Page bar after a silent zoom return or expired away press (cheap state first).
+    if (
+      page_mode && !self.disposed && lift.retry && lift.state == 'away' && lift.timer == null &&
+      !page_touching && !lift_typing() && !self.away && document.visibilityState != 'hidden' &&
+      block != 2 && !lift_pressed() && !lift_zoomed()
+    ) lift_moved()
   }, KEY_BUTTONS_SLOW.tick)
   ticker?.unref?.() // (a test's process must not wait for it)
 
@@ -3772,11 +3748,8 @@ function key_buttons_create() {
     document.removeEventListener('input', turn_on_activity, true)
     document.removeEventListener('keydown', turn_on_activity, true)
     document.removeEventListener('blur', comp_end, true)
-    turn.on = false
     turn_reset_focus()
-    turn_ptrs.clear()
-    turn.touch = false
-    turn.multi = false
+    turn_clear_contacts()
     glass_press = null
     key_clear()
     for (const type of KEY_BUTTONS_GLASS_BLOCK) document.removeEventListener(type, glass_block, true)
@@ -3868,36 +3841,5 @@ function _on_item_change(id, label, prev_label, deleted, remote, dependency) {
   if (dependency) return
   const held = window._key_buttons
   if (held?.item === _this.id) held.items_changed?.()
-}
-
-// => /_keys [turn [on|off]]
-// Controller-scoped in-memory trial switch (default off on load and item replacement, never stored).
-function _on_command__keys(args) {
-  try {
-    const line = String(args ?? '').trim()
-    const parts = line ? line.toLowerCase().split(/\s+/) : []
-    const held = typeof window != 'undefined' ? window._key_buttons : null
-    const active = held?.item === _this.id ? held : null
-    const cur = active?.turn_on?.() === true
-    const say = msg => {
-      try {
-        if (typeof alert == 'function') alert(msg)
-      } catch {}
-    }
-    if (!parts.length || (parts[0] == 'turn' && parts.length == 1)) {
-      say(`keys turn: ${cur ? 'on' : 'off'} (use /_keys turn on|off)`)
-      return
-    }
-    if (parts[0] == 'turn' && parts.length == 2 && (parts[1] == 'on' || parts[1] == 'off')) {
-      const on = parts[1] == 'on'
-      active?.set_turn?.(on)
-      const now = active?.turn_on?.() === true
-      say(`keys turn: ${now ? 'on' : 'off'}`)
-      if (on && active && !active.disposed) active.show?.()
-      return
-    }
-    say('/_keys: usage: /_keys turn on|off')
-    return line ? `/_keys ${line}` : '/_keys'
-  } catch {}
 }
 
