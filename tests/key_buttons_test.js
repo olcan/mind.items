@@ -33,7 +33,9 @@ class FakeNode {
   replaceChildren(...nodes) { for (const child of this.children) child.parent = null; this.children = []; for (const node of nodes) this.appendChild(node) }
   addEventListener(type, fn, opt) { (this.listeners[type] ??= []).push(fn); (this.listenerOpts[type] ??= []).push([fn, opt]) }
   removeEventListener(type, fn) { this.listeners[type] = (this.listeners[type] ?? []).filter(f => f !== fn); this.listenerOpts[type] = (this.listenerOpts[type] ?? []).filter(([f]) => f !== fn) }
+  getAttribute(name) { return this.attrs[name] ?? null }
   setAttribute(name, value) { this.attrs[name] = value }
+  removeAttribute(name) { delete this.attrs[name] }
   contains(node) { for (let n = node; n; n = n.parent) if (n === this) return true; return false }
   get classList() {
     const list = () => (this.className ?? '').split(/\s+/).filter(Boolean)
@@ -8543,6 +8545,9 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
       let now = 10000
       let rectReads = 0
       let clearCalls = 0
+      let itemsScans = 0
+      let intervalCount = 0
+      let tickFn = null
       let modalOn = false
       let overlayOn = false
       let hitOverride = null
@@ -8584,7 +8589,7 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
         location: { origin: 'https://olcan.com', reload: () => {} },
         matchMedia: q => (q == '(pointer: coarse)' ? coarse : { matches: false }),
         _focused: true,
-        _items: () => [],
+        _items: () => { itemsScans++; return [] },
         _modal_visible: () => modalOn,
       })
       const boxEd = Object.assign(new FakeNode('textarea'), {
@@ -8622,7 +8627,7 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
         el.selectionStart = el.selectionEnd = s + val.length
         return true
       }
-      const envItems = { '#key_buttons': { id: 'keys-id' }, 'item-1': { id: 'item-1', editing: true } }
+      const envItems = { '#key_buttons': { id: 'keys-id' }, 'item-1': { id: 'item-1', editing: true, saving: false, text: 'stored original' } }
       const sb = {
         window: w,
         document: doc,
@@ -8630,7 +8635,7 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
         MouseEvent: FakeKey,
         _this: { id: 'keys-id', deephash: 1, dispatch_task: () => ({}) },
         _item: k => envItems[k] ?? null,
-        _items: () => [],
+        _items: () => { itemsScans++; return [] },
         _labels: () => [],
         console: {
           warn: m => warns.push(String(m)),
@@ -8648,8 +8653,12 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
           if (handle?.id != null) timers.delete(handle.id)
           else timers.delete(handle)
         },
-        setInterval: () => ({ unref() {} }),
-        clearInterval: () => {},
+        setInterval: fn => {
+          intervalCount++
+          tickFn = fn
+          return { unref() {} }
+        },
+        clearInterval: () => { tickFn = null },
       }
       w.setTimeout = sb.setTimeout
       w.clearTimeout = sb.clearTimeout
@@ -8743,6 +8752,11 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
             r.cx += dx
           }
         },
+        item: envItems['item-1'],
+        tick: () => tickFn?.(),
+        intervals: () => intervalCount,
+        resetScans: () => { itemsScans = 0 },
+        itemsScans: () => itemsScans,
         resetReads: () => { rectReads = 0 },
         reads: () => rectReads,
         clearCalls: () => clearCalls,
@@ -9944,7 +9958,7 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
           { t: 720, type: 'pointerup', target: 'clear', pointerId: 5 },
           { t: 740, type: 'click', target: 'clear', mode: 'assistive' },
           // Item editor Done during composition is STILL allowed
-          { t: 760, fn: () => { eG.ctrl.show(); eG.dispatch('compositionstart', eG.itemEd) } },
+          { t: 760, fn: () => { eG.itemEd.value = 'draft'; eG.ctrl.show(); eG.dispatch('compositionstart', eG.itemEd) } },
           { t: 770, type: 'pointerdown', target: 'done', pointerId: 6 },
           { t: 790, type: 'pointerup', target: 'done', pointerId: 6 },
           { t: 800, fn: () => { eG.dispatch('compositionend', eG.itemEd); eG.doc.activeElement = eG.boxEd; eG.ctrl.show() } },
@@ -10263,6 +10277,7 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
       // 2. Gap & full width classes for item editor (430 down to 160), plus gap tap no-op on bar surface
       const runEditorGapTap = pageMode => {
         const e = mkFastEnv({ pageMode, hasClear: true })
+        e.itemEd.value = 'draft'
         e.doc.activeElement = e.itemEd
         e.ctrl.show()
         // At 402 px with editor row: left=60, width=322 (right=382).
@@ -10371,6 +10386,412 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
           ],
         ]
       )
+
+      // ---- Item-editor Done mirrors Save (kb_done) ---------------------------------------------
+      {
+        const doneStateHelper = (() => {
+          const items = {
+            'item-1': { id: 'item-1', editing: true, saving: false, text: 'stored' },
+            'item-save': { id: 'item-save', editing: true, saving: true, text: 'stored' },
+            'item-closed': { id: 'item-closed', editing: false, saving: true, text: 'stored' },
+            'alias': { id: 'other-id', editing: true, saving: false, text: 'stored' },
+          }
+          const ctx = vm.createContext({
+            _this: { id: 'keys-id', deephash: 1, dispatch_task: () => ({}) },
+            _item: k => items[k] ?? null,
+          })
+          vm.runInContext(code, ctx)
+          const evalState = el => {
+            ctx.__el = el
+            return vm.runInContext('key_buttons_done_state(__el)', ctx)
+          }
+          const ta = (id, value) => ({ tagName: 'TEXTAREA', id, value })
+          return [
+            evalState(null),
+            evalState({ tagName: 'INPUT', id: 'textarea-item-1', value: '' }),
+            evalState(ta('textarea-mindbox', '')),
+            evalState(ta('textarea-mindbox', ' \u200B ')),
+            evalState(ta('textarea-item-1', '')),
+            evalState(ta('textarea-item-1', '  \t\n\r ')),
+            evalState(ta('textarea-item-1', '\u200B')),
+            evalState(ta('textarea-item-1', ' \u200B\n ')),
+            evalState(ta('textarea-item-1', 'x')),
+            evalState(ta('textarea-item-1', '\u200Bx')),
+            evalState(ta('textarea-item-save', '')),
+            evalState(ta('textarea-item-save', ' \u200B ')),
+            evalState(ta('textarea-item-save', 'x')),
+            evalState(ta('textarea-item-closed', '')),
+            evalState(ta('textarea-alias', '')),
+          ]
+        })()
+        check(
+          'editor Done helper (kb_done): key_buttons_done_state uses exact /[^\\s\\u200B]/ on focused item value and _item(id).saving, excludes MindBox and non-editing items',
+          doneStateHelper,
+          [
+            { empty: false, dim: false },
+            { empty: false, dim: false },
+            { empty: false, dim: false },
+            { empty: false, dim: false },
+            { empty: true, dim: true },
+            { empty: true, dim: true },
+            { empty: true, dim: true },
+            { empty: true, dim: true },
+            { empty: false, dim: false },
+            { empty: false, dim: false },
+            { empty: true, dim: true },
+            { empty: true, dim: true },
+            { empty: false, dim: true },
+            { empty: false, dim: false },
+            { empty: false, dim: false },
+          ]
+        )
+
+        const spyDoneWrites = btn => {
+          let classWrites = 0
+          let attrWrites = 0
+          let cls = btn.className ?? ''
+          Object.defineProperty(btn, 'className', {
+            configurable: true,
+            enumerable: true,
+            get: () => cls,
+            set: v => { classWrites++; cls = v },
+          })
+          const origSet = btn.setAttribute.bind(btn)
+          const origRem = btn.removeAttribute.bind(btn)
+          btn.setAttribute = (k, v) => {
+            if (k == 'aria-disabled') attrWrites++
+            return origSet(k, v)
+          }
+          btn.removeAttribute = k => {
+            if (k == 'aria-disabled') attrWrites++
+            return origRem(k)
+          }
+          return {
+            counts: () => [classWrites, attrWrites],
+            reset: () => { classWrites = 0; attrWrites = 0 },
+          }
+        }
+
+        const runDoneParity = pageMode => {
+          const e = mkFastEnv({ pageMode, hasClear: true })
+          const dn = e.btn('done')
+          const snap = () => [dn.classList.contains('dim'), dn.getAttribute('aria-disabled')]
+
+          // 1. Empty item: dim + aria-disabled='true', inert on pointer, assistive & code activation
+          e.doc.activeElement = e.itemEd
+          e.itemEd.value = ''
+          e.itemEd.selectionStart = e.itemEd.selectionEnd = 0
+          e.ctrl.show()
+          const emptyLook = snap()
+          const md = e.dispatch('mousedown', dn, { clientX: 366, clientY: 522, button: 0 })
+          drive(e, [
+            { t: 0, type: 'pointerdown', target: 'done', pointerId: 1 },
+            { t: 20, type: 'pointerup', target: 'done', pointerId: 1 },
+            { t: 40, type: 'click', target: 'done', mode: 'assistive' },
+            { t: 60, type: 'click', target: 'done', mode: 'code' },
+          ])
+          // Whitespace + U+200B also empty and inert on all three paths
+          e.itemEd.value = ' \u200B\n\t '
+          e.itemEd.selectionStart = 1
+          e.itemEd.selectionEnd = 3
+          e.dispatch('input', e.itemEd)
+          const zwspLook = snap()
+          drive(e, [
+            { t: 80, type: 'pointerdown', target: 'done', pointerId: 2 },
+            { t: 100, type: 'pointerup', target: 'done', pointerId: 2 },
+            { t: 120, type: 'click', target: 'done', mode: 'assistive' },
+            { t: 140, type: 'click', target: 'done', mode: 'code' },
+          ])
+          const emptyBlocked = [
+            e.itemEd.got.length,
+            e.warns.length,
+            md.prevented,
+            md.stopped,
+            e.doc.activeElement === e.itemEd,
+            e.itemEd.selectionStart,
+            e.itemEd.selectionEnd,
+          ]
+
+          // 2. Mid-tap clear to whitespace + U+200B between pointerdown and pointerup (stale bright paint)
+          e.itemEd.value = 'text'
+          e.ctrl.show()
+          const brightLook = snap()
+          drive(e, [
+            { t: 160, type: 'pointerdown', target: 'done', pointerId: 3 },
+            { t: 170, fn: () => { e.itemEd.value = ' \u200B ' } },
+            { t: 180, type: 'pointerup', target: 'done', pointerId: 3 },
+          ])
+          const midTapClear = [snap(), e.itemEd.got.length]
+
+          // 3. Stale-paint Direction A: painted bright, silently emptied -> pointer, assistive & code all send 0
+          e.itemEd.value = 'ready'
+          e.ctrl.show()
+          e.itemEd.value = '' // no input, no show, no tick
+          const staleBrightLook = snap()
+          drive(e, [
+            { t: 200, type: 'pointerdown', target: 'done', pointerId: 4 },
+            { t: 220, type: 'pointerup', target: 'done', pointerId: 4 },
+            { t: 240, type: 'click', target: 'done', mode: 'assistive' },
+            { t: 260, type: 'click', target: 'done', mode: 'code' },
+          ])
+          const staleBrightSent = e.itemEd.got.length
+
+          // 4. Stale-paint Direction B: painted dim + aria-disabled, silently refilled -> pointer, assistive & code all send 4
+          e.itemEd.value = ''
+          e.ctrl.show()
+          e.itemEd.value = 'refilled' // no input, no show, no tick
+          const staleDimLook = snap()
+          drive(e, [
+            { t: 280, type: 'pointerdown', target: 'done', pointerId: 5 },
+            { t: 300, type: 'pointerup', target: 'done', pointerId: 5 },
+          ])
+          const staleDimPtr = e.itemEd.got.length
+          e.itemEd.got.length = 0
+          drive(e, [{ t: 320, type: 'click', target: 'done', mode: 'assistive' }])
+          const staleDimAssist = e.itemEd.got.length
+          e.itemEd.got.length = 0
+          drive(e, [{ t: 340, type: 'click', target: 'done', mode: 'code' }])
+          const staleDimCode = e.itemEd.got.length
+          e.itemEd.got.length = 0
+
+          // 5. Empty while saving: dim + aria-disabled='true', inert
+          e.item.saving = true
+          e.itemEd.value = ''
+          e.ctrl.show()
+          const emptySavingLook = snap()
+          drive(e, [
+            { t: 360, type: 'pointerdown', target: 'done', pointerId: 6 },
+            { t: 380, type: 'pointerup', target: 'done', pointerId: 6 },
+            { t: 400, type: 'click', target: 'done', mode: 'assistive' },
+          ])
+          const emptySavingSent = e.itemEd.got.length
+
+          // 6. Non-empty while saving: dim, NO aria-disabled, still sends Shift+Enter once (4 events)
+          e.itemEd.value = 'keep saving'
+          e.dispatch('input', e.itemEd)
+          const nonemptySavingLook = snap()
+          drive(e, [
+            { t: 420, type: 'pointerdown', target: 'done', pointerId: 7 },
+            { t: 440, type: 'pointerup', target: 'done', pointerId: 7 },
+          ])
+          const nonemptySavingSent = e.itemEd.got.length
+          e.itemEd.got.length = 0
+          e.item.saving = false
+
+          // 7. Focused input immediate feedback: no show(), zero geometry reads, zero item scans, write-only-changed-state
+          e.itemEd.value = 'hello'
+          e.ctrl.show()
+          const spy = spyDoneWrites(dn)
+          let showCalls = 0
+          const origShow = e.ctrl.show
+          e.ctrl.show = (...a) => { showCalls++; return origShow(...a) }
+          e.resetReads()
+          e.resetScans()
+          spy.reset()
+
+          // Non-empty -> empty via focused input
+          e.itemEd.value = ''
+          e.dispatch('input', e.itemEd)
+          const inToEmpty = [snap(), spy.counts(), showCalls, e.reads(), e.itemsScans()]
+          spy.reset()
+
+          // Still empty (whitespace + U+200B) -> 0 DOM writes
+          e.itemEd.value = ' \u200B '
+          e.dispatch('input', e.itemEd)
+          const inStillEmpty = [snap(), spy.counts(), showCalls, e.reads(), e.itemsScans()]
+          spy.reset()
+
+          // Empty -> non-empty refill via focused input -> immediately bright and usable
+          e.itemEd.value = 'a'
+          e.dispatch('input', e.itemEd)
+          const inToNonempty = [snap(), spy.counts(), showCalls, e.reads(), e.itemsScans()]
+          spy.reset()
+
+          // Still non-empty -> 0 DOM writes
+          e.itemEd.value = 'ab'
+          e.dispatch('input', e.itemEd)
+          const inStillNonempty = [snap(), spy.counts(), showCalls, e.reads(), e.itemsScans()]
+          spy.reset()
+
+          // Unfocused input ignored (boxEd fires input while itemEd has focus and empty value)
+          e.itemEd.value = ''
+          e.dispatch('input', e.boxEd)
+          const inUnfocused = [snap(), spy.counts()]
+          e.itemEd.value = 'ab'
+          spy.reset()
+
+          // Refill control actually sends once
+          drive(e, [
+            { t: 460, type: 'pointerdown', target: 'done', pointerId: 8 },
+            { t: 480, type: 'pointerup', target: 'done', pointerId: 8 },
+          ])
+          const refillSent = e.itemEd.got.length
+          e.itemEd.got.length = 0
+
+          // 8. Existing 200 ms tick recovery: save start, steady tick (0 writes), save completion,
+          //    programmatic edits without input, zero geometry reads, zero item scans, no-op when hidden
+          e.resetReads()
+          e.resetScans()
+          spy.reset()
+          e.item.saving = true
+          e.tick()
+          const tickSaveOn = [snap(), spy.counts(), e.reads(), e.itemsScans()]
+          spy.reset()
+          e.tick()
+          const tickSteady = [snap(), spy.counts(), e.reads(), e.itemsScans()]
+          spy.reset()
+          e.item.saving = false
+          e.tick()
+          const tickSaveOff = [snap(), spy.counts(), e.reads(), e.itemsScans()]
+          spy.reset()
+          e.itemEd.value = '\u200B'
+          e.tick()
+          const tickProgEmpty = [snap(), spy.counts(), e.reads(), e.itemsScans()]
+          spy.reset()
+          e.itemEd.value = 'back'
+          e.tick()
+          const tickProgRefill = [snap(), spy.counts(), e.reads(), e.itemsScans()]
+          spy.reset()
+
+          // Hidden keyboard row: tick does not touch DOM
+          e.ctrl.show = origShow
+          e.view.height = 874
+          e.ctrl.show()
+          const hiddenState = e.ctrl.keys.hidden
+          e.itemEd.value = ''
+          spy.reset()
+          e.resetReads()
+          e.tick()
+          const tickHidden = [hiddenState, spy.counts(), e.reads()]
+          e.view.height = 538
+          e.ctrl.show()
+
+          // 9. MindBox reuse: wide MindBox (icon switches to plus) resets .dim & aria-disabled and empty MindBox still sends 4
+          e.itemEd.value = ''
+          e.ctrl.show()
+          const beforeBox = snap()
+          e.doc.activeElement = e.boxEd
+          e.boxEd.value = ''
+          e.ctrl.show()
+          const wideBoxLook = [snap(), dn.innerHTML.includes('M8 3.5v9M3.5 8h9')]
+          drive(e, [
+            { t: 500, type: 'pointerdown', target: 'done', pointerId: 9 },
+            { t: 520, type: 'pointerup', target: 'done', pointerId: 9 },
+          ])
+          const wideBoxSent = e.boxEd.got.length
+
+          const intervals = e.intervals()
+          e.ctrl.dispose()
+          const inputAfterDispose = (e.doc.listeners.input ?? []).length
+
+          return {
+            emptyLook,
+            zwspLook,
+            emptyBlocked,
+            brightLook,
+            midTapClear,
+            staleBrightLook,
+            staleBrightSent,
+            staleDimLook,
+            staleDimSent: [staleDimPtr, staleDimAssist, staleDimCode],
+            emptySavingLook,
+            emptySavingSent,
+            nonemptySavingLook,
+            nonemptySavingSent,
+            inToEmpty,
+            inStillEmpty,
+            inToNonempty,
+            inStillNonempty,
+            inUnfocused,
+            refillSent,
+            tickSaveOn,
+            tickSteady,
+            tickSaveOff,
+            tickProgEmpty,
+            tickProgRefill,
+            tickHidden,
+            beforeBox,
+            wideBoxLook,
+            wideBoxSent,
+            intervals,
+            inputAfterDispose,
+          }
+        }
+
+        // MindBox reuse when icon stays the tick (older app without _mindbox_clear, and narrow viewport 160 px)
+        const runMindBoxSameIcon = (pageMode, hasClear, width) => {
+          const e = mkFastEnv({ pageMode, hasClear })
+          const dn = e.btn('done')
+          e.view.width = width
+          e.doc.activeElement = e.itemEd
+          e.itemEd.value = ''
+          e.ctrl.show()
+          const onEmptyItem = [dn.classList.contains('dim'), dn.getAttribute('aria-disabled'), dn.innerHTML.includes('M3 8.5l3.5 3.5L13 4.5')]
+          e.doc.activeElement = e.boxEd
+          e.boxEd.value = ''
+          e.ctrl.show()
+          const onEmptyBox = [dn.classList.contains('dim'), dn.getAttribute('aria-disabled'), dn.innerHTML.includes('M3 8.5l3.5 3.5L13 4.5')]
+          drive(e, [
+            { t: 0, type: 'pointerdown', target: 'done', pointerId: 1 },
+            { t: 20, type: 'pointerup', target: 'done', pointerId: 1 },
+          ])
+          const sent = e.boxEd.got.length
+          e.ctrl.dispose()
+          return { onEmptyItem, onEmptyBox, sent }
+        }
+
+        const expParity = {
+          emptyLook: [true, 'true'],
+          zwspLook: [true, 'true'],
+          emptyBlocked: [0, 0, 1, 1, true, 1, 3],
+          brightLook: [false, null],
+          midTapClear: [[false, null], 0],
+          staleBrightLook: [false, null],
+          staleBrightSent: 0,
+          staleDimLook: [true, 'true'],
+          staleDimSent: [4, 4, 4],
+          emptySavingLook: [true, 'true'],
+          emptySavingSent: 0,
+          nonemptySavingLook: [true, null],
+          nonemptySavingSent: 4,
+          inToEmpty: [[true, 'true'], [1, 1], 0, 0, 0],
+          inStillEmpty: [[true, 'true'], [0, 0], 0, 0, 0],
+          inToNonempty: [[false, null], [1, 1], 0, 0, 0],
+          inStillNonempty: [[false, null], [0, 0], 0, 0, 0],
+          inUnfocused: [[false, null], [0, 0]],
+          refillSent: 4,
+          tickSaveOn: [[true, null], [1, 0], 0, 0],
+          tickSteady: [[true, null], [0, 0], 0, 0],
+          tickSaveOff: [[false, null], [1, 0], 0, 0],
+          tickProgEmpty: [[true, 'true'], [1, 1], 0, 0],
+          tickProgRefill: [[false, null], [1, 1], 0, 0],
+          tickHidden: [true, [0, 0], 0],
+          beforeBox: [true, 'true'],
+          wideBoxLook: [[false, null], true],
+          wideBoxSent: 4,
+          intervals: 1,
+          inputAfterDispose: 0,
+        }
+        check(
+          'editor Done Save parity (kb_done): empty dim+inert (pointer/assistive/code, U+200B, mid-tap clear), stale paint both ways, empty-saving vs nonempty-saving, input/tick zero-read write-only-changed, MindBox reset & dispose (Body & Page)',
+          [
+            runDoneParity(false),
+            runDoneParity(true),
+            runMindBoxSameIcon(false, false, 402),
+            runMindBoxSameIcon(true, false, 402),
+            runMindBoxSameIcon(false, true, 160),
+            runMindBoxSameIcon(true, true, 160),
+          ],
+          [
+            expParity,
+            expParity,
+            { onEmptyItem: [true, 'true', true], onEmptyBox: [false, null, true], sent: 4 },
+            { onEmptyItem: [true, 'true', true], onEmptyBox: [false, null, true], sent: 4 },
+            { onEmptyItem: [true, 'true', true], onEmptyBox: [false, null, true], sent: 4 },
+            { onEmptyItem: [true, 'true', true], onEmptyBox: [false, null, true], sent: 4 },
+          ]
+        )
+      }
     }
   }
   // ---- keys_next preview checks (Parts 1, 2, and 3; Sitting two) ----------------------------

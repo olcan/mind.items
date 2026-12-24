@@ -386,15 +386,29 @@ function key_buttons_keyboard_layout(view, specs = KEY_BUTTONS_KEYBOARD_ROW, loo
 // that very id is being edited. A textarea of an item's own markup is no editor of the app,
 // whatever its classes and whatever is around it (a box of class `editor` included): the
 // keyboard's row is not for it
-const key_buttons_editor = element => {
-  if (element?.tagName != 'TEXTAREA' || typeof element.id != 'string' || !element.id.startsWith('textarea-')) return false
+const key_buttons_editor_item = element => {
+  if (element?.tagName != 'TEXTAREA' || typeof element.id != 'string' || !element.id.startsWith('textarea-')) return null
   const id = element.id.slice('textarea-'.length)
-  if (id == 'mindbox') return true
+  if (id == 'mindbox') return null
   try {
     const item = _item(id, { silent: true }) // (by id; a label or an `id:` prefix finds an item of another id)
-    return !!item && item.id === id && item.editing === true
+    return item && item.id === id && item.editing === true ? item : null
   } catch (e) {
-    return false
+    return null
+  }
+}
+const key_buttons_editor = element =>
+  (element?.tagName == 'TEXTAREA' && element.id === 'textarea-mindbox') || !!key_buttons_editor_item(element)
+
+// Item-editor Save parity (Item.svelte: `/[^\s\u200B]/`, dimmed when empty or saving; MindBox excluded)
+const key_buttons_done_state = element => {
+  const item = key_buttons_editor_item(element)
+  if (!item) return { empty: false, dim: false }
+  const empty = !/[^\s\u200B]/.test(typeof element.value == 'string' ? element.value : '')
+  try {
+    return { empty, dim: empty || !!item.saving }
+  } catch (e) {
+    return { empty, dim: empty }
   }
 }
 
@@ -1620,6 +1634,7 @@ function key_buttons_create() {
     if (start_editor && start_editor !== active) {
       return key_buttons_dropped(spec.name, 'the focused editor changed during the tap')
     }
+    if (spec.name == 'done' && key_buttons_done_state(active).empty) return
     const box_pair = key_box_mode(active)
     const is_box_action = spec.action == 'clear' || (spec.name == 'done' && box_pair)
     if (spec.action == 'clear' && !box_pair) {
@@ -1796,7 +1811,23 @@ function key_buttons_create() {
       : [],
     'Keys above the keyboard'
   ))
+  const done_btn = [...keys.children].find(b => b.dataset.key == 'done') ?? null
   let done_create = false
+  let done_dim = false
+  let done_disabled = false
+  const refresh_done = (active = document.activeElement) => {
+    if (!done_btn) return
+    const { empty, dim } = key_buttons_done_state(active)
+    if (dim !== done_dim) {
+      done_dim = dim
+      done_btn.classList[dim ? 'add' : 'remove']('dim')
+    }
+    if (empty !== done_disabled) {
+      done_disabled = empty
+      if (empty) done_btn.setAttribute('aria-disabled', 'true')
+      else done_btn.removeAttribute?.('aria-disabled')
+    }
+  }
   // the reload button: a press reloads the page, through self.reload. It can take the focus, as
   // the sparkle can, so Enter and Space are its own while it has it (the app's window handlers
   // take them otherwise, and its keyup handler cancels a button's own activation): the press
@@ -2368,6 +2399,7 @@ function key_buttons_create() {
           }
           if (pair || editor_done) b.dataset.kbAction = 'create'
           else delete b.dataset.kbAction
+          refresh_done(active)
         }
       }
       keys.className = layout.spaced ? 'key-buttons keyboard spaced' : 'key-buttons keyboard'
@@ -3325,6 +3357,10 @@ function key_buttons_create() {
     } catch {}
   }
   const look = () => self.show()
+  const on_input = e => {
+    turn_on_activity()
+    if (!self.disposed && !keys.hidden && e?.target && e.target === document.activeElement) refresh_done(e.target)
+  }
   const comp_start = e => {
     turn_on_activity()
     if (e?.target) composing.add(e.target)
@@ -3352,7 +3388,7 @@ function key_buttons_create() {
   document.addEventListener('focusout', left, true)
   document.addEventListener('compositionstart', comp_start, true)
   document.addEventListener('compositionend', comp_end, true)
-  document.addEventListener('input', turn_on_activity, true)
+  document.addEventListener('input', on_input, true)
   document.addEventListener('keydown', turn_on_activity, true)
   document.addEventListener('blur', comp_end, true)
 
@@ -3723,6 +3759,7 @@ function key_buttons_create() {
     tick_box = box_now
     tick_front = in_front()
     if (!self.disposed && !nav_strip.hidden && key_buttons_any_editing(window) !== self.editing) self.apply_nav()
+    if (!self.disposed && !keys.hidden) refresh_done()
     if (page_mode && !self.disposed && lift_block() !== lift.block) lift_moved()
     stand()
   }, KEY_BUTTONS_SLOW.tick)
@@ -3745,7 +3782,7 @@ function key_buttons_create() {
     composing.clear()
     document.removeEventListener('compositionstart', comp_start, true)
     document.removeEventListener('compositionend', comp_end, true)
-    document.removeEventListener('input', turn_on_activity, true)
+    document.removeEventListener('input', on_input, true)
     document.removeEventListener('keydown', turn_on_activity, true)
     document.removeEventListener('blur', comp_end, true)
     turn_reset_focus()
