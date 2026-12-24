@@ -10924,9 +10924,9 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
       })
       const pView = new FakeNode('viewport')
       trackProp(pView, 'offsetLeft', 0)
-      trackProp(pView, 'width', opts.w ?? 669)
+      trackProp(pView, 'width', opts.vw ?? opts.w ?? 669)
       trackProp(pView, 'height', opts.vh ?? (opts.ih ?? 931))
-      trackProp(pView, 'scale', 1)
+      trackProp(pView, 'scale', opts.scale ?? 1)
       trackProp(pView, 'offsetTop', opts.p ?? 0)
       trackProp(pView, 'pageTop', opts.pt ?? 0)
       wrapScrollFire(pView)
@@ -11079,7 +11079,7 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
           disconnect() {}
         },
       })
-      vm.runInContext(code, ctx)
+      vm.runInContext(opts.source ?? code, ctx)
       const ctrl = vm.runInContext('key_buttons_create()', ctx)
       const bar = ctrl.bar
       bar.getBoundingClientRect = () => {
@@ -12124,7 +12124,7 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
           ])
         }
         check(
-          'plain turn rule once per focus, reentry/throw, stale callbacks, zero warnings & look/scroll read costs (Body & Page): idle adds 0 reads (11 show / 11 Body scroll / 0 Page scroll), active adds 2 non-layout reads (17 Body / 19 Page show, 17 Body / 0 Page scroll), 0 tracked layout reads, 0 added scroll listeners',
+          'plain turn rule once per focus, reentry/throw, stale callbacks, zero warnings & look/scroll read costs (Body & Page): idle adds 0 reads (10 show / 10 Body scroll / 0 Page scroll), active adds 2 non-layout reads (16 Body / 18 Page show, 16 Body / 0 Page scroll), 0 tracked layout reads, 0 added scroll listeners',
           out,
           [
             // Body (pageMode: false)
@@ -12135,10 +12135,10 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
               [1, 0],
               [10, 0],
               [0, 1],
-              [[11, 4, 2, 0], [11, 0]],
-              [[11, 4, 2, 0], [11, 0]],
-              [[11, 4, 2, 0], [11, 0]],
-              [[17, 4, 3, 0], [17, 0]],
+              [[10, 3, 2, 0], [10, 0]],
+              [[10, 3, 2, 0], [10, 0]],
+              [[10, 3, 2, 0], [10, 0]],
+              [[16, 3, 3, 0], [16, 0]],
             ],
             // Page (pageMode: true)
             [
@@ -12148,10 +12148,10 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
               [1, 0],
               [10, 0],
               [1, 1],
-              [[11, 4, 2, 0], [0, 0]],
-              [[11, 4, 2, 0], [0, 0]],
-              [[11, 4, 2, 0], [0, 0]],
-              [[19, 4, 3, 0], [0, 0]],
+              [[10, 3, 2, 0], [0, 0]],
+              [[10, 3, 2, 0], [0, 0]],
+              [[10, 3, 2, 0], [0, 0]],
+              [[18, 3, 3, 0], [0, 0]],
             ],
           ]
         )
@@ -12839,6 +12839,77 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
             ['', 'hidden', 'hidden', ''],
           ]
         )
+      }
+
+      // 14j. Pinch-zoom & width-lag keyboard decision (Body & Page): replayed pinch, rest visibility,
+      //      zoomed close/reopen, implausible guard, cold start, following height, zoomed turn & caret look
+      {
+        const steps = [[1.03, 409, 303], [466 / 362, 362, 268], [1.29, 340, 252]]
+        const snap = (e, f) => [e.ctrl.shown, e.ctrl.bar.hidden, e.ctrl.keys.hidden, f.blurCount]
+        const setV = (e, scale, width, height) => { Object.assign(e.pView, { scale, width, height }); e.pView.fire('resize') }
+        const kb = ['keyboard', true, false, 0], mn = ['main', false, true, 0]
+        const rPinch = [], rSkew = [], rCold = [], rFollow = []
+        for (const pageMode of [false, true]) {
+          // Replayed pinch (2 touches), rest visibility, zoomed close/reopen, implausible H>ih guard, says & aside_probe
+          const e = mkNextEnv({ pageMode, w: 466, ih: 800, vh: 800 }); e.ctrl.show()
+          const f = e.mkField('textarea-mindbox'); f.focus(); setV(e, 1, 466, 345)
+          e.pDoc.fire('touchstart', { target: e.pDoc.body, touches: [{ clientX: 50, clientY: 200 }, { clientX: 250, clientY: 200 }] })
+          const pinch = steps.map(([s, w, h]) => (setV(e, s, w, h), snap(e, f)))
+          const saysOk = e.ctrl.says()[0].includes('row keyboard · keyboard up') && e.ctrl.says()[0].includes('at width 466')
+          e.pDoc.fire('touchend', { target: e.pDoc.body, touches: [] }); e.advance(2000)
+          const rest = [...snap(e, f), e.ctrl.keys.style.visibility ?? '']
+          setV(e, 1.29, 340, 584); const closed = snap(e, f)
+          setV(e, 2, 233, 800); setV(e, 1, 466, 800) // implausible H=1600 > 800 skipped; must not reopen
+          rSkew.push([...snap(e, f), e.ctrl.tallest[466]])
+          if (pageMode) { Object.assign(e.pView, { scale: 1.29, width: 340, height: 252 }); e.pView.fire('scroll'); e.advance(0) }
+          else setV(e, 1.29, 340, 252)
+          check(`pinch-zoom zoomed reopen before rest (14j, ${pageMode ? 'Page' : 'Body'}): keyboard row opens immediately before late callbacks`, snap(e, f), kb)
+          e.advance(2000)
+          rPinch.push([pinch, saysOk, rest, closed, [...snap(e, f), e.ctrl.keys.style.visibility ?? '']])
+          e.ctrl.dispose()
+
+          // Scale-1 width lag on narrowing window (both heights fixed at 800, no touches): stays main with 0 blurs
+          const lg = mkNextEnv({ pageMode, w: 466, ih: 800, vh: 800 }); lg.ctrl.show()
+          const lf = lg.mkField('textarea-mindbox'); lf.focus()
+          const lagPairs = [[466, 466], [480, 480], [669, 669], [480, 669], [466, 669], [466, 466]]
+          const lagSteps = lagPairs.map(([iw, vw]) => (lg.pWin.innerWidth = iw, lg.pView.width = vw, lg.pWin.fire('resize'), snap(lg, lf)))
+          lg.ctrl.dispose()
+          check(`pinch-zoom scale-1 width lag (14j, ${pageMode ? 'Page' : 'Body'}): narrowing window with lagged visual width stays main with 0 blurs`, lagSteps, lagPairs.map(() => mn))
+
+          // Cold start zoomed (no taller history) + both-short cold start
+          const c = mkNextEnv({ pageMode, w: 466, ih: 800, vw: 340, vh: 252, scale: 1.29 })
+          const cf = c.mkField('textarea-mindbox'); cf.focus()
+          const coldUp = [...snap(c, cf), c.ctrl.tallest[466]]
+          setV(c, 1.29, 340, 584); const coldDown = [...snap(c, cf), c.ctrl.tallest[466]]; c.ctrl.dispose()
+          const bs = mkNextEnv({ pageMode, w: 466, ih: 345, vw: 340, vh: 252, scale: 1.29 })
+          bs.mkField('textarea-mindbox').focus(); const bs0 = bs.ctrl.shown
+          bs.pWin.innerHeight = 800; setV(bs, 1.29, 340, 584)
+          bs.pWin.innerHeight = 345; setV(bs, 1.29, 340, 252)
+          rCold.push([coldUp, coldDown, [bs0, bs.ctrl.shown]]); bs.ctrl.dispose()
+
+          // Following height (scale-1 width lag + pinch), zoomed turn & one caret look per opening
+          const fl = mkNextEnv({ pageMode, w: 466, ih: 800, vh: 800 }); fl.ctrl.show()
+          const ff = fl.mkField('textarea-mindbox'); ff.focus(); fl.pWin.innerHeight = 345
+          const follow = [[1, 409, 303], ...steps].map(([s, w, h]) => (setV(fl, s, w, h), snap(fl, ff)))
+          Object.assign(fl.pWin, { innerWidth: 800, innerHeight: 466 })
+          setV(fl, 1.29, 620, 194); const turnUp = snap(fl, ff)
+          setV(fl, 1.29, 620, 361); const turnDown = [...snap(fl, ff), fl.ctrl.tallest[466], fl.ctrl.tallest[800]]
+          fl.ctrl.dispose()
+          const ca = mkNextEnv({ pageMode, w: 466, ih: 800, vh: 800, source: turned('caret_clear', true) }); ca.ctrl.show()
+          let looks = 0; const origClear = ca.ctrl.clear; ca.ctrl.clear = () => { looks++; return origClear() }
+          const caf = ca.mkField('textarea-mindbox'); caf.closest = () => null; caf.focus()
+          setV(ca, 1, 466, 345); ca.advance(200); const l1 = looks
+          for (const [s, w, h] of steps) { setV(ca, s, w, h); ca.advance(200) }
+          const lPinch = looks
+          setV(ca, 1.29, 340, 584); ca.advance(200); setV(ca, 1.29, 340, 252); ca.advance(200)
+          rFollow.push([follow, turnUp, turnDown, [l1, lPinch, looks, ca.ctrl.cleared]]); ca.ctrl.dispose()
+        }
+        const eP = [[kb, kb, kb], true, [...kb, ''], mn, [...kb, '']], eS = [...mn, 800]
+        const eC = [[...kb, 345], [...mn, 800], ['main', 'keyboard']], eF = [[kb, kb, kb, kb], kb, [...mn, 800, 466], [1, 1, 2, true]]
+        check('pinch-zoom replay (14j, Body & Page): stays keyboard across pinch drift with 0 blurs and visible after rest, closes/reopens while zoomed & says/aside_probe agree', rPinch, [eP, eP])
+        check('pinch-zoom implausible-height guard (14j, Body & Page): skewed 233x800 sample does not poison tallest[466] or reopen keyboard', rSkew, [eS, eS])
+        check('pinch-zoom cold start (14j, Body & Page): zoomed cold start detects keyboard via innerHeight - H > 150; both-short waits for taller sample', rCold, [eC, eC])
+        check('pinch-zoom following height, zoomed turn & caret look (14j, Body & Page): scale-1 width lag and pinch stay keyboard when window follows, zoomed turn keeps 0 blurs and own width key, and caret looks once per opening', rFollow, [eF, eF])
       }
     }
   }
