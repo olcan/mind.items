@@ -4374,6 +4374,24 @@ if (realMarked) {
       }
     }
 
+    // marked native shell safe-area CSS rules for .vault-sparkle and .vault-sparkle-menu
+    {
+      const css = vm.runInContext('VAULT_SPARKLE_CSS', ctx)
+      const shellSel = "html[data-mindpage-edges][data-translucent='active']"
+      const lines = css.split('\n')
+      check(
+        'sparkle shell edges CSS: scoped to both data-mindpage-edges and data-translucent=active, lifts desktop and coarse sparkle and menu by safe-area insets while keeping unmarked rules untouched',
+        [
+          lines.some(l => l.startsWith('.vault-sparkle {') && l.includes('right: 14px; bottom: 10px;')),
+          lines.some(l => l.startsWith('@media (pointer: coarse) { .vault-sparkle { right: 10px; bottom: 6px;')),
+          lines.some(l => l === `${shellSel} .vault-sparkle { right: calc(14px + env(safe-area-inset-right, 0px)); bottom: calc(10px + env(safe-area-inset-bottom, 0px)) }`),
+          lines.some(l => l.startsWith(`${shellSel} .vault-sparkle-menu {`) && l.includes('right: calc(14px + env(safe-area-inset-right, 0px))') && l.includes('bottom: calc(42px + env(safe-area-inset-bottom, 0px))') && l.includes('env(safe-area-inset-top, 0px)') && l.includes('env(safe-area-inset-left, 0px)')),
+          lines.some(l => l.includes(`@media (pointer: coarse) { ${shellSel} .vault-sparkle { right: calc(10px + env(safe-area-inset-right, 0px)); bottom: calc(6px + env(safe-area-inset-bottom, 0px)) }`) && l.includes(`${shellSel} .vault-sparkle-menu { bottom: calc(46px + env(safe-area-inset-bottom, 0px))`)),
+        ],
+        [true, true, true, true, true]
+      )
+    }
+
     if (failures) { console.log(`${failures} failure(s)`); process.exit(1) }
     console.log('all checks passed')
   })()
