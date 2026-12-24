@@ -292,27 +292,38 @@ const key_buttons_editable = element => {
 
 // the keyboard on the screen, read two ways and decided from both (the owner's phone showed
 // the wrong row once, 2026-11-17, with the window's test alone).
-// The WINDOW's signal is the sparkle's test above: the view much shorter than the window. It
-// reads nothing where the window's own height follows the keyboard, and it refuses a pinch zoom.
-// The VIEW's signal needs no window: the view much shorter than the TALLEST view seen at this
-// width (`tallest`, the controller's memory, noted here; a width is an orientation, and a
-// keyboard leaves it alone; a window that became shorter at the same width is left for later),
-// with any zoom taken out of both. It reads nothing until a taller view has been seen at this
-// width (a page drawn, or turned, while the keyboard was up).
+// The WINDOW's signal is the sparkle's test above at scale 1, and `innerHeight - H > 150`
+// while zoomed on a coarse pointer; it reads nothing where the window's height follows the keyboard.
+// The VIEW's signal compares against the TALLEST view seen at this width (`tallest`, the
+// controller's memory, noted here; a width is an orientation, and a keyboard leaves it alone;
+// a window that became shorter at the same width is left for later), normalized on coarse
+// pointers to `W = innerWidth` (`H = round(view.height * W / view.width)`, skipping `H > innerHeight`,
+// and requiring a real `view.height` drop too at scale 1) while zoomed or when visual width lags `W`.
 // A keyboard belongs to an element that takes text: with none focused there is no keyboard,
 // whatever the heights say (a view that has not caught up with a keyboard that left); with
 // one focused, either signal is enough
 function key_buttons_keyboard(win, doc, tallest = {}) {
   const view = win.visualViewport
   const focus = key_buttons_editable(doc.activeElement)
-  const by_window = key_buttons_keyboard_open(win)
   const editor = key_buttons_editor(doc.activeElement) // the app's own editor: the one field the keyboard's row is for
-  if (!view) return { up: false, focus, editor, by_window, by_view: false, window: win.innerHeight, view: null, width: null, tallest: null, scale: null }
-  const scale = view.scale || 1
-  const [width, height] = [Math.round(view.width * scale), Math.round(view.height * scale)]
-  tallest[width] = Math.max(tallest[width] ?? 0, height)
-  const by_view = tallest[width] - height > KEY_BUTTONS_KEYBOARD_PX
-  return { up: focus && (by_window || by_view), focus, editor, by_window, by_view, window: win.innerHeight, view: height, width, tallest: tallest[width], scale }
+  const ih = win.innerHeight
+  if (!view) return { up: false, focus, editor, by_window: false, by_view: false, window: ih, view: null, width: null, tallest: null, scale: null }
+  const raw_sc = view.scale
+  const scale = raw_sc || 1
+  const [vw, vh] = [view.width, view.height]
+  const coarse = key_buttons_device(win)
+  const iw = coarse ? win.innerWidth : null
+  const W = Number.isFinite(iw) && iw > 0 ? Math.round(iw) : 0
+  const valid = coarse && W > 0 && Number.isFinite(ih) && ih > 0 && Number.isFinite(vw) && vw > 0 && Number.isFinite(vh) && vh > 0 && (raw_sc == null || (Number.isFinite(raw_sc) && raw_sc > 0))
+  const zoomed = valid && scale !== 1
+  const norm = valid && (zoomed || Math.round(vw) !== W)
+  const [width, height] = norm ? [W, Math.round((vh * W) / vw)] : [Math.round(vw * scale), Math.round(vh * scale)]
+  if (!norm || height <= ih) tallest[width] = Math.max(tallest[width] ?? 0, height)
+  const best = tallest[width] ?? null
+  const by_window = zoomed ? ih - height > KEY_BUTTONS_KEYBOARD_PX : key_buttons_keyboard_open(win)
+  const compared = norm && !zoomed ? Math.max(height, Math.round(vh)) : height
+  const by_view = best != null && best - compared > KEY_BUTTONS_KEYBOARD_PX
+  return { up: focus && (by_window || by_view), focus, editor, by_window, by_view, window: ih, view: height, width, tallest: best, scale }
 }
 
 // which row shows on a device without a keyboard of its own: the main row while no keyboard
@@ -2131,7 +2142,8 @@ function key_buttons_create() {
     // strip that spans the window. The piece, its frame and what counts as glass are drawn for
     // the buttons that show; none show while a keyboard is on the screen
     let bg_mode = key_buttons_backdrop(window, keyboard, shown, KEY_BUTTONS_LOOK)
-    const vw = Number.isFinite(window.innerWidth) && window.innerWidth > 0 ? window.innerWidth : 0
+    const raw_w = window.innerWidth
+    const vw = Number.isFinite(raw_w) && raw_w > 0 ? raw_w : 0
     const all_guests = [...guests.children]
     for (const b of all_guests) b.hidden = false
     const handed = all_guests.length
@@ -2139,7 +2151,7 @@ function key_buttons_create() {
     const split = fixed > 0 && fixed < handed
     // decide the row from the buttons currently handed (with the wider gap when split; owner 2026-12-16)
     const fit_w = handed ? key_buttons_backdrop_geom(KEY_BUTTONS_LOOK, handed, 0, split).w_piece : 0
-    const room = !!handed && bg_mode == 'desktop-split' && (window.innerWidth ?? Infinity) >= fit_w
+    const room = !!handed && bg_mode == 'desktop-split' && (raw_w ?? Infinity) >= fit_w
     if (handed && bg_mode == 'desktop-split' && !room) bg_mode = 'desktop-strip'
     self.bg_mode = bg_mode
     const spec = self.pill_spec
@@ -2183,7 +2195,7 @@ function key_buttons_create() {
       // alone still exceed the window — compact them in key_buttons_floor_width
       const floor_width = (list, own, spaced = false, max = Infinity, fit = null) =>
         key_buttons_floor_width(list.length, list.filter(b => b.dataset.fixed).length, floor_left, floor_size, KEY_BUTTONS_LOOK, own, spaced, max, fit)
-      const limit = window.innerWidth ?? Infinity
+      const limit = raw_w ?? Infinity
       const drop_optional = (own, min_vis) => {
         const vis = [...all_guests]
         while (vis.length > min_vis && floor_width(vis, own, false) > limit) {
