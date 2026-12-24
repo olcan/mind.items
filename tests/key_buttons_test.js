@@ -33,7 +33,9 @@ class FakeNode {
   replaceChildren(...nodes) { for (const child of this.children) child.parent = null; this.children = []; for (const node of nodes) this.appendChild(node) }
   addEventListener(type, fn, opt) { (this.listeners[type] ??= []).push(fn); (this.listenerOpts[type] ??= []).push([fn, opt]) }
   removeEventListener(type, fn) { this.listeners[type] = (this.listeners[type] ?? []).filter(f => f !== fn); this.listenerOpts[type] = (this.listenerOpts[type] ?? []).filter(([f]) => f !== fn) }
+  getAttribute(name) { return this.attrs[name] ?? null }
   setAttribute(name, value) { this.attrs[name] = value }
+  removeAttribute(name) { delete this.attrs[name] }
   contains(node) { for (let n = node; n; n = n.parent) if (n === this) return true; return false }
   get classList() {
     const list = () => (this.className ?? '').split(/\s+/).filter(Boolean)
@@ -2719,8 +2721,9 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
       ])
 
     // ---- ticker with stand-in PerformanceObserver (long-animation-frame, event, both, none, throwing) ----
-    const runClock = ({ supportedEntryTypes, ctorThrows = false, observeThrows = false } = {}) => {
+    const runClock = ({ supportedEntryTypes, ctorThrows = false, observeThrows = false, dialogMs, warnDiag = false } = {}) => {
       const cWarns = []
+      const cDiags = []
       const cIntervals = []
       const cTimers = []
       const cInstances = []
@@ -2741,6 +2744,16 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
         matchMedia: () => ({ matches: false }),
         _items: () => [],
       })
+      if (dialogMs !== undefined) {
+        if (typeof dialogMs == 'function') Object.defineProperty(cWin, '_dialog_ms', { get: dialogMs, configurable: true })
+        else cWin._dialog_ms = dialogMs
+      }
+      if (warnDiag) {
+        Object.defineProperty(cWin, '_warn_diagnostic', {
+          value: typeof warnDiag == 'function' ? warnDiag : m => cDiags.push(m),
+          configurable: true,
+        })
+      }
       class StandInObserver {
         constructor(cb) {
           if (ctorThrows) throw new Error('ctor boom')
@@ -2784,7 +2797,10 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
       vm.runInContext(code, cCtx)
       vm.runInContext('_on_welcome()', cCtx)
       return {
+        doc: cDoc,
+        win: cWin,
         warns: cWarns,
+        diags: cDiags,
         timers: cTimers,
         instances: cInstances,
         now: () => cNow,
@@ -2949,6 +2965,121 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
         1,
         [{ type: 'long-animation-frame', buffered: false }],
         ['key buttons: the page did not respond for 1300 ms, until 12:00:00; the browser names 1 long frame: 1200 ms event-listener BUTTON.onclick'],
+      ])
+
+    // 8. native dialog duration annotation (_dialog_ms + _warn_diagnostic): nonzero initial baseline,
+    // 200 ms discrepancy, silent tick, resets, missing destination fallback (immediate & delayed), bad
+    // counters, long detail survival in 200-unit slice, and tick-time capture across 300 ms delay
+    let boxMs = 275
+    const dlg = runClock({ supportedEntryTypes: [], dialogMs: () => boxMs, warnDiag: true })
+    boxMs += 1250
+    dlg.tick(1250) // late = 1050 ms; box delta covers whole 1250 ms gap since tick
+    boxMs += 900
+    dlg.tick(1100) // silent tick (late = 900 ms < 1000) still advances baseline
+    dlg.tick(1500) // late = 1300 ms with 0 ms dialog -> explicit box 0 ms
+    dlg.doc.visibilityState = 'hidden'
+    dlg.doc.fire('visibilitychange')
+    boxMs += 2000 // dialog while hidden must not leak after wake
+    dlg.doc.visibilityState = 'visible'
+    dlg.doc.fire('visibilitychange')
+    dlg.tick(200) // first tick after visibilitychange re-arms tick_front
+    dlg.tick(1500) // late = 1300 ms, box = 0 ms
+    boxMs += 800
+    dlg.win.fire('pageshow') // pageshow resets baseline too
+    dlg.tick(200)
+    dlg.tick(1500)
+    dlg.dispose()
+    check('diagnostics clock box timing: nonzero baseline, 200 ms discrepancy, silent tick, explicit box 0 ms, resets, routed via _warn_diagnostic only',
+      [dlg.warns, dlg.diags],
+      [
+        [],
+        [
+          'key buttons: the page did not respond for 1050 ms, until 12:00:00; box 1250 ms since tick',
+          'key buttons: the page did not respond for 1300 ms, until 12:00:00; box 0 ms since tick',
+          'key buttons: the page did not respond for 1300 ms, until 12:00:00; box 0 ms since tick',
+          'key buttons: the page did not respond for 1300 ms, until 12:00:00; box 0 ms since tick',
+        ],
+      ])
+
+    // Valid counter with NO _warn_diagnostic (immediate & delayed), throwing _warn_diagnostic,
+    // old app without _dialog_ms, throwing getter, non-finite, negative->500 late recovery, decreasing + recovery
+    let noDiagBox = 275
+    const noDiag = runClock({ supportedEntryTypes: [], dialogMs: () => noDiagBox })
+    noDiagBox += 1250; noDiag.tick(1250); noDiag.dispose()
+    let noDiagEvBox = 275
+    const noDiagEv = runClock({ supportedEntryTypes: ['event'], dialogMs: () => noDiagEvBox })
+    noDiagEvBox += 1250; noDiagEv.tick(1250)
+    noDiagEv.instances[0].emit([{ name: 'click', startTime: 10_150, duration: 200, processingStart: 10_155, processingEnd: 10_340, target: { tagName: 'BUTTON' } }])
+    noDiagEv.flushTimers(); noDiagEv.dispose()
+    const throwingDiag = runClock({ supportedEntryTypes: [], dialogMs: () => 500, warnDiag: () => { throw new Error('diag boom') } })
+    throwingDiag.tick(1500); throwingDiag.dispose()
+    const oldApp = runClock({ supportedEntryTypes: [] })
+    oldApp.tick(1500); oldApp.dispose()
+    const throwingBox = runClock({ supportedEntryTypes: [], dialogMs: () => { throw new Error('accessor boom') }, warnDiag: true })
+    throwingBox.tick(1500); throwingBox.dispose()
+    let weirdBox = 500
+    const weird = runClock({ supportedEntryTypes: [], dialogMs: () => weirdBox, warnDiag: true })
+    weirdBox = NaN; weird.tick(1500)       // NaN -> legacy plain warn
+    weirdBox = Infinity; weird.tick(1500)  // Infinity -> legacy plain warn
+    weirdBox = -5; weird.tick(1500)        // negative -> legacy plain warn, baseline becomes null
+    weirdBox = 500; weird.tick(1500)       // late recovery from -5 -> legacy plain warn, sets baseline = 500
+    weirdBox = 400; weird.tick(1500)       // decreasing (400 < 500) -> legacy plain warn, baseline = 400
+    weirdBox = 650; weird.tick(1500)       // recovers: 650 - 400 = 250 ms -> annotated via _warn_diagnostic
+    weird.dispose()
+    check('diagnostics clock fallback & bad box counters: missing/throwing destination or bad counter sends legacy plain warning and recovers',
+      [
+        [noDiag.warns, noDiag.diags],
+        [noDiagEv.warns, noDiagEv.diags],
+        throwingDiag.warns,
+        oldApp.warns,
+        [throwingBox.warns, throwingBox.diags],
+        [weird.warns, weird.diags],
+      ],
+      [
+        [['key buttons: the page did not respond for 1050 ms, until 12:00:00'], []],
+        [['key buttons: the page did not respond for 1050 ms, until 12:00:00; the browser names 1 slow event: 200 ms click on BUTTON (waited 5 ms, handled for 185 ms)'], []],
+        PLAIN_1300,
+        PLAIN_1300,
+        [PLAIN_1300, []],
+        [Array(5).fill(PLAIN_1300[0]), ['key buttons: the page did not respond for 1300 ms, until 12:00:00; box 250 ms since tick']],
+      ])
+
+    // Delayed tick with long browser detail + second dialog before flushTimers() + dispose check:
+    // routed strictly through _warn_diagnostic, survives 200-unit cutoff with first handler, captures at tick
+    let evBoxMs = 275
+    const evDlg = runClock({ supportedEntryTypes: ['event'], dialogMs: () => evBoxMs, warnDiag: true })
+    evBoxMs += 1250
+    evDlg.tick(1250) // from 10000 to 11250, deadline 10200, late = 1050 ms
+    evDlg.instances[0].emit([
+      { name: 'pointerover', startTime: 9_740, duration: 1512, processingStart: 9_740, processingEnd: 9_740, interactionId: 0, target: { tagName: 'BUTTON', id: 'go' } },
+      { name: 'pointerenter', startTime: 9_740, duration: 1504, processingStart: 9_740, processingEnd: 9_740, interactionId: 0, target: null },
+      { name: 'pointerdown', startTime: 9_744, duration: 1504, processingStart: 9_744, processingEnd: 9_744, interactionId: 7, target: { tagName: 'BUTTON', id: 'go' } },
+      { name: 'click', startTime: 9_744, duration: 1504, processingStart: 9_744, processingEnd: 11_244, interactionId: 7, target: { tagName: 'BUTTON', id: 'go' } },
+    ])
+    evBoxMs += 2000 // second dialog during the 300 ms observer delay must NOT alter the captured line
+    evDlg.flushTimers()
+    const firstEvCut = evDlg.diags[0].slice(0, 200)
+    evDlg.tick(2200) // next late tick picks up the 2000 ms second dialog
+    evDlg.flushTimers()
+    evDlg.tick(1500) // disposed before flushTimers() must stay silent on both warns and diags
+    evDlg.dispose()
+    evDlg.flushTimers()
+    check('diagnostics clock box placement & capture: delayed annotated line uses _warn_diagnostic only, survives 200-unit cutoff with first handler, ignores later dialog before flushTimers(), and respects dispose',
+      [
+        evDlg.warns,
+        evDlg.diags[0],
+        firstEvCut.includes('; box 1250 ms since tick'),
+        firstEvCut.includes('handled for 1500 ms'),
+        evDlg.diags[1],
+        evDlg.diags.length,
+      ],
+      [
+        [],
+        'key buttons: the page did not respond for 1050 ms, until 12:00:00; box 1250 ms since tick; the browser names 4 slow events: 1504 ms click on BUTTON (waited 0 ms, handled for 1500 ms); 1512 ms pointerover on BUTTON (waited 0 ms, handled for 0 ms); 1504 ms pointerdown on BUTTON (waited 0 ms, handled for 0 ms)',
+        true,
+        true,
+        'key buttons: the page did not respond for 2000 ms, until 12:00:00; box 2000 ms since tick',
+        2,
       ])
   }
 
@@ -6065,19 +6196,13 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
       let matchMediaCalls = 0
       let inScrollDispatch = 0
       let scrollReads = 0
-      let scaleReads = 0
-      let pageTopReads = 0
-      let geomReads = 0
-      let lastChangeAt = null
-      const trackProp = (obj, prop, init, onGet) => {
+      const trackProp = (obj, prop, init) => {
         let val = init
         Object.defineProperty(obj, prop, {
           configurable: true,
           enumerable: true,
           get() {
-            geomReads++
             if (inScrollDispatch > 0) scrollReads++
-            if (onGet) onGet()
             return val
           },
           set(v) {
@@ -6115,24 +6240,18 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
       const warns = []
 
       const root = Object.assign(new FakeNode('html'), {
-        attrs: (opts.pageMode ?? true) ? { 'data-scroller': 'page' } : {},
+        attrs: { 'data-scroller': 'page' },
         getAttribute(k) {
           return this.attrs[k] ?? null
         },
         dataset: new Proxy(raw, {
           set(t, k, v) {
-            if (k == 'keyButtonsLift') {
-              stateWrites++
-              lastChangeAt = now
-            }
+            if (k == 'keyButtonsLift') stateWrites++
             t[k] = v
             return true
           },
           deleteProperty(t, k) {
-            if (k == 'keyButtonsLift') {
-              stateWrites++
-              lastChangeAt = now
-            }
+            if (k == 'keyButtonsLift') stateWrites++
             delete t[k]
             return true
           },
@@ -6198,9 +6317,9 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
       })
       trackProp(pView, 'width', opts.w ?? 669)
       trackProp(pView, 'height', opts.vh ?? 931)
-      trackProp(pView, 'scale', 1, () => scaleReads++)
+      trackProp(pView, 'scale', 1)
       trackProp(pView, 'offsetTop', opts.p ?? 0)
-      trackProp(pView, 'pageTop', opts.pt ?? 0, () => pageTopReads++)
+      trackProp(pView, 'pageTop', opts.pt ?? 0)
       wrapScrollFire(pView)
       const pPtr = Object.assign(new FakeNode('media'), { matches: opts.coarse ?? true })
       const pWin = Object.assign(new FakeNode('window'), {
@@ -6214,7 +6333,6 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
           return q == '(pointer: coarse)' ? pPtr : { matches: false }
         },
         _modal_visible: () => modalOpen,
-        ...(opts.warnDiagnostic ? { _warn_diagnostic: opts.warnDiagnostic } : {}),
         setTimeout: (fn, ms) => {
           const h = { id: ++tid, fn, at: now + (ms || 0), unref() {} }
           timers.set(h.id, h)
@@ -6240,7 +6358,7 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
         window: pWin,
         KeyboardEvent: FakeKey,
         URL,
-        Date: Object.assign(function (...a) { return new Date(...(a.length ? a : [now])) }, { now: () => now }),
+        Date: { now: () => now },
         performance: { now: () => now },
         setTimeout: pWin.setTimeout,
         clearTimeout: pWin.clearTimeout,
@@ -6273,11 +6391,7 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
           error: () => {},
         },
       })
-      const srcCode =
-        opts.trace == null
-          ? code
-          : code.replace(/const KEY_BUTTONS_PINCH_TRACE = (false|true)/, `const KEY_BUTTONS_PINCH_TRACE = ${!!opts.trace}`)
-      vm.runInContext(srcCode, pCtx)
+      vm.runInContext(code, pCtx)
       vm.runInContext('_on_welcome()', pCtx)
 
       const ctrl = pWin._key_buttons
@@ -6350,28 +6464,7 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
           overlayCalls = 0
           matchMediaCalls = 0
         },
-        reads: () => [scaleReads, pageTopReads],
-        geomReads: () => geomReads,
-        resetReads: () => {
-          scaleReads = 0
-          pageTopReads = 0
-          geomReads = 0
-        },
-        recreate: () => {
-          ctrl.dispose()
-          vm.runInContext('_on_welcome()', pCtx)
-          return pWin._key_buttons
-        },
-        liftTimers: () => [...timers.values()].filter(h => h.fn?.name == 'lift_check').length,
-        now: () => now,
-        lastChangeAt: () => lastChangeAt,
         tick: () => intervals[0]?.fn(),
-        step: (n = 1, ms = 200) => {
-          for (let i = 0; i < n; i++) {
-            advance(ms)
-            intervals[0]?.fn()
-          }
-        },
         set: s => {
           if ('fixedShift' in s) fixedShift = s.fixedShift
           if ('placeDrift' in s) placeDrift = s.placeDrift
@@ -8418,1028 +8511,6 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
         ]
       )
     }
-
-    // 23. Pinch-zoom mend (Page layout only): tracked-touch deferral in lift_block_apply,
-    //     final-release recheck including block == 2, Top replay, 2A/2D silent-recovery retry,
-    //     2B/2C/2E negative controls, tick/scroll/idle costs, and Body layout control.
-    const twoTouches = [
-      { clientX: 100, clientY: 300 },
-      { clientX: 250, clientY: 300 },
-    ]
-    const oneTouch = [{ clientX: 250, clientY: 300 }]
-
-    // 23a. Fault 1A (850 ms pause -> dead-zone vv.resize while 2 touches down), partial lift, final release
-    {
-      const s = mkPage({ w: 390, ih: 844, ch: 844, vh: 844, p: 0, pt: 200, sy: 200, sh: 2500, itemsH: 2500 })
-      s.pDoc.fire('touchstart', { touches: twoTouches })
-      s.pView.scale = 1.5
-      s.pView.width = 390 / 1.5
-      s.pView.fire('resize')
-      const atZoom = s.state()
-      s.resetReads()
-      s.step(4, 200)
-      s.advance(50)
-      const midPause = [s.state(), s.reads()[0]]
-      s.pView.scale = 1.005
-      s.pView.width = 390 / 1.005
-      s.pView.fire('resize')
-      const atDeadZone = s.state()
-      s.advance(50)
-      s.pView.scale = 1.2
-      s.pView.width = 390 / 1.2
-      s.pView.fire('resize')
-      const atRepinch = s.state()
-      // Partial lift (1 touch remains): still held through dead-zone and exact scale=1
-      s.pDoc.fire('touchend', { touches: oneTouch })
-      s.step(4, 200)
-      s.advance(50)
-      s.pView.scale = 1.005
-      s.pView.width = 390 / 1.005
-      s.pView.fire('resize')
-      const afterPartialDead = s.state()
-      s.pView.scale = 1
-      s.pView.width = 390
-      s.pView.fire('resize')
-      s.step(6, 200)
-      const afterPartialExact = s.state()
-      // Final release: recovers without another gesture
-      s.pDoc.fire('touchend', { touches: [] })
-      s.step(3, 200)
-      const afterFinalRelease = s.state()
-      s.ctrl.dispose()
-      check(
-        'page pinch 1A: dead-zone vv.resize after 850 ms pause and partial lift stay away while touching, zero scale polls while touching, final release recovers',
-        [atZoom, midPause, atDeadZone, atRepinch, afterPartialDead, afterPartialExact, afterFinalRelease],
-        ['away', ['away', 0], 'away', 'away', 'away', 'away', '']
-      )
-    }
-
-    // 23b. Fault 1B (Safari overshoot scale=1 vw=736 -> 820 ms timer while 2 touches down),
-    //      permanent width mismatch fixed fallback on release, and real residual zoom staying hidden
-    {
-      const s = mkPage({ w: 669, ih: 931, ch: 931, vh: 931, p: 0, pt: 200, sy: 200, sh: 2725, itemsH: 2725 })
-      s.pDoc.fire('touchstart', { touches: twoTouches })
-      s.pView.scale = 1.4
-      s.pView.width = 669 / 1.4
-      s.pView.fire('resize')
-      const atZoom = s.state()
-      s.step(1, 200) // t=200
-      s.pView.scale = 1
-      s.pView.width = 736
-      s.pView.fire('resize')
-      const atOvershoot = s.state()
-      s.step(3, 200) // t=800
-      s.advance(20) // t=820: settling lift_check fires while 2 touches stay down
-      const at820 = s.state()
-      s.advance(80) // t=900
-      s.pView.scale = 1.15
-      s.pView.width = 669 / 1.15
-      s.pView.fire('resize')
-      const atRepinch = s.state()
-      // Permanent non-zoom width mismatch: held while touching, returns to fixed fallback after release + settle
-      s.step(1, 100) // t=1000
-      s.pView.scale = 1
-      s.pView.width = 736
-      s.pView.fire('resize')
-      s.step(5, 200)
-      const permHeld = s.state()
-      s.pDoc.fire('touchend', { touches: [] })
-      s.step(2, 200)
-      const permReturned = s.state()
-      // Real residual zoom (>1.01) stays away after release
-      s.pDoc.fire('touchstart', { touches: twoTouches })
-      s.pView.scale = 1.4
-      s.pView.width = 669 / 1.4
-      s.pView.fire('resize')
-      s.pView.scale = 1.15
-      s.pView.width = 669 / 1.15
-      s.pView.fire('resize')
-      s.pDoc.fire('touchend', { touches: [] })
-      s.step(10, 200)
-      const residualZoom = s.state()
-      s.ctrl.dispose()
-      check(
-        'page pinch 1B: Safari overshoot 820 ms timer stays away while touching, permanent width mismatch takes fixed fallback on release, real residual zoom stays away',
-        [atZoom, atOvershoot, at820, atRepinch, permHeld, permReturned, residualZoom],
-        ['away', 'away', 'away', 'away', 'away', '', 'away']
-      )
-    }
-
-    // 23c. Aligned overlay (block == 2) & docked Talker sheet (block == 1) while away & touching,
-    //      recovery on touchend(0) / touchcancel(0), and displaced-frame modal preservation
-    {
-      const mkAwayTouched = (opts, releaseType) => {
-        const s = mkPage(opts)
-        s.pDoc.fire('touchstart', { touches: twoTouches })
-        s.pView.scale = 1.5
-        s.pView.width = (opts.w ?? 390) / 1.5
-        s.pView.fire('resize')
-        s.step(4, 200)
-        s.advance(50)
-        s.pView.scale = 1
-        s.pView.width = opts.w ?? 390
-        s.pView.fire('resize')
-        s.advance(300) // drain the 250 ms lift_check timer so lift.timer === null before overlay opens
-        const timersBefore = s.liftTimers()
-        s.set({ modalOpen: true })
-        s.tick()
-        const heldUnderModal = s.state()
-        s.pDoc.fire(releaseType, { touches: [] })
-        s.step(2, 200)
-        const afterRelease = s.state()
-        s.ctrl.dispose()
-        return [timersBefore, heldUnderModal, afterRelease]
-      }
-      const alignedEnd = mkAwayTouched(
-        { w: 390, ih: 844, ch: 844, vh: 844, p: 0, pt: 200, sy: 200, sh: 2500, itemsH: 2500 },
-        'touchend'
-      )
-      const alignedCancel = mkAwayTouched(
-        { w: 390, ih: 844, ch: 844, vh: 844, p: 0, pt: 200, sy: 200, sh: 2500, itemsH: 2500 },
-        'touchcancel'
-      )
-      // Displaced-frame modal (p=469): stays away on touchend(0), returns placed on modal close
-      const sd = mkPage({ p: 469, pt: 600, sy: 600, vh: 462 })
-      sd.advance(400)
-      sd.pDoc.fire('touchstart', { touches: twoTouches })
-      sd.pView.scale = 1.5
-      sd.pView.width = 669 / 1.5
-      sd.pView.fire('resize')
-      sd.step(4, 200)
-      sd.advance(50)
-      sd.pView.scale = 1
-      sd.pView.width = 669
-      sd.pView.fire('resize')
-      sd.set({ modalOpen: true })
-      sd.tick()
-      sd.pDoc.fire('touchend', { touches: [] })
-      sd.step(3, 200)
-      const displacedStillAway = sd.state()
-      sd.set({ modalOpen: false })
-      sd.tick()
-      sd.step(3, 200)
-      const displacedClosed = [sd.state(), sd.prop()]
-      sd.ctrl.dispose()
-      // Docked Talker sheet (block == 1): held while away & touching, returns fixed on touchend(0)
-      const st = mkPage({ w: 390, ih: 844, ch: 844, vh: 844, p: 0, pt: 200, sy: 200, sh: 2500, itemsH: 2500 })
-      st.pDoc.fire('touchstart', { touches: twoTouches })
-      st.pView.scale = 1.5
-      st.pView.width = 390 / 1.5
-      st.pView.fire('resize')
-      st.step(4, 200)
-      st.advance(50)
-      st.pView.scale = 1
-      st.pView.width = 390
-      st.pView.fire('resize')
-      st.advance(300)
-      const sheetTimersBefore = st.liftTimers()
-      st.pWin._key_buttons_pill = {
-        name: 'voice',
-        icon: 'M8 2v12',
-        on: true,
-        sheet: true,
-        label: 'Talk',
-        title: 'Talk',
-        press: () => {},
-        change: () => {},
-      }
-      st.ctrl.pill()
-      const sheetHeld = st.state()
-      st.pDoc.fire('touchend', { touches: [] })
-      st.step(2, 200)
-      const sheetReleased = st.state()
-      st.ctrl.dispose()
-      check(
-        'page pinch overlays & sheet: aligned modal (touchend & touchcancel) and docked Talker sheet defer while touching and recover on release, displaced modal stays away until close',
-        [alignedEnd, alignedCancel, displacedStillAway, displacedClosed, [sheetTimersBefore, sheetHeld, sheetReleased]],
-        [[0, 'away', ''], [0, 'away', ''], 'away', ['placed', '600px'], [0, 'away', '']]
-      )
-    }
-
-    // 23d. Reviewer's Top replay: placed Top pressed -> 2nd touch -> zoom -> return to matching widths
-    //      after 850 ms with offsetTop=469 -> scroll 600->650 -> release + delayed click without
-    //      pointer cancellation => ZERO shortcut events (catches broad early return bypassing line 3128)
-    {
-      const s = mkPage({ p: 469, pt: 600, sy: 600, vh: 462 })
-      s.advance(400)
-      const startState = s.state()
-      const topBtn = s.bar.children.find(b => b.dataset.key == 'top')
-      topBtn.getBoundingClientRect = () => ({ left: 10, right: 42, top: 893, bottom: 925, width: 32, height: 32 })
-      s.pDoc.body.got.length = 0
-      s.pDoc.fire('pointerdown', {
-        target: topBtn,
-        pointerId: 1,
-        pointerType: 'touch',
-        isPrimary: true,
-        clientX: 26,
-        clientY: 909,
-      })
-      s.pDoc.fire('touchstart', { target: topBtn, touches: [{ clientX: 26, clientY: 909 }] })
-      s.pDoc.fire('touchstart', {
-        target: s.pDoc.body,
-        touches: [
-          { clientX: 26, clientY: 909 },
-          { clientX: 250, clientY: 300 },
-        ],
-      })
-      s.pView.scale = 1.5
-      s.pView.width = 669 / 1.5
-      s.pView.fire('resize')
-      const zoomedAway = s.state()
-      s.step(4, 200)
-      s.advance(50)
-      s.pView.scale = 1
-      s.pView.width = 669
-      s.pView.fire('resize')
-      const atMatch = s.state()
-      s.scroll(469, 650, 650)
-      const atScroll = s.state()
-      s.pDoc.fire('touchend', { target: s.pDoc.body, touches: [] })
-      s.pDoc.fire('pointerup', {
-        target: topBtn,
-        pointerId: 1,
-        pointerType: 'touch',
-        isPrimary: true,
-        clientX: 26,
-        clientY: 909,
-      })
-      s.step(3, 200)
-      const settled = [s.state(), s.prop()]
-      topBtn.fire('click', { target: topBtn, detail: 1, pointerType: 'touch' })
-      const sent = s.pDoc.body.got.length
-      s.ctrl.dispose()
-      check(
-        'page pinch Top replay: placed Top pressed across zoom, 850 ms return at p=469, scroll 600->650, release & delayed click sends zero shortcut events',
-        [startState, zoomedAway, atMatch, atScroll, settled, sent],
-        ['placed', 'away', 'away', 'away', ['placed', '650px'], 0]
-      )
-    }
-
-    // 23e. Fault 2A (both orders, plus displaced & docked Talker sheet): silent snap back to normal scale
-    //      recovers on the 200 ms tick without another gesture
-    {
-      // Order 1: touchend at scale=1.03 -> 250 ms lift_check clears timer -> silent snap to 1.0 -> returns at 1320 ms
-      const s1 = mkPage({ w: 390, ih: 844, ch: 844, vh: 844, p: 0, pt: 200, sy: 200, sh: 2500, itemsH: 2500 })
-      s1.pDoc.fire('touchstart', { touches: twoTouches })
-      s1.pView.scale = 1.5
-      s1.pView.width = 390 / 1.5
-      s1.pView.fire('resize')
-      s1.advance(100)
-      s1.pView.scale = 1.03
-      s1.pView.width = 390 / 1.03
-      s1.pView.fire('resize')
-      s1.pDoc.fire('touchend', { touches: [] })
-      s1.advance(100)
-      s1.tick() // t=200
-      s1.advance(200) // t=400 (lift_check ran at t=350, cleared lift.timer)
-      const o1Pre = [s1.state(), s1.liftTimers()]
-      s1.pView.scale = 1
-      s1.pView.width = 390
-      s1.tick() // t=400: silent snap noticed -> lift_moved() -> settling arms lift_check at 350+820=1170
-      s1.step(6, 200) // through 1320 ms settle
-      const o1Post = [s1.state(), s1.lastChangeAt() - 100000]
-      s1.ctrl.dispose()
-
-      // Order 2: touchend(0) arms 250 ms timer -> trailing zoomed vv.resize cancels it -> silent snap recovers
-      const s2 = mkPage({ w: 390, ih: 844, ch: 844, vh: 844, p: 0, pt: 200, sy: 200, sh: 2500, itemsH: 2500 })
-      s2.pDoc.fire('touchstart', { touches: twoTouches })
-      s2.pView.scale = 1.5
-      s2.pView.width = 390 / 1.5
-      s2.pView.fire('resize')
-      s2.advance(100)
-      s2.pDoc.fire('touchend', { touches: [] })
-      const o2Armed = s2.liftTimers()
-      s2.advance(100) // t=200: before 250 ms release timer fires
-      s2.pView.scale = 1.03
-      s2.pView.width = 390 / 1.03
-      s2.pView.fire('resize') // cancels release timer via lift_away_hold()
-      const o2Cancelled = s2.liftTimers()
-      s2.advance(100) // t=300: silent snap
-      s2.pView.scale = 1
-      s2.pView.width = 390
-      s2.step(6, 200) // through settle, no gesture
-      const o2Post = s2.state()
-      s2.ctrl.dispose()
-
-      // Displaced frame (p=469, pt=600) recovers to placed via normal settlement
-      const s3 = mkPage({ p: 469, pt: 600, sy: 600, vh: 462 })
-      s3.advance(400)
-      s3.pDoc.fire('touchstart', { touches: twoTouches })
-      s3.pView.scale = 1.5
-      s3.pView.width = 669 / 1.5
-      s3.pView.fire('resize')
-      s3.advance(100)
-      s3.pView.scale = 1.03
-      s3.pView.width = 669 / 1.03
-      s3.pView.fire('resize')
-      s3.pDoc.fire('touchend', { touches: [] })
-      s3.advance(300)
-      s3.pView.scale = 1
-      s3.pView.width = 669
-      s3.step(7, 200)
-      const o3Post = [s3.state(), s3.prop()]
-      s3.ctrl.dispose()
-
-      // Docked Talker sheet (block == 1): still retries and recovers fixed
-      const s4 = mkPage({ w: 390, ih: 844, ch: 844, vh: 844, p: 0, pt: 200, sy: 200, sh: 2500, itemsH: 2500 })
-      s4.pWin._key_buttons_pill = {
-        name: 'voice',
-        icon: 'M8 2v12',
-        on: true,
-        sheet: true,
-        label: 'Talk',
-        title: 'Talk',
-        press: () => {},
-        change: () => {},
-      }
-      s4.ctrl.pill()
-      s4.pDoc.fire('touchstart', { touches: twoTouches })
-      s4.pView.scale = 1.5
-      s4.pView.width = 390 / 1.5
-      s4.pView.fire('resize')
-      s4.advance(100)
-      s4.pView.scale = 1.03
-      s4.pView.width = 390 / 1.03
-      s4.pView.fire('resize')
-      s4.pDoc.fire('touchend', { touches: [] })
-      s4.advance(300)
-      s4.pView.scale = 1
-      s4.pView.width = 390
-      s4.step(7, 200)
-      const o4Post = s4.state()
-      s4.ctrl.dispose()
-
-      check(
-        'page pinch 2A (both orders, displaced & Talker sheet): silent return to normal scale recovers without another gesture',
-        [o1Pre, o1Post, [o2Armed, o2Cancelled, o2Post], o3Post, o4Post],
-        [['away', 0], ['', 1320], [1, 0, ''], ['placed', '600px'], '']
-      )
-    }
-
-    // 23f. Fault 2D: unmatched primary pointer stopping 820 ms lift_check (and mid-press lift_moved at 3133)
-    //      recovers after 3000 ms press expiry (3600 ms from gesture start) without another gesture,
-    //      and respects live lift.back on ticks
-    {
-      const mk2D = () => {
-        const s = mkPage({ w: 390, ih: 844, ch: 844, vh: 844, p: 0, pt: 200, sy: 200, sh: 2500, itemsH: 2500 })
-        s.pDoc.fire('touchstart', { touches: twoTouches })
-        s.pView.scale = 1.5
-        s.pView.width = 390 / 1.5
-        s.pView.fire('resize')
-        s.advance(100)
-        s.pView.scale = 1
-        s.pView.width = 390
-        s.pView.fire('resize')
-        s.pDoc.fire('touchend', { touches: [] })
-        s.advance(100)
-        s.tick() // t=200
-        s.pDoc.fire('pointerdown', {
-          pointerId: 1,
-          pointerType: 'touch',
-          isPrimary: true,
-          clientX: 100,
-          clientY: 300,
-        })
-        s.pDoc.fire('pointerup', {
-          pointerId: 2,
-          pointerType: 'touch',
-          isPrimary: false,
-          clientX: 200,
-          clientY: 300,
-        })
-        s.step(4, 200) // t=1000 (past 820 ms lift_check)
-        return s
-      }
-
-      // Standard 2D: silent expiry at 3200 ms -> returns at 3600 ms
-      const d1 = mk2D()
-      const d1At1000 = [d1.state(), d1.liftTimers()]
-      d1.resetReads()
-      d1.step(10, 200) // t=3000: press still live -> 0 scale reads
-      const d1Live = [d1.state(), d1.reads()[0]]
-      d1.step(4, 200) // t=3800: expired at 3200 -> settled at 3600
-      const d1Done = [d1.state(), d1.lastChangeAt() - 100000]
-      d1.ctrl.dispose()
-
-      // Mid-press resize hits lift_moved line 3133 (must re-arm retry flag after lift_block_apply clears it)
-      const d2 = mk2D()
-      d2.pView.fire('resize')
-      d2.step(14, 200) // t=3800
-      const d2Done = d2.state()
-      d2.ctrl.dispose()
-
-      // Live lift.back (50 ms release delay) suppresses tick retry until lift.back fires
-      const d3 = mk2D()
-      d3.pDoc.fire('pointerup', {
-        pointerId: 1,
-        pointerType: 'touch',
-        isPrimary: true,
-        clientX: 100,
-        clientY: 300,
-      })
-      d3.resetReads()
-      d3.advance(20)
-      d3.tick()
-      const d3DuringBack = [d3.state(), d3.reads()[0]]
-      d3.step(3, 200)
-      const d3AfterBack = d3.state()
-      d3.ctrl.dispose()
-
-      check(
-        'page pinch 2D: unmatched primary pointer (and mid-press resize) recovers at 3600 ms without another gesture, with 0 scale reads while press or lift.back is live',
-        [d1At1000, d1Live, d1Done, d2Done, d3DuringBack, d3AfterBack],
-        [['away', 0], ['away', 0], ['', 3600], '', ['away', 0], '']
-      )
-    }
-
-    // 23g. Negative controls 2B & 2C: failed fit at natural end / placed drift stays away with
-    //      zero repeated checks, writes, reads, or scrollHeight growth over 5 s of ticks; recovers when geometry changes
-    {
-      // 2B: bottom of page (p=40, pt=1657, ih=844, sh=2500 -> !lift_fits)
-      const b = mkPage({ w: 390, ih: 844, ch: 844, vh: 844, p: 0, pt: 1650, sy: 1650, sh: 2500, itemsH: 2500 })
-      b.pDoc.fire('touchstart', { touches: twoTouches })
-      b.pView.scale = 1.5
-      b.pView.width = 390 / 1.5
-      b.pView.offsetTop = 40
-      b.pView.pageTop = 1657
-      b.pWin.scrollY = 1657
-      b.pView.fire('resize')
-      b.advance(100)
-      b.pView.scale = 1
-      b.pView.width = 390
-      b.pView.fire('resize')
-      b.pDoc.fire('touchend', { touches: [] })
-      b.step(5, 200) // past 970 ms failed fit
-      b.resetWrites()
-      b.resetReads()
-      b.step(25, 200) // 5 s of ticks
-      const bIdle5s = [b.state(), b.timers.size, b.writes(), b.reads(), b.root.scrollHeight]
-      b.scroll(40, 1200, 1200)
-      b.step(3, 200)
-      const bGeomRecovered = [b.state(), b.prop()]
-      b.ctrl.dispose()
-
-      // 2C: placeDrift=-20 pushes placed scrollHeight > natSh in lift_adjust(true)
-      const c = mkPage({ w: 390, ih: 844, ch: 844, vh: 844, p: 40, pt: 200, sy: 200, sh: 2500, itemsH: 2500 })
-      c.set({ placeDrift: -20 })
-      c.advance(400)
-      const cStart = c.state()
-      c.pDoc.fire('touchstart', { touches: twoTouches })
-      c.pView.scale = 1.5
-      c.pView.width = 390 / 1.5
-      c.pView.pageTop = 1650
-      c.pWin.scrollY = 1650
-      c.pView.fire('resize')
-      c.advance(100)
-      c.pView.scale = 1
-      c.pView.width = 390
-      c.pView.fire('resize')
-      c.pDoc.fire('touchend', { touches: [] })
-      c.step(5, 200) // past 1370 ms lift_adjust(true) failure
-      c.resetWrites()
-      c.resetReads()
-      c.step(25, 200) // 5 s of ticks
-      const cIdle5s = [c.state(), c.timers.size, c.writes(), c.reads(), c.root.scrollHeight]
-      c.scroll(40, 1200, 1200)
-      c.step(3, 200)
-      const cGeomRecovered = [c.state(), c.prop()]
-      c.ctrl.dispose()
-
-      check(
-        'page pinch negative controls 2B & 2C: failed fit has 0 repeated checks/writes/reads/height growth over 5 s and recovers after geometry change',
-        [bIdle5s, bGeomRecovered, cStart, cIdle5s, cGeomRecovered],
-        [
-          ['away', 0, [0, 0], [0, 0], 2500],
-          ['placed', '1200px'],
-          'placed',
-          ['away', 0, [0, 0], [0, 0], 2500],
-          ['placed', '1220px'],
-        ]
-      )
-    }
-
-    // 23h. Negative control 2E: partial touchend(1) without final touchend(0) stays away (no early show,
-    //      zero retry polls even on silent scale snap while still touching), then recovers on delayed final end
-    {
-      // 2E-1: resized return to scale=1 with touchend(1)
-      const e1 = mkPage({ w: 390, ih: 844, ch: 844, vh: 844, p: 0, pt: 200, sy: 200, sh: 2500, itemsH: 2500 })
-      e1.pDoc.fire('touchstart', { touches: twoTouches })
-      e1.pView.scale = 1.5
-      e1.pView.width = 390 / 1.5
-      e1.pView.fire('resize')
-      e1.advance(100)
-      e1.pView.scale = 1
-      e1.pView.width = 390
-      e1.pView.fire('resize')
-      e1.pDoc.fire('touchend', { touches: oneTouch })
-      e1.step(5, 200)
-      e1.resetWrites()
-      e1.resetReads()
-      e1.step(25, 200) // 5 s held
-      const e1Held = [e1.state(), e1.timers.size, e1.writes(), e1.reads()]
-      e1.pDoc.fire('touchend', { touches: [] })
-      e1.step(3, 200)
-      const e1Ended = e1.state()
-      e1.ctrl.dispose()
-
-      // 2E-2: zoomed (retry flagged) + touchend(1) + silent scale=1 while 1 touch remains -> tick must NOT retry
-      const e2 = mkPage({ w: 390, ih: 844, ch: 844, vh: 844, p: 0, pt: 200, sy: 200, sh: 2500, itemsH: 2500 })
-      e2.pDoc.fire('touchstart', { touches: twoTouches })
-      e2.pView.scale = 1.5
-      e2.pView.width = 390 / 1.5
-      e2.pView.fire('resize')
-      e2.advance(100)
-      e2.pDoc.fire('touchend', { touches: oneTouch })
-      e2.advance(100)
-      e2.pView.scale = 1
-      e2.pView.width = 390 // silent while 1 touch remains
-      e2.resetWrites()
-      e2.resetReads()
-      e2.step(5, 200) // 1 s of ticks: must not read scale or arm timer while touching
-      const e2Held = [e2.state(), e2.timers.size, e2.writes(), e2.reads()]
-      e2.pDoc.fire('touchend', { touches: [] })
-      e2.step(6, 200)
-      const e2Ended = e2.state()
-      e2.ctrl.dispose()
-
-      check(
-        'page pinch negative control 2E: partial touchend(1) (resized or silent snap) never shows early or polls while touching, and recovers on delayed final touchend(0)',
-        [e1Held, e1Ended, e2Held, e2Ended],
-        [['away', 0, [0, 0], [0, 0]], '', ['away', 0, [0, 0], [0, 0]], '']
-      )
-    }
-
-    // 23i. Costs (ordinary idle, post-pinch idle, scroll dispatch, sustained zoom with & without touch)
-    //      and retry suppression under blocking overlay, hidden tab, unfocused window, and disposal
-    {
-      const s = mkPage({ w: 390, ih: 844, ch: 844, vh: 844, p: 0, pt: 200, sy: 200, sh: 2500, itemsH: 2500 })
-      s.step(8, 200) // settle past one-shot 600/1500 ms lift_late checks to true rest
-      s.resetReads()
-      s.resetWrites()
-      s.resetCounts()
-      s.step(5, 200) // 1 s ordinary idle
-      const idleCost = [s.reads(), s.writes(), s.counts()]
-
-      // Scroll dispatch at rest: 0 scroll reads
-      s.resetScrollReads()
-      s.pView.fire('scroll')
-      s.pWin.fire('scroll')
-      const scrollRest = s.scrollReads()
-      s.advance(0)
-
-      // Full pinch + settle back to fixed: retry flag must clear so post-pinch idle is 0 scale reads
-      s.pDoc.fire('touchstart', { touches: twoTouches })
-      s.pView.scale = 1.5
-      s.pView.width = 390 / 1.5
-      s.pView.fire('resize')
-      s.advance(100)
-      s.pView.scale = 1
-      s.pView.width = 390
-      s.pView.fire('resize')
-      s.pDoc.fire('touchend', { touches: [] })
-      s.step(14, 200) // settle past 600/1500 ms lift_late checks after returning fixed
-      const postPinchState = s.state()
-      s.resetReads()
-      s.resetWrites()
-      s.resetCounts()
-      s.step(5, 200)
-      const postPinchCost = [s.reads(), s.writes(), s.counts()]
-
-      // Sustained zoom (scale=1.3): 0 scale reads while touching, <=5/sec with no touch, 0 scroll-dispatch reads
-      s.pDoc.fire('touchstart', { touches: twoTouches })
-      s.pView.scale = 1.3
-      s.pView.width = 390 / 1.3
-      s.pView.fire('resize')
-      s.resetScrollReads()
-      s.pView.fire('scroll')
-      s.pWin.fire('scroll')
-      const scrollFlagged = s.scrollReads()
-      s.advance(0)
-      s.resetReads()
-      s.resetWrites()
-      s.resetCounts()
-      s.step(5, 200) // 1 s while touching
-      const zoomTouchCost = [s.reads(), s.writes(), s.counts()]
-
-      s.pDoc.fire('touchend', { touches: [] })
-      s.step(2, 200) // 250 ms check sees zoomed -> clears timer, retry=true
-      s.resetReads()
-      s.resetWrites()
-      s.resetCounts()
-      s.step(5, 200) // 1 s sustained zoom, no touch: 5 scale samples, 0 pageTop/sig reads, 0 writes, 0 extra overlay calls
-      const zoomNoTouchCost = [s.reads(), s.writes(), s.counts()]
-
-      // Suppress while blocking overlay (modal) is open, then recover when closed
-      s.set({ modalOpen: true })
-      s.tick()
-      s.pView.scale = 1
-      s.pView.width = 390
-      s.resetReads()
-      s.step(3, 200)
-      const modalSuppressed = [s.state(), s.reads()[0]]
-      s.set({ modalOpen: false })
-      s.tick()
-      s.step(6, 200)
-      const modalRecovered = s.state()
-
-      // Suppress while tab is hidden, then recover on visibilitychange
-      s.pView.scale = 1.3
-      s.pView.width = 390 / 1.3
-      s.pView.fire('resize')
-      s.pDoc.visibilityState = 'hidden'
-      s.pDoc.fire('visibilitychange')
-      s.pView.scale = 1
-      s.pView.width = 390
-      s.resetReads()
-      s.step(3, 200)
-      const hiddenSuppressed = [s.state(), s.reads()[0]]
-      s.pDoc.visibilityState = 'visible'
-      s.pDoc.fire('visibilitychange')
-      s.step(6, 200)
-      const hiddenRecovered = s.state()
-
-      // Suppress while window is not in use (self.away), then recover on refocus
-      s.pView.scale = 1.3
-      s.pView.width = 390 / 1.3
-      s.pView.fire('resize')
-      s.pWin._focused = false
-      s.tick()
-      s.pView.scale = 1
-      s.pView.width = 390
-      s.resetReads()
-      s.step(3, 200)
-      const unfocusedSuppressed = [s.ctrl.away, s.state(), s.reads()[0]]
-      s.pWin._focused = true
-      s.tick()
-      s.step(6, 200)
-      const unfocusedRecovered = s.state()
-
-      // Dispose mid-wait while flagged zoomed: clears state/timers and stops all tick activity
-      s.pView.scale = 1.3
-      s.pView.width = 390 / 1.3
-      s.pView.fire('resize')
-      s.ctrl.dispose()
-      s.resetWrites()
-      s.resetReads()
-      s.step(5, 200)
-      const afterDispose = [s.state(), s.timers.size, s.writes(), s.reads()]
-
-      check(
-        'page pinch costs & retry guards: 0 scale/sig reads in idle & scroll dispatch & touching zoom, 5 scale/0 sig reads per s in untouching zoom, suppressed under modal/hidden/unfocused/dispose',
-        [
-          idleCost,
-          [scrollRest, scrollFlagged],
-          [postPinchState, postPinchCost],
-          zoomTouchCost,
-          zoomNoTouchCost,
-          [modalSuppressed, modalRecovered],
-          [hiddenSuppressed, hiddenRecovered],
-          [unfocusedSuppressed, unfocusedRecovered],
-          afterDispose,
-        ],
-        [
-          [[0, 0], [0, 0], [5, 0]],
-          [0, 0],
-          ['', [[0, 0], [0, 0], [5, 0]]],
-          [[0, 0], [0, 0], [5, 0]],
-          [[5, 0], [0, 0], [5, 0]],
-          [['away', 0], ''],
-          [['away', 0], ''],
-          [[true, 'away', 0], ''],
-          ['', 0, [0, 0], [0, 0]],
-        ]
-      )
-    }
-
-    // 23j. Ordinary fixed touch (Page) and Body (old) layout controls remain unchanged
-    {
-      // Ordinary fixed touch stays visible across width mismatch, aligned modal, and Talker sheet
-      const f = mkPage({ w: 390, ih: 844, ch: 844, vh: 844, p: 0, pt: 200, sy: 200, sh: 2500, itemsH: 2500 })
-      f.pDoc.fire('touchstart', { touches: oneTouch })
-      f.pView.width = 388
-      f.pView.fire('resize')
-      const fixedMismatch = [f.state(), f.bar.hidden]
-      f.pView.width = 390
-      f.set({ modalOpen: true })
-      f.tick()
-      const fixedModal = [f.state(), f.bar.hidden]
-      f.set({ modalOpen: false })
-      f.pWin._key_buttons_pill = {
-        name: 'voice',
-        icon: 'M8 2v12',
-        on: true,
-        sheet: true,
-        label: 'Talk',
-        title: 'Talk',
-        press: () => {},
-        change: () => {},
-      }
-      f.ctrl.pill()
-      const fixedSheet = [f.state(), f.bar.hidden]
-      f.ctrl.dispose()
-
-      // Body (old) layout under identical 1A + 2A + 2D sequences: never hides, zero lift writes, zero tick scale polls
-      const body = mkPage({ pageMode: false, w: 390, ih: 844, ch: 844, vh: 844, p: 0, pt: 200, sy: 200, sh: 2500, itemsH: 2500 })
-      body.pDoc.fire('touchstart', { touches: twoTouches })
-      body.pView.scale = 1.5
-      body.pView.width = 390 / 1.5
-      body.pView.fire('resize')
-      const bAtZoom = [body.bar.hidden, body.state()]
-      body.step(4, 200)
-      body.advance(50)
-      body.pView.scale = 1.005
-      body.pView.width = 390 / 1.005
-      body.pView.fire('resize')
-      const bAtDead = [body.bar.hidden, body.state()]
-      body.pView.scale = 1.03
-      body.pView.width = 390 / 1.03
-      body.pView.fire('resize')
-      body.pDoc.fire('touchend', { touches: [] })
-      body.advance(300)
-      body.pView.scale = 1
-      body.pView.width = 390
-      body.resetReads()
-      body.step(5, 200)
-      const bAfterSilent = [body.bar.hidden, body.state(), body.writes(), body.reads()]
-      body.ctrl.dispose()
-
-      check(
-        'page pinch controls: ordinary fixed touch stays visible across mismatch/modal/sheet, and Body layout is untouched across 1A/2A/2D sequences',
-        [fixedMismatch, fixedModal, fixedSheet, bAtZoom, bAtDead, bAfterSilent],
-        [['', false], ['', false], ['', false], [false, ''], [false, ''], [false, '', [0, 0], [0, 0]]]
-      )
-    }
-
-    // 24. Preview-only pinch-zoom recorder (KEY_BUTTONS_PINCH_TRACE): strict line grammar with
-    //     decision readings, 14-line (10+4 reserved tail) budget in a 20-line ring, stationary hold,
-    //     zero 1-finger/scroll-dispatch geometry reads, 1 attempt/page load, silence, and parity.
-    {
-      const pinchLineRe =
-        /^pinch t\d+ (page|body) (touchstart|touchmove|touchend|touchcancel|gesturestart|gesturechange|gestureend|scale|zoom_away|block_away|base_fixed|overlay_fixed|sheet_fixed|watch_away|adjust_away|adjust_fixed|adjust_place|typing_away|drag_away|late_away|check_fixed|check_place|moved_fixed|moved_away|jump_away|wscroll_move|stop_fixed|show_hide|show_vis|focus_hide|focus_vis) n=\d+ pt=[01] sc=(\d+\.\d{2}|na) vw=(-?\d+|na) vh=(-?\d+|na) oy=(-?\d+|na) cw=(-?\d+|na) z=(0|1|na) s=(0|1|na) wm=(0|1|na) row=(main|keyboard|none|na) kb=(0|1|na) bh=[01] c=\d+\/\d+\/\d+\/\d+ st=(fixed|away|placed)->(fixed|away|placed)$/
-      const base = { w: 390, ih: 844, ch: 844, vh: 844, p: 0, pt: 200, sy: 200, sh: 2500, itemsH: 2500 }
-
-      // 24a. Grammar, decision readings (z/s/wm & show row/local kb), coalescing, gesturestart onset,
-      //      Body scroll-dispatch silence, passive listeners, zero console warns, clean dispose
-      const lines = []
-      const r = mkPage({ ...base, trace: true, warnDiagnostic: l => lines.push(l) })
-      const passiveOk = [
-        r.pView.listenerOpts.resize.some(([, o]) => o?.passive === true),
-        r.pDoc.listenerOpts.gesturestart.every(([, o]) => o?.capture === true && o?.passive === true),
-        r.pDoc.listenerOpts.touchmove.every(([, o]) => o?.capture === true && o?.passive === true),
-      ]
-      r.pDoc.fire('touchstart', { touches: twoTouches })
-      for (let i = 0; i < 3; i++) { r.advance(10); r.pDoc.fire('touchmove', { touches: twoTouches }) }
-      r.pDoc.fire('gesturestart', { scale: 1 })
-      for (let i = 0; i < 3; i++) { r.advance(10); r.pDoc.fire('gesturechange', { scale: 1.2 }) }
-      r.pDoc.fire('gestureend', { scale: 1.4 })
-      // 1.011 -> z=1 (zoom_away), then 1.009 -> z=0 s=1 (scale, settling) -> z=0 s=0 wm=1 (base_fixed), all sc=1.01
-      Object.assign(r.pView, { scale: 1.011, width: 390 / 1.011, offsetTop: 40 }); r.pView.fire('resize')
-      r.advance(50); r.pDoc.fire('touchcancel', { touches: [] })
-      r.advance(850); Object.assign(r.pView, { scale: 1.009, width: 390 / 1.009, offsetTop: 0 }); r.pView.fire('resize')
-      r.advance(250)
-      const events = lines.map(l => l.split(' ')[3])
-      const allMatch = lines.length > 0 && lines.every(l => pinchLineRe.test(l) && l.length <= 180)
-      const foldedOk = [lines[1].includes(' c=0/3/0/0 '), lines[2].includes(' c=0/0/3/0 ')]
-      const decisionOk = [
-        lines[3].includes(' sc=1.01 ') && lines[3].includes(' z=1 s=0 wm=1 row=main kb=0 '),
-        lines[5].includes(' sc=1.01 ') && lines[5].includes(' z=0 s=1 wm=1 row=main kb=0 '),
-        lines[6].includes(' sc=1.01 ') && lines[6].includes(' z=0 s=0 wm=1 row=main kb=0 ') && lines[6].endsWith(' st=away->fixed'),
-      ]
-      const warnsPage = r.warns.length
-      r.ctrl.dispose()
-      const afterDisp = [(r.pDoc.listeners.gesturestart ?? []).length, (r.pDoc.listeners.touchstart ?? []).length, (r.pView.listeners.resize ?? []).length]
-
-      // Body: onset on resize while zoomed, show_hide/show_vis carry chosen row & local kb;
-      //       scroll to keyboard row logs nothing inside scroll dispatch yet caches row=keyboard kb=1 for next touch
-      const bodyLines = []
-      const rb = mkPage({ ...base, pageMode: false, trace: true, warnDiagnostic: l => bodyLines.push(l) })
-      rb.pDoc.fire('touchstart', { touches: twoTouches })
-      Object.assign(rb.pView, { scale: 1.4, width: 279 }); rb.pView.fire('resize')
-      rb.pDoc.activeElement = boxed('textarea', 'textarea-mindbox')
-      Object.assign(rb.pView, { scale: 1, width: 390, height: 460 }); rb.pView.fire('resize')
-      rb.pView.height = 844; rb.pView.fire('resize')
-      rb.pView.height = 460
-      const beforeBodyScroll = bodyLines.length
-      rb.pView.fire('scroll') // flips to keyboard row inside scroll dispatch: 0 lines written, cache updated
-      const duringBodyScroll = bodyLines.length - beforeBodyScroll
-      rb.pDoc.fire('touchend', { touches: [] })
-      const bodyTouchLine = bodyLines[bodyLines.length - 1]
-      const bodyMatch = bodyLines.every(l => pinchLineRe.test(l) && l.includes(' body ') && l.length <= 180)
-      const bodyRowKb = [
-        bodyLines.some(l => l.includes(' show_hide ') && l.includes(' row=keyboard kb=1 bh=1 ')),
-        bodyLines.some(l => l.includes(' show_vis ') && l.includes(' row=main kb=0 bh=0 ')),
-        bodyTouchLine.includes(' touchend ') && bodyTouchLine.includes(' row=keyboard kb=1 bh=1 '),
-      ]
-      rb.ctrl.dispose()
-
-      // Focused editor zoom probe (Page): height 450 -> scale 1.5, width 260, height 844/1.5 emits post-lift show_vis with cw=390 z=1 wm=1
-      const edLines = []
-      const re = mkPage({ ...base, trace: true, warnDiagnostic: l => edLines.push(l) })
-      re.pDoc.activeElement = boxed('textarea', 'textarea-mindbox')
-      re.pView.height = 450; re.pView.fire('resize'); re.pDoc.fire('focusin')
-      Object.assign(re.pView, { scale: 1.5, width: 260, height: 844 / 1.5 }); re.pView.fire('resize')
-      const edVis = edLines.find(l => l.includes(' show_vis '))
-      const edProbeOk = [
-        edLines.every(l => pinchLineRe.test(l) && l.length <= 180),
-        !!edVis && edVis.includes(' cw=390 z=1 s=0 wm=1 row=main kb=0 bh=0 ') && edVis.endsWith(' st=away->away'),
-      ]
-      re.ctrl.dispose()
-
-      // Trusted gesturestart starts an attempt without two contacts; delayed gestureend (2.5 s) is kept, then 2 s quiet expires
-      const gLines = []
-      const rg = mkPage({ ...base, trace: true, warnDiagnostic: l => gLines.push(l) })
-      rg.pDoc.fire('gesturestart', { scale: 1 })
-      rg.advance(2500)
-      rg.pDoc.fire('gestureend', { scale: 1 })
-      rg.advance(2000)
-      rg.pDoc.fire('gesturestart', { scale: 1 })
-      const gestOnset = gLines.map(l => l.split(' ')[3])
-      rg.ctrl.dispose()
-      check(
-        'pinch recorder grammar & decisions: strict lines <=180 chars, z/s/wm (1.011 vs 1.009), focused-editor zoom & Body scroll row probes, coalesced counts, delayed gestureend, clean dispose',
-        [passiveOk, allMatch, events, foldedOk, decisionOk, warnsPage, afterDisp, bodyMatch, duringBodyScroll, bodyRowKb, edProbeOk, gestOnset],
-        [
-          [true, true, true], true,
-          ['touchstart', 'gesturestart', 'gestureend', 'zoom_away', 'touchcancel', 'scale', 'base_fixed'],
-          [true, true], [true, true, true], 0, [0, 0, 0], true, 0, [true, true, true], [true, true], ['gesturestart', 'gestureend'],
-        ]
-      )
-
-      // 24b. Paired 60-frame burst in a 20-line ring buffer with unrelated warnings, reserved tail,
-      //      2.2 s stationary hold, 120 one-finger zero-read cost, 1 attempt/page load across recreate, silence
-      const runBurst = cancelAt55 => {
-        const ring = []
-        const push = l => { ring.push(l); if (ring.length > 20) ring.shift() }
-        const s = mkPage({ ...base, trace: true, warnDiagnostic: push })
-        s.pDoc.fire('touchstart', { touches: twoTouches })
-        for (let i = 1; i <= 60; i++) {
-          s.advance(16)
-          const sc = 1.05 + (i % 10) * 0.05
-          Object.assign(s.pView, { scale: sc, width: 390 / sc })
-          s.pView.fire('resize')
-          if (i == 10 || i == 30 || i == 50) push(`other warn ${i}`)
-          if (cancelAt55 && i == 55) s.pDoc.fire('touchcancel', { touches: [] })
-        }
-        s.step(12)
-        push('other warn pause')
-        Object.assign(s.pView, { scale: 1.005, width: 390 / 1.005 })
-        s.pView.fire('resize')
-        const finalState = s.state()
-        s.ctrl.dispose()
-        return { kept: ring.filter(l => l.startsWith('pinch ')), finalState }
-      }
-      const bCancel = runBurst(true)
-      const bHeld = runBurst(false)
-      const burstOk = [
-        bCancel.finalState,
-        bHeld.finalState,
-        bCancel.kept.join('\n') !== bHeld.kept.join('\n'),
-        bCancel.kept[0]?.includes(' t0 page touchstart n=2 pt=1 '),
-        bHeld.kept[0]?.includes(' t0 page touchstart n=2 pt=1 '),
-        bCancel.kept.some(l => l.includes(' page touchcancel n=0 pt=0 ')),
-        bCancel.kept[bCancel.kept.length - 1]?.includes(' t3360 page base_fixed ') && bCancel.kept[bCancel.kept.length - 1]?.endsWith(' st=away->fixed'),
-        bHeld.kept[bHeld.kept.length - 1]?.includes(' t3360 page scale ') && bHeld.kept[bHeld.kept.length - 1]?.includes(' z=0 ') && bHeld.kept[bHeld.kept.length - 1]?.endsWith(' st=away->away'),
-        bCancel.kept.length <= 14 && bHeld.kept.length <= 14,
-      ]
-
-      // Reserved tail survives even after flooding >10 mid-pinch transitions
-      const floodLines = []
-      const rf = mkPage({ ...base, trace: true, warnDiagnostic: l => floodLines.push(l) })
-      rf.pDoc.fire('touchstart', { touches: twoTouches })
-      Object.assign(rf.pView, { scale: 1.4, width: 390 / 1.4 }); rf.pView.fire('resize')
-      for (let i = 0; i < 15; i++) {
-        rf.advance(20)
-        rf.pDoc.fire('touchend', { touches: oneTouch })
-        rf.pDoc.fire('touchstart', { touches: twoTouches })
-      }
-      const beforeTail = floodLines.length
-      rf.advance(850)
-      rf.pDoc.fire('touchcancel', { touches: [] })
-      Object.assign(rf.pView, { scale: 1.005, width: 390 / 1.005 }); rf.pView.fire('resize')
-      const tailSeen = [floodLines.some(l => l.includes(' touchcancel ')), floodLines[floodLines.length - 1].includes(' base_fixed ')]
-      // Reach line 14 (marks done = true), then verify further tail events emit nothing
-      rf.pDoc.fire('touchcancel', { touches: [] })
-      rf.pDoc.fire('touchcancel', { touches: [] })
-      rf.pDoc.fire('touchcancel', { touches: [] })
-      const tailRes = [beforeTail, floodLines.length, ...tailSeen]
-      rf.ctrl.dispose()
-
-      // 2.2 s stationary hold keeps the return
-      const holdLines = []
-      const rh = mkPage({ ...base, trace: true, warnDiagnostic: l => holdLines.push(l) })
-      rh.pDoc.fire('touchstart', { touches: twoTouches })
-      Object.assign(rh.pView, { scale: 1.5, width: 390 / 1.5 }); rh.pView.fire('resize')
-      rh.advance(2200)
-      Object.assign(rh.pView, { scale: 1, width: 390 }); rh.pView.fire('resize')
-      rh.pDoc.fire('touchend', { touches: [] })
-      rh.step(3, 200)
-      const holdEvs = holdLines.map(l => l.split(' ')[3])
-      // Scale-only second attempt after 6 quiet seconds is silent (not merged into attempt 1); recreate also silent
-      rh.advance(6000)
-      const countAfterFirst = holdLines.length
-      Object.assign(rh.pView, { scale: 1.5, width: 390 / 1.5 }); rh.pView.fire('resize')
-      const scaleOnlySecond = holdLines.length - countAfterFirst
-      rh.pDoc.fire('touchstart', { touches: twoTouches }); rh.pDoc.fire('touchend', { touches: [] })
-      const secondSameCtrl = holdLines.length - countAfterFirst
-      const ctrl2 = rh.recreate()
-      rh.pDoc.fire('touchstart', { touches: twoTouches })
-      Object.assign(rh.pView, { scale: 1.5, width: 390 / 1.5 }); rh.pView.fire('resize')
-      const afterRecreate = holdLines.length - countAfterFirst
-      ctrl2.dispose()
-
-      // 2D-style 3600 ms recovery while away is kept (expires = now + 5000 while after === 'away')
-      const dLines = []
-      const rd = mkPage({ ...base, trace: true, warnDiagnostic: l => dLines.push(l) })
-      rd.pDoc.fire('touchstart', { touches: twoTouches })
-      Object.assign(rd.pView, { scale: 1.5, width: 390 / 1.5 }); rd.pView.fire('resize')
-      rd.advance(100); Object.assign(rd.pView, { scale: 1, width: 390 }); rd.pView.fire('resize')
-      rd.pDoc.fire('touchend', { touches: [] })
-      rd.advance(100); rd.tick()
-      rd.pDoc.fire('pointerdown', { pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 100, clientY: 300 })
-      rd.pDoc.fire('pointerup', { pointerId: 2, pointerType: 'touch', isPrimary: false, clientX: 200, clientY: 300 })
-      rd.step(18, 200)
-      const dReturnKept = dLines[dLines.length - 1]?.includes(' t3600 page check_fixed ') && dLines[dLines.length - 1]?.endsWith(' st=away->fixed')
-      rd.ctrl.dispose()
-
-      // One-finger cost: 120 moves + start + end => 0 extra geometry reads & 0 lines
-      const runOneFinger = trace => {
-        const dl = []
-        const s = mkPage({ ...base, trace, ...(trace ? { warnDiagnostic: l => dl.push(l) } : {}) })
-        s.resetReads()
-        s.pDoc.fire('touchstart', { touches: oneTouch })
-        for (let i = 0; i < 120; i++) s.pDoc.fire('touchmove', { touches: [{ clientX: 250 + (i % 4), clientY: 300 }] })
-        s.pDoc.fire('touchend', { touches: [] })
-        const res = [s.geomReads(), s.reads()[0], dl.length]
-        s.ctrl.dispose()
-        return res
-      }
-      const oneOff = runOneFinger(false)
-      const oneOn = runOneFinger(true)
-
-      // Silence without entry point (init & mid-session delete) and with flag off
-      const noEntry = mkPage({ ...base, trace: true })
-      noEntry.pDoc.fire('touchstart', { touches: twoTouches }); noEntry.pView.scale = 1.5; noEntry.pView.fire('resize')
-      const noEntryRes = [(noEntry.pDoc.listeners.gesturestart ?? []).length, noEntry.warns.length]
-      noEntry.ctrl.dispose()
-      const dropLines = []
-      const dropEntry = mkPage({ ...base, trace: true, warnDiagnostic: l => dropLines.push(l) })
-      delete dropEntry.pWin._warn_diagnostic
-      dropEntry.pDoc.fire('touchstart', { touches: twoTouches }); dropEntry.pView.scale = 1.5; dropEntry.pView.fire('resize')
-      const dropRes = [dropLines.length, dropEntry.warns.length]
-      dropEntry.ctrl.dispose()
-      const offLines = []
-      const flagOff = mkPage({ ...base, pageMode: false, trace: false, warnDiagnostic: l => offLines.push(l) })
-      flagOff.pDoc.fire('touchstart', { touches: twoTouches }); flagOff.pView.scale = 1.5; flagOff.pView.fire('resize')
-      const offRes = [offLines.length, (flagOff.pDoc.listeners.gesturestart ?? []).length, (flagOff.pDoc.listeners.touchmove ?? []).length]
-      flagOff.ctrl.dispose()
-      check(
-        'pinch recorder survival, hold, 1-finger cost, page-load cap & silence: 3360 ms burst & 3600 ms 2D return kept, reserved tail keeps end, 2.2 s hold keeps return, scale-only 2nd attempt & recreate silent, 0 extra 1-finger reads',
-        [burstOk, tailRes, holdEvs, dReturnKept, [scaleOnlySecond, secondSameCtrl, afterRecreate], [oneOn[0] - oneOff[0], oneOn[1] - oneOff[1], oneOn[2]], noEntryRes, dropRes, offRes],
-        [
-          ['', 'away', true, true, true, true, true, true, true],
-          [10, 14, true, true],
-          ['touchstart', 'zoom_away', 'scale', 'touchend', 'check_fixed'],
-          true,
-          [0, 0, 0],
-          [0, 0, 0],
-          [0, 0], [0, 0], [0, 0, 0],
-        ]
-      )
-
-      // 24c. Behaviour parity: Page (1A, 2A, 2B) & Body produce identical outcomes with flag off vs on + _warn_diagnostic
-      const runParity = trace => {
-        const out = []
-        const diag = []
-        const opt = trace ? { trace: true, warnDiagnostic: l => diag.push(l) } : { trace: false }
-        const a = mkPage({ ...base, ...opt })
-        a.pDoc.fire('touchstart', { touches: twoTouches })
-        Object.assign(a.pView, { scale: 1.5, width: 390 / 1.5 }); a.pView.fire('resize')
-        a.step(4, 200); a.advance(50)
-        Object.assign(a.pView, { scale: 1.005, width: 390 / 1.005 }); a.pView.fire('resize')
-        const aDead = a.state()
-        Object.assign(a.pView, { scale: 1.03, width: 390 / 1.03 }); a.pView.fire('resize')
-        a.pDoc.fire('touchend', { touches: [] }); a.advance(300)
-        Object.assign(a.pView, { scale: 1, width: 390 }); a.step(7, 200)
-        out.push([aDead, a.state(), a.writes(), a.timers.size]); a.ctrl.dispose()
-        const b = mkPage({ ...base, pt: 1650, sy: 1650, ...opt })
-        b.pDoc.fire('touchstart', { touches: twoTouches })
-        Object.assign(b.pView, { scale: 1.5, width: 390 / 1.5, offsetTop: 40, pageTop: 1657 }); b.pWin.scrollY = 1657; b.pView.fire('resize')
-        b.advance(100); Object.assign(b.pView, { scale: 1, width: 390 }); b.pView.fire('resize'); b.pDoc.fire('touchend', { touches: [] })
-        b.step(5, 200); b.resetWrites(); b.resetReads(); b.step(10, 200)
-        out.push([b.state(), b.writes(), b.reads(), b.root.scrollHeight]); b.ctrl.dispose()
-        const c = mkPage({ ...base, pageMode: false, ...opt })
-        c.pDoc.fire('touchstart', { touches: twoTouches }); Object.assign(c.pView, { scale: 1.5, width: 390 / 1.5 }); c.pView.fire('resize')
-        out.push([c.bar.hidden, c.state(), c.writes()]); c.ctrl.dispose()
-        return { out, diag }
-      }
-      const pOff = runParity(false)
-      const pOn = runParity(true)
-      check(
-        'pinch recorder parity: Page & Body bar behaviour is identical with flag off vs on + _warn_diagnostic (which emits valid trace lines)',
-        [pOn.out, pOff.diag.length, pOn.diag.length > 0 && pOn.diag.every(l => pinchLineRe.test(l))],
-        [pOff.out, 0, true]
-      )
-    }
   }
   // ---- keyboard row release activation, contiguous hits & bar surface (one Node event driver) ----
   {
@@ -9474,6 +8545,9 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
       let now = 10000
       let rectReads = 0
       let clearCalls = 0
+      let itemsScans = 0
+      let intervalCount = 0
+      let tickFn = null
       let modalOn = false
       let overlayOn = false
       let hitOverride = null
@@ -9515,7 +8589,7 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
         location: { origin: 'https://olcan.com', reload: () => {} },
         matchMedia: q => (q == '(pointer: coarse)' ? coarse : { matches: false }),
         _focused: true,
-        _items: () => [],
+        _items: () => { itemsScans++; return [] },
         _modal_visible: () => modalOn,
       })
       const boxEd = Object.assign(new FakeNode('textarea'), {
@@ -9553,7 +8627,7 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
         el.selectionStart = el.selectionEnd = s + val.length
         return true
       }
-      const envItems = { '#key_buttons': { id: 'keys-id' }, 'item-1': { id: 'item-1', editing: true } }
+      const envItems = { '#key_buttons': { id: 'keys-id' }, 'item-1': { id: 'item-1', editing: true, saving: false, text: 'stored original' } }
       const sb = {
         window: w,
         document: doc,
@@ -9561,7 +8635,7 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
         MouseEvent: FakeKey,
         _this: { id: 'keys-id', deephash: 1, dispatch_task: () => ({}) },
         _item: k => envItems[k] ?? null,
-        _items: () => [],
+        _items: () => { itemsScans++; return [] },
         _labels: () => [],
         console: {
           warn: m => warns.push(String(m)),
@@ -9579,8 +8653,12 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
           if (handle?.id != null) timers.delete(handle.id)
           else timers.delete(handle)
         },
-        setInterval: () => ({ unref() {} }),
-        clearInterval: () => {},
+        setInterval: fn => {
+          intervalCount++
+          tickFn = fn
+          return { unref() {} }
+        },
+        clearInterval: () => { tickFn = null },
       }
       w.setTimeout = sb.setTimeout
       w.clearTimeout = sb.clearTimeout
@@ -9674,6 +8752,11 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
             r.cx += dx
           }
         },
+        item: envItems['item-1'],
+        tick: () => tickFn?.(),
+        intervals: () => intervalCount,
+        resetScans: () => { itemsScans = 0 },
+        itemsScans: () => itemsScans,
         resetReads: () => { rectReads = 0 },
         reads: () => rectReads,
         clearCalls: () => clearCalls,
@@ -10875,7 +9958,7 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
           { t: 720, type: 'pointerup', target: 'clear', pointerId: 5 },
           { t: 740, type: 'click', target: 'clear', mode: 'assistive' },
           // Item editor Done during composition is STILL allowed
-          { t: 760, fn: () => { eG.ctrl.show(); eG.dispatch('compositionstart', eG.itemEd) } },
+          { t: 760, fn: () => { eG.itemEd.value = 'draft'; eG.ctrl.show(); eG.dispatch('compositionstart', eG.itemEd) } },
           { t: 770, type: 'pointerdown', target: 'done', pointerId: 6 },
           { t: 790, type: 'pointerup', target: 'done', pointerId: 6 },
           { t: 800, fn: () => { eG.dispatch('compositionend', eG.itemEd); eG.doc.activeElement = eG.boxEd; eG.ctrl.show() } },
@@ -11194,6 +10277,7 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
       // 2. Gap & full width classes for item editor (430 down to 160), plus gap tap no-op on bar surface
       const runEditorGapTap = pageMode => {
         const e = mkFastEnv({ pageMode, hasClear: true })
+        e.itemEd.value = 'draft'
         e.doc.activeElement = e.itemEd
         e.ctrl.show()
         // At 402 px with editor row: left=60, width=322 (right=382).
@@ -11302,6 +10386,412 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
           ],
         ]
       )
+
+      // ---- Item-editor Done mirrors Save (kb_done) ---------------------------------------------
+      {
+        const doneStateHelper = (() => {
+          const items = {
+            'item-1': { id: 'item-1', editing: true, saving: false, text: 'stored' },
+            'item-save': { id: 'item-save', editing: true, saving: true, text: 'stored' },
+            'item-closed': { id: 'item-closed', editing: false, saving: true, text: 'stored' },
+            'alias': { id: 'other-id', editing: true, saving: false, text: 'stored' },
+          }
+          const ctx = vm.createContext({
+            _this: { id: 'keys-id', deephash: 1, dispatch_task: () => ({}) },
+            _item: k => items[k] ?? null,
+          })
+          vm.runInContext(code, ctx)
+          const evalState = el => {
+            ctx.__el = el
+            return vm.runInContext('key_buttons_done_state(__el)', ctx)
+          }
+          const ta = (id, value) => ({ tagName: 'TEXTAREA', id, value })
+          return [
+            evalState(null),
+            evalState({ tagName: 'INPUT', id: 'textarea-item-1', value: '' }),
+            evalState(ta('textarea-mindbox', '')),
+            evalState(ta('textarea-mindbox', ' \u200B ')),
+            evalState(ta('textarea-item-1', '')),
+            evalState(ta('textarea-item-1', '  \t\n\r ')),
+            evalState(ta('textarea-item-1', '\u200B')),
+            evalState(ta('textarea-item-1', ' \u200B\n ')),
+            evalState(ta('textarea-item-1', 'x')),
+            evalState(ta('textarea-item-1', '\u200Bx')),
+            evalState(ta('textarea-item-save', '')),
+            evalState(ta('textarea-item-save', ' \u200B ')),
+            evalState(ta('textarea-item-save', 'x')),
+            evalState(ta('textarea-item-closed', '')),
+            evalState(ta('textarea-alias', '')),
+          ]
+        })()
+        check(
+          'editor Done helper (kb_done): key_buttons_done_state uses exact /[^\\s\\u200B]/ on focused item value and _item(id).saving, excludes MindBox and non-editing items',
+          doneStateHelper,
+          [
+            { empty: false, dim: false },
+            { empty: false, dim: false },
+            { empty: false, dim: false },
+            { empty: false, dim: false },
+            { empty: true, dim: true },
+            { empty: true, dim: true },
+            { empty: true, dim: true },
+            { empty: true, dim: true },
+            { empty: false, dim: false },
+            { empty: false, dim: false },
+            { empty: true, dim: true },
+            { empty: true, dim: true },
+            { empty: false, dim: true },
+            { empty: false, dim: false },
+            { empty: false, dim: false },
+          ]
+        )
+
+        const spyDoneWrites = btn => {
+          let classWrites = 0
+          let attrWrites = 0
+          let cls = btn.className ?? ''
+          Object.defineProperty(btn, 'className', {
+            configurable: true,
+            enumerable: true,
+            get: () => cls,
+            set: v => { classWrites++; cls = v },
+          })
+          const origSet = btn.setAttribute.bind(btn)
+          const origRem = btn.removeAttribute.bind(btn)
+          btn.setAttribute = (k, v) => {
+            if (k == 'aria-disabled') attrWrites++
+            return origSet(k, v)
+          }
+          btn.removeAttribute = k => {
+            if (k == 'aria-disabled') attrWrites++
+            return origRem(k)
+          }
+          return {
+            counts: () => [classWrites, attrWrites],
+            reset: () => { classWrites = 0; attrWrites = 0 },
+          }
+        }
+
+        const runDoneParity = pageMode => {
+          const e = mkFastEnv({ pageMode, hasClear: true })
+          const dn = e.btn('done')
+          const snap = () => [dn.classList.contains('dim'), dn.getAttribute('aria-disabled')]
+
+          // 1. Empty item: dim + aria-disabled='true', inert on pointer, assistive & code activation
+          e.doc.activeElement = e.itemEd
+          e.itemEd.value = ''
+          e.itemEd.selectionStart = e.itemEd.selectionEnd = 0
+          e.ctrl.show()
+          const emptyLook = snap()
+          const md = e.dispatch('mousedown', dn, { clientX: 366, clientY: 522, button: 0 })
+          drive(e, [
+            { t: 0, type: 'pointerdown', target: 'done', pointerId: 1 },
+            { t: 20, type: 'pointerup', target: 'done', pointerId: 1 },
+            { t: 40, type: 'click', target: 'done', mode: 'assistive' },
+            { t: 60, type: 'click', target: 'done', mode: 'code' },
+          ])
+          // Whitespace + U+200B also empty and inert on all three paths
+          e.itemEd.value = ' \u200B\n\t '
+          e.itemEd.selectionStart = 1
+          e.itemEd.selectionEnd = 3
+          e.dispatch('input', e.itemEd)
+          const zwspLook = snap()
+          drive(e, [
+            { t: 80, type: 'pointerdown', target: 'done', pointerId: 2 },
+            { t: 100, type: 'pointerup', target: 'done', pointerId: 2 },
+            { t: 120, type: 'click', target: 'done', mode: 'assistive' },
+            { t: 140, type: 'click', target: 'done', mode: 'code' },
+          ])
+          const emptyBlocked = [
+            e.itemEd.got.length,
+            e.warns.length,
+            md.prevented,
+            md.stopped,
+            e.doc.activeElement === e.itemEd,
+            e.itemEd.selectionStart,
+            e.itemEd.selectionEnd,
+          ]
+
+          // 2. Mid-tap clear to whitespace + U+200B between pointerdown and pointerup (stale bright paint)
+          e.itemEd.value = 'text'
+          e.ctrl.show()
+          const brightLook = snap()
+          drive(e, [
+            { t: 160, type: 'pointerdown', target: 'done', pointerId: 3 },
+            { t: 170, fn: () => { e.itemEd.value = ' \u200B ' } },
+            { t: 180, type: 'pointerup', target: 'done', pointerId: 3 },
+          ])
+          const midTapClear = [snap(), e.itemEd.got.length]
+
+          // 3. Stale-paint Direction A: painted bright, silently emptied -> pointer, assistive & code all send 0
+          e.itemEd.value = 'ready'
+          e.ctrl.show()
+          e.itemEd.value = '' // no input, no show, no tick
+          const staleBrightLook = snap()
+          drive(e, [
+            { t: 200, type: 'pointerdown', target: 'done', pointerId: 4 },
+            { t: 220, type: 'pointerup', target: 'done', pointerId: 4 },
+            { t: 240, type: 'click', target: 'done', mode: 'assistive' },
+            { t: 260, type: 'click', target: 'done', mode: 'code' },
+          ])
+          const staleBrightSent = e.itemEd.got.length
+
+          // 4. Stale-paint Direction B: painted dim + aria-disabled, silently refilled -> pointer, assistive & code all send 4
+          e.itemEd.value = ''
+          e.ctrl.show()
+          e.itemEd.value = 'refilled' // no input, no show, no tick
+          const staleDimLook = snap()
+          drive(e, [
+            { t: 280, type: 'pointerdown', target: 'done', pointerId: 5 },
+            { t: 300, type: 'pointerup', target: 'done', pointerId: 5 },
+          ])
+          const staleDimPtr = e.itemEd.got.length
+          e.itemEd.got.length = 0
+          drive(e, [{ t: 320, type: 'click', target: 'done', mode: 'assistive' }])
+          const staleDimAssist = e.itemEd.got.length
+          e.itemEd.got.length = 0
+          drive(e, [{ t: 340, type: 'click', target: 'done', mode: 'code' }])
+          const staleDimCode = e.itemEd.got.length
+          e.itemEd.got.length = 0
+
+          // 5. Empty while saving: dim + aria-disabled='true', inert
+          e.item.saving = true
+          e.itemEd.value = ''
+          e.ctrl.show()
+          const emptySavingLook = snap()
+          drive(e, [
+            { t: 360, type: 'pointerdown', target: 'done', pointerId: 6 },
+            { t: 380, type: 'pointerup', target: 'done', pointerId: 6 },
+            { t: 400, type: 'click', target: 'done', mode: 'assistive' },
+          ])
+          const emptySavingSent = e.itemEd.got.length
+
+          // 6. Non-empty while saving: dim, NO aria-disabled, still sends Shift+Enter once (4 events)
+          e.itemEd.value = 'keep saving'
+          e.dispatch('input', e.itemEd)
+          const nonemptySavingLook = snap()
+          drive(e, [
+            { t: 420, type: 'pointerdown', target: 'done', pointerId: 7 },
+            { t: 440, type: 'pointerup', target: 'done', pointerId: 7 },
+          ])
+          const nonemptySavingSent = e.itemEd.got.length
+          e.itemEd.got.length = 0
+          e.item.saving = false
+
+          // 7. Focused input immediate feedback: no show(), zero geometry reads, zero item scans, write-only-changed-state
+          e.itemEd.value = 'hello'
+          e.ctrl.show()
+          const spy = spyDoneWrites(dn)
+          let showCalls = 0
+          const origShow = e.ctrl.show
+          e.ctrl.show = (...a) => { showCalls++; return origShow(...a) }
+          e.resetReads()
+          e.resetScans()
+          spy.reset()
+
+          // Non-empty -> empty via focused input
+          e.itemEd.value = ''
+          e.dispatch('input', e.itemEd)
+          const inToEmpty = [snap(), spy.counts(), showCalls, e.reads(), e.itemsScans()]
+          spy.reset()
+
+          // Still empty (whitespace + U+200B) -> 0 DOM writes
+          e.itemEd.value = ' \u200B '
+          e.dispatch('input', e.itemEd)
+          const inStillEmpty = [snap(), spy.counts(), showCalls, e.reads(), e.itemsScans()]
+          spy.reset()
+
+          // Empty -> non-empty refill via focused input -> immediately bright and usable
+          e.itemEd.value = 'a'
+          e.dispatch('input', e.itemEd)
+          const inToNonempty = [snap(), spy.counts(), showCalls, e.reads(), e.itemsScans()]
+          spy.reset()
+
+          // Still non-empty -> 0 DOM writes
+          e.itemEd.value = 'ab'
+          e.dispatch('input', e.itemEd)
+          const inStillNonempty = [snap(), spy.counts(), showCalls, e.reads(), e.itemsScans()]
+          spy.reset()
+
+          // Unfocused input ignored (boxEd fires input while itemEd has focus and empty value)
+          e.itemEd.value = ''
+          e.dispatch('input', e.boxEd)
+          const inUnfocused = [snap(), spy.counts()]
+          e.itemEd.value = 'ab'
+          spy.reset()
+
+          // Refill control actually sends once
+          drive(e, [
+            { t: 460, type: 'pointerdown', target: 'done', pointerId: 8 },
+            { t: 480, type: 'pointerup', target: 'done', pointerId: 8 },
+          ])
+          const refillSent = e.itemEd.got.length
+          e.itemEd.got.length = 0
+
+          // 8. Existing 200 ms tick recovery: save start, steady tick (0 writes), save completion,
+          //    programmatic edits without input, zero geometry reads, zero item scans, no-op when hidden
+          e.resetReads()
+          e.resetScans()
+          spy.reset()
+          e.item.saving = true
+          e.tick()
+          const tickSaveOn = [snap(), spy.counts(), e.reads(), e.itemsScans()]
+          spy.reset()
+          e.tick()
+          const tickSteady = [snap(), spy.counts(), e.reads(), e.itemsScans()]
+          spy.reset()
+          e.item.saving = false
+          e.tick()
+          const tickSaveOff = [snap(), spy.counts(), e.reads(), e.itemsScans()]
+          spy.reset()
+          e.itemEd.value = '\u200B'
+          e.tick()
+          const tickProgEmpty = [snap(), spy.counts(), e.reads(), e.itemsScans()]
+          spy.reset()
+          e.itemEd.value = 'back'
+          e.tick()
+          const tickProgRefill = [snap(), spy.counts(), e.reads(), e.itemsScans()]
+          spy.reset()
+
+          // Hidden keyboard row: tick does not touch DOM
+          e.ctrl.show = origShow
+          e.view.height = 874
+          e.ctrl.show()
+          const hiddenState = e.ctrl.keys.hidden
+          e.itemEd.value = ''
+          spy.reset()
+          e.resetReads()
+          e.tick()
+          const tickHidden = [hiddenState, spy.counts(), e.reads()]
+          e.view.height = 538
+          e.ctrl.show()
+
+          // 9. MindBox reuse: wide MindBox (icon switches to plus) resets .dim & aria-disabled and empty MindBox still sends 4
+          e.itemEd.value = ''
+          e.ctrl.show()
+          const beforeBox = snap()
+          e.doc.activeElement = e.boxEd
+          e.boxEd.value = ''
+          e.ctrl.show()
+          const wideBoxLook = [snap(), dn.innerHTML.includes('M8 3.5v9M3.5 8h9')]
+          drive(e, [
+            { t: 500, type: 'pointerdown', target: 'done', pointerId: 9 },
+            { t: 520, type: 'pointerup', target: 'done', pointerId: 9 },
+          ])
+          const wideBoxSent = e.boxEd.got.length
+
+          const intervals = e.intervals()
+          e.ctrl.dispose()
+          const inputAfterDispose = (e.doc.listeners.input ?? []).length
+
+          return {
+            emptyLook,
+            zwspLook,
+            emptyBlocked,
+            brightLook,
+            midTapClear,
+            staleBrightLook,
+            staleBrightSent,
+            staleDimLook,
+            staleDimSent: [staleDimPtr, staleDimAssist, staleDimCode],
+            emptySavingLook,
+            emptySavingSent,
+            nonemptySavingLook,
+            nonemptySavingSent,
+            inToEmpty,
+            inStillEmpty,
+            inToNonempty,
+            inStillNonempty,
+            inUnfocused,
+            refillSent,
+            tickSaveOn,
+            tickSteady,
+            tickSaveOff,
+            tickProgEmpty,
+            tickProgRefill,
+            tickHidden,
+            beforeBox,
+            wideBoxLook,
+            wideBoxSent,
+            intervals,
+            inputAfterDispose,
+          }
+        }
+
+        // MindBox reuse when icon stays the tick (older app without _mindbox_clear, and narrow viewport 160 px)
+        const runMindBoxSameIcon = (pageMode, hasClear, width) => {
+          const e = mkFastEnv({ pageMode, hasClear })
+          const dn = e.btn('done')
+          e.view.width = width
+          e.doc.activeElement = e.itemEd
+          e.itemEd.value = ''
+          e.ctrl.show()
+          const onEmptyItem = [dn.classList.contains('dim'), dn.getAttribute('aria-disabled'), dn.innerHTML.includes('M3 8.5l3.5 3.5L13 4.5')]
+          e.doc.activeElement = e.boxEd
+          e.boxEd.value = ''
+          e.ctrl.show()
+          const onEmptyBox = [dn.classList.contains('dim'), dn.getAttribute('aria-disabled'), dn.innerHTML.includes('M3 8.5l3.5 3.5L13 4.5')]
+          drive(e, [
+            { t: 0, type: 'pointerdown', target: 'done', pointerId: 1 },
+            { t: 20, type: 'pointerup', target: 'done', pointerId: 1 },
+          ])
+          const sent = e.boxEd.got.length
+          e.ctrl.dispose()
+          return { onEmptyItem, onEmptyBox, sent }
+        }
+
+        const expParity = {
+          emptyLook: [true, 'true'],
+          zwspLook: [true, 'true'],
+          emptyBlocked: [0, 0, 1, 1, true, 1, 3],
+          brightLook: [false, null],
+          midTapClear: [[false, null], 0],
+          staleBrightLook: [false, null],
+          staleBrightSent: 0,
+          staleDimLook: [true, 'true'],
+          staleDimSent: [4, 4, 4],
+          emptySavingLook: [true, 'true'],
+          emptySavingSent: 0,
+          nonemptySavingLook: [true, null],
+          nonemptySavingSent: 4,
+          inToEmpty: [[true, 'true'], [1, 1], 0, 0, 0],
+          inStillEmpty: [[true, 'true'], [0, 0], 0, 0, 0],
+          inToNonempty: [[false, null], [1, 1], 0, 0, 0],
+          inStillNonempty: [[false, null], [0, 0], 0, 0, 0],
+          inUnfocused: [[false, null], [0, 0]],
+          refillSent: 4,
+          tickSaveOn: [[true, null], [1, 0], 0, 0],
+          tickSteady: [[true, null], [0, 0], 0, 0],
+          tickSaveOff: [[false, null], [1, 0], 0, 0],
+          tickProgEmpty: [[true, 'true'], [1, 1], 0, 0],
+          tickProgRefill: [[false, null], [1, 1], 0, 0],
+          tickHidden: [true, [0, 0], 0],
+          beforeBox: [true, 'true'],
+          wideBoxLook: [[false, null], true],
+          wideBoxSent: 4,
+          intervals: 1,
+          inputAfterDispose: 0,
+        }
+        check(
+          'editor Done Save parity (kb_done): empty dim+inert (pointer/assistive/code, U+200B, mid-tap clear), stale paint both ways, empty-saving vs nonempty-saving, input/tick zero-read write-only-changed, MindBox reset & dispose (Body & Page)',
+          [
+            runDoneParity(false),
+            runDoneParity(true),
+            runMindBoxSameIcon(false, false, 402),
+            runMindBoxSameIcon(true, false, 402),
+            runMindBoxSameIcon(false, true, 160),
+            runMindBoxSameIcon(true, true, 160),
+          ],
+          [
+            expParity,
+            expParity,
+            { onEmptyItem: [true, 'true', true], onEmptyBox: [false, null, true], sent: 4 },
+            { onEmptyItem: [true, 'true', true], onEmptyBox: [false, null, true], sent: 4 },
+            { onEmptyItem: [true, 'true', true], onEmptyBox: [false, null, true], sent: 4 },
+            { onEmptyItem: [true, 'true', true], onEmptyBox: [false, null, true], sent: 4 },
+          ]
+        )
+      }
     }
   }
   // ---- keys_next preview checks (Parts 1, 2, and 3; Sitting two) ----------------------------

@@ -3,7 +3,7 @@
 - Use **+** for a new item, under the named item if there is one. On desktop, editing an item disables **+** and the four arrows.
 - The **arrow up to a bar** scrolls to the top. The **arrow down to a ring** undoes that jump from the top or scrolls to the named item.
 - On a phone, the **cross under a bar** clears and goes to the top.
-- Phone keyboard row: `/` `_` `#` `` ` `` `%`, outdent, indent, **tick**; in the top box, **×** (Clear) and **+** (Create) sit apart at the right (tick/**+** send Shift+Enter).
+- Phone keyboard row: `/` `_` `#` `` ` `` `%`, outdent, indent, **tick**; in the top box, **×** (Clear) and **+** (Create) sit apart (item tick mirrors Save; box sends Shift+Enter).
 - On a phone, **Reload** asks for unsaved edits, unfinished saves or pending pushes.
 
 ```js_removed:key_buttons.js
