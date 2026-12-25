@@ -494,19 +494,43 @@ check(
   _stats_suffix({ workers: 2, cost: 14.5, agents: [['worker', 'claude-fable-5-2', 2, 14.5, 0, 0]] }),
   ' · 2w · $14.50'
 )
-// the wake suffix (the vault's project design 2.10): a project's next wake in the browser's local
-// time, so a project between turns is told apart from one mid-turn; the rows pin the zone (`now` is
-// 2023-11-14 22:13 UTC, 14:13 in Los Angeles): the day boundary is the LOCAL one
+// the wake suffix (the vault's project design 2.10): a delegated todo's next wake as time left
+// via `_snooze_left(wake, now)` (one unit, rounded up), ` · wake due` at or after the deadline,
+// and nothing without a finite positive wake or for snooze's `SNOOZE_SOMEDAY` sentinel
 const tz = process.env.TZ
 process.env.TZ = 'UTC'
-check('wake: none', _wake_suffix(undefined, now), '')
-check('wake: not a time', _wake_suffix('soon', now), '')
-check('wake: later today', _wake_suffix(now + 3_600_000, now), ' · wake 23:13')
-check('wake: another day', _wake_suffix(now + 3 * 3_600_000, now), ' · wake 11/15 01:13')
-check('wake: due (rendered after the deadline)', _wake_suffix(now - 1000, now), ' · wake due')
+check(
+  'wake: absent or invalid',
+  [undefined, null, 0, -1000, NaN, Infinity, 'soon', true].map(t => _wake_suffix(t, now)),
+  ['', '', '', '', '', '', '', '']
+)
+check(
+  'wake: someday sentinel never reads wake in someday',
+  [_wake_suffix(Number.MAX_SAFE_INTEGER, now), _wake_suffix(Number.MAX_SAFE_INTEGER, now).includes('someday')],
+  ['', false]
+)
+check(
+  'wake: under a minute',
+  [now + 1, now + 30_000, now + 59_999].map(t => _wake_suffix(t, now)),
+  [' · wake in <1m', ' · wake in <1m', ' · wake in <1m']
+)
+check(
+  'wake: later today (one-unit rounded up)',
+  [now + 5 * 60_000, now + 22 * 60_000, now + 3_600_000, now + 3 * 3_600_000, now + 22 * 3_600_000 + 6 * 60_000].map(t => _wake_suffix(t, now)),
+  [' · wake in 5m', ' · wake in 22m', ' · wake in 60m', ' · wake in 3h', ' · wake in 23h']
+)
+check(
+  'wake: days away',
+  [now + 24 * 3_600_000, now + 24 * 3_600_000 + 1, now + 3 * 86_400_000].map(t => _wake_suffix(t, now)),
+  [' · wake in 24h', ' · wake in 2d', ' · wake in 3d']
+)
+check(
+  'wake: at deadline and after it (wake due)',
+  [now, now - 1, now - 1000].map(t => _wake_suffix(t, now)),
+  [' · wake due', ' · wake due', ' · wake due']
+)
 process.env.TZ = 'America/Los_Angeles'
-check('wake: the local day, not the UTC one', _wake_suffix(now + 3 * 3_600_000, now), ' · wake 17:13')
-check('wake: another local day', _wake_suffix(now + 12 * 3_600_000, now), ' · wake 11/15 02:13')
+check('wake: zone-independent time left', [_wake_suffix(now + 3 * 3_600_000, now), _wake_suffix(now + 3 * 86_400_000, now)], [' · wake in 3h', ' · wake in 3d'])
 if (tz === undefined) delete process.env.TZ
 else process.env.TZ = tz
 
@@ -4276,6 +4300,9 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     makeTodo('ld_due_wake', '#todo due wake delegated', {
       _agent: { state: { held: 'agent', reason: 'delegated', epoch: 1, updated: FIXED_NOW - 5 * 60_000, wake: FIXED_NOW - 1000 } },
     }),
+    makeTodo('ld_someday_wake', '#todo someday wake delegated', {
+      _agent: { state: { held: 'agent', reason: 'delegated', epoch: 1, updated: FIXED_NOW - 5 * 60_000, wake: Number.MAX_SAFE_INTEGER } },
+    }),
     Object.assign(makeTodo('ld_wake_running', '#todo running wake delegated', { _agent: { state: { held: 'agent', reason: 'delegated', epoch: 1, updated: FIXED_NOW - 5 * 60_000, wake: wakeAt } } }), { running: true }),
     Object.assign(makeTodo('ld_wake_acting', '#todo acting wake delegated', { _agent: { state: { held: 'agent', reason: 'delegated', epoch: 1, updated: FIXED_NOW - 5 * 60_000, wake: wakeAt } } }), { acting: 'at work' }),
     makeTodo('ld_short_bell', '#todo short age delegated', {
@@ -4305,7 +4332,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     if (prevTz === undefined) delete process.env.TZ
     else process.env.TZ = prevTz
   }
-  const expectedLongLabel = '5m · 3c · 5w · $41.20 (sub $12.50) · wake 11/27 20:00'
+  const expectedLongLabel = '5m · 3c · 5w · $41.20 (sub $12.50) · wake in 24h'
   check(
     'delegated wake row html: bare age with wake class stays inline, bell preserved, and tooltip starts with full status line',
     [
@@ -4369,6 +4396,9 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       ltrDelegated.ld_unacked.marks[0].className,
       ltrDelegated.ld_unacked.marks[0].innerText,
       ltrDelegated.ld_unacked.marks[0].title,
+      ltrDelegated.ld_someday_wake.marks[0].className,
+      ltrDelegated.ld_someday_wake.marks[0].title.split('\n')[0],
+      ltrDelegated.ld_someday_wake.marks[0].title.includes('someday'),
     ],
     [
       'list-item',
@@ -4380,8 +4410,156 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       'age',
       '?',
       '?\nnot acknowledged yet',
+      'age',
+      '5m',
+      false,
     ]
   )
+
+  // RETAINED WAKE MARK ON MINUTE BEAT (__render + _start_notifier): advancing the clock updates
+  // the armed row mark's title in place through 22m -> 21m -> wake due on the same DOM node,
+  // preserving visible bare age and absolute detail lines, skipping marks without the formatter,
+  // writing title only when it changed, and doing zero redraws or item lookups
+  {
+    let beatNow = FIXED_NOW
+    class BeatLocaleDate extends RealDate {
+      constructor(...a) { super(...(a.length ? a : [beatNow])) }
+      static now() { return beatNow }
+      toLocaleString(locale, opts) { return super.toLocaleString(locale ?? 'en-US', opts ?? { timeZone: 'UTC' }) }
+    }
+    const beatItem = makeTodo('ld_beat', '#todo delegated beat row', {
+      _agent: {
+        state: {
+          held: 'agent',
+          reason: 'delegated',
+          project: true,
+          epoch: 2,
+          updated: FIXED_NOW - 5 * 60_000,
+          wake: FIXED_NOW + 22 * 60_000,
+          stats: { children: 3, workers: 5, cost: 41.2, sub: 12.5, since: FIXED_NOW - 3_600_000 },
+        },
+      },
+    })
+    const dispatched = {}
+    let redraws = 0
+    let itemLookups = 0
+    let counting = false
+    const legacyMark = Object.assign(new MarkElem('mark'), { className: 'age wake', title: 'legacy title' })
+    const widget = Object.assign(new MarkElem('div'), { id: 'w_beat', className: 'todoer-widget' })
+    const collectWakeMarks = node => {
+      const out = []
+      for (const child of node.children) {
+        if (child.tag == 'mark' && child.classList.contains('age') && child.classList.contains('wake')) out.push(child)
+        out.push(...collectWakeMarks(child))
+      }
+      return out
+    }
+    const beatCtx = {
+      console,
+      Date: BeatLocaleDate,
+      debug: () => {},
+      warn: () => {},
+      error: () => {},
+      fatal: msg => { throw new Error(msg) },
+      _replace_tags: replaceTags,
+      _: context._,
+      is_string: x => typeof x == 'string',
+      uniq: xs => [...new Set(xs)],
+      each: (xs, f) => xs.forEach(f),
+      setTimeout: () => 0,
+      sort_by: (xs, f) => xs.sort((a, b) => f(a) - f(b)),
+      _todoer: {
+        id: 'todoer',
+        store: {},
+        dependents: [],
+        _global_store: {},
+        dispatch_task: (name, fn) => { dispatched[name] = fn },
+      },
+      _items: () => { if (counting) itemLookups++; return [beatItem] },
+      _item: ref => { if (counting) itemLookups++; return ref == beatItem.id || ref == beatItem.saved_id ? beatItem : null },
+      window: { addEventListener: () => {} },
+      document: {
+        createElement: tag => new MarkElem(tag),
+        addEventListener: () => {},
+        hasFocus: () => false,
+        querySelector: () => null,
+        querySelectorAll: sel => (sel == '.todoer-widget mark.age.wake' ? [...collectWakeMarks(widget), legacyMark] : []),
+      },
+      Sortable: { dragged: null, create: (el, opts) => ({ options: opts, save() {}, sort() {}, destroy() {} }) },
+      MindBox: { get: () => '', set: () => {} },
+      navigator: { userAgent: '' },
+    }
+    vm.createContext(beatCtx)
+    vm.runInContext(picked + pick(['__render', '_start_notifier']).join('\n'), beatCtx)
+    const pinned = { store: { w_beat: { options: { delegated: true } } }, _global_store: {} }
+    beatCtx.__render(widget, pinned)
+    const list = widget.children.find(c => c.className == 'list')
+    const mark = list.children[0].children[0].children[0]
+    const expectedDetails = '11/26/2026, 7:55:00 PM\ndelegated 11/26/2026, 7:00:00 PM\nnext wake 11/26/2026, 8:22:00 PM'
+    let titleVal = mark.title
+    let titleWrites = 0
+    Object.defineProperty(mark, 'title', {
+      get: () => titleVal,
+      set: v => { titleWrites++; titleVal = v },
+    })
+    Object.assign(beatCtx, {
+      __render: () => { redraws++ },
+      _rerender_todoer_widgets: () => { redraws++ },
+      _claim_notifier: () => {},
+      _scan_notify: () => {},
+      _rows_start: () => false,
+      _start_windows: () => {},
+      _ensure_notify_listener: () => {},
+      _dnd_sync: () => {},
+      _notify_ready: () => {},
+    })
+    beatCtx._start_notifier()
+    counting = true
+
+    const initialTitle = mark.title
+    dispatched.notifier()
+    const writesAtZero = titleWrites
+    beatNow += 60_000
+    dispatched.notifier()
+    const titleAt21m = mark.title
+    const writesAt21m = titleWrites
+    beatNow += 21 * 60_000
+    dispatched.notifier()
+    const titleAtDue = mark.title
+    const writesAtDue = titleWrites
+    beatNow += 60_000
+    dispatched.notifier()
+    const titleAfterDue = mark.title
+    const writesAfterDue = titleWrites
+
+    check(
+      'delegated wake row tooltip: minute beat updates retained mark through 22m, 21m, and due on same node with unchanged details and no redraw',
+      [
+        initialTitle,
+        titleAt21m,
+        titleAtDue,
+        titleAfterDue,
+        list.children[0].children[0].children[0] === mark,
+        mark.innerText,
+        [writesAtZero, writesAt21m, writesAtDue, writesAfterDue],
+        redraws,
+        itemLookups,
+        legacyMark.title,
+      ],
+      [
+        `5m · 3c · 5w · $41.20 (sub $12.50) · wake in 22m\n${expectedDetails}`,
+        `5m · 3c · 5w · $41.20 (sub $12.50) · wake in 21m\n${expectedDetails}`,
+        `5m · 3c · 5w · $41.20 (sub $12.50) · wake due\n${expectedDetails}`,
+        `5m · 3c · 5w · $41.20 (sub $12.50) · wake due\n${expectedDetails}`,
+        true,
+        '5m',
+        [0, 1, 2, 2],
+        0,
+        0,
+        'legacy title',
+      ]
+    )
+  }
 }
 
 // ITEM META PUBLICATION (_sync_item_meta -> window._set_item_meta): publishes selected delegated
@@ -4404,7 +4582,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
   }
   vm.createContext(metaCtx)
   vm.runInContext(
-    pick(['_task_state', '_age', '_cost_text', '_stats_suffix', '_age_title', '_wake_suffix', '_busy', '_sync_item_meta']).join('\n'),
+    snoozePairConsts +
+      pick(['_task_state', '_age', '_snooze_left', '_cost_text', '_stats_suffix', '_age_title', '_wake_suffix', '_busy', '_sync_item_meta']).join('\n'),
     metaCtx
   )
   const syncMeta = vm.runInContext('_sync_item_meta', metaCtx)
@@ -4448,7 +4627,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     selectedMetaItem = delB
     syncMeta()
     const last2 = metaCalls[metaCalls.length - 1]
-    check('item meta: two delegated lists do not fight over the one map', [Object.keys(last2), last2.db.text], [['db'], '5m · 3c · 5w · $41.20 (sub $12.50) · wake 11/27 20:00'])
+    check('item meta: two delegated lists do not fight over the one map', [Object.keys(last2), last2.db.text], [['db'], '5m · 3c · 5w · $41.20 (sub $12.50) · wake in 24h'])
     check('item meta: an armed wake sets the wake flag', last2.db.wake, true)
 
     // An ordinary todo's flag follows its clock and gives way while an agent is at work on it
@@ -4470,14 +4649,31 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     check(
       'item meta: an ordinary todo carries the wake flag while it waits (also when due), not while it runs or is acted on, and not without a wake',
       [waiting, running, acting, waitingAgain, due, cleared],
-      [['1m · wake 21:00', true], ['1m · wake 21:00', false], ['1m · wake 21:00', false], ['1m · wake 21:00', true], ['2h · wake due', true], ['2h', false]]
+      [['1m · wake in 60m', true], ['1m · wake in 60m', false], ['1m · wake in 60m', false], ['1m · wake in 60m', true], ['2h · wake due', true], ['2h', false]]
     )
 
-    // Minute beat: advancing clock updates published age text
+    // Minute beat: advancing clock updates published age text and wake countdown
     metaNow += 60_000
     selectedMetaItem = delA
     syncMeta()
     check('item meta: minute beat updates age text', metaCalls[metaCalls.length - 1].da.text, '42m · 1w · $10.79 (sub)')
+    delW._global_store._agent.state.wake = metaNow + 22 * 60_000
+    selectedMetaItem = delW
+    syncMeta()
+    const wakeBefore = metaCalls[metaCalls.length - 1].dw.text
+    metaNow += 60_000
+    syncMeta()
+    const wakeAfter = metaCalls[metaCalls.length - 1].dw.text
+    delW._global_store._agent.state.wake = Number.MAX_SAFE_INTEGER
+    syncMeta()
+    const wakeSomeday = metaCalls[metaCalls.length - 1].dw
+    delete delW._global_store._agent.state.wake
+    metaNow -= 60_000
+    check(
+      'item meta: minute beat advances wake countdown and someday sentinel omits wake suffix',
+      [wakeBefore, wakeAfter, wakeSomeday.text, 'wake' in wakeSomeday],
+      ['2m · wake in 22m', '3m · wake in 21m', '3m', false]
+    )
 
     // Selecting a main-list todo clears item meta
     selectedMetaItem = mainC
@@ -4688,6 +4884,22 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     'snooze target meta: listed delegated todo keeps its existing delegated status line over stale snooze',
     [Object.keys(last()), last().dl.text, 'wake' in last().dl],
     [['dl'], '10m', false]
+  )
+  dListed._global_store._agent.state.wake = nowMs + 22 * 60_000
+  snzCtx._sync_item_meta()
+  const delWakeBefore = last().dl.text
+  nowMs += 60_000
+  dispatched.notifier()
+  const delWakeAfter = last().dl.text
+  nowMs += 21 * 60_000
+  dispatched.notifier()
+  const delWakeDue = last().dl.text
+  nowMs -= 22 * 60_000
+  delete dListed._global_store._agent.state.wake
+  check(
+    'delegated wake target meta: captured notifier minute beat advances wake countdown through wake due',
+    [delWakeBefore, delWakeAfter, delWakeDue],
+    ['10m · wake in 22m', '11m · wake in 21m', '32m · wake due']
   )
 
   // 3) Live transitions without a widget: local _snooze/_unsnooze, remote store delivery, and #todo tag removal

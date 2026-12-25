@@ -1004,14 +1004,17 @@ function __render(widget, widget_item) {
       const updated = state?.updated
       const age_now = Date.now()
       const bare_age = _age(updated, age_now)
-      const wake_suffix = _wake_suffix(state?.wake, age_now)
-      const age_label = bare_age + _stats_suffix(state?.stats) + wake_suffix
+      const wake_at = state?.wake
+      const wake_suffix = _wake_suffix(wake_at, age_now)
+      const prefix = bare_age + _stats_suffix(state?.stats)
+      const details = _age_title(updated, state?.stats, wake_at)
       const age = document.createElement('mark')
       // bare age in the row (with a drawn clock via .wake::after when a wake is armed, and `busy`
       // beside it while an agent is at work on the item: _busy); full status line first in the tooltip
       age.className = wake_suffix ? (_busy(item) ? 'age wake busy' : 'age wake') : 'age'
       age.innerText = bare_age
-      age.title = age_label + '\n' + _age_title(updated, state?.stats, state?.wake)
+      age.title = prefix + wake_suffix + '\n' + details
+      if (wake_suffix) age._wake_title = now => prefix + _wake_suffix(wake_at, now) + '\n' + details
       div.prepend(age, ' ')
     } else if (snoozed) {
       const mark = _snooze_mark(snooze_store, Date.now())
@@ -5390,19 +5393,17 @@ function _age_title(updated, stats, wake = undefined) {
   return lines.join('\n')
 }
 
-// a project's next wake as a row suffix (the projection's `wake`, the vault's project design
-// 2.10): ` · wake 18:14` for a wake later today, ` · wake 10/1 18:14` on another day, ` · wake due` when
-// rendered after its deadline (the suffix describes the clock at render time; the bridge's tick
-// clears the wake as it claims the turn); nothing without one; the browser's zone (the owner's,
-// assumed the bridge host's). Without it a project between turns looked like one mid-turn:
-// `[working]` with no run in `#vault` (the owner, 2026-09-30)
+// a delegated todo's next wake as a suffix (the projection's `wake`, the vault's project design
+// 2.10): ` · wake in <left>` in the list's one-unit future format via `_snooze_left(wake, now)`
+// (`<1m`, `5m`, `2h`, `3d`; rounded up), ` · wake due` at or after its deadline (the suffix
+// describes the clock at render time; the bridge's tick clears the wake as it claims the turn),
+// and nothing without a finite positive wake or for snooze's `SNOOZE_SOMEDAY` sentinel. Without it
+// a project between turns looked like one mid-turn: `[working]` with no run in `#vault` (the owner,
+// 2026-09-30)
 function _wake_suffix(wake, now) {
-  if (typeof wake != 'number' || !(wake > 0)) return ''
+  if (!(typeof wake == 'number' && Number.isFinite(wake) && wake > 0) || _is_someday(wake)) return ''
   if (wake <= now) return ' · wake due'
-  const at = new Date(wake), today = new Date(now)
-  const hhmm = String(at.getHours()).padStart(2, '0') + ':' + String(at.getMinutes()).padStart(2, '0')
-  const same_day = at.getFullYear() == today.getFullYear() && at.getMonth() == today.getMonth() && at.getDate() == today.getDate()
-  return ' · wake ' + (same_day ? hhmm : `${at.getMonth() + 1}/${at.getDate()} ${hhmm}`)
+  return ' · wake in ' + _snooze_left(wake, now)
 }
 
 // whether an agent is at work on the item now: it runs or carries an agent's mark, which is what
@@ -8970,6 +8971,14 @@ function _start_notifier() {
       _claim_notifier(true)
       _scan_notify()
       _rows_start()
+      if (typeof document != 'undefined' && typeof document.querySelectorAll == 'function') {
+        const now = Date.now()
+        for (const mark of document.querySelectorAll('.todoer-widget mark.age.wake')) {
+          if (typeof mark._wake_title != 'function') continue
+          const title = mark._wake_title(now)
+          if (mark.title !== title) mark.title = title
+        }
+      }
       if (typeof _sync_item_meta == 'function') _sync_item_meta()
     },
     NOTIFIER_REFRESH_MS,
