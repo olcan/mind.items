@@ -7,6 +7,8 @@
 // the tag. The helpers are evaluated from the source under a stub environment whose
 // `_replace_tags` applies the pattern over the raw text with the app's tag delimiter (the real
 // helper also skips code blocks and html; not exercised here).
+// prerequisites: sibling external/mind.page checkout (src/util.js) and vendored Sortable 1.15.0
+//   in VENDOR_DIR (default ~/.cache/mindpage/vendor; populate via: node external/mind.page/tests/e2e/vendor.mjs fill)
 // run: node external/mind.items/tests/todoer_test.js
 const fs = require('fs')
 const path = require('path')
@@ -75,6 +77,7 @@ const context = {
   crypto: { getRandomValues: a => a.fill(7) },
   Sortable: { dragged: null }, // the row of the pending press, as Sortable exposes it
   window: {}, // the app's seams (the wiki links rows install them)
+  Event,
   PointerEvent: class {}, // present: the grab follows the touch through pointer events
   _: { // lodash, as the app has it
     escape: s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])),
@@ -141,6 +144,8 @@ const picked =
     '_run_deferred_renders',
     '_sideways',
     '_grab_on_sideways_touch',
+    '_cancel_todo_drag',
+    '_touch_watch',
     '_delegated_view',
     '_clear_pending',
     '_rerender_todoer_widgets',
@@ -299,7 +304,7 @@ const picked =
   consts +
   src.match(/\nasync function _enqueue_command\([^\n]*\) \{[\s\S]*?\n\}\n/)[0]
 vm.runInContext(picked, context)
-const { _run_deferred_renders, _order_save_step, _sweep_step, _corpus_current, _resume_hold, _held, _sweep_delay, _on_welcome, _unsnooze_for_bell, _task_list, _age, _snooze_left, _parse_score, _strip_score_span, _display_snippet, _cost_text, _stats_suffix, _age_title, _wake_suffix, _set_marker, _marker_of, _link_marker, _decorate_row, _row_label, _review_anchor_builder, _extract_todo_snippet, _todo_line, _delegated_view, _enqueue_command, _merged_order, _order_blocked, _suppress_touch_context_menu, _sideways, _grab_on_sideways_touch, _on_command_delegate, _on_command_takeback, _delegate_created, _wait_for_save, _link_urls, _on_command_notify, _parse_notify, _notify_setting, _notify_gate, _vault_replies, _reply_line, _notify_reply, _item_writes, _item_visible, _item_preview, _item_notify_step, _notify_item, _notify_items, _on_item_change, _state_key, _notify_step, _notify_change, _unsnooze_step, _notify_unsnooze, _notify_test, _unsnooze, _snooze_close, _snooze, _on_snooze_notify, _snooze_hint, _notification_of, _select_item, _notifier_parse, _notifier_step, _claim_notifier, _notifier_elected, _release_notifier, _start_notifier, _notify_children, _scan_notify, _on_global_store_change } = context
+const { _run_deferred_renders, _order_save_step, _sweep_step, _corpus_current, _resume_hold, _held, _sweep_delay, _on_welcome, _unsnooze_for_bell, _task_list, _age, _snooze_left, _parse_score, _strip_score_span, _display_snippet, _cost_text, _stats_suffix, _age_title, _wake_suffix, _set_marker, _marker_of, _link_marker, _decorate_row, _row_label, _review_anchor_builder, _extract_todo_snippet, _todo_line, _delegated_view, _enqueue_command, _merged_order, _order_blocked, _suppress_touch_context_menu, _sideways, _grab_on_sideways_touch, _cancel_todo_drag, _touch_watch, _on_command_delegate, _on_command_takeback, _delegate_created, _wait_for_save, _link_urls, _on_command_notify, _parse_notify, _notify_setting, _notify_gate, _vault_replies, _reply_line, _notify_reply, _item_writes, _item_visible, _item_preview, _item_notify_step, _notify_item, _notify_items, _on_item_change, _state_key, _notify_step, _notify_change, _unsnooze_step, _notify_unsnooze, _notify_test, _unsnooze, _snooze_close, _snooze, _on_snooze_notify, _snooze_hint, _notification_of, _select_item, _notifier_parse, _notifier_step, _claim_notifier, _notifier_elected, _release_notifier, _start_notifier, _notify_children, _scan_notify, _on_global_store_change } = context
 const TODOER_VERSION = vm.runInContext('TODOER_VERSION', context) // a const is not a context property
 const HGRAB_RADIUS = vm.runInContext('HGRAB_RADIUS', context)
 const HGRAB_RATIO = vm.runInContext('HGRAB_RATIO', context)
@@ -494,19 +499,43 @@ check(
   _stats_suffix({ workers: 2, cost: 14.5, agents: [['worker', 'claude-fable-5-2', 2, 14.5, 0, 0]] }),
   ' · 2w · $14.50'
 )
-// the wake suffix (the vault's project design 2.10): a project's next wake in the browser's local
-// time, so a project between turns is told apart from one mid-turn; the rows pin the zone (`now` is
-// 2023-11-14 22:13 UTC, 14:13 in Los Angeles): the day boundary is the LOCAL one
+// the wake suffix (the vault's project design 2.10): a delegated todo's next wake as time left
+// via `_snooze_left(wake, now)` (one unit, rounded up), ` · wake due` at or after the deadline,
+// and nothing without a finite positive wake or for snooze's `SNOOZE_SOMEDAY` sentinel
 const tz = process.env.TZ
 process.env.TZ = 'UTC'
-check('wake: none', _wake_suffix(undefined, now), '')
-check('wake: not a time', _wake_suffix('soon', now), '')
-check('wake: later today', _wake_suffix(now + 3_600_000, now), ' · wake 23:13')
-check('wake: another day', _wake_suffix(now + 3 * 3_600_000, now), ' · wake 11/15 01:13')
-check('wake: due (rendered after the deadline)', _wake_suffix(now - 1000, now), ' · wake due')
+check(
+  'wake: absent or invalid',
+  [undefined, null, 0, -1000, NaN, Infinity, 'soon', true].map(t => _wake_suffix(t, now)),
+  ['', '', '', '', '', '', '', '']
+)
+check(
+  'wake: someday sentinel never reads wake in someday',
+  [_wake_suffix(Number.MAX_SAFE_INTEGER, now), _wake_suffix(Number.MAX_SAFE_INTEGER, now).includes('someday')],
+  ['', false]
+)
+check(
+  'wake: under a minute',
+  [now + 1, now + 30_000, now + 59_999].map(t => _wake_suffix(t, now)),
+  [' · wake in <1m', ' · wake in <1m', ' · wake in <1m']
+)
+check(
+  'wake: later today (one-unit rounded up)',
+  [now + 5 * 60_000, now + 22 * 60_000, now + 3_600_000, now + 3 * 3_600_000, now + 22 * 3_600_000 + 6 * 60_000].map(t => _wake_suffix(t, now)),
+  [' · wake in 5m', ' · wake in 22m', ' · wake in 60m', ' · wake in 3h', ' · wake in 23h']
+)
+check(
+  'wake: days away',
+  [now + 24 * 3_600_000, now + 24 * 3_600_000 + 1, now + 3 * 86_400_000].map(t => _wake_suffix(t, now)),
+  [' · wake in 24h', ' · wake in 2d', ' · wake in 3d']
+)
+check(
+  'wake: at deadline and after it (wake due)',
+  [now, now - 1, now - 1000].map(t => _wake_suffix(t, now)),
+  [' · wake due', ' · wake due', ' · wake due']
+)
 process.env.TZ = 'America/Los_Angeles'
-check('wake: the local day, not the UTC one', _wake_suffix(now + 3 * 3_600_000, now), ' · wake 17:13')
-check('wake: another local day', _wake_suffix(now + 12 * 3_600_000, now), ' · wake 11/15 02:13')
+check('wake: zone-independent time left', [_wake_suffix(now + 3 * 3_600_000, now), _wake_suffix(now + 3 * 86_400_000, now)], [' · wake in 3h', ' · wake in 3d'])
 if (tz === undefined) delete process.env.TZ
 else process.env.TZ = tz
 
@@ -3932,6 +3961,212 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
   _grab_on_sideways_touch({ addEventListener: (type, fn) => (legacy[type] = fn) })
   context.PointerEvent = PointerEvent
   check('grab: without pointer events nothing is installed (the delayed drag only)', Object.keys(legacy), [])
+
+  // Multi-touch watch + sideways re-press guard + narrowed mouse guard + simplified rearm (two_finger)
+  {
+    const winHandlers = new Map()
+    const winOpts = new Map()
+    const docHandlers = new Map()
+    const savedWin = context.window
+    const savedDoc = context.document
+    const mkTarget = (map, optMap) => ({
+      addEventListener(type, fn, opt) {
+        if (!map.has(type)) map.set(type, [])
+        map.get(type).push(fn)
+        if (optMap) optMap.set(type, opt)
+      },
+    })
+    const fakeDoc = Object.assign(mkTarget(docHandlers, null), { visibilityState: 'visible' })
+    const fakeWin = mkTarget(winHandlers, winOpts)
+    const widgetNode = { closest: s => (s == '.todoer-widget' ? widgetNode : null) }
+    const widgetText = { parentElement: widgetNode }
+    const proseNode = { closest: () => null }
+    context.window = fakeWin
+    context.document = fakeDoc
+    const emitWin = (type, ev = {}) => {
+      const e = { type, target: fakeWin, isTrusted: true, detail: 1, defaultPrevented: false, stopped: false, immediateStopped: false, preventDefault() { this.defaultPrevented = true }, stopPropagation() { this.stopped = true }, stopImmediatePropagation() { this.immediateStopped = true }, ...ev }
+      for (const fn of winHandlers.get(type) ?? []) fn(e)
+      return e
+    }
+    const emitDoc = (type, ev = {}) => {
+      for (const fn of docHandlers.get(type) ?? []) fn(ev)
+    }
+
+    const w1 = _touch_watch()
+    const w2 = _touch_watch()
+    check('touch watch: singleton per window with passive capture touchstart/pointerdown/lifecycle only (no end or keydown listeners)', [
+      w1 === w2,
+      winHandlers.get('touchstart').length,
+      winOpts.get('touchstart'),
+      winOpts.get('pointerdown'),
+      winOpts.get('blur'),
+      winOpts.get('pagehide'),
+      winOpts.get('mousedown'),
+      winOpts.get('click'),
+      ['touchend', 'touchcancel', 'pointerup', 'pointercancel', 'keydown'].map(t => winHandlers.has(t)),
+    ], [
+      true, 1,
+      { capture: true, passive: true },
+      { capture: true, passive: true },
+      { capture: true, passive: true },
+      { capture: true, passive: true },
+      true, true,
+      [false, false, false, false, false],
+    ])
+
+    // Re-register list grabber against this watch (cached once at registration, never calling _touch_watch on moves)
+    const gHandlers = {}
+    const gList = { addEventListener: (type, fn) => (gHandlers[type] = fn) }
+    const gCalls = []
+    const gRow = { parentNode: gList, classList: { contains: () => false } }
+    const gSortable = {
+      el: gList,
+      options: { delay: 250, chosenClass: 'chosen' },
+      option(name, val) { if (val === undefined) return this.options[name]; this.options[name] = val; gCalls.push(['option', name, val]) },
+      _disableDelayedDrag: () => gCalls.push(['_disableDelayedDrag']),
+      _onDrop: (...a) => gCalls.push(['_onDrop', ...a]),
+      _onTapStart: e => gCalls.push(['_onTapStart', e.clientX, e.clientY]),
+    }
+    gList.sortable = gSortable
+    _grab_on_sideways_touch(gList, w1)
+    const savedCancelFn = w1.cancel
+    let cancelRewrites = 0
+    Object.defineProperty(w1, 'cancel', {
+      configurable: true,
+      get() { return savedCancelFn },
+      set() { cancelRewrites++ },
+    })
+    const gTouchMove = () => { const e = { cancelable: true, prevented: false, preventDefault() { this.prevented = true } }; gHandlers.touchmove(e); return e.prevented }
+    const gPtr = (type, x, y, extra = {}) => {
+      const e = { type, pointerType: 'touch', pointerId: 1, isPrimary: true, clientX: x, clientY: y, target: widgetNode, ...extra }
+      emitWin(type, e)
+      gHandlers[type]?.(e)
+    }
+
+    // 1. Grabbed row + off-list 2nd finger (touchstart >= 2) clears grabbed, cancels synchronously once with Event('touchcancel'), never rewrites w.cancel on moves
+    Sortable.dragged = gRow
+    gList._todoer_touch_press = true
+    gPtr('pointerdown', 100, 50)
+    emitWin('touchstart', { target: widgetNode, touches: [{ id: 1, target: widgetNode }] })
+    gPtr('pointermove', 112, 50) // triggers sideways grab
+    const prevBeforeSecond = gTouchMove()
+    gCalls.length = 0
+    gList._todoer_touch_press = true
+    Sortable.dragged = gRow
+    emitWin('touchstart', { target: proseNode, touches: [{ id: 1, target: widgetNode }, { id: 2, target: proseNode }] })
+    const prevAfterOffListSecond = gTouchMove()
+    const dropEv = gCalls[1]?.[1]
+    check('grab + watch: off-list 2nd finger clears grabbed, cancels once with Event(touchcancel), and moves never rewrite w.cancel', [
+      prevBeforeSecond, prevAfterOffListSecond, gCalls.map(c => c[0]), dropEv?.type, typeof dropEv?.stopPropagation, cancelRewrites,
+    ], [
+      true, false, ['_disableDelayedDrag', '_onDrop'], 'touchcancel', 'function', 0,
+    ])
+    Object.defineProperty(w1, 'cancel', { configurable: true, writable: true, value: savedCancelFn })
+
+    // 2. Stale moves after partial lift grab nothing; fresh single/primary press after lost end rearms and grabs cleanly
+    gCalls.length = 0
+    Sortable.dragged = gRow
+    gHandlers.pointerdown({ type: 'pointerdown', pointerType: 'touch', pointerId: 3, isPrimary: false, clientX: 100, clientY: 50, target: widgetNode })
+    gHandlers.pointermove({ type: 'pointermove', pointerType: 'touch', pointerId: 3, clientX: 120, clientY: 50 })
+    const staleBlockedAfterPartialLift = [gCalls.length, gTouchMove()]
+    // Lost end: no touchend/pointerup ever arrives; fresh primary pointerdown rearms and allows a real sideways grab
+    gPtr('pointerdown', 100, 50, { pointerId: 4 })
+    gPtr('pointermove', 115, 50, { pointerId: 4 })
+    const freshGrabAfterLostEnd = [gCalls.some(c => c[0] === '_onTapStart'), gTouchMove()]
+    gHandlers.pointerup({ pointerId: 4 })
+    check('touch watch: stale moves after partial lift stay blocked; fresh press after lost end rearms and grabs', [
+      staleBlockedAfterPartialLift, freshGrabAfterLostEnd,
+    ], [[0, false], [true, true]])
+
+    // 3. Narrowed mouse guard: unrelated prose pinch (staggered, simultaneous, and after solo widget tap) does NOT arm;
+    //    widget-involved pairs (simultaneous, off-list-first, text-node target, active press) DO arm, suppress trusted pointer clicks,
+    //    pass scripted (isTrusted===false) & keyboard/assistive (detail===0), ignore keydown, and retire on associated click / fresh press / interruption
+    Sortable.dragged = null
+    gList._todoer_touch_press = false
+    // Prior solo tap on widget, then unrelated simultaneous prose pinch AND staggered prose pinch
+    emitWin('pointerdown', { pointerType: 'touch', pointerId: 10, isPrimary: true, target: widgetNode })
+    emitWin('touchstart', { target: widgetNode, touches: [{ id: 10, target: widgetNode }] })
+    emitWin('touchstart', { target: proseNode, touches: [{ id: 11, target: proseNode }, { id: 12, target: proseNode }] })
+    const proseSimTrusted = emitWin('click', { target: proseNode, isTrusted: true, detail: 1 }).defaultPrevented
+    const proseSimScripted = emitWin('click', { target: proseNode, isTrusted: false, detail: 0 }).defaultPrevented
+    emitWin('pointerdown', { pointerType: 'touch', pointerId: 13, isPrimary: true, target: proseNode })
+    emitWin('pointerdown', { pointerType: 'touch', pointerId: 14, isPrimary: false, target: proseNode })
+    const proseStagTrusted = emitWin('click', { target: proseNode, isTrusted: true, detail: 1 }).defaultPrevented
+
+    // Off-list-first pair (finger 1 on prose, finger 2 on widget text node) arms guard
+    emitWin('pointerdown', { pointerType: 'touch', pointerId: 15, isPrimary: true, target: proseNode })
+    emitWin('pointerdown', { pointerType: 'touch', pointerId: 16, isPrimary: false, target: widgetText })
+    // Scripted activation (bell.click / MouseEvent with isTrusted: false, detail 0 or 1, click or mousedown) & keyboard/assistive click (isTrusted: true, detail: 0) PASS without retiring guard
+    const scriptedPass = emitWin('click', { target: proseNode, isTrusted: false, detail: 0 }).defaultPrevented
+    const scriptedDetail1Pass = emitWin('click', { target: proseNode, isTrusted: false, detail: 1 }).defaultPrevented
+    const scriptedMdPass = emitWin('mousedown', { target: proseNode, isTrusted: false, detail: 1 }).defaultPrevented
+    const detailZeroPass = emitWin('click', { target: proseNode, isTrusted: true, detail: 0 }).defaultPrevented
+    // Blanket keydown does NOT retire guard
+    emitWin('keydown', { key: 'Enter' })
+    // Compatibility mousedown (outside widget) suppressed without retiring; associated click suppressed AND retires guard!
+    const mdRetarget = emitWin('mousedown', { target: proseNode, button: 0, isTrusted: true, detail: 1 })
+    const clkRetarget = emitWin('click', { target: proseNode, button: 0, isTrusted: true, detail: 1 })
+    const nextClickAfterRetire = emitWin('click', { target: proseNode, button: 0, isTrusted: true, detail: 1 }).defaultPrevented
+
+    // Simultaneous start (prose + widget) arms guard; retired by fresh touch(1), mouse pointerdown, and interruptions
+    emitWin('touchstart', { target: proseNode, touches: [{ id: 20, target: proseNode }, { id: 21, target: widgetNode }] })
+    emitWin('pointerdown', { pointerType: 'mouse', pointerId: 30, isPrimary: true, target: proseNode })
+    const clkAfterMouse = emitWin('click', { target: proseNode, isTrusted: true, detail: 1 }).defaultPrevented
+
+    emitWin('touchstart', { target: proseNode, touches: [{ id: 22, target: proseNode }, { id: 23, target: widgetNode }] })
+    emitWin('touchstart', { target: proseNode, touches: [{ id: 24, target: proseNode }] })
+    const clkAfterSingleTouch = emitWin('click', { target: proseNode, isTrusted: true, detail: 1 }).defaultPrevented
+
+    emitWin('touchstart', { target: proseNode, touches: [{ id: 25, target: proseNode }, { id: 26, target: widgetNode }] })
+    emitWin('blur', { target: { tagName: 'INPUT' } })
+    const stillArmedOnChildBlur = emitWin('mousedown', { target: proseNode, isTrusted: true, detail: 1 }).defaultPrevented
+    emitWin('blur', { target: fakeWin })
+    const clkAfterWinBlur = emitWin('click', { target: proseNode, isTrusted: true, detail: 1 }).defaultPrevented
+
+    emitWin('touchstart', { target: proseNode, touches: [{ id: 27, target: proseNode }, { id: 28, target: widgetNode }] })
+    emitWin('pagehide')
+    const clkAfterPageHide = emitWin('click', { target: proseNode, isTrusted: true, detail: 1 }).defaultPrevented
+
+    emitWin('touchstart', { target: proseNode, touches: [{ id: 29, target: proseNode }, { id: 30, target: widgetNode }] })
+    fakeDoc.visibilityState = 'hidden'
+    emitDoc('visibilitychange')
+    fakeDoc.visibilityState = 'visible'
+    const clkAfterHidden = emitWin('click', { target: proseNode, isTrusted: true, detail: 1 }).defaultPrevented
+
+    check('touch watch: narrowed mouse guard (prose pinch untouched; widget/off-list-first/simultaneous armed; scripted & detail===0 pass; keydown ignored; retires on click/fresh press/interruption)', {
+      unrelatedPinch: [proseSimTrusted, proseSimScripted, proseStagTrusted],
+      passWhileArmed: [scriptedPass, scriptedDetail1Pass, scriptedMdPass, detailZeroPass],
+      compatAndRetire: [mdRetarget.defaultPrevented && mdRetarget.stopped, clkRetarget.defaultPrevented && clkRetarget.stopped, nextClickAfterRetire],
+      retirePaths: [clkAfterMouse, clkAfterSingleTouch, stillArmedOnChildBlur, clkAfterWinBlur, clkAfterPageHide, clkAfterHidden],
+    }, {
+      unrelatedPinch: [false, false, false],
+      passWhileArmed: [false, false, false, false],
+      compatAndRetire: [true, true, false],
+      retirePaths: [false, false, true, false, false, false],
+    })
+
+    // 4. Pending press + off-list nonprimary pointerdown blocks sideways re-press; on-list nonprimary clears grabbed
+    gCalls.length = 0
+    Sortable.dragged = gRow
+    gList._todoer_touch_press = false // test pure sideways re-press guard without cancel clearing Sortable.dragged
+    gPtr('pointerdown', 100, 50)
+    emitWin('pointerdown', { pointerType: 'touch', pointerId: 2, isPrimary: false, target: proseNode })
+    gHandlers.pointermove({ type: 'pointermove', pointerType: 'touch', pointerId: 1, clientX: 120, clientY: 50 })
+    const blockedAfterOffListPtr = gCalls.length
+    // On-list nonprimary pointerdown clears grabbed
+    gPtr('pointerdown', 100, 50)
+    gPtr('pointermove', 115, 50)
+    const grabbedBeforeOnList = gTouchMove()
+    gPtr('pointerdown', 160, 50, { pointerId: 2, isPrimary: false })
+    const grabbedAfterOnList = gTouchMove()
+    check('grab + watch: off-list nonprimary blocks sideways re-press; on-list nonprimary clears grabbed', [
+      blockedAfterOffListPtr, grabbedBeforeOnList, grabbedAfterOnList,
+    ], [0, true, false])
+
+    context.window = savedWin
+    context.document = savedDoc
+    Sortable.dragged = null
+  }
 }
 
 // SNOOZED LIST TIME-LEFT MARK (__render, 2026-11-26): each snoozed row starts with mark.age
@@ -4276,6 +4511,9 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     makeTodo('ld_due_wake', '#todo due wake delegated', {
       _agent: { state: { held: 'agent', reason: 'delegated', epoch: 1, updated: FIXED_NOW - 5 * 60_000, wake: FIXED_NOW - 1000 } },
     }),
+    makeTodo('ld_someday_wake', '#todo someday wake delegated', {
+      _agent: { state: { held: 'agent', reason: 'delegated', epoch: 1, updated: FIXED_NOW - 5 * 60_000, wake: Number.MAX_SAFE_INTEGER } },
+    }),
     Object.assign(makeTodo('ld_wake_running', '#todo running wake delegated', { _agent: { state: { held: 'agent', reason: 'delegated', epoch: 1, updated: FIXED_NOW - 5 * 60_000, wake: wakeAt } } }), { running: true }),
     Object.assign(makeTodo('ld_wake_acting', '#todo acting wake delegated', { _agent: { state: { held: 'agent', reason: 'delegated', epoch: 1, updated: FIXED_NOW - 5 * 60_000, wake: wakeAt } } }), { acting: 'at work' }),
     makeTodo('ld_short_bell', '#todo short age delegated', {
@@ -4305,7 +4543,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     if (prevTz === undefined) delete process.env.TZ
     else process.env.TZ = prevTz
   }
-  const expectedLongLabel = '5m · 3c · 5w · $41.20 (sub $12.50) · wake 11/27 20:00'
+  const expectedLongLabel = '5m · 3c · 5w · $41.20 (sub $12.50) · wake in 24h'
   check(
     'delegated wake row html: bare age with wake class stays inline, bell preserved, and tooltip starts with full status line',
     [
@@ -4369,6 +4607,9 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       ltrDelegated.ld_unacked.marks[0].className,
       ltrDelegated.ld_unacked.marks[0].innerText,
       ltrDelegated.ld_unacked.marks[0].title,
+      ltrDelegated.ld_someday_wake.marks[0].className,
+      ltrDelegated.ld_someday_wake.marks[0].title.split('\n')[0],
+      ltrDelegated.ld_someday_wake.marks[0].title.includes('someday'),
     ],
     [
       'list-item',
@@ -4380,8 +4621,156 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       'age',
       '?',
       '?\nnot acknowledged yet',
+      'age',
+      '5m',
+      false,
     ]
   )
+
+  // RETAINED WAKE MARK ON MINUTE BEAT (__render + _start_notifier): advancing the clock updates
+  // the armed row mark's title in place through 22m -> 21m -> wake due on the same DOM node,
+  // preserving visible bare age and absolute detail lines, skipping marks without the formatter,
+  // writing title only when it changed, and doing zero redraws or item lookups
+  {
+    let beatNow = FIXED_NOW
+    class BeatLocaleDate extends RealDate {
+      constructor(...a) { super(...(a.length ? a : [beatNow])) }
+      static now() { return beatNow }
+      toLocaleString(locale, opts) { return super.toLocaleString(locale ?? 'en-US', opts ?? { timeZone: 'UTC' }) }
+    }
+    const beatItem = makeTodo('ld_beat', '#todo delegated beat row', {
+      _agent: {
+        state: {
+          held: 'agent',
+          reason: 'delegated',
+          project: true,
+          epoch: 2,
+          updated: FIXED_NOW - 5 * 60_000,
+          wake: FIXED_NOW + 22 * 60_000,
+          stats: { children: 3, workers: 5, cost: 41.2, sub: 12.5, since: FIXED_NOW - 3_600_000 },
+        },
+      },
+    })
+    const dispatched = {}
+    let redraws = 0
+    let itemLookups = 0
+    let counting = false
+    const legacyMark = Object.assign(new MarkElem('mark'), { className: 'age wake', title: 'legacy title' })
+    const widget = Object.assign(new MarkElem('div'), { id: 'w_beat', className: 'todoer-widget' })
+    const collectWakeMarks = node => {
+      const out = []
+      for (const child of node.children) {
+        if (child.tag == 'mark' && child.classList.contains('age') && child.classList.contains('wake')) out.push(child)
+        out.push(...collectWakeMarks(child))
+      }
+      return out
+    }
+    const beatCtx = {
+      console,
+      Date: BeatLocaleDate,
+      debug: () => {},
+      warn: () => {},
+      error: () => {},
+      fatal: msg => { throw new Error(msg) },
+      _replace_tags: replaceTags,
+      _: context._,
+      is_string: x => typeof x == 'string',
+      uniq: xs => [...new Set(xs)],
+      each: (xs, f) => xs.forEach(f),
+      setTimeout: () => 0,
+      sort_by: (xs, f) => xs.sort((a, b) => f(a) - f(b)),
+      _todoer: {
+        id: 'todoer',
+        store: {},
+        dependents: [],
+        _global_store: {},
+        dispatch_task: (name, fn) => { dispatched[name] = fn },
+      },
+      _items: () => { if (counting) itemLookups++; return [beatItem] },
+      _item: ref => { if (counting) itemLookups++; return ref == beatItem.id || ref == beatItem.saved_id ? beatItem : null },
+      window: { addEventListener: () => {} },
+      document: {
+        createElement: tag => new MarkElem(tag),
+        addEventListener: () => {},
+        hasFocus: () => false,
+        querySelector: () => null,
+        querySelectorAll: sel => (sel == '.todoer-widget mark.age.wake' ? [...collectWakeMarks(widget), legacyMark] : []),
+      },
+      Sortable: { dragged: null, create: (el, opts) => ({ options: opts, save() {}, sort() {}, destroy() {} }) },
+      MindBox: { get: () => '', set: () => {} },
+      navigator: { userAgent: '' },
+    }
+    vm.createContext(beatCtx)
+    vm.runInContext(picked + pick(['__render', '_start_notifier']).join('\n'), beatCtx)
+    const pinned = { store: { w_beat: { options: { delegated: true } } }, _global_store: {} }
+    beatCtx.__render(widget, pinned)
+    const list = widget.children.find(c => c.className == 'list')
+    const mark = list.children[0].children[0].children[0]
+    const expectedDetails = '11/26/2026, 7:55:00 PM\ndelegated 11/26/2026, 7:00:00 PM\nnext wake 11/26/2026, 8:22:00 PM'
+    let titleVal = mark.title
+    let titleWrites = 0
+    Object.defineProperty(mark, 'title', {
+      get: () => titleVal,
+      set: v => { titleWrites++; titleVal = v },
+    })
+    Object.assign(beatCtx, {
+      __render: () => { redraws++ },
+      _rerender_todoer_widgets: () => { redraws++ },
+      _claim_notifier: () => {},
+      _scan_notify: () => {},
+      _rows_start: () => false,
+      _start_windows: () => {},
+      _ensure_notify_listener: () => {},
+      _dnd_sync: () => {},
+      _notify_ready: () => {},
+    })
+    beatCtx._start_notifier()
+    counting = true
+
+    const initialTitle = mark.title
+    dispatched.notifier()
+    const writesAtZero = titleWrites
+    beatNow += 60_000
+    dispatched.notifier()
+    const titleAt21m = mark.title
+    const writesAt21m = titleWrites
+    beatNow += 21 * 60_000
+    dispatched.notifier()
+    const titleAtDue = mark.title
+    const writesAtDue = titleWrites
+    beatNow += 60_000
+    dispatched.notifier()
+    const titleAfterDue = mark.title
+    const writesAfterDue = titleWrites
+
+    check(
+      'delegated wake row tooltip: minute beat updates retained mark through 22m, 21m, and due on same node with unchanged details and no redraw',
+      [
+        initialTitle,
+        titleAt21m,
+        titleAtDue,
+        titleAfterDue,
+        list.children[0].children[0].children[0] === mark,
+        mark.innerText,
+        [writesAtZero, writesAt21m, writesAtDue, writesAfterDue],
+        redraws,
+        itemLookups,
+        legacyMark.title,
+      ],
+      [
+        `5m · 3c · 5w · $41.20 (sub $12.50) · wake in 22m\n${expectedDetails}`,
+        `5m · 3c · 5w · $41.20 (sub $12.50) · wake in 21m\n${expectedDetails}`,
+        `5m · 3c · 5w · $41.20 (sub $12.50) · wake due\n${expectedDetails}`,
+        `5m · 3c · 5w · $41.20 (sub $12.50) · wake due\n${expectedDetails}`,
+        true,
+        '5m',
+        [0, 1, 2, 2],
+        0,
+        0,
+        'legacy title',
+      ]
+    )
+  }
 }
 
 // ITEM META PUBLICATION (_sync_item_meta -> window._set_item_meta): publishes selected delegated
@@ -4404,7 +4793,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
   }
   vm.createContext(metaCtx)
   vm.runInContext(
-    pick(['_task_state', '_age', '_cost_text', '_stats_suffix', '_age_title', '_wake_suffix', '_busy', '_sync_item_meta']).join('\n'),
+    snoozePairConsts +
+      pick(['_task_state', '_age', '_snooze_left', '_cost_text', '_stats_suffix', '_age_title', '_wake_suffix', '_busy', '_sync_item_meta']).join('\n'),
     metaCtx
   )
   const syncMeta = vm.runInContext('_sync_item_meta', metaCtx)
@@ -4448,7 +4838,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     selectedMetaItem = delB
     syncMeta()
     const last2 = metaCalls[metaCalls.length - 1]
-    check('item meta: two delegated lists do not fight over the one map', [Object.keys(last2), last2.db.text], [['db'], '5m · 3c · 5w · $41.20 (sub $12.50) · wake 11/27 20:00'])
+    check('item meta: two delegated lists do not fight over the one map', [Object.keys(last2), last2.db.text], [['db'], '5m · 3c · 5w · $41.20 (sub $12.50) · wake in 24h'])
     check('item meta: an armed wake sets the wake flag', last2.db.wake, true)
 
     // An ordinary todo's flag follows its clock and gives way while an agent is at work on it
@@ -4470,14 +4860,31 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     check(
       'item meta: an ordinary todo carries the wake flag while it waits (also when due), not while it runs or is acted on, and not without a wake',
       [waiting, running, acting, waitingAgain, due, cleared],
-      [['1m · wake 21:00', true], ['1m · wake 21:00', false], ['1m · wake 21:00', false], ['1m · wake 21:00', true], ['2h · wake due', true], ['2h', false]]
+      [['1m · wake in 60m', true], ['1m · wake in 60m', false], ['1m · wake in 60m', false], ['1m · wake in 60m', true], ['2h · wake due', true], ['2h', false]]
     )
 
-    // Minute beat: advancing clock updates published age text
+    // Minute beat: advancing clock updates published age text and wake countdown
     metaNow += 60_000
     selectedMetaItem = delA
     syncMeta()
     check('item meta: minute beat updates age text', metaCalls[metaCalls.length - 1].da.text, '42m · 1w · $10.79 (sub)')
+    delW._global_store._agent.state.wake = metaNow + 22 * 60_000
+    selectedMetaItem = delW
+    syncMeta()
+    const wakeBefore = metaCalls[metaCalls.length - 1].dw.text
+    metaNow += 60_000
+    syncMeta()
+    const wakeAfter = metaCalls[metaCalls.length - 1].dw.text
+    delW._global_store._agent.state.wake = Number.MAX_SAFE_INTEGER
+    syncMeta()
+    const wakeSomeday = metaCalls[metaCalls.length - 1].dw
+    delete delW._global_store._agent.state.wake
+    metaNow -= 60_000
+    check(
+      'item meta: minute beat advances wake countdown and someday sentinel omits wake suffix',
+      [wakeBefore, wakeAfter, wakeSomeday.text, 'wake' in wakeSomeday],
+      ['2m · wake in 22m', '3m · wake in 21m', '3m', false]
+    )
 
     // Selecting a main-list todo clears item meta
     selectedMetaItem = mainC
@@ -4688,6 +5095,22 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     'snooze target meta: listed delegated todo keeps its existing delegated status line over stale snooze',
     [Object.keys(last()), last().dl.text, 'wake' in last().dl],
     [['dl'], '10m', false]
+  )
+  dListed._global_store._agent.state.wake = nowMs + 22 * 60_000
+  snzCtx._sync_item_meta()
+  const delWakeBefore = last().dl.text
+  nowMs += 60_000
+  dispatched.notifier()
+  const delWakeAfter = last().dl.text
+  nowMs += 21 * 60_000
+  dispatched.notifier()
+  const delWakeDue = last().dl.text
+  nowMs -= 22 * 60_000
+  delete dListed._global_store._agent.state.wake
+  check(
+    'delegated wake target meta: captured notifier minute beat advances wake countdown through wake due',
+    [delWakeBefore, delWakeAfter, delWakeDue],
+    ['10m · wake in 22m', '11m · wake in 21m', '32m · wake due']
   )
 
   // 3) Live transitions without a widget: local _snooze/_unsnooze, remote store delivery, and #todo tag removal
@@ -39643,7 +40066,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         '_order_save_step', '_notify_gate', '_notify_step', '_state_key', '_checked_in', '_vault_replies', '_reply_raw', '_reply_line', '_notify_reply', '_item_stamp', '_key_mark', '_waits', '_cleared',
         '_waiting_parts', '_rows_start', '_rows_now', '_bells_now', '_items_now', '_bell', '_clear_bell', '_item_writes', '_item_visible', '_item_preview', '_item_notify_step', '_agent_marked',
         '_notify_item', '_notify_items', '_notify_change', '_notify_todo', '_unsnooze_step', '_notify_unsnooze', '_notify_children', '_notify_test', '_scan_notify', '_notify_line', '_notification_of',
-        '_notify_result', '_notify_account_left', '_start_notifier', '_enqueue_command', '_clear_pending', '_takeback', '_delegate', '_delegated_view', '_set_marker', '_carried_write', '_complete_todo', '_log_done',
+        '_notify_result', '_notify_account_left', '_start_notifier', '_enqueue_command', '_clear_pending', '_takeback', '_delegate', '_delegated_view', '_set_marker', '_carried_write', '_complete_todo', '_log_done', '_touch_watch', '_cancel_todo_drag', '_sideways', '_grab_on_sideways_touch',
       ]).concat(dndPick()).join('\n')
     // Queued cross-window storage bus (auto=true drains immediately; auto=false holds events for race rows)
     const makeBus = ({ auto = true } = {}) => {
@@ -39822,7 +40245,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         },
         navigator: { userAgent: 'Chrome', onLine: true }, Notification: { permission: 'granted' },
         console: { debug() {}, warn() {}, error() {}, info() {}, log() {} },
-        Date: FDate, Set, Map, Array, Object, String, Number, Math, RegExp, JSON: wJSON, Promise, Sortable: win.Sortable,
+        Event, Date: FDate, Set, Map, Array, Object, String, Number, Math, RegExp, JSON: wJSON, Promise, Sortable: win.Sortable,
         MindBox: { get: () => box, set: v => { box = v } },
         _primary: primary, _item, _items: () => items.filter(it => !pinIds.has(it.id)).sort((a, b) => b.time - a.time), _exists: id => !!_item(id),
         _todoer: todoerItem, _this: todoerItem, _command_id: () => 'cmd-' + (++cmdSeq),
@@ -42059,6 +42482,618 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           otherListsRefused: [0, 0, null, 0, due, ['a', 'b', 'r'], ['d1'], ['s1']],
           zeroListStillChecksBin: [0, ['a', 'b', 'r']],
           controlsOk: [[['delegate', 's_b']], 0, 5],
+        }
+      )
+    }
+    // Two-finger cancel, filter, Page-layout independence, protected cancel (throwing _onDragOver), scoped timestamp exemption, prior hint preservation, deletion/reclassification, and _clickable markup
+    {
+      const w = mkDnd({ now: T0, pinnedStore: { _todoer: { '#todo': 's_a,s_b,s_c', version: 1 } } })
+      const winListeners = new Map()
+      const winOpts = new Map()
+      const origAdd = w.env.window.addEventListener
+      w.env.window.addEventListener = (type, fn, opt) => {
+        if (type == 'storage') origAdd(type, fn, opt)
+        if (!winListeners.has(type)) winListeners.set(type, [])
+        winListeners.get(type).push(fn)
+        winOpts.set(type, opt)
+      }
+      w.env.window._scroller = () => w.env.document.documentElement // Page layout (non-Body!)
+      const emitW = (type, ev = {}) => {
+        const e = { type, target: w.env.window, isTrusted: true, detail: 1, defaultPrevented: false, stopped: false, immediateStopped: false, preventDefault() { this.defaultPrevented = true }, stopPropagation() { this.stopped = true }, stopImmediatePropagation() { this.immediateStopped = true }, ...ev }
+        for (const fn of winListeners.get(type) ?? []) fn(e)
+        return e
+      }
+      const a = w.makeItem('a', '#a\n#todo first', { todo: true, time: T0 })
+      const b = w.makeItem('b', '#b\n#todo second', { todo: true, time: T0 - 1 })
+      const c = w.makeItem('c', '#c\n#todo third', { todo: true, time: T0 - 2 })
+      w.env._dnd_toggle(true)
+      w.render()
+      const mainList = w.mainW.querySelector('.list')
+      const delList = w.delW.querySelector('.list')
+      const agentBin = w.mainW.querySelector('.agent.bin')
+      const doneBin = w.mainW.querySelector('.done.bin')
+      const snoozeBin = w.mainW.querySelector('.snooze.bin')
+      const cancelBin = w.mainW.querySelector('.cancel.bin')
+      const dndRow = w.mainW._dnd_row
+      const proseEl = { closest: () => null }
+
+      // Bins and dnd_row carry generic _clickable exclusion; watch installed once even in Page mode; filter uses cached watch (0 extra _touch_watch calls)
+      const clickableOk = [agentBin, doneBin, snoozeBin, cancelBin, dndRow].every(el => el.getAttribute('_clickable') === '')
+      const watchInstalledOnceInPageMode = [winListeners.get('touchstart')?.length, w.env.window._todoer_reader ?? null]
+      const origWatchFn = w.env._touch_watch
+      let extraWatchCalls = 0
+      w.env._touch_watch = () => { extraWatchCalls++; return origWatchFn() }
+
+      // Filter: preventOnFilter false, blocks multi-touch start / nonprimary pointerdown / disarmed, allows mouse & pen
+      const opts = mainList.sortable.options
+      const fMultiTouch = opts.filter({ type: 'touchstart', touches: [{}, {}] })
+      const fNonPrimary = opts.filter({ type: 'pointerdown', pointerType: 'touch', isPrimary: false })
+      const fSingleTouch = opts.filter({ type: 'touchstart', touches: [{}] })
+      const touchFlagSet = mainList._todoer_touch_press
+      const fMouse = opts.filter({ type: 'mousedown', button: 0 })
+      const touchFlagClearedByMouse = mainList._todoer_touch_press
+      const fPen = opts.filter({ type: 'pointerdown', pointerType: 'pen', isPrimary: true })
+      const fFilterWhileDisarmed = (() => {
+        emitW('touchstart', { target: proseEl, touches: [{ id: 1, target: proseEl }, { id: 2, target: proseEl }] })
+        const res = [opts.filter({ type: 'touchstart', touches: [{}] }), opts.filter({ type: 'pointerdown', pointerType: 'mouse', isPrimary: true })]
+        emitW('pointerdown', { pointerType: 'touch', pointerId: 1, isPrimary: true, target: proseEl })
+        return res
+      })()
+      w.env._touch_watch = origWatchFn
+
+      // Pending press, active reorder, bin cancel, protected throw in _onDragOver, mouse/pen/unrelated Sortable untouched, preexisting Sortable without privates
+      const cancelLog = []
+      const attachFakePrivates = listEl => {
+        listEl.sortable.option = (k, v) => (v === undefined ? listEl.sortable.options[k] : (listEl.sortable.options[k] = v))
+        listEl.sortable._disableDelayedDrag = () => cancelLog.push(['disable', listEl === mainList ? 'main' : 'del'])
+        listEl.sortable._onDragOver = ev => cancelLog.push(['dragOver', listEl.sortable.options.disabled, ev.target === listEl])
+        listEl.sortable._onDrop = ev => {
+          cancelLog.push(['drop', ev?.type, ev instanceof w.env.Event, typeof ev?.stopPropagation])
+          const dragged = w.env.Sortable.dragged
+          const active = w.env.Sortable.active
+          const to = dragged?.parentElement ?? listEl
+          const oldIndex = listEl.sortable._oldIndex ?? 1
+          listEl.sortable.options.onUnchoose({ item: dragged, to, originalEvent: ev })
+          if (active) {
+            listEl.sortable.options.onEnd({ item: dragged, to, oldIndex, originalEvent: ev })
+            listEl.sortable.save()
+          }
+          w.env.Sortable.active = null
+          w.env.Sortable.dragged = null
+        }
+      }
+      attachFakePrivates(mainList)
+      attachFakePrivates(delList)
+
+      // (a) Pending press before onStart (Sortable.active == null, Sortable.dragged in list)
+      const rowB = mainList.children.find(el => el.getAttribute('data-id') == 'b')
+      emitW('pointerdown', { pointerType: 'touch', pointerId: 1, isPrimary: true, target: rowB })
+      opts.filter({ type: 'pointerdown', pointerType: 'touch', isPrimary: true })
+      w.env.Sortable.dragged = rowB
+      w.env.Sortable.active = null
+      emitW('pointerdown', { pointerType: 'touch', pointerId: 2, isPrimary: false, target: proseEl })
+      emitW('touchstart', { target: proseEl, touches: [{ id: 1, target: rowB }, { id: 2, target: proseEl }] }) // 2nd event must NOT cancel twice
+      const pendingCancel = [cancelLog.map(x => x[0]), cancelLog[2]?.slice(1), w.env.Sortable.dragged, mainList._todoer_touch_press]
+
+      // (b) Reorder in list + second finger on ANOTHER widget (delList) cancels mainList AND blocks delList via filter
+      cancelLog.length = 0
+      emitW('pointerdown', { pointerType: 'touch', pointerId: 1, isPrimary: true, target: rowB })
+      opts.filter({ type: 'pointerdown', pointerType: 'touch', isPrimary: true })
+      mainList.sortable._oldIndex = 1
+      mainList.sortable.options.onChoose({ originalEvent: { type: 'pointerdown', clientX: 40 } })
+      mainList.sortable.options.onStart({ originalEvent: { type: 'pointerdown', clientX: 40 } })
+      mainList.insertBefore(rowB, mainList.children[0]) // reordered to [b, a, c]
+      w.env.Sortable.dragged = rowB
+      w.env.Sortable.active = mainList.sortable
+      emitW('pointerdown', { pointerType: 'touch', pointerId: 2, isPrimary: false, target: delList })
+      const otherWidgetBlocked = delList.sortable.options.filter({ type: 'pointerdown', pointerType: 'touch', isPrimary: false })
+      w.saveOrder('#todo', w.mainW)
+      const reorderCancel = [w.rows(w.mainW), w.mainW.classList.contains('dragging'), otherWidgetBlocked, w.pinned._global_store._todoer['#todo']]
+
+      // (c) Row already in agent bin cancelled -> restored at oldIndex, zero commands
+      cancelLog.length = 0
+      emitW('pointerdown', { pointerType: 'touch', pointerId: 1, isPrimary: true, target: rowB })
+      opts.filter({ type: 'pointerdown', pointerType: 'touch', isPrimary: true })
+      mainList.sortable._oldIndex = 1
+      mainList.sortable.options.onStart({ originalEvent: { type: 'pointerdown', clientX: 40 } })
+      agentBin.appendChild(rowB)
+      w.env.Sortable.dragged = rowB
+      w.env.Sortable.active = mainList.sortable
+      emitW('touchstart', { target: proseEl, touches: [{ id: 1, target: rowB }, { id: 2, target: proseEl }] })
+      const binCancel = [w.rows(w.mainW), agentBin.children.length, w.cmds.length, w.mainW.classList.contains('dragging')]
+
+      // (c2) Protected cancellation: if _onDragOver throws (preloaded Sortable), disabled is restored in inner finally and _onDrop(Event('touchcancel')) STILL runs in outer finally
+      cancelLog.length = 0
+      emitW('pointerdown', { pointerType: 'touch', pointerId: 1, isPrimary: true, target: rowB })
+      opts.filter({ type: 'pointerdown', pointerType: 'touch', isPrimary: true })
+      mainList.sortable.options.disabled = false
+      mainList.sortable._oldIndex = 1
+      mainList.sortable.options.onStart({ originalEvent: { type: 'pointerdown', clientX: 40 } })
+      agentBin.appendChild(rowB)
+      w.env.Sortable.dragged = rowB
+      w.env.Sortable.active = mainList.sortable
+      const origDragOver = mainList.sortable._onDragOver
+      mainList.sortable._onDragOver = () => { throw new Error('preloaded _onDragOver threw') }
+      let dragOverThrewOut = false
+      try {
+        emitW('pointerdown', { pointerType: 'touch', pointerId: 2, isPrimary: false, target: proseEl })
+      } catch {
+        dragOverThrewOut = true
+      }
+      mainList.sortable._onDragOver = origDragOver
+      const throwProtected = [
+        dragOverThrewOut,
+        mainList.sortable.options.disabled,
+        cancelLog.map(x => x[0]),
+        mainList._todoer_touch_press,
+        '_todoer_abort_ev' in mainList,
+        w.rows(w.mainW),
+        agentBin.children.length,
+        w.mainW.classList.contains('dragging'),
+      ]
+
+      // (c3) Scoped timestamp exemption: solo touchcancel after > 500 ms STILL stamps last_unchoose_time (ignoring immediate click); intentional abort does NOT
+      const rowBDiv = rowB.children[0]
+      w.setBox('')
+      w.setNow(T0 + 10_000)
+      mainList.sortable.options.onChoose({ originalEvent: { type: 'touchstart', clientX: 40 } })
+      w.setNow(T0 + 10_501)
+      mainList.sortable.options.onUnchoose({ item: rowB, to: mainList, originalEvent: new w.env.Event('touchcancel') })
+      rowBDiv.onclick({ stopPropagation() {}, preventDefault() {} })
+      const soloTouchCancelIgnoredImmediateClick = w.getBox() === ''
+
+      w.setBox('')
+      w.setNow(T0 + 20_000)
+      emitW('pointerdown', { pointerType: 'touch', pointerId: 1, isPrimary: true, target: rowB })
+      opts.filter({ type: 'pointerdown', pointerType: 'touch', isPrimary: true })
+      mainList.sortable.options.onChoose({ originalEvent: { type: 'pointerdown', clientX: 40 } })
+      w.env.Sortable.dragged = rowB
+      w.env.Sortable.active = null
+      w.setNow(T0 + 20_501)
+      emitW('pointerdown', { pointerType: 'touch', pointerId: 2, isPrimary: false, target: proseEl })
+      rowBDiv.onclick({ stopPropagation() {}, preventDefault() {} })
+      const intentionalAbortAllowedImmediateClick = w.getBox() === '#b'
+
+      // (d) Prior legitimate _orderAfterDrag hint preserved across a cancelled drag, redraw, and save retry
+      w.mainW._orderAfterDrag = ['b', 'a', 'c']
+      mainList.sortable.sort(['b', 'a', 'c'])
+      emitW('pointerdown', { pointerType: 'touch', pointerId: 1, isPrimary: true, target: mainList })
+      opts.filter({ type: 'pointerdown', pointerType: 'touch', isPrimary: true })
+      const rowC = mainList.children.find(el => el.getAttribute('data-id') == 'c')
+      mainList.sortable._oldIndex = 2
+      mainList.sortable.options.onStart({ originalEvent: { type: 'pointerdown', clientX: 40 } })
+      mainList.insertBefore(rowC, mainList.children[0]) // temporarily [c, b, a]
+      w.env.Sortable.dragged = rowC
+      w.env.Sortable.active = mainList.sortable
+      emitW('touchstart', { target: proseEl, touches: [{ id: 1, target: rowC }, { id: 2, target: proseEl }] })
+      const hintKept = [...(w.mainW._orderAfterDrag ?? [])]
+      w.render() // redraw applies preserved hint
+      const afterRedrawHint = w.rows(w.mainW)
+      w.saveOrder('#todo', w.mainW)
+      const savedHint = w.pinned._global_store._todoer['#todo']
+
+      // (e) Mouse drag, pen drag, unrelated Sortable, and preexisting Sortable lacking privates left alone
+      const mainList2 = w.mainW.querySelector('.list')
+      attachFakePrivates(mainList2)
+      cancelLog.length = 0
+      mainList2.sortable.options.filter({ type: 'mousedown', button: 0 })
+      w.env.Sortable.dragged = mainList2.children[0]
+      w.env.Sortable.active = mainList2.sortable
+      emitW('touchstart', { target: proseEl, touches: [{ id: 1, target: proseEl }, { id: 2, target: proseEl }] })
+      const mouseUntouched = [cancelLog.length, w.env.Sortable.active === mainList2.sortable]
+      mainList2.sortable.options.filter({ type: 'pointerdown', pointerType: 'pen', isPrimary: true })
+      emitW('touchstart', { target: proseEl, touches: [{ id: 1, target: proseEl }, { id: 2, target: proseEl }] })
+      const penUntouched = [cancelLog.length, w.env.Sortable.active === mainList2.sortable]
+      const foreignEl = { _todoer_touch_press: undefined }
+      const foreignSortable = { el: foreignEl, _disableDelayedDrag: () => cancelLog.push(['foreign']), _onDrop: () => cancelLog.push(['foreign']) }
+      w.env.Sortable.active = foreignSortable
+      w.env.Sortable.dragged = { parentNode: foreignEl }
+      emitW('touchstart', { target: proseEl, touches: [{ id: 1, target: proseEl }, { id: 2, target: proseEl }] })
+      const foreignUntouched = [cancelLog.length, w.env.Sortable.active === foreignSortable]
+      // Preexisting Sortable without private methods: safe no-op
+      mainList2._todoer_touch_press = true
+      w.env.Sortable.active = { el: mainList2 }
+      w.env.Sortable.dragged = mainList2.children[0]
+      emitW('touchstart', { target: proseEl, touches: [{ id: 1, target: proseEl }, { id: 2, target: proseEl }] })
+      w.env.Sortable.active = null
+      w.env.Sortable.dragged = null
+
+      // (f) Deleted/reclassified row during drag is NOT reinserted on cancel; mouse guard captured BEFORE teardown even after row detaches; queued deferred render removes target cleanly; lost-end recovery on fresh press
+      const mainList3 = w.mainW.querySelector('.list')
+      attachFakePrivates(mainList3)
+      const rowA3 = mainList3.children.find(el => el.getAttribute('data-id') == 'a')
+      emitW('pointerdown', { pointerType: 'touch', pointerId: 1, isPrimary: true, target: rowA3 })
+      mainList3.sortable.options.filter({ type: 'pointerdown', pointerType: 'touch', isPrimary: true })
+      mainList3.sortable._oldIndex = 1
+      mainList3.sortable.options.onStart({ originalEvent: { type: 'pointerdown', clientX: 40 } })
+      w.env.Sortable.dragged = rowA3
+      w.env.Sortable.active = mainList3.sortable
+      a.write('#a\n#done completed remotely')
+      w.render() // deferred while dragging!
+      const deferredQueued = !!w.mainW._renderPendingDragging
+      emitW('pointerdown', { pointerType: 'touch', pointerId: 2, isPrimary: false, target: proseEl })
+      // rowA3 is now detached by onEnd (restore returned false); a following touchstart on the same down must keep mouse guard armed
+      emitW('touchstart', { target: proseEl, touches: [{ id: 1, target: rowA3 }, { id: 2, target: proseEl }] })
+      // Drain deferred render timer BEFORE lifting (simulates touch target removed mid-gesture!)
+      while (w.timers.length) w.timers.shift()()
+      const rowsAfterReclassCancel = w.rows(w.mainW)
+      // Retargeted compatibility click on a genuinely different off-widget target after redraw IS suppressed and retires guard
+      const retargetedSuppressed = emitW('click', { target: proseEl, isTrusted: true, detail: 1 }).defaultPrevented
+      // End is lost (no touchend); fresh 1-finger touch recovers
+      const recovered = (() => {
+        emitW('pointerdown', { pointerType: 'touch', pointerId: 99, isPrimary: true, target: mainList3 })
+        return !w.mainW.querySelector('.list').sortable.options.filter({ type: 'pointerdown', pointerType: 'touch', isPrimary: true })
+      })()
+
+      check(
+        'two-finger cancel in mkDnd: Page-independent cached watch, _clickable bins/dnd, filter, single cancel, throwing _onDragOver protected, scoped timestamp exemption, hint kept, mouse/pen/unrelated untouched, reclassified+retarget+lost-end recovery',
+        {
+          clickableOk, watchInstalledOnceInPageMode, extraWatchCalls, preventOnFilter: opts.preventOnFilter,
+          filterCases: [fMultiTouch, fNonPrimary, fSingleTouch, touchFlagSet, fMouse, touchFlagClearedByMouse, fPen, fFilterWhileDisarmed],
+          pendingCancel, reorderCancel, binCancel, throwProtected,
+          timestampScope: [soloTouchCancelIgnoredImmediateClick, intentionalAbortAllowedImmediateClick],
+          hint: [hintKept, afterRedrawHint, savedHint],
+          untouched: [mouseUntouched, penUntouched, foreignUntouched],
+          reclass: [deferredQueued, rowsAfterReclassCancel, retargetedSuppressed, recovered],
+        },
+        {
+          clickableOk: true, watchInstalledOnceInPageMode: [1, null], extraWatchCalls: 0, preventOnFilter: false,
+          filterCases: [true, true, false, true, false, false, false, [true, false]],
+          pendingCancel: [['disable', 'dragOver', 'drop'], ['touchcancel', true, 'function'], null, false],
+          reorderCancel: [['a', 'b', 'c'], false, true, 's_a,s_b,s_c'],
+          binCancel: [['a', 'b', 'c'], 0, 0, false],
+          throwProtected: [false, false, ['disable', 'drop'], false, false, ['a', 'b', 'c'], 0, false],
+          timestampScope: [true, true],
+          hint: [['b', 'a', 'c'], ['b', 'a', 'c'], 's_b,s_a,s_c'],
+          untouched: [[0, true], [0, true], [0, true]],
+          reclass: [true, ['b', 'c'], true, true],
+        }
+      )
+    }
+    // ONE mandatory real-library Sortable 1.15.0 integration case:
+    // explicit VENDOR_DIR prerequisite (hash computed from todoer.js's pinned URL; version === '1.15.0' asserted),
+    // cleanup, order restore before save, widget-2 filter, 501 ms timestamp scope, separated first real tap (no intervening synthetic click),
+    // trusted compatibility retargeting after redraw, scripted & detail===0 pass-through, and unrelated prose pinch
+    {
+      const os = require('os')
+      const crypto = require('crypto')
+      const sortableUrl = src.match(/https:\/\/cdn\.jsdelivr\.net\/npm\/sortablejs@[^\s'"]+/)?.[0]
+      if (sortableUrl !== 'https://cdn.jsdelivr.net/npm/sortablejs@1.15.0/Sortable.min.js') {
+        throw new Error(`expected pinned Sortable 1.15.0 URL in todoer.js, got ${sortableUrl}`)
+      }
+      const vendorDir = process.env.VENDOR_DIR || path.join(os.homedir(), '.cache', 'mindpage', 'vendor')
+      const sortableHash = crypto.createHash('sha256').update(sortableUrl).digest('hex')
+      const sortableFile = path.join(vendorDir, sortableHash)
+      if (!fs.existsSync(sortableFile)) {
+        throw new Error(`missing mandatory vendored Sortable 1.15.0 (${sortableUrl}) at ${sortableFile}; populate VENDOR_DIR first with: node external/mind.page/tests/e2e/vendor.mjs fill`)
+      }
+      const sortableSrc = fs.readFileSync(sortableFile, 'utf8')
+      const runRealSortableScenario = (mode, { testCompat = false } = {}) => {
+        const timers = new Map()
+        let nextTid = 1
+        let nowMs = 10_000
+        const winL = new Map()
+        const docL = new Map()
+        const addL = (m, t, fn, opt) => { const c = typeof opt == 'boolean' ? opt : !!opt?.capture; const a = m.get(t) ?? []; a.push({ fn, c }); m.set(t, a) }
+        const remL = (m, t, fn, opt) => { const c = typeof opt == 'boolean' ? opt : !!opt?.capture; const a = m.get(t) ?? []; const i = a.findIndex(x => x.fn === fn && x.c === c); if (i >= 0) a.splice(i, 1) }
+        class RDate extends RealDate { static now() { return nowMs } }
+        class RElem {
+          constructor(tag = 'div') {
+            this.tagName = tag.toUpperCase(); this.nodeName = this.tagName; this.nodeType = 1
+            this.children = []; this.parentNode = null; this.ownerDocument = null
+            this.style = { cssText: '', minHeight: '', width: '', height: '', top: '', left: '', position: '', transform: '', transition: '', opacity: '', margin: '', zIndex: '', pointerEvents: '', display: '', 'will-change': '', 'box-sizing': '', 'transform-origin': '', removeProperty(k) { delete this[k] }, setProperty(k, v) { this[k] = v } }
+            this._a = new Map(); this._l = new Map(); this._cls = new Set()
+            this.innerHTML = ''; this.textContent = ''; this.title = ''; this.onclick = null
+            const self = this
+            this.classList = { add: (...xs) => xs.forEach(x => self._cls.add(x)), remove: (...xs) => xs.forEach(x => self._cls.delete(x)), contains: x => self._cls.has(x), toggle: (x, on) => (on ? self._cls.add(x) : self._cls.delete(x)) }
+          }
+          get className() { return [...this._cls].join(' ') }
+          set className(v) { this._cls = new Set(String(v ?? '').split(/\s+/).filter(Boolean)) }
+          get parentElement() { return this.parentNode }
+          get firstChild() { return this.children[0] ?? null }
+          get lastElementChild() { return this.children[this.children.length - 1] ?? null }
+          get nextSibling() { const i = this.parentNode?.children.indexOf(this) ?? -1; return i >= 0 ? this.parentNode.children[i + 1] ?? null : null }
+          get nextElementSibling() { return this.nextSibling }
+          get previousElementSibling() { const i = this.parentNode?.children.indexOf(this) ?? -1; return i > 0 ? this.parentNode.children[i - 1] ?? null : null }
+          appendChild(c) { if (c.parentNode) c.parentNode.removeChild(c); c.parentNode = this; c.ownerDocument = this.ownerDocument; this.children.push(c); return c }
+          prepend(...xs) { for (const x of [...xs].reverse()) if (typeof x != 'string') this.insertBefore(x, this.children[0] ?? null) }
+          insertBefore(c, ref) { if (c.parentNode) c.parentNode.removeChild(c); c.parentNode = this; c.ownerDocument = this.ownerDocument; const i = ref ? this.children.indexOf(ref) : -1; if (i >= 0) this.children.splice(i, 0, c); else this.children.push(c); return c }
+          removeChild(c) { const i = this.children.indexOf(c); if (i >= 0) this.children.splice(i, 1); c.parentNode = null; return c }
+          remove() { if (this.parentNode) this.parentNode.removeChild(this) }
+          contains(n) { for (let p = n; p; p = p.parentNode) if (p === this) return true; return false }
+          matches(sel) {
+            if (!sel) return false
+            if (sel === '>*' || sel === '*') return true
+            if (sel === ':is(.list,.bin)') return this._cls.has('list') || this._cls.has('bin')
+            return sel.split(',').some(s => {
+              s = s.trim()
+              if (s.startsWith('.')) return s.slice(1).split('.').every(c => this._cls.has(c))
+              if (s.startsWith('[')) return this._a.has(s.slice(1, -1))
+              return this.tagName.toLowerCase() === s.toLowerCase()
+            })
+          }
+          closest(sel) { for (let p = this; p; p = p.parentNode) if (p.matches?.(sel)) return p; return null }
+          getAttribute(k) { return this._a.has(k) ? this._a.get(k) : null }
+          setAttribute(k, v) { this._a.set(k, String(v)) }
+          removeAttribute(k) { this._a.delete(k) }
+          hasAttribute(k) { return this._a.has(k) }
+          getElementsByTagName() { return [] }
+          querySelectorAll(sel) {
+            const out = []
+            const walk = n => { for (const c of n.children) { if (c.matches(sel)) out.push(c); walk(c) } }
+            walk(this); return out
+          }
+          querySelector(sel) { return this.querySelectorAll(sel)[0] ?? null }
+          cloneNode() { const c = new RElem(this.tagName); c.ownerDocument = this.ownerDocument; c.className = this.className; for (const [k, v] of this._a) c._a.set(k, v); return c }
+          getBoundingClientRect() { return { left: 10, top: 10, right: 200, bottom: 40, width: 190, height: 30 } }
+          addEventListener(t, fn, opt) { addL(this._l, t, fn, opt) }
+          removeEventListener(t, fn, opt) { remL(this._l, t, fn, opt) }
+          click() { return dispatchDOM(this, new REvent('click', { isTrusted: false, detail: 0, cancelable: true, bubbles: true })) }
+          dispatchEvent(ev) {
+            for (const h of [...(this._l.get(ev.type) ?? [])]) { if (ev._im) break; h.fn.call(this, ev) }
+            return !ev.defaultPrevented
+          }
+        }
+        const doc = {
+          body: new RElem('body'), documentElement: new RElem('html'), scrollingElement: null, defaultView: null, visibilityState: 'visible',
+          createElement(t) { const el = new RElem(t); el.ownerDocument = doc; return el },
+          createEvent() { return { initEvent(t) { this.type = t } } },
+          addEventListener(t, fn, opt) { addL(docL, t, fn, opt) },
+          removeEventListener(t, fn, opt) { remL(docL, t, fn, opt) },
+          querySelectorAll(sel) { return doc.body.querySelectorAll(sel) },
+          querySelector(sel) { return doc.body.querySelector(sel) },
+          elementFromPoint() { return doc.body },
+        }
+        doc.scrollingElement = doc.documentElement
+        doc.body.ownerDocument = doc
+        doc.documentElement.ownerDocument = doc
+        class REvent {
+          constructor(type, init = {}) {
+            this.type = type; this.cancelable = !!init.cancelable; this.bubbles = !!init.bubbles
+            this.isTrusted = init.isTrusted ?? true
+            this.detail = init.detail ?? 0
+            this.defaultPrevented = false; this._st = false; this._im = false
+            Object.assign(this, init)
+          }
+          preventDefault() { if (this.cancelable) this.defaultPrevented = true }
+          stopPropagation() { this._st = true }
+          stopImmediatePropagation() { this._st = true; this._im = true }
+        }
+        const win = {
+          document: doc, devicePixelRatio: 2, innerHeight: 800, innerWidth: 400,
+          navigator: { userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36' },
+          PointerEvent: REvent, Event: REvent, CustomEvent: REvent,
+          _server_confirmed: true, _server_current: true, _user: { uid: 'u1' },
+          getSelection: () => ({ removeAllRanges() {} }),
+          getComputedStyle: () => ({ display: 'block', position: 'static', transform: 'none', float: 'none', width: '200px', height: '100px', paddingLeft: '0', paddingRight: '0', borderLeftWidth: '0', borderRightWidth: '0', marginLeft: '0', marginRight: '0' }),
+          setTimeout(fn, ms = 0) { const id = nextTid++; timers.set(id, { fn, ms }); return id },
+          clearTimeout(id) { timers.delete(id) },
+          setInterval(fn, ms = 0) { const id = nextTid++; timers.set(id, { fn, ms, interval: true }); return id },
+          clearInterval(id) { timers.delete(id) },
+          addEventListener(t, fn, opt) { addL(winL, t, fn, opt) },
+          removeEventListener(t, fn, opt) { remL(winL, t, fn, opt) },
+        }
+        doc.defaultView = win
+        const dispatchDOM = (target, ev) => {
+          ev.target = target
+          const chain = []
+          for (let cur = target; cur; cur = cur.parentNode) chain.push(cur)
+          // Capture: window -> document -> ancestors -> target
+          for (const h of [...(winL.get(ev.type) ?? [])]) { if (ev._im) return ev; if (h.c) h.fn.call(win, ev) }
+          if (ev._st) return ev
+          for (const h of [...(docL.get(ev.type) ?? [])]) { if (ev._im) return ev; if (h.c) h.fn.call(doc, ev) }
+          if (ev._st) return ev
+          for (let i = chain.length - 1; i >= 0; i--) {
+            for (const h of [...(chain[i]._l.get(ev.type) ?? [])]) { if (ev._im) return ev; if (h.c) h.fn.call(chain[i], ev) }
+            if (ev._st) return ev
+          }
+          // Bubble: target -> ancestors -> document -> window
+          for (let i = 0; i < chain.length; i++) {
+            const node = chain[i]
+            if (ev.type === 'click' && typeof node.onclick == 'function') node.onclick(ev)
+            for (const h of [...(node._l.get(ev.type) ?? [])]) { if (ev._im) return ev; if (!h.c) h.fn.call(node, ev) }
+            if (ev._st) return ev
+          }
+          for (const h of [...(docL.get(ev.type) ?? [])]) { if (ev._im) return ev; if (!h.c) h.fn.call(doc, ev) }
+          if (ev._st) return ev
+          for (const h of [...(winL.get(ev.type) ?? [])]) { if (ev._im) return ev; if (!h.c) h.fn.call(win, ev) }
+          return ev
+        }
+        const savedOrderSnapshots = []
+        const selectedItems = []
+        let offListClicks = 0
+        let scriptedBtnClicks = 0
+        const items = [
+          { id: 'a', saved_id: 'sa', label: '#a', name: '#a', text: '#a\n#todo first', tags: ['#todo'], tags_visible: ['#todo'], store: {}, _global_store: {}, read() { return this.text }, select() { selectedItems.push(this.id); return true } },
+          { id: 'b', saved_id: 'sb', label: '#b', name: '#b', text: '#b\n#todo second', tags: ['#todo'], tags_visible: ['#todo'], store: {}, _global_store: {}, read() { return this.text }, select() { selectedItems.push(this.id); return true } },
+          { id: 'c', saved_id: 'sc', label: '#c', name: '#c', text: '#c\n#todo third', tags: ['#todo'], tags_visible: ['#todo'], store: {}, _global_store: {}, read() { return this.text }, select() { selectedItems.push(this.id); return true } },
+        ]
+        const byId = new Map(items.map(it => [it.id, it]))
+        const pinned = {
+          id: 'pin', saved_id: 'spin', store: { w1: { options: {} }, w2: { options: {} } },
+          _global_store: { _todoer: { '#todo': 'sa,sb,sc', version: 1 } },
+          save_global_store() {},
+        }
+        const ctx = vm.createContext({
+          window: win, self: win, document: doc, navigator: win.navigator,
+          Element: RElem, HTMLElement: RElem, Date: RDate,
+          setTimeout: win.setTimeout, clearTimeout: win.clearTimeout,
+          setInterval: win.setInterval, clearInterval: win.clearInterval,
+          Event: REvent, CustomEvent: REvent, PointerEvent: REvent,
+          getComputedStyle: win.getComputedStyle, console,
+          _: context._,
+          sort_by: (xs, fn) => [...xs].sort((x, y) => fn(x) - fn(y)),
+          pick_by: (o, fn) => Object.fromEntries(Object.entries(o).filter(([, v]) => fn(v))),
+          clone_deep: x => JSON.parse(JSON.stringify(x)),
+          equal: (x, y) => JSON.stringify(x) === JSON.stringify(y),
+          each: (xs, fn) => xs.forEach(fn),
+          is_number: x => typeof x == 'number' && Number.isFinite(x), is_string: x => typeof x == 'string', is_array: Array.isArray, uniq: xs => [...new Set(xs)], values: o => Object.values(o ?? {}), merge: (a, b) => Object.assign(a, b), _replace_tags: context._replace_tags, location: { search: '' }, URLSearchParams,
+          debug: () => {}, warn: () => {}, error: () => {}, fatal: m => { throw new Error(m) },
+          alert: () => {},
+          _todoer: { id: 'todoer', store: {}, dependents: [] },
+          _items: () => items,
+          _item: id => byId.get(id) ?? items.find(it => it.saved_id === id || it.name === id) ?? null,
+          _select_item: (it) => selectedItems.push(it.id),
+          dispatch_task: (name, fn) => { if (name.startsWith('save.')) savedOrderSnapshots.push(w1.querySelector('.list').sortable.toArray()) },
+          _delegate: async () => { savedOrderSnapshots.push('DELEGATE'); return true },
+          _complete_todo: () => { savedOrderSnapshots.push('COMPLETE'); return true },
+          _delete_listed: () => { savedOrderSnapshots.push('DELETE'); return true },
+          _snooze_dialog: async () => { savedOrderSnapshots.push('SNOOZE'); return null },
+          MindBox: { get: () => '', set() {}, select_in_target() {} },
+        })
+        vm.runInContext(sortableSrc, ctx)
+        ctx.Sortable = ctx.Sortable || win.Sortable
+        win.Sortable = ctx.Sortable
+        if (ctx.Sortable?.version !== '1.15.0') throw new Error(`expected Sortable.version === '1.15.0', got ${ctx.Sortable?.version}`)
+        vm.runInContext(picked + '\n' + pick(['__render'])[0], ctx)
+        const w1 = doc.createElement('div'); w1.id = 'w1'; w1.className = 'todoer-widget'; doc.body.appendChild(w1)
+        const w2 = doc.createElement('div'); w2.id = 'w2'; w2.className = 'todoer-widget'; doc.body.appendChild(w2)
+        const offTarget = doc.createElement('div'); offTarget.id = 'off-target'; offTarget.onclick = () => { offListClicks++ }; doc.body.appendChild(offTarget)
+        const scriptedBtn = doc.createElement('button'); scriptedBtn.id = 'scripted-btn'; scriptedBtn.onclick = () => { scriptedBtnClicks++ }; doc.body.appendChild(scriptedBtn)
+        ctx.__render(w1, pinned)
+        ctx.__render(w2, pinned)
+        const list1 = w1.querySelector('.list')
+        const list2 = w2.querySelector('.list')
+        const rowB = list1.children[1]
+        const rowBDiv = rowB.children[0]
+        const agentBin = w1.querySelector('.agent.bin')
+        const drainZero = () => {
+          for (const [id, t] of [...timers.entries()]) {
+            if (!t.interval && t.ms === 0) { timers.delete(id); t.fn() }
+          }
+        }
+        drainZero() // flush initial render save timers before the gesture
+        savedOrderSnapshots.length = 0
+
+        if (mode === 'solo_touchcancel_timestamp') {
+          dispatchDOM(rowBDiv, new REvent('pointerdown', { pointerType: 'touch', pointerId: 1, isPrimary: true, button: 0, cancelable: true, clientX: 50, clientY: 20 }))
+          dispatchDOM(rowBDiv, new REvent('touchstart', { cancelable: true, touches: [{ identifier: 1, target: rowBDiv, clientX: 50, clientY: 20 }] }))
+          dispatchDOM(rowBDiv, new REvent('pointermove', { pointerType: 'touch', pointerId: 1, isPrimary: true, cancelable: true, clientX: 62, clientY: 20 }))
+          dispatchDOM(doc.body, new REvent('pointermove', { pointerType: 'touch', pointerId: 1, isPrimary: true, cancelable: true, clientX: 70, clientY: 20 }))
+          drainZero()
+          nowMs += 501
+          // Solo browser touchcancel (NOT through _cancel_todo_drag): still stamps last_unchoose_time
+          dispatchDOM(doc.body, new REvent('pointercancel', { pointerType: 'touch', pointerId: 1, isPrimary: true }))
+          // Direct onUnchoose solo touchcancel check via Sortable._onDrop(new Event('touchcancel'))
+          // (in real Safari touch-mode Sortable listens on touchcancel directly)
+          list1.sortable.options.onChoose({ originalEvent: { type: 'touchstart', clientX: 50 } })
+          nowMs += 501
+          list1.sortable.options.onUnchoose({ item: rowB, to: list1, originalEvent: new REvent('touchcancel') })
+          dispatchDOM(rowBDiv, new REvent('click', { button: 0, isTrusted: true, detail: 1, cancelable: true, bubbles: true }))
+          return { version: ctx.Sortable.version, selectedAfterSoloCancel: [...selectedItems] }
+        }
+
+        if (mode === 'unrelated_prose_pinch') {
+          const prose2 = doc.createElement('p'); doc.body.appendChild(prose2)
+          dispatchDOM(offTarget, new REvent('pointerdown', { pointerType: 'touch', pointerId: 1, isPrimary: true, button: 0, cancelable: true, clientX: 20, clientY: 200 }))
+          dispatchDOM(prose2, new REvent('pointerdown', { pointerType: 'touch', pointerId: 2, isPrimary: false, button: 0, cancelable: true, clientX: 20, clientY: 260 }))
+          dispatchDOM(prose2, new REvent('touchstart', { cancelable: true, touches: [{ identifier: 1, target: offTarget, clientX: 20, clientY: 200 }, { identifier: 2, target: prose2, clientX: 20, clientY: 260 }] }))
+          dispatchDOM(offTarget, new REvent('click', { button: 0, isTrusted: true, detail: 1, cancelable: true, bubbles: true }))
+          scriptedBtn.click()
+          return { version: ctx.Sortable.version, offListClicks, scriptedBtnClicks }
+        }
+
+        // Finger 1 presses rowB (primary touch) and triggers sideways grab (>= 10 px horizontal) -> real Sortable _onTapStart(delay: 0) -> _onTouchMove (>= 5 px) -> _onDragStart(t, true) sets ignoreNextClick (wt = true)!
+        dispatchDOM(rowBDiv, new REvent('pointerdown', { pointerType: 'touch', pointerId: 1, isPrimary: true, button: 0, cancelable: true, clientX: 50, clientY: 20 }))
+        dispatchDOM(rowBDiv, new REvent('touchstart', { cancelable: true, touches: [{ identifier: 1, target: rowBDiv, clientX: 50, clientY: 20 }] }))
+        dispatchDOM(rowBDiv, new REvent('pointermove', { pointerType: 'touch', pointerId: 1, isPrimary: true, cancelable: true, clientX: 62, clientY: 20 }))
+        // Move >= 5 px past fallbackTolerance so _onDragStart(t, true) sets wt = true
+        dispatchDOM(doc.body, new REvent('pointermove', { pointerType: 'touch', pointerId: 1, isPrimary: true, cancelable: true, clientX: 70, clientY: 20 }))
+
+        if (mode === 'after_onStart_before_dragover' || mode === 'reordered' || mode === 'in_bin') {
+          drainZero() // fires real Sortable _dragStarted -> onStart (adds .dragging, appends ghost, sets Sortable.active)
+        }
+        if (mode === 'after_onStart_before_dragover') nowMs += 501 // > 500 ms so un-exempted last_unchoose_time would block next tap
+        if (mode === 'reordered') list1.insertBefore(rowB, list1.children[0]) // [b, a, c]
+        if (mode === 'in_bin') agentBin.appendChild(rowB)
+        if (testCompat && mode === 'in_bin') {
+          // Reclassify row B during drag so a deferred redraw removes it right after cancel,
+          // forcing compatibility mousedown/click to retarget onto a genuinely different element (offTarget)
+          items[1].text = '#b\n#done completed remotely'
+          items[1].tags = ['#b', '#done']
+          items[1].tags_visible = ['#b', '#done']
+          ctx.__render(w1, pinned)
+        }
+
+        // Finger 2 lands (on widget 2 for 'reordered' to also pin filter blocking re-entry on same down, off-list for others)
+        const f2Target = mode === 'reordered' ? list2.children[0].children[0] : offTarget
+        const f2Ev = dispatchDOM(f2Target, new REvent('pointerdown', { pointerType: 'touch', pointerId: 2, isPrimary: false, button: 0, cancelable: true, clientX: 120, clientY: 80 }))
+        dispatchDOM(f2Target, new REvent('touchstart', { cancelable: true, touches: [{ identifier: 1, target: rowBDiv, clientX: 70, clientY: 20 }, { identifier: 2, target: f2Target, clientX: 120, clientY: 80 }] }))
+
+        // Lift finger 1 then finger 2
+        dispatchDOM(rowBDiv, new REvent('pointerup', { pointerType: 'touch', pointerId: 1, isPrimary: true }))
+        dispatchDOM(rowBDiv, new REvent('touchend', { touches: [{ identifier: 2, target: f2Target, clientX: 120, clientY: 80 }] }))
+        dispatchDOM(f2Target, new REvent('pointerup', { pointerType: 'touch', pointerId: 2, isPrimary: false }))
+        dispatchDOM(f2Target, new REvent('touchend', { touches: [] }))
+
+        if (testCompat) {
+          if (mode === 'in_bin') drainZero() // runs deferred redraw, detaching rowBDiv
+          // Separate compatibility-event pass: scripted click & detail===0 pass while armed; trusted compatibility mousedown/click retargeted onto a genuinely different target (offTarget after redraw) suppressed and retires guard!
+          scriptedBtn.click()
+          const kbClk = dispatchDOM(scriptedBtn, new REvent('click', { button: 0, isTrusted: true, detail: 0, cancelable: true, bubbles: true }))
+          const retargetEl = mode === 'in_bin' ? offTarget : rowBDiv
+          const pairMd = dispatchDOM(retargetEl, new REvent('mousedown', { button: 0, isTrusted: true, detail: 1, cancelable: true, bubbles: true }))
+          const pairClk = dispatchDOM(retargetEl, new REvent('click', { button: 0, isTrusted: true, detail: 1, cancelable: true, bubbles: true }))
+          // Guard retired by associated click -> next trusted click on offTarget passes
+          const afterRetireClk = dispatchDOM(offTarget, new REvent('click', { button: 0, isTrusted: true, detail: 1, cancelable: true, bubbles: true }))
+          return {
+            scriptedBtnClicks,
+            kbPass: !kbClk.defaultPrevented,
+            rowDetached: !rowBDiv.parentNode || !w1.contains(rowBDiv),
+            pairSuppressed: pairMd.defaultPrevented && pairClk.defaultPrevented,
+            pairSelected: [...selectedItems],
+            afterRetireOk: !afterRetireClk.defaultPrevented && offListClicks === 1,
+          }
+        }
+
+        // Clean first-real-tap pass: NO intervening synthetic or compatibility click before the next real tap!
+        // Tests FIRST off the list in 'before_onStart' and FIRST on the list in the others, then the other surface
+        const tap = (el, pid, x, y) => {
+          dispatchDOM(el, new REvent('pointerdown', { pointerType: 'touch', pointerId: pid, isPrimary: true, button: 0, cancelable: true, clientX: x, clientY: y }))
+          dispatchDOM(el, new REvent('touchstart', { cancelable: true, touches: [{ identifier: pid, target: el, clientX: x, clientY: y }] }))
+          dispatchDOM(el, new REvent('pointerup', { pointerType: 'touch', pointerId: pid, isPrimary: true }))
+          dispatchDOM(el, new REvent('touchend', { touches: [] }))
+          return dispatchDOM(el, new REvent('click', { button: 0, isTrusted: true, detail: 1, cancelable: true, bubbles: true }))
+        }
+        const nextOffClk = mode === 'before_onStart' ? tap(offTarget, 3, 120, 80) : null
+        const nextListClk = tap(rowBDiv, mode === 'before_onStart' ? 4 : 3, 50, 20)
+        const nextOffClk2 = mode === 'before_onStart' ? nextOffClk : tap(offTarget, 4, 120, 80)
+
+        return {
+          version: ctx.Sortable.version,
+          active: !!ctx.Sortable.active,
+          dragged: !!ctx.Sortable.dragged,
+          ghost: !!ctx.Sortable.ghost,
+          dragging: w1.classList.contains('dragging') || w2.classList.contains('dragging'),
+          chosenLeft: rowB.classList.contains('sortable-chosen') || rowB.classList.contains('sortable-ghost'),
+          order: list1.children.map(c => c.getAttribute('data-id')),
+          binLen: agentBin.children.length,
+          f2Prevented: f2Ev.defaultPrevented,
+          savedOrderSnapshots,
+          nextListOk: selectedItems.length === 1 && selectedItems[0] === 'b',
+          nextOffOk: !nextOffClk2.defaultPrevented && offListClicks === 1,
+        }
+      }
+      const resBeforeStart = runRealSortableScenario('before_onStart')
+      const resAfterStart = runRealSortableScenario('after_onStart_before_dragover')
+      const resReordered = runRealSortableScenario('reordered')
+      const resInBin = runRealSortableScenario('in_bin')
+      const compatList = runRealSortableScenario('after_onStart_before_dragover', { testCompat: true })
+      const compatRetarget = runRealSortableScenario('in_bin', { testCompat: true })
+      const soloCancelRes = runRealSortableScenario('solo_touchcancel_timestamp')
+      const prosePinchRes = runRealSortableScenario('unrelated_prose_pinch')
+      check(
+        'real Sortable 1.15.0 integration: version pinned, 501 ms timestamp scope, separated first real tap on/off list, compat retarget + scripted/detail===0 pass, and unrelated prose pinch',
+        { resBeforeStart, resAfterStart, resReordered, resInBin, compatList, compatRetarget, soloCancelRes, prosePinchRes },
+        {
+          resBeforeStart: { version: '1.15.0', active: false, dragged: false, ghost: false, dragging: false, chosenLeft: false, order: ['a', 'b', 'c'], binLen: 0, f2Prevented: false, savedOrderSnapshots: [], nextListOk: true, nextOffOk: true },
+          resAfterStart: { version: '1.15.0', active: false, dragged: false, ghost: false, dragging: false, chosenLeft: false, order: ['a', 'b', 'c'], binLen: 0, f2Prevented: false, savedOrderSnapshots: [['a', 'b', 'c']], nextListOk: true, nextOffOk: true },
+          resReordered: { version: '1.15.0', active: false, dragged: false, ghost: false, dragging: false, chosenLeft: false, order: ['a', 'b', 'c'], binLen: 0, f2Prevented: false, savedOrderSnapshots: [['a', 'b', 'c']], nextListOk: true, nextOffOk: true },
+          resInBin: { version: '1.15.0', active: false, dragged: false, ghost: false, dragging: false, chosenLeft: false, order: ['a', 'b', 'c'], binLen: 0, f2Prevented: false, savedOrderSnapshots: [['a', 'b', 'c']], nextListOk: true, nextOffOk: true },
+          compatList: { scriptedBtnClicks: 2, kbPass: true, rowDetached: false, pairSuppressed: true, pairSelected: [], afterRetireOk: true },
+          compatRetarget: { scriptedBtnClicks: 2, kbPass: true, rowDetached: true, pairSuppressed: true, pairSelected: [], afterRetireOk: true },
+          soloCancelRes: { version: '1.15.0', selectedAfterSoloCancel: [] },
+          prosePinchRes: { version: '1.15.0', offListClicks: 1, scriptedBtnClicks: 1 },
         }
       )
     }

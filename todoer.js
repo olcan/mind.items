@@ -687,6 +687,7 @@ function __render(widget, widget_item) {
   for (const name of _LIST_BINS[delegated ? 'delegated' : snoozed ? 'snoozed' : 'main']) {
     const elem = document.createElement('div')
     elem.className = `${name} bin`
+    elem.setAttribute('_clickable', '')
     bins[name] = elem
   }
   const { agent: agent_bin = null, done: done_bin = null, snooze: snooze_bin = null, cancel: cancel_bin = null, owner: owner_bin = null } = bins
@@ -1004,14 +1005,17 @@ function __render(widget, widget_item) {
       const updated = state?.updated
       const age_now = Date.now()
       const bare_age = _age(updated, age_now)
-      const wake_suffix = _wake_suffix(state?.wake, age_now)
-      const age_label = bare_age + _stats_suffix(state?.stats) + wake_suffix
+      const wake_at = state?.wake
+      const wake_suffix = _wake_suffix(wake_at, age_now)
+      const prefix = bare_age + _stats_suffix(state?.stats)
+      const details = _age_title(updated, state?.stats, wake_at)
       const age = document.createElement('mark')
       // bare age in the row (with a drawn clock via .wake::after when a wake is armed, and `busy`
       // beside it while an agent is at work on the item: _busy); full status line first in the tooltip
       age.className = wake_suffix ? (_busy(item) ? 'age wake busy' : 'age wake') : 'age'
       age.innerText = bare_age
-      age.title = age_label + '\n' + _age_title(updated, state?.stats, state?.wake)
+      age.title = prefix + wake_suffix + '\n' + details
+      if (wake_suffix) age._wake_title = now => prefix + _wake_suffix(wake_at, now) + '\n' + details
       div.prepend(age, ' ')
     } else if (snoozed) {
       const mark = _snooze_mark(snooze_store, Date.now())
@@ -1120,8 +1124,9 @@ function __render(widget, widget_item) {
   // also removes unsnooze times & switches snoozed items to custom ordering
   setTimeout(() => list.sortable.save())
 
+  const watch = typeof _touch_watch == 'function' ? _touch_watch() : null // independent of Body-only reader watch
   _suppress_touch_context_menu(list) // a touch long press must not open the context menu
-  _grab_on_sideways_touch(list) // a quick sideways touch grabs its row without the delay
+  _grab_on_sideways_touch(list, watch) // a quick sideways touch grabs its row without the delay
 
   // track unchoose (i.e. "ungrab") time to ignore click events too close to it
   // NOTE: this requires positive "delay" option (including non-touch devices)
@@ -1284,6 +1289,24 @@ function __render(widget, widget_item) {
           },
         },
     forceFallback: true, // fixes dragging behavior, see https://github.com/SortableJS/Sortable/issues/246#issuecomment-526443179
+    preventOnFilter: false,
+    filter: e => {
+      if (!e) return false
+      const touch = e.type == 'touchstart' || (e.type == 'pointerdown' && e.pointerType == 'touch')
+      if (!touch) {
+        list._todoer_touch_press = false
+        return false
+      }
+      const multi =
+        (e.type == 'touchstart' && (e.touches?.length ?? 0) >= 2) ||
+        (e.type == 'pointerdown' && e.isPrimary === false)
+      if (multi || watch?.disarmed) {
+        list._todoer_touch_press = false
+        return true
+      }
+      list._todoer_touch_press = true
+      return false
+    },
     onChoose: e => {
       // debug('onChoose', e.originalEvent.clientX, e.originalEvent.clientY)
       chosen = true
@@ -1319,8 +1342,9 @@ function __render(widget, widget_item) {
     onUnchoose: e => {
       // debug('onUnchoose')
       // note on a regular click, onUnchoose is called w/o onChoose (may be bug)
-      if (chosen) last_unchoose_time = Date.now()
+      if (chosen && !(list._todoer_abort_ev && e.originalEvent === list._todoer_abort_ev)) last_unchoose_time = Date.now()
       chosen = false
+      list._todoer_touch_press = false
       const dragged = widget.classList.contains('dragging') // a drag started (onStart), not a mere press or click
       // a cancelled touch never acts, wherever the row is: in a bin, on the orange row, or back in the list
       const refused = dragged && (e.originalEvent?.type == 'touchcancel' || _dnd_release_refused(e, dnd_row) || _bin_release_refused(e, bins, list))
@@ -2577,18 +2601,18 @@ function _sideways(dx, dy) {
   return Math.abs(dx) >= HGRAB_RATIO * Math.abs(dy)
 }
 
-function _grab_on_sideways_touch(list) {
+function _grab_on_sideways_touch(list, w = typeof _touch_watch == 'function' ? _touch_watch() : null) {
   if (typeof PointerEvent == 'undefined') return // the delayed drag only
   let press = null // the primary touch pressed on the list, until classified or ended
-  let grabbed = false // this touch grabbed a row: its moves are the drag's, never a scroll
-  const ended = () => ((press = null), (grabbed = false))
+  let grabbed = 0 // watch generation that grabbed a row (0 = none): moves are the drag's, never a scroll
+  const ended = () => ((press = null), (grabbed = 0))
   list.addEventListener(
     'pointerdown',
     e => {
       if (e.pointerType != 'touch') return
-      if (!e.isPrimary) return (press = null) // a second finger: no grab for this touch
-      grabbed = false
-      press = { id: e.pointerId, x: e.clientX, y: e.clientY, target: e.target }
+      if (e.isPrimary === false || w?.disarmed) return ended() // a second finger or disarmed sequence: clear both flags
+      grabbed = 0
+      press = { id: e.pointerId, x: e.clientX, y: e.clientY, target: e.target, gen: w?.gen ?? 1 }
     },
     true
   )
@@ -2596,6 +2620,7 @@ function _grab_on_sideways_touch(list) {
     'pointermove',
     e => {
       if (!press || e.pointerId != press.id) return
+      if (w?.disarmed || press.gen !== (w?.gen ?? 1)) return ended()
       const sideways = _sideways(e.clientX - press.x, e.clientY - press.y)
       if (sideways === null) return
       const { target, x: pressX } = press
@@ -2605,7 +2630,7 @@ function _grab_on_sideways_touch(list) {
       if (!sideways || !sortable || row?.parentNode !== list) return
       if (row.classList.contains(sortable.options.chosenClass)) return // the delay ended
       if (!['_disableDelayedDrag', '_onDrop', '_onTapStart'].every(name => typeof sortable[name] == 'function')) return
-      grabbed = true
+      grabbed = w?.gen ?? 1
       sortable._disableDelayedDrag() // Sortable's own move handler may have done this already
       sortable._onDrop() // no event: the pending press is released without unchoose or end
       const delay = sortable.option('delay')
@@ -2618,13 +2643,158 @@ function _grab_on_sideways_touch(list) {
       }
       // the release above dispatched no unchoose: a second press that did not take (a row still
       // animating) leaves the renders deferred for the first press (see __render) to run here
-      if (!Sortable.dragged) _run_deferred_renders()
+      if (!Sortable.dragged) {
+        grabbed = 0
+        list._todoer_touch_press = false
+        _run_deferred_renders()
+      }
     },
     true
   )
   list.addEventListener('pointerup', ended, true)
   list.addEventListener('pointercancel', ended, true)
-  list.addEventListener('touchmove', e => grabbed && e.cancelable && e.preventDefault(), { capture: true, passive: false })
+  list.addEventListener(
+    'touchmove',
+    e => {
+      if (grabbed && (w?.disarmed || grabbed !== (w?.gen ?? 1))) grabbed = 0
+      if (grabbed && e.cancelable) e.preventDefault()
+    },
+    { capture: true, passive: false }
+  )
+}
+
+// synchronously cancels an active or pending todo touch press/drag on its source Sortable
+// without notifying unrelated listeners, leaving mouse, pen, and unrelated Sortables alone.
+// Pinned to Sortable 1.15.0 (third private method `_onDragOver` explicitly allowed for this
+// pinned version alongside `_disableDelayedDrag` and `_onDrop`): fallback mode sets module-private
+// `ignoreNextClick` on `_onDragStart` and clears it only on `_onDragOver` (before checking
+// `disabled`) or a document click, never in `_onDrop`/`_nulling`
+function _cancel_todo_drag() {
+  if (typeof Sortable == 'undefined' || !Sortable) return false
+  const sortable = Sortable.active || Sortable.dragged?.parentNode?.sortable
+  if (!sortable || !sortable.el?._todoer_touch_press) return false
+  if (!['_disableDelayedDrag', '_onDrop'].every(name => typeof sortable[name] == 'function')) return false
+  const el = sortable.el
+  const ev = new Event('touchcancel')
+  sortable._disableDelayedDrag()
+  try {
+    if (Sortable.dragged && typeof sortable._onDragOver == 'function' && typeof sortable.option == 'function') {
+      const disabled = sortable.option('disabled')
+      sortable.option('disabled', true)
+      try {
+        sortable._onDragOver({ target: el })
+      } finally {
+        sortable.option('disabled', disabled)
+      }
+    }
+  } catch {
+    // a preloaded Sortable's _onDragOver throw must never prevent cancellation
+  } finally {
+    el._todoer_abort_ev = ev
+    try {
+      sortable._onDrop(ev)
+    } finally {
+      delete el._todoer_abort_ev
+      el._todoer_touch_press = false
+    }
+  }
+  return true
+}
+
+// one passive capture watch per window (independent of the Body-only reader watch): disarms todo
+// drags on any overlapping multi-touch sequence (touchstart with >=2 touches anywhere or nonprimary
+// touch pointerdown), cancels the owning todo touch press synchronously, and rearms on the next
+// fresh primary/single down or interruption
+function _touch_watch() {
+  const win = typeof window != 'undefined' ? window : null
+  if (!win) return { disarmed: false, gen: 1, saw_widget: false, suppress_mouse: false, cancel: _cancel_todo_drag }
+  let w = win._todoer_touch_watch
+  if (w) {
+    w.cancel = _cancel_todo_drag
+    return w
+  }
+  w = win._todoer_touch_watch = {
+    disarmed: false,
+    gen: 1,
+    saw_widget: false,
+    suppress_mouse: false,
+    cancel: _cancel_todo_drag,
+  }
+  if (typeof win.addEventListener != 'function') return w
+  const in_widget = t => {
+    const el = t && typeof t.closest == 'function' ? t : t?.parentElement
+    return !!el?.closest?.('.todoer-widget')
+  }
+  const touch_in_widget = e => {
+    if (in_widget(e.target)) return true
+    const list = e.touches
+    if (list) for (let i = 0; i < list.length; i++) if (in_widget(list[i]?.target)) return true
+    return false
+  }
+  const disarm = from_widget => {
+    // capture whether a todo press is active BEFORE teardown clears it or detaches a row
+    const had_press =
+      typeof Sortable != 'undefined' &&
+      !!(Sortable?.active || Sortable?.dragged?.parentNode?.sortable)?.el?._todoer_touch_press
+    w.disarmed = true
+    w.gen++
+    if (from_widget || had_press) w.suppress_mouse = true
+    if (w.cancel()) w.suppress_mouse = true
+  }
+  const reset = () => {
+    w.disarmed = false
+    w.saw_widget = false
+    w.suppress_mouse = false
+    w.gen++
+  }
+  const pc = { capture: true, passive: true }
+  win.addEventListener(
+    'touchstart',
+    e => {
+      const n = e.touches?.length ?? 0
+      if (n >= 2) disarm(touch_in_widget(e))
+      else if (n === 1) {
+        w.disarmed = false
+        w.suppress_mouse = false
+        w.saw_widget = touch_in_widget(e)
+      }
+    },
+    pc
+  )
+  win.addEventListener(
+    'pointerdown',
+    e => {
+      if (e.pointerType != 'touch') {
+        w.suppress_mouse = false
+        w.saw_widget = false
+        return
+      }
+      if (e.isPrimary === false) {
+        disarm(w.saw_widget || in_widget(e.target))
+        return
+      }
+      w.disarmed = false
+      w.suppress_mouse = false
+      w.saw_widget = in_widget(e.target)
+    },
+    pc
+  )
+  const suppressMouse = e => {
+    if (!w.suppress_mouse || e.isTrusted === false) return
+    if (e.type == 'click' && e.detail === 0) return
+    e.preventDefault()
+    e.stopPropagation()
+    e.stopImmediatePropagation?.()
+    if (e.type == 'click') w.suppress_mouse = false
+  }
+  win.addEventListener('mousedown', suppressMouse, true)
+  win.addEventListener('click', suppressMouse, true)
+  win.addEventListener('blur', e => { if (e.target === win) reset() }, pc)
+  win.addEventListener('pagehide', reset, pc)
+  if (typeof document != 'undefined' && typeof document.addEventListener == 'function') {
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'visible') reset() }, pc)
+  }
+  return w
 }
 
 // the todo line of a snippet, trimmed of whitespace and the truncation ellipsis: the first line
@@ -5390,19 +5560,17 @@ function _age_title(updated, stats, wake = undefined) {
   return lines.join('\n')
 }
 
-// a project's next wake as a row suffix (the projection's `wake`, the vault's project design
-// 2.10): ` · wake 18:14` for a wake later today, ` · wake 10/1 18:14` on another day, ` · wake due` when
-// rendered after its deadline (the suffix describes the clock at render time; the bridge's tick
-// clears the wake as it claims the turn); nothing without one; the browser's zone (the owner's,
-// assumed the bridge host's). Without it a project between turns looked like one mid-turn:
-// `[working]` with no run in `#vault` (the owner, 2026-09-30)
+// a delegated todo's next wake as a suffix (the projection's `wake`, the vault's project design
+// 2.10): ` · wake in <left>` in the list's one-unit future format via `_snooze_left(wake, now)`
+// (`<1m`, `5m`, `2h`, `3d`; rounded up), ` · wake due` at or after its deadline (the suffix
+// describes the clock at render time; the bridge's tick clears the wake as it claims the turn),
+// and nothing without a finite positive wake or for snooze's `SNOOZE_SOMEDAY` sentinel. Without it
+// a project between turns looked like one mid-turn: `[working]` with no run in `#vault` (the owner,
+// 2026-09-30)
 function _wake_suffix(wake, now) {
-  if (typeof wake != 'number' || !(wake > 0)) return ''
+  if (!(typeof wake == 'number' && Number.isFinite(wake) && wake > 0) || _is_someday(wake)) return ''
   if (wake <= now) return ' · wake due'
-  const at = new Date(wake), today = new Date(now)
-  const hhmm = String(at.getHours()).padStart(2, '0') + ':' + String(at.getMinutes()).padStart(2, '0')
-  const same_day = at.getFullYear() == today.getFullYear() && at.getMonth() == today.getMonth() && at.getDate() == today.getDate()
-  return ' · wake ' + (same_day ? hhmm : `${at.getMonth() + 1}/${at.getDate()} ${hhmm}`)
+  return ' · wake in ' + _snooze_left(wake, now)
 }
 
 // whether an agent is at work on the item now: it runs or carries an agent's mark, which is what
@@ -8970,6 +9138,14 @@ function _start_notifier() {
       _claim_notifier(true)
       _scan_notify()
       _rows_start()
+      if (typeof document != 'undefined' && typeof document.querySelectorAll == 'function') {
+        const now = Date.now()
+        for (const mark of document.querySelectorAll('.todoer-widget mark.age.wake')) {
+          if (typeof mark._wake_title != 'function') continue
+          const title = mark._wake_title(now)
+          if (mark.title !== title) mark.title = title
+        }
+      }
       if (typeof _sync_item_meta == 'function') _sync_item_meta()
     },
     NOTIFIER_REFRESH_MS,
