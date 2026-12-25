@@ -1969,7 +1969,7 @@ const token_rows = async () => {
       slice_block(modal_lines, 'Modal.svelte:state.._onExtra', /^  let content = ''/, /^  function _onExtra\(/, /^  \}$/)
     ).replaceAll('export function', 'function')
     const attach_modal = page => {
-      const m = { window: { UAParser: class { getBrowser() { return {} } } }, document: { activeElement: null }, navigator: {} }
+      const m = { window: { UAParser: class { getBrowser() { return {} } } }, document: { activeElement: null }, navigator: {}, onShow() {} }
       vm.runInNewContext(
         modal_src + '\nfunction state(){return {visible:_visible,progress:content.startsWith("Updating "),token:content.includes("Personal Access Token"),content,pending:pending_options.size}}',
         m
