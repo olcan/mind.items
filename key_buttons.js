@@ -244,10 +244,10 @@ const KEY_BUTTONS_DEVICE = '(pointer: coarse)'
 // the sparkle's own number and test (VAULT_KEYBOARD_PX and vault_keyboard_open in vault.md;
 // tests/key_buttons_test.js holds the two tests to the same answers)
 const KEY_BUTTONS_KEYBOARD_PX = 150
-// Orientation-change keyboard close (always on): closes once on a reported orientation angle
-// change (0/90/180/270; legacy -90 normalized to 270) at any valid zoom while the keyboard row
-// is eligible for a focused editor, with no settling wait and a 1 s lazy bound for a transient
-// down signal or already-held single passive touch.
+// Plain width-change keyboard close (always on): closes once on > 2 px innerWidth change while
+// the keyboard row is eligible for a focused editor, with no settling wait and a 1 s lazy bound
+// for a transient down signal or already-held single passive touch.
+const KEY_BUTTONS_TURN_NEAR = 2
 const KEY_BUTTONS_TURN_BOUND = 1000
 const KEY_BUTTONS_TICK_MS = 15000 // the task's look: the item's deletion is noticed at its next run
 const KEY_BUTTONS_FOCUS_MS = 150 // a focus that left is looked at this much later: a focus that moves from one editor to another flips no row
@@ -307,7 +307,7 @@ function key_buttons_keyboard(win, doc, tallest = {}) {
   const focus = key_buttons_editable(doc.activeElement)
   const editor = key_buttons_editor(doc.activeElement) // the app's own editor: the one field the keyboard's row is for
   const ih = win.innerHeight
-  if (!view) return { up: false, focus, editor, by_window: false, by_view: false, window: ih, view: null, width: null, tallest: null, scale: null, valid: false }
+  if (!view) return { up: false, focus, editor, by_window: false, by_view: false, window: ih, view: null, width: null, tallest: null, scale: null }
   const raw_sc = view.scale
   const scale = raw_sc || 1
   const [vw, vh] = [view.width, view.height]
@@ -323,7 +323,7 @@ function key_buttons_keyboard(win, doc, tallest = {}) {
   const by_window = zoomed ? ih - height > KEY_BUTTONS_KEYBOARD_PX : key_buttons_keyboard_open(win)
   const compared = norm && !zoomed ? Math.max(height, Math.round(vh)) : height
   const by_view = best != null && best - compared > KEY_BUTTONS_KEYBOARD_PX
-  return { up: focus && (by_window || by_view), focus, editor, by_window, by_view, window: ih, view: height, width, tallest: best, scale, valid }
+  return { up: focus && (by_window || by_view), focus, editor, by_window, by_view, window: ih, view: height, width, tallest: best, scale }
 }
 
 // which row shows on a device without a keyboard of its own: the main row while no keyboard
@@ -2003,46 +2003,7 @@ function key_buttons_create() {
     } catch (e) {}
   }
 
-  // Orientation-change keyboard close (always on; per-controller state, reset on replacement).
-  // One source per controller: screen.orientation.angle + 'change', else legacy window.orientation
-  // + 'orientationchange' only where the modern API is absent; never switch sources mid-comparison.
-  let turn_orient_kind = null
-  let turn_orient_target = null
-  let turn_orient_event = null
-  try {
-    const so = window.screen?.orientation
-    if (so && typeof so == 'object' && 'angle' in so && typeof so.addEventListener == 'function') {
-      turn_orient_kind = 'modern'
-      turn_orient_target = so
-      turn_orient_event = 'change'
-    }
-  } catch {}
-  if (!turn_orient_kind) {
-    try {
-      if ('orientation' in window) {
-        let has_val = true
-        try {
-          has_val = window.orientation !== undefined
-        } catch {}
-        if (has_val) {
-          turn_orient_kind = 'legacy'
-          turn_orient_target = window
-          turn_orient_event = 'orientationchange'
-        }
-      }
-    } catch {}
-  }
-  const turn_angle = () => {
-    if (!turn_orient_kind) return null
-    try {
-      const raw = turn_orient_kind == 'modern' ? turn_orient_target.angle : window.orientation
-      if (typeof raw != 'number' || !Number.isFinite(raw)) return null
-      const a = turn_orient_kind == 'legacy' && raw === -90 ? 270 : raw
-      return a === 0 || a === 90 || a === 180 || a === 270 ? (a === 0 ? 0 : a) : null
-    } catch {
-      return null
-    }
-  }
+  // Plain width-change keyboard close (always on; per-controller state, reset on replacement).
   const turn_ptrs = new Map()
   const turn = { field: null, anchor: null, elig: false, pend_at: null, done: false, busy: false, touch: false, multi: false }
   const turn_pressed = () => turn.touch || turn_ptrs.size > 0 || key_live.has('m')
@@ -2085,7 +2046,6 @@ function key_buttons_create() {
     return true
   }
   const turn_note = (keyboard, shown) => {
-    if (!turn_orient_kind) return false
     const field = keyboard.focus && keyboard.editor ? document.activeElement : null
     if (field !== turn.field) {
       turn_reset_focus()
@@ -2094,12 +2054,18 @@ function key_buttons_create() {
     if (!field || turn.done) return false
     const cur_elig = shown == 'keyboard' && keyboard.up
     if (!cur_elig && !turn.elig) return false
+    const raw_w = window.innerWidth
+    const w = Number.isFinite(raw_w) && raw_w > 0 ? raw_w : null
+    const raw_sc = viewport?.scale
     const vp_ok =
-      !!keyboard.valid &&
+      !!viewport &&
       Number.isFinite(keyboard.width) &&
       keyboard.width > 0 &&
       Number.isFinite(keyboard.view) &&
-      keyboard.view > 0
+      keyboard.view > 0 &&
+      Number.isFinite(keyboard.window) &&
+      keyboard.window > 0 &&
+      (raw_sc == null || (Number.isFinite(raw_sc) && Math.abs(raw_sc - 1) < 0.01))
     const safe =
       !self.disposed &&
       vp_ok &&
@@ -2110,23 +2076,18 @@ function key_buttons_create() {
       !window._modal_visible?.() &&
       !(page_mode && lift_overlay()) &&
       !composing.has(field)
-    if (!safe) {
-      turn_discard()
-      return false
-    }
-    const angle = turn_angle()
-    if (angle == null) {
+    if (!safe || w == null) {
       turn_discard()
       return false
     }
     if (turn.anchor == null) {
       if (cur_elig) {
-        turn.anchor = angle
+        turn.anchor = w
         turn.elig = true
       }
       return false
     }
-    if (angle === turn.anchor) {
+    if (Math.abs(w - turn.anchor) <= KEY_BUTTONS_TURN_NEAR) {
       turn.pend_at = null
       if (!cur_elig) turn.anchor = null
       turn.elig = cur_elig
@@ -2134,7 +2095,7 @@ function key_buttons_create() {
     }
     if (turn.pend_at != null && key_buttons_now() - turn.pend_at > KEY_BUTTONS_TURN_BOUND) {
       turn.pend_at = null
-      turn.anchor = cur_elig ? angle : null
+      turn.anchor = cur_elig ? w : null
       turn.elig = cur_elig
       return false
     }
@@ -3428,7 +3389,6 @@ function key_buttons_create() {
   }
   window.addEventListener?.('resize', look)
   viewport?.addEventListener('resize', look)
-  turn_orient_target?.addEventListener?.(turn_orient_event, look)
   if (page_mode) {
     aside.at = aside_at()
     for (const [el, type, fn, opt] of page_listeners) el?.addEventListener?.(type, fn, opt)
@@ -3826,7 +3786,6 @@ function key_buttons_create() {
     window.removeEventListener?.('pageshow', tick_reset)
     window.removeEventListener?.('resize', look)
     viewport?.removeEventListener('resize', look)
-    turn_orient_target?.removeEventListener?.(turn_orient_event, look)
     if (!page_mode) viewport?.removeEventListener('scroll', look)
     page_stop()
     device?.removeEventListener?.('change', look)
