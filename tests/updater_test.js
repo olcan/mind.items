@@ -1826,6 +1826,7 @@ const token_rows = async () => {
         disableScrollingOnLayout: false, ignoreEditorChanges: false, lastEditorChangeTime: 0,
         armNoTargetScroll: () => {}, // the route's own (arms its no-target scroll at a local creation): nothing to do here
         parsePushCommand: () => null, // the route's /_push dispatch (runs before generic commands): updater rows never invoke it
+        parseWakeTrialCommand: () => null, // the route's /_wake_trial dispatch (also before generic commands): updater rows never invoke it
         showDotted: false, installing: false, fixed: false,
         document: {}, textArea: () => null, removeZWSP: s => s, setTimeout: () => 0,
         onEditorChange: t => { env.editorText = t; env.recordSessionHistory(t) },
