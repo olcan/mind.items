@@ -54,9 +54,9 @@
 // Phone second-row clear-and-top button (KEY_BUTTONS_RESET): on a coarse-pointer device (never
 // on a device with a keyboard, which has Escape), one button stands on the second floor's far
 // left (`left: touch.left`, above Reload, hidden while an on-screen keyboard is up). One tap
-// invokes the header MindBox's own Clear control (mousedown on `.header .editor .buttons >
-// .button.clear`, keeping any open item editor untouched) and then sends the top button's
-// Ctrl+Alt+Up (scrolling to the top; a no-op when already there).
+// calls `_mindbox_reset({ toggleFocus: true })` (clearing and scrolling to the top in one step,
+// or toggling MindBox focus when already clear at the top), falling back to header Clear then
+// Ctrl+Alt+Up only when `_mindbox_reset` is absent.
 // When the second floor is too wide for the viewport, it gives up first the group spacer after
 // this button, then optional guest buttons (in order), and last this button itself (restoring
 // the guests' pre-existing layout so no required guest is ever hidden or pushed off-screen).
@@ -171,16 +171,17 @@ const KEY_BUTTONS_RELOAD = { name: 'reload', title: 'Reload the page', icon: 'M1
 const KEY_BUTTONS_RELOAD_QUESTION = 'Reload and discard any unsaved changes?'
 
 // the phone's clear-and-top button: on the second row's far left on a touch device (never on a
-// device with a keyboard, which has Escape). One press invokes the header MindBox's own Clear
-// control (mousedown on `.header .editor .buttons > .button.clear`, scoped to the header so an
-// open item editor is never touched) and then sends the top button's Ctrl+Alt+Up (to scroll to
-// the top; a no-op when already there). Drawn as a cross under a top bar (clear and to the top;
-// distinct from top's arrow up to a bar)
+// device with a keyboard, which has Escape). One press calls `_mindbox_reset({ toggleFocus: true })`
+// (clearing and scrolling to the top in one step, or toggling MindBox focus when already clear at
+// the top), falling back to header Clear then Ctrl+Alt+Up only when `_mindbox_reset` is absent.
+// Drawn as a cross under a top bar normally, and a box with an I-beam (`focus_icon`) while
+// `html[data-mindbox-clear-top]` is set
 const KEY_BUTTONS_RESET = {
   name: 'reset',
   clear: '.header .editor .buttons > .button.clear',
-  title: 'Clear the box and scroll to the top',
+  title: 'Clear the box and scroll to the top, or toggle box focus',
   icon: 'M3 2.5h10M4.5 6.5l7 7M11.5 6.5l-7 7',
+  focus_icon: 'M2 3h12v10H2V3M6.5 5.5h3M8 5.5v5M6.5 10.5h3',
 }
 const KEY_BUTTONS_PILL_MARKS = new Set(['rec', 'wait', 'read', 'pause', 'draft', 'armed'])
 const KEY_BUTTONS_PILL_CUE_ICON = 'M3 10.5V8a5 5 0 0 1 10 0v2.5M3 9.5h2v3.5H3zM11 9.5h2v3.5h-2z'
@@ -856,6 +857,7 @@ function key_buttons_css(look, guests = 0, strip = 0, split = false, floor = 0, 
 .key-buttons-reset:focus { outline: none }
 .key-buttons-reset:active { background: ${look.pressed} }
 .key-buttons-reset > svg { display: block; width: ${look.icon}px; height: ${look.icon}px; fill: none; stroke: currentColor; stroke-width: ${look.line}; stroke-linecap: round; stroke-linejoin: round; pointer-events: none }
+:root[data-mindbox-clear-top] .key-buttons-reset > svg:first-child, :root:not([data-mindbox-clear-top]) .key-buttons-reset > svg:last-child { display: none }
 .key-buttons-nav { position: fixed; right: ${look.reload.left + look.reload.size + look.group}px; bottom: ${look.reload.bottom}px; z-index: ${look.layer}; display: flex; gap: ${look.gap}px; margin: 0; padding: 0; pointer-events: none }
 .key-buttons-nav > button[data-lead]:not(:first-child) { margin-left: ${look.group - look.gap}px }
 @media (max-width: ${own + look.reload.size + 1}px) { .key-buttons-nav { right: ${look.reload.left + look.reload.size + look.gap}px } .key-buttons-nav > button[data-lead]:not(:first-child) { margin-left: 0 } }
@@ -1439,7 +1441,7 @@ function key_buttons_reset(
   win = typeof window != 'undefined' ? window : null
 ) {
   if (typeof win?._mindbox_reset == 'function') {
-    win._mindbox_reset()
+    win._mindbox_reset({ toggleFocus: true })
     return
   }
   let cleared = false
@@ -1916,7 +1918,7 @@ function key_buttons_create() {
   resetter.setAttribute?.('data-haptic', 'own')
   resetter.title = KEY_BUTTONS_RESET.title
   resetter.setAttribute('aria-label', KEY_BUTTONS_RESET.title)
-  resetter.innerHTML = key_buttons_svg(KEY_BUTTONS_RESET.icon)
+  resetter.innerHTML = key_buttons_svg(KEY_BUTTONS_RESET.icon) + key_buttons_svg(KEY_BUTTONS_RESET.focus_icon)
   resetter.hidden = true
   resetter.addEventListener('click', e => {
     taken(e)

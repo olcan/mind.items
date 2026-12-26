@@ -4337,6 +4337,8 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
         resetSpec.title,
         /^M[\d\s.,MmLlHhVvAa-]+$/.test(resetSpec.icon),
         resetSpec.icon !== topSpec.icon,
+        resetSpec.focus_icon,
+        cssDefault.includes(':root[data-mindbox-clear-top] .key-buttons-reset > svg:first-child, :root:not([data-mindbox-clear-top]) .key-buttons-reset > svg:last-child { display: none }'),
         cssDefault.includes('.key-buttons-away :is(.key-buttons, .key-buttons-reload, .key-buttons-reset,'),
         cssDefault.includes(`.key-buttons-reset { position: fixed; left: ${touchReload.left}px; bottom: ${look.size + 3 * look.bottom}px; z-index: ${look.layer};`),
         cssDefault.includes(`width: ${look.size}px; height: ${look.size}px;`),
@@ -4349,8 +4351,10 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
         'reset',
         '.header .editor .buttons > .button.clear',
         false,
-        'Clear the box and scroll to the top',
+        'Clear the box and scroll to the top, or toggle box focus',
         true,
+        true,
+        'M2 3h12v10H2V3M6.5 5.5h3M8 5.5v5M6.5 10.5h3',
         true,
         true,
         true,
@@ -4576,7 +4580,7 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
     ]
 
     // 1. Phone 390 px, 0 guests: reset visible at 52 px tab, guests hidden, no spacer
-    const phone0 = [snap(), rBg.className, rBtn.tabIndex, rBtn.title, rBtn.attrs['aria-label']]
+    const phone0 = [snap(), rBg.className, rBtn.tabIndex, rBtn.title, rBtn.attrs['aria-label'], rBtn.innerHTML]
     // 2. Phone 320 px (narrowest test width), 0 guests: reload hides, reset STILL visible (52 px tab)
     rWin.innerWidth = 320
     rViewport.width = 320
@@ -4720,7 +4724,7 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
         afterDispose,
       ],
       [
-        [[false, true, 'key-buttons-guests floor touch beside', false, 52, []], 'key-buttons-bg floor', -1, resetSpec.title, resetSpec.title],
+        [[false, true, 'key-buttons-guests floor touch beside', false, 52, []], 'key-buttons-bg floor', -1, resetSpec.title, resetSpec.title, v1('key_buttons_svg(KEY_BUTTONS_RESET.icon) + key_buttons_svg(KEY_BUTTONS_RESET.focus_icon)')],
         [true, false, 52, false],
         [false, false, 'key-buttons-guests floor touch spaced', true, 304, []],
         [false, false, 'key-buttons-guests floor touch beside', false, 318, []],
@@ -10028,9 +10032,9 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
             ? {}
             : mode.startsWith('reset-')
               ? {
-                  _mindbox_reset: () => {
+                  _mindbox_reset: opts => {
                     resetCalls++
-                    order.push(mode)
+                    order.push([mode, opts])
                     if (mode == 'reset-throw') throw new Error('reset-boom')
                     return mode == 'reset-true'
                   },
@@ -10076,9 +10080,11 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
       const runResetClickThrow = () => {
         const e = mkFastEnv({ pageMode: false, hasClear: true })
         let resetCalls = 0
+        let gotOpts = null
         let threw = null
-        e.w._mindbox_reset = () => {
+        e.w._mindbox_reset = opts => {
           resetCalls++
+          gotOpts = opts
           throw new Error('click-reset-boom')
         }
         e.ctrl.resetter.hidden = false
@@ -10094,7 +10100,7 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
         } catch (err) {
           threw = err?.message ?? String(err)
         }
-        const out = [resetCalls, threw, e.clearCalls(), e.boxEd.got.length]
+        const out = [resetCalls, gotOpts, threw, e.clearCalls(), e.boxEd.got.length]
         e.ctrl.dispose()
         return out
       }
@@ -10125,14 +10131,14 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
           expSuite,
           expSuite,
           [
-            { resUndef: true, threw: null, resetCalls: 1, clearCalls: 0, selectors: [], order: ['reset-true'] },
-            { resUndef: true, threw: null, resetCalls: 1, clearCalls: 0, selectors: [], order: ['reset-false'] },
-            { resUndef: true, threw: 'reset-boom', resetCalls: 1, clearCalls: 0, selectors: [], order: ['reset-throw'] },
+            { resUndef: true, threw: null, resetCalls: 1, clearCalls: 0, selectors: [], order: [['reset-true', { toggleFocus: true }]] },
+            { resUndef: true, threw: null, resetCalls: 1, clearCalls: 0, selectors: [], order: [['reset-false', { toggleFocus: true }]] },
+            { resUndef: true, threw: 'reset-boom', resetCalls: 1, clearCalls: 0, selectors: [], order: [['reset-throw', { toggleFocus: true }]] },
             { cleared: true, sentLen: 6, selectors: [], first: 'seam:nonempty' },
             { cleared: false, sentLen: 6, selectors: [], first: 'seam:empty' },
             { cleared: false, sentLen: 6, selectors: [], first: 'seam:throw' },
             { cleared: true, sentLen: 6, selectors: ['.header .editor .buttons > .button.clear'], first: 'dom-clear mousedown' },
-            [1, 'click-reset-boom', 0, 0],
+            [1, { toggleFocus: true }, 'click-reset-boom', 0, 0],
           ],
         ]
       )
