@@ -31,7 +31,7 @@ const voicePick = () => [
 ]
 const dndPick = () => [
   ...(src.match(/(?<=^|\n)const (?:DND_KEY|_dnd_\w+|_in_field) = (?:[^\n]*\{\n[\s\S]*?\n\}|[^\n]*)(?=\n|$)/g) ?? []).map(s => s.replace(/^const /, 'var ')),
-  ...optPickTop(['_widget_options', '_notify_fixed_view', '_notify_account_left', '_held_listed', '_bin_release_refused', ...(src.match(/\n(?:async )?function _dnd_\w+\(/g) ?? []).map(s => s.slice(s.indexOf('_dnd_'), -1))]),
+  ...optPickTop(['_widget_options', '_notify_fixed_view', '_notify_account_left', '_held_listed', '_bin_release_refused', '_work_until', '_sync_busy_mark', ...(src.match(/\n(?:async )?function _dnd_\w+\(/g) ?? []).map(s => s.slice(s.indexOf('_dnd_'), -1))]),
   ...voicePick(),
   ...notifyBtnPick(),
 ]
@@ -4201,6 +4201,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       this.classList = {
         contains: name => this.className.split(' ').includes(name),
         add: name => void (this.classList.contains(name) || (this.className = (this.className + ' ' + name).trim())),
+        remove: name => void (this.className = this.className.split(' ').filter(c => c && c != name).join(' ')),
+        toggle: (name, on) => ((on ?? !this.classList.contains(name)) ? this.classList.add(name) : this.classList.remove(name)),
       }
     }
     setAttribute(name, value) {
@@ -4208,6 +4210,13 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     }
     getAttribute(name) {
       return this.attributes[name] ?? null
+    }
+    closest(selector) {
+      const cls = selector.startsWith('.') ? selector.slice(1) : null
+      for (let cur = this; cur; cur = cur.parentElement) {
+        if (cls && cur.classList.contains(cls)) return cur
+      }
+      return null
     }
     appendChild(child) {
       child.remove()
@@ -4701,7 +4710,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       navigator: { userAgent: '' },
     }
     vm.createContext(beatCtx)
-    vm.runInContext(picked + pick(['__render', '_start_notifier']).join('\n'), beatCtx)
+    vm.runInContext(picked + pick(['__render', '_start_notifier', '_busy_marks']).join('\n'), beatCtx)
+    const realBeatRender = beatCtx.__render
     const pinned = { store: { w_beat: { options: { delegated: true } } }, _global_store: {} }
     beatCtx.__render(widget, pinned)
     const list = widget.children.find(c => c.className == 'list')
@@ -4770,6 +4780,115 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         'legacy title',
       ]
     )
+
+    // REPORTED OUTSIDE WORK (folded into beatCtx: exclusions table, visible/folded/cold expiry
+    // without a running event, live overlap through expiry and stop, and lookup counts)
+    beatNow = FIXED_NOW
+    const SD = Number.MAX_SAFE_INTEGER
+    const mkTask = (id, state, extra = {}, todoer = undefined) =>
+      Object.assign(makeTodo(id, `#todo ${id}`, { ...(state ? { _agent: { state } } : {}), ...(todoer ? { _todoer: todoer } : {}) }), extra)
+    const st = (more = {}) => ({ held: 'agent', reason: 'delegated', epoch: 1, updated: beatNow - 60_000, wake: beatNow + 60 * 60_000, work_until: beatNow + 30 * 60_000, ...more })
+    const rFresh = mkTask('rw_fresh', st())
+    const rPlain = mkTask('rw_plain', { held: 'agent', reason: 'delegated', epoch: 1, updated: beatNow - 60_000, wake: beatNow + 45 * 60_000 })
+    const rBoth = mkTask('rw_both', st(), { running: true })
+    const rFolded = mkTask('rw_folded', st({ wake: beatNow + 30 * 60_000 }))
+    const rFoldedBoth = mkTask('rw_folded_both', st(), { acting: 'claude: building' })
+    const rSomeday = mkTask('rw_sd_todoer', st(), {}, { snoozed: SD })
+    const rColdState = st()
+    const rColdBase = mkTask('rw_cold', rColdState)
+    const coldStoreData = { _agent: { state: rColdState } }
+    let coldReads = 0
+    const rColdLazy = makeTodo('rw_cold', '#todo rw_cold', {})
+    Object.defineProperty(rColdLazy, '_global_store', { get() { coldReads++; return coldStoreData } })
+    const exclusions = [
+      mkTask('rw_exact', st({ work_until: beatNow })),
+      mkTask('rw_past', st({ work_until: beatNow - 1 })),
+      mkTask('rw_over', st({ work_until: beatNow + 90 * 60_000 })),
+      mkTask('rw_nan', st({ work_until: NaN })),
+      mkTask('rw_inf', st({ work_until: Infinity })),
+      mkTask('rw_str', st({ work_until: String(beatNow + 10_000) })),
+      mkTask('rw_zero', st({ work_until: 0 })),
+      mkTask('rw_neg', st({ work_until: -10 })),
+      mkTask('rw_owner', st({ held: 'owner', parent: 'p1' })),
+      mkTask('rw_proj_q', st({ project: true, reason: 'question' })),
+      mkTask('rw_proj_b', st({ project: true, reason: 'blocked' })),
+      mkTask('rw_proj_g', st({ project: true, reason: 'budget' })),
+      mkTask('rw_sd_wake', st({ wake: SD, work_until: beatNow + 30 * 60_000 })),
+      mkTask('rw_sd_until', st({ wake: 1e20, work_until: SD })),
+      rSomeday,
+    ]
+    const prio = [
+      mkTask('rw_prio_run', st({ work_until: beatNow - 1 }), { running: true }),
+      mkTask('rw_prio_act', st({ work_until: beatNow - 1 }), { acting: 'claude: working' }),
+      mkTask('rw_prio_sd', st(), { running: true }, { snoozed: SD }),
+    ]
+    const byIdMap = new Map([rFresh, rPlain, rBoth, rFolded, rFoldedBoth, rColdBase, ...exclusions, ...prio].map(it => [it.id, it]))
+    const wVis = Object.assign(new MarkElem('div'), { id: 'w_rw_vis', className: 'todoer-widget' })
+    const wFold = Object.assign(new MarkElem('div'), { id: 'w_rw_fold', className: 'todoer-widget' })
+    let curItems = [rFresh, rSomeday, rPlain, rBoth]
+    const lookupLog = []
+    let trackLookups = false
+    let useCold = false
+    beatCtx._items = () => curItems
+    beatCtx._item = ref => {
+      if (trackLookups) lookupLog.push(ref)
+      if (useCold && ref == 'rw_cold') return rColdLazy
+      return byIdMap.get(ref) ?? null
+    }
+    beatCtx.document.querySelectorAll = sel => {
+      if (sel == '.todoer-widget') return [wVis, wFold]
+      if (sel == '.todoer-widget mark.age.wake') return [...collectWakeMarks(wVis), ...collectWakeMarks(wFold), legacyMark]
+      return []
+    }
+    const rwPinned = { store: { w_rw_vis: { options: { delegated: true } }, w_rw_fold: { options: { delegated: true } } }, _global_store: {} }
+    realBeatRender(wVis, rwPinned)
+    curItems = [rFolded, rFoldedBoth, rColdBase]
+    realBeatRender(wFold, rwPinned)
+    for (const w of [wVis, wFold]) w.querySelectorAll = sel => (sel == '.list-item-container[data-id] mark.age.wake' ? collectWakeMarks(w) : [])
+    const markIn = (w, id) => w.children.find(c => c.className == 'list').children.find(c => c.getAttribute('data-id') == id).children[0].children[0]
+    const rowClasses = () => [markIn(wVis, 'rw_fresh').className, markIn(wVis, 'rw_both').className, markIn(wVis, 'rw_plain').className, markIn(wFold, 'rw_folded').className, markIn(wFold, 'rw_folded_both').className, markIn(wFold, 'rw_cold').className]
+
+    check(
+      'reported work predicate: blue only for delegated agent-held valid finite now < work_until <= wake, never someday, running/acting priority',
+      [beatCtx._busy(rFresh), beatCtx._busy(rFolded), exclusions.map(it => beatCtx._busy(it)), prio.map(it => beatCtx._busy(it)), markIn(wVis, 'rw_sd_todoer').className, rowClasses()],
+      [true, true, exclusions.map(() => false), [true, true, true], 'age wake', ['age wake busy', 'age wake busy', 'age wake', 'age wake busy', 'age wake busy', 'age wake busy']]
+    )
+
+    useCold = true
+    trackLookups = true
+    beatNow += 60_000
+    dispatched.notifier()
+    const lookupsBefore = [...lookupLog]
+
+    beatNow = FIXED_NOW + 30 * 60_000
+    lookupLog.length = 0
+    coldReads = 0
+    dispatched.notifier()
+    const lookupsAt = [...lookupLog].sort()
+    const coldReadsAt = coldReads
+    const classesAt = rowClasses()
+
+    beatNow += 60_000
+    lookupLog.length = 0
+    dispatched.notifier()
+    const lookupsAfter = [...lookupLog]
+
+    rBoth.running = false
+    rFoldedBoth.acting = ''
+    beatCtx._busy_marks()
+    const afterStopExpired = [markIn(wVis, 'rw_both').className, markIn(wFold, 'rw_folded_both').className]
+    rFresh._global_store._agent.state.work_until = beatNow + 10 * 60_000
+    rFresh.running = true
+    beatCtx._busy_marks()
+    rFresh.running = false
+    beatCtx._busy_marks()
+    const freshAfterStop = markIn(wVis, 'rw_fresh').className
+
+    check(
+      'reported work expiry: minute beat clears blue without running event in visible, folded, and cold-store rows, keeps live overlap through expiry until stop, and preserves zero unmarked lookups',
+      [lookupsBefore, lookupsAt, coldReadsAt > 0, classesAt, lookupsAfter, afterStopExpired, freshAfterStop],
+      [[], ['rw_both', 'rw_cold', 'rw_folded', 'rw_folded_both', 'rw_fresh'], true, ['age wake', 'age wake busy', 'age wake', 'age wake', 'age wake busy', 'age wake'], [], ['age wake', 'age wake'], 'age wake busy']
+    )
   }
 }
 
@@ -4794,7 +4913,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
   vm.createContext(metaCtx)
   vm.runInContext(
     snoozePairConsts +
-      pick(['_task_state', '_age', '_snooze_left', '_cost_text', '_stats_suffix', '_age_title', '_wake_suffix', '_busy', '_sync_item_meta']).join('\n'),
+      pick(['_task_state', '_age', '_snooze_left', '_cost_text', '_stats_suffix', '_age_title', '_wake_suffix', '_busy', '_sync_item_meta']).concat(optPickTop(['_work_until'])).join('\n'),
     metaCtx
   )
   const syncMeta = vm.runInContext('_sync_item_meta', metaCtx)
@@ -4852,15 +4971,41 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     const acting = flagOf()
     delW.acting = ''
     const waitingAgain = flagOf()
-    metaNow += 2 * 3_600_000
+    delW._global_store._agent.state.work_until = metaNow + 30 * 60_000
+    const reported = flagOf()
+    delW._global_store._agent.state.held = 'owner'
+    const reportedOwner = flagOf()
+    delW._global_store._agent.state.held = 'agent'
+    delW._global_store._todoer = { snoozed: Number.MAX_SAFE_INTEGER }
+    const reportedSomeday = flagOf()
+    delete delW._global_store._todoer
+    metaNow += 30 * 60_000
+    const reportedExpired = flagOf()
+    delW.running = true
+    const expiredRunning = flagOf()
+    delW.running = false
+    delete delW._global_store._agent.state.work_until
+    metaNow += 90 * 60_000
     const due = flagOf()
     delete delW._global_store._agent.state.wake
     const cleared = flagOf()
     metaNow -= 2 * 3_600_000
     check(
-      'item meta: an ordinary todo carries the wake flag while it waits (also when due), not while it runs or is acted on, and not without a wake',
-      [waiting, running, acting, waitingAgain, due, cleared],
-      [['1m · wake in 60m', true], ['1m · wake in 60m', false], ['1m · wake in 60m', false], ['1m · wake in 60m', true], ['2h · wake due', true], ['2h', false]]
+      'item meta: an ordinary todo carries the wake flag while it waits (also when due), gives way to running/acting or fresh reported work (not owner/someday/expired), and omits it without a wake',
+      [waiting, running, acting, waitingAgain, reported, reportedOwner, reportedSomeday, reportedExpired, expiredRunning, due, cleared],
+      [
+        ['1m · wake in 60m', true],
+        ['1m · wake in 60m', false],
+        ['1m · wake in 60m', false],
+        ['1m · wake in 60m', true],
+        ['1m · wake in 60m', false],
+        ['1m · wake in 60m', true],
+        ['1m · wake in 60m', true],
+        ['31m · wake in 30m', true],
+        ['31m · wake in 30m', false],
+        ['2h · wake due', true],
+        ['2h', false],
+      ]
     )
 
     // Minute beat: advancing clock updates published age text and wake countdown
@@ -5004,7 +5149,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         '_extract_todo_snippet', '_todo_list', '_age', '_cost_text', '_stats_suffix', '_age_title',
         '_wake_suffix', '_busy', '_snooze_left', '_snooze_mark', '_parse_score', '_sync_item_meta', '_snooze', '_unsnooze',
         '_on_item_change', '_on_global_store_change', '_on_welcome', '_start_notifier', '_rerender_todoer_widgets',
-      ]).join('\n'),
+      ]).concat(optPickTop(['_work_until', '_sync_busy_mark'])).join('\n'),
     snzCtx
   )
 
@@ -5426,7 +5571,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         '_todo_log_text', '_age', '_cost_text', '_stats_suffix', '_age_title', '_wake_suffix', '_busy',
         '_snooze_left', '_snooze_mark', '_parse_score', '_strip_score_span', '_display_snippet',
         '_marker_of', '_link_marker', '_link_urls', '_mark_tags', '_link_markdown_links',
-        '_inline_code_test', '_link_wiki', '_row_html', '_decorate_row', '_row_label', '__render']).join('\n'),
+        '_inline_code_test', '_link_wiki', '_row_html', '_decorate_row', '_row_label', '__render']).concat(optPickTop(['_work_until'])).join('\n'),
     scCtx
   )
 
@@ -5678,7 +5823,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     _item: ref => (ref == 'bw' ? item : null),
     _sync_item_meta: () => void published++,
   })
-  vm.runInContext(pick(['_busy', '_busy_marks']).join('\n'), busyCtx)
+  vm.runInContext(snoozePairConsts + pick(['_task_state', '_busy', '_busy_marks']).concat(optPickTop(['_work_until', '_sync_busy_mark'])).join('\n'), busyCtx)
   const marks = vm.runInContext('_busy_marks', busyCtx)
   const seen = () => [[...kept].join(' '), [...other].join(' ')]
   item.acting = 'at work'

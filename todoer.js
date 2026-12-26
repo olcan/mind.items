@@ -1017,10 +1017,12 @@ function __render(widget, widget_item) {
       const age = document.createElement('mark')
       // bare age in the row (with a drawn clock via .wake::after when a wake is armed, and `busy`
       // beside it while an agent is at work on the item: _busy); full status line first in the tooltip
-      age.className = wake_suffix ? (_busy(item) ? 'age wake busy' : 'age wake') : 'age'
+      const until = wake_suffix ? _work_until(item, age_now, state) : 0
+      age.className = wake_suffix ? (_busy(item, age_now, state, until) ? 'age wake busy' : 'age wake') : 'age'
       age.innerText = bare_age
       age.title = prefix + wake_suffix + '\n' + details
       if (wake_suffix) age._wake_title = now => prefix + _wake_suffix(wake_at, now) + '\n' + details
+      if (until) age._work_until = until
       div.prepend(age, ' ')
     } else if (snoozed) {
       const mark = _snooze_mark(snooze_store, Date.now())
@@ -3187,7 +3189,7 @@ function _sync_item_meta(item = _selected_item(undefined, { mounted: false }), o
     const score = !is_other && eligible && typeof _parse_score == 'function' ? read_once(false).score : null
     const text = score ? `${base} · ${score.text}` : base
     // `wake: true` (a wake armed and no agent at work on the item) lets the app tint the line as the row's age mark is
-    return void window._set_item_meta({ [id]: { text, title: text + '\n' + _age_title(state?.updated, state?.stats, state?.wake), ...(wake && !_busy(item) ? { wake: true } : {}) } })
+    return void window._set_item_meta({ [id]: { text, title: text + '\n' + _age_title(state?.updated, state?.stats, state?.wake), ...(wake && !_busy(item, now, state) ? { wake: true } : {}) } })
   }
   if (is_other || !eligible) return void window._set_item_meta(null)
   const has_snooze = !!item._global_store?._todoer?.snoozed
@@ -5617,11 +5619,30 @@ function _wake_suffix(wake, now) {
   return ' · wake in ' + _snooze_left(wake, now)
 }
 
+// fresh reported-work expiry on a delegated agent-held task (`now < work_until <= wake`, never someday), or 0
+function _work_until(item, now = Date.now(), state = item ? _task_state(item) : null) {
+  if (!state || state.held != 'agent' || (state.project && ['question', 'blocked', 'budget'].includes(state.reason))) return 0
+  if (_is_someday(item?._global_store?._todoer?.snoozed)) return 0
+  const { wake, work_until: until } = state
+  return typeof wake == 'number' && Number.isFinite(wake) && wake > 0 && !_is_someday(wake) &&
+    typeof until == 'number' && Number.isFinite(until) && !_is_someday(until) && until > now && until <= wake ? until : 0
+}
+
 // whether an agent is at work on the item now: it runs or carries an agent's mark, which is what
 // the #vault item's sparkle lists (vault_status_rows). An armed wake can stand beside that (a todo
 // delegated again before its clock), and the waiting tint then gives way to the blue
-function _busy(item) {
-  return !!item && (!!item.running || !!item.acting)
+function _busy(item, now = Date.now(), state = undefined, until = undefined) {
+  return !!item && (!!item.running || !!item.acting || !!(until ?? _work_until(item, now, state)))
+}
+
+function _sync_busy_mark(mark, now) {
+  const id = mark.closest('.list-item-container')?.getAttribute('data-id')
+  const item = id ? _item(id, { silent: true }) : null
+  const state = item ? _task_state(item) : null
+  const until = _work_until(item, now, state)
+  if (until) mark._work_until = until
+  else delete mark._work_until
+  mark.classList.toggle('busy', _busy(item, now, state, until))
 }
 
 // the app's word that an item began or ended running or carrying a mark (`mindpage-running-change`):
@@ -5629,12 +5650,10 @@ function _busy(item) {
 // list again. EVERY widget's rows, as _sync_marks does, not the mounted lists alone: a row that is
 // kept across a fold must be right when it shows again (the line is published for mounted lists)
 function _busy_marks() {
+  const now = Date.now()
   for (const widget of document.querySelectorAll('.todoer-widget')) {
     if (!widget._delegated) continue
-    for (const mark of widget.querySelectorAll('.list-item-container[data-id] mark.age.wake')) {
-      const id = mark.closest('.list-item-container')?.getAttribute('data-id')
-      mark.classList.toggle('busy', _busy(id ? _item(id, { silent: true }) : null))
-    }
+    for (const mark of widget.querySelectorAll('.list-item-container[data-id] mark.age.wake')) _sync_busy_mark(mark, now)
   }
   if (typeof _sync_item_meta == 'function') _sync_item_meta()
 }
@@ -9186,6 +9205,7 @@ function _start_notifier() {
       if (typeof document != 'undefined' && typeof document.querySelectorAll == 'function') {
         const now = Date.now()
         for (const mark of document.querySelectorAll('.todoer-widget mark.age.wake')) {
+          if (typeof mark._work_until == 'number' && now >= mark._work_until) _sync_busy_mark(mark, now)
           if (typeof mark._wake_title != 'function') continue
           const title = mark._wake_title(now)
           if (mark.title !== title) mark.title = title

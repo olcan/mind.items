@@ -1391,13 +1391,15 @@ const vault_menu_rows = (shown, lines, bare) =>
 // THE STATUS ROWS of the sparkle's menu (the owner, 2026-11-28: "let's have sparkle provide running
 // status information. if it is going to list all items (there can be many for restructuring
 // operations) it should at least distinguish the current target so it is easy to glance at its
-// status"): one row for each item that runs or carries an agent's mark, its name and what the ring
-// by its number says (the run's status while it runs, `running` where the run says nothing, also
-// on an item that carries a mark; else the mark's words; both are html on the record, read as
-// text in an inert template, the first line that has any). The target first and
-// said to be the target, the others in the page's order, `max` rows at most and then one that
-// counts the rest (`Infinity` for all of them). From arguments alone: `items` are the page's records, each { id, name, text,
-// running, status, acting, target }, and `text` reads html as text. An item without a name of its
+// status"): one row for each item that runs, carries an agent's mark, or reports fresh outside
+// work, its name and what the ring by its number says (the run's status while it runs, `running`
+// where the run says nothing, also on an item that carries a mark; else the mark's words; both
+// are html on the record, read as text in an inert template, the first line that has any; or
+// `work reported` for a report-only todo). The target first and said to be the target, the others
+// in the page's order, `max` rows at most and then one that counts the rest (`Infinity` for all
+// of them). `items` are the page's records, each { id, name, text, running, status, acting,
+// target, tags, tagsVisible, global_store } (resolving a cold store via `_item` only for todo
+// candidates without a cached `global_store`), and `text` reads html as text. An item without a name of its
 // own (the app names it by its id) is said by the beginning of its own text, its first line that
 // has any, `own` characters at most (the owner, of "an unnamed item": "can we do better"), and
 // only an item with no text at all is "an unnamed item"
@@ -1409,20 +1411,37 @@ const vault_status_text = html => {
   return lines.find(line => line) ?? ''
 }
 const vault_status_cut = (words, at) => (words.length > at ? words.slice(0, at - 1) + '…' : words)
+const VAULT_SOMEDAY = Number.MAX_SAFE_INTEGER
+const vault_todo_candidate = item => !!(item?.tagsVisible ?? item?.tags_visible)?.includes('#todo') && !item.tags?.includes('#menu')
+// fresh reported-work window on a delegated agent-held todo (cached raw store; resolves cold store for todo candidates only)
+function vault_reported_work(item, now) {
+  if (!vault_todo_candidate(item)) return false
+  let store = item.global_store
+  if (store == null && typeof _item == 'function' && item.id != null) {
+    try { store = _item(item.id, { silent: true })?._global_store } catch {}
+  }
+  const state = store?._agent?.state
+  if (!state || state.held != 'agent' || (state.project && ['question', 'blocked', 'budget'].includes(state.reason))) return false
+  if (store?._todoer?.snoozed === VAULT_SOMEDAY) return false
+  const wake = state.wake, until = state.work_until
+  return typeof wake == 'number' && Number.isFinite(wake) && wake > 0 && wake !== VAULT_SOMEDAY &&
+    typeof until == 'number' && Number.isFinite(until) && until !== VAULT_SOMEDAY && until > now && until <= wake
+}
+const vault_status_busy = (item, now) => !!item && (!!item.running || !!item.acting || vault_reported_work(item, now))
 // how many items run or carry an agent's mark: the items of vault_status_rows, each once and
 // all of them (the rows stop at `max`). The sparkle's badge says this number
-function vault_status_count(items) {
+function vault_status_count(items, now = Date.now()) {
   let count = 0
-  for (const item of items ?? []) if (item && (item.running || item.acting)) count++
+  for (const item of items ?? []) if (vault_status_busy(item, now)) count++
   return count
 }
-function vault_status_rows(items, max = VAULT_STATUS.max, text = vault_status_text, cut = VAULT_STATUS.cut, own = VAULT_STATUS.own) {
+function vault_status_rows(items, max = VAULT_STATUS.max, text = vault_status_text, cut = VAULT_STATUS.cut, own = VAULT_STATUS.own, now = Date.now()) {
   const busy = []
-  for (const item of items ?? []) if (item && (item.running || item.acting)) busy.push(item)
+  for (const item of items ?? []) if (vault_status_busy(item, now)) busy.push(item)
   const at = busy.findIndex(item => item.target)
   if (at > 0) busy.unshift(...busy.splice(at, 1))
   const rows = busy.slice(0, max).map(item => {
-    const said = text(item.running ? item.status : item.acting) || 'running'
+    const said = item.running || item.acting ? (text(item.running ? item.status : item.acting) || 'running') : 'work reported'
     const named = typeof item.name == 'string' && !item.name.startsWith('id:')
     const first = named ? '' : (String(item.text ?? '').match(/\S[^\n]*/)?.[0] ?? '').replace(/\s+/g, ' ').trim()
     const name = named ? item.name : first ? vault_status_cut(first, own) : 'an unnamed item'
@@ -1431,8 +1450,9 @@ function vault_status_rows(items, max = VAULT_STATUS.max, text = vault_status_te
   if (busy.length > max) rows.push({ id: null, target: false, text: `and ${busy.length - max} more` })
   return rows
 }
-// the page's records for those rows: the app's own live array, read as it is (no item is wrapped
-// or sorted for it, and without the array there are no rows)
+// the page's records for those rows: the app's own live array, read as it is without sorting
+// (only cold todo candidates without a cached `global_store` are wrapped via `_item` once,
+// and without the array there are no rows)
 const vault_status_items = () => (Array.isArray(window.__items) ? window.__items : [])
 
 // the mark itself, the owner's look (2026-11-16): ONE stylesheet whose rules name the items by
@@ -1763,11 +1783,12 @@ function vault_sparkle_create() {
   self.say = () => {
     if (!self.shown) return
     const items = vault_status_items()
-    const count = vault_status_count(items)
+    const now = Date.now()
+    const count = vault_status_count(items, now)
     const number = count ? String(count) : '' // (no text while hidden: the sparkle's own text stays empty)
     badge.hidden = !count
     if (badge.textContent !== number) badge.textContent = number
-    const title = vault_sparkle_title(self.shown.title, self.lines().lines, count ? vault_status_rows(items) : [])
+    const title = vault_sparkle_title(self.shown.title, self.lines().lines, count ? vault_status_rows(items, VAULT_STATUS.max, vault_status_text, VAULT_STATUS.cut, VAULT_STATUS.own, now) : [])
     if (node.title !== title) {
       node.title = title
       node.setAttribute('aria-label', title)
