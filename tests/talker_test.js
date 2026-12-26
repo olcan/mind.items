@@ -7534,6 +7534,8 @@ async function main() {
       pTurn.coverWake()?.hidden,
       pTurn.leaveBtn()?.textContent,
       pTurn.leaveBtn()?.getAttribute('aria-label'),
+      pTurn.leaveBtn()?.getAttribute('data-haptic') ?? null,
+      pTurn.switchBtn('pocket')?.getAttribute('data-haptic') ?? null,
       pTurn.wl.requests.slice(),
       pTurn.wl.sentinels.length,
       pTurn.wl.sentinels[0]?.releaseCalls,
@@ -7625,7 +7627,7 @@ async function main() {
       idleAfterTurnSnap,
       afterLeaveSnap,
     ], [
-      [true, 'Voice', true, true, 'Hold or swipe up to leave', 'Hold or swipe up to leave pocket mode', ['screen'], 1, 0, false, false],
+      [true, 'Voice', true, true, 'Hold or swipe up to leave', 'Hold or swipe up to leave pocket mode', 'off', null, ['screen'], 1, 0, false, false],
       ['Listening', false, 'Listening...', false, false, 1, 0],
       ['Waiting', false, 'vault is checking logs', 1, 0, true, false, false],
       ['Reading', 'Playing...', 1, 0],

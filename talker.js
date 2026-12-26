@@ -4371,6 +4371,7 @@ function _talker_create() {
   leaveBtn.textContent = _TALKER_POCKET_LEAVE_LABEL
   leaveBtn.setAttribute('aria-label', _TALKER_POCKET_LEAVE_ARIA)
   leaveBtn.setAttribute('_clickable', '')
+  leaveBtn.setAttribute('data-haptic', 'off')
 
   cover.appendChild(coverInfoEl)
   cover.appendChild(leaveBtn)

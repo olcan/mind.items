@@ -773,12 +773,14 @@ function __render(widget, widget_item) {
         _link_waiting_wiki(line, raw)
       // the bell's own click clears the row (as its drop on the done bin does), not the row's
       const bell = div.querySelector?.('mark.waits')
-      if (bell)
+      if (bell) {
+        bell.setAttribute?.('data-haptic', 'tap')
         bell.onclick = e => {
           e.stopPropagation()
           e.preventDefault()
           if (_clear_waiting(item, key)) _rerender_todoer_widgets()
         }
+      }
       _wire_row_links(div)
       div.onclick = e => {
         e.stopPropagation() // do not propagate click to item
@@ -981,6 +983,7 @@ function __render(widget, widget_item) {
     if (rings) {
       const bell = document.createElement('mark')
       bell.className = 'waits'
+      bell.setAttribute?.('data-haptic', 'tap')
       bell.innerText = rings
       bell.title = `${rings}: came up for you; click the bell to clear it`
       const came_up = state.surfaced // the count this bell shows: its click clears that one
@@ -1034,6 +1037,7 @@ function __render(widget, widget_item) {
       let tag = elem.textContent.replace(/#_/, '#')
       if (item.label) tag = _resolve_tag(item.label, tag) ?? tag
       elem.title = tag
+      elem.setAttribute?.('data-haptic', 'tap')
       // if (elem.innerText.toLowerCase() == '#todo') return
       elem.onclick = e => {
         e.stopPropagation()
@@ -1316,6 +1320,10 @@ function __render(widget, widget_item) {
     },
     onStart: e => {
       // debug('onStart', e.originalEvent.clientX, e.originalEvent.clientY)
+      if (typeof window != 'undefined') {
+        window._haptic?.cancel?.()
+        window._haptic?.('medium')
+      }
       // end any scroll hold on this widget before sizing the bins so a dragged row cannot reach
       // a bin clipped below the held box; no scroll here since the reader is dragging in view
       if (widget._heightHeld) {
@@ -1402,6 +1410,9 @@ function __render(widget, widget_item) {
         restore(true)
         return
       }
+      if (!snoozed && e.to == list && item && Number.isInteger(e.oldIndex) && Number.isInteger(e.newIndex) && e.oldIndex >= 0 && e.newIndex >= 0 && e.oldIndex !== e.newIndex && typeof window != 'undefined') {
+        window._haptic?.('light')
+      }
       if (e.item.getAttribute('data-waits')) {
         // a row that is not a todo. The done bin clears it, with nothing written into the item.
         // The cancel bin deletes the item, always after the app's question. The snooze and the
@@ -1449,6 +1460,7 @@ function __render(widget, widget_item) {
         _complete_todo(item, e.item._log_text, {
           back: () => void list.insertBefore(e.item, list.children[e.oldIndex]),
           gone: () => void done_bin.firstChild.remove(),
+          on_complete: () => { if (typeof window != 'undefined') window._haptic?.('success') },
         })
       } else if (e.to == snooze_bin) {
         snooze_bin.firstChild.remove()
@@ -1550,7 +1562,7 @@ function _log_done(log_text) {
 // `log_text` is what the row logs; `back` puts a dragged row back where it was (before any word
 // to the owner) and `gone` takes it out of the bin, each called where the drop's own code did it;
 // a press has no row to move. True where the todo is completed, or was completed already
-function _complete_todo(item, log_text, { back = () => {}, gone = () => {}, report = alert, max_whole = null, log = _log_done } = {}) {
+function _complete_todo(item, log_text, { back = () => {}, gone = () => {}, report = alert, max_whole = null, log = _log_done, on_complete = null } = {}) {
   // a todo dropped on the done bin is NEVER deleted (the owner, 2026-11-17): its todo
   // tag becomes #done whatever its length and whether the item is named, and the item
   // stays with all it holds. until then only a row whose snippet had been cut was
@@ -1639,6 +1651,7 @@ function _complete_todo(item, log_text, { back = () => {}, gone = () => {}, repo
     report(`could not complete todo (mutation refused) for ${item.name}`)
     return false
   }
+  on_complete?.()
   // a completed todo's snooze and its reminder (the snooze dialog's box) are cleared:
   // the sweep walks every item, and at the snooze time it would unsnooze the kept item
   // and could show its reminder for work already done. not through _unsnooze, which
@@ -1764,6 +1777,7 @@ function _snooze_dialog(target = null) {
     shown = true
     const wait_btn = root.querySelector?.('.button.wait')
     if (wait_btn) wait_btn.hidden = !_dnd_can_wait()
+    root.querySelectorAll?.('.button')?.forEach?.(el => el.setAttribute?.('data-haptic', el.classList?.contains?.('disabled') ? 'off' : 'tap'))
     const last = _snooze_last_read()
     let custom_lit = false
     if (!keep_date) {
@@ -2093,9 +2107,9 @@ function _on_snooze_input_change(e) {
   if (e?.target) _todoer.store._snooze_select_date?.(e.target)
   const can_confirm = _snooze_input() >= Date.now()
   _modal_update(modal, { canConfirm: () => can_confirm })
-  document
-    .querySelector('.snooze-modal .button.snooze')
-    ?.classList.toggle('disabled', !can_confirm)
+  const snooze_btn = document.querySelector('.snooze-modal .button.snooze')
+  snooze_btn?.classList.toggle('disabled', !can_confirm)
+  snooze_btn?.setAttribute?.('data-haptic', can_confirm ? 'tap' : 'off')
 }
 
 // the snooze dialog's answer, read before it closes: {time, notify} for a snooze (_snooze), or
@@ -3317,6 +3331,7 @@ function __bin_buttons(target) {
       ? { ...b, color: _row_beside(found?.row ?? null, _ROW_STEP[b.name], walk) ? b.color : 'rgba(255, 255, 255, 0.25)', press: () => void (_pressed_item(b.name, step_id) && _row_step(step_id, _ROW_STEP[b.name])) }
       : {
           ...b,
+          ...(b.name == 'done' ? { haptic: 'own' } : {}),
           title:
             b.name == 'snooze' && snoozed
               ? 'Unsnooze (s)'
@@ -3326,7 +3341,25 @@ function __bin_buttons(target) {
                   : 'Show last change (h)'
                 : b.title,
           color: b.name == 'history' && lc_on ? 'rgb(102, 255, 255)' : b.color,
-          press: () => _bin_press(b.name, target.id),
+          press:
+            b.name == 'done'
+              ? (e, btn) => {
+                  let kind = 'light', claimed = false
+                  const claim = k => {
+                    if (claimed || !e || typeof window == 'undefined') return
+                    claimed = true
+                    window._haptic?.claim?.(btn ?? e.currentTarget, e, k)
+                  }
+                  try {
+                    return _bin_press('done', target.id, undefined, {
+                      on_complete: () => { kind = 'success' },
+                      report: msg => { claim('light'); alert(msg) },
+                    })
+                  } finally {
+                    claim(kind)
+                  }
+                }
+              : () => _bin_press(b.name, target.id),
         }
   )
   // on a touch device while the voice panel's pill is registered, omit talk (and voice when the
@@ -3406,12 +3439,13 @@ function __bin_buttons(target) {
         button.type = 'button'
         button.className = spec.fill ? spec.name + ' fill' : spec.name
         if (spec.fixed) button.setAttribute('data-fixed', '1')
+        if (spec.haptic) button.setAttribute('data-haptic', spec.haptic)
         button.style.color = spec.color
         button.title = spec.title
         button.setAttribute('aria-label', spec.title)
         button.innerHTML = `<svg viewBox="0 0 ${spec.box ?? 16} ${spec.box ?? 16}" aria-hidden="true"><path d="${spec.icon}"/></svg>`
         button.onmousedown = e => e.preventDefault() // the focus stays where it is (an open editor keeps its caret)
-        button.onclick = spec.press
+        button.onclick = e => spec.press(e, button)
         return button
       })
     )
@@ -4880,7 +4914,7 @@ function _pressed_item(name, id) {
 // a button's press: the action for the item as its row stands now (the row may have gone, or
 // moved to another list, since the buttons were drawn), one at a time: a second press while the
 // first's dialog or save is open does nothing
-function _bin_press(name, id, bell_count) {
+function _bin_press(name, id, bell_count, done_opts) {
   // a press that is not taken says so in the console: nothing else would tell its owner
   if (window._todoer_bin_busy) return void console.warn(`todoer: the press on "${name}" was not taken: an earlier press is still being carried out`)
   const item = _pressed_item(name, id)
@@ -4918,7 +4952,7 @@ function _bin_press(name, id, bell_count) {
   if (name == 'bell' && bell_count == null && typeof _shown_bell == 'function') bell_count = _shown_bell(item.id)
   let acted
   try {
-    acted = _bin_act(name, item, found?.row ?? null, found ? !!found.widget._snoozed : list == 'snoozed', bell_count) // within the press: a delegation reads the gesture
+    acted = _bin_act(name, item, found?.row ?? null, found ? !!found.widget._snoozed : list == 'snoozed', bell_count, done_opts) // within the press: a delegation reads the gesture
   } finally {
     acted = _select_next(next, acted, undefined, clear, stays ? null : found.widget, clear_id, mark).then(() => {
       window._todoer_bin_busy = false
@@ -4937,7 +4971,7 @@ function _bin_press(name, id, bell_count) {
 // row's own bell or the strip's _shown_bell record): where no count was drawn, it clears nothing
 // and lets _bin_press redraw the strip so a newly arrived bell stays ringing for the next press;
 // a reply or agent-written item's row (data-waits) clicks its row's own bell as before
-function _bin_act(name, item, row, snoozed, bell_count) {
+function _bin_act(name, item, row, snoozed, bell_count, opts) {
   if (name == 'bell') {
     if (row) {
       const bell = row.querySelector('mark.waits')
@@ -5004,7 +5038,7 @@ function _bin_act(name, item, row, snoozed, bell_count) {
   // own, and a todo that has none, as `/todo buy milk` makes one, went at one tap; the review,
   // 2026-11-24. A drop on the delete bin asks as the app asks, as it always has)
   if (name == 'cancel') return _delete_listed(item, true)
-  if (name == 'done') return _complete_todo(item, row ? row._log_text : _todo_log_text(item, snoozed))
+  if (name == 'done') return _complete_todo(item, row ? row._log_text : _todo_log_text(item, snoozed), opts)
   if (name != 'snooze') return false
   if (snoozed) {
     _unsnooze(item, true, { wake: 'owner' }) // out of the snoozed list, as the owner's own drag

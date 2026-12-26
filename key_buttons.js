@@ -1654,6 +1654,7 @@ function key_buttons_create() {
     if ((spec.insert || is_box_action) && composing.has(active)) {
       return key_buttons_dropped(spec.name, 'composition is in progress')
     }
+    window._haptic?.claim?.(button, e, 'light')
     turn_on_activity()
     if (is_box_action) key_clear()
     key_buttons_timed(spec.name, e, started_at, () => {
@@ -1768,6 +1769,7 @@ function key_buttons_create() {
       button.type = 'button'
       button.tabIndex = -1 // a finger's buttons: the Tab key skips them
       button.dataset.key = spec.name
+      button.setAttribute?.('data-haptic', 'own')
       if (kind == 'keyboard') key_specs.set(button, spec)
       if (spec.lead) button.dataset.lead = '1'
       button.title = spec.title
@@ -1789,6 +1791,7 @@ function key_buttons_create() {
         if (self.disposed || bar.hidden || button.hidden) return
         if (kind == 'bar') {
           if (!own_click_ok(button, e)) return key_buttons_dropped(spec.name, 'it did not start on this button')
+          window._haptic?.claim?.(button, e, 'light')
           turn_on_activity()
           return key_buttons_timed(spec.name, e, key_buttons_down_taken(button), () => void key_buttons_press(spec, document))
         }
@@ -1873,6 +1876,7 @@ function key_buttons_create() {
   reloader.type = 'button'
   reloader.className = 'key-buttons-reload'
   reloader.dataset.keyButtons = 'reload'
+  reloader.setAttribute?.('data-haptic', 'own')
   reloader.title = KEY_BUTTONS_RELOAD.title
   reloader.setAttribute('aria-label', KEY_BUTTONS_RELOAD.title)
   reloader.innerHTML = key_buttons_svg(KEY_BUTTONS_RELOAD.icon)
@@ -1881,6 +1885,7 @@ function key_buttons_create() {
   reloader.addEventListener('click', e => {
     taken(e)
     if (!self.disposed && !reloader.hidden && own_click_ok(reloader, e)) {
+      window._haptic?.claim?.(reloader, e, 'light')
       turn_on_activity()
       self.reload()
     }
@@ -1908,6 +1913,7 @@ function key_buttons_create() {
   resetter.className = 'key-buttons-reset'
   resetter.dataset.keyButtons = 'reset'
   resetter.dataset.key = KEY_BUTTONS_RESET.name
+  resetter.setAttribute?.('data-haptic', 'own')
   resetter.title = KEY_BUTTONS_RESET.title
   resetter.setAttribute('aria-label', KEY_BUTTONS_RESET.title)
   resetter.innerHTML = key_buttons_svg(KEY_BUTTONS_RESET.icon)
@@ -1916,6 +1922,7 @@ function key_buttons_create() {
     taken(e)
     if (self.disposed || resetter.hidden || window._modal_visible?.()) return
     if (!own_click_ok(resetter, e)) return key_buttons_dropped(KEY_BUTTONS_RESET.name, 'it did not start on this button')
+    window._haptic?.claim?.(resetter, e, 'light')
     turn_on_activity()
     key_buttons_timed(KEY_BUTTONS_RESET.name, e, key_buttons_down_taken(resetter), () => void key_buttons_reset(document))
   })
@@ -1942,6 +1949,7 @@ function key_buttons_create() {
       button.type = 'button'
       button.tabIndex = -1
       button.dataset.key = spec.name
+      button.setAttribute?.('data-haptic', 'own')
       if (spec.lead) button.dataset.lead = '1'
       button.title = spec.title
       button.setAttribute('aria-label', spec.title)
@@ -1949,8 +1957,10 @@ function key_buttons_create() {
       const scroll = KEY_BUTTONS_SCROLL_NAMES.has(spec.name)
       button.addEventListener('click', e => {
         taken(e)
-        if (!self.disposed && !group.hidden && own_click_ok(button, e) && (scroll || !key_buttons_any_editing(window)))
+        if (!self.disposed && !group.hidden && own_click_ok(button, e) && (scroll || !key_buttons_any_editing(window))) {
+          window._haptic?.claim?.(button, e, 'light')
           key_buttons_press(spec, document, undefined, scroll ? key_buttons_target(document) : document.body)
+        }
       })
       button.addEventListener('mousedown', taken)
       button.addEventListener('touchstart', e => e.stopPropagation(), { passive: true })
@@ -1972,6 +1982,7 @@ function key_buttons_create() {
   pill.tabIndex = -1
   pill.className = 'key-buttons-pill'
   pill.dataset.keyButtons = 'pill'
+  pill.setAttribute?.('data-haptic', 'own')
   pill.hidden = true
   const pill_label = document.createElement('span')
   pill_label.className = 'key-buttons-pill-label'
@@ -1983,6 +1994,7 @@ function key_buttons_create() {
     if (!own_click_ok(pill, e)) return key_buttons_dropped(pill.dataset.pill || 'pill', 'it did not start on this button')
     const press = window._key_buttons_pill?.press
     if (typeof press != 'function') return
+    window._haptic?.claim?.(pill, e, 'light')
     try {
       key_buttons_timed(pill.dataset.pill || 'pill', e, key_buttons_down_taken(pill), () => press())
     } catch (error) {
@@ -2472,6 +2484,7 @@ function key_buttons_create() {
         button.type = 'button'
         button.tabIndex = -1
         button.dataset.guest = spec.name
+        button.setAttribute?.('data-haptic', 'own')
         if (spec.fixed) button.dataset.fixed = '1'
         if (spec.optional) button.dataset.optional = '1'
         if (spec.fill) button.className = 'fill'
@@ -2491,6 +2504,7 @@ function key_buttons_create() {
           if (self.disposed || guests.hidden) return
           // a tap that is not taken says so in the console: nothing else would tell its owner
           if (!own_click_ok(button, e)) return key_buttons_dropped(spec.name, 'it did not start on this button')
+          if (spec.haptic !== 'own') window._haptic?.claim?.(button, e, 'light')
           const failed = error => console.error(`key buttons: a guest button's press failed: ${error}`)
           // lit from the tap until the press's work is done (a press may return a promise for it).
           // Counted: a second tap while the first's work goes on (its guest refuses it, and says
@@ -2499,7 +2513,7 @@ function key_buttons_create() {
           button._busy = (button._busy ?? 0) + 1
           button.classList.add('busy')
           try {
-            Promise.resolve(key_buttons_timed(spec.name, e, key_buttons_down_taken(button), () => spec.press?.())).catch(failed).then(done)
+            Promise.resolve(key_buttons_timed(spec.name, e, key_buttons_down_taken(button), () => spec.press?.(e, button))).catch(failed).then(done)
           } catch (error) {
             failed(error)
             done()
@@ -3475,6 +3489,7 @@ function key_buttons_create() {
         if (vh != null) rejected = key_buttons_in_glass(pt[0], pt[1], window.innerWidth, vh, self.bg_mode, right_shown, KEY_BUTTONS_LOOK, self.guest_count, self.guest_floor, self.guest_split, self.pill_on)
       }
     }
+    if (rejected && touch) window._haptic?.cancel?.()
     return { source, touch, rejected, button, mouse_seen: source == 'mouse', up: false, dragged: false }
   }
   const glass_pointerdown = e => {

@@ -6268,6 +6268,131 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     return [w.press('task', name).calls, w.ctx._bin_act('nope', w.item('task'), w.rows()[1], false)]
   }
   check('press: delegate and take back call the bins\' own functions with the item; a name that is no bin does nothing', [handed('agent'), handed('owner')], [[[['delegate', 'task']], false], [[['takeback', 'task']], false]])
+  // HAPTICS (drag pickup, reorder, Done drop, notification silence, custom markings, snooze modal, absent & bare helper)
+  {
+    const mkRecorder = () => {
+      const log = []
+      const fn = kind => { log.push(kind); return true }
+      fn.cancel = () => { log.push('cancel') }
+      fn.claim = (el, ev, kind) => { log.push(['claim', el?.className ?? null, ev?.type ?? null, kind]); return true }
+      return { fn, log }
+    }
+    const dragSeq = (opts = {}) => {
+      const { snooze = null, oldIndex = 0, toBin = null, accepted = true, helper = 'full', alreadyDone = false, waiting = false } = opts
+      const newIndex = 'newIndex' in opts ? opts.newIndex : 2
+      const w = world({ snooze, accepted })
+      const rec = mkRecorder()
+      if (helper == 'full') w.ctx.window._haptic = rec.fn
+      else if (helper == 'bare') w.ctx.window._haptic = kind => { rec.log.push(kind); return true }
+      else delete w.ctx.window._haptic
+      const list = w.widget.children.find(c => c.className == 'list')
+      const id = 'short'
+      if (alreadyDone) w.item(id).text = '#done already done'
+      const row = w.rows().find(r => r.getAttribute('data-id') == id)
+      if (waiting) {
+        row.setAttribute('data-waits', 'reply')
+        row.setAttribute('data-wait-key', 'reply|1|h')
+      }
+      list.sortable.options.onStart({ originalEvent: { type: 'pointerdown', clientX: 40 } })
+      const to = toBin ? w.widget.children.find(c => c.className == toBin + ' bin') : list
+      if (toBin) to.appendChild(row)
+      list.sortable.options.onEnd({ item: row, to, oldIndex, newIndex })
+      return rec.log
+    }
+    check('haptics drag: pickup cancels pending tap then emits medium; changed reorder emits light; same-slot, missing newIndex, snoozed, and non-done bins stay silent after medium',
+      [
+        dragSeq({ oldIndex: 0, newIndex: 2 }),
+        dragSeq({ oldIndex: 1, newIndex: 1 }),
+        dragSeq({ oldIndex: 0, newIndex: undefined }),
+        dragSeq({ snooze: snoozed, oldIndex: 0, newIndex: 1 }),
+        dragSeq({ toBin: 'cancel', oldIndex: 0, newIndex: 0 }),
+      ],
+      [
+        ['cancel', 'medium', 'light'],
+        ['cancel', 'medium'],
+        ['cancel', 'medium'],
+        ['cancel', 'medium'],
+        ['cancel', 'medium'],
+      ])
+    check('haptics done drop: accepted write emits success; refused write, already-completed, and waiting row emit no success; absent and bare helper do not throw',
+      [
+        dragSeq({ toBin: 'done' }),
+        dragSeq({ toBin: 'done', accepted: false }),
+        dragSeq({ toBin: 'done', alreadyDone: true }),
+        dragSeq({ toBin: 'done', waiting: true }),
+        dragSeq({ toBin: 'done', helper: 'absent' }),
+        dragSeq({ oldIndex: 0, newIndex: 2, helper: 'bare' }),
+      ],
+      [
+        ['cancel', 'medium', 'success'],
+        ['cancel', 'medium'],
+        ['cancel', 'medium'],
+        ['cancel', 'medium'],
+        [],
+        ['medium', 'light'],
+      ])
+    // Notification _complete_todo path (no on_complete) stays silent
+    const wNotif = world()
+    const notifRec = mkRecorder()
+    wNotif.ctx.window._haptic = notifRec.fn
+    const notifOk = wNotif.ctx._complete_todo(wNotif.item('short'), 'done #todo fix the cache')
+    check('haptics notification: direct _complete_todo without opt-in emits []', [notifOk, notifRec.log], [true, []])
+    // Markings: todo tags, bells, waiting bells get data-haptic=tap; age/score stay unmarked; snooze modal presets marked & disabled toggled
+    const markTags = []
+    const bellAttrs = []
+    const ageAttrs = []
+    const scoreAttrs = []
+    const wMarks = world()
+    const origCreate = wMarks.ctx.document.createElement
+    wMarks.ctx.document.createElement = tag => {
+      const el = origCreate(tag)
+      el._tag = tag
+      return el
+    }
+    wMarks.ctx._bell = () => 'question'
+    wMarks.ctx._parse_score = () => ({ value: 5, text: '+5' })
+    wMarks.ctx._task_state = () => ({ surfaced: 1, updated: Date.now() })
+    wMarks.render()
+    for (const row of wMarks.rows()) {
+      const div = row.children[0]
+      for (const ch of div.children ?? []) {
+        if (ch?.className == 'waits') bellAttrs.push(ch.getAttribute?.('data-haptic'))
+        else if (ch?.className?.startsWith?.('score')) scoreAttrs.push(ch.getAttribute?.('data-haptic'))
+        else if (ch?.className?.startsWith?.('age')) ageAttrs.push(ch.getAttribute?.('data-haptic'))
+      }
+    }
+    wMarks.ctx._resolve_tag = (_l, t) => t
+    const stubTag = { textContent: '#foo', attrs: {}, setAttribute(k, v) { this.attrs[k] = v }, getAttribute(k) { return this.attrs[k] ?? null } }
+    const origCreate2 = wMarks.ctx.document.createElement
+    wMarks.ctx.document.createElement = tag => {
+      const el = origCreate2(tag)
+      if (tag == 'div') el.querySelectorAll = sel => (sel.includes('mark:not(.age)') ? [stubTag] : [])
+      return el
+    }
+    wMarks.render()
+    markTags.push(stubTag.getAttribute('data-haptic'))
+    const snoozeHtml = fs.readFileSync(path.join(__dirname, '..', 'todoer-snooze-modal.html'), 'utf8')
+    const renderedSnooze = snoozeHtml.replaceAll('onclick="__onclick__"', 'data-haptic="tap" onclick="__onclick__"')
+    const snoozeBtn = { cls: new Set(), attrs: {}, classList: { toggle(c, on) { on ? snoozeBtn.cls.add(c) : snoozeBtn.cls.delete(c) } }, setAttribute(k, v) { this.attrs[k] = v } }
+    const snoozeCtx = {
+      Date,
+      _todoer: { store: { _snooze_modal: 'm-haptic' } },
+      _modal_visible: () => true,
+      _modal_update: () => {},
+      document: { querySelector: sel => (sel == '.snooze-modal .button.snooze' ? snoozeBtn : null) },
+      _snooze_input: () => Date.now() - 10_000,
+    }
+    vm.createContext(snoozeCtx)
+    vm.runInContext(pick(['_on_snooze_input_change'])[0], snoozeCtx)
+    snoozeCtx._on_snooze_input_change()
+    const disAttr = snoozeBtn.attrs['data-haptic']
+    snoozeCtx._snooze_input = () => Date.now() + 60_000
+    snoozeCtx._on_snooze_input_change()
+    const enAttr = snoozeBtn.attrs['data-haptic']
+    check('haptics markings: todo bells and tags marked tap, score unmarked, snooze presets marked tap and disabled custom snooze toggles off/tap',
+      [bellAttrs.every(v => v == 'tap') && bellAttrs.length > 0, scoreAttrs.every(v => v === null) && scoreAttrs.length > 0, markTags, renderedSnooze.includes('data-haptic="tap" onclick="__onclick__"'), disAttr, enAttr],
+      [true, true, ['tap'], true, 'off', 'tap'])
+  }
   // A ROW'S TOOLTIP (the owner, 2026-11-19: "the tooltip ... in the todoer widget somehow shows
   // 3-4 blank lines after the first line (ending in a tag) and then `...`"): the snippet in its
   // lines, each by the row's own rule of what is visible (_visible), read here as the `title`
@@ -12629,9 +12754,9 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       vm.createContext(env)
       vm.runInContext(binCode, env)
       const origStagePress = env._bin_press
-      env._bin_press = (name, id, bell_count) => {
+      env._bin_press = (name, id, ...rest) => {
         pressedId = id
-        return origStagePress(name, id, bell_count)
+        return origStagePress(name, id, ...rest)
       }
       return {
         env, win, doc, body, head, items, selected, clears, scrolls, warns, errors, alerts, actions,
@@ -13027,6 +13152,138 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           false,
           false,
         ])
+    }
+
+    // 4a. Done haptic ownership across BOTH renderers (guest handoff & standalone .todoer-bin-buttons),
+    //     synchronous decision before _select_next, busy/refusal/already-done/waiting-row -> [light],
+    //     accepted completion -> [success], keyboard/no-event -> [], absent helper & mixed-version skew
+    {
+      const mkDoneStage = ({ accepted = true, alreadyDone = false, editing = false, waiting = false, busy = false, withStrip = true, hapticMode = 'full' } = {}) => {
+        const s = makeStage({ deephash: 42 })
+        const events = []
+        const order = []
+        let selectResolved = false
+        let nextRes = null
+        // Wire real _complete_todo and _complete_refusal so item.write acceptance drives on_complete
+        vm.runInContext(pick(['_draft', '_draft_word', '_complete_refusal', '_complete_todo']).join('\n'), s.env)
+        s.win._grammar = { version: 2, edit }
+        s.env._replace_tags = replaceTags
+        s.env.alert = msg => { s.alerts.push(msg); order.push('alert') }
+        s.env._log_done = () => {}
+        s.env._todo_log_text = () => 'log'
+        s.env._BIN_DRAFT = { agent: 'delegate', done: 'complete', cancel: 'delete', owner: 'take back' }
+        s.env._select_next = (next, outcome) => new Promise(resolve => {
+          nextRes = () => { selectResolved = true; resolve(outcome) }
+        })
+        if (hapticMode == 'full') {
+          const h = kind => { events.push(['direct', kind]); return true }
+          h.claim = (el, ev, kind) => { order.push('claim:' + kind); events.push([kind, el?.getAttribute?.('data-haptic') ?? el?.className ?? null, ev?.isTrusted === true, selectResolved]); return true }
+          s.win._haptic = h
+        } else if (hapticMode == 'bare') {
+          s.win._haptic = kind => { events.push(['direct', kind]); return true }
+        }
+        const t1 = s.makeItem('t1', {
+          text: alreadyDone ? '#done already' : waiting ? '#chat/1' : '#todo buy milk',
+          tags_visible: alreadyDone ? ['#done'] : waiting ? ['#chat/1'] : ['#todo'],
+          editing,
+          draft: editing ? '#todo buy milk\nunsaved' : null,
+        })
+        t1.write = text => {
+          if (!accepted) return false
+          t1.text = text
+          return true
+        }
+        s.makeWidget({ rows: [{ id: 't1', ...(waiting ? { waits: 'reply', bell: true } : {}) }] })
+        s.setBox(t1.name)
+        if (withStrip) s.win._key_buttons = { guest: () => {} }
+        if (busy) s.win._todoer_bin_busy = true
+        s.env._bin_buttons(t1)
+        const fakeEv = { type: 'click', isTrusted: true, pointerType: 'touch', pointerId: 7, detail: 1 }
+        return { s, t1, events, order, fakeEv, resolveNext: () => nextRes?.(), isNextResolved: () => selectResolved }
+      }
+
+      // Guest renderer: Done spec carries haptic:'own', other bins do not
+      const gOk = mkDoneStage({ withStrip: true })
+      const gSpecs = gOk.s.win._key_buttons_guests.buttons
+      const gDone = gSpecs.find(b => b.name == 'done')
+      const gOtherOwn = gSpecs.filter(b => b.name != 'done' && b.haptic)
+      const fakeGuestBtn = new gOk.s.DomNode('button', { 'data-haptic': 'own', 'data-guest': 'done' })
+      const gRet = gDone.press(gOk.fakeEv, fakeGuestBtn)
+      const gSyncEvents = [...gOk.events]
+      const gNextBefore = gOk.isNextResolved()
+      gOk.resolveNext()
+
+      // Standalone .todoer-bin-buttons renderer: Done button has data-haptic='own', others do not
+      const ownOk = mkDoneStage({ withStrip: false })
+      const ownPiece = ownOk.s.doc.querySelector('.todoer-bin-buttons')
+      const ownDoneBtn = ownPiece.children.find(b => b.className == 'done')
+      const ownOtherHaptic = ownPiece.children.filter(b => b.className != 'done' && b.getAttribute('data-haptic'))
+      const ownRet = ownDoneBtn.onclick(ownOk.fakeEv)
+      const ownSyncEvents = [...ownOk.events]
+      ownOk.resolveNext()
+
+      // Refused write, draft, already-completed, busy, waiting-row -> [light]; keyboard (no event) -> []
+      const runCase = opts => {
+        const c = mkDoneStage({ withStrip: true, ...opts, waiting: false })
+        const btn = new c.s.DomNode('button', { 'data-haptic': 'own' })
+        if (opts.waiting) {
+          const spec = c.s.win._key_buttons_guests.buttons.find(b => b.name == 'done')
+          const row = c.s.doc.querySelector('.list-item-container')
+          row.setAttribute('data-waits', 'reply')
+          row.setAttribute('data-wait-key', 'k1')
+          spec.press(c.fakeEv, btn)
+        } else if (opts.keyboard) {
+          c.s.env._bin_press('done', 't1')
+        } else {
+          const spec = c.s.win._key_buttons_guests.buttons.find(b => b.name == 'done')
+          spec.press(opts.oldKeyButtons ? undefined : c.fakeEv, opts.oldKeyButtons ? undefined : btn)
+        }
+        return opts.withOrder ? c.order : c.events.map(e => e[0])
+      }
+
+      check(
+        'haptics Done both renderers: Done carries own, decides synchronously before _select_next, [success] on accepted write, [light] on refused/draft/already-done/busy/waiting, [] on keyboard/absent/bare/old-key_buttons',
+        [
+          gDone.haptic,
+          gOtherOwn.length,
+          typeof gRet?.then,
+          gNextBefore,
+          gSyncEvents,
+          ownDoneBtn.getAttribute('data-haptic'),
+          ownOtherHaptic.length,
+          typeof ownRet?.then,
+          ownSyncEvents,
+          runCase({ accepted: false, withOrder: true }),
+          runCase({ editing: true, withOrder: true }),
+          runCase({ alreadyDone: true }),
+          runCase({ busy: true }),
+          runCase({ waiting: true }),
+          runCase({ keyboard: true }),
+          runCase({ hapticMode: 'absent' }),
+          runCase({ hapticMode: 'bare' }),
+          runCase({ oldKeyButtons: true }),
+        ],
+        [
+          'own',
+          0,
+          'function',
+          false,
+          [['success', 'own', true, false]],
+          'own',
+          0,
+          'function',
+          [['success', 'own', true, false]],
+          ['claim:light', 'alert'],
+          ['claim:light', 'alert'],
+          ['light'],
+          ['light'],
+          ['light'],
+          [],
+          [],
+          [],
+          [],
+        ]
+      )
     }
 
     // 4b. Parked lists (#cache-div) in _bin_row: parked-only items get no row, no buttons, no step,
@@ -42724,6 +42981,70 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         emitW('pointerdown', { pointerType: 'touch', pointerId: 99, isPrimary: true, target: mainList3 })
         return !w.mainW.querySelector('.list').sortable.options.filter({ type: 'pointerdown', pointerType: 'touch', isPrimary: true })
       })()
+
+      // (g) Haptics on two-finger pair over a row and changed-index cancel: pending press emits [],
+      //     started drag emits ['cancel','medium'] with ZERO 'light' on changed-index cancel and ZERO 'success' on cancelled done-bin drop
+      const hapticDnd = (withHelper) => {
+        const hlog = []
+        if (withHelper) {
+          const h = kind => { hlog.push(kind); return true }
+          h.cancel = () => { hlog.push('cancel') }
+          w.env.window._haptic = h
+        } else {
+          delete w.env.window._haptic
+        }
+        const mList = w.mainW.querySelector('.list')
+        attachFakePrivates(mList)
+        const rB = mList.children.find(el => el.getAttribute('data-id') == 'b')
+        // 1. Pair before onStart -> []
+        emitW('pointerdown', { pointerType: 'touch', pointerId: 10, isPrimary: true, target: rB })
+        mList.sortable.options.filter({ type: 'pointerdown', pointerType: 'touch', isPrimary: true })
+        w.env.Sortable.dragged = rB
+        w.env.Sortable.active = null
+        emitW('pointerdown', { pointerType: 'touch', pointerId: 11, isPrimary: false, target: proseEl })
+        const beforeStart = [...hlog]
+        // 2. Active drag reordered (oldIndex 1 -> newIndex 0) then cancelled by second finger -> ['cancel','medium'] only
+        hlog.length = 0
+        emitW('pointerdown', { pointerType: 'touch', pointerId: 12, isPrimary: true, target: rB })
+        mList.sortable.options.filter({ type: 'pointerdown', pointerType: 'touch', isPrimary: true })
+        mList.sortable._oldIndex = 1
+        mList.sortable.options.onStart({ originalEvent: { type: 'pointerdown', clientX: 40 } })
+        mList.insertBefore(rB, mList.children[0])
+        w.env.Sortable.dragged = rB
+        w.env.Sortable.active = mList.sortable
+        const origDrop = mList.sortable._onDrop
+        mList.sortable._onDrop = ev => {
+          const d = w.env.Sortable.dragged
+          mList.sortable.options.onUnchoose({ item: d, to: mList, originalEvent: ev })
+          mList.sortable.options.onEnd({ item: d, to: mList, oldIndex: 1, newIndex: 0, originalEvent: ev })
+          w.env.Sortable.active = null
+          w.env.Sortable.dragged = null
+        }
+        emitW('pointerdown', { pointerType: 'touch', pointerId: 13, isPrimary: false, target: proseEl })
+        mList.sortable._onDrop = origDrop
+        const afterChangedCancel = [...hlog]
+        // 3. Active drag in doneBin cancelled by second finger -> ['cancel','medium'] only (no 'success')
+        hlog.length = 0
+        emitW('pointerdown', { pointerType: 'touch', pointerId: 14, isPrimary: true, target: rB })
+        mList.sortable.options.filter({ type: 'pointerdown', pointerType: 'touch', isPrimary: true })
+        mList.sortable._oldIndex = 1
+        mList.sortable.options.onStart({ originalEvent: { type: 'pointerdown', clientX: 40 } })
+        doneBin.appendChild(rB)
+        w.env.Sortable.dragged = rB
+        w.env.Sortable.active = mList.sortable
+        emitW('pointerdown', { pointerType: 'touch', pointerId: 15, isPrimary: false, target: proseEl })
+        const afterDoneCancel = [...hlog]
+        delete w.env.window._haptic
+        return [beforeStart, afterChangedCancel, afterDoneCancel]
+      }
+      check(
+        'haptics two-finger cancel in mkDnd: pair before start emits [], changed-index cancel and cancelled done-bin drop emit [cancel, medium] only, absent helper safe',
+        [hapticDnd(true), hapticDnd(false)],
+        [
+          [[], ['cancel', 'medium'], ['cancel', 'medium']],
+          [[], [], []],
+        ]
+      )
 
       check(
         'two-finger cancel in mkDnd: Page-independent cached watch, _clickable bins/dnd, filter, single cancel, throwing _onDragOver protected, scoped timestamp exemption, hint kept, mouse/pen/unrelated untouched, reclassified+retarget+lost-end recovery',

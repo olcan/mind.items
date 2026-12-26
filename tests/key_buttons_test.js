@@ -10171,6 +10171,211 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
       )
     }
 
+    // 8g. Haptics: data-haptic="own" on all guarded controls; key_fire claims on valid release only;
+    //     guarded bar/reload/reset/nav_strip/pill/ordinary-guest claim after own_click_ok; Done guest
+    //     (haptic:'own') passes event & button through without claiming; absent/bare helper & mixed-version safe
+    {
+      const mkHapticEnv = ({ hapticMode = 'full', pageMode = false, hasClear = true } = {}) => {
+        const e = mkFastEnv({ pageMode, hasClear })
+        const claims = []
+        if (hapticMode == 'full') {
+          const h = kind => { claims.push(['direct', kind]); return true }
+          h.claim = (button, ev, kind) => {
+            claims.push([button?.dataset?.key ?? button?.dataset?.guest ?? button?.dataset?.keyButtons ?? null, ev?.type ?? null, kind])
+            return true
+          }
+          e.w._haptic = h
+        } else if (hapticMode == 'bare') {
+          e.w._haptic = kind => { claims.push(['direct', kind]); return true }
+        } else {
+          delete e.w._haptic
+        }
+        return { e, claims }
+      }
+
+      // 1. All guarded controls carry data-haptic="own"
+      const { e: eMark } = mkHapticEnv()
+      eMark.w._key_buttons_guests = {
+        buttons: [
+          { name: 'snooze', title: 'Snooze', icon: 'M0 0', press: () => {} },
+          { name: 'done', title: 'Done', icon: 'M0 0', haptic: 'own', press: () => {} },
+        ],
+      }
+      eMark.ctrl.guest()
+      const allMarkedOwn = [
+        ...eMark.ctrl.bar.children,
+        ...eMark.ctrl.keys.children,
+        ...eMark.ctrl.nav_strip.children,
+        ...eMark.ctrl.guests.children,
+        eMark.ctrl.reloader,
+        eMark.ctrl.resetter,
+        eMark.ctrl.pill_el,
+      ].every(el => el.getAttribute?.('data-haptic') == 'own')
+      eMark.ctrl.dispose()
+
+      // 2. Typing row (key_fire): valid release claims once; empty Done, composing, slide-off, hold >= 500 ms, gap claim 0
+      const { e: eKeys, claims: keyClaims } = mkHapticEnv()
+      eKeys.boxEd.value = ''
+      eKeys.ctrl.show()
+      drive(eKeys, [
+        // valid slash release -> 1 claim
+        { t: 0, type: 'pointerdown', target: 'slash', pointerId: 1 },
+        { t: 30, type: 'pointerup', target: 'slash', pointerId: 1 },
+        // slide off -> 0
+        { t: 100, type: 'pointerdown', target: 'hash', pointerId: 2 },
+        { t: 120, type: 'pointerup', target: 'hash', pointerId: 2, x: 392, y: 522 },
+        // hold 500 ms -> 0
+        { t: 200, type: 'pointerdown', target: 'hash', pointerId: 3 },
+        { t: 700, type: 'pointerup', target: 'hash', pointerId: 3 },
+        // composing -> 0
+        { t: 800, fn: () => eKeys.dispatch('compositionstart', eKeys.boxEd) },
+        { t: 810, type: 'pointerdown', target: 'hash', pointerId: 4 },
+        { t: 830, type: 'pointerup', target: 'hash', pointerId: 4 },
+        { t: 840, fn: () => eKeys.dispatch('compositionend', eKeys.boxEd) },
+        // empty item-editor Done -> 0
+        { t: 900, fn: () => { eKeys.itemEd.value = ''; eKeys.doc.activeElement = eKeys.itemEd; eKeys.ctrl.show() } },
+        { t: 910, type: 'pointerdown', target: 'done', pointerId: 5 },
+        { t: 930, type: 'pointerup', target: 'done', pointerId: 5 },
+        // Clear on MindBox -> 1 claim
+        { t: 1000, fn: () => { eKeys.boxEd.value = 'hi'; eKeys.doc.activeElement = eKeys.boxEd; eKeys.ctrl.show() } },
+        { t: 1010, type: 'pointerdown', target: 'clear', pointerId: 6 },
+        { t: 1030, type: 'pointerup', target: 'clear', pointerId: 6 },
+      ])
+      eKeys.ctrl.dispose()
+
+      // 3. Guarded bar buttons & guest path (ordinary vs Done haptic:'own', rejected own_click_ok, event/button forwarding)
+      const { e: eGuests, claims: guestClaims } = mkHapticEnv()
+      const forwarded = []
+      eGuests.w._key_buttons_guests = {
+        buttons: [
+          { name: 'snooze', title: 'Snooze', icon: 'M0 0', press: (ev, b) => forwarded.push(['snooze', ev?.type ?? null, b?.dataset?.guest ?? null]) },
+          { name: 'done', title: 'Done', icon: 'M0 0', haptic: 'own', press: (ev, b) => { forwarded.push(['done', ev?.type ?? null, b?.dataset?.guest ?? null]); eGuests.w._haptic?.claim?.(b, ev, 'success') } },
+        ],
+      }
+      eGuests.ctrl.guest()
+      eGuests.ctrl.bar.hidden = false
+      eGuests.ctrl.guests.hidden = false
+      eGuests.ctrl.reloader.hidden = false
+      eGuests.ctrl.resetter.hidden = false
+      eGuests.ctrl.pill_el.hidden = false
+      eGuests.w._key_buttons_pill = { name: 'voice', press: () => forwarded.push(['pill']) }
+      eGuests.ctrl.reload = () => forwarded.push(['reload'])
+      const snzBtn = eGuests.ctrl.guests.children.find(b => b.dataset.guest == 'snooze')
+      const doneGuest = eGuests.ctrl.guests.children.find(b => b.dataset.guest == 'done')
+      const barTop = eGuests.ctrl.bar.children.find(b => b.dataset.key == 'top')
+      const clickOwn = (btn, rejected = false) => {
+        // Set glass_press cleanly via click with non-pointer (or rejected press starting on body glass)
+        if (rejected) {
+          btn.getBoundingClientRect = () => ({ left: 10, right: 42, top: 10, bottom: 42, width: 32, height: 32 })
+          eGuests.dispatch('pointerdown', eGuests.doc.body, { clientX: 2, clientY: 2, pointerType: 'touch', isPrimary: true, pointerId: 90, button: 0 })
+          eGuests.dispatch('pointerup', eGuests.doc.body, { clientX: 2, clientY: 2, pointerType: 'touch', isPrimary: true, pointerId: 90, button: 0 })
+          eGuests.dispatch('click', btn, { clientX: 20, clientY: 20, pointerType: 'touch', pointerId: 90, detail: 1 })
+        } else {
+          btn.getBoundingClientRect = () => ({ left: 10, right: 42, top: 10, bottom: 42, width: 32, height: 32 })
+          eGuests.dispatch('pointerdown', btn, { clientX: 20, clientY: 20, pointerType: 'touch', isPrimary: true, pointerId: 91, button: 0 })
+          eGuests.dispatch('pointerup', btn, { clientX: 20, clientY: 20, pointerType: 'touch', isPrimary: true, pointerId: 91, button: 0 })
+          eGuests.dispatch('click', btn, { clientX: 20, clientY: 20, pointerType: 'touch', pointerId: 91, detail: 1 })
+        }
+      }
+      clickOwn(barTop, false)
+      clickOwn(barTop, true) // rejected -> 0 claim
+      clickOwn(snzBtn, false) // ordinary guest -> bar claims light, forwards (e, btn)
+      clickOwn(doneGuest, false) // Done guest -> bar skips claim, forwards (e, btn), Done claims success ONCE
+      clickOwn(doneGuest, true) // rejected Done guest -> 0 claim, press not called
+      clickOwn(eGuests.ctrl.reloader, false)
+      clickOwn(eGuests.ctrl.resetter, false)
+      clickOwn(eGuests.ctrl.pill_el, false)
+      eGuests.ctrl.dispose()
+
+      // 4. Absent helper and bare function without .claim do not throw
+      const runAbsent = mode => {
+        const { e } = mkHapticEnv({ hapticMode: mode })
+        let pressed = 0
+        e.w._key_buttons_guests = { buttons: [{ name: 'done', title: 'Done', icon: 'M0 0', haptic: 'own', press: () => { pressed++ } }] }
+        e.ctrl.guest()
+        e.ctrl.guests.hidden = false
+        drive(e, [
+          { t: 0, type: 'pointerdown', target: 'slash', pointerId: 1 },
+          { t: 30, type: 'pointerup', target: 'slash', pointerId: 1 },
+        ])
+        const dg = e.ctrl.guests.children[0]
+        dg.getBoundingClientRect = () => ({ left: 10, right: 42, top: 10, bottom: 42, width: 32, height: 32 })
+        e.dispatch('pointerdown', dg, { clientX: 20, clientY: 20, pointerType: 'touch', isPrimary: true, pointerId: 2, button: 0 })
+        e.dispatch('pointerup', dg, { clientX: 20, clientY: 20, pointerType: 'touch', isPrimary: true, pointerId: 2, button: 0 })
+        e.dispatch('click', dg, { clientX: 20, clientY: 20, pointerType: 'touch', pointerId: 2, detail: 1 })
+        const out = [e.boxEd.value, pressed]
+        e.ctrl.dispose()
+        return out
+      }
+
+      check(
+        'haptics in key_buttons: all guarded buttons carry data-haptic=own, key_fire claims valid releases only, guarded buttons claim after own_click_ok, Done guest forwards (e, btn) without bar claim, absent/bare helper safe',
+        [allMarkedOwn, keyClaims, guestClaims, forwarded, runAbsent('absent'), runAbsent('bare')],
+        [
+          true,
+          [['slash', 'pointerup', 'light'], ['clear', 'pointerup', 'light']],
+          [
+            ['top', 'click', 'light'],
+            ['snooze', 'click', 'light'],
+            ['done', 'click', 'success'],
+            ['reload', 'click', 'light'],
+            ['reset', 'click', 'light'],
+            ['pill', 'click', 'light'],
+          ],
+          [['snooze', 'click', 'snooze'], ['done', 'click', 'done'], ['reload'], ['pill']],
+          ['/', 1],
+          ['/', 1],
+        ]
+      )
+
+      // 5. Rejected frosted-glass press over an underlying link cancels the pending page tap;
+      //    a touch tap off the glass still ticks, and a mouse press on the glass does not cancel.
+      const { e: eGlass } = mkHapticEnv()
+      eGlass.w.innerWidth = 390
+      eGlass.w.innerHeight = 844
+      eGlass.view.width = 390
+      eGlass.view.height = 844
+      eGlass.doc.activeElement = eGlass.doc.body
+      eGlass.ctrl.show()
+      const linkUnder = eGlass.doc.createElement('a')
+      linkUnder.setAttribute('href', '#under')
+      const linkOff = eGlass.doc.createElement('a')
+      linkOff.setAttribute('href', '#off')
+      let pendingTap = null
+      let cancelCount = 0
+      const glassPosted = []
+      const hGlass = kind => { glassPosted.push(kind); return true }
+      hGlass.claim = () => false
+      hGlass.cancel = () => { cancelCount++; pendingTap = null }
+      eGlass.w._haptic = hGlass
+      const simLinkTap = (target, x, y, pointerId) => {
+        // Window capture pointerdown arms page tap BEFORE document capture glass_pointerdown runs
+        pendingTap = target
+        eGlass.dispatch('pointerdown', target, { clientX: x, clientY: y, pointerType: 'touch', isPrimary: true, pointerId, button: 0 })
+        eGlass.tick(40)
+        eGlass.dispatch('pointerup', target, { clientX: x, clientY: y, pointerType: 'touch', isPrimary: true, pointerId, button: 0 })
+        if (pendingTap === target) {
+          pendingTap = null
+          glassPosted.push('light')
+        }
+        return glassPosted.splice(0)
+      }
+      const glassPremise = [!eGlass.ctrl.backdrop.hidden, eGlass.ctrl.bg_mode]
+      const underOut = simLinkTap(linkUnder, 150, 804, 31)
+      const cancelsAfterUnder = cancelCount
+      const offOut = simLinkTap(linkOff, 150, 400, 32)
+      const cancelsAfterOff = cancelCount
+      // Mouse press on frosted glass (touch === false) must not call cancel
+      eGlass.dispatch('mousedown', linkUnder, { clientX: 150, clientY: 804, button: 0 })
+      const cancelsAfterMouse = cancelCount
+      eGlass.ctrl.dispose()
+      check(
+        'haptics rejected toolbar press: touch over link behind frosted main strip cancels pending tap ([]), tap off glass keeps [light], mouse does not cancel',
+        [glassPremise, underOut, cancelsAfterUnder, offOut, cancelsAfterOff, cancelsAfterMouse],
+        [[true, 'mobile'], [], 1, ['light'], 1, 1]
+      )
+    }
+
     // 9. Sitting six Part A: editor Done green (reusing shared create tint) and 12 px bar-swallowed
     //    separation gap across width classes; short widths (<160 px) drop ONLY the gap, never Done.
     {
