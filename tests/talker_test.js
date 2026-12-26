@@ -16733,6 +16733,7 @@ async function main() {
       // 1. new chat (no thread): not tappable, tap does nothing
       launcherEl(r.env).emit('click')
       const spanCheck = [targetEl().tagName, targetEl().getAttribute('tabindex'), cssHasPointer]
+      const newChatHaptic = [targetEl().getAttribute('data-haptic') ?? null, r.env.panel().children[0].getAttribute('data-haptic') ?? null]
       const newChatBefore = [targetEl().textContent, targetEl().className]
       targetEl().emit('click')
       const newChatAfter = [gotoCalls.length, r.env.mindboxCalls.length, r.env.createCalls.length]
@@ -16751,6 +16752,7 @@ async function main() {
       // 3. Named thread (idle): tappable, calls _voice_talk_goto(id), no MindBox fallback, state untouched
       sel = tA
       r.env.window._voice_talk_target_changed?.()
+      const namedHaptic = [targetEl().getAttribute('data-haptic') ?? null, r.env.panel().children[0].getAttribute('data-haptic') ?? null]
       const namedBefore = [targetEl().textContent, targetEl().className]
       targetEl().emit('click')
       const namedAfter = [
@@ -16942,6 +16944,11 @@ async function main() {
           memoryReplay: [['#doc-r', 'talker-target tappable'], ['dr1', { local: true }, true, 'reading', 'playing', false]],
           readNoItem: [['reading', 'talker-target'], [0, 'reading']],
         }
+      )
+      check(
+        'V25a haptics: .talker-target carries data-haptic=tap when navigable and off when not; narrow .talker-head stays unmarked',
+        [newChatHaptic, namedHaptic],
+        [['off', null], ['tap', null]]
       )
     }
 
@@ -20461,6 +20468,7 @@ async function main() {
     wEnv.env.window.emit?.('resize')
     wEnv.env.window._talker.sync()
     const cls652 = wEnv.env.panel().className
+    const wideOneLineHeadHaptic = wEnv.env.panel().children[0].getAttribute('data-haptic') ?? null
     mockW = 760
     wEnv.env.window._talker.sync()
     const cls760 = wEnv.env.panel().className
@@ -20504,6 +20512,11 @@ async function main() {
       sendBtnAfter.className.includes('muted'),
       sendBtnAfter.className.includes('primary'),
       txEl.hidden,
+    ]
+    const wideReviewHeadHaptic = [
+      headEl.getAttribute('data-haptic') ?? null,
+      headEl.children[1].getAttribute('data-haptic') ?? null,
+      statusEl.getAttribute('role') ?? null,
     ]
     const mismatchAriaClosed = statusEl.getAttribute('aria-label')
     // Tap message area (statusEl) -> opens review box with full instruction, quote & draft; sends nothing
@@ -20662,6 +20675,12 @@ async function main() {
         ['talker-panel', 'Finishing', 'keep these words', '', 'Finishing...'],
         ['Finishing', 'Finishing...', false],
       ]
+    )
+
+    check(
+      'wide haptics: .talker-head carries data-haptic=tap only while wide and reviewable; .talker-target carries tap when navigable and statusEl keeps role=button',
+      [wideOneLineHeadHaptic, wideReviewHeadHaptic, wEnv.env.panel().children[0].getAttribute('data-haptic') ?? null],
+      [null, ['tap', 'tap', 'button'], null]
     )
 
     // VR7: Sitting-2 cleanup (Discard, folded spoken cancel, wide->Close->narrow, wide->undock)

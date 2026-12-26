@@ -6278,7 +6278,18 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       return { fn, log }
     }
     const dragSeq = (opts = {}) => {
-      const { snooze = null, oldIndex = 0, toBin = null, accepted = true, helper = 'full', alreadyDone = false, waiting = false } = opts
+      const {
+        snooze = null,
+        oldIndex = 0,
+        toBin = null,
+        accepted = true,
+        helper = 'full',
+        alreadyDone = false,
+        waiting = false,
+        cancel = false,
+        refused = false,
+        deleted = false,
+      } = opts
       const newIndex = 'newIndex' in opts ? opts.newIndex : 2
       const w = world({ snooze, accepted })
       const rec = mkRecorder()
@@ -6293,22 +6304,39 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         row.setAttribute('data-waits', 'reply')
         row.setAttribute('data-wait-key', 'reply|1|h')
       }
+      w.ctx.document.querySelectorAll ??= () => []
+      w.ctx._snooze_dialog = () => Promise.resolve(null)
+      list.sortable.toArray = () => list.children.map(c => c.getAttribute?.('data-id')).filter(Boolean)
       list.sortable.options.onStart({ originalEvent: { type: 'pointerdown', clientX: 40 } })
       const to = toBin ? w.widget.children.find(c => c.className == toBin + ' bin') : list
       if (toBin) to.appendChild(row)
-      list.sortable.options.onEnd({ item: row, to, oldIndex, newIndex })
+      const endEv = { type: cancel ? 'touchcancel' : 'touchend' }
+      list.sortable.options.onUnchoose({ item: row, to, originalEvent: endEv })
+      if (refused) w.widget._dndRefused = true
+      if (deleted) row.setAttribute('data-id', 'deleted-id')
+      list.sortable.options.onEnd({ item: row, to, oldIndex, newIndex, originalEvent: endEv })
       return rec.log
     }
-    check('haptics drag: pickup cancels pending tap then emits medium; changed reorder emits light; same-slot, missing newIndex, snoozed, and non-done bins stay silent after medium',
+    check('haptics drag: pickup cancels pending tap then emits medium; every accepted list drop (changed, same-spot, snoozed, waiting) emits light; cancel, refusal, missing item/index, and non-done bins stay silent after medium',
       [
         dragSeq({ oldIndex: 0, newIndex: 2 }),
         dragSeq({ oldIndex: 1, newIndex: 1 }),
+        dragSeq({ snooze: snoozed, oldIndex: 0, newIndex: 0 }),
+        dragSeq({ waiting: true, oldIndex: 0, newIndex: 0 }),
+        dragSeq({ oldIndex: 1, newIndex: 1, cancel: true }),
+        dragSeq({ oldIndex: 1, newIndex: 1, refused: true }),
+        dragSeq({ oldIndex: 0, newIndex: 0, deleted: true }),
         dragSeq({ oldIndex: 0, newIndex: undefined }),
-        dragSeq({ snooze: snoozed, oldIndex: 0, newIndex: 1 }),
         dragSeq({ toBin: 'cancel', oldIndex: 0, newIndex: 0 }),
+        dragSeq({ toBin: 'snooze', oldIndex: 0, newIndex: 0 }),
       ],
       [
         ['cancel', 'medium', 'light'],
+        ['cancel', 'medium', 'light'],
+        ['cancel', 'medium', 'light'],
+        ['cancel', 'medium', 'light'],
+        ['cancel', 'medium'],
+        ['cancel', 'medium'],
         ['cancel', 'medium'],
         ['cancel', 'medium'],
         ['cancel', 'medium'],
@@ -6389,9 +6417,40 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     snoozeCtx._snooze_input = () => Date.now() + 60_000
     snoozeCtx._on_snooze_input_change()
     const enAttr = snoozeBtn.attrs['data-haptic']
-    check('haptics markings: todo bells and tags marked tap, score unmarked, snooze presets marked tap and disabled custom snooze toggles off/tap',
-      [bellAttrs.every(v => v == 'tap') && bellAttrs.length > 0, scoreAttrs.every(v => v === null) && scoreAttrs.length > 0, markTags, renderedSnooze.includes('data-haptic="tap" onclick="__onclick__"'), disAttr, enAttr],
-      [true, true, ['tap'], true, 'off', 'tap'])
+    const todoRowDivAttrs = wMarks.rows().map(r => r.children[0]?.getAttribute?.('data-haptic') ?? null)
+    const todoRowBoxAttrs = wMarks.rows().map(r => r.getAttribute?.('data-haptic') ?? null)
+    const wWait = world({ extra: { reply_item: { text: '#chat/r1 hello', label: '#chat/r1' } } })
+    wWait.ctx._todoer.store.reply_seen = { reply_item: { at: 1, hash: 'h', kind: 'reply', text: 'agent reply' } }
+    wWait.ctx._waits = item => (item.id == 'reply_item' ? 'reply' : null)
+    wWait.ctx._waiting_parts = () => ['#chat/r1', 'agent reply', 'agent reply']
+    wWait.ctx._link_waiting_wiki = line => line
+    wWait.render()
+    const waitRow = wWait.rows().find(r => r.getAttribute('data-id') == 'reply_item')
+    const waitRowDivAttr = waitRow?.children[0]?.getAttribute?.('data-haptic') ?? null
+    const waitRowBoxAttr = waitRow?.getAttribute?.('data-haptic') ?? null
+    const dndCtx = {
+      document: { createElement: () => new Elem() },
+      _dnd_toggle: () => true,
+    }
+    vm.createContext(dndCtx)
+    vm.runInContext(pick(['_dnd_row'])[0], dndCtx)
+    const dndRowEl = dndCtx._dnd_row(2)
+    check('haptics markings: todo rows (both builders) and DND row marked tap; todo bells and tags marked tap; score/age unmarked; snooze presets marked tap and disabled custom snooze toggles off/tap',
+      [
+        todoRowDivAttrs.every(v => v == 'tap') && todoRowDivAttrs.length > 0,
+        todoRowBoxAttrs.every(v => v === null),
+        waitRow?.getAttribute('data-waits') ?? null,
+        waitRowDivAttr,
+        waitRowBoxAttr,
+        dndRowEl.getAttribute('data-haptic'),
+        bellAttrs.every(v => v == 'tap') && bellAttrs.length > 0,
+        scoreAttrs.every(v => v === null) && scoreAttrs.length > 0,
+        markTags,
+        renderedSnooze.includes('data-haptic="tap" onclick="__onclick__"'),
+        disAttr,
+        enAttr,
+      ],
+      [true, true, 'reply', 'tap', null, 'tap', true, true, ['tap'], true, 'off', 'tap'])
   }
   // A ROW'S TOOLTIP (the owner, 2026-11-19: "the tooltip ... in the todoer widget somehow shows
   // 3-4 blank lines after the first line (ending in a tag) and then `...`"): the snippet in its
@@ -43023,6 +43082,38 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         emitW('pointerdown', { pointerType: 'touch', pointerId: 13, isPrimary: false, target: proseEl })
         mList.sortable._onDrop = origDrop
         const afterChangedCancel = [...hlog]
+        // 2b. Active drag in same spot (oldIndex 1 -> newIndex 1) cancelled by second finger -> ['cancel','medium'] only
+        hlog.length = 0
+        emitW('pointerdown', { pointerType: 'touch', pointerId: 120, isPrimary: true, target: rB })
+        mList.sortable.options.filter({ type: 'pointerdown', pointerType: 'touch', isPrimary: true })
+        mList.sortable._oldIndex = 1
+        mList.sortable.options.onStart({ originalEvent: { type: 'pointerdown', clientX: 40 } })
+        w.env.Sortable.dragged = rB
+        w.env.Sortable.active = mList.sortable
+        mList.sortable._onDrop = ev => {
+          const d = w.env.Sortable.dragged
+          mList.sortable.options.onUnchoose({ item: d, to: mList, originalEvent: ev })
+          mList.sortable.options.onEnd({ item: d, to: mList, oldIndex: 1, newIndex: 1, originalEvent: ev })
+          w.env.Sortable.active = null
+          w.env.Sortable.dragged = null
+        }
+        emitW('pointerdown', { pointerType: 'touch', pointerId: 121, isPrimary: false, target: proseEl })
+        mList.sortable._onDrop = origDrop
+        const afterSameSpotCancel = [...hlog]
+        // 2c. Active drag released in same spot (oldIndex 1 -> newIndex 1) -> ['cancel','medium','light']
+        hlog.length = 0
+        emitW('pointerdown', { pointerType: 'touch', pointerId: 122, isPrimary: true, target: rB })
+        mList.sortable.options.filter({ type: 'pointerdown', pointerType: 'touch', isPrimary: true })
+        mList.sortable._oldIndex = 1
+        mList.sortable.options.onStart({ originalEvent: { type: 'pointerdown', clientX: 40 } })
+        w.env.Sortable.dragged = rB
+        w.env.Sortable.active = mList.sortable
+        const endEv = { type: 'touchend' }
+        mList.sortable.options.onUnchoose({ item: rB, to: mList, originalEvent: endEv })
+        mList.sortable.options.onEnd({ item: rB, to: mList, oldIndex: 1, newIndex: 1, originalEvent: endEv })
+        w.env.Sortable.active = null
+        w.env.Sortable.dragged = null
+        const afterSameSpotDrop = [...hlog]
         // 3. Active drag in doneBin cancelled by second finger -> ['cancel','medium'] only (no 'success')
         hlog.length = 0
         emitW('pointerdown', { pointerType: 'touch', pointerId: 14, isPrimary: true, target: rB })
@@ -43035,14 +43126,14 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         emitW('pointerdown', { pointerType: 'touch', pointerId: 15, isPrimary: false, target: proseEl })
         const afterDoneCancel = [...hlog]
         delete w.env.window._haptic
-        return [beforeStart, afterChangedCancel, afterDoneCancel]
+        return [beforeStart, afterChangedCancel, afterSameSpotCancel, afterSameSpotDrop, afterDoneCancel]
       }
       check(
-        'haptics two-finger cancel in mkDnd: pair before start emits [], changed-index cancel and cancelled done-bin drop emit [cancel, medium] only, absent helper safe',
+        'haptics two-finger cancel & same-spot drop in mkDnd: pair before start emits [], changed/same-spot/done-bin cancels emit [cancel, medium] only, same-spot drop emits [cancel, medium, light], absent helper safe',
         [hapticDnd(true), hapticDnd(false)],
         [
-          [[], ['cancel', 'medium'], ['cancel', 'medium']],
-          [[], [], []],
+          [[], ['cancel', 'medium'], ['cancel', 'medium'], ['cancel', 'medium', 'light'], ['cancel', 'medium']],
+          [[], [], [], [], []],
         ]
       )
 

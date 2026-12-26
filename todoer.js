@@ -759,6 +759,7 @@ function __render(widget, widget_item) {
       }
       const div = document.createElement('div')
       div.className = 'list-item'
+      div.setAttribute?.('data-haptic', 'tap')
       const [name, line, raw] = _waiting_parts(item, waits)
       // what this row shows (the reply or the write stamp), kept on the row: a clear made from it
       // (the bell, a bin) is of THIS one, also when a newer one has arrived while held or dragged
@@ -876,6 +877,7 @@ function __render(widget, widget_item) {
     members.add(item.id)
     const div = document.createElement('div')
     div.className = 'list-item'
+    div.setAttribute?.('data-haptic', 'tap')
     const container = document.createElement('div')
     container.className = 'list-item-container'
     if (pending) container.setAttribute('data-pending', pending.kind) // the overlay, until acked
@@ -1410,7 +1412,15 @@ function __render(widget, widget_item) {
         restore(true)
         return
       }
-      if (!snoozed && e.to == list && item && Number.isInteger(e.oldIndex) && Number.isInteger(e.newIndex) && e.oldIndex >= 0 && e.newIndex >= 0 && e.oldIndex !== e.newIndex && typeof window != 'undefined') {
+      if (
+        e.to == list &&
+        item &&
+        Number.isInteger(e.oldIndex) &&
+        Number.isInteger(e.newIndex) &&
+        e.oldIndex >= 0 &&
+        e.newIndex >= 0 &&
+        typeof window != 'undefined'
+      ) {
         window._haptic?.('light')
       }
       if (e.item.getAttribute('data-waits')) {
@@ -6686,6 +6696,7 @@ function _dnd_row(count = 0) {
   row.setAttribute('data-dnd', '1')
   row.setAttribute('data-dnd-count', String(count))
   row.setAttribute('_clickable', '')
+  row.setAttribute?.('data-haptic', 'tap')
   row.title = `Do not disturb is on (${count ? `${count} waiting` : 'no rows waiting'}); click to turn off`
   const div = document.createElement('div')
   div.className = 'list-item'
