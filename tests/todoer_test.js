@@ -50708,7 +50708,11 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           const r3DelParen = _delegated_view('#todo(upgrade)')
           const r3DoneParen = _set_marker('#todo(urgent) fix cache', 'done')
           const r3WorkParen = _set_marker('#todo [x](y) fix\n', 'working')
+          const r3WaitParen = _set_marker('#todo [x](y) fix\n', 'waiting')
           const r3PrefParen = '[done](#todo) fix cache'
+          const r3WaitPrefParen = '[waiting](#todo) fix cache'
+          const r3WaitPlain = '#todo [waiting] fix cache'
+          const r3OtherLink = '#todo [other](y) fix'
           const r4Overlong = '#todo\n' + '<a'.repeat(4096)
           const r4TagPast = 'first line\n' + 'x\n'.repeat(1100) + '#todo past bound'
           const r4NoNl = '#todo ' + 'a'.repeat(2100)
@@ -50813,7 +50817,11 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             { case: 'R3.3 _delegated_view(#todo(upgrade)) ambiguous status link (no preview)', id: 'r3_del', text: r3DelParen, extra: { label: '', name: 'id:r3_del' }, query: 'id:r3_del', wantLabel: 'item', wantPreview: undefined },
             { case: 'R3.3 _set_marker(#todo(urgent) fix cache, done) ambiguous status link (no preview)', id: 'r3_don', text: r3DoneParen, extra: { label: '', name: 'id:r3_don' }, query: 'id:r3_don', wantLabel: 'item', wantPreview: undefined },
             { case: 'R3.3 _set_marker(#todo [x](y) fix, working) ambiguous status link (no preview)', id: 'r3_wrk', text: r3WorkParen, extra: { label: '', name: 'id:r3_wrk' }, query: 'id:r3_wrk', wantLabel: 'item', wantPreview: undefined },
+            { case: 'R3.3 _set_marker(#todo [x](y) fix, waiting) ambiguous status link (no preview)', id: 'r3_wait', text: r3WaitParen, extra: { label: '', name: 'id:r3_wait' }, query: 'id:r3_wait', wantLabel: 'item', wantPreview: undefined },
             { case: 'R3.3 prefix ambiguous status link [done](#todo) (no preview)', id: 'r3_pre', text: r3PrefParen, extra: { label: '', name: 'id:r3_pre' }, query: 'id:r3_pre', wantLabel: 'item', wantPreview: undefined },
+            { case: 'R3.3 prefix ambiguous status link [waiting](#todo) (no preview)', id: 'r3_wpre', text: r3WaitPrefParen, extra: { label: '', name: 'id:r3_wpre' }, query: 'id:r3_wpre', wantLabel: 'item', wantPreview: undefined },
+            { case: 'R3.3 ordinary [waiting] marker stripped cleanly', id: 'r3_wpl', text: r3WaitPlain, extra: { label: '', name: 'id:r3_wpl' }, query: 'id:r3_wpl', wantLabel: 'fix cache', wantPreview: 'fix cache' },
+            { case: 'R3.3 unrelated bracketed word link preserved (#todo [other](y) fix)', id: 'r3_oth', text: r3OtherLink, extra: { label: '', name: 'id:r3_oth' }, query: 'id:r3_oth', wantLabel: 'other fix', wantPreview: 'other fix' },
             { case: 'R3.4 overlong todo tail stays bounded (no preview)', id: 'r4_ov', text: r4Overlong, extra: { label: '', name: 'id:r4_ov' }, query: 'id:r4_ov', wantLabel: 'item', wantPreview: undefined },
             { case: 'R3.4 todo with #todo past 2000-unit bound (no preview)', id: 'r4_past', text: r4TagPast, extra: { label: '', name: 'id:r4_past' }, query: 'id:r4_past', wantLabel: 'item', wantPreview: undefined },
             { case: 'R3.4 overlong single-line todo without newline (no preview)', id: 'r4_nonl', text: r4NoNl, extra: { label: '', name: 'id:r4_nonl' }, query: 'id:r4_nonl', wantLabel: 'item', wantPreview: undefined },

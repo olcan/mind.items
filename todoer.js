@@ -4013,7 +4013,7 @@ const _talk_preview_max = 80
 const _talk_name_min_prefix = 10
 const _talk_hidden_tag_re = /^#_[^#\s<>&?!,.;:"'`(){}[\]]+$/
 const _talk_bidi_re = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]+/g
-const _talk_status_words = new Set(['delegated', 'working', 'checkin', 'question', 'proposal', 'done', 'blocked', 'budget', 'taken', 'interrupted'])
+const _talk_status_words = new Set(['delegated', 'working', 'waiting', 'checkin', 'question', 'proposal', 'done', 'blocked', 'budget', 'taken', 'interrupted'])
 function _talk_named_item(name, id, saved_id) {
   if (typeof name != 'string' || !name.startsWith('#') || name.length < 2) return null
   const found = _item(name, { silent: true })
