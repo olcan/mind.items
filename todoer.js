@@ -3002,6 +3002,7 @@ function _on_command_todo(text) {
 // `#todoer`'s own store (when the item arrived or updated after its stamp)
 function _on_item_change(id, label, prev_label, deleted, remote, dependency) {
   if (dependency) return // ignore dependency changes
+  _badge_schedule()
   if (typeof _clear_line_light == 'function' && window._todoer_windows?.light?.id == id) _clear_line_light()
   const item = _item(id, { silent: true }) // can be null if item deleted
   if (item) {
@@ -3050,6 +3051,7 @@ function _held_listed(pinned, id) {
 // the one other store the rows read (the bridge's listing, for a marker's review link): a change
 // of what they read of it renders every mounted widget again
 function _on_global_store_change(id, remote) {
+  _badge_schedule()
   if (id != null && id == _todoer.id) {
     _notify_items()
     if (_dnd_on()) return _rerender_todoer_widgets()
@@ -5244,6 +5246,10 @@ function _unsnooze_for_bell(item, step = null) {
 function _sweep() {
   const step = _sweep_step({ primary: _primary, confirmed: _corpus_current(window), online: navigator.onLine, held: _held() })
   const now = Date.now()
+  if (_todoer.store.badge_held && now >= (_todoer.store.hold_until ?? 0)) {
+    _todoer.store.badge_held = false
+    _badge_schedule()
+  }
   const snoozes = [] // the snooze times left
   each(_items(), item => {
     const snoozed = item._global_store?._todoer?.snoozed
@@ -9157,6 +9163,79 @@ function _release_notifier() {
   }
 }
 
+// validated saved /notify reason set from `#todoer`'s root `notify.reasons`, or null when muted/malformed
+function _badge_reasons(store = _todoer._global_store) {
+  const notify = store?.notify
+  const reasons = notify && typeof notify == 'object' && !Array.isArray(notify) ? notify.reasons : null
+  if (!Array.isArray(reasons) || !reasons.length) return null
+  const out = new Set()
+  for (const r of reasons) {
+    if (typeof r != 'string' || !NOTIFY_REASONS.includes(r)) return null
+    out.add(r)
+  }
+  return out
+}
+
+// distinct saved items with an uncleared bell of a selected /notify kind, or null while unready
+function _badge_count() {
+  if (!_todoer.store?.reply_seen) return null
+  const kept = _todoer._global_store
+  if (!kept?.rows_base || !kept.bells_base || !kept.items_base) return null
+  if (!_corpus_current(window)) return null
+  if (_talk_alt_held()) {
+    _todoer.store.badge_held = true
+    return null
+  }
+  _todoer.store.badge_held = false
+  const selected = _badge_reasons(kept)
+  if (!selected) return 0
+  const seen = new Set()
+  for (const item of _items()) {
+    const saved_id = item?.saved_id
+    if (typeof saved_id != 'string' || !saved_id || seen.has(saved_id)) continue
+    if (item.tags_visible?.includes('#todo')) {
+      if (item.tags?.includes('#menu')) continue
+      const state = _task_state(item)
+      const parent_item = state?.parent ? _item(state.parent, { silent: true }) : null
+      const parent_state = parent_item ? _task_state(parent_item) : null
+      const kind = _bell(item, state, _task_list(state, null, parent_state))
+      if (!kind || !selected.has(kind)) continue
+      if (!_extract_todo_snippet(item)) continue
+      seen.add(saved_id)
+      continue
+    }
+    const kind = _waits(item)
+    if (!kind || !selected.has(kind)) continue
+    seen.add(saved_id)
+  }
+  return seen.size
+}
+
+function _badge_register() {
+  if (typeof window == 'undefined' || typeof window._push_badge != 'function') return
+  const live = _item('#todoer', { silent: true })
+  if (!live || live.id != _todoer.id) return
+  const id = _todoer.id
+  const hash = _todoer.deephash
+  window._push_badge(() => {
+    const cur = _item('#todoer', { silent: true })
+    if (!cur || cur.id != id || (hash != null && cur.deephash != hash)) return undefined
+    return _badge_count()
+  })
+}
+
+function _badge_schedule() {
+  if (typeof window == 'undefined' || typeof window._push_badge != 'function') return
+  if (typeof document != 'undefined' && document.visibilityState != 'visible') return
+  _todoer.dispatch_task(
+    'badge',
+    () => {
+      if (typeof window != 'undefined' && typeof window._push_badge == 'function') window._push_badge()
+    },
+    0
+  )
+}
+
 // the notifier at welcome: the baseline of every todo's projection and list and snooze and of
 // every chat's bridge replies (what stands then never notifies: a reload replays nothing the owner saw), the election's listeners once per
 // page (an update of this item re-evaluates the script; the first evaluation's listeners keep
@@ -9196,12 +9275,14 @@ function _start_notifier() {
   _dnd_sync(false)
   if (_rows_start() && Object.keys(replies).some(id => _waits(_item(id, { silent: true })))) _rerender_todoer_widgets()
   _notify_ready()
+  _badge_register()
   _todoer.dispatch_task(
     'notifier',
     () => {
       _claim_notifier(true)
       _scan_notify()
       _rows_start()
+      _badge_schedule()
       if (typeof document != 'undefined' && typeof document.querySelectorAll == 'function') {
         const now = Date.now()
         for (const mark of document.querySelectorAll('.todoer-widget mark.age.wake')) {

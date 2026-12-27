@@ -31,7 +31,7 @@ const voicePick = () => [
 ]
 const dndPick = () => [
   ...(src.match(/(?<=^|\n)const (?:DND_KEY|_dnd_\w+|_in_field) = (?:[^\n]*\{\n[\s\S]*?\n\}|[^\n]*)(?=\n|$)/g) ?? []).map(s => s.replace(/^const /, 'var ')),
-  ...optPickTop(['_widget_options', '_notify_fixed_view', '_notify_account_left', '_held_listed', '_bin_release_refused', '_work_until', '_sync_busy_mark', ...(src.match(/\n(?:async )?function _dnd_\w+\(/g) ?? []).map(s => s.slice(s.indexOf('_dnd_'), -1))]),
+  ...optPickTop(['_widget_options', '_notify_fixed_view', '_notify_account_left', '_held_listed', '_bin_release_refused', '_work_until', '_sync_busy_mark', '_badge_reasons', '_badge_count', '_badge_register', '_badge_schedule', ...(src.match(/\n(?:async )?function _dnd_\w+\(/g) ?? []).map(s => s.slice(s.indexOf('_dnd_'), -1))]),
   ...voicePick(),
   ...notifyBtnPick(),
 ]
@@ -5149,7 +5149,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         '_extract_todo_snippet', '_todo_list', '_age', '_cost_text', '_stats_suffix', '_age_title',
         '_wake_suffix', '_busy', '_snooze_left', '_snooze_mark', '_parse_score', '_sync_item_meta', '_snooze', '_unsnooze',
         '_on_item_change', '_on_global_store_change', '_on_welcome', '_start_notifier', '_rerender_todoer_widgets',
-      ]).concat(optPickTop(['_work_until', '_sync_busy_mark'])).join('\n'),
+      ]).concat(optPickTop(['_work_until', '_sync_busy_mark', '_badge_register', '_badge_schedule'])).join('\n'),
     snzCtx
   )
 
@@ -8388,6 +8388,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           r.w.ctx._held_listed = () => false
           r.w.ctx._listed = (pin, id) => Object.values(pin.store._todoer?.items ?? {}).some(s => s.has(id))
           r.w.ctx._notify_account_left = () => false
+          r.w.ctx._badge_schedule = () => {}
           vm.runInContext(pick(['_on_item_change', '_on_search', '_run_deferred_renders', '_select_item']).join('\n'), r.w.ctx)
           return {
             timers,
@@ -24323,6 +24324,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           p.b.env._notify_reply = () => {}
           p.b.env._item_writes = () => null
           p.b.env._held_listed = () => false
+          p.b.env._badge_schedule = () => {}
           p.b.items.delete('#lk1')
           p.itemsB.lk1.name = '#lk1_renamed'; p.itemsB.lk1.label = '#lk1_renamed'
           p.b.items.set('#lk1_renamed', p.itemsB.lk1)
@@ -40743,7 +40745,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         tasks.get(`save.${w.id}.${key}`)?.()
       }
       return {
-        env, win, body, pinned, todoerItem, mainW, delW, snzW, mkW, addPin, cards, cmds, bus, docListeners,
+        env, win, body, pinned, todoerItem, mainW, delW, snzW, mkW, addPin, cards, cmds, bus, docListeners, tasks,
         makeItem, removeItem: id => { const i = items.findIndex(x => x.id == id); if (i >= 0) items.splice(i, 1); byId.delete(id) }, render, rows, banner, count, btns, saveOrder, timers, getBox: () => box,
         setNow: t => (clock = t), setBox: v => (box = v), saves: () => todoerSaves,
         parses: () => parses, resetParses: () => (parses = 0), eval: s => vm.runInContext(s, env),
@@ -44094,6 +44096,161 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           sibAfterCycle: [['k', 't'], '0'],
           remountAfterCycle: [['k', 't'], '0'],
         }
+      )
+    }
+    // Smaller badge: record _push_badge calls, single bound reader, mixed list, read-only hold gap, burst & hash guard
+    {
+      const w = mkDnd({ now: T0 })
+      const calls = []
+      const hook = (...args) => calls.push(args)
+      w.win._push_badge = hook
+      w.env.Notification.permission = 'denied'
+      w.env._notifier_elected = () => false
+      w.env._dnd_toggle(true)
+      const addTodo = (id, line, state, extra = {}) =>
+        w.makeItem(id, `#${id}\n${line}`, { todo: true, state, ...extra })
+      const par = addTodo('par', '#todo [working] parent', { held: 'agent', reason: 'working', project: true, standing_land: true, surfaced: 0 })
+      const child = addTodo('child', '#todo [proposal] child', { held: 'owner', reason: 'proposal', parent: 's_par', surfaced: 1 })
+      const pend = addTodo('pend', '#todo [question] pending delegate', { held: 'owner', reason: 'question', surfaced: 3 })
+      w.todoerItem.store.pending = { pend: { id: 'p1', kind: 'delegate' } }
+      const snz = addTodo('snz', '#todo [blocked] snoozed', { held: 'owner', reason: 'blocked', surfaced: 2 }, { snoozed: T0 + 60_000 })
+      const del = addTodo('del', '#todo [working] delegated', { held: 'agent', reason: 'working', surfaced: 2 })
+      w.makeItem('rep', CHAT('#rep', 'r1', 'Agent reply'), { hash: 'h_rep' })
+      w.todoerItem._global_store._agent.wrote.s_rep = { by: 'claude', at: T0 - 20 * 60_000, hash: 'h_rep' }
+      w.makeItem('note', '#note\nAgent note.', { hash: 'hn' })
+      w.todoerItem._global_store._agent.wrote.s_note = { by: 'claude', at: T0 - 20 * 60_000, hash: 'hn' }
+      addTodo('menu', '#todo [question] menu', { held: 'owner', reason: 'question', surfaced: 1 }, { extraTags: ['#menu'] })
+      let snipErrors = 0
+      w.env.error = () => { snipErrors++ }
+      addTodo('nosnip', '#ToDo [question] caps', { held: 'owner', reason: 'question', surfaced: 1 })
+      addTodo('nosnip_q', '#ToDo quiet', { held: 'owner', reason: 'question', surfaced: 0 })
+      w.makeItem('hid', '#hid\n#_todo hidden', { todo: false, hiddenTags: ['#todo'], state: { held: 'owner', reason: 'question', surfaced: 1 } })
+      addTodo('unsaved', '#todo [question] local', { held: 'owner', reason: 'question', surfaced: 1 }, { saved_id: null })
+      addTodo('taken', '#todo [taken] own', { held: 'owner', reason: 'taken', surfaced: 1 })
+      addTodo('clr', '#todo [question] cleared', { held: 'owner', reason: 'question', surfaced: 1 }, { store: { _todoer: { bell: 1 } } })
+      w.makeItem('bh', '#bh\nEdited.', { hash: 'h_new' })
+      w.todoerItem._global_store._agent.wrote.s_bh = { by: 'claude', at: T0 + 1, hash: 'h_old' }
+      const runBadge = () => {
+        const fn = w.tasks.get('t:badge')
+        w.tasks.delete('t:badge')
+        return fn ? fn() === undefined : false
+      }
+      w.env.document.visibilityState = 'hidden'
+      w.env._start_notifier()
+      const reader = calls[0]?.[0]
+      check(
+        'small badge: hidden welcome registers one-arg reader without scheduling badge task',
+        { count: calls.length, arity: calls[0]?.length, isFn: typeof reader == 'function', scheduled: w.tasks.has('t:badge') },
+        { count: 1, arity: 1, isFn: true, scheduled: false }
+      )
+      w.env.document.visibilityState = 'visible'
+      snipErrors = 0
+      check('small badge: first total without dup and snippet check on qualifying bell only', [reader(), snipErrors], [5, 1])
+      const dup = addTodo('dup', '#todo [question] dup saved', { held: 'owner', reason: 'question', surfaced: 1 }, { saved_id: 's_pend' })
+      check('small badge: adding duplicate saved_id keeps total unchanged', reader(), 5)
+      par._global_store._agent.state.standing_land = false
+      const beforePar = calls.length
+      w.env._on_global_store_change('par', true)
+      check('small badge: parent projection change schedules void dirty mark and raises count', [runBadge(), calls.slice(beforePar), reader()], [true, [[]], 6])
+      w.todoerItem._global_store.notify = { reasons: ['item'] }
+      w.env._on_global_store_change('todoer', false)
+      runBadge()
+      check('small badge: unselected reply masks selected item stamp', reader(), 1)
+      delete w.todoerItem._global_store.notify
+      const cMuted = reader()
+      w.todoerItem._global_store.notify = { reasons: ['question', 'bogus'] }
+      check('small badge: absent or malformed notify selection yields zero', [cMuted, reader()], [0, 0])
+      w.todoerItem._global_store.notify = { reasons: ['question', 'blocked', 'proposal', 'budget', 'done', 'reply', 'item', 'checkin'] }
+      for (const it of [child, pend, dup, snz, del]) {
+        it._global_store._todoer ??= {}
+        it._global_store._todoer.bell = it._global_store._agent.state.surfaced
+      }
+      w.eval('_clear_waiting(_item("rep"), _wait_key_of(_item("rep"), "reply"))')
+      w.eval('_clear_waiting(_item("rep"), _wait_key_of(_item("rep"), "item"))')
+      w.removeItem('note')
+      w.env._on_item_change('note', '#note', '#note', true, false, false)
+      check('small badge: clearing bells and deleting item schedules void mark and reaches zero', [runBadge(), reader()], [true, 0])
+      delete w.todoerItem._global_store.notify
+      const withTemp = (obj, key, val) => {
+        const prev = obj[key]
+        if (val === undefined) delete obj[key]
+        else obj[key] = val
+        const out = reader()
+        obj[key] = prev
+        return out
+      }
+      check(
+        'small badge: incomplete readiness or baselines return null',
+        [
+          withTemp(w.todoerItem.store, 'reply_seen', null),
+          withTemp(w.todoerItem._global_store, 'items_base', undefined),
+          withTemp(w.win, '_server_confirmed', false),
+          withTemp(w.win, '_server_current', false),
+        ],
+        [null, null, null, null]
+      )
+      let probes = 0
+      w.win._server_check = () => {
+        probes++
+        return Promise.resolve(false)
+      }
+      w.todoerItem.store.last_tick = T0
+      w.todoerItem.store.hold_until = 0
+      w.todoerItem.store.badge_held = false
+      w.setNow(T0 + 120_000)
+      check(
+        'small badge: >90s gap leaves last_tick/hold_until untouched with zero probes and flags badge_held',
+        [reader(), w.todoerItem.store.last_tick, w.todoerItem.store.hold_until, probes, w.todoerItem.store.badge_held],
+        [null, T0, 0, 0, true]
+      )
+      w.env._sweep()
+      const whileHeld = [probes, w.todoerItem.store.badge_held, w.tasks.has('t:badge')]
+      w.setNow(T0 + 180_000)
+      w.env._sweep()
+      w.setNow(w.todoerItem.store.hold_until + 1)
+      w.env._sweep()
+      const beforeRel = calls.length
+      check(
+        'small badge: sweep owns probe and schedules recount on hold release',
+        [whileHeld, w.todoerItem.store.badge_held, runBadge(), calls.slice(beforeRel), reader()],
+        [[1, true, false], false, true, [[]], 0]
+      )
+      const beforeBurst = calls.length
+      w.env._on_item_change('pend', '#pend', '#pend', false, false, false)
+      w.env._on_item_change('del', '#del', '#del', false, false, false)
+      w.env._on_global_store_change('todoer', false)
+      const burstVoid = runBadge()
+      const burstCalls = calls.slice(beforeBurst)
+      w.tasks.get('t:notifier')?.()
+      const tickSched = w.tasks.has('t:badge')
+      runBadge()
+      w.env.document.visibilityState = 'hidden'
+      w.env._on_item_change('pend', '#pend', '#pend', false, false, false)
+      const hidSched = w.tasks.has('t:badge')
+      w.env.document.visibilityState = 'visible'
+      delete w.win._push_badge
+      w.env._on_item_change('pend', '#pend', '#pend', false, false, false)
+      const noHookSched = w.tasks.has('t:badge')
+      w.win._push_badge = hook
+      check(
+        'small badge: burst coalesces to one void mark, tick schedules, hidden and absent hook skip',
+        [burstVoid, burstCalls, tickSched, hidSched, noHookSched],
+        [true, [[]], true, false, false]
+      )
+      const savedNotifier = w.tasks.get('t:notifier')
+      w.env._on_item_change('pend', '#pend', '#pend', false, false, false)
+      const savedBadgeTask = w.tasks.get('t:badge')
+      w.tasks.delete('t:badge')
+      w.todoerItem.deephash = 'v2'
+      const beforeStale = calls.length
+      const staleOut = reader()
+      savedBadgeTask()
+      savedNotifier()
+      runBadge()
+      check(
+        'small badge: hash change on same ID returns undefined and saved tasks only mark dirty without reinstalling',
+        { staleOut, hookCallsAfterHash: calls.slice(beforeStale) },
+        { staleOut: undefined, hookCallsAfterHash: [[], []] }
       )
     }
   }
