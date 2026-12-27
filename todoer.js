@@ -408,7 +408,7 @@ function _extract_template_options(options = {}) {
 // drag-and-drop widget macro
 // | `todoer_widget()` | the main list
 // | `todoer_widget({delegated: true})` | the todos the vault agent holds
-// | `todoer_widget({snoozed: true})` | the snoozed todos, until their time (add `scored: true` or `false` to split scored and unscored)
+// | `todoer_widget({snoozed: true})` | the snoozed todos, until their time (add `scored: true` for scored by day then score, or `scored: false` for unscored)
 // | `height`, `style`, `styles`, `classes` | the widget's size and look
 // | `tags`, `storage_key` | only the todos that carry these tags too; the name a list's order is saved under
 function todoer_widget(options = {}) {
@@ -709,6 +709,7 @@ function __render(widget, widget_item) {
   const prev_timer = widget_item.store._todoer.held_timer[widget.id]
   const members = (widget_item.store._todoer.items[widget.id] = new Set())
   const delegated_keys = delegated ? new Map() : null
+  const scored_rows = scored === true ? [] : null
   if (delegated) {
     widget._meta = members
     widget._rerender = () => __render(widget, widget_item)
@@ -912,7 +913,9 @@ function __render(widget, widget_item) {
     // child's parent. the done bin logs the row's text under those lines, as it always has
     const snooze_store = snoozed ? item._global_store?._todoer : null
     const snoozed_until = snooze_store?.snoozed
-    const snoozed_at = snoozed ? (_is_someday(snoozed_until) ? 'someday' : new Date(snoozed_until).toLocaleString()) : ''
+    const snoozed_someday = snoozed && _is_someday(snoozed_until)
+    const snoozed_date = snoozed && !snoozed_someday ? new Date(snoozed_until) : null
+    const snoozed_at = snoozed ? (snoozed_someday ? 'someday' : snoozed_date.toLocaleString()) : ''
     const first_lines =
       (snoozed ? snoozed_at + '\n' : '') +
       (parent ? `child of ${parent}\n` : '')
@@ -1039,14 +1042,39 @@ function __render(widget, widget_item) {
       }
       if (until) age._work_until = until
       div.prepend(age, ' ')
+      const local_fresh = pending?.kind == 'delegate'
+      const raw_fresh = local_fresh ? pending.at : state?.held == 'agent' ? state.fresh_at : null
+      const fresh_at = typeof raw_fresh == 'number' && Number.isFinite(raw_fresh) && raw_fresh > 0 ? raw_fresh : null
+      const fresh = local_fresh || fresh_at != null
+      const turn_open = state?.held == 'agent' && state.turn_open === true
       delegated_keys.set(container, {
-        group: rings ? 0 : busy ? 1 : 2,
+        group: fresh ? -1 : rings ? 0 : busy || turn_open ? 1 : 2,
+        fresh_at,
         surfaced_at: typeof state?.surfaced_at == 'number' && Number.isFinite(state.surfaced_at) && state.surfaced_at > 0 ? state.surfaced_at : null,
         wake: valid_wake,
         updated: typeof updated == 'number' && Number.isFinite(updated) && updated > 0 ? updated : null,
         id: String(item.saved_id ?? item.id),
       })
     } else if (snoozed) {
+      if (scored_rows) {
+        const valid_date =
+          !snoozed_someday &&
+          typeof snoozed_until == 'number' &&
+          Number.isFinite(snoozed_until) &&
+          snoozed_until > 0 &&
+          Number.isFinite(snoozed_date.getTime())
+        scored_rows.push({
+          elem: container,
+          day: valid_date
+            ? snoozed_date.getFullYear() * 10000 + (snoozed_date.getMonth() + 1) * 100 + snoozed_date.getDate()
+            : snoozed_someday
+              ? SNOOZE_SOMEDAY
+              : Infinity,
+          value: score.value,
+          until: valid_date ? snoozed_until : 0,
+          id: String(item.saved_id ?? item.id),
+        })
+      }
       const mark = _snooze_mark(snooze_store, render_now)
       if (mark) {
         const age = document.createElement('mark')
@@ -1057,14 +1085,16 @@ function __render(widget, widget_item) {
       }
     }
 
-    // handle clicks and modify styling for non-todo tags (age, score, and bell marks are not
-    // tags; a named item's label mark is one, and its click targets the label as the row's own click does)
-    div.querySelectorAll('mark:not(.age):not(.waits):not(.score)').forEach(elem => {
+    // handle clicks and modify styling for row tags (age, score, and bell marks are not tags;
+    // a named item's leading own-name mark keeps its title and tap cue and skips its own click
+    // handler so taps bubble to the row's click)
+    const label = item.label
+    div.querySelectorAll('mark:not(.age):not(.waits):not(.score)').forEach((elem, i) => {
       let tag = elem.textContent.replace(/#_/, '#')
-      if (item.label) tag = _resolve_tag(item.label, tag) ?? tag
+      if (label) tag = _resolve_tag(label, tag) ?? tag
       elem.title = tag
       elem.setAttribute?.('data-haptic', 'tap')
-      // if (elem.innerText.toLowerCase() == '#todo') return
+      if (i === 0 && label && item.name === label && tag.toLowerCase() === label.toLowerCase()) return
       elem.onclick = e => {
         e.stopPropagation()
         e.preventDefault()
@@ -1130,15 +1160,24 @@ function __render(widget, widget_item) {
 
   const item_for_elem = e => _item(e.getAttribute('data-id'))
   if (delegated) {
-    // fixed delegated order: bells (surfaced_at desc), busy (updated desc), waiting (wake asc, updated desc), tie by saved_id ?? id
+    // fixed delegated order: fresh (fresh_at desc), bells (surfaced_at desc), busy (updated desc), waiting (wake asc, updated desc), tie by saved_id ?? id
     const desc = (a, b) => (a == b ? 0 : a == null ? 1 : b == null ? -1 : b - a)
     const asc = (a, b) => (a == b ? 0 : a == null ? 1 : b == null ? -1 : a - b)
     Array.from(list.children)
       .sort((ea, eb) => {
         const a = delegated_keys.get(ea), b = delegated_keys.get(eb)
-        return a.group - b.group || (a.group == 0 ? desc(a.surfaced_at, b.surfaced_at) : a.group == 1 ? desc(a.updated, b.updated) : asc(a.wake, b.wake) || desc(a.updated, b.updated)) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+        return (
+          a.group - b.group ||
+          (a.group == -1 ? desc(a.fresh_at, b.fresh_at) : a.group == 0 ? desc(a.surfaced_at, b.surfaced_at) : a.group == 1 ? desc(a.updated, b.updated) : asc(a.wake, b.wake) || desc(a.updated, b.updated)) ||
+          (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+        )
       })
       .forEach(e => list.appendChild(e))
+  } else if (scored_rows) {
+    // scored snoozed list: local return day asc, score desc, stored instant asc, ordinal saved_id ?? id (someday then malformed last)
+    scored_rows
+      .sort((a, b) => (a.day !== b.day ? a.day - b.day : b.value - a.value || a.until - b.until || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)))
+      .forEach(r => list.appendChild(r.elem))
   } else if (snoozed) {
     // reorder snooze list items based on snooze times
     sort_by(
@@ -5341,7 +5380,7 @@ function _task_list(state, pending, parent_state = null) {
 // a task row's decorations over its linked html: the marker linked to its worktree's review
 // FIRST (design 2.4: the link reads the row's start, `#todo [word]`, so nothing may precede it),
 // then a named item's label (_row_label) as a tag mark, the form the row's tag pass gives every
-// tag (the render's mark wiring gives it the tag click), then a child's ↳ prefix (the vault's
+// tag (the render's mark wiring keeps its title and tap cue and lets clicks bubble to the row), then a child's ↳ prefix (the vault's
 // project design 2.7); presentation only
 function _decorate_row(html, text, state, anchor_builder, parent, label = null) {
   const marker = state?.worktree ? _marker_of(text) : null
@@ -5841,7 +5880,7 @@ async function _enqueue_command(item, command, retry_id = null) {
   // the FIRST enqueue takes the overlay; a retry keeps whatever gesture is pending now (a
   // newer take-back must not be replaced by an older delegate's transport)
   if (!retry_id) {
-    _pending_commands()[item.id] = { id: command.id, kind: command.kind }
+    _pending_commands()[item.id] = command.kind == 'delegate' ? { id: command.id, kind: command.kind, at: command.at } : { id: command.id, kind: command.kind }
     _rerender_todoer_widgets()
   }
   enqueued.written.catch(e => {

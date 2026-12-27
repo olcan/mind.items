@@ -2205,6 +2205,7 @@ const { scanInert, encodeInert } = (() => {
 ;(async () => {
   const task = { id: 'i1', name: 'task', saved_id: 's1' }
   await _enqueue_command(task, { task: 's1', id: 'd1', kind: 'delegate', epoch: 0, at: 1, body: 'b' })
+  check('local delegate keeps command.at beside id and kind', _pending_commands().i1, { id: 'd1', kind: 'delegate', at: 1 })
   await _enqueue_command(task, { task: 's1', id: 't1', kind: 'takeback', epoch: 0, at: 2 })
   check('the newest gesture holds the overlay', _pending_commands().i1, { id: 't1', kind: 'takeback' })
   pending_writes[0].reject(new Error('terminal')) // the older delegate's write fails once
@@ -4646,9 +4647,16 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
   // DELEGATED FIXED ORDER & COUNTDOWN MATRIX (__render)
   {
     const T = FIXED_NOW, SD = Number.MAX_SAFE_INTEGER
-    const d = (id, s, ex = {}) => Object.assign(makeTodo(id, `#todo ${id}`, { ...(s ? { _agent: { state: { held: 'agent', reason: 'delegated', epoch: 1, ...s } } } : {}), ...(ex.t ? { _todoer: ex.t } : {}) }), { running: !!ex.r, acting: ex.a ?? '', saved_id: ex.sid ?? 's-' + id })
+    const d = (id, s, ex = {}) => Object.assign(makeTodo(id, ex.txt ?? `#todo ${id}`, { ...(s ? { _agent: { state: { held: 'agent', reason: 'delegated', epoch: 1, ...s } } } : {}), ...(ex.t ? { _todoer: ex.t } : {}) }), { running: !!ex.r, acting: ex.a ?? '', saved_id: ex.sid ?? 's-' + id })
     const K = 1000
     const specs = [
+      ['f_redel', { surfaced: 1, surfaced_at: T - 500, wake: T + 300 * K, updated: T - 900 * K, fresh_at: T - 500 * K }],
+      ['f_pnew', null],
+      ['f_act', { updated: T - 600 * K, fresh_at: T - 3 * K, acked: { p_act: 'consumed' } }],
+      ['f_tz', { updated: T - 600 * K, fresh_at: T - 4 * K }, { sid: 'sf1' }],
+      ['f_ta', { updated: T - 600 * K, fresh_at: T - 4 * K }, { sid: 'sf2' }],
+      ['f_pold', null],
+      ['r_pend', null],
       ['b_new', { surfaced: 2, surfaced_at: T - 10 * K, updated: T - 900 * K }],
       ['b_chat', { surfaced: 2, surfaced_at: T - 60 * K, updated: T - K }],
       ['b_busy', { surfaced: 1, surfaced_at: T - 120 * K, wake: T + 600 * K, updated: T - 500 }, { r: 1 }],
@@ -4658,7 +4666,9 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       ['b_leg1', { surfaced: 1, updated: T - 900 * K }, { sid: 'sl1' }],
       ['b_leg2', { surfaced: 1, updated: T - 500 }, { sid: 'sl2' }],
       ['w_clr', { surfaced: 1, surfaced_at: T - K, updated: T - 20 * K }, { t: { bell: 1 }, r: 1 }],
+      ['w_open', { updated: T - 30 * K, turn_open: true }],
       ['w_act', { updated: T - 40 * K }, { a: 'working' }],
+      ['w_open_w', { updated: T - 50 * K, wake: T + 3600 * K, turn_open: true }],
       ['w_wu', { updated: T - 60 * K, wake: T + 3600 * K, work_until: T + 600 * K }],
       ['w_t1', { updated: T - 90 * K }, { r: 1, sid: 'sb1' }],
       ['w_t2', { updated: T - 90 * K }, { r: 1, sid: 'sb2' }],
@@ -4672,25 +4682,41 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       ['r_lo', { wake: T + 600 * K, updated: T - 80 * K }],
       ['r_sd', { wake: SD, updated: T - 10 * K }],
       ['r_nan', { wake: NaN, updated: T - 20 * K }],
-      ['r_none', { updated: T - 30 * K }],
-      ['r_pend', null],
+      ['r_none', { updated: T - 30 * K, fresh_at: 0, turn_open: 1 }, { txt: '#todo [working] r_none' }],
+      ['r_ownf', { held: 'owner', parent: 'p_root', reason: 'done', fresh_at: T, turn_open: true, updated: T - 40 * K }],
     ]
     const want = specs.map(s => s[0])
     const shuffled = [...specs].reverse().map(([id, s, ex]) => d(id, s, ex))
-    const pending = { r_pend: { id: 'p1', kind: 'delegate' } }
-    const mRows = renderList({ delegated: true }, shuffled, { bellsBase: {}, pending })
-    const mBoth = renderList({ delegated: true, snoozed: true }, shuffled, { bellsBase: {}, pending })
+    const mkPending = () => ({
+      f_redel: { id: 'p_redel', kind: 'delegate', at: T - 1 * K },
+      f_pnew: { id: 'p_new', kind: 'delegate', at: T - 2 * K },
+      f_act: { id: 'p_act', kind: 'delegate', at: T - 50 * K },
+      f_pold: { id: 'p_old', kind: 'delegate', at: T - 5 * K },
+      r_pend: { id: 'p1', kind: 'delegate' },
+    })
+    const pend1 = mkPending()
+    const mRows = renderList({ delegated: true }, shuffled, { bellsBase: {}, pending: pend1 })
+    const mBoth = renderList({ delegated: true, snoozed: true }, shuffled, { bellsBase: {}, pending: mkPending() })
     const mById = byId(mRows)
     const wt = id => mById[id].marks[0]._wake_left_el?.textContent ?? null
+    // Clearing fresh_at on an acknowledged active turn removes the boost immediately
+    const actItem = shuffled.find(it => it.id == 'f_act')
+    actItem._global_store._agent.state.fresh_at = null
+    const afterBoost = renderList({ delegated: true }, shuffled, { bellsBase: {}, pending: mkPending() })
+    const afterIds = afterBoost.map(r => r.id)
     check('delegated fixed order matrix & countdowns', [
       mRows.map(r => r.id), mBoth.map(r => r.id),
       [mRows.widget._storage_key, mRows.list.sortable.options.sort, mRows.list.sortable.options.store],
-      ['b_wait', 'b_busy', 'w_wu', 'r_due1', 'r_due0', 'r_soon', 'r_hi', 'r_sd', 'r_nan'].map(wt),
-      [mById.b_busy.marks[0].className, mById.b_wait.marks[0].className, mById.w_act.marks[0].className, mById.w_act.marks[0]._busy, mById.r_none.marks[0]._busy],
+      ['f_redel', 'b_wait', 'b_busy', 'w_open_w', 'w_wu', 'r_due1', 'r_due0', 'r_soon', 'r_hi', 'r_sd', 'r_nan'].map(wt),
+      [mById.f_redel.marks[0].className, mById.f_redel.marks[0]._rings, mById.f_redel.marks[0].innerText, 'f_act' in pend1],
+      [mById.b_busy.marks[0].className, mById.b_wait.marks[0].className, mById.w_act.marks[0].className, mById.w_act.marks[0]._busy, mById.w_open_w.marks[0].className, mById.w_open_w.marks[0]._busy, mById.r_none.marks[0]._busy],
+      [afterIds.indexOf('f_act') > afterIds.indexOf('r_ownf'), afterIds[0]],
     ], [
       want, want, [null, false, null],
-      [' 5m', '', '', ' due', ' due', ' <1m', ' 10m', null, null],
-      ['age wake busy', 'age wake', 'age', true, false],
+      [' 5m', ' 5m', '', ' 60m', '', ' due', ' due', ' <1m', ' 10m', null, null],
+      ['age wake', true, '15m', false],
+      ['age wake busy', 'age wake', 'age', true, 'age wake', false, false],
+      [true, 'f_redel'],
     ])
   }
 
@@ -5730,7 +5756,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         '_todo_log_text', '_age', '_cost_text', '_stats_suffix', '_age_title', '_wake_left', '_wake_suffix', '_busy',
         '_snooze_left', '_snooze_mark', '_parse_score', '_strip_score_span', '_display_snippet',
         '_marker_of', '_link_marker', '_link_urls', '_mark_tags', '_link_markdown_links',
-        '_inline_code_test', '_link_wiki', '_row_html', '_decorate_row', '_row_label', '__render']).concat(optPickTop(['_work_until'])).join('\n'),
+        '_inline_code_test', '_link_wiki', '_row_html', '_decorate_row', '_row_label', '__render', '_run_deferred_renders']).concat(optPickTop(['_work_until'])).join('\n'),
     scCtx
   )
 
@@ -5946,22 +5972,101 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     singleScan.rows.mu.bodyHtml,
   ], [1, 1, '<mark>#todo</mark> first <mark>#todo</mark> second'])
 
+  const withTz = (tz, fn) => {
+    const prev = process.env.TZ
+    process.env.TZ = tz
+    try { return fn() } finally { if (prev === undefined) delete process.env.TZ; else process.env.TZ = prev }
+  }
   const beforeSplit = [snzAll.order, snzScored.order, snzUnscored.order, snzScored.bins, snzScored.widget._storage_key]
   tUnscSnz.text = '#todo +1p promoted'
   tZeroSnz._global_store._todoer = { snoozed: 0, unsnoozed: FIXED_NOW }
-  const afterScored = renderRows({ snoozed: true, scored: true }, bodyBox)
+  const afterScoredUtc = withTz('UTC', () => renderRows({ snoozed: true, scored: true }, bodyBox))
+  const afterScoredLa = withTz('America/Los_Angeles', () => renderRows({ snoozed: true, scored: true }, bodyBox))
   const afterUnscored = renderRows({ snoozed: true, scored: false }, bodyBox)
   const afterMain = renderRows({}, bodyBox)
-  check('scored snoozed split: scored:true/false partitions (0p scored), keeps bins/date order/no saved order, moves on edit, returning 0p goes to main', [
-    beforeSplit, afterScored.order, afterUnscored.order, 'sz' in afterMain.rows,
+  check('scored snoozed split: day-first then score across UTC vs America/Los_Angeles (0p scored), mixed/unscored chronological, bins/no-save kept, returning 0p goes to main', [
+    beforeSplit, afterScoredUtc.order, afterScoredLa.order, afterUnscored.order, 'sz' in afterMain.rows,
   ], [
     [['sn', 'su', 'sp', 'sz'], ['sn', 'sp', 'sz'], ['su'], ['agent', 'done', 'snooze', 'cancel'], null],
-    ['sn', 'su', 'sp'], [], true,
+    ['sn', 'su', 'sp'], ['su', 'sn', 'sp'], [], true,
+  ])
+
+  // Local return day asc (DST-aware, overdue un-clamped), score desc, instant asc (incl. repeated
+  // hour), saved_id tie, Someday then malformed (incl. out-of-range Date) last; controls & deferral
+  const mkOrd = (id, txt, until, extra = {}) => {
+    const it = mkTodo(id, txt, until != null ? { _todoer: { snoozed: until, snooze_count: 1 } } : {}, extra)
+    if (extra.saved_id) it.saved_id = extra.saved_id
+    return it
+  }
+  const ordSpecs = [
+    ['o_dst0', '#todo 2p june30 la', RealDate.UTC(2026, 6, 1, 6, 59)],
+    ['o_dst1', '#todo 20p july1 la', RealDate.UTC(2026, 6, 1, 7, 0)],
+    ['o_fb1', '#todo 1p fall1', RealDate.UTC(2026, 10, 1, 8, 30)],
+    ['o_fb2', '#todo 1p fall2', RealDate.UTC(2026, 10, 1, 9, 30)],
+    ['o10', '#todo 10p ten', RealDate.UTC(2026, 11, 23, 22, 0), { tags: ['#todo', '#focus'], visible: ['#todo', '#focus'] }],
+    ['o2', '#todo 2p two', RealDate.UTC(2026, 11, 23, 18, 0), { tags: ['#todo', '#focus'], visible: ['#todo', '#focus'] }],
+    ['o05', '#todo .5p half', RealDate.UTC(2026, 11, 23, 21, 0)],
+    ['o0e', '#todo -0p zero early', RealDate.UTC(2026, 11, 23, 19, 0)],
+    ['o0l', '#todo 0p zero late', RealDate.UTC(2026, 11, 23, 20, 0)],
+    ['z_tie', '#todo 0.0p tie a', RealDate.UTC(2026, 11, 23, 20, 30), { saved_id: 's_a' }],
+    ['a_tie', '#todo 0p tie b', RealDate.UTC(2026, 11, 23, 20, 30), { saved_id: 's_z' }],
+    ['on05', '#todo -0.5p neg half', RealDate.UTC(2026, 11, 23, 18, 30)],
+    ['on2', '#todo -2p neg two', RealDate.UTC(2026, 11, 23, 18, 10)],
+    ['o_next', '#todo 10p next day', RealDate.UTC(2026, 11, 24, 18, 0)],
+    ['o_sd_hi', '#todo 50p someday hi', Number.MAX_SAFE_INTEGER],
+    ['o_sd_lo', '#todo -1p someday lo', Number.MAX_SAFE_INTEGER],
+    ['o_bad_oor', '#todo 99p out of range', 1e16],
+    ['o_bad_neg', '#todo 5p neg deadline', -5],
+  ]
+  const ordIds = ordSpecs.map(s => s[0])
+  const ordMap = Object.fromEntries(ordSpecs.map(([id, txt, u, ex]) => [id, mkOrd(id, txt, u, ex)]))
+  const ordShuffled = [...ordIds].reverse().map(id => ordMap[id])
+  const ordScored = withTz('America/Los_Angeles', () => renderRows({ snoozed: true, scored: true }, bodyBox, ordShuffled))
+  const ordReads = ordShuffled.map(it => it.reads)
+  const ordTagged = withTz('America/Los_Angeles', () => renderRows({ snoozed: true, scored: true, tags: ['#focus'] }, bodyBox, ordShuffled))
+  const ordMixed = renderRows({ snoozed: true }, bodyBox, [ordMap.o10, ordMap.o2, ordMap.on2])
+  const ordBare = renderRows({ scored: true }, bodyBox, [mkOrd('b1', '#todo 1p main', null), ordMap.o10])
+  check('scored snoozed order: local day asc (DST/overdue), score desc, instant/saved_id ties, Someday/malformed last, controls, one read', [
+    ordScored.order, ordReads, ordTagged.order, ordMixed.order, ordBare.order, ordBare.widget._storage_key,
+  ], [
+    ordIds, ordShuffled.map(() => 1), ['o10', 'o2'], ['o2', 'on2', 'o10'], ['b1'], '#todo',
+  ])
+
+  // Press/drag deferral across same-day peers on a retained scored widget host
+  const [deferBefore, deferHeld, deferQueued, deferAfter] = withTz('UTC', () => {
+    const dLo = mkOrd('d_lo', '#todo 2p low', RealDate.UTC(2026, 11, 25, 10, 0))
+    const dHi = mkOrd('d_hi', '#todo 5p high', RealDate.UTC(2026, 11, 25, 14, 0))
+    const deferW = Object.assign(mkEl('div'), { id: 'w_defer', className: 'todoer-widget' })
+    const deferHost = { store: { w_defer: { options: { snoozed: true, scored: true } } }, _global_store: {} }
+    const deferOrder = () => deferW.children.find(c => c.className == 'list').children.map(r => r.getAttribute('data-id'))
+    activeItems = [dLo, dHi]
+    scCtx.__render(deferW, deferHost)
+    const before = deferOrder()
+    scCtx.Sortable.dragged = { closest: sel => (sel == '.todoer-widget' ? deferW : null) }
+    dLo.text = '#todo 20p jumped'
+    dLo.reads = dHi.reads = 0
+    scCtx.__render(deferW, deferHost)
+    const held = [deferOrder(), !!deferW._renderOwed, deferW._renderPendingDragging === deferHost, dLo.reads, dHi.reads]
+    scCtx.Sortable.dragged = null
+    const origQsa = scCtx.document.querySelectorAll, origTimeout = scCtx.setTimeout, queued = []
+    scCtx.document.querySelectorAll = sel => (sel == '.todoer-widget' ? [deferW] : [])
+    scCtx.setTimeout = fn => (queued.push(fn), queued.length)
+    scCtx._run_deferred_renders()
+    const q = [queued.length, deferOrder()]
+    queued[0]()
+    const after = [deferOrder(), deferW._renderOwed ?? null, dLo.reads, dHi.reads]
+    scCtx.document.querySelectorAll = origQsa; scCtx.setTimeout = origTimeout; activeItems = null
+    return [before, held, q, after]
+  })
+  check('scored snoozed press deferral: held edit keeps old DOM and owed render, release redraws once in new order', [
+    deferBefore, deferHeld, deferQueued, deferAfter,
+  ], [
+    ['d_hi', 'd_lo'], [['d_hi', 'd_lo'], true, true, 0, 0], [1, ['d_hi', 'd_lo']], [['d_lo', 'd_hi'], null, 1, 1],
   ])
 
   check('scored row render: zero layout/scroll reads on fresh renders in Body and Page layouts',
-    [snzAll, snzScored, mainBody, delBody, snzPage, mainPage].map(r => [r.layoutReads, r.scrollReads, r.scrollWrites]),
-    [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]]
+    [snzAll, snzScored, ordScored, mainBody, delBody, snzPage, mainPage].map(r => [r.layoutReads, r.scrollReads, r.scrollWrites]),
+    [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]]
   )
 }
 
@@ -6441,21 +6546,28 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
   check('click: on an app without the select the box is set as before', world({ app: false }).click('short'), [['set', 'id:short', { scroll: true, select: '#todo fix the cache' }]])
   // Sitting eight (Part F): mounted row clicks announce `mindpage-jump` BEFORE `select` in one
   // window when changing target (even with no scroll), never on same-target repeat, ignored clicks
-  // (drag release or deleted item), tag/label clicks, legacy fallback, or fixed shared views
+  // (drag release or deleted item), other-tag clicks, legacy fallback, or fixed shared views;
+  // a named item's leading own-name mark skips its own handler so taps bubble to the row's click
   {
-    const jumpWorld = ({ target = null, app = true, shared = false, withTagMark = false } = {}) => {
-      const w = world({ target, app })
-      const tagMarks = []
+    const mkMark = text => {
+      const m = { textContent: text, title: '', onclick: null, attributes: {}, setAttribute(k, v) { this.attributes[k] = String(v) } }
+      return m
+    }
+    const jumpWorld = ({ target = null, app = true, shared = false, marksByRow = null, extra = null } = {}) => {
+      const w = world({ target, app, extra })
+      const rowMarks = {}
       const origCreate = w.ctx.document.createElement
-      if (withTagMark) {
+      if (marksByRow) {
         w.ctx.document.createElement = tag => {
           const el = origCreate(tag)
           const origQsa = el.querySelectorAll.bind(el)
           el.querySelectorAll = sel => {
             if (sel == 'mark:not(.age):not(.waits)' || sel == 'mark:not(.age):not(.waits):not(.score)') {
-              const m = { textContent: '#todo-list', title: '', onclick: null }
-              tagMarks.push(m)
-              return [m]
+              const id = el.parentElement?.getAttribute('data-id')
+              const tags = marksByRow[id] ?? []
+              const ms = tags.map(mkMark)
+              if (id) rowMarks[id] = ms
+              return ms
             }
             return origQsa(sel)
           }
@@ -6469,7 +6581,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       w.ctx.URLSearchParams = URLSearchParams
       vm.runInContext(optConsts(['JUMP_EVENT']) + pick(['_announce_jump']).join('\n'), w.ctx)
       w.render()
-      return Object.assign(w, { tagMarks })
+      return Object.assign(w, { rowMarks })
     }
 
     const ordChanged = jumpWorld({ target: 'task' }).click('named')
@@ -6496,10 +6608,24 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     fakeNow = 10_800
     const ordDragIgnored = wDrag.click('short')
 
-    // Tag / named-label mark click inside a row: calls MindBox.set with ZERO mindpage-jump
-    const wTag = jumpWorld({ withTagMark: true })
-    wTag.tagMarks[0].onclick({ stopPropagation() {}, preventDefault() {} })
+    // Other-tag mark click on `short` (an ID-named item, not `#todo-list`): calls MindBox.set with ZERO mindpage-jump
+    const wTag = jumpWorld({
+      extra: {
+        cased: { text: '#MyProj #todo check case', label: '#MyProj' },
+        lone: { text: '#todo sole named todo', label: '#todo' },
+        diff: { text: '#Other #Named #todo', label: '#Named' },
+      },
+      marksByRow: {
+        short: ['#todo-list', '#todo'],
+        named: ['#todo-list', '#todo', '#todo-list'],
+        cased: ['#myproj', '#todo'],
+        lone: ['#todo', '#other'],
+        diff: ['#other', '#Named'],
+      },
+    })
+    wTag.rowMarks.short[0].onclick({ stopPropagation() {}, preventDefault() {} })
     const tagClickCalls = wTag.calls
+    const snapMarks = id => wTag.rowMarks[id].map(m => [!!m.onclick, m.title, m.attributes['data-haptic'] ?? null])
 
     check(
       'click jump (Part F, ordinary row): emits jump then select on changed target, select alone on repeat, and no jump on ignored/deleted/tag/legacy/shared clicks',
@@ -6522,6 +6648,18 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         [],
         [],
         [['set', '#todo-list', { scroll: true }]],
+      ]
+    )
+
+    check(
+      'row own-name mark: leading own name skips onclick (keeping title & tap cue) for named/cased/unique #todo; keeps onclick for shared #todo, other first tag, and repeated name',
+      ['short', 'named', 'cased', 'lone', 'diff'].map(snapMarks),
+      [
+        [[true, '#todo-list', 'tap'], [true, '#todo', 'tap']],
+        [[false, '#todo-list', 'tap'], [true, '#todo', 'tap'], [true, '#todo-list', 'tap']],
+        [[false, '#myproj', 'tap'], [true, '#todo', 'tap']],
+        [[false, '#todo', 'tap'], [true, '#other', 'tap']],
+        [[true, '#other', 'tap'], [true, '#Named', 'tap']],
       ]
     )
   }
