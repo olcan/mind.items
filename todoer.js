@@ -603,6 +603,7 @@ function _widget_options(options = {}, strict = true) {
 
 function __render(widget, widget_item) {
   if (!widget) fatal(`invalid/missing widget`)
+  if (widget_item.id && typeof _exists == 'function' && !_exists(widget_item.id)) return
   // if ANY widget on the page is dragging, set the flag and return to avoid breaking the drag
   // (2026-09-25; before, only the dragging widget's own render waited): Sortable 1.15 keeps the
   // drag's state (the dragged row, its ghost and clone, the root list) in variables shared by
@@ -635,6 +636,7 @@ function __render(widget, widget_item) {
   // without leaving half-built columns lacking `sortable`
   const options = widget_item.store[widget.id]?.options ?? {}
   const { tags, snoozed, delegated, storage_key, scored } = _widget_options(options)
+  const render_now = Date.now()
   delete widget._renderOwed
   // THE READER'S PLACE (2026-12-19): the rebuild below can change the list's height, and WebKit
   // does not anchor scroll in a scrolling body (the app's default scroller), so what is read BELOW
@@ -694,11 +696,9 @@ function __render(widget, widget_item) {
 
   // console.debug(`rendering list ${storage_key} in ${widget.id} ...`)
 
-  // initialize this widget's set of todo items, storage key, and remembered unstored order in
-  // session-lived store (tracked PER WIDGET: two widgets on one pinned item can share a
-  // storage_key, such as two delegated widgets, while holding different rows; snoozed widgets
-  // do not save an order and record null as their key)
-  widget._storage_key = snoozed ? null : storage_key
+  // initialize per-widget membership and order state (delegated and snoozed do not save an order)
+  const is_main = !snoozed && !delegated
+  widget._storage_key = is_main ? storage_key : null
   widget_item.store._todoer ??= { items: {}, order: {}, was: {}, held: {}, held_timer: {} }
   widget_item.store._todoer.items ??= {}
   widget_item.store._todoer.order ??= {}
@@ -708,13 +708,17 @@ function __render(widget, widget_item) {
   const prev_members = widget_item.store._todoer.items[widget.id]
   const prev_timer = widget_item.store._todoer.held_timer[widget.id]
   const members = (widget_item.store._todoer.items[widget.id] = new Set())
+  const delegated_keys = delegated ? new Map() : null
   if (delegated) {
     widget._meta = members
-    widget._destroy = () => { delete widget._delegated; if (typeof _sync_item_meta == 'function') _sync_item_meta() }
+    widget._rerender = () => __render(widget, widget_item)
+    widget._destroy = () => { delete widget._delegated; delete widget._rerender; if (typeof _sync_item_meta == 'function') _sync_item_meta() }
     widget.setAttribute?.('_destroy', '')
-  } else delete widget._meta
+  } else {
+    delete widget._meta
+    delete widget._rerender
+  }
   const held_ids = (widget_item.store._todoer.held[widget.id] = new Set())
-  const is_main = !snoozed && !delegated
   const replies_omitted = is_main && tags.length == 1 && !_todoer.store?.reply_seen
   const dnd_val = _todoer.store?.dnd_suppress ? null : _dnd_sync()
   const dnd_on = !!(_todoer.store?.dnd_suppress || dnd_val?.on)
@@ -1008,24 +1012,42 @@ function __render(widget, widget_item) {
 
     if (delegated) {
       const updated = state?.updated
-      const age_now = Date.now()
-      const bare_age = _age(updated, age_now)
+      const bare_age = _age(updated, render_now)
       const wake_at = state?.wake
-      const wake_suffix = _wake_suffix(wake_at, age_now)
+      const valid_wake = typeof wake_at == 'number' && Number.isFinite(wake_at) && wake_at > 0 && !_is_someday(wake_at) ? wake_at : null
+      const wake_suffix = _wake_suffix(wake_at, render_now)
       const prefix = bare_age + _stats_suffix(state?.stats)
       const details = _age_title(updated, state?.stats, wake_at)
       const age = document.createElement('mark')
-      // bare age in the row (with a drawn clock via .wake::after when a wake is armed, and `busy`
-      // beside it while an agent is at work on the item: _busy); full status line first in the tooltip
-      const until = wake_suffix ? _work_until(item, age_now, state) : 0
-      age.className = wake_suffix ? (_busy(item, age_now, state, until) ? 'age wake busy' : 'age wake') : 'age'
+      // bare age in the row (with clock + countdown span inside .wake when a wake is armed, and
+      // `busy` beside it while an agent is at work on the item: _busy); full status line first in the tooltip
+      const until = valid_wake != null ? _work_until(item, render_now, state) : 0
+      const busy = _busy(item, render_now, state, until)
+      age.className = wake_suffix ? (busy ? 'age wake busy' : 'age wake') : 'age'
       age.innerText = bare_age
+      age._busy = busy
+      age._rings = !!rings
       age.title = prefix + wake_suffix + '\n' + details
-      if (wake_suffix) age._wake_title = now => prefix + _wake_suffix(wake_at, now) + '\n' + details
+      if (wake_suffix) {
+        const left = document.createElement('span')
+        left.className = 'wake-left'
+        left.textContent = busy ? '' : ' ' + _wake_left(wake_at, render_now)
+        age.appendChild(left)
+        age._wake_left_el = left
+        age._wake_at = wake_at
+        age._wake_title = now => prefix + _wake_suffix(wake_at, now) + '\n' + details
+      }
       if (until) age._work_until = until
       div.prepend(age, ' ')
+      delegated_keys.set(container, {
+        group: rings ? 0 : busy ? 1 : 2,
+        surfaced_at: typeof state?.surfaced_at == 'number' && Number.isFinite(state.surfaced_at) && state.surfaced_at > 0 ? state.surfaced_at : null,
+        wake: valid_wake,
+        updated: typeof updated == 'number' && Number.isFinite(updated) && updated > 0 ? updated : null,
+        id: String(item.saved_id ?? item.id),
+      })
     } else if (snoozed) {
-      const mark = _snooze_mark(snooze_store, Date.now())
+      const mark = _snooze_mark(snooze_store, render_now)
       if (mark) {
         const age = document.createElement('mark')
         age.className = 'age'
@@ -1107,7 +1129,17 @@ function __render(widget, widget_item) {
   }
 
   const item_for_elem = e => _item(e.getAttribute('data-id'))
-  if (snoozed) {
+  if (delegated) {
+    // fixed delegated order: bells (surfaced_at desc), busy (updated desc), waiting (wake asc, updated desc), tie by saved_id ?? id
+    const desc = (a, b) => (a == b ? 0 : a == null ? 1 : b == null ? -1 : b - a)
+    const asc = (a, b) => (a == b ? 0 : a == null ? 1 : b == null ? -1 : a - b)
+    Array.from(list.children)
+      .sort((ea, eb) => {
+        const a = delegated_keys.get(ea), b = delegated_keys.get(eb)
+        return a.group - b.group || (a.group == 0 ? desc(a.surfaced_at, b.surfaced_at) : a.group == 1 ? desc(a.updated, b.updated) : asc(a.wake, b.wake) || desc(a.updated, b.updated)) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+      })
+      .forEach(e => list.appendChild(e))
+  } else if (snoozed) {
     // reorder snooze list items based on snooze times
     sort_by(
       Array.from(list.children),
@@ -1130,7 +1162,7 @@ function __render(widget, widget_item) {
 
   // trigger save in each render in case new items/ordering have changed
   // also removes unsnooze times & switches snoozed items to custom ordering
-  setTimeout(() => list.sortable.save())
+  if (is_main) setTimeout(() => list.sortable.save())
 
   const watch = typeof _touch_watch == 'function' ? _touch_watch() : null // independent of Body-only reader watch
   _suppress_touch_context_menu(list) // a touch long press must not open the context menu
@@ -1172,15 +1204,15 @@ function __render(widget, widget_item) {
   // otherwise dragging items on a re-rendered list can cause flickering
   list.sortable = Sortable.create(list, {
     group: widget.id,
-    sort: !snoozed, // no reordering for snoozed list
+    sort: is_main, // no in-list reordering for fixed lists (delegated, snoozed)
     animation: 150,
     delay: 250,
     delayOnTouchOnly: true,
     // delay: navigator.maxTouchPoints > 0 ? 250 : 150, // faster on non-touch
     fallbackTolerance: 5, // fixes undesired drag during click on short-delay settings, see doc
     // touchStartThreshold: 5, // for touch devices only, see docs
-    store: snoozed
-      ? null /* disabled for snooze list */
+    store: !is_main
+      ? null /* disabled for fixed lists (delegated, snoozed) */
       : {
           get: () => {
             // persisted order (mapped to tab ids), with unstored rows (newly drawn first,
@@ -1384,9 +1416,9 @@ function __render(widget, widget_item) {
       // a started drag only: Sortable fires unchoose for a plain click too (a press without a
       // move), which saves nothing, so a hint recorded then would outlive it and a later remote
       // reorder's render would apply it and persist it (review 0)
-      if (dragged && !refused && e.to == list) {
+      if (is_main && dragged && !refused && e.to == list) {
         widget._orderAfterDrag = list.sortable.toArray()
-        if (!snoozed) (widget_item.store._todoer.order ??= {})[widget.id] = widget._orderAfterDrag
+        ;(widget_item.store._todoer.order ??= {})[widget.id] = widget._orderAfterDrag
       }
       // trigger the pending renders, this widget's and every other widget's deferred by this
       // drag or press (see __render), each with the item it was asked for
@@ -1449,14 +1481,18 @@ function __render(widget, widget_item) {
         agent_bin.firstChild.remove()
         Promise.resolve(
           _delegate(item).then(ok => {
-            if (!ok) list.insertBefore(e.item, list.children[e.oldIndex])
+            if (!ok) {
+              if (delegated) {
+                if (list.parentElement == widget) __render(widget, widget_item)
+              } else list.insertBefore(e.item, list.children[e.oldIndex])
+            }
           })
         ).catch(() => {})
       } else if (e.to == owner_bin) {
         owner_bin.firstChild.remove()
         Promise.resolve(
           _takeback(item).then(ok => {
-            if (!ok) list.insertBefore(e.item, list.children[e.oldIndex])
+            if (!ok && list.parentElement == widget) __render(widget, widget_item)
           })
         ).catch(() => {})
       } else if (e.to == cancel_bin) {
@@ -1510,8 +1546,8 @@ function __render(widget, widget_item) {
   // render until the list's save persists it (the save task deletes it); rows the order lacks
   // (a row a bin took, a row that arrived meanwhile) stay ahead of it, as Sortable's sort
   // leaves them
-  if (widget._orderAfterDrag && !snoozed) list.sortable.sort(widget._orderAfterDrag)
-  if (!snoozed)
+  if (widget._orderAfterDrag && is_main) list.sortable.sort(widget._orderAfterDrag)
+  if (is_main)
     (widget_item.store._todoer.order ??= {})[widget.id] = Array.from(
       list.children
     )
@@ -5619,6 +5655,12 @@ function _age_title(updated, stats, wake = undefined) {
 // and nothing without a finite positive wake or for snooze's `SNOOZE_SOMEDAY` sentinel. Without it
 // a project between turns looked like one mid-turn: `[working]` with no run in `#vault` (the owner,
 // 2026-09-30)
+// time left until an armed wake (`<1m`, `5m`, `2h`, `3d`), `due` at or past zero, or '' without a valid wake
+function _wake_left(wake, now) {
+  if (!(typeof wake == 'number' && Number.isFinite(wake) && wake > 0) || _is_someday(wake)) return ''
+  return wake <= now ? 'due' : _snooze_left(wake, now)
+}
+
 function _wake_suffix(wake, now) {
   if (!(typeof wake == 'number' && Number.isFinite(wake) && wake > 0) || _is_someday(wake)) return ''
   if (wake <= now) return ' · wake due'
@@ -5641,26 +5683,43 @@ function _busy(item, now = Date.now(), state = undefined, until = undefined) {
   return !!item && (!!item.running || !!item.acting || !!(until ?? _work_until(item, now, state)))
 }
 
-function _sync_busy_mark(mark, now) {
+function _sync_busy_mark(mark, now, widget = mark.closest?.('.todoer-widget') ?? null, redraws = null, pressing = false) {
   const id = mark.closest('.list-item-container')?.getAttribute('data-id')
   const item = id ? _item(id, { silent: true }) : null
   const state = item ? _task_state(item) : null
   const until = _work_until(item, now, state)
+  const busy = _busy(item, now, state, until)
+  const prev = typeof mark._busy == 'boolean' ? mark._busy : !!mark.classList.contains?.('busy')
+  const wake = !!mark.classList.contains?.('wake')
+  const locked = pressing || !!widget?.classList?.contains?.('dragging')
+  if (busy !== prev && widget?._rerender && (!mark._rings || (locked && wake))) {
+    if (redraws) redraws.add(widget)
+    else widget._rerender()
+    return true
+  }
   if (until) mark._work_until = until
   else delete mark._work_until
-  mark.classList.toggle('busy', _busy(item, now, state, until))
+  mark._busy = busy
+  if (wake && busy !== prev) {
+    mark.classList.toggle('busy', busy)
+    if (mark._wake_left_el) mark._wake_left_el.textContent = busy ? '' : ' ' + _wake_left(mark._wake_at, now)
+  }
+  return false
 }
 
-// the app's word that an item began or ended running or carrying a mark (`mindpage-running-change`):
-// the clock marks of delegated rows and the selected todo's status line follow, without drawing a
-// list again. EVERY widget's rows, as _sync_marks does, not the mounted lists alone: a row that is
-// kept across a fold must be right when it shows again (the line is published for mounted lists)
+// scans all delegated age marks (including clockless and retained folded rows), redrawing each
+// affected widget once on a group change (deferring while pressed) or retinting ringing rows in place
 function _busy_marks() {
   const now = Date.now()
+  const redraws = new Set()
+  const pressing = !!(document.querySelector?.('.todoer-widget.dragging') || (typeof Sortable != 'undefined' && Sortable.dragged?.closest?.('.todoer-widget')))
   for (const widget of document.querySelectorAll('.todoer-widget')) {
     if (!widget._delegated) continue
-    for (const mark of widget.querySelectorAll('.list-item-container[data-id] mark.age.wake')) _sync_busy_mark(mark, now)
+    for (const mark of widget.querySelectorAll('.list-item-container[data-id] mark.age')) {
+      if (_sync_busy_mark(mark, now, widget, redraws, pressing)) break
+    }
   }
+  for (const widget of redraws) widget._rerender()
   if (typeof _sync_item_meta == 'function') _sync_item_meta()
 }
 
@@ -9285,12 +9344,30 @@ function _start_notifier() {
       _badge_schedule()
       if (typeof document != 'undefined' && typeof document.querySelectorAll == 'function') {
         const now = Date.now()
+        const redraws = new Set()
+        const pressing = !!(document.querySelector?.('.todoer-widget.dragging') || (typeof Sortable != 'undefined' && Sortable.dragged?.closest?.('.todoer-widget')))
         for (const mark of document.querySelectorAll('.todoer-widget mark.age.wake')) {
-          if (typeof mark._work_until == 'number' && now >= mark._work_until) _sync_busy_mark(mark, now)
+          const widget = mark.closest?.('.todoer-widget') ?? null
+          if (widget && redraws.has(widget)) continue
+          if (typeof mark._work_until == 'number' && now >= mark._work_until) {
+            if (_sync_busy_mark(mark, now, widget, redraws, pressing)) continue
+          }
+          if (mark._wake_left_el) {
+            const busy = typeof mark._busy == 'boolean' ? mark._busy : !!mark.classList.contains?.('busy')
+            const next_left = busy ? '' : ' ' + _wake_left(mark._wake_at, now)
+            if (mark._wake_left_el.textContent !== next_left) {
+              if ((pressing || widget?.classList?.contains?.('dragging')) && widget?._rerender) {
+                redraws.add(widget)
+                continue
+              }
+              mark._wake_left_el.textContent = next_left
+            }
+          }
           if (typeof mark._wake_title != 'function') continue
           const title = mark._wake_title(now)
           if (mark.title !== title) mark.title = title
         }
+        for (const widget of redraws) widget._rerender()
       }
       if (typeof _sync_item_meta == 'function') _sync_item_meta()
     },

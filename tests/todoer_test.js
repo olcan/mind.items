@@ -98,6 +98,7 @@ const picked =
     '_cost_text',
     '_stats_suffix',
     '_age_title',
+    '_wake_left',
     '_wake_suffix',
     '_snippet_uses_suffix',
     '_todo_offset',
@@ -4257,13 +4258,14 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         .map(([k, v]) => `${k.replace(/[A-Z]/g, m => '-' + m.toLowerCase())}: ${v}`)
         .join('; ')
       const style = css ? ` style="${escAttr(css)}"` : ''
-      const body = this.serializedHTML() || escText(this.textContent || this.innerText)
+      const ownText = this.innerHTML ? '' : escText(this.textContent || this.innerText)
+      const body = this.serializedHTML(ownText)
       return `<${this.tag}${cls}${title}${style}>${body}</${this.tag}>`
     }
-    serializedHTML() {
+    serializedHTML(ownText = '') {
       const head = this.prefix.map(node => (typeof node == 'string' ? escText(node) : node.serializedElement())).join('')
       const tail = this.suffix.map(node => node.serializedElement()).join('')
-      return head + this.innerHTML + tail
+      return head + (this.innerHTML || ownText) + tail
     }
   }
   const storeSaves = []
@@ -4297,7 +4299,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       _agent: { state: { held: 'agent', reason: 'delegated', epoch: 1, updated: FIXED_NOW - 5 * 60_000, stats: { workers: 2, cost: 1.5, since: FIXED_NOW - 3_600_000 } } },
     }),
   ]
-  const renderList = (options, listItems = items, { bellsBase = null, userAgent = '' } = {}) => {
+  const renderList = (options, listItems = items, { bellsBase = null, userAgent = '', pending = null } = {}) => {
     const ctx = {
       console,
       Date: FixedLocaleDate,
@@ -4313,7 +4315,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       uniq: xs => [...new Set(xs)],
       setTimeout: () => 0,
       sort_by: (xs, f) => xs.sort((a, b) => f(a) - f(b)),
-      _todoer: { store: {}, dependents: [], _global_store: bellsBase ? { bells_base: bellsBase } : {} },
+      _todoer: { store: pending ? { pending } : {}, dependents: [], _global_store: bellsBase ? { bells_base: bellsBase } : {} },
       _items: () => listItems,
       _item: ref => listItems.find(it => it.id == ref || it.saved_id == ref) ?? null,
       window: {},
@@ -4328,12 +4330,15 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     const pinned = { store: { w: { options } }, _global_store: {} }
     ctx.__render(widget, pinned)
     const list = widget.children.find(c => c.className == 'list')
-    return list.children.map(row => ({
+    const rows = list.children.map(row => ({
       id: row.getAttribute('data-id'),
       div: row.children[0],
       html: row.children[0].serializedHTML(),
       marks: row.children[0].children.filter(c => c.tag == 'mark'),
     }))
+    rows.widget = widget
+    rows.list = list
+    return rows
   }
   const snoozedRows = renderList({ snoozed: true })
   const byId = rows => Object.fromEntries(rows.map(r => [r.id, r]))
@@ -4553,6 +4558,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     else process.env.TZ = prevTz
   }
   const expectedLongLabel = '5m · 3c · 5w · $41.20 (sub $12.50) · wake in 24h'
+  const longPfx = `<mark class="age wake" title="${expectedLongLabel}\n11/26/2026, 7:55:00 PM\ndelegated 11/26/2026, 7:00:00 PM\nnext wake 11/27/2026, 8:00:00 PM">5m<span class="wake-left"> 24h</span></mark> <mark class="waits" title="checkin: came up for you; click the bell to clear it">checkin</mark> `
+  const longLtr = (lead, body) => `${longPfx}<span class="ltr-lead">${lead}</span><span class="ltr-text"><mark>#todo</mark> ${body}</span>`
   check(
     'delegated wake row html: bare age with wake class stays inline, bell preserved, and tooltip starts with full status line',
     [
@@ -4574,7 +4581,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       '5m',
       expectedLongLabel,
       'function',
-      `<mark class="age wake" title="${expectedLongLabel}\n11/26/2026, 7:55:00 PM\ndelegated 11/26/2026, 7:00:00 PM\nnext wake 11/27/2026, 8:00:00 PM">5m</mark> <mark class="waits" title="checkin: came up for you; click the bell to clear it">checkin</mark> <mark>#todo</mark> delegated project alpha beta`,
+      `${longPfx}<mark>#todo</mark> delegated project alpha beta`,
       'age wake',
       '5m',
       '5m · wake due',
@@ -4597,11 +4604,11 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     ],
     [
       'list-item ltr',
-      `<mark class="age wake" title="${expectedLongLabel}\n11/26/2026, 7:55:00 PM\ndelegated 11/26/2026, 7:00:00 PM\nnext wake 11/27/2026, 8:00:00 PM">5m</mark> <mark class="waits" title="checkin: came up for you; click the bell to clear it">checkin</mark> <span class="ltr-lead"><mark>#proj_long</mark> </span><span class="ltr-text"><mark>#todo</mark> delegated named project alpha beta</span>`,
+      longLtr('<mark>#proj_long</mark> ', 'delegated named project alpha beta'),
       'list-item ltr',
-      `<mark class="age wake" title="${expectedLongLabel}\n11/26/2026, 7:55:00 PM\ndelegated 11/26/2026, 7:00:00 PM\nnext wake 11/27/2026, 8:00:00 PM">5m</mark> <mark class="waits" title="checkin: came up for you; click the bell to clear it">checkin</mark> <span class="ltr-lead">↳ <mark>#proj_child</mark> </span><span class="ltr-text"><mark>#todo</mark> delegated named child task</span>`,
+      longLtr('↳ <mark>#proj_child</mark> ', 'delegated named child task'),
       'list-item ltr',
-      `<mark class="age wake" title="${expectedLongLabel}\n11/26/2026, 7:55:00 PM\ndelegated 11/26/2026, 7:00:00 PM\nnext wake 11/27/2026, 8:00:00 PM">5m</mark> <mark class="waits" title="checkin: came up for you; click the bell to clear it">checkin</mark> <span class="ltr-lead"><mark>#chat/vault/33</mark> [delegated] </span><span class="ltr-text"><mark>#todo</mark> testing the new bell</span>`,
+      longLtr('<mark>#chat/vault/33</mark> [delegated] ', 'testing the new bell'),
     ]
   )
   check(
@@ -4635,6 +4642,57 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       false,
     ]
   )
+
+  // DELEGATED FIXED ORDER & COUNTDOWN MATRIX (__render)
+  {
+    const T = FIXED_NOW, SD = Number.MAX_SAFE_INTEGER
+    const d = (id, s, ex = {}) => Object.assign(makeTodo(id, `#todo ${id}`, { ...(s ? { _agent: { state: { held: 'agent', reason: 'delegated', epoch: 1, ...s } } } : {}), ...(ex.t ? { _todoer: ex.t } : {}) }), { running: !!ex.r, acting: ex.a ?? '', saved_id: ex.sid ?? 's-' + id })
+    const K = 1000
+    const specs = [
+      ['b_new', { surfaced: 2, surfaced_at: T - 10 * K, updated: T - 900 * K }],
+      ['b_chat', { surfaced: 2, surfaced_at: T - 60 * K, updated: T - K }],
+      ['b_busy', { surfaced: 1, surfaced_at: T - 120 * K, wake: T + 600 * K, updated: T - 500 }, { r: 1 }],
+      ['b_wait', { surfaced: 1, surfaced_at: T - 180 * K, wake: T + 300 * K }],
+      ['b_t1', { surfaced: 1, surfaced_at: T - 240 * K }, { sid: 'sa1' }],
+      ['b_t2', { surfaced: 1, surfaced_at: T - 240 * K }, { sid: 'sa2' }],
+      ['b_leg1', { surfaced: 1, updated: T - 900 * K }, { sid: 'sl1' }],
+      ['b_leg2', { surfaced: 1, updated: T - 500 }, { sid: 'sl2' }],
+      ['w_clr', { surfaced: 1, surfaced_at: T - K, updated: T - 20 * K }, { t: { bell: 1 }, r: 1 }],
+      ['w_act', { updated: T - 40 * K }, { a: 'working' }],
+      ['w_wu', { updated: T - 60 * K, wake: T + 3600 * K, work_until: T + 600 * K }],
+      ['w_t1', { updated: T - 90 * K }, { r: 1, sid: 'sb1' }],
+      ['w_t2', { updated: T - 90 * K }, { r: 1, sid: 'sb2' }],
+      ['w_noupd', {}, { r: 1 }],
+      ['r_due1', { wake: T - 300 * K }],
+      ['r_due0', { wake: T }],
+      ['r_soon', { wake: T + 30 * K }],
+      ['r_hi', { wake: T + 600 * K, updated: T - 5 * K }],
+      ['r_t1', { wake: T + 600 * K, updated: T - 50 * K }, { sid: 'sz1' }],
+      ['r_t2', { wake: T + 600 * K, updated: T - 50 * K }, { sid: 'sz2' }],
+      ['r_lo', { wake: T + 600 * K, updated: T - 80 * K }],
+      ['r_sd', { wake: SD, updated: T - 10 * K }],
+      ['r_nan', { wake: NaN, updated: T - 20 * K }],
+      ['r_none', { updated: T - 30 * K }],
+      ['r_pend', null],
+    ]
+    const want = specs.map(s => s[0])
+    const shuffled = [...specs].reverse().map(([id, s, ex]) => d(id, s, ex))
+    const pending = { r_pend: { id: 'p1', kind: 'delegate' } }
+    const mRows = renderList({ delegated: true }, shuffled, { bellsBase: {}, pending })
+    const mBoth = renderList({ delegated: true, snoozed: true }, shuffled, { bellsBase: {}, pending })
+    const mById = byId(mRows)
+    const wt = id => mById[id].marks[0]._wake_left_el?.textContent ?? null
+    check('delegated fixed order matrix & countdowns', [
+      mRows.map(r => r.id), mBoth.map(r => r.id),
+      [mRows.widget._storage_key, mRows.list.sortable.options.sort, mRows.list.sortable.options.store],
+      ['b_wait', 'b_busy', 'w_wu', 'r_due1', 'r_due0', 'r_soon', 'r_hi', 'r_sd', 'r_nan'].map(wt),
+      [mById.b_busy.marks[0].className, mById.b_wait.marks[0].className, mById.w_act.marks[0].className, mById.w_act.marks[0]._busy, mById.r_none.marks[0]._busy],
+    ], [
+      want, want, [null, false, null],
+      [' 5m', '', '', ' due', ' due', ' <1m', ' 10m', null, null],
+      ['age wake busy', 'age wake', 'age', true, false],
+    ])
+  }
 
   // RETAINED WAKE MARK ON MINUTE BEAT (__render + _start_notifier): advancing the clock updates
   // the armed row mark's title in place through 22m -> 21m -> wake due on the same DOM node,
@@ -4723,6 +4781,13 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       get: () => titleVal,
       set: v => { titleWrites++; titleVal = v },
     })
+    const leftSpan = mark._wake_left_el
+    let leftVal = leftSpan.textContent
+    let leftWrites = 0
+    Object.defineProperty(leftSpan, 'textContent', {
+      get: () => leftVal,
+      set: v => { leftWrites++; leftVal = v },
+    })
     Object.assign(beatCtx, {
       __render: () => { redraws++ },
       _rerender_todoer_widgets: () => { redraws++ },
@@ -4738,28 +4803,33 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     counting = true
 
     const initialTitle = mark.title
+    const initialLeft = leftSpan.textContent
     dispatched.notifier()
-    const writesAtZero = titleWrites
+    const writesAtZero = [titleWrites, leftWrites]
     beatNow += 60_000
     dispatched.notifier()
     const titleAt21m = mark.title
-    const writesAt21m = titleWrites
+    const leftAt21m = leftSpan.textContent
+    const writesAt21m = [titleWrites, leftWrites]
     beatNow += 21 * 60_000
     dispatched.notifier()
     const titleAtDue = mark.title
-    const writesAtDue = titleWrites
+    const leftAtDue = leftSpan.textContent
+    const writesAtDue = [titleWrites, leftWrites]
     beatNow += 60_000
     dispatched.notifier()
     const titleAfterDue = mark.title
-    const writesAfterDue = titleWrites
+    const leftAfterDue = leftSpan.textContent
+    const writesAfterDue = [titleWrites, leftWrites]
 
     check(
-      'delegated wake row tooltip: minute beat updates retained mark through 22m, 21m, and due on same node with unchanged details and no redraw',
+      'delegated wake row tooltip & countdown: minute beat updates retained mark through 22m, 21m, and due on same node with unchanged details and no redraw',
       [
         initialTitle,
         titleAt21m,
         titleAtDue,
         titleAfterDue,
+        [initialLeft, leftAt21m, leftAtDue, leftAfterDue],
         list.children[0].children[0].children[0] === mark,
         mark.innerText,
         [writesAtZero, writesAt21m, writesAtDue, writesAfterDue],
@@ -4772,9 +4842,10 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         `5m · 3c · 5w · $41.20 (sub $12.50) · wake in 21m\n${expectedDetails}`,
         `5m · 3c · 5w · $41.20 (sub $12.50) · wake due\n${expectedDetails}`,
         `5m · 3c · 5w · $41.20 (sub $12.50) · wake due\n${expectedDetails}`,
+        [' 22m', ' 21m', ' due', ' due'],
         true,
         '5m',
-        [0, 1, 2, 2],
+        [[0, 0], [1, 1], [2, 2], [2, 2]],
         0,
         0,
         'legacy title',
@@ -4791,6 +4862,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     const rFresh = mkTask('rw_fresh', st())
     const rPlain = mkTask('rw_plain', { held: 'agent', reason: 'delegated', epoch: 1, updated: beatNow - 60_000, wake: beatNow + 45 * 60_000 })
     const rBoth = mkTask('rw_both', st(), { running: true })
+    const rClockless = mkTask('rw_clockless', { held: 'agent', reason: 'delegated', epoch: 1, updated: beatNow - 30_000 })
+    const rRing = mkTask('rw_ring', st({ surfaced: 1, surfaced_at: beatNow - 5_000 }))
     const rFolded = mkTask('rw_folded', st({ wake: beatNow + 30 * 60_000 }))
     const rFoldedBoth = mkTask('rw_folded_both', st(), { acting: 'claude: building' })
     const rSomeday = mkTask('rw_sd_todoer', st(), {}, { snoozed: SD })
@@ -4799,6 +4872,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     const coldStoreData = { _agent: { state: rColdState } }
     let coldReads = 0
     const rColdLazy = makeTodo('rw_cold', '#todo rw_cold', {})
+    for (const it of [rFresh, rPlain, rBoth, rClockless, rRing, rSomeday]) it.tags = it.tags_visible = ['#todo', '#vis']
+    for (const it of [rFolded, rFoldedBoth, rColdBase, rColdLazy]) it.tags = it.tags_visible = ['#todo', '#fold']
     Object.defineProperty(rColdLazy, '_global_store', { get() { coldReads++; return coldStoreData } })
     const exclusions = [
       mkTask('rw_exact', st({ work_until: beatNow })),
@@ -4822,73 +4897,157 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       mkTask('rw_prio_act', st({ work_until: beatNow - 1 }), { acting: 'claude: working' }),
       mkTask('rw_prio_sd', st(), { running: true }, { snoozed: SD }),
     ]
-    const byIdMap = new Map([rFresh, rPlain, rBoth, rFolded, rFoldedBoth, rColdBase, ...exclusions, ...prio].map(it => [it.id, it]))
+    const byIdMap = new Map([rFresh, rPlain, rBoth, rClockless, rRing, rFolded, rFoldedBoth, rColdBase, ...exclusions, ...prio].map(it => [it.id, it]))
     const wVis = Object.assign(new MarkElem('div'), { id: 'w_rw_vis', className: 'todoer-widget' })
     const wFold = Object.assign(new MarkElem('div'), { id: 'w_rw_fold', className: 'todoer-widget' })
-    let curItems = [rFresh, rSomeday, rPlain, rBoth]
+    const listOf = w => w.children.find(c => c.className == 'list')?.children ?? []
+    let curItems = [rFresh, rSomeday, rPlain, rBoth, rClockless, rRing, rFolded, rFoldedBoth, rColdBase]
     const lookupLog = []
+    const rwRedraws = []
+    const rwTimers = []
     let trackLookups = false
     let useCold = false
-    beatCtx._items = () => curItems
+    let deadGone = false
+    let ws = [wVis, wFold]
+    beatCtx._exists = id => id != 'rw_pin_dead' || !deadGone
+    beatCtx._todoer._global_store = { bells_base: {} }
+    beatCtx._items = () => (useCold ? curItems.map(it => (it.id == 'rw_cold' ? rColdLazy : it)) : curItems)
     beatCtx._item = ref => {
       if (trackLookups) lookupLog.push(ref)
       if (useCold && ref == 'rw_cold') return rColdLazy
       return byIdMap.get(ref) ?? null
     }
-    beatCtx.document.querySelectorAll = sel => {
-      if (sel == '.todoer-widget') return [wVis, wFold]
-      if (sel == '.todoer-widget mark.age.wake') return [...collectWakeMarks(wVis), ...collectWakeMarks(wFold), legacyMark]
-      return []
+    beatCtx.setTimeout = fn => (rwTimers.push(fn), rwTimers.length)
+    beatCtx.__render = (w, p) => { rwRedraws.push(w.id); return realBeatRender(w, p) }
+    beatCtx.document.querySelectorAll = sel =>
+      sel == '.todoer-widget' ? ws : sel == '.todoer-widget mark.age.wake' ? [...ws.flatMap(collectWakeMarks), legacyMark] : []
+    const wire = w => {
+      w.querySelectorAll = sel =>
+        sel == ':is(.list,.bin)' ? w.children.filter(c => /\b(list|bin)$/.test(c.className))
+          : sel.endsWith('mark.age') ? listOf(w).map(c => c.children[0].children[0])
+          : sel.endsWith('mark.age.wake') ? collectWakeMarks(w) : []
     }
-    const rwPinned = { store: { w_rw_vis: { options: { delegated: true } }, w_rw_fold: { options: { delegated: true } } }, _global_store: {} }
+    const rwPinned = { id: 'rw_pin_live', store: { w_rw_vis: { options: { delegated: true, tags: ['#vis'] } }, w_rw_fold: { options: { delegated: true, tags: ['#fold'] } } }, _global_store: {} }
     realBeatRender(wVis, rwPinned)
-    curItems = [rFolded, rFoldedBoth, rColdBase]
     realBeatRender(wFold, rwPinned)
-    for (const w of [wVis, wFold]) w.querySelectorAll = sel => (sel == '.list-item-container[data-id] mark.age.wake' ? collectWakeMarks(w) : [])
+    for (const w of ws) wire(w)
+    const idsIn = w => listOf(w).map(c => c.getAttribute('data-id'))
     const markIn = (w, id) => w.children.find(c => c.className == 'list').children.find(c => c.getAttribute('data-id') == id).children[0].children[0]
     const rowClasses = () => [markIn(wVis, 'rw_fresh').className, markIn(wVis, 'rw_both').className, markIn(wVis, 'rw_plain').className, markIn(wFold, 'rw_folded').className, markIn(wFold, 'rw_folded_both').className, markIn(wFold, 'rw_cold').className]
+    const W = 'age wake'
+    const B = 'age wake busy'
+    const vis = () => idsIn(wVis).join(',')
+    const fold = () => idsIn(wFold).join(',')
+    const wl = (w, id) => markIn(w, id)._wake_left_el.textContent
+    const cls = (w, id) => markIn(w, id).className
+    const baseVis = 'rw_ring,rw_plain,rw_both,rw_fresh,rw_sd_todoer,rw_clockless'
+    const freshVis = 'rw_ring,rw_fresh,rw_plain,rw_both,rw_sd_todoer,rw_clockless'
+    const armFresh = () => {
+      rFresh._global_store._agent.state.work_until = beatNow + 60_000
+    }
 
     check(
       'reported work predicate: blue only for delegated agent-held valid finite now < work_until <= wake, never someday, running/acting priority',
-      [beatCtx._busy(rFresh), beatCtx._busy(rFolded), exclusions.map(it => beatCtx._busy(it)), prio.map(it => beatCtx._busy(it)), markIn(wVis, 'rw_sd_todoer').className, rowClasses()],
-      [true, true, exclusions.map(() => false), [true, true, true], 'age wake', ['age wake busy', 'age wake busy', 'age wake', 'age wake busy', 'age wake busy', 'age wake busy']]
+      [beatCtx._busy(rFresh), beatCtx._busy(rFolded), exclusions.map(it => beatCtx._busy(it)), prio.map(it => beatCtx._busy(it)), cls(wVis, 'rw_sd_todoer'), rowClasses(), idsIn(wVis), idsIn(wFold)],
+      [true, true, exclusions.map(() => false), [true, true, true], W, [B, B, W, B, B, B], ['rw_ring', 'rw_both', 'rw_fresh', 'rw_plain', 'rw_sd_todoer', 'rw_clockless'], ['rw_cold', 'rw_folded', 'rw_folded_both']]
     )
 
     useCold = true
     trackLookups = true
     beatNow += 60_000
+    rwRedraws.length = 0
     dispatched.notifier()
-    const lookupsBefore = [...lookupLog]
+    check('work: pre-expiry tick', [lookupLog, rwRedraws, wl(wVis, 'rw_plain')], [[], [], ' 44m'])
 
     beatNow = FIXED_NOW + 30 * 60_000
     lookupLog.length = 0
     coldReads = 0
+    rwRedraws.length = 0
     dispatched.notifier()
-    const lookupsAt = [...lookupLog].sort()
-    const coldReadsAt = coldReads
-    const classesAt = rowClasses()
+    check('work: expiry demotes visible/folded',
+      [coldReads > 0, rowClasses(), rwRedraws, vis(), fold(), [wl(wVis, 'rw_ring'), wl(wVis, 'rw_fresh'), wl(wFold, 'rw_folded'), wl(wFold, 'rw_cold')]],
+      [true, [W, B, W, W, B, W], ['w_rw_vis', 'w_rw_fold'], 'rw_ring,rw_both,rw_plain,rw_fresh,rw_sd_todoer,rw_clockless', 'rw_folded_both,rw_folded,rw_cold', [' 30m', ' 30m', ' due', ' 30m']])
 
     beatNow += 60_000
     lookupLog.length = 0
+    rwRedraws.length = 0
     dispatched.notifier()
-    const lookupsAfter = [...lookupLog]
+    check('work: post-expiry tick', [lookupLog, rwRedraws], [[], []])
 
+    rwRedraws.length = 0
     rBoth.running = false
     rFoldedBoth.acting = ''
     beatCtx._busy_marks()
-    const afterStopExpired = [markIn(wVis, 'rw_both').className, markIn(wFold, 'rw_folded_both').className]
-    rFresh._global_store._agent.state.work_until = beatNow + 10 * 60_000
-    rFresh.running = true
-    beatCtx._busy_marks()
-    rFresh.running = false
-    beatCtx._busy_marks()
-    const freshAfterStop = markIn(wVis, 'rw_fresh').className
+    check('work: live stop demotes', [rwRedraws, vis(), fold(), cls(wVis, 'rw_both'), cls(wFold, 'rw_folded_both')], [['w_rw_vis', 'w_rw_fold'], baseVis, 'rw_folded,rw_cold,rw_folded_both', W, W])
 
-    check(
-      'reported work expiry: minute beat clears blue without running event in visible, folded, and cold-store rows, keeps live overlap through expiry until stop, and preserves zero unmarked lookups',
-      [lookupsBefore, lookupsAt, coldReadsAt > 0, classesAt, lookupsAfter, afterStopExpired, freshAfterStop],
-      [[], ['rw_both', 'rw_cold', 'rw_folded', 'rw_folded_both', 'rw_fresh'], true, ['age wake', 'age wake busy', 'age wake', 'age wake', 'age wake busy', 'age wake'], [], ['age wake', 'age wake'], 'age wake busy']
-    )
+    rwRedraws.length = 0
+    rRing.running = true
+    beatCtx._busy_marks()
+    const ringBusy = [cls(wVis, 'rw_ring'), wl(wVis, 'rw_ring'), rwRedraws.length]
+    rRing.running = false
+    beatCtx._busy_marks()
+    check('work: ringing retints in place', [ringBusy, [cls(wVis, 'rw_ring'), wl(wVis, 'rw_ring'), rwRedraws.length]], [[B, '', 0], [W, ' 29m', 0]])
+
+    rwRedraws.length = 0
+    rClockless.running = true
+    beatCtx._busy_marks()
+    const clkUp = [vis(), rwRedraws.length]
+    rwRedraws.length = 0
+    rClockless.running = false
+    beatCtx._busy_marks()
+    check('work: clockless toggle', [clkUp, [vis(), rwRedraws.length]], [['rw_ring,rw_clockless,rw_plain,rw_both,rw_fresh,rw_sd_todoer', 1], [baseVis, 1]])
+
+    rRing._global_store._agent.state.wake = beatNow + 600_000
+    armFresh()
+    realBeatRender(wVis, rwPinned)
+    const pre = [vis(), wl(wVis, 'rw_ring'), wl(wVis, 'rw_fresh'), wl(wVis, 'rw_plain')]
+    rwRedraws.length = 0
+    rwTimers.length = 0
+    beatCtx.Sortable.dragged = { closest: s => (s == '.todoer-widget' ? wVis : null) }
+    beatNow += 60_000
+    beatCtx._busy_marks()
+    dispatched.notifier()
+    const held = [vis(), wl(wVis, 'rw_ring'), cls(wVis, 'rw_fresh'), wl(wVis, 'rw_fresh'), wl(wVis, 'rw_plain'), !!wVis._renderOwed]
+    beatCtx.Sortable.dragged = null
+    rwRedraws.length = 0
+    beatCtx._run_deferred_renders()
+    while (rwTimers.length) rwTimers.shift()()
+    check('work: press holds order/countdown',
+      [pre, held, [vis(), wl(wVis, 'rw_ring'), cls(wVis, 'rw_fresh'), wl(wVis, 'rw_fresh'), wl(wVis, 'rw_plain'), rwRedraws.filter(id => id == 'w_rw_vis').length]],
+      [[freshVis, ' 10m', '', ' 14m'], [freshVis, ' 10m', B, '', ' 14m', true], [baseVis, ' 9m', W, ' 28m', ' 13m', 1]])
+
+    const wDead = Object.assign(new MarkElem('div'), { id: 'w_rw_dead', className: 'todoer-widget' })
+    wire(wDead)
+    const deadPin = { id: 'rw_pin_dead', store: { w_rw_dead: { options: { delegated: true, tags: ['#vis'] } } }, _global_store: {} }
+    armFresh()
+    realBeatRender(wDead, deadPin)
+    realBeatRender(wVis, rwPinned)
+    ws = [wDead, wVis, wFold]
+    deadGone = true
+    Object.defineProperty(deadPin, 'store', {
+      get() {
+        throw new Error('deleted host')
+      },
+    })
+    const run = fn => {
+      try {
+        fn()
+        return null
+      } catch (e) {
+        return e.message
+      }
+    }
+    beatNow += 60_000
+    const noteErr = run(() => dispatched.notifier())
+    const noteRes = [vis(), cls(wVis, 'rw_fresh')]
+    beatNow += 60_000
+    const nextErr = run(() => dispatched.notifier())
+    const nextLeft = wl(wVis, 'rw_plain')
+    armFresh()
+    realBeatRender(wVis, rwPinned)
+    beatNow += 60_000
+    const busyErr = run(() => beatCtx._busy_marks())
+    check('work: deleted pin skipped', [noteErr, noteRes, nextErr, nextLeft, busyErr, vis(), cls(wVis, 'rw_fresh')], [null, [baseVis, W], null, ' 11m', null, baseVis, W])
   }
 }
 
@@ -5568,7 +5727,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     optConsts(['_LIST_BINS', '_pending_commands', '_url_char', 'CHAT_DELIMITER']) + snoozePairConsts +
       pick(['_widget_options', '_task_state', '_task_list', '_list_of', '_without_log', '_todo_offset',
         '_snippet_uses_suffix', '_extract_todo_snippet', '_todo_line', '_visible', '_row_title', '_row_question',
-        '_todo_log_text', '_age', '_cost_text', '_stats_suffix', '_age_title', '_wake_suffix', '_busy',
+        '_todo_log_text', '_age', '_cost_text', '_stats_suffix', '_age_title', '_wake_left', '_wake_suffix', '_busy',
         '_snooze_left', '_snooze_mark', '_parse_score', '_strip_score_span', '_display_snippet',
         '_marker_of', '_link_marker', '_link_urls', '_mark_tags', '_link_markdown_links',
         '_inline_code_test', '_link_wiki', '_row_html', '_decorate_row', '_row_label', '__render']).concat(optPickTop(['_work_until'])).join('\n'),
@@ -5810,12 +5969,23 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
 // widget is not among the mounted lists then) follows a change of its item's activity all the
 // same, so it is right when it shows again; a list that is not the delegated one is left alone
 {
-  const classesOf = () => new Set(['age', 'wake'])
-  const kept = classesOf(), other = classesOf()
+  const classesOf = (...cs) => new Set(cs)
+  const kept = classesOf('age', 'wake'), other = classesOf('age', 'wake'), clockless = classesOf('age')
   const item = { id: 'bw', acting: '', running: false }
-  const markOf = classes => ({ classList: { toggle: (name, on) => void (on ? classes.add(name) : classes.delete(name)) }, closest: () => ({ getAttribute: () => 'bw' }) })
-  const widgetOf = (delegated, mark) => ({ _delegated: delegated, querySelectorAll: sel => (sel == '.list-item-container[data-id] mark.age.wake' ? [mark] : []) })
-  const widgets = [widgetOf(true, markOf(kept)), widgetOf(false, markOf(other))]
+  const leftEl = { textContent: ' 10m' }
+  const markOf = (classes, extra = {}) => ({
+    classList: { contains: name => classes.has(name), toggle: (name, on) => void (on ? classes.add(name) : classes.delete(name)) },
+    closest: () => ({ getAttribute: () => 'bw' }),
+    ...extra,
+  })
+  let foldRedraws = 0
+  const clocklessMark = markOf(clockless, { _busy: false, _rings: false })
+  const widgetOf = (delegated, ms, extra = {}) => ({ _delegated: delegated, querySelectorAll: sel => (sel == '.list-item-container[data-id] mark.age' ? ms : []), ...extra })
+  const widgets = [
+    widgetOf(true, [markOf(kept, { _busy: false, _rings: true, _wake_left_el: leftEl, _wake_at: Date.now() + 600_000 })]),
+    widgetOf(true, [clocklessMark], { _rerender: () => { foldRedraws++; clocklessMark._busy = !!item.running || !!item.acting } }),
+    widgetOf(false, [markOf(other)]),
+  ]
   let published = 0
   const busyCtx = vm.createContext({
     document: { querySelectorAll: sel => (sel == '.todoer-widget' ? widgets : []) },
@@ -5823,9 +5993,9 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     _item: ref => (ref == 'bw' ? item : null),
     _sync_item_meta: () => void published++,
   })
-  vm.runInContext(snoozePairConsts + pick(['_task_state', '_busy', '_busy_marks']).concat(optPickTop(['_work_until', '_sync_busy_mark'])).join('\n'), busyCtx)
+  vm.runInContext(snoozePairConsts + pick(['_task_state', '_snooze_left', '_wake_left', '_busy', '_busy_marks']).concat(optPickTop(['_work_until', '_sync_busy_mark'])).join('\n'), busyCtx)
   const marks = vm.runInContext('_busy_marks', busyCtx)
-  const seen = () => [[...kept].join(' '), [...other].join(' ')]
+  const seen = () => [[...kept].join(' '), leftEl.textContent, [...other].join(' '), foldRedraws]
   item.acting = 'at work'
   marks()
   const acted = seen()
@@ -5835,11 +6005,9 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
   const running = seen()
   item.running = false
   marks()
-  check(
-    'running change: a delegated row kept across a fold follows its item (busy while acted on or running, not after), another list is left alone, and the line is published each time',
+  check('running change: folded ringing wake retints, clockless redraws on flip, non-delegated untouched',
     [acted, running, seen(), published],
-    [['age wake busy', 'age wake'], ['age wake busy', 'age wake'], ['age wake', 'age wake'], 3]
-  )
+    [['age wake busy', '', 'age wake', 1], ['age wake busy', '', 'age wake', 1], ['age wake', ' 10m', 'age wake', 2], 3])
 }
 
 // THE DONE BIN (the owner, 2026-11-17: "done" never deletes, it always converts the todo to
@@ -6692,7 +6860,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     mounted.pinned.tags = []
     check('delivery: another item\'s store renders nothing, as before', [ctx._on_global_store_change('pinned', true), renders], [undefined, 4])
   }
-  // order save task scheduled by __render on a delegated list after one of its rows' items is deleted
+  // order save task scheduled by __render on a main list after one of its rows' items is deleted
   // locally before the next render detaches the old list element: must look up silently (no _item error
   // log), exit cleanly with null (no TypeError reading saved_id), skip saving, and keep _orderAfterDrag
   // for the subsequent render
@@ -6704,17 +6872,14 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       },
     })
     const { ctx, widget, pinned } = del
-    const delState = { held: 'agent', reason: 'checkin', epoch: 1, surfaced: 1 }
     const d1 = del.item('d1')
     const d2 = del.item('d2')
-    d1._global_store = { _agent: { state: delState } }
-    d2._global_store = { _agent: { state: delState } }
     let live = [d1, d2]
     const timers = []
     const tasks = new Map()
     const itemErrors = []
     let saves = 0
-    pinned.store.w = { options: { delegated: true } }
+    pinned.store.w = { options: {} }
     pinned._global_store = {}
     pinned.save_global_store = () => { saves++ }
     widget._orderAfterDrag = ['d2', 'd1']
@@ -6753,7 +6918,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     let threw = null
     let resStale = 'unset'
     try {
-      resStale = tasks.get('save.w.delegated')()
+      resStale = tasks.get('save.w.#todo')()
     } catch (e) {
       threw = `${e.name}: ${e.message}`
     }
@@ -6761,10 +6926,10 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     // subsequent render drops d2 and its save task persists the surviving row order
     del.render()
     timers.splice(0).forEach(fn => fn())
-    const resFresh = tasks.get('save.w.delegated')()
-    check('order save (delegated row deleted before re-render): exits silently with null and leaves pending drag order for next render',
-      [...afterStale, del.ids(), itemErrors, resFresh, saves, pinned._global_store._todoer?.delegated, widget._orderAfterDrag],
-      [['d1', 'd2'], ['save.w.delegated'], null, [], null, 0, {}, ['d2', 'd1'], ['d1'], [], null, 1, 's-d1', undefined])
+    const resFresh = tasks.get('save.w.#todo')()
+    check('order save (main row deleted before re-render): exits silently with null and leaves pending drag order for next render',
+      [...afterStale, del.ids(), itemErrors, resFresh, saves, pinned._global_store._todoer?.['#todo'], widget._orderAfterDrag],
+      [['d1', 'd2'], ['save.w.#todo'], null, [], null, 0, {}, ['d2', 'd1'], ['d1'], [], null, 1, 's-d1', undefined])
   }
   // ROWS THAT ARE NOT TODOS (the owner's list of what waits on them, 2026-11-23): a chat whose LAST
   // turn is a bridge reply that the owner has not cleared has a row in the main list: a bell mark
@@ -7009,6 +7174,24 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           dropped_select(() => world(), 'long', 'owner', taking(false)),
         ]),
         [[], [], [], [], [], [], [], [], [], [], [], [], []])
+      const refDel = async (bin, pressed) => {
+        const w = world()
+        for (const [id, u] of [['short', 3000], ['task', 2000], ['named', 1000], ['long', 500]])
+          w.item(id)._global_store = { _agent: { state: { held: 'agent', epoch: 1, updated: u } } }
+        w.pinned.store.w.options = { delegated: true }
+        w.render()
+        let done
+        w.ctx[bin == 'owner' ? '_takeback' : '_delegate'] = () => new Promise(r => { done = r })
+        w.drop('short', bin)
+        w.item('named')._global_store._agent.state.updated = 4000
+        if (pressed) w.ctx.Sortable.dragged = { closest: () => w.widget }
+        done(false)
+        await settle()
+        return [w.ids(), !!w.widget._renderOwed]
+      }
+      check('refused async delegated drop: redraws in fixed order or defers while pressed',
+        [await refDel('owner', false), await refDel('agent', false), await refDel('owner', true)],
+        [[['named', 'short', 'task', 'long'], false], [['named', 'short', 'task', 'long'], false], [['task', 'named', 'long'], true]])
       const droppedSole = async bin => {
         const w = world()
         const events = []
@@ -28513,12 +28696,12 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             /color:\s*#6af;/.test(block('#widget:has(> .bin.owner) .list-item mark.age {')) &&
             /background:\s*rgba\(102,\s*170,\s*255,\s*0\.15\);/.test(block('#widget:has(> .bin.owner) .list-item mark.age {')),
           wakeClockMask:
-            /width:\s*0\.95em;/.test(block('#widget .list-item mark.age.wake::after {')) &&
-            /height:\s*0\.95em;/.test(block('#widget .list-item mark.age.wake::after {')) &&
-            /margin-left:\s*4px;/.test(block('#widget .list-item mark.age.wake::after {')) &&
-            /vertical-align:\s*-0\.12em;/.test(block('#widget .list-item mark.age.wake::after {')) &&
-            /background:\s*currentColor;/.test(block('#widget .list-item mark.age.wake::after {')) &&
-            /mask:\s*url\("data:image\/svg\+xml,/.test(block('#widget .list-item mark.age.wake::after {')),
+            /width:\s*0\.95em;/.test(block('#widget .list-item mark.age.wake > .wake-left::before {')) &&
+            /height:\s*0\.95em;/.test(block('#widget .list-item mark.age.wake > .wake-left::before {')) &&
+            /margin-left:\s*4px;/.test(block('#widget .list-item mark.age.wake > .wake-left::before {')) &&
+            /vertical-align:\s*-0\.12em;/.test(block('#widget .list-item mark.age.wake > .wake-left::before {')) &&
+            /background:\s*currentColor;/.test(block('#widget .list-item mark.age.wake > .wake-left::before {')) &&
+            /mask:\s*url\("data:image\/svg\+xml,/.test(block('#widget .list-item mark.age.wake > .wake-left::before {')),
         },
         { selUsesVars: true, dragUsesVar: true, otherVars: true, ghostReset: true, binReset: true, room: true, dim: true, binsAsleep: true, dragListWidth: true, dragRowMinWidth: true, activeBinGrow: true, delegatedAgeTint: true, wakeClockMask: true }
       )
@@ -38480,7 +38663,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         'const _BIN_KEYS = { a: "agent", d: "done", s: "snooze", x: "cancel", u: "owner", b: "bell" }\n' +
           replyConsts +
           pick([
-            '_merged_order', '_order_blocked', '_order_save_step', '_snooze_mark', '__render', '_bin_row', '_row_sequence',
+            '_merged_order', '_order_blocked', '_order_save_step', '_snooze_mark', '_wake_left', '_work_until', '_busy', '__render', '_bin_row', '_row_sequence',
             '_row_beside', '_on_row_key', '_listed', '_window_target', '_selected_item', '_sync_marks',
             '_on_search', '_render_todoer_widget', '_run_deferred_renders', '_rerender_todoer_widgets',
             '_vault_replies', '_item_writes', '_rows_start', '_start_notifier',
@@ -38747,40 +38930,36 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       )
     }
 
-    // 7. Blocker 2: two delegated widgets on one pinned item filtered to different tags share
-    //    storage_key 'delegated'; drawing the empty second widget must not erase the first's
-    //    remembered order while save is held, and persisted order keeps the shared key and format
+    // 7. Two filtered fixed lists ignore opposite old CSVs with no saves or drag hints
     {
       const w = orderWorld()
-      w.win._server_current = false
       const wWork = w.addWidget('w_work', { delegated: true, tags: ['#work'] })
-      const wHome = w.addWidget('w_home', { delegated: true, tags: ['#home'] })
+      const wHome = w.addWidget('w_home', { delegated: true, tags: ['#home'], storage_key: 'custom_del' })
       const workA = w.makeItem('wa', '#work_a', '#work_a\n#todo #work first work todo', {
         tags: ['#todo', '#work'],
         saved_id: 'sw1',
-        state: { list: 'delegated', updated: 1000 },
+        state: { list: 'delegated', updated: 2000 },
       })
       w.makeItem('wb', '#work_b', '#work_b\n#todo #work second work todo', {
         tags: ['#todo', '#work'],
         saved_id: 'sw2',
         state: { list: 'delegated', updated: 1000 },
       })
+      w.makeItem('ha', '#home_a', '#home_a\n#todo #home a', { tags: ['#todo', '#home'], saved_id: 'sh1', state: { list: 'delegated', wake: 5000 } })
+      w.makeItem('hb', '#home_b', '#home_b\n#todo #home b', { tags: ['#todo', '#home'], saved_id: 'sh2', state: { list: 'delegated', wake: 9000 } })
+      w.pinned._global_store._todoer = { delegated: 'sw2,sw1', custom_del: 'sh2,sh1', version: 1 }
+      w.resetSaves()
       w.octx.__render(wWork, w.pinned)
-      const workInitial = w.rowNames(wWork)
       w.octx.__render(wHome, w.pinned)
-      const homeEmpty = w.rowNames(wHome)
+      const init = [w.rowNames(wWork), w.rowNames(wHome)]
       workA.select()
+      w.drag(wWork, ['wb', 'wa'], 'wb')
       w.octx.__render(wWork, w.pinned)
-      const workAfterSelect = w.rowNames(wWork)
-      w.win._server_current = true
       w.flush()
-      w.saveNow('save.w_work.delegated')
-      w.saveNow('save.w_home.delegated')
-      check(
-        'unstored order: two delegated widgets on one pinned item keep separate remembered orders while sharing storage_key',
-        [workInitial, homeEmpty, workAfterSelect, w.pinned._global_store._todoer],
-        [['#work_b', '#work_a'], [], ['#work_b', '#work_a'], { delegated: 'sw2,sw1', version: 1 }]
-      )
+      const opts = wWork.querySelector('.list').sortable.options
+      check('fixed delegated lists ignore opposite old CSVs with no saves or hints',
+        [init, w.rowNames(wWork), wWork._storage_key, wHome._storage_key, opts.sort, opts.store, wWork._orderAfterDrag ?? null, w.pinned.store._todoer.order.w_work ?? null, w.getSaves(), w.pinned._global_store._todoer],
+        [[['#work_a', '#work_b'], ['#home_a', '#home_b']], ['#work_a', '#work_b'], null, null, false, null, null, null, 0, { delegated: 'sw2,sw1', custom_del: 'sh2,sh1', version: 1 }])
     }
 
     // 8. Departed order: notification cleared (reply and item stamp) leaves stored order and
@@ -38869,48 +39048,40 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     }
 
     // 10. Departed order: delegated todo leaves main order and returns at top on hand-back;
-    //     delegated list forgets under its own key too
+    //     delegated widget renders fixed order without saving a delegated CSV
     {
       const w = orderWorld()
       w.smReply._waits = null
       const wDel = w.addWidget('w_del', { delegated: true })
       w.makeItem('t3', '#sm_three', '#sm_three\n#todo third todo', { todo: true, saved_id: 's4' })
-      w.makeItem('d1', '#del_one', '#del_one\n#todo first delegated', { todo: true, saved_id: 'sd1', state: { list: 'delegated' } })
-      w.makeItem('d2', '#del_two', '#del_two\n#todo second delegated', { todo: true, saved_id: 'sd2', state: { list: 'delegated' } })
+      w.makeItem('d1', '#del_one', '#del_one\n#todo first delegated', { todo: true, saved_id: 'sd1', state: { list: 'delegated', updated: 2000 } })
+      w.makeItem('d2', '#del_two', '#del_two\n#todo second delegated', { todo: true, saved_id: 'sd2', state: { list: 'delegated', updated: 1000 } })
       const renderSaveBoth = () => {
         w.octx.__render(w.getWidget(), w.pinned)
         w.octx.__render(wDel, w.pinned)
         w.flush()
         w.saveNow('save.w1.#todo')
-        w.saveNow('save.w_del.delegated')
       }
       renderSaveBoth()
       w.drag(w.getWidget(), ['t3', 't2', 't1'], 't2')
       w.saveNow('save.w1.#todo')
-      w.drag(wDel, ['d2', 'd1'], 'd2')
-      w.saveNow('save.w_del.delegated')
-      // delegate #sm_two (s3, middle of main) -> drops from main, enters top of delegated
-      w.smTwo._state = { list: 'delegated' }
+      // delegate #sm_two (s3, middle of main) -> drops from main, enters delegated in fixed order
+      w.smTwo._state = { list: 'delegated', updated: 3000 }
       renderSaveBoth()
       const afterDelMain = w.pinned._global_store._todoer?.['#todo']
       const afterDelRows = w.rowNames(wDel)
-      // drag #sm_two to middle of delegated list: [#del_two, #sm_two, #del_one]
-      w.drag(wDel, ['d2', 't2', 'd1'], 't2')
-      w.saveNow('save.w_del.delegated')
-      const midDelStored = w.pinned._global_store._todoer?.delegated
-      // hand back #sm_two to owner -> drops from delegated, enters top of main
+      // hand back #sm_two to owner -> returns at top of main
       w.smTwo._state = { list: 'main' }
       renderSaveBoth()
-      const afterHandbackDel = w.pinned._global_store._todoer?.delegated
       const afterHandbackMainRows = w.rowNames()
       const afterHandbackMainStored = w.pinned._global_store._todoer?.['#todo']
-      // delegate #sm_two a second time -> enters top of delegated (not its old middle spot)
-      w.smTwo._state = { list: 'delegated' }
+      // delegate #sm_two a second time with older updated -> drops from main again, lands by fixed key
+      w.smTwo._state = { list: 'delegated', updated: 500 }
       renderSaveBoth()
       check(
-        'departed order: delegated todo leaves main order and returns at top on hand-back; delegated list forgets under its own key',
-        [afterDelMain, afterDelRows, midDelStored, afterHandbackDel, afterHandbackMainRows, afterHandbackMainStored, w.rowNames(wDel), w.pinned._global_store._todoer?.delegated],
-        ['s4,s1', ['#sm_two', '#del_two', '#del_one'], 'sd2,s3,sd1', 'sd2,sd1', ['#sm_two', '#sm_three', '#sm_one'], 's3,s4,s1', ['#sm_two', '#del_two', '#del_one'], 's3,sd2,sd1']
+        'departed order: delegated todo leaves main order and returns at top on hand-back while delegated writes no CSV',
+        [afterDelMain, afterDelRows, afterHandbackMainRows, afterHandbackMainStored, w.rowNames(wDel), w.pinned._global_store._todoer?.['#todo'], w.pinned._global_store._todoer?.delegated ?? null],
+        ['s4,s1', ['#sm_two', '#del_one', '#del_two'], ['#sm_two', '#sm_three', '#sm_one'], 's3,s4,s1', ['#del_one', '#del_two', '#sm_two'], 's4,s1', null]
       )
     }
 
@@ -39009,31 +39180,31 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     //     and fail closed while a sibling widget has not rendered yet
     {
       const w = orderWorld()
-      const wWork = w.addWidget('w_work', { delegated: true, tags: ['#work'] })
-      const wHome = w.addWidget('w_home', { delegated: true, tags: ['#home'] })
-      w.makeItem('wa', '#work_a', '#work_a\n#todo #work first work', { tags: ['#todo', '#work'], saved_id: 'sw1', state: { list: 'delegated' } })
-      const workB = w.makeItem('wb', '#work_b', '#work_b\n#todo #work second work', { tags: ['#todo', '#work'], saved_id: 'sw2', state: { list: 'delegated' } })
-      w.makeItem('ha', '#home_a', '#home_a\n#todo #home first home', { tags: ['#todo', '#home'], saved_id: 'sh1', state: { list: 'delegated' } })
-      w.makeItem('hb', '#home_b', '#home_b\n#todo #home second home', { tags: ['#todo', '#home'], saved_id: 'sh2', state: { list: 'delegated' } })
-      w.pinned._global_store._todoer = { delegated: 'sw1,sh1,sw2,sh2', version: 1 }
+      const wWork = w.addWidget('w_work', { tags: ['#work'], storage_key: 'shared_main' })
+      const wHome = w.addWidget('w_home', { tags: ['#home'], storage_key: 'shared_main' })
+      w.makeItem('wa', '#work_a', '#work_a\n#todo #work first work', { tags: ['#todo', '#work'], saved_id: 'sw1' })
+      const workB = w.makeItem('wb', '#work_b', '#work_b\n#todo #work second work', { tags: ['#todo', '#work'], saved_id: 'sw2' })
+      w.makeItem('ha', '#home_a', '#home_a\n#todo #home first home', { tags: ['#todo', '#home'], saved_id: 'sh1' })
+      w.makeItem('hb', '#home_b', '#home_b\n#todo #home second home', { tags: ['#todo', '#home'], saved_id: 'sh2' })
+      w.pinned._global_store._todoer = { shared_main: 'sw1,sh1,sw2,sh2', version: 1 }
       // render ONLY w_work while w_home is unrendered: must fail closed and keep sh1, sh2
       w.octx.__render(wWork, w.pinned)
-      w.flush(); w.saveNow('save.w_work.delegated')
-      const whileUnrendered = w.pinned._global_store._todoer?.delegated
+      w.flush(); w.saveNow('save.w_work.shared_main')
+      const whileUnrendered = w.pinned._global_store._todoer?.shared_main
       // render both widgets and save both: neither drops the other's rows
       w.octx.__render(wHome, w.pinned)
-      w.flush(); w.saveNow('save.w_work.delegated'); w.saveNow('save.w_home.delegated')
-      const withBoth = w.pinned._global_store._todoer?.delegated
+      w.flush(); w.saveNow('save.w_work.shared_main'); w.saveNow('save.w_home.shared_main')
+      const withBoth = w.pinned._global_store._todoer?.shared_main
       // workB leaves (done): absent from both widgets -> dropped; home rows stay; second widget writes nothing
       workB.tags = ['#done']; workB.tags_visible = ['#done']
       w.octx.__render(wWork, w.pinned)
       w.octx.__render(wHome, w.pinned)
       w.flush()
       w.resetSaves()
-      w.saveNow('save.w_work.delegated')
+      w.saveNow('save.w_work.shared_main')
       const savesAfterFirst = w.getSaves()
-      const afterWorkBLeft = w.pinned._global_store._todoer?.delegated
-      w.saveNow('save.w_home.delegated')
+      const afterWorkBLeft = w.pinned._global_store._todoer?.shared_main
+      w.saveNow('save.w_home.shared_main')
       const savesAfterSecond = w.getSaves()
       check(
         'departed order: two widgets sharing one storage_key keep each other\'s rows and drop only items absent from both',
@@ -39054,150 +39225,70 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       to.pinned._global_store._todoer = JSON.parse(JSON.stringify(from.pinned._global_store._todoer))
     }
 
-    // 15. Pending overlay dragged to MIDDLE in tab A while a FRESH tab B opens (review 0 blocker 1):
-    //     A delegates t2 (s3) locally and drags it between d1 (sd1) and d2 (sd2) -> 'sd1,s3,sd2'.
-    //     Fresh tab B (empty pending, no prior was) opens and saves: B must NOT drop s3 from delegated
-    //     (s3 is still a visible #todo), so B writes 0 on delegated and A keeps s3 in the middle across
-    //     12 alternating rounds; on '#todo' B restores once and A does not re-drop; on ack B drops s3
-    //     from '#todo' in 1 write and shows s3 in the middle of delegated.
+    // 15. Pending/acknowledged delegation main-list convergence, plus old delegated CSV delivery
+    //     and erased unsnoozed stamp leave fixed delegated order intact
     {
       const mkTab = ({ initialSave = true } = {}) => {
         const t = orderWorld()
         t.smReply._waits = null
         t.makeItem('t3', '#sm_three', '#sm_three\n#todo third todo', { todo: true, saved_id: 's4' })
-        t.makeItem('d1', '#del_one', '#del_one\n#todo delegated one', { todo: true, saved_id: 'sd1', state: { list: 'delegated' } })
-        t.makeItem('d2', '#del_two', '#del_two\n#todo delegated two', { todo: true, saved_id: 'sd2', state: { list: 'delegated' } })
+        t.makeItem('d1', '#del_one', '#del_one\n#todo delegated one', { todo: true, saved_id: 'sd1', state: { list: 'delegated', updated: 2000 } })
+        t.makeItem('d2', '#del_two', '#del_two\n#todo delegated two', { todo: true, saved_id: 'sd2', state: { list: 'delegated', updated: 1000 } })
         const wDel = t.addWidget('w_del', { delegated: true })
-        t.pinned._global_store._todoer = { '#todo': 's4,s3,s1', delegated: 'sd1,sd2', version: 1 }
+        t.pinned._global_store._todoer = { '#todo': 's4,s3,s1', delegated: 'sd2,sd1', version: 1 }
         t.octx.__render(t.getWidget(), t.pinned)
         t.octx.__render(wDel, t.pinned)
         t.flush()
-        if (initialSave) {
-          t.saveNow('save.w1.#todo')
-          t.saveNow('save.w_del.delegated')
-        }
+        if (initialSave) t.saveNow('save.w1.#todo')
         t.resetSaves()
         return { t, wDel }
       }
       const A = mkTab({ initialSave: true })
-      // A delegates t2 (s3) locally and drags it to the middle of delegated: sd1,s3,sd2
       A.t.pending.t2 = { id: 'cmd1', kind: 'delegate' }
       runKeySave(A.t, A.t.getWidget(), 'save.w1.#todo')
-      runKeySave(A.t, A.wDel, 'save.w_del.delegated')
-      A.t.drag(A.wDel, ['d1', 't2', 'd2'], 't2')
-      A.t.saveNow('save.w_del.delegated')
-      const aDraggedDel = A.t.pinned._global_store._todoer?.delegated
       const firstAMain = A.t.pinned._global_store._todoer?.['#todo']
       A.t.resetSaves()
-      // Fresh tab B opens AFTER A's drag (no prior was, empty pending), receives A's stored order
       const B = mkTab({ initialSave: false })
       deliverStore(A.t, B.t)
-      const writes = { aMain: 0, bMain: 0, aDel: 0, bDel: 0 }
+      const writes = { aMain: 0, bMain: 0 }
       for (let r = 0; r < 12; r++) {
         writes.bMain += runKeySave(B.t, B.t.getWidget(), 'save.w1.#todo')
-        writes.bDel += runKeySave(B.t, B.wDel, 'save.w_del.delegated')
         deliverStore(B.t, A.t)
         writes.aMain += runKeySave(A.t, A.t.getWidget(), 'save.w1.#todo')
-        writes.aDel += runKeySave(A.t, A.wDel, 'save.w_del.delegated')
         deliverStore(A.t, B.t)
       }
       const midMain = A.t.pinned._global_store._todoer?.['#todo']
-      const midDel = A.t.pinned._global_store._todoer?.delegated
-      const aDelRowsPending = A.t.rowNames(A.wDel)
-      // bridge acknowledges delegation on both tabs -> B drops s3 from '#todo' (1 write), shows s3 in middle of delegated
-      A.t.smTwo._state = { list: 'delegated', acked: { cmd1: true } }
-      B.t.smTwo._state = { list: 'delegated', acked: { cmd1: true } }
-      const ackWrites = { aMain: 0, bMain: 0, aDel: 0, bDel: 0 }
+      // bridge acknowledges delegation; old delegated CSV delivery and erased unsnoozed stamp do not alter fixed order
+      A.t.smTwo._state = { list: 'delegated', acked: { cmd1: true }, updated: 3000 }
+      B.t.smTwo._state = { list: 'delegated', acked: { cmd1: true }, updated: 3000 }
+      A.t.smTwo._global_store._todoer = { unsnoozed: 9999 }
+      const ackWrites = { aMain: 0, bMain: 0 }
       for (let r = 0; r < 12; r++) {
         ackWrites.bMain += runKeySave(B.t, B.t.getWidget(), 'save.w1.#todo')
-        ackWrites.bDel += runKeySave(B.t, B.wDel, 'save.w_del.delegated')
         deliverStore(B.t, A.t)
         ackWrites.aMain += runKeySave(A.t, A.t.getWidget(), 'save.w1.#todo')
-        ackWrites.aDel += runKeySave(A.t, A.wDel, 'save.w_del.delegated')
         deliverStore(A.t, B.t)
       }
+      A.t.pinned._global_store._todoer.delegated = 'sd2,s3,sd1'
+      delete A.t.smTwo._global_store._todoer.unsnoozed
+      A.t.octx.__render(A.wDel, A.t.pinned)
+      B.t.octx.__render(B.wDel, B.t.pinned)
       check(
-        'departed order: pending middle drag survives fresh tab B over 12 rounds (rank preserved, bounded writes)',
+        'departed order: pending/ack main convergence in bounded writes while delegated ignores old CSV and erased unsnoozed stamp',
         [
-          aDraggedDel,
-          firstAMain,
-          writes,
-          midMain,
-          midDel,
-          aDelRowsPending,
-          ackWrites,
+          firstAMain, writes, midMain, ackWrites,
           A.t.pinned._global_store._todoer?.['#todo'],
-          A.t.pinned._global_store._todoer?.delegated,
+          A.t.pinned._global_store._todoer?.version,
+          _order_blocked({ version: A.t.pinned._global_store._todoer?.version }),
           A.t.rowNames(A.wDel),
           B.t.rowNames(B.wDel),
         ],
         [
-          'sd1,s3,sd2',
-          's4,s1',
-          { aMain: 0, bMain: 1, aDel: 0, bDel: 0 },
-          's3,s4,s1',
-          'sd1,s3,sd2',
-          ['#del_one', '#sm_two', '#del_two'],
-          { aMain: 0, bMain: 1, aDel: 0, bDel: 0 },
-          's4,s1',
-          'sd1,s3,sd2',
-          ['#del_one', '#sm_two', '#del_two'],
-          ['#del_one', '#sm_two', '#del_two'],
+          's4,s1', { aMain: 0, bMain: 1 }, 's3,s4,s1', { aMain: 0, bMain: 1 },
+          's4,s1', 1, false,
+          ['#sm_two', '#del_one', '#del_two'],
+          ['#sm_two', '#del_one', '#del_two'],
         ]
-      )
-    }
-
-    // 16. Pending overlay dragged to middle against an OLDER build showing the row (no drop, no was)
-    //     over 12 alternating rounds on both keys: bounded writes, middle rank preserved, version stays 1.
-    {
-      const mkTab = older => {
-        const t = orderWorld({ older })
-        t.smReply._waits = null
-        t.makeItem('t3', '#sm_three', '#sm_three\n#todo third todo', { todo: true, saved_id: 's4' })
-        t.makeItem('d1', '#del_one', '#del_one\n#todo delegated one', { todo: true, saved_id: 'sd1', state: { list: 'delegated' } })
-        t.makeItem('d2', '#del_two', '#del_two\n#todo delegated two', { todo: true, saved_id: 'sd2', state: { list: 'delegated' } })
-        const wDel = t.addWidget('w_del', { delegated: true })
-        t.pinned._global_store._todoer = { '#todo': 's4,s3,s1', delegated: 'sd1,sd2', version: 1 }
-        t.octx.__render(t.getWidget(), t.pinned)
-        t.octx.__render(wDel, t.pinned)
-        t.flush()
-        t.saveNow('save.w1.#todo')
-        t.saveNow('save.w_del.delegated')
-        t.resetSaves()
-        return { t, wDel }
-      }
-      const A = mkTab(false), oldB = mkTab(true)
-      A.t.pending.t2 = { id: 'cmd1', kind: 'delegate' }
-      const writes = { aMain: 0, bMain: 0, aDel: 0, bDel: 0 }
-      let firstAMain = null
-      writes.aMain += runKeySave(A.t, A.t.getWidget(), 'save.w1.#todo')
-      writes.aDel += runKeySave(A.t, A.wDel, 'save.w_del.delegated')
-      firstAMain = A.t.pinned._global_store._todoer?.['#todo']
-      A.t.drag(A.wDel, ['d1', 't2', 'd2'], 't2')
-      const beforeDragSave = A.t.getSaves()
-      A.t.saveNow('save.w_del.delegated')
-      writes.aDel += A.t.getSaves() - beforeDragSave
-      for (let r = 0; r < 12; r++) {
-        deliverStore(A.t, oldB.t)
-        writes.bMain += runKeySave(oldB.t, oldB.t.getWidget(), 'save.w1.#todo')
-        writes.bDel += runKeySave(oldB.t, oldB.wDel, 'save.w_del.delegated')
-        deliverStore(oldB.t, A.t)
-        writes.aMain += runKeySave(A.t, A.t.getWidget(), 'save.w1.#todo')
-        writes.aDel += runKeySave(A.t, A.wDel, 'save.w_del.delegated')
-      }
-      check(
-        'departed order: pending overlay against older build showing the row settles in bounded writes with middle rank preserved over 12 rounds',
-        [
-          firstAMain,
-          writes,
-          A.t.pinned._global_store._todoer?.['#todo'],
-          A.t.pinned._global_store._todoer?.delegated,
-          A.t.rowNames(A.wDel),
-          A.t.pinned._global_store._todoer?.version,
-          _order_blocked({ version: A.t.pinned._global_store._todoer?.version }),
-          Object.keys(oldB.t.pinned.store._todoer?.was ?? {}).length,
-        ],
-        ['s4,s1', { aMain: 1, bMain: 1, aDel: 2, bDel: 0 }, 's3,s4,s1', 'sd1,s3,sd2', ['#del_one', '#sm_two', '#del_two'], 1, false, 0]
       )
     }
 
@@ -39457,23 +39548,23 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       wb.saveNow('save.w1.#todo')
       const afterDeferred = [afterDeferredRows, wb.pinned._global_store._todoer?.['#todo'], wb.getSaves()]
 
-      // (B2) Later save with `was` already set: item moves from sibling w_work to w_home (same key 'delegated');
+      // (B2) Later save with `was` already set: item moves from sibling w_work to w_home (shared explicit main key);
       //      w_home's redraw was deferred by press & released via REAL _run_deferred_renders; w_work's save runs
       //      BEFORE w_home's timer -> _renderOwed keeps sw2 in stored order (without _renderOwed, sw2 is dropped!)
       const ws = orderWorld()
       ws.smReply._waits = null
-      const wWork = ws.addWidget('w_work', { delegated: true, tags: ['#work'] })
-      const wHome = ws.addWidget('w_home', { delegated: true, tags: ['#home'] })
-      ws.makeItem('wa', '#work_a', '#work_a\n#todo #work A', { tags: ['#todo', '#work'], saved_id: 'sw1', state: { list: 'delegated' } })
-      const workB = ws.makeItem('wb', '#work_b', '#work_b\n#todo #work B', { tags: ['#todo', '#work'], saved_id: 'sw2', state: { list: 'delegated' } })
-      ws.makeItem('ha', '#home_a', '#home_a\n#todo #home A', { tags: ['#todo', '#home'], saved_id: 'sh1', state: { list: 'delegated' } })
-      ws.makeItem('hb', '#home_b', '#home_b\n#todo #home B', { tags: ['#todo', '#home'], saved_id: 'sh2', state: { list: 'delegated' } })
-      ws.pinned._global_store._todoer = { delegated: 'sw1,sh1,sw2,sh2', version: 1 }
+      const wWork = ws.addWidget('w_work', { tags: ['#work'], storage_key: 'shared_main' })
+      const wHome = ws.addWidget('w_home', { tags: ['#home'], storage_key: 'shared_main' })
+      ws.makeItem('wa', '#work_a', '#work_a\n#todo #work A', { tags: ['#todo', '#work'], saved_id: 'sw1' })
+      const workB = ws.makeItem('wb', '#work_b', '#work_b\n#todo #work B', { tags: ['#todo', '#work'], saved_id: 'sw2' })
+      ws.makeItem('ha', '#home_a', '#home_a\n#todo #home A', { tags: ['#todo', '#home'], saved_id: 'sh1' })
+      ws.makeItem('hb', '#home_b', '#home_b\n#todo #home B', { tags: ['#todo', '#home'], saved_id: 'sh2' })
+      ws.pinned._global_store._todoer = { shared_main: 'sw1,sh1,sw2,sh2', version: 1 }
       ws.octx.__render(ws.getWidget(), ws.pinned)
       ws.octx.__render(wWork, ws.pinned)
       ws.octx.__render(wHome, ws.pinned)
       ws.flush()
-      ws.saveNow('save.w_work.delegated')
+      ws.saveNow('save.w_work.shared_main')
       ws.resetSaves()
       // workB moves from #work to #home; w_home's render is deferred by a press, then released (timer not yet run)
       workB.tags = ['#todo', '#home']; workB.tags_visible = ['#todo', '#home']
@@ -39486,12 +39577,12 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       const wWorkSave = ws.octx.setTimeout // timers now hold [__render(wHome), save(wWork)] — trigger wWork's save first
       void wWorkSave
       wWork.querySelector('.list').sortable.save()
-      ws.saveNow('save.w_work.delegated')
-      const siblingGapStored = ws.pinned._global_store._todoer?.delegated
+      ws.saveNow('save.w_work.shared_main')
+      const siblingGapStored = ws.pinned._global_store._todoer?.shared_main
       const siblingGapWrites = ws.getSaves()
       ws.flush() // runs deferred __render(wHome) (clears _renderOwed, draws workB in middle of wHome) + saves
-      ws.saveNow('save.w_home.delegated')
-      const siblingAfter = [siblingGapStored, siblingGapWrites, ws.rowNames(wHome), ws.pinned._global_store._todoer?.delegated]
+      ws.saveNow('save.w_home.shared_main')
+      const siblingAfter = [siblingGapStored, siblingGapWrites, ws.rowNames(wHome), ws.pinned._global_store._todoer?.shared_main]
 
       // (C) Catch-up applies a #todo's text and an agent write stamp before _on_item_change / delayed render
       //     (using the REAL reply parser and REAL _waits, not stubbed stand-ins)
@@ -40522,7 +40613,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       src.match(/\nconst _BIN_BUTTONS_CSS = `[\s\S]*?\n`\n/)[0] + src.match(/\nconst _ROW_SAVED = [^\n]*\n/)[0] + src.match(/\nconst _row_has = [^\n]*\n/)[0] + src.match(/\nconst _BIN_KEYS = [^\n]*\n/)[0] +
       src.match(/\nconst _ROW_SHORTCUTS = \[[\s\S]*?\n\]\n/)[0] +
       pick([
-        '_snooze_mark', '__render', '_render_todoer_widget', '_rerender_todoer_widgets', '_run_deferred_renders', '_extract_todo_snippet', '_snippet_uses_suffix', '_todo_offset', '_todo_line', '_row_question', '_visible',
+        '_snooze_mark', '_wake_left', '_work_until', '_busy', '__render', '_render_todoer_widget', '_rerender_todoer_widgets', '_run_deferred_renders', '_extract_todo_snippet', '_snippet_uses_suffix', '_todo_offset', '_todo_line', '_row_question', '_visible',
         '_task_state', '_task_list', '_list_of', '_delegated_view', '_snooze', '_unsnooze', '_unsnooze_for_bell', '_start_sweep', '_sweep_step', '_sweep_delay', '_sweep', '_row_can', '_complete_refusal', '_delegate_refusal', '_delete_refusal', '_takeback_refusal', '_task_refusal', '_draft', '_corpus_current', '_resume_hold', '_held',
         '_on_item_change', '_listed', '_on_global_store_change', '_listing_changed', '_window_target', '_selected_item', '_mounted_lists', '_row_sequence', '_bin_row', '_todo_list', '_todo_buttons',
         '_history_can', '_history_url', '_last_change_can', '_draft_word', '_clear_waiting', '_row_beside', '_row_buttons', '_row_goes', '_row_keys', '_row_now', '_row_step', '_selection_now', '_shown_bell', '_sync_marks', '_todo_log_text', '_without_log', '_window_button', '_bin_buttons', '__bin_buttons', '_bin_buttons_room', '_bin_act', '_on_row_key', '_next_listed', '_next_rows', '_select_next', '_delete_listed', '_after_delete', '_merged_order', '_order_kept', '_order_blocked',

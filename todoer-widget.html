@@ -219,8 +219,8 @@
     color: #fa4;
     background: rgba(255, 170, 68, 0.15);
   }
-  /* a delegated row with an armed wake draws a clock face after its bare age, matching mark.waits::before */
-  #widget .list-item mark.age.wake::after {
+  /* a delegated row with an armed wake draws a clock face (and, when orange, time left) inside .wake-left */
+  #widget .list-item mark.age.wake > .wake-left::before {
     content: '';
     display: inline-block;
     width: 0.95em;
