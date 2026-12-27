@@ -31,7 +31,7 @@ const voicePick = () => [
 ]
 const dndPick = () => [
   ...(src.match(/(?<=^|\n)const (?:DND_KEY|_dnd_\w+|_in_field) = (?:[^\n]*\{\n[\s\S]*?\n\}|[^\n]*)(?=\n|$)/g) ?? []).map(s => s.replace(/^const /, 'var ')),
-  ...optPickTop(['_widget_options', '_notify_fixed_view', '_notify_account_left', '_held_listed', '_bin_release_refused', '_work_until', '_sync_busy_mark', '_badge_reasons', '_badge_count', '_badge_register', '_badge_schedule', ...(src.match(/\n(?:async )?function _dnd_\w+\(/g) ?? []).map(s => s.slice(s.indexOf('_dnd_'), -1))]),
+  ...optPickTop(['_widget_options', '_notify_fixed_view', '_notify_account_left', '_held_listed', '_bin_release_refused', '_work_until', '_sync_busy_mark', '_badge_count', '_badge_register', '_badge_schedule', ...(src.match(/\n(?:async )?function _dnd_\w+\(/g) ?? []).map(s => s.slice(s.indexOf('_dnd_'), -1))]),
   ...voicePick(),
   ...notifyBtnPick(),
 ]
@@ -301,11 +301,12 @@ const picked =
     '_hold_scroll',
     '_row_view_top',
     '_open_here',
-  ]).concat(dndPick()).join('\n') +
+  ]).concat(dndPick(), optPickTop(['_parse_decision'])).join('\n') +
   consts +
   src.match(/\nasync function _enqueue_command\([^\n]*\) \{[\s\S]*?\n\}\n/)[0]
 vm.runInContext(picked, context)
 const { _run_deferred_renders, _order_save_step, _sweep_step, _corpus_current, _resume_hold, _held, _sweep_delay, _on_welcome, _unsnooze_for_bell, _task_list, _age, _snooze_left, _parse_score, _strip_score_span, _display_snippet, _cost_text, _stats_suffix, _age_title, _wake_suffix, _set_marker, _marker_of, _link_marker, _decorate_row, _row_label, _review_anchor_builder, _extract_todo_snippet, _todo_line, _delegated_view, _enqueue_command, _merged_order, _order_blocked, _suppress_touch_context_menu, _sideways, _grab_on_sideways_touch, _cancel_todo_drag, _touch_watch, _on_command_delegate, _on_command_takeback, _delegate_created, _wait_for_save, _link_urls, _on_command_notify, _parse_notify, _notify_setting, _notify_gate, _vault_replies, _reply_line, _notify_reply, _item_writes, _item_visible, _item_preview, _item_notify_step, _notify_item, _notify_items, _on_item_change, _state_key, _notify_step, _notify_change, _unsnooze_step, _notify_unsnooze, _notify_test, _unsnooze, _snooze_close, _snooze, _on_snooze_notify, _snooze_hint, _notification_of, _select_item, _notifier_parse, _notifier_step, _claim_notifier, _notifier_elected, _release_notifier, _start_notifier, _notify_children, _scan_notify, _on_global_store_change } = context
+const { _parse_decision } = context
 const TODOER_VERSION = vm.runInContext('TODOER_VERSION', context) // a const is not a context property
 const HGRAB_RADIUS = vm.runInContext('HGRAB_RADIUS', context)
 const HGRAB_RATIO = vm.runInContext('HGRAB_RATIO', context)
@@ -5334,7 +5335,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         '_extract_todo_snippet', '_todo_list', '_age', '_cost_text', '_stats_suffix', '_age_title',
         '_wake_suffix', '_busy', '_snooze_left', '_snooze_mark', '_parse_score', '_sync_item_meta', '_snooze', '_unsnooze',
         '_on_item_change', '_on_global_store_change', '_on_welcome', '_start_notifier', '_rerender_todoer_widgets',
-      ]).concat(optPickTop(['_work_until', '_sync_busy_mark', '_badge_register', '_badge_schedule'])).join('\n'),
+      ]).concat(optPickTop(['_work_until', '_sync_busy_mark', '_badge_register', '_badge_schedule', '_parse_decision'])).join('\n'),
     snzCtx
   )
 
@@ -5500,7 +5501,15 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
   const scNon = mkTodo('sc_nt', 'plain note +3p', {}, { tags: [], visible: [] })
   const scHidden = mkTodo('sc_ht', '#_todo +3p hidden dep', {}, { tags: ['#todo'], visible: [] })
   const scMenu = mkTodo('sc_mt', '#todo #menu +3p menu', {}, { tags: ['#todo', '#menu'], visible: ['#todo', '#menu'] })
-  metaWidgets.push({ _delegated: true, _meta: new Set(['sc_dp']) })
+  const dv = { tags: ['#todo', '#decision'], visible: ['#todo', '#decision'] }
+  const scDS = mkTodo('sc_ds', '#todo site 0p #decision', { _todoer: { snoozed: RealDate.UTC(2029, 11, 31, 23, 59), snooze_count: 1 } }, dv)
+  const scDM = mkTodo('sc_dm', '#todo site #decision', {}, dv)
+  const scDD = mkTodo('sc_dd', '#todo +2p del #decision', { _agent: { state: { held: 'agent', reason: 'delegated', updated: nowMs - 400 * 86_400_000 } } }, dv)
+  const scDN = mkTodo('sc_dn', 'note #decision', {}, { tags: ['#decision'], visible: ['#decision'] })
+  const owM = ['#site Choose a site #todo #decision', '#site Choose a site #todo #decision +3p'].map((t, i) =>
+    mkTodo('sc_o' + i, t, { _todoer: { snoozed: RealDate.UTC(2029, 11, 31, 23, 59), snooze_count: 1 } }, { tags: ['#site', '#todo', '#decision'], visible: ['#site', '#todo', '#decision'] })
+  )
+  metaWidgets.push({ _delegated: true, _meta: new Set(['sc_dp', 'sc_dd']) })
   const syncOf = (it, peer = false) => { ownTarget = peer ? null : it; selectedItem = it; snzCtx._sync_item_meta(); return last() }
   const delPeer = syncOf(scDel, true)
   check(
@@ -5552,6 +5561,20 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     'scored item meta: unchanged-target cache skips rereads across 100 unrelated item changes while keeping scores visible',
     [[rMain, mMain.sc_mp.text], [rSnz, mSnz.sc_sp.text], [rDel, mDel.sc_dp.text], [rQuot, mQuot], [rNon, mNon]],
     [[0, '+3'], [0, '3y37d · +3'], [0, '1y35d · +2'], [0, null], [0, null]]
+  )
+  const ddp = syncOf(scDD, true)
+  check('decision meta: snoozed/tag-only/delegated, peer, non-todo, cache', [
+    syncOf(scDS), syncOf(scDM), [syncOf(scDD).sc_dd.text, syncOf(scDD).sc_dd.title.includes('score:')],
+    [ddp.sc_dd.text, ddp.sc_dd.title.includes('decision')], syncOf(scDM, true), syncOf(scDN),
+    [scDM, scDS, scDD].map(t => { const [r, m] = unrelatedReads(t); return [r, m?.[t.id]?.text] }),
+  ], [
+    { sc_ds: { text: '3y37d · decision', title: '12/31/2029, 11:59:00 PM\ndecision', wake: true } },
+    { sc_dm: { text: 'decision', title: 'decision' } }, ['1y35d · decision', false],
+    ['1y35d', false], null, null, [[0, 'decision'], [0, '3y37d · decision'], [0, '1y35d · decision']],
+  ])
+  check('decision owner meta: prefix forms keep 3y37d · decision with no score title',
+    owM.map(t => { const m = syncOf(t)[t.id]; return [m.text, m.title.includes('score:'), m.wake] }),
+    [['3y37d · decision', false, true], ['3y37d · decision', false, true]]
   )
   // Live edits update/clear score with 1 read on text change
   ownTarget = selectedItem = scQuoted
@@ -5631,6 +5654,19 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
   ]
   check('score parse: all refusals and later-line / quoted-body tokens return null', refusals.filter(s => _parse_score(s) !== null), [])
   check('score parse: -0p normalizes zero & non-strings return null', [Object.is(_parse_score('#todo -0p')?.value, -0), ...[null, undefined, 3, {}].map(_parse_score)], [false, null, null, null, null])
+  const dp = (s, v = ['#todo', '#decision']) => typeof _parse_decision == 'function' ? _parse_decision({ tags_visible: v }, s, _parse_score(s)) : null
+  const dOk = [
+    '#todo a #decision', '#todo a #DECISION  ', '#todo a 0p #decision', '#todo a #decision 0p',
+    '#todo a #decision +3p', '#todo +3p a #decision', '#site #decision\n#todo a', '#site #todo a #decision',
+  ]
+  check('decision parse: accepted', dOk.map(s => { const d = dp(s); return d ? s.slice(d.start, d.end).toLowerCase() : null }), dOk.map(() => '#decision'))
+  const dNo = [
+    '> #todo a #decision', '#todo `#decision`', '#todo ⟦#decision⟧', '#todo "#decision"', '#todo [x](#decision)',
+    '#todo [[#decision]]', '#decision\n#todo a', '#decision 0p\n#todo a', '#todo a #_decision', '#s #/decision\n#todo a',
+    '#s #//decision\n#todo a', '#todo a #decisions', '#todo a #decision/x', '#todo a\n#decision',
+    '#site #todo #decision a', '#todo a #decision 0p x', '#todo a 0p', '<!-- #todo a #decision\n-->\n#decision', '    #todo a #decision',
+  ]
+  check('decision parse: excluded', [...dNo.filter(s => dp(s) !== null), dp('#todo a #decision', ['#todo'])], [null])
 
   check('score strip: _snippet_uses_suffix and _set_marker keep prefix-marker contract unchanged', [
     context._snippet_uses_suffix('#world [working] #todo -2p forecast', 17),
@@ -5718,6 +5754,17 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
   const tFakeSuf = mkTodo('fs', '#todo +3p [forecast] due', delState('wt1'))
   const tFakePre = mkTodo('fp', 'forecast [notes] 3p #todo', delState('wt1'))
   const tDelPos = mkTodo('dp', '#todo +2p delegated scored', { _agent: { state: { held: 'agent', reason: 'delegated', updated: FIXED_NOW - 400 * 86_400_000 } } })
+  const dv = { tags: ['#todo', '#decision'], visible: ['#todo', '#decision'] }
+  const dLbl = l => ({ tags: [l, '#todo', '#decision'], visible: [l, '#todo', '#decision'], label: l })
+  mkTodo('dc', '#todo pick site #decision', { _todoer: { snoozed: FIXED_NOW + 3.5 * 3_600_000, snooze_count: 1 } }, dv)
+  const tDN = mkTodo('dn', '#site #todo Choose a site #decision', {}, dLbl('#site'))
+  const tDB = mkTodo('db', '#siteb #todo -2p forecast #decision', {}, dLbl('#siteb'))
+  const tDO = mkTodo('do', '#todo pick vendor #decision 0p', {}, dv)
+  mkTodo('dh', '#siteh #decision\n#todo pick host', {}, dLbl('#siteh'))
+  mkTodo('dd', '#todo [working] pick region 0p #decision', delState('wt1'), dv)
+  const tDP = mkTodo('dp0', 'plain note #decision', {}, { tags: ['#decision'], visible: ['#decision'] })
+  mkTodo('ow0', '#site Choose a site #todo #decision', {}, dLbl('#site'))
+  mkTodo('ow1', '#site Choose a site #todo #decision +3p', {}, dLbl('#site'))
 
   const scCtx = {
     console, Date: ScoreDate, debug() {}, warn: m => warnCalls.push(m), error() {}, fatal: msg => { throw new Error(msg) },
@@ -5756,7 +5803,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         '_todo_log_text', '_age', '_cost_text', '_stats_suffix', '_age_title', '_wake_left', '_wake_suffix', '_busy',
         '_snooze_left', '_snooze_mark', '_parse_score', '_strip_score_span', '_display_snippet',
         '_marker_of', '_link_marker', '_link_urls', '_mark_tags', '_link_markdown_links',
-        '_inline_code_test', '_link_wiki', '_row_html', '_decorate_row', '_row_label', '__render', '_run_deferred_renders']).concat(optPickTop(['_work_until'])).join('\n'),
+        '_inline_code_test', '_link_wiki', '_row_html', '_decorate_row', '_row_label', '__render', '_run_deferred_renders']).concat(optPickTop(['_work_until', '_parse_decision'])).join('\n'),
     scCtx
   )
 
@@ -5841,6 +5888,32 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     [['age', '1y35d'], ['score pos', '+2']], true, [1, 1, 1], [],
   ])
 
+  const decReads = [tDN.reads, tDB.reads, tDO.reads, tDP.reads]
+  selectCalls.length = 0
+  mainBody.rows.dn.div.onclick({ stopPropagation() {}, preventDefault() {} })
+  mainBody.rows.do.div.onclick({ stopPropagation() {}, preventDefault() {} })
+  check('decision rows: pill, strip, named/repaired/delegated, selection/log, non-todo', [
+    snzAll.rows.dc.marks.map(m => [m.cls, m.text, m.title, m.onclick]), snzAll.rows.dc.marks[1]?.writes,
+    mainBody.rows.dn.bodyHtml, mainBody.rows.dn.title.includes('#decision'),
+    mainBody.rows.db.bodyHtml, /(?:-2p|#decision)/.test(mainBody.rows.db.title),
+    mainBody.rows.do.bodyHtml, mainBody.rows.dh.bodyHtml, delBody.rows.dd.marks.map(m => [m.cls, m.text]),
+    delBody.rows.dd.bodyHtml.includes('data-wt="wt1"') && !/0p|#decision/.test(delBody.rows.dd.bodyHtml),
+    mainBody.rows.dn.logText, scCtx._todo_log_text(tDN, false), mainBody.rows.do.logText, scCtx._todo_log_text(tDO, false),
+    selectCalls, 'dp0' in mainBody.rows || 'dp0' in snzAll.rows, decReads,
+  ], [
+    [['age', '4h', '12/22/2026, 11:30:00 PM', false], ['score decision', 'decision', 'decision', false]], { innerHTML: 0, innerText: 0, textContent: 1 },
+    '<mark>#site</mark> <mark>#todo</mark> Choose a site', false, '<mark>#siteb</mark> <mark>#todo</mark> forecast', false,
+    '<mark>#todo</mark> pick vendor', '<mark>#siteh</mark> <mark>#todo</mark> pick host', [['age', '1h'], ['score decision', 'decision']], true,
+    '#todo Choose a site #decision', '#todo Choose a site #decision', '#todo pick vendor #decision 0p', '#todo pick vendor #decision 0p',
+    [['dn', '#todo Choose a site #decision'], ['do', '#todo pick vendor #decision 0p']], false, [1, 1, 1, 0],
+  ])
+  check('decision owner rows: prefix forms keep one label, Choose a site #todo, one neutral decision pill',
+    ['ow0', 'ow1'].map(id => [mainBody.rows[id].bodyHtml, mainBody.rows[id].marks.map(m => [m.cls, m.text, m.title, m.onclick])]),
+    [
+      ['&lrm;<mark>#site</mark> Choose a site <mark>#todo</mark>', [['score decision', 'decision', 'decision', false]]],
+      ['&lrm;<mark>#site</mark> Choose a site <mark>#todo</mark>', [['score decision', 'decision', 'decision', false]]],
+    ]
+  )
   // Completion log preserved (mounted _log_text matches BOTH literal original and _todo_log_text,
   // including main, snoozed, and chat-shaped scored todos)
   check('scored log: mounted _log_text preserves points and matches literal original and _todo_log_text (main + snoozed)', [
@@ -5987,8 +6060,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
   check('scored snoozed split: day-first then score across UTC vs America/Los_Angeles (0p scored), mixed/unscored chronological, bins/no-save kept, returning 0p goes to main', [
     beforeSplit, afterScoredUtc.order, afterScoredLa.order, afterUnscored.order, 'sz' in afterMain.rows,
   ], [
-    [['sn', 'su', 'sp', 'sz'], ['sn', 'sp', 'sz'], ['su'], ['agent', 'done', 'snooze', 'cancel'], null],
-    ['sn', 'su', 'sp'], ['su', 'sn', 'sp'], [], true,
+    [['sn', 'dc', 'su', 'sp', 'sz'], ['dc', 'sn', 'sp', 'sz'], ['su'], ['agent', 'done', 'snooze', 'cancel'], null],
+    ['dc', 'sn', 'su', 'sp'], ['dc', 'su', 'sn', 'sp'], [], true,
   ])
 
   // Local return day asc (DST-aware, overdue un-clamped), score desc, instant asc (incl. repeated
@@ -6001,18 +6074,24 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
   const ordSpecs = [
     ['o_dst0', '#todo 2p june30 la', RealDate.UTC(2026, 6, 1, 6, 59)],
     ['o_dst1', '#todo 20p july1 la', RealDate.UTC(2026, 6, 1, 7, 0)],
-    ['o_fb1', '#todo 1p fall1', RealDate.UTC(2026, 10, 1, 8, 30)],
-    ['o_fb2', '#todo 1p fall2', RealDate.UTC(2026, 10, 1, 9, 30)],
+    ['o_fb2', '#todo 1p fall1', RealDate.UTC(2026, 10, 1, 8, 30)],
+    ['o_fb1', '#todo 1p fall2', RealDate.UTC(2026, 10, 1, 9, 30)],
+    ['o_yest', '#todo -2p yest neg', RealDate.UTC(2026, 11, 22, 20, 0)],
+    ['o_dec_e', '#todo -5p dec1 #decision', RealDate.UTC(2026, 11, 23, 22, 30), dv],
+    ['o_dec_l', '#todo 50p dec2 #decision', RealDate.UTC(2026, 11, 23, 23, 0), dv],
+    ['z_dec_a', '#todo 1p dt1 #decision', RealDate.UTC(2026, 11, 23, 23, 15), { ...dv, saved_id: 'sd_a' }],
+    ['a_dec_b', '#todo 20p dt2 #decision', RealDate.UTC(2026, 11, 23, 23, 15), { ...dv, saved_id: 'sd_z' }],
     ['o10', '#todo 10p ten', RealDate.UTC(2026, 11, 23, 22, 0), { tags: ['#todo', '#focus'], visible: ['#todo', '#focus'] }],
     ['o2', '#todo 2p two', RealDate.UTC(2026, 11, 23, 18, 0), { tags: ['#todo', '#focus'], visible: ['#todo', '#focus'] }],
     ['o05', '#todo .5p half', RealDate.UTC(2026, 11, 23, 21, 0)],
-    ['o0e', '#todo -0p zero early', RealDate.UTC(2026, 11, 23, 19, 0)],
-    ['o0l', '#todo 0p zero late', RealDate.UTC(2026, 11, 23, 20, 0)],
+    ['o0l', '#todo -0p zero early', RealDate.UTC(2026, 11, 23, 19, 0)],
+    ['o0e', '#todo 0p zero late', RealDate.UTC(2026, 11, 23, 20, 0)],
     ['z_tie', '#todo 0.0p tie a', RealDate.UTC(2026, 11, 23, 20, 30), { saved_id: 's_a' }],
     ['a_tie', '#todo 0p tie b', RealDate.UTC(2026, 11, 23, 20, 30), { saved_id: 's_z' }],
     ['on05', '#todo -0.5p neg half', RealDate.UTC(2026, 11, 23, 18, 30)],
     ['on2', '#todo -2p neg two', RealDate.UTC(2026, 11, 23, 18, 10)],
     ['o_next', '#todo 10p next day', RealDate.UTC(2026, 11, 24, 18, 0)],
+    ['o_sd_dec', '#todo sd dec #decision', Number.MAX_SAFE_INTEGER, dv],
     ['o_sd_hi', '#todo 50p someday hi', Number.MAX_SAFE_INTEGER],
     ['o_sd_lo', '#todo -1p someday lo', Number.MAX_SAFE_INTEGER],
     ['o_bad_oor', '#todo 99p out of range', 1e16],
@@ -6024,12 +6103,12 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
   const ordScored = withTz('America/Los_Angeles', () => renderRows({ snoozed: true, scored: true }, bodyBox, ordShuffled))
   const ordReads = ordShuffled.map(it => it.reads)
   const ordTagged = withTz('America/Los_Angeles', () => renderRows({ snoozed: true, scored: true, tags: ['#focus'] }, bodyBox, ordShuffled))
-  const ordMixed = renderRows({ snoozed: true }, bodyBox, [ordMap.o10, ordMap.o2, ordMap.on2])
+  const ordMixed = renderRows({ snoozed: true }, bodyBox, [ordMap.o_dec_e, ordMap.o10, ordMap.o2, ordMap.on2])
   const ordBare = renderRows({ scored: true }, bodyBox, [mkOrd('b1', '#todo 1p main', null), ordMap.o10])
   check('scored snoozed order: local day asc (DST/overdue), score desc, instant/saved_id ties, Someday/malformed last, controls, one read', [
     ordScored.order, ordReads, ordTagged.order, ordMixed.order, ordBare.order, ordBare.widget._storage_key,
   ], [
-    ordIds, ordShuffled.map(() => 1), ['o10', 'o2'], ['o2', 'on2', 'o10'], ['b1'], '#todo',
+    ordIds, ordShuffled.map(() => 1), ['o10', 'o2'], ['o2', 'on2', 'o10', 'o_dec_e'], ['b1'], '#todo',
   ])
 
   // Press/drag deferral across same-day peers on a retained scored widget host
@@ -6616,14 +6695,14 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         diff: { text: '#Other #Named #todo', label: '#Named' },
       },
       marksByRow: {
-        short: ['#todo-list', '#todo'],
+        short: ['#todo', '#todo-list'],
         named: ['#todo-list', '#todo', '#todo-list'],
         cased: ['#myproj', '#todo'],
         lone: ['#todo', '#other'],
         diff: ['#other', '#Named'],
       },
     })
-    wTag.rowMarks.short[0].onclick({ stopPropagation() {}, preventDefault() {} })
+    wTag.rowMarks.short[1].onclick({ stopPropagation() {}, preventDefault() {} })
     const tagClickCalls = wTag.calls
     const snapMarks = id => wTag.rowMarks[id].map(m => [!!m.onclick, m.title, m.attributes['data-haptic'] ?? null])
 
@@ -6655,7 +6734,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       'row own-name mark: leading own name skips onclick (keeping title & tap cue) for named/cased/unique #todo; keeps onclick for shared #todo, other first tag, and repeated name',
       ['short', 'named', 'cased', 'lone', 'diff'].map(snapMarks),
       [
-        [[true, '#todo-list', 'tap'], [true, '#todo', 'tap']],
+        [[true, '#todo', 'tap'], [true, '#todo-list', 'tap']],
         [[false, '#todo-list', 'tap'], [true, '#todo', 'tap'], [true, '#todo-list', 'tap']],
         [[false, '#myproj', 'tap'], [true, '#todo', 'tap']],
         [[false, '#todo', 'tap'], [true, '#other', 'tap']],
@@ -44335,28 +44414,24 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       w.win._push_badge = hook
       w.env.Notification.permission = 'denied'
       w.env._notifier_elected = () => false
-      w.env._dnd_toggle(true)
       const addTodo = (id, line, state, extra = {}) =>
         w.makeItem(id, `#${id}\n${line}`, { todo: true, state, ...extra })
       const par = addTodo('par', '#todo [working] parent', { held: 'agent', reason: 'working', project: true, standing_land: true, surfaced: 0 })
       const child = addTodo('child', '#todo [proposal] child', { held: 'owner', reason: 'proposal', parent: 's_par', surfaced: 1 })
-      const pend = addTodo('pend', '#todo [question] pending delegate', { held: 'owner', reason: 'question', surfaced: 3 })
-      w.todoerItem.store.pending = { pend: { id: 'p1', kind: 'delegate' } }
-      const snz = addTodo('snz', '#todo [blocked] snoozed', { held: 'owner', reason: 'blocked', surfaced: 2 }, { snoozed: T0 + 60_000 })
-      const del = addTodo('del', '#todo [working] delegated', { held: 'agent', reason: 'working', surfaced: 2 })
+      const plain = addTodo('plain', '#todo ordinary', null)
+      addTodo('snz', '#todo snoozed', null, { snoozed: T0 + 600_000 })
+      const del = addTodo('del', '#todo [checkin] delegated', { held: 'agent', reason: 'checkin', surfaced: 2 })
       w.makeItem('rep', CHAT('#rep', 'r1', 'Agent reply'), { hash: 'h_rep' })
       w.todoerItem._global_store._agent.wrote.s_rep = { by: 'claude', at: T0 - 20 * 60_000, hash: 'h_rep' }
       w.makeItem('note', '#note\nAgent note.', { hash: 'hn' })
       w.todoerItem._global_store._agent.wrote.s_note = { by: 'claude', at: T0 - 20 * 60_000, hash: 'hn' }
+      w.makeItem('snz_chat', CHAT('#snz_chat', 'r2', 'Snoozed reply') + '\n#todo snoozed', { todo: true, snoozed: T0 + 600_000 })
       addTodo('menu', '#todo [question] menu', { held: 'owner', reason: 'question', surfaced: 1 }, { extraTags: ['#menu'] })
-      let snipErrors = 0
-      w.env.error = () => { snipErrors++ }
+      w.env.error = () => {}
       addTodo('nosnip', '#ToDo [question] caps', { held: 'owner', reason: 'question', surfaced: 1 })
-      addTodo('nosnip_q', '#ToDo quiet', { held: 'owner', reason: 'question', surfaced: 0 })
       w.makeItem('hid', '#hid\n#_todo hidden', { todo: false, hiddenTags: ['#todo'], state: { held: 'owner', reason: 'question', surfaced: 1 } })
       addTodo('unsaved', '#todo [question] local', { held: 'owner', reason: 'question', surfaced: 1 }, { saved_id: null })
-      addTodo('taken', '#todo [taken] own', { held: 'owner', reason: 'taken', surfaced: 1 })
-      addTodo('clr', '#todo [question] cleared', { held: 'owner', reason: 'question', surfaced: 1 }, { store: { _todoer: { bell: 1 } } })
+      const clr = addTodo('clr', '#todo [question] cleared', { held: 'owner', reason: 'question', surfaced: 1 }, { store: { _todoer: { bell: 1 } } })
       w.makeItem('bh', '#bh\nEdited.', { hash: 'h_new' })
       w.todoerItem._global_store._agent.wrote.s_bh = { by: 'claude', at: T0 + 1, hash: 'h_old' }
       const runBadge = () => {
@@ -44373,33 +44448,58 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         { count: 1, arity: 1, isFn: true, scheduled: false }
       )
       w.env.document.visibilityState = 'visible'
-      snipErrors = 0
-      check('small badge: first total without dup and snippet check on qualifying bell only', [reader(), snipErrors], [5, 1])
-      const dup = addTodo('dup', '#todo [question] dup saved', { held: 'owner', reason: 'question', surfaced: 1 }, { saved_id: 's_pend' })
-      check('small badge: adding duplicate saved_id keeps total unchanged', reader(), 5)
+      w.render()
+      const plainIds = w.rows(w.mainW).sort()
+      const cPlain = reader()
+      w.mainW.remove()
+      const cUnmounted = reader()
+      const filtW = w.mkW('w_filt', { tags: ['#only'] })
+      w.env.__render(filtW, w.pinned)
+      const cFilt = [w.rows(filtW).length, reader()]
+      filtW.remove()
+      w.pinned._global_store._todoer = { '#todo': 's_plain,s_departed' }
+      const dndW = w.mkW('w_dnd', {})
+      w.env._dnd_toggle(true)
+      w.env.__render(dndW, w.pinned)
+      const cDnd = [w.rows(dndW).sort(), w.count(dndW), reader()]
+      w.env._dnd_toggle(false)
+      dndW.remove()
+      check('badge main: plain IDs match count unmounted, filtered, DND', [plainIds, cPlain, cUnmounted, cFilt, cDnd], [['clr', 'note', 'plain', 'rep', 'unsaved'], 5, 5, [0, 5], [['clr', 'plain'], '3', 5]])
+      const drain = () => { const n = calls.length; return [runBadge(), calls.slice(n), reader()] }
+      const projC = ['question', 'blocked', 'budget', 'working'].map(r => (par._global_store._agent.state.reason = r, reader()))
+      Object.assign(child._global_store._agent.state, { reason: 'blocked', final: true })
+      const cFinal = reader()
+      child._global_store._agent.state.reason = 'proposal'
+      delete child._global_store._agent.state.final
       par._global_store._agent.state.standing_land = false
-      const beforePar = calls.length
       w.env._on_global_store_change('par', true)
-      check('small badge: parent projection change schedules void dirty mark and raises count', [runBadge(), calls.slice(beforePar), reader()], [true, [[]], 6])
-      w.todoerItem._global_store.notify = { reasons: ['item'] }
-      w.env._on_global_store_change('todoer', false)
-      runBadge()
-      check('small badge: unselected reply masks selected item stamp', reader(), 1)
+      const parLand = drain()
+      par._global_store._agent.state.standing_land = true
+      check('badge exceptions: project reasons, final child block, and parent /land wake', [projC, cFinal, parLand], [[6, 6, 6, 5], 6, [true, [[]], 6]])
+      const chg = (id, gone = false) => (w.env._on_item_change(id, '#' + id, gone ? '#' + id : null, gone, false, false), drain())
+      const cr = addTodo('cr', '#todo created', null)
+      const lc = [chg('cr')]
+      cr.write('#cr plain')
+      lc.push(chg('cr'))
+      cr.write('#cr\n#todo restored')
+      lc.push(chg('cr'))
+      w.env._complete_todo(cr, '#todo restored')
+      lc.push(chg('cr'))
+      w.removeItem('plain')
+      lc.push(chg('plain', true))
+      w.todoerItem.store.last_tick = T0
+      w.todoerItem.store.hold_until = 0
+      w.env._snooze(clr, { time: T0 + 10_000, notify: false })
+      w.env._on_global_store_change('clr', false)
+      lc.push(drain())
+      w.setNow(T0 + 15_000)
+      lc.push(reader())
+      w.env._sweep()
+      lc.push(clr._global_store._todoer.snoozed === 0)
+      w.env._on_global_store_change('clr', false)
+      lc.push(drain())
       delete w.todoerItem._global_store.notify
-      const cMuted = reader()
-      w.todoerItem._global_store.notify = { reasons: ['question', 'bogus'] }
-      check('small badge: absent or malformed notify selection yields zero', [cMuted, reader()], [0, 0])
-      w.todoerItem._global_store.notify = { reasons: ['question', 'blocked', 'proposal', 'budget', 'done', 'reply', 'item', 'checkin'] }
-      for (const it of [child, pend, dup, snz, del]) {
-        it._global_store._todoer ??= {}
-        it._global_store._todoer.bell = it._global_store._agent.state.surfaced
-      }
-      w.eval('_clear_waiting(_item("rep"), _wait_key_of(_item("rep"), "reply"))')
-      w.eval('_clear_waiting(_item("rep"), _wait_key_of(_item("rep"), "item"))')
-      w.removeItem('note')
-      w.env._on_item_change('note', '#note', '#note', true, false, false)
-      check('small badge: clearing bells and deleting item schedules void mark and reaches zero', [runBadge(), reader()], [true, 0])
-      delete w.todoerItem._global_store.notify
+      lc.push(reader())
       const withTemp = (obj, key, val) => {
         const prev = obj[key]
         if (val === undefined) delete obj[key]
@@ -44408,15 +44508,25 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         obj[key] = prev
         return out
       }
+      lc.push(withTemp(w.todoerItem._global_store, 'bells_base', undefined))
+      w.eval('_clear_waiting(_item("rep"), _wait_key_of(_item("rep"), "reply"))')
+      lc.push(reader())
+      w.eval('_clear_waiting(_item("rep"), _wait_key_of(_item("rep"), "item"))')
+      w.eval('_clear_waiting(_item("note"), _wait_key_of(_item("note"), "item"))')
+      w.removeItem('unsaved')
+      w.removeItem('clr')
+      lc.push(chg('clr', true))
+      check('badge lifecycle: create/tag/done/delete/snooze/mute/no-bells_base/zero', lc, [[true, [[]], 6], [true, [[]], 5], [true, [[]], 6], [true, [[]], 5], [true, [[]], 4], [true, [[]], 3], 3, true, [true, [[]], 4], 4, 4, 4, [true, [[]], 0]])
       check(
-        'small badge: incomplete readiness or baselines return null',
+        'small badge: incomplete readiness or baselines return strictly null',
         [
-          withTemp(w.todoerItem.store, 'reply_seen', null),
-          withTemp(w.todoerItem._global_store, 'items_base', undefined),
-          withTemp(w.win, '_server_confirmed', false),
-          withTemp(w.win, '_server_current', false),
+          withTemp(w.todoerItem.store, 'reply_seen', null) === null,
+          withTemp(w.todoerItem._global_store, 'rows_base', undefined) === null,
+          withTemp(w.todoerItem._global_store, 'items_base', undefined) === null,
+          withTemp(w.win, '_server_confirmed', false) === null,
+          withTemp(w.win, '_server_current', false) === null,
         ],
-        [null, null, null, null]
+        [true, true, true, true, true]
       )
       let probes = 0
       w.win._server_check = () => {
@@ -44429,8 +44539,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       w.setNow(T0 + 120_000)
       check(
         'small badge: >90s gap leaves last_tick/hold_until untouched with zero probes and flags badge_held',
-        [reader(), w.todoerItem.store.last_tick, w.todoerItem.store.hold_until, probes, w.todoerItem.store.badge_held],
-        [null, T0, 0, 0, true]
+        [reader() === null, w.todoerItem.store.last_tick, w.todoerItem.store.hold_until, probes, w.todoerItem.store.badge_held],
+        [true, T0, 0, 0, true]
       )
       w.env._sweep()
       const whileHeld = [probes, w.todoerItem.store.badge_held, w.tasks.has('t:badge')]
@@ -44445,7 +44555,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         [[1, true, false], false, true, [[]], 0]
       )
       const beforeBurst = calls.length
-      w.env._on_item_change('pend', '#pend', '#pend', false, false, false)
+      w.env._on_item_change('snz', '#snz', '#snz', false, false, false)
       w.env._on_item_change('del', '#del', '#del', false, false, false)
       w.env._on_global_store_change('todoer', false)
       const burstVoid = runBadge()
@@ -44454,11 +44564,11 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       const tickSched = w.tasks.has('t:badge')
       runBadge()
       w.env.document.visibilityState = 'hidden'
-      w.env._on_item_change('pend', '#pend', '#pend', false, false, false)
+      w.env._on_item_change('snz', '#snz', '#snz', false, false, false)
       const hidSched = w.tasks.has('t:badge')
       w.env.document.visibilityState = 'visible'
       delete w.win._push_badge
-      w.env._on_item_change('pend', '#pend', '#pend', false, false, false)
+      w.env._on_item_change('snz', '#snz', '#snz', false, false, false)
       const noHookSched = w.tasks.has('t:badge')
       w.win._push_badge = hook
       check(
@@ -44467,7 +44577,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         [true, [[]], true, false, false]
       )
       const savedNotifier = w.tasks.get('t:notifier')
-      w.env._on_item_change('pend', '#pend', '#pend', false, false, false)
+      w.env._on_item_change('snz', '#snz', '#snz', false, false, false)
       const savedBadgeTask = w.tasks.get('t:badge')
       w.tasks.delete('t:badge')
       w.todoerItem.deephash = 'v2'
@@ -44481,6 +44591,44 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         { staleOut, hookCallsAfterHash: calls.slice(beforeStale) },
         { staleOut: undefined, hookCallsAfterHash: [[], []] }
       )
+      async_rows.push((async () => {
+        let fails = 0
+        const rejQ = []
+        const lc2 = mkDnd({ now: T0, enqueueDoc: id => ({ id, written: new Promise((res, rej) => (fails > 0 ? (fails--, rejQ.push(() => rej(new Error('fail')))) : res(id))) }) })
+        const c2 = []
+        lc2.win._push_badge = (...a) => c2.push(a)
+        lc2.env._notifier_elected = () => false
+        const m1 = lc2.makeItem('m1', '#m1\n#todo one', { todo: true })
+        const m2 = lc2.makeItem('m2', '#m2\n#todo two', { todo: true })
+        const d1 = lc2.makeItem('d1', '#d1\n#todo del', { todo: true, state: { held: 'agent', reason: 'working' } })
+        const d2 = lc2.makeItem('d2', '#d2\n#todo del snz', { todo: true, state: { held: 'agent', reason: 'working' }, snoozed: T0 + 60_000 })
+        lc2.env._start_notifier()
+        const r2 = c2[0][0]
+        const beforeDraw = []
+        const origDraw = lc2.env._rerender_todoer_widgets
+        lc2.env._rerender_todoer_widgets = () => { beforeDraw.push(lc2.tasks.has('t:badge')); origDraw() }
+        const step = () => { const fn = lc2.tasks.get('t:badge'); lc2.tasks.delete('t:badge'); const n = c2.length; return [fn ? fn() === undefined : false, c2.slice(n), r2()] }
+        await lc2.env._enqueue_command(m1, { task: m1.saved_id, id: 'k1', kind: 'delegate', epoch: 0, at: T0 })
+        const out = [step()]
+        lc2.env._clear_pending(m1, 'wrong')
+        out.push([lc2.tasks.has('t:badge'), r2()])
+        fails = 2
+        await lc2.env._enqueue_command(m2, { task: m2.saved_id, id: 'k2', kind: 'delegate', epoch: 0, at: T0 })
+        out.push(step())
+        rejQ.shift()()
+        await new Promise(r => setImmediate(r))
+        rejQ.shift()()
+        await new Promise(r => setImmediate(r))
+        out.push(step())
+        await lc2.env._enqueue_command(d1, { task: d1.saved_id, id: 'k3', kind: 'takeback', epoch: 1, at: T0 })
+        out.push(step())
+        await lc2.env._enqueue_command(d2, { task: d2.saved_id, id: 'k4', kind: 'takeback', epoch: 1, at: T0 })
+        out.push(step())
+        d1._global_store._agent.state.acked = { k3: 'stale' }
+        lc2.env._on_global_store_change('d1', true)
+        out.push(step())
+        check('badge commands: enqueue/rollback/takeback/ack wake before redraw', [beforeDraw, out], [[true, true, true, true, true], [[true, [[]], 1], [false, 1], [true, [[]], 0], [true, [[]], 1], [true, [[]], 2], [true, [[]], 2], [true, [[]], 1]]])
+      })())
     }
   }
   // Voice mode (experimental): _inert_sections, _voice_payload, button offering/placement/look,

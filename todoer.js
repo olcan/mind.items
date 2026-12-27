@@ -15,6 +15,8 @@ const _todoer = _item('$id')
 //   positive, pastel red for negative, untinted for zero) on its row (with the score token omitted
 //   from the row's words while the item text stays untouched) and at the upper right of its
 //   targeted item (beside the snooze time when snoozed, or alone when not).
+// - `#site #todo Choose a site #decision` (trailing `#decision` on line 1, or before a final score)
+//   shows a neutral `decision` pill and ranks ahead of same-day scored outcomes.
 // - Snooze a todo by dropping it on the widget's snooze bin and picking a time; a snoozed list
 //   (`todoer_widget({snoozed: true})`, optionally filtered with `scored: true` or `scored: false`)
 //   shows them until their time, each row starting with a coarse mark of the time left in the
@@ -408,7 +410,7 @@ function _extract_template_options(options = {}) {
 // drag-and-drop widget macro
 // | `todoer_widget()` | the main list
 // | `todoer_widget({delegated: true})` | the todos the vault agent holds
-// | `todoer_widget({snoozed: true})` | the snoozed todos, until their time (add `scored: true` for scored by day then score, or `scored: false` for unscored)
+// | `todoer_widget({snoozed: true})` | the snoozed todos, until their time (add `scored: true` for local day first, then decisions (`#decision` at end of line 1), then scored by descending points; or `scored: false` for unscored)
 // | `height`, `style`, `styles`, `classes` | the widget's size and look
 // | `tags`, `storage_key` | only the todos that carry these tags too; the name a list's order is saved under
 function todoer_widget(options = {}) {
@@ -856,7 +858,8 @@ function __render(widget, widget_item) {
     // read grammar view once for score parsing, optional snoozed scored-filter, and row snippet
     const raw = typeof item.read == 'function' ? item.read() : item.text
     const score = typeof _parse_score == 'function' ? _parse_score(raw) : null
-    if (snoozed && !delegated && scored !== null && (score != null) !== scored) continue
+    const decision = typeof _parse_decision == 'function' ? _parse_decision(item, raw, score) : null
+    if (snoozed && !delegated && scored !== null && (decision != null || score != null) !== scored) continue
     // record if we have unsnoozed items to trigger a sort & save below
     if (item._global_store._todoer?.unsnoozed) have_unsnoozed = true
 
@@ -870,7 +873,7 @@ function __render(widget, widget_item) {
     const cut = {} // what the display snippet's truncation left out, read by the tooltip (_row_title)
     const text =
       typeof _display_snippet == 'function'
-        ? _display_snippet(raw, score, orig_text, orig_cut, pos, cut)
+        ? _display_snippet(raw, score, orig_text, orig_cut, pos, cut, decision)
         : (Object.assign(cut, orig_cut), orig_text)
     // a chat that became a todo: decided on the original snippet so score removal never changes
     // question detection or completion log text (see _row_question)
@@ -1005,11 +1008,11 @@ function __render(widget, widget_item) {
       div.prepend(bell, ' ')
     }
 
-    if (score) {
+    if (decision || score) {
       const pill = document.createElement('mark')
-      pill.className = score.value > 0 ? 'score pos' : score.value < 0 ? 'score neg' : 'score'
-      pill.textContent = score.text
-      pill.title = `score: ${score.text}`
+      pill.className = decision ? 'score decision' : score.value > 0 ? 'score pos' : score.value < 0 ? 'score neg' : 'score'
+      pill.textContent = decision ? 'decision' : score.text
+      pill.title = decision ? 'decision' : `score: ${score.text}`
       div.prepend(pill, ' ')
     }
 
@@ -1070,7 +1073,8 @@ function __render(widget, widget_item) {
             : snoozed_someday
               ? SNOOZE_SOMEDAY
               : Infinity,
-          value: score.value,
+          decision: decision != null,
+          value: decision ? 0 : score.value,
           until: valid_date ? snoozed_until : 0,
           id: String(item.saved_id ?? item.id),
         })
@@ -1174,9 +1178,9 @@ function __render(widget, widget_item) {
       })
       .forEach(e => list.appendChild(e))
   } else if (scored_rows) {
-    // scored snoozed list: local return day asc, score desc, stored instant asc, ordinal saved_id ?? id (someday then malformed last)
+    // scored snoozed list: local return day asc, decisions first, score desc, stored instant asc, ordinal saved_id ?? id (someday then malformed last)
     scored_rows
-      .sort((a, b) => (a.day !== b.day ? a.day - b.day : b.value - a.value || a.until - b.until || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)))
+      .sort((a, b) => (a.day !== b.day ? a.day - b.day : b.decision - a.decision || b.value - a.value || a.until - b.until || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)))
       .forEach(r => list.appendChild(r.elem))
   } else if (snoozed) {
     // reorder snooze list items based on snooze times
@@ -3237,6 +3241,7 @@ function _sync_item_meta(item = _selected_item(undefined, { mounted: false }), o
   const is_other = !!(other ?? (typeof _window_target == 'function' && _window_target()?.id != id))
   const listed = (typeof _mounted_lists == 'function' ? _mounted_lists() : []).some(w => w._delegated && w._meta?.has(id))
   const eligible = !!item.tags_visible?.includes('#todo') && !item.tags?.includes('#menu')
+  const has_dec_tag = !!item.tags_visible?.includes('#decision')
   const cached = window._todoer_meta_cache
   const can_cache = typeof item.text == 'string'
   const read_once = need_snippet => {
@@ -3246,31 +3251,34 @@ function _sync_item_meta(item = _selected_item(undefined, { mounted: false }), o
       cached.id === id &&
       cached.text === item.text &&
       cached.hash === item.hash &&
+      cached.has_dec_tag === has_dec_tag &&
       (!need_snippet || cached.snippet !== undefined)
     ) {
       return cached
     }
     const raw = typeof item.read == 'function' ? item.read() : item.text
     const score = typeof _parse_score == 'function' ? _parse_score(raw) : null
+    const decision = typeof _parse_decision == 'function' ? _parse_decision(item, raw, score) : null
     const snippet =
       need_snippet && typeof _extract_todo_snippet == 'function'
         ? (_extract_todo_snippet(item, {}, raw) || '')
         : undefined
-    const entry = { id, text: item.text, hash: item.hash, score, snippet }
+    const entry = { id, text: item.text, hash: item.hash, has_dec_tag, score, decision, snippet }
     if (can_cache) window._todoer_meta_cache = entry
     return entry
   }
   if (listed) {
     const state = _task_state(item), now = Date.now(), wake = _wake_suffix(state?.wake, now)
     const base = _age(state?.updated, now) + _stats_suffix(state?.stats) + wake
-    const score = !is_other && eligible && typeof _parse_score == 'function' ? read_once(false).score : null
-    const text = score ? `${base} · ${score.text}` : base
+    const info = !is_other && eligible && (typeof _parse_score == 'function' || typeof _parse_decision == 'function') ? read_once(false) : null
+    const tag = info?.decision ? 'decision' : info?.score?.text
+    const text = tag ? `${base} · ${tag}` : base
     // `wake: true` (a wake armed and no agent at work on the item) lets the app tint the line as the row's age mark is
     return void window._set_item_meta({ [id]: { text, title: text + '\n' + _age_title(state?.updated, state?.stats, state?.wake), ...(wake && !_busy(item, now, state) ? { wake: true } : {}) } })
   }
   if (is_other || !eligible) return void window._set_item_meta(null)
   const has_snooze = !!item._global_store?._todoer?.snoozed
-  if (!has_snooze && can_cache && !item.text.includes('\u200b')) {
+  if (!has_snooze && !has_dec_tag && can_cache && !item.text.includes('\u200b')) {
     const nl = item.text.search(/[\r\n\u2028\u2029]/)
     const first = nl < 0 ? item.text : item.text.slice(0, nl)
     if (!/<!--|^\s*```/.test(first) && !/\dp/.test(first)) return void window._set_item_meta(null)
@@ -3282,14 +3290,15 @@ function _sync_item_meta(item = _selected_item(undefined, { mounted: false }), o
     list == 'snoozed' && typeof _snooze_mark == 'function'
       ? _snooze_mark(item._global_store?._todoer, Date.now())
       : null
-  if (!mark && !info.score) return void window._set_item_meta(null)
+  const badge = info.decision ? { text: 'decision', title: 'decision' } : info.score ? { text: info.score.text, title: `score: ${info.score.text}` } : null
+  if (!mark && !badge) return void window._set_item_meta(null)
   if (mark) {
-    const text = info.score ? `${mark.text} · ${info.score.text}` : mark.text
-    const title = info.score ? `${mark.title}\nscore: ${info.score.text}` : mark.title
+    const text = badge ? `${mark.text} · ${badge.text}` : mark.text
+    const title = badge ? `${mark.title}\n${badge.title}` : mark.title
     // `wake: true` reuses the app's snooze-orange tint on `.item-meta`
     return void window._set_item_meta({ [id]: { text, title, wake: true } })
   }
-  window._set_item_meta({ [id]: { text: info.score.text, title: `score: ${info.score.text}` } })
+  window._set_item_meta({ [id]: badge })
 }
 
 // detect query changes: update buttons, announce target (or none) to partner, and sync marks
@@ -5352,7 +5361,7 @@ function _task_state(item) {
   return state && typeof state == 'object' ? state : null
 }
 
-// this tab's pending commands by item id ({id, kind}): the overlay from the enqueue until the
+// this tab's pending commands by item id ({id, kind, at?}): the overlay from the enqueue until the
 // bridge's `acked` names the id (a stale, refused, or invalidated disposition clears it too)
 const _pending_commands = () => (_todoer.store.pending ??= {})
 const SAVE_WAIT_MS = 30_000 // /delegate text waits this long for the created todo's save
@@ -5533,6 +5542,24 @@ function _parse_score(text) {
   return { value, text: value > 0 ? '+' + value : String(value), start, end }
 }
 
+// parse a line-1 trailing `#decision` tag (case-insensitive, after other content, as the last
+// token or immediately before a final parsed score); returns `{ start, end }` on `raw`, or null
+function _parse_decision(item, raw, score = null) {
+  if (!item?.tags_visible?.includes('#decision') || typeof raw != 'string' || !raw) return null
+  const nl = raw.search(/[\r\n\u2028\u2029]/)
+  const line = nl < 0 ? raw : raw.slice(0, nl)
+  if (/^[ \t]*>|^ *```|^    +[^-*+ ]/.test(line)) return null
+  let end = line.replace(/\s+$/, '').length
+  if (score && score.end === end && score.start > 0 && /\s/.test(line[score.start - 1])) {
+    end = line.slice(0, score.start).replace(/\s+$/, '').length
+  }
+  const m = /^([\s\S]*\S)\s+(#decision)$/i.exec(line.slice(0, end))
+  if (!m) return null
+  const clean = m[1].replace(/<!--.*?-->|<script\b[^>]*>.*?<\/script>|<style\b[^>]*>.*?<\/style>/gi, '')
+  if (/<!--|<script\b|<style\b/i.test(clean) || !/\S/.test(clean)) return null
+  return { start: end - m[2].length, end }
+}
+
 // strip the parsed score span `[start, end)` from a display snippet while preserving a separating
 // space so tag boundaries (todo and hidden tags) and adjacent tokens are never merged
 function _strip_score_span(text, start, end) {
@@ -5563,14 +5590,26 @@ function _strip_score_span(text, start, end) {
 // omitting the parsed line-1 score span for display only with zero extra tag scans. Preserves the
 // original side unless a bare tag alone precedes the todo tag with the score right after the todo
 // tag followed by title text (repairing bare-name `-2p forecast` rows without altering markers or logs)
-function _display_snippet(raw, score, orig_text, orig_cut, pos, disp_cut) {
-  if (!score || !pos || typeof raw != 'string') {
+function _display_snippet(raw, score, orig_text, orig_cut, pos, disp_cut, decision = null) {
+  const spans = [score, decision].filter(Boolean).sort((a, b) => b.start - a.start)
+  if (!spans.length || !pos || typeof raw != 'string') {
     Object.assign(disp_cut, orig_cut)
     return orig_text
   }
-  const token = raw.slice(score.start, score.end)
+  const strip = (text, shift, min, max, cap = Infinity) => {
+    for (const sp of spans) {
+      if (sp.end > cap) continue
+      const s = sp.start + shift
+      const e = sp.end + shift
+      if (s >= min && e <= Math.min(max, text.length) && text.slice(s, e) === raw.slice(sp.start, sp.end)) {
+        text = _strip_score_span(text, s, e)
+      }
+    }
+    return text
+  }
   const off = pos.todo_offset
   if (
+    score &&
     !pos.use_suffix &&
     score.start > off + 5 &&
     /^[ \t]+$/.test(raw.slice(off + 5, score.start)) &&
@@ -5578,11 +5617,7 @@ function _display_snippet(raw, score, orig_text, orig_cut, pos, disp_cut) {
     /\S/.test(raw.slice(score.end))
   ) {
     let text = _without_log(raw.substring(off)).split(CHAT_DELIMITER, 1)[0].trimEnd()
-    const rel_start = score.start - off
-    const rel_end = score.end - off
-    if (rel_start >= 0 && rel_end <= text.length && text.slice(rel_start, rel_end) === token) {
-      text = _strip_score_span(text, rel_start, rel_end)
-    }
+    text = strip(text, -off, 0, text.length)
     if (_visible(text).replace(/\s+/g, ' ').trim() != '#todo') {
       if (text.length > 200) {
         const cutoff = text.substr(200).search(/\s/)
@@ -5595,24 +5630,8 @@ function _display_snippet(raw, score, orig_text, orig_cut, pos, disp_cut) {
     }
   }
   Object.assign(disp_cut, orig_cut)
-  if (pos.use_suffix) {
-    const rel_start = score.start - off
-    const rel_end = score.end - off
-    const limit = orig_cut.tail ? orig_text.length - 2 : orig_text.length
-    if (rel_start >= 0 && rel_end <= limit && orig_text.slice(rel_start, rel_end) === token) {
-      return _strip_score_span(orig_text, rel_start, rel_end)
-    }
-    return orig_text
-  }
-  if (score.end > off) return orig_text
-  const shift = orig_cut.head ? 2 - orig_cut.head.length : 0
-  const rel_start = score.start + shift
-  const rel_end = score.end + shift
-  const min_start = orig_cut.head ? 2 : 0
-  if (rel_start >= min_start && rel_end <= orig_text.length && orig_text.slice(rel_start, rel_end) === token) {
-    return _strip_score_span(orig_text, rel_start, rel_end)
-  }
-  return orig_text
+  if (pos.use_suffix) return strip(orig_text, -off, 0, orig_cut.tail ? orig_text.length - 2 : orig_text.length)
+  return strip(orig_text, orig_cut.head ? 2 - orig_cut.head.length : 0, orig_cut.head ? 2 : 0, orig_text.length, off)
 }
 
 // the rendered cost (the twin of the vault's format_money, design 9.6): the known sum, `+?`
@@ -5881,6 +5900,7 @@ async function _enqueue_command(item, command, retry_id = null) {
   // newer take-back must not be replaced by an older delegate's transport)
   if (!retry_id) {
     _pending_commands()[item.id] = command.kind == 'delegate' ? { id: command.id, kind: command.kind, at: command.at } : { id: command.id, kind: command.kind }
+    _badge_schedule()
     _rerender_todoer_widgets()
   }
   enqueued.written.catch(e => {
@@ -5899,6 +5919,7 @@ function _clear_pending(item, command_id) {
   const pending = _pending_commands()
   if (pending[item.id]?.id != command_id) return
   delete pending[item.id]
+  _badge_schedule()
   _rerender_todoer_widgets()
 }
 
@@ -9261,52 +9282,23 @@ function _release_notifier() {
   }
 }
 
-// validated saved /notify reason set from `#todoer`'s root `notify.reasons`, or null when muted/malformed
-function _badge_reasons(store = _todoer._global_store) {
-  const notify = store?.notify
-  const reasons = notify && typeof notify == 'object' && !Array.isArray(notify) ? notify.reasons : null
-  if (!Array.isArray(reasons) || !reasons.length) return null
-  const out = new Set()
-  for (const r of reasons) {
-    if (typeof r != 'string' || !NOTIFY_REASONS.includes(r)) return null
-    out.add(r)
-  }
-  return out
-}
-
-// distinct saved items with an uncleared bell of a selected /notify kind, or null while unready
+// size of one plain main todoer list (main todos plus waiting reply/item rows), or null while unready
 function _badge_count() {
   if (!_todoer.store?.reply_seen) return null
   const kept = _todoer._global_store
-  if (!kept?.rows_base || !kept.bells_base || !kept.items_base) return null
+  if (!kept?.rows_base || !kept.items_base) return null
   if (!_corpus_current(window)) return null
   if (_talk_alt_held()) {
     _todoer.store.badge_held = true
     return null
   }
   _todoer.store.badge_held = false
-  const selected = _badge_reasons(kept)
-  if (!selected) return 0
-  const seen = new Set()
+  let count = 0
   for (const item of _items()) {
-    const saved_id = item?.saved_id
-    if (typeof saved_id != 'string' || !saved_id || seen.has(saved_id)) continue
-    if (item.tags_visible?.includes('#todo')) {
-      if (item.tags?.includes('#menu')) continue
-      const state = _task_state(item)
-      const parent_item = state?.parent ? _item(state.parent, { silent: true }) : null
-      const parent_state = parent_item ? _task_state(parent_item) : null
-      const kind = _bell(item, state, _task_list(state, null, parent_state))
-      if (!kind || !selected.has(kind)) continue
-      if (!_extract_todo_snippet(item)) continue
-      seen.add(saved_id)
-      continue
-    }
-    const kind = _waits(item)
-    if (!kind || !selected.has(kind)) continue
-    seen.add(saved_id)
+    const listed = item.tags_visible?.includes('#todo') ? _todo_list(item) == 'main' : !!_waits(item)
+    if (listed) count++
   }
-  return seen.size
+  return count
 }
 
 function _badge_register() {
