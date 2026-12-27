@@ -1820,6 +1820,7 @@ const token_rows = async () => {
         __recorded_commands: out.commands,
         window: {}, hostname: 'invalid', isSharedOrigin: () => shared, specialTagFunctions: [],
         items: [], idsFromLabel: new Map(), indexFromId: new Map(), tempIdFromSavedId: new Map(),
+        hideIndex: 0, // onEditorDone raises the cutoff on the first local insertion
         user: { uid: 'test' }, sessionCounter: 0, readonly: true,
         localStorage: { getItem: k => ls.get(k) ?? null, setItem: (k, v) => ls.set(k, v), removeItem: k => ls.delete(k) },
         eventKey: ek_ctx.eventKey, editorText: '', sessionHistory: [], sessionHistoryIndex: 0,
