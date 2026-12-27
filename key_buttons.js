@@ -424,6 +424,12 @@ const key_buttons_done_state = element => {
   }
 }
 
+// MindBox clear parity (Editor.svelte: `text.length === 0`, dimmed and inert when empty)
+const key_buttons_clear_empty = element =>
+  element?.tagName == 'TEXTAREA' &&
+  element.id === 'textarea-mindbox' &&
+  (typeof element.value != 'string' || element.value.length === 0)
+
 // how far the page has to scroll (px, down the page; negative: up) for a line of text to be
 // clear of the keyboard: the line's top and bottom and the view are in the window's own
 // coordinates (what getBoundingClientRect gives, and the visual viewport's offset), `reserve`
@@ -1653,6 +1659,7 @@ function key_buttons_create() {
     if (spec.action == 'clear' && !box_pair) {
       return key_buttons_dropped(spec.name, 'clear acts only in the top box')
     }
+    if (spec.action == 'clear' && key_buttons_clear_empty(active)) return
     if ((spec.insert || is_box_action) && composing.has(active)) {
       return key_buttons_dropped(spec.name, 'composition is in progress')
     }
@@ -1828,9 +1835,11 @@ function key_buttons_create() {
     'Keys above the keyboard'
   ))
   const done_btn = [...keys.children].find(b => b.dataset.key == 'done') ?? null
+  const clear_btn = [...keys.children].find(b => b.dataset.key == KEY_BUTTONS_KEYBOARD_CLEAR.name) ?? null
   let done_create = false
   let done_dim = false
   let done_disabled = false
+  let clear_dim = false
   const refresh_done = (active = document.activeElement) => {
     if (!done_btn) return
     const { empty, dim } = key_buttons_done_state(active)
@@ -1842,6 +1851,15 @@ function key_buttons_create() {
       done_disabled = empty
       if (empty) done_btn.setAttribute('aria-disabled', 'true')
       else done_btn.removeAttribute?.('aria-disabled')
+    }
+    if (clear_btn) {
+      const clear_empty = !clear_btn.hidden && key_buttons_clear_empty(active)
+      if (clear_empty !== clear_dim) {
+        clear_dim = clear_empty
+        clear_btn.classList[clear_empty ? 'add' : 'remove']('dim')
+        if (clear_empty) clear_btn.setAttribute('aria-disabled', 'true')
+        else clear_btn.removeAttribute?.('aria-disabled')
+      }
     }
   }
   // the reload button: a press reloads the page, through self.reload. It can take the focus, as

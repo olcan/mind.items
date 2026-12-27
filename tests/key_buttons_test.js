@@ -9857,7 +9857,7 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
           { t: 60, type: 'pointerup', target: 'clear', pointerId: 2 },
           // delayed physical click absorbed quietly
           { t: 70, type: 'click', target: 'clear', mode: 'webkit' },
-          // tap Clear on empty box -> still calls method once (no-op returning false)
+          // tap Clear on empty box -> inert (no call of _mindbox_clear)
           { t: 100, type: 'pointerdown', target: 'clear', pointerId: 3 },
           { t: 120, type: 'pointerup', target: 'clear', pointerId: 3 },
           // tap Create (done) -> sends one Shift+Enter (4 events: Shift down, Enter down, Enter up, Shift up)
@@ -10106,7 +10106,7 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
       }
 
       const expSuite = {
-        basic: [true, true, ['hello', 0, 0], '', 2, 1, 4],
+        basic: [true, true, ['hello', 0, 0], '', 1, 1, 4],
         dupRes: [1, 1],
         mix: [['/', 1], ['', 1], ['', 1]],
         guards: [['stay', 0, 0, 4], ['', 1, 1]],
@@ -11001,6 +11001,176 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
             { onEmptyItem: [true, 'true', true], onEmptyBox: [false, null, true], sent: 4 },
             { onEmptyItem: [true, 'true', true], onEmptyBox: [false, null, true], sent: 4 },
           ]
+        )
+
+        const runClearParity = pageMode => {
+          const e = mkFastEnv({ pageMode, hasClear: true })
+          const clr = e.btn('clear')
+          const dn = e.btn('done')
+          const claims = []
+          e.w._haptic = Object.assign(
+            k => !!claims.push(['direct', k]),
+            { claim: (b, ev, k) => !!claims.push([b?.dataset?.key ?? null, ev?.type ?? null, k]) }
+          )
+          const origClear = e.w._mindbox_clear
+          e.w._mindbox_clear = () => {
+            const ok = origClear()
+            if (ok) e.dispatch('input', e.boxEd)
+            return ok
+          }
+          const snap = () => [clr.classList.contains('dim'), clr.getAttribute('aria-disabled')]
+          const doneSnap = () => [dn.classList.contains('dim'), dn.getAttribute('aria-disabled')]
+          let baseClears = 0
+          const take = () => {
+            const c = e.clearCalls() - baseClears
+            baseClears = e.clearCalls()
+            return [c, claims.splice(0).length]
+          }
+          const tap = (t, pointerId, mid) =>
+            drive(e, [
+              { t, type: 'pointerdown', target: 'clear', pointerId },
+              ...(mid ? [{ t: t + 10, fn: mid }] : []),
+              { t: t + 20, type: 'pointerup', target: 'clear', pointerId },
+            ])
+          const pressAll = (t, pid) => {
+            tap(t, pid)
+            drive(e, [
+              { t: t + 40, type: 'click', target: 'clear', mode: 'assistive' },
+              { t: t + 60, type: 'click', target: 'clear', mode: 'code' },
+            ])
+          }
+
+          // 1. Empty box: dim & aria-disabled; pointer, assistive & code each make 0 clears, 0 claims, 0 events
+          e.doc.activeElement = e.boxEd
+          e.boxEd.value = ''
+          e.ctrl.show()
+          const emptyBefore = snap()
+          pressAll(0, 1)
+          const empty = [emptyBefore, ...take(), e.boxEd.got.length, e.warns.length, snap()]
+
+          // 2. One char & 3. One space (length 0 test, NOT Done's whitespace test)
+          const liveCase = (val, t, pid) => {
+            e.boxEd.value = val
+            e.dispatch('input', e.boxEd)
+            const before = snap()
+            tap(t, pid)
+            return [before, e.boxEd.value, ...take(), snap()]
+          }
+          const oneChar = liveCase('a', 80, 2)
+          const space = liveCase(' ', 120, 3)
+
+          // 4. Mid-tap change both ways: text arrives -> acts; text goes -> does nothing
+          tap(160, 4, () => (e.boxEd.value = 'x'))
+          const midArrive = [e.boxEd.value, ...take(), snap()]
+          e.boxEd.value = 'x'
+          e.dispatch('input', e.boxEd)
+          tap(200, 5, () => (e.boxEd.value = ''))
+          const midGone = [e.boxEd.value, ...take(), e.boxEd.got.length]
+
+          // 5. Stale look both ways: dim over silently filled -> acts; bright over silently emptied -> inert
+          e.boxEd.value = ''
+          e.ctrl.show()
+          e.boxEd.value = 'filled'
+          const sdLook = snap()
+          tap(240, 6)
+          const sdPtr = take()
+          const sdClicks = ['assistive', 'code'].map((mode, i) => {
+            e.boxEd.value = 'filled'
+            drive(e, [{ t: 280 + i * 20, type: 'click', target: 'clear', mode }])
+            return take()
+          })
+          e.boxEd.value = 'filled'
+          e.ctrl.show()
+          e.boxEd.value = ''
+          const sbLook = snap()
+          pressAll(320, 7)
+          const staleBright = [sbLook, ...take(), e.boxEd.got.length]
+
+          // 6. Item editor (no clear key shown): 0 clear writes; Done states unchanged
+          const spy = spyDoneWrites(clr)
+          e.boxEd.value = 'filled'
+          e.ctrl.show()
+          spy.reset()
+          e.doc.activeElement = e.itemEd
+          e.itemEd.value = ''
+          e.ctrl.show()
+          const itemEmpty = [clr.hidden, snap(), doneSnap()]
+          e.dispatch('input', e.itemEd)
+          e.tick()
+          e.itemEd.value = 'text'
+          e.dispatch('input', e.itemEd)
+          const itemText = doneSnap()
+          e.item.saving = true
+          e.tick()
+          const itemSaving = doneSnap()
+          e.item.saving = false
+          e.tick()
+          const itemEd = [itemEmpty, itemText, itemSaving, doneSnap(), spy.counts()]
+
+          // 7. Writes only on change across show, input, and tick
+          const step = (fn, withReads = true) => {
+            spy.reset()
+            e.resetReads()
+            e.resetScans()
+            fn()
+            return withReads ? [snap(), spy.counts(), e.reads(), e.itemsScans()] : [snap(), spy.counts(), e.itemsScans()]
+          }
+          e.doc.activeElement = e.boxEd
+          e.boxEd.value = ''
+          e.ctrl.show()
+          const writes = [
+            step(() => {
+              e.ctrl.show()
+              e.dispatch('input', e.boxEd)
+              e.tick()
+            }, false),
+            step(() => {
+              e.boxEd.value = ' '
+              e.dispatch('input', e.boxEd)
+            }),
+            step(() => {
+              e.boxEd.value = ' a'
+              e.dispatch('input', e.boxEd)
+              e.tick()
+              e.ctrl.show()
+            }, false),
+            step(() => {
+              e.boxEd.value = ''
+              e.tick()
+            }),
+            step(() => e.tick()),
+            step(() => {
+              e.boxEd.value = 'z'
+              e.tick()
+            }),
+          ]
+
+          const intervals = e.intervals()
+          e.ctrl.dispose()
+          return { empty, oneChar, space, midTap: [midArrive, midGone], staleDim: [sdLook, sdPtr, ...sdClicks], staleBright, itemEd, writes, intervals }
+        }
+        const expClearParity = {
+          empty: [[true, 'true'], 0, 0, 0, 0, [true, 'true']],
+          oneChar: [[false, null], '', 1, 1, [true, 'true']],
+          space: [[false, null], '', 1, 1, [true, 'true']],
+          midTap: [['', 1, 1, [true, 'true']], ['', 0, 0, 0]],
+          staleDim: [[true, 'true'], [1, 1], [1, 1], [1, 1]],
+          staleBright: [[false, null], 0, 0, 0],
+          itemEd: [[true, [false, null], [true, 'true']], [false, null], [true, null], [false, null], [0, 0]],
+          writes: [
+            [[true, 'true'], [0, 0], 0],
+            [[false, null], [1, 1], 0, 0],
+            [[false, null], [0, 0], 0],
+            [[true, 'true'], [1, 1], 0, 0],
+            [[true, 'true'], [0, 0], 0, 0],
+            [[false, null], [1, 1], 0, 0],
+          ],
+          intervals: 1,
+        }
+        check(
+          'MindBox Clear empty parity (kb_clear): empty dim+inert (pointer/assistive/code), 1-char & space live, mid-tap & stale both ways, item editor 0 writes, write-only-changed across show/input/tick (Body & Page)',
+          [runClearParity(false), runClearParity(true)],
+          [expClearParity, expClearParity]
         )
       }
     }
