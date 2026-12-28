@@ -5901,17 +5901,17 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     mainBody.rows.dn.logText, scCtx._todo_log_text(tDN, false), mainBody.rows.do.logText, scCtx._todo_log_text(tDO, false),
     selectCalls, 'dp0' in mainBody.rows || 'dp0' in snzAll.rows, decReads,
   ], [
-    [['age', '4h', '12/22/2026, 11:30:00 PM', false], ['score decision', 'decision', 'decision', false]], { innerHTML: 0, innerText: 0, textContent: 1 },
+    [['age', '4h', '12/22/2026, 11:30:00 PM', false], ['score decision', '', 'decision', false]], { innerHTML: 0, innerText: 0, textContent: 1 },
     '<mark>#site</mark> <mark>#todo</mark> Choose a site', false, '<mark>#siteb</mark> <mark>#todo</mark> forecast', false,
-    '<mark>#todo</mark> pick vendor', '<mark>#siteh</mark> <mark>#todo</mark> pick host', [['age', '1h'], ['score decision', 'decision']], true,
+    '<mark>#todo</mark> pick vendor', '<mark>#siteh</mark> <mark>#todo</mark> pick host', [['age', '1h'], ['score decision', '']], true,
     '#todo Choose a site #decision', '#todo Choose a site #decision', '#todo pick vendor #decision 0p', '#todo pick vendor #decision 0p',
     [['dn', '#todo Choose a site #decision'], ['do', '#todo pick vendor #decision 0p']], false, [1, 1, 1, 0],
   ])
-  check('decision owner rows: prefix forms keep one label, Choose a site #todo, one neutral decision pill',
+  check('decision owner rows: prefix forms keep one label, Choose a site #todo, one decision pill without text',
     ['ow0', 'ow1'].map(id => [mainBody.rows[id].bodyHtml, mainBody.rows[id].marks.map(m => [m.cls, m.text, m.title, m.onclick])]),
     [
-      ['&lrm;<mark>#site</mark> Choose a site <mark>#todo</mark>', [['score decision', 'decision', 'decision', false]]],
-      ['&lrm;<mark>#site</mark> Choose a site <mark>#todo</mark>', [['score decision', 'decision', 'decision', false]]],
+      ['&lrm;<mark>#site</mark> Choose a site <mark>#todo</mark>', [['score decision', '', 'decision', false]]],
+      ['&lrm;<mark>#site</mark> Choose a site <mark>#todo</mark>', [['score decision', '', 'decision', false]]],
     ]
   )
   // Completion log preserved (mounted _log_text matches BOTH literal original and _todo_log_text,

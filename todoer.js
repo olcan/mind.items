@@ -16,7 +16,8 @@ const _todoer = _item('$id')
 //   from the row's words while the item text stays untouched) and at the upper right of its
 //   targeted item (beside the snooze time when snoozed, or alone when not).
 // - `#site #todo Choose a site #decision` (trailing `#decision` on line 1, or before a final score)
-//   shows a neutral `decision` pill and ranks ahead of same-day scored outcomes.
+//   shows a decision pill (a violet glyph, with the word as its title) and ranks ahead of same-day
+//   scored outcomes.
 // - Snooze a todo by dropping it on the widget's snooze bin and picking a time; a snoozed list
 //   (`todoer_widget({snoozed: true})`, optionally filtered with `scored: true` or `scored: false`)
 //   shows them until their time, each row starting with a coarse mark of the time left in the
@@ -1011,8 +1012,13 @@ function __render(widget, widget_item) {
     if (decision || score) {
       const pill = document.createElement('mark')
       pill.className = decision ? 'score decision' : score.value > 0 ? 'score pos' : score.value < 0 ? 'score neg' : 'score'
-      pill.textContent = decision ? 'decision' : score.text
+      // a decision's pill carries no text: the widget's style draws its glyph (mark.score.decision)
+      pill.textContent = decision ? '' : score.text
       pill.title = decision ? 'decision' : `score: ${score.text}`
+      if (decision) {
+        pill.setAttribute('role', 'img')
+        pill.setAttribute('aria-label', pill.title)
+      }
       div.prepend(pill, ' ')
     }
 
