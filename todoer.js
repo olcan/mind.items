@@ -16,8 +16,15 @@ const _todoer = _item('$id')
 //   from the row's words while the item text stays untouched) and at the upper right of its
 //   targeted item (beside the snooze time when snoozed, or alone when not).
 // - `#site #todo Choose a site #decision` (trailing `#decision` on line 1, or before a final score)
-//   shows a decision pill (a violet glyph, with the word as its title) and ranks ahead of same-day
-//   scored outcomes.
+//   shows a decision pill (a violet fork glyph, with `decision` as its title) and ranks ahead of
+//   same-day scored outcomes. An optional whitespace-delimited `(stake:<num>)` group immediately
+//   before `#decision` on line 1 — lowercase `stake:`, unsigned finite decimal with at most two
+//   fractional digits and safe scaled hundredths (`0`, `0.3`, `0.34`, `1.20`), no internal spaces,
+//   no duplicate group, outside code/links/tags/inert/comments/quotes — shows the number formatted
+//   to two fractional digits beside the fork (accessible name `Decision stake 0.34 points`), omits
+//   the accepted group from row words alone, and ranks measured decisions by stake descending (zero
+//   included) ahead of bare decisions within each local return day. Any malformed, signed,
+//   duplicate, or misplaced group stays literal under the legacy interpretation.
 // - Snooze a todo by dropping it on the widget's snooze bin and picking a time; a snoozed list
 //   (`todoer_widget({snoozed: true})`, optionally filtered with `scored: true` or `scored: false`)
 //   shows them until their time, each row starting with a coarse mark of the time left in the
@@ -411,7 +418,7 @@ function _extract_template_options(options = {}) {
 // drag-and-drop widget macro
 // | `todoer_widget()` | the main list
 // | `todoer_widget({delegated: true})` | the todos the vault agent holds
-// | `todoer_widget({snoozed: true})` | the snoozed todos, until their time (add `scored: true` for local day first, then decisions (`#decision` at end of line 1), then scored by descending points; or `scored: false` for unscored)
+// | `todoer_widget({snoozed: true})` | the snoozed todos, until their time (add `scored: true` for local day first, then decisions (`(stake:0.34) #decision` by stake descending, zero included, then bare `#decision` at end of line 1), then scored by descending points; or `scored: false` for unscored)
 // | `height`, `style`, `styles`, `classes` | the widget's size and look
 // | `tags`, `storage_key` | only the todos that carry these tags too; the name a list's order is saved under
 function todoer_widget(options = {}) {
@@ -1012,9 +1019,14 @@ function __render(widget, widget_item) {
     if (decision || score) {
       const pill = document.createElement('mark')
       pill.className = decision ? 'score decision' : score.value > 0 ? 'score pos' : score.value < 0 ? 'score neg' : 'score'
-      // a decision's pill carries no text: the widget's style draws its glyph (mark.score.decision)
-      pill.textContent = decision ? '' : score.text
-      pill.title = decision ? 'decision' : `score: ${score.text}`
+      // a bare decision's pill carries no text (the widget's style draws its fork glyph); a
+      // measured decision shows its formatted stake beside the fork with a full accessible name
+      pill.textContent = decision ? (decision.stake ? ' ' + decision.stake.text : '') : score.text
+      pill.title = decision
+        ? decision.stake
+          ? `Decision stake ${decision.stake.text} points`
+          : 'decision'
+        : `score: ${score.text}`
       if (decision) {
         pill.setAttribute('role', 'img')
         pill.setAttribute('aria-label', pill.title)
@@ -1079,8 +1091,8 @@ function __render(widget, widget_item) {
             : snoozed_someday
               ? SNOOZE_SOMEDAY
               : Infinity,
-          decision: decision != null,
-          value: decision ? 0 : score.value,
+          rank: decision ? (decision.stake ? 0 : 1) : 2,
+          value: decision ? (decision.stake ? decision.stake.value : 0) : score.value,
           until: valid_date ? snoozed_until : 0,
           id: String(item.saved_id ?? item.id),
         })
@@ -1184,9 +1196,9 @@ function __render(widget, widget_item) {
       })
       .forEach(e => list.appendChild(e))
   } else if (scored_rows) {
-    // scored snoozed list: local return day asc, decisions first, score desc, stored instant asc, ordinal saved_id ?? id (someday then malformed last)
+    // scored snoozed list: local return day asc, measured decisions (stake desc, zero included), bare decisions, outcomes (score desc), stored instant asc, ordinal saved_id ?? id (someday then malformed last)
     scored_rows
-      .sort((a, b) => (a.day !== b.day ? a.day - b.day : b.decision - a.decision || b.value - a.value || a.until - b.until || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)))
+      .sort((a, b) => (a.day !== b.day ? a.day - b.day : a.rank - b.rank || b.value - a.value || a.until - b.until || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)))
       .forEach(r => list.appendChild(r.elem))
   } else if (snoozed) {
     // reorder snooze list items based on snooze times
@@ -5502,15 +5514,11 @@ function _snooze_mark(store, now = Date.now()) {
 // end }` where `text` is formatted purely from the parsed number (`+3`, `-2`, `0`), never a slice
 // of `text`, and `start`/`end` locate the token on line 1 for row-display removal, or null when
 // no valid token stands on line 1.
-function _parse_score(text) {
-  if (typeof text != 'string' || !text) return null
-  const nl = text.search(/[\r\n\u2028\u2029]/)
-  let line = nl < 0 ? text : text.slice(0, nl)
-  if (!/\dp/.test(line)) return null
+// mask inert-region placeholders, inline code spans, markdown/wiki/bare/html links, and tags on
+// a single line with equal-length sentinels so match indices stay aligned with the original line
+function _mask_line(line) {
   const mask = s => '\x01'.repeat(s.length)
-  // strip inert-region placeholders from item.read() with equal-length sentinels
   line = line.replace(/⟦[^⟧]*⟧/g, mask)
-  // strip inline code spans (matching backtick runs; an unclosed run stays literal)
   if (line.includes('`')) {
     let out = ''
     for (let i = 0; i < line.length; ) {
@@ -5530,14 +5538,20 @@ function _parse_score(text) {
     }
     line = out
   }
-  // mask markdown links, wiki links, bare urls, html anchors, and tags with same-length
-  // non-boundary sentinels so adjacent text stays attached and match indices align with `text`
-  line = line
+  return line
     .replace(/\[(?:\\.|[^\[\]\\]|\[(?:\\.|[^\[\]\\])*\])*\]\((?:\\.|[^()\\]|\([^()]*\))*\)/g, mask)
     .replace(/!?\[\[[^\]\r\n]+\]\]/g, mask)
     .replace(/(^|[\s(])([a-z][-a-z0-9+.]*:\/\/[^\s)"]+)/gi, (_, pre, body) => pre + mask(body))
     .replace(/<a\b[^>]*>.*?<\/a>/gi, mask)
     .replace(/(^|[\s(])(#[^#\s<>&?!,.;:"'`(){}\[\]]+)/g, (_, pre, body) => pre + mask(body))
+}
+
+function _parse_score(text) {
+  if (typeof text != 'string' || !text) return null
+  const nl = text.search(/[\r\n\u2028\u2029]/)
+  let line = nl < 0 ? text : text.slice(0, nl)
+  if (!/\dp/.test(line)) return null
+  line = _mask_line(line)
   const match = /(?:^|([\s;]))(([+-]?(?:\d+(?:\.\d+)?|\.\d+))p)(?=[\s,;:]|\.(?=[\s]|$)|$)/.exec(line)
   if (!match) return null
   const raw = Number(match[3])
@@ -5549,7 +5563,12 @@ function _parse_score(text) {
 }
 
 // parse a line-1 trailing `#decision` tag (case-insensitive, after other content, as the last
-// token or immediately before a final parsed score); returns `{ start, end }` on `raw`, or null
+// token or immediately before a final parsed score) and an optional immediately preceding
+// whitespace-delimited `(stake:<num>)` group (lowercase `stake:`, unsigned finite decimal with at
+// most two fractional digits and safe scaled hundredths, no internal spaces, no duplicate group,
+// outside masked code/links/tags/inert/comments/quotes); returns `{ start, end, stake }` on `raw`
+// where `stake` is `{ value, text, start, end }` (hundredths integer, 2-dp text) or `null`, or
+// `null` when line 1 is not a decision
 function _parse_decision(item, raw, score = null) {
   if (!item?.tags_visible?.includes('#decision') || typeof raw != 'string' || !raw) return null
   const nl = raw.search(/[\r\n\u2028\u2029]/)
@@ -5561,9 +5580,24 @@ function _parse_decision(item, raw, score = null) {
   }
   const m = /^([\s\S]*\S)\s+(#decision)$/i.exec(line.slice(0, end))
   if (!m) return null
-  const clean = m[1].replace(/<!--.*?-->|<script\b[^>]*>.*?<\/script>|<style\b[^>]*>.*?<\/style>/gi, '')
+  const strip_html = s => s.replace(/<!--.*?-->|<script\b[^>]*>.*?<\/script>|<style\b[^>]*>.*?<\/style>/gi, '')
+  const clean = strip_html(m[1])
   if (/<!--|<script\b|<style\b/i.test(clean) || !/\S/.test(clean)) return null
-  return { start: end - m[2].length, end }
+  const dec = { start: end - m[2].length, end, stake: null }
+  const masked = _mask_line(
+    m[1].replace(/<!--.*?-->|<script\b[^>]*>.*?<\/script>|<style\b[^>]*>.*?<\/style>/gi, s => '\x01'.repeat(s.length))
+  )
+  const sm = /^([\s\S]*\S)\s+(\(stake:(?:(\d+)(?:\.(\d{1,2}))?|\.(\d{1,2}))\))$/.exec(masked)
+  if (!sm) return dec
+  if (!/\S/.test(strip_html(m[1].slice(0, sm[1].length)))) return dec
+  if (/(?:^|\s)\(stake:[^)\s]*\)(?=\s|$)/.test(sm[1])) return dec
+  const whole_str = sm[3] ?? '0'
+  const frac_str = (sm[4] ?? sm[5] ?? '').padEnd(2, '0')
+  const value = Number(whole_str + frac_str)
+  if (!Number.isSafeInteger(value) || !Number.isSafeInteger(value * 100)) return dec
+  const text = `${Math.floor(value / 100)}.${String(value % 100).padStart(2, '0')}`
+  dec.stake = { value, text, start: masked.length - sm[2].length, end: masked.length }
+  return dec
 }
 
 // strip the parsed score span `[start, end)` from a display snippet while preserving a separating
@@ -5597,7 +5631,7 @@ function _strip_score_span(text, start, end) {
 // original side unless a bare tag alone precedes the todo tag with the score right after the todo
 // tag followed by title text (repairing bare-name `-2p forecast` rows without altering markers or logs)
 function _display_snippet(raw, score, orig_text, orig_cut, pos, disp_cut, decision = null) {
-  const spans = [score, decision].filter(Boolean).sort((a, b) => b.start - a.start)
+  const spans = [score, decision, decision?.stake].filter(Boolean).sort((a, b) => b.start - a.start)
   if (!spans.length || !pos || typeof raw != 'string') {
     Object.assign(disp_cut, orig_cut)
     return orig_text
