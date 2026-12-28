@@ -346,6 +346,21 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  /* on a narrow row that already carries both an age/countdown mark and a bell, give up the
+     secondary chance mark first so the stake, bell, #todo tag and first useful word stay whole;
+     bound extreme multi-digit stakes (beyond 100.00) with an ellipsis while keeping the fork glyph
+     and baseline alignment (`overflow: clip` keeps the text baseline under `align-items: baseline`) */
+  @media (max-width: 360px) {
+    #widget .list-item:has(> mark.age):has(> mark.waits) > mark.score.decision + mark.score {
+      display: none;
+    }
+    #widget .list-item:is(.rtl, .ltr):has(> mark.age):has(> mark.waits) > mark.score.decision {
+      box-sizing: border-box;
+      max-width: 10.1ch;
+      overflow: clip;
+      text-overflow: ellipsis;
+    }
+  }
   #widget.dragging .list-item {
     cursor: grabbing;
   }

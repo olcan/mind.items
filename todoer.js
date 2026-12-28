@@ -17,14 +17,24 @@ const _todoer = _item('$id')
 //   targeted item (beside the snooze time when snoozed, or alone when not).
 // - `#site #todo Choose a site #decision` (trailing `#decision` on line 1, or before a final score)
 //   shows a decision pill (a violet fork glyph, with `decision` as its title) and ranks ahead of
-//   same-day scored outcomes. An optional whitespace-delimited `(stake:<num>)` group immediately
-//   before `#decision` on line 1 — lowercase `stake:`, unsigned finite decimal with at most two
-//   fractional digits and safe scaled hundredths (`0`, `0.3`, `0.34`, `1.20`), no internal spaces,
-//   no duplicate group, outside code/links/tags/inert/comments/quotes — shows the number formatted
-//   to two fractional digits beside the fork (accessible name `Decision stake 0.34 points`), omits
-//   the accepted group from row words alone, and ranks measured decisions by stake descending (zero
-//   included) ahead of bare decisions within each local return day. Any malformed, signed,
-//   duplicate, or misplaced group stays literal under the legacy interpretation.
+//   same-day scored outcomes. An optional whitespace-delimited `(stake:<num>)` or
+//   `(stake:<num>,odds:<pct>%)` group immediately before `#decision` on line 1 — lowercase `stake:`
+//   with an unsigned finite decimal of at most two fractional digits (`0`, `0.3`, `0.34`, `1.20`)
+//   up to ceiling `900719925474.09` (requiring safe `hundredths * 100` so integer `stake * chance`
+//   stays safe), optional `,odds:<pct>%` with a whole percentage `0`–`100`, no internal spaces, no
+//   duplicate or conflicting group, outside masked code/links/tags/inert/comments — shows the
+//   stake formatted to two fractional digits beside the fork (accessible name `Decision stake 0.49
+//   points`), shows `odds` when present as a second `.score` mark beside it (`14%`, `role="img"`,
+//   title and accessible name `14 percent chance of coming up`; no second mark without `odds`),
+//   omits the accepted group from row words alone, and ranks measured decisions by descending
+//   integer `stake * chance` (100% when `odds` omitted, explicit 0% kept) then descending plain
+//   `stake` ahead of bare decisions within each local return day. Quote handling is conservative
+//   (no prose quotation parser): a directly quoted group is rejected, and an earlier unmasked
+//   standalone `(stake:...)` or `(odds:...)` on line 1 counts as a duplicate (use inline code for
+//   examples). Any malformed, signed, out-of-range, duplicate, conflicting, misplaced, or unbuilt
+//   group leaves the decision bare under the legacy interpretation, keeping its literal text in
+//   the item (shown on the row only when the original snippet includes it, while a prefix row
+//   still ends at `#todo` and preserves its prefix side).
 // - Snooze a todo by dropping it on the widget's snooze bin and picking a time; a snoozed list
 //   (`todoer_widget({snoozed: true})`, optionally filtered with `scored: true` or `scored: false`)
 //   shows them until their time, each row starting with a coarse mark of the time left in the
@@ -418,7 +428,7 @@ function _extract_template_options(options = {}) {
 // drag-and-drop widget macro
 // | `todoer_widget()` | the main list
 // | `todoer_widget({delegated: true})` | the todos the vault agent holds
-// | `todoer_widget({snoozed: true})` | the snoozed todos, until their time (add `scored: true` for local day first, then decisions (`(stake:0.34) #decision` by stake descending, zero included, then bare `#decision` at end of line 1), then scored by descending points; or `scored: false` for unscored)
+// | `todoer_widget({snoozed: true})` | the snoozed todos, until their time (add `scored: true` for local day first, then decisions (`(stake:0.49)` or `(stake:0.49,odds:14%)` before `#decision` on line 1 by stake times chance descending — 100% when odds omitted, explicit 0% kept — then plain stake descending, then bare `#decision`), then scored by descending points; or `scored: false` for unscored)
 // | `height`, `style`, `styles`, `classes` | the widget's size and look
 // | `tags`, `storage_key` | only the todos that carry these tags too; the name a list's order is saved under
 function todoer_widget(options = {}) {
@@ -1017,6 +1027,15 @@ function __render(widget, widget_item) {
     }
 
     if (decision || score) {
+      if (decision?.stake?.odds != null) {
+        const odds = document.createElement('mark')
+        odds.className = 'score'
+        odds.textContent = `${decision.stake.odds}%`
+        odds.title = `${decision.stake.odds} percent chance of coming up`
+        odds.setAttribute('role', 'img')
+        odds.setAttribute('aria-label', odds.title)
+        div.prepend(odds, ' ')
+      }
       const pill = document.createElement('mark')
       pill.className = decision ? 'score decision' : score.value > 0 ? 'score pos' : score.value < 0 ? 'score neg' : 'score'
       // a bare decision's pill carries no text (the widget's style draws its fork glyph); a
@@ -1092,7 +1111,8 @@ function __render(widget, widget_item) {
               ? SNOOZE_SOMEDAY
               : Infinity,
           rank: decision ? (decision.stake ? 0 : 1) : 2,
-          value: decision ? (decision.stake ? decision.stake.value : 0) : score.value,
+          value: decision ? (decision.stake ? decision.stake.value * (decision.stake.odds ?? 100) : 0) : score.value,
+          plain: decision?.stake ? decision.stake.value : 0,
           until: valid_date ? snoozed_until : 0,
           id: String(item.saved_id ?? item.id),
         })
@@ -1196,9 +1216,9 @@ function __render(widget, widget_item) {
       })
       .forEach(e => list.appendChild(e))
   } else if (scored_rows) {
-    // scored snoozed list: local return day asc, measured decisions (stake desc, zero included), bare decisions, outcomes (score desc), stored instant asc, ordinal saved_id ?? id (someday then malformed last)
+    // scored snoozed list: local return day asc, measured decisions (integer stake*odds desc, 100 when omitted, explicit 0 kept, then plain stake desc), bare decisions, outcomes (score desc), stored instant asc, ordinal saved_id ?? id (someday then malformed last)
     scored_rows
-      .sort((a, b) => (a.day !== b.day ? a.day - b.day : a.rank - b.rank || b.value - a.value || a.until - b.until || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)))
+      .sort((a, b) => (a.day !== b.day ? a.day - b.day : a.rank - b.rank || b.value - a.value || b.plain - a.plain || a.until - b.until || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)))
       .forEach(r => list.appendChild(r.elem))
   } else if (snoozed) {
     // reorder snooze list items based on snooze times
@@ -5504,16 +5524,6 @@ function _snooze_mark(store, now = Date.now()) {
   return { text, title }
 }
 
-// parse a todo's point score from its first line alone (first valid token there): optional sign,
-// number, and lowercase unit `p` standing as its own token (`3p`, `+3p`, `-2p`, `0.5p`, `.5p`,
-// `0p`), ignoring tokens inside inline code, links (markdown, wiki, urls, html anchors), tags,
-// words, or later lines. Cannot share a runtime definition with logger.js (an optional separate
-// item whose parse_numbers accepts names, comparisons, spaces before units, extra units, and
-// aggregation); number+unit token form mirrors logger.js lines 130-136 (highlight rule) and
-// 548-565 (parse_numbers), restricted to lowercase unit `p` alone. Returns `{ value, text, start,
-// end }` where `text` is formatted purely from the parsed number (`+3`, `-2`, `0`), never a slice
-// of `text`, and `start`/`end` locate the token on line 1 for row-display removal, or null when
-// no valid token stands on line 1.
 // mask inert-region placeholders, inline code spans, markdown/wiki/bare/html links, and tags on
 // a single line with equal-length sentinels so match indices stay aligned with the original line
 function _mask_line(line) {
@@ -5546,6 +5556,16 @@ function _mask_line(line) {
     .replace(/(^|[\s(])(#[^#\s<>&?!,.;:"'`(){}\[\]]+)/g, (_, pre, body) => pre + mask(body))
 }
 
+// parse a todo's point score from its first line alone (first valid token there): optional sign,
+// number, and lowercase unit `p` standing as its own token (`3p`, `+3p`, `-2p`, `0.5p`, `.5p`,
+// `0p`), ignoring tokens inside inline code, links (markdown, wiki, urls, html anchors), tags,
+// words, or later lines. Cannot share a runtime definition with logger.js (an optional separate
+// item whose parse_numbers accepts names, comparisons, spaces before units, extra units, and
+// aggregation); number+unit token form mirrors logger.js lines 130-136 (highlight rule) and
+// 548-565 (parse_numbers), restricted to lowercase unit `p` alone. Returns `{ value, text, start,
+// end }` where `text` is formatted purely from the parsed number (`+3`, `-2`, `0`), never a slice
+// of `text`, and `start`/`end` locate the token on line 1 for row-display removal, or null when
+// no valid token stands on line 1.
 function _parse_score(text) {
   if (typeof text != 'string' || !text) return null
   const nl = text.search(/[\r\n\u2028\u2029]/)
@@ -5564,11 +5584,15 @@ function _parse_score(text) {
 
 // parse a line-1 trailing `#decision` tag (case-insensitive, after other content, as the last
 // token or immediately before a final parsed score) and an optional immediately preceding
-// whitespace-delimited `(stake:<num>)` group (lowercase `stake:`, unsigned finite decimal with at
-// most two fractional digits and safe scaled hundredths, no internal spaces, no duplicate group,
-// outside masked code/links/tags/inert/comments/quotes); returns `{ start, end, stake }` on `raw`
-// where `stake` is `{ value, text, start, end }` (hundredths integer, 2-dp text) or `null`, or
-// `null` when line 1 is not a decision
+// whitespace-delimited `(stake:<num>)` or `(stake:<num>,odds:<pct>%)` group (lowercase keys,
+// unsigned finite decimal with at most two fractional digits, whole percent 0-100, safe scaled
+// hundredths * 100 ceiling 900719925474.09 keeping `value * (odds ?? 100)` exact, no internal
+// spaces, no duplicate/conflicting group, outside masked code/links/tags/inert/comments; quotes
+// are conservative — no prose quote parser, directly quoted groups rejected and earlier unmasked
+// standalone `(stake:...)`/`(odds:...)` treated as duplicates, use inline code for examples);
+// returns `{ start, end, stake }` on `raw` where `stake` is `{ value, text, odds, start, end }`
+// (hundredths integer, 2-dp text, integer percent 0-100 or `null`) or `null`, or `null` when
+// line 1 is not a decision
 function _parse_decision(item, raw, score = null) {
   if (!item?.tags_visible?.includes('#decision') || typeof raw != 'string' || !raw) return null
   const nl = raw.search(/[\r\n\u2028\u2029]/)
@@ -5580,23 +5604,30 @@ function _parse_decision(item, raw, score = null) {
   }
   const m = /^([\s\S]*\S)\s+(#decision)$/i.exec(line.slice(0, end))
   if (!m) return null
-  const strip_html = s => s.replace(/<!--.*?-->|<script\b[^>]*>.*?<\/script>|<style\b[^>]*>.*?<\/style>/gi, '')
+  const html_re = /<!--.*?-->|<script\b[^>]*>.*?<\/script>|<style\b[^>]*>.*?<\/style>/gi
+  const strip_html = s => s.replace(html_re, '')
   const clean = strip_html(m[1])
   if (/<!--|<script\b|<style\b/i.test(clean) || !/\S/.test(clean)) return null
   const dec = { start: end - m[2].length, end, stake: null }
-  const masked = _mask_line(
-    m[1].replace(/<!--.*?-->|<script\b[^>]*>.*?<\/script>|<style\b[^>]*>.*?<\/style>/gi, s => '\x01'.repeat(s.length))
-  )
-  const sm = /^([\s\S]*\S)\s+(\(stake:(?:(\d+)(?:\.(\d{1,2}))?|\.(\d{1,2}))\))$/.exec(masked)
+  if (!m[1].includes('(stake:')) return dec
+  const masked = _mask_line(m[1].replace(html_re, s => '\x01'.repeat(s.length)))
+  const sm = /^([\s\S]*\S)\s+(\(stake:(?:(\d+)(?:\.(\d{1,2}))?|\.(\d{1,2}))(?:,odds:(\d+)%)?\))$/.exec(masked)
   if (!sm) return dec
   if (!/\S/.test(strip_html(m[1].slice(0, sm[1].length)))) return dec
-  if (/(?:^|\s)\(stake:[^)\s]*\)(?=\s|$)/.test(sm[1])) return dec
+  if (/(?:^|\s)\(\s*(?:stake|odds)\s*:/i.test(sm[1])) return dec
   const whole_str = sm[3] ?? '0'
   const frac_str = (sm[4] ?? sm[5] ?? '').padEnd(2, '0')
   const value = Number(whole_str + frac_str)
+  // `value * 100` keeps the integer product `value * (odds ?? 100)` inside Number.MAX_SAFE_INTEGER
   if (!Number.isSafeInteger(value) || !Number.isSafeInteger(value * 100)) return dec
+  let odds = null
+  if (sm[6] !== undefined) {
+    const pct = Number(sm[6])
+    if (!Number.isSafeInteger(pct) || pct < 0 || pct > 100) return dec
+    odds = pct
+  }
   const text = `${Math.floor(value / 100)}.${String(value % 100).padStart(2, '0')}`
-  dec.stake = { value, text, start: masked.length - sm[2].length, end: masked.length }
+  dec.stake = { value, text, odds, start: masked.length - sm[2].length, end: masked.length }
   return dec
 }
 

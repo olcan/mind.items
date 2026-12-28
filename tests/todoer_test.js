@@ -5581,6 +5581,11 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
   const scDStD = mkTodo('sc_dstd', '#todo +2p del (stake:0.34) #decision', { _agent: { state: { held: 'agent', reason: 'delegated', updated: nowMs - 400 * 86_400_000 } } }, dv)
   metaWidgets[metaWidgets.length - 1]._meta.add('sc_dstd')
   const dStPeer = syncOf(scDStD, true)
+  const scDOdM = mkTodo('sc_dodm', '#todo site (stake:0.49,odds:14%) #decision', {}, dv)
+  const scDOdS = mkTodo('sc_dods', '#site Choose a site #todo (stake:0.49,odds:14%) #decision +3p', { _todoer: { snoozed: RealDate.UTC(2029, 11, 31, 23, 59), snooze_count: 1 } }, { tags: ['#site', '#todo', '#decision'], visible: ['#site', '#todo', '#decision'] })
+  const scDOdD = mkTodo('sc_dodd', '#todo +2p del (stake:0.49,odds:14%) #decision', { _agent: { state: { held: 'agent', reason: 'delegated', updated: nowMs - 400 * 86_400_000 } } }, dv)
+  metaWidgets[metaWidgets.length - 1]._meta.add('sc_dodd')
+  const dOdPeer = syncOf(scDOdD, true)
   const liveDec = mkTodo('sc_dlive', '#todo site #decision', {}, dv)
   ownTarget = selectedItem = liveDec
   snzCtx.window._todoer_meta_cache = null
@@ -5589,6 +5594,9 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
   liveDec.text = '#todo site (stake:0.34) #decision'
   snzCtx._on_item_change('sc_dlive')
   const dLiveAdd = [last(), liveDec.reads]
+  liveDec.text = '#todo site (stake:0.49,odds:14%) #decision'
+  snzCtx._on_item_change('sc_dlive')
+  const dLiveOdds = [last(), liveDec.reads]
   liveDec.text = '#todo site (stake:1.20) #decision'
   snzCtx._on_item_change('sc_dlive')
   const dLiveEdit = [last(), liveDec.reads]
@@ -5599,15 +5607,23 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     syncOf(scDStM), syncOf(scDStS), [syncOf(scDStD).sc_dstd.text, syncOf(scDStD).sc_dstd.title.includes('score:')],
     [dStPeer.sc_dstd.text, dStPeer.sc_dstd.title.includes('decision')], syncOf(scDStM, true),
     [scDStM, scDStS, scDStD].map(t => { const [r, m] = unrelatedReads(t); return [r, m?.[t.id]?.text] }),
-    dLiveAdd, dLiveEdit, dLiveRem,
+    syncOf(scDOdM), syncOf(scDOdS), [syncOf(scDOdD).sc_dodd.text, syncOf(scDOdD).sc_dodd.title.includes('score:')],
+    [dOdPeer.sc_dodd.text, dOdPeer.sc_dodd.title.includes('decision')], syncOf(scDOdM, true),
+    [scDOdM, scDOdS, scDOdD].map(t => { const [r, m] = unrelatedReads(t); return [r, m?.[t.id]?.text] }),
+    dLiveAdd, dLiveOdds, dLiveEdit, dLiveRem,
   ], [
     { sc_dstm: { text: 'decision', title: 'decision' } },
     { sc_dsts: { text: '3y37d · decision', title: '12/31/2029, 11:59:00 PM\ndecision', wake: true } },
     ['1y35d · decision', false], ['1y35d', false], null,
     [[0, 'decision'], [0, '3y37d · decision'], [0, '1y35d · decision']],
+    { sc_dodm: { text: 'decision', title: 'decision' } },
+    { sc_dods: { text: '3y37d · decision', title: '12/31/2029, 11:59:00 PM\ndecision', wake: true } },
+    ['1y35d · decision', false], ['1y35d', false], null,
+    [[0, 'decision'], [0, '3y37d · decision'], [0, '1y35d · decision']],
     [{ sc_dlive: { text: 'decision', title: 'decision' } }, 1],
     [{ sc_dlive: { text: 'decision', title: 'decision' } }, 2],
     [{ sc_dlive: { text: 'decision', title: 'decision' } }, 3],
+    [{ sc_dlive: { text: 'decision', title: 'decision' } }, 4],
   ])
   // Live edits update/clear score with 1 read on text change
   ownTarget = selectedItem = scQuoted
@@ -5735,6 +5751,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     ['after relative tag', '#site #todo pick #/sub (stake:0.34) #decision', 34, '0.34', '(stake:0.34)'],
     ['hostile markup and macro opener', `#todo <img src=x onerror=alert(1)> ${opener}bad()>> (stake:0.34) #decision`, 34, '0.34', '(stake:0.34)'],
     ['multiple spaces', '#todo a   (stake:0.34)   #decision', 34, '0.34', '(stake:0.34)'],
+    ['max safe product ceiling', '#todo a (stake:900719925474.09) #decision', 90071992547409, '900719925474.09', '(stake:900719925474.09)'],
   ]
   for (const [label, input, val, formatted, tok] of stakeOk) {
     const d = dp(input)
@@ -5744,18 +5761,51 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       ['#decision', val, formatted, tok]
     )
   }
-  check('decision stake parse: missing stake is null while zero stake is 0 (never conflated)', [
+  const stakeOddsOk = [
+    ['basic 2dp + odds', '#todo a (stake:0.49,odds:14%) #decision', 49, '0.49', 14, '(stake:0.49,odds:14%)'],
+    ['review example 15%', '#todo a (stake:0.34,odds:15%) #decision', 34, '0.34', 15, '(stake:0.34,odds:15%)'],
+    ['0% odds kept', '#todo a (stake:0.49,odds:0%) #decision', 49, '0.49', 0, '(stake:0.49,odds:0%)'],
+    ['100% odds', '#todo a (stake:0.49,odds:100%) #decision', 49, '0.49', 100, '(stake:0.49,odds:100%)'],
+    ['zero stake + 0% odds', '#todo a (stake:0,odds:0%) #decision', 0, '0.00', 0, '(stake:0,odds:0%)'],
+    ['zero stake + 100% odds', '#todo a (stake:0,odds:100%) #decision', 0, '0.00', 100, '(stake:0,odds:100%)'],
+    ['1dp padded + leading-zero odds', '#todo a (stake:0.3,odds:05%) #DECISION  ', 30, '0.30', 5, '(stake:0.3,odds:05%)'],
+    ['leading dot + odds', '#todo a (stake:.5,odds:14%) #decision', 50, '0.50', 14, '(stake:.5,odds:14%)'],
+    ['max safe ceiling + 100% odds', '#todo a (stake:900719925474.09,odds:100%) #decision', 90071992547409, '900719925474.09', 100, '(stake:900719925474.09,odds:100%)'],
+    ['prefix replay + odds', '#site Choose a site #todo (stake:0.49,odds:14%) #decision', 49, '0.49', 14, '(stake:0.49,odds:14%)'],
+    ['prefix replay + odds + trailing score', '#site Choose a site #todo (stake:0.49,odds:14%) #decision +3p', 49, '0.49', 14, '(stake:0.49,odds:14%)'],
+    ['leading +3p + odds', '#todo +3p a (stake:0.49,odds:14%) #decision', 49, '0.49', 14, '(stake:0.49,odds:14%)'],
+    ['header above todo + odds', '#site (stake:0.49,odds:14%) #decision\n#todo a', 49, '0.49', 14, '(stake:0.49,odds:14%)'],
+    ['CRLF + odds', '#site (stake:0.49,odds:14%) #decision\r\n#todo a', 49, '0.49', 14, '(stake:0.49,odds:14%)'],
+    ['U+2028 + odds', '#site (stake:0.49,odds:14%) #decision\u2028#todo a', 49, '0.49', 14, '(stake:0.49,odds:14%)'],
+    ['masked earlier code odds not duplicate', '#todo `(odds:50%)` (stake:0.49,odds:14%) #decision', 49, '0.49', 14, '(stake:0.49,odds:14%)'],
+    ['masked earlier comment odds not duplicate', '#todo <!-- (odds:50%) --> (stake:0.49,odds:14%) #decision', 49, '0.49', 14, '(stake:0.49,odds:14%)'],
+    ['after hidden tag + odds', '#todo pick #_hidden (stake:0.49,odds:14%) #decision', 49, '0.49', 14, '(stake:0.49,odds:14%)'],
+    ['after relative tag + odds', '#site #todo pick #/sub (stake:0.49,odds:14%) #decision', 49, '0.49', 14, '(stake:0.49,odds:14%)'],
+    ['hostile markup + odds', `#todo <img src=x onerror=alert(1)> ${opener}bad()>> (stake:0.49,odds:14%) #decision`, 49, '0.49', 14, '(stake:0.49,odds:14%)'],
+  ]
+  for (const [label, input, val, formatted, odds, tok] of stakeOddsOk) {
+    const d = dp(input)
+    check(
+      `decision stake+odds parse: ${label}`,
+      d && d.stake ? [input.slice(d.start, d.end).toLowerCase(), d.stake.value, d.stake.text, d.stake.odds, input.slice(d.stake.start, d.stake.end)] : null,
+      ['#decision', val, formatted, odds, tok]
+    )
+  }
+  check('decision stake parse: missing stake/odds are null while zeros are 0 (never conflated)', [
     dp('#todo a #decision')?.stake,
     dp('#todo a 0p #decision')?.stake,
     Object.is(dp('#todo a (stake:0) #decision')?.stake?.value, 0),
-  ], [null, null, true])
+    dp('#todo a (stake:0.49) #decision')?.stake?.odds,
+    Object.is(dp('#todo a (stake:0.49,odds:0%) #decision')?.stake?.odds, 0),
+    dp('#todo a (stake:0.49,odds:100%) #decision')?.stake?.odds,
+  ], [null, null, true, null, true, 100])
   const stakeBareFallback = [
     '#todo a (stake:+0.34) #decision', '#todo a (stake:-0.34) #decision',
     '#todo a (stake:+0) #decision', '#todo a (stake:-0) #decision',
     '#todo a (stake:0.345) #decision', '#todo a (stake:0.000) #decision',
     '#todo a (stake:1.) #decision', '#todo a (stake:.) #decision', '#todo a (stake:) #decision',
     '#todo a (stake:1e2) #decision', '#todo a (stake:NaN) #decision', '#todo a (stake:Infinity) #decision',
-    '#todo a (stake:abc) #decision', '#todo a (stake:90071992547410) #decision',
+    '#todo a (stake:abc) #decision', '#todo a (stake:900719925474.10) #decision', '#todo a (stake:90071992547410) #decision',
     '#todo a (stake:' + '9'.repeat(400) + ') #decision',
     '#todo a (stake: 0.34) #decision', '#todo a ( stake:0.34) #decision',
     '#todo a (stake:0.34 ) #decision', '#todo a (stake :0.34) #decision',
@@ -5766,16 +5816,40 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     '#todo a (stake:0.34) (stake:0.34) #decision', '#todo a (stake:+0.20) (stake:0.34) #decision',
     '#todo a (stake:0.20,stake:0.34) #decision',
     '#todo a (stake:0.34,if:22%,after:permit-denial) #decision',
-    '#todo a (stake:0.34,odds:15%) #decision', '#todo a (stake:0.34,odds:999%) #decision',
+    '#todo a (stake:0.34,odds:999%) #decision',
+    '#todo a (stake:0.49,odds:101%) #decision', '#todo a (stake:0.49,odds:' + '9'.repeat(400) + '%) #decision',
+    '#todo a (stake:900719925474.10,odds:14%) #decision',
+    '#todo a (stake:0.49,odds:14.5%) #decision', '#todo a (stake:0.49,odds:14.0%) #decision',
+    '#todo a (stake:0.49,odds:.5%) #decision', '#todo a (stake:0.49,odds:14.%) #decision',
+    '#todo a (stake:0.49,odds:+14%) #decision', '#todo a (stake:0.49,odds:-14%) #decision',
+    '#todo a (stake:0.49,odds:+0%) #decision', '#todo a (stake:0.49,odds:-0%) #decision',
+    '#todo a (stake:+0.49,odds:14%) #decision',
+    '#todo a (stake:0.49,odds:14) #decision', '#todo a (stake:0.49,odds:0) #decision', '#todo a (stake:0.49,odds:100) #decision',
+    '#todo a (stake:0.49,odds:%) #decision', '#todo a (stake:0.49,odds:) #decision', '#todo a (stake:0.49,odds:14%%) #decision',
+    '#todo a (stake:0.49,odds:1e2%) #decision', '#todo a (stake:0.49,odds:NaN%) #decision', '#todo a (stake:0.49,odds:abc%) #decision',
+    '#todo a (stake:0.49,ODDS:14%) #decision', '#todo a (stake:0.49,Odds:14%) #decision',
+    '#todo a (stake:0.49, odds:14%) #decision', '#todo a (stake:0.49,odds: 14%) #decision',
+    '#todo a (stake:0.49,odds:14 %) #decision', '#todo a (stake:0.49,odds:14% ) #decision', '#todo a (stake:0.49 ,odds:14%) #decision',
+    '#todo a (stake:0.49,odds:14%,odds:20%) #decision', '#todo a (odds:14%,stake:0.49) #decision',
+    '#todo a (odds:14%) #decision', '#todo a (odds:14%) (stake:0.49) #decision',
+    '#site Choose a site #todo (odds: 14%) (stake:0.49) #decision',
+    '#todo choose (odds:14% (stake:0.49) #decision',
+    '#todo choose (stake:0.49, odds:14%) (stake:0.49,odds:90%) #decision',
+    '#todo choose (odds:14%), (stake:0.49) #decision',
+    '#todo a (odds:14%) (stake:0.49,odds:20%) #decision', '#todo a (stake:0.49) (odds:14%) #decision',
+    '#todo a (stake:0.20,odds:50%) (stake:0.49) #decision', '#todo a (stake:0.20,odds:50%) (stake:0.49,odds:14%) #decision',
+    '#todo a (stake:0.49,odds:14%,if:22%,after:permit-denial) #decision',
+    '#todo a (stake:0.49,odds:14%,ask:0.60) #decision', '#todo a (stake:0.49,odds:14%,pull:0.63,for:a-vs-b) #decision',
     '#todo a (stake:0.34,ask:0.60) #decision', '#todo a (stake:0.34,pull:0.63,for:a-vs-b) #decision',
-    '#todo (stake:0.34) a #decision', '#todo a (stake:0.34) +3p #decision',
+    '#todo (stake:0.34) a #decision', '#todo (stake:0.49,odds:14%) a #decision', '#todo a (stake:0.34) +3p #decision',
     '#todo a (stake:0.34) #_hidden #decision', '#todo a (stake:0.34), #decision',
-    '#todo a #decision\n(stake:0.34)',
-    '#todo a `(stake:0.34)` #decision', '#todo a ⟦(stake:0.34)⟧ #decision',
-    '#todo a "(stake:0.34)" #decision', "#todo a '(stake:0.34)' #decision",
+    '#todo a #decision\n(stake:0.34)', '(stake:0.49,odds:14%) #decision\n#todo a',
+    '#todo a `(stake:0.34)` #decision', '#todo a `(stake:0.49,odds:14%)` #decision', '#todo a ⟦(stake:0.34)⟧ #decision',
+    '#todo a "(stake:0.34)" #decision', "#todo a '(stake:0.34)' #decision", '#todo a "(stake:0.49,odds:14%)" #decision',
     '#todo a [x](stake:0.34) #decision', '#todo a [x](https://x.com/(stake:0.34)) #decision',
     '#todo a [[(stake:0.34)]] #decision', '#todo a https://x.com/(stake:0.34) #decision',
     '#todo a <a href="https://x.com">(stake:0.34)</a> #decision', '#todo a <!-- (stake:0.34) --> #decision',
+    '#todo a <!-- (stake:0.49,odds:14%) --> #decision',
   ]
   check(
     'decision stake parse: invalid/signed/duplicate/moved/masked/unbuilt groups fall back to bare decision with stake null',
@@ -5784,6 +5858,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
   )
   const stakeNotDec = [
     '#todo a #decision (stake:0.34)', '#todo a #decision +3p (stake:0.34)',
+    '#todo a #decision (stake:0.49,odds:14%)', '#todo a (stake:0.49,odds:14%)',
+    '#todo a (stake:0.49,odds:14%)#decision', '#todo a (stake:0.49,odds:14%) #decision +2p.',
     '#todo a (stake:0.34)', '#todo a (stake:0.34) +3p', '#todo a (stake:0.34)#decision',
     '#todo a (stake:0.34)\n#decision', '#todo a\n(stake:0.34) #decision',
     '> #todo a (stake:0.34) #decision', '    #todo a (stake:0.34) #decision',
@@ -5799,14 +5875,29 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
   check('decision stake placement: prefix replay keeps prefix snippet and [done] before #todo', [
     context._snippet_uses_suffix('#site Choose a site #todo (stake:0.34) #decision', 20),
     context._snippet_uses_suffix('#site Choose a site #todo (stake:0.34) #decision +3p', 20),
+    context._snippet_uses_suffix('#site Choose a site #todo (stake:0.49,odds:14%) #decision', 20),
+    context._snippet_uses_suffix('#site Choose a site #todo (stake:0.49,odds:14%) #decision +3p', 20),
+    context._snippet_uses_suffix('#site Choose a site #todo (stake:+0.34) #decision', 20),
     _set_marker('#site Choose a site #todo (stake:0.34) #decision', 'done'),
     _set_marker('#site Choose a site #todo (stake:0.34) #decision +3p', 'done'),
+    _set_marker('#site Choose a site #todo (stake:0.49,odds:14%) #decision', 'done'),
+    _set_marker('#site Choose a site #todo (stake:0.49,odds:14%) #decision +3p', 'done'),
+    _set_marker('#site Choose a site #todo (stake:+0.34) #decision', 'done'),
     _extract_todo_snippet({ read: () => '#site Choose a site #todo (stake:0.34) #decision', name: '#site' }),
     _extract_todo_snippet({ read: () => '#site Choose a site #todo (stake:0.34) #decision +3p', name: '#site' }),
+    _extract_todo_snippet({ read: () => '#site Choose a site #todo (stake:0.49,odds:14%) #decision', name: '#site' }),
+    _extract_todo_snippet({ read: () => '#site Choose a site #todo (stake:0.49,odds:14%) #decision +3p', name: '#site' }),
+    _extract_todo_snippet({ read: () => '#site Choose a site #todo (stake:+0.34) #decision', name: '#site' }),
   ], [
-    false, false,
+    false, false, false, false, false,
     '#site Choose a site [done] #todo (stake:0.34) #decision',
     '#site Choose a site [done] #todo (stake:0.34) #decision +3p',
+    '#site Choose a site [done] #todo (stake:0.49,odds:14%) #decision',
+    '#site Choose a site [done] #todo (stake:0.49,odds:14%) #decision +3p',
+    '#site Choose a site [done] #todo (stake:+0.34) #decision',
+    '#site Choose a site #todo',
+    '#site Choose a site #todo',
+    '#site Choose a site #todo',
     '#site Choose a site #todo',
     '#site Choose a site #todo',
   ])
@@ -6231,17 +6322,34 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     const dClip2 = mkTodo('ds_c2', '#todo ' + 'a'.repeat(195) + ' (stake:0.34) #decision', {}, dv)
     const dHost = mkTodo('ds_host', `#todo <img src=x onerror=alert(1)> ${opener}bad()>> (stake:0.34) #decision`, {}, dv)
     const dBadSign = mkTodo('ds_bs', '#todo pick (stake:+0.34) #decision', {}, dv)
+    const dBadSignPref = mkTodo('ds_bsp', '#site Choose a site #todo (stake:+0.34) #decision', {}, dLbl('#site'))
     const dBadDup = mkTodo('ds_bd', '#todo pick (stake:0.20) (stake:0.34) #decision', {}, dv)
     const dBadMov = mkTodo('ds_bm', '#todo (stake:0.34) pick #decision', {}, dv)
-    const dBadFut = mkTodo('ds_bf', '#todo pick (stake:0.34,odds:15%) #decision', {}, dv)
+    const dBadFut = mkTodo('ds_bf', '#todo pick (stake:0.34,if:22%,after:permit-denial) #decision', {}, dv)
     const dBadAft = mkTodo('ds_ba', '#todo pick #decision (stake:0.34)', {}, dv)
+    const dOdPref = mkTodo('ds_odp', '#site Choose a site #todo (stake:0.49,odds:14%) #decision', {}, dLbl('#site'))
+    const dOdPrefP = mkTodo('ds_odpp', '#site Choose a site #todo (stake:0.49,odds:14%) #decision +3p', {}, dLbl('#site'))
+    const dOdSuf = mkTodo('ds_ods', '#site #todo Choose a site (stake:0.49,odds:14%) #decision', {}, dLbl('#site'))
+    const dOd0 = mkTodo('ds_od0', '#todo pick zero odds (stake:0.49,odds:0%) #decision', {}, dv)
+    const dOd100 = mkTodo('ds_od100', '#todo pick full odds (stake:0.49,odds:100%) #decision', {}, dv)
+    const dOdRep = mkTodo('ds_odrep', '#siteb #todo -2p forecast (stake:0.49,odds:14%) #decision', {}, dLbl('#siteb'))
+    const dOdBadOor = mkTodo('ds_odbo', '#todo pick (stake:0.49,odds:101%) #decision', {}, dv)
+    const dOdBadOnly = mkTodo('ds_odbn', '#todo pick (odds:14%) #decision', {}, dv)
+    const dOdDel = mkTodo('ds_oddel', '#todo [working] pick region 0p (stake:0.49,odds:14%) #decision', delState('wt1'), dv)
+    const dOdSnz = mkTodo('ds_odsnz', '#todo later choice (stake:0.49,odds:14%) #decision', { _todoer: { snoozed: end2029, snooze_count: 1 } }, dv)
     const dLive = mkTodo('ds_live', '#todo live choice #decision', {}, dv)
-    const mainList = [dOw0, dOw1, dSuf, d30, d00, d12, dHdr, dRep, dRep0, dChat, dHid, dRel, dRich, dClip1, dClip2, dHost, dBadSign, dBadDup, dBadMov, dBadFut, dBadAft]
+    const mainList = [dOw0, dOw1, dSuf, d30, d00, d12, dHdr, dRep, dRep0, dChat, dHid, dRel, dRich, dClip1, dClip2, dHost, dBadSign, dBadSignPref, dBadDup, dBadMov, dBadFut, dBadAft, dOdPref, dOdPrefP, dOdSuf, dOd0, dOd100, dOdRep, dOdBadOor, dOdBadOnly]
     const dsMain = renderRows({}, bodyBox, mainList)
     const dsReads = mainList.map(it => it.reads)
-    const dsPage = renderRows({}, pageBox, [dOw0, dSuf, d00])
-    const dsDel = renderRows({ delegated: true }, bodyBox, [dDel])
+    const dsPage = renderRows({}, pageBox, [dOw0, dSuf, d00, dOdPref, dOdSuf, dOd0])
+    const dsDel = renderRows({ delegated: true }, bodyBox, [dDel, dOdDel])
+    const dsSnz = renderRows({ snoozed: true, scored: true }, bodyBox, [dOdSnz])
     const mkInfo = r => r.marks.map(m => [m.cls, m.text, m.title, m.role, m.label, m.onclick])
+    const expDec = (val = null) => {
+      const name = val == null ? 'decision' : `Decision stake ${val} points`
+      return ['score decision', val == null ? '' : ' ' + val, name, 'img', name, false]
+    }
+    const expOdds = pct => ['score', `${pct}%`, `${pct} percent chance of coming up`, 'img', `${pct} percent chance of coming up`, false]
     selectCalls.length = 0
     dsMain.rows.ds_ow0.div.onclick({ stopPropagation() {}, preventDefault() {} })
     dsMain.rows.ds_suf.div.onclick({ stopPropagation() {}, preventDefault() {} })
@@ -6264,18 +6372,18 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       { innerHTML: 0, innerText: 0, textContent: 1 },
       '#site Choose a site #todo', '#site Choose a site #todo',
       '&lrm;<mark>#site</mark> Choose a site <mark>#todo</mark>',
-      [['score decision', ' 0.34', 'Decision stake 0.34 points', 'img', 'Decision stake 0.34 points', false]],
+      [expDec('0.34')],
       '#site Choose a site #todo',
       '<mark>#site</mark> <mark>#todo</mark> Choose a site', false,
-      [['score decision', ' 0.34', 'Decision stake 0.34 points', 'img', 'Decision stake 0.34 points', false]],
+      [expDec('0.34')],
       '#todo Choose a site (stake:0.34) #decision', '#todo Choose a site (stake:0.34) #decision',
       '<mark>#todo</mark> pick vendor',
-      [['score decision', ' 0.30', 'Decision stake 0.30 points', 'img', 'Decision stake 0.30 points', false]],
+      [expDec('0.30')],
       '#todo pick vendor (stake:0.3) #decision +3p', '#todo pick vendor (stake:0.3) #decision +3p',
       '<mark>#todo</mark> pick zero',
-      [['score decision', ' 0.00', 'Decision stake 0.00 points', 'img', 'Decision stake 0.00 points', false]],
+      [expDec('0.00')],
       '<mark>#todo</mark> pick big',
-      [['score decision', ' 1.20', 'Decision stake 1.20 points', 'img', 'Decision stake 1.20 points', false]],
+      [expDec('1.20')],
       [['ds_ow0', '#site Choose a site #todo'], ['ds_suf', '#todo Choose a site (stake:0.34) #decision'], ['ds_30', '#todo pick vendor (stake:0.3) #decision +3p']],
     ])
     check('decision stake display: header, signed score repair, delegated marker, chat selection/log, hidden/relative tags', [
@@ -6293,16 +6401,16 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       dsMain.rows.ds_rel.bodyHtml,
     ], [
       '<mark>#siteh</mark> <mark>#todo</mark> pick host',
-      [['score decision', ' 0.34', 'Decision stake 0.34 points', 'img', 'Decision stake 0.34 points', false]],
+      [expDec('0.34')],
       '<mark>#siteb</mark> <mark>#todo</mark> forecast', false,
       '#siteb #todo', '#siteb #todo',
       '&lrm;<mark>#siteb</mark> <mark>#todo</mark>',
-      [['score decision', ' 0.34', 'Decision stake 0.34 points', 'img', 'Decision stake 0.34 points', false]],
+      [expDec('0.34')],
       [['age', '1h', '1h\n12/22/2026, 7:00:00 PM'], ['score decision', ' 0.34', 'Decision stake 0.34 points']],
       true,
       '#todo [working] pick region 0p (stake:0.34) #decision', '#todo [working] pick region 0p (stake:0.34) #decision',
       '<mark>#chatd</mark> <mark>#todo</mark> Which site?',
-      [['score decision', ' 0.34', 'Decision stake 0.34 points', 'img', 'Decision stake 0.34 points', false]],
+      [expDec('0.34')],
       '#chatd #todo Which site?', '#chatd #todo Which site?',
       'Which site?',
       '<mark>#todo</mark> pick ', false,
@@ -6314,40 +6422,97 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       mkInfo(dsMain.rows.ds_c2), dsMain.rows.ds_c2.bodyHtml.endsWith(' …') && !/(?:stake|#decision)/.test(dsMain.rows.ds_c2.bodyHtml),
       mkInfo(dsMain.rows.ds_host), dsMain.rows.ds_host.marks[0]?.writes, !/(?:stake|#decision)/.test(dsMain.rows.ds_host.bodyHtml),
       [dsMain.rows.ds_bs.bodyHtml, mkInfo(dsMain.rows.ds_bs)],
+      [dsMain.rows.ds_bsp.divClass, dsMain.rows.ds_bsp.bodyHtml, mkInfo(dsMain.rows.ds_bsp), dsMain.rows.ds_bsp.logText, dBadSignPref.text],
       [dsMain.rows.ds_bd.bodyHtml, mkInfo(dsMain.rows.ds_bd)],
       [dsMain.rows.ds_bm.bodyHtml, mkInfo(dsMain.rows.ds_bm)],
       [dsMain.rows.ds_bf.bodyHtml, mkInfo(dsMain.rows.ds_bf)],
       [dsMain.rows.ds_ba.bodyHtml, dsMain.rows.ds_ba.marks],
     ], [
-      [['score decision', ' 0.34', 'Decision stake 0.34 points', 'img', 'Decision stake 0.34 points', false]], true,
-      [['score decision', ' 0.34', 'Decision stake 0.34 points', 'img', 'Decision stake 0.34 points', false]], true,
-      [['score decision', ' 0.34', 'Decision stake 0.34 points', 'img', 'Decision stake 0.34 points', false]], true,
-      [['score decision', ' 0.34', 'Decision stake 0.34 points', 'img', 'Decision stake 0.34 points', false]], { innerHTML: 0, innerText: 0, textContent: 1 }, true,
+      [expDec('0.34')], true,
+      [expDec('0.34')], true,
+      [expDec('0.34')], true,
+      [expDec('0.34')], { innerHTML: 0, innerText: 0, textContent: 1 }, true,
       ['<mark>#todo</mark> pick (stake:+0.34)', [['score decision', '', 'decision', 'img', 'decision', false]]],
-      ['<mark>#todo</mark> pick (stake:0.20) (stake:0.34)', [['score decision', '', 'decision', 'img', 'decision', false]]],
-      ['<mark>#todo</mark> (stake:0.34) pick', [['score decision', '', 'decision', 'img', 'decision', false]]],
-      ['<mark>#todo</mark> pick (stake:0.34,odds:15%)', [['score decision', '', 'decision', 'img', 'decision', false]]],
+      ['list-item rtl', '&lrm;<mark>#site</mark> Choose a site <mark>#todo</mark>', [expDec()], '#site Choose a site #todo', '#site Choose a site #todo (stake:+0.34) #decision'],
+      ['<mark>#todo</mark> pick (stake:0.20) (stake:0.34)', [expDec()]],
+      ['<mark>#todo</mark> (stake:0.34) pick', [expDec()]],
+      ['<mark>#todo</mark> pick (stake:0.34,if:22%,after:permit-denial)', [expDec()]],
       ['<mark>#todo</mark> pick <mark>#decision</mark> (stake:0.34)', []],
+    ])
+    selectCalls.length = 0
+    dsMain.rows.ds_odp.div.onclick({ stopPropagation() {}, preventDefault() {} })
+    dsMain.rows.ds_ods.div.onclick({ stopPropagation() {}, preventDefault() {} })
+    check('decision odds display: second .score mark beside stake (14%/0%/100%), accessible names, textContent sink, stripped words, logs, selection, broken literals', [
+      dsMain.rows.ds_odp.divClass, dsMain.rows.ds_odp.bodyHtml, mkInfo(dsMain.rows.ds_odp),
+      dsMain.rows.ds_odp.marks.map(m => m.writes),
+      dsMain.rows.ds_odp.logText, scCtx._todo_log_text(dOdPref, false),
+      dsMain.rows.ds_odpp.bodyHtml, mkInfo(dsMain.rows.ds_odpp), dsMain.rows.ds_odpp.logText,
+      dsMain.rows.ds_ods.bodyHtml, /(?:stake|odds|#decision)/.test(dsMain.rows.ds_ods.title), mkInfo(dsMain.rows.ds_ods),
+      dsMain.rows.ds_ods.logText, scCtx._todo_log_text(dOdSuf, false),
+      dsMain.rows.ds_od0.bodyHtml, mkInfo(dsMain.rows.ds_od0),
+      dsMain.rows.ds_od100.bodyHtml, mkInfo(dsMain.rows.ds_od100),
+      dsMain.rows.ds_odrep.bodyHtml, mkInfo(dsMain.rows.ds_odrep), dsMain.rows.ds_odrep.logText,
+      dsDel.rows.ds_oddel.marks.map(m => [m.cls, m.text, m.title, m.role, m.label, m.onclick]),
+      dsDel.rows.ds_oddel.bodyHtml.includes('data-wt="wt1"') && !/(?:0p|stake|odds|#decision)/.test(dsDel.rows.ds_oddel.bodyHtml),
+      dsDel.rows.ds_oddel.logText, scCtx._todo_log_text(dOdDel, false),
+      dsSnz.rows.ds_odsnz.marks.map(m => [m.cls, m.text, m.title, m.role, m.label, m.onclick]),
+      [dsMain.rows.ds_odbo.bodyHtml, mkInfo(dsMain.rows.ds_odbo)],
+      [dsMain.rows.ds_odbn.bodyHtml, mkInfo(dsMain.rows.ds_odbn)],
+      selectCalls.slice(0, 2),
+    ], [
+      'list-item rtl', '&lrm;<mark>#site</mark> Choose a site <mark>#todo</mark>',
+      [
+        ['score decision', ' 0.49', 'Decision stake 0.49 points', 'img', 'Decision stake 0.49 points', false],
+        ['score', '14%', '14 percent chance of coming up', 'img', '14 percent chance of coming up', false],
+      ],
+      [{ innerHTML: 0, innerText: 0, textContent: 1 }, { innerHTML: 0, innerText: 0, textContent: 1 }],
+      '#site Choose a site #todo', '#site Choose a site #todo',
+      '&lrm;<mark>#site</mark> Choose a site <mark>#todo</mark>',
+      [expDec('0.49'), expOdds(14)],
+      '#site Choose a site #todo',
+      '<mark>#site</mark> <mark>#todo</mark> Choose a site', false,
+      [expDec('0.49'), expOdds(14)],
+      '#todo Choose a site (stake:0.49,odds:14%) #decision', '#todo Choose a site (stake:0.49,odds:14%) #decision',
+      '<mark>#todo</mark> pick zero odds',
+      [expDec('0.49'), expOdds(0)],
+      '<mark>#todo</mark> pick full odds',
+      [expDec('0.49'), expOdds(100)],
+      '<mark>#siteb</mark> <mark>#todo</mark> forecast',
+      [expDec('0.49'), expOdds(14)],
+      '#siteb #todo',
+      [['age', '1h', '1h\n12/22/2026, 7:00:00 PM', null, null, false], expDec('0.49'), expOdds(14)],
+      true,
+      '#todo [working] pick region 0p (stake:0.49,odds:14%) #decision', '#todo [working] pick region 0p (stake:0.49,odds:14%) #decision',
+      [['age', '3y11d', '12/31/2029, 11:59:00 PM', null, null, false], expDec('0.49'), expOdds(14)],
+      ['<mark>#todo</mark> pick (stake:0.49,odds:101%)', [expDec()]],
+      ['<mark>#todo</mark> pick (odds:14%)', [expDec()]],
+      [['ds_odp', '#site Choose a site #todo'], ['ds_ods', '#todo Choose a site (stake:0.49,odds:14%) #decision']],
     ])
     const liveSnap = () => { const r = renderRows({}, bodyBox, [dLive]); return [r.rows.ds_live.bodyHtml, mkInfo(r.rows.ds_live), dLive.reads, r.todoTagScans] }
     const l0 = liveSnap()
     dLive.text = '#todo live choice (stake:0.34) #decision'
     const l1 = liveSnap()
+    dLive.text = '#todo live choice (stake:0.49,odds:14%) #decision'
+    const l1o = liveSnap()
+    dLive.text = '#todo live choice (stake:0.49,odds:0%) #decision'
+    const l1z = liveSnap()
     dLive.text = '#todo live choice (stake:1.20) #decision'
     const l2 = liveSnap()
     dLive.text = '#todo live choice #decision'
     const l3 = liveSnap()
     check('decision stake display: live add/edit/remove, single read, single tag scan, zero Body/Page layout reads', [
-      l0, l1, l2, l3,
-      dsReads.every(n => n === 1), dsMain.todoTagScans, mainList.length, dsMain.resolvedTags,
-      [dsMain.layoutReads, dsMain.scrollReads, dsPage.layoutReads, dsPage.scrollReads],
+      l0, l1, l1o, l1z, l2, l3,
+      dsReads.every(n => n === 1), dsMain.todoTagScans, mainList.length, dsMain.resolvedTags, dsSnz.resolvedTags,
+      [dsMain.layoutReads, dsMain.scrollReads, dsPage.layoutReads, dsPage.scrollReads, dsSnz.layoutReads, dsSnz.scrollReads],
     ], [
-      ['<mark>#todo</mark> live choice', [['score decision', '', 'decision', 'img', 'decision', false]], 1, 1],
-      ['<mark>#todo</mark> live choice', [['score decision', ' 0.34', 'Decision stake 0.34 points', 'img', 'Decision stake 0.34 points', false]], 1, 1],
-      ['<mark>#todo</mark> live choice', [['score decision', ' 1.20', 'Decision stake 1.20 points', 'img', 'Decision stake 1.20 points', false]], 1, 1],
-      ['<mark>#todo</mark> live choice', [['score decision', '', 'decision', 'img', 'decision', false]], 1, 1],
-      true, mainList.length, mainList.length, [],
-      [0, 0, 0, 0],
+      ['<mark>#todo</mark> live choice', [expDec()], 1, 1],
+      ['<mark>#todo</mark> live choice', [expDec('0.34')], 1, 1],
+      ['<mark>#todo</mark> live choice', [expDec('0.49'), expOdds(14)], 1, 1],
+      ['<mark>#todo</mark> live choice', [expDec('0.49'), expOdds(0)], 1, 1],
+      ['<mark>#todo</mark> live choice', [expDec('1.20')], 1, 1],
+      ['<mark>#todo</mark> live choice', [expDec()], 1, 1],
+      true, mainList.length, mainList.length, [], [],
+      [0, 0, 0, 0, 0, 0],
     ])
   }
 
@@ -6367,15 +6532,27 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     ['o_fb1', '#todo 99p fall2 (stake:0.50) #decision', RealDate.UTC(2026, 10, 1, 9, 30), dv],
     ['o_yest', '#todo -2p yest neg', RealDate.UTC(2026, 11, 22, 20, 0)],
     ['o_st_hi', '#todo -5p hi (stake:1.20) #decision', RealDate.UTC(2026, 11, 23, 23, 30), dfoc],
+    ['o_od_hi', '#todo 99p half (stake:2.00,odds:50%) #decision', RealDate.UTC(2026, 11, 23, 21, 0), dv],
+    ['o_od_100a', '#todo full1 (stake:0.50,odds:100%) #decision', RealDate.UTC(2026, 11, 23, 22, 2), dv],
+    ['o_od_100b', '#todo full2 (stake:0.50) #decision', RealDate.UTC(2026, 11, 23, 22, 4), dv],
+    ['o_od_100c', '#todo full3 (stake:0.50,odds:100%) #decision', RealDate.UTC(2026, 11, 23, 22, 6), dv],
     ['o_st_md', '#todo 50p md (stake:0.34) #decision', RealDate.UTC(2026, 11, 23, 22, 0), dfoc],
+    ['o_od_pt', '#todo -5p tie plain (stake:1.00,odds:30%) #decision', RealDate.UTC(2026, 11, 23, 23, 40), dv],
     ['o_st_t1', '#todo 1p tie1 (stake:0.3) #decision', RealDate.UTC(2026, 11, 23, 22, 10), dv],
     ['o_st_t2', '#todo 99p tie2 (stake:0.30) #decision', RealDate.UTC(2026, 11, 23, 22, 20), dv],
     ['z_st_sa', '#todo 1p sid1 (stake:0.30) #decision', RealDate.UTC(2026, 11, 23, 22, 25), { ...dv, saved_id: 'sa_1' }],
     ['a_st_sb', '#todo 99p sid2 (stake:0.30) #decision', RealDate.UTC(2026, 11, 23, 22, 25), { ...dv, saved_id: 'sa_2' }],
     ['o_st_la', '#todo 1p loc1 (stake:0.30) #decision', RealDate.UTC(2026, 11, 23, 22, 28), { ...dv, saved_id: null }],
     ['o_st_lb', '#todo 99p loc2 (stake:0.30) #decision', RealDate.UTC(2026, 11, 23, 22, 28), { ...dv, saved_id: null }],
+    ['o_tie_30', '#todo -5p prod tie 30 (stake:0.30,odds:30%) #decision', RealDate.UTC(2026, 11, 23, 23, 50), { ...dv, saved_id: 'sz_2' }],
+    ['o_tie_10', '#todo 99p prod tie 10 (stake:0.10,odds:90%) #decision', RealDate.UTC(2026, 11, 23, 21, 0), { ...dv, saved_id: 'sa_0' }],
+    ['o_od_49', '#todo sample (stake:0.49,odds:14%) #decision', RealDate.UTC(2026, 11, 23, 22, 0), dv],
+    ['o_od_z', '#todo 99p zero odds (stake:5.00,odds:0%) #decision', RealDate.UTC(2026, 11, 23, 23, 55), dv],
     ['o_st_z', '#todo -10p zero (stake:0) #decision', RealDate.UTC(2026, 11, 23, 23, 45), dv],
     ['o_dec_e', '#todo -5p dec1 #decision', RealDate.UTC(2026, 11, 23, 22, 30), dv],
+    ['o_dec_conflict', '#site Choose a site #todo (odds: 14%) (stake:0.49) #decision', RealDate.UTC(2026, 11, 23, 22, 40), dLbl('#site')],
+    ['o_dec_oor', '#todo 99p oor (stake:9.99,odds:101%) #decision', RealDate.UTC(2026, 11, 23, 22, 45), dv],
+    ['o_dec_cond', '#todo 99p cond (stake:9.99,if:50%,after:permit-denial) #decision', RealDate.UTC(2026, 11, 23, 22, 50), dv],
     ['o_dec_l', '#todo 50p dec2 #decision', RealDate.UTC(2026, 11, 23, 23, 0), dv],
     ['z_dec_a', '#todo 1p dt1 #decision', RealDate.UTC(2026, 11, 23, 23, 15), { ...dv, saved_id: 'sd_a' }],
     ['a_dec_b', '#todo 20p dt2 #decision', RealDate.UTC(2026, 11, 23, 23, 15), { ...dv, saved_id: 'sd_z' }],
@@ -6390,6 +6567,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     ['on2', '#todo -2p neg two', RealDate.UTC(2026, 11, 23, 18, 10)],
     ['o_next', '#todo 10p next day (stake:9.99) #decision', RealDate.UTC(2026, 11, 24, 18, 0), dv],
     ['o_sd_s1', '#todo sd dec hi (stake:0.50) #decision', Number.MAX_SAFE_INTEGER, dv],
+    ['o_sd_od', '#todo sd dec odds (stake:0.50,odds:20%) #decision', Number.MAX_SAFE_INTEGER, dv],
     ['o_sd_s0', '#todo sd dec zero (stake:0) #decision', Number.MAX_SAFE_INTEGER, dv],
     ['o_sd_l1', '#todo sd bare loc1 #decision', Number.MAX_SAFE_INTEGER, { ...dv, saved_id: null }],
     ['o_sd_l2', '#todo sd bare loc2 #decision', Number.MAX_SAFE_INTEGER, { ...dv, saved_id: null }],
@@ -6408,84 +6586,66 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
   const ordScored = withTz('America/Los_Angeles', () => renderRows({ snoozed: true, scored: true }, bodyBox, ordShuffled))
   const ordReads = ordShuffled.map(it => it.reads)
   const ordTagged = withTz('America/Los_Angeles', () => renderRows({ snoozed: true, scored: true, tags: ['#focus'] }, bodyBox, ordShuffled))
-  const ordMixed = renderRows({ snoozed: true }, bodyBox, [ordMap.o_st_hi, ordMap.o_st_md, ordMap.o_dec_e, ordMap.o10, ordMap.o2, ordMap.on2])
+  const ordMixed = renderRows({ snoozed: true }, bodyBox, [ordMap.o_st_hi, ordMap.o_od_hi, ordMap.o_st_md, ordMap.o_dec_e, ordMap.o10, ordMap.o2, ordMap.on2, ordMap.o_od_z])
   const ordBare = renderRows({ scored: true }, bodyBox, [mkOrd('b1', '#todo 1p main', null), ordMap.o10])
-  // Midnight UTC vs America/Los_Angeles: Dec 24 02:00 UTC (Dec 23 18:00 LA) large stake beats Dec 23 23:00 UTC small stake in LA, loses across midnight in UTC
+  // Midnight UTC vs America/Los_Angeles: Dec 24 02:00 UTC (Dec 23 18:00 LA) large stake / product beats Dec 23 23:00 UTC small stake / product in LA, loses across midnight in UTC
   const midEarly = mkOrd('m_lo', '#todo 50p early (stake:0.10) #decision', RealDate.UTC(2026, 11, 23, 23, 0), dv)
   const midLate = mkOrd('m_hi', '#todo -5p late (stake:5.00) #decision', RealDate.UTC(2026, 11, 24, 2, 0), dv)
   const midUnsc = mkOrd('m_un', '#todo plain (stake:5.00)', RealDate.UTC(2026, 11, 23, 23, 30))
   const midLa = withTz('America/Los_Angeles', () => renderRows({ snoozed: true, scored: true }, bodyBox, [midEarly, midLate, midUnsc]))
   const midUtc = withTz('UTC', () => renderRows({ snoozed: true, scored: true }, bodyBox, [midLate, midEarly, midUnsc]))
   const midUnscored = withTz('UTC', () => renderRows({ snoozed: true, scored: false }, bodyBox, [midLate, midEarly, midUnsc]))
-  check('scored snoozed order: local day asc (DST/overdue/UTC vs LA midnight), measured stake desc (zero before bare), contrary p ignored, instant/saved_id/local-id ties, Someday/malformed, split & mixed controls, one read', [
+  const midProdEarly = mkOrd('mp_lo', '#todo 50p early prod (stake:0.50,odds:10%) #decision', RealDate.UTC(2026, 11, 23, 23, 0), dv)
+  const midProdLate = mkOrd('mp_hi', '#todo -5p late prod (stake:0.20,odds:50%) #decision', RealDate.UTC(2026, 11, 24, 2, 0), dv)
+  const midProdUnsc = mkOrd('mp_un', '#todo plain (stake:0.20,odds:50%)', RealDate.UTC(2026, 11, 23, 23, 30))
+  const midProdLa = withTz('America/Los_Angeles', () => renderRows({ snoozed: true, scored: true }, bodyBox, [midProdEarly, midProdLate, midProdUnsc]))
+  const midProdUtc = withTz('UTC', () => renderRows({ snoozed: true, scored: true }, bodyBox, [midProdLate, midProdEarly, midProdUnsc]))
+  const midProdUnscored = withTz('UTC', () => renderRows({ snoozed: true, scored: false }, bodyBox, [midProdLate, midProdEarly, midProdUnsc]))
+  check('scored snoozed order: local day asc (DST/overdue/UTC vs LA midnight), measured stake*odds desc then plain stake (0%/100%/out-of-range/exact product tie), contrary p ignored, instant/saved_id/local-id ties, Someday/malformed, split & mixed controls, one read', [
     ordScored.order, ordReads, ordTagged.order, ordMixed.order, ordBare.order, ordBare.widget._storage_key,
     midLa.order, midUtc.order, midUnscored.order,
+    midProdLa.order, midProdUtc.order, midProdUnscored.order,
   ], [
-    ordIds, ordShuffled.map(() => 1), ['o_st_hi', 'o_st_md', 'o10', 'o2'], ['o2', 'on2', 'o_st_md', 'o10', 'o_dec_e', 'o_st_hi'], ['b1'], '#todo',
+    ordIds, ordShuffled.map(() => 1), ['o_st_hi', 'o_st_md', 'o10', 'o2'], ['o2', 'on2', 'o_od_hi', 'o_st_md', 'o10', 'o_dec_e', 'o_st_hi', 'o_od_z'], ['b1'], '#todo',
     ['m_hi', 'm_lo'], ['m_lo', 'm_hi'], ['m_un'],
+    ['mp_hi', 'mp_lo'], ['mp_lo', 'mp_hi'], ['mp_un'],
   ])
 
   // Press/drag deferral across same-day peers on a retained scored widget host
-  const [deferBefore, deferHeld, deferQueued, deferAfter] = withTz('UTC', () => {
-    const dLo = mkOrd('d_lo', '#todo 2p low', RealDate.UTC(2026, 11, 25, 10, 0))
-    const dHi = mkOrd('d_hi', '#todo 5p high', RealDate.UTC(2026, 11, 25, 14, 0))
-    const deferW = Object.assign(mkEl('div'), { id: 'w_defer', className: 'todoer-widget' })
-    const deferHost = { store: { w_defer: { options: { snoozed: true, scored: true } } }, _global_store: {} }
-    const deferOrder = () => deferW.children.find(c => c.className == 'list').children.map(r => r.getAttribute('data-id'))
-    activeItems = [dLo, dHi]
-    scCtx.__render(deferW, deferHost)
-    const before = deferOrder()
-    scCtx.Sortable.dragged = { closest: sel => (sel == '.todoer-widget' ? deferW : null) }
-    dLo.text = '#todo 20p jumped'
-    dLo.reads = dHi.reads = 0
-    scCtx.__render(deferW, deferHost)
-    const held = [deferOrder(), !!deferW._renderOwed, deferW._renderPendingDragging === deferHost, dLo.reads, dHi.reads]
-    scCtx.Sortable.dragged = null
-    const origQsa = scCtx.document.querySelectorAll, origTimeout = scCtx.setTimeout, queued = []
-    scCtx.document.querySelectorAll = sel => (sel == '.todoer-widget' ? [deferW] : [])
-    scCtx.setTimeout = fn => (queued.push(fn), queued.length)
-    scCtx._run_deferred_renders()
-    const q = [queued.length, deferOrder()]
-    queued[0]()
-    const after = [deferOrder(), deferW._renderOwed ?? null, dLo.reads, dHi.reads]
-    scCtx.document.querySelectorAll = origQsa; scCtx.setTimeout = origTimeout; activeItems = null
-    return [before, held, q, after]
-  })
-  check('scored snoozed press deferral: held edit keeps old DOM and owed render, release redraws once in new order', [
-    deferBefore, deferHeld, deferQueued, deferAfter,
-  ], [
-    ['d_hi', 'd_lo'], [['d_hi', 'd_lo'], true, true, 0, 0], [1, ['d_hi', 'd_lo']], [['d_lo', 'd_hi'], null, 1, 1],
-  ])
-  const [stDefBefore, stDefHeld, stDefQueued, stDefAfter] = withTz('UTC', () => {
-    const sLo = mkOrd('ds_dlo', '#todo low (stake:0.20) #decision', RealDate.UTC(2026, 11, 25, 10, 0), dv)
-    const sHi = mkOrd('ds_dhi', '#todo high (stake:0.80) #decision', RealDate.UTC(2026, 11, 25, 14, 0), dv)
-    const w = Object.assign(mkEl('div'), { id: 'w_st_defer', className: 'todoer-widget' })
-    const host = { store: { w_st_defer: { options: { snoozed: true, scored: true } } }, _global_store: {} }
-    const ord = () => w.children.find(c => c.className == 'list').children.map(r => r.getAttribute('data-id'))
-    activeItems = [sLo, sHi]
-    scCtx.__render(w, host)
-    const before = ord()
-    scCtx.Sortable.dragged = { closest: sel => (sel == '.todoer-widget' ? w : null) }
-    sLo.text = '#todo jumped (stake:1.50) #decision'
-    sLo.reads = sHi.reads = 0
-    scCtx.__render(w, host)
-    const held = [ord(), !!w._renderOwed, sLo.reads, sHi.reads]
-    scCtx.Sortable.dragged = null
-    const origQsa = scCtx.document.querySelectorAll, origTimeout = scCtx.setTimeout, queued = []
-    scCtx.document.querySelectorAll = sel => (sel == '.todoer-widget' ? [w] : [])
-    scCtx.setTimeout = fn => (queued.push(fn), queued.length)
-    scCtx._run_deferred_renders()
-    const q = [queued.length, ord()]
-    queued[0]()
-    const after = [ord(), w._renderOwed ?? null, sLo.reads, sHi.reads]
-    scCtx.document.querySelectorAll = origQsa; scCtx.setTimeout = origTimeout; activeItems = null
-    return [before, held, q, after]
-  })
-  check('decision stake press deferral: held stake jump keeps old order, release redraws once', [
-    stDefBefore, stDefHeld, stDefQueued, stDefAfter,
-  ], [
-    ['ds_dhi', 'ds_dlo'], [['ds_dhi', 'ds_dlo'], true, 0, 0], [1, ['ds_dhi', 'ds_dlo']], [['ds_dlo', 'ds_dhi'], null, 1, 1],
-  ])
+  const runDeferral = (wid, lo, hi, nextLo) =>
+    withTz('UTC', () => {
+      const w = Object.assign(mkEl('div'), { id: wid, className: 'todoer-widget' })
+      const host = { store: { [wid]: { options: { snoozed: true, scored: true } } }, _global_store: {} }
+      const ord = () => w.children.find(c => c.className == 'list').children.map(r => r.getAttribute('data-id'))
+      activeItems = [lo, hi]
+      scCtx.__render(w, host)
+      const before = ord()
+      scCtx.Sortable.dragged = { closest: sel => (sel == '.todoer-widget' ? w : null) }
+      lo.text = nextLo
+      lo.reads = hi.reads = 0
+      scCtx.__render(w, host)
+      const held = [ord(), !!w._renderOwed, w._renderPendingDragging === host, lo.reads, hi.reads]
+      scCtx.Sortable.dragged = null
+      const origQsa = scCtx.document.querySelectorAll, origTimeout = scCtx.setTimeout, queued = []
+      scCtx.document.querySelectorAll = sel => (sel == '.todoer-widget' ? [w] : [])
+      scCtx.setTimeout = fn => (queued.push(fn), queued.length)
+      scCtx._run_deferred_renders()
+      const q = [queued.length, ord()]
+      queued[0]()
+      const after = [ord(), w._renderOwed ?? null, lo.reads, hi.reads]
+      scCtx.document.querySelectorAll = origQsa; scCtx.setTimeout = origTimeout; activeItems = null
+      return [before, held, q, after]
+    })
+  check(
+    'scored snoozed press deferral: held edit keeps old DOM and owed render, release redraws once in new order',
+    runDeferral('w_defer', mkOrd('d_lo', '#todo 2p low', RealDate.UTC(2026, 11, 25, 10, 0)), mkOrd('d_hi', '#todo 5p high', RealDate.UTC(2026, 11, 25, 14, 0)), '#todo 20p jumped'),
+    [['d_hi', 'd_lo'], [['d_hi', 'd_lo'], true, true, 0, 0], [1, ['d_hi', 'd_lo']], [['d_lo', 'd_hi'], null, 1, 1]]
+  )
+  check(
+    'decision stake press deferral: held stake jump keeps old order, release redraws once',
+    runDeferral('w_st_defer', mkOrd('ds_dlo', '#todo low (stake:0.20) #decision', RealDate.UTC(2026, 11, 25, 10, 0), dv), mkOrd('ds_dhi', '#todo high (stake:0.80) #decision', RealDate.UTC(2026, 11, 25, 14, 0), dv), '#todo jumped (stake:1.50) #decision'),
+    [['ds_dhi', 'ds_dlo'], [['ds_dhi', 'ds_dlo'], true, true, 0, 0], [1, ['ds_dhi', 'ds_dlo']], [['ds_dlo', 'ds_dhi'], null, 1, 1]]
+  )
 
   check('scored row render: zero layout/scroll reads on fresh renders in Body and Page layouts',
     [snzAll, snzScored, ordScored, mainBody, delBody, snzPage, mainPage].map(r => [r.layoutReads, r.scrollReads, r.scrollWrites]),
@@ -29263,8 +29423,12 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             /vertical-align:\s*-0\.12em;/.test(block('#widget .list-item mark.age.wake > .wake-left::before {')) &&
             /background:\s*currentColor;/.test(block('#widget .list-item mark.age.wake > .wake-left::before {')) &&
             /mask:\s*url\("data:image\/svg\+xml,/.test(block('#widget .list-item mark.age.wake > .wake-left::before {')),
+          narrowDropsOddsFirst: /display:\s*none;/.test(block('#widget .list-item:has(> mark.age):has(> mark.waits) > mark.score.decision + mark.score {')),
+          narrowCapsExtremeStake:
+            /max-width:\s*10\.1ch;/.test(block('#widget .list-item:is(.rtl, .ltr):has(> mark.age):has(> mark.waits) > mark.score.decision {')) &&
+            /overflow:\s*clip;/.test(block('#widget .list-item:is(.rtl, .ltr):has(> mark.age):has(> mark.waits) > mark.score.decision {')),
         },
-        { selUsesVars: true, dragUsesVar: true, otherVars: true, ghostReset: true, binReset: true, room: true, dim: true, binsAsleep: true, dragListWidth: true, dragRowMinWidth: true, activeBinGrow: true, delegatedAgeTint: true, wakeClockMask: true }
+        { selUsesVars: true, dragUsesVar: true, otherVars: true, ghostReset: true, binReset: true, room: true, dim: true, binsAsleep: true, dragListWidth: true, dragRowMinWidth: true, activeBinGrow: true, delegatedAgeTint: true, wakeClockMask: true, narrowDropsOddsFirst: true, narrowCapsExtremeStake: true }
       )
     }
 
