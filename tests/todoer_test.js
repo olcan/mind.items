@@ -43584,6 +43584,74 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         s.w.emitScroll(s.w.body)
         check('row anchor: scroll listener performs zero layout reads', s.getReads(), { widget: 0, list: 0, row: 0 })
       }
+
+      // Case 23 (point 3 pin): missing visualViewport with valid innerHeight abstains before walking rows
+      {
+        const s = rowAnchorWorld({ hasVV: false, innerHeight: 844 })
+        const m = s.measure('r3', () => s.insertAtHead('new_top'))
+        check(
+          'row anchor: missing visualViewport abstains even when innerHeight is finite',
+          [m.posDeltas, m.writes, m.reads.row],
+          [[26, 26, 26], [], 0]
+        )
+      }
+
+      // Case 24 (point 3 pin): viewport + document width changing together or offsetLeft shifting on append abstains
+      {
+        const sWidth = rowAnchorWorld()
+        sWidth.setOnAppendList(() => {
+          sWidth.w.win.visualViewport.width = 390
+          sWidth.w.octx.document.documentElement.clientWidth = 390
+        })
+        const mWidth = sWidth.measure('r3', () => sWidth.insertAtHead('new_top'))
+
+        const sLeft = rowAnchorWorld()
+        sLeft.setOnAppendList(() => {
+          sLeft.w.win.visualViewport.offsetLeft = 0.75
+        })
+        const mLeft = sLeft.measure('r3', () => sLeft.insertAtHead('new_top'))
+
+        check(
+          'row anchor: viewport width or offsetLeft changing mid-render abstains',
+          [[mWidth.posDeltas, mWidth.writes], [mLeft.posDeltas, mLeft.writes]],
+          [[[26, 26, 26], []], [[26, 26, 26], []]]
+        )
+      }
+
+      // Case 25 (point 3 pin): eligibility lost synchronously on append (restoration, route readiness, modal, hidden) abstains
+      {
+        const sPop = rowAnchorWorld()
+        sPop.setOnAppendList(() => { sPop.w.win._popstate_scroll_pending = true })
+        const mPop = sPop.measure('r3', () => sPop.insertAtHead('new_top'))
+
+        const sRoute = rowAnchorWorld()
+        sRoute.setOnAppendList(() => { sRoute.setRouteReady(false) })
+        const mRoute = sRoute.measure('r3', () => sRoute.insertAtHead('new_top'))
+
+        const sModal = rowAnchorWorld()
+        sModal.setOnAppendList(() => { sModal.setModalOpen(true) })
+        const mModal = sModal.measure('r3', () => sModal.insertAtHead('new_top'))
+
+        const sHid = rowAnchorWorld()
+        sHid.setOnAppendList(() => { sHid.w.octx.document.visibilityState = 'hidden' })
+        const mHid = sHid.measure('r3', () => sHid.insertAtHead('new_top'))
+
+        check(
+          'row anchor: eligibility lost mid-render (popstate, route readiness, modal, hidden) abstains before write',
+          [
+            [mPop.posDeltas, mPop.writes],
+            [mRoute.posDeltas, mRoute.writes],
+            [mModal.posDeltas, mModal.writes],
+            [mHid.posDeltas, mHid.writes],
+          ],
+          [
+            [[26, 26, 26], []],
+            [[26, 26, 26], []],
+            [[26, 26, 26], []],
+            [[26, 26, 26], []],
+          ]
+        )
+      }
     }
   }
   // ---- Do-not-disturb mode (per device, localStorage only) -------------------------------------

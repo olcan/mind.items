@@ -728,27 +728,23 @@ function __render(widget, widget_item) {
   const read_viewport = () => {
     if (typeof window == 'undefined') return null
     const vv = window.visualViewport
+    if (!vv) return null
     const inner_h = window.innerHeight
-    const inner_w = window.innerWidth
     const doc_w = document.documentElement?.clientWidth
-    if (vv) {
-      const { offsetTop, offsetLeft = 0, height, width, scale } = vv
-      if (
-        !Number.isFinite(offsetTop) ||
-        !Number.isFinite(offsetLeft) ||
-        !Number.isFinite(height) ||
-        !Number.isFinite(width) ||
-        !Number.isFinite(scale)
-      ) return null
-      if (!(height > 0) || !(width > 0) || Math.abs(scale - 1) > 0.01) return null
-      if (Math.abs(offsetTop) >= 1 || Math.abs(offsetLeft) >= 1) return null
-      if (Number.isFinite(doc_w) && doc_w > 0 && Math.abs(doc_w - width) >= 1) return null
-      if (inner_h != null && (!Number.isFinite(inner_h) || !(inner_h > 0) || Math.abs(inner_h - height) > 24)) return null
-      return { top: offsetTop, bottom: offsetTop + height, left: offsetLeft, width, height }
-    }
-    if (!Number.isFinite(inner_h) || !(inner_h > 0)) return null
-    const w = Number.isFinite(inner_w) && inner_w > 0 ? inner_w : Number.isFinite(doc_w) && doc_w > 0 ? doc_w : null
-    return { top: 0, bottom: inner_h, left: 0, width: w, height: inner_h }
+    const { offsetTop, offsetLeft, height, width, scale } = vv
+    if (
+      !Number.isFinite(offsetTop) ||
+      !Number.isFinite(offsetLeft) ||
+      !Number.isFinite(height) ||
+      !Number.isFinite(width) ||
+      !Number.isFinite(scale) ||
+      !Number.isFinite(doc_w) ||
+      !Number.isFinite(inner_h)
+    ) return null
+    if (!(height > 0) || !(width > 0) || !(doc_w > 0) || !(inner_h > 0) || Math.abs(scale - 1) > 0.01) return null
+    if (Math.abs(offsetTop) >= 1 || Math.abs(offsetLeft) >= 1) return null
+    if (Math.abs(doc_w - width) >= 1 || Math.abs(inner_h - height) > 24) return null
+    return { top: offsetTop, bottom: offsetTop + height, left: offsetLeft, width, height, scale }
   }
   const read_scroll_bounds = () => {
     if (typeof window == 'undefined' || typeof window._page_top != 'function') return null
@@ -761,18 +757,20 @@ function __render(widget, widget_item) {
     if (!(max >= min) || cur < min || cur > max) return null
     return { min, max, cur }
   }
-  const can_row_anchor = () => {
+  const can_row_anchor = now => {
     if (!shown_single_col || !is_main || prev_storage_key !== storage_key || !(bottom_before > 0)) return false
+    if (widget._heightHeld || !widget.closest?.('.column:not(.hidden):not(.multi-column)') || widget.closest('.super-container.hidden')) return false
     if (typeof window == 'undefined' || typeof window._body_row_anchor_ready != 'function') return false
-    if (window._scroller_mode != null && window._scroller_mode !== 'body') return false
+    if (((window._scroller?.() ?? document.body) !== document.body) || (window._scroller_mode != null && window._scroller_mode !== 'body')) return false
     if (document.visibilityState !== 'visible') return false
-    if (scrolling || widget._orderAfterDrag || widget._dndRefused) return false
+    const live_scrolling = scrolling || (typeof _reader_scrolling == 'function' && _reader_scrolling())
+    if (live_scrolling || widget._orderAfterDrag || widget._dndRefused) return false
     if (window._todoer_windows?.hold || window._todoer_scroll_hold) return false
     if (window._todoer_touch_watch?.disarmed) return false
-    if (render_now - (window._todoer_last_release ?? 0) < 500) return false
+    if (now - (window._todoer_last_release ?? 0) < 500) return false
     if (window._modal_visible?.()) return false
     if (window._popstate_scroll_pending || window._editor_change_pending) return false
-    if (window._last_reader_scroll_time > 0 && render_now - window._last_reader_scroll_time < 500) return false
+    if (window._last_reader_scroll_time > 0 && now - window._last_reader_scroll_time < 500) return false
     const active_el = document.activeElement
     if (
       active_el &&
@@ -785,7 +783,7 @@ function __render(widget, widget_item) {
     return ready
   }
   let row_anchor = null
-  if (can_row_anchor()) {
+  if (can_row_anchor(render_now)) {
     const vp_before = read_viewport()
     const bounds_before = vp_before ? read_scroll_bounds() : null
     const prev_list = bounds_before
@@ -872,7 +870,10 @@ function __render(widget, widget_item) {
                 id: anchor_id,
                 top: anchor_rect.top,
                 vp_top: vp_before.top,
+                vp_left: vp_before.left,
+                vp_width: vp_before.width,
                 vp_height: vp_before.height,
+                vp_scale: vp_before.scale,
                 prev_side,
               }
             }
@@ -1927,14 +1928,16 @@ function __render(widget, widget_item) {
           break
         }
       }
-      if (!crossed) {
+      if (!crossed && !list._todoer_touch_press && can_row_anchor(Date.now())) {
         const vp_after = read_viewport()
-        const bounds_after =
-          vp_after &&
+        const vp_stable =
+          !!vp_after &&
           Math.abs(vp_after.top - row_anchor.vp_top) < 0.5 &&
-          Math.abs(vp_after.height - row_anchor.vp_height) < 0.5
-            ? read_scroll_bounds()
-            : null
+          Math.abs(vp_after.left - row_anchor.vp_left) < 0.5 &&
+          Math.abs(vp_after.width - row_anchor.vp_width) < 0.5 &&
+          Math.abs(vp_after.height - row_anchor.vp_height) < 0.5 &&
+          Math.abs(vp_after.scale - row_anchor.vp_scale) <= 0.01
+        const bounds_after = vp_stable ? read_scroll_bounds() : null
         if (bounds_after) {
           const after_rect = next_rows[next_idx].getBoundingClientRect?.()
           if (
