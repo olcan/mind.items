@@ -39,7 +39,7 @@ const optConsts = names => names.map(name => src.match(new RegExp(`\\nconst ${na
 const snoozePairConsts = optConsts(['SNOOZE_SOMEDAY', 'SNOOZE_SOMEDAY_GLYPH', '_is_someday', '_snooze_count'])
 const notifyTalkConsts = optConsts(['NOTIFY_CLICK_TALK_TYPE', 'NOTIFY_CLICK_TALK_QUERY', 'NOTIFY_CLICK_DONE_TYPE', 'NOTIFY_CLICK_DONE_QUERY', 'NOTIFY_CLICK_BELL_TYPE', 'NOTIFY_CLICK_BELL_QUERY', 'NOTIFY_CLICK_SNOOZE_TYPE', 'NOTIFY_CLICK_SNOOZE_QUERY', '_NOTIFY_WAIT_RE', '_NOTIFY_TODO_TAG'])
 const notifyBtnPick = () => optPickTop(['_notify_is_todo', '_notify_write_caps', '_notify_snooze_busy', '_notify_snooze_blocks', '_notify_can_quiet', '_notify_nonneg', '_notify_bell_count', '_notify_snooze_id', '_notify_snooze_spec', '_notify_snooze_match', '_notify_wait_mark', '_notify_list_has', '_notify_second', '_notify_quiet_kind', '_notify_bell_match', '_notify_done_refused', '_notify_done_notice', '_notify_log_refusal', '_notify_log_done', '_notify_open_snooze'])
-const consts = ['_LIST_BINS', '_pending_commands', 'TODOER_VERSION', 'HGRAB_RADIUS', 'HGRAB_RATIO', 'SAVE_WAIT_MS', 'SAVE_POLL_MS', 'RESUME_GAP_MS', 'RESUME_HOLD_MS', 'HOLD_ANSWER_MS', 'HOLD_ASKS', 'SWEEP_PERIOD_MS', 'SWEEP_HIDDEN_MS', '_url_char', 'SNOOZE_LAST_KEY', 'NOTIFY_ATTENTION', 'NOTIFY_REASONS', 'NOTIFIER_KEY', 'NOTIFIER_STALE_MS', 'NOTIFIER_REFRESH_MS', '_notify_text', '_notify_permission', '_notifier_id', '_seen_record', 'CHAT_DELIMITER', 'REPLY_FOOTER', 'UNSNOOZE_SKEW_MS', 'ITEM_STAMP_MAX_AGE_MS', '_snooze_record', '_wait_key', '_item_wait_key', '_wait_key_of', 'NOTIFY_CLICK_TYPE', 'NOTIFY_CLICK_QUERY', 'NOTIFY_CLICK_STATUS', 'NOTIFY_CLICK_RELAY', 'NOTIFY_CLICK_READY', 'NOTIFY_CLICK_RECEIVED', 'NOTIFY_SW_WAIT_MS', '_notify_tag', 'NOTIFY_TEST_DELAY_MS', '_BIN_DRAFT', '_BIN_REFUSAL', 'SEND_KEY', 'SEND_CHANNEL', 'SEND_LIST_QUERY', 'SEND_ACK_MS', 'SEND_TAKE_MS', 'SEND_SAVE_MS', 'SEND_HELLO_MS', 'SEND_STALE_MS', 'SEND_LOG_START_MS', 'SEND_LOG_LIMIT_MS', '_send_account', '_send_beats', '_send_target_id', '_send_user_input', '_send_linked', 'SEND_HOLD_MS', 'SEND_HOLD_STEP_MS', 'SEND_ROW_EDGE', 'SEND_ROW_FOOT', 'SEND_ROW_DEPTH', '_ROW_STRIP_SEL'].map(name => src.match(new RegExp(`\\nconst ${name} = [^\\n]*\\n`))[0]).join('') + snoozePairConsts + notifyTalkConsts
+const consts = ['_todoer_hash', '_LIST_BINS', '_pending_commands', 'TODOER_VERSION', 'HGRAB_RADIUS', 'HGRAB_RATIO', 'SAVE_WAIT_MS', 'SAVE_POLL_MS', 'RESUME_GAP_MS', 'RESUME_HOLD_MS', 'HOLD_ANSWER_MS', 'HOLD_ASKS', 'SWEEP_PERIOD_MS', 'SWEEP_HIDDEN_MS', '_url_char', 'SNOOZE_LAST_KEY', 'NOTIFY_ATTENTION', 'NOTIFY_REASONS', 'NOTIFIER_KEY', 'NOTIFIER_STALE_MS', 'NOTIFIER_REFRESH_MS', '_notify_text', '_notify_permission', '_notifier_id', '_seen_record', 'CHAT_DELIMITER', 'REPLY_FOOTER', 'UNSNOOZE_SKEW_MS', 'ITEM_STAMP_MAX_AGE_MS', '_snooze_record', '_wait_key', '_item_wait_key', '_wait_key_of', 'NOTIFY_CLICK_TYPE', 'NOTIFY_CLICK_QUERY', 'NOTIFY_CLICK_STATUS', 'NOTIFY_CLICK_RELAY', 'NOTIFY_CLICK_READY', 'NOTIFY_CLICK_RECEIVED', 'NOTIFY_SW_WAIT_MS', '_notify_tag', 'NOTIFY_TEST_DELAY_MS', '_BIN_DRAFT', '_BIN_REFUSAL', 'SEND_KEY', 'SEND_CHANNEL', 'SEND_LIST_QUERY', 'SEND_ACK_MS', 'SEND_TAKE_MS', 'SEND_SAVE_MS', 'SEND_HELLO_MS', 'SEND_STALE_MS', 'SEND_LOG_START_MS', 'SEND_LOG_LIMIT_MS', '_send_account', '_send_beats', '_send_target_id', '_send_user_input', '_send_linked', 'SEND_HOLD_MS', 'SEND_HOLD_STEP_MS', 'SEND_ROW_EDGE', 'SEND_ROW_FOOT', 'SEND_ROW_DEPTH', '_ROW_STRIP_SEL'].map(name => src.match(new RegExp(`\\nconst ${name} = [^\\n]*\\n`))[0]).join('') + snoozePairConsts + notifyTalkConsts
 const delimiter = '[\\s<>&?!,.;:"\'`(){}\\[\\]]'
 // the clock the evaluated source reads: live, or frozen at __now by the callback rows below
 const RealDate = Date
@@ -5409,6 +5409,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
   vm.createContext(snzCtx)
   vm.runInContext(
     snoozePairConsts +
+      optConsts(['_todoer_hash']) +
       pick([
         '_task_state', '_task_list', '_list_of', '_without_log', '_todo_offset', '_snippet_uses_suffix',
         '_extract_todo_snippet', '_todo_list', '_age', '_cost_text', '_stats_suffix', '_age_title',
@@ -43126,6 +43127,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         _send_on: () => false, _send_linked: () => false, _send_peer: () => null, _send_partner: () => null, _send_press() {},
         _notify_show: f => (cards.push(f), true),
       }
+      const baseEnv = { ...env }
       vm.createContext(env)
       vm.runInContext(dndCode + (realNotifyShow ? '\n' + pick(['_notify_show', '_notify_show_page', '_notify_registration', '_notify_confirmed_worker']).join('\n') : ''), env)
       const render = () => {
@@ -43147,6 +43149,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         makeItem, removeItem: id => { const i = items.findIndex(x => x.id == id); if (i >= 0) items.splice(i, 1); byId.delete(id) }, render, rows, banner, count, btns, saveOrder, timers, getBox: () => box,
         setNow: t => (clock = t), setBox: v => (box = v), saves: () => todoerSaves,
         parses: () => parses, resetParses: () => (parses = 0), eval: s => vm.runInContext(s, env),
+        reeval: (extra = {}) => { const next = { ...baseEnv, ...extra }; vm.createContext(next); vm.runInContext(dndCode, next); return next },
         val: (u = uid) => JSON.parse(bus.map.get(u ? `mindpage_todoer_dnd:${u}` : 'mindpage_todoer_dnd') ?? 'null'),
       }
     }
@@ -46681,6 +46684,319 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         { staleOut, hookCallsAfterHash: calls.slice(beforeStale) },
         { staleOut: undefined, hookCallsAfterHash: [[], []] }
       )
+      {
+        const mkLive = (now = T0) => {
+          const w = mkDnd({ now })
+          w.todoerItem.read = () => ''
+          w.todoerItem.hash = 'h_todoer'
+          w.env.Notification.permission = 'denied'
+          w.env._notifier_elected = () => false
+          const dispatches = []
+          const origDispatch = w.todoerItem.dispatch_task
+          w.todoerItem.dispatch_task = (name, fn, delay, repeat) => {
+            dispatches.push({ name, delay, repeat })
+            return origDispatch(name, fn, delay, repeat)
+          }
+          let source = null
+          let dirty = false
+          let scans = 0
+          const posts = []
+          const arities = []
+          const flush = () => {
+            if (!dirty || !source || w.env.document.visibilityState != 'visible' || !w.win._server_current) return
+            scans++
+            const raw = source()
+            if (raw === undefined) {
+              source = null
+              dirty = false
+              return
+            }
+            if (raw === null) return
+            dirty = false
+            posts.push(raw)
+          }
+          const wake = () => {
+            if (!source) return
+            dirty = true
+            flush()
+          }
+          w.win._push_badge = (...args) => {
+            arities.push(args.length)
+            if (args.length == 0) return wake()
+            if (typeof args[0] != 'function') return
+            source = args[0]
+            dirty = true
+            flush()
+          }
+          const drainBadge = () => {
+            const fn = w.tasks.get('t:badge')
+            w.tasks.delete('t:badge')
+            if (!fn) return false
+            fn()
+            return true
+          }
+          return {
+            w, dispatches, posts, arities, drainBadge, flush, wake,
+            get source() { return source },
+            get dirty() { return dirty },
+            get scans() { return scans },
+          }
+        }
+
+        // Regression (masters): live hash change stops reads through three minute marks,
+        // current callbacks, native wakes and returns
+        {
+          const b = mkLive(T0)
+          b.w.makeItem('t1', '#t1\n#todo open', { todo: true })
+          b.w.env._start_notifier()
+          const initial = { scans: b.scans, posts: [...b.posts], hasSource: !!b.source }
+          const oldNotifier = b.w.tasks.get('t:notifier')
+          const beforeHash = b.arities.length
+          b.w.todoerItem.deephash = 'v2'
+          b.w.removeItem('t1')
+          const perRound = []
+          for (let i = 0; i < 3; i++) {
+            oldNotifier()
+            b.drainBadge()
+            b.flush() // current callback
+            b.wake() // native wake
+            b.wake() // visible return
+            perRound.push([b.scans, b.posts.length, !!b.source])
+          }
+          check(
+            'small badge regression: live hash change stops reads through three minute marks, current callbacks, native wakes and returns',
+            { initial, perRound, posts: b.posts, aritiesAfterHash: b.arities.slice(beforeHash) },
+            {
+              initial: { scans: 1, posts: [1], hasSource: true },
+              perRound: [[2, 1, false], [2, 1, false], [2, 1, false]],
+              posts: [1],
+              aritiesAfterHash: [0, 0, 0],
+            }
+          )
+        }
+
+        // 2a: direct live update of #todoer registers fresh reader without rerunning welcome,
+        // posts newest count including zero, and performs no duplicate scan on a second current callback
+        {
+          const b = mkLive(T0)
+          b.w.makeItem('t1', '#t1\n#todo open', { todo: true })
+          b.w.env._start_notifier()
+          const replySeenRef = b.w.todoerItem.store.reply_seen
+          const dispatchesBefore = b.dispatches.length
+          b.w.todoerItem.deephash = 'v2'
+          b.w.win._server_current = false
+          b.w.makeItem('t2', '#t2\n#todo second', { todo: true })
+          const v2 = b.w.reeval()
+          v2._on_item_change('todoer', '#todoer', '#todoer', false, true, false)
+          const whileStale = {
+            hasSource: !!b.source,
+            dirty: b.dirty,
+            scans: b.scans,
+            posts: [...b.posts],
+            badgeTask: b.w.tasks.has('t:badge'),
+            dispatchesAfter: b.dispatches.slice(dispatchesBefore),
+            sameReplySeen: b.w.todoerItem.store.reply_seen === replySeenRef,
+          }
+          b.w.win._server_current = true
+          b.flush() // first current callback
+          const afterFirstCurrent = [b.scans, [...b.posts]]
+          b.flush() // second current callback -> no duplicate scan
+          const afterSecondCurrent = [b.scans, [...b.posts]]
+          b.w.removeItem('t1')
+          b.w.removeItem('t2')
+          v2._on_item_change('t2', '#t2', '#t2', true, false, false)
+          const zeroTaskRan = b.drainBadge()
+          check(
+            'small badge live update: self change registers fresh reader without welcome rerun, posts newest count including zero, and skips duplicate scan on second current callback',
+            { whileStale, afterFirstCurrent, afterSecondCurrent, zeroTaskRan, finalScans: b.scans, finalPosts: b.posts },
+            {
+              whileStale: {
+                hasSource: true,
+                dirty: true,
+                scans: 1,
+                posts: [1],
+                badgeTask: false,
+                dispatchesAfter: [],
+                sameReplySeen: true,
+              },
+              afterFirstCurrent: [2, [1, 2]],
+              afterSecondCurrent: [2, [1, 2]],
+              zeroTaskRan: true,
+              finalScans: 3,
+              finalPosts: [1, 2, 0],
+            }
+          )
+        }
+
+        // 2b: dependency change registers fresh reader before early return and ignores unrelated dependency changes
+        {
+          const b = mkLive(T0)
+          b.w.makeItem('t1', '#t1\n#todo open', { todo: true })
+          b.w.env._start_notifier()
+          b.w.todoerItem.deephash = 'v2'
+          b.w.removeItem('t1')
+          const v2 = b.w.reeval()
+          let widgetRenders = 0
+          v2._render_todoer_widget = () => { widgetRenders++ }
+          // Step 1: dependency item's own change wakes and drops stale v1 reader without registering
+          v2._on_item_change('dep1', '#util/core', '#util/core', false, true, false)
+          b.drainBadge()
+          const afterDepOwn = { hasSource: !!b.source, scans: b.scans, posts: [...b.posts] }
+          // Step 2: #todoer's dependency notification runs before early return -> registers v2 reader and posts 0
+          v2._on_item_change('todoer', '#todoer', '#todoer', false, true, true)
+          const afterDepSelf = {
+            hasSource: !!b.source,
+            scans: b.scans,
+            posts: [...b.posts],
+            badgeTask: b.w.tasks.has('t:badge'),
+            widgetRenders,
+          }
+          // Step 3: another item's dependency notification does not re-register
+          const aritiesBeforeOther = b.arities.length
+          v2._on_item_change('pinned', '#_pin', '#_pin', false, true, true)
+          check(
+            'small badge live update: dependency change registers fresh reader before early return and ignores unrelated dependency changes',
+            { afterDepOwn, afterDepSelf, aritiesOnOtherDep: b.arities.slice(aritiesBeforeOther), finalScans: b.scans, finalPosts: b.posts },
+            {
+              afterDepOwn: { hasSource: false, scans: 2, posts: [1] },
+              afterDepSelf: { hasSource: true, scans: 3, posts: [1, 0], badgeTask: false, widgetRenders: 0 },
+              aritiesOnOtherDep: [],
+              finalScans: 3,
+              finalPosts: [1, 0],
+            }
+          )
+        }
+
+        // 2c: hidden update registers for visible return, old scheduled tasks never reinstall,
+        // and deleted or non-unique todoer does not register
+        {
+          const b = mkLive(T0)
+          b.w.makeItem('t1', '#t1\n#todo open', { todo: true })
+          b.w.env._start_notifier()
+          const oldNotifier = b.w.tasks.get('t:notifier')
+          const oldSweep = b.w.env._sweep
+          const oldChange = b.w.env._on_item_change
+          b.w.env._on_item_change('other', '#other', '#other', false, false, false)
+          const oldBadgeTask = b.w.tasks.get('t:badge')
+          b.w.tasks.delete('t:badge')
+          b.w.env.document.visibilityState = 'hidden'
+          b.w.todoerItem.deephash = 'v2'
+          b.w.removeItem('t1')
+          const v2 = b.w.reeval()
+          v2._on_item_change('todoer', '#todoer', '#todoer', false, true, false)
+          const whileHidden = { hasSource: !!b.source, dirty: b.dirty, scans: b.scans, posts: [...b.posts], badgeTask: b.w.tasks.has('t:badge') }
+          b.w.env.document.visibilityState = 'visible'
+          b.wake() // visible return
+          const afterVisible = { hasSource: !!b.source, scans: b.scans, posts: [...b.posts] }
+          const v2SourceRef = b.source
+          const aritiesBeforeOld = b.arities.length
+          oldBadgeTask()
+          oldNotifier()
+          b.drainBadge()
+          b.w.todoerItem.store.badge_held = true
+          b.w.todoerItem.store.hold_until = T0
+          oldSweep()
+          b.drainBadge()
+          const afterOldTasks = {
+            arities: b.arities.slice(aritiesBeforeOld),
+            keptV2Source: b.source === v2SourceRef,
+            posts: [...b.posts],
+          }
+          // Saved change hook from the earlier (v1) evaluation must not call the setter or displace v2's source
+          const aritiesBeforeOldHookDep = b.arities.length
+          const postsBeforeOldHookDep = b.posts.length
+          oldChange('todoer', '#todoer', '#todoer', false, true, true)
+          const afterOldHookDep = {
+            arities: b.arities.slice(aritiesBeforeOldHookDep),
+            postsAdded: b.posts.length - postsBeforeOldHookDep,
+            keptV2Source: b.source === v2SourceRef,
+          }
+          const aritiesBeforeOldHookSelf = b.arities.length
+          oldChange('todoer', '#todoer', '#todoer', false, true, false)
+          const oldSelfSetterCalls = b.arities.slice(aritiesBeforeOldHookSelf).filter(n => n > 0).length
+          b.drainBadge()
+          const afterOldHookSelf = {
+            setterCalls: oldSelfSetterCalls,
+            arities: b.arities.slice(aritiesBeforeOldHookSelf),
+            keptV2Source: b.source === v2SourceRef,
+          }
+          // Deleted (branch refusal on a still-present stub) or renamed/ambiguous #todoer must not register a reader
+          b.w.todoerItem.deephash = 'v3'
+          b.w.makeItem('t3', '#t3\n#todo after', { todo: true })
+          const v3 = b.w.reeval()
+          const aritiesBeforeDel = b.arities.length
+          v3._on_item_change('todoer', '#todoer', '#todoer', true, true, false)
+          b.drainBadge()
+          const afterDeleted = { hasSource: !!b.source, arities: b.arities.slice(aritiesBeforeDel) }
+          const aritiesBeforeRename = b.arities.length
+          v3._item = ref => (ref == '#todoer' ? null : b.w.env._item(ref))
+          v3._on_item_change('todoer', '#todoer_copy', '#todoer', false, false, false)
+          const renameTaskScheduled = b.drainBadge()
+          const afterRenamed = { hasSource: !!b.source, renameTaskScheduled, arities: b.arities.slice(aritiesBeforeRename) }
+          check(
+            'small badge live update: hidden update registers for visible return, old tasks and saved hook never reinstall, and deleted or non-unique todoer does not register',
+            { whileHidden, afterVisible, afterOldTasks, afterOldHookDep, afterOldHookSelf, afterDeleted, afterRenamed },
+            {
+              whileHidden: { hasSource: true, dirty: true, scans: 1, posts: [1], badgeTask: false },
+              afterVisible: { hasSource: true, scans: 2, posts: [1, 0] },
+              afterOldTasks: { arities: [0, 0, 0], keptV2Source: true, posts: [1, 0, 0, 0, 0] },
+              afterOldHookDep: { arities: [], postsAdded: 0, keptV2Source: true },
+              afterOldHookSelf: { setterCalls: 0, arities: [0], keptV2Source: true },
+              afterDeleted: { hasSource: false, arities: [0] },
+              afterRenamed: { hasSource: false, renameTaskScheduled: true, arities: [0] },
+            }
+          )
+        }
+
+        // 2d: fresh registration during a >90s gap stays held until sweep releases hold, then posts zero
+        {
+          const b = mkLive(T0)
+          let probes = 0
+          b.w.win._server_check = () => { probes++; return Promise.resolve(false) }
+          b.w.makeItem('t1', '#t1\n#todo open', { todo: true })
+          b.w.env._start_notifier()
+          b.w.todoerItem.store.last_tick = T0
+          b.w.todoerItem.store.hold_until = 0
+          b.w.todoerItem.store.badge_held = false
+          b.w.setNow(T0 + 120_000)
+          b.w.todoerItem.deephash = 'v2'
+          b.w.removeItem('t1')
+          b.wake() // stale v1 reader dropped on undefined
+          const v2 = b.w.reeval()
+          v2._on_item_change('todoer', '#todoer', '#todoer', false, true, false)
+          const badgeTaskOnChange = b.drainBadge()
+          const whileHeldNoSweep = {
+            hasSource: !!b.source,
+            dirty: b.dirty,
+            badgeHeld: b.w.todoerItem.store.badge_held,
+            lastTick: b.w.todoerItem.store.last_tick,
+            holdUntil: b.w.todoerItem.store.hold_until,
+            probes,
+            posts: [...b.posts],
+            badgeTaskOnChange,
+          }
+          b.flush() // still held without writer ticks
+          const stillHeldPosts = [...b.posts]
+          b.w.env._sweep()
+          b.w.setNow(T0 + 180_000)
+          b.w.env._sweep()
+          b.w.setNow(b.w.todoerItem.store.hold_until + 1)
+          b.w.env._sweep()
+          const relTaskRan = b.drainBadge()
+          check(
+            'small badge live update: fresh registration during >90s gap stays held until sweep releases hold and posts zero',
+            { whileHeldNoSweep, stillHeldPosts, relTaskRan, badgeHeldAfter: b.w.todoerItem.store.badge_held, probesAfter: probes, finalPosts: b.posts },
+            {
+              whileHeldNoSweep: { hasSource: true, dirty: true, badgeHeld: true, lastTick: T0, holdUntil: 0, probes: 0, posts: [1], badgeTaskOnChange: false },
+              stillHeldPosts: [1],
+              relTaskRan: true,
+              badgeHeldAfter: false,
+              probesAfter: 1,
+              finalPosts: [1, 0],
+            }
+          )
+        }
+      }
       async_rows.push((async () => {
         let fails = 0
         const rejQ = []

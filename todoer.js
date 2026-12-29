@@ -1,4 +1,5 @@
 const _todoer = _item('$id')
+const _todoer_hash = _todoer?.deephash
 
 // HOW THE LISTS BEHAVE, in the words the item's text had until 2026-11-25 (the owner: "its
 // visible text should be simplified significantly"). The text now has the short version and
@@ -3204,8 +3205,9 @@ function _on_command_todo(text) {
 // remote one may notify, a local one moves the baseline) and for an unseen item write stamp in
 // `#todoer`'s own store (when the item arrived or updated after its stamp)
 function _on_item_change(id, label, prev_label, deleted, remote, dependency) {
+  const registered = !deleted && id != null && id == _todoer?.id && typeof _badge_register == 'function' && _badge_register()
   if (dependency) return // ignore dependency changes
-  _badge_schedule()
+  if (!registered) _badge_schedule()
   if (typeof _clear_line_light == 'function' && window._todoer_windows?.light?.id == id) _clear_line_light()
   const item = _item(id, { silent: true }) // can be null if item deleted
   if (item) {
@@ -9573,16 +9575,17 @@ function _badge_count() {
 }
 
 function _badge_register() {
-  if (typeof window == 'undefined' || typeof window._push_badge != 'function') return
+  if (typeof window == 'undefined' || typeof window._push_badge != 'function') return false
   const live = _item('#todoer', { silent: true })
-  if (!live || live.id != _todoer.id) return
+  const hash = _todoer_hash
+  if (!live || live.id != _todoer.id || hash == null || live.deephash !== hash) return false
   const id = _todoer.id
-  const hash = _todoer.deephash
   window._push_badge(() => {
     const cur = _item('#todoer', { silent: true })
-    if (!cur || cur.id != id || (hash != null && cur.deephash != hash)) return undefined
+    if (!cur || cur.id != id || cur.deephash !== hash) return undefined
     return _badge_count()
   })
+  return true
 }
 
 function _badge_schedule() {
