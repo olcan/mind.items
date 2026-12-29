@@ -54794,7 +54794,13 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     const md = fs.readFileSync(path.join(__dirname, '..', 'todoer.md'), 'utf8')
     const js = fs.readFileSync(path.join(__dirname, '..', 'todoer.js'), 'utf8')
     const visible = md.split('```')[0]
-    const ref = (js.match(/\/\/ HOW THE LISTS BEHAVE[\s\S]*?(?=\n\n)/)?.[0] ?? '')
+    const jsLines = js.split('\n')
+    const refLines = []
+    for (let i = jsLines.findIndex(l => l.startsWith('// HOW THE LISTS BEHAVE')); i >= 0 && i < jsLines.length; i++) {
+      if (jsLines[i].startsWith('//') || /^\s*$/.test(jsLines[i])) refLines.push(jsLines[i])
+      else break
+    }
+    const ref = refLines.join('\n')
       .replace(/^\/\/ ?/gm, '')
       .replace(/\n +/g, ' ')
     const phrases = [
