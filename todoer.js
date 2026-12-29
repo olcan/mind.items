@@ -54,7 +54,8 @@ const _todoer = _item('$id')
 // - Snooze a todo by dropping it on the widget's snooze bin and picking a time; a snoozed list
 //   (`todoer_widget({snoozed: true})`, optionally filtered with `scored: true` or `scored: false`)
 //   shows them until their time, each row starting with a coarse mark of the time left in the
-//   snooze orange (rounded up, `3y9d` or `3y` beyond a year, tooltip giving the end time; a
+//   snooze orange (rounded up, `3y9d` or `3y` beyond a year, `∞` for someday with `someday` as
+//   its tooltip and accessible name, tooltip giving the end time for dated snoozes; a
 //   targeted snoozed todo shows the same mark above its item), and a drop on its
 //   snooze bin brings one back now. A snoozed todo comes back at its time: within about a second while the
 //   account's most recently used tab (the one that brings todos back) is visible, within about a
@@ -444,7 +445,7 @@ function _extract_template_options(options = {}) {
 // drag-and-drop widget macro
 // | `todoer_widget()` | the main list
 // | `todoer_widget({delegated: true})` | the todos the vault agent holds
-// | `todoer_widget({snoozed: true})` | the snoozed todos, until their time (add `scored: true` for Someday `(ask:0.20,swing:1.20)` questions above dated days, then local day first, then questions and measured decisions (`(ask:0.20,swing:1.20)` at end of line 1, or `(stake:0.49)` / `(stake:0.49,odds:14%)` before `#decision` on line 1, by value of knowing or stake times chance descending — 100% when odds omitted, explicit 0% kept — then swing or plain stake descending, then bare `#decision`), then scored by descending points; or `scored: false` for unscored)
+// | `todoer_widget({snoozed: true})` | the snoozed todos, until their time, each row starting with its time-left mark (`∞` for someday; add `scored: true` for Someday `(ask:0.20,swing:1.20)` questions above dated days, then local day first, then questions and measured decisions (`(ask:0.20,swing:1.20)` at end of line 1, or `(stake:0.49)` / `(stake:0.49,odds:14%)` before `#decision` on line 1, by value of knowing or stake times chance descending — 100% when odds omitted, explicit 0% kept — then swing or plain stake descending, then bare `#decision`), then scored by descending points; or `scored: false` for unscored)
 // | `height`, `style`, `styles`, `classes` | the widget's size and look
 // | `tags`, `storage_key` | only the todos that carry these tags too; the name a list's order is saved under
 function todoer_widget(options = {}) {
@@ -1157,8 +1158,18 @@ function __render(widget, widget_item) {
       if (mark) {
         const age = document.createElement('mark')
         age.className = 'age'
-        age.innerText = mark.text
         age.title = mark.title
+        if (mark.label) {
+          const glyph = document.createElement('span')
+          glyph.className = 'someday-glyph'
+          glyph.textContent = SNOOZE_SOMEDAY_GLYPH
+          age.innerText = mark.text.slice(SNOOZE_SOMEDAY_GLYPH.length)
+          age.prepend(glyph)
+          age.setAttribute('role', 'img')
+          age.setAttribute('aria-label', mark.label)
+        } else {
+          age.innerText = mark.text
+        }
         div.prepend(age, ' ')
       }
     }
@@ -1884,6 +1895,7 @@ function _snooze_rows(root = document.querySelector('.snooze-modal')) {
 
 const SNOOZE_LAST_KEY = 'mindpage_todoer_snooze_last' // localStorage: the device's last snooze choice
 const SNOOZE_SOMEDAY = Number.MAX_SAFE_INTEGER // far-future sentinel for "someday" (above every JS Date; safe in older code)
+const SNOOZE_SOMEDAY_GLYPH = '∞' // mark text for the exact someday sentinel (tooltip and accessible name keep "someday")
 const _is_someday = until => until === SNOOZE_SOMEDAY
 const _snooze_count = store => (typeof store?.snooze_count == 'number' && Number.isFinite(store.snooze_count) && store.snooze_count > 0 ? Math.floor(store.snooze_count) : 0)
 
@@ -5526,11 +5538,11 @@ function _age(updated, now) {
 }
 
 // coarse time left until a snooze ends, rounded up to days (`<1m`, `1m`..`60m`, `2h`..`24h`,
-// `2d`..`364d`, `1y`, `3y9d`..), `<1m` once passed, `someday` for the no-date sentinel, or ''
-// without a snooze time
+// `2d`..`364d`, `1y`, `3y9d`..), `<1m` once passed, `SNOOZE_SOMEDAY_GLYPH` for the no-date
+// sentinel, or '' without a snooze time
 function _snooze_left(until, now) {
   if (!(typeof until == 'number' && Number.isFinite(until) && until > 0)) return ''
-  if (_is_someday(until)) return 'someday'
+  if (_is_someday(until)) return SNOOZE_SOMEDAY_GLYPH
   const ms = until - now
   if (ms < 60_000) return '<1m'
   if (ms <= 3_600_000) return Math.ceil(ms / 60_000) + 'm'
@@ -5541,14 +5553,15 @@ function _snooze_left(until, now) {
   return r ? `${y}y${r}d` : `${y}y`
 }
 
-// time-left text (with repeat count from the 2nd snooze on) and end-time tooltip for a snoozed
-// todo, shared by the snoozed list's row mark and the targeted item's upper-right status line;
-// null when not snoozed
+// time-left text (with repeat count from the 2nd snooze on), end-time tooltip, and accessible
+// label (for the someday glyph alone) for a snoozed todo, shared by the snoozed list's row mark
+// and the targeted item's upper-right status line; null when not snoozed
 function _snooze_mark(store, now = Date.now()) {
   const until = store?.snoozed
   const left = _snooze_left(until, now)
   if (!left) return null
-  const at = _is_someday(until) ? 'someday' : new Date(until).toLocaleString()
+  const someday = _is_someday(until)
+  const at = someday ? 'someday' : new Date(until).toLocaleString()
   const count = _snooze_count(store)
   const first = store?.snooze_first
   const text = count >= 2 ? `${left} ×${count}` : left
@@ -5557,7 +5570,8 @@ function _snooze_mark(store, now = Date.now()) {
       ? `${at}\nsnoozed ${count} times` +
         (typeof first == 'number' && Number.isFinite(first) && first > 0 ? ` since ${new Date(first).toLocaleString()}` : '')
       : at
-  return { text, title }
+  const label = someday ? (count >= 2 ? `${at}, snoozed ${count} times` : at) : null
+  return label ? { text, title, label } : { text, title }
 }
 
 // mask inert-region placeholders, inline code spans, markdown/wiki/bare/html links, and tags on

@@ -36,7 +36,7 @@ const dndPick = () => [
   ...notifyBtnPick(),
 ]
 const optConsts = names => names.map(name => src.match(new RegExp(`\\nconst ${name} = [^\\n]*\\n`))?.[0] ?? '').join('')
-const snoozePairConsts = optConsts(['SNOOZE_SOMEDAY', '_is_someday', '_snooze_count'])
+const snoozePairConsts = optConsts(['SNOOZE_SOMEDAY', 'SNOOZE_SOMEDAY_GLYPH', '_is_someday', '_snooze_count'])
 const notifyTalkConsts = optConsts(['NOTIFY_CLICK_TALK_TYPE', 'NOTIFY_CLICK_TALK_QUERY', 'NOTIFY_CLICK_DONE_TYPE', 'NOTIFY_CLICK_DONE_QUERY', 'NOTIFY_CLICK_BELL_TYPE', 'NOTIFY_CLICK_BELL_QUERY', 'NOTIFY_CLICK_SNOOZE_TYPE', 'NOTIFY_CLICK_SNOOZE_QUERY', '_NOTIFY_WAIT_RE', '_NOTIFY_TODO_TAG'])
 const notifyBtnPick = () => optPickTop(['_notify_is_todo', '_notify_write_caps', '_notify_snooze_busy', '_notify_snooze_blocks', '_notify_can_quiet', '_notify_nonneg', '_notify_bell_count', '_notify_snooze_id', '_notify_snooze_spec', '_notify_snooze_match', '_notify_wait_mark', '_notify_list_has', '_notify_second', '_notify_quiet_kind', '_notify_bell_match', '_notify_done_refused', '_notify_done_notice', '_notify_log_refusal', '_notify_log_done', '_notify_open_snooze'])
 const consts = ['_LIST_BINS', '_pending_commands', 'TODOER_VERSION', 'HGRAB_RADIUS', 'HGRAB_RATIO', 'SAVE_WAIT_MS', 'SAVE_POLL_MS', 'RESUME_GAP_MS', 'RESUME_HOLD_MS', 'HOLD_ANSWER_MS', 'HOLD_ASKS', 'SWEEP_PERIOD_MS', 'SWEEP_HIDDEN_MS', '_url_char', 'SNOOZE_LAST_KEY', 'NOTIFY_ATTENTION', 'NOTIFY_REASONS', 'NOTIFIER_KEY', 'NOTIFIER_STALE_MS', 'NOTIFIER_REFRESH_MS', '_notify_text', '_notify_permission', '_notifier_id', '_seen_record', 'CHAT_DELIMITER', 'REPLY_FOOTER', 'UNSNOOZE_SKEW_MS', 'ITEM_STAMP_MAX_AGE_MS', '_snooze_record', '_wait_key', '_item_wait_key', '_wait_key_of', 'NOTIFY_CLICK_TYPE', 'NOTIFY_CLICK_QUERY', 'NOTIFY_CLICK_STATUS', 'NOTIFY_CLICK_RELAY', 'NOTIFY_CLICK_READY', 'NOTIFY_CLICK_RECEIVED', 'NOTIFY_SW_WAIT_MS', '_notify_tag', 'NOTIFY_TEST_DELAY_MS', '_BIN_DRAFT', '_BIN_REFUSAL', 'SEND_KEY', 'SEND_CHANNEL', 'SEND_LIST_QUERY', 'SEND_ACK_MS', 'SEND_TAKE_MS', 'SEND_SAVE_MS', 'SEND_HELLO_MS', 'SEND_STALE_MS', 'SEND_LOG_START_MS', 'SEND_LOG_LIMIT_MS', '_send_account', '_send_beats', '_send_target_id', '_send_user_input', '_send_linked', 'SEND_HOLD_MS', 'SEND_HOLD_STEP_MS', 'SEND_ROW_EDGE', 'SEND_ROW_FOOT', 'SEND_ROW_DEPTH', '_ROW_STRIP_SEL'].map(name => src.match(new RegExp(`\\nconst ${name} = [^\\n]*\\n`))[0]).join('') + snoozePairConsts + notifyTalkConsts
@@ -305,7 +305,7 @@ const picked =
   consts +
   src.match(/\nasync function _enqueue_command\([^\n]*\) \{[\s\S]*?\n\}\n/)[0]
 vm.runInContext(picked, context)
-const { _run_deferred_renders, _order_save_step, _sweep_step, _corpus_current, _resume_hold, _held, _sweep_delay, _on_welcome, _unsnooze_for_bell, _task_list, _age, _snooze_left, _parse_score, _strip_score_span, _display_snippet, _cost_text, _stats_suffix, _age_title, _wake_suffix, _set_marker, _marker_of, _link_marker, _decorate_row, _row_label, _review_anchor_builder, _extract_todo_snippet, _todo_line, _delegated_view, _enqueue_command, _merged_order, _order_blocked, _suppress_touch_context_menu, _sideways, _grab_on_sideways_touch, _cancel_todo_drag, _touch_watch, _on_command_delegate, _on_command_takeback, _delegate_created, _wait_for_save, _link_urls, _on_command_notify, _parse_notify, _notify_setting, _notify_gate, _vault_replies, _reply_line, _notify_reply, _item_writes, _item_visible, _item_preview, _item_notify_step, _notify_item, _notify_items, _on_item_change, _state_key, _notify_step, _notify_change, _unsnooze_step, _notify_unsnooze, _notify_test, _unsnooze, _snooze_close, _snooze, _on_snooze_notify, _snooze_hint, _notification_of, _select_item, _notifier_parse, _notifier_step, _claim_notifier, _notifier_elected, _release_notifier, _start_notifier, _notify_children, _scan_notify, _on_global_store_change } = context
+const { _run_deferred_renders, _order_save_step, _sweep_step, _corpus_current, _resume_hold, _held, _sweep_delay, _on_welcome, _unsnooze_for_bell, _task_list, _age, _snooze_left, _snooze_mark, _parse_score, _strip_score_span, _display_snippet, _cost_text, _stats_suffix, _age_title, _wake_suffix, _set_marker, _marker_of, _link_marker, _decorate_row, _row_label, _review_anchor_builder, _extract_todo_snippet, _todo_line, _delegated_view, _enqueue_command, _merged_order, _order_blocked, _suppress_touch_context_menu, _sideways, _grab_on_sideways_touch, _cancel_todo_drag, _touch_watch, _on_command_delegate, _on_command_takeback, _delegate_created, _wait_for_save, _link_urls, _on_command_notify, _parse_notify, _notify_setting, _notify_gate, _vault_replies, _reply_line, _notify_reply, _item_writes, _item_visible, _item_preview, _item_notify_step, _notify_item, _notify_items, _on_item_change, _state_key, _notify_step, _notify_change, _unsnooze_step, _notify_unsnooze, _notify_test, _unsnooze, _snooze_close, _snooze, _on_snooze_notify, _snooze_hint, _notification_of, _select_item, _notifier_parse, _notifier_step, _claim_notifier, _notifier_elected, _release_notifier, _start_notifier, _notify_children, _scan_notify, _on_global_store_change } = context
 const { _parse_decision, _parse_ask } = context
 const TODOER_VERSION = vm.runInContext('TODOER_VERSION', context) // a const is not a context property
 const HGRAB_RADIUS = vm.runInContext('HGRAB_RADIUS', context)
@@ -366,7 +366,36 @@ check('snooze left: minute edges', [now + 60_000, now + 60_001, now + 5 * 60_000
 check('snooze left: hour edges', [now + 60 * 60_000 + 1, now + 61 * 60_000, now + 2 * 3_600_000, now + 3 * 3_600_000 - 1, now + 23 * 3_600_000 + 1, now + 24 * 3_600_000].map(t => _snooze_left(t, now)), ['2h', '2h', '2h', '3h', '24h', '24h'])
 check('snooze left: day edges', [now + 24 * 3_600_000 + 1, now + 25 * 3_600_000, now + 2 * 86_400_000, now + 2 * 86_400_000 + 1, now + 3 * 86_400_000, now + 28 * 86_400_000].map(t => _snooze_left(t, now)), ['2d', '2d', '2d', '3d', '3d', '28d'])
 check('snooze left: year edges', [now + 364 * 86_400_000, now + 364 * 86_400_000 + 1, now + 365 * 86_400_000, now + 365 * 86_400_000 + 1, now + 729 * 86_400_000, now + 730 * 86_400_000, now + 730 * 86_400_000 + 1, now + 1095 * 86_400_000, now + (3 * 365 + 9) * 86_400_000, now + (3 * 365 + 9) * 86_400_000 + 1, RealDate.UTC(2029, 11, 31, 23, 59)].map((t, i) => _snooze_left(t, i == 10 ? RealDate.UTC(2026, 11, 22, 20, 0) : now)), ['364d', '1y', '1y', '1y1d', '1y364d', '2y', '2y1d', '3y', '3y9d', '3y10d', '3y11d'])
-check('snooze left: bare someday sentinel', _snooze_left(Number.MAX_SAFE_INTEGER, now), 'someday')
+check('snooze left: bare someday sentinel', _snooze_left(Number.MAX_SAFE_INTEGER, now), '∞')
+{
+  const SD = Number.MAX_SAFE_INTEGER
+  const datedUntil = now + 3 * 3_600_000
+  const firstAt = now - 86_400_000
+  const datedStr = new ClockDate(datedUntil).toLocaleString()
+  const firstStr = new ClockDate(firstAt).toLocaleString()
+  const glyphConst = vm.runInContext('typeof SNOOZE_SOMEDAY_GLYPH == "undefined" ? null : SNOOZE_SOMEDAY_GLYPH', context)
+  const sd0 = _snooze_mark({ snoozed: SD }, now)
+  const sd1 = _snooze_mark({ snoozed: SD, snooze_count: 1 }, now)
+  const sd2NoFirst = _snooze_mark({ snoozed: SD, snooze_count: 2 }, now)
+  const sd3First = _snooze_mark({ snoozed: SD, snooze_count: 3, snooze_first: firstAt }, now)
+  const dt1 = _snooze_mark({ snoozed: datedUntil, snooze_count: 1 }, now)
+  const dt2 = _snooze_mark({ snoozed: datedUntil, snooze_count: 2, snooze_first: firstAt }, now)
+  check(
+    'snooze mark: someday uses glyph constant with someday title and accessible label (with and without repeat count); dated omits label',
+    [glyphConst, sd0, sd1, sd2NoFirst, sd3First, dt1, dt2, 'label' in dt1, 'label' in dt2],
+    [
+      '∞',
+      { text: '∞', title: 'someday', label: 'someday' },
+      { text: '∞', title: 'someday', label: 'someday' },
+      { text: '∞ ×2', title: 'someday\nsnoozed 2 times', label: 'someday, snoozed 2 times' },
+      { text: '∞ ×3', title: `someday\nsnoozed 3 times since ${firstStr}`, label: 'someday, snoozed 3 times' },
+      { text: '3h', title: datedStr },
+      { text: '3h ×2', title: `${datedStr}\nsnoozed 2 times since ${firstStr}` },
+      false,
+      false,
+    ]
+  )
+}
 // the stats suffix (design 9.6): workers started and the summed cost, when the projection carries them
 check('stats: none', _stats_suffix(undefined), '')
 check('stats: zero', _stats_suffix({ turns: 1, workers: 0, active: 0, cost: 0, since: 0 }), '')
@@ -1905,7 +1934,9 @@ delete context.__todos.p
   // the drop's handler and the dialog's markup (the render, which the table cannot run): pinned by the sources
   const modal_html = fs.readFileSync(path.join(__dirname, '..', 'todoer-snooze-modal.html'), 'utf8')
   check('confirm: Enter and the buttons answer through the box\'s reader', [/\n {6}onConfirm: \(\) => _snooze_close\(_snooze_input\(\)\),\n/.test(src), /\n {2}else _snooze_close\(time, label == 'snooze' \? null : label\)\n/.test(src)], [true, true])
-  check('dialog: the box (unchecked) with its note inside its label and the someday button beside it, its change wired to _on_snooze_notify', [/<div class="notify">\s*<label><input type="checkbox" onchange="__onnotify__" \/>notify on unsnooze<span class="hint"><\/span><\/label>\s*<div class="button" onclick="__onclick__">someday<\/div>\s*<\/div>/.test(modal_html), /'__onnotify__',\s*`_item\('#todoer'\)\.eval\('_on_snooze_notify\(event\)'\)`/.test(src)], [true, true])
+  const somedayBtnMatch = modal_html.match(/<div class="notify">\s*<label><input type="checkbox" onchange="__onnotify__" \/>notify on unsnooze<span class="hint"><\/span><\/label>\s*<div class="button" role="button" data-label="someday" onclick="__onclick__"><span class="someday-glyph" aria-hidden="true">([^<]+)<\/span> someday<\/div>\s*<\/div>/)
+  const somedayGlyphConst = vm.runInContext('SNOOZE_SOMEDAY_GLYPH', context)
+  check('dialog: the box (unchecked) with its note inside its label and the someday button beside it (role="button", hidden glyph span matching SNOOZE_SOMEDAY_GLYPH, data-label="someday"), its change wired to _on_snooze_notify', [!!somedayBtnMatch, somedayBtnMatch?.[1] ?? null, /'__onnotify__',\s*`_item\('#todoer'\)\.eval\('_on_snooze_notify\(event\)'\)`/.test(src)], [true, somedayGlyphConst, true])
   check('dialog: the date field hands an edit to _on_snooze_input_change at input (a browser may hold change back until the field loses the focus)', [/\n {4}<input type="datetime-local" oninput="__onchange__" \/>\n/.test(modal_html), /<input type="datetime-local"[^>]*\sonchange=/.test(modal_html), src.includes(".replaceAll('__onchange__', `_item('#todoer').eval('_on_snooze_input_change(event)')`)")], [true, false, true])
   const first_row = modal_html.match(/<div class="row">([\s\S]*?)<\/div>\s*<div class="row">/)?.[1] ?? ''
   const first_row_buttons = [...first_row.matchAll(/<div class="button" onclick="__onclick__">([^<]+)<\/div>/g)].map(m => m[1])
@@ -1915,6 +1946,9 @@ delete context.__todos.p
   const narrow_match = modal_style.match(/@media only screen and \(max-width:\s*400px\)\s*\{\s*\.snooze-modal \.row \.button\s*\{\s*margin:\s*0 2px;\s*padding:\s*10px 7px;\s*\}\s*\}/)
   const lit_rule_pos = modal_style.indexOf('.snooze-modal :is(.button:active, .button.lit)')
   check('dialog: narrow-width media rule tightens row buttons below 400 px before the lit rule', [!!narrow_match, narrow_match ? narrow_match.index < lit_rule_pos : false], [true, true])
+  const modalGlyphRule = modal_style.match(/\.snooze-modal \.someday-glyph\s*\{([^}]*)\}/)?.[1] ?? ''
+  const modalNotifyBtnRule = modal_style.match(/\.snooze-modal \.notify \.button\s*\{([^}]*)\}/)?.[1] ?? ''
+  check('dialog: someday glyph span has its own size rule and notify button has gap', [/font-size:\s*1\.5em;/.test(modalGlyphRule), /line-height:\s*1;/.test(modalGlyphRule), /gap:\s*0\.3em;/.test(modalNotifyBtnRule)], [true, true, true])
   check('drag: the snoozed list\'s bin unsnoozes as the owner\'s own act', /\n {10}_unsnooze\(item, true, \{ wake: 'owner' \}\) \/\//.test(src), true)
   const swept = { global_store: { _todoer: { snoozed: 100, notify: true } } }
   const dragged = { global_store: { _todoer: { snoozed: 100, notify: true } } }
@@ -4197,6 +4231,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       this.className = ''
       this.title = ''
       this.innerText = ''
+      this._textContent = ''
       this.innerHTML = ''
       this.onclick = null
       this.style = {}
@@ -4252,6 +4287,15 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       return []
     }
     addEventListener() {}
+    get textContent() {
+      if (this._textContent) return this._textContent
+      const head = this.prefix.map(n => (typeof n == 'string' ? n : n.textContent)).join('')
+      const tail = this.suffix.map(n => n.textContent).join('')
+      return head + this.innerText + tail
+    }
+    set textContent(v) {
+      this._textContent = String(v ?? '')
+    }
     serializedElement() {
       const cls = this.className ? ` class="${escAttr(this.className)}"` : ''
       const title = this.title ? ` title="${escAttr(this.title)}"` : ''
@@ -4260,7 +4304,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         .map(([k, v]) => `${k.replace(/[A-Z]/g, m => '-' + m.toLowerCase())}: ${v}`)
         .join('; ')
       const style = css ? ` style="${escAttr(css)}"` : ''
-      const ownText = this.innerHTML ? '' : escText(this.textContent || this.innerText)
+      const ownText = this.innerHTML ? '' : escText(this._textContent || this.innerText)
       const body = this.serializedHTML(ownText)
       return `<${this.tag}${cls}${title}${style}>${body}</${this.tag}>`
     }
@@ -4397,7 +4441,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     check(
       'snoozed row html: bare someday sentinel stands last labelled someday (preview flag tolerated), count shown from 2nd snooze on (dated & someday, LTR & RTL), and _todo_log_text labels someday',
       [
-        pairRows.map(r => [r.id, r.div.className, r.marks[0]?.innerText ?? null, r.marks[0]?.title ?? null]),
+        pairRows.map(r => [r.id, r.div.className, r.marks[0]?.textContent ?? null, r.marks[0]?.title ?? null]),
         bareLog,
         storeSaves,
       ],
@@ -4406,12 +4450,49 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           ['p_3h1', 'list-item', '3h', '11/26/2026, 11:00:00 PM'],
           ['p_2d2', 'list-item', '2d ×2', '11/27/2026, 8:00:00 PM\nsnoozed 2 times since 11/20/2026, 8:00:00 PM'],
           ['p_y9999', 'list-item', '7978y142d', '12/30/9999, 12:00:00 AM'],
-          ['p_bare', 'list-item', 'someday', 'someday'],
-          ['p_prev', 'list-item', 'someday', 'someday'],
-          ['p_rtl3', 'list-item rtl', 'someday ×3', 'someday\nsnoozed 3 times since 11/20/2026, 8:00:00 PM'],
+          ['p_bare', 'list-item', '∞', 'someday'],
+          ['p_prev', 'list-item', '∞', 'someday'],
+          ['p_rtl3', 'list-item rtl', '∞ ×3', 'someday\nsnoozed 3 times since 11/20/2026, 8:00:00 PM'],
         ],
         'someday #todo bare someday',
         [],
+      ]
+    )
+    const pairRowsNoFirst = renderList({ snoozed: true }, [
+      makeTodo('p_sd2', '#todo someday twice no first', { _todoer: { snoozed: SD, snooze_count: 2 } }),
+    ])
+    check(
+      'snoozed row mark accessibility: someday sets role="img" and word aria-label with and without repeat count; dated sets neither',
+      [
+        ...pairRows.map(r => [r.id, r.marks[0]?.textContent ?? null, r.marks[0]?.title ?? null, r.marks[0]?.getAttribute('role') ?? null, r.marks[0]?.getAttribute('aria-label') ?? null]),
+        ...pairRowsNoFirst.map(r => [r.id, r.marks[0]?.textContent ?? null, r.marks[0]?.title ?? null, r.marks[0]?.getAttribute('role') ?? null, r.marks[0]?.getAttribute('aria-label') ?? null]),
+      ],
+      [
+        ['p_3h1', '3h', '11/26/2026, 11:00:00 PM', null, null],
+        ['p_2d2', '2d ×2', '11/27/2026, 8:00:00 PM\nsnoozed 2 times since 11/20/2026, 8:00:00 PM', null, null],
+        ['p_y9999', '7978y142d', '12/30/9999, 12:00:00 AM', null, null],
+        ['p_bare', '∞', 'someday', 'img', 'someday'],
+        ['p_prev', '∞', 'someday', 'img', 'someday'],
+        ['p_rtl3', '∞ ×3', 'someday\nsnoozed 3 times since 11/20/2026, 8:00:00 PM', 'img', 'someday, snoozed 3 times'],
+        ['p_sd2', '∞ ×2', 'someday\nsnoozed 2 times', 'img', 'someday, snoozed 2 times'],
+      ]
+    )
+    const spanInfo = r => {
+      const mk = r.marks[0]
+      const sp = mk?.children.find(c => c.tag == 'span' && c.className == 'someday-glyph') ?? null
+      return [r.id, sp ? sp.textContent : null, mk?.innerText ?? null, mk?.textContent ?? null]
+    }
+    check(
+      'snoozed row someday glyph span: wraps only the glyph in span.someday-glyph while keeping repeat tail outside and dated marks spanless',
+      [...pairRows.map(spanInfo), ...pairRowsNoFirst.map(spanInfo)],
+      [
+        ['p_3h1', null, '3h', '3h'],
+        ['p_2d2', null, '2d ×2', '2d ×2'],
+        ['p_y9999', null, '7978y142d', '7978y142d'],
+        ['p_bare', '∞', '', '∞'],
+        ['p_prev', '∞', '', '∞'],
+        ['p_rtl3', '∞', ' ×3', '∞ ×3'],
+        ['p_sd2', '∞', ' ×2', '∞ ×2'],
       ]
     )
   }
@@ -5531,7 +5612,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     [
       { sc_sp: { text: '3y37d · +3', title: '12/31/2029, 11:59:00 PM\nscore: +3', wake: true } },
       { sc_sn: { text: '3h ×2 · -2', title: '11/26/2026, 11:00:00 PM\nsnoozed 2 times since 11/25/2026, 8:00:00 PM\nscore: -2', wake: true } },
-      { sc_sz: { text: 'someday · 0', title: 'someday\nscore: 0', wake: true } },
+      { sc_sz: { text: '∞ · 0', title: 'someday\nscore: 0', wake: true } },
       { sc_mp: { text: '+3', title: 'score: +3' } },
       { sc_mh: { text: '+3', title: 'score: +3' } },
       null,
@@ -5644,12 +5725,37 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
   ], [
     null, 0,
     { sc_aks: { text: '3y37d', title: '12/31/2029, 11:59:00 PM', wake: true } },
-    { sc_aksd: { text: 'someday', title: 'someday', wake: true } },
+    { sc_aksd: { text: '∞', title: 'someday', wake: true } },
     ['1y35d', false],
     ['1y35d', false],
     null,
-    [[0, null], [0, '3y37d'], [0, 'someday'], [0, '1y35d']],
+    [[0, null], [0, '3y37d'], [0, '∞'], [0, '1y35d']],
   ])
+  const sdMeta0 = mkTodo('sc_sd0', '#todo bare someday target', { _todoer: { snoozed: Number.MAX_SAFE_INTEGER } })
+  const sdMeta2 = mkTodo('sc_sd2', '#todo repeat someday no first', { _todoer: { snoozed: Number.MAX_SAFE_INTEGER, snooze_count: 2 } })
+  const sdMeta3 = mkTodo('sc_sd3', '#todo repeat someday with first', { _todoer: { snoozed: Number.MAX_SAFE_INTEGER, snooze_count: 3, snooze_first: nowMs - 86_400_000 } })
+  const sdMetaSc2 = mkTodo('sc_sds2', '#todo 0p repeat someday scored', { _todoer: { snoozed: Number.MAX_SAFE_INTEGER, snooze_count: 2, snooze_first: nowMs - 86_400_000 } })
+  check(
+    'snooze target meta: someday shows glyph with and without repeat count (and with score) while keeping someday title; dated unchanged',
+    [
+      syncOf(sdMeta0),
+      syncOf(sdMeta2),
+      syncOf(sdMeta3),
+      syncOf(sdMetaSc2),
+      syncOf(sFive),
+      syncOf(scSnzNeg),
+      [sdMeta0, sdMeta2, sdMeta3, sFive].map(t => Object.keys(syncOf(t)[t.id])),
+    ],
+    [
+      { sc_sd0: { text: '∞', title: 'someday', wake: true } },
+      { sc_sd2: { text: '∞ ×2', title: 'someday\nsnoozed 2 times', wake: true } },
+      { sc_sd3: { text: '∞ ×3', title: 'someday\nsnoozed 3 times since 11/25/2026, 8:00:00 PM', wake: true } },
+      { sc_sds2: { text: '∞ ×2 · 0', title: 'someday\nsnoozed 2 times since 11/25/2026, 8:00:00 PM\nscore: 0', wake: true } },
+      { s5: { text: '5m', title: '11/26/2026, 8:05:00 PM', wake: true } },
+      { sc_sn: { text: '3h ×2 · -2', title: '11/26/2026, 11:00:00 PM\nsnoozed 2 times since 11/25/2026, 8:00:00 PM\nscore: -2', wake: true } },
+      [['text', 'title', 'wake'], ['text', 'title', 'wake'], ['text', 'title', 'wake'], ['text', 'title', 'wake']],
+    ]
+  )
   // Live edits update/clear score with 1 read on text change
   ownTarget = selectedItem = scQuoted
   scQuoted.reads = 0
@@ -6140,7 +6246,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       get _writes() { return { innerHTML: ihW, innerText: itW, textContent: tcW } },
       get innerHTML() { return ih }, set innerHTML(v) { ihW++; ih = String(v) },
       get innerText() { return it }, set innerText(v) { itW++; it = String(v) },
-      get textContent() { return tc }, set textContent(v) { tcW++; tc = String(v) },
+      get textContent() { return tc || (this.children.length ? this.children.map(c => c.textContent || c.innerText).join('') + it : '') }, set textContent(v) { tcW++; tc = String(v) },
       classList: {
         contains: n => el.className.split(' ').includes(n),
         add: n => void (el.classList.contains(n) || (el.className = (el.className + ' ' + n).trim())),
@@ -6304,7 +6410,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
   ], [
     [['age', '3y11d', '12/31/2029, 11:59:00 PM', false], ['score pos', '+3', 'score: +3', false]],
     [['age', '3h ×2', '12/22/2026, 11:00:00 PM\nsnoozed 2 times since 12/21/2026, 8:00:00 PM', false], ['score neg', '-2', 'score: -2', false]],
-    [['age', 'someday', 'someday', false], ['score', '0', 'score: 0', false]],
+    [['age', '∞', 'someday', false], ['score', '0', 'score: 0', false]],
     { innerHTML: 0, innerText: 0, textContent: 1 },
   ])
 
@@ -6905,7 +7011,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       true,
       '#todo [working] Will it arrive? (ask:0.20,swing:1.20)',
       '#todo [working] Will it arrive? (ask:0.20,swing:1.20)',
-      [['age', 'someday', 'someday', null, null, false], expAsk('0.20'), expSwing('1.20')],
+      [['age', '∞', 'someday', 'img', 'someday', false], expAsk('0.20'), expSwing('1.20')],
       'someday\n#todo Will it arrive?',
       'someday #todo Will it arrive? (ask:0.20,swing:1.20)',
       'someday #todo Will it arrive? (ask:0.20,swing:1.20)',
@@ -6948,7 +7054,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     const dLive = renderRows({ delegated: true }, bodyBox, [akLive])
     const dMain = renderRows({}, bodyBox, [akLive])
     const tDel = [!!dLive.rows.ak_live, !!dMain.rows.ak_live, mkInfo(dLive.rows.ak_live), dLive.todoTagScans]
-    const ageSd = ['age', 'someday', 'someday', null, null, false]
+    const ageSd = ['age', '∞', 'someday', 'img', 'someday', false]
     const ageDt = ['age', '3y11d', '12/31/2029, 11:59:00 PM', null, null, false]
     const ageDel = ['age', '1h', '1h\n12/22/2026, 7:00:00 PM', null, null, false]
     check('ask live transitions and cost: add/value/swing/invalidate/remove/date/unsnooze/delegate, 1 read/candidate, 1 todo lookup/row, 0 layout reads', [
@@ -7138,6 +7244,67 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     [snzAll, snzScored, ordScored, mainBody, delBody, snzPage, mainPage].map(r => [r.layoutReads, r.scrollReads, r.scrollWrites]),
     [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]]
   )
+
+  {
+    const mkTmp = (id, text, store) => {
+      const it = { id, saved_id: 's-' + id, name: 'id:' + id, label: null, text, tags: ['#todo'], tags_visible: ['#todo'], _global_store: store, reads: 0, read() { it.reads++; return it.text } }
+      Object.defineProperty(it, 'global_store', { get() { return it._global_store } })
+      itemsById.set(id, it)
+      return it
+    }
+    const tmpIds = ['gl_sd1', 'gl_sd2', 'gl_sd3', 'gl_u1', 'gl_u2', 'gl_dt1', 'gl_dt2']
+    try {
+      const firstAt = FIXED_NOW - 86_400_000
+      const only = [
+        mkTmp('gl_sd1', '#todo +1p someday once', { _todoer: { snoozed: Number.MAX_SAFE_INTEGER, snooze_count: 1 } }),
+        mkTmp('gl_sd2', '#todo +2p someday twice no first', { _todoer: { snoozed: Number.MAX_SAFE_INTEGER, snooze_count: 2 } }),
+        mkTmp('gl_sd3', '#todo someday ask repeat (ask:0.20,swing:1.20)', { _todoer: { snoozed: Number.MAX_SAFE_INTEGER, snooze_count: 3, snooze_first: firstAt } }),
+        mkTmp('gl_u1', '#todo unscored someday once', { _todoer: { snoozed: Number.MAX_SAFE_INTEGER, snooze_count: 1 } }),
+        mkTmp('gl_u2', '#todo unscored someday twice', { _todoer: { snoozed: Number.MAX_SAFE_INTEGER, snooze_count: 2, snooze_first: firstAt } }),
+        mkTmp('gl_dt1', '#todo +1p dated once', { _todoer: { snoozed: FIXED_NOW + 3 * 3_600_000, snooze_count: 1 } }),
+        mkTmp('gl_dt2', '#todo unscored dated twice', { _todoer: { snoozed: FIXED_NOW + 5 * 3_600_000, snooze_count: 2, snooze_first: firstAt } }),
+      ]
+      const ageOf = (res, id) => {
+        const m = res.rows[id].marks[0]
+        return [m.cls, m.text, m.title, m.role, m.label]
+      }
+      const rMix = renderRows({ snoozed: true }, bodyBox, only)
+      const rSc = renderRows({ snoozed: true, scored: true }, bodyBox, only)
+      const rUn = renderRows({ snoozed: true, scored: false }, bodyBox, only)
+      check(
+        'snoozed split lists mark accessibility: someday glyph + title + role/aria-label (bare & repeat) and dated mark (no role/label) across mixed, scored, and unscored widgets',
+        [
+          ['gl_dt1', 'gl_dt2', 'gl_sd1', 'gl_sd2', 'gl_sd3', 'gl_u1', 'gl_u2'].map(id => [id, ageOf(rMix, id)]),
+          ['gl_sd3', 'gl_dt1', 'gl_sd2', 'gl_sd1'].map(id => [id, ageOf(rSc, id)]),
+          ['gl_dt2', 'gl_u1', 'gl_u2'].map(id => [id, ageOf(rUn, id)]),
+        ],
+        [
+          [
+            ['gl_dt1', ['age', '3h', '12/22/2026, 11:00:00 PM', null, null]],
+            ['gl_dt2', ['age', '5h ×2', '12/23/2026, 1:00:00 AM\nsnoozed 2 times since 12/21/2026, 8:00:00 PM', null, null]],
+            ['gl_sd1', ['age', '∞', 'someday', 'img', 'someday']],
+            ['gl_sd2', ['age', '∞ ×2', 'someday\nsnoozed 2 times', 'img', 'someday, snoozed 2 times']],
+            ['gl_sd3', ['age', '∞ ×3', 'someday\nsnoozed 3 times since 12/21/2026, 8:00:00 PM', 'img', 'someday, snoozed 3 times']],
+            ['gl_u1', ['age', '∞', 'someday', 'img', 'someday']],
+            ['gl_u2', ['age', '∞ ×2', 'someday\nsnoozed 2 times since 12/21/2026, 8:00:00 PM', 'img', 'someday, snoozed 2 times']],
+          ],
+          [
+            ['gl_sd3', ['age', '∞ ×3', 'someday\nsnoozed 3 times since 12/21/2026, 8:00:00 PM', 'img', 'someday, snoozed 3 times']],
+            ['gl_dt1', ['age', '3h', '12/22/2026, 11:00:00 PM', null, null]],
+            ['gl_sd2', ['age', '∞ ×2', 'someday\nsnoozed 2 times', 'img', 'someday, snoozed 2 times']],
+            ['gl_sd1', ['age', '∞', 'someday', 'img', 'someday']],
+          ],
+          [
+            ['gl_dt2', ['age', '5h ×2', '12/23/2026, 1:00:00 AM\nsnoozed 2 times since 12/21/2026, 8:00:00 PM', null, null]],
+            ['gl_u1', ['age', '∞', 'someday', 'img', 'someday']],
+            ['gl_u2', ['age', '∞ ×2', 'someday\nsnoozed 2 times since 12/21/2026, 8:00:00 PM', 'img', 'someday, snoozed 2 times']],
+          ],
+        ]
+      )
+    } finally {
+      for (const id of tmpIds) itemsById.delete(id)
+    }
+  }
 }
 
 // A RUNNING CHANGE ON A KEPT ROW (_busy_marks): a delegated row that is kept across a fold (its
@@ -29903,6 +30070,10 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           delegatedAgeTint:
             /color:\s*#6af;/.test(block('#widget:has(> .bin.owner) .list-item mark.age {')) &&
             /background:\s*rgba\(102,\s*170,\s*255,\s*0\.15\);/.test(block('#widget:has(> .bin.owner) .list-item mark.age {')),
+          somedayGlyphStyle:
+            /font-size:\s*1\.8em;/.test(block('#widget .list-item mark.age > .someday-glyph {')) &&
+            /line-height:\s*0;/.test(block('#widget .list-item mark.age > .someday-glyph {')) &&
+            /vertical-align:\s*-0\.13em;/.test(block('#widget .list-item mark.age > .someday-glyph {')),
           wakeClockMask:
             /width:\s*0\.95em;/.test(block('#widget .list-item mark.age.wake > .wake-left::before {')) &&
             /height:\s*0\.95em;/.test(block('#widget .list-item mark.age.wake > .wake-left::before {')) &&
@@ -29911,11 +30082,14 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             /background:\s*currentColor;/.test(block('#widget .list-item mark.age.wake > .wake-left::before {')) &&
             /mask:\s*url\("data:image\/svg\+xml,/.test(block('#widget .list-item mark.age.wake > .wake-left::before {')),
           askMarkStyles:
-            /--score-ask:\s*112,\s*214,\s*224;/.test(block('#widget .list-item mark.score {')) &&
+            /--score-ask:\s*240,\s*140,\s*190;/.test(block('#widget .list-item mark.score {')) &&
             /color:\s*rgb\(var\(--score-ask\)\);/.test(block('#widget .list-item mark.score.ask {')) &&
             /background:\s*rgba\(var\(--score-ask\),\s*0\.15\);/.test(block('#widget .list-item mark.score.ask {')) &&
-            /color:\s*#909090;/.test(block('#widget .list-item mark.score.swing {')) &&
-            /background:\s*rgba\(255,\s*255,\s*255,\s*0\.04\);/.test(block('#widget .list-item mark.score.swing {')),
+            /color:\s*rgba\(var\(--score-ask\),\s*0\.8\);/.test(block('#widget .list-item mark.score.swing {')) &&
+            /background:\s*transparent;/.test(block('#widget .list-item mark.score.swing {')),
+          decisionOddsMarkStyles:
+            /color:\s*rgba\(var\(--score-decision\),\s*0\.8\);/.test(block('#widget .list-item mark.score.decision + mark.score {')) &&
+            /background:\s*transparent;/.test(block('#widget .list-item mark.score.decision + mark.score {')),
           narrowHidesSecondaryVisually: (() => {
             const r = block('#widget .list-item:has(> mark.age):has(> mark.waits) > :is(mark.score.decision + mark.score, mark.score.swing) {')
             return (
@@ -29936,7 +30110,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             /max-width:\s*8\.1ch;/.test(block('#widget .list-item > mark.score.swing {')) &&
             /overflow:\s*clip;/.test(block('#widget .list-item > mark.score.swing {')),
         },
-        { selUsesVars: true, dragUsesVar: true, otherVars: true, ghostReset: true, binReset: true, room: true, dim: true, binsAsleep: true, dragListWidth: true, dragRowMinWidth: true, activeBinGrow: true, delegatedAgeTint: true, wakeClockMask: true, askMarkStyles: true, narrowHidesSecondaryVisually: true, narrowCapsExtremeStake: true, narrowCapsExtremeAsk: true }
+        { selUsesVars: true, dragUsesVar: true, otherVars: true, ghostReset: true, binReset: true, room: true, dim: true, binsAsleep: true, dragListWidth: true, dragRowMinWidth: true, activeBinGrow: true, delegatedAgeTint: true, somedayGlyphStyle: true, wakeClockMask: true, askMarkStyles: true, decisionOddsMarkStyles: true, narrowHidesSecondaryVisually: true, narrowCapsExtremeStake: true, narrowCapsExtremeAsk: true }
       )
     }
 
@@ -36389,7 +36563,9 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       })
       const snoozeBtn = makeEl(middles[2][1], { text: 'snooze', classes: ['button', 'snooze'] })
       const notifyBox = makeEl(middles[3][0])
-      const somedayBtn = envOpts.someday ? makeEl(330, { text: 'someday', classes: ['button'] }) : null // beside the notify box
+      let somedayBtn = null
+      const somedayGlyph = { tagName: 'SPAN', innerText: '∞', getAttribute: k => (k == 'aria-hidden' ? 'true' : null), closest: s => (s == '.button' ? somedayBtn : null) }
+      somedayBtn = envOpts.someday ? makeEl(330, { text: '∞ someday', classes: ['button'], attrs: { 'data-label': 'someday' }, child: somedayGlyph }) : null // beside the notify box
       const notifyLabel = {
         tagName: 'LABEL',
         title: '', // the tooltip that gives the reason where this device shows no notification
@@ -36419,7 +36595,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             '.notify input': notifyBox,
             '.notify .button': somedayBtn,
           })[s] ?? null,
-        contains: el => allStops.includes(el) || el === waitSvg || el === notifyLabel,
+        contains: el => allStops.includes(el) || el === waitSvg || (!!somedayBtn && el === somedayGlyph) || el === notifyLabel,
         closest: () => null,
       }
       const doc = {
@@ -36762,6 +36938,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         snoozeBtn,
         notifyBox,
         somedayBtn,
+        somedayGlyph,
         notifyLabel,
         outside,
         hintEl,
@@ -39439,7 +39616,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     {
       const NOW = 1_795_700_000_000
       const modalHtml = fs.readFileSync(path.join(__dirname, '..', 'todoer-snooze-modal.html'), 'utf8')
-      const hasMarkup = /<div class="notify">\s*<label>[\s\S]*?<\/label>\s*<div class="button" onclick="__onclick__">someday<\/div>\s*<\/div>/.test(modalHtml) && !/class="someday"/.test(modalHtml)
+      const sdMatch = modalHtml.match(/<div class="notify">\s*<label>[\s\S]*?<\/label>\s*<div class="button" role="button" data-label="someday" onclick="__onclick__"><span class="someday-glyph" aria-hidden="true">([^<]+)<\/span> someday<\/div>\s*<\/div>/)
+      const hasMarkup = !!sdMatch && sdMatch[1] === vm.runInContext('SNOOZE_SOMEDAY_GLYPH', context) && !/class="someday"/.test(modalHtml)
       const e = makeSnoozeEnv(NOW, { someday: true })
       const m1 = e.env._snooze_dialog()
       await Promise.resolve()
@@ -39479,9 +39657,37 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       try { e.dispatchKey('Enter') } catch (err) { err2 = err?.message ?? String(err) }
       const ans2 = await settleAnswer(m2)
       await clearIfUnsettled(e, m2, ans2)
+
+      // Click on the someday button itself and directly on its inner hidden glyph span, plus pointer hover on the glyph span
+      e.storage.delete(SNOOZE_LAST_KEY)
+      const m3 = e.env._snooze_dialog()
+      await Promise.resolve()
+      e.dispatchPointer(e.somedayGlyph, 330, 220, { movementX: 4, movementY: 0 })
+      const pointerGlyph = e.litNames()
+      e.env._on_snooze({ target: e.somedayBtn })
+      const ansBtnClick = await settleAnswer(m3)
+      await clearIfUnsettled(e, m3, ansBtnClick)
+      const recBtnClick = e.readStored()
+
+      e.storage.delete(SNOOZE_LAST_KEY)
+      const m4 = e.env._snooze_dialog()
+      await Promise.resolve()
+      e.env._on_snooze({ target: e.somedayGlyph })
+      const ansGlyphClick = await settleAnswer(m4)
+      await clearIfUnsettled(e, m4, ansGlyphClick)
+      const recGlyphClick = e.readStored()
+
+      // Without data-label, innerText '∞ someday' would fail _snooze_time
+      let noDataLabelErr = null
+      try {
+        e.env._on_snooze({ target: { innerText: '∞ someday', getAttribute: () => null, closest: () => null } })
+      } catch (err) {
+        noDataLabelErr = err?.message ?? String(err)
+      }
+
       check(
-        'snooze dialog someday: beside the notify box by its markup, realistic arrow path via Escape out of the focused date field, pointer & remembered last choice, and Enter confirms sentinel',
-        [hasMarkup, rowLens, atDate, stillDate, atNotify, atSomeday, staySomeday, upFromSomeday, backToSomeday, leftOfSomeday, pointerSomeday, err1, ans1, rec1, reopenLit, err2, ans2, e.alerts],
+        'snooze dialog someday: beside the notify box by its markup (hidden glyph span matching constant, data-label), realistic arrow path via Escape out of the focused date field, pointer & click on button and inner glyph span, remembered last choice, and Enter confirms sentinel',
+        [hasMarkup, rowLens, atDate, stillDate, atNotify, atSomeday, staySomeday, upFromSomeday, backToSomeday, leftOfSomeday, pointerSomeday, err1, ans1, rec1, reopenLit, err2, ans2, pointerGlyph, ansBtnClick, recBtnClick, ansGlyphClick, recGlyphClick, /unknown snooze label/.test(noDataLabelErr ?? ''), e.alerts],
         [
           true,
           [8, 3, 2, 2],
@@ -39500,6 +39706,12 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           ['someday'],
           null,
           { time: Number.MAX_SAFE_INTEGER, notify: false },
+          ['someday'],
+          { time: Number.MAX_SAFE_INTEGER, notify: false },
+          { label: 'someday' },
+          { time: Number.MAX_SAFE_INTEGER, notify: false },
+          { label: 'someday' },
+          true,
           [],
         ]
       )

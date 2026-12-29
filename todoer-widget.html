@@ -203,6 +203,13 @@
   #widget .list-item mark.age {
     font-size: 90%;
   }
+  /* enlarge the someday glyph so its ink sits between x-height and cap-height without changing
+     row height or baseline (line-height: 0 prevents inline box expansion) */
+  #widget .list-item mark.age > .someday-glyph {
+    font-size: 1.8em;
+    line-height: 0;
+    vertical-align: -0.13em;
+  }
   /* delegated rows' age mark carries the sparkle count's blue */
   #widget:has(> .bin.owner) .list-item mark.age {
     color: #6af;
@@ -258,7 +265,7 @@
     --score-pos: 136, 221, 153;
     --score-neg: 242, 139, 130;
     --score-decision: 190, 160, 255;
-    --score-ask: 112, 214, 224;
+    --score-ask: 240, 140, 190;
     font-size: 90%;
   }
   #widget .list-item mark.score.pos {
@@ -278,8 +285,12 @@
     background: rgba(var(--score-ask), 0.15);
   }
   #widget .list-item mark.score.swing {
-    color: #909090;
-    background: rgba(255, 255, 255, 0.04);
+    color: rgba(var(--score-ask), 0.8);
+    background: transparent;
+  }
+  #widget .list-item mark.score.decision + mark.score {
+    color: rgba(var(--score-decision), 0.8);
+    background: transparent;
   }
   /* the glyph: a fork turned upside down, one way plain, the other dotted and fainter */
   #widget .list-item mark.score.decision::before {
