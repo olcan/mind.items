@@ -43346,328 +43346,123 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         )
       }
 
-      // Case 16 (control): scope exclusions (Page, snoozed, delegated, storage key change, first draw, hidden, multi-column, held)
-      {
-        const sPage = rowAnchorWorld({ scrollerMode: 'alt' })
-        const mPage = sPage.measure('r3', () => sPage.insertAtHead('new_top'))
-
-        const sSnz = rowAnchorWorld({ widgetOptions: { snoozed: true } })
-        const mSnz = sSnz.measure('r3', () => sSnz.insertAtHead('new_top'))
-
-        const sDel = rowAnchorWorld({ widgetOptions: { delegated: true } })
-        const mDel = sDel.measure('r3', () => sDel.insertAtHead('new_top'))
-
-        const sKey = rowAnchorWorld({ extraTags: ['#work'] })
-        sKey.w.pinned.store[sKey.wg.id] = { options: { tags: '#work' } }
-        sKey.w.pinned._global_store._todoer['#todo,#work'] = sKey.ids.map(id => `s_${id}`).join(',')
-        const mKey = sKey.measure('r3', () => sKey.insertAtHead('new_top'))
-
-        const sFirst = rowAnchorWorld()
-        delete sFirst.wg._storage_key
-        const mFirst = sFirst.measure('r3', () => sFirst.insertAtHead('new_top'))
-
-        const sHidCol = rowAnchorWorld()
-        sHidCol.w.column.classList.add('hidden')
-        const mHidCol = sHidCol.measure('r3', () => sHidCol.insertAtHead('new_top'))
-
-        const sFolded = rowAnchorWorld()
-        sFolded.w.superContainer.classList.add('hidden')
-        const mFolded = sFolded.measure('r3', () => sFolded.insertAtHead('new_top'))
-
-        const sMulti = rowAnchorWorld()
-        sMulti.w.column.classList.add('multi-column')
-        const mMulti = sMulti.measure('r3', () => sMulti.insertAtHead('new_top'))
-
-        const sHeld = rowAnchorWorld()
-        sHeld.wg._heightHeld = true
-        const mHeld = sHeld.measure('r3', () => sHeld.insertAtHead('new_top'))
-
-        check(
-          'row anchor: scope exclusions (Page layout, snoozed, delegated, storage key change, first draw, hidden, multi-column, held) abstain',
-          [
-            [mPage.writes, mPage.altWrites],
-            mSnz.writes,
-            mDel.writes,
-            mKey.writes,
-            mFirst.writes,
-            mHidCol.writes,
-            mFolded.writes,
-            mMulti.writes,
-            mHeld.writes,
-          ],
-          [[[], []], [], [], [], [], [], [], [], []]
-        )
+      // Named veto helper: runs one row-anchor rebuild and checks zero writes/laterWrites plus
+      // optional pre-walk read, scroll, alt-scroller, and route-readiness invariants
+      const checkVetos = (title, cases) => {
+        const actual = {}
+        const expected = {}
+        for (const [name, { opts, setup, mutate = s => s.insertAtHead('new_top'), track = 'r3', zeroRowReads = true, checkScroll = false, checkAlt = false, zeroRouteCalls = false, checkShift = false }] of cases) {
+          const s = rowAnchorWorld(opts)
+          setup?.(s)
+          const m = s.measure(track, () => mutate(s))
+          const a = [m.writes, m.laterWrites]
+          const e = [[], [[], []]]
+          if (zeroRowReads) { a.push(m.reads.row); e.push(0) }
+          if (checkScroll) { a.push(m.scrollAfter); e.push(opts?.scroll ?? 938) }
+          if (checkAlt) { a.push(m.altWrites); e.push([]) }
+          if (zeroRouteCalls) { a.push(m.reads.routeReady); e.push(0) }
+          if (checkShift) { a.push(m.posDeltas); e.push([26, 26, 26]) }
+          actual[name] = a
+          expected[name] = e
+        }
+        check(title, actual, expected)
       }
 
-      // Case 17 (control): bounds abstentions (already in padding, at _page_top removing, already in overscroll, unknown bounds)
-      {
-        const sPad = rowAnchorWorld({ pageTop: 950, scroll: 938 })
-        const mPad = sPad.measure('r3', () => sPad.insertAtHead('new_top'))
+      // Case 16: scope exclusions (Page, snoozed, delegated, storage key change, first draw, hidden, multi-column, held, on-screen/below-viewport)
+      checkVetos(
+        'row anchor: scope exclusions and below-viewport lists abstain without scanning rows or notebook',
+        [
+          ['page', { opts: { scrollerMode: 'alt' }, checkAlt: true }],
+          ['snoozed', { opts: { widgetOptions: { snoozed: true } } }],
+          ['delegated', { opts: { widgetOptions: { delegated: true } } }],
+          ['storageKey', { opts: { extraTags: ['#work'] }, setup: s => {
+            s.w.pinned.store[s.wg.id] = { options: { tags: '#work' } }
+            s.w.pinned._global_store._todoer['#todo,#work'] = s.ids.map(id => `s_${id}`).join(',')
+          } }],
+          ['firstDraw', { setup: s => { delete s.wg._storage_key } }],
+          ['hiddenCol', { setup: s => s.w.column.classList.add('hidden') }],
+          ['folded', { setup: s => s.w.superContainer.classList.add('hidden') }],
+          ['multiCol', { setup: s => s.w.column.classList.add('multi-column') }],
+          ['held', { setup: s => { s.wg._heightHeld = true } }],
+          ['onScreen', { opts: { scroll: 800 }, track: 'r0', zeroRouteCalls: true }],
+          ['belowViewport', { opts: { widgetPageTop: 1900, scroll: 700 }, track: 'r0', zeroRouteCalls: true }],
+        ]
+      )
 
-        const sAtTop = rowAnchorWorld({ pageTop: 938, scroll: 938 })
-        const mAtTop = sAtTop.measure('r3', () => sAtTop.removeRow('r0'))
+      // Case 17: bounds abstentions (padding, at _page_top removing, overscroll, unknown bounds)
+      checkVetos(
+        'row anchor: bounds abstentions (padding, at _page_top, overscroll, unknown bounds) write nothing',
+        [
+          ['inPadding', { opts: { pageTop: 950, scroll: 938 }, checkScroll: true }],
+          ['atPageTop', { opts: { pageTop: 938, scroll: 938 }, mutate: s => s.removeRow('r0'), zeroRowReads: false, checkScroll: true }],
+          ['overscroll', { opts: { scroll: 938, scrollHeightOverride: 938 + 844 - 5 }, mutate: s => s.removeRow('r0'), checkScroll: true }],
+          ['noPageTop', { opts: { hasPageTop: false } }],
+          ['zeroClientH', { opts: { clientHeight: 0 } }],
+          ['nanScrollH', { opts: { scrollHeightOverride: NaN } }],
+        ]
+      )
 
-        const sOver = rowAnchorWorld({ scroll: 938, scrollHeightOverride: 938 + 844 - 5 })
-        const mOver = sOver.measure('r3', () => sOver.removeRow('r0'))
+      // Case 18: viewport, zoom, keyboard, and mid-render viewport stability abstentions
+      checkVetos(
+        'row anchor: viewport, zoom, keyboard, and mid-render viewport changes abstain',
+        [
+          ['pinchScale', { opts: { vpScale: 1.5 } }],
+          ['offsetTop', { opts: { vpOffsetTop: 20 } }],
+          ['widthMismatch', { opts: { docWidth: 430, vpWidth: 320 } }],
+          ['keyboardShort', { opts: { innerHeight: 844, vpHeight: 500 } }],
+          ['missingVVZeroH', { opts: { hasVV: false, innerHeight: 0 } }],
+          ['missingVVFiniteH', { opts: { hasVV: false, innerHeight: 844 }, checkShift: true }],
+          ['midHeight', { zeroRowReads: false, setup: s => s.setOnAppendList(() => { s.w.win.visualViewport.height = 840 }) }],
+          ['midWidthAndDoc', { zeroRowReads: false, checkShift: true, setup: s => s.setOnAppendList(() => {
+            s.w.win.visualViewport.width = 390
+            s.w.octx.document.documentElement.clientWidth = 390
+          }) }],
+          ['midOffsetLeft', { zeroRowReads: false, checkShift: true, setup: s => s.setOnAppendList(() => {
+            s.w.win.visualViewport.offsetLeft = 0.75
+          }) }],
+        ]
+      )
 
-        const sNoPageTop = rowAnchorWorld({ hasPageTop: false })
-        const mNoPageTop = sNoPageTop.measure('r3', () => sNoPageTop.insertAtHead('new_top'))
+      // Case 19: route readiness, input/gesture/hold, field/modal/hidden/navigation, and mid-render eligibility vetoes
+      checkVetos(
+        'row anchor: route readiness, gesture/press/drag/hold, field/modal/hidden/nav, and mid-render vetoes abstain',
+        [
+          ['routeAbsent', { opts: { routeReady: 'absent' } }],
+          ['routeFalse', { opts: { routeReady: false } }],
+          ['finger', { setup: s => s.w.emitTouch('touchstart', 1) }],
+          ['coast', { setup: s => s.w.emitScroll(s.w.body) }],
+          ['recentReaderScroll', { setup: s => { s.w.win._last_reader_scroll_time = s.w.getNow() - 200 } }],
+          ['touchPress', { setup: s => { s.wg.querySelector('.list')._todoer_touch_press = true } }],
+          ['disarmedTouch', { setup: s => { s.w.win._todoer_touch_watch = { disarmed: true } } }],
+          ['dragOrder', { setup: s => { s.wg._orderAfterDrag = [...s.ids] } }],
+          ['recentRelease', { setup: s => {
+            const relList = s.wg.querySelector('.list')
+            relList.sortable.options.onChoose({})
+            relList.sortable.options.onUnchoose({ to: relList, item: relList.children[3] })
+            s.w.advance(100)
+          } }],
+          ['holdWin', { setup: s => { s.w.win._todoer_windows = { hold: () => {} } } }],
+          ['holdSolo', { setup: s => { s.w.win._todoer_scroll_hold = () => {} } }],
+          ['textarea', { setup: s => { s.w.octx.document.activeElement = { tagName: 'TEXTAREA' } } }],
+          ['editorDiv', { setup: s => { s.w.octx.document.activeElement = { tagName: 'DIV', closest: sel => (sel == '.editor' ? {} : null) } } }],
+          ['modal', { setup: s => s.setModalOpen(true) }],
+          ['hiddenPage', { opts: { visibilityState: 'hidden' } }],
+          ['popstate', { setup: s => { s.w.win._popstate_scroll_pending = true } }],
+          ['debounce', { setup: s => { s.w.win._editor_change_pending = true } }],
+          ['midPopstate', { zeroRowReads: false, checkShift: true, setup: s => s.setOnAppendList(() => { s.w.win._popstate_scroll_pending = true }) }],
+          ['midRouteFalse', { zeroRowReads: false, checkShift: true, setup: s => s.setOnAppendList(() => { s.setRouteReady(false) }) }],
+          ['midModal', { zeroRowReads: false, checkShift: true, setup: s => s.setOnAppendList(() => { s.setModalOpen(true) }) }],
+          ['midHidden', { zeroRowReads: false, checkShift: true, setup: s => s.setOnAppendList(() => { s.w.octx.document.visibilityState = 'hidden' }) }],
+        ]
+      )
 
-        const sBadCH = rowAnchorWorld({ clientHeight: 0 })
-        const mBadCH = sBadCH.measure('r3', () => sBadCH.insertAtHead('new_top'))
-
-        const sNoSH = rowAnchorWorld({ scrollHeightOverride: NaN })
-        const mNoSH = sNoSH.measure('r3', () => sNoSH.insertAtHead('new_top'))
-
-        check(
-          'row anchor: bounds abstentions (already in padding, at _page_top, already in overscroll, unknown bounds) write nothing',
-          [
-            [mPad.writes, mPad.scrollAfter, mPad.reads.row],
-            [mAtTop.writes, mAtTop.scrollAfter],
-            [mOver.writes, mOver.scrollAfter, mOver.reads.row],
-            [mNoPageTop.writes, mNoPageTop.reads.row],
-            [mBadCH.writes, mBadCH.reads.row],
-            [mNoSH.writes, mNoSH.reads.row],
-          ],
-          [[[], 938, 0], [[], 938], [[], 938, 0], [[], 0], [[], 0], [[], 0]]
-        )
-      }
-
-      // Case 18 (control): viewport, zoom, and keyboard transitions abstain
-      {
-        const sScale = rowAnchorWorld({ vpScale: 1.5 })
-        const mScale = sScale.measure('r3', () => sScale.insertAtHead('new_top'))
-
-        const sOff = rowAnchorWorld({ vpOffsetTop: 20 })
-        const mOff = sOff.measure('r3', () => sOff.insertAtHead('new_top'))
-
-        const sWidth = rowAnchorWorld({ docWidth: 430, vpWidth: 320 })
-        const mWidth = sWidth.measure('r3', () => sWidth.insertAtHead('new_top'))
-
-        const sKbd = rowAnchorWorld({ innerHeight: 844, vpHeight: 500 })
-        const mKbd = sKbd.measure('r3', () => sKbd.insertAtHead('new_top'))
-
-        const sZero = rowAnchorWorld({ hasVV: false, innerHeight: 0 })
-        const mZero = sZero.measure('r3', () => sZero.insertAtHead('new_top'))
-
-        const sMid = rowAnchorWorld()
-        sMid.setOnAppendList(() => { sMid.w.win.visualViewport.height = 840 })
-        const mMid = sMid.measure('r3', () => sMid.insertAtHead('new_top'))
-
-        check(
-          'row anchor: viewport, zoom, and keyboard transitions abstain',
-          [
-            [mScale.writes, mScale.reads.row],
-            [mOff.writes, mOff.reads.row],
-            [mWidth.writes, mWidth.reads.row],
-            [mKbd.writes, mKbd.reads.row],
-            [mZero.writes, mZero.reads.row],
-            mMid.writes,
-          ],
-          [[[], 0], [[], 0], [[], 0], [[], 0], [[], 0], []]
-        )
-      }
-
-      // Case 19 (control): route readiness unknown (absent) or false abstains before walking rows
-      {
-        const sUnknown = rowAnchorWorld({ routeReady: 'absent' })
-        const mUnknown = sUnknown.measure('r3', () => sUnknown.insertAtHead('new_top'))
-
-        const sFalse = rowAnchorWorld({ routeReady: false })
-        const mFalse = sFalse.measure('r3', () => sFalse.insertAtHead('new_top'))
-
-        check(
-          'row anchor: route readiness unknown or false abstains before walking rows',
-          [[mUnknown.writes, mUnknown.reads.row], [mFalse.writes, mFalse.reads.row]],
-          [[[], 0], [[], 0]]
-        )
-      }
-
-      // Case 20 (control): touch/finger, coast, recent reader scroll, press, drag order, release, and _hold_scroll abstain
-      {
-        const sFinger = rowAnchorWorld()
-        sFinger.w.emitTouch('touchstart', 1)
-        const mFinger = sFinger.measure('r3', () => sFinger.insertAtHead('new_top'))
-
-        const sCoast = rowAnchorWorld()
-        sCoast.w.emitScroll(sCoast.w.body)
-        const mCoast = sCoast.measure('r3', () => sCoast.insertAtHead('new_top'))
-
-        const sRecent = rowAnchorWorld()
-        sRecent.w.win._last_reader_scroll_time = sRecent.w.getNow() - 200
-        const mRecent = sRecent.measure('r3', () => sRecent.insertAtHead('new_top'))
-
-        const sPress = rowAnchorWorld()
-        sPress.wg.querySelector('.list')._todoer_touch_press = true
-        const mPress = sPress.measure('r3', () => sPress.insertAtHead('new_top'))
-
-        const sDisarmed = rowAnchorWorld()
-        sDisarmed.w.win._todoer_touch_watch = { disarmed: true }
-        const mDisarmed = sDisarmed.measure('r3', () => sDisarmed.insertAtHead('new_top'))
-
-        const sDragOrd = rowAnchorWorld()
-        sDragOrd.wg._orderAfterDrag = [...sDragOrd.ids]
-        const mDragOrd = sDragOrd.measure('r3', () => sDragOrd.insertAtHead('new_top'))
-
-        const sRel = rowAnchorWorld()
-        const relList = sRel.wg.querySelector('.list')
-        relList.sortable.options.onChoose({})
-        relList.sortable.options.onUnchoose({ to: relList, item: relList.children[3] })
-        sRel.w.advance(100)
-        const mRel = sRel.measure('r3', () => sRel.insertAtHead('new_top'))
-
-        const sHoldWin = rowAnchorWorld()
-        sHoldWin.w.win._todoer_windows = { hold: () => {} }
-        const mHoldWin = sHoldWin.measure('r3', () => sHoldWin.insertAtHead('new_top'))
-
-        const sHoldSolo = rowAnchorWorld()
-        sHoldSolo.w.win._todoer_scroll_hold = () => {}
-        const mHoldSolo = sHoldSolo.measure('r3', () => sHoldSolo.insertAtHead('new_top'))
-
-        check(
-          'row anchor: touch/finger, coast, recent reader scroll, press, drag order, release, and _hold_scroll abstain',
-          [
-            [mFinger.writes, mFinger.reads.row],
-            [mCoast.writes, mCoast.reads.row],
-            [mRecent.writes, mRecent.reads.row],
-            [mPress.writes, mPress.reads.row],
-            [mDisarmed.writes, mDisarmed.reads.row],
-            [mDragOrd.writes, mDragOrd.reads.row],
-            [mRel.writes, mRel.reads.row],
-            [mHoldWin.writes, mHoldWin.reads.row],
-            [mHoldSolo.writes, mHoldSolo.reads.row],
-          ],
-          [[[], 0], [[], 0], [[], 0], [[], 0], [[], 0], [[], 0], [[], 0], [[], 0], [[], 0]]
-        )
-      }
-
-      // Case 21 (control): field focus/edit, modal, hidden page, and pending navigation/debounce abstain before walking rows
-      {
-        const sTa = rowAnchorWorld()
-        sTa.w.octx.document.activeElement = { tagName: 'TEXTAREA' }
-        const mTa = sTa.measure('r3', () => sTa.insertAtHead('new_top'))
-
-        const sEd = rowAnchorWorld()
-        sEd.w.octx.document.activeElement = { tagName: 'DIV', closest: sel => (sel == '.editor' ? {} : null) }
-        const mEd = sEd.measure('r3', () => sEd.insertAtHead('new_top'))
-
-        const sModal = rowAnchorWorld()
-        sModal.setModalOpen(true)
-        const mModal = sModal.measure('r3', () => sModal.insertAtHead('new_top'))
-
-        const sHidden = rowAnchorWorld({ visibilityState: 'hidden' })
-        const mHidden = sHidden.measure('r3', () => sHidden.insertAtHead('new_top'))
-
-        const sPop = rowAnchorWorld()
-        sPop.w.win._popstate_scroll_pending = true
-        const mPop = sPop.measure('r3', () => sPop.insertAtHead('new_top'))
-
-        const sDeb = rowAnchorWorld()
-        sDeb.w.win._editor_change_pending = true
-        const mDeb = sDeb.measure('r3', () => sDeb.insertAtHead('new_top'))
-
-        check(
-          'row anchor: field focus/edit, modal, hidden page, and pending navigation/debounce abstain before walking rows',
-          [
-            [mTa.writes, mTa.reads.row],
-            [mEd.writes, mEd.reads.row],
-            [mModal.writes, mModal.reads.row],
-            [mHidden.writes, mHidden.reads.row],
-            [mPop.writes, mPop.reads.row],
-            [mDeb.writes, mDeb.reads.row],
-          ],
-          [[[], 0], [[], 0], [[], 0], [[], 0], [[], 0], [[], 0]]
-        )
-      }
-
-      // Case 22 (control): scroll events perform zero layout reads
+      // Case 20: scroll events perform zero layout reads
       {
         const s = rowAnchorWorld()
         s.resetReads()
         s.w.emitScroll(s.w.body)
         s.w.emitScroll(s.w.body)
         check('row anchor: scroll listener performs zero layout reads', s.getReads(), { widget: 0, list: 0, row: 0 })
-      }
-
-      // Case 23 (point 3 pin): missing visualViewport with valid innerHeight abstains before walking rows
-      {
-        const s = rowAnchorWorld({ hasVV: false, innerHeight: 844 })
-        const m = s.measure('r3', () => s.insertAtHead('new_top'))
-        check(
-          'row anchor: missing visualViewport abstains even when innerHeight is finite',
-          [m.posDeltas, m.writes, m.reads.row],
-          [[26, 26, 26], [], 0]
-        )
-      }
-
-      // Case 24 (point 3 pin): viewport + document width changing together or offsetLeft shifting on append abstains
-      {
-        const sWidth = rowAnchorWorld()
-        sWidth.setOnAppendList(() => {
-          sWidth.w.win.visualViewport.width = 390
-          sWidth.w.octx.document.documentElement.clientWidth = 390
-        })
-        const mWidth = sWidth.measure('r3', () => sWidth.insertAtHead('new_top'))
-
-        const sLeft = rowAnchorWorld()
-        sLeft.setOnAppendList(() => {
-          sLeft.w.win.visualViewport.offsetLeft = 0.75
-        })
-        const mLeft = sLeft.measure('r3', () => sLeft.insertAtHead('new_top'))
-
-        check(
-          'row anchor: viewport width or offsetLeft changing mid-render abstains',
-          [[mWidth.posDeltas, mWidth.writes], [mLeft.posDeltas, mLeft.writes]],
-          [[[26, 26, 26], []], [[26, 26, 26], []]]
-        )
-      }
-
-      // Case 25 (point 3 pin): eligibility lost synchronously on append (restoration, route readiness, modal, hidden) abstains
-      {
-        const sPop = rowAnchorWorld()
-        sPop.setOnAppendList(() => { sPop.w.win._popstate_scroll_pending = true })
-        const mPop = sPop.measure('r3', () => sPop.insertAtHead('new_top'))
-
-        const sRoute = rowAnchorWorld()
-        sRoute.setOnAppendList(() => { sRoute.setRouteReady(false) })
-        const mRoute = sRoute.measure('r3', () => sRoute.insertAtHead('new_top'))
-
-        const sModal = rowAnchorWorld()
-        sModal.setOnAppendList(() => { sModal.setModalOpen(true) })
-        const mModal = sModal.measure('r3', () => sModal.insertAtHead('new_top'))
-
-        const sHid = rowAnchorWorld()
-        sHid.setOnAppendList(() => { sHid.w.octx.document.visibilityState = 'hidden' })
-        const mHid = sHid.measure('r3', () => sHid.insertAtHead('new_top'))
-
-        check(
-          'row anchor: eligibility lost mid-render (popstate, route readiness, modal, hidden) abstains before write',
-          [
-            [mPop.posDeltas, mPop.writes],
-            [mRoute.posDeltas, mRoute.writes],
-            [mModal.posDeltas, mModal.writes],
-            [mHid.posDeltas, mHid.writes],
-          ],
-          [
-            [[26, 26, 26], []],
-            [[26, 26, 26], []],
-            [[26, 26, 26], []],
-            [[26, 26, 26], []],
-          ]
-        )
-      }
-
-      // Case 26 (point 6 pin): lists on screen or below the viewport never invoke route readiness (no notebook scan)
-      {
-        const sOnScreen = rowAnchorWorld({ scroll: 800 }) // widget top +50
-        const mOnScreen = sOnScreen.measure('r0', () => sOnScreen.insertAtHead('new_top'))
-        const sBelowVp = rowAnchorWorld({ widgetPageTop: 1900, scroll: 700 }) // widget top +1200 (below 844 px viewport)
-        const mBelowVp = sBelowVp.measure('r0', () => sBelowVp.insertAtHead('new_top'))
-        check(
-          'row anchor: lists on screen or below viewport skip route readiness and notebook scan',
-          [[mOnScreen.writes, mOnScreen.reads.routeReady, mOnScreen.reads.row], [mBelowVp.writes, mBelowVp.reads.routeReady, mBelowVp.reads.row]],
-          [[[], 0, 0], [[], 0, 0]]
-        )
       }
     }
   }
