@@ -4,18 +4,23 @@ const _todoer_hash = _todoer?.deephash
 // HOW THE LISTS BEHAVE, in the words the item's text had until 2026-11-25 (the owner: "its
 // visible text should be simplified significantly"). The text now has the short version and
 // the two tables the commands' and the macro's forms; this is the reference:
+// Blank lines split this block so js_table() does not repeatedly rescan it as one attached comment.
+
 // - Delegate a todo to the vault agent by dragging it to the widget's agent bin (or `/delegate`;
 //   `/delegate text` creates `#todo text` and delegates it, a `#todo` first word kept as written);
 //   it moves to the delegated list below the main one, and comes back when the agent hands it back
 //   (design: the vault's `notes/design/mind_task_agents.md`); a delegated row's mark shows its
 //   bare age (with a drawn clock, in the snooze orange, when a wake is armed) and carries the full status line first in its tooltip.
+
 // - A pinned item created before the delegated list exists shows only the main widget: add
 //   `todoer_widget({delegated: true})` below it (new pins carry both).
+
 // - A todo whose first line holds a standalone point token (`3p`, `+3p`, `-2p`, `0.5p`, `0p`;
 //   first token on line 1 alone) shows a small score mark (`+3`, `-2`, `0`; pastel green for
 //   positive, pastel red for negative, untinted for zero) on its row (with the score token omitted
 //   from the row's words while the item text stays untouched) and at the upper right of its
 //   targeted item (beside the snooze time when snoozed, or alone when not).
+
 // - `#site #todo Choose a site #decision` (trailing `#decision` on line 1, or before a final score)
 //   shows a decision pill (a violet fork glyph, with `decision` as its title) and ranks ahead of
 //   same-day scored outcomes. An optional whitespace-delimited `(stake:<num>)` or
@@ -36,6 +41,7 @@ const _todoer_hash = _todoer?.deephash
 //   group leaves the decision bare under the legacy interpretation, keeping its literal text in
 //   the item (shown on the row only when the original snippet includes it, while a prefix row
 //   still ends at `#todo` and preserves its prefix side).
+
 // - `#todo Will the permit arrive? (ask:0.20,swing:1.20)` (a whitespace-delimited
 //   `(ask:<num>,swing:<num>)` pair at the trimmed end of line 1 on a todo that holds neither a
 //   point score nor a decision and no actual line-1 `#decision` tag — lowercase keys, fixed order,
@@ -52,6 +58,7 @@ const _todoer_hash = _todoer?.deephash
 //   while dated questions keep their local day, ordinary Someday rows stay behind dated days, and
 //   mixed, unscored, delegated, and main order stay unchanged. Invalid, partial, vetoed, or
 //   mixed-role pairs stay literal wherever the original snippet includes them.
+
 // - `#todo Open on time 3p (pull:+0.63,for:lease)` (a whitespace-delimited
 //   `(pull:<num>,for:<name>)` group at the trimmed end of line 1 on a scored outcome, `0p`
 //   included, with a single surviving unmasked point token, no decision or actual line-1
@@ -70,6 +77,7 @@ const _todoer_hash = _todoer?.deephash
 //   difference between choices, never a change since a last run. Display-only: membership, rank
 //   (descending signed points), saved order, selection, logs, and the target badge stay unchanged;
 //   rejected groups stay literal wherever the original snippet includes them.
+
 // - Snooze a todo by dropping it on the widget's snooze bin and picking a time; a snoozed list
 //   (`todoer_widget({snoozed: true})`, optionally filtered with `scored: true` or `scored: false`)
 //   shows them until their time, each row starting with a coarse mark of the time left in the
@@ -92,8 +100,10 @@ const _todoer_hash = _todoer?.deephash
 //   todo you bring back by hand, or one the agent hands back before its time (on a device that sees
 //   the hand-back before then), shows no such notification. The snooze dialog opens with the last
 //   choice lit (kept on this device), so `s` then `Enter` repeats it.
+
 // - A group of todos goes to "someday" at one press of a link in the group's own todo:
 //   `snooze_group` (below) says which todos are a group's, and gives the link's form.
+
 // - `/notify on` asks for desktop notifications when a task comes back to the main list waiting on
 //   you (`question`, `blocked`, `proposal`, `budget`, `done`), when a vault or task chat gets the
 //   agent's reply (`reply`), and when an agent creates or edits an item with the item tool (`item`,
@@ -119,6 +129,7 @@ const _todoer_hash = _todoer?.deephash
 //   `/notify` shows the setting and this device's permission. After an update of this item, reload
 //   every open tab that takes part: a tab keeps the notifier and click listener it started with
 //   until then.
+
 // - A vault or task chat whose last turn is the agent's reply (since this list began in the
 //   account) shows in the main list with a `reply` bell, its name and the reply's first line. Click
 //   the row to open the chat, or click the bell (or drop the row on the done bin) to clear the row
@@ -127,6 +138,7 @@ const _todoer_hash = _todoer?.deephash
 //   are for todos and put the row back (add `#todo` after the chat's name to make it one). A chat
 //   that became a todo shows the start of its first user turn after its name, and selecting its row
 //   marks that stretch on the item for editing.
+
 // - A non-todo item an agent wrote with the item tool (past this kind's baseline in the account,
 //   within the stamp map's latest hundred items) shows in the main list with an `item` bell, its
 //   name and its first line until cleared (`b`, the bell, or the done bin), edited, or evicted by
@@ -136,11 +148,13 @@ const _todoer_hash = _todoer?.deephash
 //   while tags, markdown links, addresses, and markup stay plain text (wiki links skip inline code
 //   on todo rows too, decided before clipping and left opaque to later passes); an `item` row's
 //   line stays plain text.
+
 // - A todo that came up for you carries a bell with its kind (its reason in the main list, or
 //   `checkin` on a delegated todo whose agent checked in while going on working). The bell stays
 //   even after a check-in's marker returns to working; click the bell to clear it while keeping the
 //   row (delegating or snoozing clears it too), and it rings again if the todo comes up another
 //   time; a ringing bell unsnoozes a snoozed todo (primary tab, no unsnooze reminder).
+
 // - Selecting a listed item — or any todo whose list is not on the page — shows buttons for its
 //   list's bins (and its bell, where it carries one; a reply's row shows only **up**, **down**, and
 //   its **bell**, with none of the bins' buttons, telling a notification from a todo — dropping it
@@ -158,6 +172,7 @@ const _todoer_hash = _todoer?.deephash
 //   row; with no row on the page, the todo stays selected and its buttons update for its list now).
 //   Dropping a row on a bin or the do-not-disturb row no longer selects a neighbour (since 2026-12-07);
 //   after a deletion the app itself still backs the box up to the parent's label, or clears it.
+
 // - **Up** and **down** buttons show whenever a mounted list holds a row — also with no selection
 //   and for a selected item without a row (beside its **history** button where it has one, since
 //   2026-12-07) — and plain **`k`** and **`j`** do the same when no field has the focus: they cycle
@@ -172,6 +187,7 @@ const _todoer_hash = _todoer?.deephash
 //   the pusher has a destination), and **`u`** takes it back from the agent. Because a
 //   waiting row has no bin buttons, none of the bin keys (`a`, `d`, `s`, `x`, `u`) act on it and
 //   **`b`** clears it; any key it does not take goes on to any prior key hook.
+
 // - With a second window of the app open, **`w`** (or the two-panes button) links them: a window
 //   without a target stays the list, keeping its query and scroll while marking the row of the item
 //   the other window shows and acting on it through its buttons and keys; a window with a target
@@ -183,6 +199,7 @@ const _todoer_hash = _todoer?.deephash
 //   finalizes a new step even from a typed, unfinalized target) and shows the item in the other;
 //   if neither has a target, the window selected in stays the list. **`w`** in either window ends
 //   the link.
+
 // - **`z`** (or the moon button) toggles do-not-disturb for THIS device (`{ on, at }` in
 //   `localStorage` keyed by account; nothing written to the mode's own account store; sibling
 //   windows follow via `storage` and fresh decision reads; the moon button asks for the direction
@@ -206,6 +223,7 @@ const _todoer_hash = _todoer?.deephash
 //   The owner's own todos, edits, take-backs, and
 //   refused/failed delegations stay shown. The unsnooze sweep runs normally; automatic desktop
 //   alerts are suppressed here without replay.
+
 // - Voice (experimental): offered when `window._voice` is a function and the selected item has a
 //   spoken inert section read from the app's cached scan (`window.__item(id).vaultScan.candidates`).
 //   A valid section is a candidate with `canonical === true` and a string `value`, using that
@@ -290,6 +308,7 @@ const _todoer_hash = _todoer?.deephash
 //   reading of `_voice_target()`, `window._voice_section(id, value)` returns the visible
 //   `[data-vault-marker]` frame whose unique canonical `_voice_cands` value matches `value` (or
 //   `null`, setting nothing), and `window._voice_section.visible(el)` checks drawn visibility.
+
 // - Voice chat (experimental): active while `window._voice_talk` is a function. `_talk_kind(item)` uses
 //   `chatty` (`window._customize_child(item, label + '/0 ')` returns a non-empty string — a todo, a vault
 //   chat, or any other uniquely named item meeting the hook's conditions) and `named`
@@ -351,6 +370,7 @@ const _todoer_hash = _todoer?.deephash
 //   (case-insensitively at segment boundaries, duplicates included, keeping it off redraws), else returns
 //   `window._customize_child(item, childPrefix)` when that is a non-empty string (todos, vault chats, and
 //   uniquely named plain items accepted by the hook), else `null` (also when the hook is missing or throws).
+
 // - Notification talk action (experimental): on `reg.showNotification` while the confirmed worker advertised
 //   `talk: true` (`window._notification_click_talk === true`), `window._voice_talk` is a function with both
 //   `supportsText === true` and `supportsBackgroundText === true`, the notebook is writable (`window._readonly`
@@ -391,6 +411,7 @@ const _todoer_hash = _todoer?.deephash
 //   `talk`, `done`, `bell`, and `snooze` all check `window._notification_click_quiet_actions` when it is an array
 //   (falling back to `window._notification_click_talk === true` for `talk` alone against older workers or
 //   pages from before the per-action handshake); `snooze` is the one entry in that list that focuses.
+
 // - Second notification action button: on `reg.showNotification`, for a saved item in a writable notebook,
 //   at most one button follows `talk` (or stands alone when `talk` is not offered; two buttons max), only when
 //   all three of worker, page handshake, and list advertise that action in `quietActions`, matching the rendered
@@ -427,6 +448,7 @@ const _todoer_hash = _todoer?.deephash
 //   item in worker discovery (`canHandle: false`), at worker receipt (no selection or ack, whether live or
 //   replayed), and before selection in page-owned `_notify_click`; clicks for the same item (matched by `saved_id`,
 //   or local `id` when unsaved) are taken as before.
+
 // - Version pairings for the second button: `Snooze`, `Done`, and `Clear bell` are offered only when the confirmed
 //   worker lists the action in `quietActions` and the reloaded page forwards it onto `window`; under the talk-only
 //   worker or an un-reloaded page from before the per-action handshake none of the three buttons is shown, whereas
