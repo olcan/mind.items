@@ -259,8 +259,9 @@
   /* score pill on a scored todo row (todoer.js, _parse_score): pastel green for positive, pastel
      red for negative, untinted neutral (inheriting :is(a, mark)) for zero; one RGB definition per
      colour so foreground and pill background stay locked together. A decision's pill (todoer.js,
-     _parse_decision) is violet, a hue that no other mark of a row is near, and holds a glyph in
-     place of the word, which stays its title (the owner, 2026-12-27) */
+     _parse_decision) is violet and holds a fork glyph in place of the word, which stays its title
+     (the owner, 2026-12-27); an outcome's pull pill (todoer.js, _parse_pull) reuses that violet
+     tint without the fork, while a question's pill (_parse_ask) is rose */
   #widget .list-item mark.score {
     --score-pos: 136, 221, 153;
     --score-neg: 242, 139, 130;
@@ -291,6 +292,19 @@
   #widget .list-item mark.score.decision + mark.score {
     color: rgba(var(--score-decision), 0.8);
     background: transparent;
+  }
+  #widget .list-item mark.score.pull {
+    color: rgb(var(--score-decision));
+    background: rgba(var(--score-decision), 0.15);
+  }
+  #widget .list-item mark.score.pull + mark.score {
+    background: transparent;
+  }
+  #widget .list-item mark.score.pull + mark.score:where(.pos) {
+    color: rgba(var(--score-pos), 0.8);
+  }
+  #widget .list-item mark.score.pull + mark.score:where(.neg) {
+    color: rgba(var(--score-neg), 0.8);
   }
   /* the glyph: a fork turned upside down, one way plain, the other dotted and fainter */
   #widget .list-item mark.score.decision::before {
@@ -366,12 +380,35 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  /* on a narrow row (including 361–480 px where both paired outcome marks stay visible), bound
+     extreme multi-digit pull and paired point marks with an ellipsis while keeping baseline
+     alignment (`overflow: clip` keeps the text baseline under `align-items: baseline` and
+     `inline-block`) so the bell, #todo tag, and useful words stay protected */
+  @media (max-width: 480px) {
+    #widget .list-item > mark.score.pull {
+      display: inline-block;
+      box-sizing: border-box;
+      line-height: normal;
+      max-width: 10.1ch;
+      overflow: clip;
+      text-overflow: ellipsis;
+    }
+    #widget .list-item > mark.score.pull + mark.score {
+      display: inline-block;
+      box-sizing: border-box;
+      line-height: normal;
+      max-width: 8.1ch;
+      overflow: clip;
+      text-overflow: ellipsis;
+    }
+  }
   /* on a narrow row that already carries both an age/countdown mark and a bell (including a bare
-     delegated age), visually hide the secondary mark (decision chance or question swing) while
-     keeping its accessible name in the accessibility tree (never plain `display: none`), so the
-     primary mark, bell, #todo tag, and useful words stay protected; bound extreme multi-digit
-     stakes and both question numbers with an ellipsis while keeping baseline alignment
-     (`overflow: clip` keeps the text baseline under `align-items: baseline` and `inline-block`) */
+     delegated age), visually hide the secondary mark (decision chance, question swing, or paired
+     outcome points) while keeping its accessible name in the accessibility tree (never plain
+     `display: none`), so the primary mark, bell, #todo tag, and useful words stay protected; bound
+     extreme multi-digit stakes and both question numbers with an ellipsis while keeping baseline
+     alignment (`overflow: clip` keeps the text baseline under `align-items: baseline` and
+     `inline-block`) */
   @media (max-width: 360px) {
     #widget .list-item:is(.rtl, .ltr):has(> mark.age):has(> mark.waits) > mark.score.decision {
       box-sizing: border-box;
@@ -395,7 +432,7 @@
       overflow: clip;
       text-overflow: ellipsis;
     }
-    #widget .list-item:has(> mark.age):has(> mark.waits) > :is(mark.score.decision + mark.score, mark.score.swing) {
+    #widget .list-item:has(> mark.age):has(> mark.waits) > :is(mark.score.decision + mark.score, mark.score.swing, mark.score.pull + mark.score) {
       position: absolute;
       width: 1px;
       height: 1px;

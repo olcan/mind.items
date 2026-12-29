@@ -51,6 +51,24 @@ const _todoer = _item('$id')
 //   while dated questions keep their local day, ordinary Someday rows stay behind dated days, and
 //   mixed, unscored, delegated, and main order stay unchanged. Invalid, partial, vetoed, or
 //   mixed-role pairs stay literal wherever the original snippet includes them.
+// - `#todo Open on time 3p (pull:+0.63,for:lease)` (a whitespace-delimited
+//   `(pull:<num>,for:<name>)` group at the trimmed end of line 1 on a scored outcome, `0p`
+//   included, with a single surviving unmasked point token, no decision or actual line-1
+//   `#decision` tag, and no earlier conflicting `(pull|for|ask|swing|stake|odds):` opener on the
+//   masked prefix — lowercase keys in order, no internal spaces, optional ASCII sign and decimal
+//   with at most two fractional digits up to ceiling `900719925474.09` within the points
+//   magnitude after rounding to hundredths (`|score| >= (c - 0.5) / 100`), and `for:` lowercase
+//   ASCII words separated by single
+//   hyphens up to 40 characters total with the whole word `vs` reserved) omits the accepted group
+//   from row words alone and paints `mark.score.pull` (`Δ +0.63`, `Δ -0.63`, or `Δ 0.00`,
+//   `role="img"`, accessible name `Pull plus 0.63 points toward lease`, `Pull minus 0.63 points
+//   away from lease`, or `Pull for lease, 0.00 points`) before the paired points mark (`role="img"`,
+//   `Score plus 3 points` / `Score minus 3 points` / `Score 0 points`) in every widget where the
+//   outcome appears. A positive pull favors the named option over one fixed rival, a negative pull
+//   favors the rival (away from the named option), and `0.00` is neutral; `Δ` always means the
+//   difference between choices, never a change since a last run. Display-only: membership, rank
+//   (descending signed points), saved order, selection, logs, and the target badge stay unchanged;
+//   rejected groups stay literal wherever the original snippet includes them.
 // - Snooze a todo by dropping it on the widget's snooze bin and picking a time; a snoozed list
 //   (`todoer_widget({snoozed: true})`, optionally filtered with `scored: true` or `scored: false`)
 //   shows them until their time, each row starting with a coarse mark of the time left in the
@@ -445,7 +463,7 @@ function _extract_template_options(options = {}) {
 // drag-and-drop widget macro
 // | `todoer_widget()` | the main list
 // | `todoer_widget({delegated: true})` | the todos the vault agent holds
-// | `todoer_widget({snoozed: true})` | the snoozed todos, until their time, each row starting with its time-left mark (`∞` for someday; add `scored: true` for Someday `(ask:0.20,swing:1.20)` questions above dated days, then local day first, then questions and measured decisions (`(ask:0.20,swing:1.20)` at end of line 1, or `(stake:0.49)` / `(stake:0.49,odds:14%)` before `#decision` on line 1, by value of knowing or stake times chance descending — 100% when odds omitted, explicit 0% kept — then swing or plain stake descending, then bare `#decision`), then scored by descending points; or `scored: false` for unscored)
+// | `todoer_widget({snoozed: true})` | the snoozed todos, until their time, each row starting with its time-left mark (`∞` for someday; add `scored: true` for Someday `(ask:0.20,swing:1.20)` questions above dated days, then local day first, then questions and measured decisions (`(ask:0.20,swing:1.20)` at end of line 1, or `(stake:0.49)` / `(stake:0.49,odds:14%)` before `#decision` on line 1, by value of knowing or stake times chance descending — 100% when odds omitted, explicit 0% kept — then swing or plain stake descending, then bare `#decision`), then scored outcomes by descending points — an outcome ending in `(pull:+0.63,for:lease)` on line 1 (signed up to 2 decimals within the points magnitude after rounding to hundredths, lowercase hyphen-separated ASCII words up to 40 chars without `vs`) shows `Δ +0.63` before its points with the same order, where `+` favors the named option, `-` favors its rival, and `Δ` is a difference between choices, never a change since a last run; or `scored: false` for unscored)
 // | `height`, `style`, `styles`, `classes` | the widget's size and look
 // | `tags`, `storage_key` | only the todos that carry these tags too; the name a list's order is saved under
 function todoer_widget(options = {}) {
@@ -906,10 +924,11 @@ function __render(widget, widget_item) {
     const pos = {}
     const orig_text = _extract_todo_snippet(item, orig_cut, raw, pos)
     if (!orig_text) continue // no todo tag found (should have logged error)
+    const pull = score && !decision && typeof _parse_pull == 'function' ? _parse_pull(raw, score, decision) : null
     const cut = {} // what the display snippet's truncation left out, read by the tooltip (_row_title)
     const text =
       typeof _display_snippet == 'function'
-        ? _display_snippet(raw, score, orig_text, orig_cut, pos, cut, decision, ask)
+        ? _display_snippet(raw, score, orig_text, orig_cut, pos, cut, decision, ask, pull)
         : (Object.assign(cut, orig_cut), orig_text)
     // a chat that became a todo: decided on the original snippet so score removal never changes
     // question detection or completion log text (see _row_question)
@@ -1044,47 +1063,66 @@ function __render(widget, widget_item) {
       div.prepend(bell, ' ')
     }
 
-    if (decision || score || ask) {
-      if (ask) {
-        const swing = document.createElement('mark')
-        swing.className = 'score swing'
-        swing.textContent = ask.swing_text
-        swing.title = `Swing ${ask.swing_text} points`
-        swing.setAttribute('role', 'img')
-        swing.setAttribute('aria-label', swing.title)
-        div.prepend(swing, ' ')
-        const pill = document.createElement('mark')
-        pill.className = 'score ask'
-        pill.textContent = `? ${ask.text}`
-        pill.title = `Question, value of knowing ${ask.text} points`
+    if (ask) {
+      const swing = document.createElement('mark')
+      swing.className = 'score swing'
+      swing.textContent = ask.swing_text
+      swing.title = `Swing ${ask.swing_text} points`
+      swing.setAttribute('role', 'img')
+      swing.setAttribute('aria-label', swing.title)
+      div.prepend(swing, ' ')
+      const pill = document.createElement('mark')
+      pill.className = 'score ask'
+      pill.textContent = `? ${ask.text}`
+      pill.title = `Question, value of knowing ${ask.text} points`
+      pill.setAttribute('role', 'img')
+      pill.setAttribute('aria-label', pill.title)
+      div.prepend(pill, ' ')
+    } else if (decision || score) {
+      if (decision?.stake?.odds != null) {
+        const odds = document.createElement('mark')
+        odds.className = 'score'
+        odds.textContent = `${decision.stake.odds}%`
+        odds.title = `${decision.stake.odds} percent chance of coming up`
+        odds.setAttribute('role', 'img')
+        odds.setAttribute('aria-label', odds.title)
+        div.prepend(odds, ' ')
+      }
+      const pill = document.createElement('mark')
+      pill.className = decision ? 'score decision' : score.value > 0 ? 'score pos' : score.value < 0 ? 'score neg' : 'score'
+      // a bare decision's pill carries no text (the widget's style draws its fork glyph); a
+      // measured decision shows its formatted stake beside the fork with a full accessible name
+      pill.textContent = decision ? (decision.stake ? ' ' + decision.stake.text : '') : score.text
+      pill.title = decision
+        ? decision.stake
+          ? `Decision stake ${decision.stake.text} points`
+          : 'decision'
+        : pull
+          ? score.value > 0
+            ? `Score plus ${score.value} points`
+            : score.value < 0
+              ? `Score minus ${-score.value} points`
+              : 'Score 0 points'
+          : `score: ${score.text}`
+      if (decision || pull) {
         pill.setAttribute('role', 'img')
         pill.setAttribute('aria-label', pill.title)
-        div.prepend(pill, ' ')
-      } else {
-        if (decision?.stake?.odds != null) {
-          const odds = document.createElement('mark')
-          odds.className = 'score'
-          odds.textContent = `${decision.stake.odds}%`
-          odds.title = `${decision.stake.odds} percent chance of coming up`
-          odds.setAttribute('role', 'img')
-          odds.setAttribute('aria-label', odds.title)
-          div.prepend(odds, ' ')
-        }
-        const pill = document.createElement('mark')
-        pill.className = decision ? 'score decision' : score.value > 0 ? 'score pos' : score.value < 0 ? 'score neg' : 'score'
-        // a bare decision's pill carries no text (the widget's style draws its fork glyph); a
-        // measured decision shows its formatted stake beside the fork with a full accessible name
-        pill.textContent = decision ? (decision.stake ? ' ' + decision.stake.text : '') : score.text
-        pill.title = decision
-          ? decision.stake
-            ? `Decision stake ${decision.stake.text} points`
-            : 'decision'
-          : `score: ${score.text}`
-        if (decision) {
-          pill.setAttribute('role', 'img')
-          pill.setAttribute('aria-label', pill.title)
-        }
-        div.prepend(pill, ' ')
+      }
+      div.prepend(pill, ' ')
+      if (pull) {
+        const mark = document.createElement('mark')
+        mark.className = 'score pull'
+        mark.textContent = pull.value > 0 ? `Δ +${pull.text}` : pull.value < 0 ? `Δ -${pull.text}` : `Δ ${pull.text}`
+        const spoken = pull.for_name.replace(/-/g, ' ')
+        mark.title =
+          pull.value > 0
+            ? `Pull plus ${pull.text} points toward ${spoken}`
+            : pull.value < 0
+              ? `Pull minus ${pull.text} points away from ${spoken}`
+              : `Pull for ${spoken}, ${pull.text} points`
+        mark.setAttribute('role', 'img')
+        mark.setAttribute('aria-label', mark.title)
+        div.prepend(mark, ' ')
       }
     }
 
@@ -3379,7 +3417,8 @@ function _sync_item_meta(item = _selected_item(undefined, { mounted: false }), o
   const badge = info.decision ? { text: 'decision', title: 'decision' } : info.score ? { text: info.score.text, title: `score: ${info.score.text}` } : null
   if (!mark && !badge) return void window._set_item_meta(null)
   if (mark) {
-    const text = badge ? `${mark.text} · ${badge.text}` : mark.text
+    const mark_text = mark.label ? 'someday' + mark.text.slice(SNOOZE_SOMEDAY_GLYPH.length) : mark.text
+    const text = badge ? `${mark_text} · ${badge.text}` : mark_text
     const title = badge ? `${mark.title}\n${badge.title}` : mark.title
     // `wake: true` reuses the app's snooze-orange tint on `.item-meta`
     return void window._set_item_meta({ [id]: { text, title, wake: true } })
@@ -5576,7 +5615,7 @@ function _snooze_mark(store, now = Date.now()) {
 
 // mask inert-region placeholders, inline code spans, markdown/wiki/bare/html links, and tags on
 // a single line with equal-length sentinels so match indices stay aligned with the original line
-function _mask_line(line, mask_tags = true) {
+function _mask_line(line, mask_tags = true, bare_url_re = /(^|[\s(])([a-z][-a-z0-9+.]*:\/\/[^\s)"]+)/gi) {
   const mask = s => '\x01'.repeat(s.length)
   line = line.replace(/⟦[^⟧]*⟧/g, mask)
   if (line.includes('`')) {
@@ -5601,7 +5640,7 @@ function _mask_line(line, mask_tags = true) {
   line = line
     .replace(/\[(?:\\.|[^\[\]\\]|\[(?:\\.|[^\[\]\\])*\])*\]\((?:\\.|[^()\\]|\([^()]*\))*\)/g, mask)
     .replace(/!?\[\[[^\]\r\n]+\]\]/g, mask)
-    .replace(/(^|[\s(])([a-z][-a-z0-9+.]*:\/\/[^\s)"]+)/gi, (_, pre, body) => pre + mask(body))
+    .replace(bare_url_re, (_, pre, body) => pre + mask(body))
     .replace(/<a\b[^>]*>.*?<\/a>/gi, mask)
   if (!mask_tags) return line
   return line.replace(/(^|[\s(])(#[^#\s<>&?!,.;:"'`(){}\[\]]+)/g, (_, pre, body) => pre + mask(body))
@@ -5686,6 +5725,20 @@ function _parse_decision(item, raw, score = null) {
   return dec
 }
 
+// true when a trimmed single line holds an actual unmasked `#decision` tag (outside inert
+// placeholders, inline code, links, HTML comments/scripts/styles/tags, and macros); checks
+// delimiters on the original line and survival at the same offset in the masked line
+function _has_line_decision(trimmed, html_re, bare_url_re = undefined, tag_re = undefined) {
+  if (!/#decision/i.test(trimmed)) return false
+  const keep_ends = s => s[0] + '\x01'.repeat(s.length - 2) + s[s.length - 1]
+  const re = tag_re ?? /<\/?[A-Za-z](?:"[^"]*"|[^>"])*?>|\<<[^\n]*?>>|@\{[^\n]*?\}@/g
+  const dec_line = _mask_line(trimmed.replace(html_re, keep_ends), false, bare_url_re).replace(re, keep_ends)
+  for (const m of trimmed.matchAll(/(?:^|[\s(])#decision(?=[#\s<>&?!,.;:"'`(){}\[\]]|$)/gi)) {
+    if (dec_line.startsWith(m[0], m.index)) return true
+  }
+  return false
+}
+
 // parse a line-1 trailing `(ask:V,swing:S)` pair on a todo that holds neither a point score nor a
 // decision (and no actual line-1 `#decision` tag): lowercase keys, fixed order, unsigned decimals
 // with at most two fractional digits, ceiling 900719925474.09 on each field, no internal spaces,
@@ -5703,16 +5756,7 @@ function _parse_ask(item, raw, score = null, decision = null) {
   const strip_html = s => s.replace(html_re, '')
   const clean = strip_html(trimmed)
   if (/<!--|<script\b|<style\b/i.test(clean) || !/\S/.test(clean)) return null
-  if (/#decision/i.test(trimmed)) {
-    const keep_ends = s => s[0] + '\x01'.repeat(s.length - 2) + s[s.length - 1]
-    const dec_line = _mask_line(trimmed.replace(html_re, keep_ends), false).replace(
-      /<\/?[A-Za-z](?:"[^"]*"|[^>"])*?>|\<<[^\n]*?>>|@\{[^\n]*?\}@/g,
-      keep_ends
-    )
-    for (const m of trimmed.matchAll(/(?:^|[\s(])#decision(?=[#\s<>&?!,.;:"'`(){}\[\]]|$)/gi)) {
-      if (dec_line.startsWith(m[0], m.index)) return null
-    }
-  }
+  if (_has_line_decision(trimmed, html_re)) return null
   const masked = _mask_line(trimmed.replace(html_re, s => '\x01'.repeat(s.length)))
   const am =
     /^([\s\S]*\S)\s+(\(ask:(?:(\d+)(?:\.(\d{1,2}))?|\.(\d{1,2})),swing:(?:(\d+)(?:\.(\d{1,2}))?|\.(\d{1,2}))\))$/.exec(
@@ -5730,6 +5774,59 @@ function _parse_ask(item, raw, score = null, decision = null) {
     swing: sw.value,
     swing_text: sw.text,
     start: masked.length - am[2].length,
+    end: masked.length,
+  }
+}
+
+// parse a line-1 trailing `(pull:N,for:NAME)` group on a scored outcome (including `0p`, single
+// unmasked point token matching `score`, no decision or actual line-1 `#decision` tag): lowercase
+// keys in order, no internal spaces, optional ASCII sign and unsigned decimal with at most two
+// fractional digits up to ceiling 900719925474.09, rounding-aware bound `|score| >= (c - 0.5) / 100`,
+// `for:` name of lowercase ASCII words separated by single hyphens (<= 40 chars, whole word `vs`
+// reserved), no earlier conflicting `(pull|for|ask|swing|stake|odds):` opener on the masked prefix,
+// same blocked lines, HTML exclusions, and length-preserving masking (plus HTML tags and macros) as
+// the ask and decision readers; returns `{ value, text, for_name, start, end }` on `raw` or `null`
+function _parse_pull(raw, score = null, decision = null) {
+  if (!score || decision || typeof raw != 'string' || !raw) return null
+  const nl = raw.search(/[\r\n\u2028\u2029]/)
+  const line = nl < 0 ? raw : raw.slice(0, nl)
+  if (!line.includes('(pull:')) return null
+  if (/^[ \t]*>|^ *```|^    +[^-*+ ]/.test(line)) return null
+  const trimmed = line.trimEnd()
+  const html_re = /<!--.*?-->|<script\b[^>]*>.*?<\/script>|<style\b[^>]*>.*?<\/style>/gi
+  const strip_html = s => s.replace(html_re, '')
+  const clean = strip_html(trimmed)
+  if (/<!--|<script\b|<style\b/i.test(clean) || !/\S/.test(clean)) return null
+  const pull_url_re = /(^|[\s(])([a-z][-a-z0-9+.]*:\/\/[^\s)"'<>}]+)/gi
+  const pull_tag_re = /<[A-Za-z][^\s<>]*>|<\/?[A-Za-z](?:"[^"]*"|'[^']*'|[^>"'])*?>|\<<[^\n]*?>>|@\{[^\n]*?\}@/g
+  if (_has_line_decision(trimmed, html_re, pull_url_re, pull_tag_re)) return null
+  const mask = s => '\x01'.repeat(s.length)
+  const masked = _mask_line(trimmed.replace(html_re, mask), true, pull_url_re).replace(pull_tag_re, mask)
+  const pm =
+    /^([\s\S]*\S)\s+(\(pull:([+-]?)(?:(\d+)(?:\.(\d{1,2}))?|\.(\d{1,2})),for:([a-z0-9]+(?:-[a-z0-9]+)*)\))$/.exec(
+      masked
+    )
+  if (!pm) return null
+  const name = pm[7]
+  if (name.length > 40 || name.split('-').includes('vs')) return null
+  if (!/\S/.test(strip_html(trimmed.slice(0, pm[1].length)))) return null
+  if (/(?:^|\s)\(\s*(?:pull|for|ask|swing|stake|odds)\s*:/i.test(pm[1])) return null
+  let matched = false
+  for (const m of masked.matchAll(/(?:^|([\s;]))(([+-]?(?:\d+(?:\.\d+)?|\.\d+))p)(?=[\s,;:]|\.(?=[\s]|$)|$)/g)) {
+    const s = m.index + (m[1] ? m[1].length : 0)
+    if (matched || s !== score.start || s + m[2].length !== score.end) return null
+    matched = true
+  }
+  if (!matched) return null
+  const parsed = _parse_hundredths(pm[4], pm[5] ?? pm[6])
+  if (!parsed) return null
+  if (Math.abs(score.value) < (parsed.value - 0.5) / 100) return null
+  const value = parsed.value === 0 ? 0 : pm[3] === '-' ? -parsed.value : parsed.value
+  return {
+    value,
+    text: parsed.text,
+    for_name: name,
+    start: masked.length - pm[2].length,
     end: masked.length,
   }
 }
@@ -5764,8 +5861,8 @@ function _strip_score_span(text, start, end) {
 // omitting the parsed line-1 score span for display only with zero extra tag scans. Preserves the
 // original side unless a bare tag alone precedes the todo tag with the score right after the todo
 // tag followed by title text (repairing bare-name `-2p forecast` rows without altering markers or logs)
-function _display_snippet(raw, score, orig_text, orig_cut, pos, disp_cut, decision = null, ask = null) {
-  const spans = [score, decision, decision?.stake, ask].filter(Boolean).sort((a, b) => b.start - a.start)
+function _display_snippet(raw, score, orig_text, orig_cut, pos, disp_cut, decision = null, ask = null, pull = null) {
+  const spans = [score, decision, decision?.stake, ask, pull].filter(Boolean).sort((a, b) => b.start - a.start)
   if (!spans.length || !pos || typeof raw != 'string') {
     Object.assign(disp_cut, orig_cut)
     return orig_text

@@ -301,12 +301,12 @@ const picked =
     '_hold_scroll',
     '_row_view_top',
     '_open_here',
-  ]).concat(dndPick(), optPickTop(['_mask_line', '_parse_hundredths', '_parse_decision', '_parse_ask'])).join('\n') +
+  ]).concat(dndPick(), optPickTop(['_mask_line', '_parse_hundredths', '_has_line_decision', '_parse_decision', '_parse_ask', '_parse_pull'])).join('\n') +
   consts +
   src.match(/\nasync function _enqueue_command\([^\n]*\) \{[\s\S]*?\n\}\n/)[0]
 vm.runInContext(picked, context)
 const { _run_deferred_renders, _order_save_step, _sweep_step, _corpus_current, _resume_hold, _held, _sweep_delay, _on_welcome, _unsnooze_for_bell, _task_list, _age, _snooze_left, _snooze_mark, _parse_score, _strip_score_span, _display_snippet, _cost_text, _stats_suffix, _age_title, _wake_suffix, _set_marker, _marker_of, _link_marker, _decorate_row, _row_label, _review_anchor_builder, _extract_todo_snippet, _todo_line, _delegated_view, _enqueue_command, _merged_order, _order_blocked, _suppress_touch_context_menu, _sideways, _grab_on_sideways_touch, _cancel_todo_drag, _touch_watch, _on_command_delegate, _on_command_takeback, _delegate_created, _wait_for_save, _link_urls, _on_command_notify, _parse_notify, _notify_setting, _notify_gate, _vault_replies, _reply_line, _notify_reply, _item_writes, _item_visible, _item_preview, _item_notify_step, _notify_item, _notify_items, _on_item_change, _state_key, _notify_step, _notify_change, _unsnooze_step, _notify_unsnooze, _notify_test, _unsnooze, _snooze_close, _snooze, _on_snooze_notify, _snooze_hint, _notification_of, _select_item, _notifier_parse, _notifier_step, _claim_notifier, _notifier_elected, _release_notifier, _start_notifier, _notify_children, _scan_notify, _on_global_store_change } = context
-const { _parse_decision, _parse_ask } = context
+const { _parse_decision, _parse_ask, _parse_pull } = context
 const TODOER_VERSION = vm.runInContext('TODOER_VERSION', context) // a const is not a context property
 const HGRAB_RADIUS = vm.runInContext('HGRAB_RADIUS', context)
 const HGRAB_RATIO = vm.runInContext('HGRAB_RATIO', context)
@@ -1934,9 +1934,28 @@ delete context.__todos.p
   // the drop's handler and the dialog's markup (the render, which the table cannot run): pinned by the sources
   const modal_html = fs.readFileSync(path.join(__dirname, '..', 'todoer-snooze-modal.html'), 'utf8')
   check('confirm: Enter and the buttons answer through the box\'s reader', [/\n {6}onConfirm: \(\) => _snooze_close\(_snooze_input\(\)\),\n/.test(src), /\n {2}else _snooze_close\(time, label == 'snooze' \? null : label\)\n/.test(src)], [true, true])
-  const somedayBtnMatch = modal_html.match(/<div class="notify">\s*<label><input type="checkbox" onchange="__onnotify__" \/>notify on unsnooze<span class="hint"><\/span><\/label>\s*<div class="button" role="button" data-label="someday" onclick="__onclick__"><span class="someday-glyph" aria-hidden="true">([^<]+)<\/span> someday<\/div>\s*<\/div>/)
+  const notifyBlock = modal_html.match(/<div\s+class="notify">([\s\S]*?)<\/div>\s*<\/div>/)?.[0] ?? ''
+  const hasAttrs = (tag, pairs) =>
+    !!tag && pairs.every(([k, v]) => new RegExp(`\\s${k}="${v}"(?=[\\s/>])`).test(tag))
+  const hasNoAttr = (tag, name) => !!tag && !new RegExp(`\\s${name}(?=[\\s=/>])`, 'i').test(tag)
+  const labelInner = notifyBlock.match(/<label>([\s\S]*?)<\/label>/)?.[1] ?? ''
+  const notifyInputTag = labelInner.match(/<input\b[^>]*>/)?.[0] ?? ''
+  const somedayDivMatch = notifyBlock.match(/<\/label>\s*(<div\b[^>]*>)(<span\b[^>]*>)([^<]+)<\/span>\s*someday<\/div>/)
   const somedayGlyphConst = vm.runInContext('SNOOZE_SOMEDAY_GLYPH', context)
-  check('dialog: the box (unchecked) with its note inside its label and the someday button beside it (role="button", hidden glyph span matching SNOOZE_SOMEDAY_GLYPH, data-label="someday"), its change wired to _on_snooze_notify', [!!somedayBtnMatch, somedayBtnMatch?.[1] ?? null, /'__onnotify__',\s*`_item\('#todoer'\)\.eval\('_on_snooze_notify\(event\)'\)`/.test(src)], [true, somedayGlyphConst, true])
+  check(
+    'dialog: the box (unchecked) with its note inside its label and the someday button beside it (role="button", hidden glyph span matching SNOOZE_SOMEDAY_GLYPH, data-label="someday", no standalone .someday class), its change wired to _on_snooze_notify',
+    [
+      hasAttrs(notifyInputTag, [['type', 'checkbox'], ['onchange', '__onnotify__']]) &&
+        hasNoAttr(notifyInputTag, 'checked') &&
+        /notify on unsnooze<span\s+class="hint"><\/span>/.test(labelInner),
+      hasAttrs(somedayDivMatch?.[1], [['class', 'button'], ['role', 'button'], ['data-label', 'someday'], ['onclick', '__onclick__']]),
+      hasAttrs(somedayDivMatch?.[2], [['class', 'someday-glyph'], ['aria-hidden', 'true']]),
+      somedayDivMatch?.[3] ?? null,
+      !/class="someday"/.test(modal_html),
+      /'__onnotify__',\s*`_item\('#todoer'\)\.eval\('_on_snooze_notify\(event\)'\)`/.test(src),
+    ],
+    [true, true, true, somedayGlyphConst, true, true]
+  )
   check('dialog: the date field hands an edit to _on_snooze_input_change at input (a browser may hold change back until the field loses the focus)', [/\n {4}<input type="datetime-local" oninput="__onchange__" \/>\n/.test(modal_html), /<input type="datetime-local"[^>]*\sonchange=/.test(modal_html), src.includes(".replaceAll('__onchange__', `_item('#todoer').eval('_on_snooze_input_change(event)')`)")], [true, false, true])
   const first_row = modal_html.match(/<div class="row">([\s\S]*?)<\/div>\s*<div class="row">/)?.[1] ?? ''
   const first_row_buttons = [...first_row.matchAll(/<div class="button" onclick="__onclick__">([^<]+)<\/div>/g)].map(m => m[1])
@@ -1948,7 +1967,13 @@ delete context.__todos.p
   check('dialog: narrow-width media rule tightens row buttons below 400 px before the lit rule', [!!narrow_match, narrow_match ? narrow_match.index < lit_rule_pos : false], [true, true])
   const modalGlyphRule = modal_style.match(/\.snooze-modal \.someday-glyph\s*\{([^}]*)\}/)?.[1] ?? ''
   const modalNotifyBtnRule = modal_style.match(/\.snooze-modal \.notify \.button\s*\{([^}]*)\}/)?.[1] ?? ''
-  check('dialog: someday glyph span has its own size rule and notify button has gap', [/font-size:\s*1\.5em;/.test(modalGlyphRule), /line-height:\s*1;/.test(modalGlyphRule), /gap:\s*0\.3em;/.test(modalNotifyBtnRule)], [true, true, true])
+  const modalCustomBtnRule = modal_style.match(/\.snooze-modal \.custom \.button\s*\{([^}]*)\}/)?.[1] ?? ''
+  check('dialog: someday glyph span has its own size rule and notify button has gap and zero right margin', [/font-size:\s*1\.5em;/.test(modalGlyphRule), /line-height:\s*1;/.test(modalGlyphRule), /gap:\s*0\.3em;/.test(modalNotifyBtnRule), /margin-right:\s*0;/.test(modalNotifyBtnRule)], [true, true, true, true])
+  check(
+    'dialog: custom snooze button uses min-height: 40px with padding-block: 0 (no fixed height) so flex stretch matches both 40px and taller date fields',
+    [/min-height:\s*40px;/.test(modalCustomBtnRule), /padding-block:\s*0;/.test(modalCustomBtnRule), /(?:^|[;\s])height:\s*40px;/.test(modalCustomBtnRule), /box-sizing:\s*border-box;/.test(modalCustomBtnRule)],
+    [true, true, false, true]
+  )
   check('drag: the snoozed list\'s bin unsnoozes as the owner\'s own act', /\n {10}_unsnooze\(item, true, \{ wake: 'owner' \}\) \/\//.test(src), true)
   const swept = { global_store: { _todoer: { snoozed: 100, notify: true } } }
   const dragged = { global_store: { _todoer: { snoozed: 100, notify: true } } }
@@ -4435,65 +4460,38 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       makeTodo('p_3h1', '#todo dated once', { _todoer: { snoozed: FIXED_NOW + 3 * 3_600_000, snooze_count: 1, snooze_first: FIRST } }),
       makeTodo('p_2d2', '#todo dated twice', { _todoer: { snoozed: FIXED_NOW + 24 * 3_600_000 + 1, snooze_count: 2, snooze_first: FIRST } }),
       makeTodo('p_rtl3', 'long prefix someday #todo', { _todoer: { snoozed: SD, snooze_count: 3, snooze_first: FIRST } }),
+      makeTodo('p_sd2', '#todo someday twice no first', { _todoer: { snoozed: SD, snooze_count: 2 } }),
     ]
     const pairRows = renderList({ snoozed: true }, pairItems)
+    const pairUnscored = renderList({ snoozed: true, scored: false }, pairItems)
     const bareLog = context._todo_log_text(pairItems[0], true)
-    check(
-      'snoozed row html: bare someday sentinel stands last labelled someday (preview flag tolerated), count shown from 2nd snooze on (dated & someday, LTR & RTL), and _todo_log_text labels someday',
-      [
-        pairRows.map(r => [r.id, r.div.className, r.marks[0]?.textContent ?? null, r.marks[0]?.title ?? null]),
-        bareLog,
-        storeSaves,
-      ],
-      [
-        [
-          ['p_3h1', 'list-item', '3h', '11/26/2026, 11:00:00 PM'],
-          ['p_2d2', 'list-item', '2d ×2', '11/27/2026, 8:00:00 PM\nsnoozed 2 times since 11/20/2026, 8:00:00 PM'],
-          ['p_y9999', 'list-item', '7978y142d', '12/30/9999, 12:00:00 AM'],
-          ['p_bare', 'list-item', '∞', 'someday'],
-          ['p_prev', 'list-item', '∞', 'someday'],
-          ['p_rtl3', 'list-item rtl', '∞ ×3', 'someday\nsnoozed 3 times since 11/20/2026, 8:00:00 PM'],
-        ],
-        'someday #todo bare someday',
-        [],
-      ]
-    )
-    const pairRowsNoFirst = renderList({ snoozed: true }, [
-      makeTodo('p_sd2', '#todo someday twice no first', { _todoer: { snoozed: SD, snooze_count: 2 } }),
-    ])
-    check(
-      'snoozed row mark accessibility: someday sets role="img" and word aria-label with and without repeat count; dated sets neither',
-      [
-        ...pairRows.map(r => [r.id, r.marks[0]?.textContent ?? null, r.marks[0]?.title ?? null, r.marks[0]?.getAttribute('role') ?? null, r.marks[0]?.getAttribute('aria-label') ?? null]),
-        ...pairRowsNoFirst.map(r => [r.id, r.marks[0]?.textContent ?? null, r.marks[0]?.title ?? null, r.marks[0]?.getAttribute('role') ?? null, r.marks[0]?.getAttribute('aria-label') ?? null]),
-      ],
-      [
-        ['p_3h1', '3h', '11/26/2026, 11:00:00 PM', null, null],
-        ['p_2d2', '2d ×2', '11/27/2026, 8:00:00 PM\nsnoozed 2 times since 11/20/2026, 8:00:00 PM', null, null],
-        ['p_y9999', '7978y142d', '12/30/9999, 12:00:00 AM', null, null],
-        ['p_bare', '∞', 'someday', 'img', 'someday'],
-        ['p_prev', '∞', 'someday', 'img', 'someday'],
-        ['p_rtl3', '∞ ×3', 'someday\nsnoozed 3 times since 11/20/2026, 8:00:00 PM', 'img', 'someday, snoozed 3 times'],
-        ['p_sd2', '∞ ×2', 'someday\nsnoozed 2 times', 'img', 'someday, snoozed 2 times'],
-      ]
-    )
-    const spanInfo = r => {
+    const pairInfo = r => {
       const mk = r.marks[0]
       const sp = mk?.children.find(c => c.tag == 'span' && c.className == 'someday-glyph') ?? null
-      return [r.id, sp ? sp.textContent : null, mk?.innerText ?? null, mk?.textContent ?? null]
-    }
-    check(
-      'snoozed row someday glyph span: wraps only the glyph in span.someday-glyph while keeping repeat tail outside and dated marks spanless',
-      [...pairRows.map(spanInfo), ...pairRowsNoFirst.map(spanInfo)],
-      [
-        ['p_3h1', null, '3h', '3h'],
-        ['p_2d2', null, '2d ×2', '2d ×2'],
-        ['p_y9999', null, '7978y142d', '7978y142d'],
-        ['p_bare', '∞', '', '∞'],
-        ['p_prev', '∞', '', '∞'],
-        ['p_rtl3', '∞', ' ×3', '∞ ×3'],
-        ['p_sd2', '∞', ' ×2', '∞ ×2'],
+      return [
+        r.id,
+        r.div.className,
+        mk?.textContent ?? null,
+        mk?.title ?? null,
+        mk?.getAttribute('role') ?? null,
+        mk?.getAttribute('aria-label') ?? null,
+        sp ? sp.textContent : null,
+        mk?.children.length ?? 0,
       ]
+    }
+    const expectedPairInfo = [
+      ['p_3h1', 'list-item', '3h', '11/26/2026, 11:00:00 PM', null, null, null, 0],
+      ['p_2d2', 'list-item', '2d ×2', '11/27/2026, 8:00:00 PM\nsnoozed 2 times since 11/20/2026, 8:00:00 PM', null, null, null, 0],
+      ['p_y9999', 'list-item', '7978y142d', '12/30/9999, 12:00:00 AM', null, null, null, 0],
+      ['p_bare', 'list-item', '∞', 'someday', 'img', 'someday', '∞', 1],
+      ['p_prev', 'list-item', '∞', 'someday', 'img', 'someday', '∞', 1],
+      ['p_rtl3', 'list-item rtl', '∞ ×3', 'someday\nsnoozed 3 times since 11/20/2026, 8:00:00 PM', 'img', 'someday, snoozed 3 times', '∞', 1],
+      ['p_sd2', 'list-item', '∞ ×2', 'someday\nsnoozed 2 times', 'img', 'someday, snoozed 2 times', '∞', 1],
+    ]
+    check(
+      'snoozed row html, accessibility & glyph span (mixed and unscored split): bare someday stands last with role="img", word aria-label, and span.someday-glyph wrapping only ∞ (preview tolerated, LTR & RTL, count from 2nd snooze with & without first); dated spanless without role/label; _todo_log_text labels someday',
+      [pairRows.map(pairInfo), pairUnscored.map(pairInfo), bareLog, storeSaves],
+      [expectedPairInfo, expectedPairInfo, 'someday #todo bare someday', []]
     )
   }
 
@@ -5612,7 +5610,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     [
       { sc_sp: { text: '3y37d · +3', title: '12/31/2029, 11:59:00 PM\nscore: +3', wake: true } },
       { sc_sn: { text: '3h ×2 · -2', title: '11/26/2026, 11:00:00 PM\nsnoozed 2 times since 11/25/2026, 8:00:00 PM\nscore: -2', wake: true } },
-      { sc_sz: { text: '∞ · 0', title: 'someday\nscore: 0', wake: true } },
+      { sc_sz: { text: 'someday · 0', title: 'someday\nscore: 0', wake: true } },
       { sc_mp: { text: '+3', title: 'score: +3' } },
       { sc_mh: { text: '+3', title: 'score: +3' } },
       null,
@@ -5725,18 +5723,63 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
   ], [
     null, 0,
     { sc_aks: { text: '3y37d', title: '12/31/2029, 11:59:00 PM', wake: true } },
-    { sc_aksd: { text: '∞', title: 'someday', wake: true } },
+    { sc_aksd: { text: 'someday', title: 'someday', wake: true } },
     ['1y35d', false],
     ['1y35d', false],
     null,
-    [[0, null], [0, '3y37d'], [0, '∞'], [0, '1y35d']],
+    [[0, null], [0, '3y37d'], [0, 'someday'], [0, '1y35d']],
+  ])
+  const scPullM = mkTodo('sc_plm', '#todo Open on time 3p (pull:+0.63,for:lease)', {})
+  const scPullS = mkTodo('sc_pls', '#todo Open on time 3p (pull:+0.63,for:lease)', { _todoer: { snoozed: RealDate.UTC(2029, 11, 31, 23, 59), snooze_count: 1 } })
+  const scPullSD = mkTodo('sc_plsd', '#todo Neutral 0p (pull:0,for:lease)', { _todoer: { snoozed: Number.MAX_SAFE_INTEGER, snooze_count: 1 } })
+  const scPullD = mkTodo('sc_pld', '#todo Open on time 3p (pull:+0.63,for:lease)', { _agent: { state: { held: 'agent', reason: 'delegated', updated: nowMs - 400 * 86_400_000 } } })
+  metaWidgets[metaWidgets.length - 1]._meta.add('sc_pld')
+  const pullPeerD = syncOf(scPullD, true)
+  const scPullLive = mkTodo('sc_pllv', '#todo Open on time 3p', {})
+  ownTarget = selectedItem = scPullLive
+  snzCtx.window._todoer_meta_cache = null
+  snzCtx._sync_item_meta()
+  scPullLive.reads = 0
+  scPullLive.text = '#todo Open on time 3p (pull:+0.63,for:lease)'
+  snzCtx._on_item_change('sc_pllv')
+  const plMetaAdd = [last(), scPullLive.reads]
+  scPullLive.text = '#todo Open on time 3p (pull:-0.63,for:buy)'
+  snzCtx._on_item_change('sc_pllv')
+  const plMetaEdit = [last(), scPullLive.reads]
+  scPullLive.text = '#todo Open on time 3p'
+  snzCtx._on_item_change('sc_pllv')
+  const plMetaRem = [last(), scPullLive.reads]
+  check('pull item meta: _sync_item_meta keeps plain score badge (no pull mirror, local/linked/delegated/someday preserved, 0 warm rereads)', [
+    syncOf(scPullM),
+    syncOf(scPullS),
+    syncOf(scPullSD),
+    [syncOf(scPullD).sc_pld.text, /Pull|Δ/.test(syncOf(scPullD).sc_pld.title)],
+    [pullPeerD.sc_pld.text, /\+3|Pull|Δ/.test(pullPeerD.sc_pld.title)],
+    syncOf(scPullM, true),
+    syncOf(scPullS, true),
+    [scPullM, scPullS, scPullSD, scPullD].map(t => { const [r, m] = unrelatedReads(t); return [r, m?.[t.id]?.text ?? null] }),
+    plMetaAdd,
+    plMetaEdit,
+    plMetaRem,
+  ], [
+    { sc_plm: { text: '+3', title: 'score: +3' } },
+    { sc_pls: { text: '3y37d · +3', title: '12/31/2029, 11:59:00 PM\nscore: +3', wake: true } },
+    { sc_plsd: { text: 'someday · 0', title: 'someday\nscore: 0', wake: true } },
+    ['1y35d · +3', false],
+    ['1y35d', false],
+    null,
+    null,
+    [[0, '+3'], [0, '3y37d · +3'], [0, 'someday · 0'], [0, '1y35d · +3']],
+    [{ sc_pllv: { text: '+3', title: 'score: +3' } }, 1],
+    [{ sc_pllv: { text: '+3', title: 'score: +3' } }, 2],
+    [{ sc_pllv: { text: '+3', title: 'score: +3' } }, 3],
   ])
   const sdMeta0 = mkTodo('sc_sd0', '#todo bare someday target', { _todoer: { snoozed: Number.MAX_SAFE_INTEGER } })
   const sdMeta2 = mkTodo('sc_sd2', '#todo repeat someday no first', { _todoer: { snoozed: Number.MAX_SAFE_INTEGER, snooze_count: 2 } })
   const sdMeta3 = mkTodo('sc_sd3', '#todo repeat someday with first', { _todoer: { snoozed: Number.MAX_SAFE_INTEGER, snooze_count: 3, snooze_first: nowMs - 86_400_000 } })
   const sdMetaSc2 = mkTodo('sc_sds2', '#todo 0p repeat someday scored', { _todoer: { snoozed: Number.MAX_SAFE_INTEGER, snooze_count: 2, snooze_first: nowMs - 86_400_000 } })
   check(
-    'snooze target meta: someday shows glyph with and without repeat count (and with score) while keeping someday title; dated unchanged',
+    'snooze target meta: someday shows word form with and without repeat count (and with score) while keeping someday title; dated unchanged',
     [
       syncOf(sdMeta0),
       syncOf(sdMeta2),
@@ -5747,10 +5790,10 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       [sdMeta0, sdMeta2, sdMeta3, sFive].map(t => Object.keys(syncOf(t)[t.id])),
     ],
     [
-      { sc_sd0: { text: '∞', title: 'someday', wake: true } },
-      { sc_sd2: { text: '∞ ×2', title: 'someday\nsnoozed 2 times', wake: true } },
-      { sc_sd3: { text: '∞ ×3', title: 'someday\nsnoozed 3 times since 11/25/2026, 8:00:00 PM', wake: true } },
-      { sc_sds2: { text: '∞ ×2 · 0', title: 'someday\nsnoozed 2 times since 11/25/2026, 8:00:00 PM\nscore: 0', wake: true } },
+      { sc_sd0: { text: 'someday', title: 'someday', wake: true } },
+      { sc_sd2: { text: 'someday ×2', title: 'someday\nsnoozed 2 times', wake: true } },
+      { sc_sd3: { text: 'someday ×3', title: 'someday\nsnoozed 3 times since 11/25/2026, 8:00:00 PM', wake: true } },
+      { sc_sds2: { text: 'someday ×2 · 0', title: 'someday\nsnoozed 2 times since 11/25/2026, 8:00:00 PM\nscore: 0', wake: true } },
       { s5: { text: '5m', title: '11/26/2026, 8:05:00 PM', wake: true } },
       { sc_sn: { text: '3h ×2 · -2', title: '11/26/2026, 11:00:00 PM\nsnoozed 2 times since 11/25/2026, 8:00:00 PM\nscore: -2', wake: true } },
       [['text', 'title', 'wake'], ['text', 'title', 'wake'], ['text', 'title', 'wake'], ['text', 'title', 'wake']],
@@ -6217,6 +6260,329 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     '#todo Will the permit arrive? (ask:0.20,swing:1.20)',
   ])
 
+  const pp = s => {
+    const tv = typeof s == 'string' ? parseTags(s.toLowerCase()).visible : []
+    const item = { tags_visible: tv }
+    const sc = _parse_score(s)
+    const dec = typeof _parse_decision == 'function' ? _parse_decision(item, s, sc) : null
+    return typeof _parse_pull == 'function' ? _parse_pull(s, sc, dec) : null
+  }
+  // one template: two angle-bracket links with an apostrophe each, which must not join and hide what stands between them
+  const angleLinks = mid => `#todo 3p <https://x/a'b> ${mid} <https://y/c'd> (pull:+0.63,for:lease)`
+  const angleVetoes = ['4p', '#decision', '(pull:3,for:buy)'].map(angleLinks)
+  const pullOk = [
+    ['example positive', '#todo Open on time 3p (pull:+0.63,for:lease)', 63, '0.63', 'lease', '(pull:+0.63,for:lease)'],
+    ['negative pull', '#todo Open on time 3p (pull:-0.63,for:lease)', -63, '0.63', 'lease', '(pull:-0.63,for:lease)'],
+    ['omitted sign', '#todo Open on time 3p (pull:0.63,for:lease)', 63, '0.63', 'lease', '(pull:0.63,for:lease)'],
+    ['non-BMP prefix', '#todo 😀🎉 Open on time 3p (pull:+0.63,for:lease)', 63, '0.63', 'lease', '(pull:+0.63,for:lease)'],
+    ['leading dot .5', '#todo a 3p (pull:.5,for:lease)', 50, '0.50', 'lease', '(pull:.5,for:lease)'],
+    ['leading dot +.5', '#todo a 3p (pull:+.5,for:lease)', 50, '0.50', 'lease', '(pull:+.5,for:lease)'],
+    ['leading dot -.5', '#todo a 3p (pull:-.5,for:lease)', -50, '0.50', 'lease', '(pull:-.5,for:lease)'],
+    ['leading zeros positive', '#todo a 5p (pull:+03.4,for:lease)', 340, '3.40', 'lease', '(pull:+03.4,for:lease)'],
+    ['leading zeros negative', '#todo a 5p (pull:-00.50,for:lease)', -50, '0.50', 'lease', '(pull:-00.50,for:lease)'],
+    ['integer pull', '#todo a 3p (pull:+2,for:lease)', 200, '2.00', 'lease', '(pull:+2,for:lease)'],
+    ['zero bare', '#todo a 3p (pull:0,for:lease)', 0, '0.00', 'lease', '(pull:0,for:lease)'],
+    ['zero plus', '#todo a 3p (pull:+0,for:lease)', 0, '0.00', 'lease', '(pull:+0,for:lease)'],
+    ['zero minus', '#todo a 3p (pull:-0,for:lease)', 0, '0.00', 'lease', '(pull:-0,for:lease)'],
+    ['zero minus 2dp', '#todo a 3p (pull:-0.00,for:lease)', 0, '0.00', 'lease', '(pull:-0.00,for:lease)'],
+    ['zero leading dot', '#todo a 3p (pull:-.00,for:lease)', 0, '0.00', 'lease', '(pull:-.00,for:lease)'],
+    ['zero on 0p', '#todo a 0p (pull:0,for:lease)', 0, '0.00', 'lease', '(pull:0,for:lease)'],
+    ['signed zero on -0p', '#todo a -0p (pull:-0.0,for:lease)', 0, '0.00', 'lease', '(pull:-0.0,for:lease)'],
+    ['negative points positive pull', '#todo a -3p (pull:+0.63,for:lease)', 63, '0.63', 'lease', '(pull:+0.63,for:lease)'],
+    ['negative points negative pull', '#todo a -3p (pull:-3.00,for:lease)', -300, '3.00', 'lease', '(pull:-3.00,for:lease)'],
+    ['same-looking decimal pos', '#todo Open on time 0.63p (pull:+0.63,for:lease)', 63, '0.63', 'lease', '(pull:+0.63,for:lease)'],
+    ['same-looking decimal neg', '#todo Open on time -0.63p (pull:-0.63,for:lease)', -63, '0.63', 'lease', '(pull:-0.63,for:lease)'],
+    ['fractional points exact', '#todo a 0.5p (pull:+.5,for:lease)', 50, '0.50', 'lease', '(pull:+.5,for:lease)'],
+    ['bound equality 0.005p -> 0.01', '#todo a 0.005p (pull:+0.01,for:lease)', 1, '0.01', 'lease', '(pull:+0.01,for:lease)'],
+    ['bound equality -0.005p -> -0.01', '#todo a -0.005p (pull:-0.01,for:lease)', -1, '0.01', 'lease', '(pull:-0.01,for:lease)'],
+    ['bound rounding 0.006p -> 0.01', '#todo a 0.006p (pull:+0.01,for:lease)', 1, '0.01', 'lease', '(pull:+0.01,for:lease)'],
+    ['bound 0.145p -> 0.15 float-safe', '#todo a 0.145p (pull:+0.15,for:lease)', 15, '0.15', 'lease', '(pull:+0.15,for:lease)'],
+    ['bound 3p -> 3.00', '#todo a 3p (pull:+3.00,for:lease)', 300, '3.00', 'lease', '(pull:+3.00,for:lease)'],
+    ['ceiling positive', '#todo a 900719925474.09p (pull:+900719925474.09,for:lease)', 90071992547409, '900719925474.09', 'lease', '(pull:+900719925474.09,for:lease)'],
+    ['ceiling negative', '#todo a -900719925474.09p (pull:-900719925474.09,for:lease)', -90071992547409, '900719925474.09', 'lease', '(pull:-900719925474.09,for:lease)'],
+    ['ceiling bound equality', '#todo a 900719925474.085p (pull:+900719925474.09,for:lease)', 90071992547409, '900719925474.09', 'lease', '(pull:+900719925474.09,for:lease)'],
+    ['multi-word option', '#todo a 3p (pull:+0.63,for:north-site)', 63, '0.63', 'north-site', '(pull:+0.63,for:north-site)'],
+    ['digit-bearing option', '#todo a 3p (pull:+0.63,for:site-2)', 63, '0.63', 'site-2', '(pull:+0.63,for:site-2)'],
+    ['vs inside word allowed', '#todo a 3p (pull:+0.63,for:visa-revised-vs2)', 63, '0.63', 'visa-revised-vs2', '(pull:+0.63,for:visa-revised-vs2)'],
+    ['max 40 char option', '#todo a 3p (pull:+0.63,for:' + 'a'.repeat(40) + ')', 63, '0.63', 'a'.repeat(40), '(pull:+0.63,for:' + 'a'.repeat(40) + ')'],
+    ['trailing whitespace', '#todo a 3p (pull:+0.63,for:lease)   \t', 63, '0.63', 'lease', '(pull:+0.63,for:lease)'],
+    ['CR line break', '#site 3p (pull:+0.63,for:lease)\r#todo a', 63, '0.63', 'lease', '(pull:+0.63,for:lease)'],
+    ['LF header above todo', '#site 3p (pull:+0.63,for:lease)\n#todo a', 63, '0.63', 'lease', '(pull:+0.63,for:lease)'],
+    ['CRLF line break', '#site 3p (pull:+0.63,for:lease)\r\n#todo a', 63, '0.63', 'lease', '(pull:+0.63,for:lease)'],
+    ['U+2028 line break', '#site 3p (pull:+0.63,for:lease)\u2028#todo a', 63, '0.63', 'lease', '(pull:+0.63,for:lease)'],
+    ['U+2029 line break', '#site 3p (pull:+0.63,for:lease)\u2029#todo a', 63, '0.63', 'lease', '(pull:+0.63,for:lease)'],
+    ['named prefix', '#site Open on time 3p #todo (pull:+0.63,for:lease)', 63, '0.63', 'lease', '(pull:+0.63,for:lease)'],
+    ['control ` #decision `', '#todo 3p ` #decision ` (pull:+0.63,for:lease)', 63, '0.63', 'lease', '(pull:+0.63,for:lease)'],
+    ['control [see #decision](url)', '#todo 3p [see #decision](url) (pull:+0.63,for:lease)', 63, '0.63', 'lease', '(pull:+0.63,for:lease)'],
+    ['control #decision⟦x⟧', '#todo 3p #decision⟦x⟧ (pull:+0.63,for:lease)', 63, '0.63', 'lease', '(pull:+0.63,for:lease)'],
+    ['longer tag #decision-x', '#todo 3p #decision-x (pull:+0.63,for:lease)', 63, '0.63', 'lease', '(pull:+0.63,for:lease)'],
+    ['subtag #decision/sub', '#todo 3p #decision/sub (pull:+0.63,for:lease)', 63, '0.63', 'lease', '(pull:+0.63,for:lease)'],
+    ['hidden #_decision', '#todo 3p #_decision (pull:+0.63,for:lease)', 63, '0.63', 'lease', '(pull:+0.63,for:lease)'],
+    ['later line-2 #decision', '#todo 3p (pull:+0.63,for:lease)\nRelates to #decision', 63, '0.63', 'lease', '(pull:+0.63,for:lease)'],
+    ['inert code earlier openers', '#todo 3p `(pull:+0.10,for:a)` `(for:a)` `(ask:0.10)` `(swing:1)` `(stake:1)` `(odds:5%)` (pull:+0.63,for:lease)', 63, '0.63', 'lease', '(pull:+0.63,for:lease)'],
+    ['inert md/wiki/url/anchor/comment/placeholder/tag/macro', `#todo 3p [a](https://x.com/(pull:0.1,for:a)) [[(for:a)]] https://x.com/(stake:1) <a href="x">(odds:5%)</a> <!-- (ask:1) 4p --> ⟦(swing:1) 5p⟧ <span title=" 6p (pull:0.1,for:a) ">ok</span> ${opener}f( 7p (for:a) )>> @{ 9p (pull:0.1,for:a) }@ \`8p\` (pull:+0.63,for:lease)`, 63, '0.63', 'lease', '(pull:+0.63,for:lease)'],
+    ['hostile markup before valid score and pull', `#todo <img src=x onerror=alert(1)> ${opener}bad()>> 3p (pull:+0.63,for:lease)`, 63, '0.63', 'lease', '(pull:+0.63,for:lease)'],
+    ['ordinary words between links with bare url', '#todo 3p <a href="a">see https://x</a> open on time <a href="b">b</a> (pull:+0.63,for:lease)', 63, '0.63', 'lease', '(pull:+0.63,for:lease)'],
+    ['ordinary words between macros with bare url', `#todo 3p ${opener}fn https://x>> ok ${opener}g()>> @{ https://y}@ fine @{z}@ (pull:+0.63,for:lease)`, 63, '0.63', 'lease', '(pull:+0.63,for:lease)'],
+    ['single-quoted attribute with > and inert tokens', "#todo 3p <span title='gross > 4p (pull:1,for:a)'>cost</span> (pull:+0.63,for:lease)", 63, '0.63', 'lease', '(pull:+0.63,for:lease)'],
+    ['ordinary words between angle links with apostrophes', angleLinks('open on time'), 63, '0.63', 'lease', '(pull:+0.63,for:lease)'],
+  ]
+  for (const [label, input, val, text, forName, tok] of pullOk) {
+    const p = pp(input)
+    check(
+      `pull parse: ${label}`,
+      p ? [p.value, Object.is(p.value, -0), p.text, p.for_name, input.slice(p.start, p.end)] : null,
+      [val, false, text, forName, tok]
+    )
+  }
+  {
+    const nb = '#todo 😀🎉 Open on time 3p (pull:+0.63,for:lease)'
+    const p = pp(nb)
+    check('pull parse: exact UTF-16 offsets after non-BMP text', p ? [p.start, p.end] : null, [nb.indexOf('(pull:'), nb.length])
+  }
+  const pullNull = [
+    // absent, later, second, or masked score
+    '#todo Open on time (pull:+0.63,for:lease)',
+    '#todo Open on time (pull:+0.63,for:lease)\n3p',
+    '#todo Open on time 3p\n(pull:+0.63,for:lease)',
+    '#todo Open on time 3p\r\n(pull:+0.63,for:lease)',
+    '#todo Open on time 3p\u2028(pull:+0.63,for:lease)',
+    '#todo Open on time 3p\u2029(pull:+0.63,for:lease)',
+    '#todo Choose 3p 4p (pull:+0.63,for:lease)',
+    '#todo Choose 3p;4p (pull:+0.63,for:lease)',
+    '#todo Choose 3p 0p (pull:+0.63,for:lease)',
+    '#todo Choose 3p -2p (pull:+0.63,for:lease)',
+    '#todo Choose 3p .5p (pull:+0.63,for:lease)',
+    '#todo Choose 3p 3p (pull:+0.63,for:lease)',
+    '#todo <!-- 2p --> (pull:+0.63,for:lease)',
+    '#todo <!-- 2p --> 3p (pull:+0.63,for:lease)',
+    '#todo <script> 2p </script> 3p (pull:+0.63,for:lease)',
+    '#todo <style> 2p </style> 3p (pull:+0.63,for:lease)',
+    '#todo <img alt=" 2p "> 3p (pull:+0.63,for:lease)',
+    `#todo ${opener}fn( 2p )>> 3p (pull:+0.63,for:lease)`,
+    '#todo @{ 2p }@ 3p (pull:+0.63,for:lease)',
+    '#todo @{ (pull:+0.63,for:lease) }@',
+    // magnitude bound refusals (score stands, only pull rejected)
+    '#todo a 0p (pull:+0.01,for:lease)',
+    '#todo a 0p (pull:-0.01,for:lease)',
+    '#todo a 0.004p (pull:+0.01,for:lease)',
+    '#todo a -0.004p (pull:-0.01,for:lease)',
+    '#todo a 0.1449p (pull:+0.15,for:lease)',
+    '#todo a 3p (pull:+3.01,for:lease)',
+    '#todo a -3p (pull:-3.01,for:lease)',
+    '#todo a 900719925474.084p (pull:+900719925474.09,for:lease)',
+    // overflow, next cent, exponent, extra precision, bad sign
+    '#todo a 900719925475p (pull:+900719925474.10,for:lease)',
+    '#todo a 900719925475p (pull:-900719925474.10,for:lease)',
+    '#todo a 900719925475p (pull:' + '9'.repeat(400) + ',for:lease)',
+    '#todo a 300p (pull:1e2,for:lease)',
+    '#todo a 3p (pull:1e-1,for:lease)',
+    '#todo a 3p (pull:NaN,for:lease)',
+    '#todo a 3p (pull:Infinity,for:lease)',
+    '#todo a 3p (pull:0.635,for:lease)',
+    '#todo a 3p (pull:0.000,for:lease)',
+    '#todo a 3p (pull:.123,for:lease)',
+    '#todo a 3p (pull:1.,for:lease)',
+    '#todo a 3p (pull:.,for:lease)',
+    '#todo a 3p (pull:0.63p,for:lease)',
+    '#todo a 3p (pull:\u22120.63,for:lease)',
+    '#todo a 3p (pull:++0.63,for:lease)',
+    '#todo a 3p (pull:+-0.63,for:lease)',
+    '#todo a 3p (pull:-+0.63,for:lease)',
+    '#todo a 3p (pull:--0.63,for:lease)',
+    '#todo a 3p (pull:.+5,for:lease)',
+    // gaps, wrong case/order, missing or repeated fields, suffix junk
+    '#todo a 3p ( pull:+0.63,for:lease)',
+    '#todo a 3p (pull: +0.63,for:lease)',
+    '#todo a 3p (pull:+ 0.63,for:lease)',
+    '#todo a 3p (pull :+0.63,for:lease)',
+    '#todo a 3p (pull:+0.63 ,for:lease)',
+    '#todo a 3p (pull:+0.63, for:lease)',
+    '#todo a 3p (pull:+0.63,for: lease)',
+    '#todo a 3p (pull:+0.63,for:lease )',
+    '#todo a 3p(pull:+0.63,for:lease)',
+    '#todo a 3p;(pull:+0.63,for:lease)',
+    '#todo 3p #tag(pull:+0.63,for:lease)',
+    '#todo a 3p (PULL:+0.63,for:lease)',
+    '#todo a 3p (pull:+0.63,FOR:lease)',
+    '#todo a 3p (for:lease,pull:+0.63)',
+    '#todo a 3p (pull:+0.63)',
+    '#todo a 3p (for:lease)',
+    '#todo a 3p (pull:,for:lease)',
+    '#todo a 3p (pull:+0.63,for:)',
+    '#todo a 3p (pull:+0.63,)',
+    '#todo a 3p (pull:+0.63,pull:+0.10,for:lease)',
+    '#todo a 3p (pull:+0.63,for:lease,for:buy)',
+    '#todo a 3p (pull:+0.63,for:lease,extra:1)',
+    '#todo a 3p (pull:+0.63,for:lease) tail',
+    '#todo a 3p (pull:+0.63,for:lease).',
+    '#todo a 3p (pull:+0.63,for:lease) <!-- c -->',
+    // bad option names: old pair, reserved word `vs`, case, hyphens, chars, >40, markup
+    '#todo a 3p (pull:+0.63,for:lease-vs-buy)',
+    '#todo a 3p (pull:+0.63,for:vs)',
+    '#todo a 3p (pull:+0.63,for:vs-lease)',
+    '#todo a 3p (pull:+0.63,for:lease-vs)',
+    '#todo a 3p (pull:+0.63,for:a-vs-vs-b)',
+    '#todo a 3p (pull:+0.63,for:Lease)',
+    '#todo a 3p (pull:+0.63,for:LEASE)',
+    '#todo a 3p (pull:+0.63,for:-lease)',
+    '#todo a 3p (pull:+0.63,for:lease-)',
+    '#todo a 3p (pull:+0.63,for:lease--buy)',
+    '#todo a 3p (pull:+0.63,for:lease_buy)',
+    '#todo a 3p (pull:+0.63,for:lease.1)',
+    '#todo a 3p (pull:+0.63,for:lease/1)',
+    '#todo a 3p (pull:+0.63,for:café)',
+    '#todo a 3p (pull:+0.63,for:<img src=x>)',
+    '#todo a 3p (pull:+0.63,for:' + 'a'.repeat(41) + ')',
+    // all six earlier conflicting openers (complete, broken, mixed case, spaced)
+    '#todo 3p (pull:+0.10,for:buy) (pull:+0.63,for:lease)',
+    '#todo 3p (pull: (pull:+0.63,for:lease)',
+    '#todo 3p ( PULL : x (pull:+0.63,for:lease)',
+    '#todo 3p (for:buy) (pull:+0.63,for:lease)',
+    '#todo 3p (for: (pull:+0.63,for:lease)',
+    '#todo 3p ( FOR : x (pull:+0.63,for:lease)',
+    '#todo 3p (ask:0.20,swing:1.20) (pull:+0.63,for:lease)',
+    '#todo 3p (ask: (pull:+0.63,for:lease)',
+    '#todo 3p (ASK: bad) (pull:+0.63,for:lease)',
+    '#todo 3p (swing:1.20) (pull:+0.63,for:lease)',
+    '#todo 3p ( swing : 1 (pull:+0.63,for:lease)',
+    '#todo 3p (stake:0.49) (pull:+0.63,for:lease)',
+    '#todo 3p (STAKE: 1 (pull:+0.63,for:lease)',
+    '#todo 3p (odds:14%) (pull:+0.63,for:lease)',
+    '#todo 3p ( odds : 14% (pull:+0.63,for:lease)',
+    // blocked lines, quotes, masked pull, unclosed HTML
+    '> #todo 3p (pull:+0.63,for:lease)',
+    '``` #todo 3p (pull:+0.63,for:lease)',
+    '    #todo 3p (pull:+0.63,for:lease)',
+    '#todo 3p "(pull:+0.63,for:lease)"',
+    "#todo 3p '(pull:+0.63,for:lease)'",
+    '#todo 3p `(pull:+0.63,for:lease)`',
+    '#todo 3p ⟦(pull:+0.63,for:lease)⟧',
+    '#todo 3p [(pull:+0.63,for:lease)](https://x.com)',
+    '#todo 3p [[(pull:+0.63,for:lease)]]',
+    '#todo 3p <!-- (pull:+0.63,for:lease) -->',
+    '#todo 3p <script>(pull:+0.63,for:lease)</script>',
+    '#todo 3p <style>(pull:+0.63,for:lease)</style>',
+    '#todo 3p <span title="(pull:+0.63,for:lease)">',
+    `#todo 3p ${opener}fn((pull:+0.63,for:lease))>>`,
+    '#todo 3p <!-- unclosed (pull:+0.63,for:lease)',
+    '#todo 3p <script> (pull:+0.63,for:lease)',
+    '#todo 3p <style> (pull:+0.63,for:lease)',
+    '(pull:+0.63,for:lease)\n#todo 3p',
+    // markup boundaries: bare url before </a>, >>, }@, or quote must not join tags/macros or hide tokens
+    '#todo 3p <a href="a">see https://x</a> #decision <a href="b">b</a> (pull:+0.63,for:lease)',
+    '#todo 3p <a href="a">see https://x</a> 4p <a href="b">b</a> (pull:+0.63,for:lease)',
+    '#todo 3p <a href="a">see https://x</a> (pull:3,for:buy) <a href="b">b</a> (pull:+0.63,for:lease)',
+    `#todo 3p ${opener}fn https://x>> #decision ${opener}g()>> (pull:+0.63,for:lease)`,
+    `#todo 3p ${opener}fn https://x>> 4p ${opener}g()>> (pull:+0.63,for:lease)`,
+    `#todo 3p ${opener}fn https://x>> (pull:3,for:buy) ${opener}g()>> (pull:+0.63,for:lease)`,
+    '#todo 3p @{ https://x}@ #decision @{y}@ (pull:+0.63,for:lease)',
+    '#todo 3p @{ https://x}@ 4p @{y}@ (pull:+0.63,for:lease)',
+    '#todo 3p @{ https://x}@ (pull:3,for:buy) @{y}@ (pull:+0.63,for:lease)',
+    "#todo <span title='gross > 3p '>cost</span> (pull:+0.63,for:lease)",
+    "#todo <span title='gross > 4p '>cost</span> 3p (pull:+0.63,for:lease)",
+    "#todo <span title='see https://x' data-b='> 3p '>cost</span> (pull:+0.63,for:lease)",
+    "#todo 3p <span title='see https://x'>a</span> #decision <span title='b'>c</span> (pull:+0.63,for:lease)",
+    ...angleVetoes,
+    // adjacent-link #decision veto
+    '#todo 3p #decision[plan](url) (pull:+0.63,for:lease)',
+    '#todo 3p #decision[[plan]] (pull:+0.63,for:lease)',
+    '#todo 3p #decision`x` (pull:+0.63,for:lease)',
+    '#todo 3p #decision<a href="x">link</a> (pull:+0.63,for:lease)',
+    '#todo 3p ` #decision ` #DECISION[[plan]] (pull:+0.63,for:lease)',
+    '#todo 3p #decision, (pull:+0.63,for:lease)',
+    '#todo 3p #decision. (pull:+0.63,for:lease)',
+    '#todo 3p #decision; (pull:+0.63,for:lease)',
+    '#todo 3p #decision? (pull:+0.63,for:lease)',
+    '#todo 3p #decision#x (pull:+0.63,for:lease)',
+  ]
+  check(
+    'pull parse: invalid, out-of-bound, multi/masked-score, bad-name, six-opener, blocked, masked, and #decision-veto inputs return null',
+    [...pullNull.filter(s => pp(s) !== null), ...[null, undefined, 3, {}].map(pp)],
+    [null, null, null, null]
+  )
+  check('pull parse: bound refusal keeps score intact while rejecting pull only', [
+    (() => { const s = '#todo a 0p (pull:+0.01,for:lease)'; return [_parse_score(s)?.text ?? null, pp(s)] })(),
+    (() => { const s = '#todo a 3p (pull:+3.01,for:lease)'; return [_parse_score(s)?.text ?? null, pp(s)] })(),
+    (() => { const s = '#todo <!-- 2p --> 3p (pull:+0.63,for:lease)'; return [_parse_score(s)?.text ?? null, pp(s)] })(),
+    (() => { const s = '#todo Choose 3p 4p (pull:+0.63,for:lease)'; return [_parse_score(s)?.text ?? null, pp(s)] })(),
+    (() => { const s = '#todo 3p <a href="a">see https://x</a> #decision <a href="b">b</a> (pull:+0.63,for:lease)'; return [_parse_score(s)?.text ?? null, pp(s)] })(),
+    (() => { const s = "#todo <span title='gross > 3p '>cost</span> (pull:+0.63,for:lease)"; return [_parse_score(s)?.text ?? null, pp(s)] })(),
+    ...angleVetoes.map(s => [_parse_score(s)?.text ?? null, pp(s)]),
+  ], [
+    ['0', null],
+    ['+3', null],
+    ['+2', null],
+    ['+3', null],
+    ['+3', null],
+    ['+3', null],
+    ...angleVetoes.map(() => ['+3', null]),
+  ])
+  check('pull parse: replay table (all four rows) and reverse role order keep legacy readers authoritative', [
+    (() => { const s = '#todo Choose #decision +3p (pull:+0.63,for:lease)'; const tv = parseTags(s.toLowerCase()).visible; const sc = _parse_score(s); const d = _parse_decision({ tags_visible: tv }, s, sc); return [sc?.text ?? null, d, pp(s)] })(),
+    (() => { const s = '#todo Choose 3p #decision (pull:+0.63,for:lease)'; const tv = parseTags(s.toLowerCase()).visible; const sc = _parse_score(s); const d = _parse_decision({ tags_visible: tv }, s, sc); return [sc?.text ?? null, d, pp(s)] })(),
+    (() => { const s = '#todo Question? (ask:0.20,swing:1.20) (pull:+0.63,for:lease)'; return [_parse_score(s), ap(s), pp(s)] })(),
+    (() => {
+      const before = '#site Open on time 3p #todo\nWhich agency?'
+      const after = '#site Open on time 3p #todo (pull:+0.63,for:lease)\nWhich agency?'
+      const off = before.indexOf('#todo')
+      return [
+        context._snippet_uses_suffix(before, off),
+        context._snippet_uses_suffix(after, off),
+        _extract_todo_snippet({ read: () => before, name: '#site' }),
+        _extract_todo_snippet({ read: () => after, name: '#site' }),
+        _set_marker(before, 'done'),
+        _set_marker(after, 'done'),
+        pp(after)?.value ?? null,
+      ]
+    })(),
+    // reverse role order: stray pull before valid decision/stake/ask leaves them alone
+    (() => { const s = '#todo Choose (pull:+0.63,for:lease) #decision'; const tv = parseTags(s.toLowerCase()).visible; const sc = _parse_score(s); const d = _parse_decision({ tags_visible: tv }, s, sc); return [sc, !!d && d.stake === null, pp(s)] })(),
+    (() => { const s = '#todo Choose (pull:+0.63,for:lease) (stake:0.49,odds:14%) #decision'; const tv = parseTags(s.toLowerCase()).visible; const sc = _parse_score(s); const d = _parse_decision({ tags_visible: tv }, s, sc); return [sc, d?.stake?.value ?? null, d?.stake?.odds ?? null, pp(s)] })(),
+    (() => { const s = '#todo Choose 3p (pull:+0.63,for:lease) #decision'; const tv = parseTags(s.toLowerCase()).visible; const sc = _parse_score(s); const d = _parse_decision({ tags_visible: tv }, s, sc); return [sc?.text ?? null, !!d && d.stake === null, pp(s)] })(),
+    (() => { const s = '#todo Choose (pull:+0.63,for:lease) (ask:0.20,swing:1.20)'; return [_parse_score(s), ap(s)?.value ?? null, ap(s)?.swing ?? null, pp(s)] })(),
+  ], [
+    ['+3', null, null],
+    ['+3', null, null],
+    [null, null, null],
+    [
+      true,
+      false,
+      '#todo\nWhich agency?',
+      '#site Open on time 3p #todo',
+      '#site Open on time 3p #todo [done]\nWhich agency?',
+      '#site Open on time 3p [done] #todo (pull:+0.63,for:lease)\nWhich agency?',
+      63,
+    ],
+    [null, true, null],
+    [null, 49, 14, null],
+    ['+3', true, null],
+    [null, 20, 120, null],
+  ])
+  {
+    let maskCalls = 0
+    const origMask = context._mask_line
+    context._mask_line = (...a) => { maskCalls++; return origMask(...a) }
+    try {
+      const pullFree = [
+        '#todo Open on time 3p',
+        '#todo Open on time 3p (note:x)',
+        '#todo Open on time 3p (PULL:+0.63,for:lease)',
+        '#todo Open on time 3p #decision',
+        '#todo Open on time 3p\n(pull:+0.63,for:lease)',
+      ]
+      const freeMask = pullFree.map(s => {
+        const sc = _parse_score(s)
+        maskCalls = 0
+        const r = typeof _parse_pull == 'function' ? _parse_pull(s, sc, null) : undefined
+        return [r, maskCalls]
+      })
+      check('pull parse: pull-free lines skip masking (0 _mask_line calls)', freeMask, pullFree.map(() => [null, 0]))
+    } finally {
+      context._mask_line = origMask
+    }
+  }
+
   check('score strip: _snippet_uses_suffix and _set_marker keep prefix-marker contract unchanged', [
     context._snippet_uses_suffix('#world [working] #todo -2p forecast', 17),
     _set_marker('#world [working] #todo -2p forecast', 'done'),
@@ -6353,7 +6719,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         '_todo_log_text', '_age', '_cost_text', '_stats_suffix', '_age_title', '_wake_left', '_wake_suffix', '_busy',
         '_snooze_left', '_snooze_mark', '_parse_score', '_strip_score_span', '_display_snippet',
         '_marker_of', '_link_marker', '_link_urls', '_mark_tags', '_link_markdown_links',
-        '_inline_code_test', '_link_wiki', '_row_html', '_decorate_row', '_row_label', '__render', '_run_deferred_renders']).concat(optPickTop(['_work_until', '_mask_line', '_parse_hundredths', '_parse_decision', '_parse_ask', '_question_range'])).join('\n'),
+        '_inline_code_test', '_link_wiki', '_row_html', '_decorate_row', '_row_label', '__render', '_run_deferred_renders']).concat(optPickTop(['_work_until', '_mask_line', '_parse_hundredths', '_has_line_decision', '_parse_decision', '_parse_ask', '_parse_pull', '_question_range'])).join('\n'),
     scCtx
   )
 
@@ -7040,7 +7406,6 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     const tSw = liveSplit()
     akLive.text = '#todo Will the permit arrive? (ask:0.45)'
     const tBad = liveSplit()
-    akLive.text = '#todo Will the permit arrive? (ask:0.20,swing:1.20)'
     akLive.text = '#todo Will the permit arrive?'
     const tRem = liveSplit()
     akLive.text = '#todo Will the permit arrive? (ask:0.20,swing:1.20)'
@@ -7076,17 +7441,523 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     ])
   }
 
+  // Pull row rendering, marks, existing readers, Done paths, and real logger parse_numbers
+  {
+    const realTags = (txt, label = null) => {
+      const p = parseTags(txt.toLowerCase())
+      return { tags: p.all, visible: p.visible, label }
+    }
+    const pullIds = []
+    const mkPull = (id, txt, store = {}, label = null) => {
+      pullIds.push(id)
+      return mkTodo(id, txt, store, realTags(txt, label))
+    }
+    const mkInfo = r => r.marks.map(m => [m.cls, m.text, m.title, m.role, m.label, m.onclick])
+    const expPull = (dir, v, spoken) => {
+      const txt = dir === '+' ? `Δ +${v}` : dir === '-' ? `Δ -${v}` : `Δ ${v}`
+      const name =
+        dir === '+'
+          ? `Pull plus ${v} points toward ${spoken}`
+          : dir === '-'
+            ? `Pull minus ${v} points away from ${spoken}`
+            : `Pull for ${spoken}, ${v} points`
+      return ['score pull', txt, name, 'img', name, false]
+    }
+    const expScorePaired = (cls, txt, name) => [cls, txt, name, 'img', name, false]
+    const expScoreSolo = (cls, txt) => [cls, txt, `score: ${txt}`, null, null, false]
+    const prevBell = scCtx._bell
+    try {
+      const pEx = mkPull('pl_ex', '#todo Open on time 3p (pull:+0.63,for:lease)')
+      const pNeg = mkPull('pl_neg', '#todo Stay in budget -3p (pull:-0.63,for:north-site)')
+      const pZero = mkPull('pl_z', '#todo Neutral 0p (pull:-0,for:lease)')
+      const pSamePos = mkPull('pl_spos', '#todo Same decimal 0.63p (pull:+0.63,for:lease)')
+      const pSameNeg = mkPull('pl_sneg', '#todo Same neg -0.63p (pull:-0.63,for:lease)')
+      const pPref = mkPull('pl_pref', '#site Open on time 3p #todo (pull:+0.63,for:lease)', {}, '#site')
+      const pRep = mkPull('pl_rep', '#site #todo -2p forecast (pull:+0.63,for:lease)', {}, '#site')
+      const pRep0 = mkPull('pl_rep0', '#site #todo -2p (pull:+0.63,for:lease)', {}, '#site')
+      const pHid = mkPull('pl_hid', '#todo #_hidden Open on time 3p (pull:+0.63,for:lease)')
+      const pPunc1 = mkPull('pl_punc1', '#todo Open on time; 3p; (pull:+0.63,for:lease)')
+      const pPunc2 = mkPull('pl_punc2', '#todo Open on time 3p, (pull:+0.63,for:lease)')
+      const pPunc3 = mkPull('pl_punc3', '#todo 3p: Open on time (pull:+0.63,for:lease)')
+      const pCutIn = mkPull('pl_cin', '#todo 3p ' + 'a'.repeat(180) + ' (pull:+0.63,for:lease)\n' + 'b'.repeat(40))
+      const pCutOut = mkPull('pl_cout', '#todo 3p ' + 'a'.repeat(195) + ' tail (pull:+0.63,for:lease)')
+      const pCutPref = mkPull('pl_cpref', 'a'.repeat(20) + ' ' + 'b'.repeat(200) + ' 3p #todo (pull:+0.63,for:lease)')
+      const pHdr = mkPull('pl_hdr', '#siteh 3p (pull:+0.63,for:lease)\n#todo Open on time', {}, '#siteh')
+      const pHost = mkPull('pl_host', `#todo <img src=x onerror=alert(1)> ${opener}bad()>> 3p (pull:+0.63,for:lease)`)
+      const pChat = mkPull('pl_chat', `#chatpl #todo -2p (pull:+0.63,for:lease)\n${opener}user()>>\nWhich agency?\n${opener}user()>>\nsecond`, {}, '#chatpl')
+      const pLog = mkPull('pl_log', '#todo Open on time 3p (pull:+0.63,for:lease)\n```_log\nentry\n```')
+      const pDel = mkPull('pl_del', '#todo [working] Open on time 3p (pull:+0.63,for:lease)', delState('wt_pl'))
+      const pSnzBell = mkPull(
+        'pl_bell',
+        '#todo Open on time 3p (pull:+0.63,for:lease)',
+        { _todoer: { snoozed: end2029, snooze_count: 1 }, _agent: { state: { held: 'owner', reason: 'question', surfaced: 1 } } }
+      )
+      const pSolo = mkPull('pl_solo', '#todo Open on time 3p')
+      const pRejPair = mkPull('pl_rpair', '#todo Open on time 3p (pull:+0.63,for:lease-vs-buy)')
+      const pRejBound = mkPull('pl_rbnd', '#todo Open on time 3p (pull:+3.01,for:lease)')
+      const pRejDec = mkPull('pl_rdec', '#todo Choose #decision +3p (pull:+0.63,for:lease)')
+      const pRejLink = mkPull('pl_rlink', '#todo 3p <a href="a">see https://x</a> #decision <a href="b">b</a> (pull:+0.63,for:lease)')
+      const pRejAngle = mkPull('pl_rangle', angleLinks('4p'))
+
+      scCtx._bell = it => (it.id == 'pl_bell' ? 'question' : null)
+      const mainList = [
+        pEx, pNeg, pZero, pSamePos, pSameNeg, pPref, pRep, pRep0, pHid,
+        pPunc1, pPunc2, pPunc3, pCutIn, pCutOut, pCutPref, pHdr, pHost, pChat, pLog,
+        pSolo, pRejPair, pRejBound, pRejDec, pRejLink, pRejAngle,
+      ]
+      const pMain = renderRows({}, bodyBox, mainList)
+      const pDelRes = renderRows({ delegated: true }, bodyBox, [pDel])
+      const pSnzRes = renderRows({ snoozed: true, scored: true }, bodyBox, [pSnzBell])
+
+      selectCalls.length = 0
+      pMain.rows.pl_ex.div.onclick({ stopPropagation() {}, preventDefault() {} })
+      pMain.rows.pl_pref.div.onclick({ stopPropagation() {}, preventDefault() {} })
+      pMain.rows.pl_rep.div.onclick({ stopPropagation() {}, preventDefault() {} })
+      pMain.rows.pl_rep0.div.onclick({ stopPropagation() {}, preventDefault() {} })
+      pMain.rows.pl_chat.div.onclick({ stopPropagation() {}, preventDefault() {} })
+      const pChatSel = selectCalls[4]
+
+      check('pull render: DOM order, signs, zero, negative points, same-looking decimals, names, titles, classes, safe textContent writes, solo untouched', [
+        pMain.rows.pl_ex.bodyHtml,
+        /(?:3p|pull:|for:)/.test(pMain.rows.pl_ex.title),
+        mkInfo(pMain.rows.pl_ex),
+        pMain.rows.pl_ex.marks.map(m => m.writes),
+        pMain.rows.pl_ex.logText,
+        scCtx._todo_log_text(pEx, false),
+        pMain.rows.pl_neg.bodyHtml,
+        mkInfo(pMain.rows.pl_neg),
+        pMain.rows.pl_z.bodyHtml,
+        mkInfo(pMain.rows.pl_z),
+        mkInfo(pMain.rows.pl_spos),
+        mkInfo(pMain.rows.pl_sneg),
+        pMain.rows.pl_host.bodyHtml.includes('&lt;img') && !/(?:3p|pull:|for:)/.test(pMain.rows.pl_host.bodyHtml),
+        mkInfo(pMain.rows.pl_host),
+        pMain.rows.pl_host.marks.map(m => m.writes),
+        mkInfo(pMain.rows.pl_solo),
+        [pMain.rows.pl_rpair.bodyHtml, mkInfo(pMain.rows.pl_rpair)],
+        [pMain.rows.pl_rbnd.bodyHtml, mkInfo(pMain.rows.pl_rbnd)],
+        [pMain.rows.pl_rdec.bodyHtml, mkInfo(pMain.rows.pl_rdec)],
+        [pMain.rows.pl_rlink.bodyHtml.includes('(pull:+0.63,for:lease)'), pMain.rows.pl_rlink.marks.some(m => m.text.includes('Δ')), mkInfo(pMain.rows.pl_rlink)],
+        [pMain.rows.pl_rangle.bodyHtml.includes('(pull:+0.63,for:lease)'), pMain.rows.pl_rangle.marks.some(m => m.text.includes('Δ')), mkInfo(pMain.rows.pl_rangle)],
+        pSnzRes.rows.pl_bell.marks.map(m => [m.cls, m.text]),
+        pMain.resolvedTags,
+        pDelRes.resolvedTags,
+        pSnzRes.resolvedTags,
+      ], [
+        '<mark>#todo</mark> Open on time',
+        false,
+        [expPull('+', '0.63', 'lease'), expScorePaired('score pos', '+3', 'Score plus 3 points')],
+        [{ innerHTML: 0, innerText: 0, textContent: 1 }, { innerHTML: 0, innerText: 0, textContent: 1 }],
+        '#todo Open on time 3p (pull:+0.63,for:lease)',
+        '#todo Open on time 3p (pull:+0.63,for:lease)',
+        '<mark>#todo</mark> Stay in budget',
+        [expPull('-', '0.63', 'north site'), expScorePaired('score neg', '-3', 'Score minus 3 points')],
+        '<mark>#todo</mark> Neutral',
+        [expPull('0', '0.00', 'lease'), expScorePaired('score', '0', 'Score 0 points')],
+        [expPull('+', '0.63', 'lease'), expScorePaired('score pos', '+0.63', 'Score plus 0.63 points')],
+        [expPull('-', '0.63', 'lease'), expScorePaired('score neg', '-0.63', 'Score minus 0.63 points')],
+        true,
+        [expPull('+', '0.63', 'lease'), expScorePaired('score pos', '+3', 'Score plus 3 points')],
+        [{ innerHTML: 0, innerText: 0, textContent: 1 }, { innerHTML: 0, innerText: 0, textContent: 1 }],
+        [expScoreSolo('score pos', '+3')],
+        ['<mark>#todo</mark> Open on time (pull:+0.63,for:lease-vs-buy)', [expScoreSolo('score pos', '+3')]],
+        ['<mark>#todo</mark> Open on time (pull:+3.01,for:lease)', [expScoreSolo('score pos', '+3')]],
+        ['<mark>#todo</mark> Choose <mark>#decision</mark> (pull:+0.63,for:lease)', [expScoreSolo('score pos', '+3')]],
+        [true, false, [expScoreSolo('score pos', '+3')]],
+        [true, false, [expScoreSolo('score pos', '+3')]],
+        [['age', '3y11d'], ['score pull', 'Δ +0.63'], ['score pos', '+3'], ['waits', 'question']],
+        [],
+        [],
+        [],
+      ])
+
+      check('pull render: prefix, bare-name repair with/without forecast, hidden tags, punctuation, both 200-unit cuts, header, marker, chat, log block, selection', [
+        pMain.rows.pl_pref.divClass,
+        pMain.rows.pl_pref.bodyHtml,
+        mkInfo(pMain.rows.pl_pref),
+        pMain.rows.pl_pref.logText,
+        scCtx._todo_log_text(pPref, false),
+        pMain.rows.pl_rep.bodyHtml,
+        mkInfo(pMain.rows.pl_rep),
+        pMain.rows.pl_rep.logText,
+        scCtx._todo_log_text(pRep, false),
+        pMain.rows.pl_rep0.divClass,
+        pMain.rows.pl_rep0.bodyHtml,
+        mkInfo(pMain.rows.pl_rep0),
+        pMain.rows.pl_rep0.logText,
+        pMain.rows.pl_hid.bodyHtml,
+        pMain.rows.pl_punc1.bodyHtml,
+        pMain.rows.pl_punc2.bodyHtml,
+        pMain.rows.pl_punc3.bodyHtml,
+        pMain.rows.pl_cin.bodyHtml.endsWith(' …') && !/(?:3p|pull:|for:)/.test(pMain.rows.pl_cin.bodyHtml) && mkInfo(pMain.rows.pl_cin).length === 2,
+        pMain.rows.pl_cout.bodyHtml.endsWith(' …') && !/(?:3p|pull:|for:)/.test(pMain.rows.pl_cout.bodyHtml) && mkInfo(pMain.rows.pl_cout).length === 2,
+        pMain.rows.pl_cpref.divClass === 'list-item rtl' && pMain.rows.pl_cpref.bodyHtml.startsWith('&lrm;… ') && !/(?:3p|pull:|for:)/.test(pMain.rows.pl_cpref.bodyHtml) && mkInfo(pMain.rows.pl_cpref).length === 2,
+        pMain.rows.pl_hdr.bodyHtml,
+        mkInfo(pMain.rows.pl_hdr),
+        pDelRes.rows.pl_del.marks.map(m => [m.cls, m.text]),
+        pDelRes.rows.pl_del.bodyHtml.includes('data-wt="wt_pl"') && !/(?:3p|pull:|for:)/.test(pDelRes.rows.pl_del.bodyHtml),
+        pDelRes.rows.pl_del.logText,
+        pMain.rows.pl_chat.bodyHtml,
+        mkInfo(pMain.rows.pl_chat),
+        pMain.rows.pl_chat.logText,
+        pChatSel && Array.isArray(pChatSel[1]) ? pChat.text.slice(pChatSel[1][0], pChatSel[1][1]) : null,
+        pMain.rows.pl_log.bodyHtml,
+        mkInfo(pMain.rows.pl_log),
+        pMain.rows.pl_log.logText,
+        selectCalls.slice(0, 4),
+      ], [
+        'list-item rtl',
+        '&lrm;<mark>#site</mark> Open on time <mark>#todo</mark>',
+        [expPull('+', '0.63', 'lease'), expScorePaired('score pos', '+3', 'Score plus 3 points')],
+        '#site Open on time 3p #todo',
+        '#site Open on time 3p #todo',
+        '<mark>#site</mark> <mark>#todo</mark> forecast',
+        [expPull('+', '0.63', 'lease'), expScorePaired('score neg', '-2', 'Score minus 2 points')],
+        '#site #todo',
+        '#site #todo',
+        'list-item rtl',
+        '&lrm;<mark>#site</mark> <mark>#todo</mark>',
+        [expPull('+', '0.63', 'lease'), expScorePaired('score neg', '-2', 'Score minus 2 points')],
+        '#site #todo',
+        '<mark>#todo</mark> Open on time',
+        '<mark>#todo</mark> Open on time;',
+        '<mark>#todo</mark> Open on time',
+        '<mark>#todo</mark> Open on time',
+        true,
+        true,
+        true,
+        '<mark>#siteh</mark> <mark>#todo</mark> Open on time',
+        [expPull('+', '0.63', 'lease'), expScorePaired('score pos', '+3', 'Score plus 3 points')],
+        [['age', '1h'], ['score pull', 'Δ +0.63'], ['score pos', '+3']],
+        true,
+        '#todo [working] Open on time 3p (pull:+0.63,for:lease)',
+        '<mark>#chatpl</mark> <mark>#todo</mark> Which agency?',
+        [expPull('+', '0.63', 'lease'), expScorePaired('score neg', '-2', 'Score minus 2 points')],
+        '#chatpl #todo Which agency?',
+        'Which agency?',
+        '<mark>#todo</mark> Open on time',
+        [expPull('+', '0.63', 'lease'), expScorePaired('score pos', '+3', 'Score plus 3 points')],
+        '#todo Open on time 3p (pull:+0.63,for:lease)',
+        [
+          ['pl_ex', '#todo Open on time 3p (pull:+0.63,for:lease)'],
+          ['pl_pref', '#site Open on time 3p #todo'],
+          ['pl_rep', '#site #todo'],
+          ['pl_rep0', '#site #todo'],
+        ],
+      ])
+
+      // Mounted and off-list Done paths preserve original text, marker side, and full log text
+      vm.runInContext(
+        optConsts(['_BIN_DRAFT']) + pick(['_draft', '_draft_word', '_complete_refusal', '_complete_todo']).join('\n'),
+        scCtx
+      )
+      const prevGramVer = scCtx.window._grammar.version
+      scCtx.window._grammar.version = 2
+      const runDone = (id, text, logText) => {
+        const logs = []
+        const it = {
+          id, saved_id: 's-' + id, name: 'id:' + id, text, editing: false, _global_store: {},
+          read() { return this.text },
+          write(next) { this.text = next; return true },
+        }
+        Object.defineProperty(it, 'global_store', { get() { return it._global_store } })
+        const ok = scCtx._complete_todo(it, logText, { log: s => logs.push(s), report: () => {} })
+        return [ok, it.text, logs]
+      }
+      check('pull Done: mounted and off-list completion rewrite #todo->#done and keep full log text and marker side', [
+        runDone('dn_m_suf', pEx.text, pMain.rows.pl_ex.logText),
+        runDone('dn_o_suf', pEx.text, scCtx._todo_log_text(pEx, false)),
+        runDone('dn_m_pref', pPref.text, pMain.rows.pl_pref.logText),
+        runDone('dn_o_pref', pPref.text, scCtx._todo_log_text(pPref, false)),
+        _set_marker(pEx.text, 'done'),
+        _set_marker(pPref.text, 'done'),
+      ], [
+        [true, '#done Open on time 3p (pull:+0.63,for:lease)', ['#todo Open on time 3p (pull:+0.63,for:lease)']],
+        [true, '#done Open on time 3p (pull:+0.63,for:lease)', ['#todo Open on time 3p (pull:+0.63,for:lease)']],
+        [true, '#site Open on time 3p #done (pull:+0.63,for:lease)', ['#site Open on time 3p #todo']],
+        [true, '#site Open on time 3p #done (pull:+0.63,for:lease)', ['#site Open on time 3p #todo']],
+        '#todo [done] Open on time 3p (pull:+0.63,for:lease)',
+        '#site Open on time 3p [done] #todo (pull:+0.63,for:lease)',
+      ])
+
+      // Real logger.js parse_numbers before and after appending a simple pull suffix
+      const loggerSrc = fs.readFileSync(path.join(__dirname, '..', 'logger.js'), 'utf8')
+      const parseNumbersFn = loggerSrc.match(/\nfunction parse_numbers\([^\n]*\) \{[\s\S]*?\n\}\n/)[0]
+      const logCtx = {
+        _: {
+          trim: (s, c) => s.replace(new RegExp(`^[${c}]+|[${c}]+$`, 'g'), ''),
+          last: a => a[a.length - 1],
+        },
+      }
+      vm.createContext(logCtx)
+      vm.runInContext(parseNumbersFn, logCtx)
+      check('pull logger: real parse_numbers unchanged after appending pull suffix', [
+        logCtx.parse_numbers('#todo Open on time 3p'),
+        logCtx.parse_numbers('#todo Open on time 3p (pull:+0.63,for:lease)'),
+        logCtx.parse_numbers('#todo Open on time 3p (pull:-0.63,for:site-2)'),
+      ], [
+        [{ number: 3, name: 'open on time', unit: 'p' }],
+        [{ number: 3, name: 'open on time', unit: 'p' }],
+        [{ number: 3, name: 'open on time', unit: 'p' }],
+      ])
+
+      // Point 3: Live transitions (add, change sign, change option, break, remove, restore, drop points)
+      const pLive = mkPull('pl_live', '#todo Open on time 3p', { _todoer: { snoozed: end2029, snooze_count: 1 } })
+      const ageDt = ['age', '3y11d', '12/31/2029, 11:59:00 PM', null, null, false]
+      const snapLive = () => {
+        const sc = renderRows({ snoozed: true, scored: true }, bodyBox, [pLive])
+        const scReads = pLive.reads
+        const un = renderRows({ snoozed: true, scored: false }, bodyBox, [pLive])
+        const unReads = pLive.reads
+        const row = sc.rows.pl_live ?? un.rows.pl_live
+        return [!!sc.rows.pl_live, !!un.rows.pl_live, row?.bodyHtml ?? null, row ? mkInfo(row) : null, [scReads, unReads], [sc.todoTagScans, un.todoTagScans]]
+      }
+      const lv0 = snapLive()
+      pLive.text = '#todo Open on time 3p (pull:+0.63,for:lease)'
+      const lvAdd = snapLive()
+      pLive.text = '#todo Open on time 3p (pull:-0.63,for:lease)'
+      const lvSign = snapLive()
+      pLive.text = '#todo Open on time 3p (pull:-0.63,for:buy)'
+      const lvOpt = snapLive()
+      pLive.text = '#todo Open on time 3p (pull:+0.63,for:lease-vs-buy)'
+      const lvBrk = snapLive()
+      pLive.text = '#todo Open on time 3p'
+      const lvRem = snapLive()
+      pLive.text = '#todo Open on time 3p (pull:+0.63,for:lease)'
+      const lvRest = snapLive()
+      pLive.text = '#todo Open on time (pull:+0.63,for:lease)'
+      const lvDropPts = snapLive()
+      check('pull live: add, change sign, change option, break, remove, restore, drop points separately', [
+        lv0, lvAdd, lvSign, lvOpt, lvBrk, lvRem, lvRest, lvDropPts,
+      ], [
+        [true, false, '<mark>#todo</mark> Open on time', [ageDt, expScoreSolo('score pos', '+3')], [1, 1], [1, 0]],
+        [true, false, '<mark>#todo</mark> Open on time', [ageDt, expPull('+', '0.63', 'lease'), expScorePaired('score pos', '+3', 'Score plus 3 points')], [1, 1], [1, 0]],
+        [true, false, '<mark>#todo</mark> Open on time', [ageDt, expPull('-', '0.63', 'lease'), expScorePaired('score pos', '+3', 'Score plus 3 points')], [1, 1], [1, 0]],
+        [true, false, '<mark>#todo</mark> Open on time', [ageDt, expPull('-', '0.63', 'buy'), expScorePaired('score pos', '+3', 'Score plus 3 points')], [1, 1], [1, 0]],
+        [true, false, '<mark>#todo</mark> Open on time (pull:+0.63,for:lease-vs-buy)', [ageDt, expScoreSolo('score pos', '+3')], [1, 1], [1, 0]],
+        [true, false, '<mark>#todo</mark> Open on time', [ageDt, expScoreSolo('score pos', '+3')], [1, 1], [1, 0]],
+        [true, false, '<mark>#todo</mark> Open on time', [ageDt, expPull('+', '0.63', 'lease'), expScorePaired('score pos', '+3', 'Score plus 3 points')], [1, 1], [1, 0]],
+        [false, true, '<mark>#todo</mark> Open on time (pull:+0.63,for:lease)', [ageDt], [1, 1], [0, 1]],
+      ])
+
+      // Point 3: Ordering, split, tag filter, mixed chronology, main and delegated order (check new accessible names BEFORE asserting unchanged order)
+      const day0 = RealDate.UTC(2026, 11, 22, 18, 0)
+      const day1 = RealDate.UTC(2026, 11, 23, 18, 0)
+      const mkPullOrd = (id, txt, until, extra = {}) => {
+        pullIds.push(id)
+        const tags = realTags(txt)
+        const it = mkTodo(id, txt, until != null ? { _todoer: { snoozed: until, snooze_count: 1 } } : {}, {
+          tags: extra.tags ?? tags.tags,
+          visible: extra.visible ?? tags.visible,
+        })
+        if ('saved_id' in extra) it.saved_id = extra.saved_id
+        return it
+      }
+      const oAskSd = mkPullOrd('po_ask_sd', '#todo #focus sd ask (ask:0.20,swing:1.20)', Number.MAX_SAFE_INTEGER)
+      const oEarly = mkPullOrd('po_early', '#todo earlier day -2p (pull:-1.50,for:lease)', day0)
+      const oDec = mkPullOrd('po_dec', '#todo #focus pick (stake:0.49,odds:14%) #decision', day1 + 50 * 60_000)
+      const oDecBare = mkPullOrd('po_decb', '#todo bare pick #decision', day1 + 55 * 60_000)
+      // Reversed same-day pair: +2 with +1.20 vs +3 with -0.63 -> +3 must still rank ahead of +2
+      const oLoPts = mkPullOrd('po_p2', '#todo #focus lower pts 2p (pull:+1.20,for:lease)', day1 + 5 * 60_000)
+      const oHiPts = mkPullOrd('po_p3', '#todo #focus higher pts 3p (pull:-0.63,for:lease)', day1 + 10 * 60_000)
+      // Adjacent-decision veto row: stays at outcome rank 2 (after +3p earlier instant), NO pull mark, NO decision mark
+      const oAdjDec = mkPullOrd('po_adjdec', '#todo Choose #decision +3p (pull:+0.63,for:lease)', day1 + 12 * 60_000)
+      // Equal points with pulls opposing instant
+      const oEqEarly = mkPullOrd('po_eq1', '#todo eq early 1p (pull:-0.90,for:lease)', day1 + 15 * 60_000)
+      const oEqLate = mkPullOrd('po_eq2', '#todo eq late 1p (pull:+0.90,for:lease)', day1 + 20 * 60_000)
+      // Equal points & instant with pulls opposing saved_id
+      const oIdA = mkPullOrd('po_idz', '#todo eq id a 1p (pull:-0.90,for:lease)', day1 + 25 * 60_000, { saved_id: 'sp_a' })
+      const oIdZ = mkPullOrd('po_ida', '#todo eq id z 1p (pull:+0.90,for:lease)', day1 + 25 * 60_000, { saved_id: 'sp_z' })
+      // Zero and negatives with opposing pulls
+      const oZero = mkPullOrd('po_z0', '#todo zero 0p (pull:0,for:lease)', day1 + 30 * 60_000)
+      const oNegHi = mkPullOrd('po_n1', '#todo neg hi -1p (pull:-0.50,for:lease)', day1 + 35 * 60_000)
+      const oNegLo = mkPullOrd('po_n3', '#todo neg lo -3p (pull:+2.50,for:lease)', day1 + 40 * 60_000)
+      // Ordinary Someday with huge positive pull stays AFTER dated days
+      const oOutSd = mkPullOrd('po_out_sd', '#todo #focus sd outcome 10p (pull:+9.99,for:lease)', Number.MAX_SAFE_INTEGER)
+      // Unscored control (with stray pull, no score)
+      const oUnsc = mkPullOrd('po_unsc', '#todo #focus unscored (pull:+0.63,for:lease)', day1 + 1 * 60_000)
+
+      // Feed deliberately reversed / contrary input order
+      const ordInput = [
+        oOutSd, oNegLo, oNegHi, oZero, oIdZ, oIdA, oEqLate, oEqEarly, oAdjDec, oLoPts, oHiPts,
+        oDecBare, oDec, oEarly, oAskSd, oUnsc,
+      ]
+      const poScored = withTz('UTC', () => renderRows({ snoozed: true, scored: true }, bodyBox, ordInput))
+      const poScReads = ordInput.map(it => it.reads)
+      const poUnsc = withTz('UTC', () => renderRows({ snoozed: true, scored: false }, bodyBox, ordInput))
+      const poUnReads = ordInput.map(it => it.reads)
+      const poMix = withTz('UTC', () => renderRows({ snoozed: true }, bodyBox, ordInput))
+      const poTagSc = withTz('UTC', () => renderRows({ snoozed: true, scored: true, tags: ['#focus'] }, bodyBox, ordInput))
+      const poTagUn = withTz('UTC', () => renderRows({ snoozed: true, scored: false, tags: ['#focus'] }, bodyBox, ordInput))
+      const poTagMix = withTz('UTC', () => renderRows({ snoozed: true, tags: ['#focus'] }, bodyBox, ordInput))
+      const poPage = withTz('UTC', () => renderRows({ snoozed: true, scored: true }, pageBox, ordInput))
+
+      // Verify accessible names BEFORE asserting unchanged order (catches missed render or broken veto)
+      check('pull order: verify new pull accessible names and adjacent-decision veto BEFORE asserting order', [
+        poScored.rows.po_p3.marks.slice(1).map(m => [m.cls, m.text, m.label]),
+        poScored.rows.po_p2.marks.slice(1).map(m => [m.cls, m.text, m.label]),
+        poScored.rows.po_adjdec.marks.slice(1).map(m => [m.cls, m.text, m.title, m.label]),
+        poScored.rows.po_out_sd.marks.slice(1).map(m => [m.cls, m.text, m.label]),
+        poScored.rows.po_z0.marks.slice(1).map(m => [m.cls, m.text, m.label]),
+      ], [
+        [['score pull', 'Δ -0.63', 'Pull minus 0.63 points away from lease'], ['score pos', '+3', 'Score plus 3 points']],
+        [['score pull', 'Δ +1.20', 'Pull plus 1.20 points toward lease'], ['score pos', '+2', 'Score plus 2 points']],
+        [['score pos', '+3', 'score: +3', null]],
+        [['score pull', 'Δ +9.99', 'Pull plus 9.99 points toward lease'], ['score pos', '+10', 'Score plus 10 points']],
+        [['score pull', 'Δ 0.00', 'Pull for lease, 0.00 points'], ['score', '0', 'Score 0 points']],
+      ])
+
+      const expectedScoredOrder = [
+        'po_ask_sd', 'po_early', 'po_dec', 'po_decb',
+        'po_p3', 'po_adjdec', 'po_p2', 'po_eq1', 'po_eq2', 'po_idz', 'po_ida',
+        'po_z0', 'po_n1', 'po_n3', 'po_out_sd',
+      ]
+      const expectedMixedOrder = [
+        'po_early', 'po_unsc', 'po_p2', 'po_p3', 'po_adjdec', 'po_eq1', 'po_eq2',
+        'po_ida', 'po_idz', 'po_z0', 'po_n1', 'po_n3', 'po_dec', 'po_decb', 'po_out_sd', 'po_ask_sd',
+      ]
+      const unionAll = new Set([...poScored.order, ...poUnsc.order])
+      const overlapAll = poScored.order.filter(id => poUnsc.order.includes(id))
+      const unionTag = new Set([...poTagSc.order, ...poTagUn.order])
+      const overlapTag = poTagSc.order.filter(id => poTagUn.order.includes(id))
+      check('pull order & split: same-day +3 before +2 despite opposing pull, ties, Someday, split, tag filter, mixed chronology', [
+        poScored.order,
+        poUnsc.order,
+        overlapAll,
+        unionAll.size === poMix.order.length && poMix.order.every(id => unionAll.has(id)),
+        poTagSc.order,
+        poTagUn.order,
+        overlapTag,
+        unionTag.size === poTagMix.order.length && poTagMix.order.every(id => unionTag.has(id)),
+        poMix.order,
+      ], [
+        expectedScoredOrder,
+        ['po_unsc'],
+        [],
+        true,
+        ['po_ask_sd', 'po_dec', 'po_p3', 'po_p2', 'po_out_sd'],
+        ['po_unsc'],
+        [],
+        true,
+        expectedMixedOrder,
+      ])
+
+      // Main and delegated order unchanged by pull
+      const mLo = mkPull('pm_lo', '#todo main lower 2p (pull:+1.20,for:lease)')
+      const mHi = mkPull('pm_hi', '#todo main higher 3p (pull:-0.63,for:lease)')
+      const pMainOrd = renderRows({}, bodyBox, [mLo, mHi])
+      const dOld = mkPull('pd_old', '#todo [working] del older 2p (pull:+1.90,for:lease)', { _agent: { state: { held: 'agent', reason: 'working', updated: FIXED_NOW - 7_200_000 } } })
+      const dNew = mkPull('pd_new', '#todo [working] del newer 3p (pull:-0.63,for:lease)', { _agent: { state: { held: 'agent', reason: 'working', updated: FIXED_NOW - 1_800_000 } } })
+      const pDelOrd = renderRows({ delegated: true }, bodyBox, [dOld, dNew])
+      check('pull order: main and delegated lists keep unchanged order and storage key', [
+        pMainOrd.rows.pm_lo.marks.map(m => m.label),
+        pMainOrd.order,
+        pMainOrd.widget._storage_key,
+        pDelOrd.rows.pd_old.marks.slice(1).map(m => m.label),
+        pDelOrd.order,
+      ], [
+        ['Pull plus 1.20 points toward lease', 'Score plus 2 points'],
+        ['pm_lo', 'pm_hi'],
+        '#todo',
+        ['Pull plus 1.90 points toward lease', 'Score plus 2 points'],
+        ['pd_new', 'pd_old'],
+      ])
+
+      // Cost: 1 grammar read/candidate, 1 snippet scan/rendered todo, 0 extra _mask_line calls on pull-free lines, 0 layout reads, 1 deferred redraw
+      let maskCalls = 0
+      const origScMask = scCtx._mask_line
+      scCtx._mask_line = (...a) => { maskCalls++; return origScMask(...a) }
+      let freeMaskCalls = -1, pullMaskCalls = -1
+      try {
+        maskCalls = 0
+        renderRows({}, bodyBox, [pSolo])
+        freeMaskCalls = maskCalls
+        maskCalls = 0
+        renderRows({}, bodyBox, [pEx])
+        pullMaskCalls = maskCalls
+      } finally {
+        scCtx._mask_line = origScMask
+      }
+      // Press deferral: held edit adding pull keeps old marks/order and owed render; release redraws once with new mark and unchanged order
+      const pullDefer = withTz('UTC', () => {
+        const w = Object.assign(mkEl('div'), { id: 'w_pull_defer', className: 'todoer-widget' })
+        const host = { store: { w_pull_defer: { options: { snoozed: true, scored: true } } }, _global_store: {} }
+        const snap = () =>
+          w.children
+            .find(c => c.className == 'list')
+            .children.map(r => [
+              r.getAttribute('data-id'),
+              r.children[0].children.filter(c => c.tag == 'mark').map(m => [m.className, m.textContent || m.innerText, m.getAttribute('aria-label')]),
+            ])
+        const hi = mkPullOrd('pld_hi', '#todo hi 3p (pull:-0.63,for:lease)', RealDate.UTC(2026, 11, 25, 14, 0))
+        const lo = mkPullOrd('pld_lo', '#todo lo 2p', RealDate.UTC(2026, 11, 25, 10, 0))
+        activeItems = [lo, hi]
+        scCtx.__render(w, host)
+        const before = snap()
+        scCtx.Sortable.dragged = { closest: sel => (sel == '.todoer-widget' ? w : null) }
+        lo.text = '#todo lo 2p (pull:+1.20,for:lease)'
+        lo.reads = hi.reads = 0
+        scCtx.__render(w, host)
+        const held = [snap().map(x => x[0]), snap()[1][1].length, !!w._renderOwed, lo.reads, hi.reads]
+        scCtx.Sortable.dragged = null
+        const origQsa = scCtx.document.querySelectorAll, origTimeout = scCtx.setTimeout, queued = []
+        scCtx.document.querySelectorAll = sel => (sel == '.todoer-widget' ? [w] : [])
+        scCtx.setTimeout = fn => (queued.push(fn), queued.length)
+        scCtx._run_deferred_renders()
+        const qLen = queued.length
+        queued[0]()
+        const after = [snap(), w._renderOwed ?? null, lo.reads, hi.reads]
+        scCtx.document.querySelectorAll = origQsa; scCtx.setTimeout = origTimeout; activeItems = null
+        return [before.map(x => x[0]), held, qLen, after[0].map(x => x[0]), after[0][1][1].slice(1), after[1], after[2], after[3]]
+      })
+      check('pull cost: 1 read/candidate, 1 snippet scan/row, 0 extra masks on pull-free lines, 0 Body/Page layout reads, 1 deferred redraw', [
+        poScReads.every(n => n === 1),
+        poUnReads.every(n => n === 1),
+        poScored.todoTagScans === poScored.order.length,
+        poUnsc.todoTagScans === poUnsc.order.length,
+        pMain.todoTagScans === mainList.length,
+        freeMaskCalls,
+        pullMaskCalls,
+        [poScored.layoutReads, poScored.scrollReads, poPage.layoutReads, poPage.scrollReads, pMain.layoutReads, pMain.scrollReads],
+        pullDefer,
+      ], [
+        true,
+        true,
+        true,
+        true,
+        true,
+        1,
+        2,
+        [0, 0, 0, 0, 0, 0],
+        [
+          ['pld_hi', 'pld_lo'],
+          [['pld_hi', 'pld_lo'], 2, true, 0, 0],
+          1,
+          ['pld_hi', 'pld_lo'],
+          [['score pull', 'Δ +1.20', 'Pull plus 1.20 points toward lease'], ['score pos', '+2', 'Score plus 2 points']],
+          null,
+          1,
+          1,
+        ],
+      ])
+      scCtx.window._grammar.version = prevGramVer
+    } finally {
+      scCtx._bell = prevBell
+      for (const id of pullIds) itemsById.delete(id)
+    }
+  }
+
   // Local return day asc (DST-aware, overdue un-clamped), measured decisions (stake desc, zero
   // included), bare decisions, outcomes (score desc), instant asc (incl. repeated hour), saved_id
   // & local id ties, Someday then malformed (incl. out-of-range Date) last; controls & deferral
   const mkOrd = (id, txt, until, extra = {}) => {
-    const it = mkTodo(id, txt, until != null ? { _todoer: { snoozed: until, snooze_count: 1 } } : {}, extra)
+    const it = mkTodo(id, txt, until != null ? { _todoer: { snoozed: until, snooze_count: 1, ...(extra.todoer ?? {}) } } : {}, extra)
     if ('saved_id' in extra) it.saved_id = extra.saved_id
     return it
   }
   const dfoc = { tags: ['#todo', '#decision', '#focus'], visible: ['#todo', '#decision', '#focus'] }
   const ordSpecs = [
-    ['o_sd_ask_hi', '#todo sd ask hi (ask:0.20,swing:1.20)', Number.MAX_SAFE_INTEGER, { tags: ['#todo', '#focus'], visible: ['#todo', '#focus'] }],
+    ['o_sd_ask_hi', '#todo sd ask hi (ask:0.20,swing:1.20)', Number.MAX_SAFE_INTEGER, { tags: ['#todo', '#focus'], visible: ['#todo', '#focus'], todoer: { snooze_count: 3, snooze_first: FIXED_NOW - 86_400_000 } }],
     ['o_sd_ask_lo', '#todo sd ask pos (ask:0.01,swing:0.00)', Number.MAX_SAFE_INTEGER],
     ['o_sd_ask_z1', '#todo sd ask zero hi swing (ask:0.00,swing:9.99)', Number.MAX_SAFE_INTEGER],
     ['o_sd_ask_z0', '#todo sd ask zero (ask:0,swing:0)', Number.MAX_SAFE_INTEGER],
@@ -7152,7 +8023,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     ['o_sd_l2', '#todo sd bare loc2 #decision', Number.MAX_SAFE_INTEGER, { ...dv, saved_id: null }],
     ['z_sd_a', '#todo sd bare a #decision', Number.MAX_SAFE_INTEGER, { ...dv, saved_id: 'sd_01' }],
     ['a_sd_b', '#todo sd bare b #decision', Number.MAX_SAFE_INTEGER, { ...dv, saved_id: 'sd_02' }],
-    ['o_sd_hi', '#todo 50p someday hi', Number.MAX_SAFE_INTEGER],
+    ['o_sd_hi', '#todo 50p someday hi', Number.MAX_SAFE_INTEGER, { todoer: { snooze_count: 2 } }],
     ['o_sd_lo', '#todo -1p someday lo', Number.MAX_SAFE_INTEGER],
     ['o_bad_ask', '#todo bad ask (ask:9.99,swing:9.99)', 1e16],
     ['o_bad_ds', '#todo bad dec stake (stake:0.20) #decision', 1e16, dv],
@@ -7246,64 +8117,45 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
   )
 
   {
-    const mkTmp = (id, text, store) => {
-      const it = { id, saved_id: 's-' + id, name: 'id:' + id, label: null, text, tags: ['#todo'], tags_visible: ['#todo'], _global_store: store, reads: 0, read() { it.reads++; return it.text } }
-      Object.defineProperty(it, 'global_store', { get() { return it._global_store } })
-      itemsById.set(id, it)
-      return it
+    const ageOf = (res, id) => {
+      const m = res.rows[id].marks[0]
+      return [m.cls, m.text, m.title, m.role, m.label]
     }
-    const tmpIds = ['gl_sd1', 'gl_sd2', 'gl_sd3', 'gl_u1', 'gl_u2', 'gl_dt1', 'gl_dt2']
-    try {
-      const firstAt = FIXED_NOW - 86_400_000
-      const only = [
-        mkTmp('gl_sd1', '#todo +1p someday once', { _todoer: { snoozed: Number.MAX_SAFE_INTEGER, snooze_count: 1 } }),
-        mkTmp('gl_sd2', '#todo +2p someday twice no first', { _todoer: { snoozed: Number.MAX_SAFE_INTEGER, snooze_count: 2 } }),
-        mkTmp('gl_sd3', '#todo someday ask repeat (ask:0.20,swing:1.20)', { _todoer: { snoozed: Number.MAX_SAFE_INTEGER, snooze_count: 3, snooze_first: firstAt } }),
-        mkTmp('gl_u1', '#todo unscored someday once', { _todoer: { snoozed: Number.MAX_SAFE_INTEGER, snooze_count: 1 } }),
-        mkTmp('gl_u2', '#todo unscored someday twice', { _todoer: { snoozed: Number.MAX_SAFE_INTEGER, snooze_count: 2, snooze_first: firstAt } }),
-        mkTmp('gl_dt1', '#todo +1p dated once', { _todoer: { snoozed: FIXED_NOW + 3 * 3_600_000, snooze_count: 1 } }),
-        mkTmp('gl_dt2', '#todo unscored dated twice', { _todoer: { snoozed: FIXED_NOW + 5 * 3_600_000, snooze_count: 2, snooze_first: firstAt } }),
-      ]
-      const ageOf = (res, id) => {
-        const m = res.rows[id].marks[0]
-        return [m.cls, m.text, m.title, m.role, m.label]
-      }
-      const rMix = renderRows({ snoozed: true }, bodyBox, only)
-      const rSc = renderRows({ snoozed: true, scored: true }, bodyBox, only)
-      const rUn = renderRows({ snoozed: true, scored: false }, bodyBox, only)
-      check(
-        'snoozed split lists mark accessibility: someday glyph + title + role/aria-label (bare & repeat) and dated mark (no role/label) across mixed, scored, and unscored widgets',
+    const orderedAges = res => res.order.map(id => [id, ageOf(res, id)])
+    check(
+      'snoozed split lists mark accessibility: someday glyph + title + role/aria-label (bare & repeat) and dated mark (no role/label) across existing mixed, scored, and unscored renders in rendered order',
+      [
+        orderedAges(snzAll),
+        orderedAges(snzScored),
+        orderedAges(snzUnscored),
+        ['o_sd_ask_hi', 'o_sd_hi', 'o_sd_lo'].map(id => [id, ageOf(ordScored, id)]),
+        ageOf(ordMixed, 'o_sd_ask_hi'),
+      ],
+      [
         [
-          ['gl_dt1', 'gl_dt2', 'gl_sd1', 'gl_sd2', 'gl_sd3', 'gl_u1', 'gl_u2'].map(id => [id, ageOf(rMix, id)]),
-          ['gl_sd3', 'gl_dt1', 'gl_sd2', 'gl_sd1'].map(id => [id, ageOf(rSc, id)]),
-          ['gl_dt2', 'gl_u1', 'gl_u2'].map(id => [id, ageOf(rUn, id)]),
+          ['sn', ['age', '3h ×2', '12/22/2026, 11:00:00 PM\nsnoozed 2 times since 12/21/2026, 8:00:00 PM', null, null]],
+          ['dc', ['age', '4h', '12/22/2026, 11:30:00 PM', null, null]],
+          ['su', ['age', '5h', '12/23/2026, 1:00:00 AM', null, null]],
+          ['sp', ['age', '3y11d', '12/31/2029, 11:59:00 PM', null, null]],
+          ['sz', ['age', '∞', 'someday', 'img', 'someday']],
         ],
         [
-          [
-            ['gl_dt1', ['age', '3h', '12/22/2026, 11:00:00 PM', null, null]],
-            ['gl_dt2', ['age', '5h ×2', '12/23/2026, 1:00:00 AM\nsnoozed 2 times since 12/21/2026, 8:00:00 PM', null, null]],
-            ['gl_sd1', ['age', '∞', 'someday', 'img', 'someday']],
-            ['gl_sd2', ['age', '∞ ×2', 'someday\nsnoozed 2 times', 'img', 'someday, snoozed 2 times']],
-            ['gl_sd3', ['age', '∞ ×3', 'someday\nsnoozed 3 times since 12/21/2026, 8:00:00 PM', 'img', 'someday, snoozed 3 times']],
-            ['gl_u1', ['age', '∞', 'someday', 'img', 'someday']],
-            ['gl_u2', ['age', '∞ ×2', 'someday\nsnoozed 2 times since 12/21/2026, 8:00:00 PM', 'img', 'someday, snoozed 2 times']],
-          ],
-          [
-            ['gl_sd3', ['age', '∞ ×3', 'someday\nsnoozed 3 times since 12/21/2026, 8:00:00 PM', 'img', 'someday, snoozed 3 times']],
-            ['gl_dt1', ['age', '3h', '12/22/2026, 11:00:00 PM', null, null]],
-            ['gl_sd2', ['age', '∞ ×2', 'someday\nsnoozed 2 times', 'img', 'someday, snoozed 2 times']],
-            ['gl_sd1', ['age', '∞', 'someday', 'img', 'someday']],
-          ],
-          [
-            ['gl_dt2', ['age', '5h ×2', '12/23/2026, 1:00:00 AM\nsnoozed 2 times since 12/21/2026, 8:00:00 PM', null, null]],
-            ['gl_u1', ['age', '∞', 'someday', 'img', 'someday']],
-            ['gl_u2', ['age', '∞ ×2', 'someday\nsnoozed 2 times since 12/21/2026, 8:00:00 PM', 'img', 'someday, snoozed 2 times']],
-          ],
-        ]
-      )
-    } finally {
-      for (const id of tmpIds) itemsById.delete(id)
-    }
+          ['dc', ['age', '4h', '12/22/2026, 11:30:00 PM', null, null]],
+          ['sn', ['age', '3h ×2', '12/22/2026, 11:00:00 PM\nsnoozed 2 times since 12/21/2026, 8:00:00 PM', null, null]],
+          ['sp', ['age', '3y11d', '12/31/2029, 11:59:00 PM', null, null]],
+          ['sz', ['age', '∞', 'someday', 'img', 'someday']],
+        ],
+        [
+          ['su', ['age', '5h', '12/23/2026, 1:00:00 AM', null, null]],
+        ],
+        [
+          ['o_sd_ask_hi', ['age', '∞ ×3', 'someday\nsnoozed 3 times since 12/21/2026, 8:00:00 PM', 'img', 'someday, snoozed 3 times']],
+          ['o_sd_hi', ['age', '∞ ×2', 'someday\nsnoozed 2 times', 'img', 'someday, snoozed 2 times']],
+          ['o_sd_lo', ['age', '∞', 'someday', 'img', 'someday']],
+        ],
+        ['age', '∞ ×3', 'someday\nsnoozed 3 times since 12/21/2026, 8:00:00 PM', 'img', 'someday, snoozed 3 times'],
+      ]
+    )
   }
 }
 
@@ -30090,8 +30942,15 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           decisionOddsMarkStyles:
             /color:\s*rgba\(var\(--score-decision\),\s*0\.8\);/.test(block('#widget .list-item mark.score.decision + mark.score {')) &&
             /background:\s*transparent;/.test(block('#widget .list-item mark.score.decision + mark.score {')),
+          pullMarkStyles:
+            /color:\s*rgb\(var\(--score-decision\)\);/.test(block('#widget .list-item mark.score.pull {')) &&
+            /background:\s*rgba\(var\(--score-decision\),\s*0\.15\);/.test(block('#widget .list-item mark.score.pull {')) &&
+            !/mark\.score\.pull::before/.test(css) &&
+            /background:\s*transparent;/.test(block('#widget .list-item mark.score.pull + mark.score {')) &&
+            /color:\s*rgba\(var\(--score-pos\),\s*0\.8\);/.test(block('#widget .list-item mark.score.pull + mark.score:where(.pos) {')) &&
+            /color:\s*rgba\(var\(--score-neg\),\s*0\.8\);/.test(block('#widget .list-item mark.score.pull + mark.score:where(.neg) {')),
           narrowHidesSecondaryVisually: (() => {
-            const r = block('#widget .list-item:has(> mark.age):has(> mark.waits) > :is(mark.score.decision + mark.score, mark.score.swing) {')
+            const r = block('#widget .list-item:has(> mark.age):has(> mark.waits) > :is(mark.score.decision + mark.score, mark.score.swing, mark.score.pull + mark.score) {')
             return (
               /position:\s*absolute;/.test(r) &&
               /clip-path:\s*inset\(50%\);/.test(r) &&
@@ -30099,6 +30958,13 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               !/display:\s*none;/.test(r)
             )
           })(),
+          narrowCapsExtremePull:
+            /line-height:\s*normal;/.test(block('#widget .list-item > mark.score.pull {')) &&
+            /max-width:\s*10\.1ch;/.test(block('#widget .list-item > mark.score.pull {')) &&
+            /overflow:\s*clip;/.test(block('#widget .list-item > mark.score.pull {')) &&
+            /line-height:\s*normal;/.test(block('#widget .list-item > mark.score.pull + mark.score {')) &&
+            /max-width:\s*8\.1ch;/.test(block('#widget .list-item > mark.score.pull + mark.score {')) &&
+            /overflow:\s*clip;/.test(block('#widget .list-item > mark.score.pull + mark.score {')),
           narrowCapsExtremeStake:
             /max-width:\s*10\.1ch;/.test(block('#widget .list-item:is(.rtl, .ltr):has(> mark.age):has(> mark.waits) > mark.score.decision {')) &&
             /overflow:\s*clip;/.test(block('#widget .list-item:is(.rtl, .ltr):has(> mark.age):has(> mark.waits) > mark.score.decision {')),
@@ -30110,7 +30976,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             /max-width:\s*8\.1ch;/.test(block('#widget .list-item > mark.score.swing {')) &&
             /overflow:\s*clip;/.test(block('#widget .list-item > mark.score.swing {')),
         },
-        { selUsesVars: true, dragUsesVar: true, otherVars: true, ghostReset: true, binReset: true, room: true, dim: true, binsAsleep: true, dragListWidth: true, dragRowMinWidth: true, activeBinGrow: true, delegatedAgeTint: true, somedayGlyphStyle: true, wakeClockMask: true, askMarkStyles: true, decisionOddsMarkStyles: true, narrowHidesSecondaryVisually: true, narrowCapsExtremeStake: true, narrowCapsExtremeAsk: true }
+        { selUsesVars: true, dragUsesVar: true, otherVars: true, ghostReset: true, binReset: true, room: true, dim: true, binsAsleep: true, dragListWidth: true, dragRowMinWidth: true, activeBinGrow: true, delegatedAgeTint: true, somedayGlyphStyle: true, wakeClockMask: true, askMarkStyles: true, decisionOddsMarkStyles: true, pullMarkStyles: true, narrowHidesSecondaryVisually: true, narrowCapsExtremePull: true, narrowCapsExtremeStake: true, narrowCapsExtremeAsk: true }
       )
     }
 
@@ -39610,14 +40476,11 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       )
     }
 
-    // 50w13. Someday button in the focus-aware modal: markup (beside the notify box, on its line),
-    //        real keyboard path (3x Down to date, Escape out of the focused field, Down to the notify
-    //        box, Right to someday), pointer, remembered choice
+    // 50w13. Someday button in the focus-aware modal: real keyboard path (3x Down to date, Escape
+    //        out of the focused field, Down to the notify box, Right to someday), pointer & glyph
+    //        clicks, remembered choice (modal markup pinned once at the modal source check above)
     {
       const NOW = 1_795_700_000_000
-      const modalHtml = fs.readFileSync(path.join(__dirname, '..', 'todoer-snooze-modal.html'), 'utf8')
-      const sdMatch = modalHtml.match(/<div class="notify">\s*<label>[\s\S]*?<\/label>\s*<div class="button" role="button" data-label="someday" onclick="__onclick__"><span class="someday-glyph" aria-hidden="true">([^<]+)<\/span> someday<\/div>\s*<\/div>/)
-      const hasMarkup = !!sdMatch && sdMatch[1] === vm.runInContext('SNOOZE_SOMEDAY_GLYPH', context) && !/class="someday"/.test(modalHtml)
       const e = makeSnoozeEnv(NOW, { someday: true })
       const m1 = e.env._snooze_dialog()
       await Promise.resolve()
@@ -39686,10 +40549,9 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       }
 
       check(
-        'snooze dialog someday: beside the notify box by its markup (hidden glyph span matching constant, data-label), realistic arrow path via Escape out of the focused date field, pointer & click on button and inner glyph span, remembered last choice, and Enter confirms sentinel',
-        [hasMarkup, rowLens, atDate, stillDate, atNotify, atSomeday, staySomeday, upFromSomeday, backToSomeday, leftOfSomeday, pointerSomeday, err1, ans1, rec1, reopenLit, err2, ans2, pointerGlyph, ansBtnClick, recBtnClick, ansGlyphClick, recGlyphClick, /unknown snooze label/.test(noDataLabelErr ?? ''), e.alerts],
+        'snooze dialog someday: realistic arrow path via Escape out of the focused date field, pointer & click on button and inner glyph span, remembered last choice, and Enter confirms sentinel',
+        [rowLens, atDate, stillDate, atNotify, atSomeday, staySomeday, upFromSomeday, backToSomeday, leftOfSomeday, pointerSomeday, err1, ans1, rec1, reopenLit, err2, ans2, pointerGlyph, ansBtnClick, recBtnClick, ansGlyphClick, recGlyphClick, /unknown snooze label/.test(noDataLabelErr ?? ''), e.alerts],
         [
-          true,
           [8, 3, 2, 2],
           [['date'], true],
           [false, ['date']],
