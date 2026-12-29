@@ -1274,9 +1274,9 @@ if (realMarked) {
   // item records, with a plain html-to-text reader (template-backed vault_status_text is checked
   // over the fake page below)
   const plain_status = html => String(html ?? '').replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim()
-  const status_rows = (list, max, cut, own) => {
-    ctx.__args = { list, max, text: plain_status, cut, own }
-    return vm.runInContext('vault_status_rows(__args.list, __args.max, __args.text, __args.cut, __args.own)', ctx)
+  const status_rows = (list, max, cut, own, now) => {
+    ctx.__args = { list, max, text: plain_status, cut, own, now }
+    return vm.runInContext('vault_status_rows(__args.list, __args.max, __args.text, __args.cut, __args.own, __args.now)', ctx)
   }
   const rec = (id, name, more = {}) => ({ id, name, text: '', running: false, status: '', acting: '', target: false, ...more })
   check('status rows: nothing runs or acts (empty, null, undefined, idle records, and an idle target)',
@@ -1394,9 +1394,9 @@ if (realMarked) {
   check('status rows: vault_status_items returns window.__items when it is an array, else empty',
     [items_without, items_non_array, items_live], [[], [], true])
   // badge count (vault_status_count) and sparkle tooltip lines (vault_sparkle_title with statuses)
-  const status_count = list => {
-    ctx.__args = { list }
-    return vm.runInContext('vault_status_count(__args.list)', ctx)
+  const status_count = (list, now) => {
+    ctx.__args = { list, now }
+    return vm.runInContext('vault_status_count(__args.list, __args.now)', ctx)
   }
   check('status count: running, marked, both at once counted once, nested count once, none, sparse, and uncapped past six',
     [
@@ -1415,6 +1415,87 @@ if (realMarked) {
       status_count(eight),
     ],
     [0, 0, 0, 0, 4, 1, 8])
+  // reported outside work in Sparkle: count and menu agree, overlap once with live priority,
+  // report-only labelled "work reported", cold stores resolved only once for todo candidates
+  {
+    const SD = Number.MAX_SAFE_INTEGER
+    const rwState = (more = {}) => ({ held: 'agent', reason: 'delegated', wake: T + 3_600_000, work_until: T + 1_800_000, ...more })
+    const todoRec = (id, name, state, more = {}, todoer = undefined) => rec(id, name, {
+      tags: ['#todo'],
+      tagsVisible: ['#todo'],
+      global_store: { ...(state ? { _agent: { state } } : {}), ...(todoer ? { _todoer: todoer } : {}) },
+      ...more,
+    })
+    const rwOnly = todoRec('rw1', '#rw/one', rwState({ wake: T + 1_800_000 }))
+    const rwOverlapRun = todoRec('rw4', '#rw/run', rwState(), { running: true, status: 'step 2' })
+    const rwOverlapRunBlank = todoRec('rw5', '#rw/runblank', rwState(), { running: true, status: '' })
+    const rwOverlapAct = todoRec('rw6', '#rw/act', rwState(), { acting: 'claude: editing' })
+    const rwExcluded = [
+      todoRec('ex1', '#ex/exact', rwState({ work_until: T })),
+      todoRec('ex2', '#ex/past', rwState({ work_until: T - 1 })),
+      todoRec('ex3', '#ex/over', rwState({ work_until: T + 7_200_000 })),
+      todoRec('ex4', '#ex/nan', rwState({ work_until: NaN })),
+      todoRec('ex5', '#ex/inf', rwState({ work_until: Infinity })),
+      todoRec('ex6', '#ex/owner', rwState({ held: 'owner', parent: 'p1' })),
+      todoRec('ex7', '#ex/proj_q', rwState({ project: true, reason: 'question' })),
+      todoRec('ex8', '#ex/proj_b', rwState({ project: true, reason: 'blocked' })),
+      todoRec('ex9', '#ex/proj_g', rwState({ project: true, reason: 'budget' })),
+      todoRec('ex10', '#ex/sd_wake', rwState({ wake: SD, work_until: T + 600_000 })),
+      todoRec('ex11', '#ex/sd_until', rwState({ wake: 1e20, work_until: SD })),
+      todoRec('ex12', '#ex/sd_todoer', rwState(), {}, { snoozed: SD }),
+      todoRec('ex13', '#ex/menu', rwState(), { tags: ['#todo', '#menu'] }),
+      rec('ex14', '#ex/nontodo', { tags: ['#note'], tagsVisible: ['#note'], global_store: { _agent: { state: rwState() } } }),
+    ]
+    const mixed = [rwOnly, rwOverlapRun, rwOverlapRunBlank, rwOverlapAct, ...rwExcluded]
+    let textReads = 0
+    const wrappedCalls = []
+    const origItemFn = ctx._item
+    const coldTodo = rec('cold1', '#rw/cold', { tags: ['#todo'], tagsVisible: ['#todo'] })
+    const coldNonTodo = rec('cold2', '#note/cold', { tags: ['#note'], tagsVisible: ['#note'] })
+    Object.defineProperty(coldNonTodo, 'text', { get() { textReads++; return '#todo fake text' } })
+    const cachedTodo = todoRec('cached1', '#rw/cached', rwState())
+    ctx._item = ref => {
+      wrappedCalls.push(ref)
+      if (ref == 'cold1') {
+        coldTodo.global_store = { _agent: { state: rwState() } }
+        return { _global_store: coldTodo.global_store }
+      }
+      return null
+    }
+    let coldPass1Count, coldPass2Rows, coldWrapped1, coldWrapped2
+    try {
+      coldPass1Count = status_count([coldNonTodo, cachedTodo, coldTodo], T)
+      coldWrapped1 = [...wrappedCalls]
+      wrappedCalls.length = 0
+      coldPass2Rows = status_rows([coldNonTodo, cachedTodo, coldTodo], Infinity, undefined, undefined, T)
+      coldWrapped2 = [...wrappedCalls]
+    } finally {
+      ctx._item = origItemFn
+    }
+
+    check(
+      'sparkle reported work: count and menu agree, overlap once with live priority, report-only labelled "work reported", exclusions dropped, and cold stores resolved once for todo candidates',
+      [
+        status_count(mixed, T),
+        status_rows(mixed, Infinity, undefined, undefined, T),
+        status_count(mixed, T + 1_800_000),
+        status_rows(mixed, Infinity, undefined, undefined, T + 1_800_000).map(r => r.text),
+        [coldPass1Count, coldPass2Rows.map(r => r.text), coldWrapped1, coldWrapped2, textReads],
+      ],
+      [
+        4,
+        [
+          { id: 'rw1', target: false, text: '#rw/one: work reported' },
+          { id: 'rw4', target: false, text: '#rw/run: step 2' },
+          { id: 'rw5', target: false, text: '#rw/runblank: running' },
+          { id: 'rw6', target: false, text: '#rw/act: claude: editing' },
+        ],
+        3,
+        ['#rw/run: step 2', '#rw/runblank: running', '#rw/act: claude: editing'],
+        [2, ['#rw/cached: work reported', '#rw/cold: work reported'], ['cold1'], [], 0],
+      ]
+    )
+  }
   const sparkle_title = (shown_words, lines, statuses) => {
     ctx.__args = { shown: shown_words, lines, statuses }
     return vm.runInContext(
@@ -3907,6 +3988,35 @@ if (realMarked) {
           [true, true],
           [false, false, '1'],
         ])
+
+      // reported outside work in live controller: badge & menu agree with overlap once, converge after existing ticks
+      {
+        const baseT = clock.now
+        const rwState = { held: 'agent', reason: 'delegated', wake: baseT + 3_600_000, work_until: baseT + 1_800_000 }
+        win.__items = [
+          { id: 'rw-rep', name: '#todo/rep', text: '', running: 0, status: '', acting: '', target: false, tags: ['#todo'], tagsVisible: ['#todo'], global_store: { _agent: { state: rwState } } },
+          { id: 'rw-ov', name: '#todo/ov', text: '', running: 1, status: 'step 1', acting: '', target: false, tags: ['#todo'], tagsVisible: ['#todo'], global_store: { _agent: { state: rwState } } },
+        ]
+        bOwn.tasks.sparkle.fn()
+        const rwInitBadge = [badge1?.hidden, badge1?.textContent]
+        bNode.fire('click')
+        const statusTexts = () => parts('menu')[0].children.filter(c => c.dataset.vaultStatus).map(c => c.textContent)
+        const rwInitMenu = statusTexts()
+        clock.now = baseT + 1_800_000
+        status._global_store._status.hosts = at(clock.now - 1000)
+        bOwn.tasks.status.fn()
+        const rwMenuAfter = statusTexts()
+        bOwn.tasks.sparkle.fn()
+        const rwBadgeAfter = [badge1?.hidden, badge1?.textContent]
+        bNode.fire('click')
+        clock.now = baseT
+        status._global_store._status.hosts = at(clock.now - 1000)
+        check(
+          'sparkle badge controller: reported work overlaps once with live priority and converges after existing ticks',
+          [rwInitBadge, rwInitMenu, rwMenuAfter, rwBadgeAfter],
+          [[false, '2'], ['#todo/rep: work reported', '#todo/ov: step 1'], ['#todo/ov: step 1'], [false, '1']]
+        )
+      }
 
       // ends -> badge removed, tooltip back to offer title alone
       win.__items = []

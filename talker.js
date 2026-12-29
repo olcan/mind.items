@@ -4371,6 +4371,7 @@ function _talker_create() {
   leaveBtn.textContent = _TALKER_POCKET_LEAVE_LABEL
   leaveBtn.setAttribute('aria-label', _TALKER_POCKET_LEAVE_ARIA)
   leaveBtn.setAttribute('_clickable', '')
+  leaveBtn.setAttribute('data-haptic', 'off')
 
   cover.appendChild(coverInfoEl)
   cover.appendChild(leaveBtn)
@@ -6643,6 +6644,7 @@ function _talker_create() {
       if (typeof statusEl.removeAttribute == 'function') {
         for (const a of ['role', 'tabindex', 'aria-expanded', 'aria-label', 'title']) statusEl.removeAttribute(a)
       }
+      headEl.removeAttribute?.('data-haptic')
     }
     const clearTranscriptView = () => {
       reviewNoteEl.remove()
@@ -6709,6 +6711,7 @@ function _talker_create() {
     const nav = targetNav(st)
     targetEl.textContent = wideMode ? _talker_short_target(fullTarget) : fullTarget
     targetEl.className = nav ? 'talker-target tappable' : 'talker-target'
+    targetEl.setAttribute?.('data-haptic', nav ? 'tap' : 'off')
     if (wideMode) targetEl.setAttribute('title', nav ? 'Go to ' + fullTarget : fullTarget)
 
     const hasQuote = _talker_is_valid_quote(st.quote)
@@ -6816,6 +6819,7 @@ function _talker_create() {
           (reviewable ? ' tappable' : '')
       }
       if (reviewable) {
+        headEl.setAttribute?.('data-haptic', 'tap')
         statusEl.setAttribute('role', 'button')
         statusEl.setAttribute('tabindex', '0')
         statusEl.setAttribute('aria-expanded', transcriptOpen ? 'true' : 'false')

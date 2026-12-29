@@ -1,24 +1,88 @@
 const _todoer = _item('$id')
+const _todoer_hash = _todoer?.deephash
 
 // HOW THE LISTS BEHAVE, in the words the item's text had until 2026-11-25 (the owner: "its
 // visible text should be simplified significantly"). The text now has the short version and
 // the two tables the commands' and the macro's forms; this is the reference:
+// Blank lines split this block so js_table() does not repeatedly rescan it as one attached comment.
+
 // - Delegate a todo to the vault agent by dragging it to the widget's agent bin (or `/delegate`;
 //   `/delegate text` creates `#todo text` and delegates it, a `#todo` first word kept as written);
 //   it moves to the delegated list below the main one, and comes back when the agent hands it back
 //   (design: the vault's `notes/design/mind_task_agents.md`); a delegated row's mark shows its
 //   bare age (with a drawn clock, in the snooze orange, when a wake is armed) and carries the full status line first in its tooltip.
+
 // - A pinned item created before the delegated list exists shows only the main widget: add
 //   `todoer_widget({delegated: true})` below it (new pins carry both).
+
 // - A todo whose first line holds a standalone point token (`3p`, `+3p`, `-2p`, `0.5p`, `0p`;
 //   first token on line 1 alone) shows a small score mark (`+3`, `-2`, `0`; pastel green for
 //   positive, pastel red for negative, untinted for zero) on its row (with the score token omitted
 //   from the row's words while the item text stays untouched) and at the upper right of its
 //   targeted item (beside the snooze time when snoozed, or alone when not).
+
+// - `#site #todo Choose a site #decision` (trailing `#decision` on line 1, or before a final score)
+//   shows a decision pill (a violet fork glyph, with `decision` as its title) and ranks ahead of
+//   same-day scored outcomes. An optional whitespace-delimited `(stake:<num>)` or
+//   `(stake:<num>,odds:<pct>%)` group immediately before `#decision` on line 1 — lowercase `stake:`
+//   with an unsigned finite decimal of at most two fractional digits (`0`, `0.3`, `0.34`, `1.20`)
+//   up to ceiling `900719925474.09` (requiring safe `hundredths * 100` so integer `stake * chance`
+//   stays safe), optional `,odds:<pct>%` with a whole percentage `0`–`100`, no internal spaces, no
+//   duplicate or conflicting group, outside masked code/links/tags/inert/comments — shows the
+//   stake formatted to two fractional digits beside the fork (accessible name `Decision stake 0.49
+//   points`), shows `odds` when present as a second `.score` mark beside it (`14%`, `role="img"`,
+//   title and accessible name `14 percent chance of coming up`; no second mark without `odds`),
+//   omits the accepted group from row words alone, and ranks measured decisions by descending
+//   integer `stake * chance` (100% when `odds` omitted, explicit 0% kept) then descending plain
+//   `stake` ahead of bare decisions within each local return day. Quote handling is conservative
+//   (no prose quotation parser): a directly quoted group is rejected, and an earlier unmasked
+//   standalone `(stake:...)` or `(odds:...)` on line 1 counts as a duplicate (use inline code for
+//   examples). Any malformed, signed, out-of-range, duplicate, conflicting, misplaced, or unbuilt
+//   group leaves the decision bare under the legacy interpretation, keeping its literal text in
+//   the item (shown on the row only when the original snippet includes it, while a prefix row
+//   still ends at `#todo` and preserves its prefix side).
+
+// - `#todo Will the permit arrive? (ask:0.20,swing:1.20)` (a whitespace-delimited
+//   `(ask:<num>,swing:<num>)` pair at the trimmed end of line 1 on a todo that holds neither a
+//   point score nor a decision and no actual line-1 `#decision` tag — lowercase keys, fixed order,
+//   unsigned finite decimals with at most two fractional digits up to ceiling `900719925474.09` on
+//   each field, no internal spaces, no earlier conflicting `(ask|swing|stake|odds):` opener on the
+//   masked prefix, same blocked lines, HTML exclusions, and masking as the stake reader) joins the
+//   scored snoozed half even at zero (`0/0`), omits the accepted pair from row words alone, paints
+//   two `.score` marks in every widget where the todo appears (`mark.score.ask` `? 0.20`,
+//   `role="img"`, `Question, value of knowing 0.20 points`, followed by `mark.score.swing` `1.20`,
+//   `role="img"`, `Swing 1.20 points`), and ranks in the scored snoozed list with measured
+//   decisions by integer `ask * 100` descending then plain `swing` descending (no type preference
+//   on exact ties). Exception to date-first: a question snoozed with the exact `SNOOZE_SOMEDAY`
+//   sentinel (`Number.MAX_SAFE_INTEGER`) ranks above every dated day (including overdue dates),
+//   while dated questions keep their local day, ordinary Someday rows stay behind dated days, and
+//   mixed, unscored, delegated, and main order stay unchanged. Invalid, partial, vetoed, or
+//   mixed-role pairs stay literal wherever the original snippet includes them.
+
+// - `#todo Open on time 3p (pull:+0.63,for:lease)` (a whitespace-delimited
+//   `(pull:<num>,for:<name>)` group at the trimmed end of line 1 on a scored outcome, `0p`
+//   included, with a single surviving unmasked point token, no decision or actual line-1
+//   `#decision` tag, and no earlier conflicting `(pull|for|ask|swing|stake|odds):` opener on the
+//   masked prefix — lowercase keys in order, no internal spaces, optional ASCII sign and decimal
+//   with at most two fractional digits up to ceiling `900719925474.09` within the points
+//   magnitude after rounding to hundredths (`|score| >= (c - 0.5) / 100`), and `for:` lowercase
+//   ASCII words separated by single
+//   hyphens up to 40 characters total with the whole word `vs` reserved) omits the accepted group
+//   from row words alone and paints `mark.score.pull` (`Δ +0.63`, `Δ -0.63`, or `Δ 0.00`,
+//   `role="img"`, accessible name `Pull plus 0.63 points toward lease`, `Pull minus 0.63 points
+//   away from lease`, or `Pull for lease, 0.00 points`) before the paired points mark (`role="img"`,
+//   `Score plus 3 points` / `Score minus 3 points` / `Score 0 points`) in every widget where the
+//   outcome appears. A positive pull favors the named option over one fixed rival, a negative pull
+//   favors the rival (away from the named option), and `0.00` is neutral; `Δ` always means the
+//   difference between choices, never a change since a last run. Display-only: membership, rank
+//   (descending signed points), saved order, selection, logs, and the target badge stay unchanged;
+//   rejected groups stay literal wherever the original snippet includes them.
+
 // - Snooze a todo by dropping it on the widget's snooze bin and picking a time; a snoozed list
 //   (`todoer_widget({snoozed: true})`, optionally filtered with `scored: true` or `scored: false`)
 //   shows them until their time, each row starting with a coarse mark of the time left in the
-//   snooze orange (rounded up, `3y9d` or `3y` beyond a year, tooltip giving the end time; a
+//   snooze orange (rounded up, `3y9d` or `3y` beyond a year, `∞` for someday with `someday` as
+//   its tooltip and accessible name, tooltip giving the end time for dated snoozes; a
 //   targeted snoozed todo shows the same mark above its item), and a drop on its
 //   snooze bin brings one back now. A snoozed todo comes back at its time: within about a second while the
 //   account's most recently used tab (the one that brings todos back) is visible, within about a
@@ -36,8 +100,10 @@ const _todoer = _item('$id')
 //   todo you bring back by hand, or one the agent hands back before its time (on a device that sees
 //   the hand-back before then), shows no such notification. The snooze dialog opens with the last
 //   choice lit (kept on this device), so `s` then `Enter` repeats it.
+
 // - A group of todos goes to "someday" at one press of a link in the group's own todo:
 //   `snooze_group` (below) says which todos are a group's, and gives the link's form.
+
 // - `/notify on` asks for desktop notifications when a task comes back to the main list waiting on
 //   you (`question`, `blocked`, `proposal`, `budget`, `done`), when a vault or task chat gets the
 //   agent's reply (`reply`), and when an agent creates or edits an item with the item tool (`item`,
@@ -63,6 +129,7 @@ const _todoer = _item('$id')
 //   `/notify` shows the setting and this device's permission. After an update of this item, reload
 //   every open tab that takes part: a tab keeps the notifier and click listener it started with
 //   until then.
+
 // - A vault or task chat whose last turn is the agent's reply (since this list began in the
 //   account) shows in the main list with a `reply` bell, its name and the reply's first line. Click
 //   the row to open the chat, or click the bell (or drop the row on the done bin) to clear the row
@@ -71,6 +138,7 @@ const _todoer = _item('$id')
 //   are for todos and put the row back (add `#todo` after the chat's name to make it one). A chat
 //   that became a todo shows the start of its first user turn after its name, and selecting its row
 //   marks that stretch on the item for editing.
+
 // - A non-todo item an agent wrote with the item tool (past this kind's baseline in the account,
 //   within the stamp map's latest hundred items) shows in the main list with an `item` bell, its
 //   name and its first line until cleared (`b`, the bell, or the done bin), edited, or evicted by
@@ -80,11 +148,13 @@ const _todoer = _item('$id')
 //   while tags, markdown links, addresses, and markup stay plain text (wiki links skip inline code
 //   on todo rows too, decided before clipping and left opaque to later passes); an `item` row's
 //   line stays plain text.
+
 // - A todo that came up for you carries a bell with its kind (its reason in the main list, or
 //   `checkin` on a delegated todo whose agent checked in while going on working). The bell stays
 //   even after a check-in's marker returns to working; click the bell to clear it while keeping the
 //   row (delegating or snoozing clears it too), and it rings again if the todo comes up another
 //   time; a ringing bell unsnoozes a snoozed todo (primary tab, no unsnooze reminder).
+
 // - Selecting a listed item — or any todo whose list is not on the page — shows buttons for its
 //   list's bins (and its bell, where it carries one; a reply's row shows only **up**, **down**, and
 //   its **bell**, with none of the bins' buttons, telling a notification from a todo — dropping it
@@ -102,6 +172,7 @@ const _todoer = _item('$id')
 //   row; with no row on the page, the todo stays selected and its buttons update for its list now).
 //   Dropping a row on a bin or the do-not-disturb row no longer selects a neighbour (since 2026-12-07);
 //   after a deletion the app itself still backs the box up to the parent's label, or clears it.
+
 // - **Up** and **down** buttons show whenever a mounted list holds a row — also with no selection
 //   and for a selected item without a row (beside its **history** button where it has one, since
 //   2026-12-07) — and plain **`k`** and **`j`** do the same when no field has the focus: they cycle
@@ -116,6 +187,7 @@ const _todoer = _item('$id')
 //   the pusher has a destination), and **`u`** takes it back from the agent. Because a
 //   waiting row has no bin buttons, none of the bin keys (`a`, `d`, `s`, `x`, `u`) act on it and
 //   **`b`** clears it; any key it does not take goes on to any prior key hook.
+
 // - With a second window of the app open, **`w`** (or the two-panes button) links them: a window
 //   without a target stays the list, keeping its query and scroll while marking the row of the item
 //   the other window shows and acting on it through its buttons and keys; a window with a target
@@ -127,6 +199,7 @@ const _todoer = _item('$id')
 //   finalizes a new step even from a typed, unfinalized target) and shows the item in the other;
 //   if neither has a target, the window selected in stays the list. **`w`** in either window ends
 //   the link.
+
 // - **`z`** (or the moon button) toggles do-not-disturb for THIS device (`{ on, at }` in
 //   `localStorage` keyed by account; nothing written to the mode's own account store; sibling
 //   windows follow via `storage` and fresh decision reads; the moon button asks for the direction
@@ -150,6 +223,7 @@ const _todoer = _item('$id')
 //   The owner's own todos, edits, take-backs, and
 //   refused/failed delegations stay shown. The unsnooze sweep runs normally; automatic desktop
 //   alerts are suppressed here without replay.
+
 // - Voice (experimental): offered when `window._voice` is a function and the selected item has a
 //   spoken inert section read from the app's cached scan (`window.__item(id).vaultScan.candidates`).
 //   A valid section is a candidate with `canonical === true` and a string `value`, using that
@@ -234,6 +308,7 @@ const _todoer = _item('$id')
 //   reading of `_voice_target()`, `window._voice_section(id, value)` returns the visible
 //   `[data-vault-marker]` frame whose unique canonical `_voice_cands` value matches `value` (or
 //   `null`, setting nothing), and `window._voice_section.visible(el)` checks drawn visibility.
+
 // - Voice chat (experimental): active while `window._voice_talk` is a function. `_talk_kind(item)` uses
 //   `chatty` (`window._customize_child(item, label + '/0 ')` returns a non-empty string — a todo, a vault
 //   chat, or any other uniquely named item meeting the hook's conditions) and `named`
@@ -295,6 +370,7 @@ const _todoer = _item('$id')
 //   (case-insensitively at segment boundaries, duplicates included, keeping it off redraws), else returns
 //   `window._customize_child(item, childPrefix)` when that is a non-empty string (todos, vault chats, and
 //   uniquely named plain items accepted by the hook), else `null` (also when the hook is missing or throws).
+
 // - Notification talk action (experimental): on `reg.showNotification` while the confirmed worker advertised
 //   `talk: true` (`window._notification_click_talk === true`), `window._voice_talk` is a function with both
 //   `supportsText === true` and `supportsBackgroundText === true`, the notebook is writable (`window._readonly`
@@ -335,6 +411,7 @@ const _todoer = _item('$id')
 //   `talk`, `done`, `bell`, and `snooze` all check `window._notification_click_quiet_actions` when it is an array
 //   (falling back to `window._notification_click_talk === true` for `talk` alone against older workers or
 //   pages from before the per-action handshake); `snooze` is the one entry in that list that focuses.
+
 // - Second notification action button: on `reg.showNotification`, for a saved item in a writable notebook,
 //   at most one button follows `talk` (or stands alone when `talk` is not offered; two buttons max), only when
 //   all three of worker, page handshake, and list advertise that action in `quietActions`, matching the rendered
@@ -371,6 +448,7 @@ const _todoer = _item('$id')
 //   item in worker discovery (`canHandle: false`), at worker receipt (no selection or ack, whether live or
 //   replayed), and before selection in page-owned `_notify_click`; clicks for the same item (matched by `saved_id`,
 //   or local `id` when unsaved) are taken as before.
+
 // - Version pairings for the second button: `Snooze`, `Done`, and `Clear bell` are offered only when the confirmed
 //   worker lists the action in `quietActions` and the reloaded page forwards it onto `window`; under the talk-only
 //   worker or an un-reloaded page from before the per-action handshake none of the three buttons is shown, whereas
@@ -408,7 +486,7 @@ function _extract_template_options(options = {}) {
 // drag-and-drop widget macro
 // | `todoer_widget()` | the main list
 // | `todoer_widget({delegated: true})` | the todos the vault agent holds
-// | `todoer_widget({snoozed: true})` | the snoozed todos, until their time (add `scored: true` or `false` to split scored and unscored)
+// | `todoer_widget({snoozed: true})` | the snoozed todos, until their time, each row starting with its time-left mark (`∞` for someday; add `scored: true` for Someday `(ask:0.20,swing:1.20)` questions above dated days, then local day first, then questions and measured decisions (`(ask:0.20,swing:1.20)` at end of line 1, or `(stake:0.49)` / `(stake:0.49,odds:14%)` before `#decision` on line 1, by value of knowing or stake times chance descending — 100% when odds omitted, explicit 0% kept — then swing or plain stake descending, then bare `#decision`), then scored outcomes by descending points — an outcome ending in `(pull:+0.63,for:lease)` on line 1 (signed up to 2 decimals within the points magnitude after rounding to hundredths, lowercase hyphen-separated ASCII words up to 40 chars without `vs`) shows `Δ +0.63` before its points with the same order, where `+` favors the named option, `-` favors its rival, and `Δ` is a difference between choices, never a change since a last run; or `scored: false` for unscored)
 // | `height`, `style`, `styles`, `classes` | the widget's size and look
 // | `tags`, `storage_key` | only the todos that carry these tags too; the name a list's order is saved under
 function todoer_widget(options = {}) {
@@ -603,6 +681,7 @@ function _widget_options(options = {}, strict = true) {
 
 function __render(widget, widget_item) {
   if (!widget) fatal(`invalid/missing widget`)
+  if (widget_item.id && typeof _exists == 'function' && !_exists(widget_item.id)) return
   // if ANY widget on the page is dragging, set the flag and return to avoid breaking the drag
   // (2026-09-25; before, only the dragging widget's own render waited): Sortable 1.15 keeps the
   // drag's state (the dragged row, its ghost and clone, the root list) in variables shared by
@@ -635,6 +714,8 @@ function __render(widget, widget_item) {
   // without leaving half-built columns lacking `sortable`
   const options = widget_item.store[widget.id]?.options ?? {}
   const { tags, snoozed, delegated, storage_key, scored } = _widget_options(options)
+  const is_main = !snoozed && !delegated
+  const render_now = Date.now()
   delete widget._renderOwed
   // THE READER'S PLACE (2026-12-19): the rebuild below can change the list's height, and WebKit
   // does not anchor scroll in a scrolling body (the app's default scroller), so what is read BELOW
@@ -647,14 +728,15 @@ function __render(widget, widget_item) {
   // alone: their bottoms say nothing of the reader
   const scroller = (typeof window != 'undefined' ? window._scroller?.() : null) ?? document.body
   const on_body = scroller === document.body
-  const bottom_before =
+  const prev_storage_key = widget._storage_key
+  const shown_single_col =
     on_body &&
     !widget._heightHeld &&
-    widget._storage_key !== undefined &&
-    widget.closest?.('.column:not(.hidden):not(.multi-column)') &&
+    prev_storage_key !== undefined &&
+    !!widget.closest?.('.column:not(.hidden):not(.multi-column)') &&
     !widget.closest('.super-container.hidden')
-      ? widget.getBoundingClientRect?.()?.bottom
-      : undefined
+  const widget_rect_before = shown_single_col ? widget.getBoundingClientRect?.() : undefined
+  const bottom_before = widget_rect_before?.bottom
   // on the owner's phone the page still seemed to shift under a moving finger (2026-12-19:
   // "it seems to work if i'm not scrolling, if i'm scrolling it seems to still shift under my
   // finger"). while scrolling is detected on Body, a list wholly above the reader holds its prior
@@ -662,6 +744,167 @@ function __render(widget, widget_item) {
   // the scroll) and requests the correction once scrolling rests (see _hold_height)
   const scrolling = on_body && typeof _reader_scrolling == 'function' && _reader_scrolling() // (starts the watch)
   if (scrolling && bottom_before <= 0) _hold_height(widget, getComputedStyle(widget).height)
+  // PARTIAL-LIST ROW ANCHOR (2026-12-29): on Body alone, for a previously drawn unheld main list
+  // whose own .list box crosses the visible top while the page and reader are at rest, capture
+  // the topmost intersecting row (including a clipped row) in layout-viewport CSS px and apply one
+  // synchronous residual adjustment after final sorting, clamped to [_page_top(), maxScroll]
+  const read_viewport = () => {
+    if (typeof window == 'undefined') return null
+    const vv = window.visualViewport
+    if (!vv) return null
+    const inner_h = window.innerHeight
+    const doc_w = document.documentElement?.clientWidth
+    const { offsetTop, offsetLeft, height, width, scale } = vv
+    if (
+      !Number.isFinite(offsetTop) ||
+      !Number.isFinite(offsetLeft) ||
+      !Number.isFinite(height) ||
+      !Number.isFinite(width) ||
+      !Number.isFinite(scale) ||
+      !Number.isFinite(doc_w) ||
+      !Number.isFinite(inner_h)
+    ) return null
+    if (!(height > 0) || !(width > 0) || !(doc_w > 0) || !(inner_h > 0) || Math.abs(scale - 1) > 0.01) return null
+    if (Math.abs(offsetTop) >= 1 || Math.abs(offsetLeft) >= 1) return null
+    if (Math.abs(doc_w - width) >= 1 || Math.abs(inner_h - height) > 24) return null
+    return { top: offsetTop, bottom: offsetTop + height, left: offsetLeft, width, height, scale }
+  }
+  const read_scroll_bounds = () => {
+    if (typeof window == 'undefined' || typeof window._page_top != 'function') return null
+    const min = window._page_top()
+    const sh = document.body?.scrollHeight
+    const ch = document.body?.clientHeight
+    const cur = document.body?.scrollTop
+    if (!Number.isFinite(min) || min < 0 || !Number.isFinite(sh) || !Number.isFinite(ch) || !(ch > 0) || !Number.isFinite(cur)) return null
+    const max = sh - ch
+    if (!(max >= min) || cur < min || cur > max) return null
+    return { min, max, cur }
+  }
+  const can_row_anchor = now => {
+    if (!shown_single_col || !is_main || prev_storage_key !== storage_key || !(bottom_before > 0) || !(widget_rect_before?.top < 1)) return false
+    if (widget._heightHeld || !widget.closest?.('.column:not(.hidden):not(.multi-column)') || widget.closest('.super-container.hidden')) return false
+    if (typeof window == 'undefined' || typeof window._body_row_anchor_ready != 'function') return false
+    if (((window._scroller?.() ?? document.body) !== document.body) || (window._scroller_mode != null && window._scroller_mode !== 'body')) return false
+    if (document.visibilityState !== 'visible') return false
+    const live_scrolling = scrolling || (typeof _reader_scrolling == 'function' && _reader_scrolling())
+    if (live_scrolling || widget._orderAfterDrag || widget._dndRefused) return false
+    if (window._todoer_windows?.hold || window._todoer_scroll_hold) return false
+    if (window._todoer_touch_watch?.disarmed) return false
+    if (now - (window._todoer_last_release ?? 0) < 500) return false
+    if (window._modal_visible?.()) return false
+    if (window._popstate_scroll_pending || window._editor_change_pending) return false
+    if (window._last_reader_scroll_time > 0 && now - window._last_reader_scroll_time < 500) return false
+    const active_el = document.activeElement
+    if (
+      active_el &&
+      (active_el.isContentEditable ||
+        ['TEXTAREA', 'INPUT', 'SELECT', 'IFRAME'].includes(active_el.tagName) ||
+        active_el.closest?.('.editor'))
+    ) return false
+    let ready = false
+    try { ready = window._body_row_anchor_ready() === true } catch { return false }
+    return ready
+  }
+  let row_anchor = null
+  if (can_row_anchor(render_now)) {
+    const vp_before = read_viewport()
+    const bounds_before = vp_before ? read_scroll_bounds() : null
+    const prev_list = bounds_before
+      ? Array.from(widget.children ?? []).find(c => c.classList?.contains?.('list'))
+      : null
+    if (prev_list && !prev_list._todoer_touch_press) {
+      const list_rect = prev_list.getBoundingClientRect?.()
+      if (
+        list_rect &&
+        Number.isFinite(list_rect.top) &&
+        Number.isFinite(list_rect.bottom) &&
+        list_rect.height > 0 &&
+        list_rect.width > 0 &&
+        list_rect.top < vp_before.top &&
+        list_rect.bottom > vp_before.top
+      ) {
+        const prev_rows = Array.from(prev_list.children ?? [])
+        const n = prev_rows.length
+        const valid_box = r =>
+          !!r && Number.isFinite(r.top) && Number.isFinite(r.bottom) && r.height > 0 && r.width > 0
+        let anchor_idx = -1
+        let anchor_rect = null
+        if (
+          n > 0 &&
+          typeof document.elementFromPoint == 'function' &&
+          Number.isFinite(list_rect.left) &&
+          vp_before.width > 0
+        ) {
+          const hit_x = Math.max(
+            vp_before.left + 1,
+            Math.min(vp_before.left + vp_before.width - 2, list_rect.left + list_rect.width / 2)
+          )
+          const hit_y = vp_before.top + Math.min(1, vp_before.height / 2)
+          const hit_row = document.elementFromPoint(hit_x, hit_y)?.closest?.('.list-item-container')
+          if (hit_row && hit_row.parentElement === prev_list) {
+            let k = prev_rows.indexOf(hit_row)
+            if (k >= 0) {
+              let r = prev_rows[k].getBoundingClientRect?.()
+              if (valid_box(r) && r.bottom > vp_before.top && r.top < vp_before.bottom) {
+                let steps = 0
+                while (k > 0 && steps < 4) {
+                  const pr = prev_rows[k - 1].getBoundingClientRect?.()
+                  if (!valid_box(pr)) { k = -1; break }
+                  if (pr.bottom <= vp_before.top) break
+                  k--
+                  r = pr
+                  steps++
+                }
+                if (k === 0 || (k > 0 && steps < 4)) {
+                  anchor_idx = k
+                  anchor_rect = r
+                }
+              }
+            }
+          }
+        }
+        if (anchor_idx < 0 && n > 0) {
+          let lo = 0, hi = n - 1, bad = false, best_idx = -1, best_rect = null
+          while (lo <= hi) {
+            const mid = (lo + hi) >> 1
+            const r = prev_rows[mid].getBoundingClientRect?.()
+            if (!valid_box(r)) { bad = true; break }
+            if (r.bottom <= vp_before.top) lo = mid + 1
+            else { best_idx = mid; best_rect = r; hi = mid - 1 }
+          }
+          if (!bad && best_idx >= 0 && best_rect.top < vp_before.bottom) {
+            anchor_idx = best_idx
+            anchor_rect = best_rect
+          }
+        }
+        if (anchor_idx >= 0 && anchor_rect) {
+          const anchor_id = prev_rows[anchor_idx].getAttribute?.('data-id')
+          if (anchor_id) {
+            let anchor_count = 0
+            const prev_side = new Map()
+            for (let i = 0; i < n; i++) {
+              const id = prev_rows[i].getAttribute?.('data-id')
+              if (!id) continue
+              if (id === anchor_id) anchor_count++
+              else prev_side.set(id, (prev_side.get(id) ?? 0) | (i < anchor_idx ? 1 : 2))
+            }
+            if (anchor_count === 1) {
+              row_anchor = {
+                id: anchor_id,
+                top: anchor_rect.top,
+                vp_top: vp_before.top,
+                vp_left: vp_before.left,
+                vp_width: vp_before.width,
+                vp_height: vp_before.height,
+                vp_scale: vp_before.scale,
+                prev_side,
+              }
+            }
+          }
+        }
+      }
+    }
+  }
   widget.querySelectorAll(':is(.list,.bin)')?.forEach(col => {
     col.sortable.destroy() // important, prevents flickering, see note below
     col.remove()
@@ -694,11 +937,8 @@ function __render(widget, widget_item) {
 
   // console.debug(`rendering list ${storage_key} in ${widget.id} ...`)
 
-  // initialize this widget's set of todo items, storage key, and remembered unstored order in
-  // session-lived store (tracked PER WIDGET: two widgets on one pinned item can share a
-  // storage_key, such as two delegated widgets, while holding different rows; snoozed widgets
-  // do not save an order and record null as their key)
-  widget._storage_key = snoozed ? null : storage_key
+  // initialize per-widget membership and order state (delegated and snoozed do not save an order)
+  widget._storage_key = is_main ? storage_key : null
   widget_item.store._todoer ??= { items: {}, order: {}, was: {}, held: {}, held_timer: {} }
   widget_item.store._todoer.items ??= {}
   widget_item.store._todoer.order ??= {}
@@ -708,13 +948,18 @@ function __render(widget, widget_item) {
   const prev_members = widget_item.store._todoer.items[widget.id]
   const prev_timer = widget_item.store._todoer.held_timer[widget.id]
   const members = (widget_item.store._todoer.items[widget.id] = new Set())
+  const delegated_keys = delegated ? new Map() : null
+  const scored_rows = scored === true ? [] : null
   if (delegated) {
     widget._meta = members
-    widget._destroy = () => { delete widget._delegated; if (typeof _sync_item_meta == 'function') _sync_item_meta() }
+    widget._rerender = () => __render(widget, widget_item)
+    widget._destroy = () => { delete widget._delegated; delete widget._rerender; if (typeof _sync_item_meta == 'function') _sync_item_meta() }
     widget.setAttribute?.('_destroy', '')
-  } else delete widget._meta
+  } else {
+    delete widget._meta
+    delete widget._rerender
+  }
   const held_ids = (widget_item.store._todoer.held[widget.id] = new Set())
-  const is_main = !snoozed && !delegated
   const replies_omitted = is_main && tags.length == 1 && !_todoer.store?.reply_seen
   const dnd_val = _todoer.store?.dnd_suppress ? null : _dnd_sync()
   const dnd_on = !!(_todoer.store?.dnd_suppress || dnd_val?.on)
@@ -759,6 +1004,7 @@ function __render(widget, widget_item) {
       }
       const div = document.createElement('div')
       div.className = 'list-item'
+      div.setAttribute?.('data-haptic', 'tap')
       const [name, line, raw] = _waiting_parts(item, waits)
       // what this row shows (the reply or the write stamp), kept on the row: a clear made from it
       // (the bell, a bin) is of THIS one, also when a newer one has arrived while held or dragged
@@ -773,12 +1019,14 @@ function __render(widget, widget_item) {
         _link_waiting_wiki(line, raw)
       // the bell's own click clears the row (as its drop on the done bin does), not the row's
       const bell = div.querySelector?.('mark.waits')
-      if (bell)
+      if (bell) {
+        bell.setAttribute?.('data-haptic', 'tap')
         bell.onclick = e => {
           e.stopPropagation()
           e.preventDefault()
           if (_clear_waiting(item, key)) _rerender_todoer_widgets()
         }
+      }
       _wire_row_links(div)
       div.onclick = e => {
         e.stopPropagation() // do not propagate click to item
@@ -848,7 +1096,9 @@ function __render(widget, widget_item) {
     // read grammar view once for score parsing, optional snoozed scored-filter, and row snippet
     const raw = typeof item.read == 'function' ? item.read() : item.text
     const score = typeof _parse_score == 'function' ? _parse_score(raw) : null
-    if (snoozed && !delegated && scored !== null && (score != null) !== scored) continue
+    const decision = typeof _parse_decision == 'function' ? _parse_decision(item, raw, score) : null
+    const ask = typeof _parse_ask == 'function' ? _parse_ask(item, raw, score, decision) : null
+    if (snoozed && !delegated && scored !== null && (decision != null || score != null || ask != null) !== scored) continue
     // record if we have unsnoozed items to trigger a sort & save below
     if (item._global_store._todoer?.unsnoozed) have_unsnoozed = true
 
@@ -859,10 +1109,11 @@ function __render(widget, widget_item) {
     const pos = {}
     const orig_text = _extract_todo_snippet(item, orig_cut, raw, pos)
     if (!orig_text) continue // no todo tag found (should have logged error)
+    const pull = score && !decision && typeof _parse_pull == 'function' ? _parse_pull(raw, score, decision) : null
     const cut = {} // what the display snippet's truncation left out, read by the tooltip (_row_title)
     const text =
       typeof _display_snippet == 'function'
-        ? _display_snippet(raw, score, orig_text, orig_cut, pos, cut)
+        ? _display_snippet(raw, score, orig_text, orig_cut, pos, cut, decision, ask, pull)
         : (Object.assign(cut, orig_cut), orig_text)
     // a chat that became a todo: decided on the original snippet so score removal never changes
     // question detection or completion log text (see _row_question)
@@ -874,6 +1125,7 @@ function __render(widget, widget_item) {
     members.add(item.id)
     const div = document.createElement('div')
     div.className = 'list-item'
+    div.setAttribute?.('data-haptic', 'tap')
     const container = document.createElement('div')
     container.className = 'list-item-container'
     if (pending) container.setAttribute('data-pending', pending.kind) // the overlay, until acked
@@ -904,7 +1156,9 @@ function __render(widget, widget_item) {
     // child's parent. the done bin logs the row's text under those lines, as it always has
     const snooze_store = snoozed ? item._global_store?._todoer : null
     const snoozed_until = snooze_store?.snoozed
-    const snoozed_at = snoozed ? (_is_someday(snoozed_until) ? 'someday' : new Date(snoozed_until).toLocaleString()) : ''
+    const snoozed_someday = snoozed && _is_someday(snoozed_until)
+    const snoozed_date = snoozed && !snoozed_someday ? new Date(snoozed_until) : null
+    const snoozed_at = snoozed ? (snoozed_someday ? 'someday' : snoozed_date.toLocaleString()) : ''
     const first_lines =
       (snoozed ? snoozed_at + '\n' : '') +
       (parent ? `child of ${parent}\n` : '')
@@ -981,6 +1235,7 @@ function __render(widget, widget_item) {
     if (rings) {
       const bell = document.createElement('mark')
       bell.className = 'waits'
+      bell.setAttribute?.('data-haptic', 'tap')
       bell.innerText = rings
       bell.title = `${rings}: came up for you; click the bell to clear it`
       const came_up = state.surfaced // the count this bell shows: its click clears that one
@@ -993,48 +1248,165 @@ function __render(widget, widget_item) {
       div.prepend(bell, ' ')
     }
 
-    if (score) {
+    if (ask) {
+      const swing = document.createElement('mark')
+      swing.className = 'score swing'
+      swing.textContent = ask.swing_text
+      swing.title = `Swing ${ask.swing_text} points`
+      swing.setAttribute('role', 'img')
+      swing.setAttribute('aria-label', swing.title)
+      div.prepend(swing, ' ')
       const pill = document.createElement('mark')
-      pill.className = score.value > 0 ? 'score pos' : score.value < 0 ? 'score neg' : 'score'
-      pill.textContent = score.text
-      pill.title = `score: ${score.text}`
+      pill.className = 'score ask'
+      pill.textContent = `? ${ask.text}`
+      pill.title = `Question, value of knowing ${ask.text} points`
+      pill.setAttribute('role', 'img')
+      pill.setAttribute('aria-label', pill.title)
       div.prepend(pill, ' ')
+    } else if (decision || score) {
+      if (decision?.stake?.odds != null) {
+        const odds = document.createElement('mark')
+        odds.className = 'score'
+        odds.textContent = `${decision.stake.odds}%`
+        odds.title = `${decision.stake.odds} percent chance of coming up`
+        odds.setAttribute('role', 'img')
+        odds.setAttribute('aria-label', odds.title)
+        div.prepend(odds, ' ')
+      }
+      const pill = document.createElement('mark')
+      pill.className = decision ? 'score decision' : score.value > 0 ? 'score pos' : score.value < 0 ? 'score neg' : 'score'
+      // a bare decision's pill carries no text (the widget's style draws its fork glyph); a
+      // measured decision shows its formatted stake beside the fork with a full accessible name
+      pill.textContent = decision ? (decision.stake ? ' ' + decision.stake.text : '') : score.text
+      pill.title = decision
+        ? decision.stake
+          ? `Decision stake ${decision.stake.text} points`
+          : 'decision'
+        : pull
+          ? score.value > 0
+            ? `Score plus ${score.value} points`
+            : score.value < 0
+              ? `Score minus ${-score.value} points`
+              : 'Score 0 points'
+          : `score: ${score.text}`
+      if (decision || pull) {
+        pill.setAttribute('role', 'img')
+        pill.setAttribute('aria-label', pill.title)
+      }
+      div.prepend(pill, ' ')
+      if (pull) {
+        const mark = document.createElement('mark')
+        mark.className = 'score pull'
+        mark.textContent = pull.value > 0 ? `Δ +${pull.text}` : pull.value < 0 ? `Δ -${pull.text}` : `Δ ${pull.text}`
+        const spoken = pull.for_name.replace(/-/g, ' ')
+        mark.title =
+          pull.value > 0
+            ? `Pull plus ${pull.text} points toward ${spoken}`
+            : pull.value < 0
+              ? `Pull minus ${pull.text} points away from ${spoken}`
+              : `Pull for ${spoken}, ${pull.text} points`
+        mark.setAttribute('role', 'img')
+        mark.setAttribute('aria-label', mark.title)
+        div.prepend(mark, ' ')
+      }
     }
 
     if (delegated) {
       const updated = state?.updated
-      const age_now = Date.now()
-      const bare_age = _age(updated, age_now)
+      const bare_age = _age(updated, render_now)
       const wake_at = state?.wake
-      const wake_suffix = _wake_suffix(wake_at, age_now)
+      const valid_wake = typeof wake_at == 'number' && Number.isFinite(wake_at) && wake_at > 0 && !_is_someday(wake_at) ? wake_at : null
+      const wake_suffix = _wake_suffix(wake_at, render_now)
       const prefix = bare_age + _stats_suffix(state?.stats)
       const details = _age_title(updated, state?.stats, wake_at)
       const age = document.createElement('mark')
-      // bare age in the row (with a drawn clock via .wake::after when a wake is armed, and `busy`
-      // beside it while an agent is at work on the item: _busy); full status line first in the tooltip
-      age.className = wake_suffix ? (_busy(item) ? 'age wake busy' : 'age wake') : 'age'
+      // bare age in the row (with clock + countdown span inside .wake when a wake is armed, and
+      // `busy` beside it while an agent is at work on the item: _busy); full status line first in the tooltip
+      const until = valid_wake != null ? _work_until(item, render_now, state) : 0
+      const busy = _busy(item, render_now, state, until)
+      age.className = wake_suffix ? (busy ? 'age wake busy' : 'age wake') : 'age'
       age.innerText = bare_age
+      age._busy = busy
+      age._rings = !!rings
       age.title = prefix + wake_suffix + '\n' + details
-      if (wake_suffix) age._wake_title = now => prefix + _wake_suffix(wake_at, now) + '\n' + details
+      if (wake_suffix) {
+        const left = document.createElement('span')
+        left.className = 'wake-left'
+        left.textContent = busy ? '' : ' ' + _wake_left(wake_at, render_now)
+        age.appendChild(left)
+        age._wake_left_el = left
+        age._wake_at = wake_at
+        age._wake_title = now => prefix + _wake_suffix(wake_at, now) + '\n' + details
+      }
+      if (until) age._work_until = until
       div.prepend(age, ' ')
+      const local_fresh = pending?.kind == 'delegate'
+      const raw_fresh = local_fresh ? pending.at : state?.held == 'agent' ? state.fresh_at : null
+      const fresh_at = typeof raw_fresh == 'number' && Number.isFinite(raw_fresh) && raw_fresh > 0 ? raw_fresh : null
+      const fresh = local_fresh || fresh_at != null
+      const turn_open = state?.held == 'agent' && state.turn_open === true
+      delegated_keys.set(container, {
+        group: fresh ? -1 : rings ? 0 : busy || turn_open ? 1 : 2,
+        fresh_at,
+        surfaced_at: typeof state?.surfaced_at == 'number' && Number.isFinite(state.surfaced_at) && state.surfaced_at > 0 ? state.surfaced_at : null,
+        wake: valid_wake,
+        updated: typeof updated == 'number' && Number.isFinite(updated) && updated > 0 ? updated : null,
+        id: String(item.saved_id ?? item.id),
+      })
     } else if (snoozed) {
-      const mark = _snooze_mark(snooze_store, Date.now())
+      if (scored_rows) {
+        const valid_date =
+          !snoozed_someday &&
+          typeof snoozed_until == 'number' &&
+          Number.isFinite(snoozed_until) &&
+          snoozed_until > 0 &&
+          Number.isFinite(snoozed_date.getTime())
+        scored_rows.push({
+          elem: container,
+          day: valid_date
+            ? snoozed_date.getFullYear() * 10000 + (snoozed_date.getMonth() + 1) * 100 + snoozed_date.getDate()
+            : snoozed_someday
+              ? ask
+                ? -Infinity
+                : SNOOZE_SOMEDAY
+              : Infinity,
+          rank: ask ? 0 : decision ? (decision.stake ? 0 : 1) : 2,
+          value: ask ? ask.value * 100 : decision ? (decision.stake ? decision.stake.value * (decision.stake.odds ?? 100) : 0) : score.value,
+          plain: ask ? ask.swing : decision?.stake ? decision.stake.value : 0,
+          until: valid_date ? snoozed_until : 0,
+          id: String(item.saved_id ?? item.id),
+        })
+      }
+      const mark = _snooze_mark(snooze_store, render_now)
       if (mark) {
         const age = document.createElement('mark')
         age.className = 'age'
-        age.innerText = mark.text
         age.title = mark.title
+        if (mark.label) {
+          const glyph = document.createElement('span')
+          glyph.className = 'someday-glyph'
+          glyph.textContent = SNOOZE_SOMEDAY_GLYPH
+          age.innerText = mark.text.slice(SNOOZE_SOMEDAY_GLYPH.length)
+          age.prepend(glyph)
+          age.setAttribute('role', 'img')
+          age.setAttribute('aria-label', mark.label)
+        } else {
+          age.innerText = mark.text
+        }
         div.prepend(age, ' ')
       }
     }
 
-    // handle clicks and modify styling for non-todo tags (age, score, and bell marks are not
-    // tags; a named item's label mark is one, and its click targets the label as the row's own click does)
-    div.querySelectorAll('mark:not(.age):not(.waits):not(.score)').forEach(elem => {
+    // handle clicks and modify styling for row tags (age, score, and bell marks are not tags;
+    // a named item's leading own-name mark keeps its title and tap cue and skips its own click
+    // handler so taps bubble to the row's click)
+    const label = item.label
+    div.querySelectorAll('mark:not(.age):not(.waits):not(.score)').forEach((elem, i) => {
       let tag = elem.textContent.replace(/#_/, '#')
-      if (item.label) tag = _resolve_tag(item.label, tag) ?? tag
+      if (label) tag = _resolve_tag(label, tag) ?? tag
       elem.title = tag
-      // if (elem.innerText.toLowerCase() == '#todo') return
+      elem.setAttribute?.('data-haptic', 'tap')
+      if (i === 0 && label && item.name === label && tag.toLowerCase() === label.toLowerCase()) return
       elem.onclick = e => {
         e.stopPropagation()
         e.preventDefault()
@@ -1099,7 +1471,26 @@ function __render(widget, widget_item) {
   }
 
   const item_for_elem = e => _item(e.getAttribute('data-id'))
-  if (snoozed) {
+  if (delegated) {
+    // fixed delegated order: fresh (fresh_at desc), bells (surfaced_at desc), busy (updated desc), waiting (wake asc, updated desc), tie by saved_id ?? id
+    const desc = (a, b) => (a == b ? 0 : a == null ? 1 : b == null ? -1 : b - a)
+    const asc = (a, b) => (a == b ? 0 : a == null ? 1 : b == null ? -1 : a - b)
+    Array.from(list.children)
+      .sort((ea, eb) => {
+        const a = delegated_keys.get(ea), b = delegated_keys.get(eb)
+        return (
+          a.group - b.group ||
+          (a.group == -1 ? desc(a.fresh_at, b.fresh_at) : a.group == 0 ? desc(a.surfaced_at, b.surfaced_at) : a.group == 1 ? desc(a.updated, b.updated) : asc(a.wake, b.wake) || desc(a.updated, b.updated)) ||
+          (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+        )
+      })
+      .forEach(e => list.appendChild(e))
+  } else if (scored_rows) {
+    // scored snoozed list: Someday asks above dated days (-Infinity), then local return day asc, measured decisions and asks (integer stake*odds or ask*100 desc, 100 when odds omitted, explicit 0 kept, then plain stake or swing desc), bare decisions, outcomes (score desc), stored instant asc, ordinal saved_id ?? id (ordinary someday then malformed last)
+    scored_rows
+      .sort((a, b) => (a.day !== b.day ? a.day - b.day : a.rank - b.rank || b.value - a.value || b.plain - a.plain || a.until - b.until || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)))
+      .forEach(r => list.appendChild(r.elem))
+  } else if (snoozed) {
     // reorder snooze list items based on snooze times
     sort_by(
       Array.from(list.children),
@@ -1122,7 +1513,7 @@ function __render(widget, widget_item) {
 
   // trigger save in each render in case new items/ordering have changed
   // also removes unsnooze times & switches snoozed items to custom ordering
-  setTimeout(() => list.sortable.save())
+  if (is_main) setTimeout(() => list.sortable.save())
 
   const watch = typeof _touch_watch == 'function' ? _touch_watch() : null // independent of Body-only reader watch
   _suppress_touch_context_menu(list) // a touch long press must not open the context menu
@@ -1164,15 +1555,15 @@ function __render(widget, widget_item) {
   // otherwise dragging items on a re-rendered list can cause flickering
   list.sortable = Sortable.create(list, {
     group: widget.id,
-    sort: !snoozed, // no reordering for snoozed list
+    sort: is_main, // no in-list reordering for fixed lists (delegated, snoozed)
     animation: 150,
     delay: 250,
     delayOnTouchOnly: true,
     // delay: navigator.maxTouchPoints > 0 ? 250 : 150, // faster on non-touch
     fallbackTolerance: 5, // fixes undesired drag during click on short-delay settings, see doc
     // touchStartThreshold: 5, // for touch devices only, see docs
-    store: snoozed
-      ? null /* disabled for snooze list */
+    store: !is_main
+      ? null /* disabled for fixed lists (delegated, snoozed) */
       : {
           get: () => {
             // persisted order (mapped to tab ids), with unstored rows (newly drawn first,
@@ -1316,6 +1707,10 @@ function __render(widget, widget_item) {
     },
     onStart: e => {
       // debug('onStart', e.originalEvent.clientX, e.originalEvent.clientY)
+      if (typeof window != 'undefined') {
+        window._haptic?.cancel?.()
+        window._haptic?.('medium')
+      }
       // end any scroll hold on this widget before sizing the bins so a dragged row cannot reach
       // a bin clipped below the held box; no scroll here since the reader is dragging in view
       if (widget._heightHeld) {
@@ -1342,10 +1737,12 @@ function __render(widget, widget_item) {
     onUnchoose: e => {
       // debug('onUnchoose')
       // note on a regular click, onUnchoose is called w/o onChoose (may be bug)
+      const was_chosen = chosen
       if (chosen && !(list._todoer_abort_ev && e.originalEvent === list._todoer_abort_ev)) last_unchoose_time = Date.now()
       chosen = false
       list._todoer_touch_press = false
       const dragged = widget.classList.contains('dragging') // a drag started (onStart), not a mere press or click
+      if ((was_chosen || dragged) && typeof window != 'undefined') window._todoer_last_release = Date.now()
       // a cancelled touch never acts, wherever the row is: in a bin, on the orange row, or back in the list
       const refused = dragged && (e.originalEvent?.type == 'touchcancel' || _dnd_release_refused(e, dnd_row) || _bin_release_refused(e, bins, list))
       if (refused) widget._dndRefused = true
@@ -1372,9 +1769,9 @@ function __render(widget, widget_item) {
       // a started drag only: Sortable fires unchoose for a plain click too (a press without a
       // move), which saves nothing, so a hint recorded then would outlive it and a later remote
       // reorder's render would apply it and persist it (review 0)
-      if (dragged && !refused && e.to == list) {
+      if (is_main && dragged && !refused && e.to == list) {
         widget._orderAfterDrag = list.sortable.toArray()
-        if (!snoozed) (widget_item.store._todoer.order ??= {})[widget.id] = widget._orderAfterDrag
+        ;(widget_item.store._todoer.order ??= {})[widget.id] = widget._orderAfterDrag
       }
       // trigger the pending renders, this widget's and every other widget's deferred by this
       // drag or press (see __render), each with the item it was asked for
@@ -1402,6 +1799,17 @@ function __render(widget, widget_item) {
         restore(true)
         return
       }
+      if (
+        e.to == list &&
+        item &&
+        Number.isInteger(e.oldIndex) &&
+        Number.isInteger(e.newIndex) &&
+        e.oldIndex >= 0 &&
+        e.newIndex >= 0 &&
+        typeof window != 'undefined'
+      ) {
+        window._haptic?.('light')
+      }
       if (e.item.getAttribute('data-waits')) {
         // a row that is not a todo. The done bin clears it, with nothing written into the item.
         // The cancel bin deletes the item, always after the app's question. The snooze and the
@@ -1426,14 +1834,18 @@ function __render(widget, widget_item) {
         agent_bin.firstChild.remove()
         Promise.resolve(
           _delegate(item).then(ok => {
-            if (!ok) list.insertBefore(e.item, list.children[e.oldIndex])
+            if (!ok) {
+              if (delegated) {
+                if (list.parentElement == widget) __render(widget, widget_item)
+              } else list.insertBefore(e.item, list.children[e.oldIndex])
+            }
           })
         ).catch(() => {})
       } else if (e.to == owner_bin) {
         owner_bin.firstChild.remove()
         Promise.resolve(
           _takeback(item).then(ok => {
-            if (!ok) list.insertBefore(e.item, list.children[e.oldIndex])
+            if (!ok && list.parentElement == widget) __render(widget, widget_item)
           })
         ).catch(() => {})
       } else if (e.to == cancel_bin) {
@@ -1449,6 +1861,7 @@ function __render(widget, widget_item) {
         _complete_todo(item, e.item._log_text, {
           back: () => void list.insertBefore(e.item, list.children[e.oldIndex]),
           gone: () => void done_bin.firstChild.remove(),
+          on_complete: () => { if (typeof window != 'undefined') window._haptic?.('success') },
         })
       } else if (e.to == snooze_bin) {
         snooze_bin.firstChild.remove()
@@ -1486,8 +1899,8 @@ function __render(widget, widget_item) {
   // render until the list's save persists it (the save task deletes it); rows the order lacks
   // (a row a bin took, a row that arrived meanwhile) stay ahead of it, as Sortable's sort
   // leaves them
-  if (widget._orderAfterDrag && !snoozed) list.sortable.sort(widget._orderAfterDrag)
-  if (!snoozed)
+  if (widget._orderAfterDrag && is_main) list.sortable.sort(widget._orderAfterDrag)
+  if (is_main)
     (widget_item.store._todoer.order ??= {})[widget.id] = Array.from(
       list.children
     )
@@ -1510,6 +1923,62 @@ function __render(widget, widget_item) {
   if (!widget._heightHeld && bottom_before <= 0) {
     const moved = widget.getBoundingClientRect().bottom - bottom_before
     if (Math.abs(moved) >= 1) document.body.scrollTop += moved
+  } else if (
+    !widget._heightHeld &&
+    row_anchor &&
+    !widget._orderAfterDrag &&
+    list.parentElement === widget &&
+    widget.isConnected !== false
+  ) {
+    const next_rows = Array.from(list.children ?? [])
+    let next_idx = -1
+    let anchor_count = 0
+    for (let j = 0; j < next_rows.length; j++) {
+      if (next_rows[j].getAttribute?.('data-id') === row_anchor.id) {
+        next_idx = j
+        anchor_count++
+      }
+    }
+    if (anchor_count === 1) {
+      let crossed = false
+      for (let j = 0; j < next_rows.length; j++) {
+        if (j === next_idx) continue
+        const id = next_rows[j].getAttribute?.('data-id')
+        if (!id) continue
+        const side = row_anchor.prev_side.get(id)
+        if (side !== undefined && (side === 3 || (side === 1) !== (j < next_idx))) {
+          crossed = true
+          break
+        }
+      }
+      if (!crossed && !list._todoer_touch_press && can_row_anchor(Date.now())) {
+        const vp_after = read_viewport()
+        const vp_stable =
+          !!vp_after &&
+          Math.abs(vp_after.top - row_anchor.vp_top) < 0.5 &&
+          Math.abs(vp_after.left - row_anchor.vp_left) < 0.5 &&
+          Math.abs(vp_after.width - row_anchor.vp_width) < 0.5 &&
+          Math.abs(vp_after.height - row_anchor.vp_height) < 0.5 &&
+          Math.abs(vp_after.scale - row_anchor.vp_scale) <= 0.01
+        const bounds_after = vp_stable ? read_scroll_bounds() : null
+        if (bounds_after) {
+          const after_rect = next_rows[next_idx].getBoundingClientRect?.()
+          if (
+            after_rect &&
+            Number.isFinite(after_rect.top) &&
+            Number.isFinite(after_rect.bottom) &&
+            after_rect.height > 0 &&
+            after_rect.width > 0
+          ) {
+            const moved = (after_rect.top - vp_after.top) - (row_anchor.top - row_anchor.vp_top)
+            if (Math.abs(moved) >= 1) {
+              const target = Math.min(bounds_after.max, Math.max(bounds_after.min, bounds_after.cur + moved))
+              if (Math.abs(target - bounds_after.cur) >= 1) document.body.scrollTop = target
+            }
+          }
+        }
+      }
+    }
   }
   // the bin buttons follow the list as drawn: a row that came or went for the selected item
   if (typeof _bin_buttons == 'function') _bin_buttons(_selected_item())
@@ -1550,7 +2019,7 @@ function _log_done(log_text) {
 // `log_text` is what the row logs; `back` puts a dragged row back where it was (before any word
 // to the owner) and `gone` takes it out of the bin, each called where the drop's own code did it;
 // a press has no row to move. True where the todo is completed, or was completed already
-function _complete_todo(item, log_text, { back = () => {}, gone = () => {}, report = alert, max_whole = null, log = _log_done } = {}) {
+function _complete_todo(item, log_text, { back = () => {}, gone = () => {}, report = alert, max_whole = null, log = _log_done, on_complete = null } = {}) {
   // a todo dropped on the done bin is NEVER deleted (the owner, 2026-11-17): its todo
   // tag becomes #done whatever its length and whether the item is named, and the item
   // stays with all it holds. until then only a row whose snippet had been cut was
@@ -1639,6 +2108,7 @@ function _complete_todo(item, log_text, { back = () => {}, gone = () => {}, repo
     report(`could not complete todo (mutation refused) for ${item.name}`)
     return false
   }
+  on_complete?.()
   // a completed todo's snooze and its reminder (the snooze dialog's box) are cleared:
   // the sweep walks every item, and at the snooze time it would unsnooze the kept item
   // and could show its reminder for work already done. not through _unsnooze, which
@@ -1706,6 +2176,7 @@ function _snooze_rows(root = document.querySelector('.snooze-modal')) {
 
 const SNOOZE_LAST_KEY = 'mindpage_todoer_snooze_last' // localStorage: the device's last snooze choice
 const SNOOZE_SOMEDAY = Number.MAX_SAFE_INTEGER // far-future sentinel for "someday" (above every JS Date; safe in older code)
+const SNOOZE_SOMEDAY_GLYPH = '∞' // mark text for the exact someday sentinel (tooltip and accessible name keep "someday")
 const _is_someday = until => until === SNOOZE_SOMEDAY
 const _snooze_count = store => (typeof store?.snooze_count == 'number' && Number.isFinite(store.snooze_count) && store.snooze_count > 0 ? Math.floor(store.snooze_count) : 0)
 
@@ -1764,6 +2235,7 @@ function _snooze_dialog(target = null) {
     shown = true
     const wait_btn = root.querySelector?.('.button.wait')
     if (wait_btn) wait_btn.hidden = !_dnd_can_wait()
+    root.querySelectorAll?.('.button')?.forEach?.(el => el.setAttribute?.('data-haptic', el.classList?.contains?.('disabled') ? 'off' : 'tap'))
     const last = _snooze_last_read()
     let custom_lit = false
     if (!keep_date) {
@@ -2093,9 +2565,9 @@ function _on_snooze_input_change(e) {
   if (e?.target) _todoer.store._snooze_select_date?.(e.target)
   const can_confirm = _snooze_input() >= Date.now()
   _modal_update(modal, { canConfirm: () => can_confirm })
-  document
-    .querySelector('.snooze-modal .button.snooze')
-    ?.classList.toggle('disabled', !can_confirm)
+  const snooze_btn = document.querySelector('.snooze-modal .button.snooze')
+  snooze_btn?.classList.toggle('disabled', !can_confirm)
+  snooze_btn?.setAttribute?.('data-haptic', can_confirm ? 'tap' : 'off')
 }
 
 // the snooze dialog's answer, read before it closes: {time, notify} for a snooze (_snooze), or
@@ -2975,7 +3447,9 @@ function _on_command_todo(text) {
 // remote one may notify, a local one moves the baseline) and for an unseen item write stamp in
 // `#todoer`'s own store (when the item arrived or updated after its stamp)
 function _on_item_change(id, label, prev_label, deleted, remote, dependency) {
+  const registered = !deleted && id != null && id == _todoer?.id && typeof _badge_register == 'function' && _badge_register()
   if (dependency) return // ignore dependency changes
+  if (!registered) _badge_schedule()
   if (typeof _clear_line_light == 'function' && window._todoer_windows?.light?.id == id) _clear_line_light()
   const item = _item(id, { silent: true }) // can be null if item deleted
   if (item) {
@@ -3024,6 +3498,7 @@ function _held_listed(pinned, id) {
 // the one other store the rows read (the bridge's listing, for a marker's review link): a change
 // of what they read of it renders every mounted widget again
 function _on_global_store_change(id, remote) {
+  _badge_schedule()
   if (id != null && id == _todoer.id) {
     _notify_items()
     if (_dnd_on()) return _rerender_todoer_widgets()
@@ -3134,6 +3609,7 @@ function _sync_item_meta(item = _selected_item(undefined, { mounted: false }), o
   const is_other = !!(other ?? (typeof _window_target == 'function' && _window_target()?.id != id))
   const listed = (typeof _mounted_lists == 'function' ? _mounted_lists() : []).some(w => w._delegated && w._meta?.has(id))
   const eligible = !!item.tags_visible?.includes('#todo') && !item.tags?.includes('#menu')
+  const has_dec_tag = !!item.tags_visible?.includes('#decision')
   const cached = window._todoer_meta_cache
   const can_cache = typeof item.text == 'string'
   const read_once = need_snippet => {
@@ -3143,31 +3619,34 @@ function _sync_item_meta(item = _selected_item(undefined, { mounted: false }), o
       cached.id === id &&
       cached.text === item.text &&
       cached.hash === item.hash &&
+      cached.has_dec_tag === has_dec_tag &&
       (!need_snippet || cached.snippet !== undefined)
     ) {
       return cached
     }
     const raw = typeof item.read == 'function' ? item.read() : item.text
     const score = typeof _parse_score == 'function' ? _parse_score(raw) : null
+    const decision = typeof _parse_decision == 'function' ? _parse_decision(item, raw, score) : null
     const snippet =
       need_snippet && typeof _extract_todo_snippet == 'function'
         ? (_extract_todo_snippet(item, {}, raw) || '')
         : undefined
-    const entry = { id, text: item.text, hash: item.hash, score, snippet }
+    const entry = { id, text: item.text, hash: item.hash, has_dec_tag, score, decision, snippet }
     if (can_cache) window._todoer_meta_cache = entry
     return entry
   }
   if (listed) {
     const state = _task_state(item), now = Date.now(), wake = _wake_suffix(state?.wake, now)
     const base = _age(state?.updated, now) + _stats_suffix(state?.stats) + wake
-    const score = !is_other && eligible && typeof _parse_score == 'function' ? read_once(false).score : null
-    const text = score ? `${base} · ${score.text}` : base
+    const info = !is_other && eligible && (typeof _parse_score == 'function' || typeof _parse_decision == 'function') ? read_once(false) : null
+    const tag = info?.decision ? 'decision' : info?.score?.text
+    const text = tag ? `${base} · ${tag}` : base
     // `wake: true` (a wake armed and no agent at work on the item) lets the app tint the line as the row's age mark is
-    return void window._set_item_meta({ [id]: { text, title: text + '\n' + _age_title(state?.updated, state?.stats, state?.wake), ...(wake && !_busy(item) ? { wake: true } : {}) } })
+    return void window._set_item_meta({ [id]: { text, title: text + '\n' + _age_title(state?.updated, state?.stats, state?.wake), ...(wake && !_busy(item, now, state) ? { wake: true } : {}) } })
   }
   if (is_other || !eligible) return void window._set_item_meta(null)
   const has_snooze = !!item._global_store?._todoer?.snoozed
-  if (!has_snooze && can_cache && !item.text.includes('\u200b')) {
+  if (!has_snooze && !has_dec_tag && can_cache && !item.text.includes('\u200b')) {
     const nl = item.text.search(/[\r\n\u2028\u2029]/)
     const first = nl < 0 ? item.text : item.text.slice(0, nl)
     if (!/<!--|^\s*```/.test(first) && !/\dp/.test(first)) return void window._set_item_meta(null)
@@ -3179,14 +3658,16 @@ function _sync_item_meta(item = _selected_item(undefined, { mounted: false }), o
     list == 'snoozed' && typeof _snooze_mark == 'function'
       ? _snooze_mark(item._global_store?._todoer, Date.now())
       : null
-  if (!mark && !info.score) return void window._set_item_meta(null)
+  const badge = info.decision ? { text: 'decision', title: 'decision' } : info.score ? { text: info.score.text, title: `score: ${info.score.text}` } : null
+  if (!mark && !badge) return void window._set_item_meta(null)
   if (mark) {
-    const text = info.score ? `${mark.text} · ${info.score.text}` : mark.text
-    const title = info.score ? `${mark.title}\nscore: ${info.score.text}` : mark.title
+    const mark_text = mark.label ? 'someday' + mark.text.slice(SNOOZE_SOMEDAY_GLYPH.length) : mark.text
+    const text = badge ? `${mark_text} · ${badge.text}` : mark_text
+    const title = badge ? `${mark.title}\n${badge.title}` : mark.title
     // `wake: true` reuses the app's snooze-orange tint on `.item-meta`
     return void window._set_item_meta({ [id]: { text, title, wake: true } })
   }
-  window._set_item_meta({ [id]: { text: info.score.text, title: `score: ${info.score.text}` } })
+  window._set_item_meta({ [id]: badge })
 }
 
 // detect query changes: update buttons, announce target (or none) to partner, and sync marks
@@ -3317,6 +3798,7 @@ function __bin_buttons(target) {
       ? { ...b, color: _row_beside(found?.row ?? null, _ROW_STEP[b.name], walk) ? b.color : 'rgba(255, 255, 255, 0.25)', press: () => void (_pressed_item(b.name, step_id) && _row_step(step_id, _ROW_STEP[b.name])) }
       : {
           ...b,
+          ...(b.name == 'done' ? { haptic: 'own' } : {}),
           title:
             b.name == 'snooze' && snoozed
               ? 'Unsnooze (s)'
@@ -3326,7 +3808,25 @@ function __bin_buttons(target) {
                   : 'Show last change (h)'
                 : b.title,
           color: b.name == 'history' && lc_on ? 'rgb(102, 255, 255)' : b.color,
-          press: () => _bin_press(b.name, target.id),
+          press:
+            b.name == 'done'
+              ? (e, btn) => {
+                  let kind = 'light', claimed = false
+                  const claim = k => {
+                    if (claimed || !e || typeof window == 'undefined') return
+                    claimed = true
+                    window._haptic?.claim?.(btn ?? e.currentTarget, e, k)
+                  }
+                  try {
+                    return _bin_press('done', target.id, undefined, {
+                      on_complete: () => { kind = 'success' },
+                      report: msg => { claim('light'); alert(msg) },
+                    })
+                  } finally {
+                    claim(kind)
+                  }
+                }
+              : () => _bin_press(b.name, target.id),
         }
   )
   // on a touch device while the voice panel's pill is registered, omit talk (and voice when the
@@ -3406,12 +3906,13 @@ function __bin_buttons(target) {
         button.type = 'button'
         button.className = spec.fill ? spec.name + ' fill' : spec.name
         if (spec.fixed) button.setAttribute('data-fixed', '1')
+        if (spec.haptic) button.setAttribute('data-haptic', spec.haptic)
         button.style.color = spec.color
         button.title = spec.title
         button.setAttribute('aria-label', spec.title)
         button.innerHTML = `<svg viewBox="0 0 ${spec.box ?? 16} ${spec.box ?? 16}" aria-hidden="true"><path d="${spec.icon}"/></svg>`
         button.onmousedown = e => e.preventDefault() // the focus stays where it is (an open editor keeps its caret)
-        button.onclick = spec.press
+        button.onclick = e => spec.press(e, button)
         return button
       })
     )
@@ -3969,7 +4470,7 @@ const _talk_preview_max = 80
 const _talk_name_min_prefix = 10
 const _talk_hidden_tag_re = /^#_[^#\s<>&?!,.;:"'`(){}[\]]+$/
 const _talk_bidi_re = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]+/g
-const _talk_status_words = new Set(['delegated', 'working', 'checkin', 'question', 'proposal', 'done', 'blocked', 'budget', 'taken', 'interrupted'])
+const _talk_status_words = new Set(['delegated', 'working', 'waiting', 'checkin', 'question', 'proposal', 'done', 'blocked', 'budget', 'taken', 'interrupted'])
 function _talk_named_item(name, id, saved_id) {
   if (typeof name != 'string' || !name.startsWith('#') || name.length < 2) return null
   const found = _item(name, { silent: true })
@@ -4880,7 +5381,7 @@ function _pressed_item(name, id) {
 // a button's press: the action for the item as its row stands now (the row may have gone, or
 // moved to another list, since the buttons were drawn), one at a time: a second press while the
 // first's dialog or save is open does nothing
-function _bin_press(name, id, bell_count) {
+function _bin_press(name, id, bell_count, done_opts) {
   // a press that is not taken says so in the console: nothing else would tell its owner
   if (window._todoer_bin_busy) return void console.warn(`todoer: the press on "${name}" was not taken: an earlier press is still being carried out`)
   const item = _pressed_item(name, id)
@@ -4918,7 +5419,7 @@ function _bin_press(name, id, bell_count) {
   if (name == 'bell' && bell_count == null && typeof _shown_bell == 'function') bell_count = _shown_bell(item.id)
   let acted
   try {
-    acted = _bin_act(name, item, found?.row ?? null, found ? !!found.widget._snoozed : list == 'snoozed', bell_count) // within the press: a delegation reads the gesture
+    acted = _bin_act(name, item, found?.row ?? null, found ? !!found.widget._snoozed : list == 'snoozed', bell_count, done_opts) // within the press: a delegation reads the gesture
   } finally {
     acted = _select_next(next, acted, undefined, clear, stays ? null : found.widget, clear_id, mark).then(() => {
       window._todoer_bin_busy = false
@@ -4937,7 +5438,7 @@ function _bin_press(name, id, bell_count) {
 // row's own bell or the strip's _shown_bell record): where no count was drawn, it clears nothing
 // and lets _bin_press redraw the strip so a newly arrived bell stays ringing for the next press;
 // a reply or agent-written item's row (data-waits) clicks its row's own bell as before
-function _bin_act(name, item, row, snoozed, bell_count) {
+function _bin_act(name, item, row, snoozed, bell_count, opts) {
   if (name == 'bell') {
     if (row) {
       const bell = row.querySelector('mark.waits')
@@ -5004,7 +5505,7 @@ function _bin_act(name, item, row, snoozed, bell_count) {
   // own, and a todo that has none, as `/todo buy milk` makes one, went at one tap; the review,
   // 2026-11-24. A drop on the delete bin asks as the app asks, as it always has)
   if (name == 'cancel') return _delete_listed(item, true)
-  if (name == 'done') return _complete_todo(item, row ? row._log_text : _todo_log_text(item, snoozed))
+  if (name == 'done') return _complete_todo(item, row ? row._log_text : _todo_log_text(item, snoozed), opts)
   if (name != 'snooze') return false
   if (snoozed) {
     _unsnooze(item, true, { wake: 'owner' }) // out of the snoozed list, as the owner's own drag
@@ -5198,6 +5699,10 @@ function _unsnooze_for_bell(item, step = null) {
 function _sweep() {
   const step = _sweep_step({ primary: _primary, confirmed: _corpus_current(window), online: navigator.onLine, held: _held() })
   const now = Date.now()
+  if (_todoer.store.badge_held && now >= (_todoer.store.hold_until ?? 0)) {
+    _todoer.store.badge_held = false
+    _badge_schedule()
+  }
   const snoozes = [] // the snooze times left
   each(_items(), item => {
     const snoozed = item._global_store?._todoer?.snoozed
@@ -5225,7 +5730,7 @@ function _task_state(item) {
   return state && typeof state == 'object' ? state : null
 }
 
-// this tab's pending commands by item id ({id, kind}): the overlay from the enqueue until the
+// this tab's pending commands by item id ({id, kind, at?}): the overlay from the enqueue until the
 // bridge's `acked` names the id (a stale, refused, or invalidated disposition clears it too)
 const _pending_commands = () => (_todoer.store.pending ??= {})
 const SAVE_WAIT_MS = 30_000 // /delegate text waits this long for the created todo's save
@@ -5253,7 +5758,7 @@ function _task_list(state, pending, parent_state = null) {
 // a task row's decorations over its linked html: the marker linked to its worktree's review
 // FIRST (design 2.4: the link reads the row's start, `#todo [word]`, so nothing may precede it),
 // then a named item's label (_row_label) as a tag mark, the form the row's tag pass gives every
-// tag (the render's mark wiring gives it the tag click), then a child's ↳ prefix (the vault's
+// tag (the render's mark wiring keeps its title and tap cue and lets clicks bubble to the row), then a child's ↳ prefix (the vault's
 // project design 2.7); presentation only
 function _decorate_row(html, text, state, anchor_builder, parent, label = null) {
   const marker = state?.worktree ? _marker_of(text) : null
@@ -5316,11 +5821,11 @@ function _age(updated, now) {
 }
 
 // coarse time left until a snooze ends, rounded up to days (`<1m`, `1m`..`60m`, `2h`..`24h`,
-// `2d`..`364d`, `1y`, `3y9d`..), `<1m` once passed, `someday` for the no-date sentinel, or ''
-// without a snooze time
+// `2d`..`364d`, `1y`, `3y9d`..), `<1m` once passed, `SNOOZE_SOMEDAY_GLYPH` for the no-date
+// sentinel, or '' without a snooze time
 function _snooze_left(until, now) {
   if (!(typeof until == 'number' && Number.isFinite(until) && until > 0)) return ''
-  if (_is_someday(until)) return 'someday'
+  if (_is_someday(until)) return SNOOZE_SOMEDAY_GLYPH
   const ms = until - now
   if (ms < 60_000) return '<1m'
   if (ms <= 3_600_000) return Math.ceil(ms / 60_000) + 'm'
@@ -5331,14 +5836,15 @@ function _snooze_left(until, now) {
   return r ? `${y}y${r}d` : `${y}y`
 }
 
-// time-left text (with repeat count from the 2nd snooze on) and end-time tooltip for a snoozed
-// todo, shared by the snoozed list's row mark and the targeted item's upper-right status line;
-// null when not snoozed
+// time-left text (with repeat count from the 2nd snooze on), end-time tooltip, and accessible
+// label (for the someday glyph alone) for a snoozed todo, shared by the snoozed list's row mark
+// and the targeted item's upper-right status line; null when not snoozed
 function _snooze_mark(store, now = Date.now()) {
   const until = store?.snoozed
   const left = _snooze_left(until, now)
   if (!left) return null
-  const at = _is_someday(until) ? 'someday' : new Date(until).toLocaleString()
+  const someday = _is_someday(until)
+  const at = someday ? 'someday' : new Date(until).toLocaleString()
   const count = _snooze_count(store)
   const first = store?.snooze_first
   const text = count >= 2 ? `${left} ×${count}` : left
@@ -5347,28 +5853,15 @@ function _snooze_mark(store, now = Date.now()) {
       ? `${at}\nsnoozed ${count} times` +
         (typeof first == 'number' && Number.isFinite(first) && first > 0 ? ` since ${new Date(first).toLocaleString()}` : '')
       : at
-  return { text, title }
+  const label = someday ? (count >= 2 ? `${at}, snoozed ${count} times` : at) : null
+  return label ? { text, title, label } : { text, title }
 }
 
-// parse a todo's point score from its first line alone (first valid token there): optional sign,
-// number, and lowercase unit `p` standing as its own token (`3p`, `+3p`, `-2p`, `0.5p`, `.5p`,
-// `0p`), ignoring tokens inside inline code, links (markdown, wiki, urls, html anchors), tags,
-// words, or later lines. Cannot share a runtime definition with logger.js (an optional separate
-// item whose parse_numbers accepts names, comparisons, spaces before units, extra units, and
-// aggregation); number+unit token form mirrors logger.js lines 130-136 (highlight rule) and
-// 548-565 (parse_numbers), restricted to lowercase unit `p` alone. Returns `{ value, text, start,
-// end }` where `text` is formatted purely from the parsed number (`+3`, `-2`, `0`), never a slice
-// of `text`, and `start`/`end` locate the token on line 1 for row-display removal, or null when
-// no valid token stands on line 1.
-function _parse_score(text) {
-  if (typeof text != 'string' || !text) return null
-  const nl = text.search(/[\r\n\u2028\u2029]/)
-  let line = nl < 0 ? text : text.slice(0, nl)
-  if (!/\dp/.test(line)) return null
+// mask inert-region placeholders, inline code spans, markdown/wiki/bare/html links, and tags on
+// a single line with equal-length sentinels so match indices stay aligned with the original line
+function _mask_line(line, mask_tags = true, bare_url_re = /(^|[\s(])([a-z][-a-z0-9+.]*:\/\/[^\s)"]+)/gi) {
   const mask = s => '\x01'.repeat(s.length)
-  // strip inert-region placeholders from item.read() with equal-length sentinels
   line = line.replace(/⟦[^⟧]*⟧/g, mask)
-  // strip inline code spans (matching backtick runs; an unclosed run stays literal)
   if (line.includes('`')) {
     let out = ''
     for (let i = 0; i < line.length; ) {
@@ -5388,14 +5881,39 @@ function _parse_score(text) {
     }
     line = out
   }
-  // mask markdown links, wiki links, bare urls, html anchors, and tags with same-length
-  // non-boundary sentinels so adjacent text stays attached and match indices align with `text`
   line = line
     .replace(/\[(?:\\.|[^\[\]\\]|\[(?:\\.|[^\[\]\\])*\])*\]\((?:\\.|[^()\\]|\([^()]*\))*\)/g, mask)
     .replace(/!?\[\[[^\]\r\n]+\]\]/g, mask)
-    .replace(/(^|[\s(])([a-z][-a-z0-9+.]*:\/\/[^\s)"]+)/gi, (_, pre, body) => pre + mask(body))
+    .replace(bare_url_re, (_, pre, body) => pre + mask(body))
     .replace(/<a\b[^>]*>.*?<\/a>/gi, mask)
-    .replace(/(^|[\s(])(#[^#\s<>&?!,.;:"'`(){}\[\]]+)/g, (_, pre, body) => pre + mask(body))
+  if (!mask_tags) return line
+  return line.replace(/(^|[\s(])(#[^#\s<>&?!,.;:"'`(){}\[\]]+)/g, (_, pre, body) => pre + mask(body))
+}
+
+// convert unsigned decimal digits (at most two fractional digits) to safe integer hundredths and
+// 2-dp text; `value * 100` stays safe so integer products (`stake * chance` or `ask * 100`) stay exact
+function _parse_hundredths(whole, frac) {
+  const value = Number((whole ?? '0') + (frac ?? '').padEnd(2, '0'))
+  if (!Number.isSafeInteger(value) || !Number.isSafeInteger(value * 100)) return null
+  return { value, text: `${Math.floor(value / 100)}.${String(value % 100).padStart(2, '0')}` }
+}
+
+// parse a todo's point score from its first line alone (first valid token there): optional sign,
+// number, and lowercase unit `p` standing as its own token (`3p`, `+3p`, `-2p`, `0.5p`, `.5p`,
+// `0p`), ignoring tokens inside inline code, links (markdown, wiki, urls, html anchors), tags,
+// words, or later lines. Cannot share a runtime definition with logger.js (an optional separate
+// item whose parse_numbers accepts names, comparisons, spaces before units, extra units, and
+// aggregation); number+unit token form mirrors logger.js lines 130-136 (highlight rule) and
+// 548-565 (parse_numbers), restricted to lowercase unit `p` alone. Returns `{ value, text, start,
+// end }` where `text` is formatted purely from the parsed number (`+3`, `-2`, `0`), never a slice
+// of `text`, and `start`/`end` locate the token on line 1 for row-display removal, or null when
+// no valid token stands on line 1.
+function _parse_score(text) {
+  if (typeof text != 'string' || !text) return null
+  const nl = text.search(/[\r\n\u2028\u2029]/)
+  let line = nl < 0 ? text : text.slice(0, nl)
+  if (!/\dp/.test(line)) return null
+  line = _mask_line(line)
   const match = /(?:^|([\s;]))(([+-]?(?:\d+(?:\.\d+)?|\.\d+))p)(?=[\s,;:]|\.(?=[\s]|$)|$)/.exec(line)
   if (!match) return null
   const raw = Number(match[3])
@@ -5404,6 +5922,157 @@ function _parse_score(text) {
   const start = match.index + (match[1] ? match[1].length : 0)
   const end = start + match[2].length
   return { value, text: value > 0 ? '+' + value : String(value), start, end }
+}
+
+// parse a line-1 trailing `#decision` tag (case-insensitive, after other content, as the last
+// token or immediately before a final parsed score) and an optional immediately preceding
+// whitespace-delimited `(stake:<num>)` or `(stake:<num>,odds:<pct>%)` group (lowercase keys,
+// unsigned finite decimal with at most two fractional digits, whole percent 0-100, safe scaled
+// hundredths * 100 ceiling 900719925474.09 keeping `value * (odds ?? 100)` exact, no internal
+// spaces, no duplicate/conflicting group, outside masked code/links/tags/inert/comments; quotes
+// are conservative — no prose quote parser, directly quoted groups rejected and earlier unmasked
+// standalone `(stake:...)`/`(odds:...)` treated as duplicates, use inline code for examples);
+// returns `{ start, end, stake }` on `raw` where `stake` is `{ value, text, odds, start, end }`
+// (hundredths integer, 2-dp text, integer percent 0-100 or `null`) or `null`, or `null` when
+// line 1 is not a decision
+function _parse_decision(item, raw, score = null) {
+  if (!item?.tags_visible?.includes('#decision') || typeof raw != 'string' || !raw) return null
+  const nl = raw.search(/[\r\n\u2028\u2029]/)
+  const line = nl < 0 ? raw : raw.slice(0, nl)
+  if (/^[ \t]*>|^ *```|^    +[^-*+ ]/.test(line)) return null
+  let end = line.replace(/\s+$/, '').length
+  if (score && score.end === end && score.start > 0 && /\s/.test(line[score.start - 1])) {
+    end = line.slice(0, score.start).replace(/\s+$/, '').length
+  }
+  const m = /^([\s\S]*\S)\s+(#decision)$/i.exec(line.slice(0, end))
+  if (!m) return null
+  const html_re = /<!--.*?-->|<script\b[^>]*>.*?<\/script>|<style\b[^>]*>.*?<\/style>/gi
+  const strip_html = s => s.replace(html_re, '')
+  const clean = strip_html(m[1])
+  if (/<!--|<script\b|<style\b/i.test(clean) || !/\S/.test(clean)) return null
+  const dec = { start: end - m[2].length, end, stake: null }
+  if (!m[1].includes('(stake:')) return dec
+  const masked = _mask_line(m[1].replace(html_re, s => '\x01'.repeat(s.length)))
+  const sm = /^([\s\S]*\S)\s+(\(stake:(?:(\d+)(?:\.(\d{1,2}))?|\.(\d{1,2}))(?:,odds:(\d+)%)?\))$/.exec(masked)
+  if (!sm) return dec
+  if (!/\S/.test(strip_html(m[1].slice(0, sm[1].length)))) return dec
+  if (/(?:^|\s)\(\s*(?:stake|odds)\s*:/i.test(sm[1])) return dec
+  const parsed = _parse_hundredths(sm[3], sm[4] ?? sm[5])
+  if (!parsed) return dec
+  let odds = null
+  if (sm[6] !== undefined) {
+    const pct = Number(sm[6])
+    if (!Number.isSafeInteger(pct) || pct < 0 || pct > 100) return dec
+    odds = pct
+  }
+  dec.stake = { value: parsed.value, text: parsed.text, odds, start: masked.length - sm[2].length, end: masked.length }
+  return dec
+}
+
+// true when a trimmed single line holds an actual unmasked `#decision` tag (outside inert
+// placeholders, inline code, links, HTML comments/scripts/styles/tags, and macros); checks
+// delimiters on the original line and survival at the same offset in the masked line
+function _has_line_decision(trimmed, html_re, bare_url_re = undefined, tag_re = undefined) {
+  if (!/#decision/i.test(trimmed)) return false
+  const keep_ends = s => s[0] + '\x01'.repeat(s.length - 2) + s[s.length - 1]
+  const re = tag_re ?? /<\/?[A-Za-z](?:"[^"]*"|[^>"])*?>|\<<[^\n]*?>>|@\{[^\n]*?\}@/g
+  const dec_line = _mask_line(trimmed.replace(html_re, keep_ends), false, bare_url_re).replace(re, keep_ends)
+  for (const m of trimmed.matchAll(/(?:^|[\s(])#decision(?=[#\s<>&?!,.;:"'`(){}\[\]]|$)/gi)) {
+    if (dec_line.startsWith(m[0], m.index)) return true
+  }
+  return false
+}
+
+// parse a line-1 trailing `(ask:V,swing:S)` pair on a todo that holds neither a point score nor a
+// decision (and no actual line-1 `#decision` tag): lowercase keys, fixed order, unsigned decimals
+// with at most two fractional digits, ceiling 900719925474.09 on each field, no internal spaces,
+// no earlier conflicting `(ask|swing|stake|odds):` opener on the masked prefix, same line
+// boundaries, blocked lines, HTML exclusions, and length-preserving masking as the stake reader;
+// returns `{ value, text, swing, swing_text, start, end }` on `raw` or `null`
+function _parse_ask(item, raw, score = null, decision = null) {
+  if (score || decision || typeof raw != 'string' || !raw) return null
+  const nl = raw.search(/[\r\n\u2028\u2029]/)
+  const line = nl < 0 ? raw : raw.slice(0, nl)
+  if (!line.includes('(ask:')) return null
+  if (/^[ \t]*>|^ *```|^    +[^-*+ ]/.test(line)) return null
+  const trimmed = line.replace(/\s+$/, '')
+  const html_re = /<!--.*?-->|<script\b[^>]*>.*?<\/script>|<style\b[^>]*>.*?<\/style>/gi
+  const strip_html = s => s.replace(html_re, '')
+  const clean = strip_html(trimmed)
+  if (/<!--|<script\b|<style\b/i.test(clean) || !/\S/.test(clean)) return null
+  if (_has_line_decision(trimmed, html_re)) return null
+  const masked = _mask_line(trimmed.replace(html_re, s => '\x01'.repeat(s.length)))
+  const am =
+    /^([\s\S]*\S)\s+(\(ask:(?:(\d+)(?:\.(\d{1,2}))?|\.(\d{1,2})),swing:(?:(\d+)(?:\.(\d{1,2}))?|\.(\d{1,2}))\))$/.exec(
+      masked
+    )
+  if (!am) return null
+  if (!/\S/.test(strip_html(trimmed.slice(0, am[1].length)))) return null
+  if (/(?:^|\s)\(\s*(?:ask|swing|stake|odds)\s*:/i.test(am[1])) return null
+  const val = _parse_hundredths(am[3], am[4] ?? am[5])
+  const sw = _parse_hundredths(am[6], am[7] ?? am[8])
+  if (!val || !sw) return null
+  return {
+    value: val.value,
+    text: val.text,
+    swing: sw.value,
+    swing_text: sw.text,
+    start: masked.length - am[2].length,
+    end: masked.length,
+  }
+}
+
+// parse a line-1 trailing `(pull:N,for:NAME)` group on a scored outcome (including `0p`, single
+// unmasked point token matching `score`, no decision or actual line-1 `#decision` tag): lowercase
+// keys in order, no internal spaces, optional ASCII sign and unsigned decimal with at most two
+// fractional digits up to ceiling 900719925474.09, rounding-aware bound `|score| >= (c - 0.5) / 100`,
+// `for:` name of lowercase ASCII words separated by single hyphens (<= 40 chars, whole word `vs`
+// reserved), no earlier conflicting `(pull|for|ask|swing|stake|odds):` opener on the masked prefix,
+// same blocked lines, HTML exclusions, and length-preserving masking (plus HTML tags and macros) as
+// the ask and decision readers; returns `{ value, text, for_name, start, end }` on `raw` or `null`
+function _parse_pull(raw, score = null, decision = null) {
+  if (!score || decision || typeof raw != 'string' || !raw) return null
+  const nl = raw.search(/[\r\n\u2028\u2029]/)
+  const line = nl < 0 ? raw : raw.slice(0, nl)
+  if (!line.includes('(pull:')) return null
+  if (/^[ \t]*>|^ *```|^    +[^-*+ ]/.test(line)) return null
+  const trimmed = line.trimEnd()
+  const html_re = /<!--.*?-->|<script\b[^>]*>.*?<\/script>|<style\b[^>]*>.*?<\/style>/gi
+  const strip_html = s => s.replace(html_re, '')
+  const clean = strip_html(trimmed)
+  if (/<!--|<script\b|<style\b/i.test(clean) || !/\S/.test(clean)) return null
+  const pull_url_re = /(^|[\s(])([a-z][-a-z0-9+.]*:\/\/[^\s)"'<>}]+)/gi
+  const pull_tag_re = /<[A-Za-z][^\s<>]*>|<\/?[A-Za-z](?:"[^"]*"|'[^']*'|[^>"'])*?>|\<<[^\n]*?>>|@\{[^\n]*?\}@/g
+  if (_has_line_decision(trimmed, html_re, pull_url_re, pull_tag_re)) return null
+  const mask = s => '\x01'.repeat(s.length)
+  const masked = _mask_line(trimmed.replace(html_re, mask), true, pull_url_re).replace(pull_tag_re, mask)
+  const pm =
+    /^([\s\S]*\S)\s+(\(pull:([+-]?)(?:(\d+)(?:\.(\d{1,2}))?|\.(\d{1,2})),for:([a-z0-9]+(?:-[a-z0-9]+)*)\))$/.exec(
+      masked
+    )
+  if (!pm) return null
+  const name = pm[7]
+  if (name.length > 40 || name.split('-').includes('vs')) return null
+  if (!/\S/.test(strip_html(trimmed.slice(0, pm[1].length)))) return null
+  if (/(?:^|\s)\(\s*(?:pull|for|ask|swing|stake|odds)\s*:/i.test(pm[1])) return null
+  let matched = false
+  for (const m of masked.matchAll(/(?:^|([\s;]))(([+-]?(?:\d+(?:\.\d+)?|\.\d+))p)(?=[\s,;:]|\.(?=[\s]|$)|$)/g)) {
+    const s = m.index + (m[1] ? m[1].length : 0)
+    if (matched || s !== score.start || s + m[2].length !== score.end) return null
+    matched = true
+  }
+  if (!matched) return null
+  const parsed = _parse_hundredths(pm[4], pm[5] ?? pm[6])
+  if (!parsed) return null
+  if (Math.abs(score.value) < (parsed.value - 0.5) / 100) return null
+  const value = parsed.value === 0 ? 0 : pm[3] === '-' ? -parsed.value : parsed.value
+  return {
+    value,
+    text: parsed.text,
+    for_name: name,
+    start: masked.length - pm[2].length,
+    end: masked.length,
+  }
 }
 
 // strip the parsed score span `[start, end)` from a display snippet while preserving a separating
@@ -5436,14 +6105,26 @@ function _strip_score_span(text, start, end) {
 // omitting the parsed line-1 score span for display only with zero extra tag scans. Preserves the
 // original side unless a bare tag alone precedes the todo tag with the score right after the todo
 // tag followed by title text (repairing bare-name `-2p forecast` rows without altering markers or logs)
-function _display_snippet(raw, score, orig_text, orig_cut, pos, disp_cut) {
-  if (!score || !pos || typeof raw != 'string') {
+function _display_snippet(raw, score, orig_text, orig_cut, pos, disp_cut, decision = null, ask = null, pull = null) {
+  const spans = [score, decision, decision?.stake, ask, pull].filter(Boolean).sort((a, b) => b.start - a.start)
+  if (!spans.length || !pos || typeof raw != 'string') {
     Object.assign(disp_cut, orig_cut)
     return orig_text
   }
-  const token = raw.slice(score.start, score.end)
+  const strip = (text, shift, min, max, cap = Infinity) => {
+    for (const sp of spans) {
+      if (sp.end > cap) continue
+      const s = sp.start + shift
+      const e = sp.end + shift
+      if (s >= min && e <= Math.min(max, text.length) && text.slice(s, e) === raw.slice(sp.start, sp.end)) {
+        text = _strip_score_span(text, s, e)
+      }
+    }
+    return text
+  }
   const off = pos.todo_offset
   if (
+    score &&
     !pos.use_suffix &&
     score.start > off + 5 &&
     /^[ \t]+$/.test(raw.slice(off + 5, score.start)) &&
@@ -5451,11 +6132,7 @@ function _display_snippet(raw, score, orig_text, orig_cut, pos, disp_cut) {
     /\S/.test(raw.slice(score.end))
   ) {
     let text = _without_log(raw.substring(off)).split(CHAT_DELIMITER, 1)[0].trimEnd()
-    const rel_start = score.start - off
-    const rel_end = score.end - off
-    if (rel_start >= 0 && rel_end <= text.length && text.slice(rel_start, rel_end) === token) {
-      text = _strip_score_span(text, rel_start, rel_end)
-    }
+    text = strip(text, -off, 0, text.length)
     if (_visible(text).replace(/\s+/g, ' ').trim() != '#todo') {
       if (text.length > 200) {
         const cutoff = text.substr(200).search(/\s/)
@@ -5468,24 +6145,8 @@ function _display_snippet(raw, score, orig_text, orig_cut, pos, disp_cut) {
     }
   }
   Object.assign(disp_cut, orig_cut)
-  if (pos.use_suffix) {
-    const rel_start = score.start - off
-    const rel_end = score.end - off
-    const limit = orig_cut.tail ? orig_text.length - 2 : orig_text.length
-    if (rel_start >= 0 && rel_end <= limit && orig_text.slice(rel_start, rel_end) === token) {
-      return _strip_score_span(orig_text, rel_start, rel_end)
-    }
-    return orig_text
-  }
-  if (score.end > off) return orig_text
-  const shift = orig_cut.head ? 2 - orig_cut.head.length : 0
-  const rel_start = score.start + shift
-  const rel_end = score.end + shift
-  const min_start = orig_cut.head ? 2 : 0
-  if (rel_start >= min_start && rel_end <= orig_text.length && orig_text.slice(rel_start, rel_end) === token) {
-    return _strip_score_span(orig_text, rel_start, rel_end)
-  }
-  return orig_text
+  if (pos.use_suffix) return strip(orig_text, -off, 0, orig_cut.tail ? orig_text.length - 2 : orig_text.length)
+  return strip(orig_text, orig_cut.head ? 2 - orig_cut.head.length : 0, orig_cut.head ? 2 : 0, orig_text.length, off)
 }
 
 // the rendered cost (the twin of the vault's format_money, design 9.6): the known sum, `+?`
@@ -5567,31 +6228,71 @@ function _age_title(updated, stats, wake = undefined) {
 // and nothing without a finite positive wake or for snooze's `SNOOZE_SOMEDAY` sentinel. Without it
 // a project between turns looked like one mid-turn: `[working]` with no run in `#vault` (the owner,
 // 2026-09-30)
+// time left until an armed wake (`<1m`, `5m`, `2h`, `3d`), `due` at or past zero, or '' without a valid wake
+function _wake_left(wake, now) {
+  if (!(typeof wake == 'number' && Number.isFinite(wake) && wake > 0) || _is_someday(wake)) return ''
+  return wake <= now ? 'due' : _snooze_left(wake, now)
+}
+
 function _wake_suffix(wake, now) {
   if (!(typeof wake == 'number' && Number.isFinite(wake) && wake > 0) || _is_someday(wake)) return ''
   if (wake <= now) return ' · wake due'
   return ' · wake in ' + _snooze_left(wake, now)
 }
 
+// fresh reported-work expiry on a delegated agent-held task (`now < work_until <= wake`, never someday), or 0
+function _work_until(item, now = Date.now(), state = item ? _task_state(item) : null) {
+  if (!state || state.held != 'agent' || (state.project && ['question', 'blocked', 'budget'].includes(state.reason))) return 0
+  if (_is_someday(item?._global_store?._todoer?.snoozed)) return 0
+  const { wake, work_until: until } = state
+  return typeof wake == 'number' && Number.isFinite(wake) && wake > 0 && !_is_someday(wake) &&
+    typeof until == 'number' && Number.isFinite(until) && !_is_someday(until) && until > now && until <= wake ? until : 0
+}
+
 // whether an agent is at work on the item now: it runs or carries an agent's mark, which is what
 // the #vault item's sparkle lists (vault_status_rows). An armed wake can stand beside that (a todo
 // delegated again before its clock), and the waiting tint then gives way to the blue
-function _busy(item) {
-  return !!item && (!!item.running || !!item.acting)
+function _busy(item, now = Date.now(), state = undefined, until = undefined) {
+  return !!item && (!!item.running || !!item.acting || !!(until ?? _work_until(item, now, state)))
 }
 
-// the app's word that an item began or ended running or carrying a mark (`mindpage-running-change`):
-// the clock marks of delegated rows and the selected todo's status line follow, without drawing a
-// list again. EVERY widget's rows, as _sync_marks does, not the mounted lists alone: a row that is
-// kept across a fold must be right when it shows again (the line is published for mounted lists)
+function _sync_busy_mark(mark, now, widget = mark.closest?.('.todoer-widget') ?? null, redraws = null, pressing = false) {
+  const id = mark.closest('.list-item-container')?.getAttribute('data-id')
+  const item = id ? _item(id, { silent: true }) : null
+  const state = item ? _task_state(item) : null
+  const until = _work_until(item, now, state)
+  const busy = _busy(item, now, state, until)
+  const prev = typeof mark._busy == 'boolean' ? mark._busy : !!mark.classList.contains?.('busy')
+  const wake = !!mark.classList.contains?.('wake')
+  const locked = pressing || !!widget?.classList?.contains?.('dragging')
+  if (busy !== prev && widget?._rerender && (!mark._rings || (locked && wake))) {
+    if (redraws) redraws.add(widget)
+    else widget._rerender()
+    return true
+  }
+  if (until) mark._work_until = until
+  else delete mark._work_until
+  mark._busy = busy
+  if (wake && busy !== prev) {
+    mark.classList.toggle('busy', busy)
+    if (mark._wake_left_el) mark._wake_left_el.textContent = busy ? '' : ' ' + _wake_left(mark._wake_at, now)
+  }
+  return false
+}
+
+// scans all delegated age marks (including clockless and retained folded rows), redrawing each
+// affected widget once on a group change (deferring while pressed) or retinting ringing rows in place
 function _busy_marks() {
+  const now = Date.now()
+  const redraws = new Set()
+  const pressing = !!(document.querySelector?.('.todoer-widget.dragging') || (typeof Sortable != 'undefined' && Sortable.dragged?.closest?.('.todoer-widget')))
   for (const widget of document.querySelectorAll('.todoer-widget')) {
     if (!widget._delegated) continue
-    for (const mark of widget.querySelectorAll('.list-item-container[data-id] mark.age.wake')) {
-      const id = mark.closest('.list-item-container')?.getAttribute('data-id')
-      mark.classList.toggle('busy', _busy(id ? _item(id, { silent: true }) : null))
+    for (const mark of widget.querySelectorAll('.list-item-container[data-id] mark.age')) {
+      if (_sync_busy_mark(mark, now, widget, redraws, pressing)) break
     }
   }
+  for (const widget of redraws) widget._rerender()
   if (typeof _sync_item_meta == 'function') _sync_item_meta()
 }
 
@@ -5713,7 +6414,8 @@ async function _enqueue_command(item, command, retry_id = null) {
   // the FIRST enqueue takes the overlay; a retry keeps whatever gesture is pending now (a
   // newer take-back must not be replaced by an older delegate's transport)
   if (!retry_id) {
-    _pending_commands()[item.id] = { id: command.id, kind: command.kind }
+    _pending_commands()[item.id] = command.kind == 'delegate' ? { id: command.id, kind: command.kind, at: command.at } : { id: command.id, kind: command.kind }
+    _badge_schedule()
     _rerender_todoer_widgets()
   }
   enqueued.written.catch(e => {
@@ -5732,6 +6434,7 @@ function _clear_pending(item, command_id) {
   const pending = _pending_commands()
   if (pending[item.id]?.id != command_id) return
   delete pending[item.id]
+  _badge_schedule()
   _rerender_todoer_widgets()
 }
 
@@ -6652,6 +7355,7 @@ function _dnd_row(count = 0) {
   row.setAttribute('data-dnd', '1')
   row.setAttribute('data-dnd-count', String(count))
   row.setAttribute('_clickable', '')
+  row.setAttribute?.('data-haptic', 'tap')
   row.title = `Do not disturb is on (${count ? `${count} waiting` : 'no rows waiting'}); click to turn off`
   const div = document.createElement('div')
   div.className = 'list-item'
@@ -8514,6 +9218,7 @@ function _announce_jump() {
 function _hold_scroll(top) {
   const windows = window._todoer_windows
   windows?.hold?.()
+  window._todoer_scroll_hold?.()
   const uid = _send_account()
   const vv = typeof visualViewport != 'undefined' ? visualViewport : null
   const scroller = (typeof window != 'undefined' ? window._scroller?.() : null) ?? document.body
@@ -8528,6 +9233,7 @@ function _hold_scroll(top) {
     inputs.forEach(type => window.removeEventListener(type, end, true))
     vv?.removeEventListener?.('resize', end)
     if (windows?.hold === end) windows.hold = null
+    if (window._todoer_scroll_hold === end) window._todoer_scroll_hold = null
     if (e?.type == 'keydown') put()
   }
   const stop = _send_steps(uid, end)
@@ -8535,6 +9241,7 @@ function _hold_scroll(top) {
   inputs.forEach(type => window.addEventListener(type, end, { capture: true, passive: true }))
   vv?.addEventListener?.('resize', end)
   if (windows) windows.hold = end
+  window._todoer_scroll_hold = end
   put()
   return end
 }
@@ -9093,6 +9800,51 @@ function _release_notifier() {
   }
 }
 
+// size of one plain main todoer list (main todos plus waiting reply/item rows), or null while unready
+function _badge_count() {
+  if (!_todoer.store?.reply_seen) return null
+  const kept = _todoer._global_store
+  if (!kept?.rows_base || !kept.items_base) return null
+  if (!_corpus_current(window)) return null
+  if (_talk_alt_held()) {
+    _todoer.store.badge_held = true
+    return null
+  }
+  _todoer.store.badge_held = false
+  let count = 0
+  for (const item of _items()) {
+    const listed = item.tags_visible?.includes('#todo') ? _todo_list(item) == 'main' : !!_waits(item)
+    if (listed) count++
+  }
+  return count
+}
+
+function _badge_register() {
+  if (typeof window == 'undefined' || typeof window._push_badge != 'function') return false
+  const live = _item('#todoer', { silent: true })
+  const hash = _todoer_hash
+  if (!live || live.id != _todoer.id || hash == null || live.deephash !== hash) return false
+  const id = _todoer.id
+  window._push_badge(() => {
+    const cur = _item('#todoer', { silent: true })
+    if (!cur || cur.id != id || cur.deephash !== hash) return undefined
+    return _badge_count()
+  })
+  return true
+}
+
+function _badge_schedule() {
+  if (typeof window == 'undefined' || typeof window._push_badge != 'function') return
+  if (typeof document != 'undefined' && document.visibilityState != 'visible') return
+  _todoer.dispatch_task(
+    'badge',
+    () => {
+      if (typeof window != 'undefined' && typeof window._push_badge == 'function') window._push_badge()
+    },
+    0
+  )
+}
+
 // the notifier at welcome: the baseline of every todo's projection and list and snooze and of
 // every chat's bridge replies (what stands then never notifies: a reload replays nothing the owner saw), the election's listeners once per
 // page (an update of this item re-evaluates the script; the first evaluation's listeners keep
@@ -9132,19 +9884,40 @@ function _start_notifier() {
   _dnd_sync(false)
   if (_rows_start() && Object.keys(replies).some(id => _waits(_item(id, { silent: true })))) _rerender_todoer_widgets()
   _notify_ready()
+  _badge_register()
   _todoer.dispatch_task(
     'notifier',
     () => {
       _claim_notifier(true)
       _scan_notify()
       _rows_start()
+      _badge_schedule()
       if (typeof document != 'undefined' && typeof document.querySelectorAll == 'function') {
         const now = Date.now()
+        const redraws = new Set()
+        const pressing = !!(document.querySelector?.('.todoer-widget.dragging') || (typeof Sortable != 'undefined' && Sortable.dragged?.closest?.('.todoer-widget')))
         for (const mark of document.querySelectorAll('.todoer-widget mark.age.wake')) {
+          const widget = mark.closest?.('.todoer-widget') ?? null
+          if (widget && redraws.has(widget)) continue
+          if (typeof mark._work_until == 'number' && now >= mark._work_until) {
+            if (_sync_busy_mark(mark, now, widget, redraws, pressing)) continue
+          }
+          if (mark._wake_left_el) {
+            const busy = typeof mark._busy == 'boolean' ? mark._busy : !!mark.classList.contains?.('busy')
+            const next_left = busy ? '' : ' ' + _wake_left(mark._wake_at, now)
+            if (mark._wake_left_el.textContent !== next_left) {
+              if ((pressing || widget?.classList?.contains?.('dragging')) && widget?._rerender) {
+                redraws.add(widget)
+                continue
+              }
+              mark._wake_left_el.textContent = next_left
+            }
+          }
           if (typeof mark._wake_title != 'function') continue
           const title = mark._wake_title(now)
           if (mark.title !== title) mark.title = title
         }
+        for (const widget of redraws) widget._rerender()
       }
       if (typeof _sync_item_meta == 'function') _sync_item_meta()
     },

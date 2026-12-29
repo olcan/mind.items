@@ -54,9 +54,9 @@
 // Phone second-row clear-and-top button (KEY_BUTTONS_RESET): on a coarse-pointer device (never
 // on a device with a keyboard, which has Escape), one button stands on the second floor's far
 // left (`left: touch.left`, above Reload, hidden while an on-screen keyboard is up). One tap
-// invokes the header MindBox's own Clear control (mousedown on `.header .editor .buttons >
-// .button.clear`, keeping any open item editor untouched) and then sends the top button's
-// Ctrl+Alt+Up (scrolling to the top; a no-op when already there).
+// calls `_mindbox_reset({ toggleFocus: true })` (clearing and scrolling to the top in one step,
+// or toggling MindBox focus when already clear at the top), falling back to header Clear then
+// Ctrl+Alt+Up only when `_mindbox_reset` is absent.
 // When the second floor is too wide for the viewport, it gives up first the group spacer after
 // this button, then optional guest buttons (in order), and last this button itself (restoring
 // the guests' pre-existing layout so no required guest is ever hidden or pushed off-screen).
@@ -171,16 +171,17 @@ const KEY_BUTTONS_RELOAD = { name: 'reload', title: 'Reload the page', icon: 'M1
 const KEY_BUTTONS_RELOAD_QUESTION = 'Reload and discard any unsaved changes?'
 
 // the phone's clear-and-top button: on the second row's far left on a touch device (never on a
-// device with a keyboard, which has Escape). One press invokes the header MindBox's own Clear
-// control (mousedown on `.header .editor .buttons > .button.clear`, scoped to the header so an
-// open item editor is never touched) and then sends the top button's Ctrl+Alt+Up (to scroll to
-// the top; a no-op when already there). Drawn as a cross under a top bar (clear and to the top;
-// distinct from top's arrow up to a bar)
+// device with a keyboard, which has Escape). One press calls `_mindbox_reset({ toggleFocus: true })`
+// (clearing and scrolling to the top in one step, or toggling MindBox focus when already clear at
+// the top), falling back to header Clear then Ctrl+Alt+Up only when `_mindbox_reset` is absent.
+// Drawn as a cross under a top bar normally, and a box with an I-beam (`focus_icon`) while
+// `html[data-mindbox-clear-top]` is set
 const KEY_BUTTONS_RESET = {
   name: 'reset',
   clear: '.header .editor .buttons > .button.clear',
-  title: 'Clear the box and scroll to the top',
+  title: 'Clear the box and scroll to the top, or toggle box focus',
   icon: 'M3 2.5h10M4.5 6.5l7 7M11.5 6.5l-7 7',
+  focus_icon: 'M2 3h12v10H2V3M6.5 5.5h3M8 5.5v5M6.5 10.5h3',
 }
 const KEY_BUTTONS_PILL_MARKS = new Set(['rec', 'wait', 'read', 'pause', 'draft', 'armed'])
 const KEY_BUTTONS_PILL_CUE_ICON = 'M3 10.5V8a5 5 0 0 1 10 0v2.5M3 9.5h2v3.5H3zM11 9.5h2v3.5h-2z'
@@ -422,6 +423,12 @@ const key_buttons_done_state = element => {
     return { empty, dim: empty }
   }
 }
+
+// MindBox clear parity (Editor.svelte: `text.length === 0`, dimmed and inert when empty)
+const key_buttons_clear_empty = element =>
+  element?.tagName == 'TEXTAREA' &&
+  element.id === 'textarea-mindbox' &&
+  (typeof element.value != 'string' || element.value.length === 0)
 
 // how far the page has to scroll (px, down the page; negative: up) for a line of text to be
 // clear of the keyboard: the line's top and bottom and the view are in the window's own
@@ -856,6 +863,7 @@ function key_buttons_css(look, guests = 0, strip = 0, split = false, floor = 0, 
 .key-buttons-reset:focus { outline: none }
 .key-buttons-reset:active { background: ${look.pressed} }
 .key-buttons-reset > svg { display: block; width: ${look.icon}px; height: ${look.icon}px; fill: none; stroke: currentColor; stroke-width: ${look.line}; stroke-linecap: round; stroke-linejoin: round; pointer-events: none }
+:root[data-mindbox-clear-top] .key-buttons-reset > svg:first-child, :root:not([data-mindbox-clear-top]) .key-buttons-reset > svg:last-child { display: none }
 .key-buttons-nav { position: fixed; right: ${look.reload.left + look.reload.size + look.group}px; bottom: ${look.reload.bottom}px; z-index: ${look.layer}; display: flex; gap: ${look.gap}px; margin: 0; padding: 0; pointer-events: none }
 .key-buttons-nav > button[data-lead]:not(:first-child) { margin-left: ${look.group - look.gap}px }
 @media (max-width: ${own + look.reload.size + 1}px) { .key-buttons-nav { right: ${look.reload.left + look.reload.size + look.gap}px } .key-buttons-nav > button[data-lead]:not(:first-child) { margin-left: 0 } }
@@ -1439,7 +1447,7 @@ function key_buttons_reset(
   win = typeof window != 'undefined' ? window : null
 ) {
   if (typeof win?._mindbox_reset == 'function') {
-    win._mindbox_reset()
+    win._mindbox_reset({ toggleFocus: true })
     return
   }
   let cleared = false
@@ -1651,9 +1659,11 @@ function key_buttons_create() {
     if (spec.action == 'clear' && !box_pair) {
       return key_buttons_dropped(spec.name, 'clear acts only in the top box')
     }
+    if (spec.action == 'clear' && key_buttons_clear_empty(active)) return
     if ((spec.insert || is_box_action) && composing.has(active)) {
       return key_buttons_dropped(spec.name, 'composition is in progress')
     }
+    window._haptic?.claim?.(button, e, 'light')
     turn_on_activity()
     if (is_box_action) key_clear()
     key_buttons_timed(spec.name, e, started_at, () => {
@@ -1768,6 +1778,7 @@ function key_buttons_create() {
       button.type = 'button'
       button.tabIndex = -1 // a finger's buttons: the Tab key skips them
       button.dataset.key = spec.name
+      button.setAttribute?.('data-haptic', 'own')
       if (kind == 'keyboard') key_specs.set(button, spec)
       if (spec.lead) button.dataset.lead = '1'
       button.title = spec.title
@@ -1789,6 +1800,7 @@ function key_buttons_create() {
         if (self.disposed || bar.hidden || button.hidden) return
         if (kind == 'bar') {
           if (!own_click_ok(button, e)) return key_buttons_dropped(spec.name, 'it did not start on this button')
+          window._haptic?.claim?.(button, e, 'light')
           turn_on_activity()
           return key_buttons_timed(spec.name, e, key_buttons_down_taken(button), () => void key_buttons_press(spec, document))
         }
@@ -1823,9 +1835,11 @@ function key_buttons_create() {
     'Keys above the keyboard'
   ))
   const done_btn = [...keys.children].find(b => b.dataset.key == 'done') ?? null
+  const clear_btn = [...keys.children].find(b => b.dataset.key == KEY_BUTTONS_KEYBOARD_CLEAR.name) ?? null
   let done_create = false
   let done_dim = false
   let done_disabled = false
+  let clear_dim = false
   const refresh_done = (active = document.activeElement) => {
     if (!done_btn) return
     const { empty, dim } = key_buttons_done_state(active)
@@ -1837,6 +1851,15 @@ function key_buttons_create() {
       done_disabled = empty
       if (empty) done_btn.setAttribute('aria-disabled', 'true')
       else done_btn.removeAttribute?.('aria-disabled')
+    }
+    if (clear_btn) {
+      const clear_empty = !clear_btn.hidden && key_buttons_clear_empty(active)
+      if (clear_empty !== clear_dim) {
+        clear_dim = clear_empty
+        clear_btn.classList[clear_empty ? 'add' : 'remove']('dim')
+        if (clear_empty) clear_btn.setAttribute('aria-disabled', 'true')
+        else clear_btn.removeAttribute?.('aria-disabled')
+      }
     }
   }
   // the reload button: a press reloads the page, through self.reload. It can take the focus, as
@@ -1873,6 +1896,7 @@ function key_buttons_create() {
   reloader.type = 'button'
   reloader.className = 'key-buttons-reload'
   reloader.dataset.keyButtons = 'reload'
+  reloader.setAttribute?.('data-haptic', 'own')
   reloader.title = KEY_BUTTONS_RELOAD.title
   reloader.setAttribute('aria-label', KEY_BUTTONS_RELOAD.title)
   reloader.innerHTML = key_buttons_svg(KEY_BUTTONS_RELOAD.icon)
@@ -1881,6 +1905,7 @@ function key_buttons_create() {
   reloader.addEventListener('click', e => {
     taken(e)
     if (!self.disposed && !reloader.hidden && own_click_ok(reloader, e)) {
+      window._haptic?.claim?.(reloader, e, 'light')
       turn_on_activity()
       self.reload()
     }
@@ -1908,14 +1933,16 @@ function key_buttons_create() {
   resetter.className = 'key-buttons-reset'
   resetter.dataset.keyButtons = 'reset'
   resetter.dataset.key = KEY_BUTTONS_RESET.name
+  resetter.setAttribute?.('data-haptic', 'own')
   resetter.title = KEY_BUTTONS_RESET.title
   resetter.setAttribute('aria-label', KEY_BUTTONS_RESET.title)
-  resetter.innerHTML = key_buttons_svg(KEY_BUTTONS_RESET.icon)
+  resetter.innerHTML = key_buttons_svg(KEY_BUTTONS_RESET.icon) + key_buttons_svg(KEY_BUTTONS_RESET.focus_icon)
   resetter.hidden = true
   resetter.addEventListener('click', e => {
     taken(e)
     if (self.disposed || resetter.hidden || window._modal_visible?.()) return
     if (!own_click_ok(resetter, e)) return key_buttons_dropped(KEY_BUTTONS_RESET.name, 'it did not start on this button')
+    window._haptic?.claim?.(resetter, e, 'light')
     turn_on_activity()
     key_buttons_timed(KEY_BUTTONS_RESET.name, e, key_buttons_down_taken(resetter), () => void key_buttons_reset(document))
   })
@@ -1942,6 +1969,7 @@ function key_buttons_create() {
       button.type = 'button'
       button.tabIndex = -1
       button.dataset.key = spec.name
+      button.setAttribute?.('data-haptic', 'own')
       if (spec.lead) button.dataset.lead = '1'
       button.title = spec.title
       button.setAttribute('aria-label', spec.title)
@@ -1949,8 +1977,10 @@ function key_buttons_create() {
       const scroll = KEY_BUTTONS_SCROLL_NAMES.has(spec.name)
       button.addEventListener('click', e => {
         taken(e)
-        if (!self.disposed && !group.hidden && own_click_ok(button, e) && (scroll || !key_buttons_any_editing(window)))
+        if (!self.disposed && !group.hidden && own_click_ok(button, e) && (scroll || !key_buttons_any_editing(window))) {
+          window._haptic?.claim?.(button, e, 'light')
           key_buttons_press(spec, document, undefined, scroll ? key_buttons_target(document) : document.body)
+        }
       })
       button.addEventListener('mousedown', taken)
       button.addEventListener('touchstart', e => e.stopPropagation(), { passive: true })
@@ -1972,6 +2002,7 @@ function key_buttons_create() {
   pill.tabIndex = -1
   pill.className = 'key-buttons-pill'
   pill.dataset.keyButtons = 'pill'
+  pill.setAttribute?.('data-haptic', 'own')
   pill.hidden = true
   const pill_label = document.createElement('span')
   pill_label.className = 'key-buttons-pill-label'
@@ -1983,6 +2014,7 @@ function key_buttons_create() {
     if (!own_click_ok(pill, e)) return key_buttons_dropped(pill.dataset.pill || 'pill', 'it did not start on this button')
     const press = window._key_buttons_pill?.press
     if (typeof press != 'function') return
+    window._haptic?.claim?.(pill, e, 'light')
     try {
       key_buttons_timed(pill.dataset.pill || 'pill', e, key_buttons_down_taken(pill), () => press())
     } catch (error) {
@@ -2472,6 +2504,7 @@ function key_buttons_create() {
         button.type = 'button'
         button.tabIndex = -1
         button.dataset.guest = spec.name
+        button.setAttribute?.('data-haptic', 'own')
         if (spec.fixed) button.dataset.fixed = '1'
         if (spec.optional) button.dataset.optional = '1'
         if (spec.fill) button.className = 'fill'
@@ -2491,6 +2524,7 @@ function key_buttons_create() {
           if (self.disposed || guests.hidden) return
           // a tap that is not taken says so in the console: nothing else would tell its owner
           if (!own_click_ok(button, e)) return key_buttons_dropped(spec.name, 'it did not start on this button')
+          if (spec.haptic !== 'own') window._haptic?.claim?.(button, e, 'light')
           const failed = error => console.error(`key buttons: a guest button's press failed: ${error}`)
           // lit from the tap until the press's work is done (a press may return a promise for it).
           // Counted: a second tap while the first's work goes on (its guest refuses it, and says
@@ -2499,7 +2533,7 @@ function key_buttons_create() {
           button._busy = (button._busy ?? 0) + 1
           button.classList.add('busy')
           try {
-            Promise.resolve(key_buttons_timed(spec.name, e, key_buttons_down_taken(button), () => spec.press?.())).catch(failed).then(done)
+            Promise.resolve(key_buttons_timed(spec.name, e, key_buttons_down_taken(button), () => spec.press?.(e, button))).catch(failed).then(done)
           } catch (error) {
             failed(error)
             done()
@@ -3475,6 +3509,7 @@ function key_buttons_create() {
         if (vh != null) rejected = key_buttons_in_glass(pt[0], pt[1], window.innerWidth, vh, self.bg_mode, right_shown, KEY_BUTTONS_LOOK, self.guest_count, self.guest_floor, self.guest_split, self.pill_on)
       }
     }
+    if (rejected && touch) window._haptic?.cancel?.()
     return { source, touch, rejected, button, mouse_seen: source == 'mouse', up: false, dragged: false }
   }
   const glass_pointerdown = e => {

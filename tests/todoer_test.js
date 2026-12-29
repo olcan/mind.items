@@ -31,15 +31,15 @@ const voicePick = () => [
 ]
 const dndPick = () => [
   ...(src.match(/(?<=^|\n)const (?:DND_KEY|_dnd_\w+|_in_field) = (?:[^\n]*\{\n[\s\S]*?\n\}|[^\n]*)(?=\n|$)/g) ?? []).map(s => s.replace(/^const /, 'var ')),
-  ...optPickTop(['_widget_options', '_notify_fixed_view', '_notify_account_left', '_held_listed', '_bin_release_refused', ...(src.match(/\n(?:async )?function _dnd_\w+\(/g) ?? []).map(s => s.slice(s.indexOf('_dnd_'), -1))]),
+  ...optPickTop(['_widget_options', '_notify_fixed_view', '_notify_account_left', '_held_listed', '_bin_release_refused', '_work_until', '_sync_busy_mark', '_badge_count', '_badge_register', '_badge_schedule', ...(src.match(/\n(?:async )?function _dnd_\w+\(/g) ?? []).map(s => s.slice(s.indexOf('_dnd_'), -1))]),
   ...voicePick(),
   ...notifyBtnPick(),
 ]
 const optConsts = names => names.map(name => src.match(new RegExp(`\\nconst ${name} = [^\\n]*\\n`))?.[0] ?? '').join('')
-const snoozePairConsts = optConsts(['SNOOZE_SOMEDAY', '_is_someday', '_snooze_count'])
+const snoozePairConsts = optConsts(['SNOOZE_SOMEDAY', 'SNOOZE_SOMEDAY_GLYPH', '_is_someday', '_snooze_count'])
 const notifyTalkConsts = optConsts(['NOTIFY_CLICK_TALK_TYPE', 'NOTIFY_CLICK_TALK_QUERY', 'NOTIFY_CLICK_DONE_TYPE', 'NOTIFY_CLICK_DONE_QUERY', 'NOTIFY_CLICK_BELL_TYPE', 'NOTIFY_CLICK_BELL_QUERY', 'NOTIFY_CLICK_SNOOZE_TYPE', 'NOTIFY_CLICK_SNOOZE_QUERY', '_NOTIFY_WAIT_RE', '_NOTIFY_TODO_TAG'])
 const notifyBtnPick = () => optPickTop(['_notify_is_todo', '_notify_write_caps', '_notify_snooze_busy', '_notify_snooze_blocks', '_notify_can_quiet', '_notify_nonneg', '_notify_bell_count', '_notify_snooze_id', '_notify_snooze_spec', '_notify_snooze_match', '_notify_wait_mark', '_notify_list_has', '_notify_second', '_notify_quiet_kind', '_notify_bell_match', '_notify_done_refused', '_notify_done_notice', '_notify_log_refusal', '_notify_log_done', '_notify_open_snooze'])
-const consts = ['_LIST_BINS', '_pending_commands', 'TODOER_VERSION', 'HGRAB_RADIUS', 'HGRAB_RATIO', 'SAVE_WAIT_MS', 'SAVE_POLL_MS', 'RESUME_GAP_MS', 'RESUME_HOLD_MS', 'HOLD_ANSWER_MS', 'HOLD_ASKS', 'SWEEP_PERIOD_MS', 'SWEEP_HIDDEN_MS', '_url_char', 'SNOOZE_LAST_KEY', 'NOTIFY_ATTENTION', 'NOTIFY_REASONS', 'NOTIFIER_KEY', 'NOTIFIER_STALE_MS', 'NOTIFIER_REFRESH_MS', '_notify_text', '_notify_permission', '_notifier_id', '_seen_record', 'CHAT_DELIMITER', 'REPLY_FOOTER', 'UNSNOOZE_SKEW_MS', 'ITEM_STAMP_MAX_AGE_MS', '_snooze_record', '_wait_key', '_item_wait_key', '_wait_key_of', 'NOTIFY_CLICK_TYPE', 'NOTIFY_CLICK_QUERY', 'NOTIFY_CLICK_STATUS', 'NOTIFY_CLICK_RELAY', 'NOTIFY_CLICK_READY', 'NOTIFY_CLICK_RECEIVED', 'NOTIFY_SW_WAIT_MS', '_notify_tag', 'NOTIFY_TEST_DELAY_MS', '_BIN_DRAFT', '_BIN_REFUSAL', 'SEND_KEY', 'SEND_CHANNEL', 'SEND_LIST_QUERY', 'SEND_ACK_MS', 'SEND_TAKE_MS', 'SEND_SAVE_MS', 'SEND_HELLO_MS', 'SEND_STALE_MS', 'SEND_LOG_START_MS', 'SEND_LOG_LIMIT_MS', '_send_account', '_send_beats', '_send_target_id', '_send_user_input', '_send_linked', 'SEND_HOLD_MS', 'SEND_HOLD_STEP_MS', 'SEND_ROW_EDGE', 'SEND_ROW_FOOT', 'SEND_ROW_DEPTH', '_ROW_STRIP_SEL'].map(name => src.match(new RegExp(`\\nconst ${name} = [^\\n]*\\n`))[0]).join('') + snoozePairConsts + notifyTalkConsts
+const consts = ['_todoer_hash', '_LIST_BINS', '_pending_commands', 'TODOER_VERSION', 'HGRAB_RADIUS', 'HGRAB_RATIO', 'SAVE_WAIT_MS', 'SAVE_POLL_MS', 'RESUME_GAP_MS', 'RESUME_HOLD_MS', 'HOLD_ANSWER_MS', 'HOLD_ASKS', 'SWEEP_PERIOD_MS', 'SWEEP_HIDDEN_MS', '_url_char', 'SNOOZE_LAST_KEY', 'NOTIFY_ATTENTION', 'NOTIFY_REASONS', 'NOTIFIER_KEY', 'NOTIFIER_STALE_MS', 'NOTIFIER_REFRESH_MS', '_notify_text', '_notify_permission', '_notifier_id', '_seen_record', 'CHAT_DELIMITER', 'REPLY_FOOTER', 'UNSNOOZE_SKEW_MS', 'ITEM_STAMP_MAX_AGE_MS', '_snooze_record', '_wait_key', '_item_wait_key', '_wait_key_of', 'NOTIFY_CLICK_TYPE', 'NOTIFY_CLICK_QUERY', 'NOTIFY_CLICK_STATUS', 'NOTIFY_CLICK_RELAY', 'NOTIFY_CLICK_READY', 'NOTIFY_CLICK_RECEIVED', 'NOTIFY_SW_WAIT_MS', '_notify_tag', 'NOTIFY_TEST_DELAY_MS', '_BIN_DRAFT', '_BIN_REFUSAL', 'SEND_KEY', 'SEND_CHANNEL', 'SEND_LIST_QUERY', 'SEND_ACK_MS', 'SEND_TAKE_MS', 'SEND_SAVE_MS', 'SEND_HELLO_MS', 'SEND_STALE_MS', 'SEND_LOG_START_MS', 'SEND_LOG_LIMIT_MS', '_send_account', '_send_beats', '_send_target_id', '_send_user_input', '_send_linked', 'SEND_HOLD_MS', 'SEND_HOLD_STEP_MS', 'SEND_ROW_EDGE', 'SEND_ROW_FOOT', 'SEND_ROW_DEPTH', '_ROW_STRIP_SEL'].map(name => src.match(new RegExp(`\\nconst ${name} = [^\\n]*\\n`))[0]).join('') + snoozePairConsts + notifyTalkConsts
 const delimiter = '[\\s<>&?!,.;:"\'`(){}\\[\\]]'
 // the clock the evaluated source reads: live, or frozen at __now by the callback rows below
 const RealDate = Date
@@ -98,6 +98,7 @@ const picked =
     '_cost_text',
     '_stats_suffix',
     '_age_title',
+    '_wake_left',
     '_wake_suffix',
     '_snippet_uses_suffix',
     '_todo_offset',
@@ -300,11 +301,12 @@ const picked =
     '_hold_scroll',
     '_row_view_top',
     '_open_here',
-  ]).concat(dndPick()).join('\n') +
+  ]).concat(dndPick(), optPickTop(['_mask_line', '_parse_hundredths', '_has_line_decision', '_parse_decision', '_parse_ask', '_parse_pull'])).join('\n') +
   consts +
   src.match(/\nasync function _enqueue_command\([^\n]*\) \{[\s\S]*?\n\}\n/)[0]
 vm.runInContext(picked, context)
-const { _run_deferred_renders, _order_save_step, _sweep_step, _corpus_current, _resume_hold, _held, _sweep_delay, _on_welcome, _unsnooze_for_bell, _task_list, _age, _snooze_left, _parse_score, _strip_score_span, _display_snippet, _cost_text, _stats_suffix, _age_title, _wake_suffix, _set_marker, _marker_of, _link_marker, _decorate_row, _row_label, _review_anchor_builder, _extract_todo_snippet, _todo_line, _delegated_view, _enqueue_command, _merged_order, _order_blocked, _suppress_touch_context_menu, _sideways, _grab_on_sideways_touch, _cancel_todo_drag, _touch_watch, _on_command_delegate, _on_command_takeback, _delegate_created, _wait_for_save, _link_urls, _on_command_notify, _parse_notify, _notify_setting, _notify_gate, _vault_replies, _reply_line, _notify_reply, _item_writes, _item_visible, _item_preview, _item_notify_step, _notify_item, _notify_items, _on_item_change, _state_key, _notify_step, _notify_change, _unsnooze_step, _notify_unsnooze, _notify_test, _unsnooze, _snooze_close, _snooze, _on_snooze_notify, _snooze_hint, _notification_of, _select_item, _notifier_parse, _notifier_step, _claim_notifier, _notifier_elected, _release_notifier, _start_notifier, _notify_children, _scan_notify, _on_global_store_change } = context
+const { _run_deferred_renders, _order_save_step, _sweep_step, _corpus_current, _resume_hold, _held, _sweep_delay, _on_welcome, _unsnooze_for_bell, _task_list, _age, _snooze_left, _snooze_mark, _parse_score, _strip_score_span, _display_snippet, _cost_text, _stats_suffix, _age_title, _wake_suffix, _set_marker, _marker_of, _link_marker, _decorate_row, _row_label, _review_anchor_builder, _extract_todo_snippet, _todo_line, _delegated_view, _enqueue_command, _merged_order, _order_blocked, _suppress_touch_context_menu, _sideways, _grab_on_sideways_touch, _cancel_todo_drag, _touch_watch, _on_command_delegate, _on_command_takeback, _delegate_created, _wait_for_save, _link_urls, _on_command_notify, _parse_notify, _notify_setting, _notify_gate, _vault_replies, _reply_line, _notify_reply, _item_writes, _item_visible, _item_preview, _item_notify_step, _notify_item, _notify_items, _on_item_change, _state_key, _notify_step, _notify_change, _unsnooze_step, _notify_unsnooze, _notify_test, _unsnooze, _snooze_close, _snooze, _on_snooze_notify, _snooze_hint, _notification_of, _select_item, _notifier_parse, _notifier_step, _claim_notifier, _notifier_elected, _release_notifier, _start_notifier, _notify_children, _scan_notify, _on_global_store_change } = context
+const { _parse_decision, _parse_ask, _parse_pull } = context
 const TODOER_VERSION = vm.runInContext('TODOER_VERSION', context) // a const is not a context property
 const HGRAB_RADIUS = vm.runInContext('HGRAB_RADIUS', context)
 const HGRAB_RATIO = vm.runInContext('HGRAB_RATIO', context)
@@ -364,7 +366,36 @@ check('snooze left: minute edges', [now + 60_000, now + 60_001, now + 5 * 60_000
 check('snooze left: hour edges', [now + 60 * 60_000 + 1, now + 61 * 60_000, now + 2 * 3_600_000, now + 3 * 3_600_000 - 1, now + 23 * 3_600_000 + 1, now + 24 * 3_600_000].map(t => _snooze_left(t, now)), ['2h', '2h', '2h', '3h', '24h', '24h'])
 check('snooze left: day edges', [now + 24 * 3_600_000 + 1, now + 25 * 3_600_000, now + 2 * 86_400_000, now + 2 * 86_400_000 + 1, now + 3 * 86_400_000, now + 28 * 86_400_000].map(t => _snooze_left(t, now)), ['2d', '2d', '2d', '3d', '3d', '28d'])
 check('snooze left: year edges', [now + 364 * 86_400_000, now + 364 * 86_400_000 + 1, now + 365 * 86_400_000, now + 365 * 86_400_000 + 1, now + 729 * 86_400_000, now + 730 * 86_400_000, now + 730 * 86_400_000 + 1, now + 1095 * 86_400_000, now + (3 * 365 + 9) * 86_400_000, now + (3 * 365 + 9) * 86_400_000 + 1, RealDate.UTC(2029, 11, 31, 23, 59)].map((t, i) => _snooze_left(t, i == 10 ? RealDate.UTC(2026, 11, 22, 20, 0) : now)), ['364d', '1y', '1y', '1y1d', '1y364d', '2y', '2y1d', '3y', '3y9d', '3y10d', '3y11d'])
-check('snooze left: bare someday sentinel', _snooze_left(Number.MAX_SAFE_INTEGER, now), 'someday')
+check('snooze left: bare someday sentinel', _snooze_left(Number.MAX_SAFE_INTEGER, now), '∞')
+{
+  const SD = Number.MAX_SAFE_INTEGER
+  const datedUntil = now + 3 * 3_600_000
+  const firstAt = now - 86_400_000
+  const datedStr = new ClockDate(datedUntil).toLocaleString()
+  const firstStr = new ClockDate(firstAt).toLocaleString()
+  const glyphConst = vm.runInContext('typeof SNOOZE_SOMEDAY_GLYPH == "undefined" ? null : SNOOZE_SOMEDAY_GLYPH', context)
+  const sd0 = _snooze_mark({ snoozed: SD }, now)
+  const sd1 = _snooze_mark({ snoozed: SD, snooze_count: 1 }, now)
+  const sd2NoFirst = _snooze_mark({ snoozed: SD, snooze_count: 2 }, now)
+  const sd3First = _snooze_mark({ snoozed: SD, snooze_count: 3, snooze_first: firstAt }, now)
+  const dt1 = _snooze_mark({ snoozed: datedUntil, snooze_count: 1 }, now)
+  const dt2 = _snooze_mark({ snoozed: datedUntil, snooze_count: 2, snooze_first: firstAt }, now)
+  check(
+    'snooze mark: someday uses glyph constant with someday title and accessible label (with and without repeat count); dated omits label',
+    [glyphConst, sd0, sd1, sd2NoFirst, sd3First, dt1, dt2, 'label' in dt1, 'label' in dt2],
+    [
+      '∞',
+      { text: '∞', title: 'someday', label: 'someday' },
+      { text: '∞', title: 'someday', label: 'someday' },
+      { text: '∞ ×2', title: 'someday\nsnoozed 2 times', label: 'someday, snoozed 2 times' },
+      { text: '∞ ×3', title: `someday\nsnoozed 3 times since ${firstStr}`, label: 'someday, snoozed 3 times' },
+      { text: '3h', title: datedStr },
+      { text: '3h ×2', title: `${datedStr}\nsnoozed 2 times since ${firstStr}` },
+      false,
+      false,
+    ]
+  )
+}
 // the stats suffix (design 9.6): workers started and the summed cost, when the projection carries them
 check('stats: none', _stats_suffix(undefined), '')
 check('stats: zero', _stats_suffix({ turns: 1, workers: 0, active: 0, cost: 0, since: 0 }), '')
@@ -1903,7 +1934,28 @@ delete context.__todos.p
   // the drop's handler and the dialog's markup (the render, which the table cannot run): pinned by the sources
   const modal_html = fs.readFileSync(path.join(__dirname, '..', 'todoer-snooze-modal.html'), 'utf8')
   check('confirm: Enter and the buttons answer through the box\'s reader', [/\n {6}onConfirm: \(\) => _snooze_close\(_snooze_input\(\)\),\n/.test(src), /\n {2}else _snooze_close\(time, label == 'snooze' \? null : label\)\n/.test(src)], [true, true])
-  check('dialog: the box (unchecked) with its note inside its label and the someday button beside it, its change wired to _on_snooze_notify', [/<div class="notify">\s*<label><input type="checkbox" onchange="__onnotify__" \/>notify on unsnooze<span class="hint"><\/span><\/label>\s*<div class="button" onclick="__onclick__">someday<\/div>\s*<\/div>/.test(modal_html), /'__onnotify__',\s*`_item\('#todoer'\)\.eval\('_on_snooze_notify\(event\)'\)`/.test(src)], [true, true])
+  const notifyBlock = modal_html.match(/<div\s+class="notify">([\s\S]*?)<\/div>\s*<\/div>/)?.[0] ?? ''
+  const hasAttrs = (tag, pairs) =>
+    !!tag && pairs.every(([k, v]) => new RegExp(`\\s${k}="${v}"(?=[\\s/>])`).test(tag))
+  const hasNoAttr = (tag, name) => !!tag && !new RegExp(`\\s${name}(?=[\\s=/>])`, 'i').test(tag)
+  const labelInner = notifyBlock.match(/<label>([\s\S]*?)<\/label>/)?.[1] ?? ''
+  const notifyInputTag = labelInner.match(/<input\b[^>]*>/)?.[0] ?? ''
+  const somedayDivMatch = notifyBlock.match(/<\/label>\s*(<div\b[^>]*>)(<span\b[^>]*>)([^<]+)<\/span>\s*someday<\/div>/)
+  const somedayGlyphConst = vm.runInContext('SNOOZE_SOMEDAY_GLYPH', context)
+  check(
+    'dialog: the box (unchecked) with its note inside its label and the someday button beside it (role="button", hidden glyph span matching SNOOZE_SOMEDAY_GLYPH, data-label="someday", no standalone .someday class), its change wired to _on_snooze_notify',
+    [
+      hasAttrs(notifyInputTag, [['type', 'checkbox'], ['onchange', '__onnotify__']]) &&
+        hasNoAttr(notifyInputTag, 'checked') &&
+        /notify on unsnooze<span\s+class="hint"><\/span>/.test(labelInner),
+      hasAttrs(somedayDivMatch?.[1], [['class', 'button'], ['role', 'button'], ['data-label', 'someday'], ['onclick', '__onclick__']]),
+      hasAttrs(somedayDivMatch?.[2], [['class', 'someday-glyph'], ['aria-hidden', 'true']]),
+      somedayDivMatch?.[3] ?? null,
+      !/class="someday"/.test(modal_html),
+      /'__onnotify__',\s*`_item\('#todoer'\)\.eval\('_on_snooze_notify\(event\)'\)`/.test(src),
+    ],
+    [true, true, true, somedayGlyphConst, true, true]
+  )
   check('dialog: the date field hands an edit to _on_snooze_input_change at input (a browser may hold change back until the field loses the focus)', [/\n {4}<input type="datetime-local" oninput="__onchange__" \/>\n/.test(modal_html), /<input type="datetime-local"[^>]*\sonchange=/.test(modal_html), src.includes(".replaceAll('__onchange__', `_item('#todoer').eval('_on_snooze_input_change(event)')`)")], [true, false, true])
   const first_row = modal_html.match(/<div class="row">([\s\S]*?)<\/div>\s*<div class="row">/)?.[1] ?? ''
   const first_row_buttons = [...first_row.matchAll(/<div class="button" onclick="__onclick__">([^<]+)<\/div>/g)].map(m => m[1])
@@ -1913,6 +1965,15 @@ delete context.__todos.p
   const narrow_match = modal_style.match(/@media only screen and \(max-width:\s*400px\)\s*\{\s*\.snooze-modal \.row \.button\s*\{\s*margin:\s*0 2px;\s*padding:\s*10px 7px;\s*\}\s*\}/)
   const lit_rule_pos = modal_style.indexOf('.snooze-modal :is(.button:active, .button.lit)')
   check('dialog: narrow-width media rule tightens row buttons below 400 px before the lit rule', [!!narrow_match, narrow_match ? narrow_match.index < lit_rule_pos : false], [true, true])
+  const modalGlyphRule = modal_style.match(/\.snooze-modal \.someday-glyph\s*\{([^}]*)\}/)?.[1] ?? ''
+  const modalNotifyBtnRule = modal_style.match(/\.snooze-modal \.notify \.button\s*\{([^}]*)\}/)?.[1] ?? ''
+  const modalCustomBtnRule = modal_style.match(/\.snooze-modal \.custom \.button\s*\{([^}]*)\}/)?.[1] ?? ''
+  check('dialog: someday glyph span has its own size rule and notify button has gap and zero right margin', [/font-size:\s*1\.5em;/.test(modalGlyphRule), /line-height:\s*1;/.test(modalGlyphRule), /gap:\s*0\.3em;/.test(modalNotifyBtnRule), /margin-right:\s*0;/.test(modalNotifyBtnRule)], [true, true, true, true])
+  check(
+    'dialog: custom snooze button uses min-height: 40px with padding-block: 0 (no fixed height) so flex stretch matches both 40px and taller date fields',
+    [/min-height:\s*40px;/.test(modalCustomBtnRule), /padding-block:\s*0;/.test(modalCustomBtnRule), /(?:^|[;\s])height:\s*40px;/.test(modalCustomBtnRule), /box-sizing:\s*border-box;/.test(modalCustomBtnRule)],
+    [true, true, false, true]
+  )
   check('drag: the snoozed list\'s bin unsnoozes as the owner\'s own act', /\n {10}_unsnooze\(item, true, \{ wake: 'owner' \}\) \/\//.test(src), true)
   const swept = { global_store: { _todoer: { snoozed: 100, notify: true } } }
   const dragged = { global_store: { _todoer: { snoozed: 100, notify: true } } }
@@ -2204,6 +2265,7 @@ const { scanInert, encodeInert } = (() => {
 ;(async () => {
   const task = { id: 'i1', name: 'task', saved_id: 's1' }
   await _enqueue_command(task, { task: 's1', id: 'd1', kind: 'delegate', epoch: 0, at: 1, body: 'b' })
+  check('local delegate keeps command.at beside id and kind', _pending_commands().i1, { id: 'd1', kind: 'delegate', at: 1 })
   await _enqueue_command(task, { task: 's1', id: 't1', kind: 'takeback', epoch: 0, at: 2 })
   check('the newest gesture holds the overlay', _pending_commands().i1, { id: 't1', kind: 'takeback' })
   pending_writes[0].reject(new Error('terminal')) // the older delegate's write fails once
@@ -4194,6 +4256,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       this.className = ''
       this.title = ''
       this.innerText = ''
+      this._textContent = ''
       this.innerHTML = ''
       this.onclick = null
       this.style = {}
@@ -4201,6 +4264,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       this.classList = {
         contains: name => this.className.split(' ').includes(name),
         add: name => void (this.classList.contains(name) || (this.className = (this.className + ' ' + name).trim())),
+        remove: name => void (this.className = this.className.split(' ').filter(c => c && c != name).join(' ')),
+        toggle: (name, on) => ((on ?? !this.classList.contains(name)) ? this.classList.add(name) : this.classList.remove(name)),
       }
     }
     setAttribute(name, value) {
@@ -4208,6 +4273,13 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     }
     getAttribute(name) {
       return this.attributes[name] ?? null
+    }
+    closest(selector) {
+      const cls = selector.startsWith('.') ? selector.slice(1) : null
+      for (let cur = this; cur; cur = cur.parentElement) {
+        if (cls && cur.classList.contains(cls)) return cur
+      }
+      return null
     }
     appendChild(child) {
       child.remove()
@@ -4240,6 +4312,15 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       return []
     }
     addEventListener() {}
+    get textContent() {
+      if (this._textContent) return this._textContent
+      const head = this.prefix.map(n => (typeof n == 'string' ? n : n.textContent)).join('')
+      const tail = this.suffix.map(n => n.textContent).join('')
+      return head + this.innerText + tail
+    }
+    set textContent(v) {
+      this._textContent = String(v ?? '')
+    }
     serializedElement() {
       const cls = this.className ? ` class="${escAttr(this.className)}"` : ''
       const title = this.title ? ` title="${escAttr(this.title)}"` : ''
@@ -4248,13 +4329,14 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         .map(([k, v]) => `${k.replace(/[A-Z]/g, m => '-' + m.toLowerCase())}: ${v}`)
         .join('; ')
       const style = css ? ` style="${escAttr(css)}"` : ''
-      const body = this.serializedHTML() || escText(this.textContent || this.innerText)
+      const ownText = this.innerHTML ? '' : escText(this._textContent || this.innerText)
+      const body = this.serializedHTML(ownText)
       return `<${this.tag}${cls}${title}${style}>${body}</${this.tag}>`
     }
-    serializedHTML() {
+    serializedHTML(ownText = '') {
       const head = this.prefix.map(node => (typeof node == 'string' ? escText(node) : node.serializedElement())).join('')
       const tail = this.suffix.map(node => node.serializedElement()).join('')
-      return head + this.innerHTML + tail
+      return head + (this.innerHTML || ownText) + tail
     }
   }
   const storeSaves = []
@@ -4288,7 +4370,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       _agent: { state: { held: 'agent', reason: 'delegated', epoch: 1, updated: FIXED_NOW - 5 * 60_000, stats: { workers: 2, cost: 1.5, since: FIXED_NOW - 3_600_000 } } },
     }),
   ]
-  const renderList = (options, listItems = items, { bellsBase = null, userAgent = '' } = {}) => {
+  const renderList = (options, listItems = items, { bellsBase = null, userAgent = '', pending = null } = {}) => {
     const ctx = {
       console,
       Date: FixedLocaleDate,
@@ -4304,7 +4386,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       uniq: xs => [...new Set(xs)],
       setTimeout: () => 0,
       sort_by: (xs, f) => xs.sort((a, b) => f(a) - f(b)),
-      _todoer: { store: {}, dependents: [], _global_store: bellsBase ? { bells_base: bellsBase } : {} },
+      _todoer: { store: pending ? { pending } : {}, dependents: [], _global_store: bellsBase ? { bells_base: bellsBase } : {} },
       _items: () => listItems,
       _item: ref => listItems.find(it => it.id == ref || it.saved_id == ref) ?? null,
       window: {},
@@ -4319,12 +4401,15 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     const pinned = { store: { w: { options } }, _global_store: {} }
     ctx.__render(widget, pinned)
     const list = widget.children.find(c => c.className == 'list')
-    return list.children.map(row => ({
+    const rows = list.children.map(row => ({
       id: row.getAttribute('data-id'),
       div: row.children[0],
       html: row.children[0].serializedHTML(),
       marks: row.children[0].children.filter(c => c.tag == 'mark'),
     }))
+    rows.widget = widget
+    rows.list = list
+    return rows
   }
   const snoozedRows = renderList({ snoozed: true })
   const byId = rows => Object.fromEntries(rows.map(r => [r.id, r]))
@@ -4375,28 +4460,38 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       makeTodo('p_3h1', '#todo dated once', { _todoer: { snoozed: FIXED_NOW + 3 * 3_600_000, snooze_count: 1, snooze_first: FIRST } }),
       makeTodo('p_2d2', '#todo dated twice', { _todoer: { snoozed: FIXED_NOW + 24 * 3_600_000 + 1, snooze_count: 2, snooze_first: FIRST } }),
       makeTodo('p_rtl3', 'long prefix someday #todo', { _todoer: { snoozed: SD, snooze_count: 3, snooze_first: FIRST } }),
+      makeTodo('p_sd2', '#todo someday twice no first', { _todoer: { snoozed: SD, snooze_count: 2 } }),
     ]
     const pairRows = renderList({ snoozed: true }, pairItems)
+    const pairUnscored = renderList({ snoozed: true, scored: false }, pairItems)
     const bareLog = context._todo_log_text(pairItems[0], true)
-    check(
-      'snoozed row html: bare someday sentinel stands last labelled someday (preview flag tolerated), count shown from 2nd snooze on (dated & someday, LTR & RTL), and _todo_log_text labels someday',
-      [
-        pairRows.map(r => [r.id, r.div.className, r.marks[0]?.innerText ?? null, r.marks[0]?.title ?? null]),
-        bareLog,
-        storeSaves,
-      ],
-      [
-        [
-          ['p_3h1', 'list-item', '3h', '11/26/2026, 11:00:00 PM'],
-          ['p_2d2', 'list-item', '2d ×2', '11/27/2026, 8:00:00 PM\nsnoozed 2 times since 11/20/2026, 8:00:00 PM'],
-          ['p_y9999', 'list-item', '7978y142d', '12/30/9999, 12:00:00 AM'],
-          ['p_bare', 'list-item', 'someday', 'someday'],
-          ['p_prev', 'list-item', 'someday', 'someday'],
-          ['p_rtl3', 'list-item rtl', 'someday ×3', 'someday\nsnoozed 3 times since 11/20/2026, 8:00:00 PM'],
-        ],
-        'someday #todo bare someday',
-        [],
+    const pairInfo = r => {
+      const mk = r.marks[0]
+      const sp = mk?.children.find(c => c.tag == 'span' && c.className == 'someday-glyph') ?? null
+      return [
+        r.id,
+        r.div.className,
+        mk?.textContent ?? null,
+        mk?.title ?? null,
+        mk?.getAttribute('role') ?? null,
+        mk?.getAttribute('aria-label') ?? null,
+        sp ? sp.textContent : null,
+        mk?.children.length ?? 0,
       ]
+    }
+    const expectedPairInfo = [
+      ['p_3h1', 'list-item', '3h', '11/26/2026, 11:00:00 PM', null, null, null, 0],
+      ['p_2d2', 'list-item', '2d ×2', '11/27/2026, 8:00:00 PM\nsnoozed 2 times since 11/20/2026, 8:00:00 PM', null, null, null, 0],
+      ['p_y9999', 'list-item', '7978y142d', '12/30/9999, 12:00:00 AM', null, null, null, 0],
+      ['p_bare', 'list-item', '∞', 'someday', 'img', 'someday', '∞', 1],
+      ['p_prev', 'list-item', '∞', 'someday', 'img', 'someday', '∞', 1],
+      ['p_rtl3', 'list-item rtl', '∞ ×3', 'someday\nsnoozed 3 times since 11/20/2026, 8:00:00 PM', 'img', 'someday, snoozed 3 times', '∞', 1],
+      ['p_sd2', 'list-item', '∞ ×2', 'someday\nsnoozed 2 times', 'img', 'someday, snoozed 2 times', '∞', 1],
+    ]
+    check(
+      'snoozed row html, accessibility & glyph span (mixed and unscored split): bare someday stands last with role="img", word aria-label, and span.someday-glyph wrapping only ∞ (preview tolerated, LTR & RTL, count from 2nd snooze with & without first); dated spanless without role/label; _todo_log_text labels someday',
+      [pairRows.map(pairInfo), pairUnscored.map(pairInfo), bareLog, storeSaves],
+      [expectedPairInfo, expectedPairInfo, 'someday #todo bare someday', []]
     )
   }
 
@@ -4544,6 +4639,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     else process.env.TZ = prevTz
   }
   const expectedLongLabel = '5m · 3c · 5w · $41.20 (sub $12.50) · wake in 24h'
+  const longPfx = `<mark class="age wake" title="${expectedLongLabel}\n11/26/2026, 7:55:00 PM\ndelegated 11/26/2026, 7:00:00 PM\nnext wake 11/27/2026, 8:00:00 PM">5m<span class="wake-left"> 24h</span></mark> <mark class="waits" title="checkin: came up for you; click the bell to clear it">checkin</mark> `
+  const longLtr = (lead, body) => `${longPfx}<span class="ltr-lead">${lead}</span><span class="ltr-text"><mark>#todo</mark> ${body}</span>`
   check(
     'delegated wake row html: bare age with wake class stays inline, bell preserved, and tooltip starts with full status line',
     [
@@ -4565,7 +4662,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       '5m',
       expectedLongLabel,
       'function',
-      `<mark class="age wake" title="${expectedLongLabel}\n11/26/2026, 7:55:00 PM\ndelegated 11/26/2026, 7:00:00 PM\nnext wake 11/27/2026, 8:00:00 PM">5m</mark> <mark class="waits" title="checkin: came up for you; click the bell to clear it">checkin</mark> <mark>#todo</mark> delegated project alpha beta`,
+      `${longPfx}<mark>#todo</mark> delegated project alpha beta`,
       'age wake',
       '5m',
       '5m · wake due',
@@ -4588,11 +4685,11 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     ],
     [
       'list-item ltr',
-      `<mark class="age wake" title="${expectedLongLabel}\n11/26/2026, 7:55:00 PM\ndelegated 11/26/2026, 7:00:00 PM\nnext wake 11/27/2026, 8:00:00 PM">5m</mark> <mark class="waits" title="checkin: came up for you; click the bell to clear it">checkin</mark> <span class="ltr-lead"><mark>#proj_long</mark> </span><span class="ltr-text"><mark>#todo</mark> delegated named project alpha beta</span>`,
+      longLtr('<mark>#proj_long</mark> ', 'delegated named project alpha beta'),
       'list-item ltr',
-      `<mark class="age wake" title="${expectedLongLabel}\n11/26/2026, 7:55:00 PM\ndelegated 11/26/2026, 7:00:00 PM\nnext wake 11/27/2026, 8:00:00 PM">5m</mark> <mark class="waits" title="checkin: came up for you; click the bell to clear it">checkin</mark> <span class="ltr-lead">↳ <mark>#proj_child</mark> </span><span class="ltr-text"><mark>#todo</mark> delegated named child task</span>`,
+      longLtr('↳ <mark>#proj_child</mark> ', 'delegated named child task'),
       'list-item ltr',
-      `<mark class="age wake" title="${expectedLongLabel}\n11/26/2026, 7:55:00 PM\ndelegated 11/26/2026, 7:00:00 PM\nnext wake 11/27/2026, 8:00:00 PM">5m</mark> <mark class="waits" title="checkin: came up for you; click the bell to clear it">checkin</mark> <span class="ltr-lead"><mark>#chat/vault/33</mark> [delegated] </span><span class="ltr-text"><mark>#todo</mark> testing the new bell</span>`,
+      longLtr('<mark>#chat/vault/33</mark> [delegated] ', 'testing the new bell'),
     ]
   )
   check(
@@ -4626,6 +4723,82 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       false,
     ]
   )
+
+  // DELEGATED FIXED ORDER & COUNTDOWN MATRIX (__render)
+  {
+    const T = FIXED_NOW, SD = Number.MAX_SAFE_INTEGER
+    const d = (id, s, ex = {}) => Object.assign(makeTodo(id, ex.txt ?? `#todo ${id}`, { ...(s ? { _agent: { state: { held: 'agent', reason: 'delegated', epoch: 1, ...s } } } : {}), ...(ex.t ? { _todoer: ex.t } : {}) }), { running: !!ex.r, acting: ex.a ?? '', saved_id: ex.sid ?? 's-' + id })
+    const K = 1000
+    const specs = [
+      ['f_redel', { surfaced: 1, surfaced_at: T - 500, wake: T + 300 * K, updated: T - 900 * K, fresh_at: T - 500 * K }],
+      ['f_pnew', null],
+      ['f_act', { updated: T - 600 * K, fresh_at: T - 3 * K, acked: { p_act: 'consumed' } }],
+      ['f_tz', { updated: T - 600 * K, fresh_at: T - 4 * K }, { sid: 'sf1' }],
+      ['f_ta', { updated: T - 600 * K, fresh_at: T - 4 * K }, { sid: 'sf2' }],
+      ['f_pold', null],
+      ['r_pend', null],
+      ['b_new', { surfaced: 2, surfaced_at: T - 10 * K, updated: T - 900 * K }],
+      ['b_chat', { surfaced: 2, surfaced_at: T - 60 * K, updated: T - K }],
+      ['b_busy', { surfaced: 1, surfaced_at: T - 120 * K, wake: T + 600 * K, updated: T - 500 }, { r: 1 }],
+      ['b_wait', { surfaced: 1, surfaced_at: T - 180 * K, wake: T + 300 * K }],
+      ['b_t1', { surfaced: 1, surfaced_at: T - 240 * K }, { sid: 'sa1' }],
+      ['b_t2', { surfaced: 1, surfaced_at: T - 240 * K }, { sid: 'sa2' }],
+      ['b_leg1', { surfaced: 1, updated: T - 900 * K }, { sid: 'sl1' }],
+      ['b_leg2', { surfaced: 1, updated: T - 500 }, { sid: 'sl2' }],
+      ['w_clr', { surfaced: 1, surfaced_at: T - K, updated: T - 20 * K }, { t: { bell: 1 }, r: 1 }],
+      ['w_open', { updated: T - 30 * K, turn_open: true }],
+      ['w_act', { updated: T - 40 * K }, { a: 'working' }],
+      ['w_open_w', { updated: T - 50 * K, wake: T + 3600 * K, turn_open: true }],
+      ['w_wu', { updated: T - 60 * K, wake: T + 3600 * K, work_until: T + 600 * K }],
+      ['w_t1', { updated: T - 90 * K }, { r: 1, sid: 'sb1' }],
+      ['w_t2', { updated: T - 90 * K }, { r: 1, sid: 'sb2' }],
+      ['w_noupd', {}, { r: 1 }],
+      ['r_due1', { wake: T - 300 * K }],
+      ['r_due0', { wake: T }],
+      ['r_soon', { wake: T + 30 * K }],
+      ['r_hi', { wake: T + 600 * K, updated: T - 5 * K }],
+      ['r_t1', { wake: T + 600 * K, updated: T - 50 * K }, { sid: 'sz1' }],
+      ['r_t2', { wake: T + 600 * K, updated: T - 50 * K }, { sid: 'sz2' }],
+      ['r_lo', { wake: T + 600 * K, updated: T - 80 * K }],
+      ['r_sd', { wake: SD, updated: T - 10 * K }],
+      ['r_nan', { wake: NaN, updated: T - 20 * K }],
+      ['r_none', { updated: T - 30 * K, fresh_at: 0, turn_open: 1 }, { txt: '#todo [working] r_none' }],
+      ['r_ownf', { held: 'owner', parent: 'p_root', reason: 'done', fresh_at: T, turn_open: true, updated: T - 40 * K }],
+    ]
+    const want = specs.map(s => s[0])
+    const shuffled = [...specs].reverse().map(([id, s, ex]) => d(id, s, ex))
+    const mkPending = () => ({
+      f_redel: { id: 'p_redel', kind: 'delegate', at: T - 1 * K },
+      f_pnew: { id: 'p_new', kind: 'delegate', at: T - 2 * K },
+      f_act: { id: 'p_act', kind: 'delegate', at: T - 50 * K },
+      f_pold: { id: 'p_old', kind: 'delegate', at: T - 5 * K },
+      r_pend: { id: 'p1', kind: 'delegate' },
+    })
+    const pend1 = mkPending()
+    const mRows = renderList({ delegated: true }, shuffled, { bellsBase: {}, pending: pend1 })
+    const mBoth = renderList({ delegated: true, snoozed: true }, shuffled, { bellsBase: {}, pending: mkPending() })
+    const mById = byId(mRows)
+    const wt = id => mById[id].marks[0]._wake_left_el?.textContent ?? null
+    // Clearing fresh_at on an acknowledged active turn removes the boost immediately
+    const actItem = shuffled.find(it => it.id == 'f_act')
+    actItem._global_store._agent.state.fresh_at = null
+    const afterBoost = renderList({ delegated: true }, shuffled, { bellsBase: {}, pending: mkPending() })
+    const afterIds = afterBoost.map(r => r.id)
+    check('delegated fixed order matrix & countdowns', [
+      mRows.map(r => r.id), mBoth.map(r => r.id),
+      [mRows.widget._storage_key, mRows.list.sortable.options.sort, mRows.list.sortable.options.store],
+      ['f_redel', 'b_wait', 'b_busy', 'w_open_w', 'w_wu', 'r_due1', 'r_due0', 'r_soon', 'r_hi', 'r_sd', 'r_nan'].map(wt),
+      [mById.f_redel.marks[0].className, mById.f_redel.marks[0]._rings, mById.f_redel.marks[0].innerText, 'f_act' in pend1],
+      [mById.b_busy.marks[0].className, mById.b_wait.marks[0].className, mById.w_act.marks[0].className, mById.w_act.marks[0]._busy, mById.w_open_w.marks[0].className, mById.w_open_w.marks[0]._busy, mById.r_none.marks[0]._busy],
+      [afterIds.indexOf('f_act') > afterIds.indexOf('r_ownf'), afterIds[0]],
+    ], [
+      want, want, [null, false, null],
+      [' 5m', ' 5m', '', ' 60m', '', ' due', ' due', ' <1m', ' 10m', null, null],
+      ['age wake', true, '15m', false],
+      ['age wake busy', 'age wake', 'age', true, 'age wake', false, false],
+      [true, 'f_redel'],
+    ])
+  }
 
   // RETAINED WAKE MARK ON MINUTE BEAT (__render + _start_notifier): advancing the clock updates
   // the armed row mark's title in place through 22m -> 21m -> wake due on the same DOM node,
@@ -4701,7 +4874,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       navigator: { userAgent: '' },
     }
     vm.createContext(beatCtx)
-    vm.runInContext(picked + pick(['__render', '_start_notifier']).join('\n'), beatCtx)
+    vm.runInContext(picked + pick(['__render', '_start_notifier', '_busy_marks']).join('\n'), beatCtx)
+    const realBeatRender = beatCtx.__render
     const pinned = { store: { w_beat: { options: { delegated: true } } }, _global_store: {} }
     beatCtx.__render(widget, pinned)
     const list = widget.children.find(c => c.className == 'list')
@@ -4712,6 +4886,13 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     Object.defineProperty(mark, 'title', {
       get: () => titleVal,
       set: v => { titleWrites++; titleVal = v },
+    })
+    const leftSpan = mark._wake_left_el
+    let leftVal = leftSpan.textContent
+    let leftWrites = 0
+    Object.defineProperty(leftSpan, 'textContent', {
+      get: () => leftVal,
+      set: v => { leftWrites++; leftVal = v },
     })
     Object.assign(beatCtx, {
       __render: () => { redraws++ },
@@ -4728,28 +4909,33 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     counting = true
 
     const initialTitle = mark.title
+    const initialLeft = leftSpan.textContent
     dispatched.notifier()
-    const writesAtZero = titleWrites
+    const writesAtZero = [titleWrites, leftWrites]
     beatNow += 60_000
     dispatched.notifier()
     const titleAt21m = mark.title
-    const writesAt21m = titleWrites
+    const leftAt21m = leftSpan.textContent
+    const writesAt21m = [titleWrites, leftWrites]
     beatNow += 21 * 60_000
     dispatched.notifier()
     const titleAtDue = mark.title
-    const writesAtDue = titleWrites
+    const leftAtDue = leftSpan.textContent
+    const writesAtDue = [titleWrites, leftWrites]
     beatNow += 60_000
     dispatched.notifier()
     const titleAfterDue = mark.title
-    const writesAfterDue = titleWrites
+    const leftAfterDue = leftSpan.textContent
+    const writesAfterDue = [titleWrites, leftWrites]
 
     check(
-      'delegated wake row tooltip: minute beat updates retained mark through 22m, 21m, and due on same node with unchanged details and no redraw',
+      'delegated wake row tooltip & countdown: minute beat updates retained mark through 22m, 21m, and due on same node with unchanged details and no redraw',
       [
         initialTitle,
         titleAt21m,
         titleAtDue,
         titleAfterDue,
+        [initialLeft, leftAt21m, leftAtDue, leftAfterDue],
         list.children[0].children[0].children[0] === mark,
         mark.innerText,
         [writesAtZero, writesAt21m, writesAtDue, writesAfterDue],
@@ -4762,14 +4948,212 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         `5m · 3c · 5w · $41.20 (sub $12.50) · wake in 21m\n${expectedDetails}`,
         `5m · 3c · 5w · $41.20 (sub $12.50) · wake due\n${expectedDetails}`,
         `5m · 3c · 5w · $41.20 (sub $12.50) · wake due\n${expectedDetails}`,
+        [' 22m', ' 21m', ' due', ' due'],
         true,
         '5m',
-        [0, 1, 2, 2],
+        [[0, 0], [1, 1], [2, 2], [2, 2]],
         0,
         0,
         'legacy title',
       ]
     )
+
+    // REPORTED OUTSIDE WORK (folded into beatCtx: exclusions table, visible/folded/cold expiry
+    // without a running event, live overlap through expiry and stop, and lookup counts)
+    beatNow = FIXED_NOW
+    const SD = Number.MAX_SAFE_INTEGER
+    const mkTask = (id, state, extra = {}, todoer = undefined) =>
+      Object.assign(makeTodo(id, `#todo ${id}`, { ...(state ? { _agent: { state } } : {}), ...(todoer ? { _todoer: todoer } : {}) }), extra)
+    const st = (more = {}) => ({ held: 'agent', reason: 'delegated', epoch: 1, updated: beatNow - 60_000, wake: beatNow + 60 * 60_000, work_until: beatNow + 30 * 60_000, ...more })
+    const rFresh = mkTask('rw_fresh', st())
+    const rPlain = mkTask('rw_plain', { held: 'agent', reason: 'delegated', epoch: 1, updated: beatNow - 60_000, wake: beatNow + 45 * 60_000 })
+    const rBoth = mkTask('rw_both', st(), { running: true })
+    const rClockless = mkTask('rw_clockless', { held: 'agent', reason: 'delegated', epoch: 1, updated: beatNow - 30_000 })
+    const rRing = mkTask('rw_ring', st({ surfaced: 1, surfaced_at: beatNow - 5_000 }))
+    const rFolded = mkTask('rw_folded', st({ wake: beatNow + 30 * 60_000 }))
+    const rFoldedBoth = mkTask('rw_folded_both', st(), { acting: 'claude: building' })
+    const rSomeday = mkTask('rw_sd_todoer', st(), {}, { snoozed: SD })
+    const rColdState = st()
+    const rColdBase = mkTask('rw_cold', rColdState)
+    const coldStoreData = { _agent: { state: rColdState } }
+    let coldReads = 0
+    const rColdLazy = makeTodo('rw_cold', '#todo rw_cold', {})
+    for (const it of [rFresh, rPlain, rBoth, rClockless, rRing, rSomeday]) it.tags = it.tags_visible = ['#todo', '#vis']
+    for (const it of [rFolded, rFoldedBoth, rColdBase, rColdLazy]) it.tags = it.tags_visible = ['#todo', '#fold']
+    Object.defineProperty(rColdLazy, '_global_store', { get() { coldReads++; return coldStoreData } })
+    const exclusions = [
+      mkTask('rw_exact', st({ work_until: beatNow })),
+      mkTask('rw_past', st({ work_until: beatNow - 1 })),
+      mkTask('rw_over', st({ work_until: beatNow + 90 * 60_000 })),
+      mkTask('rw_nan', st({ work_until: NaN })),
+      mkTask('rw_inf', st({ work_until: Infinity })),
+      mkTask('rw_str', st({ work_until: String(beatNow + 10_000) })),
+      mkTask('rw_zero', st({ work_until: 0 })),
+      mkTask('rw_neg', st({ work_until: -10 })),
+      mkTask('rw_owner', st({ held: 'owner', parent: 'p1' })),
+      mkTask('rw_proj_q', st({ project: true, reason: 'question' })),
+      mkTask('rw_proj_b', st({ project: true, reason: 'blocked' })),
+      mkTask('rw_proj_g', st({ project: true, reason: 'budget' })),
+      mkTask('rw_sd_wake', st({ wake: SD, work_until: beatNow + 30 * 60_000 })),
+      mkTask('rw_sd_until', st({ wake: 1e20, work_until: SD })),
+      rSomeday,
+    ]
+    const prio = [
+      mkTask('rw_prio_run', st({ work_until: beatNow - 1 }), { running: true }),
+      mkTask('rw_prio_act', st({ work_until: beatNow - 1 }), { acting: 'claude: working' }),
+      mkTask('rw_prio_sd', st(), { running: true }, { snoozed: SD }),
+    ]
+    const byIdMap = new Map([rFresh, rPlain, rBoth, rClockless, rRing, rFolded, rFoldedBoth, rColdBase, ...exclusions, ...prio].map(it => [it.id, it]))
+    const wVis = Object.assign(new MarkElem('div'), { id: 'w_rw_vis', className: 'todoer-widget' })
+    const wFold = Object.assign(new MarkElem('div'), { id: 'w_rw_fold', className: 'todoer-widget' })
+    const listOf = w => w.children.find(c => c.className == 'list')?.children ?? []
+    let curItems = [rFresh, rSomeday, rPlain, rBoth, rClockless, rRing, rFolded, rFoldedBoth, rColdBase]
+    const lookupLog = []
+    const rwRedraws = []
+    const rwTimers = []
+    let trackLookups = false
+    let useCold = false
+    let deadGone = false
+    let ws = [wVis, wFold]
+    beatCtx._exists = id => id != 'rw_pin_dead' || !deadGone
+    beatCtx._todoer._global_store = { bells_base: {} }
+    beatCtx._items = () => (useCold ? curItems.map(it => (it.id == 'rw_cold' ? rColdLazy : it)) : curItems)
+    beatCtx._item = ref => {
+      if (trackLookups) lookupLog.push(ref)
+      if (useCold && ref == 'rw_cold') return rColdLazy
+      return byIdMap.get(ref) ?? null
+    }
+    beatCtx.setTimeout = fn => (rwTimers.push(fn), rwTimers.length)
+    beatCtx.__render = (w, p) => { rwRedraws.push(w.id); return realBeatRender(w, p) }
+    beatCtx.document.querySelectorAll = sel =>
+      sel == '.todoer-widget' ? ws : sel == '.todoer-widget mark.age.wake' ? [...ws.flatMap(collectWakeMarks), legacyMark] : []
+    const wire = w => {
+      w.querySelectorAll = sel =>
+        sel == ':is(.list,.bin)' ? w.children.filter(c => /\b(list|bin)$/.test(c.className))
+          : sel.endsWith('mark.age') ? listOf(w).map(c => c.children[0].children[0])
+          : sel.endsWith('mark.age.wake') ? collectWakeMarks(w) : []
+    }
+    const rwPinned = { id: 'rw_pin_live', store: { w_rw_vis: { options: { delegated: true, tags: ['#vis'] } }, w_rw_fold: { options: { delegated: true, tags: ['#fold'] } } }, _global_store: {} }
+    realBeatRender(wVis, rwPinned)
+    realBeatRender(wFold, rwPinned)
+    for (const w of ws) wire(w)
+    const idsIn = w => listOf(w).map(c => c.getAttribute('data-id'))
+    const markIn = (w, id) => w.children.find(c => c.className == 'list').children.find(c => c.getAttribute('data-id') == id).children[0].children[0]
+    const rowClasses = () => [markIn(wVis, 'rw_fresh').className, markIn(wVis, 'rw_both').className, markIn(wVis, 'rw_plain').className, markIn(wFold, 'rw_folded').className, markIn(wFold, 'rw_folded_both').className, markIn(wFold, 'rw_cold').className]
+    const W = 'age wake'
+    const B = 'age wake busy'
+    const vis = () => idsIn(wVis).join(',')
+    const fold = () => idsIn(wFold).join(',')
+    const wl = (w, id) => markIn(w, id)._wake_left_el.textContent
+    const cls = (w, id) => markIn(w, id).className
+    const baseVis = 'rw_ring,rw_plain,rw_both,rw_fresh,rw_sd_todoer,rw_clockless'
+    const freshVis = 'rw_ring,rw_fresh,rw_plain,rw_both,rw_sd_todoer,rw_clockless'
+    const armFresh = () => {
+      rFresh._global_store._agent.state.work_until = beatNow + 60_000
+    }
+
+    check(
+      'reported work predicate: blue only for delegated agent-held valid finite now < work_until <= wake, never someday, running/acting priority',
+      [beatCtx._busy(rFresh), beatCtx._busy(rFolded), exclusions.map(it => beatCtx._busy(it)), prio.map(it => beatCtx._busy(it)), cls(wVis, 'rw_sd_todoer'), rowClasses(), idsIn(wVis), idsIn(wFold)],
+      [true, true, exclusions.map(() => false), [true, true, true], W, [B, B, W, B, B, B], ['rw_ring', 'rw_both', 'rw_fresh', 'rw_plain', 'rw_sd_todoer', 'rw_clockless'], ['rw_cold', 'rw_folded', 'rw_folded_both']]
+    )
+
+    useCold = true
+    trackLookups = true
+    beatNow += 60_000
+    rwRedraws.length = 0
+    dispatched.notifier()
+    check('work: pre-expiry tick', [lookupLog, rwRedraws, wl(wVis, 'rw_plain')], [[], [], ' 44m'])
+
+    beatNow = FIXED_NOW + 30 * 60_000
+    lookupLog.length = 0
+    coldReads = 0
+    rwRedraws.length = 0
+    dispatched.notifier()
+    check('work: expiry demotes visible/folded',
+      [coldReads > 0, rowClasses(), rwRedraws, vis(), fold(), [wl(wVis, 'rw_ring'), wl(wVis, 'rw_fresh'), wl(wFold, 'rw_folded'), wl(wFold, 'rw_cold')]],
+      [true, [W, B, W, W, B, W], ['w_rw_vis', 'w_rw_fold'], 'rw_ring,rw_both,rw_plain,rw_fresh,rw_sd_todoer,rw_clockless', 'rw_folded_both,rw_folded,rw_cold', [' 30m', ' 30m', ' due', ' 30m']])
+
+    beatNow += 60_000
+    lookupLog.length = 0
+    rwRedraws.length = 0
+    dispatched.notifier()
+    check('work: post-expiry tick', [lookupLog, rwRedraws], [[], []])
+
+    rwRedraws.length = 0
+    rBoth.running = false
+    rFoldedBoth.acting = ''
+    beatCtx._busy_marks()
+    check('work: live stop demotes', [rwRedraws, vis(), fold(), cls(wVis, 'rw_both'), cls(wFold, 'rw_folded_both')], [['w_rw_vis', 'w_rw_fold'], baseVis, 'rw_folded,rw_cold,rw_folded_both', W, W])
+
+    rwRedraws.length = 0
+    rRing.running = true
+    beatCtx._busy_marks()
+    const ringBusy = [cls(wVis, 'rw_ring'), wl(wVis, 'rw_ring'), rwRedraws.length]
+    rRing.running = false
+    beatCtx._busy_marks()
+    check('work: ringing retints in place', [ringBusy, [cls(wVis, 'rw_ring'), wl(wVis, 'rw_ring'), rwRedraws.length]], [[B, '', 0], [W, ' 29m', 0]])
+
+    rwRedraws.length = 0
+    rClockless.running = true
+    beatCtx._busy_marks()
+    const clkUp = [vis(), rwRedraws.length]
+    rwRedraws.length = 0
+    rClockless.running = false
+    beatCtx._busy_marks()
+    check('work: clockless toggle', [clkUp, [vis(), rwRedraws.length]], [['rw_ring,rw_clockless,rw_plain,rw_both,rw_fresh,rw_sd_todoer', 1], [baseVis, 1]])
+
+    rRing._global_store._agent.state.wake = beatNow + 600_000
+    armFresh()
+    realBeatRender(wVis, rwPinned)
+    const pre = [vis(), wl(wVis, 'rw_ring'), wl(wVis, 'rw_fresh'), wl(wVis, 'rw_plain')]
+    rwRedraws.length = 0
+    rwTimers.length = 0
+    beatCtx.Sortable.dragged = { closest: s => (s == '.todoer-widget' ? wVis : null) }
+    beatNow += 60_000
+    beatCtx._busy_marks()
+    dispatched.notifier()
+    const held = [vis(), wl(wVis, 'rw_ring'), cls(wVis, 'rw_fresh'), wl(wVis, 'rw_fresh'), wl(wVis, 'rw_plain'), !!wVis._renderOwed]
+    beatCtx.Sortable.dragged = null
+    rwRedraws.length = 0
+    beatCtx._run_deferred_renders()
+    while (rwTimers.length) rwTimers.shift()()
+    check('work: press holds order/countdown',
+      [pre, held, [vis(), wl(wVis, 'rw_ring'), cls(wVis, 'rw_fresh'), wl(wVis, 'rw_fresh'), wl(wVis, 'rw_plain'), rwRedraws.filter(id => id == 'w_rw_vis').length]],
+      [[freshVis, ' 10m', '', ' 14m'], [freshVis, ' 10m', B, '', ' 14m', true], [baseVis, ' 9m', W, ' 28m', ' 13m', 1]])
+
+    const wDead = Object.assign(new MarkElem('div'), { id: 'w_rw_dead', className: 'todoer-widget' })
+    wire(wDead)
+    const deadPin = { id: 'rw_pin_dead', store: { w_rw_dead: { options: { delegated: true, tags: ['#vis'] } } }, _global_store: {} }
+    armFresh()
+    realBeatRender(wDead, deadPin)
+    realBeatRender(wVis, rwPinned)
+    ws = [wDead, wVis, wFold]
+    deadGone = true
+    Object.defineProperty(deadPin, 'store', {
+      get() {
+        throw new Error('deleted host')
+      },
+    })
+    const run = fn => {
+      try {
+        fn()
+        return null
+      } catch (e) {
+        return e.message
+      }
+    }
+    beatNow += 60_000
+    const noteErr = run(() => dispatched.notifier())
+    const noteRes = [vis(), cls(wVis, 'rw_fresh')]
+    beatNow += 60_000
+    const nextErr = run(() => dispatched.notifier())
+    const nextLeft = wl(wVis, 'rw_plain')
+    armFresh()
+    realBeatRender(wVis, rwPinned)
+    beatNow += 60_000
+    const busyErr = run(() => beatCtx._busy_marks())
+    check('work: deleted pin skipped', [noteErr, noteRes, nextErr, nextLeft, busyErr, vis(), cls(wVis, 'rw_fresh')], [null, [baseVis, W], null, ' 11m', null, baseVis, W])
   }
 }
 
@@ -4794,7 +5178,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
   vm.createContext(metaCtx)
   vm.runInContext(
     snoozePairConsts +
-      pick(['_task_state', '_age', '_snooze_left', '_cost_text', '_stats_suffix', '_age_title', '_wake_suffix', '_busy', '_sync_item_meta']).join('\n'),
+      pick(['_task_state', '_age', '_snooze_left', '_cost_text', '_stats_suffix', '_age_title', '_wake_suffix', '_busy', '_sync_item_meta']).concat(optPickTop(['_work_until'])).join('\n'),
     metaCtx
   )
   const syncMeta = vm.runInContext('_sync_item_meta', metaCtx)
@@ -4852,15 +5236,41 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     const acting = flagOf()
     delW.acting = ''
     const waitingAgain = flagOf()
-    metaNow += 2 * 3_600_000
+    delW._global_store._agent.state.work_until = metaNow + 30 * 60_000
+    const reported = flagOf()
+    delW._global_store._agent.state.held = 'owner'
+    const reportedOwner = flagOf()
+    delW._global_store._agent.state.held = 'agent'
+    delW._global_store._todoer = { snoozed: Number.MAX_SAFE_INTEGER }
+    const reportedSomeday = flagOf()
+    delete delW._global_store._todoer
+    metaNow += 30 * 60_000
+    const reportedExpired = flagOf()
+    delW.running = true
+    const expiredRunning = flagOf()
+    delW.running = false
+    delete delW._global_store._agent.state.work_until
+    metaNow += 90 * 60_000
     const due = flagOf()
     delete delW._global_store._agent.state.wake
     const cleared = flagOf()
     metaNow -= 2 * 3_600_000
     check(
-      'item meta: an ordinary todo carries the wake flag while it waits (also when due), not while it runs or is acted on, and not without a wake',
-      [waiting, running, acting, waitingAgain, due, cleared],
-      [['1m · wake in 60m', true], ['1m · wake in 60m', false], ['1m · wake in 60m', false], ['1m · wake in 60m', true], ['2h · wake due', true], ['2h', false]]
+      'item meta: an ordinary todo carries the wake flag while it waits (also when due), gives way to running/acting or fresh reported work (not owner/someday/expired), and omits it without a wake',
+      [waiting, running, acting, waitingAgain, reported, reportedOwner, reportedSomeday, reportedExpired, expiredRunning, due, cleared],
+      [
+        ['1m · wake in 60m', true],
+        ['1m · wake in 60m', false],
+        ['1m · wake in 60m', false],
+        ['1m · wake in 60m', true],
+        ['1m · wake in 60m', false],
+        ['1m · wake in 60m', true],
+        ['1m · wake in 60m', true],
+        ['31m · wake in 30m', true],
+        ['31m · wake in 30m', false],
+        ['2h · wake due', true],
+        ['2h', false],
+      ]
     )
 
     // Minute beat: advancing clock updates published age text and wake countdown
@@ -4999,12 +5409,13 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
   vm.createContext(snzCtx)
   vm.runInContext(
     snoozePairConsts +
+      optConsts(['_todoer_hash']) +
       pick([
         '_task_state', '_task_list', '_list_of', '_without_log', '_todo_offset', '_snippet_uses_suffix',
         '_extract_todo_snippet', '_todo_list', '_age', '_cost_text', '_stats_suffix', '_age_title',
         '_wake_suffix', '_busy', '_snooze_left', '_snooze_mark', '_parse_score', '_sync_item_meta', '_snooze', '_unsnooze',
         '_on_item_change', '_on_global_store_change', '_on_welcome', '_start_notifier', '_rerender_todoer_widgets',
-      ]).join('\n'),
+      ]).concat(optPickTop(['_work_until', '_sync_busy_mark', '_badge_register', '_badge_schedule', '_mask_line', '_parse_hundredths', '_parse_decision'])).join('\n'),
     snzCtx
   )
 
@@ -5170,7 +5581,15 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
   const scNon = mkTodo('sc_nt', 'plain note +3p', {}, { tags: [], visible: [] })
   const scHidden = mkTodo('sc_ht', '#_todo +3p hidden dep', {}, { tags: ['#todo'], visible: [] })
   const scMenu = mkTodo('sc_mt', '#todo #menu +3p menu', {}, { tags: ['#todo', '#menu'], visible: ['#todo', '#menu'] })
-  metaWidgets.push({ _delegated: true, _meta: new Set(['sc_dp']) })
+  const dv = { tags: ['#todo', '#decision'], visible: ['#todo', '#decision'] }
+  const scDS = mkTodo('sc_ds', '#todo site 0p #decision', { _todoer: { snoozed: RealDate.UTC(2029, 11, 31, 23, 59), snooze_count: 1 } }, dv)
+  const scDM = mkTodo('sc_dm', '#todo site #decision', {}, dv)
+  const scDD = mkTodo('sc_dd', '#todo +2p del #decision', { _agent: { state: { held: 'agent', reason: 'delegated', updated: nowMs - 400 * 86_400_000 } } }, dv)
+  const scDN = mkTodo('sc_dn', 'note #decision', {}, { tags: ['#decision'], visible: ['#decision'] })
+  const owM = ['#site Choose a site #todo #decision', '#site Choose a site #todo #decision +3p'].map((t, i) =>
+    mkTodo('sc_o' + i, t, { _todoer: { snoozed: RealDate.UTC(2029, 11, 31, 23, 59), snooze_count: 1 } }, { tags: ['#site', '#todo', '#decision'], visible: ['#site', '#todo', '#decision'] })
+  )
+  metaWidgets.push({ _delegated: true, _meta: new Set(['sc_dp', 'sc_dd']) })
   const syncOf = (it, peer = false) => { ownTarget = peer ? null : it; selectedItem = it; snzCtx._sync_item_meta(); return last() }
   const delPeer = syncOf(scDel, true)
   check(
@@ -5222,6 +5641,164 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     'scored item meta: unchanged-target cache skips rereads across 100 unrelated item changes while keeping scores visible',
     [[rMain, mMain.sc_mp.text], [rSnz, mSnz.sc_sp.text], [rDel, mDel.sc_dp.text], [rQuot, mQuot], [rNon, mNon]],
     [[0, '+3'], [0, '3y37d · +3'], [0, '1y35d · +2'], [0, null], [0, null]]
+  )
+  const ddp = syncOf(scDD, true)
+  check('decision meta: snoozed/tag-only/delegated, peer, non-todo, cache', [
+    syncOf(scDS), syncOf(scDM), [syncOf(scDD).sc_dd.text, syncOf(scDD).sc_dd.title.includes('score:')],
+    [ddp.sc_dd.text, ddp.sc_dd.title.includes('decision')], syncOf(scDM, true), syncOf(scDN),
+    [scDM, scDS, scDD].map(t => { const [r, m] = unrelatedReads(t); return [r, m?.[t.id]?.text] }),
+  ], [
+    { sc_ds: { text: '3y37d · decision', title: '12/31/2029, 11:59:00 PM\ndecision', wake: true } },
+    { sc_dm: { text: 'decision', title: 'decision' } }, ['1y35d · decision', false],
+    ['1y35d', false], null, null, [[0, 'decision'], [0, '3y37d · decision'], [0, '1y35d · decision']],
+  ])
+  check('decision owner meta: prefix forms keep 3y37d · decision with no score title',
+    owM.map(t => { const m = syncOf(t)[t.id]; return [m.text, m.title.includes('score:'), m.wake] }),
+    [['3y37d · decision', false, true], ['3y37d · decision', false, true]]
+  )
+  const scDStM = mkTodo('sc_dstm', '#todo site (stake:0.34) #decision', {}, dv)
+  const scDStS = mkTodo('sc_dsts', '#site Choose a site #todo (stake:0.34) #decision +3p', { _todoer: { snoozed: RealDate.UTC(2029, 11, 31, 23, 59), snooze_count: 1 } }, { tags: ['#site', '#todo', '#decision'], visible: ['#site', '#todo', '#decision'] })
+  const scDStD = mkTodo('sc_dstd', '#todo +2p del (stake:0.34) #decision', { _agent: { state: { held: 'agent', reason: 'delegated', updated: nowMs - 400 * 86_400_000 } } }, dv)
+  metaWidgets[metaWidgets.length - 1]._meta.add('sc_dstd')
+  const dStPeer = syncOf(scDStD, true)
+  const scDOdM = mkTodo('sc_dodm', '#todo site (stake:0.49,odds:14%) #decision', {}, dv)
+  const scDOdS = mkTodo('sc_dods', '#site Choose a site #todo (stake:0.49,odds:14%) #decision +3p', { _todoer: { snoozed: RealDate.UTC(2029, 11, 31, 23, 59), snooze_count: 1 } }, { tags: ['#site', '#todo', '#decision'], visible: ['#site', '#todo', '#decision'] })
+  const scDOdD = mkTodo('sc_dodd', '#todo +2p del (stake:0.49,odds:14%) #decision', { _agent: { state: { held: 'agent', reason: 'delegated', updated: nowMs - 400 * 86_400_000 } } }, dv)
+  metaWidgets[metaWidgets.length - 1]._meta.add('sc_dodd')
+  const dOdPeer = syncOf(scDOdD, true)
+  const liveDec = mkTodo('sc_dlive', '#todo site #decision', {}, dv)
+  ownTarget = selectedItem = liveDec
+  snzCtx.window._todoer_meta_cache = null
+  snzCtx._sync_item_meta()
+  liveDec.reads = 0
+  liveDec.text = '#todo site (stake:0.34) #decision'
+  snzCtx._on_item_change('sc_dlive')
+  const dLiveAdd = [last(), liveDec.reads]
+  liveDec.text = '#todo site (stake:0.49,odds:14%) #decision'
+  snzCtx._on_item_change('sc_dlive')
+  const dLiveOdds = [last(), liveDec.reads]
+  liveDec.text = '#todo site (stake:1.20) #decision'
+  snzCtx._on_item_change('sc_dlive')
+  const dLiveEdit = [last(), liveDec.reads]
+  liveDec.text = '#todo site #decision'
+  snzCtx._on_item_change('sc_dlive')
+  const dLiveRem = [last(), liveDec.reads]
+  check('decision stake meta: ordinary/snoozed/delegated/linked badge stays decision (mirror not built), 0 warmed rereads, live add/edit/remove', [
+    syncOf(scDStM), syncOf(scDStS), [syncOf(scDStD).sc_dstd.text, syncOf(scDStD).sc_dstd.title.includes('score:')],
+    [dStPeer.sc_dstd.text, dStPeer.sc_dstd.title.includes('decision')], syncOf(scDStM, true),
+    [scDStM, scDStS, scDStD].map(t => { const [r, m] = unrelatedReads(t); return [r, m?.[t.id]?.text] }),
+    syncOf(scDOdM), syncOf(scDOdS), [syncOf(scDOdD).sc_dodd.text, syncOf(scDOdD).sc_dodd.title.includes('score:')],
+    [dOdPeer.sc_dodd.text, dOdPeer.sc_dodd.title.includes('decision')], syncOf(scDOdM, true),
+    [scDOdM, scDOdS, scDOdD].map(t => { const [r, m] = unrelatedReads(t); return [r, m?.[t.id]?.text] }),
+    dLiveAdd, dLiveOdds, dLiveEdit, dLiveRem,
+  ], [
+    { sc_dstm: { text: 'decision', title: 'decision' } },
+    { sc_dsts: { text: '3y37d · decision', title: '12/31/2029, 11:59:00 PM\ndecision', wake: true } },
+    ['1y35d · decision', false], ['1y35d', false], null,
+    [[0, 'decision'], [0, '3y37d · decision'], [0, '1y35d · decision']],
+    { sc_dodm: { text: 'decision', title: 'decision' } },
+    { sc_dods: { text: '3y37d · decision', title: '12/31/2029, 11:59:00 PM\ndecision', wake: true } },
+    ['1y35d · decision', false], ['1y35d', false], null,
+    [[0, 'decision'], [0, '3y37d · decision'], [0, '1y35d · decision']],
+    [{ sc_dlive: { text: 'decision', title: 'decision' } }, 1],
+    [{ sc_dlive: { text: 'decision', title: 'decision' } }, 2],
+    [{ sc_dlive: { text: 'decision', title: 'decision' } }, 3],
+    [{ sc_dlive: { text: 'decision', title: 'decision' } }, 4],
+  ])
+  const scAskM = mkTodo('sc_akm', '#todo Will it arrive? (ask:0.20,swing:1.20)', {})
+  const scAskS = mkTodo('sc_aks', '#todo Will it arrive? (ask:0.20,swing:1.20)', { _todoer: { snoozed: RealDate.UTC(2029, 11, 31, 23, 59), snooze_count: 1 } })
+  const scAskSD = mkTodo('sc_aksd', '#todo Will it arrive? (ask:0.20,swing:1.20)', { _todoer: { snoozed: Number.MAX_SAFE_INTEGER, snooze_count: 1 } })
+  const scAskD = mkTodo('sc_akd', '#todo Will it arrive? (ask:0.20,swing:1.20)', { _agent: { state: { held: 'agent', reason: 'delegated', updated: nowMs - 400 * 86_400_000 } } })
+  metaWidgets[metaWidgets.length - 1]._meta.add('sc_akd')
+  const askPeerD = syncOf(scAskD, true)
+  scAskM.reads = 0
+  const askMainMeta = syncOf(scAskM)
+  const askMainReads = scAskM.reads
+  check('ask item meta: _sync_item_meta untouched (no badge mirror, snooze/delegated/linked preserved, 0 warmed rereads)', [
+    askMainMeta, askMainReads,
+    syncOf(scAskS), syncOf(scAskSD),
+    [syncOf(scAskD).sc_akd.text, syncOf(scAskD).sc_akd.title.includes('Question')],
+    [askPeerD.sc_akd.text, askPeerD.sc_akd.title.includes('Question')],
+    syncOf(scAskS, true),
+    [scAskM, scAskS, scAskSD, scAskD].map(t => { const [r, m] = unrelatedReads(t); return [r, m?.[t.id]?.text ?? null] }),
+  ], [
+    null, 0,
+    { sc_aks: { text: '3y37d', title: '12/31/2029, 11:59:00 PM', wake: true } },
+    { sc_aksd: { text: 'someday', title: 'someday', wake: true } },
+    ['1y35d', false],
+    ['1y35d', false],
+    null,
+    [[0, null], [0, '3y37d'], [0, 'someday'], [0, '1y35d']],
+  ])
+  const scPullM = mkTodo('sc_plm', '#todo Open on time 3p (pull:+0.63,for:lease)', {})
+  const scPullS = mkTodo('sc_pls', '#todo Open on time 3p (pull:+0.63,for:lease)', { _todoer: { snoozed: RealDate.UTC(2029, 11, 31, 23, 59), snooze_count: 1 } })
+  const scPullSD = mkTodo('sc_plsd', '#todo Neutral 0p (pull:0,for:lease)', { _todoer: { snoozed: Number.MAX_SAFE_INTEGER, snooze_count: 1 } })
+  const scPullD = mkTodo('sc_pld', '#todo Open on time 3p (pull:+0.63,for:lease)', { _agent: { state: { held: 'agent', reason: 'delegated', updated: nowMs - 400 * 86_400_000 } } })
+  metaWidgets[metaWidgets.length - 1]._meta.add('sc_pld')
+  const pullPeerD = syncOf(scPullD, true)
+  const scPullLive = mkTodo('sc_pllv', '#todo Open on time 3p', {})
+  ownTarget = selectedItem = scPullLive
+  snzCtx.window._todoer_meta_cache = null
+  snzCtx._sync_item_meta()
+  scPullLive.reads = 0
+  scPullLive.text = '#todo Open on time 3p (pull:+0.63,for:lease)'
+  snzCtx._on_item_change('sc_pllv')
+  const plMetaAdd = [last(), scPullLive.reads]
+  scPullLive.text = '#todo Open on time 3p (pull:-0.63,for:buy)'
+  snzCtx._on_item_change('sc_pllv')
+  const plMetaEdit = [last(), scPullLive.reads]
+  scPullLive.text = '#todo Open on time 3p'
+  snzCtx._on_item_change('sc_pllv')
+  const plMetaRem = [last(), scPullLive.reads]
+  check('pull item meta: _sync_item_meta keeps plain score badge (no pull mirror, local/linked/delegated/someday preserved, 0 warm rereads)', [
+    syncOf(scPullM),
+    syncOf(scPullS),
+    syncOf(scPullSD),
+    [syncOf(scPullD).sc_pld.text, /Pull|Δ/.test(syncOf(scPullD).sc_pld.title)],
+    [pullPeerD.sc_pld.text, /\+3|Pull|Δ/.test(pullPeerD.sc_pld.title)],
+    syncOf(scPullM, true),
+    syncOf(scPullS, true),
+    [scPullM, scPullS, scPullSD, scPullD].map(t => { const [r, m] = unrelatedReads(t); return [r, m?.[t.id]?.text ?? null] }),
+    plMetaAdd,
+    plMetaEdit,
+    plMetaRem,
+  ], [
+    { sc_plm: { text: '+3', title: 'score: +3' } },
+    { sc_pls: { text: '3y37d · +3', title: '12/31/2029, 11:59:00 PM\nscore: +3', wake: true } },
+    { sc_plsd: { text: 'someday · 0', title: 'someday\nscore: 0', wake: true } },
+    ['1y35d · +3', false],
+    ['1y35d', false],
+    null,
+    null,
+    [[0, '+3'], [0, '3y37d · +3'], [0, 'someday · 0'], [0, '1y35d · +3']],
+    [{ sc_pllv: { text: '+3', title: 'score: +3' } }, 1],
+    [{ sc_pllv: { text: '+3', title: 'score: +3' } }, 2],
+    [{ sc_pllv: { text: '+3', title: 'score: +3' } }, 3],
+  ])
+  const sdMeta0 = mkTodo('sc_sd0', '#todo bare someday target', { _todoer: { snoozed: Number.MAX_SAFE_INTEGER } })
+  const sdMeta2 = mkTodo('sc_sd2', '#todo repeat someday no first', { _todoer: { snoozed: Number.MAX_SAFE_INTEGER, snooze_count: 2 } })
+  const sdMeta3 = mkTodo('sc_sd3', '#todo repeat someday with first', { _todoer: { snoozed: Number.MAX_SAFE_INTEGER, snooze_count: 3, snooze_first: nowMs - 86_400_000 } })
+  const sdMetaSc2 = mkTodo('sc_sds2', '#todo 0p repeat someday scored', { _todoer: { snoozed: Number.MAX_SAFE_INTEGER, snooze_count: 2, snooze_first: nowMs - 86_400_000 } })
+  check(
+    'snooze target meta: someday shows word form with and without repeat count (and with score) while keeping someday title; dated unchanged',
+    [
+      syncOf(sdMeta0),
+      syncOf(sdMeta2),
+      syncOf(sdMeta3),
+      syncOf(sdMetaSc2),
+      syncOf(sFive),
+      syncOf(scSnzNeg),
+      [sdMeta0, sdMeta2, sdMeta3, sFive].map(t => Object.keys(syncOf(t)[t.id])),
+    ],
+    [
+      { sc_sd0: { text: 'someday', title: 'someday', wake: true } },
+      { sc_sd2: { text: 'someday ×2', title: 'someday\nsnoozed 2 times', wake: true } },
+      { sc_sd3: { text: 'someday ×3', title: 'someday\nsnoozed 3 times since 11/25/2026, 8:00:00 PM', wake: true } },
+      { sc_sds2: { text: 'someday ×2 · 0', title: 'someday\nsnoozed 2 times since 11/25/2026, 8:00:00 PM\nscore: 0', wake: true } },
+      { s5: { text: '5m', title: '11/26/2026, 8:05:00 PM', wake: true } },
+      { sc_sn: { text: '3h ×2 · -2', title: '11/26/2026, 11:00:00 PM\nsnoozed 2 times since 11/25/2026, 8:00:00 PM\nscore: -2', wake: true } },
+      [['text', 'title', 'wake'], ['text', 'title', 'wake'], ['text', 'title', 'wake'], ['text', 'title', 'wake']],
+    ]
   )
   // Live edits update/clear score with 1 read on text change
   ownTarget = selectedItem = scQuoted
@@ -5301,6 +5878,711 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
   ]
   check('score parse: all refusals and later-line / quoted-body tokens return null', refusals.filter(s => _parse_score(s) !== null), [])
   check('score parse: -0p normalizes zero & non-strings return null', [Object.is(_parse_score('#todo -0p')?.value, -0), ...[null, undefined, 3, {}].map(_parse_score)], [false, null, null, null, null])
+  const dp = (s, v = ['#todo', '#decision']) => typeof _parse_decision == 'function' ? _parse_decision({ tags_visible: v }, s, _parse_score(s)) : null
+  const dOk = [
+    '#todo a #decision', '#todo a #DECISION  ', '#todo a 0p #decision', '#todo a #decision 0p',
+    '#todo a #decision +3p', '#todo +3p a #decision', '#site #decision\n#todo a', '#site #todo a #decision',
+  ]
+  check('decision parse: accepted', dOk.map(s => { const d = dp(s); return d ? s.slice(d.start, d.end).toLowerCase() : null }), dOk.map(() => '#decision'))
+  const dNo = [
+    '> #todo a #decision', '#todo `#decision`', '#todo ⟦#decision⟧', '#todo "#decision"', '#todo [x](#decision)',
+    '#todo [[#decision]]', '#decision\n#todo a', '#decision 0p\n#todo a', '#todo a #_decision', '#s #/decision\n#todo a',
+    '#s #//decision\n#todo a', '#todo a #decisions', '#todo a #decision/x', '#todo a\n#decision',
+    '#site #todo #decision a', '#todo a #decision 0p x', '#todo a 0p', '<!-- #todo a #decision\n-->\n#decision', '    #todo a #decision',
+  ]
+  check('decision parse: excluded', [...dNo.filter(s => dp(s) !== null), dp('#todo a #decision', ['#todo'])], [null])
+  const stakeOk = [
+    ['basic 2dp', '#todo a (stake:0.34) #decision', 34, '0.34', '(stake:0.34)'],
+    ['1dp padded and upper tag', '#todo a (stake:0.3) #DECISION  ', 30, '0.30', '(stake:0.3)'],
+    ['zero integer', '#todo a (stake:0) #decision', 0, '0.00', '(stake:0)'],
+    ['zero 1dp', '#todo a (stake:0.0) #decision', 0, '0.00', '(stake:0.0)'],
+    ['zero 2dp', '#todo a (stake:0.00) #decision', 0, '0.00', '(stake:0.00)'],
+    ['whole+1dp', '#todo a (stake:1.2) #decision', 120, '1.20', '(stake:1.2)'],
+    ['whole+2dp', '#todo a (stake:1.20) #decision', 120, '1.20', '(stake:1.20)'],
+    ['integer', '#todo a (stake:12) #decision', 1200, '12.00', '(stake:12)'],
+    ['leading dot 1dp', '#todo a (stake:.5) #decision', 50, '0.50', '(stake:.5)'],
+    ['leading dot 2dp', '#todo a (stake:.34) #decision', 34, '0.34', '(stake:.34)'],
+    ['leading zero normalized', '#todo a (stake:03.40) #decision', 340, '3.40', '(stake:03.40)'],
+    ['minimal todo', '#todo (stake:0.34) #decision', 34, '0.34', '(stake:0.34)'],
+    ['prefix replay', '#site Choose a site #todo (stake:0.34) #decision', 34, '0.34', '(stake:0.34)'],
+    ['prefix replay + trailing score', '#site Choose a site #todo (stake:0.34) #decision +3p', 34, '0.34', '(stake:0.34)'],
+    ['leading 0p + stake', '#todo a 0p (stake:0.34) #decision', 34, '0.34', '(stake:0.34)'],
+    ['trailing 0p after decision', '#todo a (stake:0.34) #decision 0p', 34, '0.34', '(stake:0.34)'],
+    ['leading +3p + stake', '#todo +3p a (stake:0.34) #decision', 34, '0.34', '(stake:0.34)'],
+    ['header above todo', '#site (stake:0.34) #decision\n#todo a', 34, '0.34', '(stake:0.34)'],
+    ['CRLF line boundary', '#site (stake:0.34) #decision\r\n#todo a', 34, '0.34', '(stake:0.34)'],
+    ['U+2028 line boundary', '#site (stake:0.34) #decision\u2028#todo a', 34, '0.34', '(stake:0.34)'],
+    ['after inline code', '#todo `code` (stake:0.34) #decision', 34, '0.34', '(stake:0.34)'],
+    ['unclosed backtick literal', "#todo don`t forget (stake:0.34) #decision", 34, '0.34', '(stake:0.34)'],
+    ['masked earlier code stake not duplicate', '#todo `(stake:0.20)` (stake:0.34) #decision', 34, '0.34', '(stake:0.34)'],
+    ['masked earlier comment stake not duplicate', '#todo <!-- (stake:0.20) --> (stake:0.34) #decision', 34, '0.34', '(stake:0.34)'],
+    ['after markdown link', '#todo [a](https://x.com) (stake:0.34) #decision', 34, '0.34', '(stake:0.34)'],
+    ['after wiki link', '#todo [[plan]] (stake:0.34) #decision', 34, '0.34', '(stake:0.34)'],
+    ['after bare url', '#todo https://x.com (stake:0.34) #decision', 34, '0.34', '(stake:0.34)'],
+    ['after html anchor', '#todo <a href="https://x.com">link</a> (stake:0.34) #decision', 34, '0.34', '(stake:0.34)'],
+    ['after inert placeholder', '#todo ⟦inert⟧ (stake:0.34) #decision', 34, '0.34', '(stake:0.34)'],
+    ['after quoted word', '#todo "quoted" (stake:0.34) #decision', 34, '0.34', '(stake:0.34)'],
+    ['after hidden tag', '#todo pick #_hidden (stake:0.34) #decision', 34, '0.34', '(stake:0.34)'],
+    ['after relative tag', '#site #todo pick #/sub (stake:0.34) #decision', 34, '0.34', '(stake:0.34)'],
+    ['hostile markup and macro opener', `#todo <img src=x onerror=alert(1)> ${opener}bad()>> (stake:0.34) #decision`, 34, '0.34', '(stake:0.34)'],
+    ['multiple spaces', '#todo a   (stake:0.34)   #decision', 34, '0.34', '(stake:0.34)'],
+    ['max safe product ceiling', '#todo a (stake:900719925474.09) #decision', 90071992547409, '900719925474.09', '(stake:900719925474.09)'],
+  ]
+  for (const [label, input, val, formatted, tok] of stakeOk) {
+    const d = dp(input)
+    check(
+      `decision stake parse: ${label}`,
+      d && d.stake ? [input.slice(d.start, d.end).toLowerCase(), d.stake.value, d.stake.text, input.slice(d.stake.start, d.stake.end)] : null,
+      ['#decision', val, formatted, tok]
+    )
+  }
+  const stakeOddsOk = [
+    ['basic 2dp + odds', '#todo a (stake:0.49,odds:14%) #decision', 49, '0.49', 14, '(stake:0.49,odds:14%)'],
+    ['review example 15%', '#todo a (stake:0.34,odds:15%) #decision', 34, '0.34', 15, '(stake:0.34,odds:15%)'],
+    ['0% odds kept', '#todo a (stake:0.49,odds:0%) #decision', 49, '0.49', 0, '(stake:0.49,odds:0%)'],
+    ['100% odds', '#todo a (stake:0.49,odds:100%) #decision', 49, '0.49', 100, '(stake:0.49,odds:100%)'],
+    ['zero stake + 0% odds', '#todo a (stake:0,odds:0%) #decision', 0, '0.00', 0, '(stake:0,odds:0%)'],
+    ['zero stake + 100% odds', '#todo a (stake:0,odds:100%) #decision', 0, '0.00', 100, '(stake:0,odds:100%)'],
+    ['1dp padded + leading-zero odds', '#todo a (stake:0.3,odds:05%) #DECISION  ', 30, '0.30', 5, '(stake:0.3,odds:05%)'],
+    ['leading dot + odds', '#todo a (stake:.5,odds:14%) #decision', 50, '0.50', 14, '(stake:.5,odds:14%)'],
+    ['max safe ceiling + 100% odds', '#todo a (stake:900719925474.09,odds:100%) #decision', 90071992547409, '900719925474.09', 100, '(stake:900719925474.09,odds:100%)'],
+    ['prefix replay + odds', '#site Choose a site #todo (stake:0.49,odds:14%) #decision', 49, '0.49', 14, '(stake:0.49,odds:14%)'],
+    ['prefix replay + odds + trailing score', '#site Choose a site #todo (stake:0.49,odds:14%) #decision +3p', 49, '0.49', 14, '(stake:0.49,odds:14%)'],
+    ['leading +3p + odds', '#todo +3p a (stake:0.49,odds:14%) #decision', 49, '0.49', 14, '(stake:0.49,odds:14%)'],
+    ['header above todo + odds', '#site (stake:0.49,odds:14%) #decision\n#todo a', 49, '0.49', 14, '(stake:0.49,odds:14%)'],
+    ['CRLF + odds', '#site (stake:0.49,odds:14%) #decision\r\n#todo a', 49, '0.49', 14, '(stake:0.49,odds:14%)'],
+    ['U+2028 + odds', '#site (stake:0.49,odds:14%) #decision\u2028#todo a', 49, '0.49', 14, '(stake:0.49,odds:14%)'],
+    ['masked earlier code odds not duplicate', '#todo `(odds:50%)` (stake:0.49,odds:14%) #decision', 49, '0.49', 14, '(stake:0.49,odds:14%)'],
+    ['masked earlier comment odds not duplicate', '#todo <!-- (odds:50%) --> (stake:0.49,odds:14%) #decision', 49, '0.49', 14, '(stake:0.49,odds:14%)'],
+    ['after hidden tag + odds', '#todo pick #_hidden (stake:0.49,odds:14%) #decision', 49, '0.49', 14, '(stake:0.49,odds:14%)'],
+    ['after relative tag + odds', '#site #todo pick #/sub (stake:0.49,odds:14%) #decision', 49, '0.49', 14, '(stake:0.49,odds:14%)'],
+    ['hostile markup + odds', `#todo <img src=x onerror=alert(1)> ${opener}bad()>> (stake:0.49,odds:14%) #decision`, 49, '0.49', 14, '(stake:0.49,odds:14%)'],
+  ]
+  for (const [label, input, val, formatted, odds, tok] of stakeOddsOk) {
+    const d = dp(input)
+    check(
+      `decision stake+odds parse: ${label}`,
+      d && d.stake ? [input.slice(d.start, d.end).toLowerCase(), d.stake.value, d.stake.text, d.stake.odds, input.slice(d.stake.start, d.stake.end)] : null,
+      ['#decision', val, formatted, odds, tok]
+    )
+  }
+  check('decision stake parse: missing stake/odds are null while zeros are 0 (never conflated)', [
+    dp('#todo a #decision')?.stake,
+    dp('#todo a 0p #decision')?.stake,
+    Object.is(dp('#todo a (stake:0) #decision')?.stake?.value, 0),
+    dp('#todo a (stake:0.49) #decision')?.stake?.odds,
+    Object.is(dp('#todo a (stake:0.49,odds:0%) #decision')?.stake?.odds, 0),
+    dp('#todo a (stake:0.49,odds:100%) #decision')?.stake?.odds,
+  ], [null, null, true, null, true, 100])
+  const stakeBareFallback = [
+    '#todo a (stake:+0.34) #decision', '#todo a (stake:-0.34) #decision',
+    '#todo a (stake:+0) #decision', '#todo a (stake:-0) #decision',
+    '#todo a (stake:0.345) #decision', '#todo a (stake:0.000) #decision',
+    '#todo a (stake:1.) #decision', '#todo a (stake:.) #decision', '#todo a (stake:) #decision',
+    '#todo a (stake:1e2) #decision', '#todo a (stake:NaN) #decision', '#todo a (stake:Infinity) #decision',
+    '#todo a (stake:abc) #decision', '#todo a (stake:900719925474.10) #decision', '#todo a (stake:90071992547410) #decision',
+    '#todo a (stake:' + '9'.repeat(400) + ') #decision',
+    '#todo a (stake: 0.34) #decision', '#todo a ( stake:0.34) #decision',
+    '#todo a (stake:0.34 ) #decision', '#todo a (stake :0.34) #decision',
+    '#todo a (STAKE:0.34) #decision', '#todo a (Stake:0.34) #decision',
+    '#todo foo(stake:0.34) #decision', '#todo pick;(stake:0.34) #decision', '#todo #tag(stake:0.34) #decision',
+    '(stake:0.34) #decision\n#todo a', '<!-- note --> (stake:0.34) #decision\n#todo a',
+    '#todo a (stake:0.20) (stake:0.34) #decision', '#todo (stake:0.20) a (stake:0.34) #decision',
+    '#todo a (stake:0.34) (stake:0.34) #decision', '#todo a (stake:+0.20) (stake:0.34) #decision',
+    '#todo a (stake:0.20,stake:0.34) #decision',
+    '#todo a (stake:0.34,if:22%,after:permit-denial) #decision',
+    '#todo a (stake:0.34,odds:999%) #decision',
+    '#todo a (stake:0.49,odds:101%) #decision', '#todo a (stake:0.49,odds:' + '9'.repeat(400) + '%) #decision',
+    '#todo a (stake:900719925474.10,odds:14%) #decision',
+    '#todo a (stake:0.49,odds:14.5%) #decision', '#todo a (stake:0.49,odds:14.0%) #decision',
+    '#todo a (stake:0.49,odds:.5%) #decision', '#todo a (stake:0.49,odds:14.%) #decision',
+    '#todo a (stake:0.49,odds:+14%) #decision', '#todo a (stake:0.49,odds:-14%) #decision',
+    '#todo a (stake:0.49,odds:+0%) #decision', '#todo a (stake:0.49,odds:-0%) #decision',
+    '#todo a (stake:+0.49,odds:14%) #decision',
+    '#todo a (stake:0.49,odds:14) #decision', '#todo a (stake:0.49,odds:0) #decision', '#todo a (stake:0.49,odds:100) #decision',
+    '#todo a (stake:0.49,odds:%) #decision', '#todo a (stake:0.49,odds:) #decision', '#todo a (stake:0.49,odds:14%%) #decision',
+    '#todo a (stake:0.49,odds:1e2%) #decision', '#todo a (stake:0.49,odds:NaN%) #decision', '#todo a (stake:0.49,odds:abc%) #decision',
+    '#todo a (stake:0.49,ODDS:14%) #decision', '#todo a (stake:0.49,Odds:14%) #decision',
+    '#todo a (stake:0.49, odds:14%) #decision', '#todo a (stake:0.49,odds: 14%) #decision',
+    '#todo a (stake:0.49,odds:14 %) #decision', '#todo a (stake:0.49,odds:14% ) #decision', '#todo a (stake:0.49 ,odds:14%) #decision',
+    '#todo a (stake:0.49,odds:14%,odds:20%) #decision', '#todo a (odds:14%,stake:0.49) #decision',
+    '#todo a (odds:14%) #decision', '#todo a (odds:14%) (stake:0.49) #decision',
+    '#site Choose a site #todo (odds: 14%) (stake:0.49) #decision',
+    '#todo choose (odds:14% (stake:0.49) #decision',
+    '#todo choose (stake:0.49, odds:14%) (stake:0.49,odds:90%) #decision',
+    '#todo choose (odds:14%), (stake:0.49) #decision',
+    '#todo a (odds:14%) (stake:0.49,odds:20%) #decision', '#todo a (stake:0.49) (odds:14%) #decision',
+    '#todo a (stake:0.20,odds:50%) (stake:0.49) #decision', '#todo a (stake:0.20,odds:50%) (stake:0.49,odds:14%) #decision',
+    '#todo a (stake:0.49,odds:14%,if:22%,after:permit-denial) #decision',
+    '#todo a (stake:0.49,odds:14%,ask:0.60) #decision', '#todo a (stake:0.49,odds:14%,pull:0.63,for:a-vs-b) #decision',
+    '#todo a (stake:0.34,ask:0.60) #decision', '#todo a (stake:0.34,pull:0.63,for:a-vs-b) #decision',
+    '#todo (stake:0.34) a #decision', '#todo (stake:0.49,odds:14%) a #decision', '#todo a (stake:0.34) +3p #decision',
+    '#todo a (stake:0.34) #_hidden #decision', '#todo a (stake:0.34), #decision',
+    '#todo a #decision\n(stake:0.34)', '(stake:0.49,odds:14%) #decision\n#todo a',
+    '#todo a `(stake:0.34)` #decision', '#todo a `(stake:0.49,odds:14%)` #decision', '#todo a ⟦(stake:0.34)⟧ #decision',
+    '#todo a "(stake:0.34)" #decision', "#todo a '(stake:0.34)' #decision", '#todo a "(stake:0.49,odds:14%)" #decision',
+    '#todo a [x](stake:0.34) #decision', '#todo a [x](https://x.com/(stake:0.34)) #decision',
+    '#todo a [[(stake:0.34)]] #decision', '#todo a https://x.com/(stake:0.34) #decision',
+    '#todo a <a href="https://x.com">(stake:0.34)</a> #decision', '#todo a <!-- (stake:0.34) --> #decision',
+    '#todo a <!-- (stake:0.49,odds:14%) --> #decision',
+  ]
+  check(
+    'decision stake parse: invalid/signed/duplicate/moved/masked/unbuilt groups fall back to bare decision with stake null',
+    stakeBareFallback.filter(s => { const d = dp(s); return !d || d.stake !== null }),
+    []
+  )
+  const stakeNotDec = [
+    '#todo a #decision (stake:0.34)', '#todo a #decision +3p (stake:0.34)',
+    '#todo a #decision (stake:0.49,odds:14%)', '#todo a (stake:0.49,odds:14%)',
+    '#todo a (stake:0.49,odds:14%)#decision', '#todo a (stake:0.49,odds:14%) #decision +2p.',
+    '#todo a (stake:0.34)', '#todo a (stake:0.34) +3p', '#todo a (stake:0.34)#decision',
+    '#todo a (stake:0.34)\n#decision', '#todo a\n(stake:0.34) #decision',
+    '> #todo a (stake:0.34) #decision', '    #todo a (stake:0.34) #decision',
+    '<!-- #todo a (stake:0.34) #decision\n-->\n#decision',
+    '#todo a (stake:0.34) #_decision', '#s (stake:0.34) #/decision\n#todo a',
+    '#todo a (stake:0.34) #decision +2p.', '#todo a 3p (stake:0.34) #decision +2p',
+  ]
+  check(
+    'decision stake parse: non-decisions stay null',
+    [...stakeNotDec.filter(s => dp(s) !== null), dp('#todo a (stake:0.34) #decision', ['#todo'])],
+    [null]
+  )
+  check('decision stake placement: prefix replay keeps prefix snippet and [done] before #todo', [
+    context._snippet_uses_suffix('#site Choose a site #todo (stake:0.34) #decision', 20),
+    context._snippet_uses_suffix('#site Choose a site #todo (stake:0.34) #decision +3p', 20),
+    context._snippet_uses_suffix('#site Choose a site #todo (stake:0.49,odds:14%) #decision', 20),
+    context._snippet_uses_suffix('#site Choose a site #todo (stake:0.49,odds:14%) #decision +3p', 20),
+    context._snippet_uses_suffix('#site Choose a site #todo (stake:+0.34) #decision', 20),
+    _set_marker('#site Choose a site #todo (stake:0.34) #decision', 'done'),
+    _set_marker('#site Choose a site #todo (stake:0.34) #decision +3p', 'done'),
+    _set_marker('#site Choose a site #todo (stake:0.49,odds:14%) #decision', 'done'),
+    _set_marker('#site Choose a site #todo (stake:0.49,odds:14%) #decision +3p', 'done'),
+    _set_marker('#site Choose a site #todo (stake:+0.34) #decision', 'done'),
+    _extract_todo_snippet({ read: () => '#site Choose a site #todo (stake:0.34) #decision', name: '#site' }),
+    _extract_todo_snippet({ read: () => '#site Choose a site #todo (stake:0.34) #decision +3p', name: '#site' }),
+    _extract_todo_snippet({ read: () => '#site Choose a site #todo (stake:0.49,odds:14%) #decision', name: '#site' }),
+    _extract_todo_snippet({ read: () => '#site Choose a site #todo (stake:0.49,odds:14%) #decision +3p', name: '#site' }),
+    _extract_todo_snippet({ read: () => '#site Choose a site #todo (stake:+0.34) #decision', name: '#site' }),
+  ], [
+    false, false, false, false, false,
+    '#site Choose a site [done] #todo (stake:0.34) #decision',
+    '#site Choose a site [done] #todo (stake:0.34) #decision +3p',
+    '#site Choose a site [done] #todo (stake:0.49,odds:14%) #decision',
+    '#site Choose a site [done] #todo (stake:0.49,odds:14%) #decision +3p',
+    '#site Choose a site [done] #todo (stake:+0.34) #decision',
+    '#site Choose a site #todo',
+    '#site Choose a site #todo',
+    '#site Choose a site #todo',
+    '#site Choose a site #todo',
+    '#site Choose a site #todo',
+  ])
+
+  const ap = s => {
+    const tv = typeof s == 'string' ? parseTags(s.toLowerCase()).visible : []
+    const item = { tags_visible: tv }
+    const sc = _parse_score(s)
+    const dec = typeof _parse_decision == 'function' ? _parse_decision(item, s, sc) : null
+    return typeof _parse_ask == 'function' ? _parse_ask(item, s, sc, dec) : null
+  }
+  const askOk = [
+    ['control ` #decision `', '#todo Choose ` #decision ` (ask:0.20,swing:1.20)', 20, '0.20', 120, '1.20', '(ask:0.20,swing:1.20)'],
+    ['control [see #decision](url)', '#todo Choose [see #decision](url) (ask:0.20,swing:1.20)', 20, '0.20', 120, '1.20', '(ask:0.20,swing:1.20)'],
+    ['control #decision⟦x⟧', '#todo Choose #decision⟦x⟧ (ask:0.20,swing:1.20)', 20, '0.20', 120, '1.20', '(ask:0.20,swing:1.20)'],
+    ['suffix', '#todo Will the permit arrive? (ask:0.20,swing:1.20)', 20, '0.20', 120, '1.20', '(ask:0.20,swing:1.20)'],
+    ['named suffix', '#site #todo Will the permit arrive? (ask:0.20,swing:1.20)', 20, '0.20', 120, '1.20', '(ask:0.20,swing:1.20)'],
+    ['prefix', '#site Will the permit arrive? #todo (ask:0.20,swing:1.20)', 20, '0.20', 120, '1.20', '(ask:0.20,swing:1.20)'],
+    ['minimal todo', '#todo (ask:0.20,swing:1.20)', 20, '0.20', 120, '1.20', '(ask:0.20,swing:1.20)'],
+    ['header above todo', '#site (ask:0.20,swing:1.20)\n#todo Will the permit arrive?', 20, '0.20', 120, '1.20', '(ask:0.20,swing:1.20)'],
+    ['zero ask only', '#todo a (ask:0,swing:1.20)', 0, '0.00', 120, '1.20', '(ask:0,swing:1.20)'],
+    ['zero swing only (no V<=S/4 bound)', '#todo a (ask:0.20,swing:0)', 20, '0.20', 0, '0.00', '(ask:0.20,swing:0)'],
+    ['both zero', '#todo a (ask:0,swing:0)', 0, '0.00', 0, '0.00', '(ask:0,swing:0)'],
+    ['both zero decimals', '#todo a (ask:0.0,swing:0.00)', 0, '0.00', 0, '0.00', '(ask:0.0,swing:0.00)'],
+    ['leading zeros and 1dp', '#todo a (ask:03.4,swing:00.50)', 340, '3.40', 50, '0.50', '(ask:03.4,swing:00.50)'],
+    ['leading dot .5', '#todo a (ask:.5,swing:.25)', 50, '0.50', 25, '0.25', '(ask:.5,swing:.25)'],
+    ['integers', '#todo a (ask:2,swing:12)', 200, '2.00', 1200, '12.00', '(ask:2,swing:12)'],
+    ['trailing whitespace', '#todo a (ask:0.20,swing:1.20)   \t', 20, '0.20', 120, '1.20', '(ask:0.20,swing:1.20)'],
+    ['CRLF line break', '#site (ask:0.20,swing:1.20)\r\n#todo a', 20, '0.20', 120, '1.20', '(ask:0.20,swing:1.20)'],
+    ['U+2028 line break', '#site (ask:0.20,swing:1.20)\u2028#todo a', 20, '0.20', 120, '1.20', '(ask:0.20,swing:1.20)'],
+    ['U+2029 line break', '#site (ask:0.20,swing:1.20)\u2029#todo a', 20, '0.20', 120, '1.20', '(ask:0.20,swing:1.20)'],
+    ['ceiling ask', '#todo a (ask:900719925474.09,swing:1.20)', 90071992547409, '900719925474.09', 120, '1.20', '(ask:900719925474.09,swing:1.20)'],
+    ['ceiling swing', '#todo a (ask:0.20,swing:900719925474.09)', 20, '0.20', 90071992547409, '900719925474.09', '(ask:0.20,swing:900719925474.09)'],
+    ['ceiling both', '#todo a (ask:900719925474.09,swing:900719925474.09)', 90071992547409, '900719925474.09', 90071992547409, '900719925474.09', '(ask:900719925474.09,swing:900719925474.09)'],
+    ['inert code earlier ask', '#todo `(ask:0.10,swing:0.50)` a (ask:0.20,swing:1.20)', 20, '0.20', 120, '1.20', '(ask:0.20,swing:1.20)'],
+    ['inert code broken opener', '#todo `(stake:0.49` `(odds:14%)` `(swing:1.00)` (ask:0.20,swing:1.20)', 20, '0.20', 120, '1.20', '(ask:0.20,swing:1.20)'],
+    ['inert md link earlier ask', '#todo [a](https://x.com/(ask:0.10,swing:0.50)) a (ask:0.20,swing:1.20)', 20, '0.20', 120, '1.20', '(ask:0.20,swing:1.20)'],
+    ['inert wiki link earlier ask', '#todo [[(ask:0.10,swing:0.50)]] a (ask:0.20,swing:1.20)', 20, '0.20', 120, '1.20', '(ask:0.20,swing:1.20)'],
+    ['inert url earlier stake', '#todo https://x.com/(stake:0.49) a (ask:0.20,swing:1.20)', 20, '0.20', 120, '1.20', '(ask:0.20,swing:1.20)'],
+    ['inert html anchor earlier odds', '#todo <a href="https://x.com">(odds:14%)</a> a (ask:0.20,swing:1.20)', 20, '0.20', 120, '1.20', '(ask:0.20,swing:1.20)'],
+    ['inert comment earlier ask', '#todo <!-- (ask:0.10,swing:0.50) --> a (ask:0.20,swing:1.20)', 20, '0.20', 120, '1.20', '(ask:0.20,swing:1.20)'],
+    ['inert placeholder earlier ask', '#todo ⟦(ask:0.10,swing:0.50)⟧ a (ask:0.20,swing:1.20)', 20, '0.20', 120, '1.20', '(ask:0.20,swing:1.20)'],
+    ['longer tag #decision_notes', '#todo a #decision_notes (ask:0.20,swing:1.20)', 20, '0.20', 120, '1.20', '(ask:0.20,swing:1.20)'],
+    ['longer tag #decisions', '#todo a #decisions (ask:0.20,swing:1.20)', 20, '0.20', 120, '1.20', '(ask:0.20,swing:1.20)'],
+    ['subtag #decision/sub', '#todo a #decision/sub (ask:0.20,swing:1.20)', 20, '0.20', 120, '1.20', '(ask:0.20,swing:1.20)'],
+    ['hidden #_decision', '#todo a #_decision (ask:0.20,swing:1.20)', 20, '0.20', 120, '1.20', '(ask:0.20,swing:1.20)'],
+    ['undelimited foo#decision', '#todo foo#decision (ask:0.20,swing:1.20)', 20, '0.20', 120, '1.20', '(ask:0.20,swing:1.20)'],
+    ['inert code #decision', '#todo `#decision` a (ask:0.20,swing:1.20)', 20, '0.20', 120, '1.20', '(ask:0.20,swing:1.20)'],
+    ['inert comment #decision', '#todo <!-- #decision --> a (ask:0.20,swing:1.20)', 20, '0.20', 120, '1.20', '(ask:0.20,swing:1.20)'],
+    ['later line-2 #decision reference', '#todo Will it arrive? (ask:0.20,swing:1.20)\nRelates to #decision', 20, '0.20', 120, '1.20', '(ask:0.20,swing:1.20)'],
+    ['hostile markup before valid pair', `#todo <img src=x onerror=alert(1)> ${opener}bad()>> (ask:0.20,swing:1.20)`, 20, '0.20', 120, '1.20', '(ask:0.20,swing:1.20)'],
+  ]
+  for (const [label, input, val, text, sw, swText, tok] of askOk) {
+    const a = ap(input)
+    check(
+      `ask parse: ${label}`,
+      a ? [a.value, a.text, a.swing, a.swing_text, input.slice(a.start, a.end)] : null,
+      [val, text, sw, swText, tok]
+    )
+  }
+  const askNull = [
+    '#todo Choose #decision[plan](url) (ask:0.20,swing:1.20)',
+    '#todo Choose #decision[[plan]] (ask:0.20,swing:1.20)',
+    '#todo Choose #decision`x` (ask:0.20,swing:1.20)',
+    '#todo Choose #decision<a href="x">link</a> (ask:0.20,swing:1.20)',
+    '#todo Choose ` #decision ` #DECISION[[plan]] (ask:0.20,swing:1.20)',
+    '#todo Will it arrive?\n(ask:0.20,swing:1.20)',
+    '#todo Will it arrive?\r\n(ask:0.20,swing:1.20)',
+    '#todo Will it arrive?\u2028(ask:0.20,swing:1.20)',
+    '#todo a (ask:900719925474.10,swing:1.20)',
+    '#todo a (ask:0.20,swing:900719925474.10)',
+    '#todo a (ask:' + '9'.repeat(400) + ',swing:1.20)',
+    '#todo a (ask:0.20,swing:' + '9'.repeat(400) + ')',
+    '#todo a (ask:0.20)',
+    '#todo a (swing:1.20)',
+    '#todo a (ask:,swing:1.20)',
+    '#todo a (ask:0.20,swing:)',
+    '#todo a (ask:0.20,)',
+    '(ask:0.20,swing:1.20)\n#todo a',
+    '<!-- note --> (ask:0.20,swing:1.20)\n#todo a',
+    '#todo Will it arrive?',
+    '#todo #question Will it arrive?',
+    '#todo [question] Will it arrive?',
+    '#todo a (swing:1.20,ask:0.20)',
+    '#todo a (ask:+0.20,swing:1.20)',
+    '#todo a (ask:-0.20,swing:1.20)',
+    '#todo a (ask:0.20,swing:+1.20)',
+    '#todo a (ask:0.20,swing:-1.20)',
+    '#todo a (ask:+0,swing:0)',
+    '#todo a (ask:0,swing:-0)',
+    '#todo a (ask:0.205,swing:1.20)',
+    '#todo a (ask:0.20,swing:1.205)',
+    '#todo a (ask:0.000,swing:1.20)',
+    '#todo a (ask:0.20,swing:0.000)',
+    '#todo a (ask:1.,swing:1.20)',
+    '#todo a (ask:.,swing:1.20)',
+    '#todo a (ask:0.20,swing:1.)',
+    '#todo a (ask:0.20,swing:.)',
+    '#todo a (ask:1e2,swing:1.20)',
+    '#todo a (ask:NaN,swing:1.20)',
+    '#todo a (ask:Infinity,swing:1.20)',
+    '#todo a (ask:0.20,swing:abc)',
+    '#todo a (ASK:0.20,swing:1.20)',
+    '#todo a (ask:0.20,SWING:1.20)',
+    '#todo a ( ask:0.20,swing:1.20)',
+    '#todo a (ask: 0.20,swing:1.20)',
+    '#todo a (ask :0.20,swing:1.20)',
+    '#todo a (ask:0.20 ,swing:1.20)',
+    '#todo a (ask:0.20, swing:1.20)',
+    '#todo a (ask:0.20,swing: 1.20)',
+    '#todo a (ask:0.20,swing:1.20 )',
+    '#todo foo(ask:0.20,swing:1.20)',
+    '#todo pick;(ask:0.20,swing:1.20)',
+    '#todo #tag(ask:0.20,swing:1.20)',
+    '#todo (ask:0.20,swing:1.20) tail',
+    '#todo Will it arrive? (ask:0.20,swing:1.20).',
+    '#todo a (ask:0.10,swing:0.50) (ask:0.20,swing:1.20)',
+    '#todo (ask:0.10) a (ask:0.20,swing:1.20)',
+    '#todo a (ask:0.10 (ask:0.20,swing:1.20)',
+    '#todo a (ASK: bad) (ask:0.20,swing:1.20)',
+    '#todo a (swing:1.00) (ask:0.20,swing:1.20)',
+    '#todo a ( swing : 1 (ask:0.20,swing:1.20)',
+    '#todo a (stake:0.49) (ask:0.20,swing:1.20)',
+    '#todo a (odds:14%) (ask:0.20,swing:1.20)',
+    '#todo a (odds: 14% (ask:0.20,swing:1.20)',
+    '#todo a (ask:0.20,swing:1.20,odds:14%)',
+    '#todo a (ask:0.20,swing:1.20,for:lease-vs-buy)',
+    '#todo a (ask:0.20,swing:1.20,extra:1)',
+    '#todo a "(ask:0.20,swing:1.20)"',
+    "#todo a '(ask:0.20,swing:1.20)'",
+    '#todo a `(ask:0.20,swing:1.20)`',
+    '#todo a ⟦(ask:0.20,swing:1.20)⟧',
+    '#todo a [x](https://x.com/(ask:0.20,swing:1.20))',
+    '#todo a [[(ask:0.20,swing:1.20)]]',
+    '#todo a https://x.com/(ask:0.20,swing:1.20)',
+    '#todo a <a href="https://x.com">(ask:0.20,swing:1.20)</a>',
+    '#todo a <!-- (ask:0.20,swing:1.20) -->',
+    '> #todo a (ask:0.20,swing:1.20)',
+    '    #todo a (ask:0.20,swing:1.20)',
+    '```#todo a (ask:0.20,swing:1.20)',
+    '<!-- #todo a (ask:0.20,swing:1.20)\n-->',
+    '<script> #todo a (ask:0.20,swing:1.20)',
+    '<style> #todo a (ask:0.20,swing:1.20)',
+    '#todo a (ask:<script>alert(1)</script>,swing:1.20)',
+    '#todo Choose #decision (ask:0.20,swing:1.20)',
+    '#todo Choose #DECISION (ask:0.20,swing:1.20)',
+    '#decision #todo Choose (ask:0.20,swing:1.20)',
+    '#todo Choose (#decision) (ask:0.20,swing:1.20)',
+    '#todo Choose #decision, (ask:0.20,swing:1.20)',
+    '#todo Choose #decision. (ask:0.20,swing:1.20)',
+    '#todo Choose #decision; (ask:0.20,swing:1.20)',
+    '#todo Choose #decision? (ask:0.20,swing:1.20)',
+    '#todo Choose #decision#x (ask:0.20,swing:1.20)',
+  ]
+  check(
+    'ask parse: invalid, broken-opener, quoted, masked, blocked, hostile, and line-1 #decision veto inputs return null',
+    [...askNull.filter(s => ap(s) !== null), ...[null, undefined, 3, {}].map(ap)],
+    [null, null, null, null]
+  )
+  check('ask parse: mixed-role precedence keeps bare decision, measured decision, and outcome (including 0p and comment score quirk)', [
+    (() => { const s = '#todo Choose (ask:0.20,swing:1.20) #decision'; const tv = parseTags(s.toLowerCase()).visible; const sc = _parse_score(s); const d = _parse_decision({ tags_visible: tv }, s, sc); return [sc, !!d && d.stake === null, ap(s)] })(),
+    (() => { const s = '#todo Choose (ask:0.20,swing:1.20) (stake:0.49,odds:14%) #decision'; const tv = parseTags(s.toLowerCase()).visible; const sc = _parse_score(s); const d = _parse_decision({ tags_visible: tv }, s, sc); return [sc, d?.stake?.value ?? null, d?.stake?.odds ?? null, ap(s)] })(),
+    (() => { const s = '#todo Choose 3p (ask:0.20,swing:1.20)'; return [_parse_score(s)?.text ?? null, ap(s)] })(),
+    (() => { const s = '#todo Choose 0p (ask:0.20,swing:1.20)'; return [_parse_score(s)?.text ?? null, ap(s)] })(),
+    (() => { const s = '#todo Choose <!-- 2p --> (ask:0.20,swing:1.20)'; return [_parse_score(s)?.text ?? null, ap(s)] })(),
+  ], [
+    [null, true, null],
+    [null, 49, 14, null],
+    ['+3', null],
+    ['0', null],
+    ['+2', null],
+  ])
+  check('ask placement: prefix keeps prefix snippet and [done] before #todo; suffix keeps suffix and [done] after #todo', [
+    context._snippet_uses_suffix('#site Will the permit arrive? #todo (ask:0.20,swing:1.20)', 30),
+    _set_marker('#site Will the permit arrive? #todo (ask:0.20,swing:1.20)', 'done'),
+    _extract_todo_snippet({ read: () => '#site Will the permit arrive? #todo (ask:0.20,swing:1.20)', name: '#site' }),
+    context._snippet_uses_suffix('#todo Will the permit arrive? (ask:0.20,swing:1.20)', 0),
+    _set_marker('#todo Will the permit arrive? (ask:0.20,swing:1.20)', 'done'),
+    _extract_todo_snippet({ read: () => '#todo Will the permit arrive? (ask:0.20,swing:1.20)', name: 'id:q' }),
+  ], [
+    false,
+    '#site Will the permit arrive? [done] #todo (ask:0.20,swing:1.20)',
+    '#site Will the permit arrive? #todo',
+    true,
+    '#todo [done] Will the permit arrive? (ask:0.20,swing:1.20)',
+    '#todo Will the permit arrive? (ask:0.20,swing:1.20)',
+  ])
+
+  const pp = s => {
+    const tv = typeof s == 'string' ? parseTags(s.toLowerCase()).visible : []
+    const item = { tags_visible: tv }
+    const sc = _parse_score(s)
+    const dec = typeof _parse_decision == 'function' ? _parse_decision(item, s, sc) : null
+    return typeof _parse_pull == 'function' ? _parse_pull(s, sc, dec) : null
+  }
+  // one template: two angle-bracket links with an apostrophe each, which must not join and hide what stands between them
+  const angleLinks = mid => `#todo 3p <https://x/a'b> ${mid} <https://y/c'd> (pull:+0.63,for:lease)`
+  const angleVetoes = ['4p', '#decision', '(pull:3,for:buy)'].map(angleLinks)
+  const pullOk = [
+    ['example positive', '#todo Open on time 3p (pull:+0.63,for:lease)', 63, '0.63', 'lease', '(pull:+0.63,for:lease)'],
+    ['negative pull', '#todo Open on time 3p (pull:-0.63,for:lease)', -63, '0.63', 'lease', '(pull:-0.63,for:lease)'],
+    ['omitted sign', '#todo Open on time 3p (pull:0.63,for:lease)', 63, '0.63', 'lease', '(pull:0.63,for:lease)'],
+    ['non-BMP prefix', '#todo 😀🎉 Open on time 3p (pull:+0.63,for:lease)', 63, '0.63', 'lease', '(pull:+0.63,for:lease)'],
+    ['leading dot .5', '#todo a 3p (pull:.5,for:lease)', 50, '0.50', 'lease', '(pull:.5,for:lease)'],
+    ['leading dot +.5', '#todo a 3p (pull:+.5,for:lease)', 50, '0.50', 'lease', '(pull:+.5,for:lease)'],
+    ['leading dot -.5', '#todo a 3p (pull:-.5,for:lease)', -50, '0.50', 'lease', '(pull:-.5,for:lease)'],
+    ['leading zeros positive', '#todo a 5p (pull:+03.4,for:lease)', 340, '3.40', 'lease', '(pull:+03.4,for:lease)'],
+    ['leading zeros negative', '#todo a 5p (pull:-00.50,for:lease)', -50, '0.50', 'lease', '(pull:-00.50,for:lease)'],
+    ['integer pull', '#todo a 3p (pull:+2,for:lease)', 200, '2.00', 'lease', '(pull:+2,for:lease)'],
+    ['zero bare', '#todo a 3p (pull:0,for:lease)', 0, '0.00', 'lease', '(pull:0,for:lease)'],
+    ['zero plus', '#todo a 3p (pull:+0,for:lease)', 0, '0.00', 'lease', '(pull:+0,for:lease)'],
+    ['zero minus', '#todo a 3p (pull:-0,for:lease)', 0, '0.00', 'lease', '(pull:-0,for:lease)'],
+    ['zero minus 2dp', '#todo a 3p (pull:-0.00,for:lease)', 0, '0.00', 'lease', '(pull:-0.00,for:lease)'],
+    ['zero leading dot', '#todo a 3p (pull:-.00,for:lease)', 0, '0.00', 'lease', '(pull:-.00,for:lease)'],
+    ['zero on 0p', '#todo a 0p (pull:0,for:lease)', 0, '0.00', 'lease', '(pull:0,for:lease)'],
+    ['signed zero on -0p', '#todo a -0p (pull:-0.0,for:lease)', 0, '0.00', 'lease', '(pull:-0.0,for:lease)'],
+    ['negative points positive pull', '#todo a -3p (pull:+0.63,for:lease)', 63, '0.63', 'lease', '(pull:+0.63,for:lease)'],
+    ['negative points negative pull', '#todo a -3p (pull:-3.00,for:lease)', -300, '3.00', 'lease', '(pull:-3.00,for:lease)'],
+    ['same-looking decimal pos', '#todo Open on time 0.63p (pull:+0.63,for:lease)', 63, '0.63', 'lease', '(pull:+0.63,for:lease)'],
+    ['same-looking decimal neg', '#todo Open on time -0.63p (pull:-0.63,for:lease)', -63, '0.63', 'lease', '(pull:-0.63,for:lease)'],
+    ['fractional points exact', '#todo a 0.5p (pull:+.5,for:lease)', 50, '0.50', 'lease', '(pull:+.5,for:lease)'],
+    ['bound equality 0.005p -> 0.01', '#todo a 0.005p (pull:+0.01,for:lease)', 1, '0.01', 'lease', '(pull:+0.01,for:lease)'],
+    ['bound equality -0.005p -> -0.01', '#todo a -0.005p (pull:-0.01,for:lease)', -1, '0.01', 'lease', '(pull:-0.01,for:lease)'],
+    ['bound rounding 0.006p -> 0.01', '#todo a 0.006p (pull:+0.01,for:lease)', 1, '0.01', 'lease', '(pull:+0.01,for:lease)'],
+    ['bound 0.145p -> 0.15 float-safe', '#todo a 0.145p (pull:+0.15,for:lease)', 15, '0.15', 'lease', '(pull:+0.15,for:lease)'],
+    ['bound 3p -> 3.00', '#todo a 3p (pull:+3.00,for:lease)', 300, '3.00', 'lease', '(pull:+3.00,for:lease)'],
+    ['ceiling positive', '#todo a 900719925474.09p (pull:+900719925474.09,for:lease)', 90071992547409, '900719925474.09', 'lease', '(pull:+900719925474.09,for:lease)'],
+    ['ceiling negative', '#todo a -900719925474.09p (pull:-900719925474.09,for:lease)', -90071992547409, '900719925474.09', 'lease', '(pull:-900719925474.09,for:lease)'],
+    ['ceiling bound equality', '#todo a 900719925474.085p (pull:+900719925474.09,for:lease)', 90071992547409, '900719925474.09', 'lease', '(pull:+900719925474.09,for:lease)'],
+    ['multi-word option', '#todo a 3p (pull:+0.63,for:north-site)', 63, '0.63', 'north-site', '(pull:+0.63,for:north-site)'],
+    ['digit-bearing option', '#todo a 3p (pull:+0.63,for:site-2)', 63, '0.63', 'site-2', '(pull:+0.63,for:site-2)'],
+    ['vs inside word allowed', '#todo a 3p (pull:+0.63,for:visa-revised-vs2)', 63, '0.63', 'visa-revised-vs2', '(pull:+0.63,for:visa-revised-vs2)'],
+    ['max 40 char option', '#todo a 3p (pull:+0.63,for:' + 'a'.repeat(40) + ')', 63, '0.63', 'a'.repeat(40), '(pull:+0.63,for:' + 'a'.repeat(40) + ')'],
+    ['trailing whitespace', '#todo a 3p (pull:+0.63,for:lease)   \t', 63, '0.63', 'lease', '(pull:+0.63,for:lease)'],
+    ['CR line break', '#site 3p (pull:+0.63,for:lease)\r#todo a', 63, '0.63', 'lease', '(pull:+0.63,for:lease)'],
+    ['LF header above todo', '#site 3p (pull:+0.63,for:lease)\n#todo a', 63, '0.63', 'lease', '(pull:+0.63,for:lease)'],
+    ['CRLF line break', '#site 3p (pull:+0.63,for:lease)\r\n#todo a', 63, '0.63', 'lease', '(pull:+0.63,for:lease)'],
+    ['U+2028 line break', '#site 3p (pull:+0.63,for:lease)\u2028#todo a', 63, '0.63', 'lease', '(pull:+0.63,for:lease)'],
+    ['U+2029 line break', '#site 3p (pull:+0.63,for:lease)\u2029#todo a', 63, '0.63', 'lease', '(pull:+0.63,for:lease)'],
+    ['named prefix', '#site Open on time 3p #todo (pull:+0.63,for:lease)', 63, '0.63', 'lease', '(pull:+0.63,for:lease)'],
+    ['control ` #decision `', '#todo 3p ` #decision ` (pull:+0.63,for:lease)', 63, '0.63', 'lease', '(pull:+0.63,for:lease)'],
+    ['control [see #decision](url)', '#todo 3p [see #decision](url) (pull:+0.63,for:lease)', 63, '0.63', 'lease', '(pull:+0.63,for:lease)'],
+    ['control #decision⟦x⟧', '#todo 3p #decision⟦x⟧ (pull:+0.63,for:lease)', 63, '0.63', 'lease', '(pull:+0.63,for:lease)'],
+    ['longer tag #decision-x', '#todo 3p #decision-x (pull:+0.63,for:lease)', 63, '0.63', 'lease', '(pull:+0.63,for:lease)'],
+    ['subtag #decision/sub', '#todo 3p #decision/sub (pull:+0.63,for:lease)', 63, '0.63', 'lease', '(pull:+0.63,for:lease)'],
+    ['hidden #_decision', '#todo 3p #_decision (pull:+0.63,for:lease)', 63, '0.63', 'lease', '(pull:+0.63,for:lease)'],
+    ['later line-2 #decision', '#todo 3p (pull:+0.63,for:lease)\nRelates to #decision', 63, '0.63', 'lease', '(pull:+0.63,for:lease)'],
+    ['inert code earlier openers', '#todo 3p `(pull:+0.10,for:a)` `(for:a)` `(ask:0.10)` `(swing:1)` `(stake:1)` `(odds:5%)` (pull:+0.63,for:lease)', 63, '0.63', 'lease', '(pull:+0.63,for:lease)'],
+    ['inert md/wiki/url/anchor/comment/placeholder/tag/macro', `#todo 3p [a](https://x.com/(pull:0.1,for:a)) [[(for:a)]] https://x.com/(stake:1) <a href="x">(odds:5%)</a> <!-- (ask:1) 4p --> ⟦(swing:1) 5p⟧ <span title=" 6p (pull:0.1,for:a) ">ok</span> ${opener}f( 7p (for:a) )>> @{ 9p (pull:0.1,for:a) }@ \`8p\` (pull:+0.63,for:lease)`, 63, '0.63', 'lease', '(pull:+0.63,for:lease)'],
+    ['hostile markup before valid score and pull', `#todo <img src=x onerror=alert(1)> ${opener}bad()>> 3p (pull:+0.63,for:lease)`, 63, '0.63', 'lease', '(pull:+0.63,for:lease)'],
+    ['ordinary words between links with bare url', '#todo 3p <a href="a">see https://x</a> open on time <a href="b">b</a> (pull:+0.63,for:lease)', 63, '0.63', 'lease', '(pull:+0.63,for:lease)'],
+    ['ordinary words between macros with bare url', `#todo 3p ${opener}fn https://x>> ok ${opener}g()>> @{ https://y}@ fine @{z}@ (pull:+0.63,for:lease)`, 63, '0.63', 'lease', '(pull:+0.63,for:lease)'],
+    ['single-quoted attribute with > and inert tokens', "#todo 3p <span title='gross > 4p (pull:1,for:a)'>cost</span> (pull:+0.63,for:lease)", 63, '0.63', 'lease', '(pull:+0.63,for:lease)'],
+    ['ordinary words between angle links with apostrophes', angleLinks('open on time'), 63, '0.63', 'lease', '(pull:+0.63,for:lease)'],
+  ]
+  for (const [label, input, val, text, forName, tok] of pullOk) {
+    const p = pp(input)
+    check(
+      `pull parse: ${label}`,
+      p ? [p.value, Object.is(p.value, -0), p.text, p.for_name, input.slice(p.start, p.end)] : null,
+      [val, false, text, forName, tok]
+    )
+  }
+  {
+    const nb = '#todo 😀🎉 Open on time 3p (pull:+0.63,for:lease)'
+    const p = pp(nb)
+    check('pull parse: exact UTF-16 offsets after non-BMP text', p ? [p.start, p.end] : null, [nb.indexOf('(pull:'), nb.length])
+  }
+  const pullNull = [
+    // absent, later, second, or masked score
+    '#todo Open on time (pull:+0.63,for:lease)',
+    '#todo Open on time (pull:+0.63,for:lease)\n3p',
+    '#todo Open on time 3p\n(pull:+0.63,for:lease)',
+    '#todo Open on time 3p\r\n(pull:+0.63,for:lease)',
+    '#todo Open on time 3p\u2028(pull:+0.63,for:lease)',
+    '#todo Open on time 3p\u2029(pull:+0.63,for:lease)',
+    '#todo Choose 3p 4p (pull:+0.63,for:lease)',
+    '#todo Choose 3p;4p (pull:+0.63,for:lease)',
+    '#todo Choose 3p 0p (pull:+0.63,for:lease)',
+    '#todo Choose 3p -2p (pull:+0.63,for:lease)',
+    '#todo Choose 3p .5p (pull:+0.63,for:lease)',
+    '#todo Choose 3p 3p (pull:+0.63,for:lease)',
+    '#todo <!-- 2p --> (pull:+0.63,for:lease)',
+    '#todo <!-- 2p --> 3p (pull:+0.63,for:lease)',
+    '#todo <script> 2p </script> 3p (pull:+0.63,for:lease)',
+    '#todo <style> 2p </style> 3p (pull:+0.63,for:lease)',
+    '#todo <img alt=" 2p "> 3p (pull:+0.63,for:lease)',
+    `#todo ${opener}fn( 2p )>> 3p (pull:+0.63,for:lease)`,
+    '#todo @{ 2p }@ 3p (pull:+0.63,for:lease)',
+    '#todo @{ (pull:+0.63,for:lease) }@',
+    // magnitude bound refusals (score stands, only pull rejected)
+    '#todo a 0p (pull:+0.01,for:lease)',
+    '#todo a 0p (pull:-0.01,for:lease)',
+    '#todo a 0.004p (pull:+0.01,for:lease)',
+    '#todo a -0.004p (pull:-0.01,for:lease)',
+    '#todo a 0.1449p (pull:+0.15,for:lease)',
+    '#todo a 3p (pull:+3.01,for:lease)',
+    '#todo a -3p (pull:-3.01,for:lease)',
+    '#todo a 900719925474.084p (pull:+900719925474.09,for:lease)',
+    // overflow, next cent, exponent, extra precision, bad sign
+    '#todo a 900719925475p (pull:+900719925474.10,for:lease)',
+    '#todo a 900719925475p (pull:-900719925474.10,for:lease)',
+    '#todo a 900719925475p (pull:' + '9'.repeat(400) + ',for:lease)',
+    '#todo a 300p (pull:1e2,for:lease)',
+    '#todo a 3p (pull:1e-1,for:lease)',
+    '#todo a 3p (pull:NaN,for:lease)',
+    '#todo a 3p (pull:Infinity,for:lease)',
+    '#todo a 3p (pull:0.635,for:lease)',
+    '#todo a 3p (pull:0.000,for:lease)',
+    '#todo a 3p (pull:.123,for:lease)',
+    '#todo a 3p (pull:1.,for:lease)',
+    '#todo a 3p (pull:.,for:lease)',
+    '#todo a 3p (pull:0.63p,for:lease)',
+    '#todo a 3p (pull:\u22120.63,for:lease)',
+    '#todo a 3p (pull:++0.63,for:lease)',
+    '#todo a 3p (pull:+-0.63,for:lease)',
+    '#todo a 3p (pull:-+0.63,for:lease)',
+    '#todo a 3p (pull:--0.63,for:lease)',
+    '#todo a 3p (pull:.+5,for:lease)',
+    // gaps, wrong case/order, missing or repeated fields, suffix junk
+    '#todo a 3p ( pull:+0.63,for:lease)',
+    '#todo a 3p (pull: +0.63,for:lease)',
+    '#todo a 3p (pull:+ 0.63,for:lease)',
+    '#todo a 3p (pull :+0.63,for:lease)',
+    '#todo a 3p (pull:+0.63 ,for:lease)',
+    '#todo a 3p (pull:+0.63, for:lease)',
+    '#todo a 3p (pull:+0.63,for: lease)',
+    '#todo a 3p (pull:+0.63,for:lease )',
+    '#todo a 3p(pull:+0.63,for:lease)',
+    '#todo a 3p;(pull:+0.63,for:lease)',
+    '#todo 3p #tag(pull:+0.63,for:lease)',
+    '#todo a 3p (PULL:+0.63,for:lease)',
+    '#todo a 3p (pull:+0.63,FOR:lease)',
+    '#todo a 3p (for:lease,pull:+0.63)',
+    '#todo a 3p (pull:+0.63)',
+    '#todo a 3p (for:lease)',
+    '#todo a 3p (pull:,for:lease)',
+    '#todo a 3p (pull:+0.63,for:)',
+    '#todo a 3p (pull:+0.63,)',
+    '#todo a 3p (pull:+0.63,pull:+0.10,for:lease)',
+    '#todo a 3p (pull:+0.63,for:lease,for:buy)',
+    '#todo a 3p (pull:+0.63,for:lease,extra:1)',
+    '#todo a 3p (pull:+0.63,for:lease) tail',
+    '#todo a 3p (pull:+0.63,for:lease).',
+    '#todo a 3p (pull:+0.63,for:lease) <!-- c -->',
+    // bad option names: old pair, reserved word `vs`, case, hyphens, chars, >40, markup
+    '#todo a 3p (pull:+0.63,for:lease-vs-buy)',
+    '#todo a 3p (pull:+0.63,for:vs)',
+    '#todo a 3p (pull:+0.63,for:vs-lease)',
+    '#todo a 3p (pull:+0.63,for:lease-vs)',
+    '#todo a 3p (pull:+0.63,for:a-vs-vs-b)',
+    '#todo a 3p (pull:+0.63,for:Lease)',
+    '#todo a 3p (pull:+0.63,for:LEASE)',
+    '#todo a 3p (pull:+0.63,for:-lease)',
+    '#todo a 3p (pull:+0.63,for:lease-)',
+    '#todo a 3p (pull:+0.63,for:lease--buy)',
+    '#todo a 3p (pull:+0.63,for:lease_buy)',
+    '#todo a 3p (pull:+0.63,for:lease.1)',
+    '#todo a 3p (pull:+0.63,for:lease/1)',
+    '#todo a 3p (pull:+0.63,for:café)',
+    '#todo a 3p (pull:+0.63,for:<img src=x>)',
+    '#todo a 3p (pull:+0.63,for:' + 'a'.repeat(41) + ')',
+    // all six earlier conflicting openers (complete, broken, mixed case, spaced)
+    '#todo 3p (pull:+0.10,for:buy) (pull:+0.63,for:lease)',
+    '#todo 3p (pull: (pull:+0.63,for:lease)',
+    '#todo 3p ( PULL : x (pull:+0.63,for:lease)',
+    '#todo 3p (for:buy) (pull:+0.63,for:lease)',
+    '#todo 3p (for: (pull:+0.63,for:lease)',
+    '#todo 3p ( FOR : x (pull:+0.63,for:lease)',
+    '#todo 3p (ask:0.20,swing:1.20) (pull:+0.63,for:lease)',
+    '#todo 3p (ask: (pull:+0.63,for:lease)',
+    '#todo 3p (ASK: bad) (pull:+0.63,for:lease)',
+    '#todo 3p (swing:1.20) (pull:+0.63,for:lease)',
+    '#todo 3p ( swing : 1 (pull:+0.63,for:lease)',
+    '#todo 3p (stake:0.49) (pull:+0.63,for:lease)',
+    '#todo 3p (STAKE: 1 (pull:+0.63,for:lease)',
+    '#todo 3p (odds:14%) (pull:+0.63,for:lease)',
+    '#todo 3p ( odds : 14% (pull:+0.63,for:lease)',
+    // blocked lines, quotes, masked pull, unclosed HTML
+    '> #todo 3p (pull:+0.63,for:lease)',
+    '``` #todo 3p (pull:+0.63,for:lease)',
+    '    #todo 3p (pull:+0.63,for:lease)',
+    '#todo 3p "(pull:+0.63,for:lease)"',
+    "#todo 3p '(pull:+0.63,for:lease)'",
+    '#todo 3p `(pull:+0.63,for:lease)`',
+    '#todo 3p ⟦(pull:+0.63,for:lease)⟧',
+    '#todo 3p [(pull:+0.63,for:lease)](https://x.com)',
+    '#todo 3p [[(pull:+0.63,for:lease)]]',
+    '#todo 3p <!-- (pull:+0.63,for:lease) -->',
+    '#todo 3p <script>(pull:+0.63,for:lease)</script>',
+    '#todo 3p <style>(pull:+0.63,for:lease)</style>',
+    '#todo 3p <span title="(pull:+0.63,for:lease)">',
+    `#todo 3p ${opener}fn((pull:+0.63,for:lease))>>`,
+    '#todo 3p <!-- unclosed (pull:+0.63,for:lease)',
+    '#todo 3p <script> (pull:+0.63,for:lease)',
+    '#todo 3p <style> (pull:+0.63,for:lease)',
+    '(pull:+0.63,for:lease)\n#todo 3p',
+    // markup boundaries: bare url before </a>, >>, }@, or quote must not join tags/macros or hide tokens
+    '#todo 3p <a href="a">see https://x</a> #decision <a href="b">b</a> (pull:+0.63,for:lease)',
+    '#todo 3p <a href="a">see https://x</a> 4p <a href="b">b</a> (pull:+0.63,for:lease)',
+    '#todo 3p <a href="a">see https://x</a> (pull:3,for:buy) <a href="b">b</a> (pull:+0.63,for:lease)',
+    `#todo 3p ${opener}fn https://x>> #decision ${opener}g()>> (pull:+0.63,for:lease)`,
+    `#todo 3p ${opener}fn https://x>> 4p ${opener}g()>> (pull:+0.63,for:lease)`,
+    `#todo 3p ${opener}fn https://x>> (pull:3,for:buy) ${opener}g()>> (pull:+0.63,for:lease)`,
+    '#todo 3p @{ https://x}@ #decision @{y}@ (pull:+0.63,for:lease)',
+    '#todo 3p @{ https://x}@ 4p @{y}@ (pull:+0.63,for:lease)',
+    '#todo 3p @{ https://x}@ (pull:3,for:buy) @{y}@ (pull:+0.63,for:lease)',
+    "#todo <span title='gross > 3p '>cost</span> (pull:+0.63,for:lease)",
+    "#todo <span title='gross > 4p '>cost</span> 3p (pull:+0.63,for:lease)",
+    "#todo <span title='see https://x' data-b='> 3p '>cost</span> (pull:+0.63,for:lease)",
+    "#todo 3p <span title='see https://x'>a</span> #decision <span title='b'>c</span> (pull:+0.63,for:lease)",
+    ...angleVetoes,
+    // adjacent-link #decision veto
+    '#todo 3p #decision[plan](url) (pull:+0.63,for:lease)',
+    '#todo 3p #decision[[plan]] (pull:+0.63,for:lease)',
+    '#todo 3p #decision`x` (pull:+0.63,for:lease)',
+    '#todo 3p #decision<a href="x">link</a> (pull:+0.63,for:lease)',
+    '#todo 3p ` #decision ` #DECISION[[plan]] (pull:+0.63,for:lease)',
+    '#todo 3p #decision, (pull:+0.63,for:lease)',
+    '#todo 3p #decision. (pull:+0.63,for:lease)',
+    '#todo 3p #decision; (pull:+0.63,for:lease)',
+    '#todo 3p #decision? (pull:+0.63,for:lease)',
+    '#todo 3p #decision#x (pull:+0.63,for:lease)',
+  ]
+  check(
+    'pull parse: invalid, out-of-bound, multi/masked-score, bad-name, six-opener, blocked, masked, and #decision-veto inputs return null',
+    [...pullNull.filter(s => pp(s) !== null), ...[null, undefined, 3, {}].map(pp)],
+    [null, null, null, null]
+  )
+  check('pull parse: bound refusal keeps score intact while rejecting pull only', [
+    (() => { const s = '#todo a 0p (pull:+0.01,for:lease)'; return [_parse_score(s)?.text ?? null, pp(s)] })(),
+    (() => { const s = '#todo a 3p (pull:+3.01,for:lease)'; return [_parse_score(s)?.text ?? null, pp(s)] })(),
+    (() => { const s = '#todo <!-- 2p --> 3p (pull:+0.63,for:lease)'; return [_parse_score(s)?.text ?? null, pp(s)] })(),
+    (() => { const s = '#todo Choose 3p 4p (pull:+0.63,for:lease)'; return [_parse_score(s)?.text ?? null, pp(s)] })(),
+    (() => { const s = '#todo 3p <a href="a">see https://x</a> #decision <a href="b">b</a> (pull:+0.63,for:lease)'; return [_parse_score(s)?.text ?? null, pp(s)] })(),
+    (() => { const s = "#todo <span title='gross > 3p '>cost</span> (pull:+0.63,for:lease)"; return [_parse_score(s)?.text ?? null, pp(s)] })(),
+    ...angleVetoes.map(s => [_parse_score(s)?.text ?? null, pp(s)]),
+  ], [
+    ['0', null],
+    ['+3', null],
+    ['+2', null],
+    ['+3', null],
+    ['+3', null],
+    ['+3', null],
+    ...angleVetoes.map(() => ['+3', null]),
+  ])
+  check('pull parse: replay table (all four rows) and reverse role order keep legacy readers authoritative', [
+    (() => { const s = '#todo Choose #decision +3p (pull:+0.63,for:lease)'; const tv = parseTags(s.toLowerCase()).visible; const sc = _parse_score(s); const d = _parse_decision({ tags_visible: tv }, s, sc); return [sc?.text ?? null, d, pp(s)] })(),
+    (() => { const s = '#todo Choose 3p #decision (pull:+0.63,for:lease)'; const tv = parseTags(s.toLowerCase()).visible; const sc = _parse_score(s); const d = _parse_decision({ tags_visible: tv }, s, sc); return [sc?.text ?? null, d, pp(s)] })(),
+    (() => { const s = '#todo Question? (ask:0.20,swing:1.20) (pull:+0.63,for:lease)'; return [_parse_score(s), ap(s), pp(s)] })(),
+    (() => {
+      const before = '#site Open on time 3p #todo\nWhich agency?'
+      const after = '#site Open on time 3p #todo (pull:+0.63,for:lease)\nWhich agency?'
+      const off = before.indexOf('#todo')
+      return [
+        context._snippet_uses_suffix(before, off),
+        context._snippet_uses_suffix(after, off),
+        _extract_todo_snippet({ read: () => before, name: '#site' }),
+        _extract_todo_snippet({ read: () => after, name: '#site' }),
+        _set_marker(before, 'done'),
+        _set_marker(after, 'done'),
+        pp(after)?.value ?? null,
+      ]
+    })(),
+    // reverse role order: stray pull before valid decision/stake/ask leaves them alone
+    (() => { const s = '#todo Choose (pull:+0.63,for:lease) #decision'; const tv = parseTags(s.toLowerCase()).visible; const sc = _parse_score(s); const d = _parse_decision({ tags_visible: tv }, s, sc); return [sc, !!d && d.stake === null, pp(s)] })(),
+    (() => { const s = '#todo Choose (pull:+0.63,for:lease) (stake:0.49,odds:14%) #decision'; const tv = parseTags(s.toLowerCase()).visible; const sc = _parse_score(s); const d = _parse_decision({ tags_visible: tv }, s, sc); return [sc, d?.stake?.value ?? null, d?.stake?.odds ?? null, pp(s)] })(),
+    (() => { const s = '#todo Choose 3p (pull:+0.63,for:lease) #decision'; const tv = parseTags(s.toLowerCase()).visible; const sc = _parse_score(s); const d = _parse_decision({ tags_visible: tv }, s, sc); return [sc?.text ?? null, !!d && d.stake === null, pp(s)] })(),
+    (() => { const s = '#todo Choose (pull:+0.63,for:lease) (ask:0.20,swing:1.20)'; return [_parse_score(s), ap(s)?.value ?? null, ap(s)?.swing ?? null, pp(s)] })(),
+  ], [
+    ['+3', null, null],
+    ['+3', null, null],
+    [null, null, null],
+    [
+      true,
+      false,
+      '#todo\nWhich agency?',
+      '#site Open on time 3p #todo',
+      '#site Open on time 3p #todo [done]\nWhich agency?',
+      '#site Open on time 3p [done] #todo (pull:+0.63,for:lease)\nWhich agency?',
+      63,
+    ],
+    [null, true, null],
+    [null, 49, 14, null],
+    ['+3', true, null],
+    [null, 20, 120, null],
+  ])
+  {
+    let maskCalls = 0
+    const origMask = context._mask_line
+    context._mask_line = (...a) => { maskCalls++; return origMask(...a) }
+    try {
+      const pullFree = [
+        '#todo Open on time 3p',
+        '#todo Open on time 3p (note:x)',
+        '#todo Open on time 3p (PULL:+0.63,for:lease)',
+        '#todo Open on time 3p #decision',
+        '#todo Open on time 3p\n(pull:+0.63,for:lease)',
+      ]
+      const freeMask = pullFree.map(s => {
+        const sc = _parse_score(s)
+        maskCalls = 0
+        const r = typeof _parse_pull == 'function' ? _parse_pull(s, sc, null) : undefined
+        return [r, maskCalls]
+      })
+      check('pull parse: pull-free lines skip masking (0 _mask_line calls)', freeMask, pullFree.map(() => [null, 0]))
+    } finally {
+      context._mask_line = origMask
+    }
+  }
 
   check('score strip: _snippet_uses_suffix and _set_marker keep prefix-marker contract unchanged', [
     context._snippet_uses_suffix('#world [working] #todo -2p forecast', 17),
@@ -5331,7 +6613,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       get _writes() { return { innerHTML: ihW, innerText: itW, textContent: tcW } },
       get innerHTML() { return ih }, set innerHTML(v) { ihW++; ih = String(v) },
       get innerText() { return it }, set innerText(v) { itW++; it = String(v) },
-      get textContent() { return tc }, set textContent(v) { tcW++; tc = String(v) },
+      get textContent() { return tc || (this.children.length ? this.children.map(c => c.textContent || c.innerText).join('') + it : '') }, set textContent(v) { tcW++; tc = String(v) },
       classList: {
         contains: n => el.className.split(' ').includes(n),
         add: n => void (el.classList.contains(n) || (el.className = (el.className + ' ' + n).trim())),
@@ -5388,6 +6670,17 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
   const tFakeSuf = mkTodo('fs', '#todo +3p [forecast] due', delState('wt1'))
   const tFakePre = mkTodo('fp', 'forecast [notes] 3p #todo', delState('wt1'))
   const tDelPos = mkTodo('dp', '#todo +2p delegated scored', { _agent: { state: { held: 'agent', reason: 'delegated', updated: FIXED_NOW - 400 * 86_400_000 } } })
+  const dv = { tags: ['#todo', '#decision'], visible: ['#todo', '#decision'] }
+  const dLbl = l => ({ tags: [l, '#todo', '#decision'], visible: [l, '#todo', '#decision'], label: l })
+  mkTodo('dc', '#todo pick site #decision', { _todoer: { snoozed: FIXED_NOW + 3.5 * 3_600_000, snooze_count: 1 } }, dv)
+  const tDN = mkTodo('dn', '#site #todo Choose a site #decision', {}, dLbl('#site'))
+  const tDB = mkTodo('db', '#siteb #todo -2p forecast #decision', {}, dLbl('#siteb'))
+  const tDO = mkTodo('do', '#todo pick vendor #decision 0p', {}, dv)
+  mkTodo('dh', '#siteh #decision\n#todo pick host', {}, dLbl('#siteh'))
+  mkTodo('dd', '#todo [working] pick region 0p #decision', delState('wt1'), dv)
+  const tDP = mkTodo('dp0', 'plain note #decision', {}, { tags: ['#decision'], visible: ['#decision'] })
+  mkTodo('ow0', '#site Choose a site #todo #decision', {}, dLbl('#site'))
+  mkTodo('ow1', '#site Choose a site #todo #decision +3p', {}, dLbl('#site'))
 
   const scCtx = {
     console, Date: ScoreDate, debug() {}, warn: m => warnCalls.push(m), error() {}, fatal: msg => { throw new Error(msg) },
@@ -5400,7 +6693,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     _todoer: { id: 'todoer', store: {}, dependents: [], _global_store: {} }, _this: { dependents: [] },
     _items: () => activeItems ?? [...itemsById.values()], _item: ref => itemsById.get(ref) ?? null,
     _window_target: () => null, _selected_item: () => null,
-    _bell: () => null, _waits: () => null, _notify_change() {}, _bin_buttons() {},
+    _bell: () => null, _waits: () => null, _notify_change() {}, _bin_buttons() {}, dispatch_task() {},
     _dnd_sync: () => null, _dnd_on: () => false, _dnd_waited: () => false, _dnd_placed: () => null,
     _dnd_has: () => false, _dnd_attention: () => false, _suppress_touch_context_menu() {}, _grab_on_sideways_touch() {},
     _watch_list_visibility() {}, _wire_row_links() {}, _parent_of: () => null,
@@ -5410,6 +6703,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     last_unchoose_time: 0, last_choose_time: 0,
     window: {
       _scroller: () => activeScroller,
+      _grammar: { edit: (t, fn) => fn(t) },
       _wiki_link_regexp: scWiki.wikiLinkRegExp,
       _wiki_link_html: (target, alias, options) => scWiki.wikiLinkHtml({ url: 'obsidian://open' }, target, alias, options),
     },
@@ -5423,10 +6717,10 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     optConsts(['_LIST_BINS', '_pending_commands', '_url_char', 'CHAT_DELIMITER']) + snoozePairConsts +
       pick(['_widget_options', '_task_state', '_task_list', '_list_of', '_without_log', '_todo_offset',
         '_snippet_uses_suffix', '_extract_todo_snippet', '_todo_line', '_visible', '_row_title', '_row_question',
-        '_todo_log_text', '_age', '_cost_text', '_stats_suffix', '_age_title', '_wake_suffix', '_busy',
+        '_todo_log_text', '_age', '_cost_text', '_stats_suffix', '_age_title', '_wake_left', '_wake_suffix', '_busy',
         '_snooze_left', '_snooze_mark', '_parse_score', '_strip_score_span', '_display_snippet',
         '_marker_of', '_link_marker', '_link_urls', '_mark_tags', '_link_markdown_links',
-        '_inline_code_test', '_link_wiki', '_row_html', '_decorate_row', '_row_label', '__render']).join('\n'),
+        '_inline_code_test', '_link_wiki', '_row_html', '_decorate_row', '_row_label', '__render', '_run_deferred_renders']).concat(optPickTop(['_work_until', '_mask_line', '_parse_hundredths', '_has_line_decision', '_parse_decision', '_parse_ask', '_parse_pull', '_question_range'])).join('\n'),
     scCtx
   )
 
@@ -5461,7 +6755,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       const bodyHtml = div.innerHTML || div.children.filter(c => c.tag == 'span').map(s => s.innerHTML).join('')
       rows[id] = {
         div, divClass: div.className, title: row.title, logText: row._log_text, bodyHtml,
-        marks: marks.map(m => ({ cls: m.className, text: m.textContent || m.innerText, title: m.title, onclick: !!m.onclick, writes: m._writes })),
+        marks: marks.map(m => ({ cls: m.className, text: m.textContent || m.innerText, title: m.title, role: m.getAttribute('role'), label: m.getAttribute('aria-label'), onclick: !!m.onclick, writes: m._writes })),
       }
     }
     return { widget, bins, order, rows, layoutReads, scrollReads, scrollWrites, todoTagScans, resolvedTags: [...resolvedTags], warnCalls: [...warnCalls] }
@@ -5483,7 +6777,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
   ], [
     [['age', '3y11d', '12/31/2029, 11:59:00 PM', false], ['score pos', '+3', 'score: +3', false]],
     [['age', '3h ×2', '12/22/2026, 11:00:00 PM\nsnoozed 2 times since 12/21/2026, 8:00:00 PM', false], ['score neg', '-2', 'score: -2', false]],
-    [['age', 'someday', 'someday', false], ['score', '0', 'score: 0', false]],
+    [['age', '∞', 'someday', false], ['score', '0', 'score: 0', false]],
     { innerHTML: 0, innerText: 0, textContent: 1 },
   ])
 
@@ -5511,6 +6805,32 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     [['age', '1y35d'], ['score pos', '+2']], true, [1, 1, 1], [],
   ])
 
+  const decReads = [tDN.reads, tDB.reads, tDO.reads, tDP.reads]
+  selectCalls.length = 0
+  mainBody.rows.dn.div.onclick({ stopPropagation() {}, preventDefault() {} })
+  mainBody.rows.do.div.onclick({ stopPropagation() {}, preventDefault() {} })
+  check('decision rows: pill, strip, named/repaired/delegated, selection/log, non-todo', [
+    snzAll.rows.dc.marks.map(m => [m.cls, m.text, m.title, m.onclick]), snzAll.rows.dc.marks[1]?.writes,
+    mainBody.rows.dn.bodyHtml, mainBody.rows.dn.title.includes('#decision'),
+    mainBody.rows.db.bodyHtml, /(?:-2p|#decision)/.test(mainBody.rows.db.title),
+    mainBody.rows.do.bodyHtml, mainBody.rows.dh.bodyHtml, delBody.rows.dd.marks.map(m => [m.cls, m.text]),
+    delBody.rows.dd.bodyHtml.includes('data-wt="wt1"') && !/0p|#decision/.test(delBody.rows.dd.bodyHtml),
+    mainBody.rows.dn.logText, scCtx._todo_log_text(tDN, false), mainBody.rows.do.logText, scCtx._todo_log_text(tDO, false),
+    selectCalls, 'dp0' in mainBody.rows || 'dp0' in snzAll.rows, decReads,
+  ], [
+    [['age', '4h', '12/22/2026, 11:30:00 PM', false], ['score decision', '', 'decision', false]], { innerHTML: 0, innerText: 0, textContent: 1 },
+    '<mark>#site</mark> <mark>#todo</mark> Choose a site', false, '<mark>#siteb</mark> <mark>#todo</mark> forecast', false,
+    '<mark>#todo</mark> pick vendor', '<mark>#siteh</mark> <mark>#todo</mark> pick host', [['age', '1h'], ['score decision', '']], true,
+    '#todo Choose a site #decision', '#todo Choose a site #decision', '#todo pick vendor #decision 0p', '#todo pick vendor #decision 0p',
+    [['dn', '#todo Choose a site #decision'], ['do', '#todo pick vendor #decision 0p']], false, [1, 1, 1, 0],
+  ])
+  check('decision owner rows: prefix forms keep one label, Choose a site #todo, one decision pill without text',
+    ['ow0', 'ow1'].map(id => [mainBody.rows[id].bodyHtml, mainBody.rows[id].marks.map(m => [m.cls, m.text, m.title, m.onclick])]),
+    [
+      ['&lrm;<mark>#site</mark> Choose a site <mark>#todo</mark>', [['score decision', '', 'decision', false]]],
+      ['&lrm;<mark>#site</mark> Choose a site <mark>#todo</mark>', [['score decision', '', 'decision', false]]],
+    ]
+  )
   // Completion log preserved (mounted _log_text matches BOTH literal original and _todo_log_text,
   // including main, snoozed, and chat-shaped scored todos)
   check('scored log: mounted _log_text preserves points and matches literal original and _todo_log_text (main + snoozed)', [
@@ -5642,35 +6962,1225 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     singleScan.rows.mu.bodyHtml,
   ], [1, 1, '<mark>#todo</mark> first <mark>#todo</mark> second'])
 
+  const withTz = (tz, fn) => {
+    const prev = process.env.TZ
+    process.env.TZ = tz
+    try { return fn() } finally { if (prev === undefined) delete process.env.TZ; else process.env.TZ = prev }
+  }
   const beforeSplit = [snzAll.order, snzScored.order, snzUnscored.order, snzScored.bins, snzScored.widget._storage_key]
   tUnscSnz.text = '#todo +1p promoted'
   tZeroSnz._global_store._todoer = { snoozed: 0, unsnoozed: FIXED_NOW }
-  const afterScored = renderRows({ snoozed: true, scored: true }, bodyBox)
+  const afterScoredUtc = withTz('UTC', () => renderRows({ snoozed: true, scored: true }, bodyBox))
+  const afterScoredLa = withTz('America/Los_Angeles', () => renderRows({ snoozed: true, scored: true }, bodyBox))
   const afterUnscored = renderRows({ snoozed: true, scored: false }, bodyBox)
   const afterMain = renderRows({}, bodyBox)
-  check('scored snoozed split: scored:true/false partitions (0p scored), keeps bins/date order/no saved order, moves on edit, returning 0p goes to main', [
-    beforeSplit, afterScored.order, afterUnscored.order, 'sz' in afterMain.rows,
+  check('scored snoozed split: day-first then score across UTC vs America/Los_Angeles (0p scored), mixed/unscored chronological, bins/no-save kept, returning 0p goes to main', [
+    beforeSplit, afterScoredUtc.order, afterScoredLa.order, afterUnscored.order, 'sz' in afterMain.rows,
   ], [
-    [['sn', 'su', 'sp', 'sz'], ['sn', 'sp', 'sz'], ['su'], ['agent', 'done', 'snooze', 'cancel'], null],
-    ['sn', 'su', 'sp'], [], true,
+    [['sn', 'dc', 'su', 'sp', 'sz'], ['dc', 'sn', 'sp', 'sz'], ['su'], ['agent', 'done', 'snooze', 'cancel'], null],
+    ['dc', 'sn', 'su', 'sp'], ['dc', 'su', 'sn', 'sp'], [], true,
   ])
 
-  check('scored row render: zero layout/scroll reads on fresh renders in Body and Page layouts',
-    [snzAll, snzScored, mainBody, delBody, snzPage, mainPage].map(r => [r.layoutReads, r.scrollReads, r.scrollWrites]),
-    [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]]
+  // Decision stake row display: prefix replay, suffix, formatting (0.34/0.30/0.00/1.20), header
+  // above todo, signed score repair, marker and chat, hidden/relative tags, code/links/comments,
+  // 200-char clipping, hostile text, malformed/duplicate/moved/unbuilt literals, live add/edit/remove,
+  // single read, single tag scan, zero fresh Body/Page layout reads
+  {
+    const dOw0 = mkTodo('ds_ow0', '#site Choose a site #todo (stake:0.34) #decision', {}, dLbl('#site'))
+    const dOw1 = mkTodo('ds_ow1', '#site Choose a site #todo (stake:0.34) #decision +3p', {}, dLbl('#site'))
+    const dSuf = mkTodo('ds_suf', '#site #todo Choose a site (stake:0.34) #decision', {}, dLbl('#site'))
+    const d30 = mkTodo('ds_30', '#todo pick vendor (stake:0.3) #decision +3p', {}, dv)
+    const d00 = mkTodo('ds_00', '#todo pick zero (stake:0) #decision', {}, dv)
+    const d12 = mkTodo('ds_12', '#todo pick big (stake:1.2) #decision', {}, dv)
+    const dHdr = mkTodo('ds_hdr', '#siteh (stake:0.34) #decision\n#todo pick host', {}, dLbl('#siteh'))
+    const dRep = mkTodo('ds_rep', '#siteb #todo -2p forecast (stake:0.34) #decision', {}, dLbl('#siteb'))
+    const dRep0 = mkTodo('ds_rep0', '#siteb #todo -2p (stake:0.34) #decision', {}, dLbl('#siteb'))
+    const dDel = mkTodo('ds_del', '#todo [working] pick region 0p (stake:0.34) #decision', delState('wt1'), dv)
+    const dChat = mkTodo('ds_chat', `#chatd #todo (stake:0.34) #decision\n${opener}user()>>\nWhich site?\n${opener}user()>>\nsecond`, {}, dLbl('#chatd'))
+    const dHid = mkTodo('ds_hid', '#todo pick #_hidden (stake:0.34) #decision', {}, { tags: ['#todo', '#hidden', '#decision'], visible: ['#todo', '#decision'] })
+    const dRel = mkTodo('ds_rel', '#site #todo pick #/sub (stake:0.34) #decision', {}, { tags: ['#site', '#todo', '#site/sub', '#decision'], visible: ['#site', '#todo', '#site/sub', '#decision'], label: '#site' })
+    const dRich = mkTodo('ds_rich', '#todo pick `x` [a](https://x.com) <!-- note --> (stake:0.34) #decision', {}, dv)
+    const dClip1 = mkTodo('ds_c1', '#todo ' + 'a'.repeat(185) + ' (stake:0.34) #decision', {}, dv)
+    const dClip2 = mkTodo('ds_c2', '#todo ' + 'a'.repeat(195) + ' (stake:0.34) #decision', {}, dv)
+    const dHost = mkTodo('ds_host', `#todo <img src=x onerror=alert(1)> ${opener}bad()>> (stake:0.34) #decision`, {}, dv)
+    const dBadSign = mkTodo('ds_bs', '#todo pick (stake:+0.34) #decision', {}, dv)
+    const dBadSignPref = mkTodo('ds_bsp', '#site Choose a site #todo (stake:+0.34) #decision', {}, dLbl('#site'))
+    const dBadDup = mkTodo('ds_bd', '#todo pick (stake:0.20) (stake:0.34) #decision', {}, dv)
+    const dBadMov = mkTodo('ds_bm', '#todo (stake:0.34) pick #decision', {}, dv)
+    const dBadFut = mkTodo('ds_bf', '#todo pick (stake:0.34,if:22%,after:permit-denial) #decision', {}, dv)
+    const dBadAft = mkTodo('ds_ba', '#todo pick #decision (stake:0.34)', {}, dv)
+    const dOdPref = mkTodo('ds_odp', '#site Choose a site #todo (stake:0.49,odds:14%) #decision', {}, dLbl('#site'))
+    const dOdPrefP = mkTodo('ds_odpp', '#site Choose a site #todo (stake:0.49,odds:14%) #decision +3p', {}, dLbl('#site'))
+    const dOdSuf = mkTodo('ds_ods', '#site #todo Choose a site (stake:0.49,odds:14%) #decision', {}, dLbl('#site'))
+    const dOd0 = mkTodo('ds_od0', '#todo pick zero odds (stake:0.49,odds:0%) #decision', {}, dv)
+    const dOd100 = mkTodo('ds_od100', '#todo pick full odds (stake:0.49,odds:100%) #decision', {}, dv)
+    const dOdRep = mkTodo('ds_odrep', '#siteb #todo -2p forecast (stake:0.49,odds:14%) #decision', {}, dLbl('#siteb'))
+    const dOdBadOor = mkTodo('ds_odbo', '#todo pick (stake:0.49,odds:101%) #decision', {}, dv)
+    const dOdBadOnly = mkTodo('ds_odbn', '#todo pick (odds:14%) #decision', {}, dv)
+    const dOdDel = mkTodo('ds_oddel', '#todo [working] pick region 0p (stake:0.49,odds:14%) #decision', delState('wt1'), dv)
+    const dOdSnz = mkTodo('ds_odsnz', '#todo later choice (stake:0.49,odds:14%) #decision', { _todoer: { snoozed: end2029, snooze_count: 1 } }, dv)
+    const dLive = mkTodo('ds_live', '#todo live choice #decision', {}, dv)
+    const mainList = [dOw0, dOw1, dSuf, d30, d00, d12, dHdr, dRep, dRep0, dChat, dHid, dRel, dRich, dClip1, dClip2, dHost, dBadSign, dBadSignPref, dBadDup, dBadMov, dBadFut, dBadAft, dOdPref, dOdPrefP, dOdSuf, dOd0, dOd100, dOdRep, dOdBadOor, dOdBadOnly]
+    const dsMain = renderRows({}, bodyBox, mainList)
+    const dsReads = mainList.map(it => it.reads)
+    const dsPage = renderRows({}, pageBox, [dOw0, dSuf, d00, dOdPref, dOdSuf, dOd0])
+    const dsDel = renderRows({ delegated: true }, bodyBox, [dDel, dOdDel])
+    const dsSnz = renderRows({ snoozed: true, scored: true }, bodyBox, [dOdSnz])
+    const mkInfo = r => r.marks.map(m => [m.cls, m.text, m.title, m.role, m.label, m.onclick])
+    const expDec = (val = null) => {
+      const name = val == null ? 'decision' : `Decision stake ${val} points`
+      return ['score decision', val == null ? '' : ' ' + val, name, 'img', name, false]
+    }
+    const expOdds = pct => ['score', `${pct}%`, `${pct} percent chance of coming up`, 'img', `${pct} percent chance of coming up`, false]
+    selectCalls.length = 0
+    dsMain.rows.ds_ow0.div.onclick({ stopPropagation() {}, preventDefault() {} })
+    dsMain.rows.ds_suf.div.onclick({ stopPropagation() {}, preventDefault() {} })
+    dsMain.rows.ds_30.div.onclick({ stopPropagation() {}, preventDefault() {} })
+    dsMain.rows.ds_chat.div.onclick({ stopPropagation() {}, preventDefault() {} })
+    const chatSel = selectCalls[3]
+    check('decision stake display: prefix replay, suffix, 2dp formatting, accessible names, textContent sink, logs, raw selection', [
+      dsMain.rows.ds_ow0.divClass, dsMain.rows.ds_ow0.bodyHtml, mkInfo(dsMain.rows.ds_ow0), dsMain.rows.ds_ow0.marks[0]?.writes,
+      dsMain.rows.ds_ow0.logText, scCtx._todo_log_text(dOw0, false),
+      dsMain.rows.ds_ow1.bodyHtml, mkInfo(dsMain.rows.ds_ow1), dsMain.rows.ds_ow1.logText,
+      dsMain.rows.ds_suf.bodyHtml, /(?:stake|#decision)/.test(dsMain.rows.ds_suf.title), mkInfo(dsMain.rows.ds_suf),
+      dsMain.rows.ds_suf.logText, scCtx._todo_log_text(dSuf, false),
+      dsMain.rows.ds_30.bodyHtml, mkInfo(dsMain.rows.ds_30), dsMain.rows.ds_30.logText, scCtx._todo_log_text(d30, false),
+      dsMain.rows.ds_00.bodyHtml, mkInfo(dsMain.rows.ds_00),
+      dsMain.rows.ds_12.bodyHtml, mkInfo(dsMain.rows.ds_12),
+      selectCalls.slice(0, 3),
+    ], [
+      'list-item rtl', '&lrm;<mark>#site</mark> Choose a site <mark>#todo</mark>',
+      [['score decision', ' 0.34', 'Decision stake 0.34 points', 'img', 'Decision stake 0.34 points', false]],
+      { innerHTML: 0, innerText: 0, textContent: 1 },
+      '#site Choose a site #todo', '#site Choose a site #todo',
+      '&lrm;<mark>#site</mark> Choose a site <mark>#todo</mark>',
+      [expDec('0.34')],
+      '#site Choose a site #todo',
+      '<mark>#site</mark> <mark>#todo</mark> Choose a site', false,
+      [expDec('0.34')],
+      '#todo Choose a site (stake:0.34) #decision', '#todo Choose a site (stake:0.34) #decision',
+      '<mark>#todo</mark> pick vendor',
+      [expDec('0.30')],
+      '#todo pick vendor (stake:0.3) #decision +3p', '#todo pick vendor (stake:0.3) #decision +3p',
+      '<mark>#todo</mark> pick zero',
+      [expDec('0.00')],
+      '<mark>#todo</mark> pick big',
+      [expDec('1.20')],
+      [['ds_ow0', '#site Choose a site #todo'], ['ds_suf', '#todo Choose a site (stake:0.34) #decision'], ['ds_30', '#todo pick vendor (stake:0.3) #decision +3p']],
+    ])
+    check('decision stake display: header, signed score repair, delegated marker, chat selection/log, hidden/relative tags', [
+      dsMain.rows.ds_hdr.bodyHtml, mkInfo(dsMain.rows.ds_hdr),
+      dsMain.rows.ds_rep.bodyHtml, /(?:-2p|stake|#decision)/.test(dsMain.rows.ds_rep.title),
+      dsMain.rows.ds_rep.logText, scCtx._todo_log_text(dRep, false),
+      dsMain.rows.ds_rep0.bodyHtml, mkInfo(dsMain.rows.ds_rep0),
+      dsDel.rows.ds_del.marks.map(m => [m.cls, m.text, m.title]),
+      dsDel.rows.ds_del.bodyHtml.includes('data-wt="wt1"') && !/(?:0p|stake|#decision)/.test(dsDel.rows.ds_del.bodyHtml),
+      dsDel.rows.ds_del.logText, scCtx._todo_log_text(dDel, false),
+      dsMain.rows.ds_chat.bodyHtml, mkInfo(dsMain.rows.ds_chat),
+      dsMain.rows.ds_chat.logText, scCtx._todo_log_text(dChat, false),
+      chatSel && Array.isArray(chatSel[1]) ? dChat.text.slice(chatSel[1][0], chatSel[1][1]) : null,
+      dsMain.rows.ds_hid.bodyHtml, /(?:#_hidden|stake|#decision)/.test(dsMain.rows.ds_hid.title),
+      dsMain.rows.ds_rel.bodyHtml,
+    ], [
+      '<mark>#siteh</mark> <mark>#todo</mark> pick host',
+      [expDec('0.34')],
+      '<mark>#siteb</mark> <mark>#todo</mark> forecast', false,
+      '#siteb #todo', '#siteb #todo',
+      '&lrm;<mark>#siteb</mark> <mark>#todo</mark>',
+      [expDec('0.34')],
+      [['age', '1h', '1h\n12/22/2026, 7:00:00 PM'], ['score decision', ' 0.34', 'Decision stake 0.34 points']],
+      true,
+      '#todo [working] pick region 0p (stake:0.34) #decision', '#todo [working] pick region 0p (stake:0.34) #decision',
+      '<mark>#chatd</mark> <mark>#todo</mark> Which site?',
+      [expDec('0.34')],
+      '#chatd #todo Which site?', '#chatd #todo Which site?',
+      'Which site?',
+      '<mark>#todo</mark> pick ', false,
+      '<mark>#site</mark> <mark>#todo</mark> pick <mark>#/sub</mark>',
+    ])
+    check('decision stake display: rich line, 200-char clipping, hostile text, invalid/duplicate/moved/unbuilt literals', [
+      mkInfo(dsMain.rows.ds_rich), dsMain.rows.ds_rich.bodyHtml.includes('`x`') && dsMain.rows.ds_rich.bodyHtml.includes('https://x.com') && !/(?:stake|#decision)/.test(dsMain.rows.ds_rich.bodyHtml),
+      mkInfo(dsMain.rows.ds_c1), dsMain.rows.ds_c1.bodyHtml.endsWith(' …') && !/(?:stake|#decision)/.test(dsMain.rows.ds_c1.bodyHtml),
+      mkInfo(dsMain.rows.ds_c2), dsMain.rows.ds_c2.bodyHtml.endsWith(' …') && !/(?:stake|#decision)/.test(dsMain.rows.ds_c2.bodyHtml),
+      mkInfo(dsMain.rows.ds_host), dsMain.rows.ds_host.marks[0]?.writes, !/(?:stake|#decision)/.test(dsMain.rows.ds_host.bodyHtml),
+      [dsMain.rows.ds_bs.bodyHtml, mkInfo(dsMain.rows.ds_bs)],
+      [dsMain.rows.ds_bsp.divClass, dsMain.rows.ds_bsp.bodyHtml, mkInfo(dsMain.rows.ds_bsp), dsMain.rows.ds_bsp.logText, dBadSignPref.text],
+      [dsMain.rows.ds_bd.bodyHtml, mkInfo(dsMain.rows.ds_bd)],
+      [dsMain.rows.ds_bm.bodyHtml, mkInfo(dsMain.rows.ds_bm)],
+      [dsMain.rows.ds_bf.bodyHtml, mkInfo(dsMain.rows.ds_bf)],
+      [dsMain.rows.ds_ba.bodyHtml, dsMain.rows.ds_ba.marks],
+    ], [
+      [expDec('0.34')], true,
+      [expDec('0.34')], true,
+      [expDec('0.34')], true,
+      [expDec('0.34')], { innerHTML: 0, innerText: 0, textContent: 1 }, true,
+      ['<mark>#todo</mark> pick (stake:+0.34)', [['score decision', '', 'decision', 'img', 'decision', false]]],
+      ['list-item rtl', '&lrm;<mark>#site</mark> Choose a site <mark>#todo</mark>', [expDec()], '#site Choose a site #todo', '#site Choose a site #todo (stake:+0.34) #decision'],
+      ['<mark>#todo</mark> pick (stake:0.20) (stake:0.34)', [expDec()]],
+      ['<mark>#todo</mark> (stake:0.34) pick', [expDec()]],
+      ['<mark>#todo</mark> pick (stake:0.34,if:22%,after:permit-denial)', [expDec()]],
+      ['<mark>#todo</mark> pick <mark>#decision</mark> (stake:0.34)', []],
+    ])
+    selectCalls.length = 0
+    dsMain.rows.ds_odp.div.onclick({ stopPropagation() {}, preventDefault() {} })
+    dsMain.rows.ds_ods.div.onclick({ stopPropagation() {}, preventDefault() {} })
+    check('decision odds display: second .score mark beside stake (14%/0%/100%), accessible names, textContent sink, stripped words, logs, selection, broken literals', [
+      dsMain.rows.ds_odp.divClass, dsMain.rows.ds_odp.bodyHtml, mkInfo(dsMain.rows.ds_odp),
+      dsMain.rows.ds_odp.marks.map(m => m.writes),
+      dsMain.rows.ds_odp.logText, scCtx._todo_log_text(dOdPref, false),
+      dsMain.rows.ds_odpp.bodyHtml, mkInfo(dsMain.rows.ds_odpp), dsMain.rows.ds_odpp.logText,
+      dsMain.rows.ds_ods.bodyHtml, /(?:stake|odds|#decision)/.test(dsMain.rows.ds_ods.title), mkInfo(dsMain.rows.ds_ods),
+      dsMain.rows.ds_ods.logText, scCtx._todo_log_text(dOdSuf, false),
+      dsMain.rows.ds_od0.bodyHtml, mkInfo(dsMain.rows.ds_od0),
+      dsMain.rows.ds_od100.bodyHtml, mkInfo(dsMain.rows.ds_od100),
+      dsMain.rows.ds_odrep.bodyHtml, mkInfo(dsMain.rows.ds_odrep), dsMain.rows.ds_odrep.logText,
+      dsDel.rows.ds_oddel.marks.map(m => [m.cls, m.text, m.title, m.role, m.label, m.onclick]),
+      dsDel.rows.ds_oddel.bodyHtml.includes('data-wt="wt1"') && !/(?:0p|stake|odds|#decision)/.test(dsDel.rows.ds_oddel.bodyHtml),
+      dsDel.rows.ds_oddel.logText, scCtx._todo_log_text(dOdDel, false),
+      dsSnz.rows.ds_odsnz.marks.map(m => [m.cls, m.text, m.title, m.role, m.label, m.onclick]),
+      [dsMain.rows.ds_odbo.bodyHtml, mkInfo(dsMain.rows.ds_odbo)],
+      [dsMain.rows.ds_odbn.bodyHtml, mkInfo(dsMain.rows.ds_odbn)],
+      selectCalls.slice(0, 2),
+    ], [
+      'list-item rtl', '&lrm;<mark>#site</mark> Choose a site <mark>#todo</mark>',
+      [
+        ['score decision', ' 0.49', 'Decision stake 0.49 points', 'img', 'Decision stake 0.49 points', false],
+        ['score', '14%', '14 percent chance of coming up', 'img', '14 percent chance of coming up', false],
+      ],
+      [{ innerHTML: 0, innerText: 0, textContent: 1 }, { innerHTML: 0, innerText: 0, textContent: 1 }],
+      '#site Choose a site #todo', '#site Choose a site #todo',
+      '&lrm;<mark>#site</mark> Choose a site <mark>#todo</mark>',
+      [expDec('0.49'), expOdds(14)],
+      '#site Choose a site #todo',
+      '<mark>#site</mark> <mark>#todo</mark> Choose a site', false,
+      [expDec('0.49'), expOdds(14)],
+      '#todo Choose a site (stake:0.49,odds:14%) #decision', '#todo Choose a site (stake:0.49,odds:14%) #decision',
+      '<mark>#todo</mark> pick zero odds',
+      [expDec('0.49'), expOdds(0)],
+      '<mark>#todo</mark> pick full odds',
+      [expDec('0.49'), expOdds(100)],
+      '<mark>#siteb</mark> <mark>#todo</mark> forecast',
+      [expDec('0.49'), expOdds(14)],
+      '#siteb #todo',
+      [['age', '1h', '1h\n12/22/2026, 7:00:00 PM', null, null, false], expDec('0.49'), expOdds(14)],
+      true,
+      '#todo [working] pick region 0p (stake:0.49,odds:14%) #decision', '#todo [working] pick region 0p (stake:0.49,odds:14%) #decision',
+      [['age', '3y11d', '12/31/2029, 11:59:00 PM', null, null, false], expDec('0.49'), expOdds(14)],
+      ['<mark>#todo</mark> pick (stake:0.49,odds:101%)', [expDec()]],
+      ['<mark>#todo</mark> pick (odds:14%)', [expDec()]],
+      [['ds_odp', '#site Choose a site #todo'], ['ds_ods', '#todo Choose a site (stake:0.49,odds:14%) #decision']],
+    ])
+    const liveSnap = () => { const r = renderRows({}, bodyBox, [dLive]); return [r.rows.ds_live.bodyHtml, mkInfo(r.rows.ds_live), dLive.reads, r.todoTagScans] }
+    const l0 = liveSnap()
+    dLive.text = '#todo live choice (stake:0.34) #decision'
+    const l1 = liveSnap()
+    dLive.text = '#todo live choice (stake:0.49,odds:14%) #decision'
+    const l1o = liveSnap()
+    dLive.text = '#todo live choice (stake:0.49,odds:0%) #decision'
+    const l1z = liveSnap()
+    dLive.text = '#todo live choice (stake:1.20) #decision'
+    const l2 = liveSnap()
+    dLive.text = '#todo live choice #decision'
+    const l3 = liveSnap()
+    check('decision stake display: live add/edit/remove, single read, single tag scan, zero Body/Page layout reads', [
+      l0, l1, l1o, l1z, l2, l3,
+      dsReads.every(n => n === 1), dsMain.todoTagScans, mainList.length, dsMain.resolvedTags, dsSnz.resolvedTags,
+      [dsMain.layoutReads, dsMain.scrollReads, dsPage.layoutReads, dsPage.scrollReads, dsSnz.layoutReads, dsSnz.scrollReads],
+    ], [
+      ['<mark>#todo</mark> live choice', [expDec()], 1, 1],
+      ['<mark>#todo</mark> live choice', [expDec('0.34')], 1, 1],
+      ['<mark>#todo</mark> live choice', [expDec('0.49'), expOdds(14)], 1, 1],
+      ['<mark>#todo</mark> live choice', [expDec('0.49'), expOdds(0)], 1, 1],
+      ['<mark>#todo</mark> live choice', [expDec('1.20')], 1, 1],
+      ['<mark>#todo</mark> live choice', [expDec()], 1, 1],
+      true, mainList.length, mainList.length, [], [],
+      [0, 0, 0, 0, 0, 0],
+    ])
+  }
+
+  // Ask row membership, display, marks, live transitions, and render/cost counts
+  {
+    const realTags = (txt, label = null) => {
+      const p = parseTags(txt.toLowerCase())
+      return { tags: p.all, visible: p.visible, label }
+    }
+    const mkAsk = (id, txt, store = {}, label = null) => mkTodo(id, txt, store, realTags(txt, label))
+    const mkInfo = r => r.marks.map(m => [m.cls, m.text, m.title, m.role, m.label, m.onclick])
+    const expAsk = v => ['score ask', `? ${v}`, `Question, value of knowing ${v} points`, 'img', `Question, value of knowing ${v} points`, false]
+    const expSwing = s => ['score swing', s, `Swing ${s} points`, 'img', `Swing ${s} points`, false]
+
+    // Disjoint split sets whose union equals mixed for identical filters (unfiltered + tagged)
+    const aSpSd = mkAsk('ak_s_sd', '#todo #focus Will it arrive? (ask:0.20,swing:1.20)', { _todoer: { snoozed: Number.MAX_SAFE_INTEGER, snooze_count: 1 } })
+    const aSpZ0 = mkAsk('ak_s_z0', '#todo zero zero (ask:0,swing:0)', { _todoer: { snoozed: Number.MAX_SAFE_INTEGER, snooze_count: 1 } })
+    const aSpDt = mkAsk('ak_s_dt', '#todo #focus dated ask (ask:0.20,swing:1.20)', { _todoer: { snoozed: end2029, snooze_count: 1 } })
+    const aSpVeto = mkAsk('ak_s_veto', '#todo #focus Choose #decision[plan](url) (ask:0.20,swing:1.20)', { _todoer: { snoozed: Number.MAX_SAFE_INTEGER, snooze_count: 1 } })
+    const aSpHalf = mkAsk('ak_s_half', '#todo half pair (ask:0.20)', { _todoer: { snoozed: end2029, snooze_count: 1 } })
+    const aSpDec = mkAsk('ak_s_dec', '#todo #focus pick (stake:0.49,odds:14%) #decision', { _todoer: { snoozed: end2029, snooze_count: 1 } })
+    const aSpOut = mkAsk('ak_s_out', '#todo +3p outcome', { _todoer: { snoozed: end2029, snooze_count: 1 } })
+    const aSpPlain = mkAsk('ak_s_plain', '#todo #focus plain snoozed', { _todoer: { snoozed: end2029, snooze_count: 1 } })
+    const aSpBell = mkAsk('ak_s_bell', '#todo [question] Will it arrive?', { _todoer: { snoozed: end2029, snooze_count: 1 }, _agent: { state: { held: 'owner', reason: 'question', surfaced: 1 } } })
+    const splitPool = [aSpSd, aSpZ0, aSpDt, aSpVeto, aSpHalf, aSpDec, aSpOut, aSpPlain, aSpBell]
+    const prevBell = scCtx._bell
+    scCtx._bell = it => (it.id == 'ak_s_bell' || it.id == 'ak_bell' ? 'question' : null)
+    let splitAll, splitSc, splitUn, splitReads, splitScReads, splitUnReads, fAll, fSc, fUn
+    let akMain, akReads, akPage, akDel, akSnz
+    let aPref, aSuf, aZ0, aHdr, aHost, aC1, aC2, aMixB, aMixM, aMixP, aMixV, aChat, aChatPlain, aQtag, aBell, aDel, aSnzSd, aSnzDt, aMainList
+    try {
+      splitAll = renderRows({ snoozed: true }, bodyBox, splitPool)
+      splitReads = splitPool.map(it => it.reads)
+      splitSc = renderRows({ snoozed: true, scored: true }, bodyBox, splitPool)
+      splitScReads = splitPool.map(it => it.reads)
+      splitUn = renderRows({ snoozed: true, scored: false }, bodyBox, splitPool)
+      splitUnReads = splitPool.map(it => it.reads)
+      fAll = renderRows({ snoozed: true, tags: ['#focus'] }, bodyBox, splitPool)
+      fSc = renderRows({ snoozed: true, scored: true, tags: ['#focus'] }, bodyBox, splitPool)
+      fUn = renderRows({ snoozed: true, scored: false, tags: ['#focus'] }, bodyBox, splitPool)
+
+      aPref = mkAsk('ak_pref', '#site Will the permit arrive? #todo (ask:0.20,swing:1.20)', {}, '#site')
+      aSuf = mkAsk('ak_suf', '#site #todo Will the permit arrive? (ask:0.20,swing:1.20)', {}, '#site')
+      aZ0 = mkAsk('ak_z0', '#todo zero ask (ask:0,swing:0)')
+      aHdr = mkAsk('ak_hdr', '#siteh (ask:0.20,swing:1.20)\n#todo Will it arrive?', {}, '#siteh')
+      aHost = mkAsk('ak_host', `#todo <img src=x onerror=alert(1)> ${opener}bad()>> (ask:0.20,swing:1.20)`)
+      aC1 = mkAsk('ak_c1', '#todo ' + 'a'.repeat(185) + ' (ask:0.20,swing:1.20)')
+      aC2 = mkAsk('ak_c2', '#todo ' + 'a'.repeat(195) + ' (ask:0.20,swing:1.20)')
+      aMixB = mkAsk('ak_mix_b', '#todo Choose (ask:0.20,swing:1.20) #decision')
+      aMixM = mkAsk('ak_mix_m', '#todo Choose (ask:0.20,swing:1.20) (stake:0.49,odds:14%) #decision')
+      aMixP = mkAsk('ak_mix_p', '#todo Choose 3p (ask:0.20,swing:1.20)')
+      aMixV = mkAsk('ak_mix_v', '#todo Choose #decision (ask:0.20,swing:1.20)')
+      aChat = mkAsk('ak_chat', `#chata #todo (ask:0.20,swing:1.20)\n${opener}user()>>\nWhich agency?\n${opener}user()>>\nsecond`, {}, '#chata')
+      aChatPlain = mkAsk('ak_chat_p', `#chatp #todo\n${opener}user()>>\nWhich agency?`, {}, '#chatp')
+      aQtag = mkAsk('ak_qtag', '#todo #question Will it arrive?')
+      aBell = mkAsk('ak_bell', '#todo [question] Will it arrive?', { _agent: { state: { held: 'owner', reason: 'question', surfaced: 1 } } })
+      aDel = mkAsk('ak_del', '#todo [working] Will it arrive? (ask:0.20,swing:1.20)', delState('wt1'))
+      aSnzSd = mkAsk('ak_snz_sd', '#todo Will it arrive? (ask:0.20,swing:1.20)', { _todoer: { snoozed: Number.MAX_SAFE_INTEGER, snooze_count: 1 } })
+      aSnzDt = mkAsk('ak_snz_dt', '#todo Will it arrive? (ask:0.20,swing:1.20)', { _todoer: { snoozed: end2029, snooze_count: 1 } })
+
+      aMainList = [aPref, aSuf, aZ0, aHdr, aHost, aC1, aC2, aMixB, aMixM, aMixP, aMixV, aChat, aChatPlain, aQtag, aBell]
+      akMain = renderRows({}, bodyBox, aMainList)
+      akReads = aMainList.map(it => it.reads)
+      akPage = renderRows({}, pageBox, [aPref, aSuf, aZ0])
+      akDel = renderRows({ delegated: true }, bodyBox, [aDel])
+      akSnz = renderRows({ snoozed: true, scored: true }, bodyBox, [aSnzSd, aSnzDt])
+    } finally {
+      scCtx._bell = prevBell
+    }
+
+    const sorted = xs => [...xs].sort()
+    const overlap = (a, b) => a.filter(id => b.includes(id))
+    check('ask split membership: scored and unscored are disjoint and their union equals mixed (unfiltered and tagged)', [
+      overlap(splitSc.order, splitUn.order),
+      sorted([...splitSc.order, ...splitUn.order]),
+      sorted(splitSc.order),
+      sorted(splitUn.order),
+      overlap(fSc.order, fUn.order),
+      sorted([...fSc.order, ...fUn.order]),
+      sorted(fSc.order),
+      sorted(fUn.order),
+      splitReads.every(n => n === 1) && splitScReads.every(n => n === 1) && splitUnReads.every(n => n === 1),
+      [splitAll.todoTagScans, splitSc.todoTagScans, splitUn.todoTagScans],
+    ], [
+      [],
+      sorted(splitAll.order),
+      sorted(['ak_s_sd', 'ak_s_z0', 'ak_s_dt', 'ak_s_dec', 'ak_s_out']),
+      sorted(['ak_s_veto', 'ak_s_half', 'ak_s_plain', 'ak_s_bell']),
+      [],
+      sorted(fAll.order),
+      sorted(['ak_s_sd', 'ak_s_dt', 'ak_s_dec']),
+      sorted(['ak_s_veto', 'ak_s_plain']),
+      true,
+      [9, 5, 4],
+    ])
+
+    selectCalls.length = 0
+    akMain.rows.ak_pref.div.onclick({ stopPropagation() {}, preventDefault() {} })
+    akMain.rows.ak_suf.div.onclick({ stopPropagation() {}, preventDefault() {} })
+    akMain.rows.ak_chat.div.onclick({ stopPropagation() {}, preventDefault() {} })
+    const akChatSel = selectCalls[2]
+    check('ask display: ordered marks, titles, labels, textContent sink, tooltip, escaped words, 200-char cut, raw logs, selection, markers, chat/status independence', [
+      akMain.rows.ak_pref.divClass,
+      akMain.rows.ak_pref.bodyHtml,
+      mkInfo(akMain.rows.ak_pref),
+      akMain.rows.ak_pref.marks.map(m => m.writes),
+      akMain.rows.ak_pref.logText,
+      scCtx._todo_log_text(aPref, false),
+      akMain.rows.ak_suf.bodyHtml,
+      /(?:ask:|swing:)/.test(akMain.rows.ak_suf.title),
+      mkInfo(akMain.rows.ak_suf),
+      akMain.rows.ak_suf.logText,
+      scCtx._todo_log_text(aSuf, false),
+      akMain.rows.ak_z0.bodyHtml,
+      mkInfo(akMain.rows.ak_z0),
+      akMain.rows.ak_hdr.bodyHtml,
+      mkInfo(akMain.rows.ak_hdr),
+      akMain.rows.ak_host.bodyHtml.includes('&lt;img') && !/(?:ask:|swing:)/.test(akMain.rows.ak_host.bodyHtml),
+      mkInfo(akMain.rows.ak_host),
+      akMain.rows.ak_host.marks.map(m => m.writes),
+      !/(?:ask:|swing:)/.test(akMain.rows.ak_c1.bodyHtml) && mkInfo(akMain.rows.ak_c1).length === 2,
+      akMain.rows.ak_c2.bodyHtml.endsWith(' …') && !/(?:ask:|swing:)/.test(akMain.rows.ak_c2.bodyHtml) && mkInfo(akMain.rows.ak_c2).length === 2,
+      [akMain.rows.ak_mix_b.bodyHtml, mkInfo(akMain.rows.ak_mix_b), akMain.rows.ak_mix_b.logText, scCtx._todo_log_text(aMixB, false)],
+      [akMain.rows.ak_mix_m.bodyHtml, mkInfo(akMain.rows.ak_mix_m)],
+      [akMain.rows.ak_mix_p.bodyHtml, mkInfo(akMain.rows.ak_mix_p)],
+      [akMain.rows.ak_mix_v.bodyHtml, mkInfo(akMain.rows.ak_mix_v)],
+      akMain.rows.ak_chat.bodyHtml,
+      mkInfo(akMain.rows.ak_chat),
+      akMain.rows.ak_chat.logText,
+      scCtx._todo_log_text(aChat, false),
+      akChatSel && Array.isArray(akChatSel[1]) ? aChat.text.slice(akChatSel[1][0], akChatSel[1][1]) : null,
+      mkInfo(akMain.rows.ak_chat_p),
+      mkInfo(akMain.rows.ak_qtag),
+      akMain.rows.ak_bell.marks.map(m => [m.cls, m.text]),
+      akDel.rows.ak_del.marks.map(m => [m.cls, m.text, m.title, m.role, m.label, m.onclick]),
+      akDel.rows.ak_del.bodyHtml.includes('data-wt="wt1"') && !/(?:ask:|swing:)/.test(akDel.rows.ak_del.bodyHtml),
+      akDel.rows.ak_del.logText,
+      scCtx._todo_log_text(aDel, false),
+      akSnz.rows.ak_snz_sd?.marks.map(m => [m.cls, m.text, m.title, m.role, m.label, m.onclick]) ?? null,
+      akSnz.rows.ak_snz_sd?.title ?? null,
+      akSnz.rows.ak_snz_sd?.logText ?? null,
+      scCtx._todo_log_text(aSnzSd, true),
+      akSnz.rows.ak_snz_dt?.marks.map(m => [m.cls, m.text, m.title, m.role, m.label, m.onclick]) ?? null,
+      selectCalls.slice(0, 2),
+      _set_marker(aPref.text, 'done'),
+      _set_marker(aSuf.text, 'done'),
+    ], [
+      'list-item rtl',
+      '&lrm;<mark>#site</mark> Will the permit arrive? <mark>#todo</mark>',
+      [expAsk('0.20'), expSwing('1.20')],
+      [{ innerHTML: 0, innerText: 0, textContent: 1 }, { innerHTML: 0, innerText: 0, textContent: 1 }],
+      '#site Will the permit arrive? #todo',
+      '#site Will the permit arrive? #todo',
+      '<mark>#site</mark> <mark>#todo</mark> Will the permit arrive?',
+      false,
+      [expAsk('0.20'), expSwing('1.20')],
+      '#todo Will the permit arrive? (ask:0.20,swing:1.20)',
+      '#todo Will the permit arrive? (ask:0.20,swing:1.20)',
+      '<mark>#todo</mark> zero ask',
+      [expAsk('0.00'), expSwing('0.00')],
+      '<mark>#siteh</mark> <mark>#todo</mark> Will it arrive?',
+      [expAsk('0.20'), expSwing('1.20')],
+      true,
+      [expAsk('0.20'), expSwing('1.20')],
+      [{ innerHTML: 0, innerText: 0, textContent: 1 }, { innerHTML: 0, innerText: 0, textContent: 1 }],
+      true,
+      true,
+      ['<mark>#todo</mark> Choose (ask:0.20,swing:1.20)', [['score decision', '', 'decision', 'img', 'decision', false]], '#todo Choose (ask:0.20,swing:1.20) #decision', '#todo Choose (ask:0.20,swing:1.20) #decision'],
+      ['<mark>#todo</mark> Choose (ask:0.20,swing:1.20)', [['score decision', ' 0.49', 'Decision stake 0.49 points', 'img', 'Decision stake 0.49 points', false], ['score', '14%', '14 percent chance of coming up', 'img', '14 percent chance of coming up', false]]],
+      ['<mark>#todo</mark> Choose (ask:0.20,swing:1.20)', [['score pos', '+3', 'score: +3', null, null, false]]],
+      ['<mark>#todo</mark> Choose <mark>#decision</mark> (ask:0.20,swing:1.20)', []],
+      '<mark>#chata</mark> <mark>#todo</mark> Which agency?',
+      [expAsk('0.20'), expSwing('1.20')],
+      '#chata #todo Which agency?',
+      '#chata #todo Which agency?',
+      'Which agency?',
+      [],
+      [],
+      [['waits', 'question']],
+      [['age', '1h', '1h\n12/22/2026, 7:00:00 PM', null, null, false], expAsk('0.20'), expSwing('1.20')],
+      true,
+      '#todo [working] Will it arrive? (ask:0.20,swing:1.20)',
+      '#todo [working] Will it arrive? (ask:0.20,swing:1.20)',
+      [['age', '∞', 'someday', 'img', 'someday', false], expAsk('0.20'), expSwing('1.20')],
+      'someday\n#todo Will it arrive?',
+      'someday #todo Will it arrive? (ask:0.20,swing:1.20)',
+      'someday #todo Will it arrive? (ask:0.20,swing:1.20)',
+      [['age', '3y11d', '12/31/2029, 11:59:00 PM', null, null, false], expAsk('0.20'), expSwing('1.20')],
+      [['ak_pref', '#site Will the permit arrive? #todo'], ['ak_suf', '#todo Will the permit arrive? (ask:0.20,swing:1.20)']],
+      '#site Will the permit arrive? [done] #todo (ask:0.20,swing:1.20)',
+      '#site #todo [done] Will the permit arrive? (ask:0.20,swing:1.20)',
+    ])
+
+    // Live transitions: add, value-only, swing-only, invalidate, remove, date, unsnooze, delegate; plus counts
+    const akLive = mkAsk('ak_live', '#todo Will the permit arrive?', { _todoer: { snoozed: Number.MAX_SAFE_INTEGER, snooze_count: 1 } })
+    const liveSplit = () => {
+      const sc = renderRows({ snoozed: true, scored: true }, bodyBox, [akLive])
+      const scReads = akLive.reads
+      const un = renderRows({ snoozed: true, scored: false }, bodyBox, [akLive])
+      const unReads = akLive.reads
+      const row = sc.rows.ak_live ?? un.rows.ak_live
+      return [!!sc.rows.ak_live, !!un.rows.ak_live, row?.bodyHtml ?? null, row ? mkInfo(row) : null, [scReads, unReads], [sc.todoTagScans, un.todoTagScans]]
+    }
+    const t0 = liveSplit()
+    akLive.text = '#todo Will the permit arrive? (ask:0.20,swing:1.20)'
+    const tAdd = liveSplit()
+    akLive.text = '#todo Will the permit arrive? (ask:0.45,swing:1.20)'
+    const tVal = liveSplit()
+    akLive.text = '#todo Will the permit arrive? (ask:0.45,swing:2.50)'
+    const tSw = liveSplit()
+    akLive.text = '#todo Will the permit arrive? (ask:0.45)'
+    const tBad = liveSplit()
+    akLive.text = '#todo Will the permit arrive?'
+    const tRem = liveSplit()
+    akLive.text = '#todo Will the permit arrive? (ask:0.20,swing:1.20)'
+    akLive._global_store = { _todoer: { snoozed: end2029, snooze_count: 1 } }
+    const tDate = liveSplit()
+    akLive._global_store = { _todoer: { snoozed: 0, unsnoozed: FIXED_NOW } }
+    const mLive = renderRows({}, bodyBox, [akLive])
+    const mSnz = renderRows({ snoozed: true, scored: true }, bodyBox, [akLive])
+    const tUnsnz = [!!mLive.rows.ak_live, !!mSnz.rows.ak_live, mkInfo(mLive.rows.ak_live), mLive.todoTagScans]
+    akLive._global_store = delState()
+    const dLive = renderRows({ delegated: true }, bodyBox, [akLive])
+    const dMain = renderRows({}, bodyBox, [akLive])
+    const tDel = [!!dLive.rows.ak_live, !!dMain.rows.ak_live, mkInfo(dLive.rows.ak_live), dLive.todoTagScans]
+    const ageSd = ['age', '∞', 'someday', 'img', 'someday', false]
+    const ageDt = ['age', '3y11d', '12/31/2029, 11:59:00 PM', null, null, false]
+    const ageDel = ['age', '1h', '1h\n12/22/2026, 7:00:00 PM', null, null, false]
+    check('ask live transitions and cost: add/value/swing/invalidate/remove/date/unsnooze/delegate, 1 read/candidate, 1 todo lookup/row, 0 layout reads', [
+      t0, tAdd, tVal, tSw, tBad, tRem, tDate, tUnsnz, tDel,
+      akReads.every(n => n === 1), akMain.todoTagScans, aMainList.length, akMain.resolvedTags, akSnz.resolvedTags, akDel.resolvedTags,
+      [akMain.layoutReads, akMain.scrollReads, akPage.layoutReads, akPage.scrollReads, akSnz.layoutReads, akSnz.scrollReads, akDel.layoutReads, akDel.scrollReads],
+    ], [
+      [false, true, '<mark>#todo</mark> Will the permit arrive?', [ageSd], [1, 1], [0, 1]],
+      [true, false, '<mark>#todo</mark> Will the permit arrive?', [ageSd, expAsk('0.20'), expSwing('1.20')], [1, 1], [1, 0]],
+      [true, false, '<mark>#todo</mark> Will the permit arrive?', [ageSd, expAsk('0.45'), expSwing('1.20')], [1, 1], [1, 0]],
+      [true, false, '<mark>#todo</mark> Will the permit arrive?', [ageSd, expAsk('0.45'), expSwing('2.50')], [1, 1], [1, 0]],
+      [false, true, '<mark>#todo</mark> Will the permit arrive? (ask:0.45)', [ageSd], [1, 1], [0, 1]],
+      [false, true, '<mark>#todo</mark> Will the permit arrive?', [ageSd], [1, 1], [0, 1]],
+      [true, false, '<mark>#todo</mark> Will the permit arrive?', [ageDt, expAsk('0.20'), expSwing('1.20')], [1, 1], [1, 0]],
+      [true, false, [expAsk('0.20'), expSwing('1.20')], 1],
+      [true, false, [ageDel, expAsk('0.20'), expSwing('1.20')], 1],
+      true, aMainList.length, aMainList.length, [], [], [],
+      [0, 0, 0, 0, 0, 0, 0, 0],
+    ])
+  }
+
+  // Pull row rendering, marks, existing readers, Done paths, and real logger parse_numbers
+  {
+    const realTags = (txt, label = null) => {
+      const p = parseTags(txt.toLowerCase())
+      return { tags: p.all, visible: p.visible, label }
+    }
+    const pullIds = []
+    const mkPull = (id, txt, store = {}, label = null) => {
+      pullIds.push(id)
+      return mkTodo(id, txt, store, realTags(txt, label))
+    }
+    const mkInfo = r => r.marks.map(m => [m.cls, m.text, m.title, m.role, m.label, m.onclick])
+    const expPull = (dir, v, spoken) => {
+      const txt = dir === '+' ? `Δ +${v}` : dir === '-' ? `Δ -${v}` : `Δ ${v}`
+      const name =
+        dir === '+'
+          ? `Pull plus ${v} points toward ${spoken}`
+          : dir === '-'
+            ? `Pull minus ${v} points away from ${spoken}`
+            : `Pull for ${spoken}, ${v} points`
+      return ['score pull', txt, name, 'img', name, false]
+    }
+    const expScorePaired = (cls, txt, name) => [cls, txt, name, 'img', name, false]
+    const expScoreSolo = (cls, txt) => [cls, txt, `score: ${txt}`, null, null, false]
+    const prevBell = scCtx._bell
+    try {
+      const pEx = mkPull('pl_ex', '#todo Open on time 3p (pull:+0.63,for:lease)')
+      const pNeg = mkPull('pl_neg', '#todo Stay in budget -3p (pull:-0.63,for:north-site)')
+      const pZero = mkPull('pl_z', '#todo Neutral 0p (pull:-0,for:lease)')
+      const pSamePos = mkPull('pl_spos', '#todo Same decimal 0.63p (pull:+0.63,for:lease)')
+      const pSameNeg = mkPull('pl_sneg', '#todo Same neg -0.63p (pull:-0.63,for:lease)')
+      const pPref = mkPull('pl_pref', '#site Open on time 3p #todo (pull:+0.63,for:lease)', {}, '#site')
+      const pRep = mkPull('pl_rep', '#site #todo -2p forecast (pull:+0.63,for:lease)', {}, '#site')
+      const pRep0 = mkPull('pl_rep0', '#site #todo -2p (pull:+0.63,for:lease)', {}, '#site')
+      const pHid = mkPull('pl_hid', '#todo #_hidden Open on time 3p (pull:+0.63,for:lease)')
+      const pPunc1 = mkPull('pl_punc1', '#todo Open on time; 3p; (pull:+0.63,for:lease)')
+      const pPunc2 = mkPull('pl_punc2', '#todo Open on time 3p, (pull:+0.63,for:lease)')
+      const pPunc3 = mkPull('pl_punc3', '#todo 3p: Open on time (pull:+0.63,for:lease)')
+      const pCutIn = mkPull('pl_cin', '#todo 3p ' + 'a'.repeat(180) + ' (pull:+0.63,for:lease)\n' + 'b'.repeat(40))
+      const pCutOut = mkPull('pl_cout', '#todo 3p ' + 'a'.repeat(195) + ' tail (pull:+0.63,for:lease)')
+      const pCutPref = mkPull('pl_cpref', 'a'.repeat(20) + ' ' + 'b'.repeat(200) + ' 3p #todo (pull:+0.63,for:lease)')
+      const pHdr = mkPull('pl_hdr', '#siteh 3p (pull:+0.63,for:lease)\n#todo Open on time', {}, '#siteh')
+      const pHost = mkPull('pl_host', `#todo <img src=x onerror=alert(1)> ${opener}bad()>> 3p (pull:+0.63,for:lease)`)
+      const pChat = mkPull('pl_chat', `#chatpl #todo -2p (pull:+0.63,for:lease)\n${opener}user()>>\nWhich agency?\n${opener}user()>>\nsecond`, {}, '#chatpl')
+      const pLog = mkPull('pl_log', '#todo Open on time 3p (pull:+0.63,for:lease)\n```_log\nentry\n```')
+      const pDel = mkPull('pl_del', '#todo [working] Open on time 3p (pull:+0.63,for:lease)', delState('wt_pl'))
+      const pSnzBell = mkPull(
+        'pl_bell',
+        '#todo Open on time 3p (pull:+0.63,for:lease)',
+        { _todoer: { snoozed: end2029, snooze_count: 1 }, _agent: { state: { held: 'owner', reason: 'question', surfaced: 1 } } }
+      )
+      const pSolo = mkPull('pl_solo', '#todo Open on time 3p')
+      const pRejPair = mkPull('pl_rpair', '#todo Open on time 3p (pull:+0.63,for:lease-vs-buy)')
+      const pRejBound = mkPull('pl_rbnd', '#todo Open on time 3p (pull:+3.01,for:lease)')
+      const pRejDec = mkPull('pl_rdec', '#todo Choose #decision +3p (pull:+0.63,for:lease)')
+      const pRejLink = mkPull('pl_rlink', '#todo 3p <a href="a">see https://x</a> #decision <a href="b">b</a> (pull:+0.63,for:lease)')
+      const pRejAngle = mkPull('pl_rangle', angleLinks('4p'))
+
+      scCtx._bell = it => (it.id == 'pl_bell' ? 'question' : null)
+      const mainList = [
+        pEx, pNeg, pZero, pSamePos, pSameNeg, pPref, pRep, pRep0, pHid,
+        pPunc1, pPunc2, pPunc3, pCutIn, pCutOut, pCutPref, pHdr, pHost, pChat, pLog,
+        pSolo, pRejPair, pRejBound, pRejDec, pRejLink, pRejAngle,
+      ]
+      const pMain = renderRows({}, bodyBox, mainList)
+      const pDelRes = renderRows({ delegated: true }, bodyBox, [pDel])
+      const pSnzRes = renderRows({ snoozed: true, scored: true }, bodyBox, [pSnzBell])
+
+      selectCalls.length = 0
+      pMain.rows.pl_ex.div.onclick({ stopPropagation() {}, preventDefault() {} })
+      pMain.rows.pl_pref.div.onclick({ stopPropagation() {}, preventDefault() {} })
+      pMain.rows.pl_rep.div.onclick({ stopPropagation() {}, preventDefault() {} })
+      pMain.rows.pl_rep0.div.onclick({ stopPropagation() {}, preventDefault() {} })
+      pMain.rows.pl_chat.div.onclick({ stopPropagation() {}, preventDefault() {} })
+      const pChatSel = selectCalls[4]
+
+      check('pull render: DOM order, signs, zero, negative points, same-looking decimals, names, titles, classes, safe textContent writes, solo untouched', [
+        pMain.rows.pl_ex.bodyHtml,
+        /(?:3p|pull:|for:)/.test(pMain.rows.pl_ex.title),
+        mkInfo(pMain.rows.pl_ex),
+        pMain.rows.pl_ex.marks.map(m => m.writes),
+        pMain.rows.pl_ex.logText,
+        scCtx._todo_log_text(pEx, false),
+        pMain.rows.pl_neg.bodyHtml,
+        mkInfo(pMain.rows.pl_neg),
+        pMain.rows.pl_z.bodyHtml,
+        mkInfo(pMain.rows.pl_z),
+        mkInfo(pMain.rows.pl_spos),
+        mkInfo(pMain.rows.pl_sneg),
+        pMain.rows.pl_host.bodyHtml.includes('&lt;img') && !/(?:3p|pull:|for:)/.test(pMain.rows.pl_host.bodyHtml),
+        mkInfo(pMain.rows.pl_host),
+        pMain.rows.pl_host.marks.map(m => m.writes),
+        mkInfo(pMain.rows.pl_solo),
+        [pMain.rows.pl_rpair.bodyHtml, mkInfo(pMain.rows.pl_rpair)],
+        [pMain.rows.pl_rbnd.bodyHtml, mkInfo(pMain.rows.pl_rbnd)],
+        [pMain.rows.pl_rdec.bodyHtml, mkInfo(pMain.rows.pl_rdec)],
+        [pMain.rows.pl_rlink.bodyHtml.includes('(pull:+0.63,for:lease)'), pMain.rows.pl_rlink.marks.some(m => m.text.includes('Δ')), mkInfo(pMain.rows.pl_rlink)],
+        [pMain.rows.pl_rangle.bodyHtml.includes('(pull:+0.63,for:lease)'), pMain.rows.pl_rangle.marks.some(m => m.text.includes('Δ')), mkInfo(pMain.rows.pl_rangle)],
+        pSnzRes.rows.pl_bell.marks.map(m => [m.cls, m.text]),
+        pMain.resolvedTags,
+        pDelRes.resolvedTags,
+        pSnzRes.resolvedTags,
+      ], [
+        '<mark>#todo</mark> Open on time',
+        false,
+        [expPull('+', '0.63', 'lease'), expScorePaired('score pos', '+3', 'Score plus 3 points')],
+        [{ innerHTML: 0, innerText: 0, textContent: 1 }, { innerHTML: 0, innerText: 0, textContent: 1 }],
+        '#todo Open on time 3p (pull:+0.63,for:lease)',
+        '#todo Open on time 3p (pull:+0.63,for:lease)',
+        '<mark>#todo</mark> Stay in budget',
+        [expPull('-', '0.63', 'north site'), expScorePaired('score neg', '-3', 'Score minus 3 points')],
+        '<mark>#todo</mark> Neutral',
+        [expPull('0', '0.00', 'lease'), expScorePaired('score', '0', 'Score 0 points')],
+        [expPull('+', '0.63', 'lease'), expScorePaired('score pos', '+0.63', 'Score plus 0.63 points')],
+        [expPull('-', '0.63', 'lease'), expScorePaired('score neg', '-0.63', 'Score minus 0.63 points')],
+        true,
+        [expPull('+', '0.63', 'lease'), expScorePaired('score pos', '+3', 'Score plus 3 points')],
+        [{ innerHTML: 0, innerText: 0, textContent: 1 }, { innerHTML: 0, innerText: 0, textContent: 1 }],
+        [expScoreSolo('score pos', '+3')],
+        ['<mark>#todo</mark> Open on time (pull:+0.63,for:lease-vs-buy)', [expScoreSolo('score pos', '+3')]],
+        ['<mark>#todo</mark> Open on time (pull:+3.01,for:lease)', [expScoreSolo('score pos', '+3')]],
+        ['<mark>#todo</mark> Choose <mark>#decision</mark> (pull:+0.63,for:lease)', [expScoreSolo('score pos', '+3')]],
+        [true, false, [expScoreSolo('score pos', '+3')]],
+        [true, false, [expScoreSolo('score pos', '+3')]],
+        [['age', '3y11d'], ['score pull', 'Δ +0.63'], ['score pos', '+3'], ['waits', 'question']],
+        [],
+        [],
+        [],
+      ])
+
+      check('pull render: prefix, bare-name repair with/without forecast, hidden tags, punctuation, both 200-unit cuts, header, marker, chat, log block, selection', [
+        pMain.rows.pl_pref.divClass,
+        pMain.rows.pl_pref.bodyHtml,
+        mkInfo(pMain.rows.pl_pref),
+        pMain.rows.pl_pref.logText,
+        scCtx._todo_log_text(pPref, false),
+        pMain.rows.pl_rep.bodyHtml,
+        mkInfo(pMain.rows.pl_rep),
+        pMain.rows.pl_rep.logText,
+        scCtx._todo_log_text(pRep, false),
+        pMain.rows.pl_rep0.divClass,
+        pMain.rows.pl_rep0.bodyHtml,
+        mkInfo(pMain.rows.pl_rep0),
+        pMain.rows.pl_rep0.logText,
+        pMain.rows.pl_hid.bodyHtml,
+        pMain.rows.pl_punc1.bodyHtml,
+        pMain.rows.pl_punc2.bodyHtml,
+        pMain.rows.pl_punc3.bodyHtml,
+        pMain.rows.pl_cin.bodyHtml.endsWith(' …') && !/(?:3p|pull:|for:)/.test(pMain.rows.pl_cin.bodyHtml) && mkInfo(pMain.rows.pl_cin).length === 2,
+        pMain.rows.pl_cout.bodyHtml.endsWith(' …') && !/(?:3p|pull:|for:)/.test(pMain.rows.pl_cout.bodyHtml) && mkInfo(pMain.rows.pl_cout).length === 2,
+        pMain.rows.pl_cpref.divClass === 'list-item rtl' && pMain.rows.pl_cpref.bodyHtml.startsWith('&lrm;… ') && !/(?:3p|pull:|for:)/.test(pMain.rows.pl_cpref.bodyHtml) && mkInfo(pMain.rows.pl_cpref).length === 2,
+        pMain.rows.pl_hdr.bodyHtml,
+        mkInfo(pMain.rows.pl_hdr),
+        pDelRes.rows.pl_del.marks.map(m => [m.cls, m.text]),
+        pDelRes.rows.pl_del.bodyHtml.includes('data-wt="wt_pl"') && !/(?:3p|pull:|for:)/.test(pDelRes.rows.pl_del.bodyHtml),
+        pDelRes.rows.pl_del.logText,
+        pMain.rows.pl_chat.bodyHtml,
+        mkInfo(pMain.rows.pl_chat),
+        pMain.rows.pl_chat.logText,
+        pChatSel && Array.isArray(pChatSel[1]) ? pChat.text.slice(pChatSel[1][0], pChatSel[1][1]) : null,
+        pMain.rows.pl_log.bodyHtml,
+        mkInfo(pMain.rows.pl_log),
+        pMain.rows.pl_log.logText,
+        selectCalls.slice(0, 4),
+      ], [
+        'list-item rtl',
+        '&lrm;<mark>#site</mark> Open on time <mark>#todo</mark>',
+        [expPull('+', '0.63', 'lease'), expScorePaired('score pos', '+3', 'Score plus 3 points')],
+        '#site Open on time 3p #todo',
+        '#site Open on time 3p #todo',
+        '<mark>#site</mark> <mark>#todo</mark> forecast',
+        [expPull('+', '0.63', 'lease'), expScorePaired('score neg', '-2', 'Score minus 2 points')],
+        '#site #todo',
+        '#site #todo',
+        'list-item rtl',
+        '&lrm;<mark>#site</mark> <mark>#todo</mark>',
+        [expPull('+', '0.63', 'lease'), expScorePaired('score neg', '-2', 'Score minus 2 points')],
+        '#site #todo',
+        '<mark>#todo</mark> Open on time',
+        '<mark>#todo</mark> Open on time;',
+        '<mark>#todo</mark> Open on time',
+        '<mark>#todo</mark> Open on time',
+        true,
+        true,
+        true,
+        '<mark>#siteh</mark> <mark>#todo</mark> Open on time',
+        [expPull('+', '0.63', 'lease'), expScorePaired('score pos', '+3', 'Score plus 3 points')],
+        [['age', '1h'], ['score pull', 'Δ +0.63'], ['score pos', '+3']],
+        true,
+        '#todo [working] Open on time 3p (pull:+0.63,for:lease)',
+        '<mark>#chatpl</mark> <mark>#todo</mark> Which agency?',
+        [expPull('+', '0.63', 'lease'), expScorePaired('score neg', '-2', 'Score minus 2 points')],
+        '#chatpl #todo Which agency?',
+        'Which agency?',
+        '<mark>#todo</mark> Open on time',
+        [expPull('+', '0.63', 'lease'), expScorePaired('score pos', '+3', 'Score plus 3 points')],
+        '#todo Open on time 3p (pull:+0.63,for:lease)',
+        [
+          ['pl_ex', '#todo Open on time 3p (pull:+0.63,for:lease)'],
+          ['pl_pref', '#site Open on time 3p #todo'],
+          ['pl_rep', '#site #todo'],
+          ['pl_rep0', '#site #todo'],
+        ],
+      ])
+
+      // Mounted and off-list Done paths preserve original text, marker side, and full log text
+      vm.runInContext(
+        optConsts(['_BIN_DRAFT']) + pick(['_draft', '_draft_word', '_complete_refusal', '_complete_todo']).join('\n'),
+        scCtx
+      )
+      const prevGramVer = scCtx.window._grammar.version
+      scCtx.window._grammar.version = 2
+      const runDone = (id, text, logText) => {
+        const logs = []
+        const it = {
+          id, saved_id: 's-' + id, name: 'id:' + id, text, editing: false, _global_store: {},
+          read() { return this.text },
+          write(next) { this.text = next; return true },
+        }
+        Object.defineProperty(it, 'global_store', { get() { return it._global_store } })
+        const ok = scCtx._complete_todo(it, logText, { log: s => logs.push(s), report: () => {} })
+        return [ok, it.text, logs]
+      }
+      check('pull Done: mounted and off-list completion rewrite #todo->#done and keep full log text and marker side', [
+        runDone('dn_m_suf', pEx.text, pMain.rows.pl_ex.logText),
+        runDone('dn_o_suf', pEx.text, scCtx._todo_log_text(pEx, false)),
+        runDone('dn_m_pref', pPref.text, pMain.rows.pl_pref.logText),
+        runDone('dn_o_pref', pPref.text, scCtx._todo_log_text(pPref, false)),
+        _set_marker(pEx.text, 'done'),
+        _set_marker(pPref.text, 'done'),
+      ], [
+        [true, '#done Open on time 3p (pull:+0.63,for:lease)', ['#todo Open on time 3p (pull:+0.63,for:lease)']],
+        [true, '#done Open on time 3p (pull:+0.63,for:lease)', ['#todo Open on time 3p (pull:+0.63,for:lease)']],
+        [true, '#site Open on time 3p #done (pull:+0.63,for:lease)', ['#site Open on time 3p #todo']],
+        [true, '#site Open on time 3p #done (pull:+0.63,for:lease)', ['#site Open on time 3p #todo']],
+        '#todo [done] Open on time 3p (pull:+0.63,for:lease)',
+        '#site Open on time 3p [done] #todo (pull:+0.63,for:lease)',
+      ])
+
+      // Real logger.js parse_numbers before and after appending a simple pull suffix
+      const loggerSrc = fs.readFileSync(path.join(__dirname, '..', 'logger.js'), 'utf8')
+      const parseNumbersFn = loggerSrc.match(/\nfunction parse_numbers\([^\n]*\) \{[\s\S]*?\n\}\n/)[0]
+      const logCtx = {
+        _: {
+          trim: (s, c) => s.replace(new RegExp(`^[${c}]+|[${c}]+$`, 'g'), ''),
+          last: a => a[a.length - 1],
+        },
+      }
+      vm.createContext(logCtx)
+      vm.runInContext(parseNumbersFn, logCtx)
+      check('pull logger: real parse_numbers unchanged after appending pull suffix', [
+        logCtx.parse_numbers('#todo Open on time 3p'),
+        logCtx.parse_numbers('#todo Open on time 3p (pull:+0.63,for:lease)'),
+        logCtx.parse_numbers('#todo Open on time 3p (pull:-0.63,for:site-2)'),
+      ], [
+        [{ number: 3, name: 'open on time', unit: 'p' }],
+        [{ number: 3, name: 'open on time', unit: 'p' }],
+        [{ number: 3, name: 'open on time', unit: 'p' }],
+      ])
+
+      // Point 3: Live transitions (add, change sign, change option, break, remove, restore, drop points)
+      const pLive = mkPull('pl_live', '#todo Open on time 3p', { _todoer: { snoozed: end2029, snooze_count: 1 } })
+      const ageDt = ['age', '3y11d', '12/31/2029, 11:59:00 PM', null, null, false]
+      const snapLive = () => {
+        const sc = renderRows({ snoozed: true, scored: true }, bodyBox, [pLive])
+        const scReads = pLive.reads
+        const un = renderRows({ snoozed: true, scored: false }, bodyBox, [pLive])
+        const unReads = pLive.reads
+        const row = sc.rows.pl_live ?? un.rows.pl_live
+        return [!!sc.rows.pl_live, !!un.rows.pl_live, row?.bodyHtml ?? null, row ? mkInfo(row) : null, [scReads, unReads], [sc.todoTagScans, un.todoTagScans]]
+      }
+      const lv0 = snapLive()
+      pLive.text = '#todo Open on time 3p (pull:+0.63,for:lease)'
+      const lvAdd = snapLive()
+      pLive.text = '#todo Open on time 3p (pull:-0.63,for:lease)'
+      const lvSign = snapLive()
+      pLive.text = '#todo Open on time 3p (pull:-0.63,for:buy)'
+      const lvOpt = snapLive()
+      pLive.text = '#todo Open on time 3p (pull:+0.63,for:lease-vs-buy)'
+      const lvBrk = snapLive()
+      pLive.text = '#todo Open on time 3p'
+      const lvRem = snapLive()
+      pLive.text = '#todo Open on time 3p (pull:+0.63,for:lease)'
+      const lvRest = snapLive()
+      pLive.text = '#todo Open on time (pull:+0.63,for:lease)'
+      const lvDropPts = snapLive()
+      check('pull live: add, change sign, change option, break, remove, restore, drop points separately', [
+        lv0, lvAdd, lvSign, lvOpt, lvBrk, lvRem, lvRest, lvDropPts,
+      ], [
+        [true, false, '<mark>#todo</mark> Open on time', [ageDt, expScoreSolo('score pos', '+3')], [1, 1], [1, 0]],
+        [true, false, '<mark>#todo</mark> Open on time', [ageDt, expPull('+', '0.63', 'lease'), expScorePaired('score pos', '+3', 'Score plus 3 points')], [1, 1], [1, 0]],
+        [true, false, '<mark>#todo</mark> Open on time', [ageDt, expPull('-', '0.63', 'lease'), expScorePaired('score pos', '+3', 'Score plus 3 points')], [1, 1], [1, 0]],
+        [true, false, '<mark>#todo</mark> Open on time', [ageDt, expPull('-', '0.63', 'buy'), expScorePaired('score pos', '+3', 'Score plus 3 points')], [1, 1], [1, 0]],
+        [true, false, '<mark>#todo</mark> Open on time (pull:+0.63,for:lease-vs-buy)', [ageDt, expScoreSolo('score pos', '+3')], [1, 1], [1, 0]],
+        [true, false, '<mark>#todo</mark> Open on time', [ageDt, expScoreSolo('score pos', '+3')], [1, 1], [1, 0]],
+        [true, false, '<mark>#todo</mark> Open on time', [ageDt, expPull('+', '0.63', 'lease'), expScorePaired('score pos', '+3', 'Score plus 3 points')], [1, 1], [1, 0]],
+        [false, true, '<mark>#todo</mark> Open on time (pull:+0.63,for:lease)', [ageDt], [1, 1], [0, 1]],
+      ])
+
+      // Point 3: Ordering, split, tag filter, mixed chronology, main and delegated order (check new accessible names BEFORE asserting unchanged order)
+      const day0 = RealDate.UTC(2026, 11, 22, 18, 0)
+      const day1 = RealDate.UTC(2026, 11, 23, 18, 0)
+      const mkPullOrd = (id, txt, until, extra = {}) => {
+        pullIds.push(id)
+        const tags = realTags(txt)
+        const it = mkTodo(id, txt, until != null ? { _todoer: { snoozed: until, snooze_count: 1 } } : {}, {
+          tags: extra.tags ?? tags.tags,
+          visible: extra.visible ?? tags.visible,
+        })
+        if ('saved_id' in extra) it.saved_id = extra.saved_id
+        return it
+      }
+      const oAskSd = mkPullOrd('po_ask_sd', '#todo #focus sd ask (ask:0.20,swing:1.20)', Number.MAX_SAFE_INTEGER)
+      const oEarly = mkPullOrd('po_early', '#todo earlier day -2p (pull:-1.50,for:lease)', day0)
+      const oDec = mkPullOrd('po_dec', '#todo #focus pick (stake:0.49,odds:14%) #decision', day1 + 50 * 60_000)
+      const oDecBare = mkPullOrd('po_decb', '#todo bare pick #decision', day1 + 55 * 60_000)
+      // Reversed same-day pair: +2 with +1.20 vs +3 with -0.63 -> +3 must still rank ahead of +2
+      const oLoPts = mkPullOrd('po_p2', '#todo #focus lower pts 2p (pull:+1.20,for:lease)', day1 + 5 * 60_000)
+      const oHiPts = mkPullOrd('po_p3', '#todo #focus higher pts 3p (pull:-0.63,for:lease)', day1 + 10 * 60_000)
+      // Adjacent-decision veto row: stays at outcome rank 2 (after +3p earlier instant), NO pull mark, NO decision mark
+      const oAdjDec = mkPullOrd('po_adjdec', '#todo Choose #decision +3p (pull:+0.63,for:lease)', day1 + 12 * 60_000)
+      // Equal points with pulls opposing instant
+      const oEqEarly = mkPullOrd('po_eq1', '#todo eq early 1p (pull:-0.90,for:lease)', day1 + 15 * 60_000)
+      const oEqLate = mkPullOrd('po_eq2', '#todo eq late 1p (pull:+0.90,for:lease)', day1 + 20 * 60_000)
+      // Equal points & instant with pulls opposing saved_id
+      const oIdA = mkPullOrd('po_idz', '#todo eq id a 1p (pull:-0.90,for:lease)', day1 + 25 * 60_000, { saved_id: 'sp_a' })
+      const oIdZ = mkPullOrd('po_ida', '#todo eq id z 1p (pull:+0.90,for:lease)', day1 + 25 * 60_000, { saved_id: 'sp_z' })
+      // Zero and negatives with opposing pulls
+      const oZero = mkPullOrd('po_z0', '#todo zero 0p (pull:0,for:lease)', day1 + 30 * 60_000)
+      const oNegHi = mkPullOrd('po_n1', '#todo neg hi -1p (pull:-0.50,for:lease)', day1 + 35 * 60_000)
+      const oNegLo = mkPullOrd('po_n3', '#todo neg lo -3p (pull:+2.50,for:lease)', day1 + 40 * 60_000)
+      // Ordinary Someday with huge positive pull stays AFTER dated days
+      const oOutSd = mkPullOrd('po_out_sd', '#todo #focus sd outcome 10p (pull:+9.99,for:lease)', Number.MAX_SAFE_INTEGER)
+      // Unscored control (with stray pull, no score)
+      const oUnsc = mkPullOrd('po_unsc', '#todo #focus unscored (pull:+0.63,for:lease)', day1 + 1 * 60_000)
+
+      // Feed deliberately reversed / contrary input order
+      const ordInput = [
+        oOutSd, oNegLo, oNegHi, oZero, oIdZ, oIdA, oEqLate, oEqEarly, oAdjDec, oLoPts, oHiPts,
+        oDecBare, oDec, oEarly, oAskSd, oUnsc,
+      ]
+      const poScored = withTz('UTC', () => renderRows({ snoozed: true, scored: true }, bodyBox, ordInput))
+      const poScReads = ordInput.map(it => it.reads)
+      const poUnsc = withTz('UTC', () => renderRows({ snoozed: true, scored: false }, bodyBox, ordInput))
+      const poUnReads = ordInput.map(it => it.reads)
+      const poMix = withTz('UTC', () => renderRows({ snoozed: true }, bodyBox, ordInput))
+      const poTagSc = withTz('UTC', () => renderRows({ snoozed: true, scored: true, tags: ['#focus'] }, bodyBox, ordInput))
+      const poTagUn = withTz('UTC', () => renderRows({ snoozed: true, scored: false, tags: ['#focus'] }, bodyBox, ordInput))
+      const poTagMix = withTz('UTC', () => renderRows({ snoozed: true, tags: ['#focus'] }, bodyBox, ordInput))
+      const poPage = withTz('UTC', () => renderRows({ snoozed: true, scored: true }, pageBox, ordInput))
+
+      // Verify accessible names BEFORE asserting unchanged order (catches missed render or broken veto)
+      check('pull order: verify new pull accessible names and adjacent-decision veto BEFORE asserting order', [
+        poScored.rows.po_p3.marks.slice(1).map(m => [m.cls, m.text, m.label]),
+        poScored.rows.po_p2.marks.slice(1).map(m => [m.cls, m.text, m.label]),
+        poScored.rows.po_adjdec.marks.slice(1).map(m => [m.cls, m.text, m.title, m.label]),
+        poScored.rows.po_out_sd.marks.slice(1).map(m => [m.cls, m.text, m.label]),
+        poScored.rows.po_z0.marks.slice(1).map(m => [m.cls, m.text, m.label]),
+      ], [
+        [['score pull', 'Δ -0.63', 'Pull minus 0.63 points away from lease'], ['score pos', '+3', 'Score plus 3 points']],
+        [['score pull', 'Δ +1.20', 'Pull plus 1.20 points toward lease'], ['score pos', '+2', 'Score plus 2 points']],
+        [['score pos', '+3', 'score: +3', null]],
+        [['score pull', 'Δ +9.99', 'Pull plus 9.99 points toward lease'], ['score pos', '+10', 'Score plus 10 points']],
+        [['score pull', 'Δ 0.00', 'Pull for lease, 0.00 points'], ['score', '0', 'Score 0 points']],
+      ])
+
+      const expectedScoredOrder = [
+        'po_ask_sd', 'po_early', 'po_dec', 'po_decb',
+        'po_p3', 'po_adjdec', 'po_p2', 'po_eq1', 'po_eq2', 'po_idz', 'po_ida',
+        'po_z0', 'po_n1', 'po_n3', 'po_out_sd',
+      ]
+      const expectedMixedOrder = [
+        'po_early', 'po_unsc', 'po_p2', 'po_p3', 'po_adjdec', 'po_eq1', 'po_eq2',
+        'po_ida', 'po_idz', 'po_z0', 'po_n1', 'po_n3', 'po_dec', 'po_decb', 'po_out_sd', 'po_ask_sd',
+      ]
+      const unionAll = new Set([...poScored.order, ...poUnsc.order])
+      const overlapAll = poScored.order.filter(id => poUnsc.order.includes(id))
+      const unionTag = new Set([...poTagSc.order, ...poTagUn.order])
+      const overlapTag = poTagSc.order.filter(id => poTagUn.order.includes(id))
+      check('pull order & split: same-day +3 before +2 despite opposing pull, ties, Someday, split, tag filter, mixed chronology', [
+        poScored.order,
+        poUnsc.order,
+        overlapAll,
+        unionAll.size === poMix.order.length && poMix.order.every(id => unionAll.has(id)),
+        poTagSc.order,
+        poTagUn.order,
+        overlapTag,
+        unionTag.size === poTagMix.order.length && poTagMix.order.every(id => unionTag.has(id)),
+        poMix.order,
+      ], [
+        expectedScoredOrder,
+        ['po_unsc'],
+        [],
+        true,
+        ['po_ask_sd', 'po_dec', 'po_p3', 'po_p2', 'po_out_sd'],
+        ['po_unsc'],
+        [],
+        true,
+        expectedMixedOrder,
+      ])
+
+      // Main and delegated order unchanged by pull
+      const mLo = mkPull('pm_lo', '#todo main lower 2p (pull:+1.20,for:lease)')
+      const mHi = mkPull('pm_hi', '#todo main higher 3p (pull:-0.63,for:lease)')
+      const pMainOrd = renderRows({}, bodyBox, [mLo, mHi])
+      const dOld = mkPull('pd_old', '#todo [working] del older 2p (pull:+1.90,for:lease)', { _agent: { state: { held: 'agent', reason: 'working', updated: FIXED_NOW - 7_200_000 } } })
+      const dNew = mkPull('pd_new', '#todo [working] del newer 3p (pull:-0.63,for:lease)', { _agent: { state: { held: 'agent', reason: 'working', updated: FIXED_NOW - 1_800_000 } } })
+      const pDelOrd = renderRows({ delegated: true }, bodyBox, [dOld, dNew])
+      check('pull order: main and delegated lists keep unchanged order and storage key', [
+        pMainOrd.rows.pm_lo.marks.map(m => m.label),
+        pMainOrd.order,
+        pMainOrd.widget._storage_key,
+        pDelOrd.rows.pd_old.marks.slice(1).map(m => m.label),
+        pDelOrd.order,
+      ], [
+        ['Pull plus 1.20 points toward lease', 'Score plus 2 points'],
+        ['pm_lo', 'pm_hi'],
+        '#todo',
+        ['Pull plus 1.90 points toward lease', 'Score plus 2 points'],
+        ['pd_new', 'pd_old'],
+      ])
+
+      // Cost: 1 grammar read/candidate, 1 snippet scan/rendered todo, 0 extra _mask_line calls on pull-free lines, 0 layout reads, 1 deferred redraw
+      let maskCalls = 0
+      const origScMask = scCtx._mask_line
+      scCtx._mask_line = (...a) => { maskCalls++; return origScMask(...a) }
+      let freeMaskCalls = -1, pullMaskCalls = -1
+      try {
+        maskCalls = 0
+        renderRows({}, bodyBox, [pSolo])
+        freeMaskCalls = maskCalls
+        maskCalls = 0
+        renderRows({}, bodyBox, [pEx])
+        pullMaskCalls = maskCalls
+      } finally {
+        scCtx._mask_line = origScMask
+      }
+      // Press deferral: held edit adding pull keeps old marks/order and owed render; release redraws once with new mark and unchanged order
+      const pullDefer = withTz('UTC', () => {
+        const w = Object.assign(mkEl('div'), { id: 'w_pull_defer', className: 'todoer-widget' })
+        const host = { store: { w_pull_defer: { options: { snoozed: true, scored: true } } }, _global_store: {} }
+        const snap = () =>
+          w.children
+            .find(c => c.className == 'list')
+            .children.map(r => [
+              r.getAttribute('data-id'),
+              r.children[0].children.filter(c => c.tag == 'mark').map(m => [m.className, m.textContent || m.innerText, m.getAttribute('aria-label')]),
+            ])
+        const hi = mkPullOrd('pld_hi', '#todo hi 3p (pull:-0.63,for:lease)', RealDate.UTC(2026, 11, 25, 14, 0))
+        const lo = mkPullOrd('pld_lo', '#todo lo 2p', RealDate.UTC(2026, 11, 25, 10, 0))
+        activeItems = [lo, hi]
+        scCtx.__render(w, host)
+        const before = snap()
+        scCtx.Sortable.dragged = { closest: sel => (sel == '.todoer-widget' ? w : null) }
+        lo.text = '#todo lo 2p (pull:+1.20,for:lease)'
+        lo.reads = hi.reads = 0
+        scCtx.__render(w, host)
+        const held = [snap().map(x => x[0]), snap()[1][1].length, !!w._renderOwed, lo.reads, hi.reads]
+        scCtx.Sortable.dragged = null
+        const origQsa = scCtx.document.querySelectorAll, origTimeout = scCtx.setTimeout, queued = []
+        scCtx.document.querySelectorAll = sel => (sel == '.todoer-widget' ? [w] : [])
+        scCtx.setTimeout = fn => (queued.push(fn), queued.length)
+        scCtx._run_deferred_renders()
+        const qLen = queued.length
+        queued[0]()
+        const after = [snap(), w._renderOwed ?? null, lo.reads, hi.reads]
+        scCtx.document.querySelectorAll = origQsa; scCtx.setTimeout = origTimeout; activeItems = null
+        return [before.map(x => x[0]), held, qLen, after[0].map(x => x[0]), after[0][1][1].slice(1), after[1], after[2], after[3]]
+      })
+      check('pull cost: 1 read/candidate, 1 snippet scan/row, 0 extra masks on pull-free lines, 0 Body/Page layout reads, 1 deferred redraw', [
+        poScReads.every(n => n === 1),
+        poUnReads.every(n => n === 1),
+        poScored.todoTagScans === poScored.order.length,
+        poUnsc.todoTagScans === poUnsc.order.length,
+        pMain.todoTagScans === mainList.length,
+        freeMaskCalls,
+        pullMaskCalls,
+        [poScored.layoutReads, poScored.scrollReads, poPage.layoutReads, poPage.scrollReads, pMain.layoutReads, pMain.scrollReads],
+        pullDefer,
+      ], [
+        true,
+        true,
+        true,
+        true,
+        true,
+        1,
+        2,
+        [0, 0, 0, 0, 0, 0],
+        [
+          ['pld_hi', 'pld_lo'],
+          [['pld_hi', 'pld_lo'], 2, true, 0, 0],
+          1,
+          ['pld_hi', 'pld_lo'],
+          [['score pull', 'Δ +1.20', 'Pull plus 1.20 points toward lease'], ['score pos', '+2', 'Score plus 2 points']],
+          null,
+          1,
+          1,
+        ],
+      ])
+      scCtx.window._grammar.version = prevGramVer
+    } finally {
+      scCtx._bell = prevBell
+      for (const id of pullIds) itemsById.delete(id)
+    }
+  }
+
+  // Local return day asc (DST-aware, overdue un-clamped), measured decisions (stake desc, zero
+  // included), bare decisions, outcomes (score desc), instant asc (incl. repeated hour), saved_id
+  // & local id ties, Someday then malformed (incl. out-of-range Date) last; controls & deferral
+  const mkOrd = (id, txt, until, extra = {}) => {
+    const it = mkTodo(id, txt, until != null ? { _todoer: { snoozed: until, snooze_count: 1, ...(extra.todoer ?? {}) } } : {}, extra)
+    if ('saved_id' in extra) it.saved_id = extra.saved_id
+    return it
+  }
+  const dfoc = { tags: ['#todo', '#decision', '#focus'], visible: ['#todo', '#decision', '#focus'] }
+  const ordSpecs = [
+    ['o_sd_ask_hi', '#todo sd ask hi (ask:0.20,swing:1.20)', Number.MAX_SAFE_INTEGER, { tags: ['#todo', '#focus'], visible: ['#todo', '#focus'], todoer: { snooze_count: 3, snooze_first: FIXED_NOW - 86_400_000 } }],
+    ['o_sd_ask_lo', '#todo sd ask pos (ask:0.01,swing:0.00)', Number.MAX_SAFE_INTEGER],
+    ['o_sd_ask_z1', '#todo sd ask zero hi swing (ask:0.00,swing:9.99)', Number.MAX_SAFE_INTEGER],
+    ['o_sd_ask_z0', '#todo sd ask zero (ask:0,swing:0)', Number.MAX_SAFE_INTEGER],
+    ['o_dst0', '#todo 2p june30 la (stake:0.05) #decision', RealDate.UTC(2026, 6, 1, 6, 59), dv],
+    ['o_dst1', '#todo 20p july1 la (stake:9.99) #decision', RealDate.UTC(2026, 6, 1, 7, 0), dv],
+    ['o_fb2', '#todo 1p fall1 (stake:0.50) #decision', RealDate.UTC(2026, 10, 1, 8, 30), dv],
+    ['o_fb1', '#todo 99p fall2 (stake:0.50) #decision', RealDate.UTC(2026, 10, 1, 9, 30), dv],
+    ['o_yest', '#todo -2p yest neg', RealDate.UTC(2026, 11, 22, 20, 0)],
+    ['o_st_hi', '#todo -5p hi (stake:1.20) #decision', RealDate.UTC(2026, 11, 23, 23, 30), dfoc],
+    ['o_od_hi', '#todo 99p half (stake:2.00,odds:50%) #decision', RealDate.UTC(2026, 11, 23, 21, 0), dv],
+    ['o_od_100a', '#todo full1 (stake:0.50,odds:100%) #decision', RealDate.UTC(2026, 11, 23, 22, 2), dv],
+    ['o_od_100b', '#todo full2 (stake:0.50) #decision', RealDate.UTC(2026, 11, 23, 22, 4), dv],
+    ['o_od_100c', '#todo full3 (stake:0.50,odds:100%) #decision', RealDate.UTC(2026, 11, 23, 22, 6), dv],
+    ['o_st_md', '#todo 50p md (stake:0.34) #decision', RealDate.UTC(2026, 11, 23, 22, 0), dfoc],
+    ['o_od_pt', '#todo -5p tie plain (stake:1.00,odds:30%) #decision', RealDate.UTC(2026, 11, 23, 23, 40), dv],
+    ['o_st_t1', '#todo 1p tie1 (stake:0.3) #decision', RealDate.UTC(2026, 11, 23, 22, 10), dv],
+    ['o_st_t2', '#todo 99p tie2 (stake:0.30) #decision', RealDate.UTC(2026, 11, 23, 22, 20), dv],
+    ['z_st_sa', '#todo 1p sid1 (stake:0.30) #decision', RealDate.UTC(2026, 11, 23, 22, 25), { ...dv, saved_id: 'sa_1' }],
+    ['a_st_sb', '#todo 99p sid2 (stake:0.30) #decision', RealDate.UTC(2026, 11, 23, 22, 25), { ...dv, saved_id: 'sa_2' }],
+    ['o_st_la', '#todo 1p loc1 (stake:0.30) #decision', RealDate.UTC(2026, 11, 23, 22, 28), { ...dv, saved_id: null }],
+    ['o_st_lb', '#todo 99p loc2 (stake:0.30) #decision', RealDate.UTC(2026, 11, 23, 22, 28), { ...dv, saved_id: null }],
+    ['o_ask_20', '#todo ask 20 (ask:0.20,swing:1.20)', RealDate.UTC(2026, 11, 23, 23, 51)],
+    ['o_ask_900_hi', '#todo ask 900 win (ask:0.09,swing:0.70)', RealDate.UTC(2026, 11, 23, 23, 52)],
+    ['o_ask_900_t1', '#todo ask 900 early (ask:0.09,swing:0.60)', RealDate.UTC(2026, 11, 23, 22, 5)],
+    ['o_dec_60x15', '#todo dec 60x15 (stake:0.60,odds:15%) #decision', RealDate.UTC(2026, 11, 23, 22, 15), dv],
+    ['z_ask_900_sa', '#todo ask 900 sid1 (ask:0.09,swing:0.60)', RealDate.UTC(2026, 11, 23, 22, 18), { saved_id: 'sq_1' }],
+    ['a_dec_900_sb', '#todo dec 900 sid2 (stake:0.60,odds:15%) #decision', RealDate.UTC(2026, 11, 23, 22, 18), { ...dv, saved_id: 'sq_2' }],
+    ['a_ask_900_sc', '#todo ask 900 sid3 (ask:0.09,swing:0.60)', RealDate.UTC(2026, 11, 23, 22, 18), { saved_id: 'sq_3' }],
+    ['o_loc1_ask', '#todo ask 900 loc1 (ask:0.09,swing:0.60)', RealDate.UTC(2026, 11, 23, 22, 19), { saved_id: null }],
+    ['o_loc2_dec', '#todo dec 900 loc2 (stake:0.60,odds:15%) #decision', RealDate.UTC(2026, 11, 23, 22, 19), { ...dv, saved_id: null }],
+    ['o_loc3_ask', '#todo ask 900 loc3 (ask:0.09,swing:0.60)', RealDate.UTC(2026, 11, 23, 22, 19), { saved_id: null }],
+    ['o_ask_900_lo', '#todo ask 900 lose (ask:0.09,swing:0.50)', RealDate.UTC(2026, 11, 23, 21, 5)],
+    ['o_tie_30', '#todo -5p prod tie 30 (stake:0.30,odds:30%) #decision', RealDate.UTC(2026, 11, 23, 23, 50), { ...dv, saved_id: 'sz_2' }],
+    ['o_tie_10', '#todo 99p prod tie 10 (stake:0.10,odds:90%) #decision', RealDate.UTC(2026, 11, 23, 21, 0), { ...dv, saved_id: 'sa_0' }],
+    ['o_od_49', '#todo sample (stake:0.49,odds:14%) #decision', RealDate.UTC(2026, 11, 23, 22, 0), dv],
+    ['o_ask_pos_lo', '#todo ask pos low (ask:0.01,swing:0.00)', RealDate.UTC(2026, 11, 23, 23, 54)],
+    ['o_ask_z_hi', '#todo ask zero hi swing (ask:0.00,swing:9.99)', RealDate.UTC(2026, 11, 23, 23, 56)],
+    ['o_od_z', '#todo 99p zero odds (stake:5.00,odds:0%) #decision', RealDate.UTC(2026, 11, 23, 23, 55), dv],
+    ['o_ask_z_lo', '#todo ask zero lo swing (ask:0.00,swing:1.00)', RealDate.UTC(2026, 11, 23, 21, 0)],
+    ['o_st_z', '#todo -10p zero (stake:0) #decision', RealDate.UTC(2026, 11, 23, 23, 45), dv],
+    ['o_ask_z0', '#todo ask zero zero (ask:0,swing:0)', RealDate.UTC(2026, 11, 23, 23, 58)],
+    ['o_dec_e', '#todo -5p dec1 #decision', RealDate.UTC(2026, 11, 23, 22, 30), dv],
+    ['o_dec_conflict', '#site Choose a site #todo (odds: 14%) (stake:0.49) #decision', RealDate.UTC(2026, 11, 23, 22, 40), dLbl('#site')],
+    ['o_dec_oor', '#todo 99p oor (stake:9.99,odds:101%) #decision', RealDate.UTC(2026, 11, 23, 22, 45), dv],
+    ['o_dec_cond', '#todo 99p cond (stake:9.99,if:50%,after:permit-denial) #decision', RealDate.UTC(2026, 11, 23, 22, 50), dv],
+    ['o_dec_l', '#todo 50p dec2 #decision', RealDate.UTC(2026, 11, 23, 23, 0), dv],
+    ['z_dec_a', '#todo 1p dt1 #decision', RealDate.UTC(2026, 11, 23, 23, 15), { ...dv, saved_id: 'sd_a' }],
+    ['a_dec_b', '#todo 20p dt2 #decision', RealDate.UTC(2026, 11, 23, 23, 15), { ...dv, saved_id: 'sd_z' }],
+    ['o10', '#todo 10p ten', RealDate.UTC(2026, 11, 23, 22, 0), { tags: ['#todo', '#focus'], visible: ['#todo', '#focus'] }],
+    ['o2', '#todo 2p two', RealDate.UTC(2026, 11, 23, 18, 0), { tags: ['#todo', '#focus'], visible: ['#todo', '#focus'] }],
+    ['o05', '#todo .5p half', RealDate.UTC(2026, 11, 23, 21, 0)],
+    ['o0l', '#todo -0p zero early', RealDate.UTC(2026, 11, 23, 19, 0)],
+    ['o0e', '#todo 0p zero late', RealDate.UTC(2026, 11, 23, 20, 0)],
+    ['z_tie', '#todo 0.0p tie a', RealDate.UTC(2026, 11, 23, 20, 30), { saved_id: 's_a' }],
+    ['a_tie', '#todo 0p tie b', RealDate.UTC(2026, 11, 23, 20, 30), { saved_id: 's_z' }],
+    ['on05', '#todo -0.5p neg half', RealDate.UTC(2026, 11, 23, 18, 30)],
+    ['on2', '#todo -2p neg two', RealDate.UTC(2026, 11, 23, 18, 10)],
+    ['o_next', '#todo 10p next day (stake:9.99) #decision', RealDate.UTC(2026, 11, 24, 18, 0), dv],
+    ['o_sd_s1', '#todo sd dec hi (stake:0.50) #decision', Number.MAX_SAFE_INTEGER, dv],
+    ['o_sd_od', '#todo sd dec odds (stake:0.50,odds:20%) #decision', Number.MAX_SAFE_INTEGER, dv],
+    ['o_sd_s0', '#todo sd dec zero (stake:0) #decision', Number.MAX_SAFE_INTEGER, dv],
+    ['o_sd_l1', '#todo sd bare loc1 #decision', Number.MAX_SAFE_INTEGER, { ...dv, saved_id: null }],
+    ['o_sd_l2', '#todo sd bare loc2 #decision', Number.MAX_SAFE_INTEGER, { ...dv, saved_id: null }],
+    ['z_sd_a', '#todo sd bare a #decision', Number.MAX_SAFE_INTEGER, { ...dv, saved_id: 'sd_01' }],
+    ['a_sd_b', '#todo sd bare b #decision', Number.MAX_SAFE_INTEGER, { ...dv, saved_id: 'sd_02' }],
+    ['o_sd_hi', '#todo 50p someday hi', Number.MAX_SAFE_INTEGER, { todoer: { snooze_count: 2 } }],
+    ['o_sd_lo', '#todo -1p someday lo', Number.MAX_SAFE_INTEGER],
+    ['o_bad_ask', '#todo bad ask (ask:9.99,swing:9.99)', 1e16],
+    ['o_bad_ds', '#todo bad dec stake (stake:0.20) #decision', 1e16, dv],
+    ['o_bad_db', '#todo bad dec bare #decision', -5, dv],
+    ['o_bad_oor', '#todo 99p out of range', 1e16],
+    ['o_bad_neg', '#todo 5p neg deadline', -5],
+  ]
+  const ordIds = ordSpecs.map(s => s[0])
+  const ordMap = Object.fromEntries(ordSpecs.map(([id, txt, u, ex]) => [id, mkOrd(id, txt, u, ex)]))
+  const ordShuffled = [...ordIds].reverse().map(id => ordMap[id])
+  const ordScored = withTz('America/Los_Angeles', () => renderRows({ snoozed: true, scored: true }, bodyBox, ordShuffled))
+  const ordReads = ordShuffled.map(it => it.reads)
+  const ordTagged = withTz('America/Los_Angeles', () => renderRows({ snoozed: true, scored: true, tags: ['#focus'] }, bodyBox, ordShuffled))
+  const ordMixed = renderRows({ snoozed: true }, bodyBox, [ordMap.o_sd_ask_hi, ordMap.o_st_hi, ordMap.o_od_hi, ordMap.o_st_md, ordMap.o_dec_e, ordMap.o10, ordMap.o2, ordMap.on2, ordMap.o_ask_20, ordMap.o_od_z])
+  const ordBare = renderRows({ scored: true }, bodyBox, [mkOrd('b1', '#todo 1p main', null), mkOrd('b_ask', '#todo main ask (ask:0.20,swing:1.20)', null), ordMap.o10, ordMap.o_sd_ask_hi])
+  // Midnight UTC vs America/Los_Angeles: Dec 24 02:00 UTC (Dec 23 18:00 LA) large stake / product beats Dec 23 23:00 UTC small stake / product in LA, loses across midnight in UTC
+  const midEarly = mkOrd('m_lo', '#todo 50p early (stake:0.10) #decision', RealDate.UTC(2026, 11, 23, 23, 0), dv)
+  const midLate = mkOrd('m_hi', '#todo -5p late (stake:5.00) #decision', RealDate.UTC(2026, 11, 24, 2, 0), dv)
+  const midUnsc = mkOrd('m_un', '#todo plain (stake:5.00)', RealDate.UTC(2026, 11, 23, 23, 30))
+  const midLa = withTz('America/Los_Angeles', () => renderRows({ snoozed: true, scored: true }, bodyBox, [midEarly, midLate, midUnsc]))
+  const midUtc = withTz('UTC', () => renderRows({ snoozed: true, scored: true }, bodyBox, [midLate, midEarly, midUnsc]))
+  const midUnscored = withTz('UTC', () => renderRows({ snoozed: true, scored: false }, bodyBox, [midLate, midEarly, midUnsc]))
+  const midProdEarly = mkOrd('mp_lo', '#todo 50p early prod (stake:0.50,odds:10%) #decision', RealDate.UTC(2026, 11, 23, 23, 0), dv)
+  const midProdLate = mkOrd('mp_hi', '#todo -5p late prod (stake:0.20,odds:50%) #decision', RealDate.UTC(2026, 11, 24, 2, 0), dv)
+  const midProdUnsc = mkOrd('mp_un', '#todo plain (stake:0.20,odds:50%)', RealDate.UTC(2026, 11, 23, 23, 30))
+  const midProdLa = withTz('America/Los_Angeles', () => renderRows({ snoozed: true, scored: true }, bodyBox, [midProdEarly, midProdLate, midProdUnsc]))
+  const midProdUtc = withTz('UTC', () => renderRows({ snoozed: true, scored: true }, bodyBox, [midProdLate, midProdEarly, midProdUnsc]))
+  const midProdUnscored = withTz('UTC', () => renderRows({ snoozed: true, scored: false }, bodyBox, [midProdLate, midProdEarly, midProdUnsc]))
+  const midAskEarly = mkOrd('ma_lo', '#todo early ask (ask:0.10,swing:0.50)', RealDate.UTC(2026, 11, 23, 23, 0))
+  const midAskLate = mkOrd('ma_hi', '#todo late ask (ask:2.00,swing:1.00)', RealDate.UTC(2026, 11, 24, 2, 0))
+  const midAskUnsc = mkOrd('ma_un', '#todo plain ask-ish (ask:2.00)', RealDate.UTC(2026, 11, 23, 23, 30))
+  const midAskLa = withTz('America/Los_Angeles', () => renderRows({ snoozed: true, scored: true }, bodyBox, [midAskEarly, midAskLate, midAskUnsc]))
+  const midAskUtc = withTz('UTC', () => renderRows({ snoozed: true, scored: true }, bodyBox, [midAskLate, midAskEarly, midAskUnsc]))
+  const midAskUnscored = withTz('UTC', () => renderRows({ snoozed: true, scored: false }, bodyBox, [midAskLate, midAskEarly, midAskUnsc]))
+  check('scored snoozed order: Someday asks above dates, local day asc (DST/overdue/UTC vs LA midnight), asks interleaved with measured decisions (900 tie, exact ties, factor-of-100, zero-V vs positive-V vs zero-odds), bare/outcomes, ordinary Someday/malformed last, split & mixed controls, one read', [
+    ordScored.order, ordReads, ordTagged.order, ordMixed.order, ordBare.order, ordBare.widget._storage_key,
+    midLa.order, midUtc.order, midUnscored.order,
+    midProdLa.order, midProdUtc.order, midProdUnscored.order,
+    midAskLa.order, midAskUtc.order, midAskUnscored.order,
+  ], [
+    ordIds, ordShuffled.map(() => 1), ['o_sd_ask_hi', 'o_st_hi', 'o_st_md', 'o10', 'o2'], ['o2', 'on2', 'o_od_hi', 'o_st_md', 'o10', 'o_dec_e', 'o_st_hi', 'o_ask_20', 'o_od_z', 'o_sd_ask_hi'], ['b1', 'b_ask'], '#todo',
+    ['m_hi', 'm_lo'], ['m_lo', 'm_hi'], ['m_un'],
+    ['mp_hi', 'mp_lo'], ['mp_lo', 'mp_hi'], ['mp_un'],
+    ['ma_hi', 'ma_lo'], ['ma_lo', 'ma_hi'], ['ma_un'],
+  ])
+
+  // Press/drag deferral across same-day peers on a retained scored widget host
+  const runDeferral = (wid, lo, hi, nextLo) =>
+    withTz('UTC', () => {
+      const w = Object.assign(mkEl('div'), { id: wid, className: 'todoer-widget' })
+      const host = { store: { [wid]: { options: { snoozed: true, scored: true } } }, _global_store: {} }
+      const ord = () => w.children.find(c => c.className == 'list').children.map(r => r.getAttribute('data-id'))
+      activeItems = [lo, hi]
+      scCtx.__render(w, host)
+      const before = ord()
+      scCtx.Sortable.dragged = { closest: sel => (sel == '.todoer-widget' ? w : null) }
+      lo.text = nextLo
+      lo.reads = hi.reads = 0
+      scCtx.__render(w, host)
+      const held = [ord(), !!w._renderOwed, w._renderPendingDragging === host, lo.reads, hi.reads]
+      scCtx.Sortable.dragged = null
+      const origQsa = scCtx.document.querySelectorAll, origTimeout = scCtx.setTimeout, queued = []
+      scCtx.document.querySelectorAll = sel => (sel == '.todoer-widget' ? [w] : [])
+      scCtx.setTimeout = fn => (queued.push(fn), queued.length)
+      scCtx._run_deferred_renders()
+      const q = [queued.length, ord()]
+      queued[0]()
+      const after = [ord(), w._renderOwed ?? null, lo.reads, hi.reads]
+      scCtx.document.querySelectorAll = origQsa; scCtx.setTimeout = origTimeout; activeItems = null
+      return [before, held, q, after]
+    })
+  check(
+    'scored snoozed press deferral: held edit keeps old DOM and owed render, release redraws once in new order',
+    runDeferral('w_defer', mkOrd('d_lo', '#todo 2p low', RealDate.UTC(2026, 11, 25, 10, 0)), mkOrd('d_hi', '#todo 5p high', RealDate.UTC(2026, 11, 25, 14, 0)), '#todo 20p jumped'),
+    [['d_hi', 'd_lo'], [['d_hi', 'd_lo'], true, true, 0, 0], [1, ['d_hi', 'd_lo']], [['d_lo', 'd_hi'], null, 1, 1]]
   )
+  check(
+    'decision stake press deferral: held stake jump keeps old order, release redraws once',
+    runDeferral('w_st_defer', mkOrd('ds_dlo', '#todo low (stake:0.20) #decision', RealDate.UTC(2026, 11, 25, 10, 0), dv), mkOrd('ds_dhi', '#todo high (stake:0.80) #decision', RealDate.UTC(2026, 11, 25, 14, 0), dv), '#todo jumped (stake:1.50) #decision'),
+    [['ds_dhi', 'ds_dlo'], [['ds_dhi', 'ds_dlo'], true, true, 0, 0], [1, ['ds_dhi', 'ds_dlo']], [['ds_dlo', 'ds_dhi'], null, 1, 1]]
+  )
+  check(
+    'ask press deferral: held ask jump past weighted decision keeps old order, release redraws once',
+    runDeferral('w_ask_defer', mkOrd('ak_dlo', '#todo low (ask:0.05,swing:0.50)', RealDate.UTC(2026, 11, 25, 10, 0)), mkOrd('ak_dhi', '#todo high (stake:0.60,odds:15%) #decision', RealDate.UTC(2026, 11, 25, 14, 0), dv), '#todo jumped (ask:0.20,swing:1.20)'),
+    [['ak_dhi', 'ak_dlo'], [['ak_dhi', 'ak_dlo'], true, true, 0, 0], [1, ['ak_dhi', 'ak_dlo']], [['ak_dlo', 'ak_dhi'], null, 1, 1]]
+  )
+
+  check('scored row render: zero layout/scroll reads on fresh renders in Body and Page layouts',
+    [snzAll, snzScored, ordScored, mainBody, delBody, snzPage, mainPage].map(r => [r.layoutReads, r.scrollReads, r.scrollWrites]),
+    [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]]
+  )
+
+  {
+    const ageOf = (res, id) => {
+      const m = res.rows[id].marks[0]
+      return [m.cls, m.text, m.title, m.role, m.label]
+    }
+    const orderedAges = res => res.order.map(id => [id, ageOf(res, id)])
+    check(
+      'snoozed split lists mark accessibility: someday glyph + title + role/aria-label (bare & repeat) and dated mark (no role/label) across existing mixed, scored, and unscored renders in rendered order',
+      [
+        orderedAges(snzAll),
+        orderedAges(snzScored),
+        orderedAges(snzUnscored),
+        ['o_sd_ask_hi', 'o_sd_hi', 'o_sd_lo'].map(id => [id, ageOf(ordScored, id)]),
+        ageOf(ordMixed, 'o_sd_ask_hi'),
+      ],
+      [
+        [
+          ['sn', ['age', '3h ×2', '12/22/2026, 11:00:00 PM\nsnoozed 2 times since 12/21/2026, 8:00:00 PM', null, null]],
+          ['dc', ['age', '4h', '12/22/2026, 11:30:00 PM', null, null]],
+          ['su', ['age', '5h', '12/23/2026, 1:00:00 AM', null, null]],
+          ['sp', ['age', '3y11d', '12/31/2029, 11:59:00 PM', null, null]],
+          ['sz', ['age', '∞', 'someday', 'img', 'someday']],
+        ],
+        [
+          ['dc', ['age', '4h', '12/22/2026, 11:30:00 PM', null, null]],
+          ['sn', ['age', '3h ×2', '12/22/2026, 11:00:00 PM\nsnoozed 2 times since 12/21/2026, 8:00:00 PM', null, null]],
+          ['sp', ['age', '3y11d', '12/31/2029, 11:59:00 PM', null, null]],
+          ['sz', ['age', '∞', 'someday', 'img', 'someday']],
+        ],
+        [
+          ['su', ['age', '5h', '12/23/2026, 1:00:00 AM', null, null]],
+        ],
+        [
+          ['o_sd_ask_hi', ['age', '∞ ×3', 'someday\nsnoozed 3 times since 12/21/2026, 8:00:00 PM', 'img', 'someday, snoozed 3 times']],
+          ['o_sd_hi', ['age', '∞ ×2', 'someday\nsnoozed 2 times', 'img', 'someday, snoozed 2 times']],
+          ['o_sd_lo', ['age', '∞', 'someday', 'img', 'someday']],
+        ],
+        ['age', '∞ ×3', 'someday\nsnoozed 3 times since 12/21/2026, 8:00:00 PM', 'img', 'someday, snoozed 3 times'],
+      ]
+    )
+  }
 }
 
 // A RUNNING CHANGE ON A KEPT ROW (_busy_marks): a delegated row that is kept across a fold (its
 // widget is not among the mounted lists then) follows a change of its item's activity all the
 // same, so it is right when it shows again; a list that is not the delegated one is left alone
 {
-  const classesOf = () => new Set(['age', 'wake'])
-  const kept = classesOf(), other = classesOf()
+  const classesOf = (...cs) => new Set(cs)
+  const kept = classesOf('age', 'wake'), other = classesOf('age', 'wake'), clockless = classesOf('age')
   const item = { id: 'bw', acting: '', running: false }
-  const markOf = classes => ({ classList: { toggle: (name, on) => void (on ? classes.add(name) : classes.delete(name)) }, closest: () => ({ getAttribute: () => 'bw' }) })
-  const widgetOf = (delegated, mark) => ({ _delegated: delegated, querySelectorAll: sel => (sel == '.list-item-container[data-id] mark.age.wake' ? [mark] : []) })
-  const widgets = [widgetOf(true, markOf(kept)), widgetOf(false, markOf(other))]
+  const leftEl = { textContent: ' 10m' }
+  const markOf = (classes, extra = {}) => ({
+    classList: { contains: name => classes.has(name), toggle: (name, on) => void (on ? classes.add(name) : classes.delete(name)) },
+    closest: () => ({ getAttribute: () => 'bw' }),
+    ...extra,
+  })
+  let foldRedraws = 0
+  const clocklessMark = markOf(clockless, { _busy: false, _rings: false })
+  const widgetOf = (delegated, ms, extra = {}) => ({ _delegated: delegated, querySelectorAll: sel => (sel == '.list-item-container[data-id] mark.age' ? ms : []), ...extra })
+  const widgets = [
+    widgetOf(true, [markOf(kept, { _busy: false, _rings: true, _wake_left_el: leftEl, _wake_at: Date.now() + 600_000 })]),
+    widgetOf(true, [clocklessMark], { _rerender: () => { foldRedraws++; clocklessMark._busy = !!item.running || !!item.acting } }),
+    widgetOf(false, [markOf(other)]),
+  ]
   let published = 0
   const busyCtx = vm.createContext({
     document: { querySelectorAll: sel => (sel == '.todoer-widget' ? widgets : []) },
@@ -5678,9 +8188,9 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     _item: ref => (ref == 'bw' ? item : null),
     _sync_item_meta: () => void published++,
   })
-  vm.runInContext(pick(['_busy', '_busy_marks']).join('\n'), busyCtx)
+  vm.runInContext(snoozePairConsts + pick(['_task_state', '_snooze_left', '_wake_left', '_busy', '_busy_marks']).concat(optPickTop(['_work_until', '_sync_busy_mark'])).join('\n'), busyCtx)
   const marks = vm.runInContext('_busy_marks', busyCtx)
-  const seen = () => [[...kept].join(' '), [...other].join(' ')]
+  const seen = () => [[...kept].join(' '), leftEl.textContent, [...other].join(' '), foldRedraws]
   item.acting = 'at work'
   marks()
   const acted = seen()
@@ -5690,11 +8200,9 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
   const running = seen()
   item.running = false
   marks()
-  check(
-    'running change: a delegated row kept across a fold follows its item (busy while acted on or running, not after), another list is left alone, and the line is published each time',
+  check('running change: folded ringing wake retints, clockless redraws on flip, non-delegated untouched',
     [acted, running, seen(), published],
-    [['age wake busy', 'age wake'], ['age wake busy', 'age wake'], ['age wake', 'age wake'], 3]
-  )
+    [['age wake busy', '', 'age wake', 1], ['age wake busy', '', 'age wake', 1], ['age wake', ' 10m', 'age wake', 2], 3])
 }
 
 // THE DONE BIN (the owner, 2026-11-17: "done" never deletes, it always converts the todo to
@@ -6128,21 +8636,28 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
   check('click: on an app without the select the box is set as before', world({ app: false }).click('short'), [['set', 'id:short', { scroll: true, select: '#todo fix the cache' }]])
   // Sitting eight (Part F): mounted row clicks announce `mindpage-jump` BEFORE `select` in one
   // window when changing target (even with no scroll), never on same-target repeat, ignored clicks
-  // (drag release or deleted item), tag/label clicks, legacy fallback, or fixed shared views
+  // (drag release or deleted item), other-tag clicks, legacy fallback, or fixed shared views;
+  // a named item's leading own-name mark skips its own handler so taps bubble to the row's click
   {
-    const jumpWorld = ({ target = null, app = true, shared = false, withTagMark = false } = {}) => {
-      const w = world({ target, app })
-      const tagMarks = []
+    const mkMark = text => {
+      const m = { textContent: text, title: '', onclick: null, attributes: {}, setAttribute(k, v) { this.attributes[k] = String(v) } }
+      return m
+    }
+    const jumpWorld = ({ target = null, app = true, shared = false, marksByRow = null, extra = null } = {}) => {
+      const w = world({ target, app, extra })
+      const rowMarks = {}
       const origCreate = w.ctx.document.createElement
-      if (withTagMark) {
+      if (marksByRow) {
         w.ctx.document.createElement = tag => {
           const el = origCreate(tag)
           const origQsa = el.querySelectorAll.bind(el)
           el.querySelectorAll = sel => {
             if (sel == 'mark:not(.age):not(.waits)' || sel == 'mark:not(.age):not(.waits):not(.score)') {
-              const m = { textContent: '#todo-list', title: '', onclick: null }
-              tagMarks.push(m)
-              return [m]
+              const id = el.parentElement?.getAttribute('data-id')
+              const tags = marksByRow[id] ?? []
+              const ms = tags.map(mkMark)
+              if (id) rowMarks[id] = ms
+              return ms
             }
             return origQsa(sel)
           }
@@ -6156,7 +8671,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       w.ctx.URLSearchParams = URLSearchParams
       vm.runInContext(optConsts(['JUMP_EVENT']) + pick(['_announce_jump']).join('\n'), w.ctx)
       w.render()
-      return Object.assign(w, { tagMarks })
+      return Object.assign(w, { rowMarks })
     }
 
     const ordChanged = jumpWorld({ target: 'task' }).click('named')
@@ -6183,10 +8698,24 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     fakeNow = 10_800
     const ordDragIgnored = wDrag.click('short')
 
-    // Tag / named-label mark click inside a row: calls MindBox.set with ZERO mindpage-jump
-    const wTag = jumpWorld({ withTagMark: true })
-    wTag.tagMarks[0].onclick({ stopPropagation() {}, preventDefault() {} })
+    // Other-tag mark click on `short` (an ID-named item, not `#todo-list`): calls MindBox.set with ZERO mindpage-jump
+    const wTag = jumpWorld({
+      extra: {
+        cased: { text: '#MyProj #todo check case', label: '#MyProj' },
+        lone: { text: '#todo sole named todo', label: '#todo' },
+        diff: { text: '#Other #Named #todo', label: '#Named' },
+      },
+      marksByRow: {
+        short: ['#todo', '#todo-list'],
+        named: ['#todo-list', '#todo', '#todo-list'],
+        cased: ['#myproj', '#todo'],
+        lone: ['#todo', '#other'],
+        diff: ['#other', '#Named'],
+      },
+    })
+    wTag.rowMarks.short[1].onclick({ stopPropagation() {}, preventDefault() {} })
     const tagClickCalls = wTag.calls
+    const snapMarks = id => wTag.rowMarks[id].map(m => [!!m.onclick, m.title, m.attributes['data-haptic'] ?? null])
 
     check(
       'click jump (Part F, ordinary row): emits jump then select on changed target, select alone on repeat, and no jump on ignored/deleted/tag/legacy/shared clicks',
@@ -6209,6 +8738,18 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         [],
         [],
         [['set', '#todo-list', { scroll: true }]],
+      ]
+    )
+
+    check(
+      'row own-name mark: leading own name skips onclick (keeping title & tap cue) for named/cased/unique #todo; keeps onclick for shared #todo, other first tag, and repeated name',
+      ['short', 'named', 'cased', 'lone', 'diff'].map(snapMarks),
+      [
+        [[true, '#todo', 'tap'], [true, '#todo-list', 'tap']],
+        [[false, '#todo-list', 'tap'], [true, '#todo', 'tap'], [true, '#todo-list', 'tap']],
+        [[false, '#myproj', 'tap'], [true, '#todo', 'tap']],
+        [[false, '#todo', 'tap'], [true, '#other', 'tap']],
+        [[true, '#other', 'tap'], [true, '#Named', 'tap']],
       ]
     )
   }
@@ -6268,6 +8809,190 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     return [w.press('task', name).calls, w.ctx._bin_act('nope', w.item('task'), w.rows()[1], false)]
   }
   check('press: delegate and take back call the bins\' own functions with the item; a name that is no bin does nothing', [handed('agent'), handed('owner')], [[[['delegate', 'task']], false], [[['takeback', 'task']], false]])
+  // HAPTICS (drag pickup, reorder, Done drop, notification silence, custom markings, snooze modal, absent & bare helper)
+  {
+    const mkRecorder = () => {
+      const log = []
+      const fn = kind => { log.push(kind); return true }
+      fn.cancel = () => { log.push('cancel') }
+      fn.claim = (el, ev, kind) => { log.push(['claim', el?.className ?? null, ev?.type ?? null, kind]); return true }
+      return { fn, log }
+    }
+    const dragSeq = (opts = {}) => {
+      const {
+        snooze = null,
+        oldIndex = 0,
+        toBin = null,
+        accepted = true,
+        helper = 'full',
+        alreadyDone = false,
+        waiting = false,
+        cancel = false,
+        refused = false,
+        deleted = false,
+      } = opts
+      const newIndex = 'newIndex' in opts ? opts.newIndex : 2
+      const w = world({ snooze, accepted })
+      const rec = mkRecorder()
+      if (helper == 'full') w.ctx.window._haptic = rec.fn
+      else if (helper == 'bare') w.ctx.window._haptic = kind => { rec.log.push(kind); return true }
+      else delete w.ctx.window._haptic
+      const list = w.widget.children.find(c => c.className == 'list')
+      const id = 'short'
+      if (alreadyDone) w.item(id).text = '#done already done'
+      const row = w.rows().find(r => r.getAttribute('data-id') == id)
+      if (waiting) {
+        row.setAttribute('data-waits', 'reply')
+        row.setAttribute('data-wait-key', 'reply|1|h')
+      }
+      w.ctx.document.querySelectorAll ??= () => []
+      w.ctx._snooze_dialog = () => Promise.resolve(null)
+      list.sortable.toArray = () => list.children.map(c => c.getAttribute?.('data-id')).filter(Boolean)
+      list.sortable.options.onStart({ originalEvent: { type: 'pointerdown', clientX: 40 } })
+      const to = toBin ? w.widget.children.find(c => c.className == toBin + ' bin') : list
+      if (toBin) to.appendChild(row)
+      const endEv = { type: cancel ? 'touchcancel' : 'touchend' }
+      list.sortable.options.onUnchoose({ item: row, to, originalEvent: endEv })
+      if (refused) w.widget._dndRefused = true
+      if (deleted) row.setAttribute('data-id', 'deleted-id')
+      list.sortable.options.onEnd({ item: row, to, oldIndex, newIndex, originalEvent: endEv })
+      return rec.log
+    }
+    check('haptics drag: pickup cancels pending tap then emits medium; every accepted list drop (changed, same-spot, snoozed, waiting) emits light; cancel, refusal, missing item/index, and non-done bins stay silent after medium',
+      [
+        dragSeq({ oldIndex: 0, newIndex: 2 }),
+        dragSeq({ oldIndex: 1, newIndex: 1 }),
+        dragSeq({ snooze: snoozed, oldIndex: 0, newIndex: 0 }),
+        dragSeq({ waiting: true, oldIndex: 0, newIndex: 0 }),
+        dragSeq({ oldIndex: 1, newIndex: 1, cancel: true }),
+        dragSeq({ oldIndex: 1, newIndex: 1, refused: true }),
+        dragSeq({ oldIndex: 0, newIndex: 0, deleted: true }),
+        dragSeq({ oldIndex: 0, newIndex: undefined }),
+        dragSeq({ toBin: 'cancel', oldIndex: 0, newIndex: 0 }),
+        dragSeq({ toBin: 'snooze', oldIndex: 0, newIndex: 0 }),
+      ],
+      [
+        ['cancel', 'medium', 'light'],
+        ['cancel', 'medium', 'light'],
+        ['cancel', 'medium', 'light'],
+        ['cancel', 'medium', 'light'],
+        ['cancel', 'medium'],
+        ['cancel', 'medium'],
+        ['cancel', 'medium'],
+        ['cancel', 'medium'],
+        ['cancel', 'medium'],
+        ['cancel', 'medium'],
+      ])
+    check('haptics done drop: accepted write emits success; refused write, already-completed, and waiting row emit no success; absent and bare helper do not throw',
+      [
+        dragSeq({ toBin: 'done' }),
+        dragSeq({ toBin: 'done', accepted: false }),
+        dragSeq({ toBin: 'done', alreadyDone: true }),
+        dragSeq({ toBin: 'done', waiting: true }),
+        dragSeq({ toBin: 'done', helper: 'absent' }),
+        dragSeq({ oldIndex: 0, newIndex: 2, helper: 'bare' }),
+      ],
+      [
+        ['cancel', 'medium', 'success'],
+        ['cancel', 'medium'],
+        ['cancel', 'medium'],
+        ['cancel', 'medium'],
+        [],
+        ['medium', 'light'],
+      ])
+    // Notification _complete_todo path (no on_complete) stays silent
+    const wNotif = world()
+    const notifRec = mkRecorder()
+    wNotif.ctx.window._haptic = notifRec.fn
+    const notifOk = wNotif.ctx._complete_todo(wNotif.item('short'), 'done #todo fix the cache')
+    check('haptics notification: direct _complete_todo without opt-in emits []', [notifOk, notifRec.log], [true, []])
+    // Markings: todo tags, bells, waiting bells get data-haptic=tap; age/score stay unmarked; snooze modal presets marked & disabled toggled
+    const markTags = []
+    const bellAttrs = []
+    const ageAttrs = []
+    const scoreAttrs = []
+    const wMarks = world()
+    const origCreate = wMarks.ctx.document.createElement
+    wMarks.ctx.document.createElement = tag => {
+      const el = origCreate(tag)
+      el._tag = tag
+      return el
+    }
+    wMarks.ctx._bell = () => 'question'
+    wMarks.ctx._parse_score = () => ({ value: 5, text: '+5' })
+    wMarks.ctx._task_state = () => ({ surfaced: 1, updated: Date.now() })
+    wMarks.render()
+    for (const row of wMarks.rows()) {
+      const div = row.children[0]
+      for (const ch of div.children ?? []) {
+        if (ch?.className == 'waits') bellAttrs.push(ch.getAttribute?.('data-haptic'))
+        else if (ch?.className?.startsWith?.('score')) scoreAttrs.push(ch.getAttribute?.('data-haptic'))
+        else if (ch?.className?.startsWith?.('age')) ageAttrs.push(ch.getAttribute?.('data-haptic'))
+      }
+    }
+    wMarks.ctx._resolve_tag = (_l, t) => t
+    const stubTag = { textContent: '#foo', attrs: {}, setAttribute(k, v) { this.attrs[k] = v }, getAttribute(k) { return this.attrs[k] ?? null } }
+    const origCreate2 = wMarks.ctx.document.createElement
+    wMarks.ctx.document.createElement = tag => {
+      const el = origCreate2(tag)
+      if (tag == 'div') el.querySelectorAll = sel => (sel.includes('mark:not(.age)') ? [stubTag] : [])
+      return el
+    }
+    wMarks.render()
+    markTags.push(stubTag.getAttribute('data-haptic'))
+    const snoozeHtml = fs.readFileSync(path.join(__dirname, '..', 'todoer-snooze-modal.html'), 'utf8')
+    const renderedSnooze = snoozeHtml.replaceAll('onclick="__onclick__"', 'data-haptic="tap" onclick="__onclick__"')
+    const snoozeBtn = { cls: new Set(), attrs: {}, classList: { toggle(c, on) { on ? snoozeBtn.cls.add(c) : snoozeBtn.cls.delete(c) } }, setAttribute(k, v) { this.attrs[k] = v } }
+    const snoozeCtx = {
+      Date,
+      _todoer: { store: { _snooze_modal: 'm-haptic' } },
+      _modal_visible: () => true,
+      _modal_update: () => {},
+      document: { querySelector: sel => (sel == '.snooze-modal .button.snooze' ? snoozeBtn : null) },
+      _snooze_input: () => Date.now() - 10_000,
+    }
+    vm.createContext(snoozeCtx)
+    vm.runInContext(pick(['_on_snooze_input_change'])[0], snoozeCtx)
+    snoozeCtx._on_snooze_input_change()
+    const disAttr = snoozeBtn.attrs['data-haptic']
+    snoozeCtx._snooze_input = () => Date.now() + 60_000
+    snoozeCtx._on_snooze_input_change()
+    const enAttr = snoozeBtn.attrs['data-haptic']
+    const todoRowDivAttrs = wMarks.rows().map(r => r.children[0]?.getAttribute?.('data-haptic') ?? null)
+    const todoRowBoxAttrs = wMarks.rows().map(r => r.getAttribute?.('data-haptic') ?? null)
+    const wWait = world({ extra: { reply_item: { text: '#chat/r1 hello', label: '#chat/r1' } } })
+    wWait.ctx._todoer.store.reply_seen = { reply_item: { at: 1, hash: 'h', kind: 'reply', text: 'agent reply' } }
+    wWait.ctx._waits = item => (item.id == 'reply_item' ? 'reply' : null)
+    wWait.ctx._waiting_parts = () => ['#chat/r1', 'agent reply', 'agent reply']
+    wWait.ctx._link_waiting_wiki = line => line
+    wWait.render()
+    const waitRow = wWait.rows().find(r => r.getAttribute('data-id') == 'reply_item')
+    const waitRowDivAttr = waitRow?.children[0]?.getAttribute?.('data-haptic') ?? null
+    const waitRowBoxAttr = waitRow?.getAttribute?.('data-haptic') ?? null
+    const dndCtx = {
+      document: { createElement: () => new Elem() },
+      _dnd_toggle: () => true,
+    }
+    vm.createContext(dndCtx)
+    vm.runInContext(pick(['_dnd_row'])[0], dndCtx)
+    const dndRowEl = dndCtx._dnd_row(2)
+    check('haptics markings: todo rows (both builders) and DND row marked tap; todo bells and tags marked tap; score/age unmarked; snooze presets marked tap and disabled custom snooze toggles off/tap',
+      [
+        todoRowDivAttrs.every(v => v == 'tap') && todoRowDivAttrs.length > 0,
+        todoRowBoxAttrs.every(v => v === null),
+        waitRow?.getAttribute('data-waits') ?? null,
+        waitRowDivAttr,
+        waitRowBoxAttr,
+        dndRowEl.getAttribute('data-haptic'),
+        bellAttrs.every(v => v == 'tap') && bellAttrs.length > 0,
+        scoreAttrs.every(v => v === null) && scoreAttrs.length > 0,
+        markTags,
+        renderedSnooze.includes('data-haptic="tap" onclick="__onclick__"'),
+        disAttr,
+        enAttr,
+      ],
+      [true, true, 'reply', 'tap', null, 'tap', true, true, ['tap'], true, 'off', 'tap'])
+  }
   // A ROW'S TOOLTIP (the owner, 2026-11-19: "the tooltip ... in the todoer widget somehow shows
   // 3-4 blank lines after the first line (ending in a tag) and then `...`"): the snippet in its
   // lines, each by the row's own rule of what is visible (_visible), read here as the `title`
@@ -6363,7 +9088,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     mounted.pinned.tags = []
     check('delivery: another item\'s store renders nothing, as before', [ctx._on_global_store_change('pinned', true), renders], [undefined, 4])
   }
-  // order save task scheduled by __render on a delegated list after one of its rows' items is deleted
+  // order save task scheduled by __render on a main list after one of its rows' items is deleted
   // locally before the next render detaches the old list element: must look up silently (no _item error
   // log), exit cleanly with null (no TypeError reading saved_id), skip saving, and keep _orderAfterDrag
   // for the subsequent render
@@ -6375,17 +9100,14 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       },
     })
     const { ctx, widget, pinned } = del
-    const delState = { held: 'agent', reason: 'checkin', epoch: 1, surfaced: 1 }
     const d1 = del.item('d1')
     const d2 = del.item('d2')
-    d1._global_store = { _agent: { state: delState } }
-    d2._global_store = { _agent: { state: delState } }
     let live = [d1, d2]
     const timers = []
     const tasks = new Map()
     const itemErrors = []
     let saves = 0
-    pinned.store.w = { options: { delegated: true } }
+    pinned.store.w = { options: {} }
     pinned._global_store = {}
     pinned.save_global_store = () => { saves++ }
     widget._orderAfterDrag = ['d2', 'd1']
@@ -6424,7 +9146,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     let threw = null
     let resStale = 'unset'
     try {
-      resStale = tasks.get('save.w.delegated')()
+      resStale = tasks.get('save.w.#todo')()
     } catch (e) {
       threw = `${e.name}: ${e.message}`
     }
@@ -6432,10 +9154,10 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     // subsequent render drops d2 and its save task persists the surviving row order
     del.render()
     timers.splice(0).forEach(fn => fn())
-    const resFresh = tasks.get('save.w.delegated')()
-    check('order save (delegated row deleted before re-render): exits silently with null and leaves pending drag order for next render',
-      [...afterStale, del.ids(), itemErrors, resFresh, saves, pinned._global_store._todoer?.delegated, widget._orderAfterDrag],
-      [['d1', 'd2'], ['save.w.delegated'], null, [], null, 0, {}, ['d2', 'd1'], ['d1'], [], null, 1, 's-d1', undefined])
+    const resFresh = tasks.get('save.w.#todo')()
+    check('order save (main row deleted before re-render): exits silently with null and leaves pending drag order for next render',
+      [...afterStale, del.ids(), itemErrors, resFresh, saves, pinned._global_store._todoer?.['#todo'], widget._orderAfterDrag],
+      [['d1', 'd2'], ['save.w.#todo'], null, [], null, 0, {}, ['d2', 'd1'], ['d1'], [], null, 1, 's-d1', undefined])
   }
   // ROWS THAT ARE NOT TODOS (the owner's list of what waits on them, 2026-11-23): a chat whose LAST
   // turn is a bridge reply that the owner has not cleared has a row in the main list: a bell mark
@@ -6680,6 +9402,24 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           dropped_select(() => world(), 'long', 'owner', taking(false)),
         ]),
         [[], [], [], [], [], [], [], [], [], [], [], [], []])
+      const refDel = async (bin, pressed) => {
+        const w = world()
+        for (const [id, u] of [['short', 3000], ['task', 2000], ['named', 1000], ['long', 500]])
+          w.item(id)._global_store = { _agent: { state: { held: 'agent', epoch: 1, updated: u } } }
+        w.pinned.store.w.options = { delegated: true }
+        w.render()
+        let done
+        w.ctx[bin == 'owner' ? '_takeback' : '_delegate'] = () => new Promise(r => { done = r })
+        w.drop('short', bin)
+        w.item('named')._global_store._agent.state.updated = 4000
+        if (pressed) w.ctx.Sortable.dragged = { closest: () => w.widget }
+        done(false)
+        await settle()
+        return [w.ids(), !!w.widget._renderOwed]
+      }
+      check('refused async delegated drop: redraws in fixed order or defers while pressed',
+        [await refDel('owner', false), await refDel('agent', false), await refDel('owner', true)],
+        [[['named', 'short', 'task', 'long'], false], [['named', 'short', 'task', 'long'], false], [['task', 'named', 'long'], true]])
       const droppedSole = async bin => {
         const w = world()
         const events = []
@@ -8059,6 +10799,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           r.w.ctx._held_listed = () => false
           r.w.ctx._listed = (pin, id) => Object.values(pin.store._todoer?.items ?? {}).some(s => s.has(id))
           r.w.ctx._notify_account_left = () => false
+          r.w.ctx._badge_schedule = () => {}
           vm.runInContext(pick(['_on_item_change', '_on_search', '_run_deferred_renders', '_select_item']).join('\n'), r.w.ctx)
           return {
             timers,
@@ -12629,9 +15370,9 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       vm.createContext(env)
       vm.runInContext(binCode, env)
       const origStagePress = env._bin_press
-      env._bin_press = (name, id, bell_count) => {
+      env._bin_press = (name, id, ...rest) => {
         pressedId = id
-        return origStagePress(name, id, bell_count)
+        return origStagePress(name, id, ...rest)
       }
       return {
         env, win, doc, body, head, items, selected, clears, scrolls, warns, errors, alerts, actions,
@@ -13027,6 +15768,138 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           false,
           false,
         ])
+    }
+
+    // 4a. Done haptic ownership across BOTH renderers (guest handoff & standalone .todoer-bin-buttons),
+    //     synchronous decision before _select_next, busy/refusal/already-done/waiting-row -> [light],
+    //     accepted completion -> [success], keyboard/no-event -> [], absent helper & mixed-version skew
+    {
+      const mkDoneStage = ({ accepted = true, alreadyDone = false, editing = false, waiting = false, busy = false, withStrip = true, hapticMode = 'full' } = {}) => {
+        const s = makeStage({ deephash: 42 })
+        const events = []
+        const order = []
+        let selectResolved = false
+        let nextRes = null
+        // Wire real _complete_todo and _complete_refusal so item.write acceptance drives on_complete
+        vm.runInContext(pick(['_draft', '_draft_word', '_complete_refusal', '_complete_todo']).join('\n'), s.env)
+        s.win._grammar = { version: 2, edit }
+        s.env._replace_tags = replaceTags
+        s.env.alert = msg => { s.alerts.push(msg); order.push('alert') }
+        s.env._log_done = () => {}
+        s.env._todo_log_text = () => 'log'
+        s.env._BIN_DRAFT = { agent: 'delegate', done: 'complete', cancel: 'delete', owner: 'take back' }
+        s.env._select_next = (next, outcome) => new Promise(resolve => {
+          nextRes = () => { selectResolved = true; resolve(outcome) }
+        })
+        if (hapticMode == 'full') {
+          const h = kind => { events.push(['direct', kind]); return true }
+          h.claim = (el, ev, kind) => { order.push('claim:' + kind); events.push([kind, el?.getAttribute?.('data-haptic') ?? el?.className ?? null, ev?.isTrusted === true, selectResolved]); return true }
+          s.win._haptic = h
+        } else if (hapticMode == 'bare') {
+          s.win._haptic = kind => { events.push(['direct', kind]); return true }
+        }
+        const t1 = s.makeItem('t1', {
+          text: alreadyDone ? '#done already' : waiting ? '#chat/1' : '#todo buy milk',
+          tags_visible: alreadyDone ? ['#done'] : waiting ? ['#chat/1'] : ['#todo'],
+          editing,
+          draft: editing ? '#todo buy milk\nunsaved' : null,
+        })
+        t1.write = text => {
+          if (!accepted) return false
+          t1.text = text
+          return true
+        }
+        s.makeWidget({ rows: [{ id: 't1', ...(waiting ? { waits: 'reply', bell: true } : {}) }] })
+        s.setBox(t1.name)
+        if (withStrip) s.win._key_buttons = { guest: () => {} }
+        if (busy) s.win._todoer_bin_busy = true
+        s.env._bin_buttons(t1)
+        const fakeEv = { type: 'click', isTrusted: true, pointerType: 'touch', pointerId: 7, detail: 1 }
+        return { s, t1, events, order, fakeEv, resolveNext: () => nextRes?.(), isNextResolved: () => selectResolved }
+      }
+
+      // Guest renderer: Done spec carries haptic:'own', other bins do not
+      const gOk = mkDoneStage({ withStrip: true })
+      const gSpecs = gOk.s.win._key_buttons_guests.buttons
+      const gDone = gSpecs.find(b => b.name == 'done')
+      const gOtherOwn = gSpecs.filter(b => b.name != 'done' && b.haptic)
+      const fakeGuestBtn = new gOk.s.DomNode('button', { 'data-haptic': 'own', 'data-guest': 'done' })
+      const gRet = gDone.press(gOk.fakeEv, fakeGuestBtn)
+      const gSyncEvents = [...gOk.events]
+      const gNextBefore = gOk.isNextResolved()
+      gOk.resolveNext()
+
+      // Standalone .todoer-bin-buttons renderer: Done button has data-haptic='own', others do not
+      const ownOk = mkDoneStage({ withStrip: false })
+      const ownPiece = ownOk.s.doc.querySelector('.todoer-bin-buttons')
+      const ownDoneBtn = ownPiece.children.find(b => b.className == 'done')
+      const ownOtherHaptic = ownPiece.children.filter(b => b.className != 'done' && b.getAttribute('data-haptic'))
+      const ownRet = ownDoneBtn.onclick(ownOk.fakeEv)
+      const ownSyncEvents = [...ownOk.events]
+      ownOk.resolveNext()
+
+      // Refused write, draft, already-completed, busy, waiting-row -> [light]; keyboard (no event) -> []
+      const runCase = opts => {
+        const c = mkDoneStage({ withStrip: true, ...opts, waiting: false })
+        const btn = new c.s.DomNode('button', { 'data-haptic': 'own' })
+        if (opts.waiting) {
+          const spec = c.s.win._key_buttons_guests.buttons.find(b => b.name == 'done')
+          const row = c.s.doc.querySelector('.list-item-container')
+          row.setAttribute('data-waits', 'reply')
+          row.setAttribute('data-wait-key', 'k1')
+          spec.press(c.fakeEv, btn)
+        } else if (opts.keyboard) {
+          c.s.env._bin_press('done', 't1')
+        } else {
+          const spec = c.s.win._key_buttons_guests.buttons.find(b => b.name == 'done')
+          spec.press(opts.oldKeyButtons ? undefined : c.fakeEv, opts.oldKeyButtons ? undefined : btn)
+        }
+        return opts.withOrder ? c.order : c.events.map(e => e[0])
+      }
+
+      check(
+        'haptics Done both renderers: Done carries own, decides synchronously before _select_next, [success] on accepted write, [light] on refused/draft/already-done/busy/waiting, [] on keyboard/absent/bare/old-key_buttons',
+        [
+          gDone.haptic,
+          gOtherOwn.length,
+          typeof gRet?.then,
+          gNextBefore,
+          gSyncEvents,
+          ownDoneBtn.getAttribute('data-haptic'),
+          ownOtherHaptic.length,
+          typeof ownRet?.then,
+          ownSyncEvents,
+          runCase({ accepted: false, withOrder: true }),
+          runCase({ editing: true, withOrder: true }),
+          runCase({ alreadyDone: true }),
+          runCase({ busy: true }),
+          runCase({ waiting: true }),
+          runCase({ keyboard: true }),
+          runCase({ hapticMode: 'absent' }),
+          runCase({ hapticMode: 'bare' }),
+          runCase({ oldKeyButtons: true }),
+        ],
+        [
+          'own',
+          0,
+          'function',
+          false,
+          [['success', 'own', true, false]],
+          'own',
+          0,
+          'function',
+          [['success', 'own', true, false]],
+          ['claim:light', 'alert'],
+          ['claim:light', 'alert'],
+          ['light'],
+          ['light'],
+          ['light'],
+          [],
+          [],
+          [],
+          [],
+        ]
+      )
     }
 
     // 4b. Parked lists (#cache-div) in _bin_row: parked-only items get no row, no buttons, no step,
@@ -23862,6 +26735,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           p.b.env._notify_reply = () => {}
           p.b.env._item_writes = () => null
           p.b.env._held_listed = () => false
+          p.b.env._badge_schedule = () => {}
           p.b.items.delete('#lk1')
           p.itemsB.lk1.name = '#lk1_renamed'; p.itemsB.lk1.label = '#lk1_renamed'
           p.b.items.set('#lk1_renamed', p.itemsB.lk1)
@@ -28049,15 +30923,61 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           delegatedAgeTint:
             /color:\s*#6af;/.test(block('#widget:has(> .bin.owner) .list-item mark.age {')) &&
             /background:\s*rgba\(102,\s*170,\s*255,\s*0\.15\);/.test(block('#widget:has(> .bin.owner) .list-item mark.age {')),
+          somedayGlyphStyle:
+            /font-size:\s*1\.8em;/.test(block('#widget .list-item mark.age > .someday-glyph {')) &&
+            /line-height:\s*0;/.test(block('#widget .list-item mark.age > .someday-glyph {')) &&
+            /vertical-align:\s*-0\.13em;/.test(block('#widget .list-item mark.age > .someday-glyph {')),
           wakeClockMask:
-            /width:\s*0\.95em;/.test(block('#widget .list-item mark.age.wake::after {')) &&
-            /height:\s*0\.95em;/.test(block('#widget .list-item mark.age.wake::after {')) &&
-            /margin-left:\s*4px;/.test(block('#widget .list-item mark.age.wake::after {')) &&
-            /vertical-align:\s*-0\.12em;/.test(block('#widget .list-item mark.age.wake::after {')) &&
-            /background:\s*currentColor;/.test(block('#widget .list-item mark.age.wake::after {')) &&
-            /mask:\s*url\("data:image\/svg\+xml,/.test(block('#widget .list-item mark.age.wake::after {')),
+            /width:\s*0\.95em;/.test(block('#widget .list-item mark.age.wake > .wake-left::before {')) &&
+            /height:\s*0\.95em;/.test(block('#widget .list-item mark.age.wake > .wake-left::before {')) &&
+            /margin-left:\s*4px;/.test(block('#widget .list-item mark.age.wake > .wake-left::before {')) &&
+            /vertical-align:\s*-0\.12em;/.test(block('#widget .list-item mark.age.wake > .wake-left::before {')) &&
+            /background:\s*currentColor;/.test(block('#widget .list-item mark.age.wake > .wake-left::before {')) &&
+            /mask:\s*url\("data:image\/svg\+xml,/.test(block('#widget .list-item mark.age.wake > .wake-left::before {')),
+          askMarkStyles:
+            /--score-ask:\s*240,\s*140,\s*190;/.test(block('#widget .list-item mark.score {')) &&
+            /color:\s*rgb\(var\(--score-ask\)\);/.test(block('#widget .list-item mark.score.ask {')) &&
+            /background:\s*rgba\(var\(--score-ask\),\s*0\.15\);/.test(block('#widget .list-item mark.score.ask {')) &&
+            /color:\s*rgba\(var\(--score-ask\),\s*0\.8\);/.test(block('#widget .list-item mark.score.swing {')) &&
+            /background:\s*transparent;/.test(block('#widget .list-item mark.score.swing {')),
+          decisionOddsMarkStyles:
+            /color:\s*rgba\(var\(--score-decision\),\s*0\.8\);/.test(block('#widget .list-item mark.score.decision + mark.score {')) &&
+            /background:\s*transparent;/.test(block('#widget .list-item mark.score.decision + mark.score {')),
+          pullMarkStyles:
+            /color:\s*rgb\(var\(--score-decision\)\);/.test(block('#widget .list-item mark.score.pull {')) &&
+            /background:\s*rgba\(var\(--score-decision\),\s*0\.15\);/.test(block('#widget .list-item mark.score.pull {')) &&
+            !/mark\.score\.pull::before/.test(css) &&
+            /background:\s*transparent;/.test(block('#widget .list-item mark.score.pull + mark.score {')) &&
+            /color:\s*rgba\(var\(--score-pos\),\s*0\.8\);/.test(block('#widget .list-item mark.score.pull + mark.score:where(.pos) {')) &&
+            /color:\s*rgba\(var\(--score-neg\),\s*0\.8\);/.test(block('#widget .list-item mark.score.pull + mark.score:where(.neg) {')),
+          narrowHidesSecondaryVisually: (() => {
+            const r = block('#widget .list-item:has(> mark.age):has(> mark.waits) > :is(mark.score.decision + mark.score, mark.score.swing, mark.score.pull + mark.score) {')
+            return (
+              /position:\s*absolute;/.test(r) &&
+              /clip-path:\s*inset\(50%\);/.test(r) &&
+              /pointer-events:\s*none;/.test(r) &&
+              !/display:\s*none;/.test(r)
+            )
+          })(),
+          narrowCapsExtremePull:
+            /line-height:\s*normal;/.test(block('#widget .list-item > mark.score.pull {')) &&
+            /max-width:\s*10\.1ch;/.test(block('#widget .list-item > mark.score.pull {')) &&
+            /overflow:\s*clip;/.test(block('#widget .list-item > mark.score.pull {')) &&
+            /line-height:\s*normal;/.test(block('#widget .list-item > mark.score.pull + mark.score {')) &&
+            /max-width:\s*8\.1ch;/.test(block('#widget .list-item > mark.score.pull + mark.score {')) &&
+            /overflow:\s*clip;/.test(block('#widget .list-item > mark.score.pull + mark.score {')),
+          narrowCapsExtremeStake:
+            /max-width:\s*10\.1ch;/.test(block('#widget .list-item:is(.rtl, .ltr):has(> mark.age):has(> mark.waits) > mark.score.decision {')) &&
+            /overflow:\s*clip;/.test(block('#widget .list-item:is(.rtl, .ltr):has(> mark.age):has(> mark.waits) > mark.score.decision {')),
+          narrowCapsExtremeAsk:
+            /line-height:\s*normal;/.test(block('#widget .list-item > mark.score.ask {')) &&
+            /max-width:\s*10\.1ch;/.test(block('#widget .list-item > mark.score.ask {')) &&
+            /overflow:\s*clip;/.test(block('#widget .list-item > mark.score.ask {')) &&
+            /line-height:\s*normal;/.test(block('#widget .list-item > mark.score.swing {')) &&
+            /max-width:\s*8\.1ch;/.test(block('#widget .list-item > mark.score.swing {')) &&
+            /overflow:\s*clip;/.test(block('#widget .list-item > mark.score.swing {')),
         },
-        { selUsesVars: true, dragUsesVar: true, otherVars: true, ghostReset: true, binReset: true, room: true, dim: true, binsAsleep: true, dragListWidth: true, dragRowMinWidth: true, activeBinGrow: true, delegatedAgeTint: true, wakeClockMask: true }
+        { selUsesVars: true, dragUsesVar: true, otherVars: true, ghostReset: true, binReset: true, room: true, dim: true, binsAsleep: true, dragListWidth: true, dragRowMinWidth: true, activeBinGrow: true, delegatedAgeTint: true, somedayGlyphStyle: true, wakeClockMask: true, askMarkStyles: true, decisionOddsMarkStyles: true, pullMarkStyles: true, narrowHidesSecondaryVisually: true, narrowCapsExtremePull: true, narrowCapsExtremeStake: true, narrowCapsExtremeAsk: true }
       )
     }
 
@@ -34510,7 +37430,9 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       })
       const snoozeBtn = makeEl(middles[2][1], { text: 'snooze', classes: ['button', 'snooze'] })
       const notifyBox = makeEl(middles[3][0])
-      const somedayBtn = envOpts.someday ? makeEl(330, { text: 'someday', classes: ['button'] }) : null // beside the notify box
+      let somedayBtn = null
+      const somedayGlyph = { tagName: 'SPAN', innerText: '∞', getAttribute: k => (k == 'aria-hidden' ? 'true' : null), closest: s => (s == '.button' ? somedayBtn : null) }
+      somedayBtn = envOpts.someday ? makeEl(330, { text: '∞ someday', classes: ['button'], attrs: { 'data-label': 'someday' }, child: somedayGlyph }) : null // beside the notify box
       const notifyLabel = {
         tagName: 'LABEL',
         title: '', // the tooltip that gives the reason where this device shows no notification
@@ -34540,7 +37462,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             '.notify input': notifyBox,
             '.notify .button': somedayBtn,
           })[s] ?? null,
-        contains: el => allStops.includes(el) || el === waitSvg || el === notifyLabel,
+        contains: el => allStops.includes(el) || el === waitSvg || (!!somedayBtn && el === somedayGlyph) || el === notifyLabel,
         closest: () => null,
       }
       const doc = {
@@ -34883,6 +37805,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         snoozeBtn,
         notifyBox,
         somedayBtn,
+        somedayGlyph,
         notifyLabel,
         outside,
         hintEl,
@@ -37554,13 +40477,11 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       )
     }
 
-    // 50w13. Someday button in the focus-aware modal: markup (beside the notify box, on its line),
-    //        real keyboard path (3x Down to date, Escape out of the focused field, Down to the notify
-    //        box, Right to someday), pointer, remembered choice
+    // 50w13. Someday button in the focus-aware modal: real keyboard path (3x Down to date, Escape
+    //        out of the focused field, Down to the notify box, Right to someday), pointer & glyph
+    //        clicks, remembered choice (modal markup pinned once at the modal source check above)
     {
       const NOW = 1_795_700_000_000
-      const modalHtml = fs.readFileSync(path.join(__dirname, '..', 'todoer-snooze-modal.html'), 'utf8')
-      const hasMarkup = /<div class="notify">\s*<label>[\s\S]*?<\/label>\s*<div class="button" onclick="__onclick__">someday<\/div>\s*<\/div>/.test(modalHtml) && !/class="someday"/.test(modalHtml)
       const e = makeSnoozeEnv(NOW, { someday: true })
       const m1 = e.env._snooze_dialog()
       await Promise.resolve()
@@ -37600,11 +40521,38 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       try { e.dispatchKey('Enter') } catch (err) { err2 = err?.message ?? String(err) }
       const ans2 = await settleAnswer(m2)
       await clearIfUnsettled(e, m2, ans2)
+
+      // Click on the someday button itself and directly on its inner hidden glyph span, plus pointer hover on the glyph span
+      e.storage.delete(SNOOZE_LAST_KEY)
+      const m3 = e.env._snooze_dialog()
+      await Promise.resolve()
+      e.dispatchPointer(e.somedayGlyph, 330, 220, { movementX: 4, movementY: 0 })
+      const pointerGlyph = e.litNames()
+      e.env._on_snooze({ target: e.somedayBtn })
+      const ansBtnClick = await settleAnswer(m3)
+      await clearIfUnsettled(e, m3, ansBtnClick)
+      const recBtnClick = e.readStored()
+
+      e.storage.delete(SNOOZE_LAST_KEY)
+      const m4 = e.env._snooze_dialog()
+      await Promise.resolve()
+      e.env._on_snooze({ target: e.somedayGlyph })
+      const ansGlyphClick = await settleAnswer(m4)
+      await clearIfUnsettled(e, m4, ansGlyphClick)
+      const recGlyphClick = e.readStored()
+
+      // Without data-label, innerText '∞ someday' would fail _snooze_time
+      let noDataLabelErr = null
+      try {
+        e.env._on_snooze({ target: { innerText: '∞ someday', getAttribute: () => null, closest: () => null } })
+      } catch (err) {
+        noDataLabelErr = err?.message ?? String(err)
+      }
+
       check(
-        'snooze dialog someday: beside the notify box by its markup, realistic arrow path via Escape out of the focused date field, pointer & remembered last choice, and Enter confirms sentinel',
-        [hasMarkup, rowLens, atDate, stillDate, atNotify, atSomeday, staySomeday, upFromSomeday, backToSomeday, leftOfSomeday, pointerSomeday, err1, ans1, rec1, reopenLit, err2, ans2, e.alerts],
+        'snooze dialog someday: realistic arrow path via Escape out of the focused date field, pointer & click on button and inner glyph span, remembered last choice, and Enter confirms sentinel',
+        [rowLens, atDate, stillDate, atNotify, atSomeday, staySomeday, upFromSomeday, backToSomeday, leftOfSomeday, pointerSomeday, err1, ans1, rec1, reopenLit, err2, ans2, pointerGlyph, ansBtnClick, recBtnClick, ansGlyphClick, recGlyphClick, /unknown snooze label/.test(noDataLabelErr ?? ''), e.alerts],
         [
-          true,
           [8, 3, 2, 2],
           [['date'], true],
           [false, ['date']],
@@ -37621,6 +40569,12 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           ['someday'],
           null,
           { time: Number.MAX_SAFE_INTEGER, notify: false },
+          ['someday'],
+          { time: Number.MAX_SAFE_INTEGER, notify: false },
+          { label: 'someday' },
+          { time: Number.MAX_SAFE_INTEGER, notify: false },
+          { label: 'someday' },
+          true,
           [],
         ]
       )
@@ -38017,7 +40971,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         'const _BIN_KEYS = { a: "agent", d: "done", s: "snooze", x: "cancel", u: "owner", b: "bell" }\n' +
           replyConsts +
           pick([
-            '_merged_order', '_order_blocked', '_order_save_step', '_snooze_mark', '__render', '_bin_row', '_row_sequence',
+            '_merged_order', '_order_blocked', '_order_save_step', '_snooze_mark', '_wake_left', '_work_until', '_busy', '__render', '_bin_row', '_row_sequence',
             '_row_beside', '_on_row_key', '_listed', '_window_target', '_selected_item', '_sync_marks',
             '_on_search', '_render_todoer_widget', '_run_deferred_renders', '_rerender_todoer_widgets',
             '_vault_replies', '_item_writes', '_rows_start', '_start_notifier',
@@ -38284,40 +41238,36 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       )
     }
 
-    // 7. Blocker 2: two delegated widgets on one pinned item filtered to different tags share
-    //    storage_key 'delegated'; drawing the empty second widget must not erase the first's
-    //    remembered order while save is held, and persisted order keeps the shared key and format
+    // 7. Two filtered fixed lists ignore opposite old CSVs with no saves or drag hints
     {
       const w = orderWorld()
-      w.win._server_current = false
       const wWork = w.addWidget('w_work', { delegated: true, tags: ['#work'] })
-      const wHome = w.addWidget('w_home', { delegated: true, tags: ['#home'] })
+      const wHome = w.addWidget('w_home', { delegated: true, tags: ['#home'], storage_key: 'custom_del' })
       const workA = w.makeItem('wa', '#work_a', '#work_a\n#todo #work first work todo', {
         tags: ['#todo', '#work'],
         saved_id: 'sw1',
-        state: { list: 'delegated', updated: 1000 },
+        state: { list: 'delegated', updated: 2000 },
       })
       w.makeItem('wb', '#work_b', '#work_b\n#todo #work second work todo', {
         tags: ['#todo', '#work'],
         saved_id: 'sw2',
         state: { list: 'delegated', updated: 1000 },
       })
+      w.makeItem('ha', '#home_a', '#home_a\n#todo #home a', { tags: ['#todo', '#home'], saved_id: 'sh1', state: { list: 'delegated', wake: 5000 } })
+      w.makeItem('hb', '#home_b', '#home_b\n#todo #home b', { tags: ['#todo', '#home'], saved_id: 'sh2', state: { list: 'delegated', wake: 9000 } })
+      w.pinned._global_store._todoer = { delegated: 'sw2,sw1', custom_del: 'sh2,sh1', version: 1 }
+      w.resetSaves()
       w.octx.__render(wWork, w.pinned)
-      const workInitial = w.rowNames(wWork)
       w.octx.__render(wHome, w.pinned)
-      const homeEmpty = w.rowNames(wHome)
+      const init = [w.rowNames(wWork), w.rowNames(wHome)]
       workA.select()
+      w.drag(wWork, ['wb', 'wa'], 'wb')
       w.octx.__render(wWork, w.pinned)
-      const workAfterSelect = w.rowNames(wWork)
-      w.win._server_current = true
       w.flush()
-      w.saveNow('save.w_work.delegated')
-      w.saveNow('save.w_home.delegated')
-      check(
-        'unstored order: two delegated widgets on one pinned item keep separate remembered orders while sharing storage_key',
-        [workInitial, homeEmpty, workAfterSelect, w.pinned._global_store._todoer],
-        [['#work_b', '#work_a'], [], ['#work_b', '#work_a'], { delegated: 'sw2,sw1', version: 1 }]
-      )
+      const opts = wWork.querySelector('.list').sortable.options
+      check('fixed delegated lists ignore opposite old CSVs with no saves or hints',
+        [init, w.rowNames(wWork), wWork._storage_key, wHome._storage_key, opts.sort, opts.store, wWork._orderAfterDrag ?? null, w.pinned.store._todoer.order.w_work ?? null, w.getSaves(), w.pinned._global_store._todoer],
+        [[['#work_a', '#work_b'], ['#home_a', '#home_b']], ['#work_a', '#work_b'], null, null, false, null, null, null, 0, { delegated: 'sw2,sw1', custom_del: 'sh2,sh1', version: 1 }])
     }
 
     // 8. Departed order: notification cleared (reply and item stamp) leaves stored order and
@@ -38406,48 +41356,40 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     }
 
     // 10. Departed order: delegated todo leaves main order and returns at top on hand-back;
-    //     delegated list forgets under its own key too
+    //     delegated widget renders fixed order without saving a delegated CSV
     {
       const w = orderWorld()
       w.smReply._waits = null
       const wDel = w.addWidget('w_del', { delegated: true })
       w.makeItem('t3', '#sm_three', '#sm_three\n#todo third todo', { todo: true, saved_id: 's4' })
-      w.makeItem('d1', '#del_one', '#del_one\n#todo first delegated', { todo: true, saved_id: 'sd1', state: { list: 'delegated' } })
-      w.makeItem('d2', '#del_two', '#del_two\n#todo second delegated', { todo: true, saved_id: 'sd2', state: { list: 'delegated' } })
+      w.makeItem('d1', '#del_one', '#del_one\n#todo first delegated', { todo: true, saved_id: 'sd1', state: { list: 'delegated', updated: 2000 } })
+      w.makeItem('d2', '#del_two', '#del_two\n#todo second delegated', { todo: true, saved_id: 'sd2', state: { list: 'delegated', updated: 1000 } })
       const renderSaveBoth = () => {
         w.octx.__render(w.getWidget(), w.pinned)
         w.octx.__render(wDel, w.pinned)
         w.flush()
         w.saveNow('save.w1.#todo')
-        w.saveNow('save.w_del.delegated')
       }
       renderSaveBoth()
       w.drag(w.getWidget(), ['t3', 't2', 't1'], 't2')
       w.saveNow('save.w1.#todo')
-      w.drag(wDel, ['d2', 'd1'], 'd2')
-      w.saveNow('save.w_del.delegated')
-      // delegate #sm_two (s3, middle of main) -> drops from main, enters top of delegated
-      w.smTwo._state = { list: 'delegated' }
+      // delegate #sm_two (s3, middle of main) -> drops from main, enters delegated in fixed order
+      w.smTwo._state = { list: 'delegated', updated: 3000 }
       renderSaveBoth()
       const afterDelMain = w.pinned._global_store._todoer?.['#todo']
       const afterDelRows = w.rowNames(wDel)
-      // drag #sm_two to middle of delegated list: [#del_two, #sm_two, #del_one]
-      w.drag(wDel, ['d2', 't2', 'd1'], 't2')
-      w.saveNow('save.w_del.delegated')
-      const midDelStored = w.pinned._global_store._todoer?.delegated
-      // hand back #sm_two to owner -> drops from delegated, enters top of main
+      // hand back #sm_two to owner -> returns at top of main
       w.smTwo._state = { list: 'main' }
       renderSaveBoth()
-      const afterHandbackDel = w.pinned._global_store._todoer?.delegated
       const afterHandbackMainRows = w.rowNames()
       const afterHandbackMainStored = w.pinned._global_store._todoer?.['#todo']
-      // delegate #sm_two a second time -> enters top of delegated (not its old middle spot)
-      w.smTwo._state = { list: 'delegated' }
+      // delegate #sm_two a second time with older updated -> drops from main again, lands by fixed key
+      w.smTwo._state = { list: 'delegated', updated: 500 }
       renderSaveBoth()
       check(
-        'departed order: delegated todo leaves main order and returns at top on hand-back; delegated list forgets under its own key',
-        [afterDelMain, afterDelRows, midDelStored, afterHandbackDel, afterHandbackMainRows, afterHandbackMainStored, w.rowNames(wDel), w.pinned._global_store._todoer?.delegated],
-        ['s4,s1', ['#sm_two', '#del_two', '#del_one'], 'sd2,s3,sd1', 'sd2,sd1', ['#sm_two', '#sm_three', '#sm_one'], 's3,s4,s1', ['#sm_two', '#del_two', '#del_one'], 's3,sd2,sd1']
+        'departed order: delegated todo leaves main order and returns at top on hand-back while delegated writes no CSV',
+        [afterDelMain, afterDelRows, afterHandbackMainRows, afterHandbackMainStored, w.rowNames(wDel), w.pinned._global_store._todoer?.['#todo'], w.pinned._global_store._todoer?.delegated ?? null],
+        ['s4,s1', ['#sm_two', '#del_one', '#del_two'], ['#sm_two', '#sm_three', '#sm_one'], 's3,s4,s1', ['#del_one', '#del_two', '#sm_two'], 's4,s1', null]
       )
     }
 
@@ -38546,31 +41488,31 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     //     and fail closed while a sibling widget has not rendered yet
     {
       const w = orderWorld()
-      const wWork = w.addWidget('w_work', { delegated: true, tags: ['#work'] })
-      const wHome = w.addWidget('w_home', { delegated: true, tags: ['#home'] })
-      w.makeItem('wa', '#work_a', '#work_a\n#todo #work first work', { tags: ['#todo', '#work'], saved_id: 'sw1', state: { list: 'delegated' } })
-      const workB = w.makeItem('wb', '#work_b', '#work_b\n#todo #work second work', { tags: ['#todo', '#work'], saved_id: 'sw2', state: { list: 'delegated' } })
-      w.makeItem('ha', '#home_a', '#home_a\n#todo #home first home', { tags: ['#todo', '#home'], saved_id: 'sh1', state: { list: 'delegated' } })
-      w.makeItem('hb', '#home_b', '#home_b\n#todo #home second home', { tags: ['#todo', '#home'], saved_id: 'sh2', state: { list: 'delegated' } })
-      w.pinned._global_store._todoer = { delegated: 'sw1,sh1,sw2,sh2', version: 1 }
+      const wWork = w.addWidget('w_work', { tags: ['#work'], storage_key: 'shared_main' })
+      const wHome = w.addWidget('w_home', { tags: ['#home'], storage_key: 'shared_main' })
+      w.makeItem('wa', '#work_a', '#work_a\n#todo #work first work', { tags: ['#todo', '#work'], saved_id: 'sw1' })
+      const workB = w.makeItem('wb', '#work_b', '#work_b\n#todo #work second work', { tags: ['#todo', '#work'], saved_id: 'sw2' })
+      w.makeItem('ha', '#home_a', '#home_a\n#todo #home first home', { tags: ['#todo', '#home'], saved_id: 'sh1' })
+      w.makeItem('hb', '#home_b', '#home_b\n#todo #home second home', { tags: ['#todo', '#home'], saved_id: 'sh2' })
+      w.pinned._global_store._todoer = { shared_main: 'sw1,sh1,sw2,sh2', version: 1 }
       // render ONLY w_work while w_home is unrendered: must fail closed and keep sh1, sh2
       w.octx.__render(wWork, w.pinned)
-      w.flush(); w.saveNow('save.w_work.delegated')
-      const whileUnrendered = w.pinned._global_store._todoer?.delegated
+      w.flush(); w.saveNow('save.w_work.shared_main')
+      const whileUnrendered = w.pinned._global_store._todoer?.shared_main
       // render both widgets and save both: neither drops the other's rows
       w.octx.__render(wHome, w.pinned)
-      w.flush(); w.saveNow('save.w_work.delegated'); w.saveNow('save.w_home.delegated')
-      const withBoth = w.pinned._global_store._todoer?.delegated
+      w.flush(); w.saveNow('save.w_work.shared_main'); w.saveNow('save.w_home.shared_main')
+      const withBoth = w.pinned._global_store._todoer?.shared_main
       // workB leaves (done): absent from both widgets -> dropped; home rows stay; second widget writes nothing
       workB.tags = ['#done']; workB.tags_visible = ['#done']
       w.octx.__render(wWork, w.pinned)
       w.octx.__render(wHome, w.pinned)
       w.flush()
       w.resetSaves()
-      w.saveNow('save.w_work.delegated')
+      w.saveNow('save.w_work.shared_main')
       const savesAfterFirst = w.getSaves()
-      const afterWorkBLeft = w.pinned._global_store._todoer?.delegated
-      w.saveNow('save.w_home.delegated')
+      const afterWorkBLeft = w.pinned._global_store._todoer?.shared_main
+      w.saveNow('save.w_home.shared_main')
       const savesAfterSecond = w.getSaves()
       check(
         'departed order: two widgets sharing one storage_key keep each other\'s rows and drop only items absent from both',
@@ -38591,150 +41533,70 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       to.pinned._global_store._todoer = JSON.parse(JSON.stringify(from.pinned._global_store._todoer))
     }
 
-    // 15. Pending overlay dragged to MIDDLE in tab A while a FRESH tab B opens (review 0 blocker 1):
-    //     A delegates t2 (s3) locally and drags it between d1 (sd1) and d2 (sd2) -> 'sd1,s3,sd2'.
-    //     Fresh tab B (empty pending, no prior was) opens and saves: B must NOT drop s3 from delegated
-    //     (s3 is still a visible #todo), so B writes 0 on delegated and A keeps s3 in the middle across
-    //     12 alternating rounds; on '#todo' B restores once and A does not re-drop; on ack B drops s3
-    //     from '#todo' in 1 write and shows s3 in the middle of delegated.
+    // 15. Pending/acknowledged delegation main-list convergence, plus old delegated CSV delivery
+    //     and erased unsnoozed stamp leave fixed delegated order intact
     {
       const mkTab = ({ initialSave = true } = {}) => {
         const t = orderWorld()
         t.smReply._waits = null
         t.makeItem('t3', '#sm_three', '#sm_three\n#todo third todo', { todo: true, saved_id: 's4' })
-        t.makeItem('d1', '#del_one', '#del_one\n#todo delegated one', { todo: true, saved_id: 'sd1', state: { list: 'delegated' } })
-        t.makeItem('d2', '#del_two', '#del_two\n#todo delegated two', { todo: true, saved_id: 'sd2', state: { list: 'delegated' } })
+        t.makeItem('d1', '#del_one', '#del_one\n#todo delegated one', { todo: true, saved_id: 'sd1', state: { list: 'delegated', updated: 2000 } })
+        t.makeItem('d2', '#del_two', '#del_two\n#todo delegated two', { todo: true, saved_id: 'sd2', state: { list: 'delegated', updated: 1000 } })
         const wDel = t.addWidget('w_del', { delegated: true })
-        t.pinned._global_store._todoer = { '#todo': 's4,s3,s1', delegated: 'sd1,sd2', version: 1 }
+        t.pinned._global_store._todoer = { '#todo': 's4,s3,s1', delegated: 'sd2,sd1', version: 1 }
         t.octx.__render(t.getWidget(), t.pinned)
         t.octx.__render(wDel, t.pinned)
         t.flush()
-        if (initialSave) {
-          t.saveNow('save.w1.#todo')
-          t.saveNow('save.w_del.delegated')
-        }
+        if (initialSave) t.saveNow('save.w1.#todo')
         t.resetSaves()
         return { t, wDel }
       }
       const A = mkTab({ initialSave: true })
-      // A delegates t2 (s3) locally and drags it to the middle of delegated: sd1,s3,sd2
       A.t.pending.t2 = { id: 'cmd1', kind: 'delegate' }
       runKeySave(A.t, A.t.getWidget(), 'save.w1.#todo')
-      runKeySave(A.t, A.wDel, 'save.w_del.delegated')
-      A.t.drag(A.wDel, ['d1', 't2', 'd2'], 't2')
-      A.t.saveNow('save.w_del.delegated')
-      const aDraggedDel = A.t.pinned._global_store._todoer?.delegated
       const firstAMain = A.t.pinned._global_store._todoer?.['#todo']
       A.t.resetSaves()
-      // Fresh tab B opens AFTER A's drag (no prior was, empty pending), receives A's stored order
       const B = mkTab({ initialSave: false })
       deliverStore(A.t, B.t)
-      const writes = { aMain: 0, bMain: 0, aDel: 0, bDel: 0 }
+      const writes = { aMain: 0, bMain: 0 }
       for (let r = 0; r < 12; r++) {
         writes.bMain += runKeySave(B.t, B.t.getWidget(), 'save.w1.#todo')
-        writes.bDel += runKeySave(B.t, B.wDel, 'save.w_del.delegated')
         deliverStore(B.t, A.t)
         writes.aMain += runKeySave(A.t, A.t.getWidget(), 'save.w1.#todo')
-        writes.aDel += runKeySave(A.t, A.wDel, 'save.w_del.delegated')
         deliverStore(A.t, B.t)
       }
       const midMain = A.t.pinned._global_store._todoer?.['#todo']
-      const midDel = A.t.pinned._global_store._todoer?.delegated
-      const aDelRowsPending = A.t.rowNames(A.wDel)
-      // bridge acknowledges delegation on both tabs -> B drops s3 from '#todo' (1 write), shows s3 in middle of delegated
-      A.t.smTwo._state = { list: 'delegated', acked: { cmd1: true } }
-      B.t.smTwo._state = { list: 'delegated', acked: { cmd1: true } }
-      const ackWrites = { aMain: 0, bMain: 0, aDel: 0, bDel: 0 }
+      // bridge acknowledges delegation; old delegated CSV delivery and erased unsnoozed stamp do not alter fixed order
+      A.t.smTwo._state = { list: 'delegated', acked: { cmd1: true }, updated: 3000 }
+      B.t.smTwo._state = { list: 'delegated', acked: { cmd1: true }, updated: 3000 }
+      A.t.smTwo._global_store._todoer = { unsnoozed: 9999 }
+      const ackWrites = { aMain: 0, bMain: 0 }
       for (let r = 0; r < 12; r++) {
         ackWrites.bMain += runKeySave(B.t, B.t.getWidget(), 'save.w1.#todo')
-        ackWrites.bDel += runKeySave(B.t, B.wDel, 'save.w_del.delegated')
         deliverStore(B.t, A.t)
         ackWrites.aMain += runKeySave(A.t, A.t.getWidget(), 'save.w1.#todo')
-        ackWrites.aDel += runKeySave(A.t, A.wDel, 'save.w_del.delegated')
         deliverStore(A.t, B.t)
       }
+      A.t.pinned._global_store._todoer.delegated = 'sd2,s3,sd1'
+      delete A.t.smTwo._global_store._todoer.unsnoozed
+      A.t.octx.__render(A.wDel, A.t.pinned)
+      B.t.octx.__render(B.wDel, B.t.pinned)
       check(
-        'departed order: pending middle drag survives fresh tab B over 12 rounds (rank preserved, bounded writes)',
+        'departed order: pending/ack main convergence in bounded writes while delegated ignores old CSV and erased unsnoozed stamp',
         [
-          aDraggedDel,
-          firstAMain,
-          writes,
-          midMain,
-          midDel,
-          aDelRowsPending,
-          ackWrites,
+          firstAMain, writes, midMain, ackWrites,
           A.t.pinned._global_store._todoer?.['#todo'],
-          A.t.pinned._global_store._todoer?.delegated,
+          A.t.pinned._global_store._todoer?.version,
+          _order_blocked({ version: A.t.pinned._global_store._todoer?.version }),
           A.t.rowNames(A.wDel),
           B.t.rowNames(B.wDel),
         ],
         [
-          'sd1,s3,sd2',
-          's4,s1',
-          { aMain: 0, bMain: 1, aDel: 0, bDel: 0 },
-          's3,s4,s1',
-          'sd1,s3,sd2',
-          ['#del_one', '#sm_two', '#del_two'],
-          { aMain: 0, bMain: 1, aDel: 0, bDel: 0 },
-          's4,s1',
-          'sd1,s3,sd2',
-          ['#del_one', '#sm_two', '#del_two'],
-          ['#del_one', '#sm_two', '#del_two'],
+          's4,s1', { aMain: 0, bMain: 1 }, 's3,s4,s1', { aMain: 0, bMain: 1 },
+          's4,s1', 1, false,
+          ['#sm_two', '#del_one', '#del_two'],
+          ['#sm_two', '#del_one', '#del_two'],
         ]
-      )
-    }
-
-    // 16. Pending overlay dragged to middle against an OLDER build showing the row (no drop, no was)
-    //     over 12 alternating rounds on both keys: bounded writes, middle rank preserved, version stays 1.
-    {
-      const mkTab = older => {
-        const t = orderWorld({ older })
-        t.smReply._waits = null
-        t.makeItem('t3', '#sm_three', '#sm_three\n#todo third todo', { todo: true, saved_id: 's4' })
-        t.makeItem('d1', '#del_one', '#del_one\n#todo delegated one', { todo: true, saved_id: 'sd1', state: { list: 'delegated' } })
-        t.makeItem('d2', '#del_two', '#del_two\n#todo delegated two', { todo: true, saved_id: 'sd2', state: { list: 'delegated' } })
-        const wDel = t.addWidget('w_del', { delegated: true })
-        t.pinned._global_store._todoer = { '#todo': 's4,s3,s1', delegated: 'sd1,sd2', version: 1 }
-        t.octx.__render(t.getWidget(), t.pinned)
-        t.octx.__render(wDel, t.pinned)
-        t.flush()
-        t.saveNow('save.w1.#todo')
-        t.saveNow('save.w_del.delegated')
-        t.resetSaves()
-        return { t, wDel }
-      }
-      const A = mkTab(false), oldB = mkTab(true)
-      A.t.pending.t2 = { id: 'cmd1', kind: 'delegate' }
-      const writes = { aMain: 0, bMain: 0, aDel: 0, bDel: 0 }
-      let firstAMain = null
-      writes.aMain += runKeySave(A.t, A.t.getWidget(), 'save.w1.#todo')
-      writes.aDel += runKeySave(A.t, A.wDel, 'save.w_del.delegated')
-      firstAMain = A.t.pinned._global_store._todoer?.['#todo']
-      A.t.drag(A.wDel, ['d1', 't2', 'd2'], 't2')
-      const beforeDragSave = A.t.getSaves()
-      A.t.saveNow('save.w_del.delegated')
-      writes.aDel += A.t.getSaves() - beforeDragSave
-      for (let r = 0; r < 12; r++) {
-        deliverStore(A.t, oldB.t)
-        writes.bMain += runKeySave(oldB.t, oldB.t.getWidget(), 'save.w1.#todo')
-        writes.bDel += runKeySave(oldB.t, oldB.wDel, 'save.w_del.delegated')
-        deliverStore(oldB.t, A.t)
-        writes.aMain += runKeySave(A.t, A.t.getWidget(), 'save.w1.#todo')
-        writes.aDel += runKeySave(A.t, A.wDel, 'save.w_del.delegated')
-      }
-      check(
-        'departed order: pending overlay against older build showing the row settles in bounded writes with middle rank preserved over 12 rounds',
-        [
-          firstAMain,
-          writes,
-          A.t.pinned._global_store._todoer?.['#todo'],
-          A.t.pinned._global_store._todoer?.delegated,
-          A.t.rowNames(A.wDel),
-          A.t.pinned._global_store._todoer?.version,
-          _order_blocked({ version: A.t.pinned._global_store._todoer?.version }),
-          Object.keys(oldB.t.pinned.store._todoer?.was ?? {}).length,
-        ],
-        ['s4,s1', { aMain: 1, bMain: 1, aDel: 2, bDel: 0 }, 's3,s4,s1', 'sd1,s3,sd2', ['#del_one', '#sm_two', '#del_two'], 1, false, 0]
       )
     }
 
@@ -38994,23 +41856,23 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       wb.saveNow('save.w1.#todo')
       const afterDeferred = [afterDeferredRows, wb.pinned._global_store._todoer?.['#todo'], wb.getSaves()]
 
-      // (B2) Later save with `was` already set: item moves from sibling w_work to w_home (same key 'delegated');
+      // (B2) Later save with `was` already set: item moves from sibling w_work to w_home (shared explicit main key);
       //      w_home's redraw was deferred by press & released via REAL _run_deferred_renders; w_work's save runs
       //      BEFORE w_home's timer -> _renderOwed keeps sw2 in stored order (without _renderOwed, sw2 is dropped!)
       const ws = orderWorld()
       ws.smReply._waits = null
-      const wWork = ws.addWidget('w_work', { delegated: true, tags: ['#work'] })
-      const wHome = ws.addWidget('w_home', { delegated: true, tags: ['#home'] })
-      ws.makeItem('wa', '#work_a', '#work_a\n#todo #work A', { tags: ['#todo', '#work'], saved_id: 'sw1', state: { list: 'delegated' } })
-      const workB = ws.makeItem('wb', '#work_b', '#work_b\n#todo #work B', { tags: ['#todo', '#work'], saved_id: 'sw2', state: { list: 'delegated' } })
-      ws.makeItem('ha', '#home_a', '#home_a\n#todo #home A', { tags: ['#todo', '#home'], saved_id: 'sh1', state: { list: 'delegated' } })
-      ws.makeItem('hb', '#home_b', '#home_b\n#todo #home B', { tags: ['#todo', '#home'], saved_id: 'sh2', state: { list: 'delegated' } })
-      ws.pinned._global_store._todoer = { delegated: 'sw1,sh1,sw2,sh2', version: 1 }
+      const wWork = ws.addWidget('w_work', { tags: ['#work'], storage_key: 'shared_main' })
+      const wHome = ws.addWidget('w_home', { tags: ['#home'], storage_key: 'shared_main' })
+      ws.makeItem('wa', '#work_a', '#work_a\n#todo #work A', { tags: ['#todo', '#work'], saved_id: 'sw1' })
+      const workB = ws.makeItem('wb', '#work_b', '#work_b\n#todo #work B', { tags: ['#todo', '#work'], saved_id: 'sw2' })
+      ws.makeItem('ha', '#home_a', '#home_a\n#todo #home A', { tags: ['#todo', '#home'], saved_id: 'sh1' })
+      ws.makeItem('hb', '#home_b', '#home_b\n#todo #home B', { tags: ['#todo', '#home'], saved_id: 'sh2' })
+      ws.pinned._global_store._todoer = { shared_main: 'sw1,sh1,sw2,sh2', version: 1 }
       ws.octx.__render(ws.getWidget(), ws.pinned)
       ws.octx.__render(wWork, ws.pinned)
       ws.octx.__render(wHome, ws.pinned)
       ws.flush()
-      ws.saveNow('save.w_work.delegated')
+      ws.saveNow('save.w_work.shared_main')
       ws.resetSaves()
       // workB moves from #work to #home; w_home's render is deferred by a press, then released (timer not yet run)
       workB.tags = ['#todo', '#home']; workB.tags_visible = ['#todo', '#home']
@@ -39023,12 +41885,12 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       const wWorkSave = ws.octx.setTimeout // timers now hold [__render(wHome), save(wWork)] — trigger wWork's save first
       void wWorkSave
       wWork.querySelector('.list').sortable.save()
-      ws.saveNow('save.w_work.delegated')
-      const siblingGapStored = ws.pinned._global_store._todoer?.delegated
+      ws.saveNow('save.w_work.shared_main')
+      const siblingGapStored = ws.pinned._global_store._todoer?.shared_main
       const siblingGapWrites = ws.getSaves()
       ws.flush() // runs deferred __render(wHome) (clears _renderOwed, draws workB in middle of wHome) + saves
-      ws.saveNow('save.w_home.delegated')
-      const siblingAfter = [siblingGapStored, siblingGapWrites, ws.rowNames(wHome), ws.pinned._global_store._todoer?.delegated]
+      ws.saveNow('save.w_home.shared_main')
+      const siblingAfter = [siblingGapStored, siblingGapWrites, ws.rowNames(wHome), ws.pinned._global_store._todoer?.shared_main]
 
       // (C) Catch-up applies a #todo's text and an agent write stamp before _on_item_change / delayed render
       //     (using the REAL reply parser and REAL _waits, not stubbed stand-ins)
@@ -40000,6 +42862,609 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         }
       )
     }
+
+    // 11. Body partial-list synchronous residual row-anchor correction (row_anchor brief one):
+    //     uses the real __render world and write spy above; asserts surviving row position and
+    //     exact scroll writes separately, plus zero writes after advancing the fake clock by
+    //     16 ms and 250 ms
+    {
+      const ROW_H = 26
+      const round2 = v => (v == null ? null : Math.round(v * 100) / 100)
+      const rowAnchorWorld = ({
+        count = 12,
+        pageTop = 700,
+        widgetPageTop = 850,
+        listOffsetTop = 0,
+        scroll = 938,
+        baseAfterList = 2000,
+        scrollHeightOverride = undefined,
+        clientHeight = 844,
+        innerHeight = 844,
+        innerWidth = 430,
+        docWidth = 430,
+        vpHeight = 844,
+        vpWidth = 430,
+        vpOffsetTop = 0,
+        vpOffsetLeft = 0,
+        vpScale = 1,
+        hasVV = true,
+        hasPageTop = true,
+        scrollerMode = 'body',
+        scrollerModeProp = undefined,
+        routeReady = true,
+        visibilityState = 'visible',
+        hitTest = true,
+        widgetOptions = {},
+        extraTags = [],
+      } = {}) => {
+        const w = orderWorld({ fakeClock: true, scrollerMode })
+        w.removeItem('t1')
+        w.removeItem('r1')
+        w.removeItem('t2')
+        const wg = w.getWidget()
+        w.pinned.store[wg.id] = { options: { ...widgetOptions } }
+        const tags = ['#todo', ...extraTags]
+        const ids = []
+        for (let i = 0; i < count; i++) {
+          const id = `r${i}`
+          const it = w.makeItem(id, `#ra_${i}`, `#ra_${i}\n${tags.join(' ')} task ${i}`, {
+            todo: true,
+            saved_id: `s_${id}`,
+            tags,
+            state: widgetOptions.delegated ? { list: 'delegated' } : null,
+          })
+          if (widgetOptions.snoozed) it._global_store = { _todoer: { snoozed: w.getNow() + 86_400_000 } }
+          ids.push(id)
+        }
+        const storageKey = widgetOptions.tags
+          ? ['#todo', ...String(widgetOptions.tags).split(',').map(s => s.trim()).filter(Boolean)].sort().join(',')
+          : '#todo'
+        w.pinned._global_store._todoer = { [storageKey]: ids.map(id => `s_${id}`).join(','), version: 1 }
+
+        let widgetRectReads = 0
+        let listRectReads = 0
+        let rowRectReads = 0
+        let armedNativeComp = 0
+        let onAppendList = null
+        let curListOffset = listOffsetTop
+        let curScrollHeightOverride = scrollHeightOverride
+        let curClientHeight = clientHeight
+        let curRouteReady = routeReady
+        let routeReadyCalls = 0
+        let modalOpen = false
+
+        const activeScroll = () => (scrollerMode == 'alt' ? w.getAltScroll() : w.getScroll())
+        const rawListHeight = () => {
+          const l = wg.querySelector('.list')
+          return l ? l.children.length * ROW_H : 0
+        }
+        const rawRowBox = row => {
+          const parent = row.parentElement
+          if (!parent || !parent._cls.has('list')) return { top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 }
+          const idx = parent.children.indexOf(row)
+          const top = wg._pageTop + curListOffset + idx * ROW_H - activeScroll()
+          return { top, bottom: top + ROW_H, left: 20, right: 410, width: 390, height: ROW_H }
+        }
+        const rawRowTop = id => {
+          const l = wg.querySelector('.list')
+          const row = l?.children.find(c => c.getAttribute('data-id') === id)
+          return row ? rawRowBox(row).top : null
+        }
+
+        const origCreate = w.octx.document.createElement
+        w.octx.document.createElement = tag => {
+          const el = origCreate(tag)
+          const origClosest = el.closest.bind(el)
+          el.closest = sel => {
+            if (sel == '.list-item-container') {
+              for (let cur = el; cur; cur = cur.parentElement) if (cur._cls.has('list-item-container')) return cur
+              return null
+            }
+            if (sel == '.editor') {
+              for (let cur = el; cur; cur = cur.parentElement) if (cur._cls.has('editor')) return cur
+              return null
+            }
+            return origClosest(sel)
+          }
+          el._rect = n => {
+            if (n._cls.has('list')) {
+              listRectReads++
+              const h = n.children.length * ROW_H
+              const top = wg._pageTop + curListOffset - activeScroll()
+              return { top, bottom: top + h, left: 20, right: 410, width: 390, height: h }
+            }
+            if (n._cls.has('list-item-container')) {
+              rowRectReads++
+              return rawRowBox(n)
+            }
+            return { top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 }
+          }
+          return el
+        }
+
+        wg._pageTop = widgetPageTop
+        wg._rect = n => {
+          widgetRectReads++
+          n._onRect?.(n)
+          const h = curListOffset + w.computedHeight(n)
+          const top = n._pageTop - activeScroll()
+          return { top, bottom: top + h, left: 20, right: 410, width: 390, height: h }
+        }
+        const origAppend = wg.appendChild.bind(wg)
+        wg.appendChild = c => {
+          const out = origAppend(c)
+          if (c._cls.has('list')) {
+            if (armedNativeComp) {
+              const delta = armedNativeComp
+              armedNativeComp = 0
+              w.scrollBy(delta)
+            }
+            onAppendList?.(c)
+          }
+          return out
+        }
+
+        Object.defineProperty(w.body, 'scrollHeight', {
+          configurable: true,
+          get: () => (curScrollHeightOverride !== undefined ? curScrollHeightOverride : baseAfterList + rawListHeight()),
+        })
+        Object.defineProperty(w.body, 'clientHeight', {
+          configurable: true,
+          get: () => curClientHeight,
+        })
+
+        w.octx.document.visibilityState = visibilityState
+        w.octx.document.documentElement = { clientWidth: docWidth }
+        const overlayEl = new OrderElem('div')
+        overlayEl.className = 'sync-sign'
+        if (hitTest === true) {
+          w.octx.document.elementFromPoint = (x, y) => {
+            const l = wg.querySelector('.list')
+            if (!l) return null
+            for (const row of l.children) {
+              const r = rawRowBox(row)
+              if (x >= r.left && x <= r.right && y >= r.top && y < r.bottom) return row.children[0] ?? row
+            }
+            return null
+          }
+        } else if (hitTest === 'overlay') {
+          w.octx.document.elementFromPoint = () => overlayEl
+        }
+
+        w.win.innerHeight = innerHeight
+        w.win.innerWidth = innerWidth
+        w.win.visualViewport = hasVV
+          ? { offsetTop: vpOffsetTop, offsetLeft: vpOffsetLeft, height: vpHeight, width: vpWidth, scale: vpScale }
+          : null
+        if (hasPageTop) w.win._page_top = () => pageTop
+        w.win._scroller_mode = scrollerModeProp !== undefined ? scrollerModeProp : (scrollerMode == 'alt' ? 'page' : 'body')
+        if (curRouteReady !== 'absent') w.win._body_row_anchor_ready = () => { routeReadyCalls++; return curRouteReady }
+        w.win._modal_visible = () => modalOpen
+        w.win._popstate_scroll_pending = false
+        w.win._editor_change_pending = false
+        w.win._last_reader_scroll_time = 0
+        w.win._todoer_windows = { hold: null }
+
+        // Initial draw to establish prior widget._storage_key and DOM .list, then settle
+        w.octx.__render(wg, w.pinned)
+        w.flush()
+        w.setScroll(scroll)
+        w.advance(1000)
+        w.resetScrollWrites()
+        widgetRectReads = listRectReads = rowRectReads = 0
+
+        const insertAtHead = (id = 'new_top') => {
+          const it = w.makeItem(id, `#ra_${id}`, `#ra_${id}\n${tags.join(' ')} inserted at head`, {
+            todo: true,
+            saved_id: `s_${id}`,
+            tags,
+            state: widgetOptions.delegated ? { list: 'delegated' } : null,
+          })
+          if (widgetOptions.snoozed) it._global_store = { _todoer: { snoozed: w.getNow() + 86_400_000 } }
+          return it
+        }
+        const insertAtTail = (id = 'new_tail') => {
+          const it = w.makeItem(id, `#ra_${id}`, `#ra_${id}\n${tags.join(' ')} inserted at tail`, {
+            todo: true,
+            saved_id: `s_${id}`,
+            tags,
+            state: widgetOptions.delegated ? { list: 'delegated' } : null,
+          })
+          if (widgetOptions.snoozed) it._global_store = { _todoer: { snoozed: w.getNow() + 86_400_000 } }
+          const cur = w.pinned._global_store._todoer[storageKey]
+          w.pinned._global_store._todoer[storageKey] = cur ? `${cur},s_${id}` : `s_${id}`
+          return it
+        }
+        const removeRow = id => {
+          w.removeItem(id)
+          const cur = (w.pinned._global_store._todoer[storageKey] ?? '').split(',').filter(s => s && s !== `s_${id}`)
+          w.pinned._global_store._todoer[storageKey] = cur.join(',')
+        }
+        const setOrder = orderedIds => {
+          w.pinned._global_store._todoer[storageKey] = orderedIds.map(id => `s_${id}`).join(',')
+        }
+
+        const measure = (trackIds, mutateFn, { nativeComp = 0 } = {}) => {
+          const tracked = Array.isArray(trackIds) ? trackIds : [trackIds]
+          const before = Object.fromEntries(tracked.map(id => [id, rawRowTop(id)]))
+          w.resetScrollWrites()
+          widgetRectReads = listRectReads = rowRectReads = routeReadyCalls = 0
+          armedNativeComp = nativeComp
+          mutateFn?.()
+          w.octx.__render(wg, w.pinned)
+          armedNativeComp = 0
+          const reads = { widget: widgetRectReads, list: listRectReads, row: rowRectReads, routeReady: routeReadyCalls }
+          const writes = w.getScrollWrites()
+          const altWrites = w.getAltScrollWrites()
+          const scrollAfter = round2(w.getScroll())
+          const after0 = Object.fromEntries(tracked.map(id => [id, rawRowTop(id)]))
+          const timers = w.activeTimers()
+          w.resetScrollWrites()
+          w.flush()
+          w.advance(16)
+          w.flush()
+          const writes16 = w.getScrollWrites()
+          const after16 = Object.fromEntries(tracked.map(id => [id, rawRowTop(id)]))
+          w.resetScrollWrites()
+          w.advance(250)
+          w.flush()
+          const writes250 = w.getScrollWrites()
+          const after250 = Object.fromEntries(tracked.map(id => [id, rawRowTop(id)]))
+          const posDeltas = Object.fromEntries(
+            tracked.map(id => [
+              id,
+              before[id] == null || after0[id] == null
+                ? null
+                : [round2(after0[id] - before[id]), round2(after16[id] - before[id]), round2(after250[id] - before[id])],
+            ])
+          )
+          return {
+            posDeltas: Array.isArray(trackIds) ? posDeltas : posDeltas[trackIds],
+            writes: writes.map(round2),
+            laterWrites: [writes16.map(round2), writes250.map(round2)],
+            altWrites: altWrites.map(round2),
+            scrollAfter,
+            timers,
+            reads,
+          }
+        }
+
+        return {
+          w,
+          wg,
+          ids,
+          rawRowTop,
+          insertAtHead,
+          insertAtTail,
+          removeRow,
+          setOrder,
+          measure,
+          setListOffset: v => { curListOffset = v },
+          setScrollHeightOverride: v => { curScrollHeightOverride = v },
+          setClientHeight: v => { curClientHeight = v },
+          setRouteReady: v => { curRouteReady = v },
+          setModalOpen: v => { modalOpen = v },
+          setOnAppendList: fn => { onAppendList = fn },
+          getReads: () => ({ widget: widgetRectReads, list: listRectReads, row: rowRectReads }),
+          resetReads: () => { widgetRectReads = listRectReads = rowRectReads = 0 },
+        }
+      }
+
+      // Case 1 (positive): insert above clipped topmost intersecting row (r3: top -10, bottom +16)
+      {
+        const s = rowAnchorWorld()
+        const m = s.measure(['r3', 'r4'], () => s.insertAtHead('new_top'))
+        check(
+          'row anchor: insert above clipped topmost intersecting row holds row and lower rows with single +26 write and zero later writes',
+          [m.posDeltas.r3, m.posDeltas.r4, m.writes, m.laterWrites, m.scrollAfter, m.timers],
+          [[0, 0, 0], [0, 0, 0], [26], [[], []], 964, 0]
+        )
+      }
+
+      // Case 2 (positive): remove above clipped topmost intersecting row
+      {
+        const s = rowAnchorWorld()
+        const m = s.measure(['r3', 'r4'], () => s.removeRow('r0'))
+        check(
+          'row anchor: remove above clipped topmost intersecting row holds row with single -26 write and zero later writes',
+          [m.posDeltas.r3, m.posDeltas.r4, m.writes, m.laterWrites, m.scrollAfter, m.timers],
+          [[0, 0, 0], [0, 0, 0], [-26], [[], []], 912, 0]
+        )
+      }
+
+      // Case 3 (positive): insert above row starting at exact visible top (r3: top 0, bottom +26)
+      {
+        const s = rowAnchorWorld({ scroll: 928 })
+        const m = s.measure('r3', () => s.insertAtHead('new_top'))
+        check(
+          'row anchor: insert above row starting at exact visible top holds row with single +26 write',
+          [s.rawRowTop('r3'), m.posDeltas, m.writes, m.laterWrites, m.scrollAfter, m.timers],
+          [0, [0, 0, 0], [26], [[], []], 954, 0]
+        )
+      }
+
+      // Case 4 (positive): browser native partial compensation (+19 of +26 -> residual +7 on current scroll)
+      {
+        const s = rowAnchorWorld()
+        const m = s.measure('r3', () => s.insertAtHead('new_top'), { nativeComp: 19 })
+        check(
+          'row anchor: native partial compensation writes only remaining residual onto current Body scroll',
+          [m.posDeltas, m.writes, m.laterWrites, m.scrollAfter, m.timers],
+          [[0, 0, 0], [7], [[], []], 964, 0]
+        )
+      }
+
+      // Case 5 (positive): clamp to _page_top() (only 10 px available above _page_top)
+      {
+        const s = rowAnchorWorld({ pageTop: 928, scroll: 938 })
+        const m = s.measure('r3', () => s.removeRow('r0'))
+        check(
+          'row anchor: clamp to _page_top() writes only available delta without entering padding',
+          [m.posDeltas, m.writes, m.laterWrites, m.scrollAfter, m.timers],
+          [[-16, -16, -16], [-10], [[], []], 928, 0]
+        )
+      }
+
+      // Case 6 (positive): clamp to scrollHeight - clientHeight (only 6 px headroom at bottom)
+      {
+        const s = rowAnchorWorld({ scroll: 938, scrollHeightOverride: 938 + 844 + 6 })
+        const m = s.measure('r3', () => s.insertAtHead('new_top'))
+        check(
+          'row anchor: clamp to scrollHeight - clientHeight writes only available delta without overscroll',
+          [m.posDeltas, m.writes, m.laterWrites, m.scrollAfter, m.timers],
+          [[20, 20, 20], [6], [[], []], 944, 0]
+        )
+      }
+
+      // Case 7 (positive): 200-row list with elementFromPoint hit uses O(1) row geometry reads
+      {
+        const s = rowAnchorWorld({ count: 200, scroll: 850 + 120 * ROW_H + 10, baseAfterList: 4000, hitTest: true })
+        const m = s.measure('r120', () => s.insertAtHead('new_top'))
+        check(
+          'row anchor: 200-row list locates anchor via elementFromPoint hit in O(1) row reads and holds position',
+          [m.posDeltas, m.writes, m.laterWrites, m.reads.row > 0 && m.reads.row <= 5, m.timers],
+          [[0, 0, 0], [26], [[], []], true, 0]
+        )
+      }
+
+      // Case 8 (positive): 200-row list without hit (overlay/no elementFromPoint) uses O(log N) binary search
+      {
+        const s = rowAnchorWorld({ count: 200, scroll: 850 + 120 * ROW_H + 10, baseAfterList: 4000, hitTest: 'overlay' })
+        const m = s.measure('r120', () => s.insertAtHead('new_top'))
+        check(
+          'row anchor: 200-row list falls back to O(log N) binary search when hit test misses and holds position',
+          [m.posDeltas, m.writes, m.laterWrites, m.reads.row > 0 && m.reads.row <= 15, m.timers],
+          [[0, 0, 0], [26], [[], []], true, 0]
+        )
+      }
+
+      // Case 9 (control): native full compensation (+26) and sub-1px residual (+0.6) write nothing
+      {
+        const sFull = rowAnchorWorld()
+        const mFull = sFull.measure('r3', () => sFull.insertAtHead('new_top'), { nativeComp: 26 })
+        const sSub = rowAnchorWorld()
+        const mSub = sSub.measure('r3', () => sSub.insertAtHead('new_top'), { nativeComp: 25.4 })
+        check(
+          'row anchor: native full compensation and sub-1px residual produce zero writes',
+          [mFull.posDeltas, mFull.writes, mFull.laterWrites, mSub.posDeltas, mSub.writes, mSub.laterWrites],
+          [[0, 0, 0], [], [[], []], [0.6, 0.6, 0.6], [], [[], []]]
+        )
+      }
+
+      // Case 10 (control): removing clipped topmost anchor (r3) abstains and NEVER switches to r4
+      {
+        const s = rowAnchorWorld()
+        const m = s.measure('r4', () => s.removeRow('r3'))
+        check(
+          'row anchor: removing clipped topmost anchor abstains and never switches to next on-screen row',
+          [m.posDeltas, m.writes, m.laterWrites, m.scrollAfter, m.timers],
+          [[-26, -26, -26], [], [[], []], 938, 0]
+        )
+      }
+
+      // Case 11 (control): duplicate anchor ID before or after rebuild abstains without switching
+      {
+        const sBefore = rowAnchorWorld()
+        const dupBefore = sBefore.w.octx.document.createElement('div')
+        dupBefore.className = 'list-item-container'
+        dupBefore.setAttribute('data-id', 'r3')
+        sBefore.wg.querySelector('.list').appendChild(dupBefore)
+        const mBefore = sBefore.measure('r4', () => sBefore.insertAtHead('new_top'))
+
+        const sAfter = rowAnchorWorld()
+        sAfter.setOnAppendList(listEl => {
+          const dup = sAfter.w.octx.document.createElement('div')
+          dup.className = 'list-item-container'
+          dup.setAttribute('data-id', 'r3')
+          listEl.appendChild(dup)
+        })
+        const mAfter = sAfter.measure('r4', () => sAfter.insertAtHead('new_top'))
+        check(
+          'row anchor: duplicate anchor ID before or after rebuild abstains',
+          [mBefore.writes, mBefore.laterWrites, mAfter.writes, mAfter.laterWrites],
+          [[], [[], []], [], [[], []]]
+        )
+      }
+
+      // Case 12 (control): survivor crossing anchor upward (r6 -> head) or downward (r1 -> tail) abstains
+      {
+        const sUp = rowAnchorWorld()
+        const upOrder = ['r6', ...sUp.ids.filter(id => id !== 'r6')]
+        const mUp = sUp.measure('r3', () => sUp.setOrder(upOrder))
+
+        const sDown = rowAnchorWorld()
+        const downOrder = [...sDown.ids.filter(id => id !== 'r1'), 'r1']
+        const mDown = sDown.measure('r3', () => sDown.setOrder(downOrder))
+        check(
+          'row anchor: survivor crossing anchor upward or downward abstains',
+          [mUp.posDeltas, mUp.writes, mUp.laterWrites, mDown.posDeltas, mDown.writes, mDown.laterWrites],
+          [[26, 26, 26], [], [[], []], [-26, -26, -26], [], [[], []]]
+        )
+      }
+
+      // Case 13 (control): insert and remove below anchor write nothing despite list height change
+      {
+        const sIns = rowAnchorWorld()
+        const mIns = sIns.measure('r3', () => sIns.insertAtTail('new_tail'))
+        const sRem = rowAnchorWorld()
+        const mRem = sRem.measure('r3', () => sRem.removeRow('r11'))
+        check(
+          'row anchor: insert and remove below anchor write nothing despite list height change',
+          [mIns.posDeltas, mIns.writes, mIns.laterWrites, mRem.posDeltas, mRem.writes, mRem.laterWrites],
+          [[0, 0, 0], [], [[], []], [0, 0, 0], [], [[], []]]
+        )
+      }
+
+      // Case 14 (control): list top on screen (both plain and widget top < 0 with list top > 0 via dnd_row offset)
+      {
+        const sPlain = rowAnchorWorld({ scroll: 800 }) // widget & list top = +50
+        const mPlain = sPlain.measure('r0', () => sPlain.insertAtHead('new_top'))
+        const sDnd = rowAnchorWorld({ widgetPageTop: 850, listOffsetTop: 40, scroll: 870 }) // widget top -20, list top +20
+        const mDnd = sDnd.measure('r0', () => sDnd.insertAtHead('new_top'))
+        check(
+          'row anchor: list top on screen (including widget top < 0 from dnd_row above list) abstains',
+          [mPlain.writes, mPlain.laterWrites, mDnd.writes, mDnd.laterWrites],
+          [[], [[], []], [], [[], []]]
+        )
+      }
+
+      // Case 15 (control): wholly above Body list keeps existing compensation without doubling & holds while scrolling
+      {
+        const sRest = rowAnchorWorld({ scroll: 1400 }) // widget bottom 1162 - 1400 = -238 <= 0
+        const mRest = sRest.measure('r0', () => sRest.removeRow('r0'))
+        const sScroll = rowAnchorWorld({ scroll: 1400 })
+        sScroll.w.emitTouch('touchstart', 1)
+        const mScroll = sScroll.measure('r0', () => sScroll.removeRow('r0'))
+        const heldDuring = sScroll.wg.hasAttribute('data-height-held')
+        sScroll.w.emitTouch('touchend', 0)
+        sScroll.w.advance(200)
+        const releaseWrites = sScroll.w.getScrollWrites()
+        check(
+          'row anchor: wholly above Body list keeps existing compensation without doubling and holds height while scrolling',
+          [mRest.writes, mRest.laterWrites, mScroll.writes, heldDuring, releaseWrites],
+          [[-26], [[], []], [], true, [-26]]
+        )
+      }
+
+      // Named veto helper: runs one row-anchor rebuild and checks zero writes/laterWrites plus
+      // optional pre-walk read, scroll, alt-scroller, and route-readiness invariants
+      const checkVetos = (title, cases) => {
+        const actual = {}
+        const expected = {}
+        for (const [name, { opts, setup, mutate = s => s.insertAtHead('new_top'), track = 'r3', zeroRowReads = true, checkScroll = false, checkAlt = false, zeroRouteCalls = false, checkShift = false }] of cases) {
+          const s = rowAnchorWorld(opts)
+          setup?.(s)
+          const m = s.measure(track, () => mutate(s))
+          const a = [m.writes, m.laterWrites]
+          const e = [[], [[], []]]
+          if (zeroRowReads) { a.push(m.reads.row); e.push(0) }
+          if (checkScroll) { a.push(m.scrollAfter); e.push(opts?.scroll ?? 938) }
+          if (checkAlt) { a.push(m.altWrites); e.push([]) }
+          if (zeroRouteCalls) { a.push(m.reads.routeReady); e.push(0) }
+          if (checkShift) { a.push(m.posDeltas); e.push([26, 26, 26]) }
+          actual[name] = a
+          expected[name] = e
+        }
+        check(title, actual, expected)
+      }
+
+      // Case 16: scope exclusions (Page, snoozed, delegated, storage key change, first draw, hidden, multi-column, held, on-screen/below-viewport)
+      checkVetos(
+        'row anchor: scope exclusions and below-viewport lists abstain without scanning rows or notebook',
+        [
+          ['page', { opts: { scrollerMode: 'alt' }, checkAlt: true }],
+          ['snoozed', { opts: { widgetOptions: { snoozed: true } } }],
+          ['delegated', { opts: { widgetOptions: { delegated: true } } }],
+          ['storageKey', { opts: { extraTags: ['#work'] }, setup: s => {
+            s.w.pinned.store[s.wg.id] = { options: { tags: '#work' } }
+            s.w.pinned._global_store._todoer['#todo,#work'] = s.ids.map(id => `s_${id}`).join(',')
+          } }],
+          ['firstDraw', { setup: s => { delete s.wg._storage_key } }],
+          ['hiddenCol', { setup: s => s.w.column.classList.add('hidden') }],
+          ['folded', { setup: s => s.w.superContainer.classList.add('hidden') }],
+          ['multiCol', { setup: s => s.w.column.classList.add('multi-column') }],
+          ['held', { setup: s => { s.wg._heightHeld = true } }],
+          ['onScreen', { opts: { scroll: 800 }, track: 'r0', zeroRouteCalls: true }],
+          ['belowViewport', { opts: { widgetPageTop: 1900, scroll: 700 }, track: 'r0', zeroRouteCalls: true }],
+        ]
+      )
+
+      // Case 17: bounds abstentions (padding, at _page_top removing, overscroll, unknown bounds)
+      checkVetos(
+        'row anchor: bounds abstentions (padding, at _page_top, overscroll, unknown bounds) write nothing',
+        [
+          ['inPadding', { opts: { pageTop: 950, scroll: 938 }, checkScroll: true }],
+          ['atPageTop', { opts: { pageTop: 938, scroll: 938 }, mutate: s => s.removeRow('r0'), zeroRowReads: false, checkScroll: true }],
+          ['overscroll', { opts: { scroll: 938, scrollHeightOverride: 938 + 844 - 5 }, mutate: s => s.removeRow('r0'), checkScroll: true }],
+          ['noPageTop', { opts: { hasPageTop: false } }],
+          ['zeroClientH', { opts: { clientHeight: 0 } }],
+          ['nanScrollH', { opts: { scrollHeightOverride: NaN } }],
+        ]
+      )
+
+      // Case 18: viewport, zoom, keyboard, and mid-render viewport stability abstentions
+      checkVetos(
+        'row anchor: viewport, zoom, keyboard, and mid-render viewport changes abstain',
+        [
+          ['pinchScale', { opts: { vpScale: 1.5 } }],
+          ['offsetTop', { opts: { vpOffsetTop: 20 } }],
+          ['widthMismatch', { opts: { docWidth: 430, vpWidth: 320 } }],
+          ['keyboardShort', { opts: { innerHeight: 844, vpHeight: 500 } }],
+          ['missingVVZeroH', { opts: { hasVV: false, innerHeight: 0 } }],
+          ['missingVVFiniteH', { opts: { hasVV: false, innerHeight: 844 }, checkShift: true }],
+          ['midHeight', { zeroRowReads: false, setup: s => s.setOnAppendList(() => { s.w.win.visualViewport.height = 840 }) }],
+          ['midWidthAndDoc', { zeroRowReads: false, checkShift: true, setup: s => s.setOnAppendList(() => {
+            s.w.win.visualViewport.width = 390
+            s.w.octx.document.documentElement.clientWidth = 390
+          }) }],
+          ['midOffsetLeft', { zeroRowReads: false, checkShift: true, setup: s => s.setOnAppendList(() => {
+            s.w.win.visualViewport.offsetLeft = 0.75
+          }) }],
+        ]
+      )
+
+      // Case 19: route readiness, input/gesture/hold, field/modal/hidden/navigation, and mid-render eligibility vetoes
+      checkVetos(
+        'row anchor: route readiness, gesture/press/drag/hold, field/modal/hidden/nav, and mid-render vetoes abstain',
+        [
+          ['routeAbsent', { opts: { routeReady: 'absent' } }],
+          ['routeFalse', { opts: { routeReady: false } }],
+          ['finger', { setup: s => s.w.emitTouch('touchstart', 1) }],
+          ['coast', { setup: s => s.w.emitScroll(s.w.body) }],
+          ['recentReaderScroll', { setup: s => { s.w.win._last_reader_scroll_time = s.w.getNow() - 200 } }],
+          ['touchPress', { setup: s => { s.wg.querySelector('.list')._todoer_touch_press = true } }],
+          ['disarmedTouch', { setup: s => { s.w.win._todoer_touch_watch = { disarmed: true } } }],
+          ['dragOrder', { setup: s => { s.wg._orderAfterDrag = [...s.ids] } }],
+          ['recentRelease', { setup: s => {
+            const relList = s.wg.querySelector('.list')
+            relList.sortable.options.onChoose({})
+            relList.sortable.options.onUnchoose({ to: relList, item: relList.children[3] })
+            s.w.advance(100)
+          } }],
+          ['holdWin', { setup: s => { s.w.win._todoer_windows = { hold: () => {} } } }],
+          ['holdSolo', { setup: s => { s.w.win._todoer_scroll_hold = () => {} } }],
+          ['textarea', { setup: s => { s.w.octx.document.activeElement = { tagName: 'TEXTAREA' } } }],
+          ['editorDiv', { setup: s => { s.w.octx.document.activeElement = { tagName: 'DIV', closest: sel => (sel == '.editor' ? {} : null) } } }],
+          ['modal', { setup: s => s.setModalOpen(true) }],
+          ['hiddenPage', { opts: { visibilityState: 'hidden' } }],
+          ['popstate', { setup: s => { s.w.win._popstate_scroll_pending = true } }],
+          ['debounce', { setup: s => { s.w.win._editor_change_pending = true } }],
+          ['midPopstate', { zeroRowReads: false, checkShift: true, setup: s => s.setOnAppendList(() => { s.w.win._popstate_scroll_pending = true }) }],
+          ['midRouteFalse', { zeroRowReads: false, checkShift: true, setup: s => s.setOnAppendList(() => { s.setRouteReady(false) }) }],
+          ['midModal', { zeroRowReads: false, checkShift: true, setup: s => s.setOnAppendList(() => { s.setModalOpen(true) }) }],
+          ['midHidden', { zeroRowReads: false, checkShift: true, setup: s => s.setOnAppendList(() => { s.w.octx.document.visibilityState = 'hidden' }) }],
+        ]
+      )
+
+      // Case 20: scroll events perform zero layout reads
+      {
+        const s = rowAnchorWorld()
+        s.resetReads()
+        s.w.emitScroll(s.w.body)
+        s.w.emitScroll(s.w.body)
+        check('row anchor: scroll listener performs zero layout reads', s.getReads(), { widget: 0, list: 0, row: 0 })
+      }
+    }
   }
   // ---- Do-not-disturb mode (per device, localStorage only) -------------------------------------
   {
@@ -40059,7 +43524,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       src.match(/\nconst _BIN_BUTTONS_CSS = `[\s\S]*?\n`\n/)[0] + src.match(/\nconst _ROW_SAVED = [^\n]*\n/)[0] + src.match(/\nconst _row_has = [^\n]*\n/)[0] + src.match(/\nconst _BIN_KEYS = [^\n]*\n/)[0] +
       src.match(/\nconst _ROW_SHORTCUTS = \[[\s\S]*?\n\]\n/)[0] +
       pick([
-        '_snooze_mark', '__render', '_render_todoer_widget', '_rerender_todoer_widgets', '_run_deferred_renders', '_extract_todo_snippet', '_snippet_uses_suffix', '_todo_offset', '_todo_line', '_row_question', '_visible',
+        '_snooze_mark', '_wake_left', '_work_until', '_busy', '__render', '_render_todoer_widget', '_rerender_todoer_widgets', '_run_deferred_renders', '_extract_todo_snippet', '_snippet_uses_suffix', '_todo_offset', '_todo_line', '_row_question', '_visible',
         '_task_state', '_task_list', '_list_of', '_delegated_view', '_snooze', '_unsnooze', '_unsnooze_for_bell', '_start_sweep', '_sweep_step', '_sweep_delay', '_sweep', '_row_can', '_complete_refusal', '_delegate_refusal', '_delete_refusal', '_takeback_refusal', '_task_refusal', '_draft', '_corpus_current', '_resume_hold', '_held',
         '_on_item_change', '_listed', '_on_global_store_change', '_listing_changed', '_window_target', '_selected_item', '_mounted_lists', '_row_sequence', '_bin_row', '_todo_list', '_todo_buttons',
         '_history_can', '_history_url', '_last_change_can', '_draft_word', '_clear_waiting', '_row_beside', '_row_buttons', '_row_goes', '_row_keys', '_row_now', '_row_step', '_selection_now', '_shown_bell', '_sync_marks', '_todo_log_text', '_without_log', '_window_button', '_bin_buttons', '__bin_buttons', '_bin_buttons_room', '_bin_act', '_on_row_key', '_next_listed', '_next_rows', '_select_next', '_delete_listed', '_after_delete', '_merged_order', '_order_kept', '_order_blocked',
@@ -40265,6 +43730,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         _send_on: () => false, _send_linked: () => false, _send_peer: () => null, _send_partner: () => null, _send_press() {},
         _notify_show: f => (cards.push(f), true),
       }
+      const baseEnv = { ...env }
       vm.createContext(env)
       vm.runInContext(dndCode + (realNotifyShow ? '\n' + pick(['_notify_show', '_notify_show_page', '_notify_registration', '_notify_confirmed_worker']).join('\n') : ''), env)
       const render = () => {
@@ -40282,10 +43748,11 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         tasks.get(`save.${w.id}.${key}`)?.()
       }
       return {
-        env, win, body, pinned, todoerItem, mainW, delW, snzW, mkW, addPin, cards, cmds, bus, docListeners,
+        env, win, body, pinned, todoerItem, mainW, delW, snzW, mkW, addPin, cards, cmds, bus, docListeners, tasks,
         makeItem, removeItem: id => { const i = items.findIndex(x => x.id == id); if (i >= 0) items.splice(i, 1); byId.delete(id) }, render, rows, banner, count, btns, saveOrder, timers, getBox: () => box,
         setNow: t => (clock = t), setBox: v => (box = v), saves: () => todoerSaves,
         parses: () => parses, resetParses: () => (parses = 0), eval: s => vm.runInContext(s, env),
+        reeval: (extra = {}) => { const next = { ...baseEnv, ...extra }; vm.createContext(next); vm.runInContext(dndCode, next); return next },
         val: (u = uid) => JSON.parse(bus.map.get(u ? `mindpage_todoer_dnd:${u}` : 'mindpage_todoer_dnd') ?? 'null'),
       }
     }
@@ -42725,6 +46192,102 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         return !w.mainW.querySelector('.list').sortable.options.filter({ type: 'pointerdown', pointerType: 'touch', isPrimary: true })
       })()
 
+      // (g) Haptics on two-finger pair over a row and changed-index cancel: pending press emits [],
+      //     started drag emits ['cancel','medium'] with ZERO 'light' on changed-index cancel and ZERO 'success' on cancelled done-bin drop
+      const hapticDnd = (withHelper) => {
+        const hlog = []
+        if (withHelper) {
+          const h = kind => { hlog.push(kind); return true }
+          h.cancel = () => { hlog.push('cancel') }
+          w.env.window._haptic = h
+        } else {
+          delete w.env.window._haptic
+        }
+        const mList = w.mainW.querySelector('.list')
+        attachFakePrivates(mList)
+        const rB = mList.children.find(el => el.getAttribute('data-id') == 'b')
+        // 1. Pair before onStart -> []
+        emitW('pointerdown', { pointerType: 'touch', pointerId: 10, isPrimary: true, target: rB })
+        mList.sortable.options.filter({ type: 'pointerdown', pointerType: 'touch', isPrimary: true })
+        w.env.Sortable.dragged = rB
+        w.env.Sortable.active = null
+        emitW('pointerdown', { pointerType: 'touch', pointerId: 11, isPrimary: false, target: proseEl })
+        const beforeStart = [...hlog]
+        // 2. Active drag reordered (oldIndex 1 -> newIndex 0) then cancelled by second finger -> ['cancel','medium'] only
+        hlog.length = 0
+        emitW('pointerdown', { pointerType: 'touch', pointerId: 12, isPrimary: true, target: rB })
+        mList.sortable.options.filter({ type: 'pointerdown', pointerType: 'touch', isPrimary: true })
+        mList.sortable._oldIndex = 1
+        mList.sortable.options.onStart({ originalEvent: { type: 'pointerdown', clientX: 40 } })
+        mList.insertBefore(rB, mList.children[0])
+        w.env.Sortable.dragged = rB
+        w.env.Sortable.active = mList.sortable
+        const origDrop = mList.sortable._onDrop
+        mList.sortable._onDrop = ev => {
+          const d = w.env.Sortable.dragged
+          mList.sortable.options.onUnchoose({ item: d, to: mList, originalEvent: ev })
+          mList.sortable.options.onEnd({ item: d, to: mList, oldIndex: 1, newIndex: 0, originalEvent: ev })
+          w.env.Sortable.active = null
+          w.env.Sortable.dragged = null
+        }
+        emitW('pointerdown', { pointerType: 'touch', pointerId: 13, isPrimary: false, target: proseEl })
+        mList.sortable._onDrop = origDrop
+        const afterChangedCancel = [...hlog]
+        // 2b. Active drag in same spot (oldIndex 1 -> newIndex 1) cancelled by second finger -> ['cancel','medium'] only
+        hlog.length = 0
+        emitW('pointerdown', { pointerType: 'touch', pointerId: 120, isPrimary: true, target: rB })
+        mList.sortable.options.filter({ type: 'pointerdown', pointerType: 'touch', isPrimary: true })
+        mList.sortable._oldIndex = 1
+        mList.sortable.options.onStart({ originalEvent: { type: 'pointerdown', clientX: 40 } })
+        w.env.Sortable.dragged = rB
+        w.env.Sortable.active = mList.sortable
+        mList.sortable._onDrop = ev => {
+          const d = w.env.Sortable.dragged
+          mList.sortable.options.onUnchoose({ item: d, to: mList, originalEvent: ev })
+          mList.sortable.options.onEnd({ item: d, to: mList, oldIndex: 1, newIndex: 1, originalEvent: ev })
+          w.env.Sortable.active = null
+          w.env.Sortable.dragged = null
+        }
+        emitW('pointerdown', { pointerType: 'touch', pointerId: 121, isPrimary: false, target: proseEl })
+        mList.sortable._onDrop = origDrop
+        const afterSameSpotCancel = [...hlog]
+        // 2c. Active drag released in same spot (oldIndex 1 -> newIndex 1) -> ['cancel','medium','light']
+        hlog.length = 0
+        emitW('pointerdown', { pointerType: 'touch', pointerId: 122, isPrimary: true, target: rB })
+        mList.sortable.options.filter({ type: 'pointerdown', pointerType: 'touch', isPrimary: true })
+        mList.sortable._oldIndex = 1
+        mList.sortable.options.onStart({ originalEvent: { type: 'pointerdown', clientX: 40 } })
+        w.env.Sortable.dragged = rB
+        w.env.Sortable.active = mList.sortable
+        const endEv = { type: 'touchend' }
+        mList.sortable.options.onUnchoose({ item: rB, to: mList, originalEvent: endEv })
+        mList.sortable.options.onEnd({ item: rB, to: mList, oldIndex: 1, newIndex: 1, originalEvent: endEv })
+        w.env.Sortable.active = null
+        w.env.Sortable.dragged = null
+        const afterSameSpotDrop = [...hlog]
+        // 3. Active drag in doneBin cancelled by second finger -> ['cancel','medium'] only (no 'success')
+        hlog.length = 0
+        emitW('pointerdown', { pointerType: 'touch', pointerId: 14, isPrimary: true, target: rB })
+        mList.sortable.options.filter({ type: 'pointerdown', pointerType: 'touch', isPrimary: true })
+        mList.sortable._oldIndex = 1
+        mList.sortable.options.onStart({ originalEvent: { type: 'pointerdown', clientX: 40 } })
+        doneBin.appendChild(rB)
+        w.env.Sortable.dragged = rB
+        w.env.Sortable.active = mList.sortable
+        emitW('pointerdown', { pointerType: 'touch', pointerId: 15, isPrimary: false, target: proseEl })
+        const afterDoneCancel = [...hlog]
+        delete w.env.window._haptic
+        return [beforeStart, afterChangedCancel, afterSameSpotCancel, afterSameSpotDrop, afterDoneCancel]
+      }
+      check(
+        'haptics two-finger cancel & same-spot drop in mkDnd: pair before start emits [], changed/same-spot/done-bin cancels emit [cancel, medium] only, same-spot drop emits [cancel, medium, light], absent helper safe',
+        [hapticDnd(true), hapticDnd(false)],
+        [
+          [[], ['cancel', 'medium'], ['cancel', 'medium'], ['cancel', 'medium', 'light'], ['cancel', 'medium']],
+          [[], [], [], [], []],
+        ]
+      )
+
       check(
         'two-finger cancel in mkDnd: Page-independent cached watch, _clickable bins/dnd, filter, single cancel, throwing _onDragOver protected, scoped timestamp exemption, hint kept, mouse/pen/unrelated untouched, reclassified+retarget+lost-end recovery',
         {
@@ -43538,6 +47101,543 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           remountAfterCycle: [['k', 't'], '0'],
         }
       )
+    }
+    // Smaller badge: record _push_badge calls, single bound reader, mixed list, read-only hold gap, burst & hash guard
+    {
+      const w = mkDnd({ now: T0 })
+      const calls = []
+      const hook = (...args) => calls.push(args)
+      w.win._push_badge = hook
+      w.env.Notification.permission = 'denied'
+      w.env._notifier_elected = () => false
+      const addTodo = (id, line, state, extra = {}) =>
+        w.makeItem(id, `#${id}\n${line}`, { todo: true, state, ...extra })
+      const par = addTodo('par', '#todo [working] parent', { held: 'agent', reason: 'working', project: true, standing_land: true, surfaced: 0 })
+      const child = addTodo('child', '#todo [proposal] child', { held: 'owner', reason: 'proposal', parent: 's_par', surfaced: 1 })
+      const plain = addTodo('plain', '#todo ordinary', null)
+      addTodo('snz', '#todo snoozed', null, { snoozed: T0 + 600_000 })
+      const del = addTodo('del', '#todo [checkin] delegated', { held: 'agent', reason: 'checkin', surfaced: 2 })
+      w.makeItem('rep', CHAT('#rep', 'r1', 'Agent reply'), { hash: 'h_rep' })
+      w.todoerItem._global_store._agent.wrote.s_rep = { by: 'claude', at: T0 - 20 * 60_000, hash: 'h_rep' }
+      w.makeItem('note', '#note\nAgent note.', { hash: 'hn' })
+      w.todoerItem._global_store._agent.wrote.s_note = { by: 'claude', at: T0 - 20 * 60_000, hash: 'hn' }
+      w.makeItem('snz_chat', CHAT('#snz_chat', 'r2', 'Snoozed reply') + '\n#todo snoozed', { todo: true, snoozed: T0 + 600_000 })
+      addTodo('menu', '#todo [question] menu', { held: 'owner', reason: 'question', surfaced: 1 }, { extraTags: ['#menu'] })
+      w.env.error = () => {}
+      addTodo('nosnip', '#ToDo [question] caps', { held: 'owner', reason: 'question', surfaced: 1 })
+      w.makeItem('hid', '#hid\n#_todo hidden', { todo: false, hiddenTags: ['#todo'], state: { held: 'owner', reason: 'question', surfaced: 1 } })
+      addTodo('unsaved', '#todo [question] local', { held: 'owner', reason: 'question', surfaced: 1 }, { saved_id: null })
+      const clr = addTodo('clr', '#todo [question] cleared', { held: 'owner', reason: 'question', surfaced: 1 }, { store: { _todoer: { bell: 1 } } })
+      w.makeItem('bh', '#bh\nEdited.', { hash: 'h_new' })
+      w.todoerItem._global_store._agent.wrote.s_bh = { by: 'claude', at: T0 + 1, hash: 'h_old' }
+      const runBadge = () => {
+        const fn = w.tasks.get('t:badge')
+        w.tasks.delete('t:badge')
+        return fn ? fn() === undefined : false
+      }
+      w.env.document.visibilityState = 'hidden'
+      w.env._start_notifier()
+      const reader = calls[0]?.[0]
+      check(
+        'small badge: hidden welcome registers one-arg reader without scheduling badge task',
+        { count: calls.length, arity: calls[0]?.length, isFn: typeof reader == 'function', scheduled: w.tasks.has('t:badge') },
+        { count: 1, arity: 1, isFn: true, scheduled: false }
+      )
+      w.env.document.visibilityState = 'visible'
+      w.render()
+      const plainIds = w.rows(w.mainW).sort()
+      const cPlain = reader()
+      w.mainW.remove()
+      const cUnmounted = reader()
+      const filtW = w.mkW('w_filt', { tags: ['#only'] })
+      w.env.__render(filtW, w.pinned)
+      const cFilt = [w.rows(filtW).length, reader()]
+      filtW.remove()
+      w.pinned._global_store._todoer = { '#todo': 's_plain,s_departed' }
+      const dndW = w.mkW('w_dnd', {})
+      w.env._dnd_toggle(true)
+      w.env.__render(dndW, w.pinned)
+      const cDnd = [w.rows(dndW).sort(), w.count(dndW), reader()]
+      w.env._dnd_toggle(false)
+      dndW.remove()
+      check('badge main: plain IDs match count unmounted, filtered, DND', [plainIds, cPlain, cUnmounted, cFilt, cDnd], [['clr', 'note', 'plain', 'rep', 'unsaved'], 5, 5, [0, 5], [['clr', 'plain'], '3', 5]])
+      const drain = () => { const n = calls.length; return [runBadge(), calls.slice(n), reader()] }
+      const projC = ['question', 'blocked', 'budget', 'working'].map(r => (par._global_store._agent.state.reason = r, reader()))
+      Object.assign(child._global_store._agent.state, { reason: 'blocked', final: true })
+      const cFinal = reader()
+      child._global_store._agent.state.reason = 'proposal'
+      delete child._global_store._agent.state.final
+      par._global_store._agent.state.standing_land = false
+      w.env._on_global_store_change('par', true)
+      const parLand = drain()
+      par._global_store._agent.state.standing_land = true
+      check('badge exceptions: project reasons, final child block, and parent /land wake', [projC, cFinal, parLand], [[6, 6, 6, 5], 6, [true, [[]], 6]])
+      const chg = (id, gone = false) => (w.env._on_item_change(id, '#' + id, gone ? '#' + id : null, gone, false, false), drain())
+      const cr = addTodo('cr', '#todo created', null)
+      const lc = [chg('cr')]
+      cr.write('#cr plain')
+      lc.push(chg('cr'))
+      cr.write('#cr\n#todo restored')
+      lc.push(chg('cr'))
+      w.env._complete_todo(cr, '#todo restored')
+      lc.push(chg('cr'))
+      w.removeItem('plain')
+      lc.push(chg('plain', true))
+      w.todoerItem.store.last_tick = T0
+      w.todoerItem.store.hold_until = 0
+      w.env._snooze(clr, { time: T0 + 10_000, notify: false })
+      w.env._on_global_store_change('clr', false)
+      lc.push(drain())
+      w.setNow(T0 + 15_000)
+      lc.push(reader())
+      w.env._sweep()
+      lc.push(clr._global_store._todoer.snoozed === 0)
+      w.env._on_global_store_change('clr', false)
+      lc.push(drain())
+      delete w.todoerItem._global_store.notify
+      lc.push(reader())
+      const withTemp = (obj, key, val) => {
+        const prev = obj[key]
+        if (val === undefined) delete obj[key]
+        else obj[key] = val
+        const out = reader()
+        obj[key] = prev
+        return out
+      }
+      lc.push(withTemp(w.todoerItem._global_store, 'bells_base', undefined))
+      w.eval('_clear_waiting(_item("rep"), _wait_key_of(_item("rep"), "reply"))')
+      lc.push(reader())
+      w.eval('_clear_waiting(_item("rep"), _wait_key_of(_item("rep"), "item"))')
+      w.eval('_clear_waiting(_item("note"), _wait_key_of(_item("note"), "item"))')
+      w.removeItem('unsaved')
+      w.removeItem('clr')
+      lc.push(chg('clr', true))
+      check('badge lifecycle: create/tag/done/delete/snooze/mute/no-bells_base/zero', lc, [[true, [[]], 6], [true, [[]], 5], [true, [[]], 6], [true, [[]], 5], [true, [[]], 4], [true, [[]], 3], 3, true, [true, [[]], 4], 4, 4, 4, [true, [[]], 0]])
+      check(
+        'small badge: incomplete readiness or baselines return strictly null',
+        [
+          withTemp(w.todoerItem.store, 'reply_seen', null) === null,
+          withTemp(w.todoerItem._global_store, 'rows_base', undefined) === null,
+          withTemp(w.todoerItem._global_store, 'items_base', undefined) === null,
+          withTemp(w.win, '_server_confirmed', false) === null,
+          withTemp(w.win, '_server_current', false) === null,
+        ],
+        [true, true, true, true, true]
+      )
+      let probes = 0
+      w.win._server_check = () => {
+        probes++
+        return Promise.resolve(false)
+      }
+      w.todoerItem.store.last_tick = T0
+      w.todoerItem.store.hold_until = 0
+      w.todoerItem.store.badge_held = false
+      w.setNow(T0 + 120_000)
+      check(
+        'small badge: >90s gap leaves last_tick/hold_until untouched with zero probes and flags badge_held',
+        [reader() === null, w.todoerItem.store.last_tick, w.todoerItem.store.hold_until, probes, w.todoerItem.store.badge_held],
+        [true, T0, 0, 0, true]
+      )
+      w.env._sweep()
+      const whileHeld = [probes, w.todoerItem.store.badge_held, w.tasks.has('t:badge')]
+      w.setNow(T0 + 180_000)
+      w.env._sweep()
+      w.setNow(w.todoerItem.store.hold_until + 1)
+      w.env._sweep()
+      const beforeRel = calls.length
+      check(
+        'small badge: sweep owns probe and schedules recount on hold release',
+        [whileHeld, w.todoerItem.store.badge_held, runBadge(), calls.slice(beforeRel), reader()],
+        [[1, true, false], false, true, [[]], 0]
+      )
+      const beforeBurst = calls.length
+      w.env._on_item_change('snz', '#snz', '#snz', false, false, false)
+      w.env._on_item_change('del', '#del', '#del', false, false, false)
+      w.env._on_global_store_change('todoer', false)
+      const burstVoid = runBadge()
+      const burstCalls = calls.slice(beforeBurst)
+      w.tasks.get('t:notifier')?.()
+      const tickSched = w.tasks.has('t:badge')
+      runBadge()
+      w.env.document.visibilityState = 'hidden'
+      w.env._on_item_change('snz', '#snz', '#snz', false, false, false)
+      const hidSched = w.tasks.has('t:badge')
+      w.env.document.visibilityState = 'visible'
+      delete w.win._push_badge
+      w.env._on_item_change('snz', '#snz', '#snz', false, false, false)
+      const noHookSched = w.tasks.has('t:badge')
+      w.win._push_badge = hook
+      check(
+        'small badge: burst coalesces to one void mark, tick schedules, hidden and absent hook skip',
+        [burstVoid, burstCalls, tickSched, hidSched, noHookSched],
+        [true, [[]], true, false, false]
+      )
+      const savedNotifier = w.tasks.get('t:notifier')
+      w.env._on_item_change('snz', '#snz', '#snz', false, false, false)
+      const savedBadgeTask = w.tasks.get('t:badge')
+      w.tasks.delete('t:badge')
+      w.todoerItem.deephash = 'v2'
+      const beforeStale = calls.length
+      const staleOut = reader()
+      savedBadgeTask()
+      savedNotifier()
+      runBadge()
+      check(
+        'small badge: hash change on same ID returns undefined and saved tasks only mark dirty without reinstalling',
+        { staleOut, hookCallsAfterHash: calls.slice(beforeStale) },
+        { staleOut: undefined, hookCallsAfterHash: [[], []] }
+      )
+      {
+        const mkLive = (now = T0) => {
+          const w = mkDnd({ now })
+          w.todoerItem.read = () => ''
+          w.todoerItem.hash = 'h_todoer'
+          w.env.Notification.permission = 'denied'
+          w.env._notifier_elected = () => false
+          const dispatches = []
+          const origDispatch = w.todoerItem.dispatch_task
+          w.todoerItem.dispatch_task = (name, fn, delay, repeat) => {
+            dispatches.push({ name, delay, repeat })
+            return origDispatch(name, fn, delay, repeat)
+          }
+          let source = null
+          let dirty = false
+          let scans = 0
+          const posts = []
+          const arities = []
+          const flush = () => {
+            if (!dirty || !source || w.env.document.visibilityState != 'visible' || !w.win._server_current) return
+            scans++
+            const raw = source()
+            if (raw === undefined) {
+              source = null
+              dirty = false
+              return
+            }
+            if (raw === null) return
+            dirty = false
+            posts.push(raw)
+          }
+          const wake = () => {
+            if (!source) return
+            dirty = true
+            flush()
+          }
+          w.win._push_badge = (...args) => {
+            arities.push(args.length)
+            if (args.length == 0) return wake()
+            if (typeof args[0] != 'function') return
+            source = args[0]
+            dirty = true
+            flush()
+          }
+          const drainBadge = () => {
+            const fn = w.tasks.get('t:badge')
+            w.tasks.delete('t:badge')
+            if (!fn) return false
+            fn()
+            return true
+          }
+          return {
+            w, dispatches, posts, arities, drainBadge, flush, wake,
+            get source() { return source },
+            get dirty() { return dirty },
+            get scans() { return scans },
+          }
+        }
+
+        // Regression (masters): live hash change stops reads through three minute marks,
+        // current callbacks, native wakes and returns
+        {
+          const b = mkLive(T0)
+          b.w.makeItem('t1', '#t1\n#todo open', { todo: true })
+          b.w.env._start_notifier()
+          const initial = { scans: b.scans, posts: [...b.posts], hasSource: !!b.source }
+          const oldNotifier = b.w.tasks.get('t:notifier')
+          const beforeHash = b.arities.length
+          b.w.todoerItem.deephash = 'v2'
+          b.w.removeItem('t1')
+          const perRound = []
+          for (let i = 0; i < 3; i++) {
+            oldNotifier()
+            b.drainBadge()
+            b.flush() // current callback
+            b.wake() // native wake
+            b.wake() // visible return
+            perRound.push([b.scans, b.posts.length, !!b.source])
+          }
+          check(
+            'small badge regression: live hash change stops reads through three minute marks, current callbacks, native wakes and returns',
+            { initial, perRound, posts: b.posts, aritiesAfterHash: b.arities.slice(beforeHash) },
+            {
+              initial: { scans: 1, posts: [1], hasSource: true },
+              perRound: [[2, 1, false], [2, 1, false], [2, 1, false]],
+              posts: [1],
+              aritiesAfterHash: [0, 0, 0],
+            }
+          )
+        }
+
+        // 2a: direct live update of #todoer registers fresh reader without rerunning welcome,
+        // posts newest count including zero, and performs no duplicate scan on a second current callback
+        {
+          const b = mkLive(T0)
+          b.w.makeItem('t1', '#t1\n#todo open', { todo: true })
+          b.w.env._start_notifier()
+          const replySeenRef = b.w.todoerItem.store.reply_seen
+          const dispatchesBefore = b.dispatches.length
+          b.w.todoerItem.deephash = 'v2'
+          b.w.win._server_current = false
+          b.w.makeItem('t2', '#t2\n#todo second', { todo: true })
+          const v2 = b.w.reeval()
+          v2._on_item_change('todoer', '#todoer', '#todoer', false, true, false)
+          const whileStale = {
+            hasSource: !!b.source,
+            dirty: b.dirty,
+            scans: b.scans,
+            posts: [...b.posts],
+            badgeTask: b.w.tasks.has('t:badge'),
+            dispatchesAfter: b.dispatches.slice(dispatchesBefore),
+            sameReplySeen: b.w.todoerItem.store.reply_seen === replySeenRef,
+          }
+          b.w.win._server_current = true
+          b.flush() // first current callback
+          const afterFirstCurrent = [b.scans, [...b.posts]]
+          b.flush() // second current callback -> no duplicate scan
+          const afterSecondCurrent = [b.scans, [...b.posts]]
+          b.w.removeItem('t1')
+          b.w.removeItem('t2')
+          v2._on_item_change('t2', '#t2', '#t2', true, false, false)
+          const zeroTaskRan = b.drainBadge()
+          check(
+            'small badge live update: self change registers fresh reader without welcome rerun, posts newest count including zero, and skips duplicate scan on second current callback',
+            { whileStale, afterFirstCurrent, afterSecondCurrent, zeroTaskRan, finalScans: b.scans, finalPosts: b.posts },
+            {
+              whileStale: {
+                hasSource: true,
+                dirty: true,
+                scans: 1,
+                posts: [1],
+                badgeTask: false,
+                dispatchesAfter: [],
+                sameReplySeen: true,
+              },
+              afterFirstCurrent: [2, [1, 2]],
+              afterSecondCurrent: [2, [1, 2]],
+              zeroTaskRan: true,
+              finalScans: 3,
+              finalPosts: [1, 2, 0],
+            }
+          )
+        }
+
+        // 2b: dependency change registers fresh reader before early return and ignores unrelated dependency changes
+        {
+          const b = mkLive(T0)
+          b.w.makeItem('t1', '#t1\n#todo open', { todo: true })
+          b.w.env._start_notifier()
+          b.w.todoerItem.deephash = 'v2'
+          b.w.removeItem('t1')
+          const v2 = b.w.reeval()
+          let widgetRenders = 0
+          v2._render_todoer_widget = () => { widgetRenders++ }
+          // Step 1: dependency item's own change wakes and drops stale v1 reader without registering
+          v2._on_item_change('dep1', '#util/core', '#util/core', false, true, false)
+          b.drainBadge()
+          const afterDepOwn = { hasSource: !!b.source, scans: b.scans, posts: [...b.posts] }
+          // Step 2: #todoer's dependency notification runs before early return -> registers v2 reader and posts 0
+          v2._on_item_change('todoer', '#todoer', '#todoer', false, true, true)
+          const afterDepSelf = {
+            hasSource: !!b.source,
+            scans: b.scans,
+            posts: [...b.posts],
+            badgeTask: b.w.tasks.has('t:badge'),
+            widgetRenders,
+          }
+          // Step 3: another item's dependency notification does not re-register
+          const aritiesBeforeOther = b.arities.length
+          v2._on_item_change('pinned', '#_pin', '#_pin', false, true, true)
+          check(
+            'small badge live update: dependency change registers fresh reader before early return and ignores unrelated dependency changes',
+            { afterDepOwn, afterDepSelf, aritiesOnOtherDep: b.arities.slice(aritiesBeforeOther), finalScans: b.scans, finalPosts: b.posts },
+            {
+              afterDepOwn: { hasSource: false, scans: 2, posts: [1] },
+              afterDepSelf: { hasSource: true, scans: 3, posts: [1, 0], badgeTask: false, widgetRenders: 0 },
+              aritiesOnOtherDep: [],
+              finalScans: 3,
+              finalPosts: [1, 0],
+            }
+          )
+        }
+
+        // 2c: hidden update registers for visible return, old scheduled tasks never reinstall,
+        // and deleted or non-unique todoer does not register
+        {
+          const b = mkLive(T0)
+          b.w.makeItem('t1', '#t1\n#todo open', { todo: true })
+          b.w.env._start_notifier()
+          const oldNotifier = b.w.tasks.get('t:notifier')
+          const oldSweep = b.w.env._sweep
+          const oldChange = b.w.env._on_item_change
+          b.w.env._on_item_change('other', '#other', '#other', false, false, false)
+          const oldBadgeTask = b.w.tasks.get('t:badge')
+          b.w.tasks.delete('t:badge')
+          b.w.env.document.visibilityState = 'hidden'
+          b.w.todoerItem.deephash = 'v2'
+          b.w.removeItem('t1')
+          const v2 = b.w.reeval()
+          v2._on_item_change('todoer', '#todoer', '#todoer', false, true, false)
+          const whileHidden = { hasSource: !!b.source, dirty: b.dirty, scans: b.scans, posts: [...b.posts], badgeTask: b.w.tasks.has('t:badge') }
+          b.w.env.document.visibilityState = 'visible'
+          b.wake() // visible return
+          const afterVisible = { hasSource: !!b.source, scans: b.scans, posts: [...b.posts] }
+          const v2SourceRef = b.source
+          const aritiesBeforeOld = b.arities.length
+          oldBadgeTask()
+          oldNotifier()
+          b.drainBadge()
+          b.w.todoerItem.store.badge_held = true
+          b.w.todoerItem.store.hold_until = T0
+          oldSweep()
+          b.drainBadge()
+          const afterOldTasks = {
+            arities: b.arities.slice(aritiesBeforeOld),
+            keptV2Source: b.source === v2SourceRef,
+            posts: [...b.posts],
+          }
+          // Saved change hook from the earlier (v1) evaluation must not call the setter or displace v2's source
+          const aritiesBeforeOldHookDep = b.arities.length
+          const postsBeforeOldHookDep = b.posts.length
+          oldChange('todoer', '#todoer', '#todoer', false, true, true)
+          const afterOldHookDep = {
+            arities: b.arities.slice(aritiesBeforeOldHookDep),
+            postsAdded: b.posts.length - postsBeforeOldHookDep,
+            keptV2Source: b.source === v2SourceRef,
+          }
+          const aritiesBeforeOldHookSelf = b.arities.length
+          oldChange('todoer', '#todoer', '#todoer', false, true, false)
+          const oldSelfSetterCalls = b.arities.slice(aritiesBeforeOldHookSelf).filter(n => n > 0).length
+          b.drainBadge()
+          const afterOldHookSelf = {
+            setterCalls: oldSelfSetterCalls,
+            arities: b.arities.slice(aritiesBeforeOldHookSelf),
+            keptV2Source: b.source === v2SourceRef,
+          }
+          // Deleted (branch refusal on a still-present stub) or renamed/ambiguous #todoer must not register a reader
+          b.w.todoerItem.deephash = 'v3'
+          b.w.makeItem('t3', '#t3\n#todo after', { todo: true })
+          const v3 = b.w.reeval()
+          const aritiesBeforeDel = b.arities.length
+          v3._on_item_change('todoer', '#todoer', '#todoer', true, true, false)
+          b.drainBadge()
+          const afterDeleted = { hasSource: !!b.source, arities: b.arities.slice(aritiesBeforeDel) }
+          const aritiesBeforeRename = b.arities.length
+          v3._item = ref => (ref == '#todoer' ? null : b.w.env._item(ref))
+          v3._on_item_change('todoer', '#todoer_copy', '#todoer', false, false, false)
+          const renameTaskScheduled = b.drainBadge()
+          const afterRenamed = { hasSource: !!b.source, renameTaskScheduled, arities: b.arities.slice(aritiesBeforeRename) }
+          check(
+            'small badge live update: hidden update registers for visible return, old tasks and saved hook never reinstall, and deleted or non-unique todoer does not register',
+            { whileHidden, afterVisible, afterOldTasks, afterOldHookDep, afterOldHookSelf, afterDeleted, afterRenamed },
+            {
+              whileHidden: { hasSource: true, dirty: true, scans: 1, posts: [1], badgeTask: false },
+              afterVisible: { hasSource: true, scans: 2, posts: [1, 0] },
+              afterOldTasks: { arities: [0, 0, 0], keptV2Source: true, posts: [1, 0, 0, 0, 0] },
+              afterOldHookDep: { arities: [], postsAdded: 0, keptV2Source: true },
+              afterOldHookSelf: { setterCalls: 0, arities: [0], keptV2Source: true },
+              afterDeleted: { hasSource: false, arities: [0] },
+              afterRenamed: { hasSource: false, renameTaskScheduled: true, arities: [0] },
+            }
+          )
+        }
+
+        // 2d: fresh registration during a >90s gap stays held until sweep releases hold, then posts zero
+        {
+          const b = mkLive(T0)
+          let probes = 0
+          b.w.win._server_check = () => { probes++; return Promise.resolve(false) }
+          b.w.makeItem('t1', '#t1\n#todo open', { todo: true })
+          b.w.env._start_notifier()
+          b.w.todoerItem.store.last_tick = T0
+          b.w.todoerItem.store.hold_until = 0
+          b.w.todoerItem.store.badge_held = false
+          b.w.setNow(T0 + 120_000)
+          b.w.todoerItem.deephash = 'v2'
+          b.w.removeItem('t1')
+          b.wake() // stale v1 reader dropped on undefined
+          const v2 = b.w.reeval()
+          v2._on_item_change('todoer', '#todoer', '#todoer', false, true, false)
+          const badgeTaskOnChange = b.drainBadge()
+          const whileHeldNoSweep = {
+            hasSource: !!b.source,
+            dirty: b.dirty,
+            badgeHeld: b.w.todoerItem.store.badge_held,
+            lastTick: b.w.todoerItem.store.last_tick,
+            holdUntil: b.w.todoerItem.store.hold_until,
+            probes,
+            posts: [...b.posts],
+            badgeTaskOnChange,
+          }
+          b.flush() // still held without writer ticks
+          const stillHeldPosts = [...b.posts]
+          b.w.env._sweep()
+          b.w.setNow(T0 + 180_000)
+          b.w.env._sweep()
+          b.w.setNow(b.w.todoerItem.store.hold_until + 1)
+          b.w.env._sweep()
+          const relTaskRan = b.drainBadge()
+          check(
+            'small badge live update: fresh registration during >90s gap stays held until sweep releases hold and posts zero',
+            { whileHeldNoSweep, stillHeldPosts, relTaskRan, badgeHeldAfter: b.w.todoerItem.store.badge_held, probesAfter: probes, finalPosts: b.posts },
+            {
+              whileHeldNoSweep: { hasSource: true, dirty: true, badgeHeld: true, lastTick: T0, holdUntil: 0, probes: 0, posts: [1], badgeTaskOnChange: false },
+              stillHeldPosts: [1],
+              relTaskRan: true,
+              badgeHeldAfter: false,
+              probesAfter: 1,
+              finalPosts: [1, 0],
+            }
+          )
+        }
+      }
+      async_rows.push((async () => {
+        let fails = 0
+        const rejQ = []
+        const lc2 = mkDnd({ now: T0, enqueueDoc: id => ({ id, written: new Promise((res, rej) => (fails > 0 ? (fails--, rejQ.push(() => rej(new Error('fail')))) : res(id))) }) })
+        const c2 = []
+        lc2.win._push_badge = (...a) => c2.push(a)
+        lc2.env._notifier_elected = () => false
+        const m1 = lc2.makeItem('m1', '#m1\n#todo one', { todo: true })
+        const m2 = lc2.makeItem('m2', '#m2\n#todo two', { todo: true })
+        const d1 = lc2.makeItem('d1', '#d1\n#todo del', { todo: true, state: { held: 'agent', reason: 'working' } })
+        const d2 = lc2.makeItem('d2', '#d2\n#todo del snz', { todo: true, state: { held: 'agent', reason: 'working' }, snoozed: T0 + 60_000 })
+        lc2.env._start_notifier()
+        const r2 = c2[0][0]
+        const beforeDraw = []
+        const origDraw = lc2.env._rerender_todoer_widgets
+        lc2.env._rerender_todoer_widgets = () => { beforeDraw.push(lc2.tasks.has('t:badge')); origDraw() }
+        const step = () => { const fn = lc2.tasks.get('t:badge'); lc2.tasks.delete('t:badge'); const n = c2.length; return [fn ? fn() === undefined : false, c2.slice(n), r2()] }
+        await lc2.env._enqueue_command(m1, { task: m1.saved_id, id: 'k1', kind: 'delegate', epoch: 0, at: T0 })
+        const out = [step()]
+        lc2.env._clear_pending(m1, 'wrong')
+        out.push([lc2.tasks.has('t:badge'), r2()])
+        fails = 2
+        await lc2.env._enqueue_command(m2, { task: m2.saved_id, id: 'k2', kind: 'delegate', epoch: 0, at: T0 })
+        out.push(step())
+        rejQ.shift()()
+        await new Promise(r => setImmediate(r))
+        rejQ.shift()()
+        await new Promise(r => setImmediate(r))
+        out.push(step())
+        await lc2.env._enqueue_command(d1, { task: d1.saved_id, id: 'k3', kind: 'takeback', epoch: 1, at: T0 })
+        out.push(step())
+        await lc2.env._enqueue_command(d2, { task: d2.saved_id, id: 'k4', kind: 'takeback', epoch: 1, at: T0 })
+        out.push(step())
+        d1._global_store._agent.state.acked = { k3: 'stale' }
+        lc2.env._on_global_store_change('d1', true)
+        out.push(step())
+        check('badge commands: enqueue/rollback/takeback/ack wake before redraw', [beforeDraw, out], [[true, true, true, true, true], [[true, [[]], 1], [false, 1], [true, [[]], 0], [true, [[]], 1], [true, [[]], 2], [true, [[]], 2], [true, [[]], 1]]])
+      })())
     }
   }
   // Voice mode (experimental): _inert_sections, _voice_payload, button offering/placement/look,
@@ -50296,7 +54396,11 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           const r3DelParen = _delegated_view('#todo(upgrade)')
           const r3DoneParen = _set_marker('#todo(urgent) fix cache', 'done')
           const r3WorkParen = _set_marker('#todo [x](y) fix\n', 'working')
+          const r3WaitParen = _set_marker('#todo [x](y) fix\n', 'waiting')
           const r3PrefParen = '[done](#todo) fix cache'
+          const r3WaitPrefParen = '[waiting](#todo) fix cache'
+          const r3WaitPlain = '#todo [waiting] fix cache'
+          const r3OtherLink = '#todo [other](y) fix'
           const r4Overlong = '#todo\n' + '<a'.repeat(4096)
           const r4TagPast = 'first line\n' + 'x\n'.repeat(1100) + '#todo past bound'
           const r4NoNl = '#todo ' + 'a'.repeat(2100)
@@ -50401,7 +54505,11 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             { case: 'R3.3 _delegated_view(#todo(upgrade)) ambiguous status link (no preview)', id: 'r3_del', text: r3DelParen, extra: { label: '', name: 'id:r3_del' }, query: 'id:r3_del', wantLabel: 'item', wantPreview: undefined },
             { case: 'R3.3 _set_marker(#todo(urgent) fix cache, done) ambiguous status link (no preview)', id: 'r3_don', text: r3DoneParen, extra: { label: '', name: 'id:r3_don' }, query: 'id:r3_don', wantLabel: 'item', wantPreview: undefined },
             { case: 'R3.3 _set_marker(#todo [x](y) fix, working) ambiguous status link (no preview)', id: 'r3_wrk', text: r3WorkParen, extra: { label: '', name: 'id:r3_wrk' }, query: 'id:r3_wrk', wantLabel: 'item', wantPreview: undefined },
+            { case: 'R3.3 _set_marker(#todo [x](y) fix, waiting) ambiguous status link (no preview)', id: 'r3_wait', text: r3WaitParen, extra: { label: '', name: 'id:r3_wait' }, query: 'id:r3_wait', wantLabel: 'item', wantPreview: undefined },
             { case: 'R3.3 prefix ambiguous status link [done](#todo) (no preview)', id: 'r3_pre', text: r3PrefParen, extra: { label: '', name: 'id:r3_pre' }, query: 'id:r3_pre', wantLabel: 'item', wantPreview: undefined },
+            { case: 'R3.3 prefix ambiguous status link [waiting](#todo) (no preview)', id: 'r3_wpre', text: r3WaitPrefParen, extra: { label: '', name: 'id:r3_wpre' }, query: 'id:r3_wpre', wantLabel: 'item', wantPreview: undefined },
+            { case: 'R3.3 ordinary [waiting] marker stripped cleanly', id: 'r3_wpl', text: r3WaitPlain, extra: { label: '', name: 'id:r3_wpl' }, query: 'id:r3_wpl', wantLabel: 'fix cache', wantPreview: 'fix cache' },
+            { case: 'R3.3 unrelated bracketed word link preserved (#todo [other](y) fix)', id: 'r3_oth', text: r3OtherLink, extra: { label: '', name: 'id:r3_oth' }, query: 'id:r3_oth', wantLabel: 'other fix', wantPreview: 'other fix' },
             { case: 'R3.4 overlong todo tail stays bounded (no preview)', id: 'r4_ov', text: r4Overlong, extra: { label: '', name: 'id:r4_ov' }, query: 'id:r4_ov', wantLabel: 'item', wantPreview: undefined },
             { case: 'R3.4 todo with #todo past 2000-unit bound (no preview)', id: 'r4_past', text: r4TagPast, extra: { label: '', name: 'id:r4_past' }, query: 'id:r4_past', wantLabel: 'item', wantPreview: undefined },
             { case: 'R3.4 overlong single-line todo without newline (no preview)', id: 'r4_nonl', text: r4NoNl, extra: { label: '', name: 'id:r4_nonl' }, query: 'id:r4_nonl', wantLabel: 'item', wantPreview: undefined },
@@ -51289,7 +55397,13 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     const md = fs.readFileSync(path.join(__dirname, '..', 'todoer.md'), 'utf8')
     const js = fs.readFileSync(path.join(__dirname, '..', 'todoer.js'), 'utf8')
     const visible = md.split('```')[0]
-    const ref = (js.match(/\/\/ HOW THE LISTS BEHAVE[\s\S]*?(?=\n\n)/)?.[0] ?? '')
+    const jsLines = js.split('\n')
+    const refLines = []
+    for (let i = jsLines.findIndex(l => l.startsWith('// HOW THE LISTS BEHAVE')); i >= 0 && i < jsLines.length; i++) {
+      if (jsLines[i].startsWith('//') || /^\s*$/.test(jsLines[i])) refLines.push(jsLines[i])
+      else break
+    }
+    const ref = refLines.join('\n')
       .replace(/^\/\/ ?/gm, '')
       .replace(/\n +/g, ' ')
     const phrases = [

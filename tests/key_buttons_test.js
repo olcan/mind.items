@@ -4337,6 +4337,8 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
         resetSpec.title,
         /^M[\d\s.,MmLlHhVvAa-]+$/.test(resetSpec.icon),
         resetSpec.icon !== topSpec.icon,
+        resetSpec.focus_icon,
+        cssDefault.includes(':root[data-mindbox-clear-top] .key-buttons-reset > svg:first-child, :root:not([data-mindbox-clear-top]) .key-buttons-reset > svg:last-child { display: none }'),
         cssDefault.includes('.key-buttons-away :is(.key-buttons, .key-buttons-reload, .key-buttons-reset,'),
         cssDefault.includes(`.key-buttons-reset { position: fixed; left: ${touchReload.left}px; bottom: ${look.size + 3 * look.bottom}px; z-index: ${look.layer};`),
         cssDefault.includes(`width: ${look.size}px; height: ${look.size}px;`),
@@ -4349,8 +4351,10 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
         'reset',
         '.header .editor .buttons > .button.clear',
         false,
-        'Clear the box and scroll to the top',
+        'Clear the box and scroll to the top, or toggle box focus',
         true,
+        true,
+        'M2 3h12v10H2V3M6.5 5.5h3M8 5.5v5M6.5 10.5h3',
         true,
         true,
         true,
@@ -4576,7 +4580,7 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
     ]
 
     // 1. Phone 390 px, 0 guests: reset visible at 52 px tab, guests hidden, no spacer
-    const phone0 = [snap(), rBg.className, rBtn.tabIndex, rBtn.title, rBtn.attrs['aria-label']]
+    const phone0 = [snap(), rBg.className, rBtn.tabIndex, rBtn.title, rBtn.attrs['aria-label'], rBtn.innerHTML]
     // 2. Phone 320 px (narrowest test width), 0 guests: reload hides, reset STILL visible (52 px tab)
     rWin.innerWidth = 320
     rViewport.width = 320
@@ -4720,7 +4724,7 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
         afterDispose,
       ],
       [
-        [[false, true, 'key-buttons-guests floor touch beside', false, 52, []], 'key-buttons-bg floor', -1, resetSpec.title, resetSpec.title],
+        [[false, true, 'key-buttons-guests floor touch beside', false, 52, []], 'key-buttons-bg floor', -1, resetSpec.title, resetSpec.title, v1('key_buttons_svg(KEY_BUTTONS_RESET.icon) + key_buttons_svg(KEY_BUTTONS_RESET.focus_icon)')],
         [true, false, 52, false],
         [false, false, 'key-buttons-guests floor touch spaced', true, 304, []],
         [false, false, 'key-buttons-guests floor touch beside', false, 318, []],
@@ -9853,7 +9857,7 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
           { t: 60, type: 'pointerup', target: 'clear', pointerId: 2 },
           // delayed physical click absorbed quietly
           { t: 70, type: 'click', target: 'clear', mode: 'webkit' },
-          // tap Clear on empty box -> still calls method once (no-op returning false)
+          // tap Clear on empty box -> inert (no call of _mindbox_clear)
           { t: 100, type: 'pointerdown', target: 'clear', pointerId: 3 },
           { t: 120, type: 'pointerup', target: 'clear', pointerId: 3 },
           // tap Create (done) -> sends one Shift+Enter (4 events: Shift down, Enter down, Enter up, Shift up)
@@ -10028,9 +10032,9 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
             ? {}
             : mode.startsWith('reset-')
               ? {
-                  _mindbox_reset: () => {
+                  _mindbox_reset: opts => {
                     resetCalls++
-                    order.push(mode)
+                    order.push([mode, opts])
                     if (mode == 'reset-throw') throw new Error('reset-boom')
                     return mode == 'reset-true'
                   },
@@ -10076,9 +10080,11 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
       const runResetClickThrow = () => {
         const e = mkFastEnv({ pageMode: false, hasClear: true })
         let resetCalls = 0
+        let gotOpts = null
         let threw = null
-        e.w._mindbox_reset = () => {
+        e.w._mindbox_reset = opts => {
           resetCalls++
+          gotOpts = opts
           throw new Error('click-reset-boom')
         }
         e.ctrl.resetter.hidden = false
@@ -10094,13 +10100,13 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
         } catch (err) {
           threw = err?.message ?? String(err)
         }
-        const out = [resetCalls, threw, e.clearCalls(), e.boxEd.got.length]
+        const out = [resetCalls, gotOpts, threw, e.clearCalls(), e.boxEd.got.length]
         e.ctrl.dispose()
         return out
       }
 
       const expSuite = {
-        basic: [true, true, ['hello', 0, 0], '', 2, 1, 4],
+        basic: [true, true, ['hello', 0, 0], '', 1, 1, 4],
         dupRes: [1, 1],
         mix: [['/', 1], ['', 1], ['', 1]],
         guards: [['stay', 0, 0, 4], ['', 1, 1]],
@@ -10125,14 +10131,14 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
           expSuite,
           expSuite,
           [
-            { resUndef: true, threw: null, resetCalls: 1, clearCalls: 0, selectors: [], order: ['reset-true'] },
-            { resUndef: true, threw: null, resetCalls: 1, clearCalls: 0, selectors: [], order: ['reset-false'] },
-            { resUndef: true, threw: 'reset-boom', resetCalls: 1, clearCalls: 0, selectors: [], order: ['reset-throw'] },
+            { resUndef: true, threw: null, resetCalls: 1, clearCalls: 0, selectors: [], order: [['reset-true', { toggleFocus: true }]] },
+            { resUndef: true, threw: null, resetCalls: 1, clearCalls: 0, selectors: [], order: [['reset-false', { toggleFocus: true }]] },
+            { resUndef: true, threw: 'reset-boom', resetCalls: 1, clearCalls: 0, selectors: [], order: [['reset-throw', { toggleFocus: true }]] },
             { cleared: true, sentLen: 6, selectors: [], first: 'seam:nonempty' },
             { cleared: false, sentLen: 6, selectors: [], first: 'seam:empty' },
             { cleared: false, sentLen: 6, selectors: [], first: 'seam:throw' },
             { cleared: true, sentLen: 6, selectors: ['.header .editor .buttons > .button.clear'], first: 'dom-clear mousedown' },
-            [1, 'click-reset-boom', 0, 0],
+            [1, { toggleFocus: true }, 'click-reset-boom', 0, 0],
           ],
         ]
       )
@@ -10168,6 +10174,211 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
           [['keep', 0, 0], ['', 1]],
           [['keep', 0, 0], ['', 1]],
         ]
+      )
+    }
+
+    // 8g. Haptics: data-haptic="own" on all guarded controls; key_fire claims on valid release only;
+    //     guarded bar/reload/reset/nav_strip/pill/ordinary-guest claim after own_click_ok; Done guest
+    //     (haptic:'own') passes event & button through without claiming; absent/bare helper & mixed-version safe
+    {
+      const mkHapticEnv = ({ hapticMode = 'full', pageMode = false, hasClear = true } = {}) => {
+        const e = mkFastEnv({ pageMode, hasClear })
+        const claims = []
+        if (hapticMode == 'full') {
+          const h = kind => { claims.push(['direct', kind]); return true }
+          h.claim = (button, ev, kind) => {
+            claims.push([button?.dataset?.key ?? button?.dataset?.guest ?? button?.dataset?.keyButtons ?? null, ev?.type ?? null, kind])
+            return true
+          }
+          e.w._haptic = h
+        } else if (hapticMode == 'bare') {
+          e.w._haptic = kind => { claims.push(['direct', kind]); return true }
+        } else {
+          delete e.w._haptic
+        }
+        return { e, claims }
+      }
+
+      // 1. All guarded controls carry data-haptic="own"
+      const { e: eMark } = mkHapticEnv()
+      eMark.w._key_buttons_guests = {
+        buttons: [
+          { name: 'snooze', title: 'Snooze', icon: 'M0 0', press: () => {} },
+          { name: 'done', title: 'Done', icon: 'M0 0', haptic: 'own', press: () => {} },
+        ],
+      }
+      eMark.ctrl.guest()
+      const allMarkedOwn = [
+        ...eMark.ctrl.bar.children,
+        ...eMark.ctrl.keys.children,
+        ...eMark.ctrl.nav_strip.children,
+        ...eMark.ctrl.guests.children,
+        eMark.ctrl.reloader,
+        eMark.ctrl.resetter,
+        eMark.ctrl.pill_el,
+      ].every(el => el.getAttribute?.('data-haptic') == 'own')
+      eMark.ctrl.dispose()
+
+      // 2. Typing row (key_fire): valid release claims once; empty Done, composing, slide-off, hold >= 500 ms, gap claim 0
+      const { e: eKeys, claims: keyClaims } = mkHapticEnv()
+      eKeys.boxEd.value = ''
+      eKeys.ctrl.show()
+      drive(eKeys, [
+        // valid slash release -> 1 claim
+        { t: 0, type: 'pointerdown', target: 'slash', pointerId: 1 },
+        { t: 30, type: 'pointerup', target: 'slash', pointerId: 1 },
+        // slide off -> 0
+        { t: 100, type: 'pointerdown', target: 'hash', pointerId: 2 },
+        { t: 120, type: 'pointerup', target: 'hash', pointerId: 2, x: 392, y: 522 },
+        // hold 500 ms -> 0
+        { t: 200, type: 'pointerdown', target: 'hash', pointerId: 3 },
+        { t: 700, type: 'pointerup', target: 'hash', pointerId: 3 },
+        // composing -> 0
+        { t: 800, fn: () => eKeys.dispatch('compositionstart', eKeys.boxEd) },
+        { t: 810, type: 'pointerdown', target: 'hash', pointerId: 4 },
+        { t: 830, type: 'pointerup', target: 'hash', pointerId: 4 },
+        { t: 840, fn: () => eKeys.dispatch('compositionend', eKeys.boxEd) },
+        // empty item-editor Done -> 0
+        { t: 900, fn: () => { eKeys.itemEd.value = ''; eKeys.doc.activeElement = eKeys.itemEd; eKeys.ctrl.show() } },
+        { t: 910, type: 'pointerdown', target: 'done', pointerId: 5 },
+        { t: 930, type: 'pointerup', target: 'done', pointerId: 5 },
+        // Clear on MindBox -> 1 claim
+        { t: 1000, fn: () => { eKeys.boxEd.value = 'hi'; eKeys.doc.activeElement = eKeys.boxEd; eKeys.ctrl.show() } },
+        { t: 1010, type: 'pointerdown', target: 'clear', pointerId: 6 },
+        { t: 1030, type: 'pointerup', target: 'clear', pointerId: 6 },
+      ])
+      eKeys.ctrl.dispose()
+
+      // 3. Guarded bar buttons & guest path (ordinary vs Done haptic:'own', rejected own_click_ok, event/button forwarding)
+      const { e: eGuests, claims: guestClaims } = mkHapticEnv()
+      const forwarded = []
+      eGuests.w._key_buttons_guests = {
+        buttons: [
+          { name: 'snooze', title: 'Snooze', icon: 'M0 0', press: (ev, b) => forwarded.push(['snooze', ev?.type ?? null, b?.dataset?.guest ?? null]) },
+          { name: 'done', title: 'Done', icon: 'M0 0', haptic: 'own', press: (ev, b) => { forwarded.push(['done', ev?.type ?? null, b?.dataset?.guest ?? null]); eGuests.w._haptic?.claim?.(b, ev, 'success') } },
+        ],
+      }
+      eGuests.ctrl.guest()
+      eGuests.ctrl.bar.hidden = false
+      eGuests.ctrl.guests.hidden = false
+      eGuests.ctrl.reloader.hidden = false
+      eGuests.ctrl.resetter.hidden = false
+      eGuests.ctrl.pill_el.hidden = false
+      eGuests.w._key_buttons_pill = { name: 'voice', press: () => forwarded.push(['pill']) }
+      eGuests.ctrl.reload = () => forwarded.push(['reload'])
+      const snzBtn = eGuests.ctrl.guests.children.find(b => b.dataset.guest == 'snooze')
+      const doneGuest = eGuests.ctrl.guests.children.find(b => b.dataset.guest == 'done')
+      const barTop = eGuests.ctrl.bar.children.find(b => b.dataset.key == 'top')
+      const clickOwn = (btn, rejected = false) => {
+        // Set glass_press cleanly via click with non-pointer (or rejected press starting on body glass)
+        if (rejected) {
+          btn.getBoundingClientRect = () => ({ left: 10, right: 42, top: 10, bottom: 42, width: 32, height: 32 })
+          eGuests.dispatch('pointerdown', eGuests.doc.body, { clientX: 2, clientY: 2, pointerType: 'touch', isPrimary: true, pointerId: 90, button: 0 })
+          eGuests.dispatch('pointerup', eGuests.doc.body, { clientX: 2, clientY: 2, pointerType: 'touch', isPrimary: true, pointerId: 90, button: 0 })
+          eGuests.dispatch('click', btn, { clientX: 20, clientY: 20, pointerType: 'touch', pointerId: 90, detail: 1 })
+        } else {
+          btn.getBoundingClientRect = () => ({ left: 10, right: 42, top: 10, bottom: 42, width: 32, height: 32 })
+          eGuests.dispatch('pointerdown', btn, { clientX: 20, clientY: 20, pointerType: 'touch', isPrimary: true, pointerId: 91, button: 0 })
+          eGuests.dispatch('pointerup', btn, { clientX: 20, clientY: 20, pointerType: 'touch', isPrimary: true, pointerId: 91, button: 0 })
+          eGuests.dispatch('click', btn, { clientX: 20, clientY: 20, pointerType: 'touch', pointerId: 91, detail: 1 })
+        }
+      }
+      clickOwn(barTop, false)
+      clickOwn(barTop, true) // rejected -> 0 claim
+      clickOwn(snzBtn, false) // ordinary guest -> bar claims light, forwards (e, btn)
+      clickOwn(doneGuest, false) // Done guest -> bar skips claim, forwards (e, btn), Done claims success ONCE
+      clickOwn(doneGuest, true) // rejected Done guest -> 0 claim, press not called
+      clickOwn(eGuests.ctrl.reloader, false)
+      clickOwn(eGuests.ctrl.resetter, false)
+      clickOwn(eGuests.ctrl.pill_el, false)
+      eGuests.ctrl.dispose()
+
+      // 4. Absent helper and bare function without .claim do not throw
+      const runAbsent = mode => {
+        const { e } = mkHapticEnv({ hapticMode: mode })
+        let pressed = 0
+        e.w._key_buttons_guests = { buttons: [{ name: 'done', title: 'Done', icon: 'M0 0', haptic: 'own', press: () => { pressed++ } }] }
+        e.ctrl.guest()
+        e.ctrl.guests.hidden = false
+        drive(e, [
+          { t: 0, type: 'pointerdown', target: 'slash', pointerId: 1 },
+          { t: 30, type: 'pointerup', target: 'slash', pointerId: 1 },
+        ])
+        const dg = e.ctrl.guests.children[0]
+        dg.getBoundingClientRect = () => ({ left: 10, right: 42, top: 10, bottom: 42, width: 32, height: 32 })
+        e.dispatch('pointerdown', dg, { clientX: 20, clientY: 20, pointerType: 'touch', isPrimary: true, pointerId: 2, button: 0 })
+        e.dispatch('pointerup', dg, { clientX: 20, clientY: 20, pointerType: 'touch', isPrimary: true, pointerId: 2, button: 0 })
+        e.dispatch('click', dg, { clientX: 20, clientY: 20, pointerType: 'touch', pointerId: 2, detail: 1 })
+        const out = [e.boxEd.value, pressed]
+        e.ctrl.dispose()
+        return out
+      }
+
+      check(
+        'haptics in key_buttons: all guarded buttons carry data-haptic=own, key_fire claims valid releases only, guarded buttons claim after own_click_ok, Done guest forwards (e, btn) without bar claim, absent/bare helper safe',
+        [allMarkedOwn, keyClaims, guestClaims, forwarded, runAbsent('absent'), runAbsent('bare')],
+        [
+          true,
+          [['slash', 'pointerup', 'light'], ['clear', 'pointerup', 'light']],
+          [
+            ['top', 'click', 'light'],
+            ['snooze', 'click', 'light'],
+            ['done', 'click', 'success'],
+            ['reload', 'click', 'light'],
+            ['reset', 'click', 'light'],
+            ['pill', 'click', 'light'],
+          ],
+          [['snooze', 'click', 'snooze'], ['done', 'click', 'done'], ['reload'], ['pill']],
+          ['/', 1],
+          ['/', 1],
+        ]
+      )
+
+      // 5. Rejected frosted-glass press over an underlying link cancels the pending page tap;
+      //    a touch tap off the glass still ticks, and a mouse press on the glass does not cancel.
+      const { e: eGlass } = mkHapticEnv()
+      eGlass.w.innerWidth = 390
+      eGlass.w.innerHeight = 844
+      eGlass.view.width = 390
+      eGlass.view.height = 844
+      eGlass.doc.activeElement = eGlass.doc.body
+      eGlass.ctrl.show()
+      const linkUnder = eGlass.doc.createElement('a')
+      linkUnder.setAttribute('href', '#under')
+      const linkOff = eGlass.doc.createElement('a')
+      linkOff.setAttribute('href', '#off')
+      let pendingTap = null
+      let cancelCount = 0
+      const glassPosted = []
+      const hGlass = kind => { glassPosted.push(kind); return true }
+      hGlass.claim = () => false
+      hGlass.cancel = () => { cancelCount++; pendingTap = null }
+      eGlass.w._haptic = hGlass
+      const simLinkTap = (target, x, y, pointerId) => {
+        // Window capture pointerdown arms page tap BEFORE document capture glass_pointerdown runs
+        pendingTap = target
+        eGlass.dispatch('pointerdown', target, { clientX: x, clientY: y, pointerType: 'touch', isPrimary: true, pointerId, button: 0 })
+        eGlass.tick(40)
+        eGlass.dispatch('pointerup', target, { clientX: x, clientY: y, pointerType: 'touch', isPrimary: true, pointerId, button: 0 })
+        if (pendingTap === target) {
+          pendingTap = null
+          glassPosted.push('light')
+        }
+        return glassPosted.splice(0)
+      }
+      const glassPremise = [!eGlass.ctrl.backdrop.hidden, eGlass.ctrl.bg_mode]
+      const underOut = simLinkTap(linkUnder, 150, 804, 31)
+      const cancelsAfterUnder = cancelCount
+      const offOut = simLinkTap(linkOff, 150, 400, 32)
+      const cancelsAfterOff = cancelCount
+      // Mouse press on frosted glass (touch === false) must not call cancel
+      eGlass.dispatch('mousedown', linkUnder, { clientX: 150, clientY: 804, button: 0 })
+      const cancelsAfterMouse = cancelCount
+      eGlass.ctrl.dispose()
+      check(
+        'haptics rejected toolbar press: touch over link behind frosted main strip cancels pending tap ([]), tap off glass keeps [light], mouse does not cancel',
+        [glassPremise, underOut, cancelsAfterUnder, offOut, cancelsAfterOff, cancelsAfterMouse],
+        [[true, 'mobile'], [], 1, ['light'], 1, 1]
       )
     }
 
@@ -10790,6 +11001,176 @@ check('item: its label, its code as an embed of key_buttons.js, and the welcome 
             { onEmptyItem: [true, 'true', true], onEmptyBox: [false, null, true], sent: 4 },
             { onEmptyItem: [true, 'true', true], onEmptyBox: [false, null, true], sent: 4 },
           ]
+        )
+
+        const runClearParity = pageMode => {
+          const e = mkFastEnv({ pageMode, hasClear: true })
+          const clr = e.btn('clear')
+          const dn = e.btn('done')
+          const claims = []
+          e.w._haptic = Object.assign(
+            k => !!claims.push(['direct', k]),
+            { claim: (b, ev, k) => !!claims.push([b?.dataset?.key ?? null, ev?.type ?? null, k]) }
+          )
+          const origClear = e.w._mindbox_clear
+          e.w._mindbox_clear = () => {
+            const ok = origClear()
+            if (ok) e.dispatch('input', e.boxEd)
+            return ok
+          }
+          const snap = () => [clr.classList.contains('dim'), clr.getAttribute('aria-disabled')]
+          const doneSnap = () => [dn.classList.contains('dim'), dn.getAttribute('aria-disabled')]
+          let baseClears = 0
+          const take = () => {
+            const c = e.clearCalls() - baseClears
+            baseClears = e.clearCalls()
+            return [c, claims.splice(0).length]
+          }
+          const tap = (t, pointerId, mid) =>
+            drive(e, [
+              { t, type: 'pointerdown', target: 'clear', pointerId },
+              ...(mid ? [{ t: t + 10, fn: mid }] : []),
+              { t: t + 20, type: 'pointerup', target: 'clear', pointerId },
+            ])
+          const pressAll = (t, pid) => {
+            tap(t, pid)
+            drive(e, [
+              { t: t + 40, type: 'click', target: 'clear', mode: 'assistive' },
+              { t: t + 60, type: 'click', target: 'clear', mode: 'code' },
+            ])
+          }
+
+          // 1. Empty box: dim & aria-disabled; pointer, assistive & code each make 0 clears, 0 claims, 0 events
+          e.doc.activeElement = e.boxEd
+          e.boxEd.value = ''
+          e.ctrl.show()
+          const emptyBefore = snap()
+          pressAll(0, 1)
+          const empty = [emptyBefore, ...take(), e.boxEd.got.length, e.warns.length, snap()]
+
+          // 2. One char & 3. One space (length 0 test, NOT Done's whitespace test)
+          const liveCase = (val, t, pid) => {
+            e.boxEd.value = val
+            e.dispatch('input', e.boxEd)
+            const before = snap()
+            tap(t, pid)
+            return [before, e.boxEd.value, ...take(), snap()]
+          }
+          const oneChar = liveCase('a', 80, 2)
+          const space = liveCase(' ', 120, 3)
+
+          // 4. Mid-tap change both ways: text arrives -> acts; text goes -> does nothing
+          tap(160, 4, () => (e.boxEd.value = 'x'))
+          const midArrive = [e.boxEd.value, ...take(), snap()]
+          e.boxEd.value = 'x'
+          e.dispatch('input', e.boxEd)
+          tap(200, 5, () => (e.boxEd.value = ''))
+          const midGone = [e.boxEd.value, ...take(), e.boxEd.got.length]
+
+          // 5. Stale look both ways: dim over silently filled -> acts; bright over silently emptied -> inert
+          e.boxEd.value = ''
+          e.ctrl.show()
+          e.boxEd.value = 'filled'
+          const sdLook = snap()
+          tap(240, 6)
+          const sdPtr = take()
+          const sdClicks = ['assistive', 'code'].map((mode, i) => {
+            e.boxEd.value = 'filled'
+            drive(e, [{ t: 280 + i * 20, type: 'click', target: 'clear', mode }])
+            return take()
+          })
+          e.boxEd.value = 'filled'
+          e.ctrl.show()
+          e.boxEd.value = ''
+          const sbLook = snap()
+          pressAll(320, 7)
+          const staleBright = [sbLook, ...take(), e.boxEd.got.length]
+
+          // 6. Item editor (no clear key shown): 0 clear writes; Done states unchanged
+          const spy = spyDoneWrites(clr)
+          e.boxEd.value = 'filled'
+          e.ctrl.show()
+          spy.reset()
+          e.doc.activeElement = e.itemEd
+          e.itemEd.value = ''
+          e.ctrl.show()
+          const itemEmpty = [clr.hidden, snap(), doneSnap()]
+          e.dispatch('input', e.itemEd)
+          e.tick()
+          e.itemEd.value = 'text'
+          e.dispatch('input', e.itemEd)
+          const itemText = doneSnap()
+          e.item.saving = true
+          e.tick()
+          const itemSaving = doneSnap()
+          e.item.saving = false
+          e.tick()
+          const itemEd = [itemEmpty, itemText, itemSaving, doneSnap(), spy.counts()]
+
+          // 7. Writes only on change across show, input, and tick
+          const step = (fn, withReads = true) => {
+            spy.reset()
+            e.resetReads()
+            e.resetScans()
+            fn()
+            return withReads ? [snap(), spy.counts(), e.reads(), e.itemsScans()] : [snap(), spy.counts(), e.itemsScans()]
+          }
+          e.doc.activeElement = e.boxEd
+          e.boxEd.value = ''
+          e.ctrl.show()
+          const writes = [
+            step(() => {
+              e.ctrl.show()
+              e.dispatch('input', e.boxEd)
+              e.tick()
+            }, false),
+            step(() => {
+              e.boxEd.value = ' '
+              e.dispatch('input', e.boxEd)
+            }),
+            step(() => {
+              e.boxEd.value = ' a'
+              e.dispatch('input', e.boxEd)
+              e.tick()
+              e.ctrl.show()
+            }, false),
+            step(() => {
+              e.boxEd.value = ''
+              e.tick()
+            }),
+            step(() => e.tick()),
+            step(() => {
+              e.boxEd.value = 'z'
+              e.tick()
+            }),
+          ]
+
+          const intervals = e.intervals()
+          e.ctrl.dispose()
+          return { empty, oneChar, space, midTap: [midArrive, midGone], staleDim: [sdLook, sdPtr, ...sdClicks], staleBright, itemEd, writes, intervals }
+        }
+        const expClearParity = {
+          empty: [[true, 'true'], 0, 0, 0, 0, [true, 'true']],
+          oneChar: [[false, null], '', 1, 1, [true, 'true']],
+          space: [[false, null], '', 1, 1, [true, 'true']],
+          midTap: [['', 1, 1, [true, 'true']], ['', 0, 0, 0]],
+          staleDim: [[true, 'true'], [1, 1], [1, 1], [1, 1]],
+          staleBright: [[false, null], 0, 0, 0],
+          itemEd: [[true, [false, null], [true, 'true']], [false, null], [true, null], [false, null], [0, 0]],
+          writes: [
+            [[true, 'true'], [0, 0], 0],
+            [[false, null], [1, 1], 0, 0],
+            [[false, null], [0, 0], 0],
+            [[true, 'true'], [1, 1], 0, 0],
+            [[true, 'true'], [0, 0], 0, 0],
+            [[false, null], [1, 1], 0, 0],
+          ],
+          intervals: 1,
+        }
+        check(
+          'MindBox Clear empty parity (kb_clear): empty dim+inert (pointer/assistive/code), 1-char & space live, mid-tap & stale both ways, item editor 0 writes, write-only-changed across show/input/tick (Body & Page)',
+          [runClearParity(false), runClearParity(true)],
+          [expClearParity, expClearParity]
         )
       }
     }

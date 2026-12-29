@@ -203,6 +203,13 @@
   #widget .list-item mark.age {
     font-size: 90%;
   }
+  /* enlarge the someday glyph so its ink sits between x-height and cap-height without changing
+     row height or baseline (line-height: 0 prevents inline box expansion) */
+  #widget .list-item mark.age > .someday-glyph {
+    font-size: 1.8em;
+    line-height: 0;
+    vertical-align: -0.13em;
+  }
   /* delegated rows' age mark carries the sparkle count's blue */
   #widget:has(> .bin.owner) .list-item mark.age {
     color: #6af;
@@ -219,8 +226,8 @@
     color: #fa4;
     background: rgba(255, 170, 68, 0.15);
   }
-  /* a delegated row with an armed wake draws a clock face after its bare age, matching mark.waits::before */
-  #widget .list-item mark.age.wake::after {
+  /* a delegated row with an armed wake draws a clock face (and, when orange, time left) inside .wake-left */
+  #widget .list-item mark.age.wake > .wake-left::before {
     content: '';
     display: inline-block;
     width: 0.95em;
@@ -251,10 +258,15 @@
   }
   /* score pill on a scored todo row (todoer.js, _parse_score): pastel green for positive, pastel
      red for negative, untinted neutral (inheriting :is(a, mark)) for zero; one RGB definition per
-     colour so foreground and pill background stay locked together */
+     colour so foreground and pill background stay locked together. A decision's pill (todoer.js,
+     _parse_decision) is violet and holds a fork glyph in place of the word, which stays its title
+     (the owner, 2026-12-27); an outcome's pull pill (todoer.js, _parse_pull) reuses that violet
+     tint without the fork, while a question's pill (_parse_ask) is rose */
   #widget .list-item mark.score {
     --score-pos: 136, 221, 153;
     --score-neg: 242, 139, 130;
+    --score-decision: 190, 160, 255;
+    --score-ask: 240, 140, 190;
     font-size: 90%;
   }
   #widget .list-item mark.score.pos {
@@ -264,6 +276,46 @@
   #widget .list-item mark.score.neg {
     color: rgb(var(--score-neg));
     background: rgba(var(--score-neg), 0.15);
+  }
+  #widget .list-item mark.score.decision {
+    color: rgb(var(--score-decision));
+    background: rgba(var(--score-decision), 0.15);
+  }
+  #widget .list-item mark.score.ask {
+    color: rgb(var(--score-ask));
+    background: rgba(var(--score-ask), 0.15);
+  }
+  #widget .list-item mark.score.swing {
+    color: rgba(var(--score-ask), 0.8);
+    background: transparent;
+  }
+  #widget .list-item mark.score.decision + mark.score {
+    color: rgba(var(--score-decision), 0.8);
+    background: transparent;
+  }
+  #widget .list-item mark.score.pull {
+    color: rgb(var(--score-decision));
+    background: rgba(var(--score-decision), 0.15);
+  }
+  #widget .list-item mark.score.pull + mark.score {
+    background: transparent;
+  }
+  #widget .list-item mark.score.pull + mark.score:where(.pos) {
+    color: rgba(var(--score-pos), 0.8);
+  }
+  #widget .list-item mark.score.pull + mark.score:where(.neg) {
+    color: rgba(var(--score-neg), 0.8);
+  }
+  /* the glyph: a fork turned upside down, one way plain, the other dotted and fainter */
+  #widget .list-item mark.score.decision::before {
+    content: '';
+    display: inline-block;
+    width: 0.95em;
+    height: 0.95em;
+    vertical-align: -0.12em;
+    background: currentColor;
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 3v8.5l-7 9' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cg opacity='.55'%3E%3Ccircle cx='14.8' cy='15.1' r='1.35'/%3E%3Ccircle cx='16.9' cy='17.8' r='1.35'/%3E%3Ccircle cx='19' cy='20.5' r='1.35'/%3E%3C/g%3E%3C/svg%3E") center / contain no-repeat;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 3v8.5l-7 9' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cg opacity='.55'%3E%3Ccircle cx='14.8' cy='15.1' r='1.35'/%3E%3Ccircle cx='16.9' cy='17.8' r='1.35'/%3E%3Ccircle cx='19' cy='20.5' r='1.35'/%3E%3C/g%3E%3C/svg%3E") center / contain no-repeat;
   }
   /* the overlay of a command the bridge has not acknowledged: on the row's .list-item, never on the
      row's own box, which reaches under an item's number where its .list-item gives way (an opacity
@@ -327,6 +379,71 @@
     min-width: 13ch;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  /* on a narrow row (including 361–480 px where both paired outcome marks stay visible), bound
+     extreme multi-digit pull and paired point marks with an ellipsis while keeping baseline
+     alignment (`overflow: clip` keeps the text baseline under `align-items: baseline` and
+     `inline-block`) so the bell, #todo tag, and useful words stay protected */
+  @media (max-width: 480px) {
+    #widget .list-item > mark.score.pull {
+      display: inline-block;
+      box-sizing: border-box;
+      line-height: normal;
+      max-width: 10.1ch;
+      overflow: clip;
+      text-overflow: ellipsis;
+    }
+    #widget .list-item > mark.score.pull + mark.score {
+      display: inline-block;
+      box-sizing: border-box;
+      line-height: normal;
+      max-width: 8.1ch;
+      overflow: clip;
+      text-overflow: ellipsis;
+    }
+  }
+  /* on a narrow row that already carries both an age/countdown mark and a bell (including a bare
+     delegated age), visually hide the secondary mark (decision chance, question swing, or paired
+     outcome points) while keeping its accessible name in the accessibility tree (never plain
+     `display: none`), so the primary mark, bell, #todo tag, and useful words stay protected; bound
+     extreme multi-digit stakes and both question numbers with an ellipsis while keeping baseline
+     alignment (`overflow: clip` keeps the text baseline under `align-items: baseline` and
+     `inline-block`) */
+  @media (max-width: 360px) {
+    #widget .list-item:is(.rtl, .ltr):has(> mark.age):has(> mark.waits) > mark.score.decision {
+      box-sizing: border-box;
+      max-width: 10.1ch;
+      overflow: clip;
+      text-overflow: ellipsis;
+    }
+    #widget .list-item > mark.score.ask {
+      display: inline-block;
+      box-sizing: border-box;
+      line-height: normal;
+      max-width: 10.1ch;
+      overflow: clip;
+      text-overflow: ellipsis;
+    }
+    #widget .list-item > mark.score.swing {
+      display: inline-block;
+      box-sizing: border-box;
+      line-height: normal;
+      max-width: 8.1ch;
+      overflow: clip;
+      text-overflow: ellipsis;
+    }
+    #widget .list-item:has(> mark.age):has(> mark.waits) > :is(mark.score.decision + mark.score, mark.score.swing, mark.score.pull + mark.score) {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+      border: 0;
+      pointer-events: none;
+    }
   }
   #widget.dragging .list-item {
     cursor: grabbing;

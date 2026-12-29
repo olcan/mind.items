@@ -20,7 +20,7 @@
   </div>
   <div class="notify">
     <label><input type="checkbox" onchange="__onnotify__" />notify on unsnooze<span class="hint"></span></label>
-    <div class="button" onclick="__onclick__">someday</div>
+    <div class="button" role="button" data-label="someday" onclick="__onclick__"><span class="someday-glyph" aria-hidden="true">∞</span> someday</div>
   </div>
 </div>
 <style>
@@ -34,7 +34,8 @@
     display: inline-flex;
   }
   .snooze-modal .custom .button {
-    height: 40px;
+    min-height: 40px;
+    padding-block: 0;
     box-sizing: border-box;
   }
   .snooze-modal .custom input {
@@ -126,9 +127,15 @@
   }
   .snooze-modal .notify .button {
     margin-left: 16px;
+    margin-right: 0;
     font-size: 18px;
     height: 46px;
     box-sizing: border-box;
+    gap: 0.3em;
+  }
+  .snooze-modal .someday-glyph {
+    font-size: 1.5em;
+    line-height: 1;
   }
   .snooze-modal .notify label {
     display: inline-grid;

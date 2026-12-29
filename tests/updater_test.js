@@ -1820,12 +1820,15 @@ const token_rows = async () => {
         __recorded_commands: out.commands,
         window: {}, hostname: 'invalid', isSharedOrigin: () => shared, specialTagFunctions: [],
         items: [], idsFromLabel: new Map(), indexFromId: new Map(), tempIdFromSavedId: new Map(),
+        hideIndex: 0, // onEditorDone raises the cutoff on the first local insertion
         user: { uid: 'test' }, sessionCounter: 0, readonly: true,
         localStorage: { getItem: k => ls.get(k) ?? null, setItem: (k, v) => ls.set(k, v), removeItem: k => ls.delete(k) },
         eventKey: ek_ctx.eventKey, editorText: '', sessionHistory: [], sessionHistoryIndex: 0,
         disableScrollingOnLayout: false, ignoreEditorChanges: false, lastEditorChangeTime: 0,
         armNoTargetScroll: () => {}, // the route's own (arms its no-target scroll at a local creation): nothing to do here
         parsePushCommand: () => null, // the route's /_push dispatch (runs before generic commands): updater rows never invoke it
+        parseWakeTrialCommand: () => null, // the route's /_wake_trial dispatch (also before generic commands): updater rows never invoke it
+        parseHapticsCommand: () => null, // the route's /_haptics dispatch (runs before generic commands): updater rows never invoke it
         showDotted: false, installing: false, fixed: false,
         document: {}, textArea: () => null, removeZWSP: s => s, setTimeout: () => 0,
         onEditorChange: t => { env.editorText = t; env.recordSessionHistory(t) },
