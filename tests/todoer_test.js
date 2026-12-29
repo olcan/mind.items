@@ -42862,6 +42862,609 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         }
       )
     }
+
+    // 11. Body partial-list synchronous residual row-anchor correction (row_anchor brief one):
+    //     uses the real __render world and write spy above; asserts surviving row position and
+    //     exact scroll writes separately, plus zero writes after advancing the fake clock by
+    //     16 ms and 250 ms
+    {
+      const ROW_H = 26
+      const round2 = v => (v == null ? null : Math.round(v * 100) / 100)
+      const rowAnchorWorld = ({
+        count = 12,
+        pageTop = 700,
+        widgetPageTop = 850,
+        listOffsetTop = 0,
+        scroll = 938,
+        baseAfterList = 2000,
+        scrollHeightOverride = undefined,
+        clientHeight = 844,
+        innerHeight = 844,
+        innerWidth = 430,
+        docWidth = 430,
+        vpHeight = 844,
+        vpWidth = 430,
+        vpOffsetTop = 0,
+        vpOffsetLeft = 0,
+        vpScale = 1,
+        hasVV = true,
+        hasPageTop = true,
+        scrollerMode = 'body',
+        scrollerModeProp = undefined,
+        routeReady = true,
+        visibilityState = 'visible',
+        hitTest = true,
+        widgetOptions = {},
+        extraTags = [],
+      } = {}) => {
+        const w = orderWorld({ fakeClock: true, scrollerMode })
+        w.removeItem('t1')
+        w.removeItem('r1')
+        w.removeItem('t2')
+        const wg = w.getWidget()
+        w.pinned.store[wg.id] = { options: { ...widgetOptions } }
+        const tags = ['#todo', ...extraTags]
+        const ids = []
+        for (let i = 0; i < count; i++) {
+          const id = `r${i}`
+          const it = w.makeItem(id, `#ra_${i}`, `#ra_${i}\n${tags.join(' ')} task ${i}`, {
+            todo: true,
+            saved_id: `s_${id}`,
+            tags,
+            state: widgetOptions.delegated ? { list: 'delegated' } : null,
+          })
+          if (widgetOptions.snoozed) it._global_store = { _todoer: { snoozed: w.getNow() + 86_400_000 } }
+          ids.push(id)
+        }
+        const storageKey = widgetOptions.tags
+          ? ['#todo', ...String(widgetOptions.tags).split(',').map(s => s.trim()).filter(Boolean)].sort().join(',')
+          : '#todo'
+        w.pinned._global_store._todoer = { [storageKey]: ids.map(id => `s_${id}`).join(','), version: 1 }
+
+        let widgetRectReads = 0
+        let listRectReads = 0
+        let rowRectReads = 0
+        let armedNativeComp = 0
+        let onAppendList = null
+        let curListOffset = listOffsetTop
+        let curScrollHeightOverride = scrollHeightOverride
+        let curClientHeight = clientHeight
+        let curRouteReady = routeReady
+        let routeReadyCalls = 0
+        let modalOpen = false
+
+        const activeScroll = () => (scrollerMode == 'alt' ? w.getAltScroll() : w.getScroll())
+        const rawListHeight = () => {
+          const l = wg.querySelector('.list')
+          return l ? l.children.length * ROW_H : 0
+        }
+        const rawRowBox = row => {
+          const parent = row.parentElement
+          if (!parent || !parent._cls.has('list')) return { top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 }
+          const idx = parent.children.indexOf(row)
+          const top = wg._pageTop + curListOffset + idx * ROW_H - activeScroll()
+          return { top, bottom: top + ROW_H, left: 20, right: 410, width: 390, height: ROW_H }
+        }
+        const rawRowTop = id => {
+          const l = wg.querySelector('.list')
+          const row = l?.children.find(c => c.getAttribute('data-id') === id)
+          return row ? rawRowBox(row).top : null
+        }
+
+        const origCreate = w.octx.document.createElement
+        w.octx.document.createElement = tag => {
+          const el = origCreate(tag)
+          const origClosest = el.closest.bind(el)
+          el.closest = sel => {
+            if (sel == '.list-item-container') {
+              for (let cur = el; cur; cur = cur.parentElement) if (cur._cls.has('list-item-container')) return cur
+              return null
+            }
+            if (sel == '.editor') {
+              for (let cur = el; cur; cur = cur.parentElement) if (cur._cls.has('editor')) return cur
+              return null
+            }
+            return origClosest(sel)
+          }
+          el._rect = n => {
+            if (n._cls.has('list')) {
+              listRectReads++
+              const h = n.children.length * ROW_H
+              const top = wg._pageTop + curListOffset - activeScroll()
+              return { top, bottom: top + h, left: 20, right: 410, width: 390, height: h }
+            }
+            if (n._cls.has('list-item-container')) {
+              rowRectReads++
+              return rawRowBox(n)
+            }
+            return { top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 }
+          }
+          return el
+        }
+
+        wg._pageTop = widgetPageTop
+        wg._rect = n => {
+          widgetRectReads++
+          n._onRect?.(n)
+          const h = curListOffset + w.computedHeight(n)
+          const top = n._pageTop - activeScroll()
+          return { top, bottom: top + h, left: 20, right: 410, width: 390, height: h }
+        }
+        const origAppend = wg.appendChild.bind(wg)
+        wg.appendChild = c => {
+          const out = origAppend(c)
+          if (c._cls.has('list')) {
+            if (armedNativeComp) {
+              const delta = armedNativeComp
+              armedNativeComp = 0
+              w.scrollBy(delta)
+            }
+            onAppendList?.(c)
+          }
+          return out
+        }
+
+        Object.defineProperty(w.body, 'scrollHeight', {
+          configurable: true,
+          get: () => (curScrollHeightOverride !== undefined ? curScrollHeightOverride : baseAfterList + rawListHeight()),
+        })
+        Object.defineProperty(w.body, 'clientHeight', {
+          configurable: true,
+          get: () => curClientHeight,
+        })
+
+        w.octx.document.visibilityState = visibilityState
+        w.octx.document.documentElement = { clientWidth: docWidth }
+        const overlayEl = new OrderElem('div')
+        overlayEl.className = 'sync-sign'
+        if (hitTest === true) {
+          w.octx.document.elementFromPoint = (x, y) => {
+            const l = wg.querySelector('.list')
+            if (!l) return null
+            for (const row of l.children) {
+              const r = rawRowBox(row)
+              if (x >= r.left && x <= r.right && y >= r.top && y < r.bottom) return row.children[0] ?? row
+            }
+            return null
+          }
+        } else if (hitTest === 'overlay') {
+          w.octx.document.elementFromPoint = () => overlayEl
+        }
+
+        w.win.innerHeight = innerHeight
+        w.win.innerWidth = innerWidth
+        w.win.visualViewport = hasVV
+          ? { offsetTop: vpOffsetTop, offsetLeft: vpOffsetLeft, height: vpHeight, width: vpWidth, scale: vpScale }
+          : null
+        if (hasPageTop) w.win._page_top = () => pageTop
+        w.win._scroller_mode = scrollerModeProp !== undefined ? scrollerModeProp : (scrollerMode == 'alt' ? 'page' : 'body')
+        if (curRouteReady !== 'absent') w.win._body_row_anchor_ready = () => { routeReadyCalls++; return curRouteReady }
+        w.win._modal_visible = () => modalOpen
+        w.win._popstate_scroll_pending = false
+        w.win._editor_change_pending = false
+        w.win._last_reader_scroll_time = 0
+        w.win._todoer_windows = { hold: null }
+
+        // Initial draw to establish prior widget._storage_key and DOM .list, then settle
+        w.octx.__render(wg, w.pinned)
+        w.flush()
+        w.setScroll(scroll)
+        w.advance(1000)
+        w.resetScrollWrites()
+        widgetRectReads = listRectReads = rowRectReads = 0
+
+        const insertAtHead = (id = 'new_top') => {
+          const it = w.makeItem(id, `#ra_${id}`, `#ra_${id}\n${tags.join(' ')} inserted at head`, {
+            todo: true,
+            saved_id: `s_${id}`,
+            tags,
+            state: widgetOptions.delegated ? { list: 'delegated' } : null,
+          })
+          if (widgetOptions.snoozed) it._global_store = { _todoer: { snoozed: w.getNow() + 86_400_000 } }
+          return it
+        }
+        const insertAtTail = (id = 'new_tail') => {
+          const it = w.makeItem(id, `#ra_${id}`, `#ra_${id}\n${tags.join(' ')} inserted at tail`, {
+            todo: true,
+            saved_id: `s_${id}`,
+            tags,
+            state: widgetOptions.delegated ? { list: 'delegated' } : null,
+          })
+          if (widgetOptions.snoozed) it._global_store = { _todoer: { snoozed: w.getNow() + 86_400_000 } }
+          const cur = w.pinned._global_store._todoer[storageKey]
+          w.pinned._global_store._todoer[storageKey] = cur ? `${cur},s_${id}` : `s_${id}`
+          return it
+        }
+        const removeRow = id => {
+          w.removeItem(id)
+          const cur = (w.pinned._global_store._todoer[storageKey] ?? '').split(',').filter(s => s && s !== `s_${id}`)
+          w.pinned._global_store._todoer[storageKey] = cur.join(',')
+        }
+        const setOrder = orderedIds => {
+          w.pinned._global_store._todoer[storageKey] = orderedIds.map(id => `s_${id}`).join(',')
+        }
+
+        const measure = (trackIds, mutateFn, { nativeComp = 0 } = {}) => {
+          const tracked = Array.isArray(trackIds) ? trackIds : [trackIds]
+          const before = Object.fromEntries(tracked.map(id => [id, rawRowTop(id)]))
+          w.resetScrollWrites()
+          widgetRectReads = listRectReads = rowRectReads = routeReadyCalls = 0
+          armedNativeComp = nativeComp
+          mutateFn?.()
+          w.octx.__render(wg, w.pinned)
+          armedNativeComp = 0
+          const reads = { widget: widgetRectReads, list: listRectReads, row: rowRectReads, routeReady: routeReadyCalls }
+          const writes = w.getScrollWrites()
+          const altWrites = w.getAltScrollWrites()
+          const scrollAfter = round2(w.getScroll())
+          const after0 = Object.fromEntries(tracked.map(id => [id, rawRowTop(id)]))
+          const timers = w.activeTimers()
+          w.resetScrollWrites()
+          w.flush()
+          w.advance(16)
+          w.flush()
+          const writes16 = w.getScrollWrites()
+          const after16 = Object.fromEntries(tracked.map(id => [id, rawRowTop(id)]))
+          w.resetScrollWrites()
+          w.advance(250)
+          w.flush()
+          const writes250 = w.getScrollWrites()
+          const after250 = Object.fromEntries(tracked.map(id => [id, rawRowTop(id)]))
+          const posDeltas = Object.fromEntries(
+            tracked.map(id => [
+              id,
+              before[id] == null || after0[id] == null
+                ? null
+                : [round2(after0[id] - before[id]), round2(after16[id] - before[id]), round2(after250[id] - before[id])],
+            ])
+          )
+          return {
+            posDeltas: Array.isArray(trackIds) ? posDeltas : posDeltas[trackIds],
+            writes: writes.map(round2),
+            laterWrites: [writes16.map(round2), writes250.map(round2)],
+            altWrites: altWrites.map(round2),
+            scrollAfter,
+            timers,
+            reads,
+          }
+        }
+
+        return {
+          w,
+          wg,
+          ids,
+          rawRowTop,
+          insertAtHead,
+          insertAtTail,
+          removeRow,
+          setOrder,
+          measure,
+          setListOffset: v => { curListOffset = v },
+          setScrollHeightOverride: v => { curScrollHeightOverride = v },
+          setClientHeight: v => { curClientHeight = v },
+          setRouteReady: v => { curRouteReady = v },
+          setModalOpen: v => { modalOpen = v },
+          setOnAppendList: fn => { onAppendList = fn },
+          getReads: () => ({ widget: widgetRectReads, list: listRectReads, row: rowRectReads }),
+          resetReads: () => { widgetRectReads = listRectReads = rowRectReads = 0 },
+        }
+      }
+
+      // Case 1 (positive): insert above clipped topmost intersecting row (r3: top -10, bottom +16)
+      {
+        const s = rowAnchorWorld()
+        const m = s.measure(['r3', 'r4'], () => s.insertAtHead('new_top'))
+        check(
+          'row anchor: insert above clipped topmost intersecting row holds row and lower rows with single +26 write and zero later writes',
+          [m.posDeltas.r3, m.posDeltas.r4, m.writes, m.laterWrites, m.scrollAfter, m.timers],
+          [[0, 0, 0], [0, 0, 0], [26], [[], []], 964, 0]
+        )
+      }
+
+      // Case 2 (positive): remove above clipped topmost intersecting row
+      {
+        const s = rowAnchorWorld()
+        const m = s.measure(['r3', 'r4'], () => s.removeRow('r0'))
+        check(
+          'row anchor: remove above clipped topmost intersecting row holds row with single -26 write and zero later writes',
+          [m.posDeltas.r3, m.posDeltas.r4, m.writes, m.laterWrites, m.scrollAfter, m.timers],
+          [[0, 0, 0], [0, 0, 0], [-26], [[], []], 912, 0]
+        )
+      }
+
+      // Case 3 (positive): insert above row starting at exact visible top (r3: top 0, bottom +26)
+      {
+        const s = rowAnchorWorld({ scroll: 928 })
+        const m = s.measure('r3', () => s.insertAtHead('new_top'))
+        check(
+          'row anchor: insert above row starting at exact visible top holds row with single +26 write',
+          [s.rawRowTop('r3'), m.posDeltas, m.writes, m.laterWrites, m.scrollAfter, m.timers],
+          [0, [0, 0, 0], [26], [[], []], 954, 0]
+        )
+      }
+
+      // Case 4 (positive): browser native partial compensation (+19 of +26 -> residual +7 on current scroll)
+      {
+        const s = rowAnchorWorld()
+        const m = s.measure('r3', () => s.insertAtHead('new_top'), { nativeComp: 19 })
+        check(
+          'row anchor: native partial compensation writes only remaining residual onto current Body scroll',
+          [m.posDeltas, m.writes, m.laterWrites, m.scrollAfter, m.timers],
+          [[0, 0, 0], [7], [[], []], 964, 0]
+        )
+      }
+
+      // Case 5 (positive): clamp to _page_top() (only 10 px available above _page_top)
+      {
+        const s = rowAnchorWorld({ pageTop: 928, scroll: 938 })
+        const m = s.measure('r3', () => s.removeRow('r0'))
+        check(
+          'row anchor: clamp to _page_top() writes only available delta without entering padding',
+          [m.posDeltas, m.writes, m.laterWrites, m.scrollAfter, m.timers],
+          [[-16, -16, -16], [-10], [[], []], 928, 0]
+        )
+      }
+
+      // Case 6 (positive): clamp to scrollHeight - clientHeight (only 6 px headroom at bottom)
+      {
+        const s = rowAnchorWorld({ scroll: 938, scrollHeightOverride: 938 + 844 + 6 })
+        const m = s.measure('r3', () => s.insertAtHead('new_top'))
+        check(
+          'row anchor: clamp to scrollHeight - clientHeight writes only available delta without overscroll',
+          [m.posDeltas, m.writes, m.laterWrites, m.scrollAfter, m.timers],
+          [[20, 20, 20], [6], [[], []], 944, 0]
+        )
+      }
+
+      // Case 7 (positive): 200-row list with elementFromPoint hit uses O(1) row geometry reads
+      {
+        const s = rowAnchorWorld({ count: 200, scroll: 850 + 120 * ROW_H + 10, baseAfterList: 4000, hitTest: true })
+        const m = s.measure('r120', () => s.insertAtHead('new_top'))
+        check(
+          'row anchor: 200-row list locates anchor via elementFromPoint hit in O(1) row reads and holds position',
+          [m.posDeltas, m.writes, m.laterWrites, m.reads.row > 0 && m.reads.row <= 5, m.timers],
+          [[0, 0, 0], [26], [[], []], true, 0]
+        )
+      }
+
+      // Case 8 (positive): 200-row list without hit (overlay/no elementFromPoint) uses O(log N) binary search
+      {
+        const s = rowAnchorWorld({ count: 200, scroll: 850 + 120 * ROW_H + 10, baseAfterList: 4000, hitTest: 'overlay' })
+        const m = s.measure('r120', () => s.insertAtHead('new_top'))
+        check(
+          'row anchor: 200-row list falls back to O(log N) binary search when hit test misses and holds position',
+          [m.posDeltas, m.writes, m.laterWrites, m.reads.row > 0 && m.reads.row <= 15, m.timers],
+          [[0, 0, 0], [26], [[], []], true, 0]
+        )
+      }
+
+      // Case 9 (control): native full compensation (+26) and sub-1px residual (+0.6) write nothing
+      {
+        const sFull = rowAnchorWorld()
+        const mFull = sFull.measure('r3', () => sFull.insertAtHead('new_top'), { nativeComp: 26 })
+        const sSub = rowAnchorWorld()
+        const mSub = sSub.measure('r3', () => sSub.insertAtHead('new_top'), { nativeComp: 25.4 })
+        check(
+          'row anchor: native full compensation and sub-1px residual produce zero writes',
+          [mFull.posDeltas, mFull.writes, mFull.laterWrites, mSub.posDeltas, mSub.writes, mSub.laterWrites],
+          [[0, 0, 0], [], [[], []], [0.6, 0.6, 0.6], [], [[], []]]
+        )
+      }
+
+      // Case 10 (control): removing clipped topmost anchor (r3) abstains and NEVER switches to r4
+      {
+        const s = rowAnchorWorld()
+        const m = s.measure('r4', () => s.removeRow('r3'))
+        check(
+          'row anchor: removing clipped topmost anchor abstains and never switches to next on-screen row',
+          [m.posDeltas, m.writes, m.laterWrites, m.scrollAfter, m.timers],
+          [[-26, -26, -26], [], [[], []], 938, 0]
+        )
+      }
+
+      // Case 11 (control): duplicate anchor ID before or after rebuild abstains without switching
+      {
+        const sBefore = rowAnchorWorld()
+        const dupBefore = sBefore.w.octx.document.createElement('div')
+        dupBefore.className = 'list-item-container'
+        dupBefore.setAttribute('data-id', 'r3')
+        sBefore.wg.querySelector('.list').appendChild(dupBefore)
+        const mBefore = sBefore.measure('r4', () => sBefore.insertAtHead('new_top'))
+
+        const sAfter = rowAnchorWorld()
+        sAfter.setOnAppendList(listEl => {
+          const dup = sAfter.w.octx.document.createElement('div')
+          dup.className = 'list-item-container'
+          dup.setAttribute('data-id', 'r3')
+          listEl.appendChild(dup)
+        })
+        const mAfter = sAfter.measure('r4', () => sAfter.insertAtHead('new_top'))
+        check(
+          'row anchor: duplicate anchor ID before or after rebuild abstains',
+          [mBefore.writes, mBefore.laterWrites, mAfter.writes, mAfter.laterWrites],
+          [[], [[], []], [], [[], []]]
+        )
+      }
+
+      // Case 12 (control): survivor crossing anchor upward (r6 -> head) or downward (r1 -> tail) abstains
+      {
+        const sUp = rowAnchorWorld()
+        const upOrder = ['r6', ...sUp.ids.filter(id => id !== 'r6')]
+        const mUp = sUp.measure('r3', () => sUp.setOrder(upOrder))
+
+        const sDown = rowAnchorWorld()
+        const downOrder = [...sDown.ids.filter(id => id !== 'r1'), 'r1']
+        const mDown = sDown.measure('r3', () => sDown.setOrder(downOrder))
+        check(
+          'row anchor: survivor crossing anchor upward or downward abstains',
+          [mUp.posDeltas, mUp.writes, mUp.laterWrites, mDown.posDeltas, mDown.writes, mDown.laterWrites],
+          [[26, 26, 26], [], [[], []], [-26, -26, -26], [], [[], []]]
+        )
+      }
+
+      // Case 13 (control): insert and remove below anchor write nothing despite list height change
+      {
+        const sIns = rowAnchorWorld()
+        const mIns = sIns.measure('r3', () => sIns.insertAtTail('new_tail'))
+        const sRem = rowAnchorWorld()
+        const mRem = sRem.measure('r3', () => sRem.removeRow('r11'))
+        check(
+          'row anchor: insert and remove below anchor write nothing despite list height change',
+          [mIns.posDeltas, mIns.writes, mIns.laterWrites, mRem.posDeltas, mRem.writes, mRem.laterWrites],
+          [[0, 0, 0], [], [[], []], [0, 0, 0], [], [[], []]]
+        )
+      }
+
+      // Case 14 (control): list top on screen (both plain and widget top < 0 with list top > 0 via dnd_row offset)
+      {
+        const sPlain = rowAnchorWorld({ scroll: 800 }) // widget & list top = +50
+        const mPlain = sPlain.measure('r0', () => sPlain.insertAtHead('new_top'))
+        const sDnd = rowAnchorWorld({ widgetPageTop: 850, listOffsetTop: 40, scroll: 870 }) // widget top -20, list top +20
+        const mDnd = sDnd.measure('r0', () => sDnd.insertAtHead('new_top'))
+        check(
+          'row anchor: list top on screen (including widget top < 0 from dnd_row above list) abstains',
+          [mPlain.writes, mPlain.laterWrites, mDnd.writes, mDnd.laterWrites],
+          [[], [[], []], [], [[], []]]
+        )
+      }
+
+      // Case 15 (control): wholly above Body list keeps existing compensation without doubling & holds while scrolling
+      {
+        const sRest = rowAnchorWorld({ scroll: 1400 }) // widget bottom 1162 - 1400 = -238 <= 0
+        const mRest = sRest.measure('r0', () => sRest.removeRow('r0'))
+        const sScroll = rowAnchorWorld({ scroll: 1400 })
+        sScroll.w.emitTouch('touchstart', 1)
+        const mScroll = sScroll.measure('r0', () => sScroll.removeRow('r0'))
+        const heldDuring = sScroll.wg.hasAttribute('data-height-held')
+        sScroll.w.emitTouch('touchend', 0)
+        sScroll.w.advance(200)
+        const releaseWrites = sScroll.w.getScrollWrites()
+        check(
+          'row anchor: wholly above Body list keeps existing compensation without doubling and holds height while scrolling',
+          [mRest.writes, mRest.laterWrites, mScroll.writes, heldDuring, releaseWrites],
+          [[-26], [[], []], [], true, [-26]]
+        )
+      }
+
+      // Named veto helper: runs one row-anchor rebuild and checks zero writes/laterWrites plus
+      // optional pre-walk read, scroll, alt-scroller, and route-readiness invariants
+      const checkVetos = (title, cases) => {
+        const actual = {}
+        const expected = {}
+        for (const [name, { opts, setup, mutate = s => s.insertAtHead('new_top'), track = 'r3', zeroRowReads = true, checkScroll = false, checkAlt = false, zeroRouteCalls = false, checkShift = false }] of cases) {
+          const s = rowAnchorWorld(opts)
+          setup?.(s)
+          const m = s.measure(track, () => mutate(s))
+          const a = [m.writes, m.laterWrites]
+          const e = [[], [[], []]]
+          if (zeroRowReads) { a.push(m.reads.row); e.push(0) }
+          if (checkScroll) { a.push(m.scrollAfter); e.push(opts?.scroll ?? 938) }
+          if (checkAlt) { a.push(m.altWrites); e.push([]) }
+          if (zeroRouteCalls) { a.push(m.reads.routeReady); e.push(0) }
+          if (checkShift) { a.push(m.posDeltas); e.push([26, 26, 26]) }
+          actual[name] = a
+          expected[name] = e
+        }
+        check(title, actual, expected)
+      }
+
+      // Case 16: scope exclusions (Page, snoozed, delegated, storage key change, first draw, hidden, multi-column, held, on-screen/below-viewport)
+      checkVetos(
+        'row anchor: scope exclusions and below-viewport lists abstain without scanning rows or notebook',
+        [
+          ['page', { opts: { scrollerMode: 'alt' }, checkAlt: true }],
+          ['snoozed', { opts: { widgetOptions: { snoozed: true } } }],
+          ['delegated', { opts: { widgetOptions: { delegated: true } } }],
+          ['storageKey', { opts: { extraTags: ['#work'] }, setup: s => {
+            s.w.pinned.store[s.wg.id] = { options: { tags: '#work' } }
+            s.w.pinned._global_store._todoer['#todo,#work'] = s.ids.map(id => `s_${id}`).join(',')
+          } }],
+          ['firstDraw', { setup: s => { delete s.wg._storage_key } }],
+          ['hiddenCol', { setup: s => s.w.column.classList.add('hidden') }],
+          ['folded', { setup: s => s.w.superContainer.classList.add('hidden') }],
+          ['multiCol', { setup: s => s.w.column.classList.add('multi-column') }],
+          ['held', { setup: s => { s.wg._heightHeld = true } }],
+          ['onScreen', { opts: { scroll: 800 }, track: 'r0', zeroRouteCalls: true }],
+          ['belowViewport', { opts: { widgetPageTop: 1900, scroll: 700 }, track: 'r0', zeroRouteCalls: true }],
+        ]
+      )
+
+      // Case 17: bounds abstentions (padding, at _page_top removing, overscroll, unknown bounds)
+      checkVetos(
+        'row anchor: bounds abstentions (padding, at _page_top, overscroll, unknown bounds) write nothing',
+        [
+          ['inPadding', { opts: { pageTop: 950, scroll: 938 }, checkScroll: true }],
+          ['atPageTop', { opts: { pageTop: 938, scroll: 938 }, mutate: s => s.removeRow('r0'), zeroRowReads: false, checkScroll: true }],
+          ['overscroll', { opts: { scroll: 938, scrollHeightOverride: 938 + 844 - 5 }, mutate: s => s.removeRow('r0'), checkScroll: true }],
+          ['noPageTop', { opts: { hasPageTop: false } }],
+          ['zeroClientH', { opts: { clientHeight: 0 } }],
+          ['nanScrollH', { opts: { scrollHeightOverride: NaN } }],
+        ]
+      )
+
+      // Case 18: viewport, zoom, keyboard, and mid-render viewport stability abstentions
+      checkVetos(
+        'row anchor: viewport, zoom, keyboard, and mid-render viewport changes abstain',
+        [
+          ['pinchScale', { opts: { vpScale: 1.5 } }],
+          ['offsetTop', { opts: { vpOffsetTop: 20 } }],
+          ['widthMismatch', { opts: { docWidth: 430, vpWidth: 320 } }],
+          ['keyboardShort', { opts: { innerHeight: 844, vpHeight: 500 } }],
+          ['missingVVZeroH', { opts: { hasVV: false, innerHeight: 0 } }],
+          ['missingVVFiniteH', { opts: { hasVV: false, innerHeight: 844 }, checkShift: true }],
+          ['midHeight', { zeroRowReads: false, setup: s => s.setOnAppendList(() => { s.w.win.visualViewport.height = 840 }) }],
+          ['midWidthAndDoc', { zeroRowReads: false, checkShift: true, setup: s => s.setOnAppendList(() => {
+            s.w.win.visualViewport.width = 390
+            s.w.octx.document.documentElement.clientWidth = 390
+          }) }],
+          ['midOffsetLeft', { zeroRowReads: false, checkShift: true, setup: s => s.setOnAppendList(() => {
+            s.w.win.visualViewport.offsetLeft = 0.75
+          }) }],
+        ]
+      )
+
+      // Case 19: route readiness, input/gesture/hold, field/modal/hidden/navigation, and mid-render eligibility vetoes
+      checkVetos(
+        'row anchor: route readiness, gesture/press/drag/hold, field/modal/hidden/nav, and mid-render vetoes abstain',
+        [
+          ['routeAbsent', { opts: { routeReady: 'absent' } }],
+          ['routeFalse', { opts: { routeReady: false } }],
+          ['finger', { setup: s => s.w.emitTouch('touchstart', 1) }],
+          ['coast', { setup: s => s.w.emitScroll(s.w.body) }],
+          ['recentReaderScroll', { setup: s => { s.w.win._last_reader_scroll_time = s.w.getNow() - 200 } }],
+          ['touchPress', { setup: s => { s.wg.querySelector('.list')._todoer_touch_press = true } }],
+          ['disarmedTouch', { setup: s => { s.w.win._todoer_touch_watch = { disarmed: true } } }],
+          ['dragOrder', { setup: s => { s.wg._orderAfterDrag = [...s.ids] } }],
+          ['recentRelease', { setup: s => {
+            const relList = s.wg.querySelector('.list')
+            relList.sortable.options.onChoose({})
+            relList.sortable.options.onUnchoose({ to: relList, item: relList.children[3] })
+            s.w.advance(100)
+          } }],
+          ['holdWin', { setup: s => { s.w.win._todoer_windows = { hold: () => {} } } }],
+          ['holdSolo', { setup: s => { s.w.win._todoer_scroll_hold = () => {} } }],
+          ['textarea', { setup: s => { s.w.octx.document.activeElement = { tagName: 'TEXTAREA' } } }],
+          ['editorDiv', { setup: s => { s.w.octx.document.activeElement = { tagName: 'DIV', closest: sel => (sel == '.editor' ? {} : null) } } }],
+          ['modal', { setup: s => s.setModalOpen(true) }],
+          ['hiddenPage', { opts: { visibilityState: 'hidden' } }],
+          ['popstate', { setup: s => { s.w.win._popstate_scroll_pending = true } }],
+          ['debounce', { setup: s => { s.w.win._editor_change_pending = true } }],
+          ['midPopstate', { zeroRowReads: false, checkShift: true, setup: s => s.setOnAppendList(() => { s.w.win._popstate_scroll_pending = true }) }],
+          ['midRouteFalse', { zeroRowReads: false, checkShift: true, setup: s => s.setOnAppendList(() => { s.setRouteReady(false) }) }],
+          ['midModal', { zeroRowReads: false, checkShift: true, setup: s => s.setOnAppendList(() => { s.setModalOpen(true) }) }],
+          ['midHidden', { zeroRowReads: false, checkShift: true, setup: s => s.setOnAppendList(() => { s.w.octx.document.visibilityState = 'hidden' }) }],
+        ]
+      )
+
+      // Case 20: scroll events perform zero layout reads
+      {
+        const s = rowAnchorWorld()
+        s.resetReads()
+        s.w.emitScroll(s.w.body)
+        s.w.emitScroll(s.w.body)
+        check('row anchor: scroll listener performs zero layout reads', s.getReads(), { widget: 0, list: 0, row: 0 })
+      }
+    }
   }
   // ---- Do-not-disturb mode (per device, localStorage only) -------------------------------------
   {

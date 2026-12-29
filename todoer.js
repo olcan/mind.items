@@ -714,6 +714,7 @@ function __render(widget, widget_item) {
   // without leaving half-built columns lacking `sortable`
   const options = widget_item.store[widget.id]?.options ?? {}
   const { tags, snoozed, delegated, storage_key, scored } = _widget_options(options)
+  const is_main = !snoozed && !delegated
   const render_now = Date.now()
   delete widget._renderOwed
   // THE READER'S PLACE (2026-12-19): the rebuild below can change the list's height, and WebKit
@@ -727,14 +728,15 @@ function __render(widget, widget_item) {
   // alone: their bottoms say nothing of the reader
   const scroller = (typeof window != 'undefined' ? window._scroller?.() : null) ?? document.body
   const on_body = scroller === document.body
-  const bottom_before =
+  const prev_storage_key = widget._storage_key
+  const shown_single_col =
     on_body &&
     !widget._heightHeld &&
-    widget._storage_key !== undefined &&
-    widget.closest?.('.column:not(.hidden):not(.multi-column)') &&
+    prev_storage_key !== undefined &&
+    !!widget.closest?.('.column:not(.hidden):not(.multi-column)') &&
     !widget.closest('.super-container.hidden')
-      ? widget.getBoundingClientRect?.()?.bottom
-      : undefined
+  const widget_rect_before = shown_single_col ? widget.getBoundingClientRect?.() : undefined
+  const bottom_before = widget_rect_before?.bottom
   // on the owner's phone the page still seemed to shift under a moving finger (2026-12-19:
   // "it seems to work if i'm not scrolling, if i'm scrolling it seems to still shift under my
   // finger"). while scrolling is detected on Body, a list wholly above the reader holds its prior
@@ -742,6 +744,167 @@ function __render(widget, widget_item) {
   // the scroll) and requests the correction once scrolling rests (see _hold_height)
   const scrolling = on_body && typeof _reader_scrolling == 'function' && _reader_scrolling() // (starts the watch)
   if (scrolling && bottom_before <= 0) _hold_height(widget, getComputedStyle(widget).height)
+  // PARTIAL-LIST ROW ANCHOR (2026-12-29): on Body alone, for a previously drawn unheld main list
+  // whose own .list box crosses the visible top while the page and reader are at rest, capture
+  // the topmost intersecting row (including a clipped row) in layout-viewport CSS px and apply one
+  // synchronous residual adjustment after final sorting, clamped to [_page_top(), maxScroll]
+  const read_viewport = () => {
+    if (typeof window == 'undefined') return null
+    const vv = window.visualViewport
+    if (!vv) return null
+    const inner_h = window.innerHeight
+    const doc_w = document.documentElement?.clientWidth
+    const { offsetTop, offsetLeft, height, width, scale } = vv
+    if (
+      !Number.isFinite(offsetTop) ||
+      !Number.isFinite(offsetLeft) ||
+      !Number.isFinite(height) ||
+      !Number.isFinite(width) ||
+      !Number.isFinite(scale) ||
+      !Number.isFinite(doc_w) ||
+      !Number.isFinite(inner_h)
+    ) return null
+    if (!(height > 0) || !(width > 0) || !(doc_w > 0) || !(inner_h > 0) || Math.abs(scale - 1) > 0.01) return null
+    if (Math.abs(offsetTop) >= 1 || Math.abs(offsetLeft) >= 1) return null
+    if (Math.abs(doc_w - width) >= 1 || Math.abs(inner_h - height) > 24) return null
+    return { top: offsetTop, bottom: offsetTop + height, left: offsetLeft, width, height, scale }
+  }
+  const read_scroll_bounds = () => {
+    if (typeof window == 'undefined' || typeof window._page_top != 'function') return null
+    const min = window._page_top()
+    const sh = document.body?.scrollHeight
+    const ch = document.body?.clientHeight
+    const cur = document.body?.scrollTop
+    if (!Number.isFinite(min) || min < 0 || !Number.isFinite(sh) || !Number.isFinite(ch) || !(ch > 0) || !Number.isFinite(cur)) return null
+    const max = sh - ch
+    if (!(max >= min) || cur < min || cur > max) return null
+    return { min, max, cur }
+  }
+  const can_row_anchor = now => {
+    if (!shown_single_col || !is_main || prev_storage_key !== storage_key || !(bottom_before > 0) || !(widget_rect_before?.top < 1)) return false
+    if (widget._heightHeld || !widget.closest?.('.column:not(.hidden):not(.multi-column)') || widget.closest('.super-container.hidden')) return false
+    if (typeof window == 'undefined' || typeof window._body_row_anchor_ready != 'function') return false
+    if (((window._scroller?.() ?? document.body) !== document.body) || (window._scroller_mode != null && window._scroller_mode !== 'body')) return false
+    if (document.visibilityState !== 'visible') return false
+    const live_scrolling = scrolling || (typeof _reader_scrolling == 'function' && _reader_scrolling())
+    if (live_scrolling || widget._orderAfterDrag || widget._dndRefused) return false
+    if (window._todoer_windows?.hold || window._todoer_scroll_hold) return false
+    if (window._todoer_touch_watch?.disarmed) return false
+    if (now - (window._todoer_last_release ?? 0) < 500) return false
+    if (window._modal_visible?.()) return false
+    if (window._popstate_scroll_pending || window._editor_change_pending) return false
+    if (window._last_reader_scroll_time > 0 && now - window._last_reader_scroll_time < 500) return false
+    const active_el = document.activeElement
+    if (
+      active_el &&
+      (active_el.isContentEditable ||
+        ['TEXTAREA', 'INPUT', 'SELECT', 'IFRAME'].includes(active_el.tagName) ||
+        active_el.closest?.('.editor'))
+    ) return false
+    let ready = false
+    try { ready = window._body_row_anchor_ready() === true } catch { return false }
+    return ready
+  }
+  let row_anchor = null
+  if (can_row_anchor(render_now)) {
+    const vp_before = read_viewport()
+    const bounds_before = vp_before ? read_scroll_bounds() : null
+    const prev_list = bounds_before
+      ? Array.from(widget.children ?? []).find(c => c.classList?.contains?.('list'))
+      : null
+    if (prev_list && !prev_list._todoer_touch_press) {
+      const list_rect = prev_list.getBoundingClientRect?.()
+      if (
+        list_rect &&
+        Number.isFinite(list_rect.top) &&
+        Number.isFinite(list_rect.bottom) &&
+        list_rect.height > 0 &&
+        list_rect.width > 0 &&
+        list_rect.top < vp_before.top &&
+        list_rect.bottom > vp_before.top
+      ) {
+        const prev_rows = Array.from(prev_list.children ?? [])
+        const n = prev_rows.length
+        const valid_box = r =>
+          !!r && Number.isFinite(r.top) && Number.isFinite(r.bottom) && r.height > 0 && r.width > 0
+        let anchor_idx = -1
+        let anchor_rect = null
+        if (
+          n > 0 &&
+          typeof document.elementFromPoint == 'function' &&
+          Number.isFinite(list_rect.left) &&
+          vp_before.width > 0
+        ) {
+          const hit_x = Math.max(
+            vp_before.left + 1,
+            Math.min(vp_before.left + vp_before.width - 2, list_rect.left + list_rect.width / 2)
+          )
+          const hit_y = vp_before.top + Math.min(1, vp_before.height / 2)
+          const hit_row = document.elementFromPoint(hit_x, hit_y)?.closest?.('.list-item-container')
+          if (hit_row && hit_row.parentElement === prev_list) {
+            let k = prev_rows.indexOf(hit_row)
+            if (k >= 0) {
+              let r = prev_rows[k].getBoundingClientRect?.()
+              if (valid_box(r) && r.bottom > vp_before.top && r.top < vp_before.bottom) {
+                let steps = 0
+                while (k > 0 && steps < 4) {
+                  const pr = prev_rows[k - 1].getBoundingClientRect?.()
+                  if (!valid_box(pr)) { k = -1; break }
+                  if (pr.bottom <= vp_before.top) break
+                  k--
+                  r = pr
+                  steps++
+                }
+                if (k === 0 || (k > 0 && steps < 4)) {
+                  anchor_idx = k
+                  anchor_rect = r
+                }
+              }
+            }
+          }
+        }
+        if (anchor_idx < 0 && n > 0) {
+          let lo = 0, hi = n - 1, bad = false, best_idx = -1, best_rect = null
+          while (lo <= hi) {
+            const mid = (lo + hi) >> 1
+            const r = prev_rows[mid].getBoundingClientRect?.()
+            if (!valid_box(r)) { bad = true; break }
+            if (r.bottom <= vp_before.top) lo = mid + 1
+            else { best_idx = mid; best_rect = r; hi = mid - 1 }
+          }
+          if (!bad && best_idx >= 0 && best_rect.top < vp_before.bottom) {
+            anchor_idx = best_idx
+            anchor_rect = best_rect
+          }
+        }
+        if (anchor_idx >= 0 && anchor_rect) {
+          const anchor_id = prev_rows[anchor_idx].getAttribute?.('data-id')
+          if (anchor_id) {
+            let anchor_count = 0
+            const prev_side = new Map()
+            for (let i = 0; i < n; i++) {
+              const id = prev_rows[i].getAttribute?.('data-id')
+              if (!id) continue
+              if (id === anchor_id) anchor_count++
+              else prev_side.set(id, (prev_side.get(id) ?? 0) | (i < anchor_idx ? 1 : 2))
+            }
+            if (anchor_count === 1) {
+              row_anchor = {
+                id: anchor_id,
+                top: anchor_rect.top,
+                vp_top: vp_before.top,
+                vp_left: vp_before.left,
+                vp_width: vp_before.width,
+                vp_height: vp_before.height,
+                vp_scale: vp_before.scale,
+                prev_side,
+              }
+            }
+          }
+        }
+      }
+    }
+  }
   widget.querySelectorAll(':is(.list,.bin)')?.forEach(col => {
     col.sortable.destroy() // important, prevents flickering, see note below
     col.remove()
@@ -775,7 +938,6 @@ function __render(widget, widget_item) {
   // console.debug(`rendering list ${storage_key} in ${widget.id} ...`)
 
   // initialize per-widget membership and order state (delegated and snoozed do not save an order)
-  const is_main = !snoozed && !delegated
   widget._storage_key = is_main ? storage_key : null
   widget_item.store._todoer ??= { items: {}, order: {}, was: {}, held: {}, held_timer: {} }
   widget_item.store._todoer.items ??= {}
@@ -1575,10 +1737,12 @@ function __render(widget, widget_item) {
     onUnchoose: e => {
       // debug('onUnchoose')
       // note on a regular click, onUnchoose is called w/o onChoose (may be bug)
+      const was_chosen = chosen
       if (chosen && !(list._todoer_abort_ev && e.originalEvent === list._todoer_abort_ev)) last_unchoose_time = Date.now()
       chosen = false
       list._todoer_touch_press = false
       const dragged = widget.classList.contains('dragging') // a drag started (onStart), not a mere press or click
+      if ((was_chosen || dragged) && typeof window != 'undefined') window._todoer_last_release = Date.now()
       // a cancelled touch never acts, wherever the row is: in a bin, on the orange row, or back in the list
       const refused = dragged && (e.originalEvent?.type == 'touchcancel' || _dnd_release_refused(e, dnd_row) || _bin_release_refused(e, bins, list))
       if (refused) widget._dndRefused = true
@@ -1759,6 +1923,62 @@ function __render(widget, widget_item) {
   if (!widget._heightHeld && bottom_before <= 0) {
     const moved = widget.getBoundingClientRect().bottom - bottom_before
     if (Math.abs(moved) >= 1) document.body.scrollTop += moved
+  } else if (
+    !widget._heightHeld &&
+    row_anchor &&
+    !widget._orderAfterDrag &&
+    list.parentElement === widget &&
+    widget.isConnected !== false
+  ) {
+    const next_rows = Array.from(list.children ?? [])
+    let next_idx = -1
+    let anchor_count = 0
+    for (let j = 0; j < next_rows.length; j++) {
+      if (next_rows[j].getAttribute?.('data-id') === row_anchor.id) {
+        next_idx = j
+        anchor_count++
+      }
+    }
+    if (anchor_count === 1) {
+      let crossed = false
+      for (let j = 0; j < next_rows.length; j++) {
+        if (j === next_idx) continue
+        const id = next_rows[j].getAttribute?.('data-id')
+        if (!id) continue
+        const side = row_anchor.prev_side.get(id)
+        if (side !== undefined && (side === 3 || (side === 1) !== (j < next_idx))) {
+          crossed = true
+          break
+        }
+      }
+      if (!crossed && !list._todoer_touch_press && can_row_anchor(Date.now())) {
+        const vp_after = read_viewport()
+        const vp_stable =
+          !!vp_after &&
+          Math.abs(vp_after.top - row_anchor.vp_top) < 0.5 &&
+          Math.abs(vp_after.left - row_anchor.vp_left) < 0.5 &&
+          Math.abs(vp_after.width - row_anchor.vp_width) < 0.5 &&
+          Math.abs(vp_after.height - row_anchor.vp_height) < 0.5 &&
+          Math.abs(vp_after.scale - row_anchor.vp_scale) <= 0.01
+        const bounds_after = vp_stable ? read_scroll_bounds() : null
+        if (bounds_after) {
+          const after_rect = next_rows[next_idx].getBoundingClientRect?.()
+          if (
+            after_rect &&
+            Number.isFinite(after_rect.top) &&
+            Number.isFinite(after_rect.bottom) &&
+            after_rect.height > 0 &&
+            after_rect.width > 0
+          ) {
+            const moved = (after_rect.top - vp_after.top) - (row_anchor.top - row_anchor.vp_top)
+            if (Math.abs(moved) >= 1) {
+              const target = Math.min(bounds_after.max, Math.max(bounds_after.min, bounds_after.cur + moved))
+              if (Math.abs(target - bounds_after.cur) >= 1) document.body.scrollTop = target
+            }
+          }
+        }
+      }
+    }
   }
   // the bin buttons follow the list as drawn: a row that came or went for the selected item
   if (typeof _bin_buttons == 'function') _bin_buttons(_selected_item())
@@ -8998,6 +9218,7 @@ function _announce_jump() {
 function _hold_scroll(top) {
   const windows = window._todoer_windows
   windows?.hold?.()
+  window._todoer_scroll_hold?.()
   const uid = _send_account()
   const vv = typeof visualViewport != 'undefined' ? visualViewport : null
   const scroller = (typeof window != 'undefined' ? window._scroller?.() : null) ?? document.body
@@ -9012,6 +9233,7 @@ function _hold_scroll(top) {
     inputs.forEach(type => window.removeEventListener(type, end, true))
     vv?.removeEventListener?.('resize', end)
     if (windows?.hold === end) windows.hold = null
+    if (window._todoer_scroll_hold === end) window._todoer_scroll_hold = null
     if (e?.type == 'keydown') put()
   }
   const stop = _send_steps(uid, end)
@@ -9019,6 +9241,7 @@ function _hold_scroll(top) {
   inputs.forEach(type => window.addEventListener(type, end, { capture: true, passive: true }))
   vv?.addEventListener?.('resize', end)
   if (windows) windows.hold = end
+  window._todoer_scroll_hold = end
   put()
   return end
 }
