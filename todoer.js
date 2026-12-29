@@ -713,7 +713,8 @@ function __render(widget, widget_item) {
     prev_storage_key !== undefined &&
     !!widget.closest?.('.column:not(.hidden):not(.multi-column)') &&
     !widget.closest('.super-container.hidden')
-  const bottom_before = shown_single_col ? widget.getBoundingClientRect?.()?.bottom : undefined
+  const widget_rect_before = shown_single_col ? widget.getBoundingClientRect?.() : undefined
+  const bottom_before = widget_rect_before?.bottom
   // on the owner's phone the page still seemed to shift under a moving finger (2026-12-19:
   // "it seems to work if i'm not scrolling, if i'm scrolling it seems to still shift under my
   // finger"). while scrolling is detected on Body, a list wholly above the reader holds its prior
@@ -758,7 +759,7 @@ function __render(widget, widget_item) {
     return { min, max, cur }
   }
   const can_row_anchor = now => {
-    if (!shown_single_col || !is_main || prev_storage_key !== storage_key || !(bottom_before > 0)) return false
+    if (!shown_single_col || !is_main || prev_storage_key !== storage_key || !(bottom_before > 0) || !(widget_rect_before?.top < 1)) return false
     if (widget._heightHeld || !widget.closest?.('.column:not(.hidden):not(.multi-column)') || widget.closest('.super-container.hidden')) return false
     if (typeof window == 'undefined' || typeof window._body_row_anchor_ready != 'function') return false
     if (((window._scroller?.() ?? document.body) !== document.body) || (window._scroller_mode != null && window._scroller_mode !== 'body')) return false

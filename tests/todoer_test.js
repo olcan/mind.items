@@ -42930,6 +42930,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         let curScrollHeightOverride = scrollHeightOverride
         let curClientHeight = clientHeight
         let curRouteReady = routeReady
+        let routeReadyCalls = 0
         let modalOpen = false
 
         const activeScroll = () => (scrollerMode == 'alt' ? w.getAltScroll() : w.getScroll())
@@ -43037,7 +43038,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           : null
         if (hasPageTop) w.win._page_top = () => pageTop
         w.win._scroller_mode = scrollerModeProp !== undefined ? scrollerModeProp : (scrollerMode == 'alt' ? 'page' : 'body')
-        if (curRouteReady !== 'absent') w.win._body_row_anchor_ready = () => curRouteReady
+        if (curRouteReady !== 'absent') w.win._body_row_anchor_ready = () => { routeReadyCalls++; return curRouteReady }
         w.win._modal_visible = () => modalOpen
         w.win._popstate_scroll_pending = false
         w.win._editor_change_pending = false
@@ -43087,12 +43088,12 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           const tracked = Array.isArray(trackIds) ? trackIds : [trackIds]
           const before = Object.fromEntries(tracked.map(id => [id, rawRowTop(id)]))
           w.resetScrollWrites()
-          widgetRectReads = listRectReads = rowRectReads = 0
+          widgetRectReads = listRectReads = rowRectReads = routeReadyCalls = 0
           armedNativeComp = nativeComp
           mutateFn?.()
           w.octx.__render(wg, w.pinned)
           armedNativeComp = 0
-          const reads = { widget: widgetRectReads, list: listRectReads, row: rowRectReads }
+          const reads = { widget: widgetRectReads, list: listRectReads, row: rowRectReads, routeReady: routeReadyCalls }
           const writes = w.getScrollWrites()
           const altWrites = w.getAltScrollWrites()
           const scrollAfter = round2(w.getScroll())
@@ -43653,6 +43654,19 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             [[26, 26, 26], []],
             [[26, 26, 26], []],
           ]
+        )
+      }
+
+      // Case 26 (point 6 pin): lists on screen or below the viewport never invoke route readiness (no notebook scan)
+      {
+        const sOnScreen = rowAnchorWorld({ scroll: 800 }) // widget top +50
+        const mOnScreen = sOnScreen.measure('r0', () => sOnScreen.insertAtHead('new_top'))
+        const sBelowVp = rowAnchorWorld({ widgetPageTop: 1900, scroll: 700 }) // widget top +1200 (below 844 px viewport)
+        const mBelowVp = sBelowVp.measure('r0', () => sBelowVp.insertAtHead('new_top'))
+        check(
+          'row anchor: lists on screen or below viewport skip route readiness and notebook scan',
+          [[mOnScreen.writes, mOnScreen.reads.routeReady, mOnScreen.reads.row], [mBelowVp.writes, mBelowVp.reads.routeReady, mBelowVp.reads.row]],
+          [[[], 0, 0], [[], 0, 0]]
         )
       }
     }
