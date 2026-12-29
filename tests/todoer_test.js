@@ -301,12 +301,12 @@ const picked =
     '_hold_scroll',
     '_row_view_top',
     '_open_here',
-  ]).concat(dndPick(), optPickTop(['_mask_line', '_parse_decision'])).join('\n') +
+  ]).concat(dndPick(), optPickTop(['_mask_line', '_parse_hundredths', '_parse_decision', '_parse_ask'])).join('\n') +
   consts +
   src.match(/\nasync function _enqueue_command\([^\n]*\) \{[\s\S]*?\n\}\n/)[0]
 vm.runInContext(picked, context)
 const { _run_deferred_renders, _order_save_step, _sweep_step, _corpus_current, _resume_hold, _held, _sweep_delay, _on_welcome, _unsnooze_for_bell, _task_list, _age, _snooze_left, _parse_score, _strip_score_span, _display_snippet, _cost_text, _stats_suffix, _age_title, _wake_suffix, _set_marker, _marker_of, _link_marker, _decorate_row, _row_label, _review_anchor_builder, _extract_todo_snippet, _todo_line, _delegated_view, _enqueue_command, _merged_order, _order_blocked, _suppress_touch_context_menu, _sideways, _grab_on_sideways_touch, _cancel_todo_drag, _touch_watch, _on_command_delegate, _on_command_takeback, _delegate_created, _wait_for_save, _link_urls, _on_command_notify, _parse_notify, _notify_setting, _notify_gate, _vault_replies, _reply_line, _notify_reply, _item_writes, _item_visible, _item_preview, _item_notify_step, _notify_item, _notify_items, _on_item_change, _state_key, _notify_step, _notify_change, _unsnooze_step, _notify_unsnooze, _notify_test, _unsnooze, _snooze_close, _snooze, _on_snooze_notify, _snooze_hint, _notification_of, _select_item, _notifier_parse, _notifier_step, _claim_notifier, _notifier_elected, _release_notifier, _start_notifier, _notify_children, _scan_notify, _on_global_store_change } = context
-const { _parse_decision } = context
+const { _parse_decision, _parse_ask } = context
 const TODOER_VERSION = vm.runInContext('TODOER_VERSION', context) // a const is not a context property
 const HGRAB_RADIUS = vm.runInContext('HGRAB_RADIUS', context)
 const HGRAB_RATIO = vm.runInContext('HGRAB_RATIO', context)
@@ -5335,7 +5335,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         '_extract_todo_snippet', '_todo_list', '_age', '_cost_text', '_stats_suffix', '_age_title',
         '_wake_suffix', '_busy', '_snooze_left', '_snooze_mark', '_parse_score', '_sync_item_meta', '_snooze', '_unsnooze',
         '_on_item_change', '_on_global_store_change', '_on_welcome', '_start_notifier', '_rerender_todoer_widgets',
-      ]).concat(optPickTop(['_work_until', '_sync_busy_mark', '_badge_register', '_badge_schedule', '_mask_line', '_parse_decision'])).join('\n'),
+      ]).concat(optPickTop(['_work_until', '_sync_busy_mark', '_badge_register', '_badge_schedule', '_mask_line', '_parse_hundredths', '_parse_decision'])).join('\n'),
     snzCtx
   )
 
@@ -5625,6 +5625,31 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     [{ sc_dlive: { text: 'decision', title: 'decision' } }, 3],
     [{ sc_dlive: { text: 'decision', title: 'decision' } }, 4],
   ])
+  const scAskM = mkTodo('sc_akm', '#todo Will it arrive? (ask:0.20,swing:1.20)', {})
+  const scAskS = mkTodo('sc_aks', '#todo Will it arrive? (ask:0.20,swing:1.20)', { _todoer: { snoozed: RealDate.UTC(2029, 11, 31, 23, 59), snooze_count: 1 } })
+  const scAskSD = mkTodo('sc_aksd', '#todo Will it arrive? (ask:0.20,swing:1.20)', { _todoer: { snoozed: Number.MAX_SAFE_INTEGER, snooze_count: 1 } })
+  const scAskD = mkTodo('sc_akd', '#todo Will it arrive? (ask:0.20,swing:1.20)', { _agent: { state: { held: 'agent', reason: 'delegated', updated: nowMs - 400 * 86_400_000 } } })
+  metaWidgets[metaWidgets.length - 1]._meta.add('sc_akd')
+  const askPeerD = syncOf(scAskD, true)
+  scAskM.reads = 0
+  const askMainMeta = syncOf(scAskM)
+  const askMainReads = scAskM.reads
+  check('ask item meta: _sync_item_meta untouched (no badge mirror, snooze/delegated/linked preserved, 0 warmed rereads)', [
+    askMainMeta, askMainReads,
+    syncOf(scAskS), syncOf(scAskSD),
+    [syncOf(scAskD).sc_akd.text, syncOf(scAskD).sc_akd.title.includes('Question')],
+    [askPeerD.sc_akd.text, askPeerD.sc_akd.title.includes('Question')],
+    syncOf(scAskS, true),
+    [scAskM, scAskS, scAskSD, scAskD].map(t => { const [r, m] = unrelatedReads(t); return [r, m?.[t.id]?.text ?? null] }),
+  ], [
+    null, 0,
+    { sc_aks: { text: '3y37d', title: '12/31/2029, 11:59:00 PM', wake: true } },
+    { sc_aksd: { text: 'someday', title: 'someday', wake: true } },
+    ['1y35d', false],
+    ['1y35d', false],
+    null,
+    [[0, null], [0, '3y37d'], [0, 'someday'], [0, '1y35d']],
+  ])
   // Live edits update/clear score with 1 read on text change
   ownTarget = selectedItem = scQuoted
   scQuoted.reads = 0
@@ -5902,6 +5927,190 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     '#site Choose a site #todo',
   ])
 
+  const ap = s => {
+    const tv = typeof s == 'string' ? parseTags(s.toLowerCase()).visible : []
+    const item = { tags_visible: tv }
+    const sc = _parse_score(s)
+    const dec = typeof _parse_decision == 'function' ? _parse_decision(item, s, sc) : null
+    return typeof _parse_ask == 'function' ? _parse_ask(item, s, sc, dec) : null
+  }
+  const askOk = [
+    ['control ` #decision `', '#todo Choose ` #decision ` (ask:0.20,swing:1.20)', 20, '0.20', 120, '1.20', '(ask:0.20,swing:1.20)'],
+    ['control [see #decision](url)', '#todo Choose [see #decision](url) (ask:0.20,swing:1.20)', 20, '0.20', 120, '1.20', '(ask:0.20,swing:1.20)'],
+    ['control #decision⟦x⟧', '#todo Choose #decision⟦x⟧ (ask:0.20,swing:1.20)', 20, '0.20', 120, '1.20', '(ask:0.20,swing:1.20)'],
+    ['suffix', '#todo Will the permit arrive? (ask:0.20,swing:1.20)', 20, '0.20', 120, '1.20', '(ask:0.20,swing:1.20)'],
+    ['named suffix', '#site #todo Will the permit arrive? (ask:0.20,swing:1.20)', 20, '0.20', 120, '1.20', '(ask:0.20,swing:1.20)'],
+    ['prefix', '#site Will the permit arrive? #todo (ask:0.20,swing:1.20)', 20, '0.20', 120, '1.20', '(ask:0.20,swing:1.20)'],
+    ['minimal todo', '#todo (ask:0.20,swing:1.20)', 20, '0.20', 120, '1.20', '(ask:0.20,swing:1.20)'],
+    ['header above todo', '#site (ask:0.20,swing:1.20)\n#todo Will the permit arrive?', 20, '0.20', 120, '1.20', '(ask:0.20,swing:1.20)'],
+    ['zero ask only', '#todo a (ask:0,swing:1.20)', 0, '0.00', 120, '1.20', '(ask:0,swing:1.20)'],
+    ['zero swing only (no V<=S/4 bound)', '#todo a (ask:0.20,swing:0)', 20, '0.20', 0, '0.00', '(ask:0.20,swing:0)'],
+    ['both zero', '#todo a (ask:0,swing:0)', 0, '0.00', 0, '0.00', '(ask:0,swing:0)'],
+    ['both zero decimals', '#todo a (ask:0.0,swing:0.00)', 0, '0.00', 0, '0.00', '(ask:0.0,swing:0.00)'],
+    ['leading zeros and 1dp', '#todo a (ask:03.4,swing:00.50)', 340, '3.40', 50, '0.50', '(ask:03.4,swing:00.50)'],
+    ['leading dot .5', '#todo a (ask:.5,swing:.25)', 50, '0.50', 25, '0.25', '(ask:.5,swing:.25)'],
+    ['integers', '#todo a (ask:2,swing:12)', 200, '2.00', 1200, '12.00', '(ask:2,swing:12)'],
+    ['trailing whitespace', '#todo a (ask:0.20,swing:1.20)   \t', 20, '0.20', 120, '1.20', '(ask:0.20,swing:1.20)'],
+    ['CRLF line break', '#site (ask:0.20,swing:1.20)\r\n#todo a', 20, '0.20', 120, '1.20', '(ask:0.20,swing:1.20)'],
+    ['U+2028 line break', '#site (ask:0.20,swing:1.20)\u2028#todo a', 20, '0.20', 120, '1.20', '(ask:0.20,swing:1.20)'],
+    ['U+2029 line break', '#site (ask:0.20,swing:1.20)\u2029#todo a', 20, '0.20', 120, '1.20', '(ask:0.20,swing:1.20)'],
+    ['ceiling ask', '#todo a (ask:900719925474.09,swing:1.20)', 90071992547409, '900719925474.09', 120, '1.20', '(ask:900719925474.09,swing:1.20)'],
+    ['ceiling swing', '#todo a (ask:0.20,swing:900719925474.09)', 20, '0.20', 90071992547409, '900719925474.09', '(ask:0.20,swing:900719925474.09)'],
+    ['ceiling both', '#todo a (ask:900719925474.09,swing:900719925474.09)', 90071992547409, '900719925474.09', 90071992547409, '900719925474.09', '(ask:900719925474.09,swing:900719925474.09)'],
+    ['inert code earlier ask', '#todo `(ask:0.10,swing:0.50)` a (ask:0.20,swing:1.20)', 20, '0.20', 120, '1.20', '(ask:0.20,swing:1.20)'],
+    ['inert code broken opener', '#todo `(stake:0.49` `(odds:14%)` `(swing:1.00)` (ask:0.20,swing:1.20)', 20, '0.20', 120, '1.20', '(ask:0.20,swing:1.20)'],
+    ['inert md link earlier ask', '#todo [a](https://x.com/(ask:0.10,swing:0.50)) a (ask:0.20,swing:1.20)', 20, '0.20', 120, '1.20', '(ask:0.20,swing:1.20)'],
+    ['inert wiki link earlier ask', '#todo [[(ask:0.10,swing:0.50)]] a (ask:0.20,swing:1.20)', 20, '0.20', 120, '1.20', '(ask:0.20,swing:1.20)'],
+    ['inert url earlier stake', '#todo https://x.com/(stake:0.49) a (ask:0.20,swing:1.20)', 20, '0.20', 120, '1.20', '(ask:0.20,swing:1.20)'],
+    ['inert html anchor earlier odds', '#todo <a href="https://x.com">(odds:14%)</a> a (ask:0.20,swing:1.20)', 20, '0.20', 120, '1.20', '(ask:0.20,swing:1.20)'],
+    ['inert comment earlier ask', '#todo <!-- (ask:0.10,swing:0.50) --> a (ask:0.20,swing:1.20)', 20, '0.20', 120, '1.20', '(ask:0.20,swing:1.20)'],
+    ['inert placeholder earlier ask', '#todo ⟦(ask:0.10,swing:0.50)⟧ a (ask:0.20,swing:1.20)', 20, '0.20', 120, '1.20', '(ask:0.20,swing:1.20)'],
+    ['longer tag #decision_notes', '#todo a #decision_notes (ask:0.20,swing:1.20)', 20, '0.20', 120, '1.20', '(ask:0.20,swing:1.20)'],
+    ['longer tag #decisions', '#todo a #decisions (ask:0.20,swing:1.20)', 20, '0.20', 120, '1.20', '(ask:0.20,swing:1.20)'],
+    ['subtag #decision/sub', '#todo a #decision/sub (ask:0.20,swing:1.20)', 20, '0.20', 120, '1.20', '(ask:0.20,swing:1.20)'],
+    ['hidden #_decision', '#todo a #_decision (ask:0.20,swing:1.20)', 20, '0.20', 120, '1.20', '(ask:0.20,swing:1.20)'],
+    ['undelimited foo#decision', '#todo foo#decision (ask:0.20,swing:1.20)', 20, '0.20', 120, '1.20', '(ask:0.20,swing:1.20)'],
+    ['inert code #decision', '#todo `#decision` a (ask:0.20,swing:1.20)', 20, '0.20', 120, '1.20', '(ask:0.20,swing:1.20)'],
+    ['inert comment #decision', '#todo <!-- #decision --> a (ask:0.20,swing:1.20)', 20, '0.20', 120, '1.20', '(ask:0.20,swing:1.20)'],
+    ['later line-2 #decision reference', '#todo Will it arrive? (ask:0.20,swing:1.20)\nRelates to #decision', 20, '0.20', 120, '1.20', '(ask:0.20,swing:1.20)'],
+    ['hostile markup before valid pair', `#todo <img src=x onerror=alert(1)> ${opener}bad()>> (ask:0.20,swing:1.20)`, 20, '0.20', 120, '1.20', '(ask:0.20,swing:1.20)'],
+  ]
+  for (const [label, input, val, text, sw, swText, tok] of askOk) {
+    const a = ap(input)
+    check(
+      `ask parse: ${label}`,
+      a ? [a.value, a.text, a.swing, a.swing_text, input.slice(a.start, a.end)] : null,
+      [val, text, sw, swText, tok]
+    )
+  }
+  const askNull = [
+    '#todo Choose #decision[plan](url) (ask:0.20,swing:1.20)',
+    '#todo Choose #decision[[plan]] (ask:0.20,swing:1.20)',
+    '#todo Choose #decision`x` (ask:0.20,swing:1.20)',
+    '#todo Choose #decision<a href="x">link</a> (ask:0.20,swing:1.20)',
+    '#todo Choose ` #decision ` #DECISION[[plan]] (ask:0.20,swing:1.20)',
+    '#todo Will it arrive?\n(ask:0.20,swing:1.20)',
+    '#todo Will it arrive?\r\n(ask:0.20,swing:1.20)',
+    '#todo Will it arrive?\u2028(ask:0.20,swing:1.20)',
+    '#todo a (ask:900719925474.10,swing:1.20)',
+    '#todo a (ask:0.20,swing:900719925474.10)',
+    '#todo a (ask:' + '9'.repeat(400) + ',swing:1.20)',
+    '#todo a (ask:0.20,swing:' + '9'.repeat(400) + ')',
+    '#todo a (ask:0.20)',
+    '#todo a (swing:1.20)',
+    '#todo a (ask:,swing:1.20)',
+    '#todo a (ask:0.20,swing:)',
+    '#todo a (ask:0.20,)',
+    '(ask:0.20,swing:1.20)\n#todo a',
+    '<!-- note --> (ask:0.20,swing:1.20)\n#todo a',
+    '#todo Will it arrive?',
+    '#todo #question Will it arrive?',
+    '#todo [question] Will it arrive?',
+    '#todo a (swing:1.20,ask:0.20)',
+    '#todo a (ask:+0.20,swing:1.20)',
+    '#todo a (ask:-0.20,swing:1.20)',
+    '#todo a (ask:0.20,swing:+1.20)',
+    '#todo a (ask:0.20,swing:-1.20)',
+    '#todo a (ask:+0,swing:0)',
+    '#todo a (ask:0,swing:-0)',
+    '#todo a (ask:0.205,swing:1.20)',
+    '#todo a (ask:0.20,swing:1.205)',
+    '#todo a (ask:0.000,swing:1.20)',
+    '#todo a (ask:0.20,swing:0.000)',
+    '#todo a (ask:1.,swing:1.20)',
+    '#todo a (ask:.,swing:1.20)',
+    '#todo a (ask:0.20,swing:1.)',
+    '#todo a (ask:0.20,swing:.)',
+    '#todo a (ask:1e2,swing:1.20)',
+    '#todo a (ask:NaN,swing:1.20)',
+    '#todo a (ask:Infinity,swing:1.20)',
+    '#todo a (ask:0.20,swing:abc)',
+    '#todo a (ASK:0.20,swing:1.20)',
+    '#todo a (ask:0.20,SWING:1.20)',
+    '#todo a ( ask:0.20,swing:1.20)',
+    '#todo a (ask: 0.20,swing:1.20)',
+    '#todo a (ask :0.20,swing:1.20)',
+    '#todo a (ask:0.20 ,swing:1.20)',
+    '#todo a (ask:0.20, swing:1.20)',
+    '#todo a (ask:0.20,swing: 1.20)',
+    '#todo a (ask:0.20,swing:1.20 )',
+    '#todo foo(ask:0.20,swing:1.20)',
+    '#todo pick;(ask:0.20,swing:1.20)',
+    '#todo #tag(ask:0.20,swing:1.20)',
+    '#todo (ask:0.20,swing:1.20) tail',
+    '#todo Will it arrive? (ask:0.20,swing:1.20).',
+    '#todo a (ask:0.10,swing:0.50) (ask:0.20,swing:1.20)',
+    '#todo (ask:0.10) a (ask:0.20,swing:1.20)',
+    '#todo a (ask:0.10 (ask:0.20,swing:1.20)',
+    '#todo a (ASK: bad) (ask:0.20,swing:1.20)',
+    '#todo a (swing:1.00) (ask:0.20,swing:1.20)',
+    '#todo a ( swing : 1 (ask:0.20,swing:1.20)',
+    '#todo a (stake:0.49) (ask:0.20,swing:1.20)',
+    '#todo a (odds:14%) (ask:0.20,swing:1.20)',
+    '#todo a (odds: 14% (ask:0.20,swing:1.20)',
+    '#todo a (ask:0.20,swing:1.20,odds:14%)',
+    '#todo a (ask:0.20,swing:1.20,for:lease-vs-buy)',
+    '#todo a (ask:0.20,swing:1.20,extra:1)',
+    '#todo a "(ask:0.20,swing:1.20)"',
+    "#todo a '(ask:0.20,swing:1.20)'",
+    '#todo a `(ask:0.20,swing:1.20)`',
+    '#todo a ⟦(ask:0.20,swing:1.20)⟧',
+    '#todo a [x](https://x.com/(ask:0.20,swing:1.20))',
+    '#todo a [[(ask:0.20,swing:1.20)]]',
+    '#todo a https://x.com/(ask:0.20,swing:1.20)',
+    '#todo a <a href="https://x.com">(ask:0.20,swing:1.20)</a>',
+    '#todo a <!-- (ask:0.20,swing:1.20) -->',
+    '> #todo a (ask:0.20,swing:1.20)',
+    '    #todo a (ask:0.20,swing:1.20)',
+    '```#todo a (ask:0.20,swing:1.20)',
+    '<!-- #todo a (ask:0.20,swing:1.20)\n-->',
+    '<script> #todo a (ask:0.20,swing:1.20)',
+    '<style> #todo a (ask:0.20,swing:1.20)',
+    '#todo a (ask:<script>alert(1)</script>,swing:1.20)',
+    '#todo Choose #decision (ask:0.20,swing:1.20)',
+    '#todo Choose #DECISION (ask:0.20,swing:1.20)',
+    '#decision #todo Choose (ask:0.20,swing:1.20)',
+    '#todo Choose (#decision) (ask:0.20,swing:1.20)',
+    '#todo Choose #decision, (ask:0.20,swing:1.20)',
+    '#todo Choose #decision. (ask:0.20,swing:1.20)',
+    '#todo Choose #decision; (ask:0.20,swing:1.20)',
+    '#todo Choose #decision? (ask:0.20,swing:1.20)',
+    '#todo Choose #decision#x (ask:0.20,swing:1.20)',
+  ]
+  check(
+    'ask parse: invalid, broken-opener, quoted, masked, blocked, hostile, and line-1 #decision veto inputs return null',
+    [...askNull.filter(s => ap(s) !== null), ...[null, undefined, 3, {}].map(ap)],
+    [null, null, null, null]
+  )
+  check('ask parse: mixed-role precedence keeps bare decision, measured decision, and outcome (including 0p and comment score quirk)', [
+    (() => { const s = '#todo Choose (ask:0.20,swing:1.20) #decision'; const tv = parseTags(s.toLowerCase()).visible; const sc = _parse_score(s); const d = _parse_decision({ tags_visible: tv }, s, sc); return [sc, !!d && d.stake === null, ap(s)] })(),
+    (() => { const s = '#todo Choose (ask:0.20,swing:1.20) (stake:0.49,odds:14%) #decision'; const tv = parseTags(s.toLowerCase()).visible; const sc = _parse_score(s); const d = _parse_decision({ tags_visible: tv }, s, sc); return [sc, d?.stake?.value ?? null, d?.stake?.odds ?? null, ap(s)] })(),
+    (() => { const s = '#todo Choose 3p (ask:0.20,swing:1.20)'; return [_parse_score(s)?.text ?? null, ap(s)] })(),
+    (() => { const s = '#todo Choose 0p (ask:0.20,swing:1.20)'; return [_parse_score(s)?.text ?? null, ap(s)] })(),
+    (() => { const s = '#todo Choose <!-- 2p --> (ask:0.20,swing:1.20)'; return [_parse_score(s)?.text ?? null, ap(s)] })(),
+  ], [
+    [null, true, null],
+    [null, 49, 14, null],
+    ['+3', null],
+    ['0', null],
+    ['+2', null],
+  ])
+  check('ask placement: prefix keeps prefix snippet and [done] before #todo; suffix keeps suffix and [done] after #todo', [
+    context._snippet_uses_suffix('#site Will the permit arrive? #todo (ask:0.20,swing:1.20)', 30),
+    _set_marker('#site Will the permit arrive? #todo (ask:0.20,swing:1.20)', 'done'),
+    _extract_todo_snippet({ read: () => '#site Will the permit arrive? #todo (ask:0.20,swing:1.20)', name: '#site' }),
+    context._snippet_uses_suffix('#todo Will the permit arrive? (ask:0.20,swing:1.20)', 0),
+    _set_marker('#todo Will the permit arrive? (ask:0.20,swing:1.20)', 'done'),
+    _extract_todo_snippet({ read: () => '#todo Will the permit arrive? (ask:0.20,swing:1.20)', name: 'id:q' }),
+  ], [
+    false,
+    '#site Will the permit arrive? [done] #todo (ask:0.20,swing:1.20)',
+    '#site Will the permit arrive? #todo',
+    true,
+    '#todo [done] Will the permit arrive? (ask:0.20,swing:1.20)',
+    '#todo Will the permit arrive? (ask:0.20,swing:1.20)',
+  ])
+
   check('score strip: _snippet_uses_suffix and _set_marker keep prefix-marker contract unchanged', [
     context._snippet_uses_suffix('#world [working] #todo -2p forecast', 17),
     _set_marker('#world [working] #todo -2p forecast', 'done'),
@@ -6038,7 +6247,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         '_todo_log_text', '_age', '_cost_text', '_stats_suffix', '_age_title', '_wake_left', '_wake_suffix', '_busy',
         '_snooze_left', '_snooze_mark', '_parse_score', '_strip_score_span', '_display_snippet',
         '_marker_of', '_link_marker', '_link_urls', '_mark_tags', '_link_markdown_links',
-        '_inline_code_test', '_link_wiki', '_row_html', '_decorate_row', '_row_label', '__render', '_run_deferred_renders']).concat(optPickTop(['_work_until', '_mask_line', '_parse_decision', '_question_range'])).join('\n'),
+        '_inline_code_test', '_link_wiki', '_row_html', '_decorate_row', '_row_label', '__render', '_run_deferred_renders']).concat(optPickTop(['_work_until', '_mask_line', '_parse_hundredths', '_parse_decision', '_parse_ask', '_question_range'])).join('\n'),
     scCtx
   )
 
@@ -6516,6 +6725,251 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     ])
   }
 
+  // Ask row membership, display, marks, live transitions, and render/cost counts
+  {
+    const realTags = (txt, label = null) => {
+      const p = parseTags(txt.toLowerCase())
+      return { tags: p.all, visible: p.visible, label }
+    }
+    const mkAsk = (id, txt, store = {}, label = null) => mkTodo(id, txt, store, realTags(txt, label))
+    const mkInfo = r => r.marks.map(m => [m.cls, m.text, m.title, m.role, m.label, m.onclick])
+    const expAsk = v => ['score ask', `? ${v}`, `Question, value of knowing ${v} points`, 'img', `Question, value of knowing ${v} points`, false]
+    const expSwing = s => ['score swing', s, `Swing ${s} points`, 'img', `Swing ${s} points`, false]
+
+    // Disjoint split sets whose union equals mixed for identical filters (unfiltered + tagged)
+    const aSpSd = mkAsk('ak_s_sd', '#todo #focus Will it arrive? (ask:0.20,swing:1.20)', { _todoer: { snoozed: Number.MAX_SAFE_INTEGER, snooze_count: 1 } })
+    const aSpZ0 = mkAsk('ak_s_z0', '#todo zero zero (ask:0,swing:0)', { _todoer: { snoozed: Number.MAX_SAFE_INTEGER, snooze_count: 1 } })
+    const aSpDt = mkAsk('ak_s_dt', '#todo #focus dated ask (ask:0.20,swing:1.20)', { _todoer: { snoozed: end2029, snooze_count: 1 } })
+    const aSpVeto = mkAsk('ak_s_veto', '#todo #focus Choose #decision[plan](url) (ask:0.20,swing:1.20)', { _todoer: { snoozed: Number.MAX_SAFE_INTEGER, snooze_count: 1 } })
+    const aSpHalf = mkAsk('ak_s_half', '#todo half pair (ask:0.20)', { _todoer: { snoozed: end2029, snooze_count: 1 } })
+    const aSpDec = mkAsk('ak_s_dec', '#todo #focus pick (stake:0.49,odds:14%) #decision', { _todoer: { snoozed: end2029, snooze_count: 1 } })
+    const aSpOut = mkAsk('ak_s_out', '#todo +3p outcome', { _todoer: { snoozed: end2029, snooze_count: 1 } })
+    const aSpPlain = mkAsk('ak_s_plain', '#todo #focus plain snoozed', { _todoer: { snoozed: end2029, snooze_count: 1 } })
+    const aSpBell = mkAsk('ak_s_bell', '#todo [question] Will it arrive?', { _todoer: { snoozed: end2029, snooze_count: 1 }, _agent: { state: { held: 'owner', reason: 'question', surfaced: 1 } } })
+    const splitPool = [aSpSd, aSpZ0, aSpDt, aSpVeto, aSpHalf, aSpDec, aSpOut, aSpPlain, aSpBell]
+    const prevBell = scCtx._bell
+    scCtx._bell = it => (it.id == 'ak_s_bell' || it.id == 'ak_bell' ? 'question' : null)
+    let splitAll, splitSc, splitUn, splitReads, splitScReads, splitUnReads, fAll, fSc, fUn
+    let akMain, akReads, akPage, akDel, akSnz
+    let aPref, aSuf, aZ0, aHdr, aHost, aC1, aC2, aMixB, aMixM, aMixP, aMixV, aChat, aChatPlain, aQtag, aBell, aDel, aSnzSd, aSnzDt, aMainList
+    try {
+      splitAll = renderRows({ snoozed: true }, bodyBox, splitPool)
+      splitReads = splitPool.map(it => it.reads)
+      splitSc = renderRows({ snoozed: true, scored: true }, bodyBox, splitPool)
+      splitScReads = splitPool.map(it => it.reads)
+      splitUn = renderRows({ snoozed: true, scored: false }, bodyBox, splitPool)
+      splitUnReads = splitPool.map(it => it.reads)
+      fAll = renderRows({ snoozed: true, tags: ['#focus'] }, bodyBox, splitPool)
+      fSc = renderRows({ snoozed: true, scored: true, tags: ['#focus'] }, bodyBox, splitPool)
+      fUn = renderRows({ snoozed: true, scored: false, tags: ['#focus'] }, bodyBox, splitPool)
+
+      aPref = mkAsk('ak_pref', '#site Will the permit arrive? #todo (ask:0.20,swing:1.20)', {}, '#site')
+      aSuf = mkAsk('ak_suf', '#site #todo Will the permit arrive? (ask:0.20,swing:1.20)', {}, '#site')
+      aZ0 = mkAsk('ak_z0', '#todo zero ask (ask:0,swing:0)')
+      aHdr = mkAsk('ak_hdr', '#siteh (ask:0.20,swing:1.20)\n#todo Will it arrive?', {}, '#siteh')
+      aHost = mkAsk('ak_host', `#todo <img src=x onerror=alert(1)> ${opener}bad()>> (ask:0.20,swing:1.20)`)
+      aC1 = mkAsk('ak_c1', '#todo ' + 'a'.repeat(185) + ' (ask:0.20,swing:1.20)')
+      aC2 = mkAsk('ak_c2', '#todo ' + 'a'.repeat(195) + ' (ask:0.20,swing:1.20)')
+      aMixB = mkAsk('ak_mix_b', '#todo Choose (ask:0.20,swing:1.20) #decision')
+      aMixM = mkAsk('ak_mix_m', '#todo Choose (ask:0.20,swing:1.20) (stake:0.49,odds:14%) #decision')
+      aMixP = mkAsk('ak_mix_p', '#todo Choose 3p (ask:0.20,swing:1.20)')
+      aMixV = mkAsk('ak_mix_v', '#todo Choose #decision (ask:0.20,swing:1.20)')
+      aChat = mkAsk('ak_chat', `#chata #todo (ask:0.20,swing:1.20)\n${opener}user()>>\nWhich agency?\n${opener}user()>>\nsecond`, {}, '#chata')
+      aChatPlain = mkAsk('ak_chat_p', `#chatp #todo\n${opener}user()>>\nWhich agency?`, {}, '#chatp')
+      aQtag = mkAsk('ak_qtag', '#todo #question Will it arrive?')
+      aBell = mkAsk('ak_bell', '#todo [question] Will it arrive?', { _agent: { state: { held: 'owner', reason: 'question', surfaced: 1 } } })
+      aDel = mkAsk('ak_del', '#todo [working] Will it arrive? (ask:0.20,swing:1.20)', delState('wt1'))
+      aSnzSd = mkAsk('ak_snz_sd', '#todo Will it arrive? (ask:0.20,swing:1.20)', { _todoer: { snoozed: Number.MAX_SAFE_INTEGER, snooze_count: 1 } })
+      aSnzDt = mkAsk('ak_snz_dt', '#todo Will it arrive? (ask:0.20,swing:1.20)', { _todoer: { snoozed: end2029, snooze_count: 1 } })
+
+      aMainList = [aPref, aSuf, aZ0, aHdr, aHost, aC1, aC2, aMixB, aMixM, aMixP, aMixV, aChat, aChatPlain, aQtag, aBell]
+      akMain = renderRows({}, bodyBox, aMainList)
+      akReads = aMainList.map(it => it.reads)
+      akPage = renderRows({}, pageBox, [aPref, aSuf, aZ0])
+      akDel = renderRows({ delegated: true }, bodyBox, [aDel])
+      akSnz = renderRows({ snoozed: true, scored: true }, bodyBox, [aSnzSd, aSnzDt])
+    } finally {
+      scCtx._bell = prevBell
+    }
+
+    const sorted = xs => [...xs].sort()
+    const overlap = (a, b) => a.filter(id => b.includes(id))
+    check('ask split membership: scored and unscored are disjoint and their union equals mixed (unfiltered and tagged)', [
+      overlap(splitSc.order, splitUn.order),
+      sorted([...splitSc.order, ...splitUn.order]),
+      sorted(splitSc.order),
+      sorted(splitUn.order),
+      overlap(fSc.order, fUn.order),
+      sorted([...fSc.order, ...fUn.order]),
+      sorted(fSc.order),
+      sorted(fUn.order),
+      splitReads.every(n => n === 1) && splitScReads.every(n => n === 1) && splitUnReads.every(n => n === 1),
+      [splitAll.todoTagScans, splitSc.todoTagScans, splitUn.todoTagScans],
+    ], [
+      [],
+      sorted(splitAll.order),
+      sorted(['ak_s_sd', 'ak_s_z0', 'ak_s_dt', 'ak_s_dec', 'ak_s_out']),
+      sorted(['ak_s_veto', 'ak_s_half', 'ak_s_plain', 'ak_s_bell']),
+      [],
+      sorted(fAll.order),
+      sorted(['ak_s_sd', 'ak_s_dt', 'ak_s_dec']),
+      sorted(['ak_s_veto', 'ak_s_plain']),
+      true,
+      [9, 5, 4],
+    ])
+
+    selectCalls.length = 0
+    akMain.rows.ak_pref.div.onclick({ stopPropagation() {}, preventDefault() {} })
+    akMain.rows.ak_suf.div.onclick({ stopPropagation() {}, preventDefault() {} })
+    akMain.rows.ak_chat.div.onclick({ stopPropagation() {}, preventDefault() {} })
+    const akChatSel = selectCalls[2]
+    check('ask display: ordered marks, titles, labels, textContent sink, tooltip, escaped words, 200-char cut, raw logs, selection, markers, chat/status independence', [
+      akMain.rows.ak_pref.divClass,
+      akMain.rows.ak_pref.bodyHtml,
+      mkInfo(akMain.rows.ak_pref),
+      akMain.rows.ak_pref.marks.map(m => m.writes),
+      akMain.rows.ak_pref.logText,
+      scCtx._todo_log_text(aPref, false),
+      akMain.rows.ak_suf.bodyHtml,
+      /(?:ask:|swing:)/.test(akMain.rows.ak_suf.title),
+      mkInfo(akMain.rows.ak_suf),
+      akMain.rows.ak_suf.logText,
+      scCtx._todo_log_text(aSuf, false),
+      akMain.rows.ak_z0.bodyHtml,
+      mkInfo(akMain.rows.ak_z0),
+      akMain.rows.ak_hdr.bodyHtml,
+      mkInfo(akMain.rows.ak_hdr),
+      akMain.rows.ak_host.bodyHtml.includes('&lt;img') && !/(?:ask:|swing:)/.test(akMain.rows.ak_host.bodyHtml),
+      mkInfo(akMain.rows.ak_host),
+      akMain.rows.ak_host.marks.map(m => m.writes),
+      !/(?:ask:|swing:)/.test(akMain.rows.ak_c1.bodyHtml) && mkInfo(akMain.rows.ak_c1).length === 2,
+      akMain.rows.ak_c2.bodyHtml.endsWith(' …') && !/(?:ask:|swing:)/.test(akMain.rows.ak_c2.bodyHtml) && mkInfo(akMain.rows.ak_c2).length === 2,
+      [akMain.rows.ak_mix_b.bodyHtml, mkInfo(akMain.rows.ak_mix_b), akMain.rows.ak_mix_b.logText, scCtx._todo_log_text(aMixB, false)],
+      [akMain.rows.ak_mix_m.bodyHtml, mkInfo(akMain.rows.ak_mix_m)],
+      [akMain.rows.ak_mix_p.bodyHtml, mkInfo(akMain.rows.ak_mix_p)],
+      [akMain.rows.ak_mix_v.bodyHtml, mkInfo(akMain.rows.ak_mix_v)],
+      akMain.rows.ak_chat.bodyHtml,
+      mkInfo(akMain.rows.ak_chat),
+      akMain.rows.ak_chat.logText,
+      scCtx._todo_log_text(aChat, false),
+      akChatSel && Array.isArray(akChatSel[1]) ? aChat.text.slice(akChatSel[1][0], akChatSel[1][1]) : null,
+      mkInfo(akMain.rows.ak_chat_p),
+      mkInfo(akMain.rows.ak_qtag),
+      akMain.rows.ak_bell.marks.map(m => [m.cls, m.text]),
+      akDel.rows.ak_del.marks.map(m => [m.cls, m.text, m.title, m.role, m.label, m.onclick]),
+      akDel.rows.ak_del.bodyHtml.includes('data-wt="wt1"') && !/(?:ask:|swing:)/.test(akDel.rows.ak_del.bodyHtml),
+      akDel.rows.ak_del.logText,
+      scCtx._todo_log_text(aDel, false),
+      akSnz.rows.ak_snz_sd?.marks.map(m => [m.cls, m.text, m.title, m.role, m.label, m.onclick]) ?? null,
+      akSnz.rows.ak_snz_sd?.title ?? null,
+      akSnz.rows.ak_snz_sd?.logText ?? null,
+      scCtx._todo_log_text(aSnzSd, true),
+      akSnz.rows.ak_snz_dt?.marks.map(m => [m.cls, m.text, m.title, m.role, m.label, m.onclick]) ?? null,
+      selectCalls.slice(0, 2),
+      _set_marker(aPref.text, 'done'),
+      _set_marker(aSuf.text, 'done'),
+    ], [
+      'list-item rtl',
+      '&lrm;<mark>#site</mark> Will the permit arrive? <mark>#todo</mark>',
+      [expAsk('0.20'), expSwing('1.20')],
+      [{ innerHTML: 0, innerText: 0, textContent: 1 }, { innerHTML: 0, innerText: 0, textContent: 1 }],
+      '#site Will the permit arrive? #todo',
+      '#site Will the permit arrive? #todo',
+      '<mark>#site</mark> <mark>#todo</mark> Will the permit arrive?',
+      false,
+      [expAsk('0.20'), expSwing('1.20')],
+      '#todo Will the permit arrive? (ask:0.20,swing:1.20)',
+      '#todo Will the permit arrive? (ask:0.20,swing:1.20)',
+      '<mark>#todo</mark> zero ask',
+      [expAsk('0.00'), expSwing('0.00')],
+      '<mark>#siteh</mark> <mark>#todo</mark> Will it arrive?',
+      [expAsk('0.20'), expSwing('1.20')],
+      true,
+      [expAsk('0.20'), expSwing('1.20')],
+      [{ innerHTML: 0, innerText: 0, textContent: 1 }, { innerHTML: 0, innerText: 0, textContent: 1 }],
+      true,
+      true,
+      ['<mark>#todo</mark> Choose (ask:0.20,swing:1.20)', [['score decision', '', 'decision', 'img', 'decision', false]], '#todo Choose (ask:0.20,swing:1.20) #decision', '#todo Choose (ask:0.20,swing:1.20) #decision'],
+      ['<mark>#todo</mark> Choose (ask:0.20,swing:1.20)', [['score decision', ' 0.49', 'Decision stake 0.49 points', 'img', 'Decision stake 0.49 points', false], ['score', '14%', '14 percent chance of coming up', 'img', '14 percent chance of coming up', false]]],
+      ['<mark>#todo</mark> Choose (ask:0.20,swing:1.20)', [['score pos', '+3', 'score: +3', null, null, false]]],
+      ['<mark>#todo</mark> Choose <mark>#decision</mark> (ask:0.20,swing:1.20)', []],
+      '<mark>#chata</mark> <mark>#todo</mark> Which agency?',
+      [expAsk('0.20'), expSwing('1.20')],
+      '#chata #todo Which agency?',
+      '#chata #todo Which agency?',
+      'Which agency?',
+      [],
+      [],
+      [['waits', 'question']],
+      [['age', '1h', '1h\n12/22/2026, 7:00:00 PM', null, null, false], expAsk('0.20'), expSwing('1.20')],
+      true,
+      '#todo [working] Will it arrive? (ask:0.20,swing:1.20)',
+      '#todo [working] Will it arrive? (ask:0.20,swing:1.20)',
+      [['age', 'someday', 'someday', null, null, false], expAsk('0.20'), expSwing('1.20')],
+      'someday\n#todo Will it arrive?',
+      'someday #todo Will it arrive? (ask:0.20,swing:1.20)',
+      'someday #todo Will it arrive? (ask:0.20,swing:1.20)',
+      [['age', '3y11d', '12/31/2029, 11:59:00 PM', null, null, false], expAsk('0.20'), expSwing('1.20')],
+      [['ak_pref', '#site Will the permit arrive? #todo'], ['ak_suf', '#todo Will the permit arrive? (ask:0.20,swing:1.20)']],
+      '#site Will the permit arrive? [done] #todo (ask:0.20,swing:1.20)',
+      '#site #todo [done] Will the permit arrive? (ask:0.20,swing:1.20)',
+    ])
+
+    // Live transitions: add, value-only, swing-only, invalidate, remove, date, unsnooze, delegate; plus counts
+    const akLive = mkAsk('ak_live', '#todo Will the permit arrive?', { _todoer: { snoozed: Number.MAX_SAFE_INTEGER, snooze_count: 1 } })
+    const liveSplit = () => {
+      const sc = renderRows({ snoozed: true, scored: true }, bodyBox, [akLive])
+      const scReads = akLive.reads
+      const un = renderRows({ snoozed: true, scored: false }, bodyBox, [akLive])
+      const unReads = akLive.reads
+      const row = sc.rows.ak_live ?? un.rows.ak_live
+      return [!!sc.rows.ak_live, !!un.rows.ak_live, row?.bodyHtml ?? null, row ? mkInfo(row) : null, [scReads, unReads], [sc.todoTagScans, un.todoTagScans]]
+    }
+    const t0 = liveSplit()
+    akLive.text = '#todo Will the permit arrive? (ask:0.20,swing:1.20)'
+    const tAdd = liveSplit()
+    akLive.text = '#todo Will the permit arrive? (ask:0.45,swing:1.20)'
+    const tVal = liveSplit()
+    akLive.text = '#todo Will the permit arrive? (ask:0.45,swing:2.50)'
+    const tSw = liveSplit()
+    akLive.text = '#todo Will the permit arrive? (ask:0.45)'
+    const tBad = liveSplit()
+    akLive.text = '#todo Will the permit arrive? (ask:0.20,swing:1.20)'
+    akLive.text = '#todo Will the permit arrive?'
+    const tRem = liveSplit()
+    akLive.text = '#todo Will the permit arrive? (ask:0.20,swing:1.20)'
+    akLive._global_store = { _todoer: { snoozed: end2029, snooze_count: 1 } }
+    const tDate = liveSplit()
+    akLive._global_store = { _todoer: { snoozed: 0, unsnoozed: FIXED_NOW } }
+    const mLive = renderRows({}, bodyBox, [akLive])
+    const mSnz = renderRows({ snoozed: true, scored: true }, bodyBox, [akLive])
+    const tUnsnz = [!!mLive.rows.ak_live, !!mSnz.rows.ak_live, mkInfo(mLive.rows.ak_live), mLive.todoTagScans]
+    akLive._global_store = delState()
+    const dLive = renderRows({ delegated: true }, bodyBox, [akLive])
+    const dMain = renderRows({}, bodyBox, [akLive])
+    const tDel = [!!dLive.rows.ak_live, !!dMain.rows.ak_live, mkInfo(dLive.rows.ak_live), dLive.todoTagScans]
+    const ageSd = ['age', 'someday', 'someday', null, null, false]
+    const ageDt = ['age', '3y11d', '12/31/2029, 11:59:00 PM', null, null, false]
+    const ageDel = ['age', '1h', '1h\n12/22/2026, 7:00:00 PM', null, null, false]
+    check('ask live transitions and cost: add/value/swing/invalidate/remove/date/unsnooze/delegate, 1 read/candidate, 1 todo lookup/row, 0 layout reads', [
+      t0, tAdd, tVal, tSw, tBad, tRem, tDate, tUnsnz, tDel,
+      akReads.every(n => n === 1), akMain.todoTagScans, aMainList.length, akMain.resolvedTags, akSnz.resolvedTags, akDel.resolvedTags,
+      [akMain.layoutReads, akMain.scrollReads, akPage.layoutReads, akPage.scrollReads, akSnz.layoutReads, akSnz.scrollReads, akDel.layoutReads, akDel.scrollReads],
+    ], [
+      [false, true, '<mark>#todo</mark> Will the permit arrive?', [ageSd], [1, 1], [0, 1]],
+      [true, false, '<mark>#todo</mark> Will the permit arrive?', [ageSd, expAsk('0.20'), expSwing('1.20')], [1, 1], [1, 0]],
+      [true, false, '<mark>#todo</mark> Will the permit arrive?', [ageSd, expAsk('0.45'), expSwing('1.20')], [1, 1], [1, 0]],
+      [true, false, '<mark>#todo</mark> Will the permit arrive?', [ageSd, expAsk('0.45'), expSwing('2.50')], [1, 1], [1, 0]],
+      [false, true, '<mark>#todo</mark> Will the permit arrive? (ask:0.45)', [ageSd], [1, 1], [0, 1]],
+      [false, true, '<mark>#todo</mark> Will the permit arrive?', [ageSd], [1, 1], [0, 1]],
+      [true, false, '<mark>#todo</mark> Will the permit arrive?', [ageDt, expAsk('0.20'), expSwing('1.20')], [1, 1], [1, 0]],
+      [true, false, [expAsk('0.20'), expSwing('1.20')], 1],
+      [true, false, [ageDel, expAsk('0.20'), expSwing('1.20')], 1],
+      true, aMainList.length, aMainList.length, [], [], [],
+      [0, 0, 0, 0, 0, 0, 0, 0],
+    ])
+  }
+
   // Local return day asc (DST-aware, overdue un-clamped), measured decisions (stake desc, zero
   // included), bare decisions, outcomes (score desc), instant asc (incl. repeated hour), saved_id
   // & local id ties, Someday then malformed (incl. out-of-range Date) last; controls & deferral
@@ -6526,6 +6980,10 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
   }
   const dfoc = { tags: ['#todo', '#decision', '#focus'], visible: ['#todo', '#decision', '#focus'] }
   const ordSpecs = [
+    ['o_sd_ask_hi', '#todo sd ask hi (ask:0.20,swing:1.20)', Number.MAX_SAFE_INTEGER, { tags: ['#todo', '#focus'], visible: ['#todo', '#focus'] }],
+    ['o_sd_ask_lo', '#todo sd ask pos (ask:0.01,swing:0.00)', Number.MAX_SAFE_INTEGER],
+    ['o_sd_ask_z1', '#todo sd ask zero hi swing (ask:0.00,swing:9.99)', Number.MAX_SAFE_INTEGER],
+    ['o_sd_ask_z0', '#todo sd ask zero (ask:0,swing:0)', Number.MAX_SAFE_INTEGER],
     ['o_dst0', '#todo 2p june30 la (stake:0.05) #decision', RealDate.UTC(2026, 6, 1, 6, 59), dv],
     ['o_dst1', '#todo 20p july1 la (stake:9.99) #decision', RealDate.UTC(2026, 6, 1, 7, 0), dv],
     ['o_fb2', '#todo 1p fall1 (stake:0.50) #decision', RealDate.UTC(2026, 10, 1, 8, 30), dv],
@@ -6544,11 +7002,26 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     ['a_st_sb', '#todo 99p sid2 (stake:0.30) #decision', RealDate.UTC(2026, 11, 23, 22, 25), { ...dv, saved_id: 'sa_2' }],
     ['o_st_la', '#todo 1p loc1 (stake:0.30) #decision', RealDate.UTC(2026, 11, 23, 22, 28), { ...dv, saved_id: null }],
     ['o_st_lb', '#todo 99p loc2 (stake:0.30) #decision', RealDate.UTC(2026, 11, 23, 22, 28), { ...dv, saved_id: null }],
+    ['o_ask_20', '#todo ask 20 (ask:0.20,swing:1.20)', RealDate.UTC(2026, 11, 23, 23, 51)],
+    ['o_ask_900_hi', '#todo ask 900 win (ask:0.09,swing:0.70)', RealDate.UTC(2026, 11, 23, 23, 52)],
+    ['o_ask_900_t1', '#todo ask 900 early (ask:0.09,swing:0.60)', RealDate.UTC(2026, 11, 23, 22, 5)],
+    ['o_dec_60x15', '#todo dec 60x15 (stake:0.60,odds:15%) #decision', RealDate.UTC(2026, 11, 23, 22, 15), dv],
+    ['z_ask_900_sa', '#todo ask 900 sid1 (ask:0.09,swing:0.60)', RealDate.UTC(2026, 11, 23, 22, 18), { saved_id: 'sq_1' }],
+    ['a_dec_900_sb', '#todo dec 900 sid2 (stake:0.60,odds:15%) #decision', RealDate.UTC(2026, 11, 23, 22, 18), { ...dv, saved_id: 'sq_2' }],
+    ['a_ask_900_sc', '#todo ask 900 sid3 (ask:0.09,swing:0.60)', RealDate.UTC(2026, 11, 23, 22, 18), { saved_id: 'sq_3' }],
+    ['o_loc1_ask', '#todo ask 900 loc1 (ask:0.09,swing:0.60)', RealDate.UTC(2026, 11, 23, 22, 19), { saved_id: null }],
+    ['o_loc2_dec', '#todo dec 900 loc2 (stake:0.60,odds:15%) #decision', RealDate.UTC(2026, 11, 23, 22, 19), { ...dv, saved_id: null }],
+    ['o_loc3_ask', '#todo ask 900 loc3 (ask:0.09,swing:0.60)', RealDate.UTC(2026, 11, 23, 22, 19), { saved_id: null }],
+    ['o_ask_900_lo', '#todo ask 900 lose (ask:0.09,swing:0.50)', RealDate.UTC(2026, 11, 23, 21, 5)],
     ['o_tie_30', '#todo -5p prod tie 30 (stake:0.30,odds:30%) #decision', RealDate.UTC(2026, 11, 23, 23, 50), { ...dv, saved_id: 'sz_2' }],
     ['o_tie_10', '#todo 99p prod tie 10 (stake:0.10,odds:90%) #decision', RealDate.UTC(2026, 11, 23, 21, 0), { ...dv, saved_id: 'sa_0' }],
     ['o_od_49', '#todo sample (stake:0.49,odds:14%) #decision', RealDate.UTC(2026, 11, 23, 22, 0), dv],
+    ['o_ask_pos_lo', '#todo ask pos low (ask:0.01,swing:0.00)', RealDate.UTC(2026, 11, 23, 23, 54)],
+    ['o_ask_z_hi', '#todo ask zero hi swing (ask:0.00,swing:9.99)', RealDate.UTC(2026, 11, 23, 23, 56)],
     ['o_od_z', '#todo 99p zero odds (stake:5.00,odds:0%) #decision', RealDate.UTC(2026, 11, 23, 23, 55), dv],
+    ['o_ask_z_lo', '#todo ask zero lo swing (ask:0.00,swing:1.00)', RealDate.UTC(2026, 11, 23, 21, 0)],
     ['o_st_z', '#todo -10p zero (stake:0) #decision', RealDate.UTC(2026, 11, 23, 23, 45), dv],
+    ['o_ask_z0', '#todo ask zero zero (ask:0,swing:0)', RealDate.UTC(2026, 11, 23, 23, 58)],
     ['o_dec_e', '#todo -5p dec1 #decision', RealDate.UTC(2026, 11, 23, 22, 30), dv],
     ['o_dec_conflict', '#site Choose a site #todo (odds: 14%) (stake:0.49) #decision', RealDate.UTC(2026, 11, 23, 22, 40), dLbl('#site')],
     ['o_dec_oor', '#todo 99p oor (stake:9.99,odds:101%) #decision', RealDate.UTC(2026, 11, 23, 22, 45), dv],
@@ -6575,6 +7048,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     ['a_sd_b', '#todo sd bare b #decision', Number.MAX_SAFE_INTEGER, { ...dv, saved_id: 'sd_02' }],
     ['o_sd_hi', '#todo 50p someday hi', Number.MAX_SAFE_INTEGER],
     ['o_sd_lo', '#todo -1p someday lo', Number.MAX_SAFE_INTEGER],
+    ['o_bad_ask', '#todo bad ask (ask:9.99,swing:9.99)', 1e16],
     ['o_bad_ds', '#todo bad dec stake (stake:0.20) #decision', 1e16, dv],
     ['o_bad_db', '#todo bad dec bare #decision', -5, dv],
     ['o_bad_oor', '#todo 99p out of range', 1e16],
@@ -6586,8 +7060,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
   const ordScored = withTz('America/Los_Angeles', () => renderRows({ snoozed: true, scored: true }, bodyBox, ordShuffled))
   const ordReads = ordShuffled.map(it => it.reads)
   const ordTagged = withTz('America/Los_Angeles', () => renderRows({ snoozed: true, scored: true, tags: ['#focus'] }, bodyBox, ordShuffled))
-  const ordMixed = renderRows({ snoozed: true }, bodyBox, [ordMap.o_st_hi, ordMap.o_od_hi, ordMap.o_st_md, ordMap.o_dec_e, ordMap.o10, ordMap.o2, ordMap.on2, ordMap.o_od_z])
-  const ordBare = renderRows({ scored: true }, bodyBox, [mkOrd('b1', '#todo 1p main', null), ordMap.o10])
+  const ordMixed = renderRows({ snoozed: true }, bodyBox, [ordMap.o_sd_ask_hi, ordMap.o_st_hi, ordMap.o_od_hi, ordMap.o_st_md, ordMap.o_dec_e, ordMap.o10, ordMap.o2, ordMap.on2, ordMap.o_ask_20, ordMap.o_od_z])
+  const ordBare = renderRows({ scored: true }, bodyBox, [mkOrd('b1', '#todo 1p main', null), mkOrd('b_ask', '#todo main ask (ask:0.20,swing:1.20)', null), ordMap.o10, ordMap.o_sd_ask_hi])
   // Midnight UTC vs America/Los_Angeles: Dec 24 02:00 UTC (Dec 23 18:00 LA) large stake / product beats Dec 23 23:00 UTC small stake / product in LA, loses across midnight in UTC
   const midEarly = mkOrd('m_lo', '#todo 50p early (stake:0.10) #decision', RealDate.UTC(2026, 11, 23, 23, 0), dv)
   const midLate = mkOrd('m_hi', '#todo -5p late (stake:5.00) #decision', RealDate.UTC(2026, 11, 24, 2, 0), dv)
@@ -6601,14 +7075,22 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
   const midProdLa = withTz('America/Los_Angeles', () => renderRows({ snoozed: true, scored: true }, bodyBox, [midProdEarly, midProdLate, midProdUnsc]))
   const midProdUtc = withTz('UTC', () => renderRows({ snoozed: true, scored: true }, bodyBox, [midProdLate, midProdEarly, midProdUnsc]))
   const midProdUnscored = withTz('UTC', () => renderRows({ snoozed: true, scored: false }, bodyBox, [midProdLate, midProdEarly, midProdUnsc]))
-  check('scored snoozed order: local day asc (DST/overdue/UTC vs LA midnight), measured stake*odds desc then plain stake (0%/100%/out-of-range/exact product tie), contrary p ignored, instant/saved_id/local-id ties, Someday/malformed, split & mixed controls, one read', [
+  const midAskEarly = mkOrd('ma_lo', '#todo early ask (ask:0.10,swing:0.50)', RealDate.UTC(2026, 11, 23, 23, 0))
+  const midAskLate = mkOrd('ma_hi', '#todo late ask (ask:2.00,swing:1.00)', RealDate.UTC(2026, 11, 24, 2, 0))
+  const midAskUnsc = mkOrd('ma_un', '#todo plain ask-ish (ask:2.00)', RealDate.UTC(2026, 11, 23, 23, 30))
+  const midAskLa = withTz('America/Los_Angeles', () => renderRows({ snoozed: true, scored: true }, bodyBox, [midAskEarly, midAskLate, midAskUnsc]))
+  const midAskUtc = withTz('UTC', () => renderRows({ snoozed: true, scored: true }, bodyBox, [midAskLate, midAskEarly, midAskUnsc]))
+  const midAskUnscored = withTz('UTC', () => renderRows({ snoozed: true, scored: false }, bodyBox, [midAskLate, midAskEarly, midAskUnsc]))
+  check('scored snoozed order: Someday asks above dates, local day asc (DST/overdue/UTC vs LA midnight), asks interleaved with measured decisions (900 tie, exact ties, factor-of-100, zero-V vs positive-V vs zero-odds), bare/outcomes, ordinary Someday/malformed last, split & mixed controls, one read', [
     ordScored.order, ordReads, ordTagged.order, ordMixed.order, ordBare.order, ordBare.widget._storage_key,
     midLa.order, midUtc.order, midUnscored.order,
     midProdLa.order, midProdUtc.order, midProdUnscored.order,
+    midAskLa.order, midAskUtc.order, midAskUnscored.order,
   ], [
-    ordIds, ordShuffled.map(() => 1), ['o_st_hi', 'o_st_md', 'o10', 'o2'], ['o2', 'on2', 'o_od_hi', 'o_st_md', 'o10', 'o_dec_e', 'o_st_hi', 'o_od_z'], ['b1'], '#todo',
+    ordIds, ordShuffled.map(() => 1), ['o_sd_ask_hi', 'o_st_hi', 'o_st_md', 'o10', 'o2'], ['o2', 'on2', 'o_od_hi', 'o_st_md', 'o10', 'o_dec_e', 'o_st_hi', 'o_ask_20', 'o_od_z', 'o_sd_ask_hi'], ['b1', 'b_ask'], '#todo',
     ['m_hi', 'm_lo'], ['m_lo', 'm_hi'], ['m_un'],
     ['mp_hi', 'mp_lo'], ['mp_lo', 'mp_hi'], ['mp_un'],
+    ['ma_hi', 'ma_lo'], ['ma_lo', 'ma_hi'], ['ma_un'],
   ])
 
   // Press/drag deferral across same-day peers on a retained scored widget host
@@ -6645,6 +7127,11 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     'decision stake press deferral: held stake jump keeps old order, release redraws once',
     runDeferral('w_st_defer', mkOrd('ds_dlo', '#todo low (stake:0.20) #decision', RealDate.UTC(2026, 11, 25, 10, 0), dv), mkOrd('ds_dhi', '#todo high (stake:0.80) #decision', RealDate.UTC(2026, 11, 25, 14, 0), dv), '#todo jumped (stake:1.50) #decision'),
     [['ds_dhi', 'ds_dlo'], [['ds_dhi', 'ds_dlo'], true, true, 0, 0], [1, ['ds_dhi', 'ds_dlo']], [['ds_dlo', 'ds_dhi'], null, 1, 1]]
+  )
+  check(
+    'ask press deferral: held ask jump past weighted decision keeps old order, release redraws once',
+    runDeferral('w_ask_defer', mkOrd('ak_dlo', '#todo low (ask:0.05,swing:0.50)', RealDate.UTC(2026, 11, 25, 10, 0)), mkOrd('ak_dhi', '#todo high (stake:0.60,odds:15%) #decision', RealDate.UTC(2026, 11, 25, 14, 0), dv), '#todo jumped (ask:0.20,swing:1.20)'),
+    [['ak_dhi', 'ak_dlo'], [['ak_dhi', 'ak_dlo'], true, true, 0, 0], [1, ['ak_dhi', 'ak_dlo']], [['ak_dlo', 'ak_dhi'], null, 1, 1]]
   )
 
   check('scored row render: zero layout/scroll reads on fresh renders in Body and Page layouts',
@@ -29423,12 +29910,33 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             /vertical-align:\s*-0\.12em;/.test(block('#widget .list-item mark.age.wake > .wake-left::before {')) &&
             /background:\s*currentColor;/.test(block('#widget .list-item mark.age.wake > .wake-left::before {')) &&
             /mask:\s*url\("data:image\/svg\+xml,/.test(block('#widget .list-item mark.age.wake > .wake-left::before {')),
-          narrowDropsOddsFirst: /display:\s*none;/.test(block('#widget .list-item:has(> mark.age):has(> mark.waits) > mark.score.decision + mark.score {')),
+          askMarkStyles:
+            /--score-ask:\s*112,\s*214,\s*224;/.test(block('#widget .list-item mark.score {')) &&
+            /color:\s*rgb\(var\(--score-ask\)\);/.test(block('#widget .list-item mark.score.ask {')) &&
+            /background:\s*rgba\(var\(--score-ask\),\s*0\.15\);/.test(block('#widget .list-item mark.score.ask {')) &&
+            /color:\s*#909090;/.test(block('#widget .list-item mark.score.swing {')) &&
+            /background:\s*rgba\(255,\s*255,\s*255,\s*0\.04\);/.test(block('#widget .list-item mark.score.swing {')),
+          narrowHidesSecondaryVisually: (() => {
+            const r = block('#widget .list-item:has(> mark.age):has(> mark.waits) > :is(mark.score.decision + mark.score, mark.score.swing) {')
+            return (
+              /position:\s*absolute;/.test(r) &&
+              /clip-path:\s*inset\(50%\);/.test(r) &&
+              /pointer-events:\s*none;/.test(r) &&
+              !/display:\s*none;/.test(r)
+            )
+          })(),
           narrowCapsExtremeStake:
             /max-width:\s*10\.1ch;/.test(block('#widget .list-item:is(.rtl, .ltr):has(> mark.age):has(> mark.waits) > mark.score.decision {')) &&
             /overflow:\s*clip;/.test(block('#widget .list-item:is(.rtl, .ltr):has(> mark.age):has(> mark.waits) > mark.score.decision {')),
+          narrowCapsExtremeAsk:
+            /line-height:\s*normal;/.test(block('#widget .list-item > mark.score.ask {')) &&
+            /max-width:\s*10\.1ch;/.test(block('#widget .list-item > mark.score.ask {')) &&
+            /overflow:\s*clip;/.test(block('#widget .list-item > mark.score.ask {')) &&
+            /line-height:\s*normal;/.test(block('#widget .list-item > mark.score.swing {')) &&
+            /max-width:\s*8\.1ch;/.test(block('#widget .list-item > mark.score.swing {')) &&
+            /overflow:\s*clip;/.test(block('#widget .list-item > mark.score.swing {')),
         },
-        { selUsesVars: true, dragUsesVar: true, otherVars: true, ghostReset: true, binReset: true, room: true, dim: true, binsAsleep: true, dragListWidth: true, dragRowMinWidth: true, activeBinGrow: true, delegatedAgeTint: true, wakeClockMask: true, narrowDropsOddsFirst: true, narrowCapsExtremeStake: true }
+        { selUsesVars: true, dragUsesVar: true, otherVars: true, ghostReset: true, binReset: true, room: true, dim: true, binsAsleep: true, dragListWidth: true, dragRowMinWidth: true, activeBinGrow: true, delegatedAgeTint: true, wakeClockMask: true, askMarkStyles: true, narrowHidesSecondaryVisually: true, narrowCapsExtremeStake: true, narrowCapsExtremeAsk: true }
       )
     }
 

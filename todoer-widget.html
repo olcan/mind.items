@@ -258,6 +258,7 @@
     --score-pos: 136, 221, 153;
     --score-neg: 242, 139, 130;
     --score-decision: 190, 160, 255;
+    --score-ask: 112, 214, 224;
     font-size: 90%;
   }
   #widget .list-item mark.score.pos {
@@ -271,6 +272,14 @@
   #widget .list-item mark.score.decision {
     color: rgb(var(--score-decision));
     background: rgba(var(--score-decision), 0.15);
+  }
+  #widget .list-item mark.score.ask {
+    color: rgb(var(--score-ask));
+    background: rgba(var(--score-ask), 0.15);
+  }
+  #widget .list-item mark.score.swing {
+    color: #909090;
+    background: rgba(255, 255, 255, 0.04);
   }
   /* the glyph: a fork turned upside down, one way plain, the other dotted and fainter */
   #widget .list-item mark.score.decision::before {
@@ -346,19 +355,46 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  /* on a narrow row that already carries both an age/countdown mark and a bell, give up the
-     secondary chance mark first so the stake, bell, #todo tag and first useful word stay whole;
-     bound extreme multi-digit stakes (beyond 100.00) with an ellipsis while keeping the fork glyph
-     and baseline alignment (`overflow: clip` keeps the text baseline under `align-items: baseline`) */
+  /* on a narrow row that already carries both an age/countdown mark and a bell (including a bare
+     delegated age), visually hide the secondary mark (decision chance or question swing) while
+     keeping its accessible name in the accessibility tree (never plain `display: none`), so the
+     primary mark, bell, #todo tag, and useful words stay protected; bound extreme multi-digit
+     stakes and both question numbers with an ellipsis while keeping baseline alignment
+     (`overflow: clip` keeps the text baseline under `align-items: baseline` and `inline-block`) */
   @media (max-width: 360px) {
-    #widget .list-item:has(> mark.age):has(> mark.waits) > mark.score.decision + mark.score {
-      display: none;
-    }
     #widget .list-item:is(.rtl, .ltr):has(> mark.age):has(> mark.waits) > mark.score.decision {
       box-sizing: border-box;
       max-width: 10.1ch;
       overflow: clip;
       text-overflow: ellipsis;
+    }
+    #widget .list-item > mark.score.ask {
+      display: inline-block;
+      box-sizing: border-box;
+      line-height: normal;
+      max-width: 10.1ch;
+      overflow: clip;
+      text-overflow: ellipsis;
+    }
+    #widget .list-item > mark.score.swing {
+      display: inline-block;
+      box-sizing: border-box;
+      line-height: normal;
+      max-width: 8.1ch;
+      overflow: clip;
+      text-overflow: ellipsis;
+    }
+    #widget .list-item:has(> mark.age):has(> mark.waits) > :is(mark.score.decision + mark.score, mark.score.swing) {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+      border: 0;
+      pointer-events: none;
     }
   }
   #widget.dragging .list-item {

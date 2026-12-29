@@ -35,6 +35,22 @@ const _todoer = _item('$id')
 //   group leaves the decision bare under the legacy interpretation, keeping its literal text in
 //   the item (shown on the row only when the original snippet includes it, while a prefix row
 //   still ends at `#todo` and preserves its prefix side).
+// - `#todo Will the permit arrive? (ask:0.20,swing:1.20)` (a whitespace-delimited
+//   `(ask:<num>,swing:<num>)` pair at the trimmed end of line 1 on a todo that holds neither a
+//   point score nor a decision and no actual line-1 `#decision` tag — lowercase keys, fixed order,
+//   unsigned finite decimals with at most two fractional digits up to ceiling `900719925474.09` on
+//   each field, no internal spaces, no earlier conflicting `(ask|swing|stake|odds):` opener on the
+//   masked prefix, same blocked lines, HTML exclusions, and masking as the stake reader) joins the
+//   scored snoozed half even at zero (`0/0`), omits the accepted pair from row words alone, paints
+//   two `.score` marks in every widget where the todo appears (`mark.score.ask` `? 0.20`,
+//   `role="img"`, `Question, value of knowing 0.20 points`, followed by `mark.score.swing` `1.20`,
+//   `role="img"`, `Swing 1.20 points`), and ranks in the scored snoozed list with measured
+//   decisions by integer `ask * 100` descending then plain `swing` descending (no type preference
+//   on exact ties). Exception to date-first: a question snoozed with the exact `SNOOZE_SOMEDAY`
+//   sentinel (`Number.MAX_SAFE_INTEGER`) ranks above every dated day (including overdue dates),
+//   while dated questions keep their local day, ordinary Someday rows stay behind dated days, and
+//   mixed, unscored, delegated, and main order stay unchanged. Invalid, partial, vetoed, or
+//   mixed-role pairs stay literal wherever the original snippet includes them.
 // - Snooze a todo by dropping it on the widget's snooze bin and picking a time; a snoozed list
 //   (`todoer_widget({snoozed: true})`, optionally filtered with `scored: true` or `scored: false`)
 //   shows them until their time, each row starting with a coarse mark of the time left in the
@@ -428,7 +444,7 @@ function _extract_template_options(options = {}) {
 // drag-and-drop widget macro
 // | `todoer_widget()` | the main list
 // | `todoer_widget({delegated: true})` | the todos the vault agent holds
-// | `todoer_widget({snoozed: true})` | the snoozed todos, until their time (add `scored: true` for local day first, then decisions (`(stake:0.49)` or `(stake:0.49,odds:14%)` before `#decision` on line 1 by stake times chance descending — 100% when odds omitted, explicit 0% kept — then plain stake descending, then bare `#decision`), then scored by descending points; or `scored: false` for unscored)
+// | `todoer_widget({snoozed: true})` | the snoozed todos, until their time (add `scored: true` for Someday `(ask:0.20,swing:1.20)` questions above dated days, then local day first, then questions and measured decisions (`(ask:0.20,swing:1.20)` at end of line 1, or `(stake:0.49)` / `(stake:0.49,odds:14%)` before `#decision` on line 1, by value of knowing or stake times chance descending — 100% when odds omitted, explicit 0% kept — then swing or plain stake descending, then bare `#decision`), then scored by descending points; or `scored: false` for unscored)
 // | `height`, `style`, `styles`, `classes` | the widget's size and look
 // | `tags`, `storage_key` | only the todos that carry these tags too; the name a list's order is saved under
 function todoer_widget(options = {}) {
@@ -877,7 +893,8 @@ function __render(widget, widget_item) {
     const raw = typeof item.read == 'function' ? item.read() : item.text
     const score = typeof _parse_score == 'function' ? _parse_score(raw) : null
     const decision = typeof _parse_decision == 'function' ? _parse_decision(item, raw, score) : null
-    if (snoozed && !delegated && scored !== null && (decision != null || score != null) !== scored) continue
+    const ask = typeof _parse_ask == 'function' ? _parse_ask(item, raw, score, decision) : null
+    if (snoozed && !delegated && scored !== null && (decision != null || score != null || ask != null) !== scored) continue
     // record if we have unsnoozed items to trigger a sort & save below
     if (item._global_store._todoer?.unsnoozed) have_unsnoozed = true
 
@@ -891,7 +908,7 @@ function __render(widget, widget_item) {
     const cut = {} // what the display snippet's truncation left out, read by the tooltip (_row_title)
     const text =
       typeof _display_snippet == 'function'
-        ? _display_snippet(raw, score, orig_text, orig_cut, pos, cut, decision)
+        ? _display_snippet(raw, score, orig_text, orig_cut, pos, cut, decision, ask)
         : (Object.assign(cut, orig_cut), orig_text)
     // a chat that became a todo: decided on the original snippet so score removal never changes
     // question detection or completion log text (see _row_question)
@@ -1026,31 +1043,48 @@ function __render(widget, widget_item) {
       div.prepend(bell, ' ')
     }
 
-    if (decision || score) {
-      if (decision?.stake?.odds != null) {
-        const odds = document.createElement('mark')
-        odds.className = 'score'
-        odds.textContent = `${decision.stake.odds}%`
-        odds.title = `${decision.stake.odds} percent chance of coming up`
-        odds.setAttribute('role', 'img')
-        odds.setAttribute('aria-label', odds.title)
-        div.prepend(odds, ' ')
-      }
-      const pill = document.createElement('mark')
-      pill.className = decision ? 'score decision' : score.value > 0 ? 'score pos' : score.value < 0 ? 'score neg' : 'score'
-      // a bare decision's pill carries no text (the widget's style draws its fork glyph); a
-      // measured decision shows its formatted stake beside the fork with a full accessible name
-      pill.textContent = decision ? (decision.stake ? ' ' + decision.stake.text : '') : score.text
-      pill.title = decision
-        ? decision.stake
-          ? `Decision stake ${decision.stake.text} points`
-          : 'decision'
-        : `score: ${score.text}`
-      if (decision) {
+    if (decision || score || ask) {
+      if (ask) {
+        const swing = document.createElement('mark')
+        swing.className = 'score swing'
+        swing.textContent = ask.swing_text
+        swing.title = `Swing ${ask.swing_text} points`
+        swing.setAttribute('role', 'img')
+        swing.setAttribute('aria-label', swing.title)
+        div.prepend(swing, ' ')
+        const pill = document.createElement('mark')
+        pill.className = 'score ask'
+        pill.textContent = `? ${ask.text}`
+        pill.title = `Question, value of knowing ${ask.text} points`
         pill.setAttribute('role', 'img')
         pill.setAttribute('aria-label', pill.title)
+        div.prepend(pill, ' ')
+      } else {
+        if (decision?.stake?.odds != null) {
+          const odds = document.createElement('mark')
+          odds.className = 'score'
+          odds.textContent = `${decision.stake.odds}%`
+          odds.title = `${decision.stake.odds} percent chance of coming up`
+          odds.setAttribute('role', 'img')
+          odds.setAttribute('aria-label', odds.title)
+          div.prepend(odds, ' ')
+        }
+        const pill = document.createElement('mark')
+        pill.className = decision ? 'score decision' : score.value > 0 ? 'score pos' : score.value < 0 ? 'score neg' : 'score'
+        // a bare decision's pill carries no text (the widget's style draws its fork glyph); a
+        // measured decision shows its formatted stake beside the fork with a full accessible name
+        pill.textContent = decision ? (decision.stake ? ' ' + decision.stake.text : '') : score.text
+        pill.title = decision
+          ? decision.stake
+            ? `Decision stake ${decision.stake.text} points`
+            : 'decision'
+          : `score: ${score.text}`
+        if (decision) {
+          pill.setAttribute('role', 'img')
+          pill.setAttribute('aria-label', pill.title)
+        }
+        div.prepend(pill, ' ')
       }
-      div.prepend(pill, ' ')
     }
 
     if (delegated) {
@@ -1108,11 +1142,13 @@ function __render(widget, widget_item) {
           day: valid_date
             ? snoozed_date.getFullYear() * 10000 + (snoozed_date.getMonth() + 1) * 100 + snoozed_date.getDate()
             : snoozed_someday
-              ? SNOOZE_SOMEDAY
+              ? ask
+                ? -Infinity
+                : SNOOZE_SOMEDAY
               : Infinity,
-          rank: decision ? (decision.stake ? 0 : 1) : 2,
-          value: decision ? (decision.stake ? decision.stake.value * (decision.stake.odds ?? 100) : 0) : score.value,
-          plain: decision?.stake ? decision.stake.value : 0,
+          rank: ask ? 0 : decision ? (decision.stake ? 0 : 1) : 2,
+          value: ask ? ask.value * 100 : decision ? (decision.stake ? decision.stake.value * (decision.stake.odds ?? 100) : 0) : score.value,
+          plain: ask ? ask.swing : decision?.stake ? decision.stake.value : 0,
           until: valid_date ? snoozed_until : 0,
           id: String(item.saved_id ?? item.id),
         })
@@ -1216,7 +1252,7 @@ function __render(widget, widget_item) {
       })
       .forEach(e => list.appendChild(e))
   } else if (scored_rows) {
-    // scored snoozed list: local return day asc, measured decisions (integer stake*odds desc, 100 when omitted, explicit 0 kept, then plain stake desc), bare decisions, outcomes (score desc), stored instant asc, ordinal saved_id ?? id (someday then malformed last)
+    // scored snoozed list: Someday asks above dated days (-Infinity), then local return day asc, measured decisions and asks (integer stake*odds or ask*100 desc, 100 when odds omitted, explicit 0 kept, then plain stake or swing desc), bare decisions, outcomes (score desc), stored instant asc, ordinal saved_id ?? id (ordinary someday then malformed last)
     scored_rows
       .sort((a, b) => (a.day !== b.day ? a.day - b.day : a.rank - b.rank || b.value - a.value || b.plain - a.plain || a.until - b.until || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)))
       .forEach(r => list.appendChild(r.elem))
@@ -5526,7 +5562,7 @@ function _snooze_mark(store, now = Date.now()) {
 
 // mask inert-region placeholders, inline code spans, markdown/wiki/bare/html links, and tags on
 // a single line with equal-length sentinels so match indices stay aligned with the original line
-function _mask_line(line) {
+function _mask_line(line, mask_tags = true) {
   const mask = s => '\x01'.repeat(s.length)
   line = line.replace(/⟦[^⟧]*⟧/g, mask)
   if (line.includes('`')) {
@@ -5548,12 +5584,21 @@ function _mask_line(line) {
     }
     line = out
   }
-  return line
+  line = line
     .replace(/\[(?:\\.|[^\[\]\\]|\[(?:\\.|[^\[\]\\])*\])*\]\((?:\\.|[^()\\]|\([^()]*\))*\)/g, mask)
     .replace(/!?\[\[[^\]\r\n]+\]\]/g, mask)
     .replace(/(^|[\s(])([a-z][-a-z0-9+.]*:\/\/[^\s)"]+)/gi, (_, pre, body) => pre + mask(body))
     .replace(/<a\b[^>]*>.*?<\/a>/gi, mask)
-    .replace(/(^|[\s(])(#[^#\s<>&?!,.;:"'`(){}\[\]]+)/g, (_, pre, body) => pre + mask(body))
+  if (!mask_tags) return line
+  return line.replace(/(^|[\s(])(#[^#\s<>&?!,.;:"'`(){}\[\]]+)/g, (_, pre, body) => pre + mask(body))
+}
+
+// convert unsigned decimal digits (at most two fractional digits) to safe integer hundredths and
+// 2-dp text; `value * 100` stays safe so integer products (`stake * chance` or `ask * 100`) stay exact
+function _parse_hundredths(whole, frac) {
+  const value = Number((whole ?? '0') + (frac ?? '').padEnd(2, '0'))
+  if (!Number.isSafeInteger(value) || !Number.isSafeInteger(value * 100)) return null
+  return { value, text: `${Math.floor(value / 100)}.${String(value % 100).padStart(2, '0')}` }
 }
 
 // parse a todo's point score from its first line alone (first valid token there): optional sign,
@@ -5615,20 +5660,64 @@ function _parse_decision(item, raw, score = null) {
   if (!sm) return dec
   if (!/\S/.test(strip_html(m[1].slice(0, sm[1].length)))) return dec
   if (/(?:^|\s)\(\s*(?:stake|odds)\s*:/i.test(sm[1])) return dec
-  const whole_str = sm[3] ?? '0'
-  const frac_str = (sm[4] ?? sm[5] ?? '').padEnd(2, '0')
-  const value = Number(whole_str + frac_str)
-  // `value * 100` keeps the integer product `value * (odds ?? 100)` inside Number.MAX_SAFE_INTEGER
-  if (!Number.isSafeInteger(value) || !Number.isSafeInteger(value * 100)) return dec
+  const parsed = _parse_hundredths(sm[3], sm[4] ?? sm[5])
+  if (!parsed) return dec
   let odds = null
   if (sm[6] !== undefined) {
     const pct = Number(sm[6])
     if (!Number.isSafeInteger(pct) || pct < 0 || pct > 100) return dec
     odds = pct
   }
-  const text = `${Math.floor(value / 100)}.${String(value % 100).padStart(2, '0')}`
-  dec.stake = { value, text, odds, start: masked.length - sm[2].length, end: masked.length }
+  dec.stake = { value: parsed.value, text: parsed.text, odds, start: masked.length - sm[2].length, end: masked.length }
   return dec
+}
+
+// parse a line-1 trailing `(ask:V,swing:S)` pair on a todo that holds neither a point score nor a
+// decision (and no actual line-1 `#decision` tag): lowercase keys, fixed order, unsigned decimals
+// with at most two fractional digits, ceiling 900719925474.09 on each field, no internal spaces,
+// no earlier conflicting `(ask|swing|stake|odds):` opener on the masked prefix, same line
+// boundaries, blocked lines, HTML exclusions, and length-preserving masking as the stake reader;
+// returns `{ value, text, swing, swing_text, start, end }` on `raw` or `null`
+function _parse_ask(item, raw, score = null, decision = null) {
+  if (score || decision || typeof raw != 'string' || !raw) return null
+  const nl = raw.search(/[\r\n\u2028\u2029]/)
+  const line = nl < 0 ? raw : raw.slice(0, nl)
+  if (!line.includes('(ask:')) return null
+  if (/^[ \t]*>|^ *```|^    +[^-*+ ]/.test(line)) return null
+  const trimmed = line.replace(/\s+$/, '')
+  const html_re = /<!--.*?-->|<script\b[^>]*>.*?<\/script>|<style\b[^>]*>.*?<\/style>/gi
+  const strip_html = s => s.replace(html_re, '')
+  const clean = strip_html(trimmed)
+  if (/<!--|<script\b|<style\b/i.test(clean) || !/\S/.test(clean)) return null
+  if (/#decision/i.test(trimmed)) {
+    const keep_ends = s => s[0] + '\x01'.repeat(s.length - 2) + s[s.length - 1]
+    const dec_line = _mask_line(trimmed.replace(html_re, keep_ends), false).replace(
+      /<\/?[A-Za-z](?:"[^"]*"|[^>"])*?>|\<<[^\n]*?>>|@\{[^\n]*?\}@/g,
+      keep_ends
+    )
+    for (const m of trimmed.matchAll(/(?:^|[\s(])#decision(?=[#\s<>&?!,.;:"'`(){}\[\]]|$)/gi)) {
+      if (dec_line.startsWith(m[0], m.index)) return null
+    }
+  }
+  const masked = _mask_line(trimmed.replace(html_re, s => '\x01'.repeat(s.length)))
+  const am =
+    /^([\s\S]*\S)\s+(\(ask:(?:(\d+)(?:\.(\d{1,2}))?|\.(\d{1,2})),swing:(?:(\d+)(?:\.(\d{1,2}))?|\.(\d{1,2}))\))$/.exec(
+      masked
+    )
+  if (!am) return null
+  if (!/\S/.test(strip_html(trimmed.slice(0, am[1].length)))) return null
+  if (/(?:^|\s)\(\s*(?:ask|swing|stake|odds)\s*:/i.test(am[1])) return null
+  const val = _parse_hundredths(am[3], am[4] ?? am[5])
+  const sw = _parse_hundredths(am[6], am[7] ?? am[8])
+  if (!val || !sw) return null
+  return {
+    value: val.value,
+    text: val.text,
+    swing: sw.value,
+    swing_text: sw.text,
+    start: masked.length - am[2].length,
+    end: masked.length,
+  }
 }
 
 // strip the parsed score span `[start, end)` from a display snippet while preserving a separating
@@ -5661,8 +5750,8 @@ function _strip_score_span(text, start, end) {
 // omitting the parsed line-1 score span for display only with zero extra tag scans. Preserves the
 // original side unless a bare tag alone precedes the todo tag with the score right after the todo
 // tag followed by title text (repairing bare-name `-2p forecast` rows without altering markers or logs)
-function _display_snippet(raw, score, orig_text, orig_cut, pos, disp_cut, decision = null) {
-  const spans = [score, decision, decision?.stake].filter(Boolean).sort((a, b) => b.start - a.start)
+function _display_snippet(raw, score, orig_text, orig_cut, pos, disp_cut, decision = null, ask = null) {
+  const spans = [score, decision, decision?.stake, ask].filter(Boolean).sort((a, b) => b.start - a.start)
   if (!spans.length || !pos || typeof raw != 'string') {
     Object.assign(disp_cut, orig_cut)
     return orig_text
