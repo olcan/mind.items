@@ -7455,13 +7455,13 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     }
     const mkInfo = r => r.marks.map(m => [m.cls, m.text, m.title, m.role, m.label, m.onclick])
     const expPull = (dir, v, spoken) => {
-      const txt = dir === '+' ? `Δ +${v}` : dir === '-' ? `Δ -${v}` : `Δ ${v}`
+      const txt = dir === '+' ? `${v} ${spoken}` : dir === '-' ? `Δ -${v}` : `Δ ${v}`
       const name =
         dir === '+'
-          ? `Pull plus ${v} points toward ${spoken}`
+          ? `Pull ${v} points toward ${spoken}`
           : dir === '-'
             ? `Pull minus ${v} points away from ${spoken}`
-            : `Pull for ${spoken}, ${v} points`
+            : `Pull ${v} points, neutral at displayed precision`
       return ['score pull', txt, name, 'img', name, false]
     }
     const expScorePaired = (cls, txt, name) => [cls, txt, name, 'img', name, false]
@@ -7469,8 +7469,12 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     const prevBell = scCtx._bell
     try {
       const pEx = mkPull('pl_ex', '#todo Open on time 3p (pull:+0.63,for:lease)')
+      const pUns = mkPull('pl_uns', '#todo Pick north 3p (pull:.35,for:north-site)')
+      const pPlus = mkPull('pl_plus', '#todo Pick north 3p (pull:+.35,for:north-site)')
       const pNeg = mkPull('pl_neg', '#todo Stay in budget -3p (pull:-0.63,for:north-site)')
       const pZero = mkPull('pl_z', '#todo Neutral 0p (pull:-0,for:lease)')
+      const pZeroBare = mkPull('pl_z0', '#todo Neutral bare 0p (pull:0,for:yes)')
+      const pZeroPlus = mkPull('pl_zp', '#todo Neutral plus 0p (pull:+0.00,for:yes)')
       const pSamePos = mkPull('pl_spos', '#todo Same decimal 0.63p (pull:+0.63,for:lease)')
       const pSameNeg = mkPull('pl_sneg', '#todo Same neg -0.63p (pull:-0.63,for:lease)')
       const pPref = mkPull('pl_pref', '#site Open on time 3p #todo (pull:+0.63,for:lease)', {}, '#site')
@@ -7502,7 +7506,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
 
       scCtx._bell = it => (it.id == 'pl_bell' ? 'question' : null)
       const mainList = [
-        pEx, pNeg, pZero, pSamePos, pSameNeg, pPref, pRep, pRep0, pHid,
+        pEx, pUns, pPlus, pNeg, pZero, pZeroBare, pZeroPlus, pSamePos, pSameNeg, pPref, pRep, pRep0, pHid,
         pPunc1, pPunc2, pPunc3, pCutIn, pCutOut, pCutPref, pHdr, pHost, pChat, pLog,
         pSolo, pRejPair, pRejBound, pRejDec, pRejLink, pRejAngle,
       ]
@@ -7525,10 +7529,18 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         pMain.rows.pl_ex.marks.map(m => m.writes),
         pMain.rows.pl_ex.logText,
         scCtx._todo_log_text(pEx, false),
+        pMain.rows.pl_uns.bodyHtml,
+        mkInfo(pMain.rows.pl_uns),
+        pMain.rows.pl_uns.marks.map(m => m.writes),
+        pMain.rows.pl_plus.bodyHtml,
+        mkInfo(pMain.rows.pl_plus),
+        pMain.rows.pl_plus.marks.map(m => m.writes),
         pMain.rows.pl_neg.bodyHtml,
         mkInfo(pMain.rows.pl_neg),
         pMain.rows.pl_z.bodyHtml,
         mkInfo(pMain.rows.pl_z),
+        mkInfo(pMain.rows.pl_z0),
+        mkInfo(pMain.rows.pl_zp),
         mkInfo(pMain.rows.pl_spos),
         mkInfo(pMain.rows.pl_sneg),
         pMain.rows.pl_host.bodyHtml.includes('&lt;img') && !/(?:3p|pull:|for:)/.test(pMain.rows.pl_host.bodyHtml),
@@ -7538,8 +7550,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         [pMain.rows.pl_rpair.bodyHtml, mkInfo(pMain.rows.pl_rpair)],
         [pMain.rows.pl_rbnd.bodyHtml, mkInfo(pMain.rows.pl_rbnd)],
         [pMain.rows.pl_rdec.bodyHtml, mkInfo(pMain.rows.pl_rdec)],
-        [pMain.rows.pl_rlink.bodyHtml.includes('(pull:+0.63,for:lease)'), pMain.rows.pl_rlink.marks.some(m => m.text.includes('Δ')), mkInfo(pMain.rows.pl_rlink)],
-        [pMain.rows.pl_rangle.bodyHtml.includes('(pull:+0.63,for:lease)'), pMain.rows.pl_rangle.marks.some(m => m.text.includes('Δ')), mkInfo(pMain.rows.pl_rangle)],
+        [pMain.rows.pl_rlink.bodyHtml.includes('(pull:+0.63,for:lease)'), mkInfo(pMain.rows.pl_rlink)],
+        [pMain.rows.pl_rangle.bodyHtml.includes('(pull:+0.63,for:lease)'), mkInfo(pMain.rows.pl_rangle)],
         pSnzRes.rows.pl_bell.marks.map(m => [m.cls, m.text]),
         pMain.resolvedTags,
         pDelRes.resolvedTags,
@@ -7551,10 +7563,18 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         [{ innerHTML: 0, innerText: 0, textContent: 1 }, { innerHTML: 0, innerText: 0, textContent: 1 }],
         '#todo Open on time 3p (pull:+0.63,for:lease)',
         '#todo Open on time 3p (pull:+0.63,for:lease)',
+        '<mark>#todo</mark> Pick north',
+        [expPull('+', '0.35', 'north site'), expScorePaired('score pos', '+3', 'Score plus 3 points')],
+        [{ innerHTML: 0, innerText: 0, textContent: 1 }, { innerHTML: 0, innerText: 0, textContent: 1 }],
+        '<mark>#todo</mark> Pick north',
+        [expPull('+', '0.35', 'north site'), expScorePaired('score pos', '+3', 'Score plus 3 points')],
+        [{ innerHTML: 0, innerText: 0, textContent: 1 }, { innerHTML: 0, innerText: 0, textContent: 1 }],
         '<mark>#todo</mark> Stay in budget',
         [expPull('-', '0.63', 'north site'), expScorePaired('score neg', '-3', 'Score minus 3 points')],
         '<mark>#todo</mark> Neutral',
-        [expPull('0', '0.00', 'lease'), expScorePaired('score', '0', 'Score 0 points')],
+        [expPull('0', '0.00'), expScorePaired('score', '0', 'Score 0 points')],
+        [expPull('0', '0.00'), expScorePaired('score', '0', 'Score 0 points')],
+        [expPull('0', '0.00'), expScorePaired('score', '0', 'Score 0 points')],
         [expPull('+', '0.63', 'lease'), expScorePaired('score pos', '+0.63', 'Score plus 0.63 points')],
         [expPull('-', '0.63', 'lease'), expScorePaired('score neg', '-0.63', 'Score minus 0.63 points')],
         true,
@@ -7564,9 +7584,9 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         ['<mark>#todo</mark> Open on time (pull:+0.63,for:lease-vs-buy)', [expScoreSolo('score pos', '+3')]],
         ['<mark>#todo</mark> Open on time (pull:+3.01,for:lease)', [expScoreSolo('score pos', '+3')]],
         ['<mark>#todo</mark> Choose <mark>#decision</mark> (pull:+0.63,for:lease)', [expScoreSolo('score pos', '+3')]],
-        [true, false, [expScoreSolo('score pos', '+3')]],
-        [true, false, [expScoreSolo('score pos', '+3')]],
-        [['age', '3y11d'], ['score pull', 'Δ +0.63'], ['score pos', '+3'], ['waits', 'question']],
+        [true, [expScoreSolo('score pos', '+3')]],
+        [true, [expScoreSolo('score pos', '+3')]],
+        [['age', '3y11d'], ['score pull', '0.63 lease'], ['score pos', '+3'], ['waits', 'question']],
         [],
         [],
         [],
@@ -7629,7 +7649,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         true,
         '<mark>#siteh</mark> <mark>#todo</mark> Open on time',
         [expPull('+', '0.63', 'lease'), expScorePaired('score pos', '+3', 'Score plus 3 points')],
-        [['age', '1h'], ['score pull', 'Δ +0.63'], ['score pos', '+3']],
+        [['age', '1h'], ['score pull', '0.63 lease'], ['score pos', '+3']],
         true,
         '#todo [working] Open on time 3p (pull:+0.63,for:lease)',
         '<mark>#chatpl</mark> <mark>#todo</mark> Which agency?',
@@ -7716,6 +7736,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       const lv0 = snapLive()
       pLive.text = '#todo Open on time 3p (pull:+0.63,for:lease)'
       const lvAdd = snapLive()
+      pLive.text = '#todo Open on time 3p (pull:0.63,for:lease)'
+      const lvUns = snapLive()
       pLive.text = '#todo Open on time 3p (pull:-0.63,for:lease)'
       const lvSign = snapLive()
       pLive.text = '#todo Open on time 3p (pull:-0.63,for:buy)'
@@ -7728,10 +7750,11 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
       const lvRest = snapLive()
       pLive.text = '#todo Open on time (pull:+0.63,for:lease)'
       const lvDropPts = snapLive()
-      check('pull live: add, change sign, change option, break, remove, restore, drop points separately', [
-        lv0, lvAdd, lvSign, lvOpt, lvBrk, lvRem, lvRest, lvDropPts,
+      check('pull live: add, unsigned twin, change sign, change option, break, remove, restore, drop points separately', [
+        lv0, lvAdd, lvUns, lvSign, lvOpt, lvBrk, lvRem, lvRest, lvDropPts,
       ], [
         [true, false, '<mark>#todo</mark> Open on time', [ageDt, expScoreSolo('score pos', '+3')], [1, 1], [1, 0]],
+        [true, false, '<mark>#todo</mark> Open on time', [ageDt, expPull('+', '0.63', 'lease'), expScorePaired('score pos', '+3', 'Score plus 3 points')], [1, 1], [1, 0]],
         [true, false, '<mark>#todo</mark> Open on time', [ageDt, expPull('+', '0.63', 'lease'), expScorePaired('score pos', '+3', 'Score plus 3 points')], [1, 1], [1, 0]],
         [true, false, '<mark>#todo</mark> Open on time', [ageDt, expPull('-', '0.63', 'lease'), expScorePaired('score pos', '+3', 'Score plus 3 points')], [1, 1], [1, 0]],
         [true, false, '<mark>#todo</mark> Open on time', [ageDt, expPull('-', '0.63', 'buy'), expScorePaired('score pos', '+3', 'Score plus 3 points')], [1, 1], [1, 0]],
@@ -7802,10 +7825,10 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         poScored.rows.po_z0.marks.slice(1).map(m => [m.cls, m.text, m.label]),
       ], [
         [['score pull', 'Δ -0.63', 'Pull minus 0.63 points away from lease'], ['score pos', '+3', 'Score plus 3 points']],
-        [['score pull', 'Δ +1.20', 'Pull plus 1.20 points toward lease'], ['score pos', '+2', 'Score plus 2 points']],
+        [['score pull', '1.20 lease', 'Pull 1.20 points toward lease'], ['score pos', '+2', 'Score plus 2 points']],
         [['score pos', '+3', 'score: +3', null]],
-        [['score pull', 'Δ +9.99', 'Pull plus 9.99 points toward lease'], ['score pos', '+10', 'Score plus 10 points']],
-        [['score pull', 'Δ 0.00', 'Pull for lease, 0.00 points'], ['score', '0', 'Score 0 points']],
+        [['score pull', '9.99 lease', 'Pull 9.99 points toward lease'], ['score pos', '+10', 'Score plus 10 points']],
+        [['score pull', 'Δ 0.00', 'Pull 0.00 points, neutral at displayed precision'], ['score', '0', 'Score 0 points']],
       ])
 
       const expectedScoredOrder = [
@@ -7857,10 +7880,10 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         pDelOrd.rows.pd_old.marks.slice(1).map(m => m.label),
         pDelOrd.order,
       ], [
-        ['Pull plus 1.20 points toward lease', 'Score plus 2 points'],
+        ['Pull 1.20 points toward lease', 'Score plus 2 points'],
         ['pm_lo', 'pm_hi'],
         '#todo',
-        ['Pull plus 1.90 points toward lease', 'Score plus 2 points'],
+        ['Pull 1.90 points toward lease', 'Score plus 2 points'],
         ['pd_new', 'pd_old'],
       ])
 
@@ -7935,7 +7958,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
           [['pld_hi', 'pld_lo'], 2, true, 0, 0],
           1,
           ['pld_hi', 'pld_lo'],
-          [['score pull', 'Δ +1.20', 'Pull plus 1.20 points toward lease'], ['score pos', '+2', 'Score plus 2 points']],
+          [['score pull', '1.20 lease', 'Pull 1.20 points toward lease'], ['score pos', '+2', 'Score plus 2 points']],
           null,
           1,
           1,
@@ -30896,6 +30919,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         const end = css.indexOf('}', start)
         return start >= 0 && end > start ? css.slice(start + 1, end) : ''
       }
+      const m480 = css.indexOf('@media (max-width: 480px)')
       const selRule = block('#widget .list > .list-item-container.selected > .list-item')
       const dragRule = block('#widget .list > .list-item-container.selected:is(.sortable-drag, .sortable-chosen) > .list-item')
       const otherRule = block('#widget .list > .list-item-container.selected.other {')
@@ -30959,13 +30983,27 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
               !/display:\s*none;/.test(r)
             )
           })(),
+          capsPull: (() => {
+            const sel = '#widget .list-item > mark.score.pull {'
+            const idx = css.indexOf(sel)
+            const r = block(sel)
+            return (
+              idx >= 0 &&
+              m480 > idx &&
+              css.indexOf(sel, m480) < 0 &&
+              /display:\s*inline-block;/.test(r) &&
+              /box-sizing:\s*border-box;/.test(r) &&
+              /line-height:\s*normal;/.test(r) &&
+              /max-width:\s*10\.1ch;/.test(r) &&
+              /overflow:\s*clip;/.test(r) &&
+              /text-overflow:\s*ellipsis;/.test(r)
+            )
+          })(),
           narrowCapsExtremePull:
-            /line-height:\s*normal;/.test(block('#widget .list-item > mark.score.pull {')) &&
-            /max-width:\s*10\.1ch;/.test(block('#widget .list-item > mark.score.pull {')) &&
-            /overflow:\s*clip;/.test(block('#widget .list-item > mark.score.pull {')) &&
             /line-height:\s*normal;/.test(block('#widget .list-item > mark.score.pull + mark.score {')) &&
             /max-width:\s*8\.1ch;/.test(block('#widget .list-item > mark.score.pull + mark.score {')) &&
-            /overflow:\s*clip;/.test(block('#widget .list-item > mark.score.pull + mark.score {')),
+            /overflow:\s*clip;/.test(block('#widget .list-item > mark.score.pull + mark.score {')) &&
+            /text-overflow:\s*ellipsis;/.test(block('#widget .list-item > mark.score.pull + mark.score {')),
           narrowCapsExtremeStake:
             /max-width:\s*10\.1ch;/.test(block('#widget .list-item:is(.rtl, .ltr):has(> mark.age):has(> mark.waits) > mark.score.decision {')) &&
             /overflow:\s*clip;/.test(block('#widget .list-item:is(.rtl, .ltr):has(> mark.age):has(> mark.waits) > mark.score.decision {')),
@@ -30977,7 +31015,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             /max-width:\s*8\.1ch;/.test(block('#widget .list-item > mark.score.swing {')) &&
             /overflow:\s*clip;/.test(block('#widget .list-item > mark.score.swing {')),
         },
-        { selUsesVars: true, dragUsesVar: true, otherVars: true, ghostReset: true, binReset: true, room: true, dim: true, binsAsleep: true, dragListWidth: true, dragRowMinWidth: true, activeBinGrow: true, delegatedAgeTint: true, somedayGlyphStyle: true, wakeClockMask: true, askMarkStyles: true, decisionOddsMarkStyles: true, pullMarkStyles: true, narrowHidesSecondaryVisually: true, narrowCapsExtremePull: true, narrowCapsExtremeStake: true, narrowCapsExtremeAsk: true }
+        { selUsesVars: true, dragUsesVar: true, otherVars: true, ghostReset: true, binReset: true, room: true, dim: true, binsAsleep: true, dragListWidth: true, dragRowMinWidth: true, activeBinGrow: true, delegatedAgeTint: true, somedayGlyphStyle: true, wakeClockMask: true, askMarkStyles: true, decisionOddsMarkStyles: true, pullMarkStyles: true, narrowHidesSecondaryVisually: true, capsPull: true, narrowCapsExtremePull: true, narrowCapsExtremeStake: true, narrowCapsExtremeAsk: true }
       )
     }
 

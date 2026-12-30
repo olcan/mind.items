@@ -59,24 +59,26 @@ const _todoer_hash = _todoer?.deephash
 //   mixed, unscored, delegated, and main order stay unchanged. Invalid, partial, vetoed, or
 //   mixed-role pairs stay literal wherever the original snippet includes them.
 
-// - `#todo Open on time 3p (pull:+0.63,for:lease)` (a whitespace-delimited
+// - `#todo Open on time 3p (pull:0.63,for:lease)` (a whitespace-delimited
 //   `(pull:<num>,for:<name>)` group at the trimmed end of line 1 on a scored outcome, `0p`
 //   included, with a single surviving unmasked point token, no decision or actual line-1
 //   `#decision` tag, and no earlier conflicting `(pull|for|ask|swing|stake|odds):` opener on the
 //   masked prefix — lowercase keys in order, no internal spaces, optional ASCII sign and decimal
 //   with at most two fractional digits up to ceiling `900719925474.09` within the points
 //   magnitude after rounding to hundredths (`|score| >= (c - 0.5) / 100`), and `for:` lowercase
-//   ASCII words separated by single
-//   hyphens up to 40 characters total with the whole word `vs` reserved) omits the accepted group
-//   from row words alone and paints `mark.score.pull` (`Δ +0.63`, `Δ -0.63`, or `Δ 0.00`,
-//   `role="img"`, accessible name `Pull plus 0.63 points toward lease`, `Pull minus 0.63 points
-//   away from lease`, or `Pull for lease, 0.00 points`) before the paired points mark (`role="img"`,
-//   `Score plus 3 points` / `Score minus 3 points` / `Score 0 points`) in every widget where the
-//   outcome appears. A positive pull favors the named option over one fixed rival, a negative pull
-//   favors the rival (away from the named option), and `0.00` is neutral; `Δ` always means the
-//   difference between choices, never a change since a last run. Display-only: membership, rank
-//   (descending signed points), saved order, selection, logs, and the target badge stay unchanged;
-//   rejected groups stay literal wherever the original snippet includes them.
+//   ASCII alphanumeric words separated by single hyphens up to 40 characters total with the whole
+//   word `vs` reserved, grammar unchanged) omits the accepted group from row words alone and paints
+//   `mark.score.pull` before the paired points mark (`role="img"`, `Score plus 3 points` / `Score
+//   minus 3 points` / `Score 0 points`) in every widget where the outcome appears: a positive pull
+//   (unsigned or explicit `+`, rendered alike) shows `0.63 lease` (hyphens as spaces; `role="img"`,
+//   title and accessible name `Pull 0.63 points toward lease`), a legacy negative pull shows
+//   `Δ -0.63` (`Pull minus 0.63 points away from lease`), and every zero (bare or signed) shows
+//   `Δ 0.00` alone (`Pull 0.00 points, neutral at displayed precision`), capped with a trailing
+//   ellipsis (`10.1ch` at every width). A positive pull favors the named
+//   option, a negative pull favors its rival (away from the named option), and `0.00` is neutral;
+//   `Δ` always means the difference between choices, never a change since a last run. Display-only:
+//   membership, rank (descending signed points), saved order, selection, logs, and the target badge
+//   stay unchanged; rejected groups stay literal wherever the original snippet includes them.
 
 // - Snooze a todo by dropping it on the widget's snooze bin and picking a time; a snoozed list
 //   (`todoer_widget({snoozed: true})`, optionally filtered with `scored: true` or `scored: false`)
@@ -486,7 +488,7 @@ function _extract_template_options(options = {}) {
 // drag-and-drop widget macro
 // | `todoer_widget()` | the main list
 // | `todoer_widget({delegated: true})` | the todos the vault agent holds
-// | `todoer_widget({snoozed: true})` | the snoozed todos, until their time, each row starting with its time-left mark (`∞` for someday; add `scored: true` for Someday `(ask:0.20,swing:1.20)` questions above dated days, then local day first, then questions and measured decisions (`(ask:0.20,swing:1.20)` at end of line 1, or `(stake:0.49)` / `(stake:0.49,odds:14%)` before `#decision` on line 1, by value of knowing or stake times chance descending — 100% when odds omitted, explicit 0% kept — then swing or plain stake descending, then bare `#decision`), then scored outcomes by descending points — an outcome ending in `(pull:+0.63,for:lease)` on line 1 (signed up to 2 decimals within the points magnitude after rounding to hundredths, lowercase hyphen-separated ASCII words up to 40 chars without `vs`) shows `Δ +0.63` before its points with the same order, where `+` favors the named option, `-` favors its rival, and `Δ` is a difference between choices, never a change since a last run; or `scored: false` for unscored)
+// | `todoer_widget({snoozed: true})` | the snoozed todos, until their time, each row starting with its time-left mark (`∞` for someday; add `scored: true` for Someday `(ask:0.20,swing:1.20)` questions above dated days, then local day first, then questions and measured decisions (`(ask:0.20,swing:1.20)` at end of line 1, or `(stake:0.49)` / `(stake:0.49,odds:14%)` before `#decision` on line 1, by value of knowing or stake times chance descending — 100% when odds omitted, explicit 0% kept — then swing or plain stake descending, then bare `#decision`), then scored outcomes by descending points — an outcome ending in `(pull:0.63,for:lease)` on line 1 (unchanged grammar: optional ASCII sign and up to 2 decimals within the points magnitude after rounding to hundredths, `for:` lowercase ASCII alphanumeric words separated by single hyphens up to 40 chars with the whole word `vs` reserved) shows `0.63 lease` for positives (unsigned and `+` alike), `Δ -0.63` for legacy negatives, or `Δ 0.00` alone for any zero before its points with the same order, capped with a trailing ellipsis (`10.1ch` at every width), where a positive favors the named option, `-` favors its rival, and `Δ` is a difference between choices, never a change since a last run; or `scored: false` for unscored)
 // | `height`, `style`, `styles`, `classes` | the widget's size and look
 // | `tags`, `storage_key` | only the todos that carry these tags too; the name a list's order is saved under
 function todoer_widget(options = {}) {
@@ -1297,14 +1299,14 @@ function __render(widget, widget_item) {
       if (pull) {
         const mark = document.createElement('mark')
         mark.className = 'score pull'
-        mark.textContent = pull.value > 0 ? `Δ +${pull.text}` : pull.value < 0 ? `Δ -${pull.text}` : `Δ ${pull.text}`
         const spoken = pull.for_name.replace(/-/g, ' ')
+        mark.textContent = pull.value > 0 ? `${pull.text} ${spoken}` : pull.value < 0 ? `Δ -${pull.text}` : `Δ ${pull.text}`
         mark.title =
           pull.value > 0
-            ? `Pull plus ${pull.text} points toward ${spoken}`
+            ? `Pull ${pull.text} points toward ${spoken}`
             : pull.value < 0
               ? `Pull minus ${pull.text} points away from ${spoken}`
-              : `Pull for ${spoken}, ${pull.text} points`
+              : `Pull ${pull.text} points, neutral at displayed precision`
         mark.setAttribute('role', 'img')
         mark.setAttribute('aria-label', mark.title)
         div.prepend(mark, ' ')

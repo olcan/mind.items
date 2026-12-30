@@ -380,19 +380,22 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  /* bound the pull mark at every width with a 10.1ch cap and trailing ellipsis while keeping
+     baseline alignment (`overflow: clip` keeps the text baseline under `align-items: baseline` and
+     `inline-block`) */
+  #widget .list-item > mark.score.pull {
+    display: inline-block;
+    box-sizing: border-box;
+    line-height: normal;
+    max-width: 10.1ch;
+    overflow: clip;
+    text-overflow: ellipsis;
+  }
   /* on a narrow row (including 361–480 px where both paired outcome marks stay visible), bound
-     extreme multi-digit pull and paired point marks with an ellipsis while keeping baseline
-     alignment (`overflow: clip` keeps the text baseline under `align-items: baseline` and
-     `inline-block`) so the bell, #todo tag, and useful words stay protected */
+     extreme multi-digit paired point marks with an ellipsis while keeping baseline alignment
+     (`overflow: clip` keeps the text baseline under `align-items: baseline` and `inline-block`) so
+     the bell, #todo tag, and useful words stay protected */
   @media (max-width: 480px) {
-    #widget .list-item > mark.score.pull {
-      display: inline-block;
-      box-sizing: border-box;
-      line-height: normal;
-      max-width: 10.1ch;
-      overflow: clip;
-      text-overflow: ellipsis;
-    }
     #widget .list-item > mark.score.pull + mark.score {
       display: inline-block;
       box-sizing: border-box;
