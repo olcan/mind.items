@@ -233,7 +233,14 @@
 //   two-line context middle with separate destination and message-review taps, switches right with
 //   Keys at the inner edge, Media/Pocket as icons below 760 px and words from 760 px, and Close
 //   in a reserved far-right slot; tapping the message area opens `.talker-transcript` above the
-//   row from its beginning without sending). One `folded` flag separate from `state.open` lets
+//   row from its beginning without sending). While `waiting` in the wide row (`.waiting` on the
+//   panel), CSS swaps the first two columns (`minmax(200px, 1fr) auto auto 32px`: both head and
+//   status in column 1, `Stop waiting` in column 2) so `Waiting` (`flex-shrink: 0`), target, and
+//   status use the left stretch while keeping `Stop waiting` (left >= 224 px) and the live target
+//   (`max-width: calc(100% - 200px)`, left >= 212 px) clear of every send control (`Stop and
+//   send`, draft `Send`, `As new`, and `Tell` with `Play`) so a quick second tap over a send
+//   button neither cancels the wait (preventing creation during naming or ending the local wait
+//   while the chat continues) nor navigates away. One `folded` flag separate from `state.open` lets
 //   the toolbar voice button fold and restore in any phase without closing or disrupting capture,
 //   waiting, reading, drafts, or earbuds; folding hides the panel, unmounts `.talker-sheet`,
 //   clears `on` and `sheet`, and sends optional `tint` (`'active'`) and `mark` (`'rec'` only
@@ -1265,7 +1272,22 @@ function _talker_css(glass = _TALKER_GLASS_DEFAULT, barHeight = 44, sheetLayer =
   color: rgba(242, 242, 245, 0.82);
 }
 .talker-panel.docked.wide .talker-btn.gap-before { margin-left: 10px; }
-.talker-panel.docked.wide .talker-btn.after-send { margin-left: 200px; }
+.talker-panel.docked.wide.waiting {
+  grid-template-columns: minmax(200px, 1fr) auto auto 32px;
+}
+.talker-panel.docked.wide.waiting .talker-head,
+.talker-panel.docked.wide.waiting .talker-status {
+  grid-column: 1;
+}
+.talker-panel.docked.wide.waiting .talker-actions {
+  grid-column: 2;
+}
+.talker-panel.docked.wide.waiting .talker-phase {
+  flex-shrink: 0;
+}
+.talker-panel.docked.wide.waiting .talker-target {
+  max-width: calc(100% - 200px);
+}
 .talker-panel.docked.wide .talker-switch .talker-face {
   width: 32px;
   background: rgba(255, 255, 255, 0.11);
@@ -6761,6 +6783,7 @@ function _talker_create() {
       panel.className =
         'talker-panel docked wide' +
         (wideWords ? ' wide-words' : '') +
+        (st.phase === 'waiting' ? ' waiting' : '') +
         (!hasL2 ? ' one-line' : '') +
         (transcriptOpen ? ' review-open' : '')
       const stateWord =
@@ -6933,7 +6956,6 @@ function _talker_create() {
           (isSendDraft ? (isDraftMismatch ? ' send muted' : ' send') : '') +
           (isMain ? ' main' : isWordOnly ? ' worded' : ' icon-only') +
           (spec.id === 'discard_draft' || (spec.id === 'cancel' && !isWaitCancel) ? ' gap-before' : '') +
-          (isWaitCancel ? ' after-send' : '') +
           (spec.pressed ? ' on' : '') +
           (spec.secondary ? ' secondary' : '')
         fillFace(btn, spec.label, iconKey ? _TALKER_ICONS[iconKey] : null)

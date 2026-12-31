@@ -20530,20 +20530,32 @@ async function main() {
       txEl.children[0].textContent,
       txEl.children[1].textContent, // finalEl with full quote + draft
     ]
-    // Tap As new -> sends kept quote & words ONCE, enters waiting with Stop waiting (.after-send), closes review
+    // Tap As new -> sends kept quote & words ONCE, enters waiting with panel .waiting (no .after-send), closes review
     wEnv.env.clickButton('As new')
     await flush()
     const afterAsNewSnap = [
       wEnv.env.createCalls.length,
       wEnv.env.createCalls[0]?.text,
       wEnv.env.window._talker.state.phase,
-      wEnv.env.panel().className.includes('review-open'),
+      wEnv.env.panel().className,
       wEnv.env.panel().children[3].children[0].textContent,
       wEnv.env.panel().children[3].children[0].className.includes('after-send'),
     ]
     const waitingAria = statusEl.getAttribute('aria-label')
+    // Fold, narrow 390, and floating undock while waiting clear .waiting; redocking wide restores it; Stop waiting exits it
+    wEnv.env.window._key_buttons_pill.press()
+    const waitFoldCls = wEnv.env.panel().className
+    mockW = 390
+    wEnv.env.window._key_buttons_pill.press()
+    const waitNarrowCls = wEnv.env.panel().className
+    wEnv.env.window._key_buttons_pill.change({ drawn: false, height: 0, glass: customGlass, layer: 87 })
+    const waitFloatCls = wEnv.env.panel().className
+    mockW = 669
+    wEnv.env.window._key_buttons_pill.change({ drawn: true, height: 44, glass: customGlass, layer: 87 })
+    const waitRedockCls = wEnv.env.panel().className
     wEnv.env.clickButton('Stop waiting')
     const postCreateCancelStatus = wEnv.env.window._talker.state.status
+    const waitExitCls = wEnv.env.panel().className
     const switchAriaAndTitles = collectButtons(wEnv.env.panel())
       .filter(b => b.dataset?.talkerSwitch)
       .map(b => [b.dataset.talkerSwitch, b.getAttribute('aria-label'), b.getAttribute('title')])
@@ -20638,6 +20650,7 @@ async function main() {
         afterAsNewSnap,
         [mismatchAriaClosed, mismatchAriaOpen, waitingAria],
         postCreateCancelStatus,
+        [waitFoldCls, waitNarrowCls, waitFloatCls, waitRedockCls, waitExitCls],
         switchAriaAndTitles,
         [f1StartPreview.phase, f1StartPreview.l2, f1StartReview.txInterim],
         [f1ListenEmpty.phase, f1ListenEmpty.l2, f1ListenEmpty.txInterim],
@@ -20654,13 +20667,14 @@ async function main() {
         [true, false, false, 'Draft', '\u2026/path/7/0/2', false],
         [0, 'Item changed.', 'talker-phase warn', '\u2026/path/7/0/2', true, false, 'Send as new, or discard.', true, true, false, true],
         [0, true, false, 'talker-review-note warn', 'This item changed. Send as new, or discard.', '"quoted spec line" check both lists carefully'],
-        [1, '/vault [voice] "quoted spec line" check both lists carefully', 'waiting', false, 'Stop waiting', true],
+        [1, '/vault [voice] "quoted spec line" check both lists carefully', 'waiting', 'talker-panel docked wide waiting', 'Stop waiting', false],
         [
           'Quoted: Send as new, or discard. Show full message',
           'Quoted: Send as new, or discard. Hide full message',
           'Waiting for reply. Show full message',
         ],
         'Cancelled (chat continues).',
+        ['talker-panel docked', 'talker-panel docked', 'talker-panel', 'talker-panel docked wide waiting', 'talker-panel docked wide'],
         [
           ['sounds', 'Sounds', 'Sounds'],
           ['earbuds', 'Earbuds', 'Earbuds'],
