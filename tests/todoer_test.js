@@ -38,8 +38,9 @@ const dndPick = () => [
 const optConsts = names => names.map(name => src.match(new RegExp(`\\nconst ${name} = [^\\n]*\\n`))?.[0] ?? '').join('')
 const snoozePairConsts = optConsts(['SNOOZE_SOMEDAY', 'SNOOZE_SOMEDAY_GLYPH', '_is_someday', '_snooze_count'])
 const notifyTalkConsts = optConsts(['NOTIFY_CLICK_TALK_TYPE', 'NOTIFY_CLICK_TALK_QUERY', 'NOTIFY_CLICK_DONE_TYPE', 'NOTIFY_CLICK_DONE_QUERY', 'NOTIFY_CLICK_BELL_TYPE', 'NOTIFY_CLICK_BELL_QUERY', 'NOTIFY_CLICK_SNOOZE_TYPE', 'NOTIFY_CLICK_SNOOZE_QUERY', '_NOTIFY_WAIT_RE', '_NOTIFY_TODO_TAG'])
+const arrivalConsts = optConsts(['ARRIVAL_HOLD_MS'])
 const notifyBtnPick = () => optPickTop(['_notify_is_todo', '_notify_write_caps', '_notify_snooze_busy', '_notify_snooze_blocks', '_notify_can_quiet', '_notify_nonneg', '_notify_bell_count', '_notify_snooze_id', '_notify_snooze_spec', '_notify_snooze_match', '_notify_wait_mark', '_notify_list_has', '_notify_second', '_notify_quiet_kind', '_notify_bell_match', '_notify_done_refused', '_notify_done_notice', '_notify_log_refusal', '_notify_log_done', '_notify_open_snooze'])
-const consts = ['_todoer_hash', '_LIST_BINS', '_pending_commands', 'TODOER_VERSION', 'HGRAB_RADIUS', 'HGRAB_RATIO', 'SAVE_WAIT_MS', 'SAVE_POLL_MS', 'RESUME_GAP_MS', 'RESUME_HOLD_MS', 'HOLD_ANSWER_MS', 'HOLD_ASKS', 'SWEEP_PERIOD_MS', 'SWEEP_HIDDEN_MS', '_url_char', 'SNOOZE_LAST_KEY', 'NOTIFY_ATTENTION', 'NOTIFY_REASONS', 'NOTIFIER_KEY', 'NOTIFIER_STALE_MS', 'NOTIFIER_REFRESH_MS', '_notify_text', '_notify_permission', '_notifier_id', '_seen_record', 'CHAT_DELIMITER', 'REPLY_FOOTER', 'UNSNOOZE_SKEW_MS', 'ITEM_STAMP_MAX_AGE_MS', '_snooze_record', '_wait_key', '_item_wait_key', '_wait_key_of', 'NOTIFY_CLICK_TYPE', 'NOTIFY_CLICK_QUERY', 'NOTIFY_CLICK_STATUS', 'NOTIFY_CLICK_RELAY', 'NOTIFY_CLICK_READY', 'NOTIFY_CLICK_RECEIVED', 'NOTIFY_SW_WAIT_MS', '_notify_tag', 'NOTIFY_TEST_DELAY_MS', '_BIN_DRAFT', '_BIN_REFUSAL', 'SEND_KEY', 'SEND_CHANNEL', 'SEND_LIST_QUERY', 'SEND_ACK_MS', 'SEND_TAKE_MS', 'SEND_SAVE_MS', 'SEND_HELLO_MS', 'SEND_STALE_MS', 'SEND_LOG_START_MS', 'SEND_LOG_LIMIT_MS', '_send_account', '_send_beats', '_send_target_id', '_send_user_input', '_send_linked', 'SEND_HOLD_MS', 'SEND_HOLD_STEP_MS', 'SEND_ROW_EDGE', 'SEND_ROW_FOOT', 'SEND_ROW_DEPTH', '_ROW_STRIP_SEL'].map(name => src.match(new RegExp(`\\nconst ${name} = [^\\n]*\\n`))[0]).join('') + snoozePairConsts + notifyTalkConsts
+const consts = ['_todoer_hash', '_LIST_BINS', '_pending_commands', 'TODOER_VERSION', 'HGRAB_RADIUS', 'HGRAB_RATIO', 'SAVE_WAIT_MS', 'SAVE_POLL_MS', 'RESUME_GAP_MS', 'RESUME_HOLD_MS', 'HOLD_ANSWER_MS', 'HOLD_ASKS', 'SWEEP_PERIOD_MS', 'SWEEP_HIDDEN_MS', '_url_char', 'SNOOZE_LAST_KEY', 'NOTIFY_ATTENTION', 'NOTIFY_REASONS', 'NOTIFIER_KEY', 'NOTIFIER_STALE_MS', 'NOTIFIER_REFRESH_MS', '_notify_text', '_notify_permission', '_notifier_id', '_seen_record', 'CHAT_DELIMITER', 'REPLY_FOOTER', 'UNSNOOZE_SKEW_MS', 'ITEM_STAMP_MAX_AGE_MS', '_snooze_record', '_wait_key', '_item_wait_key', '_wait_key_of', 'NOTIFY_CLICK_TYPE', 'NOTIFY_CLICK_QUERY', 'NOTIFY_CLICK_STATUS', 'NOTIFY_CLICK_RELAY', 'NOTIFY_CLICK_READY', 'NOTIFY_CLICK_RECEIVED', 'NOTIFY_SW_WAIT_MS', '_notify_tag', 'NOTIFY_TEST_DELAY_MS', '_BIN_DRAFT', '_BIN_REFUSAL', 'SEND_KEY', 'SEND_CHANNEL', 'SEND_LIST_QUERY', 'SEND_ACK_MS', 'SEND_TAKE_MS', 'SEND_SAVE_MS', 'SEND_HELLO_MS', 'SEND_STALE_MS', 'SEND_LOG_START_MS', 'SEND_LOG_LIMIT_MS', '_send_account', '_send_beats', '_send_target_id', '_send_user_input', '_send_linked', 'SEND_HOLD_MS', 'SEND_HOLD_STEP_MS', 'SEND_ROW_EDGE', 'SEND_ROW_FOOT', 'SEND_ROW_DEPTH', '_ROW_STRIP_SEL'].map(name => src.match(new RegExp(`\\nconst ${name} = [^\\n]*\\n`))[0]).join('') + snoozePairConsts + notifyTalkConsts + arrivalConsts
 const delimiter = '[\\s<>&?!,.;:"\'`(){}\\[\\]]'
 // the clock the evaluated source reads: live, or frozen at __now by the callback rows below
 const RealDate = Date
@@ -301,7 +302,7 @@ const picked =
     '_hold_scroll',
     '_row_view_top',
     '_open_here',
-  ]).concat(dndPick(), optPickTop(['_mask_line', '_parse_hundredths', '_has_line_decision', '_parse_decision', '_parse_ask', '_parse_pull', '_parse_hinge'])).join('\n') +
+  ]).concat(dndPick(), optPickTop(['_mask_line', '_parse_hundredths', '_has_line_decision', '_parse_decision', '_parse_ask', '_parse_pull', '_parse_hinge', '_arrival_retire', '_arrival_forget', '_arrival_matches', '_arrival_held'])).join('\n') +
   consts +
   src.match(/\nasync function _enqueue_command\([^\n]*\) \{[\s\S]*?\n\}\n/)[0]
 vm.runInContext(picked, context)
@@ -57645,5 +57646,1047 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         )
       }
     })())
+
+    // ---- arrival hold: bridge-composed delegated todos wait up to ARRIVAL_HOLD_MS (2000 ms) -----
+    // Covers the reviewer's narrower A1 rule with controlled clock, real hooks (_start_notifier,
+    // _on_item_change, _on_global_store_change, _enqueue_command, _snooze), real widgets (__render,
+    // _todo_list, _todo_buttons, _badge_count, order save), and Checks 1-5 from review round 0.
+    {
+      const binButtonsSrc = src.match(/\nconst _BIN_BUTTONS = \[[\s\S]*?\n\]\n/)[0]
+      const rowStepSrc = src.match(/\nconst _ROW_STEP = [^\n]*\n/)[0]
+      const arrivalCode =
+        picked +
+        '\n' +
+        binButtonsSrc +
+        rowStepSrc +
+        pick(['__render', '_order_kept', '_todo_buttons']).join('\n')
+
+      const BRIDGE_TEXT = (title, body = 'Check arrival hold.') =>
+        `#todo [delegated] ${title}\n<!--inert-->\nrequest\n${body}\n<!--/inert-->\n#_agent/vault\n`
+      const CHILD_TEXT = (title, spec = 'Implement child spec.') =>
+        `#todo [delegated] ${title}\n<!--inert-->\nparent\n${spec}\n<!--/inert-->\n#_agent/vault\n`
+
+      const makeArrivalWorld = ({
+        seed = [],
+        mounted = true,
+        start = true,
+        readonly = false,
+        shared = false,
+        dnd = false,
+        initialOrder = null,
+        enqueueBehavior = 'resolve',
+      } = {}) => {
+        let now = 1_700_000_000_000
+        class ArrivalDate extends RealDate {
+          constructor(...args) {
+            super(...(args.length ? args : [now]))
+          }
+          static now() {
+            return now
+          }
+        }
+        const timers = []
+        const zeroTimers = []
+        const dispatched = new Map()
+        const badgeCalls = []
+        const pinSaves = []
+        const renderLog = []
+        const alerts = []
+        const enqueuedWrites = []
+        let nextTimerId = 1
+        const ls = new Map()
+        if (dnd) ls.set('mindpage_todoer_dnd', JSON.stringify({ on: true, at: now }))
+
+        const items = []
+        const byId = new Map()
+        const makeItem = (id, text, opts = {}) => {
+          const item = {
+            id,
+            saved_id: opts.saved_id !== undefined ? opts.saved_id : id,
+            text,
+            label: opts.label ?? '',
+            name: opts.name ?? (opts.label || `id:${id}`),
+            _global_store: opts.store ? JSON.parse(JSON.stringify(opts.store)) : {},
+          }
+          Object.defineProperty(item, 'tags', { get: () => parsed(item.text).all })
+          Object.defineProperty(item, 'tags_visible', { get: () => parsed(item.text).visible })
+          Object.defineProperty(item, 'tags_raw', { get: () => parsed(item.text).raw })
+          Object.defineProperty(item, 'tags_hidden', { get: () => parsed(item.text).hidden })
+          Object.defineProperty(item, 'global_store', { get: () => item._global_store })
+          item.read = () => view(item.text)
+          item.write = next => {
+            item.text = next
+            return true
+          }
+          return item
+        }
+        const addItem = (id, text, opts = {}) => {
+          const it = makeItem(id, text, opts)
+          items.push(it)
+          byId.set(id, it)
+          return it
+        }
+        const removeItem = id => {
+          const idx = items.findIndex(it => it.id == id)
+          if (idx >= 0) items.splice(idx, 1)
+          byId.delete(id)
+        }
+
+        const base = addItem('doc_base', '#todo baseline task')
+        for (const s of seed) addItem(s.id, s.text, s)
+
+        const mainWidget = Object.assign(new Elem(), { id: 'w_main' })
+        const delWidget = Object.assign(new Elem(), { id: 'w_del' })
+        const snoozeWidget = Object.assign(new Elem(), { id: 'w_snz' })
+        const widgets = mounted ? [mainWidget, delWidget, snoozeWidget] : []
+
+        const pinned = {
+          id: 'doc_pin',
+          saved_id: 'doc_pin',
+          store: {
+            w_main: { options: {} },
+            w_del: { options: { delegated: true } },
+            w_snz: { options: { snoozed: true } },
+          },
+          _global_store: {
+            _todoer: {
+              '#todo': initialOrder ?? base.saved_id,
+              version: TODOER_VERSION,
+            },
+          },
+          elem: {
+            querySelectorAll: sel => (sel == '.todoer-widget' ? widgets : []),
+          },
+          save_global_store: opts => {
+            pinSaves.push({ order: pinned._global_store._todoer?.['#todo'] ?? '', opts })
+          },
+        }
+        byId.set(pinned.id, pinned)
+
+        const todoerObj = {
+          id: 'doc_todoer',
+          saved_id: 'doc_todoer',
+          deephash: 'h1',
+          store: {},
+          _global_store: { rows_base: {}, items_base: {}, rows_since: 1, bells_base: {} },
+          dependents: mounted ? [pinned.id] : [],
+          dispatch_task: (name, fn, delay = 0) => {
+            dispatched.set(name, { fn, delay })
+            if (name == 'badge') badgeCalls.push(now)
+          },
+        }
+
+        let badgeSource = null
+        const sortableSort = (listElem, order) => {
+          for (const id of order ?? []) {
+            const child = listElem.children.find(c => c.getAttribute('data-id') === id)
+            if (child) listElem.appendChild(child)
+          }
+        }
+        const ctx = {
+          console,
+          debug: () => {},
+          warn: () => {},
+          error: () => {},
+          fatal: msg => {
+            throw new Error(msg)
+          },
+          _replace_tags: replaceTags,
+          _: context._,
+          is_string: x => typeof x == 'string',
+          uniq: xs => [...new Set(xs)],
+          sort_by: (xs, f) => [...xs].sort((a, b) => f(a) - f(b)),
+          clone_deep: v => JSON.parse(JSON.stringify(v)),
+          equal: (a, b) => JSON.stringify(a) === JSON.stringify(b),
+          pick_by: (o, pred) => Object.fromEntries(Object.entries(o).filter(([, v]) => pred(v))),
+          merge: Object.assign,
+          each: (xs, f) => xs.forEach(f),
+          values: o => Object.values(o ?? {}),
+          Date: ArrivalDate,
+          setTimeout: (fn, delay) => {
+            if (typeof delay == 'number' && delay > 0) {
+              const t = { id: nextTimerId++, fn, delay, due: now + delay, cleared: false, fired: false }
+              timers.push(t)
+              return t.id
+            }
+            zeroTimers.push(fn)
+            return nextTimerId++
+          },
+          clearTimeout: id => {
+            const t = timers.find(x => x.id === id)
+            if (t) t.cleared = true
+          },
+          dispatch_task: (name, fn, delay = 0) => {
+            dispatched.set(name, { fn, delay })
+          },
+          _todoer: todoerObj,
+          _this: todoerObj,
+          _primary: true,
+          _items: () => items,
+          _item: ref => {
+            if (ref == '#todoer') return todoerObj
+            if (byId.has(ref)) return byId.get(ref)
+            return items.find(it => it.saved_id == ref || (it.label && it.label == ref)) ?? null
+          },
+          _exists: ref => ref == '#todoer' || byId.has(ref),
+          window: {
+            _readonly: readonly,
+            _server_confirmed: true,
+            _server_current: true,
+            _grammar: { version: 2, edit },
+            _push_badge: fn => {
+              if (typeof fn == 'function') badgeSource = fn
+              else if (badgeSource) badgeCalls.push(['push', badgeSource()])
+            },
+            _enqueue_hidden_document: async (name, cmd, retry_id) => {
+              if (enqueueBehavior === 'throw') throw new Error('enqueue prepare failed')
+              let rej
+              const written =
+                enqueueBehavior === 'reject'
+                  ? new Promise((_, r) => {
+                      rej = r
+                    })
+                  : Promise.resolve()
+              const rec = { id: 'cmd_doc_' + cmd.id, name, cmd, retry_id, written, reject: rej }
+              enqueuedWrites.push(rec)
+              return { id: rec.id, written }
+            },
+            addEventListener: () => {},
+            removeEventListener: () => {},
+          },
+          URLSearchParams,
+          location: { search: shared ? '?shared=abc' : '' },
+          localStorage: {
+            getItem: k => (ls.has(k) ? ls.get(k) : null),
+            setItem: (k, v) => ls.set(k, String(v)),
+            removeItem: k => ls.delete(k),
+          },
+          document: {
+            visibilityState: 'visible',
+            hasFocus: () => false,
+            createElement: () => new Elem(),
+            querySelector: () => null,
+            querySelectorAll: () => [],
+            addEventListener: () => {},
+            removeEventListener: () => {},
+          },
+          navigator: { userAgent: '', onLine: true },
+          Sortable: {
+            dragged: null,
+            create: (elem, options) => {
+              const inst = {
+                options,
+                toArray: () => elem.children.map(c => c.getAttribute('data-id')),
+                save: () => {
+                  options?.store?.set?.(inst)
+                },
+                sort: order => sortableSort(elem, order),
+                destroy: () => {},
+              }
+              if (options?.store?.get) sortableSort(elem, options.store.get(inst))
+              return inst
+            },
+          },
+          MindBox: { get: () => '', set: () => {} },
+          alert: msg => alerts.push(msg),
+          _command_id: () => 'cmd_' + (enqueuedWrites.length + 1),
+          Event: class {
+            constructor(type) {
+              this.type = type
+            }
+          },
+        }
+        ctx.window.Sortable = ctx.Sortable
+        vm.createContext(ctx)
+        vm.runInContext(arrivalCode, ctx)
+        ctx._todoer_hash = 'h1'
+        const origRender = ctx.__render
+        ctx.__render = (w, p) => {
+          const res = origRender(w, p)
+          const list = w.children.find(c => c.className == 'list')
+          renderLog.push({ widget: w.id, ids: (list?.children ?? []).map(c => c.getAttribute('data-id')) })
+          return res
+        }
+
+        const widgetRows = w => w.children.find(c => c.className == 'list')?.children ?? []
+        const widgetIds = w => widgetRows(w).map(r => r.getAttribute('data-id'))
+        const renderAll = () => {
+          for (const w of widgets) ctx.__render(w, pinned)
+        }
+        const runOrderSaves = () => {
+          while (zeroTimers.length) zeroTimers.shift()()
+          for (const [name, entry] of [...dispatched.entries()]) {
+            if (!name.startsWith('save.')) continue
+            const ret = entry.fn()
+            if (ret === null) dispatched.delete(name)
+          }
+        }
+        const fireDueTimers = () => {
+          let ran = 0
+          for (const t of [...timers]) {
+            if (t.cleared || t.fired || t.due > now) continue
+            t.fired = true
+            ran++
+            t.fn()
+          }
+          return ran
+        }
+        const fireAllPendingTimers = () => {
+          let ran = 0
+          for (const t of [...timers]) {
+            if (t.cleared || t.fired) continue
+            t.fired = true
+            ran++
+            t.fn()
+          }
+          return ran
+        }
+
+        if (start) {
+          ctx._start_notifier()
+          renderAll()
+          runOrderSaves()
+          pinSaves.length = 0
+          renderLog.length = 0
+          badgeCalls.length = 0
+        }
+
+        return {
+          ctx,
+          items,
+          pinned,
+          todoerObj,
+          mainWidget,
+          delWidget,
+          snoozeWidget,
+          addItem,
+          removeItem,
+          mainIds: () => widgetIds(mainWidget),
+          delIds: () => widgetIds(delWidget),
+          snzIds: () => widgetIds(snoozeWidget),
+          heldIds: () => [...(pinned.store._todoer?.held?.w_main ?? [])],
+          delRows: () => widgetRows(delWidget),
+          badge: () => ctx._badge_count(),
+          renderAll,
+          runOrderSaves,
+          fireDueTimers,
+          fireAllPendingTimers,
+          timers,
+          pinSaves,
+          renderLog,
+          badgeCalls,
+          alerts,
+          enqueuedWrites,
+          getNow: () => now,
+          setNow: t => {
+            now = t
+          },
+          advance: ms => {
+            now += ms
+          },
+        }
+      }
+
+      // Constant check: two seconds as one named constant
+      const holdMs = vm.runInContext("typeof ARRIVAL_HOLD_MS == 'number' ? ARRIVAL_HOLD_MS : null", context)
+      check('arrival: named constant ARRIVAL_HOLD_MS is 2000 ms', holdMs, 2000)
+
+      // Check 1: basic bridge-created arrival (with spec & blank spec) — main membership, delegated
+      // omission (no provisional row), badge count at baseline, zero order saves, and settlement.
+      {
+        const w = makeArrivalWorld()
+        const it = w.addItem('doc_bridge', BRIDGE_TEXT('ship arrival'))
+        w.ctx._on_item_change('doc_bridge', '', '', false, true, false)
+        w.runOrderSaves()
+        const duringGap = {
+          main: w.mainIds(),
+          del: w.delIds(),
+          todoList: w.ctx._todo_list(it),
+          buttons: w.ctx._todo_buttons(it),
+          badge: w.badge(),
+          pinSaves: w.pinSaves.length,
+          savedOrder: w.pinned._global_store._todoer['#todo'],
+          timerCount: w.timers.length,
+          timerDelay: w.timers[0]?.delay ?? null,
+        }
+        // Settle via remote agent store
+        it._global_store._agent = { state: { held: 'agent', reason: 'delegated', epoch: 0, rev: 1, updated: w.getNow() } }
+        w.ctx._on_global_store_change('doc_bridge', true)
+        w.runOrderSaves()
+        const afterSettle = {
+          main: w.mainIds(),
+          del: w.delIds(),
+          badge: w.badge(),
+          pinSaves: w.pinSaves.length,
+          savedOrder: w.pinned._global_store._todoer['#todo'],
+        }
+        // Stale timer firing after settlement must do zero work
+        w.renderLog.length = 0
+        w.badgeCalls.length = 0
+        w.advance(2000)
+        w.fireDueTimers()
+        check(
+          'arrival Check 1: bridge todo held out of both lists, badge unchanged, zero pin saves, settles cleanly, stale timer no-op',
+          [duringGap, afterSettle, w.renderLog.length, w.badgeCalls.length],
+          [
+            {
+              main: ['doc_base'],
+              del: [],
+              todoList: null,
+              buttons: [],
+              badge: 1,
+              pinSaves: 0,
+              savedOrder: 'doc_base',
+              timerCount: 1,
+              timerDelay: 2000,
+            },
+            {
+              main: ['doc_base'],
+              del: ['doc_bridge'],
+              badge: 1,
+              pinSaves: 0,
+              savedOrder: 'doc_base',
+            },
+            0,
+            0,
+          ]
+        )
+
+        // Blank spec creation form (#todo [delegated] <title>\n#_agent/vault\n)
+        const wBlank = makeArrivalWorld()
+        const blank = wBlank.addItem('doc_blank', '#todo [delegated] blank spec\n#_agent/vault\n')
+        wBlank.ctx._on_item_change('doc_blank', '', '', false, true, false)
+        wBlank.runOrderSaves()
+        check(
+          'arrival: blank-spec bridge creation also held with badge=1 and zero pin saves',
+          [wBlank.mainIds(), wBlank.delIds(), wBlank.ctx._todo_list(blank), wBlank.badge(), wBlank.pinSaves.length],
+          [['doc_base'], [], null, 1, 0]
+        )
+
+        // DND active: waiting todo is skipped BEFORE DND (not in main, not in held_ids, zero pin saves)
+        const wDnd = makeArrivalWorld({ dnd: true })
+        const dndItem = wDnd.addItem('doc_dnd', BRIDGE_TEXT('arrives under dnd'))
+        wDnd.ctx._on_item_change('doc_dnd', '', '', false, true, false)
+        wDnd.runOrderSaves()
+        const dndGap = [wDnd.mainIds(), wDnd.delIds(), wDnd.heldIds(), wDnd.badge(), wDnd.pinSaves.length, wDnd.timers.length]
+        dndItem._global_store._agent = { state: { held: 'agent', reason: 'delegated', epoch: 0, rev: 1, updated: wDnd.getNow() } }
+        wDnd.ctx._on_global_store_change('doc_dnd', true)
+        wDnd.runOrderSaves()
+        check(
+          'arrival: skipped before DND (not in main or held_ids, zero pin saves), then settles in delegated',
+          [dndGap, wDnd.mainIds(), wDnd.delIds(), wDnd.heldIds(), wDnd.pinSaves.length],
+          [[['doc_base'], [], [], 1, 0, 1], ['doc_base'], ['doc_dnd'], [], 0]
+        )
+      }
+
+      // Blocker 1: another id's redraw AND a badge read ahead of the new item's hook + no mounted list + dependency ignored
+      {
+        // (a) Another todo's hook redraws whole widgets before newId's own hook runs
+        const w = makeArrivalWorld()
+        w.addItem('doc_race', BRIDGE_TEXT('race other redraw'))
+        w.ctx._on_item_change('doc_base', '', '', false, true, false)
+        w.runOrderSaves()
+        const afterOtherHook = {
+          main: w.mainIds(),
+          del: w.delIds(),
+          badge: w.badge(),
+          pinSaves: w.pinSaves.length,
+          timers: w.timers.length,
+        }
+        // New item's own hook arrives 300 ms later: must NOT renew deadline or add a second timer
+        w.advance(300)
+        w.ctx._on_item_change('doc_race', '', '', false, true, false)
+        w.advance(1699) // t0 + 1999: still held
+        w.renderAll()
+        const at1999 = [w.mainIds(), w.badge(), w.timers.length]
+        w.advance(1) // t0 + 2000: original deadline reached
+        w.fireDueTimers()
+        const at2000 = [w.mainIds(), w.badge()]
+        check(
+          'arrival blocker 1a: another todo redrawing ahead of new hook still holds it, zero pin saves, own hook does not renew deadline',
+          [afterOtherHook, at1999, at2000],
+          [
+            { main: ['doc_base'], del: [], badge: 1, pinSaves: 0, timers: 1 },
+            [['doc_base'], 1, 1],
+            [['doc_race', 'doc_base'], 2],
+          ]
+        )
+
+        // (b) Badge read wins ahead of ANY hook or render
+        const wBadge = makeArrivalWorld()
+        wBadge.addItem('doc_badge_first', BRIDGE_TEXT('badge read first'))
+        const firstBadge = wBadge.badge()
+        wBadge.renderAll()
+        wBadge.runOrderSaves()
+        check(
+          'arrival blocker 1b: badge read ahead of hook starts hold and keeps count at baseline',
+          [firstBadge, wBadge.mainIds(), wBadge.delIds(), wBadge.pinSaves.length, wBadge.timers.length],
+          [1, ['doc_base'], [], 0, 1]
+        )
+
+        // (b2) Another todo's store hook wins ahead of the new item's own hook
+        const wStoreRace = makeArrivalWorld()
+        wStoreRace.addItem('doc_store_race', BRIDGE_TEXT('other store hook wins'))
+        wStoreRace.ctx._on_global_store_change('doc_base', true)
+        wStoreRace.runOrderSaves()
+        const afterStoreHook = [wStoreRace.mainIds(), wStoreRace.delIds(), wStoreRace.badge(), wStoreRace.pinSaves.length, wStoreRace.timers.length]
+        wStoreRace.advance(300)
+        wStoreRace.ctx._on_item_change('doc_store_race', '', '', false, true, false)
+        wStoreRace.advance(1699)
+        wStoreRace.renderAll()
+        const srAt1999 = [wStoreRace.mainIds(), wStoreRace.badge(), wStoreRace.timers.length]
+        wStoreRace.advance(1)
+        wStoreRace.fireDueTimers()
+        check(
+          'arrival blocker 1c: another store hook ahead of new hook starts hold, zero pin saves, own hook does not renew',
+          [afterStoreHook, srAt1999, wStoreRace.mainIds(), wStoreRace.badge()],
+          [[['doc_base'], [], 1, 0, 1], [['doc_base'], 1, 1], ['doc_store_race', 'doc_base'], 2]
+        )
+
+        // (c) No mounted list: real item change still observed (holds match, remembers nonmatch,
+        // and seeds existing plain non-todo notes at welcome without relying on a mounted startup draw)
+        const wUnmounted = makeArrivalWorld({
+          mounted: false,
+          seed: [{ id: 'doc_unm_seed_note', text: 'plain seeded note without widgets' }],
+        })
+        const uMatch = wUnmounted.addItem('doc_unm_match', BRIDGE_TEXT('unmounted arrival'))
+        wUnmounted.ctx._on_item_change('doc_unm_match', '', '', false, true, false)
+        const uPlain = wUnmounted.addItem('doc_unm_plain', '#todo plain unmounted')
+        wUnmounted.ctx._on_item_change('doc_unm_plain', '', '', false, true, false)
+        // Later remote edit of the remembered nonmatch into delegated markup must NOT hold it
+        uPlain.text = BRIDGE_TEXT('edited after unmounted')
+        wUnmounted.ctx._on_item_change('doc_unm_plain', '', '', false, true, false)
+        // Remote edit of an existing plain note seeded at welcome (no widget mounted) must NOT hold it
+        const uSeedNote = wUnmounted.items.find(i => i.id == 'doc_unm_seed_note')
+        uSeedNote.text = BRIDGE_TEXT('seeded plain note edited remotely')
+        wUnmounted.ctx._on_item_change('doc_unm_seed_note', '', '', false, true, false)
+        check(
+          'arrival: real item changes observed with no mounted list (holds match, remembers nonmatch, seeds plain notes)',
+          [
+            wUnmounted.ctx._todo_list(uMatch),
+            wUnmounted.ctx._todo_list(uPlain),
+            wUnmounted.ctx._todo_list(uSeedNote),
+            wUnmounted.badge(),
+            wUnmounted.timers.length,
+          ],
+          [null, 'main', 'main', 3, 1]
+        )
+
+        // (d) Dependency events are ignored (neither mark unseen as known nor retire waiting id)
+        const wDep = makeArrivalWorld()
+        const depNew = wDep.addItem('doc_dep', BRIDGE_TEXT('dep ignored'))
+        wDep.ctx._on_item_change('doc_dep', '', '', false, false, true) // dependency=true, remote=false
+        wDep.ctx._on_item_change('doc_dep', '', '', false, true, false) // real remote arrival
+        const heldAfterDep = wDep.ctx._todo_list(depNew)
+        wDep.ctx._on_item_change('doc_dep', '', '', false, false, true) // dependency=true while waiting
+        check(
+          'arrival: dependency events ignored before and during wait',
+          [heldAfterDep, wDep.ctx._todo_list(depNew), wDep.mainIds()],
+          [null, null, ['doc_base']]
+        )
+      }
+
+      // Check 2: marker alone, route alone, ordinary text, prefix marker, visible/descendant route,
+      // #menu, local paste of both signals (unsaved + saved temp id + local hook), readonly, fixed, pre-baseline
+      {
+        const w = makeArrivalWorld()
+        w.addItem('doc_m_only', '#todo [delegated] marker alone')
+        w.ctx._on_item_change('doc_m_only', '', '', false, true, false)
+        w.addItem('doc_r_only', '#todo route alone\n#_agent/vault\n')
+        w.ctx._on_item_change('doc_r_only', '', '', false, true, false)
+        w.addItem('doc_plain', '#todo ordinary text')
+        w.ctx._on_item_change('doc_plain', '', '', false, true, false)
+        w.addItem('doc_prefix', 'prefix [delegated] #todo\n#_agent/vault\n')
+        w.ctx._on_item_change('doc_prefix', '', '', false, true, false)
+        w.addItem('doc_nospace', '#todo [delegated]\n#_agent/vault\n')
+        w.ctx._on_item_change('doc_nospace', '', '', false, true, false)
+        w.addItem('doc_vis_route', '#todo [delegated] visible route\n#agent/vault\n')
+        w.ctx._on_item_change('doc_vis_route', '', '', false, true, false)
+        w.addItem('doc_desc_route', '#todo [delegated] descendant route\n#_agent/vault/sub\n')
+        w.ctx._on_item_change('doc_desc_route', '', '', false, true, false)
+        w.addItem('doc_menu', '#todo [delegated] menu row #menu\n#_agent/vault\n')
+        w.ctx._on_item_change('doc_menu', '', '', false, true, false)
+        // Local paste of both signals: unsaved (saved_id null) and saved temp id (id !== saved_id)
+        w.addItem('tmp_unsaved', BRIDGE_TEXT('local unsaved paste'), { saved_id: null })
+        w.ctx._on_item_change('tmp_unsaved', '', '', false, false, false)
+        w.addItem('tmp_saved', BRIDGE_TEXT('local saved temp id'), { saved_id: 'doc_tmp_saved' })
+        w.ctx._on_item_change('tmp_saved', '', '', false, true, false)
+        // Even with equal id/saved_id, explicit remote=false is local and excluded
+        w.addItem('doc_local_flag', BRIDGE_TEXT('explicit local flag'))
+        w.ctx._on_item_change('doc_local_flag', '', '', false, false, false)
+
+        const mainSet = new Set(w.mainIds())
+        const expectedImmediate = [
+          'doc_m_only',
+          'doc_r_only',
+          'doc_plain',
+          'doc_prefix',
+          'doc_nospace',
+          'doc_vis_route',
+          'doc_desc_route',
+          'tmp_unsaved',
+          'tmp_saved',
+          'doc_local_flag',
+        ]
+        check(
+          'arrival Check 2: non-qualifying texts and local pastes appear in main immediately with zero hold timers',
+          [expectedImmediate.every(id => mainSet.has(id)), mainSet.has('doc_menu'), w.delIds(), w.timers.length, w.badge()],
+          [true, false, [], 0, 11]
+        )
+
+        // Read-only, fixed shared view, and pre-baseline (_start_notifier not yet run)
+        const wRo = makeArrivalWorld({ readonly: true })
+        wRo.addItem('doc_ro', BRIDGE_TEXT('readonly view'))
+        wRo.ctx._on_item_change('doc_ro', '', '', false, true, false)
+        const wFixed = makeArrivalWorld({ shared: true })
+        wFixed.addItem('doc_fix', BRIDGE_TEXT('fixed view'))
+        wFixed.ctx._on_item_change('doc_fix', '', '', false, true, false)
+        const wPre = makeArrivalWorld({ start: false })
+        wPre.addItem('doc_pre', BRIDGE_TEXT('before baseline'))
+        wPre.renderAll()
+        check(
+          'arrival: readonly, fixed shared, and pre-baseline views use normal placement with zero timers',
+          [
+            wRo.mainIds().includes('doc_ro'),
+            wRo.timers.length,
+            wFixed.ctx._notify_fixed_view(),
+            wFixed.mainIds().includes('doc_fix'),
+            wFixed.timers.length,
+            wPre.mainIds().includes('doc_pre'),
+            wPre.timers.length,
+          ],
+          [true, 0, true, true, 0, true, 0]
+        )
+      }
+
+      // Check 3: existing main, non-todo, and snoozed edits bypass hold; existing _todoer metadata
+      // & owner-held projection bypass hold; pending commands (incl. failed enqueue) retire wait permanently
+      {
+        const w = makeArrivalWorld({
+          seed: [
+            { id: 'doc_exist_main', text: '#todo existing main todo' },
+            { id: 'doc_exist_note', text: 'plain existing note' },
+            { id: 'doc_exist_snz', text: '#todo existing snoozed', store: { _todoer: { snoozed: 1_800_000_000_000 } } },
+            { id: 'doc_exist_snz_keep', text: '#todo existing still snoozed', store: { _todoer: { snoozed: 1_800_000_000_000 } } },
+          ],
+          initialOrder: 'doc_base,doc_exist_main',
+        })
+        // Remote delegation edit on existing main keeps its saved order position with zero pin saves
+        const existMain = w.items.find(i => i.id == 'doc_exist_main')
+        existMain.text = BRIDGE_TEXT('existing main todo')
+        w.ctx._on_item_change('doc_exist_main', '', '', false, true, false)
+        w.runOrderSaves()
+        const orderPreserved = [w.mainIds(), w.pinSaves.length]
+        // Remote delegation edit on existing snoozed (staying snoozed) keeps it in snoozed list
+        const existSnzKeep = w.items.find(i => i.id == 'doc_exist_snz_keep')
+        existSnzKeep.text = BRIDGE_TEXT('existing still snoozed')
+        w.ctx._on_item_change('doc_exist_snz_keep', '', '', false, true, false)
+        const keptSnoozed = w.snzIds().includes('doc_exist_snz_keep') && !w.mainIds().includes('doc_exist_snz_keep')
+        // Remote delegation edits on existing non-todo and unsnoozed todo bypass hold
+        const existNote = w.items.find(i => i.id == 'doc_exist_note')
+        existNote.text = BRIDGE_TEXT('promoted existing note')
+        w.ctx._on_item_change('doc_exist_note', '', '', false, true, false)
+        const existSnz = w.items.find(i => i.id == 'doc_exist_snz')
+        existSnz.text = BRIDGE_TEXT('existing snoozed')
+        existSnz._global_store._todoer.snoozed = 0
+        w.ctx._on_global_store_change('doc_exist_snz', true)
+        w.ctx._on_item_change('doc_exist_snz', '', '', false, true, false)
+        // Brand-new arrivals carrying _todoer metadata, owner-held projection, or local pending commands
+        w.addItem('doc_has_todoer', BRIDGE_TEXT('has todoer meta'), { store: { _todoer: { snoozed: 0 } } })
+        w.ctx._on_item_change('doc_has_todoer', '', '', false, true, false)
+        w.addItem('doc_owner_held', BRIDGE_TEXT('already owner held'), {
+          store: { _agent: { state: { held: 'owner', reason: 'taken', epoch: 1, rev: 1 } } },
+        })
+        w.ctx._on_item_change('doc_owner_held', '', '', false, true, false)
+        const pendingMap = (w.todoerObj.store.pending ??= {})
+        pendingMap.doc_pend_del = { id: 'p_del', kind: 'delegate', at: w.getNow() }
+        w.addItem('doc_pend_del', BRIDGE_TEXT('pending delegate on arrival'))
+        w.ctx._on_item_change('doc_pend_del', '', '', false, true, false)
+        pendingMap.doc_pend_tb = { id: 'p_tb', kind: 'takeback' }
+        w.addItem('doc_pend_tb', BRIDGE_TEXT('pending takeback on arrival'))
+        w.ctx._on_item_change('doc_pend_tb', '', '', false, true, false)
+        const m = new Set(w.mainIds())
+        check(
+          'arrival Check 3: existing main/note/snoozed edits, _todoer metadata, owner-held, and pending commands bypass hold',
+          [
+            orderPreserved,
+            keptSnoozed,
+            ['doc_exist_main', 'doc_exist_note', 'doc_exist_snz', 'doc_has_todoer', 'doc_owner_held', 'doc_pend_tb'].every(id => m.has(id)),
+            w.delIds().includes('doc_pend_del'),
+            w.timers.length,
+          ],
+          [[['doc_base', 'doc_exist_main'], 0], true, true, true, 0]
+        )
+      }
+
+      // Check 4: Project child (real parent inert region -> held -> state.parent -> settled ↳)
+      {
+        const w = makeArrivalWorld({
+          seed: [{ id: 'doc_proj', text: '#proj #todo parent project', label: '#proj', name: '#proj' }],
+        })
+        const child = w.addItem('doc_child', CHILD_TEXT('build child feature'))
+        w.ctx._on_item_change('doc_child', '', '', false, true, false)
+        w.runOrderSaves()
+        const gap = [w.mainIds().includes('doc_child'), w.delIds().includes('doc_child'), w.badge(), w.pinSaves.length]
+        child._global_store._agent = {
+          state: { held: 'agent', reason: 'delegated', epoch: 0, rev: 1, parent: 'doc_proj', updated: w.getNow() },
+        }
+        w.ctx._on_global_store_change('doc_child', true)
+        const childRow = w.delRows().find(r => r.getAttribute('data-id') == 'doc_child')
+        const divKids = childRow?.children?.[0]?.children ?? []
+        const leadHtml = divKids.find(c => c.className == 'ltr-lead')?.innerHTML ?? childRow?.children?.[0]?.innerHTML ?? ''
+        const title = childRow?.title ?? ''
+        check(
+          'arrival Check 4: project child held during gap, then settles in delegated with ↳ prefix and parent tooltip',
+          [gap, w.mainIds().includes('doc_child'), w.delIds().includes('doc_child'), leadHtml.startsWith('↳ '), title.startsWith('child of ')],
+          [[false, false, 2, 0], false, true, true, true]
+        )
+      }
+
+      // Check 5: Marked orphan present at welcome and reload inside the gap are immediately main
+      {
+        const w = makeArrivalWorld({
+          seed: [{ id: 'doc_load_orphan', text: BRIDGE_TEXT('orphan at welcome') }],
+        })
+        check(
+          'arrival Check 5a: marked orphan present at welcome is immediately main with zero timers',
+          [w.mainIds().includes('doc_load_orphan'), w.delIds(), w.badge(), w.timers.length],
+          [true, [], 2, 0]
+        )
+
+        // Reload inside the 2 s gap: fresh store + _start_notifier seeds the waiting item as known;
+        // it appears immediately in main with no new timer, and the pre-reload timer does zero work
+        const wRel = makeArrivalWorld()
+        wRel.addItem('doc_reload', BRIDGE_TEXT('reloaded mid-gap'))
+        wRel.ctx._on_item_change('doc_reload', '', '', false, true, false)
+        const heldBeforeReload = [!wRel.mainIds().includes('doc_reload'), wRel.timers.length]
+        wRel.advance(500)
+        wRel.todoerObj.store = {}
+        wRel.ctx._start_notifier()
+        wRel.renderAll()
+        const afterReload = [wRel.mainIds().includes('doc_reload'), wRel.badge(), wRel.timers.length]
+        wRel.renderLog.length = 0
+        wRel.badgeCalls.length = 0
+        wRel.advance(1500)
+        wRel.fireDueTimers()
+        check(
+          'arrival Check 5b: reload inside the gap places marked item immediately in main and old timer is a no-op',
+          [heldBeforeReload, afterReload, wRel.renderLog.length, wRel.badgeCalls.length],
+          [[true, 1], [true, 2, 1], 0, 0]
+        )
+      }
+
+      // Lifecycle: log update without renewal, store-first, owner-held retirement, local edit
+      // retirement, snooze retirement, marker/route loss retirement, deletion, omitted remote flag,
+      // two simultaneous arrivals, just-before-deadline omission, overdue badge read not stranding,
+      // automatic release at deadline without other traffic, and late settlement.
+      {
+        // Log update without renewal + omitted remote flag (store refresh with no projection)
+        const w = makeArrivalWorld()
+        const it = w.addItem('doc_log', BRIDGE_TEXT('log update'))
+        w.ctx._on_item_change('doc_log', '', '', false, true, false)
+        w.advance(800)
+        it.text = it.text.replace('#_agent/vault\n', '```_log\nINFO: 12:00 created by agent\n```\n#_agent/vault\n')
+        w.ctx._on_item_change('doc_log', '', '', false, true, false)
+        // Store refresh calling _on_item_change(id) with omitted remote (undefined) neither retires nor renews
+        w.ctx._on_item_change('doc_log')
+        w.advance(1199) // t0 + 1999: 1 ms before original deadline
+        // Even if timer fires 1 ms early, must stay omitted and re-arm for remaining 1 ms
+        w.fireAllPendingTimers()
+        const at1999 = [w.mainIds().includes('doc_log'), w.delIds().includes('doc_log'), w.badge()]
+        w.advance(1) // t0 + 2000: original deadline (not t0 + 2800!)
+        w.fireDueTimers()
+        const at2000 = [w.mainIds().includes('doc_log'), w.badge()]
+        // Late settlement after expiry moves row from main to delegated
+        w.advance(1500)
+        it._global_store._agent = { state: { held: 'agent', reason: 'delegated', epoch: 0, rev: 1, updated: w.getNow() } }
+        w.ctx._on_global_store_change('doc_log', true)
+        const lateSettled = [w.mainIds().includes('doc_log'), w.delIds().includes('doc_log'), w.badge()]
+        check(
+          'arrival: log update and omitted-remote refresh do not renew deadline; omitted at 1999ms; auto-releases at 2000ms; late settlement moves to delegated',
+          [at1999, at2000, lateSettled],
+          [
+            [false, false, 1],
+            [true, 2],
+            [false, true, 1],
+          ]
+        )
+
+        // Overdue badge read must NOT strand a hidden row by consuming its only wake-up
+        const wOverdue = makeArrivalWorld()
+        wOverdue.addItem('doc_overdue', BRIDGE_TEXT('overdue badge'))
+        wOverdue.ctx._on_item_change('doc_overdue', '', '', false, true, false)
+        wOverdue.advance(2005) // past deadline, timer throttled and has not fired yet
+        const badgeBeforeTimer = wOverdue.badge() // overdue read sees ordinary placement (2)
+        const mainBeforeTimer = wOverdue.mainIds().includes('doc_overdue') // widget not redrawn yet
+        wOverdue.badgeCalls.length = 0
+        wOverdue.fireDueTimers() // timer fires after overdue read: MUST still redraw widgets and schedule badge!
+        const mainAfterTimer = wOverdue.mainIds().includes('doc_overdue')
+        const badgeScheduledOnExpiry = wOverdue.badgeCalls.length
+        check(
+          'arrival: overdue badge read uses ordinary placement without stranding hidden row or skipping expiry badge refresh',
+          [badgeBeforeTimer, mainBeforeTimer, mainAfterTimer, badgeScheduledOnExpiry],
+          [2, false, true, 1]
+        )
+
+        // Store first (projection already present on first observation)
+        const wStoreFirst = makeArrivalWorld()
+        wStoreFirst.addItem('doc_sf', BRIDGE_TEXT('store first'), {
+          store: { _agent: { state: { held: 'agent', reason: 'delegated', epoch: 0, rev: 1, updated: 1_700_000_000_000 } } },
+        })
+        wStoreFirst.ctx._on_item_change('doc_sf', '', '', false, true, false)
+        check(
+          'arrival: store-first arrival goes straight to delegated with zero timers',
+          [wStoreFirst.mainIds(), wStoreFirst.delIds(), wStoreFirst.timers.length],
+          [['doc_base'], ['doc_sf'], 0]
+        )
+
+        // Owner-held projection retires wait permanently; stale timer does no work
+        const wOwner = makeArrivalWorld()
+        const itOwner = wOwner.addItem('doc_owner_ret', BRIDGE_TEXT('owner retires'))
+        wOwner.ctx._on_item_change('doc_owner_ret', '', '', false, true, false)
+        const ownerHeld = [!wOwner.mainIds().includes('doc_owner_ret'), wOwner.timers.length]
+        itOwner._global_store._agent = { state: { held: 'owner', reason: 'question', epoch: 1, rev: 1, updated: wOwner.getNow() } }
+        wOwner.ctx._on_global_store_change('doc_owner_ret', true)
+        const afterOwner = [wOwner.mainIds().includes('doc_owner_ret'), wOwner.badge()]
+        wOwner.renderLog.length = 0
+        wOwner.badgeCalls.length = 0
+        wOwner.advance(2000)
+        wOwner.fireDueTimers()
+        check(
+          'arrival: owner-held projection retires wait permanently and stale timer does zero work',
+          [ownerHeld, afterOwner, wOwner.renderLog.length, wOwner.badgeCalls.length],
+          [[true, 1], [true, 2], 0, 0]
+        )
+
+        // Local edit (remote===false) retires wait permanently even with unchanged markers
+        const wLocalEdit = makeArrivalWorld()
+        wLocalEdit.addItem('doc_ledit', BRIDGE_TEXT('local edit retires'))
+        wLocalEdit.ctx._on_item_change('doc_ledit', '', '', false, true, false)
+        const leditHeld = [!wLocalEdit.mainIds().includes('doc_ledit'), wLocalEdit.timers.length]
+        wLocalEdit.ctx._on_item_change('doc_ledit', '', '', false, false, false)
+        const afterLocalEdit = wLocalEdit.mainIds().includes('doc_ledit')
+        wLocalEdit.renderLog.length = 0
+        wLocalEdit.badgeCalls.length = 0
+        wLocalEdit.advance(2000)
+        wLocalEdit.fireDueTimers()
+        check(
+          'arrival: local edit retires wait permanently and stale timer does zero work',
+          [leditHeld, afterLocalEdit, wLocalEdit.renderLog.length, wLocalEdit.badgeCalls.length],
+          [[true, 1], true, 0, 0]
+        )
+
+        // Snooze retires wait permanently
+        const wSnz = makeArrivalWorld()
+        const itSnz = wSnz.addItem('doc_snz_ret', BRIDGE_TEXT('snooze retires'))
+        wSnz.ctx._on_item_change('doc_snz_ret', '', '', false, true, false)
+        const snzHeld = [!wSnz.mainIds().includes('doc_snz_ret'), wSnz.timers.length]
+        wSnz.ctx._snooze(itSnz, { time: wSnz.getNow() + 60_000, notify: false })
+        wSnz.renderAll()
+        const inSnz = [wSnz.snzIds().includes('doc_snz_ret'), wSnz.mainIds().includes('doc_snz_ret')]
+        wSnz.renderLog.length = 0
+        wSnz.badgeCalls.length = 0
+        wSnz.advance(2000)
+        wSnz.fireDueTimers()
+        check(
+          'arrival: snooze retires wait permanently and stale timer does zero work',
+          [snzHeld, inSnz, wSnz.renderLog.length, wSnz.badgeCalls.length],
+          [[true, 1], [true, false], 0, 0]
+        )
+
+        // Remote snooze via _on_global_store_change retires wait permanently
+        const wRemSnz = makeArrivalWorld()
+        const itRemSnz = wRemSnz.addItem('doc_rsnz_ret', BRIDGE_TEXT('remote snooze retires'))
+        wRemSnz.ctx._on_item_change('doc_rsnz_ret', '', '', false, true, false)
+        const rsnzHeld = [!wRemSnz.mainIds().includes('doc_rsnz_ret'), wRemSnz.timers.length]
+        itRemSnz._global_store._todoer = { snoozed: wRemSnz.getNow() + 60_000 }
+        wRemSnz.ctx._on_global_store_change('doc_rsnz_ret', true)
+        const afterRemSnz = [wRemSnz.snzIds().includes('doc_rsnz_ret'), wRemSnz.mainIds().includes('doc_rsnz_ret')]
+        wRemSnz.renderLog.length = 0
+        wRemSnz.badgeCalls.length = 0
+        wRemSnz.advance(2000)
+        wRemSnz.fireDueTimers()
+        check(
+          'arrival: remote snooze store retires wait permanently and stale timer does zero work',
+          [rsnzHeld, afterRemSnz, wRemSnz.renderLog.length, wRemSnz.badgeCalls.length],
+          [[true, 1], [true, false], 0, 0]
+        )
+
+        // Marker removal AND route removal retire wait permanently (re-adding does not re-hold)
+        const wLoss = makeArrivalWorld()
+        const itMark = wLoss.addItem('doc_lose_mark', BRIDGE_TEXT('lose marker'))
+        const itRoute = wLoss.addItem('doc_lose_route', BRIDGE_TEXT('lose route'))
+        wLoss.ctx._on_item_change('doc_lose_mark', '', '', false, true, false)
+        wLoss.ctx._on_item_change('doc_lose_route', '', '', false, true, false)
+        const lossHeld = [!wLoss.mainIds().includes('doc_lose_mark'), !wLoss.mainIds().includes('doc_lose_route'), wLoss.timers.length]
+        itMark.text = '#todo lose marker\n#_agent/vault\n'
+        wLoss.ctx._on_item_change('doc_lose_mark', '', '', false, true, false)
+        itRoute.text = '#todo [delegated] lose route\n'
+        wLoss.ctx._on_item_change('doc_lose_route', '', '', false, true, false)
+        const afterLoss = [wLoss.mainIds().includes('doc_lose_mark'), wLoss.mainIds().includes('doc_lose_route')]
+        // Re-adding marker and route later must NOT re-hold
+        itMark.text = BRIDGE_TEXT('lose marker')
+        wLoss.ctx._on_item_change('doc_lose_mark', '', '', false, true, false)
+        itRoute.text = BRIDGE_TEXT('lose route')
+        wLoss.ctx._on_item_change('doc_lose_route', '', '', false, true, false)
+        const afterReadd = [wLoss.mainIds().includes('doc_lose_mark'), wLoss.mainIds().includes('doc_lose_route')]
+        wLoss.renderLog.length = 0
+        wLoss.badgeCalls.length = 0
+        wLoss.advance(2000)
+        wLoss.fireDueTimers()
+        check(
+          'arrival: lost marker or lost route retires wait permanently (re-adding does not re-hold, stale timer no-op)',
+          [lossHeld, afterLoss, afterReadd, wLoss.renderLog.length, wLoss.badgeCalls.length],
+          [[true, true, 2], [true, true], [true, true], 0, 0]
+        )
+
+        // Deletion forgets id immediately on hook, stale timer does zero work, and reintroducing
+        // the id 100 ms later keeps its new deadline when only the original deadline fires
+        const wDel = makeArrivalWorld()
+        wDel.addItem('doc_gone', BRIDGE_TEXT('deleted while waiting'))
+        wDel.ctx._on_item_change('doc_gone', '', '', false, true, false)
+        const delHeld = [!wDel.mainIds().includes('doc_gone'), !!wDel.ctx._todoer.store.arrival_seen?.has('doc_gone'), wDel.timers.length]
+        wDel.removeItem('doc_gone')
+        wDel.ctx._on_item_change('doc_gone', '', '', true, true, false)
+        const forgottenImmediately = !wDel.ctx._todoer.store.arrival_seen?.has('doc_gone')
+        wDel.renderLog.length = 0
+        wDel.badgeCalls.length = 0
+        wDel.advance(2000)
+        wDel.fireDueTimers()
+        const forgottenAfterWake = !wDel.ctx._todoer.store.arrival_seen?.has('doc_gone')
+
+        const wReintro = makeArrivalWorld()
+        wReintro.addItem('doc_reintro', BRIDGE_TEXT('deleted then reintroduced'))
+        wReintro.ctx._on_item_change('doc_reintro', '', '', false, true, false)
+        wReintro.removeItem('doc_reintro')
+        wReintro.ctx._on_item_change('doc_reintro', '', '', true, true, false)
+        wReintro.advance(100)
+        wReintro.addItem('doc_reintro', BRIDGE_TEXT('reintroduced second wait'))
+        wReintro.ctx._on_item_change('doc_reintro', '', '', false, true, false)
+        wReintro.renderLog.length = 0
+        wReintro.badgeCalls.length = 0
+        wReintro.advance(1900) // t0 + 2000: only first timer is due; second wait due at t0 + 2100
+        wReintro.fireDueTimers()
+        const heldAtFirstDeadline = [!wReintro.mainIds().includes('doc_reintro'), wReintro.renderLog.length, wReintro.badgeCalls.length]
+        wReintro.advance(100) // t0 + 2100: second timer fires and releases
+        wReintro.fireDueTimers()
+        const releasedAtSecondDeadline = wReintro.mainIds().includes('doc_reintro')
+        check(
+          'arrival: deletion forgets id immediately, stale timer does zero work, and reintroduction keeps entry identity guard',
+          [delHeld, forgottenImmediately, forgottenAfterWake, wDel.renderLog.length, wDel.badgeCalls.length, heldAtFirstDeadline, releasedAtSecondDeadline],
+          [[true, true, 1], true, true, 0, 0, [true, 0, 0], true]
+        )
+
+        // Two simultaneous arrivals with staggered deadlines
+        const wTwo = makeArrivalWorld()
+        const a1 = wTwo.addItem('doc_a1', BRIDGE_TEXT('first simultaneous'))
+        wTwo.ctx._on_item_change('doc_a1', '', '', false, true, false)
+        wTwo.advance(600)
+        wTwo.addItem('doc_a2', BRIDGE_TEXT('second simultaneous'))
+        wTwo.ctx._on_item_change('doc_a2', '', '', false, true, false)
+        wTwo.advance(400) // t=1000: a1 settles via agent store; a2 stays held
+        a1._global_store._agent = { state: { held: 'agent', reason: 'delegated', epoch: 0, rev: 1, updated: wTwo.getNow() } }
+        wTwo.ctx._on_global_store_change('doc_a1', true)
+        const at1000 = [wTwo.mainIds(), wTwo.delIds(), wTwo.badge()]
+        wTwo.renderLog.length = 0
+        wTwo.badgeCalls.length = 0
+        wTwo.advance(1000) // t=2000: a1's stale timer fires -> no-op; a2 still held (due 2600)
+        wTwo.fireDueTimers()
+        const twoAt2000 = [wTwo.renderLog.length, wTwo.badgeCalls.length, wTwo.mainIds(), wTwo.badge()]
+        wTwo.advance(599) // t=2599: a2 still held
+        wTwo.renderAll()
+        const twoAt2599 = [wTwo.mainIds(), wTwo.badge()]
+        wTwo.advance(1) // t=2600: a2 auto-releases without other traffic
+        wTwo.fireDueTimers()
+        const twoAt2600 = [wTwo.mainIds(), wTwo.delIds(), wTwo.badge()]
+        check(
+          'arrival: two simultaneous arrivals settle/expire independently without interference',
+          [at1000, twoAt2000, twoAt2599, twoAt2600],
+          [
+            [['doc_base'], ['doc_a1'], 1],
+            [0, 0, ['doc_base'], 1],
+            [['doc_base'], 1],
+            [['doc_a2', 'doc_base'], ['doc_a1'], 2],
+          ]
+        )
+      }
+
+      // Async: local /delegate and /takeback enqueue (including when enqueue throws OR write rejects)
+      // retire the arrival wait permanently
+      async_rows.push(
+        (async () => {
+          // 1. Enqueue throws on preparation: wait is retired permanently and row refreshes to main immediately
+          const wThrow = makeArrivalWorld({ enqueueBehavior: 'throw' })
+          const itThrow = wThrow.addItem('doc_enq_throw', BRIDGE_TEXT('enqueue throws'))
+          wThrow.ctx._on_item_change('doc_enq_throw', '', '', false, true, false)
+          const throwHeld = [!wThrow.mainIds().includes('doc_enq_throw'), wThrow.timers.length]
+          const okThrow = await wThrow.ctx._enqueue_command(itThrow, { task: 'doc_enq_throw', id: 'c1', kind: 'delegate', epoch: 0, at: 1, body: itThrow.text })
+          const afterThrow = [okThrow, wThrow.mainIds().includes('doc_enq_throw'), wThrow.badge()]
+          wThrow.renderLog.length = 0
+          wThrow.badgeCalls.length = 0
+          wThrow.advance(2000)
+          wThrow.fireDueTimers()
+
+          // 2. Local /takeback enqueue succeeds then written rejects twice: stays permanently retired in main
+          const wRej = makeArrivalWorld({ enqueueBehavior: 'reject' })
+          const itRej = wRej.addItem('doc_enq_rej', BRIDGE_TEXT('enqueue rejects'))
+          wRej.ctx._on_item_change('doc_enq_rej', '', '', false, true, false)
+          const rejHeld = [!wRej.mainIds().includes('doc_enq_rej'), wRej.timers.length]
+          await wRej.ctx._enqueue_command(itRej, { task: 'doc_enq_rej', id: 'c2', kind: 'takeback', epoch: 0, at: 1 })
+          const whilePending = [wRej.mainIds().includes('doc_enq_rej'), wRej.badge()]
+          const flushMicrotasks = async () => {
+            for (let i = 0; i < 8; i++) await Promise.resolve()
+          }
+          wRej.enqueuedWrites[0].reject(new Error('fail 1'))
+          await flushMicrotasks()
+          wRej.enqueuedWrites[1].reject(new Error('fail 2'))
+          await flushMicrotasks()
+          const afterRej = [wRej.mainIds().includes('doc_enq_rej'), wRej.badge()]
+          wRej.renderLog.length = 0
+          wRej.badgeCalls.length = 0
+          wRej.advance(2000)
+          wRej.fireDueTimers()
+
+          // 3. Local /delegate enqueue on held todo moves to delegated while pending, then lands in
+          // main (not re-hidden) if terminal write fails
+          const wDelRej = makeArrivalWorld({ enqueueBehavior: 'reject' })
+          const itDelRej = wDelRej.addItem('doc_del_rej', BRIDGE_TEXT('delegate rejects'))
+          wDelRej.ctx._on_item_change('doc_del_rej', '', '', false, true, false)
+          const delRejHeld = [!wDelRej.mainIds().includes('doc_del_rej'), wDelRej.timers.length]
+          await wDelRej.ctx._enqueue_command(itDelRej, { task: 'doc_del_rej', id: 'c3', kind: 'delegate', epoch: 0, at: 1, body: itDelRej.text })
+          const whileDelPending = [wDelRej.delIds().includes('doc_del_rej'), !wDelRej.mainIds().includes('doc_del_rej'), wDelRej.badge()]
+          wDelRej.enqueuedWrites[0].reject(new Error('fail 1'))
+          await flushMicrotasks()
+          wDelRej.enqueuedWrites[1].reject(new Error('fail 2'))
+          await flushMicrotasks()
+          const afterDelRej = [wDelRej.mainIds().includes('doc_del_rej'), !wDelRej.delIds().includes('doc_del_rej'), wDelRej.badge()]
+          wDelRej.renderLog.length = 0
+          wDelRej.badgeCalls.length = 0
+          wDelRej.advance(2000)
+          wDelRej.fireDueTimers()
+
+          check(
+            'arrival: local /delegate or /takeback enqueue retires wait permanently even if prepare throws or write fails',
+            [
+              throwHeld,
+              afterThrow,
+              wThrow.renderLog.length,
+              wThrow.badgeCalls.length,
+              rejHeld,
+              whilePending,
+              afterRej,
+              wRej.renderLog.length,
+              wRej.badgeCalls.length,
+              delRejHeld,
+              whileDelPending,
+              afterDelRej,
+              wDelRej.renderLog.length,
+              wDelRej.badgeCalls.length,
+            ],
+            [[true, 1], [false, true, 2], 0, 0, [true, 1], [true, 2], [true, 2], 0, 0, [true, 1], [true, true, 1], [true, true, 2], 0, 0]
+          )
+        })()
+      )
+    }
   }
 }

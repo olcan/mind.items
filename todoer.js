@@ -1000,6 +1000,7 @@ function __render(widget, widget_item) {
   let have_unsnoozed = false
   let review_anchor // the #vault item's review-anchor builder, resolved at the first task row that needs it
   for (const item of _items()) {
+    if (typeof _arrival_held == 'function' && _arrival_held(item)) continue
     // a todo by its VISIBLE tags: the status tag is the item's own #todo, never a hidden
     // dependency on it (#_todo, which item.tags lists as #todo too). a completed todo that
     // keeps one must not come back as a row (review 2 of 2026-11-17: it did at the next
@@ -2625,6 +2626,7 @@ function _snooze_close(time, label = null) {
 // all in the SAME save of the todo's own store (every device sees them together); an unchecked
 // box removes a flag an earlier snooze left
 function _snooze(item, { time, notify }) {
+  if (typeof _arrival_retire == 'function') _arrival_retire(item?.id)
   const store = (item.global_store._todoer ??= {})
   store.snoozed = time
   if (notify && !_is_someday(time)) store.notify = true
@@ -3513,6 +3515,12 @@ function _on_command_todo(text) {
 function _on_item_change(id, label, prev_label, deleted, remote, dependency) {
   const registered = !deleted && id != null && id == _todoer?.id && typeof _badge_register == 'function' && _badge_register()
   if (dependency) return // ignore dependency changes
+  if (deleted) {
+    if (typeof _arrival_forget == 'function') _arrival_forget(id)
+  } else if (typeof _arrival_held == 'function') {
+    const arrival_item = _item(id, { silent: true })
+    if (arrival_item) _arrival_held(arrival_item, remote)
+  }
   if (!registered) _badge_schedule()
   if (typeof _clear_line_light == 'function' && window._todoer_windows?.light?.id == id) _clear_line_light()
   const item = _item(id, { silent: true }) // can be null if item deleted
@@ -3562,6 +3570,8 @@ function _held_listed(pinned, id) {
 // the one other store the rows read (the bridge's listing, for a marker's review link): a change
 // of what they read of it renders every mounted widget again
 function _on_global_store_change(id, remote) {
+  const arrival_item = typeof _arrival_retire == 'function' ? _item(id, { silent: true }) : null
+  if (arrival_item && (_task_state(arrival_item) || arrival_item._global_store?._todoer != null)) _arrival_retire(id)
   _badge_schedule()
   if (id != null && id == _todoer.id) {
     _notify_items()
@@ -4906,6 +4916,7 @@ function _row_buttons(found) {
 // which list a todo belongs to by its own state ('main', 'snoozed', or 'delegated'), or null for
 // an item that is no todo (by its visible tags, skipping menu items, as __render decides)
 function _todo_list(item, snippet) {
+  if (typeof _arrival_held == 'function' && _arrival_held(item)) return null
   if (!item?.tags_visible?.includes('#todo') || item.tags?.includes('#menu')) return null
   // (no list has a row for an item whose todo tag yields no snippet, a tag written with capitals
   // or with a suffix: it gets no buttons of a list either)
@@ -5799,6 +5810,74 @@ function _task_state(item) {
 const _pending_commands = () => (_todoer.store.pending ??= {})
 const SAVE_WAIT_MS = 30_000 // /delegate text waits this long for the created todo's save
 const SAVE_POLL_MS = 250 // polled as the widget's detect_save task polls
+const ARRIVAL_HOLD_MS = 2000 // tab-local grace period before showing a newly received bridge-delegated todo without a task record yet
+
+// tab-local arrival hold for newly received bridge-composed delegated todos: while a remote
+// `#todo [delegated] ` item tagged `#_agent/vault` has no task record, no local pending command
+// and no `_todoer` metadata yet, keep it out of both lists for up to ARRIVAL_HOLD_MS (2 s) so it
+// does not flash in main before its `global_store_<id>` arrives. Seeded at welcome in
+// `_start_notifier`; absent = unseen, `0` = known/retired, `{ until }` = waiting (entry identity
+// guards the single wake timer). Never persisted, never renewed, and never infers actions or
+// ownership from text
+function _arrival_retire(id) {
+  const seen = _todoer?.store?.arrival_seen
+  if (!seen || id == null) return false
+  const had_wait = !!seen.get(id)
+  seen.set(id, 0)
+  return had_wait
+}
+function _arrival_forget(id) {
+  _todoer?.store?.arrival_seen?.delete(id)
+}
+function _arrival_matches(item) {
+  if (!item?.tags_visible?.includes('#todo') || item.tags?.includes('#menu')) return false
+  if (typeof item.text != 'string' || !item.text.startsWith('#todo [delegated] ')) return false
+  if (!item.tags_raw?.includes('#_agent/vault')) return false
+  if (_task_state(item) || _pending_commands()[item.id] || item._global_store?._todoer != null) return false
+  return true
+}
+function _arrival_held(item, remote) {
+  const seen = _todoer?.store?.arrival_seen
+  if (!seen || !item?.id) return false
+  const id = item.id
+  if (remote === false) {
+    seen.set(id, 0)
+    return false
+  }
+  if (seen.has(id)) {
+    const entry = seen.get(id)
+    if (!entry) return false
+    if (!_arrival_matches(item)) {
+      seen.set(id, 0)
+      return false
+    }
+    return Date.now() < entry.until
+  }
+  if (
+    (typeof window != 'undefined' && window._readonly) ||
+    (typeof _notify_fixed_view == 'function' && _notify_fixed_view()) ||
+    item.saved_id == null ||
+    item.saved_id === '' ||
+    item.id !== item.saved_id ||
+    !_arrival_matches(item)
+  ) {
+    seen.set(id, 0)
+    return false
+  }
+  const entry = { until: Date.now() + ARRIVAL_HOLD_MS }
+  seen.set(id, entry)
+  const wake = () => {
+    if (_todoer?.store?.arrival_seen !== seen || seen.get(id) !== entry) return
+    const rem = entry.until - Date.now()
+    if (rem > 0) return void setTimeout(wake, rem)
+    if (!_item(id, { silent: true })) return void seen.delete(id)
+    seen.set(id, 0)
+    _rerender_todoer_widgets()
+    _badge_schedule()
+  }
+  setTimeout(wake, ARRIVAL_HOLD_MS)
+  return true
+}
 
 // where a todo belongs (design 2.2; projects: the vault's notes/design/mind_project_agent.md 2.4
 // and 4): the pending command first (a take-back puts the item in the main list, a delegate in
@@ -6506,11 +6585,16 @@ function _rerender_todoer_widgets(only = null) {
 // begins at the enqueue; a terminal create failure is retried ONCE with the same id, then
 // reported and the overlay cleared
 async function _enqueue_command(item, command, retry_id = null) {
+  const arrival_retired = typeof _arrival_retire == 'function' && _arrival_retire(item?.id)
   let enqueued
   try {
     enqueued = await window._enqueue_hidden_document('task_command_' + command.id, command, retry_id)
   } catch (e) {
     _clear_pending(item, command.id) // a retry that could not be prepared: its overlay goes
+    if (arrival_retired) {
+      _badge_schedule()
+      _rerender_todoer_widgets()
+    }
     alert(`could not ${command.kind} ${item.name}: ${e?.message ?? e}`)
     return false
   }
@@ -9957,6 +10041,7 @@ function _start_notifier() {
   const snoozes = (_todoer.store.snooze_seen = {})
   const replies = (_todoer.store.reply_seen = {})
   const item_seen = (_todoer.store.item_seen = {})
+  const arrival = (_todoer.store.arrival_seen = new Map())
   const wrote = _item_writes()
   if (wrote) {
     for (const [id, entry] of Object.entries(wrote)) {
@@ -9965,6 +10050,7 @@ function _start_notifier() {
     }
   }
   each(_items(), item => {
+    arrival.set(item.id, 0)
     const { replies: count, last, footer } = _vault_replies(item.read())
     if (count) replies[item.id] = { replies: count, footer, last }
     if (!item.tags.includes('#todo')) return
