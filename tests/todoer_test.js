@@ -301,12 +301,12 @@ const picked =
     '_hold_scroll',
     '_row_view_top',
     '_open_here',
-  ]).concat(dndPick(), optPickTop(['_mask_line', '_parse_hundredths', '_has_line_decision', '_parse_decision', '_parse_ask', '_parse_pull'])).join('\n') +
+  ]).concat(dndPick(), optPickTop(['_mask_line', '_parse_hundredths', '_has_line_decision', '_parse_decision', '_parse_ask', '_parse_pull', '_parse_hinge'])).join('\n') +
   consts +
   src.match(/\nasync function _enqueue_command\([^\n]*\) \{[\s\S]*?\n\}\n/)[0]
 vm.runInContext(picked, context)
 const { _run_deferred_renders, _order_save_step, _sweep_step, _corpus_current, _resume_hold, _held, _sweep_delay, _on_welcome, _unsnooze_for_bell, _task_list, _age, _snooze_left, _snooze_mark, _parse_score, _strip_score_span, _display_snippet, _cost_text, _stats_suffix, _age_title, _wake_suffix, _set_marker, _marker_of, _link_marker, _decorate_row, _row_label, _review_anchor_builder, _extract_todo_snippet, _todo_line, _delegated_view, _enqueue_command, _merged_order, _order_blocked, _suppress_touch_context_menu, _sideways, _grab_on_sideways_touch, _cancel_todo_drag, _touch_watch, _on_command_delegate, _on_command_takeback, _delegate_created, _wait_for_save, _link_urls, _on_command_notify, _parse_notify, _notify_setting, _notify_gate, _vault_replies, _reply_line, _notify_reply, _item_writes, _item_visible, _item_preview, _item_notify_step, _notify_item, _notify_items, _on_item_change, _state_key, _notify_step, _notify_change, _unsnooze_step, _notify_unsnooze, _notify_test, _unsnooze, _snooze_close, _snooze, _on_snooze_notify, _snooze_hint, _notification_of, _select_item, _notifier_parse, _notifier_step, _claim_notifier, _notifier_elected, _release_notifier, _start_notifier, _notify_children, _scan_notify, _on_global_store_change } = context
-const { _parse_decision, _parse_ask, _parse_pull } = context
+const { _parse_decision, _parse_ask, _parse_pull, _parse_hinge } = context
 const TODOER_VERSION = vm.runInContext('TODOER_VERSION', context) // a const is not a context property
 const HGRAB_RADIUS = vm.runInContext('HGRAB_RADIUS', context)
 const HGRAB_RATIO = vm.runInContext('HGRAB_RATIO', context)
@@ -5775,6 +5775,22 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     [{ sc_pllv: { text: '+3', title: 'score: +3' } }, 2],
     [{ sc_pllv: { text: '+3', title: 'score: +3' } }, 3],
   ])
+  const scHingeM = mkTodo('sc_hgm', '#todo Permit approved (hinge:0.69)', {})
+  const scHingeS = mkTodo('sc_hgs', '#todo Permit approved (hinge:0.69)', { _todoer: { snoozed: RealDate.UTC(2029, 11, 31, 23, 59), snooze_count: 1 } })
+  const scHingeSD = mkTodo('sc_hgsd', '#todo Neutral answered (hinge:0)', { _todoer: { snoozed: Number.MAX_SAFE_INTEGER, snooze_count: 1 } })
+  const scHingeD = mkTodo('sc_hgd', '#todo Permit approved (hinge:0.69)', { _agent: { state: { held: 'agent', reason: 'delegated', updated: nowMs - 400 * 86_400_000 } } })
+  metaWidgets[metaWidgets.length - 1]._meta.add('sc_hgd')
+  check('hinge item meta: _sync_item_meta preserves badge without mirroring hinge (main/dated/someday/delegated)', [
+    syncOf(scHingeM),
+    syncOf(scHingeS),
+    syncOf(scHingeSD),
+    [syncOf(scHingeD).sc_hgd.text, /Ans|hinge|0\.69/.test(syncOf(scHingeD).sc_hgd.title)],
+  ], [
+    null,
+    { sc_hgs: { text: '3y37d', title: '12/31/2029, 11:59:00 PM', wake: true } },
+    { sc_hgsd: { text: 'someday', title: 'someday', wake: true } },
+    ['1y35d', false],
+  ])
   const sdMeta0 = mkTodo('sc_sd0', '#todo bare someday target', { _todoer: { snoozed: Number.MAX_SAFE_INTEGER } })
   const sdMeta2 = mkTodo('sc_sd2', '#todo repeat someday no first', { _todoer: { snoozed: Number.MAX_SAFE_INTEGER, snooze_count: 2 } })
   const sdMeta3 = mkTodo('sc_sd3', '#todo repeat someday with first', { _todoer: { snoozed: Number.MAX_SAFE_INTEGER, snooze_count: 3, snooze_first: nowMs - 86_400_000 } })
@@ -6584,6 +6600,276 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     }
   }
 
+  const hp = s => {
+    const tv = typeof s == 'string' ? parseTags(s.toLowerCase()).visible : []
+    const item = { tags_visible: tv }
+    const sc = _parse_score(s)
+    const dec = typeof _parse_decision == 'function' ? _parse_decision(item, s, sc) : null
+    const ak = typeof _parse_ask == 'function' ? _parse_ask(item, s, sc, dec) : null
+    return typeof _parse_hinge == 'function' ? _parse_hinge(s, sc, dec, ak) : undefined
+  }
+  const hingeAngleLinks = mid => `#todo <https://x/a'b> ${mid} <https://y/c'd> (hinge:0.69)`
+  const hingeAngleVetoes = ['#decision', '(hinge:0.10)', '(ask:0.20,swing:1.20)', '(pull:0.63,for:lease)'].map(hingeAngleLinks)
+  const hingeOk = [
+    ['example', '#todo Permit approved (hinge:0.69)', 69, '0.69', '(hinge:0.69)'],
+    ['named suffix', '#site #todo Permit approved (hinge:0.69)', 69, '0.69', '(hinge:0.69)'],
+    ['prefix', '#site Permit approved #todo (hinge:0.69)', 69, '0.69', '(hinge:0.69)'],
+    ['minimal todo', '#todo (hinge:0.69)', 69, '0.69', '(hinge:0.69)'],
+    ['non-BMP prefix', '#todo 😀🎉 Permit approved (hinge:0.69)', 69, '0.69', '(hinge:0.69)'],
+    ['zero bare', '#todo a (hinge:0)', 0, '0.00', '(hinge:0)'],
+    ['zero 1dp', '#todo a (hinge:0.0)', 0, '0.00', '(hinge:0.0)'],
+    ['zero 2dp', '#todo a (hinge:0.00)', 0, '0.00', '(hinge:0.00)'],
+    ['zero leading dot', '#todo a (hinge:.0)', 0, '0.00', '(hinge:.0)'],
+    ['zero leading dot 2dp', '#todo a (hinge:.00)', 0, '0.00', '(hinge:.00)'],
+    ['leading dot .5', '#todo a (hinge:.5)', 50, '0.50', '(hinge:.5)'],
+    ['leading dot .05', '#todo a (hinge:.05)', 5, '0.05', '(hinge:.05)'],
+    ['integer', '#todo a (hinge:2)', 200, '2.00', '(hinge:2)'],
+    ['leading zeros 1dp', '#todo a (hinge:03.4)', 340, '3.40', '(hinge:03.4)'],
+    ['leading zeros 2dp', '#todo a (hinge:00.50)', 50, '0.50', '(hinge:00.50)'],
+    ['ceiling', '#todo a (hinge:900719925474.09)', 90071992547409, '900719925474.09', '(hinge:900719925474.09)'],
+    ['trailing whitespace', '#todo a (hinge:0.69)   \t', 69, '0.69', '(hinge:0.69)'],
+    ['LF header above todo', '#site (hinge:0.69)\n#todo Permit approved', 69, '0.69', '(hinge:0.69)'],
+    ['CR line break', '#site (hinge:0.69)\r#todo a', 69, '0.69', '(hinge:0.69)'],
+    ['CRLF line break', '#site (hinge:0.69)\r\n#todo a', 69, '0.69', '(hinge:0.69)'],
+    ['U+2028 line break', '#site (hinge:0.69)\u2028#todo a', 69, '0.69', '(hinge:0.69)'],
+    ['U+2029 line break', '#site (hinge:0.69)\u2029#todo a', 69, '0.69', '(hinge:0.69)'],
+    ['control ` #decision `', '#todo ` #decision ` (hinge:0.69)', 69, '0.69', '(hinge:0.69)'],
+    ['control [see #decision](url)', '#todo [see #decision](url) (hinge:0.69)', 69, '0.69', '(hinge:0.69)'],
+    ['control #decision⟦x⟧', '#todo #decision⟦x⟧ (hinge:0.69)', 69, '0.69', '(hinge:0.69)'],
+    ['control comment #decision', '#todo <!-- #decision --> (hinge:0.69)', 69, '0.69', '(hinge:0.69)'],
+    ['longer tag #decision-x', '#todo #decision-x (hinge:0.69)', 69, '0.69', '(hinge:0.69)'],
+    ['subtag #decision/sub', '#todo #decision/sub (hinge:0.69)', 69, '0.69', '(hinge:0.69)'],
+    ['hidden #_decision', '#todo #_decision (hinge:0.69)', 69, '0.69', '(hinge:0.69)'],
+    ['undelimited foo#decision', '#todo foo#decision (hinge:0.69)', 69, '0.69', '(hinge:0.69)'],
+    ['later line-2 #decision and score', '#todo Permit approved (hinge:0.69)\nRelates to #decision 3p', 69, '0.69', '(hinge:0.69)'],
+    ['inert code earlier openers', '#todo `(hinge:0.10)` `(ask:0.20,swing:1.20)` `(swing:1)` `(stake:1)` `(odds:5%)` `(pull:0.63,for:a)` `(for:a)` (hinge:0.69)', 69, '0.69', '(hinge:0.69)'],
+    ['inert md/wiki/url/anchor/comment/placeholder/tag/macro', `#todo [a](https://x.com/(hinge:0.1)) [[(ask:0.1)]] https://x.com/(stake:1) <a href="x">(odds:5%)</a> <!-- (pull:0.1) --> ⟦(swing:1)⟧ <span title=" (for:a) (hinge:0.1) ">ok</span> ${opener}f( (hinge:0.1) )>> @{ (ask:0.1) }@ (hinge:0.69)`, 69, '0.69', '(hinge:0.69)'],
+    ['hostile markup before valid hinge', `#todo <img src=x onerror=alert(1)> ${opener}bad()>> (hinge:0.69)`, 69, '0.69', '(hinge:0.69)'],
+    ['angle urls with apostrophes and harmless middle', hingeAngleLinks('ok'), 69, '0.69', '(hinge:0.69)'],
+  ]
+  for (const [label, input, val, text, tok] of hingeOk) {
+    const h = hp(input)
+    check(
+      `hinge parse: ${label}`,
+      h ? [h.value, h.text, input.slice(h.start, h.end)] : h,
+      [val, text, tok]
+    )
+  }
+  const hingeNull = [
+    // ceiling + 1 cent and overflow
+    '#todo a (hinge:900719925474.10)',
+    '#todo a (hinge:' + '9'.repeat(400) + ')',
+    // signed and malformed numbers
+    '#todo a (hinge:+0.69)',
+    '#todo a (hinge:-0.69)',
+    '#todo a (hinge:+0)',
+    '#todo a (hinge:-0)',
+    '#todo a (hinge:-0.00)',
+    '#todo a (hinge:0.691)',
+    '#todo a (hinge:0.000)',
+    '#todo a (hinge:1.)',
+    '#todo a (hinge:.)',
+    '#todo a (hinge:)',
+    '#todo a (hinge:1e2)',
+    '#todo a (hinge:NaN)',
+    '#todo a (hinge:Infinity)',
+    // case, spaces, extra fields
+    '#todo a (Hinge:0.69)',
+    '#todo a (HINGE:0.69)',
+    '#todo a ( hinge:0.69)',
+    '#todo a (hinge: 0.69)',
+    '#todo a (hinge:0.69 )',
+    '#todo a (hinge :0.69)',
+    '#todo a (hinge:0.69,turns:yes)',
+    '#todo a (hinge:0.69,extra:1)',
+    '#todo a (hinge:0.69,)',
+    // nonterminal, missing preceding content or whitespace, line 2
+    '(hinge:0.69)',
+    '   (hinge:0.69)',
+    '<!-- note --> (hinge:0.69)',
+    '#todo(hinge:0.69)',
+    '#todo a (hinge:0.69) tail',
+    '#todo a (hinge:0.69).',
+    '#todo a (hinge:0.69) <!-- c -->',
+    '#todo Permit approved\n(hinge:0.69)',
+    '#todo Permit approved\r(hinge:0.69)',
+    '#todo Permit approved\r\n(hinge:0.69)',
+    '#todo Permit approved\u2028(hinge:0.69)',
+    '#todo Permit approved\u2029(hinge:0.69)',
+    // score vetoes (including 0p), decision vetoes, ask vetoes
+    '#todo a 0p (hinge:0.69)',
+    '#todo a -0p (hinge:0.69)',
+    '#todo a 3p (hinge:0.69)',
+    '#todo a -2p (hinge:0.69)',
+    '#todo a .5p (hinge:0.69)',
+    '#todo a 3p (pull:0.63,for:lease) (hinge:0.69)',
+    '#todo Choose #decision (hinge:0.69)',
+    '#todo Choose #DECISION (hinge:0.69)',
+    '#todo Choose (stake:0.49) #decision (hinge:0.69)',
+    '#todo Choose (hinge:0.69) #decision',
+    '#todo Choose #decision[plan](url) (hinge:0.69)',
+    '#todo Choose #decision[[plan]] (hinge:0.69)',
+    '#todo Choose #decision`x` (hinge:0.69)',
+    '#todo Choose #decision<a href="x">link</a> (hinge:0.69)',
+    '#todo ` #decision ` #DECISION[[plan]] (hinge:0.69)',
+    '#todo Choose #decision, (hinge:0.69)',
+    '#todo Choose #decision. (hinge:0.69)',
+    '#todo Choose #decision; (hinge:0.69)',
+    '#todo Choose #decision? (hinge:0.69)',
+    '#todo Choose #decision#x (hinge:0.69)',
+    // all seven earlier conflicting openers (complete, broken, mixed case, spaced)
+    '#todo a (hinge:0.10) (hinge:0.69)',
+    '#todo a (hinge: (hinge:0.69)',
+    '#todo a ( HINGE : x (hinge:0.69)',
+    '#todo a (ask:0.20,swing:1.20) (hinge:0.69)',
+    '#todo a (ask: (hinge:0.69)',
+    '#todo a ( ASK : bad (hinge:0.69)',
+    '#todo a (swing:1.20) (hinge:0.69)',
+    '#todo a ( swing : 1 (hinge:0.69)',
+    '#todo a (stake:0.49) (hinge:0.69)',
+    '#todo a (STAKE: 1 (hinge:0.69)',
+    '#todo a (odds:14%) (hinge:0.69)',
+    '#todo a ( odds : 14% (hinge:0.69)',
+    '#todo a (pull:0.63,for:lease) (hinge:0.69)',
+    '#todo a ( PULL : x (hinge:0.69)',
+    '#todo a (for:lease) (hinge:0.69)',
+    '#todo a ( FOR : x (hinge:0.69)',
+    // blocked lines, quotes, masked hinge, unclosed HTML
+    '> #todo a (hinge:0.69)',
+    '  > #todo a (hinge:0.69)',
+    '``` #todo a (hinge:0.69)',
+    '    #todo a (hinge:0.69)',
+    '#todo a "(hinge:0.69)"',
+    "#todo a '(hinge:0.69)'",
+    '#todo a `(hinge:0.69)`',
+    '#todo a ⟦(hinge:0.69)⟧',
+    '#todo a [(hinge:0.69)](https://x.com)',
+    '#todo a [[(hinge:0.69)]]',
+    '#todo a <!-- (hinge:0.69) -->',
+    '#todo a <script>(hinge:0.69)</script>',
+    '#todo a <style>(hinge:0.69)</style>',
+    '#todo a <span title="(hinge:0.69)">',
+    `#todo a ${opener}fn((hinge:0.69))>>`,
+    '#todo a @{ (hinge:0.69) }@',
+    '#todo a <!-- unclosed (hinge:0.69)',
+    '#todo a <script> (hinge:0.69)',
+    '#todo a <style> (hinge:0.69)',
+    // markup boundaries and angle urls with apostrophes
+    '#todo <a href="a">see https://x</a> #decision <a href="b">b</a> (hinge:0.69)',
+    '#todo <a href="a">see https://x</a> (hinge:0.10) <a href="b">b</a> (hinge:0.69)',
+    `#todo ${opener}fn https://x>> #decision ${opener}g()>> (hinge:0.69)`,
+    `#todo ${opener}fn https://x>> (ask:0.20,swing:1.20) ${opener}g()>> (hinge:0.69)`,
+    '#todo @{ https://x}@ #decision @{y}@ (hinge:0.69)',
+    '#todo @{ https://x}@ (hinge:0.10) @{y}@ (hinge:0.69)',
+    "#todo <span title='see https://x'>a</span> #decision <span title='b'>c</span> (hinge:0.69)",
+    ...hingeAngleVetoes,
+  ]
+  check(
+    'hinge parse: invalid, out-of-range, scored, decision, seven-opener, blocked, masked, and angle-url inputs return null',
+    [...hingeNull.filter(s => hp(s) !== null), ...[null, undefined, 3, {}].map(hp)],
+    [null, null, null, null]
+  )
+  const reviewHingeRefusals = [
+    '#todo <a href="a">see https://x</a> 0p <a href="b">b</a> (hinge:0.69)',
+    '#todo <a@example.org> #decision <a href="https://y">here</a> (hinge:0.69)',
+    '#todo <a@example.org> (hinge:1) <a href="https://y">here</a> (hinge:0.69)',
+  ]
+  check(
+    'hinge parse: review-42 surviving-point and email-anchor refusals return null without recovering legacy score',
+    reviewHingeRefusals.map(s => [_parse_score(s), hp(s)]),
+    [[null, null], [null, null], [null, null]]
+  )
+  const hingeLinkWraps = [
+    mid => `#todo <a href="a">see https://x</a> ${mid} <a href="b">b</a> (hinge:0.69)`,
+    mid => `#todo <a@example.org> ${mid} <a href="https://y">here</a> (hinge:0.69)`,
+  ]
+  const hingeLinkBadMids = ['0p', '-.5p', '+3p', '#decision', '(hinge:1)', '(ask:0.20,swing:1.20)']
+  const hingeLinkBadInputs = hingeLinkWraps.flatMap(w => hingeLinkBadMids.map(w))
+  const hingeLinkGoodInputs = [
+    ...hingeLinkWraps.map(w => w('ok')),
+    '#todo <a href="a">see 0p</a> ok (hinge:0.69)',
+    '#todo <a href="https://y">3p</a> ok (hinge:0.69)',
+    '#todo <a>-.5p</a> ok (hinge:0.69)',
+    '#todo <a href="a">see https://x</a> ok <a href="b">3p</a> (hinge:0.69)',
+    '#todo <a@example.org> ok <a href="https://y">0p</a> (hinge:0.69)',
+  ]
+  check(
+    'hinge parse: small generated link-boundary set refuses zero/signed points, #decision, and repeated openers while accepting harmless middles and points inside real links',
+    [
+      hingeLinkBadInputs.filter(s => hp(s) !== null),
+      hingeLinkGoodInputs.map(s => {
+        const h = hp(s)
+        return h ? [h.value, h.text, s.slice(h.start, h.end)] : h
+      }),
+    ],
+    [
+      [],
+      hingeLinkGoodInputs.map(() => [69, '0.69', '(hinge:0.69)']),
+    ]
+  )
+  check('hinge parse: both mixed ask/hinge orders and legacy role precedence', [
+    // ask then hinge: trailing hinge makes ask nonterminal, earlier ask vetoes hinge -> both null
+    (() => { const s = '#todo Will the permit arrive? (ask:0.20,swing:1.20) (hinge:0.69)'; return [ap(s), hp(s)] })(),
+    // hinge then ask: existing terminal ask still wins, leaving earlier hinge literal
+    (() => { const s = '#todo Will the permit arrive? (hinge:0.69) (ask:0.20,swing:1.20)'; return [ap(s)?.value ?? null, ap(s)?.swing ?? null, hp(s)] })(),
+    // hinge before bare and measured decision: decision wins
+    (() => { const s = '#todo Choose (hinge:0.69) #decision'; const tv = parseTags(s.toLowerCase()).visible; const sc = _parse_score(s); const d = _parse_decision({ tags_visible: tv }, s, sc); return [!!d && d.stake === null, hp(s)] })(),
+    (() => { const s = '#todo Choose (hinge:0.69) (stake:0.49,odds:14%) #decision'; const tv = parseTags(s.toLowerCase()).visible; const sc = _parse_score(s); const d = _parse_decision({ tags_visible: tv }, s, sc); return [d?.stake?.value ?? null, d?.stake?.odds ?? null, hp(s)] })(),
+    // nonterminal #decision before hinge: both null
+    (() => { const s = '#todo Choose #decision (hinge:0.69)'; const tv = parseTags(s.toLowerCase()).visible; const sc = _parse_score(s); const d = _parse_decision({ tags_visible: tv }, s, sc); return [d, hp(s)] })(),
+    // 0p before hinge: score wins, hinge null
+    (() => { const s = '#todo a 0p (hinge:0.69)'; return [_parse_score(s)?.text ?? null, hp(s)] })(),
+    // score + pull then hinge: score wins, pull nonterminal, hinge null
+    (() => { const s = '#todo a 3p (pull:0.63,for:lease) (hinge:0.69)'; return [_parse_score(s)?.text ?? null, pp(s), hp(s)] })(),
+    // score + hinge then pull: score and pull win, hinge null
+    (() => { const s = '#todo a 3p (hinge:0.69) (pull:0.63,for:lease)'; return [_parse_score(s)?.text ?? null, pp(s)?.value ?? null, pp(s)?.for_name ?? null, hp(s)] })(),
+    // _snippet_uses_suffix side-switch awareness when appending hinge to `#site #todo` above `Permit`
+    (() => {
+      const before = '#site #todo\nPermit'
+      const after = '#site #todo (hinge:0.69)\nPermit'
+      const off = before.indexOf('#todo')
+      return [
+        context._snippet_uses_suffix(before, off),
+        context._snippet_uses_suffix(after, off),
+        hp(after)?.value ?? null,
+      ]
+    })(),
+  ], [
+    [null, null],
+    [20, 120, null],
+    [true, null],
+    [49, 14, null],
+    [null, null],
+    ['0', null],
+    ['+3', null, null],
+    ['+3', 63, 'lease', null],
+    [true, false, 69],
+  ])
+  {
+    let maskCalls = 0
+    const origMask = context._mask_line
+    context._mask_line = (...a) => { maskCalls++; return origMask(...a) }
+    try {
+      const hingeFree = [
+        ['plain', '#todo Permit approved', null, null, null],
+        ['other parens', '#todo Permit approved (note:x)', null, null, null],
+        ['uppercase', '#todo Permit approved (HINGE:0.69)', null, null, null],
+        ['line 2', '#todo Permit approved\n(hinge:0.69)', null, null, null],
+        ['scored skip', '#todo 0p (hinge:0.69)', { value: 0 }, null, null],
+        ['decision skip', '#todo a (hinge:0.69)', null, { start: 0 }, null],
+        ['ask skip', '#todo a (hinge:0.69)', null, null, { value: 20 }],
+      ]
+      const freeMask = hingeFree.map(([, s, sc, dec, ak]) => {
+        maskCalls = 0
+        const r = typeof _parse_hinge == 'function' ? _parse_hinge(s, sc, dec, ak) : undefined
+        return [r, maskCalls]
+      })
+      check('hinge parse: hinge-free or pre-classified lines skip masking (0 _mask_line calls)', freeMask, hingeFree.map(() => [null, 0]))
+    } finally {
+      context._mask_line = origMask
+    }
+  }
+
   check('score strip: _snippet_uses_suffix and _set_marker keep prefix-marker contract unchanged', [
     context._snippet_uses_suffix('#world [working] #todo -2p forecast', 17),
     _set_marker('#world [working] #todo -2p forecast', 'done'),
@@ -6720,7 +7006,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
         '_todo_log_text', '_age', '_cost_text', '_stats_suffix', '_age_title', '_wake_left', '_wake_suffix', '_busy',
         '_snooze_left', '_snooze_mark', '_parse_score', '_strip_score_span', '_display_snippet',
         '_marker_of', '_link_marker', '_link_urls', '_mark_tags', '_link_markdown_links',
-        '_inline_code_test', '_link_wiki', '_row_html', '_decorate_row', '_row_label', '__render', '_run_deferred_renders']).concat(optPickTop(['_work_until', '_mask_line', '_parse_hundredths', '_has_line_decision', '_parse_decision', '_parse_ask', '_parse_pull', '_question_range'])).join('\n'),
+        '_inline_code_test', '_link_wiki', '_row_html', '_decorate_row', '_row_label', '__render', '_run_deferred_renders']).concat(optPickTop(['_work_until', '_mask_line', '_parse_hundredths', '_has_line_decision', '_parse_decision', '_parse_ask', '_parse_pull', '_parse_hinge', '_question_range'])).join('\n'),
     scCtx
   )
 
@@ -7219,7 +7505,13 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     const aSpOut = mkAsk('ak_s_out', '#todo +3p outcome', { _todoer: { snoozed: end2029, snooze_count: 1 } })
     const aSpPlain = mkAsk('ak_s_plain', '#todo #focus plain snoozed', { _todoer: { snoozed: end2029, snooze_count: 1 } })
     const aSpBell = mkAsk('ak_s_bell', '#todo [question] Will it arrive?', { _todoer: { snoozed: end2029, snooze_count: 1 }, _agent: { state: { held: 'owner', reason: 'question', surfaced: 1 } } })
-    const splitPool = [aSpSd, aSpZ0, aSpDt, aSpVeto, aSpHalf, aSpDec, aSpOut, aSpPlain, aSpBell]
+    const aSpHgSd = mkAsk('hg_s_sd', '#todo #focus answered someday (hinge:0.69)', { _todoer: { snoozed: Number.MAX_SAFE_INTEGER, snooze_count: 1 } })
+    const aSpHgZ0 = mkAsk('hg_s_z0', '#todo answered zero (hinge:0)', { _todoer: { snoozed: Number.MAX_SAFE_INTEGER, snooze_count: 1 } })
+    const aSpHgDt = mkAsk('hg_s_dt', '#todo #focus answered dated (hinge:0.35)', { _todoer: { snoozed: end2029, snooze_count: 1 } })
+    const aSpHgVeto = mkAsk('hg_s_veto', '#todo #focus Choose #decision[plan](url) (hinge:0.69)', { _todoer: { snoozed: Number.MAX_SAFE_INTEGER, snooze_count: 1 } })
+    const aSpHgBad = mkAsk('hg_s_bad', '#todo bad hinge (hinge:0.69,turns:yes)', { _todoer: { snoozed: end2029, snooze_count: 1 } })
+    const aSpHgMix = mkAsk('hg_s_mix', '#todo both (ask:0.20,swing:1.20) (hinge:0.69)', { _todoer: { snoozed: end2029, snooze_count: 1 } })
+    const splitPool = [aSpSd, aSpZ0, aSpDt, aSpVeto, aSpHalf, aSpDec, aSpOut, aSpPlain, aSpBell, aSpHgSd, aSpHgZ0, aSpHgDt, aSpHgVeto, aSpHgBad, aSpHgMix]
     const prevBell = scCtx._bell
     scCtx._bell = it => (it.id == 'ak_s_bell' || it.id == 'ak_bell' ? 'question' : null)
     let splitAll, splitSc, splitUn, splitReads, splitScReads, splitUnReads, fAll, fSc, fUn
@@ -7281,14 +7573,14 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     ], [
       [],
       sorted(splitAll.order),
-      sorted(['ak_s_sd', 'ak_s_z0', 'ak_s_dt', 'ak_s_dec', 'ak_s_out']),
-      sorted(['ak_s_veto', 'ak_s_half', 'ak_s_plain', 'ak_s_bell']),
+      sorted(['ak_s_sd', 'ak_s_z0', 'ak_s_dt', 'ak_s_dec', 'ak_s_out', 'hg_s_sd', 'hg_s_z0', 'hg_s_dt']),
+      sorted(['ak_s_veto', 'ak_s_half', 'ak_s_plain', 'ak_s_bell', 'hg_s_veto', 'hg_s_bad', 'hg_s_mix']),
       [],
       sorted(fAll.order),
-      sorted(['ak_s_sd', 'ak_s_dt', 'ak_s_dec']),
-      sorted(['ak_s_veto', 'ak_s_plain']),
+      sorted(['ak_s_sd', 'ak_s_dt', 'ak_s_dec', 'hg_s_sd', 'hg_s_dt']),
+      sorted(['ak_s_veto', 'ak_s_plain', 'hg_s_veto']),
       true,
-      [9, 5, 4],
+      [15, 8, 7],
     ])
 
     selectCalls.length = 0
@@ -7971,6 +8263,311 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     }
   }
 
+  // Hinge mark render, accessibility, eligible widgets, mixed-order precedence, CSS rule, and cost
+  {
+    const realTags = (txt, label = null) => {
+      const p = parseTags(txt.toLowerCase())
+      return { tags: p.all, visible: p.visible, label }
+    }
+    const hingeIds = []
+    const mkHinge = (id, txt, store = {}, label = null) => {
+      hingeIds.push(id)
+      return mkTodo(id, txt, store, realTags(txt, label))
+    }
+    const mkInfo = r => r.marks.map(m => [m.cls, m.text, m.title, m.role, m.label, m.onclick])
+    const expHinge = v => {
+      const name = `Answered. Changing one answer moved the decision gap by up to ${v} points in the scenarios tested, rounded.`
+      return ['score hinge', `Ans ${v}`, name, 'img', name, false]
+    }
+    const prevBell = scCtx._bell
+    try {
+      const hEx = mkHinge('hg_ex', '#todo Permit approved (hinge:0.69)')
+      const hZ0 = mkHinge('hg_z0', '#todo Zero hinge (hinge:0)')
+      const hZ00 = mkHinge('hg_z00', '#todo Zero 2dp (hinge:0.00)')
+      const hDot = mkHinge('hg_dot', '#todo Half hinge (hinge:.5)')
+      const hCeil = mkHinge('hg_ceil', '#todo Big hinge (hinge:900719925474.09)')
+      const hHost = mkHinge('hg_host', `#todo <img src=x onerror=alert(1)> ${opener}bad()>> (hinge:0.69)`)
+      const hAskHinge = mkHinge('hg_ah', '#todo Will it arrive? (ask:0.20,swing:1.20) (hinge:0.69)')
+      const hHingeAsk = mkHinge('hg_ha', '#todo Will it arrive? (hinge:0.69) (ask:0.20,swing:1.20)')
+      const hZeroScore = mkHinge('hg_0p', '#todo Neutral 0p (hinge:0.69)')
+      const hDecHinge = mkHinge('hg_dh', '#todo Choose #decision (hinge:0.69)')
+      const hHingeDec = mkHinge('hg_hd', '#todo Choose (hinge:0.69) #decision')
+      const hBad = mkHinge('hg_bad', '#todo Bad (hinge:0.69,turns:yes)')
+      const hDel = mkHinge('hg_del', '#todo [working] Permit approved (hinge:0.69)', delState('wt_hg'))
+      const hSnzBell = mkHinge(
+        'hg_bell',
+        '#todo Permit approved (hinge:0.69)',
+        { _todoer: { snoozed: end2029, snooze_count: 1 }, _agent: { state: { held: 'owner', reason: 'question', surfaced: 1 } } }
+      )
+      const hSnzSd = mkHinge(
+        'hg_sd',
+        '#todo Someday answered (hinge:0.69)',
+        { _todoer: { snoozed: Number.MAX_SAFE_INTEGER, snooze_count: 1 } }
+      )
+
+      scCtx._bell = it => (it.id == 'hg_bell' ? 'question' : null)
+      const mainList = [hEx, hZ0, hZ00, hDot, hCeil, hHost, hAskHinge, hHingeAsk, hZeroScore, hDecHinge, hHingeDec, hBad]
+      const hMain = renderRows({}, bodyBox, mainList)
+      const hMainReads = mainList.map(it => it.reads)
+      const hPage = renderRows({}, pageBox, [hEx, hZ0])
+      const hDelRes = renderRows({ delegated: true }, bodyBox, [hDel])
+      const hSnzMix = renderRows({ snoozed: true }, bodyBox, [hSnzBell, hSnzSd])
+
+      check('hinge mark: single score.hinge mark, Ans text at ordinary/zero/.5/ceiling, role/title/aria-label, one textContent write, eligible widgets, precedence, no tag wiring, 1 read, 0 layout reads', [
+        mkInfo(hMain.rows.hg_ex),
+        hMain.rows.hg_ex.marks.map(m => m.writes),
+        mkInfo(hMain.rows.hg_z0),
+        hMain.rows.hg_z0.marks.map(m => m.writes),
+        mkInfo(hMain.rows.hg_z00),
+        mkInfo(hMain.rows.hg_dot),
+        mkInfo(hMain.rows.hg_ceil),
+        hMain.rows.hg_host.bodyHtml.includes('&lt;img'),
+        mkInfo(hMain.rows.hg_host),
+        hMain.rows.hg_host.marks.map(m => m.writes),
+        mkInfo(hMain.rows.hg_ah),
+        hMain.rows.hg_ha.marks.map(m => [m.cls, m.text]),
+        hMain.rows.hg_0p.marks.map(m => [m.cls, m.text]),
+        mkInfo(hMain.rows.hg_dh),
+        hMain.rows.hg_hd.marks.map(m => [m.cls, m.text]),
+        mkInfo(hMain.rows.hg_bad),
+        hDelRes.rows.hg_del.marks.map(m => [m.cls, m.text, m.role, m.label]),
+        hSnzMix.rows.hg_bell.marks.map(m => [m.cls, m.text]),
+        hSnzMix.rows.hg_sd.marks.map(m => [m.cls, m.text, m.role, m.label]),
+        hMainReads.every(n => n === 1),
+        hMain.resolvedTags,
+        hDelRes.resolvedTags,
+        hSnzMix.resolvedTags,
+        [hMain.layoutReads, hMain.scrollReads, hPage.layoutReads, hPage.scrollReads, hSnzMix.layoutReads, hSnzMix.scrollReads],
+      ], [
+        [expHinge('0.69')],
+        [{ innerHTML: 0, innerText: 0, textContent: 1 }],
+        [expHinge('0.00')],
+        [{ innerHTML: 0, innerText: 0, textContent: 1 }],
+        [expHinge('0.00')],
+        [expHinge('0.50')],
+        [expHinge('900719925474.09')],
+        true,
+        [expHinge('0.69')],
+        [{ innerHTML: 0, innerText: 0, textContent: 1 }],
+        [],
+        [['score ask', '? 0.20'], ['score swing', '1.20']],
+        [['score', '0']],
+        [],
+        [['score decision', '']],
+        [],
+        [
+          ['age', '1h', null, null],
+          ['score hinge', 'Ans 0.69', 'img', 'Answered. Changing one answer moved the decision gap by up to 0.69 points in the scenarios tested, rounded.'],
+        ],
+        [['age', '3y11d'], ['score hinge', 'Ans 0.69'], ['waits', 'question']],
+        [
+          ['age', '∞', 'img', 'someday'],
+          ['score hinge', 'Ans 0.69', 'img', 'Answered. Changing one answer moved the decision gap by up to 0.69 points in the scenarios tested, rounded.'],
+        ],
+        true,
+        [],
+        [],
+        [],
+        [0, 0, 0, 0, 0, 0],
+      ])
+
+      // Point 3: display-only removal in _display_snippet; rejected groups stay literal; selection, logs, markers, and Done stay raw
+      const hSuf = mkHinge('hg_suf', '#site #todo Permit approved (hinge:0.69)', {}, '#site')
+      const hPref = mkHinge('hg_pref', '#site Permit approved #todo (hinge:0.69)', {}, '#site')
+      const hMin = mkHinge('hg_min', '#todo (hinge:0.69)')
+      const hHdr = mkHinge('hg_hdr', '#siteh (hinge:0.69)\n#todo Permit approved', {}, '#siteh')
+      const hHdrPref = mkHinge('hg_hdrp', '#sitep Permit (hinge:0.69)\n#todo', {}, '#sitep')
+      const hHid = mkHinge('hg_hid', '#todo #_hidden Permit approved (hinge:0.69)')
+      const hCutIn = mkHinge('hg_cin', '#todo ' + 'a'.repeat(185) + ' (hinge:0.69)\n' + 'b'.repeat(40))
+      const hCutOut = mkHinge('hg_cout', '#todo ' + 'a'.repeat(195) + ' tail (hinge:0.69)')
+      const hChat = mkHinge('hg_chat', `#chathg #todo (hinge:0.69)\n${opener}user()>>\nWhich agency?\n${opener}user()>>\nsecond`, {}, '#chathg')
+      const hLog = mkHinge('hg_log', '#todo Permit approved (hinge:0.69)\n```_log\nentry\n```')
+      const hBadPref = mkHinge('hg_bpref', '#site Bad #todo (hinge:0.69,turns:yes)', {}, '#site')
+      const hWordsList = [hEx, hZ0, hSuf, hPref, hMin, hHdr, hHdrPref, hHid, hCutIn, hCutOut, hHost, hChat, hLog, hAskHinge, hHingeAsk, hZeroScore, hDecHinge, hHingeDec, hBad, hBadPref]
+      const hWords = renderRows({}, bodyBox, hWordsList)
+      const hWordsReads = hWordsList.map(it => it.reads)
+
+      selectCalls.length = 0
+      hWords.rows.hg_ex.div.onclick({ stopPropagation() {}, preventDefault() {} })
+      hWords.rows.hg_suf.div.onclick({ stopPropagation() {}, preventDefault() {} })
+      hWords.rows.hg_pref.div.onclick({ stopPropagation() {}, preventDefault() {} })
+      hWords.rows.hg_chat.div.onclick({ stopPropagation() {}, preventDefault() {} })
+      const hChatSel = selectCalls[3]
+
+      const prevGramVer = scCtx.window._grammar.version
+      scCtx.window._grammar.version = 2
+      const runDone = (id, text, logText) => {
+        const logs = []
+        const it = {
+          id, saved_id: 's-' + id, name: 'id:' + id, text, editing: false, _global_store: {},
+          read() { return this.text },
+          write(next) { this.text = next; return true },
+        }
+        Object.defineProperty(it, 'global_store', { get() { return it._global_store } })
+        const ok = scCtx._complete_todo(it, logText, { log: s => logs.push(s), report: () => {} })
+        return [ok, it.text, logs]
+      }
+      try {
+        check('hinge display: display-only removal across suffix/prefix/minimal/headers/hidden/cuts/hostile/chat/log/delegated, rejected literals, untouched text, raw selection/logs/Done', [
+          hWords.rows.hg_ex.bodyHtml,
+          /hinge:/.test(hWords.rows.hg_ex.title),
+          hWords.rows.hg_ex.logText,
+          scCtx._todo_log_text(hEx, false),
+          hEx.text,
+          hWords.rows.hg_z0.bodyHtml,
+          hWords.rows.hg_suf.bodyHtml,
+          /hinge:/.test(hWords.rows.hg_suf.title),
+          hWords.rows.hg_suf.logText,
+          scCtx._todo_log_text(hSuf, false),
+          hWords.rows.hg_pref.divClass,
+          hWords.rows.hg_pref.bodyHtml,
+          hWords.rows.hg_pref.logText,
+          scCtx._todo_log_text(hPref, false),
+          hPref.text,
+          hWords.rows.hg_min.bodyHtml,
+          hWords.rows.hg_min.logText,
+          hWords.rows.hg_hdr.bodyHtml,
+          hWords.rows.hg_hdrp.divClass,
+          hWords.rows.hg_hdrp.bodyHtml,
+          hWords.rows.hg_hid.bodyHtml,
+          hWords.rows.hg_cin.bodyHtml.endsWith(' …') && !/hinge:/.test(hWords.rows.hg_cin.bodyHtml),
+          hWords.rows.hg_cout.bodyHtml.endsWith(' …') && !/hinge:/.test(hWords.rows.hg_cout.bodyHtml),
+          hWords.rows.hg_host.bodyHtml.includes('&lt;img') && !/hinge:/.test(hWords.rows.hg_host.bodyHtml),
+          hWords.rows.hg_chat.bodyHtml,
+          hChatSel && Array.isArray(hChatSel[1]) ? hChat.text.slice(hChatSel[1][0], hChatSel[1][1]) : null,
+          hWords.rows.hg_log.bodyHtml,
+          hWords.rows.hg_log.logText,
+          hDelRes.rows.hg_del.bodyHtml.includes('data-wt="wt_hg"') && !/hinge:/.test(hDelRes.rows.hg_del.bodyHtml),
+          hDelRes.rows.hg_del.logText,
+          hWords.rows.hg_ah.bodyHtml,
+          hWords.rows.hg_ha.bodyHtml,
+          hWords.rows.hg_0p.bodyHtml,
+          hWords.rows.hg_dh.bodyHtml,
+          hWords.rows.hg_hd.bodyHtml,
+          hWords.rows.hg_bad.bodyHtml,
+          hWords.rows.hg_bpref.bodyHtml,
+          hBadPref.text,
+          selectCalls.slice(0, 3),
+          runDone('hg_dn_suf', hEx.text, hWords.rows.hg_ex.logText),
+          runDone('hg_dn_osuf', hEx.text, scCtx._todo_log_text(hEx, false)),
+          runDone('hg_dn_pref', hPref.text, hWords.rows.hg_pref.logText),
+          runDone('hg_dn_opref', hPref.text, scCtx._todo_log_text(hPref, false)),
+          _set_marker(hEx.text, 'done'),
+          _set_marker(hPref.text, 'done'),
+          hWordsReads.every(n => n === 1),
+          hWords.todoTagScans === hWordsList.length,
+        ], [
+          '<mark>#todo</mark> Permit approved',
+          false,
+          '#todo Permit approved (hinge:0.69)',
+          '#todo Permit approved (hinge:0.69)',
+          '#todo Permit approved (hinge:0.69)',
+          '<mark>#todo</mark> Zero hinge',
+          '<mark>#site</mark> <mark>#todo</mark> Permit approved',
+          false,
+          '#todo Permit approved (hinge:0.69)',
+          '#todo Permit approved (hinge:0.69)',
+          'list-item rtl',
+          '&lrm;<mark>#site</mark> Permit approved <mark>#todo</mark>',
+          '#site Permit approved #todo',
+          '#site Permit approved #todo',
+          '#site Permit approved #todo (hinge:0.69)',
+          '&lrm;<mark>#todo</mark>',
+          '#todo (hinge:0.69)',
+          '<mark>#siteh</mark> <mark>#todo</mark> Permit approved',
+          'list-item rtl',
+          '&lrm;<mark>#sitep</mark> Permit <mark>#todo</mark>',
+          '<mark>#todo</mark> Permit approved',
+          true,
+          true,
+          true,
+          '<mark>#chathg</mark> <mark>#todo</mark> Which agency?',
+          'Which agency?',
+          '<mark>#todo</mark> Permit approved',
+          '#todo Permit approved (hinge:0.69)',
+          true,
+          '#todo [working] Permit approved (hinge:0.69)',
+          '<mark>#todo</mark> Will it arrive? (ask:0.20,swing:1.20) (hinge:0.69)',
+          '<mark>#todo</mark> Will it arrive? (hinge:0.69)',
+          '<mark>#todo</mark> Neutral (hinge:0.69)',
+          '<mark>#todo</mark> Choose <mark>#decision</mark> (hinge:0.69)',
+          '<mark>#todo</mark> Choose (hinge:0.69)',
+          '<mark>#todo</mark> Bad (hinge:0.69,turns:yes)',
+          '&lrm;<mark>#site</mark> Bad <mark>#todo</mark>',
+          '#site Bad #todo (hinge:0.69,turns:yes)',
+          [
+            ['hg_ex', '#todo Permit approved (hinge:0.69)'],
+            ['hg_suf', '#todo Permit approved (hinge:0.69)'],
+            ['hg_pref', '#site Permit approved #todo'],
+          ],
+          [true, '#done Permit approved (hinge:0.69)', ['#todo Permit approved (hinge:0.69)']],
+          [true, '#done Permit approved (hinge:0.69)', ['#todo Permit approved (hinge:0.69)']],
+          [true, '#site Permit approved #done (hinge:0.69)', ['#site Permit approved #todo']],
+          [true, '#site Permit approved #done (hinge:0.69)', ['#site Permit approved #todo']],
+          '#todo [done] Permit approved (hinge:0.69)',
+          '#site Permit approved [done] #todo (hinge:0.69)',
+          true,
+          true,
+        ])
+      } finally {
+        scCtx.window._grammar.version = prevGramVer
+      }
+
+      // Sitting 2: one review-42 refusal rendered through __render for split membership and literal retention
+      const hRevRef = mkHinge(
+        'hg_rev_ref',
+        '#todo <a href="a">see https://x</a> 0p <a href="b">b</a> (hinge:0.69)',
+        { _todoer: { snoozed: end2029, snooze_count: 1 } }
+      )
+      const hRevOk = mkHinge(
+        'hg_rev_ok',
+        '#todo <a href="a">see https://x</a> ok <a href="b">b</a> (hinge:0.69)',
+        { _todoer: { snoozed: end2029, snooze_count: 1 } }
+      )
+      const hRevPool = [hRevRef, hRevOk]
+      const hRevMix = renderRows({ snoozed: true }, bodyBox, hRevPool)
+      const hRevSc = renderRows({ snoozed: true, scored: true }, bodyBox, hRevPool)
+      const hRevUn = renderRows({ snoozed: true, scored: false }, bodyBox, hRevPool)
+      check(
+        'hinge render: review-42 surviving-point refusal stays ordinary in mixed and unscored, absent from scored, with no answer mark and literal suffix',
+        [
+          hRevMix.order,
+          hRevSc.order,
+          hRevUn.order,
+          hRevMix.rows.hg_rev_ref?.marks.map(m => [m.cls, m.text]) ?? null,
+          hRevUn.rows.hg_rev_ref?.marks.map(m => [m.cls, m.text]) ?? null,
+          hRevMix.rows.hg_rev_ref?.bodyHtml.includes('(hinge:0.69)') ?? null,
+          hRevUn.rows.hg_rev_ref?.bodyHtml.includes('(hinge:0.69)') ?? null,
+          hRevSc.rows.hg_rev_ok?.marks.map(m => [m.cls, m.text]) ?? null,
+          hRevSc.rows.hg_rev_ok?.bodyHtml.includes('(hinge:0.69)') ?? null,
+        ],
+        [
+          ['hg_rev_ref', 'hg_rev_ok'],
+          ['hg_rev_ok'],
+          ['hg_rev_ref'],
+          [['age', '3y11d']],
+          [['age', '3y11d']],
+          true,
+          true,
+          [['age', '3y11d'], ['score hinge', 'Ans 0.69']],
+          false,
+        ]
+      )
+
+      const widgetCss = fs.readFileSync(path.join(__dirname, '..', 'todoer-widget.html'), 'utf8')
+      const hingeCapRule = /#widget \.list-item > mark\.score\.pull,\s*#widget \.list-item > mark\.score\.hinge \{[^}]*display: inline-block;[^}]*box-sizing: border-box;[^}]*line-height: normal;[^}]*max-width: 10\.1ch;[^}]*overflow: clip;[^}]*text-overflow: ellipsis;/s
+      const hingeCssRefs = widgetCss.match(/\.hinge\b/g) || []
+      check('hinge CSS: joins pull 10.1ch cap/ellipsis rule with no new color or secondary rule', [
+        hingeCapRule.test(widgetCss),
+        hingeCssRefs.length,
+        /--score-hinge/.test(widgetCss),
+      ], [true, 1, false])
+    } finally {
+      scCtx._bell = prevBell
+      for (const id of hingeIds) itemsById.delete(id)
+    }
+  }
+
   // Local return day asc (DST-aware, overdue un-clamped), measured decisions (stake desc, zero
   // included), bare decisions, outcomes (score desc), instant asc (incl. repeated hour), saved_id
   // & local id ties, Someday then malformed (incl. out-of-range Date) last; controls & deferral
@@ -8023,6 +8620,14 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     ['o_ask_z_lo', '#todo ask zero lo swing (ask:0.00,swing:1.00)', RealDate.UTC(2026, 11, 23, 21, 0)],
     ['o_st_z', '#todo -10p zero (stake:0) #decision', RealDate.UTC(2026, 11, 23, 23, 45), dv],
     ['o_ask_z0', '#todo ask zero zero (ask:0,swing:0)', RealDate.UTC(2026, 11, 23, 23, 58)],
+    ['o_hg_hi', '#todo hg hi (hinge:1.20)', RealDate.UTC(2026, 11, 23, 23, 59), { tags: ['#todo', '#focus'], visible: ['#todo', '#focus'] }],
+    ['o_hg_t1', '#todo hg tie early (hinge:0.69)', RealDate.UTC(2026, 11, 23, 21, 0)],
+    ['o_hg_t2', '#todo hg tie late (hinge:0.69)', RealDate.UTC(2026, 11, 23, 22, 0)],
+    ['z_hg_sa', '#todo hg sid1 (hinge:0.69)', RealDate.UTC(2026, 11, 23, 22, 10), { saved_id: 'sh_1' }],
+    ['a_hg_sb', '#todo hg sid2 (hinge:0.69)', RealDate.UTC(2026, 11, 23, 22, 10), { saved_id: 'sh_2' }],
+    ['o_hg_la', '#todo hg loc1 (hinge:0.69)', RealDate.UTC(2026, 11, 23, 22, 12), { saved_id: null }],
+    ['o_hg_lb', '#todo hg loc2 (hinge:0.69)', RealDate.UTC(2026, 11, 23, 22, 12), { saved_id: null }],
+    ['o_hg_z0', '#todo hg zero (hinge:0)', RealDate.UTC(2026, 11, 23, 23, 59)],
     ['o_dec_e', '#todo -5p dec1 #decision', RealDate.UTC(2026, 11, 23, 22, 30), dv],
     ['o_dec_conflict', '#site Choose a site #todo (odds: 14%) (stake:0.49) #decision', RealDate.UTC(2026, 11, 23, 22, 40), dLbl('#site')],
     ['o_dec_oor', '#todo 99p oor (stake:9.99,odds:101%) #decision', RealDate.UTC(2026, 11, 23, 22, 45), dv],
@@ -8043,6 +8648,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     ['o_sd_s1', '#todo sd dec hi (stake:0.50) #decision', Number.MAX_SAFE_INTEGER, dv],
     ['o_sd_od', '#todo sd dec odds (stake:0.50,odds:20%) #decision', Number.MAX_SAFE_INTEGER, dv],
     ['o_sd_s0', '#todo sd dec zero (stake:0) #decision', Number.MAX_SAFE_INTEGER, dv],
+    ['o_sd_hg_hi', '#todo sd hg hi (hinge:0.69)', Number.MAX_SAFE_INTEGER, { tags: ['#todo', '#focus'], visible: ['#todo', '#focus'] }],
+    ['o_sd_hg_z0', '#todo sd hg zero (hinge:0)', Number.MAX_SAFE_INTEGER],
     ['o_sd_l1', '#todo sd bare loc1 #decision', Number.MAX_SAFE_INTEGER, { ...dv, saved_id: null }],
     ['o_sd_l2', '#todo sd bare loc2 #decision', Number.MAX_SAFE_INTEGER, { ...dv, saved_id: null }],
     ['z_sd_a', '#todo sd bare a #decision', Number.MAX_SAFE_INTEGER, { ...dv, saved_id: 'sd_01' }],
@@ -8051,6 +8658,7 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     ['o_sd_lo', '#todo -1p someday lo', Number.MAX_SAFE_INTEGER],
     ['o_bad_ask', '#todo bad ask (ask:9.99,swing:9.99)', 1e16],
     ['o_bad_ds', '#todo bad dec stake (stake:0.20) #decision', 1e16, dv],
+    ['o_bad_hg', '#todo bad hg (hinge:9.99)', 1e16],
     ['o_bad_db', '#todo bad dec bare #decision', -5, dv],
     ['o_bad_oor', '#todo 99p out of range', 1e16],
     ['o_bad_neg', '#todo 5p neg deadline', -5],
@@ -8061,8 +8669,8 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
   const ordScored = withTz('America/Los_Angeles', () => renderRows({ snoozed: true, scored: true }, bodyBox, ordShuffled))
   const ordReads = ordShuffled.map(it => it.reads)
   const ordTagged = withTz('America/Los_Angeles', () => renderRows({ snoozed: true, scored: true, tags: ['#focus'] }, bodyBox, ordShuffled))
-  const ordMixed = renderRows({ snoozed: true }, bodyBox, [ordMap.o_sd_ask_hi, ordMap.o_st_hi, ordMap.o_od_hi, ordMap.o_st_md, ordMap.o_dec_e, ordMap.o10, ordMap.o2, ordMap.on2, ordMap.o_ask_20, ordMap.o_od_z])
-  const ordBare = renderRows({ scored: true }, bodyBox, [mkOrd('b1', '#todo 1p main', null), mkOrd('b_ask', '#todo main ask (ask:0.20,swing:1.20)', null), ordMap.o10, ordMap.o_sd_ask_hi])
+  const ordMixed = renderRows({ snoozed: true }, bodyBox, [ordMap.o_sd_ask_hi, ordMap.o_sd_hg_hi, ordMap.o_st_hi, ordMap.o_od_hi, ordMap.o_st_md, ordMap.o_dec_e, ordMap.o10, ordMap.o2, ordMap.on2, ordMap.o_ask_20, ordMap.o_od_z, ordMap.o_hg_hi])
+  const ordBare = renderRows({ scored: true }, bodyBox, [mkOrd('b1', '#todo 1p main', null), mkOrd('b_ask', '#todo main ask (ask:0.20,swing:1.20)', null), mkOrd('b_hg', '#todo main hg (hinge:0.69)', null), ordMap.o10, ordMap.o_sd_ask_hi, ordMap.o_sd_hg_hi])
   // Midnight UTC vs America/Los_Angeles: Dec 24 02:00 UTC (Dec 23 18:00 LA) large stake / product beats Dec 23 23:00 UTC small stake / product in LA, loses across midnight in UTC
   const midEarly = mkOrd('m_lo', '#todo 50p early (stake:0.10) #decision', RealDate.UTC(2026, 11, 23, 23, 0), dv)
   const midLate = mkOrd('m_hi', '#todo -5p late (stake:5.00) #decision', RealDate.UTC(2026, 11, 24, 2, 0), dv)
@@ -8082,16 +8690,24 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
   const midAskLa = withTz('America/Los_Angeles', () => renderRows({ snoozed: true, scored: true }, bodyBox, [midAskEarly, midAskLate, midAskUnsc]))
   const midAskUtc = withTz('UTC', () => renderRows({ snoozed: true, scored: true }, bodyBox, [midAskLate, midAskEarly, midAskUnsc]))
   const midAskUnscored = withTz('UTC', () => renderRows({ snoozed: true, scored: false }, bodyBox, [midAskLate, midAskEarly, midAskUnsc]))
-  check('scored snoozed order: Someday asks above dates, local day asc (DST/overdue/UTC vs LA midnight), asks interleaved with measured decisions (900 tie, exact ties, factor-of-100, zero-V vs positive-V vs zero-odds), bare/outcomes, ordinary Someday/malformed last, split & mixed controls, one read', [
+  const midHgEarly = mkOrd('mh_lo', '#todo early hg (hinge:0.10)', RealDate.UTC(2026, 11, 23, 23, 0))
+  const midHgLate = mkOrd('mh_hi', '#todo late hg (hinge:2.00)', RealDate.UTC(2026, 11, 24, 2, 0))
+  const midHgUnsc = mkOrd('mh_un', '#todo plain hg-ish (hinge:2.00,turns:yes)', RealDate.UTC(2026, 11, 23, 23, 30))
+  const midHgLa = withTz('America/Los_Angeles', () => renderRows({ snoozed: true, scored: true }, bodyBox, [midHgEarly, midHgLate, midHgUnsc]))
+  const midHgUtc = withTz('UTC', () => renderRows({ snoozed: true, scored: true }, bodyBox, [midHgLate, midHgEarly, midHgUnsc]))
+  const midHgUnscored = withTz('UTC', () => renderRows({ snoozed: true, scored: false }, bodyBox, [midHgLate, midHgEarly, midHgUnsc]))
+  check('scored snoozed order: Someday asks above dates, local day asc (DST/overdue/UTC vs LA midnight), asks interleaved with measured decisions (900 tie, exact ties, factor-of-100, zero-V vs positive-V vs zero-odds), answers after measured and before bare, bare/outcomes, ordinary Someday/malformed last, split & mixed controls, one read', [
     ordScored.order, ordReads, ordTagged.order, ordMixed.order, ordBare.order, ordBare.widget._storage_key,
     midLa.order, midUtc.order, midUnscored.order,
     midProdLa.order, midProdUtc.order, midProdUnscored.order,
     midAskLa.order, midAskUtc.order, midAskUnscored.order,
+    midHgLa.order, midHgUtc.order, midHgUnscored.order,
   ], [
-    ordIds, ordShuffled.map(() => 1), ['o_sd_ask_hi', 'o_st_hi', 'o_st_md', 'o10', 'o2'], ['o2', 'on2', 'o_od_hi', 'o_st_md', 'o10', 'o_dec_e', 'o_st_hi', 'o_ask_20', 'o_od_z', 'o_sd_ask_hi'], ['b1', 'b_ask'], '#todo',
+    ordIds, ordShuffled.map(() => 1), ['o_sd_ask_hi', 'o_st_hi', 'o_st_md', 'o_hg_hi', 'o10', 'o2', 'o_sd_hg_hi'], ['o2', 'on2', 'o_od_hi', 'o_st_md', 'o10', 'o_dec_e', 'o_st_hi', 'o_ask_20', 'o_od_z', 'o_hg_hi', 'o_sd_ask_hi', 'o_sd_hg_hi'], ['b1', 'b_ask', 'b_hg'], '#todo',
     ['m_hi', 'm_lo'], ['m_lo', 'm_hi'], ['m_un'],
     ['mp_hi', 'mp_lo'], ['mp_lo', 'mp_hi'], ['mp_un'],
     ['ma_hi', 'ma_lo'], ['ma_lo', 'ma_hi'], ['ma_un'],
+    ['mh_hi', 'mh_lo'], ['mh_lo', 'mh_hi'], ['mh_un'],
   ])
 
   // Press/drag deferral across same-day peers on a retained scored widget host
@@ -8133,6 +8749,11 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     'ask press deferral: held ask jump past weighted decision keeps old order, release redraws once',
     runDeferral('w_ask_defer', mkOrd('ak_dlo', '#todo low (ask:0.05,swing:0.50)', RealDate.UTC(2026, 11, 25, 10, 0)), mkOrd('ak_dhi', '#todo high (stake:0.60,odds:15%) #decision', RealDate.UTC(2026, 11, 25, 14, 0), dv), '#todo jumped (ask:0.20,swing:1.20)'),
     [['ak_dhi', 'ak_dlo'], [['ak_dhi', 'ak_dlo'], true, true, 0, 0], [1, ['ak_dhi', 'ak_dlo']], [['ak_dlo', 'ak_dhi'], null, 1, 1]]
+  )
+  check(
+    'hinge press deferral: held hinge jump past peer keeps old order, release redraws once',
+    runDeferral('w_hg_defer', mkOrd('hg_dlo', '#todo low (hinge:0.15)', RealDate.UTC(2026, 11, 25, 10, 0)), mkOrd('hg_dhi', '#todo high (hinge:0.69)', RealDate.UTC(2026, 11, 25, 14, 0)), '#todo jumped (hinge:1.20)'),
+    [['hg_dhi', 'hg_dlo'], [['hg_dhi', 'hg_dlo'], true, true, 0, 0], [1, ['hg_dhi', 'hg_dlo']], [['hg_dlo', 'hg_dhi'], null, 1, 1]]
   )
 
   check('scored row render: zero layout/scroll reads on fresh renders in Body and Page layouts',
@@ -30984,13 +31605,14 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
             )
           })(),
           capsPull: (() => {
-            const sel = '#widget .list-item > mark.score.pull {'
+            const sel = '#widget .list-item > mark.score.pull,\n  #widget .list-item > mark.score.hinge {'
             const idx = css.indexOf(sel)
             const r = block(sel)
             return (
               idx >= 0 &&
               m480 > idx &&
-              css.indexOf(sel, m480) < 0 &&
+              css.indexOf('#widget .list-item > mark.score.pull {', m480) < 0 &&
+              css.indexOf('#widget .list-item > mark.score.hinge {', m480) < 0 &&
               /display:\s*inline-block;/.test(r) &&
               /box-sizing:\s*border-box;/.test(r) &&
               /line-height:\s*normal;/.test(r) &&

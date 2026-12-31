@@ -380,10 +380,11 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  /* bound the pull mark at every width with a 10.1ch cap and trailing ellipsis while keeping
-     baseline alignment (`overflow: clip` keeps the text baseline under `align-items: baseline` and
-     `inline-block`) */
-  #widget .list-item > mark.score.pull {
+  /* bound the pull and answered-question marks at every width with a 10.1ch cap and trailing
+     ellipsis while keeping baseline alignment (`overflow: clip` keeps the text baseline under
+     `align-items: baseline` and `inline-block`) */
+  #widget .list-item > mark.score.pull,
+  #widget .list-item > mark.score.hinge {
     display: inline-block;
     box-sizing: border-box;
     line-height: normal;
