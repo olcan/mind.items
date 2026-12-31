@@ -4230,6 +4230,343 @@ check('sideways: mostly up or down does not', [_sideways(0, HGRAB_RADIUS), _side
     context.document = savedDoc
     Sortable.dragged = null
   }
+
+  // Edge swipe yield hook on the live list (_grab_on_sideways_touch, round 162):
+  // per-list installation only (none on window, none without PointerEvent, independent per list);
+  // both down orders; no quick re-press or touchmove prevention after yield; Sortable press/delay
+  // intact; refuses already grabbed or chosen row; latch separate from ended(), cleared on
+  // pointer/touch release or cancel (ignoring non-touch mouse release), invalidated on watch gen
+  // change (2nd finger, blur, pagehide, visibilitychange); Safari-order yield after prior multi-touch;
+  // normal old-app sideways grab when hook is never called; works with null watch too
+  {
+    const winHandlers = new Map()
+    const docHandlers = new Map()
+    const savedWin = context.window
+    const savedDoc = context.document
+    const mkTarget = map => ({
+      addEventListener(type, fn) {
+        if (!map.has(type)) map.set(type, [])
+        map.get(type).push(fn)
+      },
+    })
+    const fakeDoc = Object.assign(mkTarget(docHandlers), { visibilityState: 'visible' })
+    const fakeWin = mkTarget(winHandlers)
+    const widgetNode = { closest: s => (s == '.todoer-widget' ? widgetNode : null) }
+    const proseNode = { closest: () => null }
+    context.window = fakeWin
+    context.document = fakeDoc
+    const emitWin = (type, ev = {}) => {
+      const e = { type, target: fakeWin, isTrusted: true, ...ev }
+      for (const fn of winHandlers.get(type) ?? []) fn(e)
+      return e
+    }
+    const emitDoc = (type, ev = {}) => {
+      for (const fn of docHandlers.get(type) ?? []) fn(ev)
+    }
+
+    const w = _touch_watch()
+    const makeListFixture = (watchArg = w) => {
+      const h = {}
+      const opts = {}
+      const listCalls = []
+      const l = { addEventListener: (type, fn, opt) => ((h[type] = fn), (opts[type] = opt)) }
+      const r = { parentNode: l, chosen: false, classList: { contains: cls => r.chosen && cls == 'chosen' } }
+      const s = {
+        el: l,
+        options: { delay: 250, chosenClass: 'chosen' },
+        option(name, val) {
+          if (val === undefined) return this.options[name]
+          this.options[name] = val
+          listCalls.push(['option', name, val])
+        },
+        _disableDelayedDrag: () => listCalls.push(['_disableDelayedDrag']),
+        _onDrop: (...a) => listCalls.push(['_onDrop', ...a]),
+        _onTapStart: e => listCalls.push(['_onTapStart', e.clientX, e.clientY]),
+      }
+      l.sortable = s
+      _grab_on_sideways_touch(l, watchArg)
+      const ptr = (type, x, y, extra = {}) => {
+        const e = { type, pointerType: 'touch', pointerId: 1, isPrimary: true, clientX: x, clientY: y, target: widgetNode, ...extra }
+        if (watchArg) emitWin(type, e)
+        h[type]?.(e)
+        return e
+      }
+      const listPtr = (type, x, y, extra = {}) => {
+        const e = { type, pointerType: 'touch', pointerId: 1, isPrimary: true, clientX: x, clientY: y, target: widgetNode, ...extra }
+        h[type]?.(e)
+        return e
+      }
+      const tm = (extra = {}) => {
+        const e = { cancelable: true, prevented: false, preventDefault() { this.prevented = true }, ...extra }
+        h.touchmove?.(e)
+        return e.prevented
+      }
+      const callYield = () => (typeof l._todoer_yield_edge == 'function' ? l._todoer_yield_edge() : 'missing')
+      return { l, r, s, h, opts, calls: listCalls, ptr, listPtr, tm, callYield }
+    }
+
+    const a = makeListFixture(w)
+    const b = makeListFixture(w)
+    const { PointerEvent } = context
+    delete context.PointerEvent
+    const legacyList = { addEventListener: () => {} }
+    _grab_on_sideways_touch(legacyList, w)
+    context.PointerEvent = PointerEvent
+
+    check('edge hook: installed per live list with passive capture touchend/touchcancel, none on window, none without PointerEvent', [
+      typeof a.l._todoer_yield_edge,
+      typeof b.l._todoer_yield_edge,
+      a.l._todoer_yield_edge === b.l._todoer_yield_edge,
+      '_todoer_yield_edge' in fakeWin,
+      '_todoer_yield_edge' in legacyList,
+      a.opts.touchend,
+      a.opts.touchcancel,
+    ], [
+      'function', 'function', false, false, false,
+      { capture: true, passive: true },
+      { capture: true, passive: true },
+    ])
+
+    // 1. Order 1 (pointerdown -> yield -> pointermove -> touchmove): clears pending press, no re-press, no touchmove prevention, Sortable intact; sibling list B unaffected
+    a.calls.length = 0
+    b.calls.length = 0
+    a.r.chosen = false
+    Sortable.dragged = a.r
+    a.ptr('pointerdown', 12, 50)
+    const yOrder1 = a.callYield()
+    a.ptr('pointermove', 30, 50)
+    const tmOrder1 = a.tm()
+    const draggedAfterOrder1 = Sortable.dragged === a.r
+    const delayAfterOrder1 = a.s.options.delay
+    // Sibling list B is unaffected by list A's yield
+    Sortable.dragged = b.r
+    b.ptr('pointerdown', 100, 50)
+    b.ptr('pointermove', 115, 50)
+    const siblingBGrabbed = [b.calls.some(c => c[0] === '_onTapStart'), b.tm()]
+    b.h.pointerup?.({ pointerType: 'touch' })
+    a.h.pointerup?.({ pointerType: 'touch' })
+    // Fresh central touch on A grabs cleanly after release
+    a.calls.length = 0
+    Sortable.dragged = a.r
+    a.ptr('pointerdown', 100, 50)
+    a.ptr('pointermove', 115, 50)
+    const order1Recovered = [a.calls.some(c => c[0] === '_onTapStart'), a.tm()]
+    a.h.pointerup?.({ pointerType: 'touch' })
+    check('edge hook: Order 1 (pointerdown then yield) suppresses quick grab & touchmove prevention, keeps Sortable intact, leaves sibling B alone, and recovers on release', [
+      yOrder1, a.calls.length > 0, tmOrder1, draggedAfterOrder1, delayAfterOrder1, siblingBGrabbed, order1Recovered,
+    ], [
+      true, true, false, true, 250, [true, true], [true, true],
+    ])
+    // Verify zero calls during Order 1 itself (checked before recovery below with dedicated counter)
+    a.calls.length = 0
+    Sortable.dragged = a.r
+    a.ptr('pointerdown', 12, 50)
+    const yOrder1Clean = a.callYield()
+    a.ptr('pointermove', 30, 50)
+    const order1ZeroCalls = [yOrder1Clean, a.calls.length, a.tm()]
+    a.h.pointerup?.({ pointerType: 'touch' })
+    check('edge hook: Order 1 performs zero Sortable re-press calls and zero touchmove prevention', order1ZeroCalls, [true, 0, false])
+
+    // 2. Order 2 (yield -> late primary pointerdown -> pointermove -> touchmove), plus latch kept separate from ended()
+    a.calls.length = 0
+    a.r.chosen = false
+    Sortable.dragged = a.r
+    const yOrder2 = a.callYield()
+    emitWin('touchstart', { target: widgetNode, touches: [{ id: 1, target: widgetNode }] })
+    a.ptr('pointerdown', 12, 50)
+    // Skipping a late primary pointerdown must NOT reset the latch: a second down before release still yields
+    a.ptr('pointerdown', 12, 50)
+    a.ptr('pointermove', 30, 50)
+    const order2Res = [yOrder2, a.calls.length, a.tm(), Sortable.dragged === a.r, a.s.options.delay]
+    // Non-touch mouse pointerup/pointercancel must NOT clear active touch yield latch
+    a.h.pointerup?.({ pointerType: 'mouse' })
+    a.h.pointercancel?.({ pointerType: 'mouse' })
+    a.ptr('pointerdown', 12, 50)
+    a.ptr('pointermove', 30, 50)
+    const stillYieldedAfterMouseRelease = [a.calls.length, a.tm()]
+    a.h.touchend?.({})
+    // Fresh central press after touchend grabs cleanly
+    a.ptr('pointerdown', 100, 50)
+    a.ptr('pointermove', 115, 50)
+    const order2Recovered = [a.calls.some(c => c[0] === '_onTapStart'), a.tm()]
+    a.h.pointerup?.({ pointerType: 'touch' })
+    check('edge hook: Order 2 (yield then late primary pointerdown) keeps latch across skipped down & mouse release, prevents quick grab/move-block, and recovers on touchend', [
+      order2Res, stillYieldedAfterMouseRelease, order2Recovered,
+    ], [
+      [true, 0, false, true, 250], [0, false], [true, true],
+    ])
+
+    // 3. Safari-order yield immediately after a completed prior multi-touch (w.disarmed still true before _touch_watch touchstart n===1 runs)
+    a.calls.length = 0
+    Sortable.dragged = a.r
+    emitWin('touchstart', { target: widgetNode, touches: [{ id: 1, target: widgetNode }, { id: 2, target: proseNode }] })
+    a.h.touchend?.({})
+    const disarmedBeforeFresh = w.disarmed
+    // Shell swipe touchstart runs BEFORE _touch_watch touchstart(n===1)
+    const yAfterMulti = a.callYield()
+    emitWin('touchstart', { target: widgetNode, touches: [{ id: 3, target: widgetNode }] })
+    a.ptr('pointerdown', 12, 50, { pointerId: 3 })
+    a.ptr('pointermove', 30, 50, { pointerId: 3 })
+    const afterMultiYielded = [disarmedBeforeFresh, yAfterMulti, w.disarmed, a.calls.length, a.tm()]
+    a.h.touchend?.({})
+    a.ptr('pointerdown', 100, 50, { pointerId: 4 })
+    a.ptr('pointermove', 115, 50, { pointerId: 4 })
+    const afterMultiRecovered = [a.calls.some(c => c[0] === '_onTapStart'), a.tm()]
+    a.h.pointerup?.({ pointerType: 'touch' })
+    check('edge hook: Safari-order yield after prior multi-touch succeeds across stale w.disarmed and recovers', [
+      afterMultiYielded, afterMultiRecovered,
+    ], [
+      [true, true, false, 0, false], [true, true],
+    ])
+
+    // 4. Refusals: already grabbed row, already chosen row (including simulated 250 ms hold after yield); other list's chosen row does not cause refusal
+    a.calls.length = 0
+    a.r.chosen = false
+    Sortable.dragged = a.r
+    a.ptr('pointerdown', 100, 50)
+    a.ptr('pointermove', 115, 50) // grabs sideways
+    const yWhileGrabbed = a.callYield()
+    const tmStillPreventedAfterRefuse = a.tm()
+    a.h.pointerup?.({ pointerType: 'touch' })
+    // Already chosen row (no quick grab)
+    a.r.chosen = true
+    Sortable.dragged = a.r
+    const yWhileChosen = a.callYield()
+    a.r.chosen = false
+    // Simulated 250 ms still hold after yield -> row becomes chosen -> hook refuses while chosen -> release -> fresh grab
+    a.calls.length = 0
+    Sortable.dragged = a.r
+    const yHoldStart = a.callYield()
+    a.ptr('pointerdown', 12, 50)
+    a.ptr('pointermove', 14, 50) // tiny hold jitter
+    a.r.chosen = true // 250 ms delay elapsed
+    const yAfterHoldChose = a.callYield()
+    const holdKeptSortable = [Sortable.dragged === a.r, a.s.options.delay, a.calls.length, a.tm()]
+    a.r.chosen = false
+    a.h.touchend?.({})
+    a.ptr('pointerdown', 100, 50)
+    a.ptr('pointermove', 115, 50)
+    const holdRecovered = [a.calls.some(c => c[0] === '_onTapStart'), a.tm()]
+    a.h.pointerup?.({ pointerType: 'touch' })
+    // Other list B chosen does not make list A refuse
+    b.r.chosen = true
+    Sortable.dragged = b.r
+    const yWhenOtherListChosen = a.callYield()
+    a.h.touchend?.({})
+    b.r.chosen = false
+    check('edge hook: refuses grabbed or chosen row (including after 250 ms hold), preserves touchmove block, ignores other list choice', [
+      yWhileGrabbed, tmStillPreventedAfterRefuse, yWhileChosen, yHoldStart, yAfterHoldChose, holdKeptSortable, holdRecovered, yWhenOtherListChosen,
+    ], [
+      false, true, false, true, false, [true, 250, 0, false], [true, true], true,
+    ])
+    // Active drag on this list's Sortable (even if dragged row is temporarily over a bin) refuses yield; other list's active does not
+    Sortable.dragged = null
+    Sortable.active = a.s
+    const yWhileActiveA = a.callYield()
+    Sortable.active = b.s
+    const yWhileActiveB = a.callYield()
+    a.h.touchend?.({})
+    Sortable.active = null
+    check('edge hook: refuses while Sortable.active === list.sortable and ignores other list active', [
+      yWhileActiveA, yWhileActiveB,
+    ], [false, true])
+
+    // 5. All four release/cancel events (pointerup, pointercancel, touchend, touchcancel) clear latch in both orders -> fresh recovery
+    const releaseResults = []
+    for (const evType of ['pointerup', 'pointercancel', 'touchend', 'touchcancel']) {
+      for (const order of [1, 2]) {
+        a.calls.length = 0
+        a.r.chosen = false
+        Sortable.dragged = a.r
+        if (order === 1) {
+          a.ptr('pointerdown', 12, 50)
+          a.callYield()
+        } else {
+          a.callYield()
+          a.ptr('pointerdown', 12, 50)
+        }
+        a.ptr('pointermove', 30, 50)
+        const blockedDuring = a.calls.length === 0 && !a.tm()
+        a.h[evType]?.(evType.startsWith('pointer') ? { pointerType: 'touch' } : {})
+        a.ptr('pointerdown', 100, 50)
+        a.ptr('pointermove', 115, 50)
+        const grabbedAfter = a.calls.some(c => c[0] === '_onTapStart') && a.tm()
+        a.h.pointerup?.({ pointerType: 'touch' })
+        releaseResults.push([evType, order, blockedDuring, grabbedAfter])
+      }
+    }
+    check('edge hook: pointerup/pointercancel/touchend/touchcancel each clear yield latch and recover in both orders', releaseResults, [
+      ['pointerup', 1, true, true], ['pointerup', 2, true, true],
+      ['pointercancel', 1, true, true], ['pointercancel', 2, true, true],
+      ['touchend', 1, true, true], ['touchend', 2, true, true],
+      ['touchcancel', 1, true, true], ['touchcancel', 2, true, true],
+    ])
+
+    // 6. Watch generation change invalidates latch even with lost release (2nd finger disarm, blur, pagehide, visibilitychange)
+    const genResults = []
+    for (const [label, trigger] of [
+      ['2nd finger disarm', () => emitWin('touchstart', { target: proseNode, touches: [{ id: 1, target: widgetNode }, { id: 2, target: proseNode }] })],
+      ['window blur', () => emitWin('blur', { target: fakeWin })],
+      ['pagehide', () => emitWin('pagehide')],
+      ['visibilitychange hidden', () => { fakeDoc.visibilityState = 'hidden'; emitDoc('visibilitychange'); fakeDoc.visibilityState = 'visible' }],
+    ]) {
+      a.calls.length = 0
+      a.r.chosen = false
+      Sortable.dragged = a.r
+      const y = a.callYield()
+      a.ptr('pointerdown', 12, 50)
+      trigger()
+      // No pointerup or touchend delivered on list A: fresh primary press at the new generation grabs cleanly
+      a.ptr('pointerdown', 100, 50, { pointerId: 9 })
+      a.ptr('pointermove', 115, 50, { pointerId: 9 })
+      const okRec = y === true && a.calls.some(c => c[0] === '_onTapStart') && a.tm()
+      a.h.pointerup?.({ pointerType: 'touch' })
+      genResults.push([label, okRec])
+    }
+    check('edge hook: watch generation change (2nd finger, blur, pagehide, visibilitychange) invalidates latch for fresh recovery', genResults, [
+      ['2nd finger disarm', true], ['window blur', true], ['pagehide', true], ['visibilitychange hidden', true],
+    ])
+
+    // 7. Works with null watch too AND replacing list retires old hook cleanly
+    const nw = makeListFixture(null)
+    Sortable.dragged = nw.r
+    const nwY1 = nw.callYield()
+    nw.listPtr('pointerdown', 12, 50)
+    nw.listPtr('pointermove', 30, 50)
+    const nwYielded = [nwY1, nw.calls.length, nw.tm()]
+    nw.h.touchend?.({})
+    nw.listPtr('pointerdown', 100, 50)
+    nw.listPtr('pointermove', 115, 50)
+    const nwGrabbed = [nw.calls.some(c => c[0] === '_onTapStart'), nw.tm()]
+    const nwRefuseWhileGrabbed = nw.callYield()
+    nw.h.pointerup?.({ pointerType: 'touch' })
+    check('edge hook: null-watch list yields, recovers on touchend, and refuses while grabbed', [
+      nwYielded, nwGrabbed, nwRefuseWhileGrabbed,
+    ], [
+      [true, 0, false], [true, true], false,
+    ])
+
+    // 8. Mixed version (new list + old app that never asks): edge-x sideways touch still grabs immediately as today
+    const oldApp = makeListFixture(w)
+    Sortable.dragged = oldApp.r
+    oldApp.ptr('pointerdown', 10, 50)
+    oldApp.ptr('pointermove', 24, 50)
+    const oldAppGrabbed = [
+      oldApp.calls.map(c => c[0]),
+      oldApp.s.options.delay,
+      oldApp.tm(),
+    ]
+    oldApp.h.pointerup?.({ pointerType: 'touch' })
+    check('edge hook: normal old-app behavior (hook never called) grabs sideways at edge coordinates as today', oldAppGrabbed, [
+      ['_disableDelayedDrag', '_onDrop', 'option', '_onTapStart', 'option'],
+      250,
+      true,
+    ])
+
+    context.window = savedWin
+    context.document = savedDoc
+    Sortable.dragged = null
+  }
 }
 
 // SNOOZED LIST TIME-LEFT MARK (__render, 2026-11-26): each snoozed row starts with mark.age

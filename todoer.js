@@ -3112,14 +3112,43 @@ function _grab_on_sideways_touch(list, w = typeof _touch_watch == 'function' ? _
   if (typeof PointerEvent == 'undefined') return // the delayed drag only
   let press = null // the primary touch pressed on the list, until classified or ended
   let grabbed = 0 // watch generation that grabbed a row (0 = none): moves are the drag's, never a scroll
+  let edge_yield = 0 // watch generation yielded to an edge swipe (0 = none): kept apart from ended()
   const ended = () => ((press = null), (grabbed = 0))
+  const released = e => {
+    if (e?.pointerType && e.pointerType != 'touch') return
+    ended()
+    edge_yield = 0
+  }
+  const has_chosen_row = () => {
+    const sortable = list.sortable
+    if (!sortable || typeof Sortable == 'undefined') return false
+    if (Sortable?.active === sortable) return true
+    const cls = sortable.options?.chosenClass
+    const row = Sortable?.dragged
+    return !!(cls && row?.parentNode === list && row.classList?.contains?.(cls))
+  }
+  // called once by the app's shell swipe controller on a trusted single-finger edge touchstart
+  // before arming: yields only the quick sideways grab while leaving Sortable's delayed drag intact
+  list._todoer_yield_edge = () => {
+    const gen = w?.gen ?? 1
+    if ((grabbed && !w?.disarmed && grabbed === gen) || has_chosen_row()) return false
+    press = null
+    grabbed = 0
+    edge_yield = gen
+    return true
+  }
   list.addEventListener(
     'pointerdown',
     e => {
       if (e.pointerType != 'touch') return
       if (e.isPrimary === false || w?.disarmed) return ended() // a second finger or disarmed sequence: clear both flags
+      const gen = w?.gen ?? 1
+      if (edge_yield) {
+        if (edge_yield === gen) return ended()
+        edge_yield = 0
+      }
       grabbed = 0
-      press = { id: e.pointerId, x: e.clientX, y: e.clientY, target: e.target, gen: w?.gen ?? 1 }
+      press = { id: e.pointerId, x: e.clientX, y: e.clientY, target: e.target, gen }
     },
     true
   )
@@ -3158,8 +3187,10 @@ function _grab_on_sideways_touch(list, w = typeof _touch_watch == 'function' ? _
     },
     true
   )
-  list.addEventListener('pointerup', ended, true)
-  list.addEventListener('pointercancel', ended, true)
+  list.addEventListener('pointerup', released, true)
+  list.addEventListener('pointercancel', released, true)
+  list.addEventListener('touchend', released, { capture: true, passive: true })
+  list.addEventListener('touchcancel', released, { capture: true, passive: true })
   list.addEventListener(
     'touchmove',
     e => {
